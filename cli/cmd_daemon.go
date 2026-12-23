@@ -148,6 +148,8 @@ type urEnrollParams struct {
 	Replace        bool   `json:"replace,omitempty"`
 	DeclaresEgress bool   `json:"declares_egress,omitempty"`
 	Network        string `json:"network,omitempty"`
+	// the Team invite link the new device joins by
+	Invite string `json:"invite,omitempty"`
 }
 
 // A network-scoped call's params: the network argument, empty for .ur's or the only one (§5.8).
@@ -202,6 +204,8 @@ type urDaemonNetwork struct {
 	stop func(running *sidecar.Sidecar)
 	// the networks' bridges and the instance's ur tun (bridge_wire.go), nil for a target with none
 	bridges *urBridgeDaemon
+	// between an indexer's launch and the process its Owner or Admin signed in to (cmd_enclave_key.go)
+	enclaveKeys *sidecar.EnclaveKeyRelay
 
 	// one enrollment at a time, since the further network's Sidecar joins the registry when it lands
 	enrollLock sync.Mutex
@@ -368,6 +372,8 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			return 0, err
 		}
 		target, _ = self.daemon.SidecarForNetwork(networkId)
+	case credential.Invite != "" && !(len(hosted) == 1 && hosted[0].Sidecar.NetworkId() == nil):
+		// a Team's invite admits a new device, beside whatever this instance is enrolled in, paired in or lost the keys of
 	case len(hosted) == 1 && (hosted[0].Sidecar.Status().State == sidecar.SidecarStateUnenrolled || hosted[0].Sidecar.Paired()):
 		// a paired sidecar's ur login unpairs it (§5.8's unpair row)
 		target = hosted[0].Sidecar
@@ -602,7 +608,7 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				}
 				if mcp.HarnessCloudEnvironmentHoldsKey(urEnviron()) {
 					// the daemon's own environment, which its children inherit, holds a key (QD-041)
-					params.AuthKey = ""
+					params.AuthKey, params.Invite = "", ""
 					return nil, mcp.ErrHarnessCloudKeyEnvironment
 				}
 				credential := &sidecar.SidecarEnrollCredential{
@@ -610,8 +616,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					Ephemeral:      params.Ephemeral,
 					Replace:        params.Replace,
 					DeclaresEgress: params.DeclaresEgress,
+					Invite:         params.Invite,
 				}
-				params.AuthKey = ""
+				params.AuthKey, params.Invite = "", ""
 				generation, err := target.enroll(ctx, credential, params.Network)
 				if err != nil {
 					return nil, err
@@ -662,6 +669,9 @@ func decodeUrParams(call *sidecar.DaemonCall, params any) error {
 type urSidecarHost struct {
 	store    sidecar.SidecarStore
 	keyStore sidecar.SidecarKeyStore
+	// The private dialogs its runs ask through, which ur harness shows (harness_console_human.go). Nil on a device with
+	// no person at it, an enclave's, and where ur has no console to show one: calls are then refused.
+	humanInputs *sidecar.DaemonHumanInputs
 }
 
 func (self *urSidecarHost) Store() sidecar.SidecarStore {
@@ -674,6 +684,16 @@ func (self *urSidecarHost) KeyStore() sidecar.SidecarKeyStore {
 
 func (self *urSidecarHost) TokenSource() sidecar.SidecarTokenSource {
 	return nil
+}
+
+// See sidecar.HumanInputProvider.
+func (self *urSidecarHost) HumanInputFor(owner *sidecar.Sidecar) *sidecar.HumanInput {
+	return self.humanInputs.HumanInputFor(owner)
+}
+
+// See sidecar.DaemonHumanInputHost.
+func (self *urSidecarHost) DaemonHumanInputs() *sidecar.DaemonHumanInputs {
+	return self.humanInputs
 }
 
 // Fills settings' service urls from §18.9's embedded host table, the one copy of those names (QD-119), and the compute
@@ -717,6 +737,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	ephemeral, _ := options.Bool("--ephemeral")
 	log := newUrStderrLogger(cli.stderr)
+	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
 	cloudBoot, err := urCloudBootProvider(options, os.Geteuid(), cloudBootSerialWrite)
 	if err != nil {
@@ -735,6 +756,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings.Connect.StorageEngines = urStorageEngines
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
 	urFetchSetHostLanguage(settings, cli.getenv)
+	// a person's rooms on Cathedral, once the signed policy pins one; no_enclave_provider until then (DESIGN-COMPUTE
+	// §11.7's "The device's source")
+	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
+	// an indexer's key is the signed-in person's to make, in their own ur or app (cmd_enclave_key.go)
+	enclaveKeys := sidecar.NewEnclaveKeyRelay(settings.Clock, nil)
+	settings.Enclave.Client.IndexerKeys = enclaveKeys
 	urlsErr := cli.serviceUrls(settings)
 	if urlsErr == nil {
 		// a proxy ur cannot use runs no Sidecar, rather than a direct one
@@ -923,10 +950,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
 		}
-		// a mount an earlier daemon served over http is served again, with no ur mount add
+		// a mount an earlier daemon served over http and ssh is served again, with no ur mount add
 		urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) {
 			if _, err := daemon.GitHttp().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitHttpNoMount) {
 				log.Warningf("[ur]git's http did not start: %s", err)
+			}
+			if _, err := daemon.GitSsh().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitSshNoMount) &&
+				!errors.Is(err, sidecar.ErrDaemonGitSshNoKey) {
+				log.Warningf("[ur]git's ssh did not start: %s", err)
 			}
 		}
 	}
@@ -937,7 +968,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		defer localInference.close()
 	}
 	network := &urDaemonNetwork{supportLog: settings.SupportLog, log: log, instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
-		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference}
+		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, enclaveKeys: enclaveKeys}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
 		if err != nil {
@@ -991,7 +1022,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		log.Warningf("[ur]%s", urlsErr)
 	} else {
 		network.start = func(networkId *sidecar.Id) (*sidecar.Sidecar, error) {
-			running, err := sidecar.NewSidecar(hosted.ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
+			// each network's own queue, over the one authenticator of this computer
+			humanInputs := newUrHumanInputs(daemon, settings.Clock)
+			running, err := sidecar.NewSidecar(hosted.ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore, humanInputs: humanInputs}, nil, settings)
 			if err != nil {
 				return nil, err
 			}
@@ -1184,12 +1217,15 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// Only the kernel peer's live, synchronized run may enter a
 	// noninteractive command. No shell or person grant crosses here.
-	sshRun := daemon.SshRunMethod(settings.Ingest, func(ctx context.Context, core *sidecar.Sidecar, pid int) (*sidecar.Id, error) {
+	runForPid := func(ctx context.Context, core *sidecar.Sidecar, pid int) (*sidecar.Id, error) {
 		return mcpServer.Binder().RunForPid(ctx, core, pid)
-	})
-	if err := daemon.RegisterMethod(sshRun); err != nil {
-		daemon.Close()
-		return err
+	}
+	// ur bash binds to the same runs, so an agent's is never taken for the person's (DESIGN-COMPUTE §37.16)
+	for _, method := range []*sidecar.DaemonMethod{daemon.SshRunMethod(settings.Ingest, runForPid), daemon.HumanBashMethod(settings.Ingest, runForPid, mcpServer.Binder().AgentForPid)} {
+		if err := daemon.RegisterMethod(method); err != nil {
+			daemon.Close()
+			return err
+		}
 	}
 	// ur hook's hook.event, which shares the server's run bindings (§16.7)
 	for _, method := range mcpServer.DaemonMethods() {

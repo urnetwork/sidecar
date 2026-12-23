@@ -209,6 +209,10 @@ type urTunSettings struct {
 	// exits rather than mixing with it.
 	ExitsTable uint32
 	ExitsMark  uint32
+	// The mark the daemon's own connect sockets carry whether or not the tun takes the default route, which stays on
+	// them as the exits come off: 0, none, but in an enclave its firewall's transport mark, without which nothing of
+	// the daemon's own leaves (DESIGN-COMPUTE §11.8's host's interface row).
+	StandingMark uint32
 	// The priority of the first of the exits' two rules, `lookup main suppress_prefixlength 0`; the second, `not fwmark
 	// <mark> lookup <table>`, takes the one after: 32760, so both run before the main table's rule at 32766 and the
 	// first before the second, which is what keeps the host's own non-default routes ahead of the tun.
@@ -665,6 +669,15 @@ func (self *urTun) startTranslator(prefixOf func() (netip.Prefix, error)) {
 		return
 	}
 	self.translator = translatorBridge
+}
+
+// The status after a sync of its own, so it shows what the bridge, the choices and the destination give now.
+func (self *urTun) synced() *urTunStatus {
+	if err := self.sync(); err != nil {
+		// the loop tries it again, as it does a sync of its own that failed
+		self.wantSync()
+	}
+	return self.status()
 }
 
 // Wakes sync, coalescing with a wake already pending. Never blocks: the bridge's change callback.

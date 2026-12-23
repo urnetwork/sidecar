@@ -704,3 +704,55 @@ func TestThreadDropOfAWorktreeSomeoneCommittedIn(t *testing.T) {
 		t.Errorf("the restored worktree's last message is %q, %v", message, err)
 	}
 }
+
+// A device that did not make its person's vault becomes its admin before the archive it will have to erase is written.
+// Where it cannot, the Drop writes nothing and removes nothing.
+func TestThreadDropJoinsTheVaultsAdminsBeforeItsArchive(t *testing.T) {
+	ctx := t.Context()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(root, "repo")
+	threadTestGit(t, root, "init", "-q", "-b", "main", repo)
+	threadTestWrite(t, repo, "file", "initial\n")
+	threadTestGit(t, repo, "add", ".")
+	threadTestGit(t, repo, "commit", "-q", "-m", "Initial")
+	threadTestWrite(t, repo, "file", "stashed\n")
+	threadTestGit(t, repo, "stash", "push", "-qm", "fixture")
+	h, store, evs := threadDropFixture(t, root)
+	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repo})
+	if err != nil || scan.Unverified != nil {
+		t.Fatalf("scan %v %v", scan, err)
+	}
+	row := threadTestFindings(scan)["stash:"]
+	row.Source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
+	choice := &ThreadChoice{Id: threadReviewId(threadActionFixture(t, store, row).Thread.Id), Verb: ThreadDrop}
+	refused := errors.New("no admin row")
+	asked, written := 0, 0
+	h.threads.work.drops.admin = func(context.Context) error {
+		asked++
+		written = max(written, len(evs.history))
+		if asked == 1 {
+			return refused
+		}
+		return nil
+	}
+	preview, err := h.PreviewThread(ctx, choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); !errors.Is(err, refused) || len(evs.history) != 0 ||
+		threadTestGit(t, repo, "stash", "list") == "" {
+		t.Fatalf("a refused admin row left %d versions of an archive: %v", len(evs.history), err)
+	}
+	if preview, err = h.PreviewThread(ctx, choice); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ApplyThread(ctx, choice, preview.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 2 || written != 0 || len(evs.history) != 1 || threadTestGit(t, repo, "stash", "list") != "" {
+		t.Fatalf("asked %d times, after %d versions, and the archive has %d", asked, written, len(evs.history))
+	}
+}

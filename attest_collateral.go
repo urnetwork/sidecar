@@ -851,7 +851,7 @@ func (self *AttestCollateralClient) Get(ctx context.Context, ref *AttestCollater
 	var cacheItem *AttestCollateralItem
 	if self.cacheBase == nil {
 		cacheErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "no cache")
-	} else if answer, err := self.fetchCache(ctx, ref); err != nil {
+	} else if answer, err := self.fetched(ctx, ref, self.fetchCache); err != nil {
 		cacheErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "the cache gave none: %s", err)
 	} else if cacheItem, err = self.verify(ctx, ref, answer, policy, now); err != nil {
 		cacheErr = err
@@ -863,7 +863,7 @@ func (self *AttestCollateralClient) Get(ctx context.Context, ref *AttestCollater
 	if cacheItem == nil || self.current(cacheItem, policy, now) != nil || self.wantsOwn(cacheItem, now) {
 		if self.egress == nil {
 			ownErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "no egress of its own")
-		} else if answer, err := self.fetchOwn(ctx, ref); err != nil {
+		} else if answer, err := self.fetched(ctx, ref, self.fetchOwn); err != nil {
 			ownErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "its own fetch gave none: %s", err)
 		} else if ownItem, err := self.verify(ctx, ref, answer, policy, now); err != nil {
 			ownErr = err
@@ -1011,8 +1011,6 @@ func (self *AttestCollateralClient) verify(ctx context.Context, ref *AttestColla
 // The cache's copy: GET <broker>/v1/collateral/<vendor>/<item>?<query> with no credential, the route taking none, and
 // none of the cache's own time read.
 func (self *AttestCollateralClient) fetchCache(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error) {
-	ctx, cancel := self.bounded(ctx)
-	defer cancel()
 	target := *self.cacheBase
 	target.Path = ref.Path()
 	target.RawQuery = ref.RawQuery()
@@ -1030,16 +1028,70 @@ func (self *AttestCollateralClient) fetchCache(ctx context.Context, ref *AttestC
 	return self.answer(ref, response, true)
 }
 
-// The device's own copy, through its auto egress: the vendor's name resolved by DoH through the window and dialed at the
-// checked addresses, the device's own TLS to the vendor's host under its roots, one HTTP/1.1 request and its answer, the
-// connection closed after.
+// The device's own copy, through its auto egress.
 func (self *AttestCollateralClient) fetchOwn(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error) {
-	ctx, cancel := self.bounded(ctx)
-	defer cancel()
 	request, err := ref.VendorRequest(self.settings)
 	if err != nil {
 		return nil, err
 	}
+	var answer *attestCollateralAnswer
+	err = self.exchangeVendor(ctx, request, func(response *http.Response) error {
+		var err error
+		answer, err = self.answer(ref, response, false)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+// Google's launch endorsement of the firmware measurement on cpu (QD-1538), as Google publishes it, through the device's
+// own egress alone and never the broker's cache, which would learn the enclave exists (QD-1536). Its bytes are unread
+// here: attestVerifyGceEndorsement checks them.
+func (self *AttestCollateralClient) gceEndorsement(ctx context.Context, cpu string, measurement []byte) ([]byte, error) {
+	refuse := func(cause error) ([]byte, error) {
+		return nil, attestTeeRefusal(cpu, AttestTeeCheckCollateral, "Google's launch endorsement: %w", cause)
+	}
+	if self.egress == nil {
+		return refuse(errors.New("this client fetches nothing itself"))
+	}
+	url, err := AttestGceEndorsementUrl(cpu, measurement, self.settings)
+	if err != nil {
+		return refuse(err)
+	}
+	request, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return refuse(errors.New("the settings' location is no url"))
+	}
+	var endorsement []byte
+	read := func(response *http.Response) error {
+		if response.StatusCode != http.StatusOK {
+			return fmt.Errorf("status %d", response.StatusCode)
+		}
+		maxByteCount := self.settings.GceEndorsementMaxByteCount
+		body, err := io.ReadAll(io.LimitReader(response.Body, int64(maxByteCount)+1))
+		if err != nil {
+			return err
+		}
+		if len(body) == 0 || maxByteCount < len(body) {
+			return fmt.Errorf("%d bytes, outside 1 to %d", len(body), maxByteCount)
+		}
+		endorsement = body
+		return nil
+	}
+	if _, err := waitForWork(ctx, self.clock, self.recordsWait(), func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, self.exchangeVendor(ctx, request, read)
+	}); err != nil {
+		return refuse(err)
+	}
+	return endorsement, nil
+}
+
+// One request to a vendor's host through the device's auto egress, its answer handed to read: the vendor's name
+// resolved by DoH through the window and dialed at the checked addresses, the device's own TLS to the vendor's host
+// under its roots, one HTTP/1.1 request and its answer, the connection closed after.
+func (self *AttestCollateralClient) exchangeVendor(ctx context.Context, request *http.Request, read func(response *http.Response) error) error {
 	request = request.WithContext(ctx)
 	request.Close = true
 	host := request.URL.Hostname()
@@ -1047,22 +1099,22 @@ func (self *AttestCollateralClient) fetchOwn(ctx context.Context, ref *AttestCol
 	if portText := request.URL.Port(); portText != "" {
 		parsed, err := strconv.ParseUint(portText, 10, 16)
 		if err != nil || parsed == 0 {
-			return nil, errors.New("the vendor's url names no port")
+			return errors.New("the vendor's url names no port")
 		}
 		port = uint16(parsed)
 	}
 	session, err := self.egress.Session(ctx, &ServiceEgressDialArgs{Egress: AclComputeEgressAuto})
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer session.Close()
 	addrs, err := session.Resolve(ctx, host)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	raw, err := session.DialPinned(ctx, host, port, addrs)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer raw.Close()
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
@@ -1074,17 +1126,17 @@ func (self *AttestCollateralClient) fetchOwn(ctx context.Context, ref *AttestCol
 		NextProtos: []string{"http/1.1"},
 	})
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
-		return nil, fmt.Errorf("the vendor's TLS did not verify: %w", err)
+		return fmt.Errorf("the vendor's TLS did not verify: %w", err)
 	}
 	if err := request.Write(tlsConn); err != nil {
-		return nil, err
+		return err
 	}
 	response, err := http.ReadResponse(bufio.NewReader(tlsConn), request)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer response.Body.Close()
-	return self.answer(ref, response, false)
+	return read(response)
 }
 
 // An answer's bytes, at most the item bound, and the one header its kind keeps, at most the header bound; an error
@@ -1112,12 +1164,22 @@ func (self *AttestCollateralClient) answer(ref *AttestCollateralRef, response *h
 	return &attestCollateralAnswer{body: body, header: header, fromCache: fromCache}, nil
 }
 
-// ctx bounded by CollateralFetchTimeout, where it is positive.
-func (self *AttestCollateralClient) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
-	if self.settings.CollateralFetchTimeout <= 0 {
-		return context.WithCancel(ctx)
+// The verification's call waits for the maker's records at most CollateralFetchTimeout (K-2).
+func (self *AttestCollateralClient) recordsWait() *HarnessWait {
+	timeout := self.settings.CollateralFetchTimeout
+	if timeout <= 0 {
+		timeout = DefaultAttestSettings().CollateralFetchTimeout
 	}
-	return context.WithTimeout(ctx, self.settings.CollateralFetchTimeout)
+	return &HarnessWait{Row: "K-2", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the maker's records of the TEE's hardware", Deadline: self.clock.Now().Add(timeout)}
+}
+
+// One fetch's answer, waited for as the maker's records are.
+func (self *AttestCollateralClient) fetched(ctx context.Context, ref *AttestCollateralRef,
+	fetch func(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error)) (*attestCollateralAnswer, error) {
+	return waitForWork(ctx, self.clock, self.recordsWait(), func(ctx context.Context) (*attestCollateralAnswer, error) {
+		return fetch(ctx, ref)
+	})
 }
 
 // Whether cert's SHA-256 is one of hashes, lowercase hex.

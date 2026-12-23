@@ -22,6 +22,8 @@ type harnessTimedAction struct {
 	finished bool
 	cancel   func()
 	stop     func() bool
+	// The instant this one ends at under a clock, in place of the run's deadline.
+	until func(HarnessDeadline) time.Time
 }
 
 // Bind the clock early enough to cover a tool's preflight and its job queue.
@@ -37,6 +39,20 @@ func (self *harnessAgent) watchChildLimit(cancel func()) *harnessTimedAction {
 	state.lock.Lock()
 	defer state.lock.Unlock()
 	action := &harnessTimedAction{agent: self, child: true, cancel: cancel, itemStop: item.Due}
+	if state.actions == nil {
+		state.actions = map[*harnessTimedAction]bool{}
+	}
+	state.actions[action] = true
+	action.armWithLock(state.current)
+	return action
+}
+
+// The start of a later step waits only while it may still start. until sees the clock with its lock held.
+func (self *harnessAgent) watchLaterStart(until func(HarnessDeadline) time.Time, cancel func()) *harnessTimedAction {
+	state := &self.deadline
+	state.lock.Lock()
+	defer state.lock.Unlock()
+	action := &harnessTimedAction{agent: self, until: until, cancel: cancel}
 	if state.actions == nil {
 		state.actions = map[*harnessTimedAction]bool{}
 	}
@@ -77,6 +93,9 @@ func (self *harnessTimedAction) armWithLock(clock HarnessDeadline) {
 		self.stop = nil
 	}
 	self.due = clock.Due
+	if self.until != nil {
+		self.due = self.until(clock)
+	}
 	if self.child {
 		self.due = clock.WrapAt
 	}
@@ -94,11 +113,20 @@ func (self *harnessTimedAction) armWithLock(clock HarnessDeadline) {
 	}
 }
 
-// A callback for an older deadline may arrive after a later timer is armed.
+// A callback for an older deadline may arrive after a later timer is armed, and one for this deadline before the clock
+// reads it: a timer counts elapsed time, and a wall clock is set back now and then. Either way the wait starts again.
 func (self *harnessTimedAction) expire() {
 	state := &self.agent.deadline
 	state.lock.Lock()
-	if self.finished || self.due.IsZero() || self.agent.harness.clock.Now().Before(self.due) {
+	if self.finished || self.due.IsZero() {
+		state.lock.Unlock()
+		return
+	}
+	if self.agent.harness.clock.Now().Before(self.due) {
+		if self.stop != nil {
+			self.stop()
+		}
+		self.stop = ClockAfterFuncAtAsync(self.agent.harness.clock, self.due, self.expire)
 		state.lock.Unlock()
 		return
 	}

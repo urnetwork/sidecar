@@ -144,6 +144,9 @@ type urSettings struct {
 	// How long one of ur harness's harness.events calls asks the daemon to wait for an event: the daemon's own cap,
 	// HarnessSettings.DaemonViewWait's 25 s, under CallTimeout (cmd_harness.go). Non-positive polls without waiting.
 	HarnessEventsWait time.Duration
+	// How long ur harness request asks to manage another member's device where it names no --for: 1 h, a requested
+	// grant's own default (§8.6). Positive.
+	HarnessRequestDuration time.Duration
 	// How far ur calendar reads where it names no --to: 7 days from its start, a week's agenda, well inside
 	// calendar_list's 92-day window. Positive.
 	CalendarListWindow time.Duration
@@ -192,6 +195,7 @@ func defaultUrSettings() *urSettings {
 		SearchPageCount:            64,
 		// the daemon's own cap on a harness.events wait, so the two have one default
 		HarnessEventsWait:         sidecar.DefaultHarnessSettings().DaemonViewWait,
+		HarnessRequestDuration:    1 * time.Hour,
 		CalendarListWindow:        7 * 24 * time.Hour,
 		StorageExportPollInterval: 1 * time.Second,
 		StorageJoinListCount:      15,
@@ -308,7 +312,9 @@ func newUrCli() *urCli {
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true
-		cli.socketPath = func(string) (string, error) { return urContainerSocketPath, nil }
+		cli.socketPath = func(string) (string, error) {
+			return urEnclaveImageSocketPath(urEnclaveControlPath, urContainerSocketPath), nil
+		}
 		cli.spawnDaemon = func([]string) error { return sidecar.ErrEnclaveContainerCaller }
 	}
 	cli.openSocketSession = cli.socketSession
@@ -617,8 +623,9 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 }
 
 // callDaemon for a method that waits for the person's approval and then for work with a bound of its own, or for one
-// whose work is as long as what it is given (sidecar.DaemonMethod.Long): only the connection is under CallTimeout, and
-// the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it stops.
+// whose work is as long as what it is given (sidecar.DaemonMethod's Long and Finishes): only the connection is under
+// CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it
+// stops.
 func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, confirmed bool, result any) error {
 	connectCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
 	defer cancel()

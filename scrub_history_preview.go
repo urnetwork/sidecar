@@ -64,8 +64,10 @@ func (self *RedactionEntry) Caveats() []RedactionCaveat {
 			notice = "Redaction cannot remove it from the provider's logs."
 		case RedactionSentToPush:
 			notice = "A push may have left copies in other clones."
+		case RedactionSentToSync, RedactionSentToFeedback:
+			notice = "Redaction cannot remove it there."
 		}
-		result = append(result, RedactionCaveat{Sent: sent, Notice: notice, Rotate: self.Class == ScrubClassVendor || self.Class == ScrubClassAlways})
+		result = append(result, RedactionCaveat{Possible: sent.Possible, Sent: sent, Notice: notice, Rotate: self.Class == ScrubClassVendor || self.Class == ScrubClassAlways})
 	}
 	return result
 }
@@ -123,7 +125,12 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 	runs := map[string]bool{}
 	complete := true
 	scan := func(entry *RecordReadEntry) {
-		if entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
+		if entry.Kind().privateRedaction() {
+			return
+		}
+		// what a redaction wrote may still hold another value
+		body := entry.wordedBody()
+		if body == nil || entry.BodyInvalid || entry.BodyGeneric {
 			complete = false
 			return
 		}
@@ -141,7 +148,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 				}
 			}
 		}
-		_, count, err := projection.projectHistoryFields(entry.Kind(), entry.Body)
+		_, count, err := projection.projectHistoryFields(entry.Kind(), body)
 		if err != nil {
 			complete = false
 			return
@@ -177,7 +184,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if entry.State.KeyGone() {
+			if entry.State.KeyGone() && entry.Redacted == nil {
 				continue
 			}
 			if apart != nil && entry.State == RecordEntryDeferred {
@@ -194,7 +201,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 				return err
 			}
 			delete(deferred, entry.EntryId)
-			if !entry.State.KeyGone() {
+			if !entry.State.KeyGone() || entry.Redacted != nil {
 				scan(entry)
 			}
 			return nil

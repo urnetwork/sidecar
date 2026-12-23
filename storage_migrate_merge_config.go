@@ -19,9 +19,8 @@
 //	ids       a review id binds a rule to its policy section and full text, a tag to its owners, and a device's name
 //	          to its client and approved spelling. A changed approval reopens the clash for a fresh review.
 //
-// The seam: a Sidecar's config writer saves its own network's config from this device (acl_save.go), and the config
-// repo's names table has no writer yet, so a Sidecar's engine wires none and its config merge is not offered
-// (incomplete); a host that can sign into the destination's config supplies one. A tag both hold keeps the
+// The seam: a merge between two logs signs into the destination's config through this Sidecar's own config writer
+// (storage_migrate_config_across.go); a move within one log has one config, so its engine wires none. A tag both hold keeps the
 // destination's owners; groups, hosts, tests and the blocks are not offered, so a rule naming one the destination
 // lacks fails the writer's validation, which refuses the merge.
 
@@ -451,7 +450,7 @@ func (self *storageMigrationRun) reviewed(ctx context.Context, repo *SidecarMigr
 	if repo.Kind != protocol.RepoKind_REPO_KIND_CONFIG || clash == nil || clash.Reviewed {
 		return nil
 	}
-	seam := self.engine.args.Config
+	seam := self.configSeam()
 	if seam == nil {
 		return self.reopen(ctx, repo, SidecarMigrationMerge, fmt.Errorf("%w: no config writer's seam on this engine", ErrStorageMergeRefused))
 	}

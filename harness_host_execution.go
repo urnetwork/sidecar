@@ -24,6 +24,7 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 	if pool == nil {
 		return nil, nil
 	}
+	watched := func() {}
 	for id, source := range pool.sources {
 		if source.Local {
 			work.targets = []harnessHostTarget{{id: id}}
@@ -36,12 +37,25 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 			if source.Allowed(ctx) && !pool.measured(ctx, source) && ctx.Err() == nil {
 				return nil, nil
 			}
+			watched = self.watchHold(&work, source)
 			break
 		}
 	}
+	defer watched()
 	if len(work.targets) == 0 {
 		return nil, errors.New("no active local host")
 	}
+	self.rankWork(&work)
+	lease, err := self.harness.reserveHost(ctx, work)
+	if err != nil {
+		return nil, err
+	}
+	lease.startObservation()
+	return lease, nil
+}
+
+// Name the agent the work is for, and rank it as that agent's own.
+func (self *harnessAgent) rankWork(work *harnessHostWork) {
 	if work.on.RunId == (Id{}) {
 		work.on.RunId = self.run.Id()
 	}
@@ -56,12 +70,9 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 	if rank.later && work.rank < harnessHostLater {
 		work.rank = harnessHostLater
 	}
-	lease, err := self.harness.reserveHost(ctx, work)
-	if err != nil {
-		return nil, err
+	if self.spec != nil && self.spec.helps {
+		work.rank = harnessHostHelp
 	}
-	lease.startObservation()
-	return lease, nil
 }
 
 // Admits one call to the device's own model, whichever part of the agent makes it: a turn, the review of its result, a
@@ -71,7 +82,7 @@ func (self *harnessAgent) engineLease(ctx context.Context, selection *InferCatal
 	if selection.Entry.Kind != InferCatalogKindLocal || self.harness.hostPool() == nil {
 		return ctx, nil, nil
 	}
-	lease, err := self.localLease(ctx, harnessHostWork{kind: "model/" + selection.Name, model: true, localEngine: true, waiting: self.parent == nil,
+	lease, err := self.localLease(ctx, harnessHostWork{kind: "model/" + selection.Name, model: true, localEngine: true, quick: true, waiting: self.parent == nil,
 		on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})
 	if err != nil {
 		return ctx, nil, err
@@ -193,9 +204,13 @@ func (self *harnessHostLease) completed(oom bool) {
 		return
 	}
 	if !self.shared {
-		// Another call's allocations are not this one's. A run that ended
-		// alone and never showed measured its kind too, as next to nothing.
-		self.peak = max(1, self.peak, heap-self.initialHeap)
+		// Another call's allocations are not this one's, and this process's
+		// are not another host's. A run that ended alone and never showed
+		// measured its kind too, as next to nothing.
+		self.peak = max(1, self.peak)
+		if self.host.source.Local {
+			self.peak = max(self.peak, heap-self.initialHeap)
+		}
 	}
 	peak := self.peak
 	cpu := self.cpuSum / float64(max(1, self.cpuSamples))
@@ -223,7 +238,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 	// The person waits on the agent they asked, so what its turn does goes on
 	// where heat pauses everything else (§35.19).
 	work := harnessHostWork{kind: self.toolName, short: true, bounded: true, waiting: self.agent.parent == nil,
-		on: HarnessWait{CallId: self.toolCallId}}
+		quick: self.job == nil || !self.job.background, on: HarnessWait{CallId: self.toolCallId}}
 	switch self.toolName {
 	case "read", "ls", "grep", "find", "rg":
 		work.restartable = tier == HarnessToolTierRead
@@ -233,7 +248,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 	case harnessToolBash:
 		work.kind = harnessCommandKind(args)
 		work.shell = true
-		work.short, work.bounded, work.waiting = false, false, false
+		work.short, work.bounded, work.waiting, work.quick = false, false, false, false
 		work.threads = 1
 		var named struct {
 			Command string `json:"command"`
@@ -262,6 +277,9 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 	started := false
 	for {
 		lease, err := self.toolLease(ctx, self.tier, args)
+		if placer, ok := tool.(harnessHostPlacer); ok {
+			lease, err = placer.place(ctx, self, args)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -276,7 +294,11 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 		result, err := func() (*HarnessToolResult, error) {
 			execution := ctx
 			if lease != nil {
-				execution = lease.ctx
+				if lease.host.source.Local {
+					// A command placed on another host has no known way to be
+					// repeated, so losing that host's reports never stops it.
+					execution = lease.ctx
+				}
 				defer func() {
 					peak, oom := self.memoryKill.take()
 					lease.observeKill(peak, oom)
@@ -411,9 +433,9 @@ func harnessWorkspaceCopyWork(size int64) harnessHostWork {
 // Measure the parent tree before copying. Any failure releases the
 // reservation with the new workspace's ordinary rollback path.
 func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harnessAgent) error {
-	// In the agents' image every agent works on the container's own files, and an attempt in the clone its parent made
-	// for it: neither has a second tree to fill.
-	if parent.workspace.inContainer() || self.spec.attemptDir != "" {
+	// In the agents' image every agent works on the container's own files, and an attempt or a later item in the clone
+	// its parent made for it: none has a second tree to fill.
+	if parent.workspace.inContainer() || self.spec.attemptDir != "" || self.spec.itemDir != "" {
 		return nil
 	}
 	if self.harness.hostPool() == nil {

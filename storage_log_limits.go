@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -272,9 +272,9 @@ type ConfigSequencerQuotaError struct {
 	Refusal *QuotaRefusal
 }
 
-// The 429 line naming the limit.
+// The 429 line naming the limit in words.
 func (self *ConfigSequencerQuotaError) Error() string {
-	return fmt.Sprintf("429 %s limit reached", self.Refusal.LimitKey)
+	return "429 " + LimitSentence(self.Refusal)
 }
 
 const (

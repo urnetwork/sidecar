@@ -320,6 +320,86 @@ func TestBridgePairedUsesOwnBindingAndReachRoutes(t *testing.T) {
 	}
 }
 
+// The links of a paired device's VPN component are taken under the forwarding key that device's own answer states, since
+// its Delegation is in no log of this island's. An answer that states none, one not routed, one two devices state and a
+// key this island's own Delegations name give its identity none.
+func TestBridgePairedForwardingKeyIsTheAnswers(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	phone, tablet := net.paired("paired phone"), net.paired("paired tablet")
+	own := net.forward(net.peer, "own peer")
+	key := func(label string) ([]byte, []byte) {
+		return bytes.Repeat(testConfigId("delegation "+label).Bytes(), 2), testSigningKeyHash(testForwardingKey(label).PublicKey())
+	}
+	stated := func(device testConfigDevice, i int, delegationId []byte, keySha256 []byte) *BridgePairedPeer {
+		answer := testBridgePairedAnswer(t, net.networkId, device.sidecarId, i)
+		answer.ForwardDelegationId, answer.ForwardKeySha256 = delegationId, keySha256
+		return answer
+	}
+	phoneId, phoneKey := key("phone")
+	tabletId, tabletKey := key("tablet")
+	elsewhere := stated(phone, 0, phoneId, phoneKey)
+	elsewhere.Address = testBridgePairedAnswer(t, net.networkId, tablet.sidecarId, 0).Address
+	for name, step := range map[string]struct {
+		answers []*BridgePairedPeer
+		phone   []byte
+		tablet  []byte
+	}{
+		"each its own":                {answers: []*BridgePairedPeer{stated(phone, 0, phoneId, phoneKey), stated(tablet, 0, tabletId, tabletKey)}, phone: phoneKey, tablet: tabletKey},
+		"none stated":                 {answers: []*BridgePairedPeer{stated(phone, 0, nil, nil), stated(tablet, 0, tabletId, tabletKey)}, tablet: tabletKey},
+		"no answer":                   {answers: []*BridgePairedPeer{stated(tablet, 0, tabletId, tabletKey)}, tablet: tabletKey},
+		"an answer refused":           {answers: []*BridgePairedPeer{elsewhere}},
+		"one key stated by two":       {answers: []*BridgePairedPeer{stated(phone, 0, phoneId, phoneKey), stated(tablet, 0, tabletId, phoneKey)}},
+		"one id stated by two":        {answers: []*BridgePairedPeer{stated(phone, 0, phoneId, phoneKey), stated(tablet, 0, phoneId, tabletKey)}},
+		"the island's own Delegation": {answers: []*BridgePairedPeer{stated(phone, 0, own.id, phoneKey), stated(tablet, 0, tabletId, testSigningKeyHash(own.key.PublicKey()))}},
+	} {
+		compiled, _ := testBridgeCompile(t, net.view(), net.pairedLocal(step.answers...))
+		for _, subject := range []struct {
+			device testConfigDevice
+			key    []byte
+		}{{device: phone, key: step.phone}, {device: tablet, key: step.tablet}, {device: net.peer, key: testSigningKeyHash(own.key.PublicKey())}} {
+			identity := testBridgeCompileIdentity(compiled.State, subject.device.sidecarId)
+			if identity == nil || !bytes.Equal(identity.GetForwardKeySha256(), subject.key) || (len(identity.GetForwardDelegationId()) == 0) != (len(subject.key) == 0) {
+				t.Errorf("%s: %s has %v, want the key %x", name, subject.device.sidecarId, identity, subject.key)
+			}
+		}
+	}
+	// a key replaced or withdrawn there is another answer here, which compiles again
+	if a, b := stated(phone, 0, phoneId, phoneKey), stated(phone, 0, tabletId, tabletKey); sameBridgePairedPeer(a, b) || !sameBridgePairedPeer(a, a) {
+		t.Error("an answer with another forwarding key reads as the same")
+	}
+}
+
+// With no document a paired device's subject carries the dial row the member's own device has, by which a host opens a
+// port the person exposed (§17.9's rule 1 asks for a row), and loses it with the pairing.
+func TestBridgePairedDialsAnExposedPortWithNoDocument(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	phone, own := net.paired("paired phone"), net.ownDevice("own laptop")
+	dialOf := func(compiled *BridgeCompiled, device testConfigDevice) []*bridge.BridgeRuleReach {
+		rules := &bridge.BridgeRules{}
+		if err := proto.Unmarshal(compiled.State.GetRules(), rules); err != nil {
+			t.Fatal(err)
+		}
+		for _, subject := range rules.GetSubjects() {
+			if bytes.Equal(subject.GetSidecarId(), device.sidecarId.Bytes()) {
+				return subject.GetDial()
+			}
+		}
+		return nil
+	}
+	answer := testBridgePairedAnswer(t, net.networkId, phone.sidecarId, 0)
+	compiled, _ := testBridgeCompile(t, net.view(), net.pairedLocal(answer))
+	rows, ownRows := dialOf(compiled, phone), dialOf(compiled, own)
+	if len(rows) == 0 || !slices.EqualFunc(rows, ownRows, func(a, b *bridge.BridgeRuleReach) bool { return proto.Equal(a, b) }) {
+		t.Errorf("a paired device's dial rows are %v, the member's own device's %v", rows, ownRows)
+	}
+	local := net.pairedLocal(answer)
+	local.RefusedPairedPeers = []Id{phone.sidecarId}
+	compiled, _ = testBridgeCompile(t, net.view(), local)
+	if rows := dialOf(compiled, phone); len(rows) != 0 {
+		t.Errorf("a refused paired device keeps the dial rows %v", rows)
+	}
+}
+
 // A live local drain wins the collision through its effective deadline. The paired route then takes the subnet
 // even while the withdrawn local filing is retained by the ledger.
 func TestBridgePairedSubnetsTakeOverAfterLocalDrain(t *testing.T) {
@@ -798,9 +878,14 @@ func TestBridgePairedNoneCompilesAsBefore(t *testing.T) {
 // The reach answer as the compile takes it: its address, derivation and routes, a copy, the sockets left out.
 func TestBridgePairedPeerOfAReachAnswer(t *testing.T) {
 	peerId := testConfigId("paired laptop")
-	reach := &PairReach{Address: "100.90.1.2", Derivation: 1, Routes: []string{"10.1.0.0/16"}, Sockets: []*PairReachSocket{{}}}
+	reach := &PairReach{
+		Address: "100.90.1.2", Derivation: 1, Routes: []string{"10.1.0.0/16"}, Sockets: []*PairReachSocket{{}},
+		ForwardDelegationId: []byte{1}, ForwardKeySha256: []byte{2},
+	}
 	peer := BridgePairedPeerOf(peerId, reach)
-	if !reflect.DeepEqual(peer, &BridgePairedPeer{SidecarId: peerId, Address: "100.90.1.2", Derivation: 1, Routes: []string{"10.1.0.0/16"}}) {
+	if !reflect.DeepEqual(peer, &BridgePairedPeer{
+		SidecarId: peerId, Address: "100.90.1.2", Derivation: 1, Routes: []string{"10.1.0.0/16"}, ForwardDelegationId: []byte{1}, ForwardKeySha256: []byte{2},
+	}) {
 		t.Fatalf("%+v", peer)
 	}
 	reach.Routes[0] = "10.2.0.0/16"

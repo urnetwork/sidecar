@@ -87,7 +87,7 @@ func (self *HarnessHostPool) idleReady(run Id, samples []HarnessHostSample) int 
 	for _, sample := range samples {
 		host := self.hosts[sample.SidecarId]
 		if !eligible[sample.SidecarId] || host == nil || !host.reachable || now.Sub(sample.At) > self.settings.MaximumAge ||
-			!host.sample.At.Equal(sample.At) || host.source.Phone && !sample.Foreground || sample.Load >= sample.target(self.settings) {
+			!host.sample.At.Equal(sample.At) || host.source.Phone && !sample.Foreground || sample.Load >= sample.target(host.source.classSettings(self.settings)) {
 			continue
 		}
 		delete(eligible, sample.SidecarId)

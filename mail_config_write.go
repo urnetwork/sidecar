@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -222,6 +223,23 @@ type mailConfigCreateAddressEffect struct {
 	config  *MailConfig
 	name    *mailConfigName
 	address *protocol.MailAddress
+}
+
+var _ SidecarEndedEffect = (*mailConfigCreateAddressEffect)(nil)
+
+// Whether the record a use created stands no more: its path was removed since, or holds a later life. The address asked
+// for again is then a new creation, which a person decides again, and never the outcome of the first, which would answer
+// done with nothing standing. A path that does not read now says nothing.
+func (self *mailConfigCreateAddressEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	version, _, ok := parseMailConfigEffectRef(effectRef)
+	if !ok {
+		return false
+	}
+	replay, err := self.config.replay(ctx, self.name, nil)
+	if err != nil || !replay.everStood {
+		return false
+	}
+	return !replay.standing || replay.lifeVersion != version
 }
 
 // Creates the record under effectKey: see createRecord.

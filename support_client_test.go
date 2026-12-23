@@ -39,6 +39,9 @@ type testSupportService struct {
 	posts       []*testSupportPost
 	attachments []string
 	failNext    int
+	// the status every post is refused with while it is set, and how many were
+	refuseStatus int
+	refusedCount int
 	// the posts whose entry the service makes and whose answer is lost, answered 503
 	loseAnswerNext int
 	nextEntry      int
@@ -46,6 +49,9 @@ type testSupportService struct {
 	events         []*SupportServiceEvent
 	// the one scope the events answer, any where empty
 	eventsScope string
+	// runs as each new entry is taken, before its answer; and what every such answer says beside its id, status and seq
+	onEntry     func()
+	entryAnswer map[string]any
 	tokens      []string
 	// one signal a post taken, for a test of the run loop
 	posted chan struct{}
@@ -119,6 +125,11 @@ func (self *testSupportService) entries_(writer http.ResponseWriter, request *ht
 			http.Error(writer, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if self.refuseStatus != 0 {
+			self.refusedCount += 1
+			http.Error(writer, `{"error":"refused"}`, self.refuseStatus)
+			return
+		}
 		self.posts = append(self.posts, post)
 		entry, replayed := self.entries[post.idempotencyKey]
 		if !replayed {
@@ -131,8 +142,13 @@ func (self *testSupportService) entries_(writer http.ResponseWriter, request *ht
 			http.Error(writer, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if self.onEntry != nil {
+			self.onEntry()
+		}
+		answer := map[string]any{"id": entry, "status": "received", "seq": 1, "replayed": replayed}
+		maps.Copy(answer, self.entryAnswer)
 		writer.WriteHeader(http.StatusCreated)
-		json.NewEncoder(writer).Encode(map[string]any{"id": entry, "status": "received", "seq": 1, "replayed": replayed})
+		json.NewEncoder(writer).Encode(answer)
 		select {
 		case self.posted <- struct{}{}:
 		default:
@@ -242,10 +258,11 @@ type testSupportHost struct {
 	agentReaders func(scope string, version uint32) (supportReaderPair, error)
 	stateLock    sync.Mutex
 	approved     bool
-	declined     bool
-	requests     []*SidecarAction
-	lookups      map[SidecarActionKind]SidecarEffectLookup
-	drafts       []*RecordDraft
+	// what the gate answers once the person said no, nil while they have not
+	declined error
+	requests []*SidecarAction
+	lookups  map[SidecarActionKind]SidecarEffectLookup
+	drafts   []*RecordDraft
 	// the decisions an approved use spends, each a Signed as stored, which the effect runs under; nil runs it under no
 	// spend, as a standing grant does
 	spendDecisions [][]byte
@@ -276,8 +293,8 @@ func (self *testSupportHost) Authorize(ctx context.Context, action *SidecarActio
 	approved, declined, decisions, spendAction := self.approved, self.declined, self.spendDecisions, self.spendAction
 	self.stateLock.Unlock()
 	switch {
-	case declined:
-		return errors.New("declined")
+	case declined != nil:
+		return declined
 	case !approved:
 		return &ApprovalPendingError{ApprovalId: Id{0x27}}
 	}
@@ -825,6 +842,46 @@ func TestSupportOutwardMessagesFileKind27(t *testing.T) {
 		}
 		if c.name == "a file's" && len(world.service.attachments) != 1 {
 			t.Fatalf("%s: %d attachments", c.name, len(world.service.attachments))
+		}
+	}
+}
+
+// A message its person refused, by a denial or by cancelling its request, leaves the outbox with its files and shows in
+// no list, though the gate goes on refusing it; a resumed run's repeat of the call is answered declined and kept nowhere.
+func TestSupportDeclinedMessageLeavesTheOutbox(t *testing.T) {
+	for _, declined := range []error{ErrApprovalDenied, ErrApprovalCancelled} {
+		world := newTestSupportWorld(t)
+		args := world.taintedArgs("the build log is attached", "call-d")
+		args.Logs = true
+		args.Files = []*SupportFile{{Name: "build.log", Data: []byte("step 3 failed\n")}}
+		sent, err := world.send(args)
+		if err != nil || sent.Outcome != SupportOutcomeApprovalPending {
+			t.Fatalf("the message its person is asked about: %+v, %v", sent, err)
+		}
+		if files := world.outboxFiles(sent.ClientRef); len(files) != 3 {
+			t.Fatalf("the waiting message's files: %v", files)
+		}
+
+		world.host.declined = fmt.Errorf("%w: approval %s", declined, sent.ApprovalId)
+		world.pass()
+		if files := world.outboxFiles(sent.ClientRef); len(files) != 0 {
+			t.Fatalf("%v: the outbox keeps %v", declined, files)
+		}
+		if stubs, err := world.client.List(&SupportListArgs{}); err != nil || len(stubs) != 0 {
+			t.Fatalf("%v: the list is %+v, %v", declined, stubs, err)
+		}
+
+		again := world.taintedArgs("the build log is attached", "call-d")
+		repeated, err := world.send(again)
+		if err != nil || repeated.Outcome != SupportOutcomeDeclined || repeated.ClientRef != sent.ClientRef || repeated.ApprovalId != nil {
+			t.Fatalf("%v: the repeated call: %+v, %v", declined, repeated, err)
+		}
+		if outbox := world.outbox(); len(outbox) != 0 {
+			t.Fatalf("%v: after the repeat the outbox lists %+v", declined, outbox)
+		}
+		world.pass()
+		if posts := world.service.snapshot(); len(posts) != 0 {
+			t.Fatalf("%v: %d posts of a refused message", declined, len(posts))
 		}
 	}
 }

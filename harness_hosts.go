@@ -24,6 +24,9 @@ type HarnessHostSettings struct {
 	MaximumAge time.Duration
 	// Maximum delay for the cache owner. Must be positive.
 	LocalityWait time.Duration
+	// Time between reads of the enclaves a command may run in, while it may wait
+	// for the one that holds its data. Zero reads them each sample interval.
+	LocalityInterval time.Duration
 	// Length of each memory peak window. Must be positive.
 	PeakInterval time.Duration
 	// Age at which peaks expire. At least one window.
@@ -42,6 +45,9 @@ type HarnessHostSettings struct {
 	ThreadWeight float64
 	// Fractional load above which new work waits. Must be positive.
 	CpuTarget float64
+	// CpuTarget by class of host, where the bench measured one (DESIGN-COMPUTE
+	// §35.21). Each must be positive. A class with none has CpuTarget.
+	ClassCpuTargets map[HarnessHostClass]float64
 	// Fractional load for a warm or unplugged host. Must be positive.
 	LowerTarget float64
 	// Charge fraction below which work moves away. Zero disables.
@@ -50,15 +56,30 @@ type HarnessHostSettings struct {
 	WriterFraction float64
 	// Writer copies on a host stay fewer than this positive number.
 	WriterLimit int
+	// The first pass's quick calls that may run at once on cores its long
+	// jobs keep busy (§35.13). Zero holds them like other work.
+	QuickCount int
+	// Time a quick call keeps its place among those. Later it is a long job.
+	// Must be positive with a count.
+	QuickInterval time.Duration
 	// Time since desktop input before yielding is optional.
 	PersonIdle time.Duration
+	// How long a device may keep a step's call waiting before the step looks
+	// for another host. Positive where MoveCount is.
+	MoveWait time.Duration
+	// Times one step may move. Zero leaves every step where it started.
+	MoveCount int
+	// Other enclaves one command may name to run in (§35.16). Zero runs every
+	// command on the host it names.
+	CommandHostCount int
 	// Extra first-token latency fraction allowed beside a first pass.
 	EngineSlowdown float64
 	// Number of list schedules compared. At least one is run.
 	FitPassCount int
-	// Maximum bytes of read-ahead per admitted build. Zero disables.
+	// Maximum bytes of read-ahead per admitted build or model call. Zero disables.
 	PrefetchBytes int64
-	// Maximum directory entries examined per admitted build. Zero disables.
+	// Maximum directory entries examined per admitted build or model call.
+	// Zero disables.
 	PrefetchEntries int
 }
 
@@ -142,6 +163,46 @@ func (self HarnessHostSample) cores(settings HarnessHostSettings) float64 {
 	return float64(self.Physical) + float64(self.Logical-self.Physical)*min(1, max(0, settings.ThreadWeight))
 }
 
+// The classes of host the bench measures a CPU target for.
+type HarnessHostClass string
+
+const (
+	// A person's desktop, laptop or server.
+	HarnessHostDesktop HarnessHostClass = "desktop"
+	HarnessHostPhone   HarnessHostClass = "phone"
+	HarnessHostEnclave HarnessHostClass = "enclave"
+)
+
+// Every class, in a fixed order.
+func HarnessHostClasses() []HarnessHostClass {
+	return []HarnessHostClass{HarnessHostDesktop, HarnessHostPhone, HarnessHostEnclave}
+}
+
+// The settings with the CPU target of this host's class. The transport of a
+// person's other device does not say whether it is a phone, so the lower of
+// the two targets holds there. That device admits by its own class again.
+func (self HarnessHostSource) classSettings(settings HarnessHostSettings) HarnessHostSettings {
+	classes := []HarnessHostClass{HarnessHostDesktop}
+	switch {
+	case self.Enclave:
+		classes[0] = HarnessHostEnclave
+	case !self.Local:
+		classes = append(classes, HarnessHostPhone)
+	case self.Phone:
+		classes[0] = HarnessHostPhone
+	}
+	target := 1.
+	for _, class := range classes {
+		measured, ok := settings.ClassCpuTargets[class]
+		if !ok {
+			measured = settings.CpuTarget
+		}
+		target = min(target, measured)
+	}
+	settings.CpuTarget = target
+	return settings
+}
+
 // Low charge or heat reduces new admissions without throttling work already running.
 func (self HarnessHostSample) target(settings HarnessHostSettings) float64 {
 	if self.OnBattery && self.Battery < settings.BatteryThreshold || self.Thermal == "fair" || self.Thermal == "serious" || self.Thermal == "critical" {
@@ -156,7 +217,9 @@ type HarnessHostSource struct {
 	launch     harnessStepLauncher
 	attachment *harnessHostAttachment
 	// The run whose own child keeps this link, zero for a person's session.
-	run          Id
+	run Id
+	// Kept for the commands agents place there, which it only reports for.
+	commands     bool
 	openPressure func(func()) *harnessPressureWatch
 	SidecarId    Id
 	Local        bool
@@ -259,8 +322,15 @@ func NewHarnessHostPool(settings HarnessHostSettings, clock Clock, sources ...Ha
 		settings.LocalityWait <= 0 || settings.PeakInterval <= 0 || settings.PeakHistory < settings.PeakInterval ||
 		settings.CpuTarget <= 0 || settings.CpuTarget > 1 || settings.LowerTarget <= 0 || settings.LowerTarget > settings.CpuTarget ||
 		settings.MemoryMargin < 0 || settings.MemoryMargin >= 1 || settings.StorageMargin < 0 || settings.StorageMargin >= 1 ||
-		settings.PeakMargin < 0 || settings.OomMargin <= 0 || settings.OomExtraBytes <= 0 || settings.WriterLimit < 1 || settings.WriterFraction <= 0 {
+		settings.PeakMargin < 0 || settings.OomMargin <= 0 || settings.OomExtraBytes <= 0 || settings.WriterLimit < 1 || settings.WriterFraction <= 0 ||
+		settings.QuickCount < 0 || settings.QuickCount > 0 && settings.QuickInterval <= 0 ||
+		settings.MoveCount < 0 || settings.MoveCount > 0 && settings.MoveWait <= 0 || settings.CommandHostCount < 0 || settings.LocalityInterval < 0 {
 		return nil, errors.New("invalid host capacity settings")
+	}
+	for class, target := range settings.ClassCpuTargets {
+		if !slices.Contains(HarnessHostClasses(), class) || !(0 < target && target <= 1) {
+			return nil, errors.New("invalid CPU target of a class of host")
+		}
 	}
 	pool := &HarnessHostPool{settings: settings, clock: clockOrReal(clock), sources: map[Id]HarnessHostSource{}, hosts: map[Id]*harnessHost{}, changed: make(chan struct{})}
 	local := false

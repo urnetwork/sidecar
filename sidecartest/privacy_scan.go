@@ -13,41 +13,47 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math/bits"
 	"slices"
 	"strings"
 )
 
-// The prefilter's bitset: 2^20 bits, 128 KiB, so thousands of patterns leave it sparse.
+// The prefilter's bitset: 2^20 bits, 128 KiB, so thousands of patterns leave it sparse, and as many more as keep 32 bits
+// a pattern. A repo of 120,000 files hooks as many keys, whose patterns filled the smaller set and had nearly every
+// offset looked up in the map.
 const (
-	privacyPrefilterBits  = 20
-	privacyPrefilterWords = (1 << privacyPrefilterBits) / 64
+	privacyPrefilterMinBits         = 20
+	privacyPrefilterPatternBitCount = 32
 )
 
 // How much of a stream is read at a time.
 const privacyStreamChunkByteCount = 1024 * 1024
 
 type privacyPrefilter struct {
-	bits     []uint64
+	bits []uint64
+	// what a key's hash is shifted right by, to its bit's index
+	shift    int
 	patterns map[uint64][]*privacyPattern
 }
 
-func newPrivacyPrefilter() *privacyPrefilter {
-	return &privacyPrefilter{bits: make([]uint64, privacyPrefilterWords), patterns: map[uint64][]*privacyPattern{}}
+func newPrivacyPrefilter(patterns []*privacyPattern) *privacyPrefilter {
+	bitCount := max(privacyPrefilterMinBits, bits.Len(uint(len(patterns)*privacyPrefilterPatternBitCount)))
+	prefilter := &privacyPrefilter{bits: make([]uint64, (1<<bitCount)/64), shift: 64 - bitCount, patterns: make(map[uint64][]*privacyPattern, len(patterns))}
+	for _, pattern := range patterns {
+		key := binary.LittleEndian.Uint64(pattern.body)
+		index := prefilter.index(key)
+		prefilter.bits[index/64] |= 1 << (index % 64)
+		prefilter.patterns[key] = append(prefilter.patterns[key], pattern)
+	}
+	return prefilter
 }
 
-func privacyPrefilterIndex(key uint64) uint64 {
-	return (key * 0x9e3779b97f4a7c15) >> (64 - privacyPrefilterBits)
-}
-
-func (self *privacyPrefilter) add(pattern *privacyPattern) {
-	key := binary.LittleEndian.Uint64(pattern.body)
-	index := privacyPrefilterIndex(key)
-	self.bits[index/64] |= 1 << (index % 64)
-	self.patterns[key] = append(self.patterns[key], pattern)
+func (self *privacyPrefilter) index(key uint64) uint64 {
+	return (key * 0x9e3779b97f4a7c15) >> self.shift
 }
 
 func (self *privacyPrefilter) mayHold(key uint64) bool {
-	index := privacyPrefilterIndex(key)
+	index := self.index(key)
 	return self.bits[index/64]&(1<<(index%64)) != 0
 }
 
@@ -93,11 +99,8 @@ type privacyMatcher struct {
 // A matcher for needles, leaving out the patterns of withoutForms, which only a mutant sets. A forbidden
 // value under secretMinByteCount is looked for raw alone (PrivacyCaptureSettings.SecretMinByteCount).
 func newPrivacyMatcher(needles []*privacyNeedle, withoutForms []string, secretMinByteCount int) *privacyMatcher {
-	matcher := &privacyMatcher{
-		exact:  newPrivacyPrefilter(),
-		folded: newPrivacyPrefilter(),
-		decode: defaultPrivacyDecodeSettings(),
-	}
+	matcher := &privacyMatcher{decode: defaultPrivacyDecodeSettings()}
+	var exact, folded []*privacyPattern
 	for _, needle := range needles {
 		if needle.kind == privacyNeedleMailForwardCode {
 			matcher.mailForwardCodes = append(matcher.mailForwardCodes, needle)
@@ -109,13 +112,14 @@ func newPrivacyMatcher(needles []*privacyNeedle, withoutForms []string, secretMi
 				continue
 			}
 			if pattern.folded {
-				matcher.folded.add(pattern)
+				folded = append(folded, pattern)
 			} else {
-				matcher.exact.add(pattern)
+				exact = append(exact, pattern)
 			}
 			matcher.maxByteCount = max(matcher.maxByteCount, len(pattern.body))
 		}
 	}
+	matcher.exact, matcher.folded = newPrivacyPrefilter(exact), newPrivacyPrefilter(folded)
 	return matcher
 }
 
@@ -189,7 +193,7 @@ func (self *privacyMatcher) scanItem(item *PrivacyItem) []*PrivacyFinding {
 		}
 		return findings
 	}
-	self.scanView(item.Body, 0, nil, emit)
+	self.scanView(item.heldBody(), 0, nil, emit)
 	return findings
 }
 

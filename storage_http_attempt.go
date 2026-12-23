@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Opt-in observation of the response to one storage RoundTrip. No request,
 // receipt, read aggregate or debit is inferred here. Ordinary RoundTrip is

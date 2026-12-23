@@ -678,6 +678,58 @@ func TestEvsConfirmedCommandFilesThroughItsOwnPoster(t *testing.T) {
 	}
 }
 
+// A daemon's client files the RepoCreate of the member's agents repo and an agent's own by itself, as a registration there
+// needs with nobody to ask (DESIGN-COMPUTE §20.5), and nothing else: a repo of another kind, a Team's inbox and a delete
+// still refuse with nothing sent.
+func TestEvsAgentReposFileUnasked(t *testing.T) {
+	routes := []string{}
+	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		routes = append(routes, request.Method)
+		writer.WriteHeader(http.StatusOK)
+	}), newEvsTestStore(t))
+	unasked := &evsTestPoster{}
+	test.client.args.FileStatement, test.client.args.fileAgentRepo = nil, unasked.file
+	memberId := NewId()
+	agents := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENTS, OwnerMemberId: &memberId}
+	agent := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &memberId, LabelMac: make([]byte, AgentRepoLabelMacByteCount)}
+	for _, args := range []*EvsCreateRepoArgs{agents, agent} {
+		// the test's network has not turned the kinds' feature on, which is asked after the poster is found
+		if _, err := test.client.CreateRepo(t.Context(), args); errors.Is(err, ErrEvsNoStatementPoster) {
+			t.Errorf("a repo of kind %s waits for a poster", args.Kind)
+		}
+		if err := args.statements(test.client)(t.Context(), bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Kind: args.Kind}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []bridge.SignedType{bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_CREATE}; !slices.Equal(unasked.filed, want) {
+		t.Fatalf("filed unasked: %v", unasked.filed)
+	}
+	routes = nil
+	for _, args := range []*EvsCreateRepoArgs{
+		{Kind: protocol.RepoKind_REPO_KIND_GENERAL},
+		{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_TEAM},
+		{Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &memberId},
+		{Kind: protocol.RepoKind_REPO_KIND_MAILBOX, OwnerMemberId: &memberId},
+	} {
+		if _, err := test.client.CreateRepo(t.Context(), args); !errors.Is(err, ErrEvsNoStatementPoster) {
+			t.Errorf("a repo of kind %s, inbox %s, with nobody asked: %v", args.Kind, args.Inbox, err)
+		}
+	}
+	if err := test.client.Repo(NewId()).Delete(t.Context(), false); !errors.Is(err, ErrEvsNoStatementPoster) {
+		t.Errorf("a delete with nobody asked: %v", err)
+	}
+	if len(routes) != 0 || len(unasked.filed) != 2 {
+		t.Errorf("refused, yet sent %v and filed %v", routes, unasked.filed)
+	}
+	// where a person confirmed the create, it files through theirs
+	person := &evsTestPoster{}
+	agents.FileStatement = person.file
+	if err := agents.statements(test.client)(t.Context(), bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{}); err != nil ||
+		len(person.filed) != 1 || len(unasked.filed) != 2 {
+		t.Errorf("a confirmed create filed %v by the person and %v unasked: %v", person.filed, unasked.filed, err)
+	}
+}
+
 // QD-927: a placement evs answers 409 REPO_PLACED, its id placed by another creator first, is filed and placed again
 // under another random id, at most RepoPlacedRetryCount times, and the repo made is the one placed; a create resuming
 // its id gets the refusal back with nothing filed; STATEMENT_MISSING keeps the id (the test above).
@@ -975,6 +1027,81 @@ func TestEvsCreateRepoByAnAgentWaitsForAMemberDevicesGroup(t *testing.T) {
 	}
 	if len(test.poster.filed) != 2 {
 		t.Errorf("%d RepoCreates filed for two repos", len(test.poster.filed))
+	}
+}
+
+// An agents' enclave's gkm client in KeyDelivery mode, in which a tagged sidecar forms its own repos' groups.
+type evsTestDeliveryGkm struct {
+	evsTestAgentGkm
+}
+
+func (self *evsTestDeliveryGkm) KeyDeliveryOnly() bool { return true }
+
+// evsTestAgentView on a network whose agent_repos feature is on.
+type evsTestAgentReposView struct {
+	evsTestAgentView
+}
+
+func (self *evsTestAgentReposView) AuthFeatureOn(feature AuthFeature) bool { return true }
+
+// An agents' enclave creates its agent's repo with its write right alone (DESIGN-COMPUTE §16.6): no call of it asks
+// admin, it forms no group even in KeyDelivery mode, and it waits for its sponsor's device as many times as the create
+// says, then leaves the repo keying for a create that resumes it. A tagged sidecar in that mode forms its own.
+func TestEvsCreateRepoByAnEnclave(t *testing.T) {
+	routes := []string{}
+	handler := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		routes = append(routes, request.Method+" "+request.URL.Path)
+		writer.WriteHeader(http.StatusOK)
+	})
+	test := newEvsTestClient(t, handler, newEvsTestStore(t))
+	identity := test.client.args.Identity()
+	row := &bridge.SidecarRow{
+		SidecarId: identity.SidecarId.Bytes(), MemberId: evsTestId("sponsor").Bytes(),
+		TagIds:       [][]byte{EnclaveTagAtom().Bytes(), EnclaveIdTagAtom(evsTestId("enclave")).Bytes()},
+		Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE),
+	}
+	view := &evsTestAgentReposView{evsTestAgentView: evsTestAgentView{row: row}}
+	test.client.args.Config = func() GkmAuthView { return view }
+	asleep := &evsTestDeliveryGkm{evsTestAgentGkm: evsTestAgentGkm{formedAt: -1}}
+	test.client.args.Gkm = asleep
+	waitCount, sponsorId := 1, evsTestId("sponsor")
+	args := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &sponsorId, LabelMac: bytes.Repeat([]byte{7}, AgentRepoLabelMacByteCount), FormWaitCount: &waitCount, FormWait: time.Second}
+	keying, err := test.client.CreateRepo(t.Context(), args)
+	if !errors.Is(err, ErrEvsRepoKeying) || keying == nil || asleep.asks != waitCount+1 || len(asleep.created) != 0 {
+		t.Fatalf("with no device awake: %v, %d asks, %d groups", err, asleep.asks, len(asleep.created))
+	}
+	if waited := test.clock.waited(); !slices.Equal(waited, []time.Duration{time.Second}) {
+		t.Errorf("the enclave waited %v", waited)
+	}
+	repoId, noWait := keying.RepoId(), 0
+	awake := &evsTestDeliveryGkm{evsTestAgentGkm: evsTestAgentGkm{formedAt: 1}}
+	test.client.args.Gkm = awake
+	args.ResumeRepoId, args.FormWaitCount = &repoId, &noWait
+	if _, err := test.client.CreateRepo(t.Context(), args); err != nil || awake.asks != 1 || len(awake.created) != 0 {
+		t.Fatalf("resuming the repo a device formed: %v, %d asks, %d groups", err, awake.asks, len(awake.created))
+	}
+	repoPath := "/evs/v1/repos/" + evsUrlId(repoId)
+	if want := []string{"PUT " + repoPath, "PUT " + repoPath, "POST " + repoPath + "/activate"}; !slices.Equal(routes, want) {
+		t.Errorf("routes %v, want %v", routes, want)
+	}
+	for _, scopes := range test.tokens.scopes {
+		if !slices.Equal(scopes, []string{"repo:" + repoId.String() + ":rw"}) {
+			t.Errorf("the enclave asked %v", scopes)
+		}
+	}
+	if len(test.poster.filed) != 1 {
+		t.Errorf("%d RepoCreates for one repo", len(test.poster.filed))
+	}
+	// a tagged sidecar of the network's in the same mode is its repo's admin and forms the group
+	view.row = &bridge.SidecarRow{SidecarId: identity.SidecarId.Bytes(), TagIds: [][]byte{evsTestId("tag").Bytes()}}
+	test.tokens.scopes = nil
+	if _, err := test.client.CreateRepo(t.Context(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL}); err != nil || len(awake.created) != 1 {
+		t.Fatalf("a tagged sidecar's create: %v, %d groups", err, len(awake.created))
+	}
+	for _, scopes := range test.tokens.scopes {
+		if len(scopes) != 1 || !strings.HasSuffix(scopes[0], ":admin") {
+			t.Errorf("a tagged creator asked %v", scopes)
+		}
 	}
 }
 

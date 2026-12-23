@@ -63,7 +63,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -443,15 +442,12 @@ func (self *webSearchRun) connect(ctx context.Context) error {
 		MinVersion: tls.VersionTLS12,
 		NextProtos: []string{"http/1.1"},
 	})
-	timedOut := atomic.Bool{}
-	stop := self.client.clock.AfterFunc(self.client.settings.AnswerTimeout, func() {
-		timedOut.Store(true)
-		conn.Close()
+	_, err = waitForWork(ctx, self.client.clock, self.answerWait(), func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, conn.HandshakeContext(ctx)
 	})
-	defer stop()
-	if err := conn.HandshakeContext(ctx); err != nil {
+	if err != nil {
 		conn.Close()
-		if timedOut.Load() {
+		if errors.Is(err, ErrHarnessWaitDeadline) {
 			return errWebSearchExchangeTimeout
 		}
 		return err
@@ -460,15 +456,32 @@ func (self *webSearchRun) connect(ctx context.Context) error {
 	return nil
 }
 
+// The search's wait for its gateway, at most AnswerTimeout for each connection and each answer.
+func (self *webSearchRun) answerWait() *HarnessWait {
+	return &HarnessWait{Row: "K-66", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the web search's answer",
+		Deadline: self.client.clock.Now().Add(self.client.settings.AnswerTimeout)}
+}
+
 // One request on the search's connection, a new one through the same session where there is none, payment carried
 // where it is not empty; the answer read whole within the timeout and the cap.
 func (self *webSearchRun) exchange(ctx context.Context, payment string) (*webSearchReply, error) {
-	settings := self.client.settings
 	if self.conn == nil {
 		if err := self.connect(ctx); err != nil {
 			return nil, err
 		}
 	}
+	reply, err := waitForWork(ctx, self.client.clock, self.answerWait(), func(answerCtx context.Context) (*webSearchReply, error) {
+		return self.exchangeOnce(answerCtx, payment)
+	})
+	if err != nil && errors.Is(err, ErrHarnessWaitDeadline) {
+		return nil, errWebSearchExchangeTimeout
+	}
+	return reply, err
+}
+
+// The request and its answer on the open connection, which ctx's end closes.
+func (self *webSearchRun) exchangeOnce(ctx context.Context, payment string) (*webSearchReply, error) {
+	settings := self.client.settings
 	target := &url.URL{Scheme: "https", Host: self.line.Host, Path: webSearchSearchPath}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(self.body))
 	if err != nil {
@@ -486,21 +499,12 @@ func (self *webSearchRun) exchange(ctx context.Context, payment string) (*webSea
 		request.Header.Set(settings.PaymentHeader, payment)
 	}
 	conn := self.conn
-	timedOut := atomic.Bool{}
-	stop := self.client.clock.AfterFunc(settings.AnswerTimeout, func() {
-		timedOut.Store(true)
-		conn.Close()
-	})
-	defer stop()
 	stopCancel := context.AfterFunc(ctx, func() {
 		conn.Close()
 	})
 	defer stopCancel()
 	failed := func(err error) (*webSearchReply, error) {
 		self.closeConnection()
-		if timedOut.Load() {
-			return nil, errWebSearchExchangeTimeout
-		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -562,14 +566,11 @@ func (self *webSearchRun) retryAfter(reply *webSearchReply) time.Duration {
 	return min(wait, self.client.settings.RateLimitedWaitMax)
 }
 
-// Waits wait on the client's clock, or until ctx ends.
+// Waits out the gateway's Retry-After, or until ctx ends.
 func (self *webSearchRun) wait(ctx context.Context, wait time.Duration) error {
-	select {
-	case <-self.client.clock.After(wait):
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	paced := &HarnessWait{Row: "K-67", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the web search's rate limit",
+		Deadline: self.client.clock.Now().Add(wait)}
+	return WaitRegistered(ctx, self.client.clock, paced, nil, func() error { return nil })
 }
 
 // One request and the 429s it meets, each waited and asked again through the same exit, at most

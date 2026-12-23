@@ -95,7 +95,8 @@ func TestCloudEnclaveSettingsAreKeptInTheMembersVault(t *testing.T) {
 }
 
 // A second enclave cannot take the first one's name, a name of two words is none, and an indexer takes none: each is
-// refused before anything is made. An enclave the person did not name gets one of its cloud's.
+// refused before anything is made. An enclave the person did not name gets one of its cloud's, and so does the next one
+// made at the same moment.
 func TestCloudEnclaveNameIsTheMembersOwn(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
 	world.createAgents(t, "build1")
@@ -117,8 +118,14 @@ func TestCloudEnclaveNameIsTheMembersOwn(t *testing.T) {
 	}
 	other := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
 	record := other.createAgents(t, "")
-	if want := CloudGcp + "-" + hex.EncodeToString(record.StackId[:4]); record.Name != want {
+	if want := CloudGcp + "-" + hex.EncodeToString(record.StackId[len(record.StackId)-4:]); record.Name != want {
 		t.Fatalf("the unnamed enclave is %q, want %q", record.Name, want)
+	}
+	next := record.StackId
+	next[len(next)-1] ^= 1
+	name, err := other.currentWizard().enclaveName(t.Context(), &CloudPlan{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave}, next, "")
+	if err != nil || name == record.Name {
+		t.Fatalf("the next unnamed enclave is %q, %v", name, err)
 	}
 }
 
