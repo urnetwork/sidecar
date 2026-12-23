@@ -583,7 +583,8 @@ type harnessTurnReceipt struct {
 	agentId Id
 	// a summary's, a consult's or a judge's call, whose answer is kept beside the run's path
 	advisory bool
-	// the advisory call ended before its answer, as a step review does when the run ends: it has no output to name
+	// the call ended before its answer, as a turn's does that fails or is stopped, and a step review's when the run
+	// ends: the output it names, if any, is what had come by then
 	cut         bool
 	dispatched  inferDispatchedCall
 	usage       *InferUsage
@@ -723,9 +724,10 @@ func (self *harnessTurnReceipt) writes(entry *HarnessPiEntry) bool {
 
 // Accepts only the original signed append of the answer extending the submitted logical request's input: the request
 // dispatched is the one rendered, and the output is recorded whole, a large part kept in blobs (never omitted) and
-// checked against the item as the Harness wrote it, but where the record keeps a value of it out as a marker.
+// checked against the item as the Harness wrote it, but where the record keeps a value of it out as a marker. A cut
+// call's answer is what had come of it, whose stop reason says so.
 func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store *SessionJournal, node *HarnessJournalNode, sessionNode *SessionNode, output *SessionJournaled) {
-	if self.journal != journal || self.store == nil || self.store != store || self.context == nil || !self.ended ||
+	if self.journal != journal || self.store == nil || self.store != store || self.context == nil || !self.ended && !self.cut ||
 		node.RunId != self.runId || node.AgentId != self.agentId || sessionNode.ParentKey != self.inputKey ||
 		!self.dispatchedAsRendered() ||
 		output == nil || output.Key != node.Entry.Id() || output.NodeId == (Id{}) || !harnessSealedSessionEntry(output.Entry) ||
@@ -1195,7 +1197,8 @@ func (self *harnessRecorder) closeTurnReceipt(receipt *harnessTurnReceipt, answe
 }
 
 // Charges the actual call once and writes its original output association only into the assistant's signed vault. A cut
-// advisory call is signed with the context it was sent and names no output, so nothing of the run is missing.
+// call is signed with the context it was sent and what is kept of its answer, or no output, so nothing of the run is
+// missing.
 func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId Id, run *harnessRecordRun,
 	receipt *harnessTurnReceipt, now time.Time, messageEnded bool) {
 	if receipt.consumed || receipt.journal != self.journal || receipt.runId != runId || receipt.agentId != run.agentId {
