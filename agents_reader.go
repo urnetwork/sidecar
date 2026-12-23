@@ -19,6 +19,10 @@
 // this device follow. A path whose walk does not reach its first version, or passes SkillSettings.CardHistoryMaxCount
 // versions, is withheld (ErrAgentCardWithheld), never judged from part of it.
 //
+// What a device of the member wrote of its own cards, or retired, before the member removed or lost it is passed over
+// too, since its agents ended with it, but raises no alarm: it broke no rule, and removing a computer would else alarm
+// once for every version its agents' cards ever had. A compromised device's versions alarm.
+//
 // The taken version's push provenance rides with the card (AgentCardRead.Provenance): what §20.6's stubs judge its
 // text's trust by (SKILL-M11-03). An enclave's agents' cards are held to any incarnation of that enclave, the one that
 // wrote a version revoked since or not, and a new incarnation's takeover of a card is taken as its agent's own
@@ -48,6 +52,9 @@ type AgentsAuthority interface {
 	// Whether the sidecar is an untagged device the config consents for memberId (§8.5's consented(d, M)): who writes
 	// the person's me card and retires an idle one.
 	UntaggedConsented(sidecarId Id, memberId Id) bool
+	// Whether the sidecar was such a device when it signed at authPosition and was removed or lost since, false for a
+	// compromised one (AclState.ConsentedForBeforeRemoval).
+	FormerDevice(sidecarId Id, memberId Id, authPosition uint64) bool
 	// The member's agents repo: its first standing one in log order (AclState.AgentsRepo).
 	AgentsRepo(memberId Id) (Id, bool)
 	// Whether repoId is a standing agent repo the log binds to memberId (AclState.MemberAgentRepo).
@@ -105,6 +112,11 @@ func (self *agentsStateAuthority) MemberOf(sidecarId Id) (Id, bool) {
 // §8.5's consented(d, M) at the state: an untagged, standing device of memberId.
 func (self *agentsStateAuthority) UntaggedConsented(sidecarId Id, memberId Id) bool {
 	return self.acl.ConsentedFor(sidecarId, memberId)
+}
+
+// See AgentsAuthority.
+func (self *agentsStateAuthority) FormerDevice(sidecarId Id, memberId Id, authPosition uint64) bool {
+	return self.acl.ConsentedForBeforeRemoval(sidecarId, memberId, authPosition)
 }
 
 // The member's first standing agents repo in log order.
@@ -178,7 +190,7 @@ type AgentCardRead struct {
 	Provenance      *EvsPushProvenance
 	// The path's newest version, a write's base: 0 where evs shows nothing.
 	Newest uint64
-	// The versions passed over, each alarmed once a push, oldest first.
+	// The versions passed over, oldest first, each alarmed once a push but a removed device's own.
 	PassedOver []uint64
 }
 
@@ -217,8 +229,21 @@ func agentCardWriter(authority AgentsAuthority, memberId Id, card *AgentCard, si
 	return found && signerMember == memberId
 }
 
+// Whether version, which the rules do not take, is what a device of memberId since removed or lost wrote while it was
+// one: its own card, the person's me card, or the retirement of current.
+func agentCardFormerWriter(authority AgentsAuthority, memberId Id, current *AgentCard, card *AgentCard, version *EvsHistoryVersion) bool {
+	own := card.SidecarId == version.SignerSidecarId
+	if card.Person() {
+		own = card.MemberId == memberId
+	}
+	if !own && (current == nil || !agentCardRetiredOnly(current, card)) {
+		return false
+	}
+	return authority.FormerDevice(version.SignerSidecarId, memberId, version.AuthPosition)
+}
+
 // The card at name in memberId's agents repo as its rules take it (see the file header), each version passed over
-// alarmed through alarm (nil for none). ErrAgentCardWithheld where the walk cannot judge the path whole; a path evs
+// alarmed through alarm (nil for none) but a removed device's own. ErrAgentCardWithheld where the walk cannot judge the path whole; a path evs
 // shows nothing of reads as no card.
 func agentsReaderCheck(ctx context.Context, repo AgentsRepoAccess, authority AgentsAuthority, memberId Id, name AgentName,
 	settings *SkillSettings, alarm func(version *EvsHistoryVersion)) (*AgentCardRead, error) {
@@ -280,7 +305,11 @@ func agentsReaderCheck(ctx context.Context, repo AgentsRepoAccess, authority Age
 			taken = !version.Time.Before(current.Retired.Add(settings.NameReuseAfter)) && agentCardWriter(authority, memberId, card, signer)
 		}
 		if !taken {
-			passOver(version)
+			if agentCardFormerWriter(authority, memberId, read.Card, card, version) {
+				read.PassedOver = append(read.PassedOver, version.Version)
+			} else {
+				passOver(version)
+			}
 			continue
 		}
 		read.Card, read.Version, read.WriterSidecarId, read.Time = card, version.Version, signer, version.Time
