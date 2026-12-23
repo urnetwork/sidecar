@@ -15532,6 +15532,7 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
 - A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
 - A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
 - Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
+- A lookalike is a host outside every domain the policy's services have that reads as one of them once its likely-confused letters do (`rn` and `m`, `0` and `o`), or that holds one before its own end. The dialog names the real domain. This warning is the dialog's alone: a value stays held or saved for its host as the services listed change.
 - The takeover's first line says who asks: the agent, "not ur" (37.20), an agent ur can't name, or `ur bash` where the daemon found no agent's run over it; and it says so where no task is known.
 
 **On ur.io (settled for the build, 2026-12-22).** "ur.io's page" above is the key origin's frame, not the page that frames it. The dialog is drawn in `https://sidecar.ur.io`'s own document, laid over the ur.io page while it is open, so ur.io's own scripts read neither the request nor a value (DESIGN §18.8):

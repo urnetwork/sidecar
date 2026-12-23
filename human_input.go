@@ -61,6 +61,9 @@ type HumanInputRequest struct {
 	// The person typed the command at their own terminal: it is of no run, so nothing of it is recorded or counted
 	// (§37.17). HumanBash alone sets it, by who called.
 	Own bool `json:"-"`
+	// The domain of ur's own list the destination's host can be taken for, empty for none (§37.15). The dialog's warning
+	// says it, which the person's proof covers.
+	Resembles string `json:"-"`
 	// The person asked, for the run's record alone (§37.17). Unsigned here: the proof's own body binds them.
 	MemberId Id `json:"-"`
 	// What the person calls the device that asks, for the run's record alone (§37.17); empty where the config's names
@@ -471,6 +474,9 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	}()
 	// what saved and held values are bound to, before the dialog's own warning joins the destination it shows
 	bound := request.Destination
+	if request.Resembles != "" {
+		request.Destination.Warning = strings.TrimSpace(request.Destination.Warning + " This host is not " + request.Resembles + ", which it resembles. Check it carefully.")
+	}
 	afresh, err := self.askAfresh(ctx, &request, fields)
 	if err != nil {
 		return nil, err
