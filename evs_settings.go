@@ -231,6 +231,11 @@ type EvsSettings struct {
 	// last search.
 	SearchIndexCacheByteCount int64
 	SearchIndexKeepTimeout    time.Duration
+	// The text a client keeps in memory of the files its reads showed, against which its device's searches confirm
+	// their hits: 16 MiB, none of a file past 4 MiB, each for an hour after its last use.
+	SearchTextCacheByteCount int64
+	SearchTextMaxByteCount   int64
+	SearchTextKeepTimeout    time.Duration
 	// The memory a client gives to what it holds for a person's looks at their repos (evs_look.go), all repos
 	// together: 8 MiB. A look past it asks evs, as any other read does.
 	LookHeldByteCount int64
@@ -582,6 +587,9 @@ func DefaultEvsSettings() *EvsSettings {
 
 		SearchIndexCacheByteCount:      32 << 20,
 		SearchIndexKeepTimeout:         time.Hour,
+		SearchTextCacheByteCount:       16 << 20,
+		SearchTextMaxByteCount:         4 << 20,
+		SearchTextKeepTimeout:          time.Hour,
 		ReadPathMaxEpochCount:          DefaultEvsFormatSettings().ReadPathMaxEpochCount,
 		EpochOverdueAlarmInterval:      24 * time.Hour,
 		PathEpochMaxSourceCount:        DefaultEvsFormatSettings().PathEpochMaxSourceCount,

@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The stream as a search may read it from this device's copy, nil where it may not or where the copy is not whole. It
@@ -131,13 +133,27 @@ func (self *memberRecordSearchScan) past(ctx context.Context, version uint64, vi
 	return nil
 }
 
-// See SearchEngineArgs.Text: nil for a repo whose documents are not record entries.
+// See SearchEngineArgs.Text: a record repo's held entries, and the files of a general repo that this device's own reads
+// showed (evs_search_text.go); nil for any other.
 func (self *memberSearchSource) text(repo Id, ref Id) SearchTextSource {
 	state := self.state()
-	if state == nil || state.Repo(repo) == nil || !memberSearchCompanion(state.Repo(repo).GetKind()) {
+	if state == nil || state.Repo(repo) == nil {
 		return nil
 	}
-	return &memberRecordText{source: self, repo: repo, ref: ref}
+	row := state.Repo(repo)
+	switch {
+	case memberSearchCompanion(row.GetKind()):
+		return &memberRecordText{source: self, repo: repo, ref: ref}
+	case row.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && !AclRepoIsInbox(row) && len(row.GetPrefixRules()) == 0:
+		return &SearchContentTextSource{
+			Content: func(ctx context.Context, repoId Id, refId Id, name []byte, version uint64) ([]byte, bool, error) {
+				content, held := self.evs.searchTexts.get(evsSearchTextKey{repoId: repoId, refId: refId, path: string(name), version: version})
+				return content, held, nil
+			},
+			Place: func(Id) (protocol.RepoKind, bool) { return row.GetKind(), false },
+		}
+	}
+	return nil
 }
 
 // One search's reads of the documents behind a stream's hits. Safe for concurrent use.

@@ -142,7 +142,10 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 	local := running.searchOf().local
 	engine, err := NewSearchEngine(&SearchEngineArgs{Settings: settings, Cache: cache, Sync: syncer, Policy: policy, Format: format, Scope: source, Gkm: memberSearchKeys{running: running},
 		Scan: source.scan, Text: source.text, Tail: source.tail, Members: source.memberSidecars, Join: source, Display: source.display, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer,
-		Dropped: local.drop, Events: running.searchEvents(), Clock: running.clock, Log: running.log})
+		Dropped: func(repoId *Id) {
+			local.drop(repoId)
+			evs.searchTexts.drop(repoId)
+		}, Events: running.searchEvents(), Clock: running.clock, Log: running.log})
 	if err != nil {
 		syncer.Close()
 		return nil, err
@@ -152,6 +155,7 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 	removeHooks, err := cache.AddDeleteHooks(&SearchDeleteHooks{EndRepo: func(repoId Id) {
 		local.forget(repoId)
 		evs.searchIndexes.forget(repoId)
+		evs.searchTexts.forget(repoId)
 	}})
 	if err != nil {
 		syncer.Close()

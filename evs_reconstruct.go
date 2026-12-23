@@ -451,6 +451,9 @@ func (self *EvsRepo) reconstruct(ctx context.Context, result *evsReadResult, ver
 	if _, err := io.Copy(out, content.Reader()); err != nil {
 		return nil, err
 	}
+	if result.searchText != nil {
+		result.searchText(info.Version, content)
+	}
 	info.Mode = fields.GetMode()
 	info.GitOid = oid
 	info.Size = fields.GetSize()
