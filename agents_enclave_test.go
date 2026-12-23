@@ -275,6 +275,53 @@ func TestEnclaveAgentWithoutARepoHearsThePerson(t *testing.T) {
 	}
 }
 
+// §11.11's Remove, §20.5: the enclave's agents' cards retire by a consented device of its sponsor's at once, however
+// lately they worked and past what one list shows, a local agent's and the person's own kept. No other member's device
+// and no incarnation of it does so, and the retirement holds for every reader.
+func TestEnclaveRemovalRetiresItsAgentsCards(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	ctx := world.ctx
+	first := world.client(env.first)
+	if _, err := first.Register(ctx, &AgentRegisterArgs{Name: "tester", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if retired, err := env.laptop.EnclaveCardsRetired(ctx, env.first); err != nil || retired {
+		t.Fatalf("a standing enclave's cards: %t, %v", retired, err)
+	}
+	if err := env.laptop.RetireEnclaveCards(ctx, world.laptop); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("a device's cards retired as an enclave's: %v", err)
+	}
+	other := testConfigId("agents removal other incarnation")
+	world.addIncarnation(other, &AgentsEnclave{TagIds: []Id{testConfigId("agents removal other tag")}, SponsorId: world.otherMember})
+	if err := env.laptop.RetireEnclaveCards(ctx, other); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("another member's enclave's cards: %v", err)
+	}
+	if err := first.RetireEnclaveCards(ctx, env.first); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("the enclave retiring its own as its sponsor's device: %v", err)
+	}
+	world.revoke(env.first)
+	world.settings.CardListMaxCount = 1
+	alarms := world.alarmCount()
+	if err := env.phone.RetireEnclaveCards(ctx, env.first); err != nil {
+		t.Fatal(err)
+	}
+	world.settings.CardListMaxCount = DefaultSkillSettings().CardListMaxCount
+	for name, retired := range map[AgentName]bool{"builder": true, "tester": true, "fix": false, env.me.Name: false} {
+		view, err := env.laptop.Card(ctx, name)
+		if err != nil || view.Card.IsRetired() != retired {
+			t.Errorf("%s after the removal: %+v, %v", name, view, err)
+		}
+	}
+	if retired, err := env.laptop.EnclaveCardsRetired(ctx, env.first); err != nil || !retired || world.alarmCount() != alarms {
+		t.Fatalf("the removed enclave's cards: %t, %v, %d alarms", retired, err, world.alarmCount()-alarms)
+	}
+	writes := world.writeCount
+	if err := env.laptop.RetireEnclaveCards(ctx, env.first); err != nil || world.writeCount != writes {
+		t.Fatalf("a second retirement wrote %d times: %v", world.writeCount-writes, err)
+	}
+}
+
 func TestTaggedVersionOutsideOwnPathsAlarmed(t *testing.T) {
 	env := newTestAgentsEnclaveEnv(t)
 	world := env.world

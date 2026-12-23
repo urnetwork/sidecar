@@ -18,6 +18,8 @@
 //	          card it replaces (agentsEnclaveTakeover). A tagged sidecar's version anywhere else, another agent's card,
 //	          status or summary, stays passed over and alarmed as the readers do (agents_reader.go, agents_status.go,
 //	          agents_summary.go)
+//	removed   an enclave removed retires its agents' cards at once, any untagged consented device of its sponsor's
+//	          writing them (§11.11, §20.5, AgentsClient.RetireEnclaveCards), since none of its incarnations can
 //	trust     an untainted run in the member's own agents' enclave reads as §20.7's (b): its message trusted
 //	          (AgentsClient.judgeWithEnclaves) and its card's, status's and summary's text trusted on IC-12's terms
 //	          (agentsTextTrusted), since that enclave's Harness keeps its runs' taint outside the agents' container
@@ -46,6 +48,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -204,6 +207,90 @@ func (self *AgentsClient) takeOverEnclaveCards(ctx context.Context, transfers ma
 		}
 	}
 	return taken, nil
+}
+
+// The standing cards of the enclave sidecarId is an incarnation of, each naming one of its incarnations, the person's
+// own left out; every card of the repo is read, past what a list shows. None where the member has no agents repo or the
+// network's agent_repos feature is off, since no card reads then. ErrAgentsNotWriter where sidecarId is no incarnation
+// of an enclave of this member's.
+func (self *AgentsClient) enclaveStandingCards(ctx context.Context, sidecarId Id) (*agentsPlace, []AgentName, error) {
+	place, err := self.place()
+	if errors.Is(err, ErrAgentReposOff) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	enclave, found := place.authority.EnclaveOf(sidecarId)
+	if !found || enclave.SponsorId != place.memberId {
+		return nil, nil, fmt.Errorf("%w: no incarnation of the member's own enclave", ErrAgentsNotWriter)
+	}
+	if place.agentsRepoId == (Id{}) {
+		return place, nil, nil
+	}
+	if place.agentsRepo == nil {
+		return nil, nil, ErrAgentsRepoAbsent
+	}
+	names, err := self.allCardNames(ctx, place)
+	if err != nil {
+		return nil, nil, err
+	}
+	standing := []AgentName{}
+	for _, name := range names {
+		read, err := self.readCard(ctx, place, name)
+		if errors.Is(err, ErrAgentCardWithheld) {
+			// no reader takes a card from this path
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if read.Card != nil && agentsEnclaveCard(place, enclave, read.Card) {
+			standing = append(standing, name)
+		}
+	}
+	return place, standing, nil
+}
+
+// Whether card is a standing one of an agent of enclave's, whichever incarnation holds it.
+func agentsEnclaveCard(place *agentsPlace, enclave *AgentsEnclave, card *AgentCard) bool {
+	if card.Person() || card.IsRetired() {
+		return false
+	}
+	holder, found := place.authority.EnclaveOf(card.SidecarId)
+	return found && holder.Same(enclave)
+}
+
+// Whether no card of the enclave sidecarId is an incarnation of stands.
+func (self *AgentsClient) EnclaveCardsRetired(ctx context.Context, sidecarId Id) (bool, error) {
+	_, standing, err := self.enclaveStandingCards(ctx, sidecarId)
+	return err == nil && len(standing) == 0, err
+}
+
+// Retires the cards of the enclave sidecarId was an incarnation of, once it is removed (§11.11, §20.5): the act of an
+// untagged consented device of its sponsor's, which readers take whether or not the card is idle. The caller holds that
+// the enclave is removed, its incarnation revoked: a card whose holder still stands may be written again.
+func (self *AgentsClient) RetireEnclaveCards(ctx context.Context, sidecarId Id) error {
+	place, standing, err := self.enclaveStandingCards(ctx, sidecarId)
+	if err != nil || len(standing) == 0 {
+		return err
+	}
+	if !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
+		return ErrAgentsNotWriter
+	}
+	enclave, _ := place.authority.EnclaveOf(sidecarId)
+	for _, name := range standing {
+		if _, err := self.retireAt(ctx, place, name, func(read *AgentCardRead) error {
+			if !agentsEnclaveCard(place, enclave, read.Card) {
+				// another agent took the name meanwhile
+				return fmt.Errorf("%w: %s", ErrAgentsNotWriter, name)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // A message version's verdict with the member's own enclave counted (§20.7's trust row (b), IC-12, CO-43, Q-HARN-10):

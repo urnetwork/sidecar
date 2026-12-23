@@ -30,8 +30,9 @@
 // wizard's memory alone (cloud_enclave_create.go): a create pending "admission" goes on in the next call. A world
 // without CloudWorldEnclaves has no enclave provider.
 //
-// A VM the wizard deletes alone, after a refusal, or with its stack, ends: its guest's boot is cancelled and its
-// Sidecar closed.
+// A VM the wizard deletes alone, after a refusal, or with its stack, or stops, ends: its guest's boot is cancelled and
+// its Sidecar closed. One it restarts ends too, and the stack's VM boots a new guest on its new boot values. An image
+// update's second VM boots a guest of its own beside the first's, whose data disk mounts only once the disk is on it.
 //
 // The network's `enclaves` feature (DESIGN-COMPUTE §16.6, QD-1672) must be one the process implements, or every log
 // refuses the admission. This build registers none, so a caller adds it under sidecar_testhooks
@@ -41,9 +42,11 @@
 package sidecartest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -84,6 +87,8 @@ const cloudWorldEnclaveTun = "ur-ur"
 type CloudWorldEnclaveVm struct {
 	Cloud   string
 	StackId sidecar.Id
+	// The VM's name at its cloud.
+	Name string
 	// The sidecar the guest drew and enrolled, zero before it enrolled.
 	SidecarId sidecar.Id
 	// Whether the guest's settings server took its bundle, its data disk was mounted and it joined.
@@ -96,10 +101,17 @@ type CloudWorldEnclaveVm struct {
 	BootErr error
 }
 
+// One VM of a stack.
+type cloudWorldVmKey struct {
+	stackId sidecar.Id
+	name    string
+}
+
 // One enclave VM's guest in the world.
 type cloudWorldEnclaveGuest struct {
 	cloud   string
 	stackId sidecar.Id
+	name    string
 	vm      *TestSidecar
 	cancel  context.CancelFunc
 	// closed once the guest enrolled and wrote its boot line, or its boot ended first
@@ -125,7 +137,7 @@ func (self *cloudWorldEnclaveGuest) view() *CloudWorldEnclaveVm {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	view := &CloudWorldEnclaveVm{
-		Cloud: self.cloud, StackId: self.stackId, SidecarId: self.sidecarId, Mounted: self.mounted, Joined: self.joined,
+		Cloud: self.cloud, StackId: self.stackId, Name: self.name, SidecarId: self.sidecarId, Mounted: self.mounted, Joined: self.joined,
 		Ended: self.ended, BootErr: self.bootErr,
 	}
 	if self.server != nil {
@@ -159,7 +171,7 @@ type cloudWorldEnclaveState struct {
 	settings   *CloudWorldEnclaves
 	provider   *sidecar.CloudEnclaveProvider
 	supportLog *cloudWorldSupportLog
-	guests     map[sidecar.Id]*cloudWorldEnclaveGuest
+	guests     map[cloudWorldVmKey]*cloudWorldEnclaveGuest
 }
 
 // The support log the device's enclave verifier writes to: each event's code, in order.
@@ -189,7 +201,7 @@ func (self *CloudWorld) startEnclaves(enclaves *CloudWorldEnclaves) {
 	if enclaves.Tee == nil || enclaves.Attest == nil || enclaves.Policy == nil {
 		self.t.Fatal("the world's enclaves need a TEE, an attestation verifier and a policy")
 	}
-	state := &cloudWorldEnclaveState{settings: enclaves, supportLog: &cloudWorldSupportLog{}, guests: map[sidecar.Id]*cloudWorldEnclaveGuest{}}
+	state := &cloudWorldEnclaveState{settings: enclaves, supportLog: &cloudWorldSupportLog{}, guests: map[cloudWorldVmKey]*cloudWorldEnclaveGuest{}}
 	device := self.Host.Sidecar.Sidecar()
 	verifier, err := sidecar.NewEnclaveVerifier(&sidecar.EnclaveVerifierArgs{
 		Attest: enclaves.Attest, Policy: enclaves.Policy, Clock: self.net.Clock(), SupportLog: state.supportLog,
@@ -242,29 +254,75 @@ func (self *CloudWorld) EnclaveOutcomes() []sidecar.SupportLogCode {
 	return self.enclaves.supportLog.events()
 }
 
-// The enclave VM of the stack as its guest left it, nil where none booted.
+// The enclave VM that has the stack's data disk as its guest left it, nil where none booted.
 func (self *CloudWorld) EnclaveVm(stackId sidecar.Id) *CloudWorldEnclaveVm {
-	if self.enclaves == nil {
-		return nil
-	}
-	self.stateLock.Lock()
-	guest := self.enclaves.guests[stackId]
-	self.stateLock.Unlock()
+	guest := self.enclaveDiskGuest(stackId)
 	if guest == nil {
 		return nil
 	}
 	return guest.view()
 }
 
-// Waits, giving up the baton, until the guest of the stack's enclave VM ended its boot, joined or failed, and answers
-// the VM as it left it; ctx's end stops the wait.
+// The guest of the VM that has the stack's data disk, or of the stack's one VM once the cloud deleted the stack.
+func (self *CloudWorld) enclaveDiskGuest(stackId sidecar.Id) *cloudWorldEnclaveGuest {
+	guests := self.enclaveGuests(stackId)
+	for _, guest := range guests {
+		if self.clouds[guest.cloud].DiskVm(stackId) == guest.name {
+			return guest
+		}
+	}
+	if 0 < len(guests) {
+		return guests[len(guests)-1]
+	}
+	return nil
+}
+
+// Every guest of the stack's VMs, by their names, which an image update's numbers order.
+func (self *CloudWorld) enclaveGuests(stackId sidecar.Id) []*cloudWorldEnclaveGuest {
+	guests := []*cloudWorldEnclaveGuest{}
+	if self.enclaves == nil {
+		return guests
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for key, guest := range self.enclaves.guests {
+		if key.stackId == stackId {
+			guests = append(guests, guest)
+		}
+	}
+	slices.SortFunc(guests, func(a *cloudWorldEnclaveGuest, b *cloudWorldEnclaveGuest) int {
+		return cmp.Or(cmp.Compare(len(a.name), len(b.name)), strings.Compare(a.name, b.name))
+	})
+	return guests
+}
+
+// Every enclave VM of the stack as its guest left it, the first and each an image update made after it.
+func (self *CloudWorld) EnclaveVms(stackId sidecar.Id) []*CloudWorldEnclaveVm {
+	views := []*CloudWorldEnclaveVm{}
+	for _, guest := range self.enclaveGuests(stackId) {
+		views = append(views, guest.view())
+	}
+	return views
+}
+
+// Whether the VM resources name booted a guest that runs.
+func (self *CloudWorld) enclaveVmBooted(resources *sidecar.CloudStackResources) bool {
+	if self.enclaves == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	guest := self.enclaves.guests[cloudWorldVmKey{stackId: resources.StackId, name: resources.Names["instance"]}]
+	self.stateLock.Unlock()
+	return guest != nil && !guest.view().Ended
+}
+
+// Waits, giving up the baton, until the guest of the enclave VM that has the stack's data disk ended its boot, joined or
+// failed, and answers the VM as it left it; ctx's end stops the wait.
 func (self *CloudWorld) AwaitEnclaveBoot(ctx context.Context, stackId sidecar.Id) (*CloudWorldEnclaveVm, error) {
 	if self.enclaves == nil {
 		return nil, errors.New("the world makes no enclave")
 	}
-	self.stateLock.Lock()
-	guest := self.enclaves.guests[stackId]
-	self.stateLock.Unlock()
+	guest := self.enclaveDiskGuest(stackId)
 	if guest == nil {
 		return nil, fmt.Errorf("no enclave VM of stack %s booted", stackId)
 	}
@@ -356,6 +414,7 @@ func (self *cloudWorldFirewall) List(ctx context.Context, family string, table s
 // where it ended before.
 func (self *CloudWorld) bootEnclaveVm(cloud string, stackId sidecar.Id) (*TestSidecar, error) {
 	fake := self.clouds[cloud]
+	key := cloudWorldVmKey{stackId: stackId, name: fake.NewestVm(stackId)}
 	self.stateLock.Lock()
 	self.vmCount += 1
 	name := fmt.Sprintf("vm%d", self.vmCount)
@@ -371,7 +430,9 @@ func (self *CloudWorld) bootEnclaveVm(cloud string, stackId sidecar.Id) (*TestSi
 		return nil, err
 	}
 	bootCtx, cancel := context.WithCancel(self.net.Context())
-	guest := &cloudWorldEnclaveGuest{cloud: cloud, stackId: stackId, vm: vm, cancel: cancel, enrolled: make(chan struct{}), done: make(chan struct{})}
+	guest := &cloudWorldEnclaveGuest{
+		cloud: cloud, stackId: stackId, name: key.name, vm: vm, cancel: cancel, enrolled: make(chan struct{}), done: make(chan struct{}),
+	}
 	var enrolledOnce sync.Once
 	markEnrolled := func() {
 		enrolledOnce.Do(func() { close(guest.enrolled) })
@@ -412,6 +473,9 @@ func (self *CloudWorld) bootEnclaveVm(cloud string, stackId sidecar.Id) (*TestSi
 			return nil
 		},
 		MountDataDisk: func(ctx context.Context, bootstrap *protocol.EnclaveBootstrap) error {
+			if fake.DiskVm(stackId) != key.name {
+				return errors.New("the VM has no data disk to mount")
+			}
 			guest.stateLock.Lock()
 			defer guest.stateLock.Unlock()
 			guest.mounted = true
@@ -434,13 +498,13 @@ func (self *CloudWorld) bootEnclaveVm(cloud string, stackId sidecar.Id) (*TestSi
 		return nil, err
 	}
 	self.stateLock.Lock()
-	if old := self.enclaves.guests[stackId]; old != nil {
+	if old := self.enclaves.guests[key]; old != nil {
 		self.stateLock.Unlock()
 		cancel()
 		vm.Close()
-		return nil, fmt.Errorf("stack %s's enclave VM booted already", stackId)
+		return nil, fmt.Errorf("stack %s's enclave VM %s booted already", stackId, key.name)
 	}
-	self.enclaves.guests[stackId] = guest
+	self.enclaves.guests[key] = guest
 	self.vms[stackId] = vm
 	self.stateLock.Unlock()
 	go func() {
@@ -562,20 +626,30 @@ func (self *CloudWorld) catchUpEnclaveVms() {
 	}
 }
 
-// Ends the enclave VM of the stack, where one booted.
-func (self *CloudWorld) endEnclaveVm(stackId sidecar.Id) {
+// Ends the enclave VM resources name, where one booted, or every one of the stack's where they name none.
+func (self *CloudWorld) endEnclaveVm(resources *sidecar.CloudStackResources) {
+	for _, guest := range self.enclaveGuests(resources.StackId) {
+		if name := resources.Names["instance"]; name != "" && name != guest.name {
+			continue
+		}
+		self.stateLock.Lock()
+		if self.vms[guest.stackId] == guest.vm {
+			delete(self.vms, guest.stackId)
+		}
+		self.stateLock.Unlock()
+		guest.end()
+	}
+}
+
+// Ends the enclave VM resources name and forgets it, so the same VM boots another guest.
+func (self *CloudWorld) dropEnclaveVm(resources *sidecar.CloudStackResources) {
 	if self.enclaves == nil {
 		return
 	}
+	self.endEnclaveVm(resources)
 	self.stateLock.Lock()
-	guest := self.enclaves.guests[stackId]
-	if guest != nil && self.vms[stackId] == guest.vm {
-		delete(self.vms, stackId)
-	}
-	self.stateLock.Unlock()
-	if guest != nil {
-		guest.end()
-	}
+	defer self.stateLock.Unlock()
+	delete(self.enclaves.guests, cloudWorldVmKey{stackId: resources.StackId, name: resources.Names["instance"]})
 }
 
 // Ends every enclave VM.
@@ -585,11 +659,11 @@ func (self *CloudWorld) endEnclaveVms() {
 	}
 	self.stateLock.Lock()
 	stackIds := []sidecar.Id{}
-	for stackId := range self.enclaves.guests {
-		stackIds = append(stackIds, stackId)
+	for key := range self.enclaves.guests {
+		stackIds = append(stackIds, key.stackId)
 	}
 	self.stateLock.Unlock()
 	for _, stackId := range stackIds {
-		self.endEnclaveVm(stackId)
+		self.endEnclaveVm(&sidecar.CloudStackResources{StackId: stackId})
 	}
 }
