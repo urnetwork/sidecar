@@ -1,6 +1,11 @@
 package sidecar
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 // The names the apps show, from canonical names, provider ids and names with an effort. A model of no known line keeps
 // its own name.
@@ -51,6 +56,30 @@ func TestInferModelShownNames(t *testing.T) {
 	} {
 		if actual := InferModelShownName(c.provider, c.name); actual != c.shown {
 			t.Errorf("%q of %q is shown as %q, not %q", c.name, c.provider, actual, c.shown)
+		}
+	}
+}
+
+// Every model of the recorded catalogs of the three sellers has a name of its maker's, the same from the seller's id and
+// from the canonical name, so a new line in a catalog that nobody gave a name shows here.
+func TestInferModelShownNamesOfTheCatalogs(t *testing.T) {
+	for _, seller := range []string{"chutes", "engy", "saygm"} {
+		data, err := os.ReadFile(filepath.Join("testdata", "infer", "names", seller+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		corpus := &testInferNameCorpus{}
+		if err := json.Unmarshal(data, corpus); err != nil || len(corpus.Ids) == 0 {
+			t.Fatalf("%s: %d ids, %v", seller, len(corpus.Ids), err)
+		}
+		for _, id := range corpus.Ids {
+			shown := InferModelShownName(corpus.Provider, id.Model)
+			if shown == id.Model && shown != "gpt-oss-20b" {
+				t.Errorf("%s: %q has no shown name", corpus.Provider, id.Model)
+			}
+			if ofId := InferModelShownName("", id.Id); ofId != shown {
+				t.Errorf("%s: %q is shown as %q and %q as %q", corpus.Provider, id.Id, ofId, id.Model, shown)
+			}
 		}
 	}
 }
