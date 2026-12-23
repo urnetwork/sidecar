@@ -47,6 +47,8 @@ type HarnessRemoteReply struct {
 	Reading      json.RawMessage           `json:"reading,omitempty"`
 	// What the managed host may run for one type of work, as its own picker shows it.
 	Picker *InferPicker `json:"picker,omitempty"`
+	// Where the person's request to manage another member's device stands.
+	Request *HarnessManagementRequest `json:"request,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -428,6 +430,8 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		return self.terminalCall(ctx, p)
 	case "register_key_preview", "register_key":
 		return self.deviceKey(ctx, p)
+	case HarnessRemoteRequestManage:
+		return self.requestManage(ctx, p)
 	case "list":
 		var fields map[string]json.RawMessage
 		if harnessRemoteBody(p.Body, &fields) && fields["expected_member_id"] != nil {

@@ -126,6 +126,54 @@ type enclaveContainerLinuxSystem struct {
 	// each Exec's leaf name
 	stateLock sync.Mutex
 	execCount uint64
+	// what makes the container's supervisor and the agents' commands, and what makes private commands, whose thread
+	// enters the container's network namespace for each
+	starter        enclaveContainerStarter
+	privateStarter enclaveContainerStarter
+}
+
+// A thread that cannot return from another network namespace, so it serves nothing else.
+var errEnclaveContainerThread = errors.New("the thread stays in the container's network namespace")
+
+// Makes the processes that end with the daemon (Pdeathsig) on one thread of its own. The kernel ties that end to the
+// thread that made a process, not to the daemon, and Go ends a thread whose goroutine ends while locked to it, as
+// enclavePrivateThread's does: made on any other thread, a running container or command could end with someone else's
+// work. The zero value is ready. Safe for concurrent use, one start at a time.
+type enclaveContainerStarter struct {
+	stateLock sync.Mutex
+	// nil before the first start, and once its thread was given up
+	starts chan func() bool
+}
+
+// Runs work, which makes one process, on the thread. A thread work could not bring back is given up with everything it
+// made, and the next start takes a new one.
+func (self *enclaveContainerStarter) start(work func() error) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.starts == nil {
+		self.starts = make(chan func() bool)
+		go func(starts <-chan func() bool) {
+			// never unlocked: no other goroutine gets this thread
+			runtime.LockOSThread()
+			for start := range starts {
+				if !start() {
+					return
+				}
+			}
+		}(self.starts)
+	}
+	var err error
+	done := make(chan struct{})
+	self.starts <- func() bool {
+		defer close(done)
+		err = work()
+		return !errors.Is(err, errEnclaveContainerThread)
+	}
+	<-done
+	if errors.Is(err, errEnclaveContainerThread) {
+		self.starts = nil
+	}
+	return err
 }
 
 // The system, its own PID namespace depth read now.
@@ -325,6 +373,30 @@ func (self *enclaveContainerLinuxProcess) Kill() error {
 	return errors.Join(errs...)
 }
 
+// Makes a leaf beneath cgroupPath and has process start in it. The answer closes the leaf's descriptor, once the process
+// has started or failed to; process owns the leaf itself from here.
+func (self *enclaveContainerLinuxSystem) execLeaf(cgroupPath string, process *enclaveContainerLinuxProcess) (func(), error) {
+	leaf := func() string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.execCount += 1
+		return filepath.Join(cgroupPath, "exec-"+strconv.FormatUint(self.execCount, 10))
+	}()
+	if err := os.Mkdir(leaf, 0o755); err != nil {
+		return nil, err
+	}
+	cgroup, err := unix.Open(leaf, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		os.Remove(leaf)
+		return nil, err
+	}
+	process.cmd.SysProcAttr.UseCgroupFD = true
+	process.cmd.SysProcAttr.CgroupFD = cgroup
+	process.cgroupPath = leaf
+	process.cgroupLeaf = true
+	return func() { unix.Close(cgroup) }, nil
+}
+
 // Starts command with its own process group, a parent-death kill and, for a leaf, in a cgroup of its own.
 func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
 	if err := ctx.Err(); err != nil {
@@ -351,30 +423,16 @@ func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *Encla
 	}
 	process := &enclaveContainerLinuxProcess{cmd: cmd, cgroupPath: command.CgroupPath}
 	if command.CgroupLeaf && command.CgroupPath != "" {
-		leaf := func() string {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.execCount += 1
-			return filepath.Join(command.CgroupPath, "exec-"+strconv.FormatUint(self.execCount, 10))
-		}()
-		if err := os.Mkdir(leaf, 0o755); err != nil {
-			return nil, err
-		}
-		cgroup, err := unix.Open(leaf, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		closeLeaf, err := self.execLeaf(command.CgroupPath, process)
 		if err != nil {
-			os.Remove(leaf)
 			return nil, err
 		}
-		defer unix.Close(cgroup)
-		cmd.SysProcAttr.UseCgroupFD = true
-		cmd.SysProcAttr.CgroupFD = cgroup
-		process.cgroupPath = leaf
-		process.cgroupLeaf = true
+		defer closeLeaf()
 	}
 	// Check again after preparing the leaf. Once started, the caller owns the process.
 	err := ctx.Err()
 	if err == nil {
-		err = cmd.Start()
+		err = self.starter.start(cmd.Start)
 	}
 	if err != nil {
 		if process.cgroupLeaf {
@@ -445,6 +503,20 @@ func (self *enclaveContainerLinuxSystem) PrepareExecCgroup(plan *EnclaveContaine
 	return nil
 }
 
+// The kernel's own count of the Exec cgroup and every cgroup beneath it: cgroup.events' populated line.
+func (self *enclaveContainerLinuxSystem) ExecIdle(plan *EnclaveContainerPlan) (bool, error) {
+	events, err := os.ReadFile(filepath.Join(plan.ExecCgroupPath, "cgroup.events"))
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.Lines(string(events)) {
+		if populated, ok := strings.CutPrefix(strings.TrimSpace(line), "populated "); ok {
+			return populated == "0", nil
+		}
+	}
+	return false, fmt.Errorf("%w: a cgroup with no populated line", ErrEnclaveContainerState)
+}
+
 // Writes one kernel setting of the calling thread's network namespace.
 func enclaveContainerWriteSysctl(name string, value string) error {
 	return os.WriteFile(filepath.Join("/proc/sys", filepath.FromSlash(name)), []byte(value), 0)
@@ -513,35 +585,36 @@ func enclaveContainerInNetns(leaderPid int, work func() error) error {
 	errs := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
-		own, err := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
-		if err != nil {
+		err := enclaveContainerThreadInNetns(leaderPid, work)
+		if !errors.Is(err, errEnclaveContainerThread) {
 			runtime.UnlockOSThread()
-			errs <- err
-			return
 		}
-		defer unix.Close(own)
-		target, err := unix.Open("/proc/"+strconv.Itoa(leaderPid)+"/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
-		if err != nil {
-			runtime.UnlockOSThread()
-			errs <- err
-			return
-		}
-		defer unix.Close(target)
-		if err := unix.Setns(target, unix.CLONE_NEWNET); err != nil {
-			runtime.UnlockOSThread()
-			errs <- err
-			return
-		}
-		workErr := work()
-		if err := unix.Setns(own, unix.CLONE_NEWNET); err != nil {
-			// still locked: the thread ends with this goroutine
-			errs <- errors.Join(workErr, err)
-			return
-		}
-		runtime.UnlockOSThread()
-		errs <- workErr
+		errs <- err
 	}()
 	return <-errs
+}
+
+// enclaveContainerInNetns on the calling thread, which its goroutine holds. errEnclaveContainerThread says that it
+// could not return, whatever work did.
+func enclaveContainerThreadInNetns(leaderPid int, work func() error) error {
+	own, err := unix.Open("/proc/thread-self/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(own)
+	target, err := unix.Open("/proc/"+strconv.Itoa(leaderPid)+"/ns/net", unix.O_RDONLY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(target)
+	if err := unix.Setns(target, unix.CLONE_NEWNET); err != nil {
+		return err
+	}
+	workErr := work()
+	if err := unix.Setns(own, unix.CLONE_NEWNET); err != nil {
+		return errors.Join(workErr, errEnclaveContainerThread, err)
+	}
+	return workErr
 }
 
 // Opens /proc/<first process>/root, O_PATH.
@@ -584,6 +657,20 @@ func (self *enclaveContainerLinuxSystem) Listen(leaderPid int, network string, a
 		return nil, err
 	}
 	return listener, nil
+}
+
+// See EnclaveContainerPacketSystem.
+func (self *enclaveContainerLinuxSystem) ListenPacket(leaderPid int, network string, address string) (net.PacketConn, error) {
+	var conn net.PacketConn
+	err := enclaveContainerInNetns(leaderPid, func() error {
+		var err error
+		conn, err = net.ListenPacket(network, address)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
 }
 
 // A namespace's identity, by the device and inode of its /proc file.

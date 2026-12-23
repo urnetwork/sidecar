@@ -1,0 +1,251 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// What the device that got an import does for it between its person's visits (§43.7). Its enclave says how long it has
+// been idle; this device alone may stop it, start it or restore it:
+//
+//	idle       an import with no turn and nobody attached for its idle stop is stopped, its person's own standing choice,
+//	           which their Get approved
+//	started    an import whose enclave runs with nothing in it yet, because a keeper, another device or a run its person
+//	           said yes to started it, gets its snapshot back, as a wake on this device does
+//	linked     an import whose link to this device ended, as this device restarts, gets a new one, without which it
+//	           starts no turn
+//	ended      an import whose harness ended by itself is stopped, and its page says so, with Retry
+//
+// While this device is off none of it happens: an enclave no turn can start in runs until this device is back or its
+// person stops it. The broker is never told whether an import is idle.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+)
+
+const programImportKeeperComponent = "program-import-keeper"
+
+// The bounds of the keeper.
+type ProgramImportKeeperSettings struct {
+	// The pause between two passes over this device's imports, so an idle stop comes at most this much late.
+	CheckInterval time.Duration
+	// The most one import's checks take beside a restore, which has a bound of its own.
+	CheckTimeout time.Duration
+}
+
+// The defaults: a minute, small beside the least idle stop, five.
+func DefaultProgramImportKeeperSettings() *ProgramImportKeeperSettings {
+	return &ProgramImportKeeperSettings{CheckInterval: time.Minute, CheckTimeout: time.Minute}
+}
+
+// One per Sidecar. It runs only on a device that can launch enclaves.
+type programImportKeeper struct {
+	device   *Sidecar
+	settings ProgramImportKeeperSettings
+	ctx      context.Context
+	cancel   context.CancelFunc
+	running  sync.WaitGroup
+}
+
+func init() {
+	registerComputeComponent(programImportKeeperComponent, newProgramImportKeeper, (*programImportKeeper).close)
+}
+
+func newProgramImportKeeper(device *Sidecar) (*programImportKeeper, error) {
+	self := &programImportKeeper{device: device, settings: *DefaultProgramImportKeeperSettings()}
+	self.ctx, self.cancel = context.WithCancel(device.ctx)
+	if settings := device.settings; settings != nil && settings.Enclave != nil && settings.Enclave.Client != nil && settings.Enclave.Client.Provision != nil {
+		self.running.Go(self.run)
+	}
+	return self, nil
+}
+
+func (self *programImportKeeper) close() {
+	self.cancel()
+	self.running.Wait()
+}
+
+func (self *programImportKeeper) run() {
+	for {
+		select {
+		case <-self.device.clock.After(self.settings.CheckInterval):
+		case <-self.ctx.Done():
+			return
+		}
+		if err := self.pass(self.ctx); err != nil && self.ctx.Err() == nil && self.device.log != nil {
+			self.device.log.Infof("[import] an import was not looked after: %v", err)
+		}
+	}
+}
+
+// Whether this device ever reserved an import's enclave, so one without imports reads nothing else.
+func (self *programImportKeeper) any() bool {
+	local := self.device.LocalStore()
+	if local == nil {
+		return false
+	}
+	store, err := local.Directory(programImportRoomsDirectory, programImportRoomsDirectory)
+	if err != nil {
+		return false
+	}
+	entries, err := store.List("")
+	return err == nil && 0 < len(entries)
+}
+
+// Looks after each installed import of this device once. One that cannot be read now waits for the next pass.
+func (self *programImportKeeper) pass(ctx context.Context) error {
+	if !self.any() {
+		return nil
+	}
+	settings, err := self.device.ProgramPacks()
+	if err != nil {
+		// not enrolled as one that hosts imports, or not yet
+		return nil
+	}
+	owner, ok := settings.ImportHost.(*programImportOwner)
+	if !ok || owner.provider == nil {
+		return nil
+	}
+	items, err := owner.ListImports(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, item := range items {
+		if item.installedEntryId == (Id{}) {
+			// installed by another device, which looks after it
+			continue
+		}
+		failures = append(failures, owner.keepImport(ctx, item, self.settings.CheckTimeout))
+	}
+	return errors.Join(failures...)
+}
+
+// One import's turn of a pass.
+func (self *programImportOwner) keepImport(ctx context.Context, receipt *ProgramImportProgress, timeout time.Duration) error {
+	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	state, facts, err := self.keptState(checkCtx, receipt)
+	if err != nil || state == nil {
+		return err
+	}
+	observed := facts.observation
+	switch {
+	case state.binding.Phase == "waking" && observed.fresh:
+		return self.resumeImport(ctx, state.binding)
+	case state.binding.Phase == "failed" && state.canStop:
+		self.live.refuseStart(state.binding, state.binding.Incarnation, observed.failure)
+		return self.stopImport(checkCtx, state.binding)
+	case state.binding.Phase != "ready" && state.binding.Phase != "running":
+		return nil
+	}
+	if !observed.bound {
+		if err := self.linkImport(checkCtx, receipt.Reference); err != nil {
+			return err
+		}
+	}
+	if !observed.idleFor(receipt.Reference) {
+		return nil
+	}
+	return self.stopIdleImport(checkCtx, state.binding)
+}
+
+// An installed import's state as this device's own controls see it, nil where another change of an import is under way.
+func (self *programImportOwner) keptState(ctx context.Context, receipt *ProgramImportProgress) (*programImportState, *programImportFacts, error) {
+	facts, err := self.importFacts(ctx, receipt, self.importClock().Now().UTC().Format("2006-01"))
+	if err != nil {
+		return nil, nil, err
+	}
+	state, err := facts.state(receipt)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := self.live.attach(state); err != nil {
+		return nil, nil, err
+	}
+	return state, facts, ctx.Err()
+}
+
+// Whether its enclave says it has been idle for its idle stop. One that says nothing of it is never idle.
+func (self *programImportObservation) idleFor(reference *ProgramImportReference) bool {
+	return self.idle != nil && 0 < reference.Fields.IdleStop && time.Duration(reference.Fields.IdleStop)*time.Minute <= *self.idle
+}
+
+// Stops an import that is idle still once no turn can start any more.
+func (self *programImportOwner) stopIdleImport(ctx context.Context, b programImportBinding) error {
+	return self.stopImportWhile(ctx, b, func(receipt *ProgramImportProgress) bool {
+		facts, err := self.importFacts(ctx, receipt, self.importClock().Now().UTC().Format("2006-01"))
+		return err == nil && facts.target.Incarnation == b.Incarnation && facts.observation.idleFor(receipt.Reference)
+	})
+}
+
+// Puts an import back into an enclave that something else than this device's own wake started.
+func (self *programImportOwner) resumeImport(ctx context.Context, b programImportBinding) error {
+	if !self.live.mutation.TryLock() {
+		return nil
+	}
+	defer self.live.mutation.Unlock()
+	facts, receipt, err := self.currentControl(ctx, b)
+	if err != nil {
+		return err
+	}
+	if !facts.observation.fresh {
+		return nil
+	}
+	return self.restoreStarted(ctx, b, facts.lifecycle, receipt, facts.target)
+}
+
+// Binds a ready import's runtime to this process again.
+func (self *programImportOwner) linkImport(ctx context.Context, reference *ProgramImportReference) error {
+	if !self.live.mutation.TryLock() {
+		return nil
+	}
+	defer self.live.mutation.Unlock()
+	return self.bindImportRuntime(ctx, reference)
+}
+
+// The person's own message to a stopped import, or their Start on its page: its next incarnation, on the same shape and
+// provider, with no approval (§16.3). Where the plan's enclaves all run, the answer names the import that has been idle
+// the longest, empty for none, beside the refusal.
+func (self *programImportOwner) wakeImport(ctx context.Context, b programImportBinding) (string, error) {
+	err := func() error {
+		if !self.live.mutation.TryLock() {
+			return ErrProgramImportChanged
+		}
+		defer self.live.mutation.Unlock()
+		facts, receipt, err := self.currentControl(ctx, b)
+		if err != nil {
+			return err
+		}
+		if b.Phase != "stopped" {
+			return ErrProgramImportChanged
+		}
+		return self.startImport(ctx, b, facts, receipt, &programImportWake{person: true})
+	}()
+	var limit *EnclaveLimitError
+	if errors.As(err, &limit) && limit.Reason == EnclaveLimitReasonEnclaves {
+		return self.oldestIdleImport(ctx), err
+	}
+	return "", err
+}
+
+// The name of the running import that has been idle the longest, empty where every one that runs has a turn.
+func (self *programImportOwner) oldestIdleImport(ctx context.Context) string {
+	items, err := self.ListImports(ctx)
+	if err != nil {
+		return ""
+	}
+	oldest, name := time.Duration(0), ""
+	for _, item := range items {
+		if item.installedEntryId == (Id{}) {
+			continue
+		}
+		state, facts, err := self.keptState(ctx, item)
+		if err != nil || state.binding.Phase != "ready" || !state.canStop || facts.observation.idle == nil {
+			continue
+		}
+		if idle := *facts.observation.idle; name == "" || oldest < idle {
+			oldest, name = idle, item.Reference.Name
+		}
+	}
+	return name
+}

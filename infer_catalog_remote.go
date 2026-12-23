@@ -215,6 +215,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 	var amplifiers InferAmplifiers
 	var family string
 	var measuredCache []InferBenchCache
+	var probe *HarnessProbe
 	switch entry.Kind {
 	case InferCatalogKindTee:
 		provider := policy.Provider(entry.Provider)
@@ -257,6 +258,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		amplifiers = policyModel.Amplifiers
 		family = policyModel.Family
 		measuredCache = policyModel.BenchCache
+		probe = policyModel.Probe
 	case InferCatalogKindDirect:
 		direct := policy.DirectProvider(entry.Provider)
 		if direct == nil || policy.Provider(entry.Provider) != nil {
@@ -289,6 +291,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		amplifiers = policyModel.Amplifiers
 		family = policyModel.Family
 		measuredCache = policyModel.BenchCache
+		probe = policyModel.Probe
 		entry.Remote.Profiles = nil
 		entry.Remote.ServingCodeUnmeasured = false
 	}
@@ -307,6 +310,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		entry.Amplifiers = amplifiers
 		entry.Family = family
 		entry.BenchCache = slices.Clone(measuredCache)
+		entry.Probe = probe.clone()
 		entry.policyModel = &inferCatalogPolicyModel{
 			policy:          policy,
 			family:          family,
@@ -319,6 +323,7 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 			providerEffort:  providerEffort, harnessSettings: controls.clone(), defaultEffort: entry.DefaultEffort, harnessStrength: entry.HarnessStrength, frontier: frontier, measured: measured, measuredOn: measuredOn,
 			amplifiers: entry.Amplifiers,
 			benchCache: slices.Clone(measuredCache),
+			probe:      probe.clone(),
 		}
 	}
 	return entry

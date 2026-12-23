@@ -172,12 +172,12 @@ func TestThreadContainerFinishMergesTheBranch(t *testing.T) {
 	repository, _, _, _ := gitWorldClone(t, world.world, world.person, "main", "")
 	commit, err := repository.Objects().ReadCommit(t.Context(), *evidence.Commit)
 	if err != nil || len(commit.ParentOids) != 2 || commit.ParentOids[0].String() != step.Base || commit.ParentOids[1].String() != step.Tip ||
-		!strings.Contains(string(commit.Committer), world.person.ClientId.String()) {
+		commit.Commit == nil || !strings.Contains(string(commit.Commit.Committer), world.person.ClientId.String()) {
 		t.Errorf("the merge %+v, %v", commit, err)
 	}
 	branch, _, _, _ := gitWorldClone(t, world.world, world.person, "fix-cache", "")
 	tip, err := branch.Objects().ReadCommit(t.Context(), *filed.Version.Thread.Where.Oid)
-	if err != nil || !strings.Contains(string(tip.Committer), world.enclave.ClientId.String()) {
+	if err != nil || tip.Commit == nil || !strings.Contains(string(tip.Commit.Committer), world.enclave.ClientId.String()) {
 		t.Errorf("the pushed branch's commit %+v, %v", tip, err)
 	}
 	if again := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache"); again != nil {
@@ -190,6 +190,12 @@ func TestThreadContainerFinishMergesTheBranch(t *testing.T) {
 	gitStock(t, world.work, "update-ref", "refs/remotes/origin/main", step.Base)
 	if again := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache"); again == nil || !again.KeptFinished || again.Opened || again.Version.Thread.Id != filed.Version.Thread.Id {
 		t.Errorf("the finished branch was filed again: %+v", again)
+	}
+	world.write(t, "cache.json", "{\"fixed\":\"again\"}\n")
+	world.git(t, "add", "cache.json")
+	world.git(t, "commit", "-m", "one more fix")
+	if next := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache"); next == nil || !next.Opened {
+		t.Errorf("new work on the finished branch was not filed: %+v", next)
 	}
 }
 

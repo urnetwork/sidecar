@@ -170,6 +170,48 @@ func TestLocalEvsRunsTheTurnOnPassOnceItsPurgeIsOn(t *testing.T) {
 	}
 }
 
+// The person who holds a store turns its purge on while it is open, and the pass that deletes what observing kept runs
+// at once, not at the store's next open.
+func TestLocalEvsRunsTheTurnOnPassAsItsPurgeTurnsOn(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	fake := sidecartest.NewFakeHost(t.Context(), clock, sidecartest.NewFaultQueue(), nil, nil)
+	sidecartest.RegisterEvsTwins(fake.Redis)
+	host := fake.ServiceHost()
+	gates := sidecar.NewStorageGates(testId("network"), nil)
+	host.Gates = gates
+	var err error
+	host.Budget, err = NewLocalWriteOrder(clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(t.Context(), host, nil, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+	if _, err := fake.Tasks.RunDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if count := fake.Tasks.RunCount(EvsSweepTaskName); count != 0 {
+		t.Fatalf("a store that observes ran %d turn-on passes", count)
+	}
+	if gates.SetFormat2(sidecar.StorageFormat2{On: true}) {
+		t.Fatal("format 2 alone turned the purge on")
+	}
+	if !gates.SetFormat2(sidecar.StorageFormat2{On: true, Purge: true}) {
+		t.Fatal("the purge did not turn on")
+	}
+	if err := evs.PurgeTurnedOn(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fake.Tasks.RunDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if fake.Tasks.RunCount(EvsSweepTaskName) == 0 {
+		t.Fatal("the turn-on pass did not run")
+	}
+}
+
 // A device whose clock no time daemon keeps, or that stepped, still takes pushes: ClockCheck is unsure there, and the
 // request view is not (storage_clock.go).
 func TestHeldStoreTakesAPushWhileItsDeletionClockIsUnsure(t *testing.T) {
