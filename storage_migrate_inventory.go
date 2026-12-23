@@ -30,6 +30,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -176,8 +177,12 @@ func storageMigrateListObjects(ctx context.Context, client *EvsClient, repoId Id
 				return err
 			}
 		}
-		if reply.GetAfter() == "" || reply.GetAfter() == after {
+		if reply.GetAfter() == "" {
 			return nil
+		}
+		if reply.GetAfter() <= after {
+			// never read as the list's end: a copy would leave the rest behind and free it
+			return fmt.Errorf("%w: the store's list of the repo does not go on", ErrStorageMigrateMismatch)
 		}
 		after = reply.GetAfter()
 	}

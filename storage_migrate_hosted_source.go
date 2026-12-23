@@ -104,6 +104,9 @@ func (self *storageHostedSource) List(ctx context.Context, keyPrefix string, aft
 		last = object.Key
 		objects = append(objects, object)
 	}
+	if page.GetAfter() != "" && (page.GetAfter() != last || len(objects) == 0) {
+		return nil, "", false, fmt.Errorf("%w: the source's list does not go on", ErrStorageMigrateMismatch)
+	}
 	return objects, page.GetAfter(), page.GetAfter() != "", nil
 }
 
