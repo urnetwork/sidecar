@@ -407,6 +407,9 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 			status.Reason = fmt.Sprintf("%s; joining: the log applied rows-only to %d waits for the config repo's key and a full re-read",
 				status.Reason, unconfirmed.GetVersion())
 		}
+		if err := self.client.FollowError(); err != nil && status.State == SidecarConfigFollowerCatchingUp {
+			status.Reason = fmt.Sprintf("%s; the last read did not end: %v", status.Reason, err)
+		}
 	}
 	return status
 }
@@ -993,6 +996,10 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 	projection := &sidecarConfigFollowerProjection{
 		follower: self, source: ref, genesisChain: genesisChain, kept: kept, scratch: store,
 	}
+	if anchor.Source != SidecarAnchorStoreJoin {
+		// a joined store's log keeps the one directory its Genesis names, whatever store it moves to
+		projection.directory = directory
+	}
 	clientArgs := &ConfigClientArgs{
 		SupportLog:   self.sidecar.settings.SupportLog,
 		NetworkId:    networkId,
@@ -1031,6 +1038,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		// join alone (QD-817)
 		clientArgs.Joiner = joiner
 	}
+	clientArgs.HeldRepoKey = self.sidecar.GkmHeldKey
 	client, err := NewConfigClient(self.ctx, clientArgs)
 	if err != nil {
 		return nil, err
@@ -1059,7 +1067,9 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			// block whose signer no longer stands is signed again there
 			BridgeBlock: self.sidecar.withBridgeBlock,
 		}
-		if judge := client.logSettings.BridgeBodyJudge; judge != nil {
+		// a writer folds the bridge ledger where the readers of its heads check that fold, which the follower's own judge
+		// does not (BridgeBodyJudge.ReadHead); until then the rules stay above the fold (ConfigWriter.bridgeFold)
+		if judge := client.logSettings.BridgeBodyJudge; judge != nil && judge.ReadHead != nil {
 			args.BridgeFold = judge.Fold
 		}
 		if generalWriter {
@@ -1344,6 +1354,8 @@ type sidecarConfigFollowerProjection struct {
 
 	stateLock sync.Mutex
 	source    StorageStoreRef
+	// the authlog/ directory the client keeps the log in, "" for one no change of store moves
+	directory string
 }
 
 // The selected holder whose Genesis the projection reader has accepted.
@@ -1402,7 +1414,41 @@ func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context)
 	self.stateLock.Lock()
 	self.source = ref
 	self.stateLock.Unlock()
+	if !sameStore {
+		self.keepLogOf(ref)
+	}
 	return client, handle, nil
+}
+
+// Has the client keep the log where a restart on ref's store reads it, since the same log went on there: with the old
+// store's copy alone the device would start again with no pin of its own to hold what it is served to.
+func (self *sidecarConfigFollowerProjection) keepLogOf(ref StorageStoreRef) {
+	directory := sidecarAuthlogDirectoryFor(ref.Mode, self.genesisChain)
+	moves := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.directory != "" && self.directory != directory
+	}()
+	if !moves {
+		return
+	}
+	store, err := self.follower.sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
+	if err != nil {
+		self.follower.log.Warningf("[config]the log is not kept beside the store it moved to: %v", err)
+		return
+	}
+	client := func() *ConfigClient {
+		self.follower.stateLock.Lock()
+		defer self.follower.stateLock.Unlock()
+		return self.follower.client
+	}()
+	if client == nil {
+		return
+	}
+	client.keepIn(store)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.directory = directory
 }
 
 // Reads the Genesis digest directly when supported, falling back to the first projection page.

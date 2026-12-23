@@ -34,7 +34,7 @@ func (self *ProgramStore) CheckChildPromptForTest(ctx context.Context, programId
 }
 
 // Opens run as a device that starts its remote child does, writing its next entry after each view and before the bodies
-// that view named are read. Answers how many bodies each view named, and whether the run is bound to program and agent.
+// that view named are read, and after another reader's sync that stopped halfway. Answers how many bodies each view named, and whether the run is bound to program and agent.
 func (self *ProgramStore) OpenProgramRunWhileItWritesForTest(ctx context.Context, runId, programId, agentId Id, writes []func()) ([]int, bool, error) {
 	vaultId, err := self.readableVault()
 	if err != nil {
@@ -44,6 +44,11 @@ func (self *ProgramStore) OpenProgramRunWhileItWritesForTest(ctx context.Context
 	if err := reader.Sync(ctx, vaultId); err != nil {
 		return nil, false, err
 	}
+	func() {
+		reader.stateLock.Lock()
+		defer reader.stateLock.Unlock()
+		reader.logs[vaultId].complete = false
+	}()
 	var binding *programRunBinding
 	counts := []int{}
 	err = self.viewFetched(ctx, vaultId, func(deferred map[[sha256.Size]byte]bool) error {

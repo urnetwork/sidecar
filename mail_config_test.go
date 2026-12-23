@@ -387,8 +387,23 @@ type mailConfigTestGate struct {
 	actions   []*SidecarAction
 	runCount  int
 	pending   bool
-	refusal   error
-	standing  bool
+	// Whether the person has answered yes in the request's log, which the gate reads as its status is asked alone.
+	answered bool
+	refusal  error
+	standing bool
+}
+
+// Where a held action's request stands, its log asked first.
+func (self *mailConfigTestGate) ApprovalStatus(ctx context.Context, approvalId Id) (*ApprovalStatus, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.answered {
+		self.pending = false
+	}
+	if self.pending {
+		return &ApprovalStatus{ApprovalId: approvalId, State: ApprovalStatusPending}, nil
+	}
+	return &ApprovalStatus{ApprovalId: approvalId, State: ApprovalStatusApproved}, nil
 }
 
 func newMailConfigTestGate() *mailConfigTestGate {

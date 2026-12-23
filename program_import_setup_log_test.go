@@ -193,6 +193,33 @@ func TestProgramImportSetupFailedPage(t *testing.T) {
 	}
 }
 
+// A setup whose four phases passed is not an installed import before its signed record is written, so its page stays at the
+// last of them and never says ready.
+func TestProgramImportSetupUnrecorded(t *testing.T) {
+	host := newImportSetupFixture(t)
+	program, _ := testProgramImportDefinition(t)
+	progress := &ProgramImportProgress{track: &programImportSetupTrack{}}
+	ended := host.owner.followImportSetup(program.Import, ProgramImportOffer{}, progress.track, false)
+	for _, phase := range []string{"fetch", "setup", "install", "snapshot", "ready"} {
+		progress.enter(phase)
+		want := phase
+		if phase == "ready" {
+			want = "snapshot"
+		}
+		views, err := host.owner.setupViews(program.Import.Name)
+		if err != nil || len(views) != 1 {
+			t.Fatal(views, err)
+		}
+		if row, err := views[0].row(); err != nil || row.Phase != want || row.Live.SetupStep != want {
+			t.Fatalf("in phase %s the page reads %+v, %v", phase, row, err)
+		}
+	}
+	ended(t.Context(), progress, errors.New("the record was refused"))
+	if views, err := host.owner.setupViews(program.Import.Name); err != nil || len(views) != 1 || views[0].phase != "failed" || views[0].failure != "install" {
+		t.Fatal(views, err)
+	}
+}
+
 // The kept setups are this person's on this device, the newest ones, and not for ever.
 func TestProgramImportSetupRecords(t *testing.T) {
 	host := newImportSetupFixture(t)

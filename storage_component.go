@@ -239,8 +239,9 @@ func (self *storageComponent) limitsAnswered() {
 		grace.Check()
 	}
 	if open {
-		if err := self.sidecar.followStoreUpgrade(context.Background()); err != nil {
-			self.sidecar.log.Warningf("[storage]the store's move was not followed: %s", err)
+		if _, silentFor := self.sidecar.silentStoreBeforeUpgrade(); silentFor != nil {
+			// the pass below looks whether another device's store moved up
+			self.sidecar.startStorageJoin()
 		}
 		if err := self.sidecar.handBackHostedLog(context.Background()); err != nil {
 			self.sidecar.log.Warningf("[storage]the hosted log was not handed back: %s", err)
@@ -349,6 +350,19 @@ func (self *storageComponent) reconcile() {
 	// Restore the island's evs/store listing and resume any unacknowledged hand-offs. A registration that cannot
 	// be made yet is tried at the next reconcile.
 	self.sidecar.islandPairings().syncListen()
+}
+
+// The island's log stands, which names the devices this one is paired with. A start opens the store before that, reads
+// no pairing and lists nothing, and the next limits answer is a refresh interval away: until then a peer that unpaired
+// this device while its app was closed could not tell it, and its app would show it paired. The listing asks the
+// platform, so it is made off the follower's goroutine.
+func (self *storageComponent) followerStanding() {
+	self.stateLock.Lock()
+	open := !self.closed && self.networkId != nil && self.service != nil
+	self.stateLock.Unlock()
+	if open {
+		go self.sidecar.islandPairings().syncListen()
+	}
 }
 
 // Sets D-PROTO-25's restricted sessions by the mode: on for Community's island and network modes, off for hosted,

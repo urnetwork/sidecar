@@ -276,6 +276,10 @@ type ConfigClientArgs struct {
 	// whether the keychain holds a generation of the config repo the genesis names, and handed each state of the
 	// rows-only pass while it does not. Nil runs the full pass alone, as a device whose keys are held does.
 	Joiner GkmConfigJoiner
+	// The key of a generation of the config repo as this device's keychain holds it, nil for one it lacks, never waiting
+	// on a key client: what judges the approval of each sealed bridge rule where its entry lands (DESIGN-DETAILS
+	// 12.2.3), and again once a key it lacked arrives. Nil judges none, and a rule a person approved then stays pending.
+	HeldRepoKey func(repoId Id, generation uint64) *EvsRepoKey
 	// Raises head_alarm. Nil drops it.
 	Emit SidecarEventFunction
 	// HeadStopState.ReportFork, which stops sealing in shared groups (§6.4). Nil for none.
@@ -335,6 +339,10 @@ type ConfigClient struct {
 	stateLock sync.Mutex
 	// the newest pin this device held, persisted: no restart lands below it
 	floor *bridge.AuthPin
+	// the authlog/ the next follow keeps the log in from then on, nil for none (keepIn)
+	nextStore SidecarStore
+	// what stopped the last follow, nil once one ends well
+	followErr error
 	// the newest position a team hint named
 	hinted uint64
 	// hinted as it stood when the follow under way last read api (readProjection), set by the follower: what
@@ -463,6 +471,11 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 			}
 			return nil
 		}, api)
+		self.logSettings = &copied
+	}
+	if args.HeldRepoKey != nil && self.logSettings.BridgeBodyJudge == nil {
+		copied := *self.logSettings
+		copied.BridgeBodyJudge = &BridgeBodyJudge{RepoKeyAt: self.heldConfigKey}
 		self.logSettings = &copied
 	}
 	if err := self.restoreFromStore(); err != nil {
@@ -660,7 +673,9 @@ func (self *ConfigClient) waitApplied(ctx context.Context, n uint64) (*ConfigSta
 func (self *ConfigClient) CatchUp(ctx context.Context) error {
 	followCtx, cancel := context.WithTimeout(ctx, self.settings.FollowTimeout)
 	defer cancel()
-	return self.follow(followCtx)
+	err := self.follow(followCtx)
+	self.noteFollowed(err)
+	return err
 }
 
 // A team hint (§6.8's push, topic team): its version is a log position, which a follow fetches through. A resync
@@ -734,6 +749,7 @@ func (self *ConfigClient) run() {
 		if self.ctx.Err() != nil {
 			return
 		}
+		self.noteFollowed(err)
 		wait := self.settings.FollowInterval
 		if err != nil {
 			if self.log.V(1).Enabled() {
@@ -751,6 +767,45 @@ func (self *ConfigClient) run() {
 		case <-self.clock.After(wait):
 		case <-self.takeConfigKeyWait():
 		}
+	}
+}
+
+// Keeps what the last follow ended with (FollowError).
+func (self *ConfigClient) noteFollowed(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.followErr = err
+}
+
+// What stopped the last follow, nil where it ended well or none has ended yet.
+func (self *ConfigClient) FollowError() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.followErr
+}
+
+// Keeps the log in store from the next follow on, which it asks for: the store this device uses changed and its log
+// went on, so a restart there starts from this device's own pin and never from nothing.
+func (self *ConfigClient) keepIn(store SidecarStore) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.nextStore = store
+	}()
+	self.requestFollow()
+}
+
+// Takes the authlog/ keepIn named, which holds nothing of this follow's log until it is saved. Under followLock.
+func (self *ConfigClient) takeNextStore() {
+	store := func() SidecarStore {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		store := self.nextStore
+		self.nextStore = nil
+		return store
+	}()
+	if store != nil {
+		self.args.Store, self.saveDue = store, true
 	}
 }
 
@@ -774,6 +829,7 @@ func (self *ConfigClient) follow(ctx context.Context) error {
 		self.uncover()
 		return fork
 	}
+	self.takeNextStore()
 	var saveErr error
 	if self.saveDue {
 		// an earlier write to authlog/ failed: the store catches up before more is applied where it can, and the
@@ -831,6 +887,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		if !more {
 			self.checkWithheld(last)
 			self.cover(last)
+			self.rejudgeBridgeBodies()
 			return nil
 		}
 	}
@@ -933,6 +990,36 @@ func (self *ConfigClient) configRepoId() (Id, bool) {
 	}
 	configRepoId, err := IdFromBytes(genesis.GetConfigRepoId())
 	return configRepoId, err == nil
+}
+
+// The config repo's key of generation as the keychain holds it (HeldRepoKey).
+func (self *ConfigClient) heldConfigKey(generation uint64) *EvsRepoKey {
+	configRepoId, ok := self.configRepoId()
+	if !ok {
+		return nil
+	}
+	return self.args.HeldRepoKey(configRepoId, generation)
+}
+
+// Judges again each bridge rule whose body this device could not open where its entry landed, with the keys it holds
+// now, under followLock. While one still waits, the keychain's next generation of the config repo is armed for the
+// follower's next wait, before the look, so a key taken meanwhile wakes it.
+func (self *ConfigClient) rejudgeBridgeBodies() {
+	log := self.configLog.Load()
+	if self.args.HeldRepoKey == nil || log == nil || !log.State().Bridge().unopened() {
+		return
+	}
+	if configRepoId, ok := self.configRepoId(); ok && self.args.Joiner != nil {
+		_, taken := self.args.Joiner.RepoKeyHeld(configRepoId)
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.configKeyWait = taken
+		}()
+	}
+	if _, err := log.RejudgeBridgeBodies(); err != nil {
+		self.log.Warningf("[config]%s a bridge rule that waited for its key was not judged again: %v", self.args.NetworkId, err)
+	}
 }
 
 // Whether the keychain holds a generation of the config repo; while it does not, the channel that closes once it takes

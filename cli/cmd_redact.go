@@ -118,8 +118,9 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodPreview, &sidecar.RedactionsValueParams{Network: network, Value: value}, false, preview); err != nil {
 		return err
 	}
-	if preview.PlacesCounted || preview.PlaceCount > 0 {
-		cli.printf("Found in %d local record(s) across %d run(s).\n", preview.PlaceCount, preview.RunCount)
+	found := 0 < preview.PlaceCount || 0 < preview.MemoryCount
+	if preview.PlacesCounted || found {
+		cli.printf("%s\n", preview.Found())
 	}
 	for _, place := range preview.Places {
 		cli.printf("  %s  %s  %s\n", place.EntryId, place.Kind, time.UnixMilli(place.AtMs).UTC().Format(time.RFC3339))
@@ -142,6 +143,9 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 		cli.printf("%s\n", urRedactionNeverLeft)
 	}
 	question := fmt.Sprintf("Redact this %d-character string wherever it is met from now on?", preview.Length)
+	if found {
+		question = "Redact all, and wherever it is met from now on?"
+	}
 	switch {
 	case preview.Listed == sidecar.RedactionStateRedact:
 		cli.printf("It is on your redaction list already, as redact. To look for it in connected harnesses' own files, run ur redactions stores with its entry from ur redactions.\n")
@@ -152,7 +156,11 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if preview.Standalone {
 		cli.printf("It is short, so it is matched only where it stands alone.\n")
 	} else if preview.Sample {
-		cli.printf("It is short, so it may be part of other text.\n")
+		why := "short"
+		if sidecar.DefaultScrubSettings().SamplePlaceCount < preview.PlaceCount {
+			why = "in many places"
+		}
+		cli.printf("It is %s, so it may be part of other text.\n", why)
 	}
 	if !preview.PlacesCounted {
 		cli.printf("Some earlier history could not be checked.\n")

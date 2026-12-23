@@ -248,6 +248,64 @@ func TestStorageComponentTellsTheListenersItsStoreOpened(t *testing.T) {
 	}
 }
 
+// A paired island is listed for its peers again as soon as its log stands after a start. Its store opens before that,
+// with no pairing read yet, and the next limits answer is a refresh interval away, in which a peer that unpaired this
+// device could not tell it (HOME-9).
+func TestStorageComponentListsAPairedIslandOnceItsLogStands(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	component := newTestStorageComponent(t, sidecar, true)
+	leg := &sidecarConnectLeg{sidecar: sidecar}
+	if err := leg.addComponent(component); err != nil {
+		t.Fatal(err)
+	}
+	sidecar.leg = leg
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	peers := make(chan []PairedPeer, 1)
+	peers <- nil
+	listed := make(chan bool, 16)
+	func() {
+		sidecar.storage.pairingLock.Lock()
+		defer sidecar.storage.pairingLock.Unlock()
+		sidecar.storage.pairing = newIslandPairingEngine(islandPairingDeps{
+			clock:       sidecar.clock,
+			settings:    func() *SidecarStoragePairingSettings { return sidecar.storageSettings().Pairing },
+			networkId:   testNetworkId,
+			journalLock: &sidecar.storage.pairingJournal,
+			allowed:     func() error { return nil },
+			admitted: func() []PairedPeer {
+				admitted := <-peers
+				peers <- admitted
+				return admitted
+			},
+			listen: func(ctx context.Context, wanted bool) error {
+				listed <- wanted
+				return nil
+			},
+		})
+	}()
+
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	defer component.Close()
+	if component.Service() == nil {
+		t.Fatal("the island did not open")
+	}
+	if <-listed {
+		t.Fatal("an island whose log is not read yet is listed for a peer")
+	}
+	<-peers
+	peers <- []PairedPeer{{SidecarId: NewId()}}
+	storageJoinFollowerStanding(sidecar)
+	select {
+	case wanted := <-listed:
+		if !wanted {
+			t.Fatal("a paired island whose log stands is not listed for its peer")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("nothing lists a paired island once its log stands")
+	}
+}
+
 // The network store: a daemon host holding it holds the instance; an app host refuses it; another holder's network
 // and Pro open nothing.
 func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {

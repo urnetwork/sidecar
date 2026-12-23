@@ -538,8 +538,11 @@ func (self *programImportOwner) currentControl(ctx context.Context, b programImp
 		return nil, nil, err
 	}
 	active, err := facts.state(install.receipt)
-	if err != nil || self.live.attach(active) != nil || active.binding != b {
+	if err != nil || self.live.attach(active) != nil {
 		return nil, nil, ErrProgramImportChanged
+	}
+	if active.binding != b {
+		return nil, nil, importMoved("its record or its enclave", nil)
 	}
 	if err := self.checkLiveEntry(ctx, install.receipt); err != nil {
 		return nil, nil, err
@@ -685,7 +688,7 @@ func (self *programImportOwner) bindImportPayments(ctx context.Context, b progra
 		return state, nil
 	}
 	hooks := programImportPayments{}
-	hooks.check = func(ctx context.Context) error {
+	check := func(ctx context.Context) error {
 		state, err := current(ctx)
 		if err != nil {
 			return err
@@ -701,12 +704,19 @@ func (self *programImportOwner) bindImportPayments(ctx context.Context, b progra
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
+			if errors.As(err, new(*programImportMovedError)) {
+				// nothing says yet that its budget is spent
+				return err
+			}
 			return errors.Join(err, self.stopImport(ctx, state.binding))
 		}
 		if !facts.card.Running || receipt.CheckInstall(ctx, state.enclave) != nil {
 			return ErrProgramImportChanged
 		}
 		return self.checkLiveEntry(ctx, receipt)
+	}
+	hooks.check = func(ctx context.Context) error {
+		return self.settings.readImport(ctx, self.importClock(), func() error { return check(ctx) })
 	}
 	hooks.wake = func(ctx context.Context, wake *programImportWake) error {
 		if wake == nil || !self.live.mutation.TryLock() {

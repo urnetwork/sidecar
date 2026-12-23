@@ -230,6 +230,8 @@ type storageJoinTestHolders struct {
 	stores    map[Id]*storageJoinTestStore
 	listeners map[Id]*storageStreamListener
 	dialed    []*StorageHolder
+	// what a dial of a holder that serves nothing answers, nil for no listener
+	dialErr error
 }
 
 func newStorageJoinTestHolders(t testing.TB) *storageJoinTestHolders {
@@ -265,8 +267,11 @@ func (self *storageJoinTestHolders) remoteDial(holder *StorageHolder) StorageHol
 	return func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
 		// As in the socket dialer, each attempt finds the listener the holder serves now.
 		self.stateLock.Lock()
-		listener := self.listeners[holder.SidecarId]
+		listener, dialErr := self.listeners[holder.SidecarId], self.dialErr
 		self.stateLock.Unlock()
+		if listener == nil && dialErr != nil {
+			return nil, dialErr
+		}
 		if listener == nil {
 			return nil, &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}
 		}
@@ -2037,6 +2042,29 @@ func TestStorageJoinOfflineJoinsNothing(t *testing.T) {
 		thisId := joiner.sidecarId
 		if inUse := device.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &thisId) {
 			t.Errorf("%s: InUse %+v", c.name, inUse)
+		}
+	}
+}
+
+// A device that lists the store over HTTPS and has no connection to reach it by says that, and no more, of the store.
+func TestStorageJoinSaysThatTheDeviceIsOffline(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	device := newStorageJoinTestDevice(t, world.net.networkId, world.net.device("joining job", world.net.ownerMemberId))
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	for _, test := range []struct {
+		err     error
+		offline bool
+	}{
+		{err: ErrSocketOffline, offline: true},
+		{err: ErrSocketNoListener},
+	} {
+		device.holders.stateLock.Lock()
+		device.holders.dialErr = &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: test.err}}
+		device.holders.stateLock.Unlock()
+		candidate := device.pass().Candidate(world.holder.sidecarId)
+		if candidate == nil || candidate.Verified || candidate.Offline != test.offline || candidate.Refused == "" ||
+			(candidate.Refused == ErrSocketOffline.Error()) != test.offline {
+			t.Errorf("%v: %+v", test.err, candidate)
 		}
 	}
 }

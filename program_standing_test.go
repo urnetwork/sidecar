@@ -1390,6 +1390,9 @@ func TestProgramStandingOpensAgentsRepo(t *testing.T) {
 				world.record.Bind(world.device.tap, func() sidecar.RecordAuthView {
 					return sidecar.TemplateEnclaveAuthForTest(world.records.auth.Tip(), world.records.memberId, world.records.vaultId, request.RunnerSidecarId)
 				})
+				if err := world.record.PrepareDirectWrites(t.Context()); err != nil {
+					t.Fatal(err)
+				}
 			}
 			review := world.review(request)
 			world.gate.approved = true

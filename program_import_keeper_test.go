@@ -322,8 +322,21 @@ func TestProgramImportKeeperWithoutImports(t *testing.T) {
 	if waking, err := keeper.pass(t.Context()); waking || err != nil {
 		t.Fatal(waking, err)
 	}
-	if name := keeper.stoppedImport(t.Context(), NewId()); name != "" {
+	if name := keeper.stoppedImport(t.Context(), &AgentsEnclave{TagIds: []Id{EnclaveIdTagAtom(NewId())}}); name != "" {
 		t.Fatal("a stopped import", name)
+	}
+}
+
+// An import's enclave is known by its own tag among those a card's sidecar carries, whichever incarnation wrote the card.
+func TestProgramImportRunsIn(t *testing.T) {
+	enclaveId := NewId()
+	reference := &ProgramImportReference{Enclave: enclaveId.String()}
+	if !reference.runsIn(&AgentsEnclave{TagIds: []Id{EnclaveTagAtom(), EnclaveIdTagAtom(enclaveId)}}) {
+		t.Fatal("the import's own enclave")
+	}
+	if reference.runsIn(&AgentsEnclave{TagIds: []Id{EnclaveTagAtom(), EnclaveIdTagAtom(NewId())}}) || reference.runsIn(&AgentsEnclave{TagIds: []Id{enclaveId}}) ||
+		(&ProgramImportReference{}).runsIn(&AgentsEnclave{TagIds: []Id{EnclaveIdTagAtom(Id{})}}) {
+		t.Fatal("another enclave is the import's")
 	}
 }
 
@@ -332,10 +345,10 @@ func TestProgramImportKeeperWithoutImports(t *testing.T) {
 func TestAgentSendStartsAStoppedImport(t *testing.T) {
 	env := newTestAgentsEnclaveEnv(t)
 	world := env.world
-	enclaveId := testConfigId("agents build1 enclave id")
 	client := func() (*AgentsClient, error) { return env.laptop, nil }
+	// a stopped enclave has no incarnation whose reach the settings give, so only its agent's card names it
 	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: client, EnclaveReach: func(ctx context.Context, enclave *AgentsEnclave) (*AgentsEnclaveReach, error) {
-		return &AgentsEnclaveReach{Fields: &protocol.EnclaveFields{EnclaveId: enclaveId.Bytes()}, EgressMode: 1, Egress: "auto"}, nil
+		return nil, ErrEnclaveSettingsUnavailable
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -345,9 +358,9 @@ func TestAgentSendStartsAStoppedImport(t *testing.T) {
 	stopped, asked, looks := "builder", []string{}, 0
 	wakes := &harnessImportWakes{
 		any: func() bool { return true },
-		stopped: func(ctx context.Context, id Id) string {
-			if id != enclaveId {
-				t.Fatal("asked of another enclave", id)
+		stopped: func(ctx context.Context, enclave *AgentsEnclave) string {
+			if !enclave.Same(env.enclave) {
+				t.Fatal("asked of another enclave", enclave)
 			}
 			return stopped
 		},

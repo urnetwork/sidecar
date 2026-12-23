@@ -173,7 +173,8 @@ func (self *fileNamesShelf) usedMs(key string, opened map[string]int64) int64 {
 }
 
 // When a file of each ref was last read on this device, by its partition's key.
-// The reads of the index itself are nobody's opening of the repo.
+// The reads of the index itself, its listing too, are nobody's opening of the
+// repo.
 func (self *EvsPinStore) openedNames() (map[string]int64, error) {
 	if err := self.load(); err != nil {
 		return nil, err
@@ -184,7 +185,7 @@ func (self *EvsPinStore) openedNames() (map[string]int64, error) {
 	for repoId, repo := range self.repoIdRepos {
 		refIdMs := map[Id]int64{}
 		for _, read := range repo.reads {
-			if !strings.HasPrefix(read.Path, indexFileModePrefix) {
+			if !strings.HasPrefix(read.Path+"/", indexFileModePrefix) {
 				refIdMs[read.RefId] = max(refIdMs[read.RefId], read.UsedAt.UnixMilli())
 			}
 		}

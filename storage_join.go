@@ -64,6 +64,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -104,6 +105,9 @@ func init() {
 	noteJoinedStoreState = (*SidecarConfigFollower).noteJoinedStoreState
 	storageJoinFollowerStanding = func(sidecar *Sidecar) {
 		sidecar.storageJoin().signal(false)
+		if component := sidecar.storageComponent(); component != nil {
+			component.followerStanding()
+		}
 	}
 	storageStatusHolderInUse = func(sidecar *Sidecar) *Id {
 		identity := sidecar.currentIdentity()
@@ -188,6 +192,8 @@ type StorageJoinCandidate struct {
 	MovedTo *Id
 	// Why the entry was refused, "" for none. Names no id or digest.
 	Refused string
+	// It was refused because this device has no connection to the platform, which alone reaches the store's device.
+	Offline bool
 	// The list that last named it.
 	ListedAt time.Time
 	// The verified pin at which admission and designation were checked.
@@ -812,12 +818,19 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 			return wait
 		}
 		// A store another device held says where it went only while that device answers.
-		if _, silent := self.silentStoreBeforeUpgrade(); silent {
-			if err := self.followStoreUpgrade(ctx); err != nil && ctx.Err() == nil {
+		if _, silentFor := self.silentStoreBeforeUpgrade(); silentFor != nil {
+			defaults := DefaultSidecarStorageSettings()
+			least := cmp.Or(max(settings.HolderRetryInterval, 0), defaults.HolderRetryInterval)
+			most := max(least, cmp.Or(max(settings.HolderRetryMaxInterval, 0), defaults.HolderRetryMaxInterval))
+			readCtx, cancel := context.WithTimeout(ctx, least)
+			err := self.followStoreUpgrade(readCtx)
+			cancel()
+			if err != nil && ctx.Err() == nil {
 				self.log.Infof("[storage]whether the store of a device that is away moved up is not known yet: %s", err)
 			}
-			if _, silent := self.silentStoreBeforeUpgrade(); silent {
-				return join.nextRetry(settings, interval)
+			if _, silentFor := self.silentStoreBeforeUpgrade(); silentFor != nil {
+				// by how long it has been away, so no other wake puts the next look off
+				return min(max(least, *silentFor), most, interval)
 			}
 		}
 		join.resetRetry()
@@ -1111,6 +1124,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 		candidate.MovedTo = nil
 		candidate.head = nil
 		candidate.Verified, candidate.Admitted, candidate.Refused = false, false, ""
+		candidate.Offline = errors.Is(err, ErrSocketOffline)
 		var moved *StorageLogMovedError
 		switch {
 		case errors.As(err, &moved):
@@ -1486,6 +1500,8 @@ func storageJoinRefusal(err error) string {
 	switch {
 	case errors.As(err, &refused):
 		return refused.reason
+	case errors.Is(err, ErrSocketOffline):
+		return ErrSocketOffline.Error()
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return "the holder did not answer in time"
 	case errors.As(err, &offline), errors.Is(err, ErrStorageHolderOffline):

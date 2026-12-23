@@ -375,6 +375,49 @@ func TestEvsReadOfflineServesNoVersionBelowTheRecordOrPastAnErasure(t *testing.T
 	evsReadOfflineTestRequireOffline(t, "a version read before an erasure this device learned of", err, holder)
 }
 
+// A mail body this device opened reads from the cache while the holder is away (B4's offline row), as it was checked
+// against the erasures when it was kept, and not once the device learns of another. A raw index segment, which the
+// mail view keeps with its rows still to be masked, waits for the holder.
+func TestEvsReadOfflineServesAnOpenedMailBody(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.nothingErased = true
+	body, segment := MailMessagePath(MailYearMonth(202612), evsTestId("a message")), MailIndexPath(MailYearMonth(202612), 0)
+	unopened := MailMessagePath(MailYearMonth(202612), evsTestId("a message never opened"))
+	for _, path := range []string{body, segment, unopened} {
+		world.push(&evsTestChange{path: path, content: []byte("the bytes of " + path)})
+	}
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	reader := world.reader(t, evsTestId("reader"))
+	handle := storageCurrentRemoteTestUse(t, reader, device)
+	read := func(path string) (string, *EvsFileInfo, error) {
+		content, info, err := evsReadOfflineTestRead(t.Context(), reader, world.repoId, &EvsReadArgs{Path: path, NoWait: true})
+		return string(content), info, err
+	}
+	for _, path := range []string{body, segment} {
+		if content, _, err := read(path); err != nil || content != "the bytes of "+path {
+			t.Fatalf("%s online: %q %v", path, content, err)
+		}
+	}
+
+	holder.goAway()
+	storageCurrentRemoteTestCloseIdle(handle)
+	if content, info, err := read(body); err != nil || content != "the bytes of "+body || info.Offline == nil {
+		t.Fatalf("an opened body away from the holder: %q %+v %v", content, info, err)
+	}
+	_, _, err := read(segment)
+	evsReadOfflineTestRequireOffline(t, "a raw index segment", err, holder)
+	_, _, err = read(unopened)
+	evsReadOfflineTestRequireOffline(t, "a body never opened", err, holder)
+
+	erasure := &EvsPin{RepoId: world.repoId, RefId: EvsErasureRefId(world.repoId), Version: 1, Chain: [32]byte{1}}
+	if err := reader.client.pins.Raise(erasure); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = read(body)
+	evsReadOfflineTestRequireOffline(t, "a body read before an erasure this device learned of", err, holder)
+}
+
 // Learning an erasure after reconstruction cannot stamp the read with the newer pin.
 func TestEvsReadOfflineKeepsTheErasurePinFromBeforeTheRead(t *testing.T) {
 	world := newEvsTestWorld(t)

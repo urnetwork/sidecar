@@ -849,6 +849,8 @@ func (self *SidecarApprovals) Decide(approvalId *Id, decision string, callback S
 // RevokeDevice first returns the act's countersigned bytes (§7.9's presence row), which the app signs by
 // SignWithPresence and sends back in a second call before the daemon signs anything
 func (self *SidecarApprovals) GetDevices() *SidecarDeviceList // this member's admitted devices, this one first
+func (self *SidecarApprovals) NameDevice(sidecarId *Id, name string, callback SidecarResultCallback)
+	// §7.7's client name of any of the network's devices, empty to take it back; Value the name the network shows
 func (self *SidecarApprovals) PreviewRevokeDevice(sidecarId *Id, reason string, lostAtMillis int64, sinceN int64,
 	callback SidecarRevokePlanCallback) // §5.6's plan; reason lost | compromise; sinceN 0: the proposed position
 func (self *SidecarApprovals) RevokeDevice(planId *Id, revokeKeys *SidecarRevokeItemList, callback SidecarResultCallback)

@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/textproto"
 	"strings"
 	"testing"
@@ -197,6 +199,16 @@ func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
 	}
 }
 
+// The log says why an unsubscribe waits and names nobody: an error's own text may hold a list's server.
+func TestMailBlockReasonNamesNobody(t *testing.T) {
+	dial := &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "letters.example"}}
+	err := errors.Join(ErrMailUnsubscribeEgress, fmt.Errorf("ask letters.example: %w", dial),
+		fmt.Errorf("letters.example said no"), &ApprovalPendingError{})
+	if reason := mailBlockReason(err); reason != "mail_unsubscribe_egress_unavailable, *net.DNSError, *errors.errorString, *sidecar.ApprovalPendingError" {
+		t.Errorf("the log reads %q", reason)
+	}
+}
+
 // The next job's wake-up counts from the pass's start, though the pass may take as long as a slow server does. One that
 // asked the person for her yes and ended a minute later slept a second minute on it.
 func TestMailBlockWaitTakesOffWhatThePassTook(t *testing.T) {
@@ -384,7 +396,12 @@ func TestMailBlockApprovalWaitsWithoutDelayingTheBlock(t *testing.T) {
 	if !asked.due(client.sidecarId, retry) || asked.due(other, retry) || asked.due(other, lapse.Add(-time.Millisecond)) || !asked.due(other, lapse) {
 		t.Fatalf("the job that waits for her yes is not its own device's: %+v", asked)
 	}
-	world.gate.pending = false
+	clock.now = clock.now.Add(time.Minute)
+	if job := advance(); job.State != "approval" || len(list.taken()) != 0 {
+		t.Fatalf("still waiting %+v", job)
+	}
+	// Her yes stands in the request's log, which the gate has not read yet: the next try asks it, and leaves on it.
+	world.gate.answered = true
 	clock.now = clock.now.Add(time.Minute)
 	if job := advance(); job.State != "unsubscribed" || job.FirstAttempt != clock.Now().UnixMilli() || len(list.taken()) != 1 || !blocked() {
 		t.Fatalf("approved %+v", job)

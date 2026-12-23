@@ -300,6 +300,30 @@ func (self scrubHistory) dropLink(link *protocol.FileLink) (bool, error) {
 	return false, nil
 }
 
+// An entry another holds open, as a copy in the vault does (RECORD.md section 6.4): its body is read as its own kind's.
+// Only its exact bytes open its header, so one that holds a match keeps the header alone, without the salt, which with
+// the header's commitment would let a guess at the value be tested.
+func (self scrubHistory) projectHistoryOpening(opening *protocol.Opening) (int, error) {
+	if len(opening.GetBody()) == 0 {
+		return 0, nil
+	}
+	opened, err := VerifyRecordOpening(opening)
+	if err != nil {
+		return 0, errScrubHistoryUnreadable
+	}
+	// whom an agent's signature names is no matter here
+	body, _, err := opened.KindBody(nil, nil)
+	if err != nil {
+		return 0, errScrubHistoryUnreadable
+	}
+	_, count, err := self.projectHistoryFields(opened.Header.Kind(), body)
+	if err != nil || count == 0 {
+		return 0, err
+	}
+	opening.Salt, opening.Body = nil, nil
+	return count, nil
+}
+
 // Decode each transcript line separately so that JSON escapes cannot keep
 // a spelling searchable. A plain line follows the same rules as plain text.
 func (self scrubHistory) projectHistoryLines(data []byte) ([]byte, int, error) {
@@ -331,6 +355,9 @@ func (self scrubHistory) projectHistoryLines(data []byte) ([]byte, int, error) {
 func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (int, error) {
 	if len(message.GetUnknown()) != 0 {
 		return 0, errScrubHistoryUnreadable
+	}
+	if opening, ok := message.Interface().(*protocol.Opening); ok {
+		return self.projectHistoryOpening(opening)
 	}
 	total := 0
 	if node, ok := message.Interface().(*protocol.SessionEntryBody); ok && !self.preview && self.inspect == nil && !self.keepReasoning {

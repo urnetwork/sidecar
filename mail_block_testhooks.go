@@ -23,7 +23,8 @@ func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses [
 	if err != nil {
 		return err
 	}
-	// nearer to the few that Done commits than a push's bound: who reads one is served its push's whole statement
+	// more than a Done's few, whose push would name its files: a device that looks meanwhile reads the whole folder after
+	// each. Nearer to them than a push's bound all the same, since who reads one is served its push's whole statement.
 	const saveMaxCount = 50
 	now := self.clock.Now().UnixMilli()
 	batch := NewId()
@@ -52,7 +53,7 @@ func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses [
 		}
 		records = records[count:]
 	}
-	if err := self.publishMailBlocks(ctx, book); err != nil {
+	if err := self.publishMailChoice(ctx, book); err != nil {
 		return err
 	}
 	self.changedMailBlocks()

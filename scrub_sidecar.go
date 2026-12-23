@@ -219,28 +219,37 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if err != nil {
 		return nil, err
 	}
-	preview.PlacesCounted = preview.PlacesCounted && readErr == nil
+	var memoryErr error
+	if self.EvsClient() != nil {
+		preview.MemoryCount, memoryErr = newScrubMemory(self).count(readCtx, value, list.Settings())
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	preview.PlacesCounted = preview.PlacesCounted && readErr == nil && memoryErr == nil
 	preview.scanFileNames(readCtx, value, list.Settings(), harnessFindRepos(readCtx, &harnessSidecarNetwork{sidecar: self}, self.clock))
 	if len(preview.fileNames) != 0 {
-		current := record.writer.auth()
-		config, ok := current.(*configRecordAuth)
-		if ok {
-			repos := map[Id]protocol.RepoKind{}
-			for id := range preview.fileNames {
-				repo := config.state.Repo(id)
-				if repo.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && current.Reads(id, record.writer.sidecarId) {
-					repos[id] = repo.GetKind()
-				}
+		readable := func(id Id) bool { return scrubReadsFiles(record.writer.auth(), id, record.writer.sidecarId) }
+		repos := map[Id]protocol.RepoKind{}
+		for id := range preview.fileNames {
+			if readable(id) {
+				repos[id] = protocol.RepoKind_REPO_KIND_GENERAL
 			}
-			remotes := self.EvsRepoRemotes(nil, repos)
-			preview.fileWarnings(value, list, remotes, func(repo Id) bool { return record.writer.auth().Reads(repo, record.writer.sidecarId) })
 		}
+		preview.fileWarnings(value, list, self.EvsRepoRemotes(nil, repos), readable)
 	}
 	if !record.writer.auth().Reads(route.logId, record.writer.sidecarId) {
 		return nil, ErrRecordNotReader
 	}
 	preview.NeverLeft = preview.NeverLeft && preview.PlacesCounted
 	return preview, nil
+}
+
+// Whether sidecarId reads the files of the general repo id now. The view's own Reads answers for record logs alone.
+func scrubReadsFiles(auth RecordAuthView, id Id, sidecarId Id) bool {
+	config, ok := auth.(*configRecordAuth)
+	return ok && config.state.Repo(id).GetKind() == protocol.RepoKind_REPO_KIND_GENERAL &&
+		config.acl.EvsAccess(AclSidecarSubject(sidecarId), id, AclTokenAudienceEvs, config.at).Rights.Has(AclEvsRead)
 }
 
 // Adds the repos where a file's own name holds value, which no history need

@@ -194,6 +194,7 @@ func (self *MailClient) CreateAdminInbox(ctx context.Context, args *MailCreateAd
 	if err != nil {
 		return nil, err
 	}
+	defer self.lookAgain()
 	return repos.FiledBy(fileStatement).CreateAdminInbox(ctx, config, args)
 }
 
@@ -225,6 +226,7 @@ func (self *MailClient) removeGroupMember(ctx context.Context, group string, exp
 	if err != nil {
 		return err
 	}
+	defer self.lookAgain()
 	return repos.FiledBy(fileStatement).removeGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 

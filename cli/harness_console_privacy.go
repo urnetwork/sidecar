@@ -140,7 +140,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 	}
 	if edit.preview != nil {
 		preview := edit.preview
-		title = fmt.Sprintf("Found in %d local record(s) across %d run(s). %d earlier export(s) may contain it.", preview.PlaceCount, preview.RunCount, len(preview.Exports))
+		title = preview.Found()
 		if !preview.PlacesCounted {
 			title += " Some earlier history could not be checked."
 		}
@@ -153,7 +153,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		for _, caveat := range preview.Caveats {
 			title += "\n" + urRedactionCaveat(caveat)
 		}
-		title += "\nRedact future matches on this device? Earlier history will remain."
+		title += "\nRedact all, and wherever it is met from now on?"
 	}
 	next := sidecar.HarnessSanitize(title)
 	if next != self.frame.privateText {

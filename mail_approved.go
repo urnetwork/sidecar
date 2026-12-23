@@ -120,10 +120,14 @@ func (self *MailApprovedRecipients) ApprovedAll(ctx context.Context, alias strin
 	now := self.client.clock.Now()
 	for _, recipient := range recipients {
 		record, _, err := mailRecipientApprovalRead(ctx, store, alias, recipient, self.settings())
-		if err != nil {
-			return false
+		if err == nil {
+			err = mailRecipientApprovalVerify(record, alias, recipient, state, self.client.sidecarId, now)
 		}
-		if err := mailRecipientApprovalVerify(record, alias, recipient, state, self.client.sidecarId, now); err != nil {
+		if err != nil {
+			if !errors.Is(err, ErrEvsPathAbsent) {
+				// a record stands and does not answer, which a person who approved the recipient sees as a second question
+				self.client.log.Infof("[mail]an approval record does not stand for this send, which asks: %v", err)
+			}
 			return false
 		}
 	}
