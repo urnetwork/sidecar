@@ -481,9 +481,8 @@ func harnessCollect(t *testing.T, agent HarnessAgent) *harnessEventLog {
 	return log
 }
 
-// Prompts agent again once its last run is idle: agent_settled reaches a listener on the listener's own goroutine,
-// which can run before the settled run marks the agent idle, so a prompt sent on seeing it alone could be refused as
-// running. Fails where the prompt is refused.
+// Prompts agent again once its last run is idle: agent_settled reaches a listener before that, and a prompt sent then is
+// kept for the next run (harness_prompt_settled_test.go). Fails where the prompt is refused.
 func harnessPromptIdle(t *testing.T, agent HarnessAgent, text string) {
 	t.Helper()
 	if err := agent.WaitForIdle(context.Background()); err != nil {

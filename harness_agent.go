@@ -235,8 +235,14 @@ type harnessAgent struct {
 	runForgotten     bool // the closed run's memory was freed (harness_run_forget.go)
 	idle             chan struct{}
 	cancelRun        context.CancelFunc
-	steering         []*harnessQueued
-	followUps        []*harnessQueued
+	// agent_settled was said and endRun is still to come: a person's text is kept for the run that endRun starts
+	settled bool
+	// the running run was stopped: a person's text is refused until it has ended, and endRun starts nothing
+	stopping bool
+	// the idle of that next run, for who already waits on it
+	nextIdle  chan struct{}
+	steering  []*harnessQueued
+	followUps []*harnessQueued
 	// the session tree: the system node in force, and the leaf the next node hangs from
 	systemNodeId string
 	leafNodeId   string
@@ -979,6 +985,13 @@ type harnessQueued struct {
 	wake     bool
 	text     string
 	origin   *HarnessOrigin
+	// a person wrote it, as the caller that verified it said, so it needs no other prompt to be answered
+	person bool
+	// came after agent_settled, so how the settled run ended doesn't hold it back
+	late bool
+	// a prompt's own: its images and when it was asked for
+	images    [][]byte
+	requested time.Time
 }
 
 // The texts of queued, in order.
@@ -1002,8 +1015,9 @@ func (self *harnessAgent) Prompt(ctx context.Context, text string, images [][]by
 	return self.PromptAs(ctx, HarnessPersonOrigin(), text, images)
 }
 
-// Starts a run on text and images from origin, refused while running. Text from an origin that is not trusted taints
-// the run before the run starts, so a failed taint refuses the prompt.
+// Starts a run on text and images from origin, refused while running. Once the run has settled, a person's prompt is
+// taken at once and starts the next one (endRun). Text from an origin that is not trusted taints the run before the run
+// starts, so a failed taint refuses the prompt.
 func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) error {
 	_, err := self.promptWithIdle(ctx, origin, text, images)
 	return err
@@ -1013,6 +1027,14 @@ func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, t
 // even if another prompt is admitted before the caller resumes.
 func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (<-chan struct{}, error) {
 	runCtx, err := self.startRun()
+	for errors.Is(err, ErrHarnessAgentRunning) {
+		idle, keepErr := self.keepPrompt(ctx, origin, text, images)
+		if keepErr != nil || idle != nil {
+			return idle, keepErr
+		}
+		// the settled run ended meanwhile
+		runCtx, err = self.startRun()
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1033,6 +1055,71 @@ func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOri
 		self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, origin: origin})
 	}()
 	return idle, nil
+}
+
+// Keeps a person's prompt that comes while a settled run still ends, answering the idle of the run that takes it.
+// Never waits for that run: a hook of the settled run may prompt, and the run's end can take as long as its review.
+// Answers neither where the settled run has ended by now.
+func (self *harnessAgent) keepPrompt(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (<-chan struct{}, error) {
+	if origin == nil || origin.Kind != HarnessOriginPerson {
+		return nil, ErrHarnessAgentRunning
+	}
+	keeps, refused := func() (bool, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		switch {
+		case self.keepsWithLock():
+			return true, nil
+		case self.running && self.stopping:
+			return false, ErrHarnessAgentStopping
+		case self.running:
+			return false, ErrHarnessAgentRunning
+		}
+		return false, nil
+	}()
+	if !keeps {
+		return nil, refused
+	}
+	if err := self.admit(ctx, origin); err != nil {
+		return nil, err
+	}
+	idle := func() chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.keepsWithLock() {
+			return nil
+		}
+		if self.nextIdle == nil {
+			self.nextIdle = make(chan struct{})
+		}
+		self.followUps = append(self.followUps, &harnessQueued{
+			text: text, origin: origin, person: true, late: true, images: images, requested: self.harness.clock.Now(),
+		})
+		return self.nextIdle
+	}()
+	if idle == nil {
+		return nil, nil
+	}
+	self.emitQueues()
+	return idle, nil
+}
+
+// Whether a prompt is kept now for the next run, with stateLock held.
+func (self *harnessAgent) keepsWithLock() bool {
+	return self.running && self.settled && !self.stopping && !self.closed && self.paused == nil && self.lease.admitsWork() && !self.scheduleFailedWithLock()
+}
+
+// Whether a schedule's run didn't end well, with stateLock held: the schedule's outcome is set as that run ends, so no
+// other may follow it.
+func (self *harnessAgent) scheduleFailedWithLock() bool {
+	return self.failedDelivery != nil || self.run != nil && self.run.schedule != nil && self.lastStopReason != HarnessStopEnded
+}
+
+// Opens the time in which a person's text starts the next run, before agent_settled says that this one is over.
+func (self *harnessAgent) markSettled() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.settled = true
 }
 
 // Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model.
@@ -1085,13 +1172,17 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	}
 	self.running = true
 	self.workEntryAgent().workActivity.setRunning(self.id, true)
-	self.idle = make(chan struct{})
+	self.idle = self.nextIdle
+	if self.idle == nil {
+		self.idle = make(chan struct{})
+	}
+	self.nextIdle, self.settled, self.stopping = nil, false, false
 	runCtx, cancel := context.WithCancel(self.lifeCtx)
 	self.cancelRun = cancel
 	return self.workContext(runCtx), nil
 }
 
-// Marks the agent idle once its run settled.
+// Marks the agent idle once its run settled, and starts the next run where something waits for it.
 func (self *harnessAgent) endRun() {
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
@@ -1108,8 +1199,19 @@ func (self *harnessAgent) endRun() {
 	stopped, failed := self.lastStopReason, self.failedDelivery
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
+	unclaimed := self.nextIdle
+	if input == nil {
+		self.nextIdle, self.settled, self.stopping = nil, false, false
+	}
 	self.stateLock.Unlock()
+	if unclaimed != nil {
+		// nothing runs for who waits on it
+		close(unclaimed)
+	}
 	if input != nil {
+		if !input.wake {
+			self.emitQueues()
+		}
 		go self.runPrompt(next, input)
 	}
 	if self.run != nil && self.run.schedule != nil {
@@ -1125,18 +1227,47 @@ func (self *harnessAgent) endRun() {
 	self.workActivityChanged()
 }
 
-// Queues text for after the current turn, as the person's.
+// Queues text for after the current turn, as trusted as the person's. A turn hook writes this way too, so the text
+// starts no run by itself.
 func (self *harnessAgent) Steer(text string) {
-	self.SteerAs(context.Background(), HarnessPersonOrigin(), text)
+	self.queueText(context.Background(), HarnessPersonOrigin(), text, true)
 }
 
-// Queues text for when no work remains, as the person's.
+// Queues text for when no work remains, as trusted as the person's. See Steer.
 func (self *harnessAgent) FollowUp(text string) {
-	self.FollowUpAs(context.Background(), HarnessPersonOrigin(), text)
+	self.queueText(context.Background(), HarnessPersonOrigin(), text, false)
 }
 
-// Queues text from origin for after the current turn, the run tainted first where origin is not trusted.
+// Queues text from origin for after the current turn, the run tainted first where origin is not trusted. See FollowUpAs
+// for a person's text without a turn to steer.
 func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, text string) error {
+	return self.sendText(ctx, origin, text, true)
+}
+
+// Queues text from origin for when no work remains, the run tainted first where origin is not trusted. A person's text
+// is a prompt where the agent is idle. Any other sender's waits for the next prompt.
+func (self *harnessAgent) FollowUpAs(ctx context.Context, origin *HarnessOrigin, text string) error {
+	return self.sendText(ctx, origin, text, false)
+}
+
+func (self *harnessAgent) sendText(ctx context.Context, origin *HarnessOrigin, text string, steer bool) error {
+	if origin == nil || origin.Kind != HarnessOriginPerson {
+		return self.queueText(ctx, origin, text, steer)
+	}
+	for {
+		queued, err := self.queuePersonText(ctx, origin, text, steer)
+		if err != nil || queued {
+			return err
+		}
+		// a run that another prompt started meanwhile takes it after all
+		if err := self.PromptAs(ctx, origin, text, nil); !errors.Is(err, ErrHarnessAgentRunning) {
+			return err
+		}
+	}
+}
+
+// Queues text until the agent's next read of the queue, however long that is.
+func (self *harnessAgent) queueText(ctx context.Context, origin *HarnessOrigin, text string, steer bool) error {
 	if !self.lease.admitsWork() {
 		return ErrSessionClaimUnavailable
 	}
@@ -1146,29 +1277,55 @@ func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, te
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.steering = append(self.steering, &harnessQueued{text: text, origin: origin})
+		self.queueWithLock(&harnessQueued{text: text, origin: origin}, steer)
 	}()
-	steering, followUps := self.queues()
-	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+	self.emitQueues()
 	return nil
 }
 
-// Queues text from origin for when no work remains, the run tainted first where origin is not trusted.
-func (self *harnessAgent) FollowUpAs(ctx context.Context, origin *HarnessOrigin, text string) error {
+// Queues a person's text where a run, or a paused one's Resume, takes it. False where the agent is idle. After a stop
+// it is refused as a prompt is, until the stopped run has ended.
+func (self *harnessAgent) queuePersonText(ctx context.Context, origin *HarnessOrigin, text string, steer bool) (bool, error) {
 	if !self.lease.admitsWork() {
-		return ErrSessionClaimUnavailable
+		return false, ErrSessionClaimUnavailable
 	}
 	if err := self.admit(ctx, origin); err != nil {
-		return err
+		return false, err
 	}
-	func() {
+	queued, err := func() (bool, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.followUps = append(self.followUps, &harnessQueued{text: text, origin: origin})
+		switch {
+		case self.closed:
+			return false, ErrHarnessAgentClosed
+		case self.running && self.stopping:
+			return false, ErrHarnessAgentStopping
+		case !self.running && self.paused == nil:
+			return false, nil
+		}
+		late := self.running && self.settled
+		// no turn is left to steer once the run settled: the text comes after what was queued before it
+		self.queueWithLock(&harnessQueued{text: text, origin: origin, person: true, late: late}, steer && !late)
+		return true, nil
 	}()
+	if queued {
+		self.emitQueues()
+	}
+	return queued, err
+}
+
+func (self *harnessAgent) queueWithLock(item *harnessQueued, steer bool) {
+	if steer {
+		self.steering = append(self.steering, item)
+	} else {
+		self.followUps = append(self.followUps, item)
+	}
+}
+
+// Says what waits now.
+func (self *harnessAgent) emitQueues() {
 	steering, followUps := self.queues()
 	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
-	return nil
 }
 
 // Takes the steering queue.
@@ -1210,16 +1367,22 @@ func (self *harnessAgent) Abort() {
 	for _, child := range self.remoteChildren {
 		child.Cancel()
 	}
+	if self.running {
+		self.stopping = true
+	}
 	if self.cancelRun != nil {
 		self.cancelRun()
 	}
 }
 
-// Returns once the agent is idle, or ctx ends.
+// Returns once the agent is idle, a prompt kept for the next run answered too, or ctx ends.
 func (self *harnessAgent) WaitForIdle(ctx context.Context) error {
 	idle := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if self.nextIdle != nil {
+			return self.nextIdle
+		}
 		return self.idle
 	}()
 	select {

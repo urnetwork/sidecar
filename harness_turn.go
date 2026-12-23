@@ -328,6 +328,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if end.errorMessage != "" {
 		settled.SetField("errorMessage", end.errorMessage)
 	}
+	self.markSettled()
 	self.emit(settled)
 	if err := self.harness.journal.TurnEnd(context.Background(), self.run.Id()); err != nil {
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
@@ -359,7 +360,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 // run was tainted when it was queued).
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
 	for i, item := range queued {
-		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
+		message := self.userMessage(&harnessInput{text: item.text, images: item.images})
 		harnessStampPerson(message, item.origin)
 		startsPrompt := followUp && i == 0
 		if startsPrompt {

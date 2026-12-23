@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/protobuf/proto"
@@ -144,14 +145,34 @@ func (self *harnessAgent) joinedPrompt(ctx context.Context, sessionId Id, comman
 	if !command.Decode("message", &text) {
 		return nil, ErrHarnessRpcRefused
 	}
-	err := self.PromptAs(ctx, HarnessPersonOrigin(), text, nil)
-	if errors.Is(err, ErrHarnessAgentRunning) {
-		err = self.FollowUpAs(ctx, HarnessPersonOrigin(), text)
+	send := func() error {
+		err := self.PromptAs(ctx, HarnessPersonOrigin(), text, nil)
+		if errors.Is(err, ErrHarnessAgentRunning) {
+			err = self.FollowUpAs(ctx, HarnessPersonOrigin(), text)
+		}
+		return err
+	}
+	err := send()
+	if errors.Is(err, ErrHarnessAgentRunning) && self.waitStopped(ctx) {
+		if !self.sessionHeld(ctx) {
+			return nil, ErrHarnessRpcRefused
+		}
+		err = send()
 	}
 	if err != nil {
 		return nil, err
 	}
 	return NewHarnessRpcSuccess(command.Id, command.Type, nil)
+}
+
+// The person who asks wrote after the stop, but their device can't tell this refusal from another one. So the stopped
+// run gets a moment to end.
+const sshJoinStopWait = 10 * time.Second
+
+func (self *harnessAgent) waitStopped(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, sshJoinStopWait)
+	defer cancel()
+	return self.WaitForIdle(ctx) == nil
 }
 
 // Checks that the transport was admitted for the selected session, never

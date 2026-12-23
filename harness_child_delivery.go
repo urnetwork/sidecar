@@ -62,11 +62,18 @@ func (self *harnessQueued) wakeInput() *harnessInput {
 	return &harnessInput{wake: true, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar}
 }
 
-// The preceding turn may have drained steering just before a child replied.
-// Claim the first undelivered wake while ending that turn under the same
-// lock. A paused prompt keeps the queue for Resume.
+// The preceding turn may have drained its queues just before a person wrote
+// or a child replied. Claim the first undelivered text of the person, else
+// the first wake, while ending that turn under the same lock. A paused prompt
+// keeps the queue for Resume, and nothing starts after a stop.
 func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessInput) {
-	if self.closed || self.paused != nil || self.lastStopReason == HarnessStopAborted {
+	if self.closed || self.paused != nil || self.stopping {
+		return nil, nil
+	}
+	if runCtx, input := self.claimPersonMessageWithLock(); input != nil {
+		return runCtx, input
+	}
+	if self.lastStopReason == HarnessStopAborted {
 		return nil, nil
 	}
 	for i, item := range self.steering {
@@ -79,6 +86,29 @@ func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessIn
 		}
 		self.steering = append(self.steering[:i], self.steering[i+1:]...)
 		return runCtx, item.wakeInput()
+	}
+	return nil, nil
+}
+
+// The person's text that starts the next run, in the order in which a turn
+// would have taken it. What was queued while the run still worked waits for
+// another prompt where that run didn't end well, as before.
+func (self *harnessAgent) claimPersonMessageWithLock() (context.Context, *harnessInput) {
+	if self.scheduleFailedWithLock() {
+		return nil, nil
+	}
+	for _, queue := range []*[]*harnessQueued{&self.steering, &self.followUps} {
+		for i, item := range *queue {
+			if !item.person || !item.late && self.lastStopReason != HarnessStopEnded {
+				continue
+			}
+			runCtx, err := self.startRunWithLock()
+			if err != nil {
+				return nil, nil
+			}
+			*queue = append((*queue)[:i:i], (*queue)[i+1:]...)
+			return runCtx, &harnessInput{requested: item.requested, text: item.text, images: item.images, origin: item.origin}
+		}
 	}
 	return nil, nil
 }
