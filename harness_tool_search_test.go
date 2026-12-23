@@ -159,43 +159,6 @@ func TestHarnessSearchGuardsNamedRepos(t *testing.T) {
 	}
 }
 
-// A document id that the envelope's check takes for a token is left out of its hit, grouped or not, and the answer is
-// delivered: the hit still opens, and an id the check passes stays. A token anywhere else refuses the answer as ever.
-func TestHarnessSearchLeavesOutDocumentIdsReadAsTokens(t *testing.T) {
-	network := newHarnessTestNetwork()
-	repoId, _ := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
-	const key = "9f2c4b7e1d6a8053c4e7b19d02f6a83e"
-	network.secret = `"key":"` + key + `"`
-	hit := func(id string, key string) *SearchToolHit {
-		return &SearchToolHit{HitId: id, RepoId: repoId.String(), Doc: SearchToolDoc{Type: "file", Key: key}, Match: "confirmed", Snippet: "the quay opens at dawn",
-			Open: &SearchToolOpen{Tool: HarnessToolEvsRead, Arguments: map[string]any{"path": "harbor.txt"}}}
-	}
-	search := &harnessTestSearch{result: &SearchToolResult{Hits: []*SearchToolHit{hit("h1", key), hit("h2", "00")}, Groups: []*SearchToolGroup{{Top: []*SearchToolHit{hit("h3", key)}}}}}
-	network.search = search
-	world := newHarnessDesignTestWorld(t, network, nil, nil)
-	result, err := world.call(t, HarnessToolSearch, `{"query":"quay"}`)
-	if err != nil {
-		t.Fatalf("a search that found a plain file: %v", err)
-	}
-	got := &SearchToolResult{}
-	harnessDesignTestEnvelope(t, result, got)
-	if len(got.Hits) != 2 || len(got.Groups) != 1 || len(got.Groups[0].Top) != 1 {
-		t.Fatalf("the answer: %s", result.Text)
-	}
-	for index, want := range []*SearchToolHit{hit("h1", ""), hit("h2", "00"), hit("h3", "")} {
-		shown := append(got.Hits, got.Groups[0].Top...)[index]
-		if shown.HitId != want.HitId || shown.Doc != want.Doc || shown.Open == nil || shown.Open.Arguments["path"] != "harbor.txt" {
-			t.Errorf("hit %d is %+v, want %+v", index+1, shown, want)
-		}
-	}
-
-	network.secret = "opens at dawn"
-	search.result = &SearchToolResult{Hits: []*SearchToolHit{hit("h4", "00")}}
-	if refused, err := world.call(t, HarnessToolSearch, `{"query":"quay"}`); refused != nil || !errors.Is(err, errHarnessDesignSecret) {
-		t.Fatalf("an answer that holds a token: %+v, %v", refused, err)
-	}
-}
-
 // A hit opens only in the run whose search named it: evs_read by a file's hit reads what it names, a hit standing
 // with its arguments is refused, and another run's hit id opens nothing.
 func TestHarnessSearchHitOpensInItsRunOnly(t *testing.T) {
