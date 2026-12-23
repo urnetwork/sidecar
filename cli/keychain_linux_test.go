@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -194,6 +195,76 @@ func TestTheSecretServiceOverARealBus(t *testing.T) {
 	}
 }
 
+// The service's own dialog over a real bus: refused, given up and answered, and a first collection made by it.
+func TestTheSecretServicesDialogOverARealBus(t *testing.T) {
+	bus := startTestBus(t)
+	service := startTestSecretService(t, bus)
+	service.setClosed(true, false)
+	connection, err := connectSecretServiceAt(t.Context(), []string{bus}, os.Geteuid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.close()
+	set := func(isRefusing bool, isWaiting bool, isMissing bool) {
+		service.stateLock.Lock()
+		defer service.stateLock.Unlock()
+		service.isRefusing, service.isWaiting, service.isMissing = isRefusing, isWaiting, isMissing
+	}
+	requireClosed := func(name string, want bool) {
+		t.Helper()
+		if isClosed, err := connection.closed(); err != nil || isClosed != want {
+			t.Errorf("%s: closed %t, %v", name, isClosed, err)
+		}
+	}
+
+	set(true, false, false)
+	if err := connection.open(t.Context(), false); !errors.Is(err, errKeyringRefused) {
+		t.Errorf("a refused dialog: %v", err)
+	}
+	requireClosed("refused", true)
+
+	set(false, true, false)
+	ctx, leave := context.WithCancel(t.Context())
+	<-service.shown
+	go func() {
+		<-service.shown
+		leave()
+	}()
+	if err := connection.open(ctx, false); !errors.Is(err, context.Canceled) {
+		t.Errorf("a dialog given up: %v", err)
+	}
+	<-service.dismissed
+
+	// a desktop with no keyring yet: only a write finds it closed, and one is made only where the caller says it may
+	set(false, false, true)
+	requireClosed("no collection yet", false)
+	if isLocked, err := connection.put("synthetic-item", []byte("synthetic")); err != nil || !isLocked {
+		t.Errorf("a put with no collection yet: locked %t, %v", isLocked, err)
+	}
+	noneCount := len(service.shown)
+	if err := connection.open(t.Context(), false); err == nil || len(service.shown) != noneCount {
+		t.Errorf("a keyring that was noted and is gone: %v", err)
+	}
+	if err := connection.open(t.Context(), true); err != nil {
+		t.Error(err)
+	}
+	requireClosed("made", false)
+	if isLocked, err := connection.put("synthetic-item", []byte("synthetic")); err != nil || isLocked {
+		t.Errorf("a put into the new one: locked %t, %v", isLocked, err)
+	}
+
+	service.setClosed(true, false)
+	if err := connection.open(t.Context(), false); err != nil {
+		t.Error(err)
+	}
+	requireClosed("opened", false)
+	// open already: nothing is shown
+	shownCount := len(service.shown)
+	if err := connection.open(t.Context(), false); err != nil || len(service.shown) != shownCount {
+		t.Errorf("open already: %v, %d dialogs", err, len(service.shown)-shownCount)
+	}
+}
+
 // A session bus of the test's own, its socket's path. The test is skipped on a host with no dbus-daemon.
 func startTestBus(t *testing.T) string {
 	t.Helper()
@@ -234,6 +305,45 @@ type testSecretService struct {
 	isUnnamed bool
 	// a desktop that never kept a secret has no collection but the session's
 	isMissing bool
+	// the prompts shown and those dismissed, and what the person does with the next one
+	shown, dismissed chan struct{}
+	isRefusing       bool
+	isWaiting        bool
+}
+
+const testPromptPath = dbus.ObjectPath("/org/freedesktop/secrets/prompt/p1")
+
+// Unlock and CreateCollection leave the asking to a prompt.
+func (self *testSecretService) unlock(paths []dbus.ObjectPath) ([]dbus.ObjectPath, dbus.ObjectPath, *dbus.Error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.isClosed {
+		return paths, secretServiceNoObject, nil
+	}
+	return []dbus.ObjectPath{}, testPromptPath, nil
+}
+
+func (self *testSecretService) createCollection(properties map[string]dbus.Variant, alias string) (dbus.ObjectPath, dbus.ObjectPath, *dbus.Error) {
+	return secretServiceNoObject, testPromptPath, nil
+}
+
+func (self *testSecretService) prompt(window string) *dbus.Error {
+	self.shown <- struct{}{}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.isWaiting {
+		return nil
+	}
+	if !self.isRefusing {
+		self.isClosed, self.isMissing = false, false
+	}
+	self.conn.Emit(testPromptPath, secretPromptInterface+".Completed", self.isRefusing, dbus.MakeVariant(""))
+	return nil
+}
+
+func (self *testSecretService) dismiss() *dbus.Error {
+	self.dismissed <- struct{}{}
+	return nil
 }
 
 func (self *testSecretService) readAlias(name string) (dbus.ObjectPath, *dbus.Error) {
@@ -264,18 +374,23 @@ func startTestSecretService(t *testing.T, bus string) *testSecretService {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { conn.Close() })
-	service := &testSecretService{conn: conn, items: map[string][]byte{}}
+	service := &testSecretService{conn: conn, items: map[string][]byte{}, shown: make(chan struct{}, 4), dismissed: make(chan struct{}, 4)}
 	if err := conn.ExportMethodTable(map[string]any{
 		"OpenSession": func(algorithm string, input dbus.Variant) (dbus.Variant, dbus.ObjectPath, *dbus.Error) {
 			return dbus.MakeVariant(""), "/org/freedesktop/secrets/session/s", nil
 		},
-		"SearchItems": service.searchItems,
-		"GetSecrets":  service.getSecrets,
-		"ReadAlias":   service.readAlias,
+		"SearchItems":      service.searchItems,
+		"GetSecrets":       service.getSecrets,
+		"ReadAlias":        service.readAlias,
+		"Unlock":           service.unlock,
+		"CreateCollection": service.createCollection,
 	}, secretServicePath, secretServiceInterface); err != nil {
 		t.Fatal(err)
 	}
 	if err := conn.ExportMethodTable(map[string]any{"Get": service.collections}, secretServicePath, "org.freedesktop.DBus.Properties"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.ExportMethodTable(map[string]any{"Prompt": service.prompt, "Dismiss": service.dismiss}, testPromptPath, secretPromptInterface); err != nil {
 		t.Fatal(err)
 	}
 	if err := conn.ExportMethodTable(map[string]any{"CreateItem": service.createItem}, testCollectionPath, secretCollectionInterface); err != nil {

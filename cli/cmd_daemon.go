@@ -38,6 +38,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -55,6 +56,9 @@ const (
 	urMethodKeychainPass   = "keychain.pass"
 	urMethodKeychainRotate = "keychain.rotate"
 )
+
+// unlock's notification: the key store is closed, and its own dialog asks the person now.
+const urNotificationKeyStoreDialog = "unlock.dialog"
 
 // The directory in <state> that holds a key store's files: DPAPI blobs, or a headless host's key file.
 const urKeyStoreDirectoryName = "keystore"
@@ -99,6 +103,8 @@ type urStatusReply struct {
 	KeyStoreWait string `json:"key_store_wait,omitempty"`
 	// The key store was tried and didn't open the keychain, and a pass is set, which would.
 	PassOpens bool `json:"pass_opens,omitempty"`
+	// How long until another pass is taken, after too many wrong ones.
+	PassRetryAfterMs int64 `json:"pass_retry_after_ms,omitempty"`
 	// app, extension: stores on this host holding a network credential (D-TRUST-3), by kind alone.
 	CredentialStores []string              `json:"credential_stores,omitempty"`
 	Stats            *sidecar.SidecarStats `json:"stats,omitempty"`
@@ -133,6 +139,8 @@ type urNetworkStatus struct {
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
 type urPassParams struct {
 	Pass []byte `json:"pass"`
+	// unlock's, from a press in an app or from ur unlock beside a screen: the key store may show its own dialog.
+	Dialog bool `json:"dialog,omitempty"`
 }
 
 // A pass change.
@@ -186,6 +194,10 @@ type urNetworksTarget interface {
 // what is in the way, and whether a pass opens the keychain now.
 type urKeyStoreTarget interface {
 	keyStoreStanding() (osKeyStoreKind, osKeyStoreWait, bool)
+	// See osKeyStoreOpener.
+	openKeyStore(ctx context.Context) bool
+	// How long until another pass is taken.
+	passRetryAfter() time.Duration
 }
 
 // The daemon's instance and its Sidecars, one per network (CORE-M6-01), and the unenrolled one a further network's
@@ -336,6 +348,20 @@ func (self *urDaemonNetwork) unlock(pass []byte) error {
 
 func (self *urDaemonNetwork) lock() {
 	self.instance.Lock()
+}
+
+// See urKeyStoreTarget.
+func (self *urDaemonNetwork) openKeyStore(ctx context.Context) bool {
+	opener, ok := self.keyStore.(osKeyStoreOpener)
+	return ok && opener.openByPerson(ctx)
+}
+
+// See urKeyStoreTarget.
+func (self *urDaemonNetwork) passRetryAfter() time.Duration {
+	if self.instance == nil {
+		return 0
+	}
+	return self.instance.PassAttemptWait()
 }
 
 // See urKeyStoreTarget.
@@ -571,6 +597,9 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 						reply.KeyStore = string(kind)
 					}
 					reply.KeyStoreWait, reply.PassOpens = string(wait), passOpens
+					if passOpens {
+						reply.PassRetryAfterMs = host.passRetryAfter().Milliseconds()
+					}
 				}
 				for _, store := range hostStores() {
 					reply.CredentialStores = append(reply.CredentialStores, store.Kind)
@@ -601,7 +630,28 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				if !call.MayOpenKeychain() {
 					return nil, sidecar.ErrDaemonUnlockRefused
 				}
-				return nil, target.unlock(params.Pass)
+				err = target.unlock(params.Pass)
+				if err == nil || !params.Dialog || 0 < len(params.Pass) {
+					return nil, err
+				}
+				host, ok := target.(urKeyStoreTarget)
+				if !ok {
+					return nil, err
+				}
+				// only a closed keyring has a dialog to show
+				if _, wait, _ := host.keyStoreStanding(); wait != osKeyStoreWaitClosed {
+					return nil, err
+				}
+				if call.Notify != nil {
+					call.Notify(urNotificationKeyStoreDialog, nil)
+				}
+				waitCtx, end := call.PersonWait(ctx)
+				opened := host.openKeyStore(waitCtx)
+				end()
+				if !opened {
+					return nil, err
+				}
+				return nil, target.unlock(nil)
 			},
 		},
 		{

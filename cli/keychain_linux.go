@@ -42,6 +42,7 @@ const (
 	secretCollectionInterface = "org.freedesktop.Secret.Collection"
 	secretItemInterface       = "org.freedesktop.Secret.Item"
 	secretSessionInterface    = "org.freedesktop.Secret.Session"
+	secretPromptInterface     = "org.freedesktop.Secret.Prompt"
 	// The attribute that marks this tool's items, and the one naming each.
 	secretServiceApplication = "network.ur.cli"
 	// "/" is the specification's no object, as a prompt or a missing alias answers.
@@ -195,7 +196,15 @@ func (self *dbusSecretService) put(name string, value []byte) (bool, error) {
 		return false, err
 	}
 	if path == "" {
-		return false, errors.New("the secret service has no default collection")
+		paths, err := self.collectionPaths()
+		if err != nil {
+			return false, err
+		}
+		if 0 < len(paths) {
+			return false, errors.New("the secret service has no default collection")
+		}
+		// closed as far as a daemon can tell: the person's dialog makes the first one
+		return true, nil
 	}
 	if locked, err := self.collectionLocked(path); err != nil || locked {
 		return locked, err
@@ -237,6 +246,67 @@ func (self *dbusSecretService) remove(name string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// The person closed the keyring's dialog, or the desktop couldn't show one.
+var errKeyringRefused = errors.New("the keyring's dialog was closed")
+
+// The service's own dialog for the collections an item may be in, or with mayMake for a first one where there is none.
+// See secretServiceConnection.
+func (self *dbusSecretService) open(ctx context.Context, mayMake bool) error {
+	paths, err := self.collectionPaths()
+	if err != nil {
+		return err
+	}
+	var prompt dbus.ObjectPath
+	switch {
+	case 0 < len(paths):
+		var unlocked []dbus.ObjectPath
+		err = self.service().Call(secretServiceInterface+".Unlock", 0, paths).Store(&unlocked, &prompt)
+	case mayMake:
+		var made dbus.ObjectPath
+		properties := map[string]dbus.Variant{secretCollectionInterface + ".Label": dbus.MakeVariant("Default keyring")}
+		err = self.service().Call(secretServiceInterface+".CreateCollection", 0, properties, "default").Store(&made, &prompt)
+	default:
+		return errors.New("the secret service has no collection")
+	}
+	if err != nil || prompt == secretServiceNoObject {
+		return err
+	}
+	return self.answer(ctx, prompt)
+}
+
+// Shows prompt and waits until the person answered it. ctx's end dismisses it.
+func (self *dbusSecretService) answer(ctx context.Context, prompt dbus.ObjectPath) error {
+	signals := make(chan *dbus.Signal, 4)
+	self.conn.Signal(signals)
+	defer self.conn.RemoveSignal(signals)
+	err := self.conn.AddMatchSignal(dbus.WithMatchObjectPath(prompt), dbus.WithMatchInterface(secretPromptInterface), dbus.WithMatchMember("Completed"))
+	if err != nil {
+		return err
+	}
+	object := self.conn.Object(secretServiceName, prompt)
+	if err := object.Call(secretPromptInterface+".Prompt", 0, "").Err; err != nil {
+		return err
+	}
+	for {
+		select {
+		case signal, ok := <-signals:
+			if !ok {
+				return errors.New("the session bus ended")
+			}
+			if signal.Path != prompt || signal.Name != secretPromptInterface+".Completed" || len(signal.Body) == 0 {
+				continue
+			}
+			if dismissed, ok := signal.Body[0].(bool); !ok || dismissed {
+				return errKeyringRefused
+			}
+			return nil
+		case <-ctx.Done():
+			object.Call(secretPromptInterface+".Dismiss", 0)
+			return ctx.Err()
+		}
+	}
 }
 
 // The user's Secret Service, or errNoSecretService on a host without one. The connection ends with ctx.

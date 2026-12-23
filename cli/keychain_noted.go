@@ -29,6 +29,9 @@ const osKeyStoreNoteFile = "store"
 // The longest a call on the keyring waits, connecting included. None of them asks the person anything.
 const secretServiceTimeout = 10 * time.Second
 
+// How long the keyring's own dialog waits for the person.
+const osKeyStoreDialogTimeout = 2 * time.Minute
+
 // This host has no keyring of this user's: no session bus, or no Secret Service on it.
 var errNoSecretService = errors.New("no secret service on a session bus of this user's")
 
@@ -51,10 +54,31 @@ type osKeyStoreStander interface {
 	standing() (osKeyStoreKind, osKeyStoreWait)
 }
 
+// A key store that the person can open in a dialog of its own (owner decision 1134).
+type osKeyStoreOpener interface {
+	// Has the store ask the person, and answers whether it is open then. False at once where nothing is closed. Only for
+	// a person's own act: a press in the app, or ur unlock in a terminal. ur sees nothing of what they type.
+	openByPerson(ctx context.Context) bool
+}
+
 // The Secret Service over one connection, which the caller closes.
 type secretServiceConnection interface {
 	secretServiceCalls
+	// Has the service show its own dialog and waits for the person's answer. Nil once the keyring is open. ctx's end
+	// takes the dialog away. With mayMake a desktop that has no keyring yet makes one.
+	open(ctx context.Context, mayMake bool) error
 	close()
+}
+
+// One showing of the keyring's dialog. Every press while it stands waits for the same answer.
+type keyringDialog struct {
+	// Ends the dialog: its time is up, or nobody waits for it any more.
+	cancel context.CancelFunc
+	// How many wait, under the store's stateLock.
+	waitCount int
+	// Closed once the dialog has gone, after opened.
+	done   chan struct{}
+	opened bool
 }
 
 // See the file header. Safe for concurrent use.
@@ -66,9 +90,14 @@ type notedKeyStore struct {
 	// errNoSecretService where this host has none. Any other error is a keyring that failed. The connection ends with ctx.
 	connect func(ctx context.Context) (secretServiceConnection, error)
 
+	// Held while a dialog stands, so a second one waits until the first has gone.
+	dialogLock sync.Mutex
+
 	stateLock sync.Mutex
 	kind      osKeyStoreKind
 	wait      osKeyStoreWait
+	// The dialog a press joins, nil for none.
+	dialog *keyringDialog
 }
 
 // What one store answered.
@@ -234,6 +263,77 @@ func (self *notedKeyStore) DeleteSecret(name string) sidecar.SidecarKeyStoreStat
 	return status
 }
 
+// See osKeyStoreOpener.
+func (self *notedKeyStore) openByPerson(ctx context.Context) bool {
+	dialog := self.joinDialog()
+	if dialog == nil {
+		return false
+	}
+	defer self.leaveDialog(dialog)
+	select {
+	case <-dialog.done:
+		return dialog.opened
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// The dialog that stands, else a new one where the last call found the keyring closed, else nil.
+func (self *notedKeyStore) joinDialog() *keyringDialog {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.dialog == nil {
+		if self.wait != osKeyStoreWaitClosed {
+			return nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), osKeyStoreDialogTimeout)
+		self.dialog = &keyringDialog{cancel: cancel, done: make(chan struct{})}
+		go self.runDialog(ctx, self.dialog)
+	}
+	self.dialog.waitCount += 1
+	return self.dialog
+}
+
+// The last one to leave takes the dialog away.
+func (self *notedKeyStore) leaveDialog(dialog *keyringDialog) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	dialog.waitCount -= 1
+	if dialog.waitCount == 0 {
+		dialog.cancel()
+		if self.dialog == dialog {
+			self.dialog = nil
+		}
+	}
+}
+
+// Shows dialog until the person answered or ctx ends. The connection outlives ctx, so that the dialog can be told to go.
+func (self *notedKeyStore) runDialog(ctx context.Context, dialog *keyringDialog) {
+	defer close(dialog.done)
+	self.dialogLock.Lock()
+	defer self.dialogLock.Unlock()
+	opened := osKeyStoreGuard(false, func() bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		connectionCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), osKeyStoreDialogTimeout+secretServiceTimeout)
+		defer cancel()
+		connection, err := self.connect(connectionCtx)
+		if err != nil {
+			return false
+		}
+		defer connection.close()
+		// where a key was noted, a keyring that is gone took it along: a new one would only hide that
+		return connection.open(ctx, self.noted() == "") == nil
+	})
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	dialog.opened = opened
+	if self.dialog == dialog {
+		self.dialog = nil
+	}
+}
+
 // What a person can do where the keychain didn't open: which store holds the key, and the way to it. passOpens: a pass
 // is set. Empty where nothing keeps ur from its store.
 func osKeyStoreWaitLine(kind osKeyStoreKind, wait osKeyStoreWait, passOpens bool) string {
@@ -248,7 +348,7 @@ func osKeyStoreWaitLine(kind osKeyStoreKind, wait osKeyStoreWait, passOpens bool
 	case wait == osKeyStoreWaitUnreached:
 		line = "ur's key is in your desktop's keyring, which can't be reached from here. Run ur unlock in your desktop session, or start ur there."
 	case wait == osKeyStoreWaitClosed:
-		line = "ur's key is in your desktop's keyring, which is closed. Open the keyring, then run ur unlock."
+		line = "ur's key is in your desktop's keyring, which is closed. Run ur unlock in your desktop session to open it."
 	default:
 		line = "ur's key is in your desktop's keyring, which didn't answer. Run ur unlock to try again."
 	}

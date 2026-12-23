@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -44,8 +45,13 @@ func runUrUnlock(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	tty.Close()
-	// a key store that holds the key opens it with no pass
-	err = cli.callDaemon(ctx, urMethodUnlock, nil, false, nil)
+	// a key store that holds the key opens it with no pass, asking the person itself where they sit at this screen
+	params := &urPassParams{Dialog: cli.getenv("DISPLAY") != "" || cli.getenv("WAYLAND_DISPLAY") != ""}
+	err = urCallDaemonFollowing(ctx, cli, urMethodUnlock, params, false, nil, func(method string, params json.RawMessage) {
+		if method == urNotificationKeyStoreDialog {
+			fmt.Fprintln(cli.stderr, "Your desktop's keyring asks you to open it, in a window of its own.")
+		}
+	})
 	if err == nil || strings.Contains(err.Error(), sidecar.ErrDaemonUnlockRefused.Error()) {
 		return err
 	}

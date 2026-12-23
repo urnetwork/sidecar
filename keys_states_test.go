@@ -859,11 +859,20 @@ func TestPassAttemptsAreLimitedAndPersisted(t *testing.T) {
 	requireError(t, second.Unlock(wrong), ErrSidecarPassLimited)
 	requireError(t, second.Unlock(testPass), ErrSidecarPassLimited)
 	requireState(t, second, SidecarInstanceLocked)
+	requireWait := func(want time.Duration) {
+		t.Helper()
+		if wait := second.PassAttemptWait(); wait != want {
+			t.Errorf("the next attempt in %s, want %s", wait, want)
+		}
+	}
+	requireWait(10*time.Minute - 5*time.Second)
 
 	// the window slides past the first attempt, and no further
 	clock.advance(10*time.Minute - 6*time.Second)
 	requireError(t, second.Unlock(testPass), ErrSidecarPassLimited)
+	requireWait(1 * time.Second)
 	clock.advance(1 * time.Second)
+	requireWait(0)
 	if err := second.Unlock(testPass); err != nil {
 		t.Fatal(err)
 	}
@@ -911,6 +920,9 @@ func TestABackwardClockFreesNoAttempt(t *testing.T) {
 	}
 	clock.advance(-24 * time.Hour)
 	requireError(t, reopened.Unlock(testPass), ErrSidecarPassLimited)
+	if wait := reopened.PassAttemptWait(); wait != 10*time.Minute {
+		t.Errorf("the next attempt in %s", wait)
+	}
 	clock.advance(10*time.Minute - 1*time.Second)
 	requireError(t, reopened.Unlock(testPass), ErrSidecarPassLimited)
 	clock.advance(1 * time.Second)

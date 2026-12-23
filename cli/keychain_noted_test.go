@@ -9,7 +9,10 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -33,6 +36,29 @@ type notedTestKeyring struct {
 	getErr         error
 	connectedCount int
 	closedCount    int
+	// The dialog's answer, which it waits for: true opens the keyring.
+	answers chan bool
+	// The dialogs shown, and those that were told to go.
+	shownCount, dismissedCount atomic.Int32
+	// Whether the last dialog could make a keyring.
+	mayMake bool
+}
+
+// See secretServiceConnection.
+func (self *notedTestKeyring) open(ctx context.Context, mayMake bool) error {
+	self.shownCount.Add(1)
+	self.mayMake = mayMake
+	select {
+	case self.isClosed = <-self.answers:
+		self.isClosed = !self.isClosed
+	case <-ctx.Done():
+		self.dismissedCount.Add(1)
+		return ctx.Err()
+	}
+	if self.isClosed {
+		return errors.New("the synthetic dialog was closed")
+	}
+	return nil
 }
 
 func (self *notedTestKeyring) get(name string) ([]byte, bool, bool, error) {
@@ -55,7 +81,7 @@ func newNotedKeyStoreWorld(t *testing.T) *notedKeyStoreWorld {
 		t:       t,
 		backend: sidecar.NewSidecarMemoryBackend(),
 		files:   &fakeKeyStoreFiles{files: map[string][]byte{}},
-		keyring: &notedTestKeyring{memorySecretService: newMemorySecretService()},
+		keyring: &notedTestKeyring{memorySecretService: newMemorySecretService(), answers: make(chan bool)},
 	}
 }
 
@@ -343,4 +369,130 @@ func TestTheKeyStoresWaitSaysWhatToDo(t *testing.T) {
 	if line := osKeyStoreWaitLine(osKeyStoreKeychain, "", true); line != "" {
 		t.Errorf("with nothing in the way: %q", line)
 	}
+}
+
+// Only a person's press shows the keyring's dialog. Every press while it stands gets its answer, and the next dialog
+// needs another press.
+func TestThePersonOpensTheKeyringInItsOwnDialog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newNotedKeyStoreWorld(t)
+		world.enroll(nil)
+		world.keyring.isClosed = true
+		instance, err := world.start(nil)
+		if !errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+			t.Fatalf("a closed keyring: %v", err)
+		}
+		// reads never ask
+		instance.Unlock(nil)
+		if world.keyring.shownCount.Load() != 0 {
+			t.Fatal("a dialog nobody pressed for")
+		}
+
+		press := func() chan bool {
+			opened := make(chan bool, 1)
+			go func() { opened <- world.store.openByPerson(t.Context()) }()
+			synctest.Wait()
+			return opened
+		}
+		first, second := press(), press()
+		if world.keyring.mayMake {
+			t.Error("the noted key's keyring may be made anew")
+		}
+		if world.keyring.shownCount.Load() != 1 {
+			t.Fatalf("%d dialogs for two presses", world.keyring.shownCount.Load())
+		}
+		world.keyring.answers <- false
+		if <-first || <-second {
+			t.Error("a closed dialog opened the keyring")
+		}
+		synctest.Wait()
+		if world.keyring.shownCount.Load() != 1 {
+			t.Error("a second dialog by itself")
+		}
+		if err := instance.Unlock(nil); !errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+			t.Errorf("after a closed dialog: %v", err)
+		}
+
+		third := press()
+		world.keyring.answers <- true
+		if !<-third || world.keyring.shownCount.Load() != 2 {
+			t.Errorf("the next press, %d dialogs", world.keyring.shownCount.Load())
+		}
+		if err := instance.Unlock(nil); err != nil {
+			t.Error(err)
+		}
+		// an open keyring has nothing to ask
+		if world.store.openByPerson(t.Context()) || world.keyring.shownCount.Load() != 2 {
+			t.Error("a dialog for an open keyring")
+		}
+		instance.Close()
+	})
+}
+
+// The dialog goes with the last one who waits for it, and by itself after two minutes.
+func TestTheKeyringsDialogEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newNotedKeyStoreWorld(t)
+		world.enroll(nil)
+		world.keyring.isClosed = true
+		instance, _ := world.start(nil)
+		defer instance.Close()
+		press := func(ctx context.Context) chan bool {
+			opened := make(chan bool, 1)
+			go func() { opened <- world.store.openByPerson(ctx) }()
+			synctest.Wait()
+			return opened
+		}
+		firstCtx, leaveFirst := context.WithCancel(t.Context())
+		secondCtx, leaveSecond := context.WithCancel(t.Context())
+		first, second := press(firstCtx), press(secondCtx)
+		leaveFirst()
+		if <-first {
+			t.Error("one who left was told that the keyring is open")
+		}
+		synctest.Wait()
+		if world.keyring.dismissedCount.Load() != 0 {
+			t.Error("the dialog went while one still waited")
+		}
+		leaveSecond()
+		<-second
+		synctest.Wait()
+		if world.keyring.dismissedCount.Load() != 1 {
+			t.Error("the dialog stayed with nobody waiting")
+		}
+
+		startTime := time.Now()
+		if <-press(t.Context()) || time.Since(startTime) != osKeyStoreDialogTimeout {
+			t.Errorf("ended after %s", time.Since(startTime))
+		}
+		synctest.Wait()
+		if world.keyring.shownCount.Load() != 2 || world.keyring.dismissedCount.Load() != 2 {
+			t.Errorf("%d shown, %d told to go", world.keyring.shownCount.Load(), world.keyring.dismissedCount.Load())
+		}
+	})
+}
+
+// A first start on a desktop with no keyring yet waits for a press, which may make one, and the key goes into it.
+func TestAFirstStartMakesTheKeyringByAPress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newNotedKeyStoreWorld(t)
+		world.keyring.isClosed = true
+		instance, err := world.start(nil)
+		defer instance.Close()
+		if !errors.Is(err, sidecar.ErrSidecarStoreLocked) || world.files.files[osKeyStoreNoteFile] != nil || world.keyring.shownCount.Load() != 0 {
+			t.Fatalf("before a press: %v, note %q", err, world.files.files[osKeyStoreNoteFile])
+		}
+		opened := make(chan bool, 1)
+		go func() { opened <- world.store.openByPerson(t.Context()) }()
+		world.keyring.answers <- true
+		if !<-opened || !world.keyring.mayMake {
+			t.Errorf("may make one: %t", world.keyring.mayMake)
+		}
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		if note := string(world.files.files[osKeyStoreNoteFile]); note != string(osKeyStoreSecretService) || len(world.keyring.items) != 1 {
+			t.Errorf("note %q, %d items", note, len(world.keyring.items))
+		}
+	})
 }

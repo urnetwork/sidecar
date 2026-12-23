@@ -590,6 +590,28 @@ func (self *SidecarInstance) countPassAttemptWithLock() error {
 	return nil
 }
 
+// How long until countPassAttemptWithLock takes another pass, zero while it takes one now.
+func (self *SidecarInstance) PassAttemptWait() time.Duration {
+	document := self.currentDocument()
+	if document == nil {
+		return 0
+	}
+	now := self.now().UnixMilli()
+	window := self.settings.PassAttemptInterval.Milliseconds()
+	ends := []int64{}
+	for _, attemptMillis := range document.PassAttemptMillis {
+		// one the clock has stepped back behind is held to now, as the count holds it
+		if end := min(attemptMillis, now) + window; now < end {
+			ends = append(ends, end)
+		}
+	}
+	if len(ends) < self.settings.PassAttemptCount {
+		return 0
+	}
+	slices.Sort(ends)
+	return time.Duration(ends[len(ends)-self.settings.PassAttemptCount]-now) * time.Millisecond
+}
+
 // Clears the attempts once a pass opened U.
 func (self *SidecarInstance) clearPassAttemptsWithLock() error {
 	return self.editDocumentWithLock(func(document *sidecarStateDocument) error {
