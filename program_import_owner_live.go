@@ -712,9 +712,9 @@ func (self *programImportOwner) startImport(ctx context.Context, b programImport
 		if err := self.live.claim(b, "start"); err != nil {
 			return err
 		}
-		next, err = facts.lifecycle.Start(ctx, facts.target, SidecarActConfirmed)
+		next, err = self.startByPerson(ctx, facts)
 		if err != nil {
-			if enclaveStartRefused(err) {
+			if enclaveStartRefused(err) || self.startsStill(ctx, facts) {
 				self.live.release(b)
 			}
 			return err

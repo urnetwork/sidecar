@@ -4,13 +4,31 @@
 // gets the rooms around it where it says which room image an import would start from, and nothing else turns them on.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"slices"
+)
 
 // A provision source whose enclaves may hold imports.
 type ProgramImportRoomsSource interface {
 	// The image an import's enclave would start from now and the skills it holds, from the signed policy alone. Nil where
 	// the policy says neither, and then no import is offered.
 	ImportRoomsImage() *ProgramImportRoomsImage
+}
+
+// What an import would start from at nowMs, which is what a new room is made of. Nil where that image says nothing of
+// imports: a later one that does is not taken in its place, since the room would not be made of it.
+func (self *EnclaveCathedralPins) importsImage(nowMs int64) *ProgramImportRoomsImage {
+	made, err := self.RoomImage(nowMs)
+	if err != nil {
+		return nil
+	}
+	for _, image := range self.RoomImages {
+		if image != nil && image.Version == made.Version && image.Imports != nil {
+			return &ProgramImportRoomsImage{Root: made.PayloadRootSha256, Skills: slices.Clone(image.Imports.Skills)}
+		}
+	}
+	return nil
 }
 
 // The rooms around source for device, or source itself where it hosts imports already or says nothing of its image.
