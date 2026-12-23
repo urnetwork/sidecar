@@ -473,6 +473,18 @@ func threadFinishPublish(ctx context.Context, runner ThreadFinishRunner, step Th
 	return runner.Publish(ctx, step, permit)
 }
 
+// What the row of a Finish that left its work open says: why, where checks failed, by how many did.
+const (
+	threadFinishStopped = "Finish stopped. Review this work again."
+	threadTestsFail     = "tests fail: "
+)
+
+// Whether the thread's next step says why a Finish left it open.
+func (self *Thread) finishStopped() bool {
+	return self.Kind == ThreadKindWork && self.State == ThreadStateOpen &&
+		(self.Next == threadFinishStopped || strings.HasPrefix(self.Next, threadTestsFail))
+}
+
 // An incomplete check or any failed case keeps the thread counted.
 func threadFinishChecks(ctx context.Context, runner ThreadFinishRunner, step ThreadFinishStep) error {
 	failed, err := runner.Check(ctx, step)
@@ -480,7 +492,7 @@ func threadFinishChecks(ctx context.Context, runner ThreadFinishRunner, step Thr
 		return err
 	}
 	if failed != 0 {
-		return fmt.Errorf("tests fail: %d", failed)
+		return fmt.Errorf("%s%d", threadTestsFail, failed)
 	}
 	return nil
 }
@@ -547,8 +559,8 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 	fail := func(cause error) error {
 		_, err := self.store.changeReviewed(context.WithoutCancel(ctx), v.Thread.Id, &claimed.EntryId, RecordSourceApprover, func(t *Thread) error {
 			t.State = ThreadStateOpen
-			t.Next = "Finish stopped. Review this work again."
-			if strings.HasPrefix(cause.Error(), "tests fail: ") {
+			t.Next = threadFinishStopped
+			if strings.HasPrefix(cause.Error(), threadTestsFail) {
 				t.Next = threadTextCut(cause.Error(), self.store.Settings().NextMaxCharCount)
 			}
 			return nil
