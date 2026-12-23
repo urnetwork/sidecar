@@ -567,7 +567,8 @@ func (self *threadScan) checkConfig() error {
 	}
 	for _, extension := range read.extensions {
 		switch strings.ToLower(extension) {
-		case "extensions.worktreeconfig", "extensions.noop", "extensions.preciousobjects":
+		// a linked worktree may name its repository by a relative path, which is read as an absolute one is
+		case "extensions.worktreeconfig", "extensions.noop", "extensions.preciousobjects", "extensions.relativeworktrees":
 		default:
 			return fmt.Errorf("%w: %s", ErrGitRepositoryFormat, extension)
 		}

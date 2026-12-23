@@ -258,6 +258,41 @@ func TestThreadScanReadsALinkedWorktreeAsItsRepository(t *testing.T) {
 	}
 }
 
+// Worktrees git links by relative paths, as git 2.48's worktree.useRelativePaths and jj's workspaces have them, read as
+// the others do.
+func TestThreadScanReadsWorktreesLinkedByRelativePaths(t *testing.T) {
+	fixture := newThreadTestFixture(t)
+	linked := filepath.Join(fixture.work, ".git/worktrees/wt")
+	// written here, since a git before 2.48 makes none
+	threadTestGit(t, fixture.work, "config", "extensions.relativeWorktrees", "true")
+	threadTestGit(t, fixture.work, "config", "core.repositoryformatversion", "1")
+	worktree, err := filepath.EvalSymlinks(fixture.worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []struct{ file, prefix, from, to string }{
+		{file: filepath.Join(linked, "gitdir"), from: linked, to: filepath.Join(worktree, ".git")},
+		{file: filepath.Join(worktree, ".git"), prefix: "gitdir: ", from: worktree, to: linked},
+	} {
+		relative, err := filepath.Rel(link.from, link.to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(link.file, []byte(link.prefix+relative+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, folder := range []string{fixture.work, worktree} {
+		result, err := ThreadScanRepository(context.Background(), &ThreadScanArgs{Path: folder})
+		if err != nil || result.Unverified != nil {
+			t.Fatalf("%+v, %v", result, err)
+		}
+		if findings := threadTestFindings(result); result.Repository != fixture.work || len(findings) != 5 || findings["worktree:wt"] == nil {
+			t.Fatalf("from %s: %q, %v", folder, result.Repository, findings)
+		}
+	}
+}
+
 // An unsupported object format is unverified. An absent repository is a separate outcome.
 func TestThreadScanFilesAnUnreadableRepositoryUnverified(t *testing.T) {
 	folder := t.TempDir()
