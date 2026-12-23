@@ -80,7 +80,7 @@ func newTemplateTestSteps(id, language string, base map[string]string, tools ...
 }
 
 // The suite's report of these passing tests, as go test writes it.
-func templateTestSuite(names ...string) string {
+func templateSuiteOutput(names ...string) string {
 	var output strings.Builder
 	for _, name := range names {
 		fmt.Fprintf(&output, "{\"Action\":\"run\",\"Package\":\"a\",\"Test\":%q}\n{\"Action\":\"pass\",\"Package\":\"a\",\"Test\":%q}\n", name, name)
@@ -302,7 +302,7 @@ func TestProgramTemplateFuzzRun(t *testing.T) {
 		run, work := newTemplateTestSteps("properties", "Go", base, "rapid", "go fuzz")
 		work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
 			if check.Whole {
-				return templateTestSuite("TestParse")
+				return templateSuiteOutput("TestParse")
 			}
 			seconds, input, target := check.Command[4], check.Command[5], check.Command[7]
 			fixed := strings.Contains(tree["parse/parse.go"], "fixed")
@@ -382,7 +382,7 @@ func TestProgramTemplateFuzzReplaysThatNeverEnd(t *testing.T) {
 	run.settings.TemplateFuzzTargetTimeout = 10 * time.Second
 	work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
 		if check.Whole {
-			return templateTestSuite("TestParse")
+			return templateSuiteOutput("TestParse")
 		}
 		return "ur-fuzz from 0\nur-fuzz hit 5838cdfa " + base64.StdEncoding.EncodeToString([]byte("go test fuzz v1\nstring(\"(\")\n")) + "\n" +
 			strings.Repeat("ur-fuzz replay fail\n", 3) + "ur-fuzz end 40\n"
@@ -458,9 +458,9 @@ func TestProgramTemplateProposesProperties(t *testing.T) {
 		run, work := newTemplateTestSteps("properties", "Go", row.files, "rapid")
 		work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
 			if tree["wire/frame_test.go"] != "" {
-				return templateTestSuite("TestAll", "TestFrame")
+				return templateSuiteOutput("TestAll", "TestFrame")
 			}
-			return templateTestSuite("TestAll")
+			return templateSuiteOutput("TestAll")
 		}
 		work.evidence.Properties = []ProgramTemplatePropertyEvidence{row.evidence}
 		work.fix = func(request ProgramTemplateFixRequest) map[string]string {
@@ -488,10 +488,10 @@ func TestProgramTemplateProposesProperties(t *testing.T) {
 	work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
 		if strings.Contains(tree["wire/wire.go"], "fixed") {
 			work.exits["test2json"] = 0
-			return templateTestSuite("TestFrame")
+			return templateSuiteOutput("TestFrame")
 		}
 		work.exits["test2json"] = 1
-		return strings.ReplaceAll(templateTestSuite("TestFrame"), `"pass"`, `"fail"`)
+		return strings.ReplaceAll(templateSuiteOutput("TestFrame"), `"pass"`, `"fail"`)
 	}
 	work.evidence.Properties = []ProgramTemplatePropertyEvidence{property}
 	work.fix = func(request ProgramTemplateFixRequest) map[string]string {
@@ -763,9 +763,9 @@ func TestProgramTemplateScoreRatchet(t *testing.T) {
 		work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
 			switch {
 			case check.Whole && tree["queue_test.go"] != "":
-				return templateTestSuite("TestQueue", "TestLimit")
+				return templateSuiteOutput("TestQueue", "TestLimit")
 			case check.Whole:
-				return templateTestSuite("TestQueue")
+				return templateSuiteOutput("TestQueue")
 			case tree["queue_test.go"] != "":
 				return mutants(row.killed, row.left)
 			}
