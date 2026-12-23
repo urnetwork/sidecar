@@ -132,6 +132,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					Stores: &ScrubStoreSettings{
 						DecideTimeout:    5 * time.Second,
 						SearchTimeout:    20 * time.Second,
+						RewriteTimeout:   10 * time.Minute,
 						LineByteCount:    16 * 1024 * 1024,
 						TextByteCount:    64 * 1024 * 1024,
 						WindowByteCount:  1024 * 1024,
@@ -140,6 +141,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 						HomeCount:        16,
 						SessionCount:     1024,
 						FinishedCount:    64,
+						QuestionCount:    12,
 						StateByteCount:   4 * 1024 * 1024,
 						SettleInterval:   10 * time.Second,
 						QuietInterval:    10 * time.Minute,

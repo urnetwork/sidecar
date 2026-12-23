@@ -15414,7 +15414,9 @@ synced    copies the vendor already holds, Copilot CLI's sessions synced to GitH
 ```text
 homes     a harness's home is known from the transcript path its own hooks name, the session's id in the file's
           name, and from nothing else: no default folder is opened, so a harness never attached is never read.
-          In a home only the listed stores are read, never its credentials, settings or plugins' code
+          In a home only the listed stores are read, never its credentials, settings or plugins' code. A path that
+          would make a home of the person's own folder, or of one above it, names none. The newest 16 homes are kept;
+          once one was forgotten, no search says that it read everything
 versions  the majors this release pins (§7.12): Claude Code 2.x and Codex 0.x. Every version a
           file names must be one; a file that names none goes by its home's newest transcript. Any other is
           named, counted and left as it is
@@ -15427,19 +15429,29 @@ offer     each store by its harness, kind and path, the value masked, with its c
           for a harness's files past 12, each named above it. The answer is for those files and those values
           once: a store found again is asked about again. `ur redactions stores <entry>` looks again later, on
           whichever device holds the store
+search    bounded in time, each going on where the last one stopped and further by one file at least. A file that takes
+          a whole search by itself is given up: named as too large where it was seen to hold the value, and otherwise
+          the result says that more may hold it
 rewrite   line by line, or by JSON value, each byte that isn't masked kept; the result is read back and must
           still parse, then replaces the file by a rename, with its mode and time. No copy of the old text stays;
-          a backup the person or the harness made elsewhere may still hold it, and the result says so
+          a backup the person or the harness made elsewhere may still hold it, and the result says so. The count is
+          kept before the swap, so a crash right after it loses none, and what a crash left half written beside a file
+          goes with the next search
 open      a session's files wait for its end hook and its process's end; a home's shared files for every session
           of it known to be open; and any file while another program has it open, or, for a session ur never
           met, until it was left alone for 10 minutes. What was accepted outlives a restart, waits on the list
           (`ur redactions`, T39) and is tried by itself
+networks  a computer's networks each have their own list and answers over the same homes. One file is rewritten at a time
+          among them, and a session known to one holds its files for all
+since     an answer is for what the offer said. A file moved or removed before its turn is said to be gone, never
+          redacted, and is offered again where it is found; and one in which the value came to stand beside a seal
+          only after the answer stays, and is offered again with that said
 refused   a database (Codex's state, a plugin's), a file linked from another place, one too large, one whose
           format does not read back, an unknown version: named with its reason, never changed. A link is not
           followed and a packed file not opened, and the result then says that more may hold it. A harness with
           no layout here, or whose home no hook named, is named as not searched
-capture   the ingest reads a transcript by offset, so a rewrite raises its revision first, and the ingest finds
-          its place again by line
+capture   the ingest reads a transcript by offset, and trusts it only while the bytes before it are the ones it read:
+          else, whichever network's answer had the file rewritten, and after a restart, it finds its place by line
 synced    a Copilot CLI session "may have been synced", since that is its default and its setting isn't seen
           here; a Claude Code session is named synced once its transcript shows Remote Control on, and
           `/feedback` "may have been sent" once its command ran. Nothing is offered for these copies
