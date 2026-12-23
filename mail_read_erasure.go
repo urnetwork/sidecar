@@ -23,6 +23,9 @@ func cachedMailBodyChecked(path string) bool {
 	return body
 }
 
+// How a repo's erasures after a version are read (ReadErasures).
+type evsReadErasures func(ctx context.Context, afterVersion uint64) ([]*EvsErasure, error)
+
 // Checks only canonical mailbox message and segment paths on the main ref.
 func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, content *Blob) error {
 	path := result.exportPath
@@ -46,7 +49,11 @@ func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, v
 		return err
 	}
 	mask := newMailErasedView()
-	if _, err := mask.refresh(ctx, self.ReadErasures); err != nil {
+	erasures := result.erasures
+	if erasures == nil {
+		erasures = self.ReadErasures
+	}
+	if _, err := mask.refresh(ctx, erasures); err != nil {
 		return err
 	}
 	if body {

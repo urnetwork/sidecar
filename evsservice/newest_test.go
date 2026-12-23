@@ -639,11 +639,13 @@ func TestRecordPushSourcesShareACheckedPush(t *testing.T) {
 }
 
 // What a push changes is kept apart from its record: a later look for another path passes over the push without its
-// record, one for a path below what it changed reads it, and a push the entry does not name is never passed over.
+// record, whether or not the push wrote the names of a directory above it, one for a path below what it removed reads
+// it, and a push the entry does not name is never passed over.
 func TestRecordPushSourcePassesOverPushesOfOtherPaths(t *testing.T) {
 	world := newEvsWorld(t)
 	world.push(&worldChange{path: worldPath("d"), directory: true, version: 1, names: []sidecar.EvsToken{worldToken("a")}}, &worldChange{path: worldPath("d", "a"), version: 1})
 	world.push(&worldChange{path: worldPath("e"), version: 1})
+	world.push(&worldChange{path: worldPath("d"), base: 1})
 	window, _ := EvsHeadWindow(CloneEvsHead(world.head.Head))
 	settings := *world.settings
 	records := NewRecordCache(&settings)
@@ -657,19 +659,27 @@ func TestRecordPushSourcePassesOverPushesOfOtherPaths(t *testing.T) {
 		hitCount, readCount, _ := records.Counts()
 		return hitCount + readCount
 	}
+	if _, err := source().ChangesAt(world.ctx, 3, window[2], worldPath("d")); err != nil {
+		t.Fatal(err)
+	}
 	for name, each := range map[string]struct {
+		version     uint64
 		path        sidecar.EvsTokenPath
 		changeCount int
 		passed      bool
 	}{
-		"the file":             {path: worldPath("d", "a"), changeCount: 2},
-		"a file beside it":     {path: worldPath("d", "b"), changeCount: 1},
-		"below the file":       {path: worldPath("d", "a", "x"), changeCount: 2},
-		"another path":         {path: worldPath("e"), passed: true},
-		"a file by its suffix": {path: worldPath("a"), passed: true},
+		"the directory":                 {version: 1, path: worldPath("d"), changeCount: 1},
+		"the file":                      {version: 1, path: worldPath("d", "a"), changeCount: 1},
+		"a file beside it":              {version: 1, path: worldPath("d", "b"), passed: true},
+		"below the file":                {version: 1, path: worldPath("d", "a", "x"), passed: true},
+		"another path":                  {version: 1, path: worldPath("e"), passed: true},
+		"a file by its suffix":          {version: 1, path: worldPath("a"), passed: true},
+		"the removed directory":         {version: 3, path: worldPath("d"), changeCount: 1},
+		"a file of a removed directory": {version: 3, path: worldPath("d", "a"), changeCount: 1},
+		"another path beside a removal": {version: 3, path: worldPath("e"), passed: true},
 	} {
 		before := reads()
-		changes, err := source().ChangesAt(world.ctx, 1, window[0], each.path)
+		changes, err := source().ChangesAt(world.ctx, each.version, window[each.version-1], each.path)
 		if err != nil || len(changes) != each.changeCount || (reads() == before) != each.passed {
 			t.Errorf("%s: %d changes on %d looks at the record, %v", name, len(changes), reads()-before, err)
 		}
@@ -684,7 +694,7 @@ func TestRecordPushSourcePassesOverPushesOfOtherPaths(t *testing.T) {
 	if _, err := source().ChangesAt(world.ctx, 2, window[1], worldPath("e")); err != nil {
 		t.Fatal(err)
 	}
-	if count := len(records.paths.keyItems); count != 1 || settings.ChangedPathsCacheByteCount < records.paths.byteCount {
+	if count := len(records.paths.keyItems); count != 2 || settings.ChangedPathsCacheByteCount < records.paths.byteCount {
 		t.Errorf("the cache keeps the paths of %d pushes in %d bytes of %d", count, records.paths.byteCount, settings.ChangedPathsCacheByteCount)
 	}
 }
