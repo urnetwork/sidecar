@@ -50,27 +50,6 @@ func (self *EvsClient) SetFormat2Source(admitted func() bool) {
 	}
 }
 
-// The network's rollout gate. An unknown result cannot establish that a repo has no format-2 history.
-// MaxFormat limits this binary's capabilities independently of the network's rollout.
-func (self *EvsClient) Format2Gate() (admitted bool, known bool) {
-	self.stateLock.Lock()
-	source := self.format2Source
-	self.stateLock.Unlock()
-	if source == nil {
-		return false, false
-	}
-	return source()
-}
-
-// Whether this client can write format 2 on its network. Format-1 and unknown-gate writers stay at format 1.
-func (self *EvsClient) Format2Admitted() bool {
-	if self.settings != nil && self.settings.MaxFormat < 2 {
-		return false
-	}
-	admitted, known := self.Format2Gate()
-	return known && admitted
-}
-
 // Whether the plan's writes may be of format 2: the client's gate as the plan first asked, for every write of it. The
 // gate closes for the moment between a notice of core's and the answer it asks for, so a plan that asked it once a
 // write could take the index's files into the push and then write them versioned, which every reader ignores.

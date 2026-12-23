@@ -14,6 +14,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"net/http"
@@ -35,11 +36,16 @@ func storageOwnStoreHandle(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreH
 		return unreachableStoreHandle(ref, nil)
 	}
 	component.stateLock.Lock()
-	service, openFor := component.service, component.networkId
+	service, openFor, directoryGenesis := component.service, component.networkId, component.directoryGenesis
 	component.stateLock.Unlock()
 	if source := component.sourceService(ref); source != nil {
 		// the island this device left, which only its own moves name (storage_component_source.go)
 		service = source
+	} else if record, err := sidecar.storageStateRecord(); err == nil && len(ref.GenesisSha256) != 0 &&
+		!bytes.Equal(directoryGenesis, record.storeDirectoryGenesis(ref.GenesisSha256)) {
+		// the store open is the island where ref names the restored store, or the other way round, while one takes the
+		// other's place (storage_restore.go)
+		return unreachableStoreHandle(ref, nil)
 	}
 	networkId := sidecar.enrolledNetworkId()
 	identity := sidecar.currentIdentity()
