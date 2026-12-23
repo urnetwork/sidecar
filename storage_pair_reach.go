@@ -125,6 +125,7 @@ func (self *Sidecar) pairReach(ctx context.Context, askerId Id) (*PairReach, err
 	}
 	reach := &PairReach{Address: address, Derivation: i, Routes: []string{}, Sockets: []*PairReachSocket{}}
 	if pairReachPolicyFor != nil {
+		self.awaitPairReachPolicy(ctx)
 		routes, sockets := pairReachPolicyFor(self, askerId)
 		reach.Routes = append(reach.Routes, routes...)
 		for _, socket := range sockets {
@@ -160,6 +161,28 @@ func (self *Sidecar) pairReach(ctx context.Context, askerId Id) (*PairReach, err
 		return nil, err
 	}
 	return reach, nil
+}
+
+// Waits until the policy engine holds the log as far as the authority, which the asker's admission was just read from:
+// the engine follows the authority, and asked in between it knows no such device and lets it reach nothing. Past
+// ReachPolicyWait the policy answers as it stands, the closed direction.
+func (self *Sidecar) awaitPairReachPolicy(ctx context.Context) {
+	follower, authority := self.ConfigFollower(), self.authority()
+	if follower == nil || authority == nil {
+		return
+	}
+	engine := follower.AclEngine()
+	if engine == nil {
+		return
+	}
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := self.clock.AfterFunc(self.storageSettings().Pairing.ReachPolicyWait, cancel)
+	defer stop()
+	position := authority.Pin().GetVersion()
+	if !engine.WaitPosition(waitCtx, position) {
+		self.log.Infof("[sockets]a paired device's reach is answered at the policy's position %d, short of %d\n", engine.Pin().GetVersion(), position)
+	}
 }
 
 // pairReach for the pairing stream, whose asker is told no more than that it was refused: this device's log says why.
