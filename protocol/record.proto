@@ -487,6 +487,8 @@ message Coverage {                          // at run end, or after 10 min idle 
                                             // session bodies its spool dropped, gap spool_drop, ascending, apart
   FileCounts files = 9;                     // absent where the run found, opened and saved nothing
   PrivateCounts private = 10;               // V: absent where the run met no such value and asked for none
+  uint32 rules_version = 11;                // DESIGN-COMPUTE §37.5: the version of the redaction rules the run's
+                                            // bodies were sealed under, 0 where the writer named none
 }
 message FileCounts {                        // DESIGN-COMPUTE §39.21: a run's finds, and what the person did with the
                                             // files they opened from it. Counts alone: never a path, a word of a
