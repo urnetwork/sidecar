@@ -1,9 +1,27 @@
+// K_P's signer on the computeservice hosts (DESIGN-COMPUTE §10.5, D-GAMMA-1; QD-1636): what signs a btauth/1 request
+// under a direct provider's spending hotkey, and nothing else. It signs two things:
+//
+//	a direct call    the broker's authorization of one device's call: a method and target the policy pins (§6.6)
+//	an account read  URnetwork's own question to the provider: engy's usage record of one nonce or body hash, SayGM's
+//	                 balance of K_P. A GET of a target built here, with no body. It spends nothing
+//
+// Both are to the receiver the newest verified policy pins, within NonceMaxSkew of the clock, each held to its own rate
+// so neither starves the other. SignAccountRead takes the second alone, for the route compute_direct_settle asks by.
+// Chutes' relayed TEE calls are neither: the policy pins it no direct line, so they are refused here.
+//
+// btauth/1 is the providers' own protocol, and its schemes are classical (Sr25519, Ed25519): §2.6's row for outside
+// providers' keys. The key itself is the host's (server/computehost), which gives this only what signs.
+
 package computeservice
 
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,12 +37,44 @@ const (
 	gammaBtauthSignatureByteCount = 64 // Sr25519 and Ed25519 both return 64 raw bytes.
 )
 
+// GammaSignerSettings bounds what each provider's K_P signs in one process. The rates are generous for honest use and
+// bound a broker that is not: what a leaked signature may cost stays the prepaid credit (§10.5).
+type GammaSignerSettings struct {
+	// The most direct calls, and apart from them the most account reads, signed for one provider in a RateWindow: 6,000
+	// each. The broker answers capacity past the first. compute_direct_settle asks one call after another, so its reads
+	// stay far below the second.
+	MaxSignatures int
+	MaxReads      int
+	RateWindow    time.Duration
+	// The longest btauth/1 message: 1 KiB, several times the longest the broker makes.
+	MessageMaxByteCount int
+}
+
+func DefaultGammaSignerSettings() *GammaSignerSettings {
+	return &GammaSignerSettings{
+		MaxSignatures:       6_000,
+		MaxReads:            6_000,
+		RateWindow:          1 * time.Minute,
+		MessageMaxByteCount: 1024,
+	}
+}
+
+// An error for settings no signer may run under: a bound not positive.
+func (self *GammaSignerSettings) Validate() error {
+	if self == nil || self.MaxSignatures <= 0 || self.MaxReads <= 0 || self.RateWindow <= 0 || self.MessageMaxByteCount <= 0 {
+		return errors.New("gamma signer: every bound must be positive")
+	}
+	return nil
+}
+
 // GammaBtauthBinding associates one provider's public hotkey and rate settings with its signing backend.
 type GammaBtauthBinding struct {
 	PublicKey     GammaAccountId
 	Scheme        string
 	MaxSignatures int
-	RateWindow    time.Duration
+	// The account reads' own cap, over the same RateWindow.
+	MaxReads   int
+	RateWindow time.Duration
 	// Sign signs the canonical btauth/1 bytes with this binding's key and scheme. It returns a caller-owned raw
 	// signature and is safe for concurrent use.
 	Sign func(context.Context, []byte) ([]byte, error)
@@ -99,6 +149,12 @@ type gammaBtauthProvider struct {
 	netuid  uint32
 	sender  string
 
+	calls gammaBtauthRate
+	reads gammaBtauthRate
+}
+
+// One rolling window of signing attempts.
+type gammaBtauthRate struct {
 	lock        sync.Mutex
 	attempts    []time.Time
 	nextAttempt int
@@ -124,7 +180,7 @@ func NewGammaHotkeySigner(args GammaHotkeySignerArgs) (*GammaHotkeySigner, error
 		triple, err := args.TreasuryConfig.Triple(id)
 		if !known || kind != ComputeProviderKindInference || err != nil || triple.ApiKeyHotkey != binding.PublicKey ||
 			(binding.Scheme != ComputeBtauthSchemeSr25519 && binding.Scheme != ComputeBtauthSchemeEd25519) ||
-			binding.Sign == nil || binding.MaxSignatures <= 0 || binding.RateWindow <= 0 {
+			binding.Sign == nil || binding.MaxSignatures <= 0 || binding.MaxReads <= 0 || binding.RateWindow <= 0 {
 			return nil, GammaSignerInvalidSetup
 		}
 		signer.providers[id] = &gammaBtauthProvider{
@@ -151,6 +207,16 @@ func (self *GammaHotkeySigner) Hotkey(provider ComputeProviderId) (*ComputeHotke
 
 // SignBtauth checks the current policy and the canonical eight lines, then reserves one signing attempt.
 func (self *GammaHotkeySigner) SignBtauth(ctx context.Context, provider ComputeProviderId, message []byte) ([]byte, error) {
+	return self.sign(ctx, provider, message, false)
+}
+
+// SignAccountRead signs as SignBtauth does, but an account read alone: a direct call is refused by policy, so what
+// reaches the signer only through this can start no paid call.
+func (self *GammaHotkeySigner) SignAccountRead(ctx context.Context, provider ComputeProviderId, message []byte) ([]byte, error) {
+	return self.sign(ctx, provider, message, true)
+}
+
+func (self *GammaHotkeySigner) sign(ctx context.Context, provider ComputeProviderId, message []byte, onlyRead bool) ([]byte, error) {
 	binding := self.provider(provider)
 	if binding == nil {
 		return nil, self.refuse(GammaSignerUnknownProvider)
@@ -165,16 +231,21 @@ func (self *GammaHotkeySigner) SignBtauth(ctx context.Context, provider ComputeP
 	if !ok {
 		return nil, self.refuse(GammaSignerInvalidMessage)
 	}
+	read := gammaAccountRead(provider, request, binding.sender)
 	policy := self.policy()
 	now := self.clock.Now()
-	if policy == nil || policy.Version == 0 || !policy.Current(now) || !binding.allows(policy, provider, request) {
+	if policy == nil || policy.Version == 0 || !policy.Current(now) || onlyRead && !read || !binding.allows(policy, provider, request, read) {
 		return nil, self.refuse(GammaSignerPolicyRefused)
 	}
 	policyVersion := policy.Version
 	if !self.nonceCurrent(request.nonce, now) {
 		return nil, self.refuse(GammaSignerNonceRefused)
 	}
-	reservedAt, taken := binding.takeAttempt(self.clock)
+	rate, maxCount := &binding.calls, binding.binding.MaxSignatures
+	if read {
+		rate, maxCount = &binding.reads, binding.binding.MaxReads
+	}
+	reservedAt, taken := rate.takeAttempt(self.clock, maxCount, binding.binding.RateWindow)
 	if !taken {
 		return nil, self.refuse(GammaSignerRateLimited)
 	}
@@ -240,11 +311,38 @@ func (self *GammaHotkeySigner) nonceCurrent(nonce time.Time, now time.Time) bool
 }
 
 type gammaBtauthRequest struct {
-	message  []byte
-	method   string
-	target   string
-	receiver string
-	nonce    time.Time
+	message    []byte
+	method     string
+	target     string
+	bodySha256 []byte
+	receiver   string
+	nonce      time.Time
+}
+
+// Whether request is one of the reads provider's adapter signs under sender's account (provider_engy.go,
+// provider_saygm.go): a GET with no body, whose target is exactly the one the adapter would build.
+func gammaAccountRead(provider ComputeProviderId, request gammaBtauthRequest, sender string) bool {
+	emptySha256 := sha256.Sum256(nil)
+	if request.method != http.MethodGet || !bytes.Equal(request.bodySha256, emptySha256[:]) {
+		return false
+	}
+	path, query, found := strings.Cut(request.target, "?")
+	if !found {
+		return false
+	}
+	// each query has one member, so the value is what follows its name, and a second member makes no such value
+	name, value, _ := strings.Cut(query, "=")
+	switch {
+	case provider == ComputeProviderIdEngy && path == computeEngyUsagePath && name == computeEngyQueryNonce:
+		nonce, err := strconv.ParseInt(value, 10, 64)
+		return err == nil && 0 < nonce && strconv.FormatInt(nonce, 10) == value
+	case provider == ComputeProviderIdEngy && path == computeEngyUsagePath && name == computeEngyQueryBody:
+		bodySha256, err := hex.DecodeString(value)
+		return err == nil && len(bodySha256) == sha256.Size && hex.EncodeToString(bodySha256) == value
+	case provider == ComputeProviderIdSaygm && path == computeSaygmBalancePath && name == computeSaygmQueryHotkey:
+		return value == url.QueryEscape(sender)
+	}
+	return false
 }
 
 func (self *gammaBtauthProvider) parse(message []byte) (gammaBtauthRequest, bool) {
@@ -263,15 +361,16 @@ func (self *gammaBtauthProvider) parse(message []byte) (gammaBtauthRequest, bool
 		return gammaBtauthRequest{}, false
 	}
 	return gammaBtauthRequest{
-		message:  canonical,
-		method:   lines[2],
-		target:   lines[3],
-		receiver: lines[7],
-		nonce:    time.Unix(0, nonce),
+		message:    canonical,
+		method:     lines[2],
+		target:     lines[3],
+		bodySha256: bodyHash,
+		receiver:   lines[7],
+		nonce:      time.Unix(0, nonce),
 	}, true
 }
 
-func (self *gammaBtauthProvider) allows(policy *sidecar.ComputePolicy, provider ComputeProviderId, request gammaBtauthRequest) bool {
+func (self *gammaBtauthProvider) allows(policy *sidecar.ComputePolicy, provider ComputeProviderId, request gammaBtauthRequest, read bool) bool {
 	direct := policy.DirectProvider(string(provider))
 	if direct == nil || direct.Netuid != self.netuid || direct.ApiHost == "" || direct.ReceiverHotkey != request.receiver {
 		return false
@@ -279,28 +378,28 @@ func (self *gammaBtauthProvider) allows(policy *sidecar.ComputePolicy, provider 
 	if _, err := ParseGammaAccountId(request.receiver); err != nil {
 		return false
 	}
-	return slices.ContainsFunc(direct.Targets, func(target *sidecar.ComputePolicyDirectTarget) bool {
+	return read || slices.ContainsFunc(direct.Targets, func(target *sidecar.ComputePolicyDirectTarget) bool {
 		return target != nil && target.Method == request.method && target.Path == request.target
 	})
 }
 
-// takeAttempt reserves a slot in a rolling window. Once full, the oldest slot is the next one to replace.
+// takeAttempt reserves a slot in a rolling window of maxCount. Once full, the oldest slot is the next one to replace.
 // Backend failures keep their slot so a retry cannot exceed the attempt cap.
-func (self *gammaBtauthProvider) takeAttempt(clock sidecar.Clock) (time.Time, bool) {
+func (self *gammaBtauthRate) takeAttempt(clock sidecar.Clock, maxCount int, window time.Duration) (time.Time, bool) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	now := clock.Now()
 	if now.Before(self.lastAttempt) {
 		return time.Time{}, false
 	}
-	if len(self.attempts) < self.binding.MaxSignatures {
+	if len(self.attempts) < maxCount {
 		self.attempts = append(self.attempts, now)
 	} else {
-		if now.Sub(self.attempts[self.nextAttempt]) < self.binding.RateWindow {
+		if now.Sub(self.attempts[self.nextAttempt]) < window {
 			return time.Time{}, false
 		}
 		self.attempts[self.nextAttempt] = now
-		self.nextAttempt = (self.nextAttempt + 1) % self.binding.MaxSignatures
+		self.nextAttempt = (self.nextAttempt + 1) % maxCount
 	}
 	self.lastAttempt = now
 	return now, true

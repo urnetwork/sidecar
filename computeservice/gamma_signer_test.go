@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,6 +57,7 @@ func newTestGammaSignerFixture(t *testing.T) *testGammaSignerFixture {
 			PublicKey:     publicKey,
 			Scheme:        ComputeBtauthSchemeEd25519,
 			MaxSignatures: 2,
+			MaxReads:      2,
 			RateWindow:    time.Minute,
 			Sign: func(ctx context.Context, message []byte) ([]byte, error) {
 				fixture.calls.Add(1)
@@ -146,12 +148,14 @@ func TestSignerGammaPolicyBinding(t *testing.T) {
 		"unavailable policy": func(f *testGammaSignerFixture) { f.policy = nil },
 		"expired policy":     func(f *testGammaSignerFixture) { f.policy.NotAfterMs = f.clock.Now().UnixMilli() },
 		"missing provider":   func(f *testGammaSignerFixture) { f.policy.Direct.Providers = f.policy.Direct.Providers[1:] },
-		"wrong receiver":     func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].ReceiverHotkey = (GammaAccountId{42}).Ss58() },
-		"wrong subnet":       func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].Netuid++ },
-		"missing API host":   func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].ApiHost = "" },
-		"missing target":     func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].Targets = nil },
-		"different method":   func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].Targets[0].Method = "GET" },
-		"different path":     func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].Targets[0].Path = "/other" },
+		"wrong receiver": func(f *testGammaSignerFixture) {
+			f.policy.Direct.Providers[0].ReceiverHotkey = (GammaAccountId{42}).Ss58()
+		},
+		"wrong subnet":     func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].Netuid++ },
+		"missing API host": func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].ApiHost = "" },
+		"missing target":   func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].Targets = nil },
+		"different method": func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].Targets[0].Method = "GET" },
+		"different path":   func(f *testGammaSignerFixture) { f.policy.Direct.Providers[0].Targets[0].Path = "/other" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newTestGammaSignerFixture(t)
@@ -289,7 +293,7 @@ func TestSignerGammaPolicyRotatesBeforeBackend(t *testing.T) {
 		err       error
 	}
 	done := make(chan result, 1)
-	binding.lock.Lock()
+	binding.calls.lock.Lock()
 	go func() {
 		signature, err := signer.SignBtauth(context.Background(), provider, message)
 		done <- result{signature: signature, err: err}
@@ -298,12 +302,12 @@ func TestSignerGammaPolicyRotatesBeforeBackend(t *testing.T) {
 	case <-initialRead:
 		latest.Store(&nextPolicy)
 	case early := <-done:
-		binding.lock.Unlock()
+		binding.calls.lock.Unlock()
 		t.Fatalf("signing finished before reading policy: %v", early.err)
 	}
-	binding.lock.Unlock()
+	binding.calls.lock.Unlock()
 	got := <-done
-	if len(binding.attempts) != 1 {
+	if len(binding.calls.attempts) != 1 {
 		t.Fatal("the policy recheck did not follow a signing slot reservation")
 	}
 	if got.signature != nil || !errors.Is(got.err, GammaSignerPolicyRefused) ||
@@ -466,5 +470,85 @@ func TestEngineAuthorizesWithTheSigner(t *testing.T) {
 	holds, _, open := world.ledger.state()
 	if len(holds) != 1 || open != 1 || fixture.calls.Load() != 1 {
 		t.Fatal("the broker did not reserve one hold and sign once")
+	}
+}
+
+// The adapters' own reads are signed, each at its own provider, and no other GET is. A caller that may only read has no
+// direct call signed, and each kind keeps its own rate.
+func TestSignerAccountReads(t *testing.T) {
+	fixture := newTestGammaSignerFixture(t)
+	signer := fixture.signer(t)
+	engy, saygm := ComputeProviderIdEngy, ComputeProviderIdSaygm
+	emptySha256 := sha256.Sum256(nil)
+	filledSha256 := sha256.Sum256([]byte("a body"))
+	read := func(provider ComputeProviderId, target string, bodySha256 [sha256.Size]byte) []byte {
+		t.Helper()
+		message, err := computeBtauthMessage(ComputeBtauthSchemeEd25519, http.MethodGet, target, bodySha256[:], fixture.clock.Now().UnixNano(),
+			fixture.args.Bindings[provider].PublicKey.Ss58(), fixture.policy.DirectProvider(string(provider)).ReceiverHotkey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return message
+	}
+	engyPublicKey := fixture.args.Bindings[engy].PublicKey
+	engyHotkey, saygmHotkey := engyPublicKey.Ss58(), fixture.args.Bindings[saygm].PublicKey.Ss58()
+	hash := strings.Repeat("ab", sha256.Size)
+	for _, refused := range []struct {
+		provider   ComputeProviderId
+		target     string
+		bodySha256 [sha256.Size]byte
+	}{
+		{provider: engy, target: "/v1/usage?nonce=1700000000000000000", bodySha256: filledSha256},
+		{provider: engy, target: "/v1/usage", bodySha256: emptySha256},
+		{provider: engy, target: "/v1/usage?nonce=", bodySha256: emptySha256},
+		{provider: engy, target: "/v1/usage?nonce=-1", bodySha256: emptySha256},
+		{provider: engy, target: "/v1/usage?nonce=01", bodySha256: emptySha256},
+		{provider: engy, target: "/v1/usage?nonce=1&all=1", bodySha256: emptySha256},
+		{provider: engy, target: "/v1/usage?body_sha256=" + strings.ToUpper(hash), bodySha256: emptySha256},
+		{provider: engy, target: "/v1/usage?body_sha256=" + hash[2:], bodySha256: emptySha256},
+		{provider: engy, target: "/v1/usage?all=1", bodySha256: emptySha256},
+		{provider: engy, target: "/v1/keys?nonce=1", bodySha256: emptySha256},
+		{provider: engy, target: testDirectPath, bodySha256: emptySha256},
+		{provider: engy, target: "/balance?hotkey=" + engyHotkey, bodySha256: emptySha256},
+		{provider: saygm, target: "/balance?hotkey=" + engyHotkey, bodySha256: emptySha256},
+		{provider: saygm, target: "/v1/usage?nonce=1", bodySha256: emptySha256},
+	} {
+		requireGammaSignerRefusal(t, signer, refused.provider, read(refused.provider, refused.target, refused.bodySha256), GammaSignerPolicyRefused)
+	}
+	if signature, err := signer.SignAccountRead(context.Background(), engy, fixture.message(t, engy, fixture.clock.Now())); signature != nil || !errors.Is(err, GammaSignerPolicyRefused) {
+		t.Fatalf("a caller that may only read had a direct call signed: %v", err)
+	}
+	if fixture.calls.Load() != 0 {
+		t.Fatal("a refused read reached the backend")
+	}
+	byNonce, byHash := read(engy, "/v1/usage?nonce=1700000000000000000", emptySha256), read(engy, "/v1/usage?body_sha256="+hash, emptySha256)
+	for _, message := range [][]byte{byNonce, byHash} {
+		signature, err := signer.SignAccountRead(context.Background(), engy, message)
+		if err != nil || !ed25519.Verify(engyPublicKey[:], message, signature) {
+			t.Fatalf("engy's usage lookup was not signed: %v", err)
+		}
+	}
+	if _, err := signer.SignBtauth(context.Background(), saygm, read(saygm, "/balance?hotkey="+saygmHotkey, emptySha256)); err != nil {
+		t.Fatalf("SayGM's balance read was not signed: %v", err)
+	}
+	// engy's reads are spent, and its calls are not
+	requireGammaSignerRefusal(t, signer, engy, byNonce, GammaSignerRateLimited)
+	if _, err := signer.SignBtauth(context.Background(), engy, fixture.message(t, engy, fixture.clock.Now())); err != nil {
+		t.Fatalf("a spent read rate stopped a direct call: %v", err)
+	}
+	// a receiver the policy does not pin has no read signed either
+	fixture.policy.Direct.Providers[0].ReceiverHotkey = (GammaAccountId{42}).Ss58()
+	fixture.clock.Advance(fixture.args.Bindings[engy].RateWindow)
+	stale := bytes.Replace(read(engy, "/v1/usage?nonce=1", emptySha256), []byte((GammaAccountId{42}).Ss58()), []byte((GammaAccountId{43}).Ss58()), 1)
+	requireGammaSignerRefusal(t, signer, engy, stale, GammaSignerPolicyRefused)
+}
+
+// The defaults are bounds a signer may run under, and one left out is refused.
+func TestSignerSettings(t *testing.T) {
+	if err := DefaultGammaSignerSettings().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&GammaSignerSettings{MaxSignatures: 1, RateWindow: time.Minute, MessageMaxByteCount: 512}).Validate(); err == nil {
+		t.Fatal("a signer with no read bound was allowed")
 	}
 }
