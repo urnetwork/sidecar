@@ -103,7 +103,7 @@ func (self *ConfigHead) withAuthKeyName(authKeyId Id, name string, settings *Con
 	if over := len(edited.AuthKeys) - max(settings.MaxCount, 1); 0 < over {
 		edited.AuthKeys = edited.AuthKeys[over:]
 	}
-	if len(edited.GetNames()) == 0 && len(edited.GetAuthKeys()) == 0 {
+	if len(edited.GetNames()) == 0 && len(edited.GetAuthKeys()) == 0 && len(edited.GetRepos()) == 0 {
 		return self.WithFile(ConfigHeadNamesPath, nil)
 	}
 	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(edited)

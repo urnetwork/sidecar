@@ -247,8 +247,13 @@ func TestStoreMovedHereOpensBesideTheIsland(t *testing.T) {
 	if directory := record.storeDirectoryGenesis(bytes.Repeat([]byte{5}, sha256.Size)); directory != nil {
 		t.Fatalf("this device's own island moved to %x", directory)
 	}
-	if err := next.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) { record.StoresBeside = [][]byte{{1}} }); err == nil {
-		t.Fatal("a directory of no Genesis was recorded")
+	kept := newTestMemoryStore()
+	record.StoresBeside = [][]byte{{1}}
+	if err := writeStorageStateRecord(kept, record); err != nil {
+		t.Fatal(err)
+	}
+	if read, err := readStorageStateRecord(kept); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("a directory of no Genesis reads as %+v, %v", read, err)
 	}
 
 	// the old holder: named or not it holds the store in use, and past the move the one it left
@@ -295,5 +300,42 @@ func TestTheHoldersStoreServesUntilItsLogIsReleased(t *testing.T) {
 	}
 	if !device.sidecar.givesHeldStore() {
 		t.Fatal("the store this device left is not given")
+	}
+}
+
+// A device that joined the store goes on using the holder it joined at once the log names the next one, since that one
+// takes the store over by its own hand; the holder's revocation ends it.
+func TestAJoinedDeviceKeepsAHolderTheLogStillAdmits(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	log := world.net
+	next := log.device("next holder", log.ownerMemberId)
+	log.admitDevice(log.owner, next, 0)
+	world.store.publish(log)
+	device := newStorageJoinTestDevice(t, log.networkId, log.owner)
+	device.ownIsland(log)
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
+	if status := device.pass(); status.Joined == nil {
+		t.Fatalf("the test store did not join: %+v", status)
+	}
+	joined := device.sidecar.CurrentStore()
+	anchor, err := device.sidecar.joinedStorageAnchor(joined.Ref())
+	if err != nil || anchor == nil {
+		t.Fatalf("the join's anchor: %v, %v", anchor, err)
+	}
+	checked := func() error {
+		_, err := checkStorageJoinFollower(device.sidecar, anchor, log.log.State(), joined.selection)
+		return err
+	}
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(next))
+	left := log.storeIndexerSet(world.holder)
+	left.Store, left.Retire = false, true
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, left)
+	if err := checked(); err != nil {
+		t.Fatalf("a named successor took the store from its holder before the move: %v", err)
+	}
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, log.revocation(world.holder, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if err := checked(); err == nil {
+		t.Fatal("a revoked holder still holds the store")
 	}
 }
