@@ -10,10 +10,13 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A host of record's index files over client for the external tests, on a schedule the test steps itself.
@@ -119,6 +122,8 @@ type testRecordIndexSchedule struct {
 	// Each build's time, and what the next ones answer: done, more and an error, done alone past them.
 	builtAt []time.Time
 	answers []testRecordIndexAnswer
+	// What happens while the next build runs, nil for nothing.
+	meanwhile func()
 }
 
 type testRecordIndexAnswer struct {
@@ -132,7 +137,7 @@ func newTestRecordIndexSchedule(t *testing.T) *testRecordIndexSchedule {
 	self := &testRecordIndexSchedule{clock: newTestConfigClock(), logId: evsTestId("vault")}
 	host, err := newRecordIndexHost(&recordIndexArgs{
 		record: &SidecarRecord{}, client: &EvsClient{}, auth: func() RecordAuthView { return RecordAuthUnavailable{} }, interval: 5 * time.Minute,
-		settings: &RecordIndexSettings{RunCount: 2}, clock: self.clock,
+		settings: &RecordIndexSettings{RunCount: 2, LookInterval: 5 * time.Second}, clock: self.clock,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -142,6 +147,10 @@ func newTestRecordIndexSchedule(t *testing.T) *testRecordIndexSchedule {
 		answer := testRecordIndexAnswer{done: true}
 		if 0 < len(self.answers) {
 			answer, self.answers = self.answers[0], self.answers[1:]
+		}
+		if meanwhile := self.meanwhile; meanwhile != nil {
+			self.meanwhile = nil
+			meanwhile()
 		}
 		return answer.done, answer.more, answer.err
 	}
@@ -240,6 +249,118 @@ func TestRecordIndexBuildsAgainWhatItLeft(t *testing.T) {
 	schedule.clock.Advance(5 * time.Minute)
 	if next := schedule.step(t, "once evs is back", 1); next != -1 {
 		t.Fatalf("a finished log is due in %s", next)
+	}
+}
+
+// A run that begins or ends while a build runs is not in it, and is pushed as that build ends, once, also where the
+// build failed; an entry of a run that goes on waits out the interval as it does at any other time.
+func TestRecordIndexIsPushedAtOnceForARunThatMovedDuringABuild(t *testing.T) {
+	schedule := newTestRecordIndexSchedule(t)
+	for _, moved := range []struct {
+		when   string
+		kind   RecordKind
+		answer testRecordIndexAnswer
+	}{
+		{"a run begins", RecordKindContext, testRecordIndexAnswer{done: true}},
+		{"the run ends", RecordKindCoverage, testRecordIndexAnswer{done: true}},
+		{"another begins, the build failing", RecordKindContext, testRecordIndexAnswer{err: errors.New("evs is away")}},
+	} {
+		schedule.answers = []testRecordIndexAnswer{moved.answer}
+		schedule.meanwhile = func() { schedule.push(moved.kind, "b") }
+		schedule.push(RecordKindCoverage, "a")
+		if next := schedule.step(t, "as "+moved.when, 1); next != 0 {
+			t.Fatalf("as %s the next build is due in %s", moved.when, next)
+		}
+		if next := schedule.step(t, "after "+moved.when, 1); next != -1 {
+			t.Fatalf("after %s the host is due in %s", moved.when, next)
+		}
+	}
+	schedule.meanwhile = func() { schedule.push(RecordKindToolCall, "b") }
+	schedule.push(RecordKindCoverage, "a")
+	if next := schedule.step(t, "as a run goes on", 1); next != 5*time.Minute {
+		t.Fatalf("an entry of a run that goes on waits %s", next)
+	}
+}
+
+// The network's state as this device reads it once it is there: the logs it writes, and one it only reads.
+type testRecordIndexAuth struct {
+	RecordAuthUnavailable
+	logs     *RecordLogIds
+	writerId Id
+	writes   []Id
+}
+
+func (self *testRecordIndexAuth) Pin() *bridge.AuthPin {
+	return &bridge.AuthPin{Version: 1}
+}
+
+func (self *testRecordIndexAuth) Logs() *RecordLogIds {
+	return self.logs
+}
+
+func (self *testRecordIndexAuth) Writes(repoId Id, sidecarId Id) bool {
+	return sidecarId == self.writerId && slices.Contains(self.writes, repoId)
+}
+
+// A record is bound before the network's state can be read. The start's look waits for that state, then owes each log
+// this device writes a build, a team's directory and other ledgers among them, and looks once.
+func TestRecordIndexLooksOnceTheNetworksStateIsThere(t *testing.T) {
+	schedule := newTestRecordIndexSchedule(t)
+	writerId, teamRecordId, directoryId := evsTestId("laptop"), evsTestId("team record"), evsTestId("directory")
+	ledgerId, readId := evsTestId("ledger"), evsTestId("a ledger it reads")
+	schedule.host.args.record = &SidecarRecord{writer: &recordWriter{sidecarId: writerId}}
+	var auth atomic.Value
+	auth.Store(func() RecordAuthView { return RecordAuthUnavailable{} })
+	schedule.host.args.auth = func() RecordAuthView { return auth.Load().(func() RecordAuthView)() }
+	built := make(chan Id, 16)
+	schedule.host.build = func(ctx context.Context, logId Id) (bool, bool, error) {
+		built <- logId
+		return true, false, nil
+	}
+	armed := func(when string, want time.Duration) {
+		t.Helper()
+		select {
+		case wait := <-schedule.clock.armed:
+			if wait != want {
+				t.Fatalf("%s the host waits %s, want %s", when, wait, want)
+			}
+		case <-t.Context().Done():
+			t.Fatalf("%s the host set no wait", when)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go schedule.host.Run(ctx)
+	armed("with no state", 5*time.Second)
+	schedule.clock.Advance(5 * time.Second)
+	armed("still with none", 5*time.Second)
+	state := &testRecordIndexAuth{
+		logs:     &RecordLogIds{Team: true, TeamRecordId: &teamRecordId, DirectoryId: &directoryId, LedgerIds: []Id{ledgerId, readId}},
+		writerId: writerId, writes: []Id{teamRecordId, directoryId, ledgerId},
+	}
+	auth.Store(func() RecordAuthView { return state })
+	schedule.clock.Advance(5 * time.Second)
+	armed("once the state is there", 5*time.Minute)
+	schedule.clock.Advance(5 * time.Minute)
+	logIds := []Id{}
+	for range state.writes {
+		select {
+		case logId := <-built:
+			logIds = append(logIds, logId)
+		case <-t.Context().Done():
+			t.Fatalf("the start built %d logs", len(logIds))
+		}
+	}
+	cancel()
+	<-schedule.host.done
+	want := slices.Clone(state.writes)
+	slices.SortFunc(want, Id.Cmp)
+	if !slices.Equal(logIds, want) || len(built) != 0 {
+		t.Fatalf("the start built %v and %d more, want %v", logIds, len(built), want)
+	}
+	if next := schedule.host.begin(); !next.IsZero() {
+		t.Fatalf("the host looks again at %s", next)
 	}
 }
 

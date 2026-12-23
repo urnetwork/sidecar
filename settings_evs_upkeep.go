@@ -84,9 +84,12 @@ type RecordIndexSettings struct {
 	// The runs one log remembers as already begun: 4,096, a reading. Past it all are forgotten, which costs one push at
 	// once for each run that goes on. Positive.
 	RunCount int
+	// How long a start that cannot read the network's state yet waits to look again for the logs it writes: 5 s, a
+	// reading. Positive.
+	LookInterval time.Duration
 }
 
 // The defaults, a fresh value each call.
 func DefaultRecordIndexSettings() *RecordIndexSettings {
-	return &RecordIndexSettings{Content: DefaultIndexRecordContentSettings(), RunCount: 4096}
+	return &RecordIndexSettings{Content: DefaultIndexRecordContentSettings(), RunCount: 4096, LookInterval: 5 * time.Second}
 }
