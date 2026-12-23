@@ -226,6 +226,11 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 		result.Member()
 	}
 	result.SetSource("search")
+	// toolResult refuses the whole result where any of it reads as a secret, as most document ids do. The Harness takes
+	// no proof of an id, as MCP's search does (QD-2160), so such an id is left out of a hit from any mail or repo.
+	if err := searchMcpUnproven(matches, out.Hits, out.Groups); err != nil {
+		return nil, err
+	}
 	return result.toolResult(network, out, nil)
 }
 

@@ -16,6 +16,8 @@
 //	its key          an untagged, single-use key of the person's own membership, minted by this device's credential
 //	                 (QD-2030), only within a launch the person approved
 //	its config       the member's models, compute.disclosures and approvals keys, and no other
+//	its egress       changed through this device's own gate and signed rows, an exit named by the verified config alone and
+//	                 a move off none by the running incarnation's own word on what it took in (enclave_egress_device.go)
 //	a removal        this device's signed revocation, then the broker's delete, then the enclave's cards retired
 //
 // It gives nothing it cannot prove, so these stay closed, each refused with its reason: the network's indexer enclave,
@@ -50,9 +52,13 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+var _ EnclaveEgressHost = (*enclaveBrokerSource)(nil)
+
 // See the file header. Its seams are the reads and writes a test scripts; newEnclaveBrokerSource sets them to the
 // device's own.
 type enclaveBrokerSource struct {
+	// The device's host of its enclaves' egress choices (§11.8).
+	*EnclaveDeviceEgress
 	device *Sidecar
 	clock  Clock
 	// The newest verified policy whose own term has not passed.
@@ -153,6 +159,12 @@ func newEnclaveBrokerSource(device *Sidecar) (*enclaveBrokerSource, error) {
 	source.reach = func(ctx context.Context) error {
 		_, err := source.hostKeyRoute(ctx)
 		return err
+	}
+	// a device that follows no config yet has no source either, and is asked again at the next use
+	if source.EnclaveDeviceEgress, err = NewEnclaveDeviceEgress(&EnclaveDeviceEgressArgs{
+		Device: device, View: source.view, Peer: source.RoomPeer, Settings: device.settings.Enclave.Egress,
+	}); err != nil {
+		return nil, err
 	}
 	return source, nil
 }
