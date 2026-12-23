@@ -26,11 +26,12 @@ var templateRulePattern = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`\b[A-Z]{1,8}\d{2,5}\b`)
 })
 
-// Where each tool's JSON keeps a finding's rule, file and line, the first that is there taken.
+// Where each tool's JSON keeps a finding's rule, file and line, the first that is there taken. File and Line are the
+// runner's own words for a function deadcode found.
 var (
 	templateRulePaths = []string{"rule", "ruleId", "rule_id", "code.value", "code.code", "code", "message.code.code", "check_name", "category", "fields.code", "FromLinter"}
-	templateFilePaths = []string{"Pos.Filename", "location.path.file", "location.file", "location.path", "Position.File", "message.spans.0.file_name", "spans.0.file_name", "filename", "file", "path"}
-	templateLinePaths = []string{"Pos.Line", "location.line", "location.row", "location.start.line", "Position.Line", "message.spans.0.line_start", "spans.0.line_start", "line", "start_line"}
+	templateFilePaths = []string{"Pos.Filename", "location.path.file", "location.file", "location.path", "Position.File", "message.spans.0.file_name", "spans.0.file_name", "filename", "file", "path", "File"}
+	templateLinePaths = []string{"Pos.Line", "location.line", "location.row", "location.start.line", "Position.Line", "message.spans.0.line_start", "spans.0.line_start", "line", "start_line", "Line"}
 )
 
 // The value at a dotted path of a tool's JSON, nil where any step is missing.
