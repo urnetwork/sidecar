@@ -1246,7 +1246,10 @@ func (self *ConfigSequencer) ReadEntries(ctx context.Context, id Id, after uint6
 // One page, held whole: the Genesis when after is 0, then entries in position
 // order until the page's entry or byte limit, a hidden or just-pruned entry,
 // or the end. authorize, when set, first judges the caller against the
-// caught-up state. A base's rows the store no longer holds are left out.
+// caught-up state. A base's rows the store no longer holds are left out. The
+// tip is the last entry's; with nothing past after it is the entry there, as a
+// holder's route names it (planRead), and none where the log ends before it, so
+// a caller tells a log it holds whole from one that lacks what it holds.
 func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) error) (*ConfigProjection, error) {
 	network, err := self.acquire(ctx, id)
 	if err != nil {
@@ -1318,6 +1321,15 @@ func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, with
 	})
 	if err != nil {
 		return nil, err
+	}
+	if after != 0 && len(projection.Entries) == 0 && !projection.More {
+		held, err := self.entry(ctx, id, after)
+		if err != nil && !errors.Is(err, ErrBlobNotFound) {
+			return nil, err
+		}
+		if err == nil {
+			projection.Tip = held.pin
+		}
 	}
 	return projection, nil
 }
