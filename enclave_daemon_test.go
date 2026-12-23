@@ -1095,8 +1095,12 @@ func TestEnclaveEvidencePeerIsAConsentedMembersDevice(t *testing.T) {
 		if got := running.EnclaveEvidencePeer(peer.id); got != peer.want {
 			t.Errorf("%s: %v, want %v", peer.name, got, peer.want)
 		}
+		// of them all, the sponsor's own device alone reads what the enclave took in while it was offline (QD-1991)
+		if got, want := running.EnclaveSponsorPeer(peer.id), peer.id == net.sponsorDevice.sidecarId; got != want {
+			t.Errorf("%s: the sponsor's %v, want %v", peer.name, got, want)
+		}
 	}
-	if testComputeSidecar().EnclaveEvidencePeer(net.sponsorDevice.sidecarId) {
+	if idle := testComputeSidecar(); idle.EnclaveEvidencePeer(net.sponsorDevice.sidecarId) || idle.EnclaveSponsorPeer(net.sponsorDevice.sidecarId) {
 		t.Error("a Sidecar following no config took a peer")
 	}
 }
