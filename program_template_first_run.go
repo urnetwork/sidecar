@@ -485,10 +485,11 @@ func (self *ProgramScheduler) waitAgain(ctx context.Context) error {
 	if interval <= 0 {
 		return ErrProgramScheduleRefused
 	}
+	clock := clockOrReal(self.Clock)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-clockOrReal(self.Clock).After(interval):
+	case <-ClockAfterAt(clock, clock.Now().Add(interval)):
 		return nil
 	}
 }

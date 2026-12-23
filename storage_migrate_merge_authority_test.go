@@ -74,7 +74,7 @@ func TestStorageMergeRefusesARepoTheDestinationHoldsAsAnother(t *testing.T) {
 	destination.mustPost(stranger, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: destination.header(), RepoId: notAdmin.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
 	})
-	source.mustPost(source.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: source.header(), RepoId: deleted.Bytes()})
+	source.mustPost(source.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: source.header(), RepoId: deleted.Bytes(), DeletionId: testConfigId("its deletion").Bytes()})
 	memberId, memberDevice := source.consentedMember("another member")
 	vaultId := testConfigId("another member's vault")
 	source.mustPost(memberDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{

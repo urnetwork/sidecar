@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -362,6 +363,63 @@ func TestUrStorageMigrateResolveAnswersOneClash(t *testing.T) {
 	}
 	if !strings.Contains(tty.written.String(), "Answer vault with skip") || !strings.Contains(stdout.String(), "clash: 0 of 2 repos") {
 		t.Errorf("tty %q, stdout %q", tty.written.String(), stdout.String())
+	}
+}
+
+// ST9 on the terminal: the settings listed, the ones that come over by their numbers, all or none, asked once more and
+// sent confirmed; Enter, a no and a number not listed send nothing.
+func TestUrStorageMigrateReviewsSettings(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	settings := func(review bool) *sidecar.DaemonStorageMigrationClash {
+		return &sidecar.DaemonStorageMigrationClash{
+			Clash: scene.vaultClash.String(), Detected: true, RepoId: scene.vaultId, Reason: sidecar.SidecarMigrationClashSingleton,
+			Kind: "REPO_KIND_CONFIG", Choices: []string{"merge", "skip"}, Order: 1, Choice: "merge", Review: review, Open: review,
+			ReviewItems: []*sidecar.StorageConfigReviewItem{{Id: "a", Kind: "name", Label: "phone"}, {Id: "b", Kind: "tag", Label: "tag:ci"}, {Id: "c", Kind: "rule", Label: "tag:ci may write evs:builds"}},
+		}
+	}
+	for name, c := range map[string]struct {
+		lines    []string
+		approved []string
+		ok       bool
+	}{
+		"numbers":      {lines: []string{"3, 1", "y"}, approved: []string{"c", "a"}, ok: true},
+		"all":          {lines: []string{"all", "y"}, approved: []string{"a", "b", "c"}, ok: true},
+		"none":         {lines: []string{"none", "y"}, approved: []string{}, ok: true},
+		"enter":        {lines: []string{""}, ok: true},
+		"a no":         {lines: []string{"all", "n"}, ok: true},
+		"not a number": {lines: []string{"4", "y"}},
+	} {
+		done := scene.migration(sidecar.SidecarMigrationDone, false, "freed", "freed", settings(false))
+		migrations := &testUrMigrations{
+			lists: [][]*sidecar.DaemonStorageMigration{{scene.migration(sidecar.SidecarMigrationClashed, false, "freed", "review", settings(true))}, {done}},
+			acts:  []*sidecar.DaemonStorageMigrateReply{{Migration: done}},
+		}
+		daemon := startTestMigrationsDaemon(t, migrations)
+		cli, stdout, _, stderr := newTestMigrateUrCli(daemon.socketPath, c.lines...)
+		if code := cli.main(context.Background(), []string{"ur", "storage", "migrate"}); (code == urExitOk) != c.ok {
+			t.Errorf("%s: exit %d: %s", name, code, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "  2) tag:ci\n") {
+			t.Errorf("%s: the review is not listed: %q", name, stdout.String())
+		}
+		acts := migrations.actsTaken()
+		if c.approved == nil {
+			if len(acts) != 0 {
+				t.Errorf("%s: sent %d acts", name, len(acts))
+			}
+			continue
+		}
+		if len(acts) != 1 || !acts[0].confirmed {
+			t.Errorf("%s: acts %+v", name, acts)
+			continue
+		}
+		params := &sidecar.DaemonStorageMigrateParams{}
+		if err := json.Unmarshal(acts[0].params, params); err != nil {
+			t.Fatal(err)
+		}
+		if !params.Approve || params.Choice != "" || params.Clash != scene.vaultClash.String() || params.Migration != scene.migrationId.String() || !slices.Equal(params.Approved, c.approved) {
+			t.Errorf("%s: params %s", name, acts[0].params)
+		}
 	}
 }
 

@@ -132,6 +132,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					Stores: &ScrubStoreSettings{
 						DecideTimeout:    5 * time.Second,
 						SearchTimeout:    20 * time.Second,
+						RewriteTimeout:   10 * time.Minute,
 						LineByteCount:    16 * 1024 * 1024,
 						TextByteCount:    64 * 1024 * 1024,
 						WindowByteCount:  1024 * 1024,
@@ -140,6 +141,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 						HomeCount:        16,
 						SessionCount:     1024,
 						FinishedCount:    64,
+						QuestionCount:    12,
 						StateByteCount:   4 * 1024 * 1024,
 						SettleInterval:   10 * time.Second,
 						QuietInterval:    10 * time.Minute,
@@ -199,6 +201,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ToolNameByteCount:       64,
 				ToolPathCount:           256,
 				TranscriptSkipByteCount: 64 * 1024,
+				// §37.13: what of a transcript before the tail's place is compared, so a rewritten one is noticed
+				TranscriptPlaceByteCount: 4 * 1024,
 				// RECORD.md section 6.4's ContextBody caps, ingest_context.go's constants before QD-702's move, the
 				// harness version's 64 B a reading and a truncation's file name 100 B of its 128
 				ContextTitleByteCount:               120,
@@ -500,6 +504,7 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		RequestByteCount:       4 * 1024 * 1024,
 		RequestTimeout:         30 * time.Second,
 		FirstPort:              17000,
+		AcceptRetryDelay:       100 * time.Millisecond,
 		HelloByteCount:         16 * 1024,
 		SessionBufferByteCount: 4 * 1024,
 		ReplyMaxDepth:          32,
@@ -507,6 +512,8 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		EventReplyEventCount:   256,
 		EventWaitTimeout:       25 * time.Second,
 		GitSshConnCount:        32,
+		GitSshSessionCount:     10,
+		GitSshRecheckInterval:  1 * time.Minute,
 		PresenceActTimeout:     2 * time.Minute,
 		PresenceActCount:       16,
 		ClockSkewThreshold:     5 * time.Minute,

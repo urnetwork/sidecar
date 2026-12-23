@@ -27,7 +27,8 @@
 //	          witness is still due, re-seeds no repo: the device runs its part again later. One repo's stop never
 //	          stops the others, and the result names each
 //	finish    the person ends the recovery (StorageRecovery.Finish), refused while the log still waits for its
-//	          restore: the record is removed, then the gate goes off
+//	          restore: the record is removed, then the gate goes off. A person whose 12 words go to the store
+//	          (FinishAlone) has no device left to run the devices row, so there the export's own log ends the wait
 //	designate where the new holder is an indexer, an Owner's device then files its IndexerSet with store, once the lost
 //	          holder's own designation has ended by its revocation; the recovery files nothing itself
 //
@@ -329,6 +330,17 @@ func (self *StorageRecovery) LogRestored(ctx context.Context) (bool, error) {
 // log waits for its restore; then the record is removed and the gate goes off. A kill between the two leaves no record,
 // so the next open turns no gate on.
 func (self *StorageRecovery) Finish(ctx context.Context, origin SidecarActOrigin) error {
+	return self.finish(ctx, origin, false)
+}
+
+// Finish for a store brought back by a person whose every other device is gone, as their 12 words go to it
+// (storage_restore.go): the log goes on from the export's own tip, no retained run awaited. A later position some
+// device showed the store since still waits for that device's run (ErrStorageRecoveryLogPending).
+func (self *StorageRecovery) FinishAlone(ctx context.Context, origin SidecarActOrigin) error {
+	return self.finish(ctx, origin, true)
+}
+
+func (self *StorageRecovery) finish(ctx context.Context, origin SidecarActOrigin, alone bool) error {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return err
 	}
@@ -337,6 +349,11 @@ func (self *StorageRecovery) Finish(ctx context.Context, origin SidecarActOrigin
 	self.stateLock.Unlock()
 	if !open {
 		return ErrStorageRecoveryClosed
+	}
+	if alone {
+		if err := self.host.ConfigSequencer().restoreFromCopy(ctx, self.networkId, self.Record().Floor()); err != nil {
+			return err
+		}
 	}
 	restored, err := self.LogRestored(ctx)
 	if err != nil {
