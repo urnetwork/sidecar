@@ -8072,7 +8072,9 @@ apply(e)   every admitted sidecar: e.n = my.n + 1 and e.prev_chain = my.A, else 
              follower stands; once it holds the key it re-reads every base it applied rows-only, from its
              anchor, judging each head in full, and stands only when that pass agrees, a head that fails
              withholding as ever; the network's first device and a device restarting with its keys keep the
-             full check from the start
+             full check from the start, but where a device lost its kept log and a head is sealed under a
+             generation newer than any it holds, it takes that generation as a device with none does, and
+             then stands on the same full pass alone
     follower (owner decision 317) ur daemon runs one config follower per network it hosts, the device's one
              judge of this log: its projection reader over that Sidecar's api, on Community over its current
              store's holder, and while a migration moves its old store, over that one's too until it ends
