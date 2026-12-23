@@ -477,11 +477,11 @@ func TestSearchEngineThirdSearchIsBusy(t *testing.T) {
 		testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"))
 	session := evsTestId("session")
 	for range world.engine.args.Settings.SessionSearchCount {
-		release, err := world.engine.limits.admit(context.Background(), session, true)
+		admission, err := world.engine.limits.admit(context.Background(), session, true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer release()
+		defer admission.release()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	waiting := make(chan error, 1)

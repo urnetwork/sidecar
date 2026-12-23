@@ -50,6 +50,9 @@ const (
 	DaemonRpcFailedPrecondition = -32004
 )
 
+// The socket or pipe is another user's, so nothing was sent to it.
+var ErrDaemonSocketOwner = errors.New("the daemon's socket belongs to another user")
+
 // The default instance's socket name in an app-group container, and the prefix of every other's.
 const (
 	daemonAppGroupDefaultSocketName = "ur"
@@ -113,6 +116,9 @@ type DaemonClientSettings struct {
 	// The longest answer line it reads: 64 MiB, far past any result a control method answers, which the daemon bounds
 	// no tighter, so a broken daemon cannot make a client hold more.
 	AnswerByteCount int64
+	// The socket is the one an enclave's daemon binds into its agents' container, whose owner the container does not
+	// map (EnclaveContainerSocket.Listen). Any other socket must be the caller's own user's.
+	ContainerSocket bool
 }
 
 // The defaults, a fresh value each call, the hello's bound read from the daemon's own settings so it has one default.
@@ -121,6 +127,13 @@ func DefaultDaemonClientSettings() *DaemonClientSettings {
 		HelloByteCount:  DefaultSidecarSettings().LocalSettings.HelloByteCount,
 		AnswerByteCount: 64 * 1024 * 1024,
 	}
+}
+
+// The defaults for ur in an enclave's agents' container, whose socket the enclave's daemon binds there.
+func DefaultContainerDaemonClientSettings() *DaemonClientSettings {
+	settings := DefaultDaemonClientSettings()
+	settings.ContainerSocket = true
+	return settings
 }
 
 // A session with the local daemon.
@@ -139,7 +152,7 @@ func DialDaemon(ctx context.Context, socketPath string, hello *DaemonHello) (*Da
 
 // DialDaemon on settings.
 func DialDaemonWithSettings(ctx context.Context, socketPath string, hello *DaemonHello, settings *DaemonClientSettings) (*DaemonClient, error) {
-	conn, err := dialDaemon(ctx, socketPath)
+	conn, err := dialDaemon(ctx, socketPath, settings.ContainerSocket)
 	if err != nil {
 		return nil, err
 	}

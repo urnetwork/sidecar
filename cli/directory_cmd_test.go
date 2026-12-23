@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -234,6 +235,31 @@ func TestUrDirectorySigningCommandsNeedTheTerminal(t *testing.T) {
 	}
 }
 
+// ur daemon takes a request only as a person's confirmed act, and refuses one from a caller it cannot tell from a
+// harness's process, before it reads what is asked for.
+func TestUrDirectoryRequestIsThePersonsOwn(t *testing.T) {
+	served := []*sidecar.DaemonMethod{}
+	for _, method := range urDirectoryCommandMethods(&urDaemonNetwork{daemon: &sidecar.Daemon{}}) {
+		if method.Name == urMethodDirectoryRequest {
+			served = append(served, method)
+		}
+	}
+	if len(served) != 1 || !served[0].Confirm || !served[0].Network {
+		t.Fatalf("ur daemon serves %d request methods", len(served))
+	}
+	params, err := json.Marshal(&urDirectoryRequestParams{Target: "repo:" + sidecar.NewId().String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// a Sidecar whose run store does not answer attests no caller
+	value, err := served[0].Handler(t.Context(), &sidecar.DaemonCall{
+		Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}, Params: params, Sidecar: &sidecar.Sidecar{}, Confirmed: true,
+	})
+	if value != nil || err == nil || !strings.Contains(err.Error(), "under a harness process") {
+		t.Fatalf("a caller nobody attests: %v, %v", value, err)
+	}
+}
+
 // revoke prints the marker's entry and the erasure pending with its age; the same command later shows it done.
 func TestUrDirectoryRevokePendingThenDone(t *testing.T) {
 	markerId, requestId, eraserId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
@@ -388,17 +414,38 @@ func TestUrDirectoryFlagsParse(t *testing.T) {
 		t.Fatalf("admin directory: %+v %v", admin, err)
 	}
 	// a socket's request refuses, filing nothing; the explicit kinds resolve with no listing
-	if _, err := urDirectoryRequestAsk(nil, &urDirectoryRequestParams{Target: "sock:build/cache"}, now); !errors.Is(err, sidecar.ErrDaemonDirectoryUnbuilt) {
+	if _, err := (&urDirectoryRequestParams{Target: "sock:build/cache"}).Ask(nil, now); !errors.Is(err, sidecar.ErrDaemonDirectoryUnbuilt) {
 		t.Fatalf("a socket request: %v", err)
 	}
-	ask, err := urDirectoryRequestAsk(nil, &urDirectoryRequestParams{Target: "worker:" + repoId.String(), Ports: []uint32{8080}, Subject: "member"}, now)
+	ask, err := (&urDirectoryRequestParams{Target: "worker:" + repoId.String(), Ports: []uint32{8080}, Subject: "member"}).Ask(nil, now)
 	if err != nil || sidecar.Id(ask.Target.GetSidecarId()) != repoId || ask.ForMember || ask.Role != uint32(protocol.AclAction_ACL_ACTION_DIAL) ||
 		ask.FiledBy != sidecar.DirectoryFiledByPerson {
 		t.Fatalf("a worker request: %+v %v", ask, err)
 	}
-	ask, err = urDirectoryRequestAsk(nil, &urDirectoryRequestParams{Target: "repo:" + repoId.String(), Role: "deposit", ForMillis: 1000}, now)
+	ask, err = (&urDirectoryRequestParams{Target: "repo:" + repoId.String(), Role: "deposit", ForMillis: 1000}).Ask(nil, now)
 	if err != nil || sidecar.Id(ask.Target.GetRepoId()) != repoId || !ask.ForMember || ask.Role != uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_DEPOSIT) ||
 		ask.GrantExpiresMillis != now.UnixMilli()+1000 {
 		t.Fatalf("a repo request: %+v %v", ask, err)
+	}
+	// what an app names beside the command's options, and what no request is
+	announcementId := sidecar.NewId()
+	ask, err = (&urDirectoryRequestParams{SocketToken: []byte{1, 2, 3}, GrantExpiresMillis: 4000, LifetimeMillis: 5000, AnnouncementId: &announcementId}).Ask(nil, now)
+	if err != nil || !bytes.Equal(ask.Target.GetSocketToken(), []byte{1, 2, 3}) || ask.ForMember || ask.Role != uint32(protocol.AclAction_ACL_ACTION_DIAL) ||
+		ask.GrantExpiresMillis != 4000 || ask.NotAfter != 5*time.Second || *ask.AnnouncementId != announcementId {
+		t.Fatalf("a socket request: %+v %v", ask, err)
+	}
+	for name, params := range map[string]*urDirectoryRequestParams{
+		"a socket beside a repo": {Target: "repo:" + repoId.String(), SocketToken: []byte{1}},
+		"a socket's ports":       {SocketToken: []byte{1}, Ports: []uint32{22}},
+		"a socket's writer":      {SocketToken: []byte{1}, Role: "writer"},
+		"a life and an expiry":   {Target: "repo:" + repoId.String(), ForMillis: 1, GrantExpiresMillis: 1},
+		"a negative expiry":      {Target: "repo:" + repoId.String(), GrantExpiresMillis: -1},
+		"a negative life":        {Target: "repo:" + repoId.String(), LifetimeMillis: -1},
+		"a life that would wrap": {Target: "repo:" + repoId.String(), LifetimeMillis: math.MaxInt64},
+		"no target of any kind":  {},
+	} {
+		if ask, err := params.Ask(nil, now); err == nil {
+			t.Errorf("%s asked for %+v", name, ask)
+		}
 	}
 }

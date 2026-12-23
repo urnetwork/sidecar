@@ -195,7 +195,7 @@ func (self *harnessAgent) deliverSituationNote(ctx context.Context, person *Harn
 		self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)})
 	}()
 	message := NewHarnessPiCustomMessage(harnessSituationCustomType, content, false, nil, entry.Timestamp().UnixMilli())
-	self.emitDeliveredMessage(message, newMessages)
+	self.emitDeliveredMessage(message.journaledAs(entry, false), newMessages)
 }
 
 // The note as the model reads it: a user message of its text alone.

@@ -105,6 +105,9 @@ func (self *SidecarInstance) unlockWithRecoveryCode(networkId Id, words string) 
 	if err := self.commitRecoveryUnlockWithLock(document.InstanceId, unlock, wrap, opened.generationRoots); err != nil {
 		return err
 	}
+	if err := opened.log.replay(); err != nil {
+		return err
+	}
 	self.cacheKeychain(opened)
 	keep = true
 	return nil

@@ -296,8 +296,12 @@ type harnessAgent struct {
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
 	workSlotHeld bool
-	runSlotsOnce sync.Once
-	runSlots     chan struct{}
+	// a root agent's: how many agents of its run are at work, and the most there were at once (harness_run_allowance.go),
+	// under the harness's lock
+	atWorkCount    int
+	atWorkMaxCount int
+	runSlotsOnce   sync.Once
+	runSlots       chan struct{}
 	// the last run's final assistant message and its stop reason, which agent_wait answers
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
@@ -915,6 +919,7 @@ func (self *harnessAgent) journalMessageOf(ctx context.Context, message *Harness
 	if err := self.journalNode(ctx, entry, nil, untrusted, sender, tool); err != nil {
 		return nil, err
 	}
+	message.journaledAs(entry, untrusted)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -952,6 +957,14 @@ func (self *harnessAgent) emit(event *HarnessEvent) {
 		self.workEntryAgent().workActivity.setQueued(self.id, len(self.steering)+len(self.followUps) != 0)
 		self.stateLock.Unlock()
 		self.workActivityChanged()
+	}
+	if event.Type == HarnessEventTurnStart || event.Type == HarnessEventAgentSettled {
+		// every node to here had its events before this one, and those that follow have theirs after it
+		event.leafNodeId = func() string {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.leafNodeId
+		}()
 	}
 	if err := self.harness.Emit(self.id, event); err != nil {
 		self.harness.log.Warningf("[harness]an event did not emit: %v", err)
@@ -1219,7 +1232,7 @@ func (self *harnessAgent) WaitForIdle(ctx context.Context) error {
 
 // Adds a listener of the agent's events.
 func (self *harnessAgent) Subscribe(listener func(*HarnessEvent)) (unsubscribe func()) {
-	return self.subscribers.add(listener)
+	return self.subscribers.add(listener, nil)
 }
 
 // Takes model at the next call. A model the router refuses outright (model_refused, harness_model, service_model) or the catalog does

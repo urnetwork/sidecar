@@ -41,13 +41,14 @@ func (self *urUpdater) skewLine(err error) (string, bool) {
 	if err == nil || !errors.As(err, &refusal) || refusal.Code != sidecar.DaemonHelloErrorVersionSkew || self.host.goos != "linux" {
 		return "", false
 	}
-	if _, err := parseUrUpdateVersion(refusal.Version); err != nil {
+	daemonVersion := urReleaseName(refusal.Version)
+	if _, err := parseUrUpdateVersion(daemonVersion); err != nil {
 		return "", false
 	}
 	if _, err := parseUrUpdateVersion(self.host.version); err != nil {
 		return "", false
 	}
-	return fmt.Sprintf("the daemon runs %s; ur is %s: it restarts when idle", refusal.Version, self.host.version), true
+	return fmt.Sprintf("the daemon runs %s; ur is %s: it restarts when idle", daemonVersion, self.host.version), true
 }
 
 // Show new releases, expiry, clock skew and failed checks. None for a build from source.

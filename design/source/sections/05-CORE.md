@@ -943,8 +943,10 @@ unpair  ur login -> top-level client as the next generation -> remove C
     approvals/ runs/ restore/ <component>/   §16's approval ledger, run taint and restore points, and
                     each component's state, under keys derived from R_n, evs's with §11.9's pins and a
                     head reader's read records: one per path read (ref_id, path, entry version, pin at
-                    last read), at most HeadReadRecordCount = 16,384 a network, least recently used out
-                    (owner decision 209)
+                    last read), at most HeadReadRecordCount = 65,536 a network, least recently used out
+                    (owner decision 209; DESIGN-COMPUTE §53.7)
+    log/            durable writes not yet in their files (DESIGN-COMPUTE §53.2): sealed segments, replayed over
+                    the files at a start and cut at a checkpoint, an erase and an orderly close
     search/<repo_id>/<ref_id>/  file class search: the index files this device keeps, as the sealed evs
                     records it fetched, and their derived data (below); never a query, hit or cursor
     search.state    file class search: the search state that is not derived (below)

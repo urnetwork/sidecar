@@ -2817,10 +2817,10 @@ compute-5:
   owner: DESIGN-COMPUTE §14.6 (§5.7, §11.7)
 compute-6:
   service: compute (the broker) and api (the pay as you go, budget raise and provider decision routes); taskworker (compute_auto_renew)
-  store: compute_auto_renew, compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id and per-provider pauses) and {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month)
-  sees: "auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
+  store: compute_auto_renew, compute_budget_raise, compute_tier, compute_other_plan, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id and per-provider pauses) and {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month)
+  sees: "auto-renew settings; the network's compute tier, its market and period, the plans it holds in other stores beside it, each one's store reference, tier, paid period, whether it was refunded, and renewal, and how far the network's plan is moved past its paid days (§48.6), and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
   why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.7)
-  ttl: "while set; a raise until its expiry; a day's counters a day, a month's a month; provider questions for the network's life, deleted with the network"
+  ttl: "while set; a raise until its expiry; a day's counters a day, a month's a month; provider questions and the plans in other stores for the network's life, deleted with the network"
   owner: DESIGN-COMPUTE §14.6 (§16.4)
 compute-7:
   service: compute (K_P's signer and the catalog route) and taskworker (compute_provider_balance, compute_provider_prices, compute_reconcile)
@@ -5495,8 +5495,10 @@ unpair  ur login -> top-level client as the next generation -> remove C
     approvals/ runs/ restore/ <component>/   §16's approval ledger, run taint and restore points, and
                     each component's state, under keys derived from R_n, evs's with §11.9's pins and a
                     head reader's read records: one per path read (ref_id, path, entry version, pin at
-                    last read), at most HeadReadRecordCount = 16,384 a network, least recently used out
-                    (owner decision 209)
+                    last read), at most HeadReadRecordCount = 65,536 a network, least recently used out
+                    (owner decision 209; DESIGN-COMPUTE §53.7)
+    log/            durable writes not yet in their files (DESIGN-COMPUTE §53.2): sealed segments, replayed over
+                    the files at a start and cut at a checkpoint, an erase and an orderly close
     search/<repo_id>/<ref_id>/  file class search: the index files this device keeps, as the sealed evs
                     records it fetched, and their derived data (below); never a query, hit or cursor
     search.state    file class search: the search state that is not derived (below)
@@ -13356,7 +13358,7 @@ reader    checks each returned statement's signature against its config's writer
           removal of it or of a prefix after it refutes absent; a refuted reply raises the tamper alarm, and a
           creation on an absent reply takes max(b, m) + 1 with no m, b being past any collected removal (11.8;
           owner decision 566); then it pins (ref, v, C_v) durably, and keeps, sealed under §5's AEAD, one record
-          per path read (ref_id, path, entry version, pin at last read), at most HeadReadRecordCount = 16,384 a
+          per path read (ref_id, path, entry version, pin at last read), at most HeadReadRecordCount = 65,536 a
           network, least recently used out (§5.9), each also keeping the commit version of the entry it read,
           which a verified EvsReseed reads (11.13's re-seed row; owner decision 403); a read of a recorded path
           sets pin_version to the record's pin, not the ref's (a request of several paths takes the oldest of

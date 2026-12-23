@@ -104,11 +104,11 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 	reason := ""
 	var skew *sidecar.DaemonHelloRefusal
 	if errors.As(statusErr, &skew) && skew.Code == sidecar.DaemonHelloErrorVersionSkew {
-		reason = fmt.Sprintf("The daemon runs %s, this ur is %s.", skew.Version, self.updater.host.version)
+		reason = fmt.Sprintf("The daemon runs %s, this ur is %s.", urReleaseName(skew.Version), self.updater.host.version)
 	} else if statusErr != nil {
 		reason = "The daemon socket did not answer."
-	} else if status.Version != "" && status.Version != self.updater.host.version {
-		reason = fmt.Sprintf("The daemon runs %s, this ur is %s.", status.Version, self.updater.host.version)
+	} else if status.Version != "" && urReleaseName(status.Version) != self.updater.host.version {
+		reason = fmt.Sprintf("The daemon runs %s, this ur is %s.", urReleaseName(status.Version), self.updater.host.version)
 	}
 	gateway, err := sidecar.ReadGatewayState(self.state, sidecar.DefaultGatewaySettings().StateFileByteCount)
 	if err != nil {

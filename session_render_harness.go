@@ -133,7 +133,20 @@ func SessionHarnessEntryWithTrust(entry *HarnessPiEntry, untrusted bool, sender 
 
 // A Pi entry's trust: whether it carries the member untrusted, and the sender it names.
 func sessionHarnessEntryTrust(entry *HarnessPiEntry) (bool, string) {
-	raw := entry.Field(sessionHarnessUntrustedMember)
+	return sessionHarnessTrustOf(entry.Field(sessionHarnessUntrustedMember))
+}
+
+// sessionHarnessEntryTrust of an item that need not be a Pi entry, reading its trust alone.
+func sessionHarnessItemTrust(item []byte) (bool, string) {
+	members := map[string]json.RawMessage{}
+	if json.Unmarshal(item, &members) != nil {
+		return false, ""
+	}
+	return sessionHarnessTrustOf(members[sessionHarnessUntrustedMember])
+}
+
+// What the member untrusted says, nil where there is none.
+func sessionHarnessTrustOf(raw json.RawMessage) (bool, string) {
 	if raw == nil {
 		return false, ""
 	}

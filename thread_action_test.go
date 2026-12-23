@@ -425,3 +425,36 @@ func TestThreadFinishRequiresTheRecordedWorktreeHead(t *testing.T) {
 		t.Fatal("recorded head", step, err)
 	}
 }
+
+// A jj change is jj's to move: the review puts its thread away and brings it back, and finishes nothing.
+func TestThreadReviewPutsJjWorkAway(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	h := &Harness{threads: &harnessThreads{store: store}}
+	oid := EvsGitOid{1}
+	filed := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatChange, Title: "kkkkkkkk: add the parser",
+		Where: ThreadWhere{Repository: "app", Message: strings.Repeat("k", 32), Oid: &oid}})
+	if _, err := h.PreviewThread(t.Context(), &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(filed.Thread.Id)}); !errors.Is(err, ErrThreadNeedsOwner) {
+		t.Fatalf("the review finished a change: %v", err)
+	}
+	for _, step := range []struct {
+		verb  string
+		line  string
+		state ThreadState
+	}{
+		{verb: ThreadDrop, line: "Drop only this thread. The work stays in jj. Restore the thread within 30 days.", state: ThreadStateDropped},
+		{verb: ThreadRestore, line: "Reopen this thread", state: ThreadStateOpen},
+	} {
+		choice := &ThreadChoice{Verb: step.verb, Id: threadReviewId(filed.Thread.Id)}
+		preview, err := h.PreviewThread(t.Context(), choice)
+		if err != nil || !slices.Contains(preview.Lines, step.line) {
+			t.Fatalf("the preview is %+v, %v", preview, err)
+		}
+		if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		versions, err := store.List(t.Context())
+		if err != nil || len(versions) != 1 || versions[0].Thread.State != step.state {
+			t.Fatalf("the thread is %+v, %v", versions, err)
+		}
+	}
+}

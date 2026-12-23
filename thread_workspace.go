@@ -130,7 +130,7 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 		return nil
 	}
 	for _, finding := range scan.Findings {
-		if finding.Unverified || finding.What == ThreadWhatStash || finding.What == ThreadWhatWorktree {
+		if finding.Unverified || finding.What == ThreadWhatStash || finding.What == ThreadWhatWorktree || finding.What == ThreadWhatChange {
 			return ErrThreadInvalid
 		}
 	}
@@ -150,11 +150,12 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 	if err != nil || !filepath.IsLocal(relative) {
 		return ErrThreadInvalid
 	}
-	fileSystem, release, err := newGitWorkspaceFileSystem(self.workspace, filepath.ToSlash(relative))
+	opened, _, err := openGitWorkspaceWorktree(self.workspace, filepath.ToSlash(relative))
 	if err != nil {
 		return err
 	}
-	defer release()
+	defer opened.close()
+	fileSystem := opened.GitFileSystem
 	if _, err := fileSystem.Lstat(gitStateName); err != nil {
 		return err
 	}
@@ -191,7 +192,14 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 	if err != nil {
 		return err
 	}
-	if err := repo.Connect(&GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error { return self.run.Taint(ctx, RunTaintUntrustedData) }}); err != nil {
+	defer repo.Close()
+	evsArgs := &GitEvsArgs{Evs: client, Directory: opened.mainDirectory, Temporary: true, Taint: func(ctx context.Context) error {
+		if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+			return err
+		}
+		return gitMarkUntrusted(fileSystem)
+	}}
+	if err := repo.Connect(evsArgs); err != nil {
 		return err
 	}
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)

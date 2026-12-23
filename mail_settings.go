@@ -58,6 +58,9 @@ type MailSettings struct {
 	// The most bytes Read takes of one message: the largest mail_inbound_message_bytes (50 MiB, §20.4) and the
 	// headers ingest adds, as ingest's own bound holds a deposit.
 	ReadMaxByteCount int
+	// What agents' reads of messages keep and hold in memory (mail_read_kept.go); nil takes
+	// DefaultMailAgentReadSettings.
+	AgentRead *MailAgentReadSettings
 	// The header fields Read returns of a message, the most of each field's bytes, and the most fields.
 	ReadHeaderValueMaxByteCount int
 	ReadHeaderMaxCount          int

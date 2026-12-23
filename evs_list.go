@@ -16,6 +16,10 @@
 // A listing of a ref's root hides the index files' root unless asked, and reads each file's versioning setting when
 // asked, from the newest version of each (EVS2-M10-18; evs_read_versionless.go).
 //
+// Every call reads the head and the directory's entry. At a head whose rows this device has opened before it opens
+// none again, and where a listing read the files' settings at that head it reads none again (DESIGN-THIRD-PASS §53.4).
+// A repo under prefix rules, a listeners repo and an older version are always read whole.
+//
 // Away from the store's holder (§11.11's offline row, D-EVS-76; QD-1886), where the store is another device's: a
 // listing of the newest version, asked neither fresh nor with settings, of a repo under no prefix rule and not of the
 // listeners kind, is answered from the cache (evs_list_offline.go): the listing this device verified at the newest
@@ -134,54 +138,86 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 	if err := self.client.preDecrypt(ctx, self.repoId, refId, nil); err != nil {
 		return nil, err
 	}
-	opened, followed, err := self.openListingRuled(ctx, result, 0, ruled)
-	if err != nil {
-		return nil, err
+	epochs := self.client.epochs
+	var cached *evsListedDirectory
+	if cacheable {
+		held := epochs.cachedListing(self.repoId, refId, result.head.Version, args.Path)
+		if held != nil && held.headChain == result.head.Chain && held.rows != nil {
+			// this device opened and checked the rows at this very head
+			cached = held
+		}
+	}
+	var followed map[EvsToken]*evsOpenedRow
+	if cached == nil {
+		opened, shown, err := self.openListingRuled(ctx, result, 0, ruled)
+		if err != nil {
+			return nil, err
+		}
+		cached, followed = newEvsListedDirectory(result.head, opened), shown
 	}
 	listing := &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version}
-	cached := &evsListedDirectory{headVersion: result.head.Version, rows: map[string]*evsListedRow{}}
-	for token, row := range opened {
-		cached.rows[string(row.name)] = &evsListedRow{kind: row.kind, epoch: row.epoch, token: token}
-	}
 	if keep != nil {
-		rows := make([]*evsCachedListRow, 0, len(opened))
-		for _, row := range opened {
-			rows = append(rows, &evsCachedListRow{Name: row.name, Kind: int32(row.kind), CarriedEpoch: row.carried})
+		rows := make([]*evsCachedListRow, 0, len(cached.rows))
+		for name, row := range cached.rows {
+			rows = append(rows, &evsCachedListRow{Name: []byte(name), Kind: int32(row.kind), CarriedEpoch: row.carried})
 		}
 		keep(ctx, result, verified, rows)
 	}
-	shown := opened
-	if ruled != nil {
-		// the table as this device follows it: evs's fold and the deltas its rules allow
-		shown = followed
-	}
-	for _, row := range shown {
-		if args.Path == "" && !args.IndexFiles && string(row.name) == strings.TrimSuffix(indexFileModePrefix, "/") {
+	show := func(entry *EvsListEntry) {
+		if args.Path == "" && !args.IndexFiles && string(entry.Name) == strings.TrimSuffix(indexFileModePrefix, "/") {
 			// the index files' root, shown only when asked (§16.2)
-			continue
+			return
 		}
-		if ruled != nil && args.Version == 0 {
-			childPath := string(row.name)
-			if args.Path != "" {
-				childPath = args.Path + "/" + childPath
-			}
-			absent, err := ruled.rowAbsent(self, refId, childPath, row.addedAt)
-			if err != nil {
-				return nil, err
-			}
-			if absent {
-				continue
-			}
+		listing.Entries = append(listing.Entries, entry)
+	}
+	if ruled == nil {
+		for name, row := range cached.rows {
+			show(&EvsListEntry{Name: []byte(name), Kind: row.kind, CarriedEpoch: row.carried})
 		}
-		listing.Entries = append(listing.Entries, &EvsListEntry{Name: row.name, Kind: row.kind, CarriedEpoch: row.carried})
+	} else {
+		// the table as this device follows it: evs's fold and the deltas its rules allow
+		for _, row := range followed {
+			if args.Version == 0 {
+				childPath := string(row.name)
+				if args.Path != "" {
+					childPath = args.Path + "/" + childPath
+				}
+				absent, err := ruled.rowAbsent(self, refId, childPath, row.addedAt)
+				if err != nil {
+					return nil, err
+				}
+				if absent {
+					continue
+				}
+			}
+			show(&EvsListEntry{Name: row.name, Kind: row.kind, CarriedEpoch: row.carried})
+		}
 	}
 	slices.SortFunc(listing.Entries, func(a *EvsListEntry, b *EvsListEntry) int { return bytes.Compare(a.Name, b.Name) })
-	if args.Version == 0 {
-		self.client.epochs.cacheListing(self.repoId, refId, args.Path, cached, self.client.settings.ListingCacheCount)
+	if args.Version != 0 {
+		return listing, nil
 	}
-	if args.Settings && args.Version == 0 {
-		if err := self.listSettings(ctx, refId, args.Path, listing); err != nil {
+	epochs.cacheListing(self.repoId, refId, args.Path, cached, self.client.settings.ListingCacheCount)
+	switch {
+	case !args.Settings:
+	case cacheable && cached.versionings != nil:
+		for _, entry := range listing.Entries {
+			entry.Versioning = cached.versionings[string(entry.Name)]
+		}
+	default:
+		whole, err := self.listSettings(ctx, refId, args.Path, listing, result.head)
+		if err != nil {
 			return nil, err
+		}
+		if cacheable && whole {
+			settled := *cached
+			settled.versionings = map[string]uint32{}
+			for _, entry := range listing.Entries {
+				if entry.Versioning != 0 {
+					settled.versionings[string(entry.Name)] = entry.Versioning
+				}
+			}
+			epochs.cacheListing(self.repoId, refId, args.Path, &settled, self.client.settings.ListingCacheCount)
 		}
 	}
 	return listing, nil

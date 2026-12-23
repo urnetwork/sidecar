@@ -62,6 +62,11 @@ func gitWorldWorktree(t *testing.T) (string, sidecar.GitFileSystem) {
 	return dir, fileSystem
 }
 
+// Whether an object's bytes are on the device for a worktree to read, its own or borrowed.
+func gitWorldHolds(objects *sidecar.GitObjectStore, oid sidecar.EvsGitOid) bool {
+	return objects.HasGitObject(oid) && !objects.Promised(oid)
+}
+
 // A taint that records each call and what the worktree held when it came.
 type gitTaintRecorder struct {
 	dir string
@@ -90,18 +95,20 @@ func (self *gitTaintRecorder) taint(ctx context.Context) error {
 	return nil
 }
 
-// Clones the world's branch with device's evs client into a fresh worktree.
+// Clones the world's branch with device's evs client into a fresh worktree, which borrows the device's store of the repo
+// as `ur git` has it, closed with the test.
 func gitWorldClone(t *testing.T, world *evsgit.World, device *evsgit.Device, branch string, sparse string) (*sidecar.GitRepository, *sidecar.GitCloneResult, string, *gitTaintRecorder) {
 	t.Helper()
 	dir, fileSystem := gitWorldWorktree(t)
 	recorder := &gitTaintRecorder{dir: dir}
 	repository, result, err := sidecar.GitClone(t.Context(), &sidecar.GitCloneArgs{
 		Url: gitWorldUrl(world), FileSystem: fileSystem, Branch: branch, Sparse: sparse,
-		Evs: &sidecar.GitEvsArgs{Evs: device.Client, Taint: recorder.taint},
+		Evs: &sidecar.GitEvsArgs{Evs: device.Client, Directory: dir, Taint: recorder.taint},
 	})
 	if err != nil {
 		t.Fatalf("the bundled git's clone: %v", err)
 	}
+	t.Cleanup(func() { repository.Close() })
 	return repository, result, dir, recorder
 }
 
@@ -189,6 +196,9 @@ func TestSparseCloneFetchesPrefixOnly(t *testing.T) {
 		t.Fatalf("the push: %s", out)
 	}
 	repository, result, worktree, _ := gitWorldClone(t, world, bundled, "main", "docs")
+	if result.Checkout == nil {
+		t.Fatalf("nothing was checked out: %+v", result.Fetch.Refs[0])
+	}
 	if result.Checkout.SparseCount != 3 {
 		t.Fatalf("%d paths left out, want 3", result.Checkout.SparseCount)
 	}
@@ -221,8 +231,8 @@ func TestSparseCloneFetchesPrefixOnly(t *testing.T) {
 	objects := repository.Objects()
 	for _, entry := range index.Entries {
 		inside := strings.HasPrefix(entry.Path, "docs/")
-		if entry.Unwritten == inside || objects.Local(entry.Oid) != inside || objects.Promised(entry.Oid) == inside {
-			t.Fatalf("%q: unwritten %v, held %v, promised %v", entry.Path, entry.Unwritten, objects.Local(entry.Oid), objects.Promised(entry.Oid))
+		if entry.Unwritten == inside || gitWorldHolds(objects, entry.Oid) != inside || objects.Promised(entry.Oid) == inside {
+			t.Fatalf("%q: unwritten %v, held %v, promised %v", entry.Path, entry.Unwritten, gitWorldHolds(objects, entry.Oid), objects.Promised(entry.Oid))
 		}
 		if state, err := repository.Worktree().EntryState(t.Context(), entry, nil); err != nil || state != sidecar.GitEntryUnchanged {
 			t.Fatalf("%q reads %d, %v", entry.Path, state, err)
@@ -262,7 +272,7 @@ func TestLazyBlobOnFirstRead(t *testing.T) {
 		if requests == before {
 			t.Fatalf("%q read with no request to evs", content)
 		}
-		if !objects.Local(oid) || objects.Promised(oid) {
+		if !gitWorldHolds(objects, oid) || objects.Promised(oid) {
 			t.Fatalf("%q is not held after its fetch", content)
 		}
 		after := requests

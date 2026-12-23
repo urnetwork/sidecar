@@ -95,7 +95,7 @@ func (self *MemberDeviceScope) Retired() bool {
 func (self *MemberDeviceScope) enrollmentEnded() bool {
 	opening := self.opening
 	host, identity := opening.host, opening.owner.identity
-	if host.ctx.Err() != nil || host.instance.ctx.Err() != nil || opening.owner.replica.ctx.Err() != nil ||
+	if host.ctx.Err() != nil || host.instance.ctx.Err() != nil || opening.owner.ended() ||
 		opening.follower.ctx.Err() != nil || opening.client.ctx.Err() != nil {
 		return true
 	}
@@ -117,7 +117,7 @@ func (self *MemberDeviceScope) enrollmentEnded() bool {
 	if host.configFollower.Load() != opening.follower {
 		return true
 	}
-	if network, keychain := cachedMemberTeamNetwork(host.instance, identity.NetworkId); keychain != nil &&
+	if network, keychain, _ := cachedMemberTeamNetwork(host.instance, identity.NetworkId); keychain != nil &&
 		(network != opening.network || keychain != opening.keychain) {
 		return true
 	}

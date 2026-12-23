@@ -46,9 +46,9 @@ import (
 const (
 	harnessGitDescription = "Runs git in your workspace with the arguments you give, as argv: the bundled git, whose " +
 		"only remote is EVS (ur://<net>/id:<repo>, a repo evs_repos lists). It takes init, clone, status, diff, add, rm, " +
-		"mv, commit, log, show, branch, switch, checkout, restore, reset, merge, fetch, pull, push, stash, tag and grep " +
-		"with their usual flags; anything else answers what is supported. Name a worktree with -C <dir>. No pager and no " +
-		"color; output past 256 KiB is cut."
+		"mv, commit, log, show, branch, switch, checkout, restore, reset, merge, fetch, pull, push, stash, tag, grep " +
+		"and worktree (add, list, remove) with their usual flags; anything else answers what is supported. Name a worktree " +
+		"with -C <dir>. No pager and no color; output past 256 KiB is cut."
 	harnessGitSchema = `{"type":"object","properties":{"args":{"type":"array","items":{"type":"string"},` +
 		`"description":"git's arguments after git, as argv: [\"status\", \"-s\"]"}},"required":["args"],"additionalProperties":false}`
 )
@@ -316,6 +316,26 @@ func (self *GitTool) worktreeOf(workspace *harnessWorkspace, parsed *GitParsedAr
 	return worktrees[0], nil
 }
 
+// Where this device keeps the store of a remote's repo (git_store.go), for what the Harness itself reads of a worktree:
+// "" for a remote on another network, or a harness with no sidecar or no disk.
+func (self *Harness) gitStoreDirectory(remote *GitRemoteUrl) string {
+	if self == nil {
+		return ""
+	}
+	if self.gitStoreOf != nil {
+		return self.gitStoreOf(remote)
+	}
+	network, ok := self.network.(*harnessSidecarNetwork)
+	if !ok || network == nil || network.sidecar == nil {
+		return ""
+	}
+	client := network.sidecar.EvsClient()
+	if identity := network.Identity(); client == nil || identity == nil || remote.Network != identity.NetworkId.String() {
+		return ""
+	}
+	return client.gitStoreDirectory(remote.RepoId)
+}
+
 // The network's evs client for a call's remote, its repo's listing for this sidecar checked first, as evs_repos lists
 // it: held by the network's state, never one the guard keeps from agents, and readable by §8's local allow.
 func (self *GitTool) networkEvs(ctx context.Context, call *HarnessCall, remote *GitRemoteUrl) (*EvsClient, error) {
@@ -378,10 +398,11 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	if err != nil {
 		return nil, err
 	}
-	fileSystem, closeFileSystem, err := newGitWorkspaceFileSystem(workspace, worktree)
+	opened, worktrees, err := openGitWorkspaceWorktree(workspace, worktree)
 	if err != nil {
 		return nil, err
 	}
+	fileSystem, closeFileSystem := opened.GitFileSystem, opened.close
 	var activity *gitFileActivity
 	var succeeded bool
 	defer func() {
@@ -404,7 +425,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 		if err != nil {
 			return nil, err
 		}
-		return &GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error {
+		return &GitEvsArgs{Evs: client, Directory: opened.mainDirectory, Temporary: true, Taint: func(ctx context.Context) error {
 			if err := run.Taint(ctx, RunTaintUntrustedData); err != nil {
 				return err
 			}
@@ -426,7 +447,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 	}
 	result := GitRun(ctx, &GitRunArgs{
 		observedBranch: call.run.noteProgramGit,
-		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect,
+		FileSystem:     fileSystem, Dir: worktree, Settings: self.settings, Args: parsed.Args, Connect: connect, Worktrees: worktrees,
 		CreateRepo: func(ctx context.Context, network string) (Id, error) { return Id{}, errGitToolInitNew },
 		Committer:  committer, RunTainted: run.Tainted(), AgentId: &agentId,
 	})

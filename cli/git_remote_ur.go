@@ -169,3 +169,12 @@ func urDaemonCommand(args []string) (*exec.Cmd, error) {
 	}
 	return exec.Command(path, append([]string{"daemon"}, args...)...), nil
 }
+
+// Starts `ur daemon args...` of this ur, detached.
+func spawnDetachedDaemon(args []string) error {
+	command, err := urDaemonCommand(args)
+	if err != nil {
+		return err
+	}
+	return spawnDetached(command)
+}
