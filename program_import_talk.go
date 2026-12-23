@@ -81,6 +81,14 @@ func (self *programImportAttachment) matches(row HarnessManageAgent) bool {
 		row.Model == self.model && row.Parent == nil
 }
 
+// Whether a roster row is the import's agent. The roster reads the agent's signed card, whose id is the card's own and
+// not the running agent's (AgentsHarnessSkill.rememberCard), so the run its signed status names ties it to the import.
+// The opened session's own row, which has the running agent's id, is held to matches.
+func (self *programImportAttachment) listed(row HarnessManageAgent) bool {
+	return row.Id != (Id{}) && row.Name == self.request.Input && row.Run == self.session &&
+		row.Model == self.model && row.Parent == nil
+}
+
 // A signed roster can identify only one current import agent.
 func (self *programImportAttachment) observed(list *RemoteHarnessList) bool {
 	if list == nil {
@@ -99,7 +107,7 @@ func (self *programImportAttachment) observed(list *RemoteHarnessList) bool {
 			if agent.Id != self.binding.AgentId && agent.Name != self.request.Input && agent.Run != self.session {
 				continue
 			}
-			if found || !self.matches(agent) {
+			if found || !self.listed(agent) {
 				return false
 			}
 			found = true
