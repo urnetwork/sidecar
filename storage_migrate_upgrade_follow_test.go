@@ -83,6 +83,7 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 			}
 			if test.answers {
 				device.storageRemoteInUse().noteAnswered()
+				testSocketAwait(t, holder.served, "the read of the holder's status")
 			}
 			settings, joinDevice := device.storageJoinSettings()
 			wait := device.storageJoinPass(t.Context())
@@ -104,6 +105,7 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 				case <-join.wake:
 				default:
 				}
+				holder.goAway()
 				device.storageRemoteInUse().noteFailed(ErrStorageHolderOffline)
 				testSocketAwait(t, join.wake, "the look once the holder fell silent")
 			}
