@@ -385,25 +385,96 @@ func TestGkmUpkeepSelfCheckRaisesKeyChangedForAForeignKey(t *testing.T) {
 	}
 }
 
-// A log that moved to a new store has a gkm with none of its devices' records (§7.9): the pass that finds this device's
-// ReaderKey missing there sends it and a full set of KeyPackages, so a delivery to it, a merged repo's or a rotation's,
-// never waits for the next pass. A gkm that still serves the key gets neither again.
-func TestGkmUpkeepSendsItsKeysToANewStoresGkmAtOnce(t *testing.T) {
+// A gkm that no longer serves a key it took has lost this device's records, or is a new store's (§7.9): the daily check
+// sends the key and a full set of KeyPackages in its own pass.
+func TestGkmUpkeepSendsItsKeysAgainWhereTheCheckMissesThem(t *testing.T) {
 	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
 	fixture.pass()
 	fixture.clock.Advance(24 * time.Hour)
 	fixture.pass()
 	if len(fixture.api.readerKeys) != 1 || len(fixture.api.keyPackageUploads) != 1 {
-		t.Fatalf("at the first store: %d ReaderKeys, %d KeyPackage uploads", len(fixture.api.readerKeys), len(fixture.api.keyPackageUploads))
+		t.Fatalf("while gkm serves the key: %d ReaderKeys, %d KeyPackage uploads", len(fixture.api.readerKeys), len(fixture.api.keyPackageUploads))
 	}
 	fixture.api.servedSet, fixture.api.served = true, nil
 	fixture.clock.Advance(24 * time.Hour)
 	fixture.pass()
-	if len(fixture.api.readerKeys) != 2 || !bytes.Equal(fixture.api.readerKeys[0].GetBody(), fixture.api.readerKeys[1].GetBody()) {
-		t.Fatalf("at the new store: %d ReaderKeys sent", len(fixture.api.readerKeys))
+	fixture.requireSentTwice()
+}
+
+// The key and the full set of KeyPackages each went up twice, the same key both times.
+func (self *gkmUpkeepFixture) requireSentTwice() {
+	self.t.Helper()
+	if len(self.api.readerKeys) != 2 || !bytes.Equal(self.api.readerKeys[0].GetBody(), self.api.readerKeys[1].GetBody()) {
+		self.t.Fatalf("%d ReaderKeys sent, or another key", len(self.api.readerKeys))
 	}
-	if len(fixture.api.keyPackageUploads) != 2 || len(fixture.api.keyPackageUploads[1]) != len(fixture.api.keyPackageUploads[0]) {
-		t.Fatalf("at the new store: %d KeyPackage uploads", len(fixture.api.keyPackageUploads))
+	if len(self.api.keyPackageUploads) != 2 || len(self.api.keyPackageUploads[1]) != len(self.api.keyPackageUploads[0]) {
+		self.t.Fatalf("%d KeyPackage uploads, or not a full set", len(self.api.keyPackageUploads))
+	}
+}
+
+// An api whose store can change, which may not answer its first reads there.
+type gkmTestMovingApi struct {
+	*gkmTestUpkeepApi
+	moves *MonitorValue[int]
+	// what the next self-check reads answer, in order
+	readRefusals chan error
+}
+
+func (self *gkmTestMovingApi) storeMoves() (int, <-chan struct{}) {
+	return self.moves.Get()
+}
+
+func (self *gkmTestMovingApi) ReaderKey(ctx context.Context, sidecarId Id) (*bridge.Signed, error) {
+	select {
+	case err := <-self.readRefusals:
+		return nil, err
+	default:
+		return self.gkmTestUpkeepApi.ReaderKey(ctx, sidecarId)
+	}
+}
+
+// The network's store moves while a device runs (§7.9), and the new one's gkm holds none of the device's records: the
+// move itself starts the check, one the new store does not answer is tried again as an upload is, a second later, and
+// the key, the KeyPackages and the ack go up then, so a delivery to this device, a merged repo's or a rotation's, waits
+// neither for the next pass nor for the next day.
+func TestGkmUpkeepSendsItsKeysToANewStoreAtOnce(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture.ackGroups = []*GkmAckGroup{{RepoId: NewId(), GroupId: NewId(), Epoch: 3}}
+	api := &gkmTestMovingApi{gkmTestUpkeepApi: fixture.api, moves: NewMonitorValue(0), readRefusals: make(chan error, 1)}
+	fixture.upkeep.args.Api = api
+	start := fixture.clock.Now()
+	fixture.run()
+	awaitGkmUpkeepPasses(fixture.upkeep, 0)
+	sent := func() (readerKeys int, keyPackages int, acks int) {
+		api.stateLock.Lock()
+		defer api.stateLock.Unlock()
+		return len(api.readerKeys), len(api.keyPackageUploads), len(api.acks)
+	}
+	if readerKeys, keyPackages, acks := sent(); readerKeys != 1 || keyPackages != 1 || acks != 1 {
+		t.Fatalf("at the first store: %d ReaderKeys, %d KeyPackage uploads, %d acks", readerKeys, keyPackages, acks)
+	}
+
+	func() {
+		api.stateLock.Lock()
+		defer api.stateLock.Unlock()
+		api.servedSet, api.served = true, nil
+	}()
+	api.readRefusals <- &GkmError{Status: http.StatusServiceUnavailable}
+	api.moves.Set(1)
+	awaitGkmUpkeepPasses(fixture.upkeep, 1)
+	if readerKeys, keyPackages, acks := sent(); readerKeys != 1 || keyPackages != 1 || acks != 1 {
+		t.Fatalf("before the new store answers: %d ReaderKeys, %d KeyPackage uploads, %d acks", readerKeys, keyPackages, acks)
+	}
+	awaitGkmTestArmed(fixture.clock, time.Second)
+	fixture.clock.Advance(time.Second)
+	awaitGkmUpkeepPasses(fixture.upkeep, 2)
+	fixture.upkeep.Close()
+	fixture.requireSentTwice()
+	if _, _, acks := sent(); acks != 2 {
+		t.Errorf("%d acks once the new store answers", acks)
+	}
+	if now := fixture.clock.Now(); !now.Equal(start.Add(time.Second)) {
+		t.Errorf("the clock moved to %s", now)
 	}
 }
 
