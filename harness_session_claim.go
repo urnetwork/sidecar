@@ -110,6 +110,22 @@ func (self *Sidecar) sessionClaimVault() (*sessionClaimVault, error) {
 	return vault, nil
 }
 
+// Makes this device's member's vault for the first session they start, where no device of theirs has one: §11.12's first
+// device with something to write, as a browser that is the first device of an island of its own. The session's claim is
+// written there before the run's first entry, so the record's push loop, which makes a vault for an entry that waits,
+// would never be asked. ErrSessionClaimUnavailable where a vault stands, and a refusal where this device files none by
+// itself (record_vault.go), as a daemon nobody confirmed anything to.
+func (self *Sidecar) makeSessionVault(ctx context.Context) error {
+	record, err := self.Record()
+	if err != nil {
+		return err
+	}
+	if _, err := record.SessionReader().VaultId(); !errors.Is(err, errRecordNoVault) {
+		return ErrSessionClaimUnavailable
+	}
+	return self.fileMemberVault(ctx)
+}
+
 // Revalidates the original writer or reader and its store selection.
 func (self *sessionClaimVault) current(write bool) bool {
 	select {
@@ -193,7 +209,10 @@ type sessionClaimObservation struct {
 
 // A single harness shares its observation history with its session views.
 type harnessSessionClaims struct {
-	open     func() (*sessionClaimVault, error)
+	open func() (*sessionClaimVault, error)
+	// Makes the member's vault where no device of theirs has yet, for the first session they start. Nil makes none.
+	makeVault func(ctx context.Context) error
+
 	clock    Clock
 	settings *HarnessSettings
 	owner    context.Context // The native Sidecar's lifetime, when installed on one.
