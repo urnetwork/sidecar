@@ -181,7 +181,8 @@ func stopImportRoom(ctx context.Context, lifecycle *EnclaveLifecycle, enclaveId 
 	return lifecycle.RequestStop(ctx, target)
 }
 
-// The rooms with something left to do, and what.
+// The rooms with something left to do, and what. One whose record does not read holds back no other: its error comes
+// with them.
 func (self *programImportOwner) leftRooms(rooms programImportKeptRooms, items []*ProgramImportProgress) (map[*programImportRoomRecord]programImportLeft, error) {
 	records, err := rooms.importRooms()
 	rows := map[string]*ProgramImportProgress{}
@@ -208,25 +209,21 @@ func (self *programImportOwner) recoverImports(ctx context.Context, items []*Pro
 	if !ok {
 		return nil
 	}
-	leftovers, err := self.leftRooms(rooms, items)
-	if err != nil {
-		return err
-	}
+	leftovers, unread := self.leftRooms(rooms, items)
 	if open, err := self.openSetups(); err != nil || len(leftovers)+len(open) == 0 {
-		return err
+		return errors.Join(unread, err)
 	}
 	if !self.live.mutation.TryLock() {
 		return nil
 	}
 	defer self.live.mutation.Unlock()
 	// what was left while another change was under way was that change's
-	if items, err = self.ListImports(ctx); err != nil {
+	items, err := self.ListImports(ctx)
+	if err != nil {
 		return err
 	}
-	if leftovers, err = self.leftRooms(rooms, items); err != nil {
-		return err
-	}
-	failures := []error{rooms.importSweep()}
+	leftovers, unread = self.leftRooms(rooms, items)
+	failures := []error{unread, rooms.importSweep()}
 	for record, left := range leftovers {
 		failures = append(failures, func() error {
 			ctx, cancel := context.WithTimeout(ctx, timeout)
