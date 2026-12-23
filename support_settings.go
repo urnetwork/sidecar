@@ -147,6 +147,24 @@ type SupportSettings struct {
 	// The items a page of the person's conversation holds when its caller names no count (AN-46): 50, a screen's
 	// scroll or two.
 	PageItemCount int
+
+	// Automatic reports (support_auto.go; FEEDBACK-SYSTEM.md sections 5, 8 and 11). How long a person's grant of them
+	// stands where they name no other time, 30 days, and the longest it can, 90 days.
+	AutoGrantDefaultPeriod time.Duration
+	AutoGrantMaxPeriod     time.Duration
+	// The least time between two reports of one code by one sender: a day, FB section 10.4's roll-up of occurrences.
+	AutoRepeatInterval time.Duration
+	// The new codes a day one sender reports, 5, and the network as this device counts it, 20: FB section 11's, which
+	// the service counts across the network's devices.
+	AutoAgentDayMaxCount   int
+	AutoNetworkDayMaxCount int
+	// The automatic reports that wait in the outbox, 100, the oldest dropped past it, beside the messages' own bounds.
+	AutoOutboxMaxCount int
+	// The service's refusals in a row after which a sender's automatic reports stop until ur starts again: 3.
+	AutoRefusalMaxCount int
+	// How long the device remembers a code it reported under another version of ur's: 90 days, past which a report of
+	// it counts as new.
+	AutoReportRetention time.Duration
 }
 
 // The release embeds one immutable manifest. Parse it once even when the
@@ -226,5 +244,13 @@ func DefaultSupportSettings() *SupportSettings {
 		ScopeAttemptCount:          4,
 		ScopeRetryInterval:         25 * time.Millisecond,
 		PageItemCount:              50,
+		AutoGrantDefaultPeriod:     30 * 24 * time.Hour,
+		AutoGrantMaxPeriod:         90 * 24 * time.Hour,
+		AutoRepeatInterval:         24 * time.Hour,
+		AutoAgentDayMaxCount:       5,
+		AutoNetworkDayMaxCount:     20,
+		AutoOutboxMaxCount:         100,
+		AutoRefusalMaxCount:        3,
+		AutoReportRetention:        90 * 24 * time.Hour,
 	}
 }

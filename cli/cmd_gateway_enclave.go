@@ -39,7 +39,7 @@ func urContainerGatewayGrant(ctx context.Context, call urContainerCall, request 
 
 // The daemon already applies the sponsor's tier, tool and model gates.
 // Render only those entries, using the same writer as the host harness.
-func urContainerGatewayInstall(ctx context.Context, call urContainerCall, args *mcp.HarnessInstallArgs, network string, dryRun bool) (*mcp.HarnessGateway, *urGatewayInstall, error) {
+func urContainerGatewayInstall(ctx context.Context, call urContainerCall, args *mcp.HarnessInstallArgs, network string, makeDefault, dryRun bool) (*mcp.HarnessGateway, *urGatewayInstall, error) {
 	if args == nil || args.CloudKeyFile != "" || args.ProjectDirectory != "" {
 		return nil, nil, sidecar.ErrEnclaveContainerNoGrant
 	}
@@ -50,7 +50,7 @@ func urContainerGatewayInstall(ctx context.Context, call urContainerCall, args *
 	// The label the install was asked for, as the host's own install writes it: Claude Code's settings refuse another
 	// one, and none means the grant's, which urContainerGatewayGrant checked is the harness's name.
 	gateway := &mcp.HarnessGateway{
-		NetworkId: grant.NetworkId, Port: grant.Port, Agent: args.Agent, Tiers: grant.Tiers,
+		NetworkId: grant.NetworkId, Port: grant.Port, Agent: args.Agent, Tiers: grant.Tiers, Default: makeDefault,
 		StreamIdleTimeoutMillis: sidecar.DefaultGatewaySettings().HarnessStreamIdleTimeout.Milliseconds(),
 	}
 	for _, model := range grant.Models {

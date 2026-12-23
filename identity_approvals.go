@@ -167,11 +167,16 @@ func (self *Sidecar) approvalCapableAdmission(authority SidecarAuthority) (*AclS
 		return nil, false
 	}
 	own := authority.Admission(identity.SidecarId)
-	if own == nil || own.Row == nil || own.Row.GetRevokedAt() != 0 || 0 < len(own.TagIds) || own.Ephemeral ||
-		own.Row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) != 0 {
+	if !sidecarAdmissionApprovalCapable(own) {
 		return nil, false
 	}
 	return own, true
+}
+
+// Whether a sidecar admitted as admission may sign approvals at all: approvalCapableAdmission's rule, of any device.
+func sidecarAdmissionApprovalCapable(admission *AclSidecar) bool {
+	return admission != nil && admission.Row != nil && admission.Row.GetRevokedAt() == 0 && len(admission.TagIds) == 0 && !admission.Ephemeral &&
+		admission.Row.GetCapabilities()&uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY) == 0
 }
 
 // Whether this device is its member's consented, approval-capable device, the one that signs that member's

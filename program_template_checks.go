@@ -36,6 +36,8 @@ type ProgramTemplateCheckView struct {
 	Health        ProgramTemplateCheckHealth `json:"health"`
 	Findings      []ProgramTemplateFinding   `json:"findings,omitempty"`
 	CanResume     bool                       `json:"can_resume"`
+	// What a paused check waits for, in the person's words (Appendix K's K-119).
+	Waits string `json:"waits,omitempty"`
 }
 
 // One measured test in the private fast loop.
@@ -67,6 +69,8 @@ type ProgramTemplateChecksView struct {
 	Fast      *ProgramTemplateFastLoop   `json:"fast,omitempty"`
 	Open      *ProgramTemplatePullStatus `json:"open,omitempty"`
 	Changes   *ProgramTemplatePullStatus `json:"changes,omitempty"`
+	// What the last finished run came to, from its schedule's record (§41.8).
+	Last *ProgramTemplateRunResult `json:"last,omitempty"`
 }
 
 // Sealed per-run detail is separate from the bounded history. It can still
@@ -182,6 +186,7 @@ func (self *templateCheckSnapshot) row(check ProgramTemplateCheck, name, tool, r
 	}
 	if rule.Paused {
 		row.State = "paused"
+		row.Waits = heldWaitOn(&HarnessWait{Row: "K-119", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your Resume"}, time.Time{})
 		row.CanResume = self.canEdit
 	}
 	return row, nil

@@ -76,6 +76,10 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
 	// a run can end before its prompt is journaled
 	defer self.leaveInbox(ctx, []*harnessQueued{{origin: input.origin, text: input.text, wake: true, inbox: input.inbox}})
+	if self.driver != nil {
+		self.driver.prompt(ctx, self, input)
+		return
+	}
 	if !input.wake {
 		// the items of the prompt before end with it, on its own clock
 		if err := self.leaveLaterItems(ctx); err != nil {
@@ -516,6 +520,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 	defer func() { reviews.close() }()
 	defer self.closePlanCard()
+	defer self.endIdleHelp(ctx)
 	first := paused == nil
 	if first {
 		self.progress = harnessProgress{}
@@ -583,6 +588,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				err := self.settleLaterItems(ctx)
 				if err == nil {
 					err = self.startReadySteps(ctx)
+				}
+				if err == nil {
+					err = self.helpWhileIdle(ctx, newMessages)
 				}
 				if err != nil {
 					if ctx.Err() != nil {
@@ -1088,6 +1096,10 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	// lists more (harness_cache_affinity.go). The effort stays in the model's name, measured or not: a field the render
 	// did not hash would part the request from its receipt, and the record would lose the call (§24.6)
 	self.bindRequest(request)
+	deferred := self.deferLoadedTools(request, resolution)
+	self.stateLock.Lock()
+	self.toolsLoad.deferred = deferred
+	self.stateLock.Unlock()
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 

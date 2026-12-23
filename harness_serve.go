@@ -56,6 +56,16 @@ func (self *enclaveHarnessRole) Exec(ctx context.Context, spec *EnclaveContainer
 	return service.container.Exec(ctx, spec)
 }
 
+// Counts a run's taint as input of the enclave's own (§7.10): a tainted prompt it took, or a read's answer.
+func (self *enclaveHarnessRole) noteTaint() {
+	self.stateLock.Lock()
+	service := self.active
+	self.stateLock.Unlock()
+	if service != nil {
+		service.mark()
+	}
+}
+
 // The container of the running incarnation, nil while none serves.
 func (self *enclaveHarnessRole) served() HarnessContainer {
 	self.stateLock.Lock()

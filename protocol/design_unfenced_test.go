@@ -725,10 +725,14 @@ message EnclaveSetupStatement {
   bytes enclave_id = 1; uint64 incarnation = 2; bytes bootstrap_sha256 = 3; bytes payload_root_sha256 = 4;
   bytes keys_sha256 = 5; bytes evidence_sha256 = 6; bytes ssh_keys_sha256 = 7;
 }
-message EnclaveEvidenceRequest { bytes nonce = 1; }
+message EnclaveEvidenceRequest { bytes nonce = 1; bool offline_input = 2; }
+// An agents' incarnation's word on the untrusted input it took while its egress was none (§11.8, QD-1991).
+enum EnclaveOfflineInput {
+  ENCLAVE_OFFLINE_INPUT_UNSPECIFIED = 0; ENCLAVE_OFFLINE_INPUT_NONE = 1; ENCLAVE_OFFLINE_INPUT_TAKEN = 2;
+}
 message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
-  bool harness_serving = 5; bool cards_taken_over = 6;
+  bool harness_serving = 5; bool cards_taken_over = 6; EnclaveOfflineInput offline_input = 7;
 }
 // The settings sealed to P that the device that made B sends an admitted incarnation in the person's own cloud over the
 // overlay, ENCLAVE_SETTINGS (0x1408) and ENCLAVE_SETTINGS_RESULT (0x1409), storage-plan-cloud-settings-rpc's answer
@@ -1195,6 +1199,8 @@ var testFenceAdditions = []struct {
 	{message: "AclComputeRows", field: testFenceField{name: "direct_stopped", number: 9, typeName: "string", repeated: true}, question: "overrun-second-pass-provider-state"},
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
+	// what a template's last run came to, which its runner writes with the run's end
+	{message: "ProgramScheduleBody", field: testFenceField{name: "last_result_json", number: 17, typeName: "bytes"}, question: "DESIGN-COMPUTE.md §41.8 (TMPL-3, TMPL-4)"},
 	// who the person let see a share's graph and file, copied from its approval
 	{message: "ProgramShareBody", field: testFenceField{name: "audience", number: 13, typeName: "uint32"}, question: "prog-m13-16-kind60-share-audience (QD-1876)"},
 	// a review's rating and a fix check's answer, which the card shows the person (DESIGN-MCP.md §51.24)

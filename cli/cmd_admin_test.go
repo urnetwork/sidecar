@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -144,6 +145,17 @@ type testUrAdminMembersTarget struct {
 	plan    *sidecar.MemberRevokePlan
 	signs   []sidecar.Id
 	pending bool
+	// the invites it made the links of, and what making one answers
+	issues   []*sidecar.MemberInviteIssue
+	issueErr error
+}
+
+func (self *testUrAdminMembersTarget) issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error) {
+	self.issues = append(self.issues, issue)
+	if self.issueErr != nil {
+		return "", self.issueErr
+	}
+	return issue.Bearer + "#synthetic-fragment", nil
 }
 
 func (self *testUrAdminMembersTarget) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
@@ -227,6 +239,35 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "admin", "members", "remove", memberId.String()}); code != urExitOk || !strings.Contains(stdout.String(), "its post goes again") {
 		t.Fatalf("a pending MemberRevoke: exit %d: %s", code, stdout.String())
+	}
+}
+
+// INST-9: ur admin members invite prints the link this computer's device made of the bearer, once, and where the device
+// makes none it prints the bearer with why, since the invite stands at api.
+func TestAdminMembersInvitePrintsTheDevicesLink(t *testing.T) {
+	target := &testUrAdminMembersTarget{}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
+		return `{"invite_id":"` + sidecar.NewId().String() + `","invite_bearer":"synthetic-bearer","expire_time":"2026-11-22T09:00:00Z"}`
+	})
+	invite := []string{"ur", "admin", "members", "invite", "new.person@example.com", "--role=auditor"}
+	if code := cli.main(context.Background(), invite); code != urExitOk {
+		t.Fatalf("an invite: exit %d: %s", code, stdout.String())
+	}
+	if !strings.Contains(stdout.String(), "shown once: synthetic-bearer#synthetic-fragment\n") || strings.Contains(stdout.String(), "its bearer") {
+		t.Errorf("the link: %s", stdout.String())
+	}
+	if len(target.issues) != 1 || target.issues[0].Bearer != "synthetic-bearer" || target.issues[0].Role != bridge.MemberRole_MEMBER_ROLE_AUDITOR ||
+		!target.issues[0].ExpireTime.Equal(time.Date(2026, time.November, 22, 9, 0, 0, 0, time.UTC)) {
+		t.Errorf("the device made the links of %+v", target.issues)
+	}
+
+	target.issueErr = sidecar.ErrMemberInviteIssuer
+	stdout.Reset()
+	if code := cli.main(context.Background(), invite); code != urExitOk || !strings.Contains(stdout.String(), "for the person alone: synthetic-bearer\n") ||
+		!strings.Contains(stdout.String(), sidecar.ErrMemberInviteIssuer.Error()) {
+		t.Errorf("a device that makes no link: exit %d: %s", code, stdout.String())
 	}
 }
 

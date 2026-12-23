@@ -279,6 +279,14 @@ type SidecarErasure struct { // §11.12's erasure as its eraser's device, or a d
 	BytesLeft   int64     // their closure bytes
 	NextTry     time.Time // the last 429's retry_after_ms; zero when none waits
 	Finish      time.Time // §11.13's bound from BytesLeft, the allowance and the turns; zero below the limit
+	// Erasures' alone, an event leaving them out: what was erased and who may still hold it (§11.12's file and
+	// holders rows)
+	Path            string    // a file's erasure: the file, as this device names it
+	ErasedAt        time.Time // the newest ERASE's time, or the file's DROP's
+	EraserSidecarId Id
+	HoldersKnown    bool      // false: what Holders rests on could not be read
+	Holders         []*SidecarErasureHolder // each device not known to have synced since: its sidecar_id, member_id,
+	                                        // last known sync, and whether its access was removed
 }
 
 type SidecarStatus struct { // Status(): `ur status`, §18.5's GetState and GetStateReason

@@ -482,6 +482,8 @@ type Harness struct {
 	hostsLock sync.Mutex
 	hosts     *HarnessHostPool
 	openHosts func(current *HarnessHostPool) *HarnessHostPool
+	// The enclaves its agents' commands may run in.
+	commandHosts harnessCommandHosts
 	// Writes of this device's status to the vault, joined at Close.
 	hostSaves sync.WaitGroup
 	// Writers' copies on their way out (freeCopy), joined at Close.
