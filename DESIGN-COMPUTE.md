@@ -19460,6 +19460,8 @@ ImportFields{source 1, ref 2, commit 3, tree_sha256 4, formats 5 (repeated), har
              sha256 3}), licences 19 (repeated {path 1, spdx 2}), update_of 20 (the commit an update replaces)}
 ```
 
+**Reading a page.** A page is one moment's: its device looks at the import's record, enclave and charges, then looks again, and shows nothing the two looks disagree on. An import can change by itself between them (a call's charge settles, its agent goes idle, its idle stop begins), so a page is then read again whole, three times at most and only within ten seconds of the first (`ImportReadTryMaxCount`, `ImportReadRetryWindow`); one that never stands still says what changed, and not that the files at its commit did. An act never reads again: it is held to the page the person saw, and refuses once that changed.
+
 A phone's app runs its own core and has no approval gate to file through (QD-2025's private one serves mail alone), so there Get, Set up again and a Start that needs kind 19 are refused before anything is made: "this app can't ask for this approval itself; do this on your computer, and approve it here". The import then shows on the phone as on every device. An app of the person's whose core has a gate, their computer's daemon or ur.io's page, files as above.
 
 An approver too old to show field 5 refuses an action that carries it, as DESIGN D-MCP-17 has approvers refuse what they can't show. The approved effect is compared before setup starts, as §16.3 compares any approved call: a changed commit, digest or value goes back to the person.
