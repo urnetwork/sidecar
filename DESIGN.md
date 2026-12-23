@@ -6842,7 +6842,7 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             it, always applied, and ur's own log and errors cover it
   issue     an Owner's or Admin's approval-capable device makes the fragment for the bearer api answered, and keeps
             the join secret and the invite's role under member-invite/<invite_id> in its keychain until it admits a
-            device by the invite, or 30 days past the invite's end; no other device can make the link. ur admin
+            device by the invite, or 30 days past the invite's end; no other device can make the link, and it makes each once. ur admin
             members invite prints it once, made by the computer's own daemon, and an app's Team screen gets it from
             its core or its daemon. Where that device makes none, the invite stands at api and its bearer is given
             alone, which joins in an app, and ur says why

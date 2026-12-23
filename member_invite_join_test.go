@@ -91,6 +91,14 @@ func TestIssueMemberInviteMakesTheWholeLink(t *testing.T) {
 		fragment.InviterSidecarId != identity.SidecarId || !bytes.Equal(fragment.InviterIdentityKeySha256, testSigningKeyHash(identity.IdentityPublicKey)) {
 		t.Fatalf("the link's client-only part vouches for another device or network")
 	}
+	// the invite's link is made once, so nothing changes the role it admits at or the device that joins by it
+	if link, err := world.sidecar.IssueMemberInvite(&MemberInviteIssue{Bearer: world.invite.Bearer(), Role: bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN,
+		ExpireTime: world.clock.Now().Add(time.Hour)}); link != "" || !errors.Is(err, ErrMemberInviteIssued) {
+		t.Errorf("a second link of one invite: %v", err)
+	}
+	if kept := world.kept(t); kept == nil || kept.role != bridge.MemberRole_MEMBER_ROLE_MEMBER || !bytes.Equal(kept.joinSecret, fragment.JoinSecret) {
+		t.Errorf("a second link changed the invite: %+v", kept)
+	}
 	bearer, _ := testMemberInviteBearer(t)
 	issue := &MemberInviteIssue{Bearer: bearer, Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, ExpireTime: world.clock.Now().Add(time.Hour)}
 	for name, roles := range map[string]map[Id]bridge.MemberRole{
