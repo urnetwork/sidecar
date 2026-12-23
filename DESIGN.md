@@ -5630,9 +5630,10 @@ delete    at once, on an ERASE or CLOSURE hint (§11.12, §16.8): every cached v
           except a dropped bucket held as above; every file of a repo this sidecar no longer reads (a removal,
           a generation not wrapped to it, a revoked EvsShare or grant) or that is deleted, shredded or has its
           index turned off; ur search sync --evict; Locked drops the decoded state and open cursors
-dropped   applying an executed drop (its window passed with no cancel, evs not reporting it refused; §11.7)
+dropped   applying an executed drop (its window passed with no cancel, and evs reports it done; §11.11)
           deletes what only listed versions name wherever this device holds it: segments, inline records and
-          slot copies in its sealed mirror, any copy in this cache, and every decrypted local copy of a listed
+          slot copies in its sealed mirror (a full mirror keeps them until a re-seed can do without them,
+          §11.13), any copy in this cache, and every decrypted local copy of a listed
           version, §16.7's restore points (file class restore) of the same file of the same repo and ref included,
           keeping statements, served entry versions and every id named by a version no executed drop lists (the
           kept head's re-cited chunk set, renames, copies on other refs, reverts), as §11.11's Drops paragraph and §11.13's job do; a device
@@ -7649,6 +7650,13 @@ presence    (owner decisions 185, 187; D-TEAM-32) a statement listed in covers, 
 ```
 
 **Owner consent** (owner decisions [63](#od-63), [126](#od-126)). In a member M's owner-bound repos admins revoke but add only the visible audit reader; any other reader, a device admitted under M included, must be consented under §8.5's rule. Members park other devices there; M's devices alarm on every admission under M they did not sign, and each of M's devices on every RecoveryRebind of M it did not itself sign, one another device of M signed included (§5.4's `recovery_rebind`).
+
+**An app as the first device** (taken under CO-188; decided, not built, 2026-12-23; hosted networks). A phone's or a desktop's app can start the network too, not only `ur login`. Today no app can.
+
+- **When.** Opening Burner, Bot or Storage offers to set them up. A sign-in alone never starts a network. In a Team only an Owner's device can start it. A browser never does.
+- **How.** On that act, with the person's presence, the device binds, as its next generation, a top-level client that the account's own sign-in minted. It signs Genesis and base 1 as `ur login`'s device does, and then goes back to being a child of the app's device client. Its `sidecar_id` and identity key stay the same throughout. No server rule changes: api takes base 1 only from a top-level client, as today.
+- **Two devices at once.** The store takes one Genesis. The other device anchors on it and waits for an admission.
+- **The recovery code.** Its 12 words are shown before the record is signed. A person can put the code off, and a warning stays until one is on.
 
 **Anchor.** Invites and pre-approved keys carry `sha256(Genesis)` and the current authorization pin; sidecars refuse any other genesis or a lower pin. A `ur login` device trusts the first genesis it sees, but its admission compares a safety number covering the hash (§5.6), and a code-only recovered device, which has no admitter, accepts only a genesis its recovery key signed, checked in the config its RecoveryWrap opens (Recovery's `anchor`; [owner decision 592](#od-592)), so only a network's first device rests on trust (§2.8 EX5). **Bootstrap** starts the authority once:
 
@@ -12471,7 +12479,7 @@ states    drop_pending: a listed version before not_before_ms by the reader's cl
           head reader, which fetches at most 257.1 KiB a drop, once, and refused by the job either way; owner decision
           396) raises SidecarEvent history_drop in state invalid, naming the signer (§5.4), and drops nothing for that
           reader; a replaced versionless version in range stays collected; D-TEST-18's observe mode changes only
-          whether the server deletes; a version is listed for a reader when the DROP's body covers it, its token path
+          whether the server, and so each device (11.11), deletes; a version is listed for a reader when the DROP's body covers it, its token path
           in its statement's epoch in a lineage and its version below that lineage's through_version, and the reader
           judges the name and version it asked for, neither of which the server chooses (DESIGN-DETAILS.md section 10)
 holds     a hold never refuses the DROP push; its deletions wait while a hold covers the repo, and the drop reads,
@@ -13789,7 +13797,7 @@ settings  a versioned file `settings` at ur/lfs's root, one path component of th
 
 **Mobile and wasm** run head mode: the evs core with its own git codec and delta code (about 1k lines) reads and writes single files on file-mode refs (git-mode refs are read-only in head mode) and commits only changed entries; mobile never diffs files over 1 MiB, runs at most 2 transfers, 2 segment uploads and 2 path-map uploads at once, closes map parts at 1 MiB, and fetches versionless content only on an explicit open, except the search index's, which follows the index's fetch policy; iOS and Android builds set these phone values (§18.4; [owner decision 815](#od-815)). A browser Worker keeps the desktop's evs values but runs one upload of each kind at a time, segments, path-map parts and push parts, since Go's js/wasm fetch transport reads a request body whole before it sends it, and every js leg takes §18.4's caps, which fit the Worker's heap budget (§18.8; [owner decision 815](#od-815)). They write their own index entries in the push that changes a document, keep the latest buckets of the repos they sync, fetch the all partition under §18.4's policy, and merge only when out of slots or on Wi-Fi while charging (11.14).
 
-**Drops.** Every mirror and cache applies an executed drop (11.7: `not_before_ms` passed, no cancel, evs not reporting it refused): it deletes from its sealed store the segments, inline records and slot copies that only listed versions name, and every decrypted copy of a listed version it manages (index caches, the restore points of the same file of the same repo and ref, and the other decrypted local copies §5.9 lists; D-CORE-19), and never a git store, which holds no file-mode ref (DESIGN-COMPUTE §52.2), keeping statements and served entry versions; one offline at the drop keeps its copy until it syncs, as with an ERASE (§2.18). **Not wired yet (2026-12-23):** no program hands a mirror's drops to its device, so an executed drop deletes nothing on any device yet. Once one does, a full mirror still holds its drops and keeps the content until a re-seed can take such a version back (11.13). Restore points will still keep every copy then, until each records which evs file it is a copy of (DESIGN-COMPUTE §52.10). `ur history` (11.7) sits beside `ur evs`.
+**Drops.** Every cache and partial mirror applies an executed drop, one whose window has passed with no cancel and that evs reports done (11.7): it deletes from its sealed store the segments, inline records and slot copies that only listed versions name, and every decrypted copy of a listed version it manages (index caches, the restore points of the same file of the same repo and ref, and the other decrypted local copies §5.9 lists; D-CORE-19), and never a git store, which holds no file-mode ref (DESIGN-COMPUTE §52.2), keeping statements and served entry versions; one offline at the drop keeps its copy until it syncs, as with an ERASE (§2.18). A device deletes nothing while evs only observes the drop (§19.11's `observe`, the default), or before evs reports it done, since a push that crossed the drop may still land and name what it lists. So a drop made to start now reaches a device a day or more after it was signed, at the device's next sync. It also takes a list of the repo's heads that evs marks whole, and every version up to those heads. A ref that the list leaves out, and that the mirror holds or the device has pinned, counts as one that may still use the content. One case can't be known: a ref this device has never seen, left out of a list that evs calls whole. **Not wired yet (2026-12-23):** no program hands a mirror's drops to its device, so an executed drop deletes nothing on any device yet. A full mirror applies no drop to its own copies. Until a re-seed can take a version back without its content (11.13), it keeps, sealed, content that its owner has dropped, although evs itself has deleted it. No program keeps such a mirror yet. Restore points will still keep every copy then, until each records which evs file it is a copy of (DESIGN-COMPUTE §52.10). `ur history` (11.7) sits beside `ur evs`.
 
 **The cache and the write queue ([owner decision 816](#od-816); D-EVS-76).** In local mode a device whose current store another device holds keeps a cache: its sealed mirror (11.4, §5.9), extended to keep whatever the device reads and writes in that store, head mode's reads included, so there is no second mirror; the holder reads its own store and keeps none. The pushes it has made and not yet delivered, its write queue, stay in the journal above. The cache's cap and eviction are Community's: on Pro and Team a device's mirror keeps the rules above as written.
 
@@ -14756,8 +14764,11 @@ contents  a full mirror holds every record and object a committed push names (st
 status    `ur status` reports each repo's coverage: full when every ref is mirrored within 1 h of its head, objects
           and slots are complete, erasures are applied and a hash check ran within 7 days, the check streaming each
           segment and map part through its hash, never reading one whole (owner decision 815); otherwise partial,
-          naming what is missing; an unmirrored record-class repo is named, as is a network no indexer mirrors, and
-          each indexer is listed with its services and the newest sign of it this device holds (§3.6)
+          naming what is missing; the content that each version names counts, whichever ref's push brought it: what
+          evs doesn't serve is asked for again after 24 h, unless an executed drop explains it, and a ref whose
+          dropped content the mirror never held isn't full and names the version its re-seed stops at; an
+          unmirrored record-class repo is named, as is a network no indexer mirrors, and each indexer is listed
+          with its services and the newest sign of it this device holds (§3.6)
 erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12)
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
@@ -14812,7 +14823,7 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
 
 **Re-seeding a version whose content its owner dropped. Decided, not built (2026-12-23).** A re-seed sends a ref's versions in order, and a mirror that has applied a DROP no longer holds what the listed versions name. The rules below must be built and tested before a full mirror runs anywhere, or before §19.11's `format2.drop` leaves `observe` on a network that has one.
 
-- **Until then.** evs takes a re-seeded version without a segment it introduces only where the segment is versionless content (kind 5 or staged), which a device leaves out only where a later version it holds replaces the path. For any other segment that evs doesn't hold, it answers 409 SEGMENT_GONE, and the ref stops there. So a full mirror is to keep the content its owner dropped, even after evs has deleted it, and to hold the proved DROP without applying it. That hold isn't in the code yet either.
+- **Until then.** evs takes a re-seeded version without a segment it introduces only where the segment is versionless content (kind 5 or staged), which a device leaves out only where a later version it holds replaces the path. For any other segment that evs doesn't hold, it answers 409 SEGMENT_GONE, and the ref stops there. So a full mirror keeps the content its owner dropped, even after evs has deleted it, and holds the proved DROP without applying it. The kind of store decides this, and no setting does: a store is a full mirror's if a mirror opened it or if it holds a ref. The hold is in the code, and no program keeps a full mirror yet.
 - **The call.** A re-seed call for a one-part push or a seal gets one new field with the DROPs that explain the absent content, each as its signed statement and its body. The version is sent whole, with its entries. evs commits it and keeps in the version's record which segments are absent and under which DROP. The names of the field and of the record's mark aren't chosen.
 - **Checked before the version commits.**
   1. The DROP meets the rules of every re-seeded DROP: its signature at its own auth pin, an admin's right, and the owner's consent in an owner-bound repo. Where that pin is older than the state evs keeps, only the signature is checked, as for the rest of such a history.

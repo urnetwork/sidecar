@@ -981,6 +981,13 @@ presence    (owner decisions 185, 187; D-TEAM-32) a statement listed in covers, 
 
 **Owner consent** (owner decisions 63, 126). In a member M's owner-bound repos admins revoke but add only the visible audit reader; any other reader, a device admitted under M included, must be consented under §8.5's rule. Members park other devices there; M's devices alarm on every admission under M they did not sign, and each of M's devices on every RecoveryRebind of M it did not itself sign, one another device of M signed included (§5.4's `recovery_rebind`).
 
+**An app as the first device** (taken under CO-188; decided, not built, 2026-12-23; hosted networks). A phone's or a desktop's app can start the network too, not only `ur login`. Today no app can.
+
+- **When.** Opening Burner, Bot or Storage offers to set them up. A sign-in alone never starts a network. In a Team only an Owner's device can start it. A browser never does.
+- **How.** On that act, with the person's presence, the device binds, as its next generation, a top-level client that the account's own sign-in minted. It signs Genesis and base 1 as `ur login`'s device does, and then goes back to being a child of the app's device client. Its `sidecar_id` and identity key stay the same throughout. No server rule changes: api takes base 1 only from a top-level client, as today.
+- **Two devices at once.** The store takes one Genesis. The other device anchors on it and waits for an admission.
+- **The recovery code.** Its 12 words are shown before the record is signed. A person can put the code off, and a warning stays until one is on.
+
 **Anchor.** Invites and pre-approved keys carry `sha256(Genesis)` and the current authorization pin; sidecars refuse any other genesis or a lower pin. A `ur login` device trusts the first genesis it sees, but its admission compares a safety number covering the hash (§5.6), and a code-only recovered device, which has no admitter, accepts only a genesis its recovery key signed, checked in the config its RecoveryWrap opens (Recovery's `anchor`; owner decision 592), so only a network's first device rests on trust (§2.8 EX5). **Bootstrap** starts the authority once:
 
 ```text

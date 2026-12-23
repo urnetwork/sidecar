@@ -1052,9 +1052,10 @@ delete    at once, on an ERASE or CLOSURE hint (§11.12, §16.8): every cached v
           except a dropped bucket held as above; every file of a repo this sidecar no longer reads (a removal,
           a generation not wrapped to it, a revoked EvsShare or grant) or that is deleted, shredded or has its
           index turned off; ur search sync --evict; Locked drops the decoded state and open cursors
-dropped   applying an executed drop (its window passed with no cancel, evs not reporting it refused; §11.7)
+dropped   applying an executed drop (its window passed with no cancel, and evs reports it done; §11.11)
           deletes what only listed versions name wherever this device holds it: segments, inline records and
-          slot copies in its sealed mirror, any copy in this cache, and every decrypted local copy of a listed
+          slot copies in its sealed mirror (a full mirror keeps them until a re-seed can do without them,
+          §11.13), any copy in this cache, and every decrypted local copy of a listed
           version, §16.7's restore points (file class restore) of the same file of the same repo and ref included,
           keeping statements, served entry versions and every id named by a version no executed drop lists (the
           kept head's re-cited chunk set, renames, copies on other refs, reverts), as §11.11's Drops paragraph and §11.13's job do; a device

@@ -3446,11 +3446,15 @@ A new person installs the app, names a network, and their phone becomes its firs
 **Also:** The api answers with another genesis than the network's: the phone refuses it. Enrollment is cut after each
 request and resumed: one client, one sidecar id. The key store loses its key: the app says so and offers recovery.
 
-**Not built yet (2026-12-23).** Steps 2 to 4 with the phone as the network's first device, hosted or island. Only a
-computer where the person ran `ur login` can write a network's first record: api takes it from a top-level client
-alone, and only the `ur` daemon offers it. No app does, on a phone or a desktop. So a person who has only our apps gets
-no Burner, Bot or Storage, in a personal network, a team or on Community. What runs today is the phone's enrollment and
-its admission by another device: in the test a native Owner device signs the genesis and admits the phone.
+If the answer to the request for a client is lost, the retry makes another client, and the first one stays unused until
+the server removes it after 30 idle days. The sidecar id is still one.
+
+**Not built yet (2026-12-23).** Steps 2 to 4 with the phone as the network's first device, hosted or island; DESIGN 7.9
+has the design for a hosted network. Only a computer where the person ran `ur login` can write a network's first record:
+api takes it from a top-level client alone, and only the `ur` daemon offers it. No app does, on a phone or a desktop. So
+a person who has only our apps gets no Burner, Bot or Storage, in a personal network, a team or on Community. What runs
+today is the phone's enrollment and its admission by another device: in the test a native Owner device signs the genesis
+and admits the phone.
 
 *Uses* sdk: `NewSidecarLocal`, `Unlock`, `EnrollWithDevice`, `GetState`, `GetStateReason`, `SetPushToken`,
 `GetApprovals.CreateRecoveryCode`, `GetMail`; services: api, connect, evs, gkm, dns, push.

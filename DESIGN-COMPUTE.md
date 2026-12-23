@@ -22308,7 +22308,7 @@ The owner decided Q-JJ-1 and Q-JJ-2. The rest are taken with the answer recommen
 
 Parts A and B were built on 2026-12-22 and 2026-12-23. These are not done:
 
-- An executed drop on the person's own devices. No program hands a mirror's drops to its device yet, so today a drop deletes nothing on any of them. The change that does it, for the mirror and the read cache, is being built. A full mirror will still keep the content until a re-seed can take such a version back (DESIGN §11.13).
+- An executed drop on the person's own devices. No program hands a mirror's drops to its device yet, so today a drop deletes nothing on any of them. The rules for it are in the code (DESIGN §11.11), and the program that follows the drops isn't. A full mirror keeps the content until a re-seed can take such a version back (DESIGN §11.13), and no program keeps a full mirror yet.
 - Restore points under a drop. A drop takes none, since no restore point records which evs file it is a copy of. It needs the evs repo, the ref and the directory its worktree is a copy of. The drop needs the path and the content hash of each version it lists, which a mirror doesn't know. A copy then goes only if its repo, ref, path and content all match and no version still kept has the same content.
 - `ur mount add --jj` clones that borrow the store (Q-JJ-6), the mirror's measurement (Q-JJ-9), and a store in the page Worker (GIT-M13-08).
 - The enclave image with jj in it: the pin is in the repository, and no image has been built with it. The release pipeline has to supply the archive.
