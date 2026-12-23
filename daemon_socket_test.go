@@ -442,9 +442,17 @@ func TestSocketListenForwardsToTarget(t *testing.T) {
 
 	local := &DaemonSocketLocalReply{}
 	fixture.call(t, DaemonMethodSocketLocal, nil, local)
-	if len(local.Sockets) != 1 || local.Sockets[0].Name != "db/primary" || local.Sockets[0].NetworkId != testRegistrarNetworkId {
+	if len(local.Sockets) != 1 || local.Sockets[0].Name != "db/primary" || local.Sockets[0].NetworkId != testRegistrarNetworkId || local.Sockets[0].Offline {
 		t.Errorf("local %+v", local.Sockets)
 	}
+	// nobody reaches a registered listen while the daemon has no connection to the platform
+	fixture.backend.offlineValue.Store(true)
+	local = &DaemonSocketLocalReply{}
+	fixture.call(t, DaemonMethodSocketLocal, nil, local)
+	if len(local.Sockets) != 1 || !local.Sockets[0].Offline {
+		t.Errorf("local while offline %+v", local.Sockets)
+	}
+	fixture.backend.offlineValue.Store(false)
 	second := &DaemonSocketListenReply{}
 	err = fixture.control.Call(context.Background(), DaemonMethodSocketListen, &DaemonSocketListenParams{Address: "db/primary", Target: strconv.Itoa(port)}, false, second)
 	if err == nil || !strings.Contains(err.Error(), ErrDaemonSocketListening.Error()) {
@@ -620,6 +628,12 @@ func TestSocketSessionRefusalNamesItsCode(t *testing.T) {
 	var codeErr *SocketCodeError
 	if !errors.Is(err, ErrSocketBusy) || !errors.As(err, &codeErr) || codeErr.RetryAfter != 1500*time.Millisecond {
 		t.Errorf("busy: %v", err)
+	}
+	fixture.backend.stateLock.Lock()
+	fixture.backend.dialErr = &SocketCodeError{Err: ErrSocketOffline}
+	fixture.backend.stateLock.Unlock()
+	if _, err := fixture.session(t, "db/primary", nil); !errors.Is(err, ErrSocketOffline) {
+		t.Errorf("no connection to the platform: %v", err)
 	}
 	if _, err := fixture.session(t, "othernetwk:db/primary", nil); err == nil || errors.Is(err, ErrSocketBusy) {
 		t.Errorf("a network not hosted: %v", err)
