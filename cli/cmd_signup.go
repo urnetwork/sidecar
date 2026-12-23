@@ -1,6 +1,9 @@
 // ur signup --agent (DESIGN-MCP.md §51.5; AGENTS-HANDOFF.md item 2; D-AG-2; CO-148; Q-AG-3): an agent signs itself up
 // with no person. ur makes a Solana wallet key on the device, signs the api's wallet challenge with it, creates the
 // network with `agent: true` (agent_only until a person attaches), and mints the agent's own key with the caps given.
+// Solana signs with Ed25519 alone, so the network holds a double key too, Ed25519 and ML-DSA-65, taken from the wallet's
+// seed (protocol/bridge's NewWalletSignInKey): ur signs every challenge with both and the api asks for both (owner
+// decision 821). It signs nothing for an api that takes no double key.
 // A paid sign-up (--buy with --payment-file, an x402 payment an x402 client signed) skips the per-source limit under
 // the paid sign-ups' own daily budget; agents buy a Team month, a data pack or compute credit, never the Pro month.
 // Without --payment-file, --buy prints the sku's x402 terms for the agent's x402 client and creates no network.
@@ -40,6 +43,7 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func init() {
@@ -238,16 +242,23 @@ func urApiRefusal(step string, status int, body []byte) error {
 	return fmt.Errorf("%s refused (%d): %s", step, status, message)
 }
 
-// A wallet_auth with wallet over a fresh challenge. The api takes each challenge once.
+// A wallet_auth over a fresh challenge, signed with wallet and with the double key its seed gives. The api takes each
+// challenge once.
 func urAgentWalletAuth(ctx context.Context, client *http.Client, apiUrl string, wallet ed25519.PrivateKey) (map[string]any, error) {
 	walletAddress := urAgentAddress(wallet)
 	operator := ""
 	if parsed, err := url.Parse(apiUrl); err == nil {
 		operator = parsed.Hostname()
 	}
+	doubleKey, err := bridge.NewWalletSignInKey(wallet.Seed())
+	if err != nil {
+		return nil, err
+	}
 	var challenge struct {
 		MessageTemplate string `json:"message_template"`
-		Error           *struct {
+		// the api keeps a wallet's double key and asks for its signature
+		DoubleKey bool `json:"double_key"`
+		Error     *struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
@@ -265,11 +276,20 @@ func urAgentWalletAuth(ctx context.Context, client *http.Client, apiUrl string, 
 		}
 		return nil, urApiRefusal("the wallet challenge", status, body)
 	}
+	if !challenge.DoubleKey {
+		return nil, errors.New("the api takes no double key beside a wallet, and ur signs no agent in by its wallet's signature alone")
+	}
+	doubleSignature, err := doubleKey.SignWalletSignIn(walletAddress, challenge.MessageTemplate)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
-		"wallet_address":   walletAddress,
-		"wallet_signature": base64.StdEncoding.EncodeToString(ed25519.Sign(wallet, []byte(challenge.MessageTemplate))),
-		"wallet_message":   challenge.MessageTemplate,
-		"blockchain":       urAgentBlockchain,
+		"wallet_address":    walletAddress,
+		"wallet_signature":  base64.StdEncoding.EncodeToString(ed25519.Sign(wallet, []byte(challenge.MessageTemplate))),
+		"wallet_message":    challenge.MessageTemplate,
+		"blockchain":        urAgentBlockchain,
+		"double_public_key": base64.StdEncoding.EncodeToString(doubleKey.PublicKey()),
+		"double_signature":  base64.StdEncoding.EncodeToString(doubleSignature),
 	}, nil
 }
 

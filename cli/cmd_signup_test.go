@@ -14,11 +14,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func TestUrBase58(t *testing.T) {
@@ -68,8 +70,8 @@ const (
 )
 
 // A fake api: the wallet challenge, the agent's sign-up, the wallet's sign-in and the agent's key. It checks what a
-// real api checks of the requests: a signature over a challenge it issued and has not seen used, `agent: true`, one
-// network a wallet, and the key minted with a network's token.
+// real api checks of the requests: both signatures over a challenge it issued and has not seen used, the double key the
+// wallet's network was made with, `agent: true`, one network a wallet, and the key minted with a network's token.
 type urAgentSignupTestApi struct {
 	t         *testing.T
 	stateLock sync.Mutex
@@ -77,11 +79,14 @@ type urAgentSignupTestApi struct {
 	paths []string
 	// the challenges issued and not yet used, by wallet address
 	challenges map[string]string
-	// each wallet's network's token
-	addressTokens map[string]string
-	creates       []map[string]any
-	keys          []map[string]any
-	fault         urAgentSignupTestFault
+	// each wallet's network's token, and the double key the network was made with
+	addressTokens     map[string]string
+	addressDoubleKeys map[string]string
+	// an api from before wallets had double keys
+	noDoubleKey bool
+	creates     []map[string]any
+	keys        []map[string]any
+	fault       urAgentSignupTestFault
 }
 
 // Whether fault is what the test breaks now, which then works again.
@@ -93,7 +98,8 @@ func (self *urAgentSignupTestApi) takeFault(fault urAgentSignupTestFault) bool {
 	return true
 }
 
-// The address of a wallet_auth whose signature verifies over its wallet's unused challenge, empty for any other.
+// The address of a wallet_auth whose two signatures verify over its wallet's unused challenge, the second by the double
+// key its network was made with where it has one, empty for any other.
 func (self *urAgentSignupTestApi) walletOf(body map[string]any) string {
 	walletAuth, _ := body["wallet_auth"].(map[string]any)
 	address, _ := walletAuth["wallet_address"].(string)
@@ -101,6 +107,16 @@ func (self *urAgentSignupTestApi) walletOf(body map[string]any) string {
 	encoded, _ := walletAuth["wallet_signature"].(string)
 	signature, _ := base64.StdEncoding.DecodeString(encoded)
 	if message == "" || self.challenges[address] != message || !ed25519.Verify(testAgentPublicKey(self.t, address), []byte(message), signature) {
+		return ""
+	}
+	encodedDoubleKey, _ := walletAuth["double_public_key"].(string)
+	doublePublicKey, _ := base64.StdEncoding.DecodeString(encodedDoubleKey)
+	encoded, _ = walletAuth["double_signature"].(string)
+	doubleSignature, _ := base64.StdEncoding.DecodeString(encoded)
+	if bridge.VerifyWalletSignIn(doublePublicKey, address, message, doubleSignature) != nil {
+		return ""
+	}
+	if held, ok := self.addressDoubleKeys[address]; ok && held != encodedDoubleKey {
 		return ""
 	}
 	delete(self.challenges, address)
@@ -113,6 +129,7 @@ func (self *urAgentSignupTestApi) ServeHTTP(w http.ResponseWriter, r *http.Reque
 	if self.challenges == nil {
 		self.challenges = map[string]string{}
 		self.addressTokens = map[string]string{}
+		self.addressDoubleKeys = map[string]string{}
 	}
 	self.paths = append(self.paths, r.URL.Path)
 	body := map[string]any{}
@@ -125,7 +142,7 @@ func (self *urAgentSignupTestApi) ServeHTTP(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		self.challenges[address] = fmt.Sprintf("Sign in to URnetwork\nChallenge: %d for api.test\nTimestamp: 1", len(self.paths))
-		json.NewEncoder(w).Encode(map[string]any{"message_template": self.challenges[address]})
+		json.NewEncoder(w).Encode(map[string]any{"message_template": self.challenges[address], "double_key": !self.noDoubleKey})
 	case "/auth/login":
 		address := self.walletOf(body)
 		if address == "" {
@@ -157,6 +174,7 @@ func (self *urAgentSignupTestApi) ServeHTTP(w http.ResponseWriter, r *http.Reque
 		claims, _ := json.Marshal(map[string]any{"network_id": "n1", "network_name": body["network_name"]})
 		token := "synthetic." + base64.RawURLEncoding.EncodeToString(claims) + ".synthetic"
 		self.addressTokens[address] = token
+		self.addressDoubleKeys[address] = body["wallet_auth"].(map[string]any)["double_public_key"].(string)
 		if self.takeFault(urAgentSignupTestCreateLost) {
 			panic(http.ErrAbortHandler)
 		}
@@ -538,5 +556,61 @@ func TestUrAgentSignupAsksTheHostTablesApi(t *testing.T) {
 	})
 	if code != urExitOk || len(api.keys) != 1 || len(stray.paths) != 0 {
 		t.Fatalf("exit %d, the host table's api asked %v, the variable's %v: %s", code, api.paths, stray.paths, stderr)
+	}
+}
+
+// An api that takes no double key is signed nothing: it would drop the key and leave the network on the wallet's
+// signature alone.
+func TestUrAgentSignupNeedsAnApiThatTakesADoubleKey(t *testing.T) {
+	api := &urAgentSignupTestApi{t: t, noDoubleKey: true}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	state := filepath.Join(t.TempDir(), "state")
+	for range 2 {
+		code, _, stderr := runTestAgentSignup(t, server.URL, state, nil)
+		if code == urExitOk || !strings.Contains(stderr, "takes no double key") || len(api.creates) != 0 || slices.Contains(api.paths, "/auth/login") {
+			t.Fatalf("exit %d, asked %v: %s", code, api.paths, stderr)
+		}
+	}
+	api.noDoubleKey = false
+	if code, _, stderr := runTestAgentSignup(t, server.URL, state, nil); code != urExitOk || len(api.creates) != 1 {
+		t.Fatalf("exit %d, asked %v: %s", code, api.paths, stderr)
+	}
+}
+
+// The wallet's exported secret alone brings its network back on another device: the double key comes with it, and what
+// another wallet gives is refused.
+func TestUrAgentSignupRecoversFromTheExportedWallet(t *testing.T) {
+	api := &urAgentSignupTestApi{t: t}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	first := filepath.Join(t.TempDir(), "state")
+	if code, _, stderr := runTestAgentSignup(t, server.URL, first, nil); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr)
+	}
+	exported, err := readUrAgentWallet(urAgentFiles(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(t.TempDir(), "state")
+	content, err := json.Marshal(&urAgentWallet{Blockchain: urAgentBlockchain, WalletAddress: exported.WalletAddress, SecretKey: exported.SecretKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := urAgentFiles(second).write(urAgentWalletName, content); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runTestAgentSignup(t, server.URL, second, nil)
+	if code != urExitOk || len(api.creates) != 1 || len(api.keys) != 2 || !strings.Contains(stdout, exported.WalletAddress) {
+		t.Fatalf("exit %d, %d sign-ups, %d keys, %q: %s", code, len(api.creates), len(api.keys), stdout, stderr)
+	}
+	// the network holds the key it was made with, so another double key does not sign in beside the same wallet
+	api.addressDoubleKeys[exported.WalletAddress] = base64.StdEncoding.EncodeToString(make([]byte, bridge.SigningPublicKeySize))
+	third := filepath.Join(t.TempDir(), "state")
+	if err := urAgentFiles(third).write(urAgentWalletName, content); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runTestAgentSignup(t, server.URL, third, nil); code == urExitOk || len(api.creates) != 1 || len(api.keys) != 2 {
+		t.Fatalf("exit %d, %d sign-ups, %d keys: %s", code, len(api.creates), len(api.keys), stderr)
 	}
 }
