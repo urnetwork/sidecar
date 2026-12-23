@@ -371,7 +371,7 @@ func (self *BudgetLedger) fold() error {
 // Runs edit under stateLock on the state as it stands, and waits for what it appended with the lock let go: again
 // where a failed sync took back what it stood on. edit answers no append where it changed nothing.
 func (self *BudgetLedger) change(edit func(batch *SidecarStoreBatch) (*SidecarStoreCommit, error)) error {
-	for {
+	return retryStaleSidecarStore(context.Background(), self.store, func() error {
 		commit, err := func() (*SidecarStoreCommit, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -384,14 +384,11 @@ func (self *BudgetLedger) change(edit func(batch *SidecarStoreBatch) (*SidecarSt
 			}
 			return edit(batch)
 		}()
-		if errors.Is(err, ErrSidecarStoreBatchStale) {
-			continue
-		}
 		if err != nil || commit == nil {
 			return err
 		}
 		return commit.Wait()
-	}
+	})
 }
 
 // Installs state, durable or on its way to it: whole at once in the private formats, else by appendWithLock. Under
