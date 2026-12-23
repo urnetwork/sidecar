@@ -353,7 +353,7 @@ charge   where the grant's visitor_pays is ask or required, consent adds accept_
 
 ### 7.9 The config repo: customer-held key authority (X3)
 
-**TLS configuration (QD-1508, QD-1711).** §13.7 compiles the local `tls` block from `policy.hujson` or a standalone `tls.hujson` at the config head. Keep routes and invites out of the projection. Only a config writer can confirm route and invite edits.
+**TLS configuration (QD-1508, QD-1711).** §13.7 compiles the local `tls` block from `policy.hujson` or a standalone `tls.hujson` at the config head. Keep routes and invites out of the projection. Only a device that may change the access policy, an Owner's, an Admin's or a Network admin's config writer (7.5), can confirm route and invite edits, and only it can add a rule for a blocked endpoint. An IT admin's device writes config heads for the log's folds, reads the policy, routes and invites and runs the policy's tests, but saves no change of them: a publish there goes on without the edit and says `not_config_writer`.
 
 **Inventory tags (QD-1754).** §8.8’s direct-admission set applies only to direct `SidecarAdmit` without a policy document. It creates no tag owner.
 

@@ -19589,7 +19589,7 @@ Metadata rows compute-3 and compute-6 change to say so (§14.6). Nothing reaches
 | URnetwork absorbs what passes the reservation, capped at $5 a network at once (Q-BAL-16's option b) | the owner chose otherwise (CO-103) |
 | No direct call without a provider's bound unless every budget has room for the costliest worst case (option c) | the owner chose otherwise (CO-103); it strands about $3 of every $5 agent budget |
 | Drop the reservation, checking budgets only at admission | every call in flight could pass a cap at once, not just a budget's last call |
-| Ask the member whose call it was, for their own calls | a stop no admin sees, and one member's choice for a policy only config writers set (§16.4) |
+| Ask the member whose call it was, for their own calls | a stop no admin sees, and one member's choice for a policy that only an Owner's, an Admin's or a Network admin's config writer sets (§16.4) |
 | Pause a provider at its first overrun | one member's modified client, or one call, cuts the network off while its admins are away |
 | Keep §9.11's refusal of all a network's direct calls | it guarded an exposure CO-103 removed, and punishes the network for a provider's substitution |
 | Label metrics with a keyed hash of the network | an id in a metric (R-OVR-6), and an unbounded label |
@@ -19631,7 +19631,7 @@ Metadata rows compute-3 and compute-6 change to say so (§14.6). Nothing reaches
 
 **Q-OVR-4.** What counts as an overrun? *Options:* (a) a charge past the call's budget reservation; (b) any charge past the declared model's worst case; (c) any mismatch. *Answer:* (a): what CO-104 names, "running past the budget"; a mismatch within the reservation passes no budget, and is shown on its call and counted. *Decider:* peer review.
 
-**Q-OVR-5.** Who is asked? *Options:* (a) whoever may write the network's compute policy, the member whose call it was told; (b) that member, for their own calls; (c) every member. *Answer:* (a): stopping a provider is a policy change, which only config writers make (§16.4); (b) gives one member a stop no admin sees, and (c) asks people who can't act. *Decider:* peer review.
+**Q-OVR-5.** Who is asked? *Options:* (a) whoever may write the network's compute policy, the member whose call it was told; (b) that member, for their own calls; (c) every member. *Answer:* (a): stopping a provider is a policy change, which only an Owner's, an Admin's or a Network admin's config writer makes (§16.4); (b) gives one member a stop no admin sees, and (c) asks people who can't act. *Decider:* peer review.
 
 **Q-OVR-6.** What does Stop using stop? *Options:* (a) the provider on the network's direct path; (b) only the model it served in place of another; (c) the provider everywhere, its TEE route too. *Answer:* (a): CO-104 asks about "that provider"; (b) leaves it free to substitute another model, and (c) stops calls that can't overrun. *Decider:* peer review.
 
