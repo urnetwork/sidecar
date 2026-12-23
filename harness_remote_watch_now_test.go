@@ -146,6 +146,8 @@ func TestHarnessWatchFromNowOverSsh(t *testing.T) {
 
 // Only the member's own devices come by a watch of the agents. Nobody else gets one, whatever they ask from: another member
 // who was granted this device, an agent's run, a link opened for one purpose, one whose right ended, a read-only device.
+// A connection that came by a share, as a shared program's viewer has it, is refused before there is a link: that is the
+// ShareId case of TestSshDeviceFlowBoundToConnection.
 func TestHarnessWatchFromNowRefusals(t *testing.T) {
 	h := &Harness{settings: DefaultHarnessSettings(), clock: newHarnessTestClock(), agents: map[Id]*harnessAgent{}, stamper: newHarnessEventStamper()}
 	agent := testHarnessManageAgent(h, NewId(), NewId(), "open", "local-gemma")
