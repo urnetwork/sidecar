@@ -476,6 +476,13 @@ func (self *ProgramList) tagged() bool {
 	return self.sources.Tagged == nil || self.sources.Tagged()
 }
 
+// read for a person's view. What it takes from the agents repo is a look (evs_look.go): while nothing there moves, a
+// status read again every few seconds asks evs for no card, status or summary twice. Stop acts on what it reads, and
+// reads as every call does.
+func (self *ProgramList) look(ctx context.Context, withShares bool) (*programListRead, error) {
+	return self.read(withEvsSurfaceLook(ctx, "programs", nil), withShares)
+}
+
 // Reads every source once. Only the definitions' failure fails the read.
 func (self *ProgramList) read(ctx context.Context, withShares bool) (*programListRead, error) {
 	versions, err := self.sources.Definitions(ctx)
@@ -761,7 +768,7 @@ func (self *ProgramList) List(ctx context.Context, args *ProgramListArgs) (*Prog
 	wants := func(part ProgramListPart) bool {
 		return args.Part == "" || args.Part == part
 	}
-	read, err := self.read(ctx, false)
+	read, err := self.look(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -908,7 +915,7 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 // Supply the selected definition to a local reader without adding its
 // entry id or instructions to the shared page.
 func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **ProgramVersion) (*ProgramPage, error) {
-	read, err := self.read(ctx, true)
+	read, err := self.look(ctx, true)
 	if err != nil {
 		return nil, err
 	}

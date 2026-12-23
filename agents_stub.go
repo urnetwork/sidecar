@@ -206,6 +206,7 @@ func (self *AgentsClient) ReadAgents(ctx context.Context, args *AgentsReadArgs) 
 	if err != nil {
 		return nil, err
 	}
+	repo := evsLooked(ctx, place.agentsRepo)
 	now := self.clock.Now()
 	alarm := func(version *EvsHistoryVersion) { self.alarm(place.agentsRepoId, version) }
 	result := &AgentsRead{Agents: []*AgentRead{}}
@@ -225,10 +226,10 @@ func (self *AgentsClient) ReadAgents(ctx context.Context, args *AgentsReadArgs) 
 			continue
 		}
 		read := &AgentRead{Card: self.view(card)}
-		if read.Status, err = agentsReadStatus(ctx, place.agentsRepo, place.authority, place.memberId, card.Card, self.settings, now, alarm); err != nil {
+		if read.Status, err = agentsReadStatus(ctx, repo, place.authority, place.memberId, card.Card, self.settings, now, alarm); err != nil {
 			return nil, err
 		}
-		if read.Summary, err = agentsReadSummary(ctx, place.agentsRepo, place.authority, place.memberId, card.Card, self.settings, alarm); err != nil {
+		if read.Summary, err = agentsReadSummary(ctx, repo, place.authority, place.memberId, card.Card, self.settings, alarm); err != nil {
 			return nil, err
 		}
 		read.Trusted = agentsReadTrusted(place, read)
