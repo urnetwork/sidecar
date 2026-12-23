@@ -14326,7 +14326,7 @@ indicator always shown, on every surface: in the console, a pill at the pills' r
           ur.io's web app, in the bot's top row, beside the compute balance; in the desktop menu, a row of its
           own (DESIGN-UI.md); it reads "2 questions · 3 unmerged", questions the open question threads and the
           agents' questions waiting now, unmerged the open work threads, each counted once, from the records
-          alone; narrow windows show the total, "5 open"; at zero a quiet "Nothing left behind" (Q-THR-6)
+          alone; narrow windows of an app show the total, "5 to check", and the console "5 open"; at zero a quiet "Nothing left behind" (Q-THR-6)
 age       a thread's age counts from its last activity, and only while it waits on the person (36.5); past 7
           days of that, its age in the review and the indicator's number turn amber, until it is finished or
           dropped (Q-THR-8, Q-THR-12); threads that wait on others don't age; no study supports 7 days in
