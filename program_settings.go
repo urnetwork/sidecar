@@ -21,6 +21,8 @@ type ProgramSettings struct {
 	// The pause before the second of those reads, doubled before each later one, so that one change of the import, such
 	// as its stop, does not take them all.
 	ImportReadRetryWait time.Duration
+	// How the device looks after its imports between two acts of its person. Nil for the defaults.
+	ImportKeeper *ProgramImportKeeperSettings
 	// Eval-suite runs per arm and task (§41.19), at least three.
 	EvalRunCount int
 	// Smallest paired benefit required for a draft, expressed as a fraction.
@@ -234,6 +236,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		ImportReadTryMaxCount:      4,
 		ImportReadRetryWindow:      10 * time.Second,
 		ImportReadRetryWait:        250 * time.Millisecond,
+		ImportKeeper:               DefaultProgramImportKeeperSettings(),
 		EvalRunCount:               3,
 		EvalMargin:                 0.02,
 		EvalDraftByteCount:         64 * 1024,
@@ -348,4 +351,19 @@ func (self *ProgramSettings) declaredWorkSettings() *AgentWorkSettings {
 		IdCharCount: self.DeclaredWorkIdMaxCharCount, StepCount: self.DeclaredWorkStepMaxCount,
 		ToolArgumentByteCount: self.DeclaredWorkMaxByteCount,
 	}
+}
+
+// The bounds of the keeper.
+type ProgramImportKeeperSettings struct {
+	// The pause between two passes over this device's imports, so an idle stop comes at most this much late.
+	CheckInterval time.Duration
+	// The pause while an import's enclave starts, so it gets its snapshot back as soon as it can take it.
+	WakingInterval time.Duration
+	// The most one import's checks take beside a restore, which has a bound of its own.
+	CheckTimeout time.Duration
+}
+
+// The defaults: a minute, small beside the least idle stop, five.
+func DefaultProgramImportKeeperSettings() *ProgramImportKeeperSettings {
+	return &ProgramImportKeeperSettings{CheckInterval: time.Minute, WakingInterval: 5 * time.Second, CheckTimeout: time.Minute}
 }

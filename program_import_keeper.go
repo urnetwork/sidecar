@@ -25,21 +25,6 @@ import (
 
 const programImportKeeperComponent = "program-import-keeper"
 
-// The bounds of the keeper.
-type ProgramImportKeeperSettings struct {
-	// The pause between two passes over this device's imports, so an idle stop comes at most this much late.
-	CheckInterval time.Duration
-	// The pause while an import's enclave starts, so it gets its snapshot back as soon as it can take it.
-	WakingInterval time.Duration
-	// The most one import's checks take beside a restore, which has a bound of its own.
-	CheckTimeout time.Duration
-}
-
-// The defaults: a minute, small beside the least idle stop, five.
-func DefaultProgramImportKeeperSettings() *ProgramImportKeeperSettings {
-	return &ProgramImportKeeperSettings{CheckInterval: time.Minute, WakingInterval: 5 * time.Second, CheckTimeout: time.Minute}
-}
-
 // One per Sidecar. It runs only on a device that can launch enclaves.
 type programImportKeeper struct {
 	device   *Sidecar
@@ -56,7 +41,11 @@ func init() {
 }
 
 func newProgramImportKeeper(device *Sidecar) (*programImportKeeper, error) {
-	self := &programImportKeeper{device: device, settings: *DefaultProgramImportKeeperSettings(), looks: make(chan struct{}, 1)}
+	keeper := DefaultProgramImportKeeperSettings()
+	if settings := device.settings; settings != nil && settings.Program != nil && settings.Program.ImportKeeper != nil {
+		keeper = settings.Program.ImportKeeper
+	}
+	self := &programImportKeeper{device: device, settings: *keeper, looks: make(chan struct{}, 1)}
 	self.ctx, self.cancel = context.WithCancel(device.ctx)
 	if settings := device.settings; settings != nil && settings.Enclave != nil && settings.Enclave.Client != nil && settings.Enclave.Client.Provision != nil {
 		self.running.Go(self.run)
