@@ -38,6 +38,14 @@ type harnessTemplateTask struct {
 	done    string
 	// The turns the runner's meter has left for this attempt.
 	turns atomic.Int64
+	// An evaluation's agent (program_template_eval_agent.go), and the room its commands run in, nil for one without a tool.
+	measured bool
+	room     *programTemplateRoom
+}
+
+// Whether an evaluation reads the agent's end, and nothing of the run's own judges it.
+func (self *harnessTemplateTask) isMeasured() bool {
+	return self != nil && self.measured
 }
 
 // See the file header. One caller at a time.
