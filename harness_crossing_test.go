@@ -391,3 +391,14 @@ func TestHarnessPrivateCrossingExactSpend(t *testing.T) {
 		t.Fatal("replay", err)
 	}
 }
+
+// How many entries the crossing of agent's turn is planned from, for the tests of a whole Harness over its record
+// (session_continue_crossing_test.go).
+func HarnessCrossingPlanForTest(ctx context.Context, agent HarnessAgent, record *SidecarRecord, reader *SessionContinue) (int, error) {
+	own := agent.(*harnessAgent)
+	work, err := own.run.planCrossing(ctx, own, record, reader)
+	if err != nil {
+		return 0, err
+	}
+	return len(work.path), nil
+}
