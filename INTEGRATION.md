@@ -2429,6 +2429,19 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-87 | Network, Earnings, Settings and Developer in the Account list, the same 11 rows on phones and desktops | [NOTICE-8](#notice-8) |
 | UI-88 | A guest account signs in first, and its purchase then goes on | [PAY-1](#pay-1) |
 | UI-89 | Windows, Linux and Mac use the desktop's own tighter list sizing | [NOTICE-8](#notice-8) |
+| UI-90 | Burner: an unlock for passwords, codes and notes alone, a new password shown, an inbox deleted, a lost key replaced on its own | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [SITE-4](#site-4), [MAILDNS-9](#maildns-9) |
+| UI-104 | Every app has the same sidecar screens, Android first | [SITE-3](#site-3), [START-1](#start-1) |
+| UI-105 | One view controller in Go for each screen, opened from the Sidecar, on ur.io in the page Worker | [SITE-3](#site-3) |
+| UI-106 | A long session shows in real time, its older text read back from EVS | [REC-1](#rec-1), [BOT-4](#bot-4), [BOT-5](#bot-5) |
+| UI-107 | A phone's sidecar is paused for five minutes when the person leaves the app | [LIFE-7](#life-7) |
+| UI-108 | The desktop apps finish an approved send, compare cloud regions, set up another device's mail store, and show passwords with an unlock each time | [NOTICE-12](#notice-12), [HOME-9](#home-9), [SITE-4](#site-4) |
+| UI-109 | No Refuse yet, Bridge listening at once, the store's own price for a Team seat, and no word of a backup a phone doesn't have | [TEAM-3](#team-3), [NET-6](#net-6), [PAY-6](#pay-6), [HOME-11](#home-11) |
+| UI-110 | A phone says that it can't move its storage yet | [HOME-4](#home-4) |
+| UI-111 | Settings in four titled groups, and one page for both disclosure lists | [SITE-3](#site-3) |
+| UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
+| UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
+| UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-15 to D-UI-57) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -3874,7 +3887,8 @@ devices claim to hold the store: only the one the signed config names is used.
 
 *P0 · M5; phones and the extension at M8, ur.io at M13a · stack (store, hosted) · from L5, L11, UI-24, D816*
 
-A person moves their data between devices or into the plan's storage, resolves what collides, and loses nothing.
+A person moves their data between devices or into the plan's storage, resolves what collides, and loses nothing. Until
+phones can move their own storage, the phone's part is one sentence and no Move button (DESIGN-UI.md UI-110).
 
 **Who:** sam, a phone's island and a NAS's store that share repo names, settings, addresses and a mailbox.
 
@@ -4090,7 +4104,8 @@ On the free plan a person's rules hold because their own devices enforce them.
 
 *P2 · M8 · stack (island) · from L13, UI-24, D816*
 
-A person restores a new phone from its ordinary iCloud or Google backup, and their island comes with it.
+A person restores a new phone from its ordinary iCloud or Google backup, and their island comes with it. No app puts the
+island there yet, and until one does its storage screen says nothing of a backup (DESIGN-UI.md UI-109).
 
 **Who:** sam, a phone whose island is in its OS backup, a new phone.
 

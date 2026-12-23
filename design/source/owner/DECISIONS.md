@@ -7222,3 +7222,38 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Cost: a process of the person's that runs whenever they are signed in, which is why it is theirs to turn on.
     - Not taken: always on once the app is installed; and no switch, `ur install-daemon` in a terminal staying the only way.
     - Raised by: the desktop apps' daemon, 2026-12-23.
+
+1120. **Where does an app open the view controller of a sidecar screen?**
+    - Statement: on 2026-12-22 the owner said “Also use common go view controllers in the sdk for all views. All complex view controllers should be in go”, and “All view perfomrance testing can be done in the sdk against the view controllers”. On 2026-12-23, asked whether a sidecar screen's controller may open from the Sidecar object instead of from `ViewControllerManager`, as the connect repo's CODESTYLE.md said, the owner answered “Yes, from the Sidecar (Recommended)”.
+    - Answer: From the Sidecar, as in `sidecar.OpenMemoryViewController`. `ViewControllerManager` belongs to a device, and the desktop apps and ur.io have a Sidecar and no device. A controller that also shows without a Sidecar opens from the Api. The logic of every sidecar screen is in these controllers, one for all the apps, and each has its performance tests beside it in package sdk. CODESTYLE.md says so since 2026-12-23. With entry 1096, which says where they run on ur.io.
+    - Cost: none to a person. About 45 controllers were already written this way.
+    - Not taken: opening them from `ViewControllerManager`, which leaves the desktop apps and ur.io without these screens.
+    - Raised by: the apps' screens, 2026-12-23.
+
+1121. **How does an app show a long session?**
+    - Statement: on 2026-12-22 the owner said “Review the performance of the bot harness for long session text and make sure that it is real time. Older session text can be loaded from the session in evs, it does not need to be stored in memory”.
+    - Answer: The thread's controller holds a window of the session with a bound in bytes, and reads older text from the session's record in EVS a page at a time as the person scrolls. New text shows as it arrives, however long the session is. The memory a session takes does not grow with its length.
+    - Cost: scrolling far back reads from the store, so with the holder away only what the cache has can be read.
+    - Not taken: the whole session in the app's memory, as the first Android screens held it.
+    - Raised by: the owner, 2026-12-22.
+
+1122. **What does a phone say of moving its storage, and of its backup?**
+    - Statement: asked in one question on 2026-12-23 whether five small things in Team, Bridge and Storage may differ from DESIGN-UI.md, the owner answered “Yes, all five (Recommended)”. One of them: the phone no longer says that its data is in the device's backup, because on Android that is not true today. Another was a phone's words for a move of its storage. The words were asked again the same day, since no computer can see or move what a phone stores: “This phone can't move its storage yet. It stays on this phone.” The owner answered “Yes, use that sentence (Recommended)”.
+    - Answer: Until phones can move their own storage, a phone has no Move button and says that sentence. A phone says nothing of a backup, and shows no switch for one, until its app can put the island in the system's backup and the system has confirmed it. Until then its storage screen reads “Your data lives on your devices.” Amends entry 816's answer 16 as to when a phone shows the switch and says the longer sentence. The backup itself stays the design.
+    - Cost: a person who loses a phone that holds its own storage loses that storage, unless they exported it.
+    - Not taken: sending the person to a computer, and the longer sentence on a phone whose backup leaves the storage out.
+    - Raised by: the phone apps' storage screens, 2026-12-23.
+
+1123. **Which price does an app show for a Team's seats?**
+    - Statement: one of the five things of entry 1122's first question: Team seats show the store's own price, and no buy button until the product exists in the store. The owner answered “Yes, all five (Recommended)”.
+    - Answer: The price the store gives, in the person's currency, never one written in the app. Until the store has the product the row says “Coming soon”, with no price and no button. What a seat costs, entry 922's and 929's, does not change.
+    - Cost: a Team cannot be bought in an app until its product is in that app's store. ur.io sells it.
+    - Not taken: “$10 a month” written in the app, which is wrong wherever a store's price differs.
+    - Raised by: the phone apps' Team screens, 2026-12-23.
+
+1124. **Can a person refuse a device that waits for approval?**
+    - Statement: one of the five things of entry 1122's first question: no Refuse button for a waiting device yet, because nothing behind it can refuse, and the request says so in one line. The owner answered “Yes, all five (Recommended)”.
+    - Answer: Not yet. The request has Approve alone and says that a device nobody approves gets no access. Refuse comes when the core has an act for it.
+    - Cost: a device the person does not know stays in the list, without access.
+    - Not taken: a Refuse button that only hides the request.
+    - Raised by: the phone apps' Team screens, 2026-12-23.
