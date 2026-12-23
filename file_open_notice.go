@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -83,6 +84,11 @@ func fileNoticeDiff(link *protocol.FileLink, base *fileEditorVersion, before, af
 	return summary, content.String()
 }
 
+// The fixed form an agent is told of a save in.
+func fileNoticeText(link *protocol.FileLink, at time.Time, summary, diff string) string {
+	return fmt.Sprintf("[sidecar] The person saved %s at %s%s: %s. Don't undo it unless they ask.\n%s", link.Path, at.Format("15:04"), fileSavedVersion(link.Version), summary, diff)
+}
+
 // Snapshot just the active agents. Never hold the Harness's state lock
 // across an authorization, diff, message or journal operation.
 // Answers the names of the agents that will be told.
@@ -125,7 +131,7 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 			basis, bytesBefore = &fileEditorVersion{link: previous.basis}, previous.before
 		}
 		summary, diff := fileNoticeDiff(activity, basis, bytesBefore, after, DefaultFileEditorSettings().NoticeByteCount)
-		text := fmt.Sprintf("[sidecar] The person saved %s at %s%s: %s. Don't undo it unless they ask.\n%s", link.Path, self.clock.Now().Format("15:04"), fileSavedVersion(link.Version), summary, diff)
+		text := fileNoticeText(link, self.clock.Now(), summary, diff)
 		notice := &fileAgentNotice{owner: self, path: saved.path, token: saved.token, link: proto.CloneOf(link), text: text}
 		if fileNoticeBasisMatches(activity, basis.link) {
 			notice.basis, notice.before = proto.CloneOf(basis.link), bytesBefore
@@ -147,6 +153,7 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 // since the save, the agent's own that waited for the editor among them,
 // takes nothing from what the person changed, so the save is told all the same.
 func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
+	self.takeDeviceSaves(ctx, DefaultFileEditorSettings())
 	pending := func() []*fileAgentNotice {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

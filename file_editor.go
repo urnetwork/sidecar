@@ -46,11 +46,16 @@ type FileEditorSettings struct {
 	NoticeByteCount int
 	// Most recent mounted file saves retained for prompt hooks. Default 4,096.
 	NoticeFileCount int
+	// Longest look into the person's vault for saves on their other devices, before a request of an agent that has read
+	// a repo's file. Default 2 seconds.
+	NoticeSyncTimeout time.Duration
+	// Versions of a file looked through for such a save. Default 16.
+	NoticeVersionCount int
 }
 
 // The limits set by §39.14 to §39.17.
 func DefaultFileEditorSettings() *FileEditorSettings {
-	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096}
+	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096, NoticeSyncTimeout: 2 * time.Second, NoticeVersionCount: 16}
 }
 
 // Only editable, valid utf-8 can be written back.

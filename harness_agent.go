@@ -193,6 +193,8 @@ type harnessAgent struct {
 	programPlans map[string]string
 	// Pending person edits, guarded by stateLock.
 	fileNotices map[fileIdentity]*fileAgentNotice
+	// The person's saves on their other devices (file_open_notice_device.go), guarded by stateLock.
+	fileDeviceSaves fileDeviceSaves
 	// Active in the program's entry agent alone. Never copied into a manifest or a continuation.
 	refinement        *InferCatalogResolution
 	refinementStarted bool
