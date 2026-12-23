@@ -147,7 +147,14 @@ func TestEgressKeptWindowOpensOnce(t *testing.T) {
 	close(world.links.held)
 	other := testKeptSession(t, egress, sidecar.NewId())
 	defer other.Close()
-	if opened := world.links.openedLinks(); len(opened) != 1 {
+	// a window that opened as they left closed before the next took its place
+	opened := world.links.openedLinks()
+	for index, link := range opened {
+		if last := index == len(opened)-1; link.isClosed() == last {
+			t.Errorf("window %d of %d: closed %t", index, len(opened), link.isClosed())
+		}
+	}
+	if len(opened) == 0 || 2 < len(opened) {
 		t.Errorf("%d windows opened", len(opened))
 	}
 }

@@ -489,7 +489,7 @@ One helper joins identical work in flight, by key. The first caller does it, the
 
 | Work | Key | Rule |
 |---|---|---|
-| EVS head read | repo, ref | A caller joins only a read that began after its own last push, so it never sees an older head. §32.4's freshness rule holds: a head is still read for each call |
+| EVS head read | repo, ref, the paths asked | A fresh read never joins another: §32.4 promises it everything pushed before the call, and a read already in flight may have been answered before another device's push. A read that need not be fresh joins only one that began after this device's own last push, so it never misses that push. No head is kept after the read |
 | EVS file | repo, ref, path, version | Kept in the device's read cache once verified, and served where the head still names that version. An erased version is never served |
 | Listing | repo, ref, path, head | The cached listing is served at the same head, its settings kept with it |
 | Push record | repo, push | The opened record is kept. The signer's checks run on every use |

@@ -490,6 +490,45 @@ func TestGitCommandsPublishTheNamesTheyChange(t *testing.T) {
 	git("worktree", "remove", "../linked")
 }
 
+// A jj workspace stays a repository when the git beside it goes, whether the whole tree is read or the changed path
+// alone, and jj's own files are never among the names (DESIGN-THIRD-PASS.md 52.5).
+func TestNamesKeepAJjWorkspaceWithoutGit(t *testing.T) {
+	workspace := newHarnessTestWorkspace(t, 1024*1024)
+	for name, content := range map[string]string{
+		"repo/.git": "gitdir: elsewhere\n", "repo/.jj/repo/store/type": "git", "repo/notes.md": "notes\n",
+		"plain/.git": "gitdir: elsewhere\n", "plain/notes.md": "notes\n",
+	} {
+		file := filepath.Join(workspace.HostPath(), name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(content), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(what string, want ...string) {
+		t.Helper()
+		snapshot := workspace.names.snapshot()
+		if roots := slices.Sorted(maps.Keys(snapshot.gitRoots)); !slices.Equal(roots, want) {
+			t.Errorf("%s: the repositories are %v", what, roots)
+		}
+		if paths := slices.Sorted(maps.Keys(snapshot.paths)); !slices.Equal(paths, []string{"plain", "plain/notes.md", "repo", "repo/notes.md"}) {
+			t.Errorf("%s: the names are %q", what, paths)
+		}
+	}
+	if err := workspace.rescanNames("."); err != nil {
+		t.Fatal(err)
+	}
+	check("a read of the whole tree", "plain", "repo")
+	for _, folder := range []string{"plain", "repo"} {
+		fileSystem, closeFileSystem, err := newGitWorkspaceFileSystem(workspace, folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(fileSystem.Remove(".git"), closeFileSystem()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("a read of the changed paths", "repo")
+}
+
 // A path that will not read as it was noted falls back to a read of the whole tree, which then holds what changed.
 func TestNamesFallBackToTheWholeTree(t *testing.T) {
 	world := newGitTestToolWorld(t, nil)

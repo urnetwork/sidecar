@@ -74,7 +74,7 @@ type ThreadScanSettings struct {
 	// A jj state file's most bytes, the view of every bookmark and the record of a workspace's files among them: 64 MiB.
 	JjFileByteCount int64
 	// The most operations a jj repository's log may end in, one for each command run beside another: 64.
-	JjOperationHeadCount int
+	JjHeadCount int
 	// The most jj changes listed one by one, newest first; the rest are one finding with their number: 200.
 	JjChangeCount int
 	// The folders a worktree under is at risk, beside the system's temporary folder: /tmp and macOS's /var/folders.
@@ -86,24 +86,24 @@ type ThreadScanSettings struct {
 // The scan's defaults.
 func DefaultThreadScanSettings() *ThreadScanSettings {
 	return &ThreadScanSettings{
-		Git:                  DefaultGitSettings(),
-		GitDirFileByteCount:  4 * 1024,
-		CommitWalkCount:      200000,
-		WalkSlopCount:        5,
-		PatchCommitCount:     1000,
-		PatchBlobByteCount:   1024 * 1024,
-		DeltaChainCount:      10000,
-		PackCount:            1000,
-		AlternateCount:       16,
-		PackCacheByteCount:   64 * 1024 * 1024,
-		StashCount:           1000,
-		WorktreeCount:        256,
-		BranchCount:          2000,
-		JjFileByteCount:      64 * 1024 * 1024,
-		JjOperationHeadCount: 64,
-		JjChangeCount:        200,
-		TempFolders:          []string{"/tmp", "/private/tmp", "/var/tmp", "/var/folders", "/private/var/folders"},
-		SkipFolderNames:      []string{"node_modules", "vendor", "target", "build", "dist", "Pods", "__pycache__", "venv"},
+		Git:                 DefaultGitSettings(),
+		GitDirFileByteCount: 4 * 1024,
+		CommitWalkCount:     200000,
+		WalkSlopCount:       5,
+		PatchCommitCount:    1000,
+		PatchBlobByteCount:  1024 * 1024,
+		DeltaChainCount:     10000,
+		PackCount:           1000,
+		AlternateCount:      16,
+		PackCacheByteCount:  64 * 1024 * 1024,
+		StashCount:          1000,
+		WorktreeCount:       256,
+		BranchCount:         2000,
+		JjFileByteCount:     64 * 1024 * 1024,
+		JjHeadCount:         64,
+		JjChangeCount:       200,
+		TempFolders:         []string{"/tmp", "/private/tmp", "/var/tmp", "/var/folders", "/private/var/folders"},
+		SkipFolderNames:     []string{"node_modules", "vendor", "target", "build", "dist", "Pods", "__pycache__", "venv"},
 	}
 }
 
@@ -570,7 +570,8 @@ func (self *threadScan) checkConfig() error {
 	}
 	for _, extension := range read.extensions {
 		switch strings.ToLower(extension) {
-		case "extensions.worktreeconfig", "extensions.noop", "extensions.preciousobjects":
+		// a linked worktree may name its repository by a relative path, which is read as an absolute one is
+		case "extensions.worktreeconfig", "extensions.noop", "extensions.preciousobjects", "extensions.relativeworktrees":
 		default:
 			return fmt.Errorf("%w: %s", ErrGitRepositoryFormat, extension)
 		}

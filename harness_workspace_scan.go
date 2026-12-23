@@ -34,10 +34,10 @@ func (self *harnessWorkspace) newNamesScan() *workspaceNamesScan {
 		names: map[string]*fileCandidate{}, ignores: map[string][]byte{}, roots: map[string]bool{}}
 }
 
-// Whether the names never hold name: git's own files, or a staged copy of
-// the editor's or a restore's.
+// Whether the names never hold name: git's or jj's own files, or a staged
+// copy of the editor's or a restore's.
 func workspaceNameHidden(name string) bool {
-	return !indexNameAllowed(name) || strings.Contains("/"+name, "/.ur-restore-") || strings.Contains("/"+name, "/.ur-save-")
+	return !workspaceNameIndexed(name) || strings.Contains("/"+name, "/.ur-restore-") || strings.Contains("/"+name, "/.ur-save-")
 }
 
 // How often a file that keeps being replaced under a read is tried.
@@ -217,7 +217,7 @@ func (self *harnessWorkspace) readChangedNames(changed map[string]bool) error {
 	}
 	// what this reads: a path alone, and one with everything beneath it
 	alone, beneath := map[string]bool{}, map[string]bool{}
-	// the folders whose .git is gone
+	// the folders that are repositories no more
 	bare := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(changed)) {
 		marks := path.Base(name) == ".git"
@@ -248,7 +248,16 @@ func (self *harnessWorkspace) readChangedNames(changed map[string]bool) error {
 			}
 		}
 		if marks {
-			if info != nil && info.Mode()&fs.ModeSymlink == 0 {
+			repository := info != nil && info.Mode()&fs.ModeSymlink == 0
+			if !repository && parent != nil {
+				// a jj workspace is still one with no git beside it, as a read of the whole tree has it
+				jj, err := self.root.Lstat(harnessWorkspaceHostName(path.Join(directory, threadJjName)))
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return err
+				}
+				repository = err == nil && jj.IsDir()
+			}
+			if repository {
 				scan.roots[directory] = true
 			} else {
 				alone[directory], bare[directory] = true, true

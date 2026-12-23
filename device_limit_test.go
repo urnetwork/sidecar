@@ -171,6 +171,31 @@ func TestDeviceLimitRefuses(t *testing.T) {
 	}
 }
 
+// A call whose time ends as a rate's place comes free takes the place, though the clock's word of it is still to come.
+func TestDeviceLimitPlaceComesWithTheDeadline(t *testing.T) {
+	clock := newHarnessTestClock()
+	limit := newTestDeviceRate(clock, 1)
+	if _, err := limit.Take(t.Context(), testDeviceCall(Id{}, clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	first, second := limit.join(NewId()), limit.join(NewId())
+	func() {
+		// the time alone, no timer fired
+		clock.stateLock.Lock()
+		defer clock.stateLock.Unlock()
+		clock.now = clock.now.Add(time.Second)
+	}()
+	if place := limit.leave(second); place != nil {
+		t.Error("the second in line took the first one's place")
+	}
+	if place := limit.leave(first); place == nil {
+		t.Error("the first in line left a free place")
+	}
+	if limit.WaiterCount() != 0 {
+		t.Error("a call that left stands in line")
+	}
+}
+
 // GiveBack undoes a rate's place once, and never another call's.
 func TestDeviceLimitGiveBackOnce(t *testing.T) {
 	clock := newHarnessTestClock()
