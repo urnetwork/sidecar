@@ -26,8 +26,8 @@ func programImportPackPath(enclaveId Id) string {
 type programImportVault interface {
 	write(ctx context.Context, vaultId Id, path string, content io.Reader, size int64) error
 	read(ctx context.Context, vaultId Id, path string, limit int64, out io.Writer) error
-	// Removes paths, destroys their keys, and proves by a read of its own that nothing answers there. Paths already
-	// gone are gone.
+	// Removes paths, destroys their keys where this device administers the vault, and proves by a read of its own that
+	// nothing answers there. Paths already gone are gone.
 	erase(ctx context.Context, vaultId Id, paths ...string) error
 }
 
@@ -50,7 +50,12 @@ func (self *programImportMemberVault) write(ctx context.Context, vaultId Id, pat
 	if err != nil {
 		return err
 	}
-	result, err := repo.Write(ctx, &EvsWriteArgs{Path: path, Content: content, Size: size})
+	// with no versions kept, what a removal replaces is purged by evs, whichever device of the person's removes it
+	versioning := EvsVersioningKeepSetting
+	if repo.client.Format2Admitted() {
+		versioning = EvsVersioningOff
+	}
+	result, err := repo.Write(ctx, &EvsWriteArgs{Path: path, Content: content, Size: size, Versioning: versioning})
 	if err != nil {
 		return err
 	}
@@ -80,13 +85,19 @@ func (self *programImportMemberVault) erase(ctx context.Context, vaultId Id, pat
 			return err
 		}
 	}
-	keys, err := repo.SlotKeysOf(ctx, nil, paths)
+	administers, err := self.administers(repo)
 	if err != nil {
 		return err
 	}
-	if len(keys) != 0 {
-		if _, err := repo.Erase(ctx, &EvsEraseArgs{ErasureId: NewId(), Keys: keys, Complete: true}); err != nil {
+	if administers {
+		keys, err := repo.SlotKeysOf(ctx, nil, paths)
+		if err != nil {
 			return err
+		}
+		if len(keys) != 0 {
+			if _, err := repo.Erase(ctx, &EvsEraseArgs{ErasureId: NewId(), Keys: keys, Complete: true}); err != nil {
+				return err
+			}
 		}
 	}
 	for _, path := range paths {
@@ -95,4 +106,16 @@ func (self *programImportMemberVault) erase(ctx context.Context, vaultId Id, pat
 		}
 	}
 	return nil
+}
+
+// Whether evs takes an ERASE of the vault from this device. Its administrator is the one device that filed it, often the
+// person's phone, so another device of theirs that removes an import leaves the keys to the purge.
+func (self *programImportMemberVault) administers(repo *EvsRepo) (bool, error) {
+	state, err := repo.client.verifier.config()
+	if err != nil {
+		return false, err
+	}
+	row, sidecarId := state.Repo(repo.repoId), repo.client.args.Identity().SidecarId
+	return row != nil && evsRepoAdmin(state, row, sidecarId) &&
+		(!aclRepoKindOwnerBound(row.GetKind()) || evsDropOwnerDevice(state, row, sidecarId)), nil
 }
