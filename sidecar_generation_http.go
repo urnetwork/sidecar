@@ -7,7 +7,8 @@
 // refresher keeps them (sidecar_generation.go), so install here has no holder of its own to update.
 //
 // The generation is Online while polls answer and Offline while they fail, as a connect leg follows its client's
-// connection. A poll answering 401 ends the poll client: the generation goes Offline, asks the refresher for a
+// connection. A poll with no news is held for up to 25 s (§6.8), so until a poll client's first poll ends, an answered
+// versions page puts the generation Online: a page just opened learns its network's gates at once. A poll answering 401 ends the poll client: the generation goes Offline, asks the refresher for a
 // refresh, as connect's AuthorizationClosed does, and polls again once a refreshed token is installed, waiting out a
 // doubling interval if 401s repeat. A refresh that is refused ends the generation through the refresher, never here
 // (D-CORE-8).
@@ -103,11 +104,17 @@ type sidecarHttpGeneration struct {
 	// closed once run has returned; nil-safe to wait on only after start
 	done chan struct{}
 
+	// held over a whole report, so the poll's and the versions page's reach the generation in the order they were made.
+	// Taken before stateLock.
+	reportLock sync.Mutex
+
 	stateLock sync.Mutex
 	started   bool
 	// what the generation last reported: Online while polls answer
 	online   bool
 	reported bool
+	// whether a poll of the running poll client has ended, after which polls alone report
+	polled bool
 }
 
 // Starts the poll loop. See sidecarLegGeneration.
@@ -149,10 +156,26 @@ func (self *sidecarHttpGeneration) closeAndWait() {
 }
 
 // Online or Offline as polls answer or fail, reported once per change.
-func (self *sidecarHttpGeneration) report(online bool) {
+func (self *sidecarHttpGeneration) reportPoll(online bool) {
+	self.report(online, true)
+}
+
+// Online by an answered versions page, until a poll has ended.
+func (self *sidecarHttpGeneration) reportVersions() {
+	self.report(true, false)
+}
+
+func (self *sidecarHttpGeneration) report(online bool, byPoll bool) {
+	self.reportLock.Lock()
+	defer self.reportLock.Unlock()
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		if byPoll {
+			self.polled = true
+		} else if self.polled {
+			return false
+		}
 		if self.reported && self.online == online {
 			return false
 		}
@@ -170,6 +193,11 @@ func (self *sidecarHttpGeneration) report(online bool) {
 func (self *sidecarHttpGeneration) newPollClient() (*PushPollClient, error) {
 	sidecar := self.leg.sidecar
 	generation := self.generation
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.polled = false
+	}()
 	// no request goes before core is subscribed, so no notice of the first reply is lost
 	subscribed := make(chan struct{})
 	awaitSubscribed := func(ctx context.Context) error {
@@ -186,7 +214,7 @@ func (self *sidecarHttpGeneration) newPollClient() (*PushPollClient, error) {
 		}
 		response, err := sidecar.sidecarApi.SyncPoll(ctx, cursor)
 		if ctx.Err() == nil {
-			self.report(err == nil)
+			self.reportPoll(err == nil)
 		}
 		return response, err
 	}
@@ -194,7 +222,11 @@ func (self *sidecarHttpGeneration) newPollClient() (*PushPollClient, error) {
 		if err := awaitSubscribed(ctx); err != nil {
 			return nil, err
 		}
-		return sidecar.sidecarApi.SyncVersions(ctx, cursor)
+		response, err := sidecar.sidecarApi.SyncVersions(ctx, cursor)
+		if err == nil && ctx.Err() == nil {
+			self.reportVersions()
+		}
+		return response, err
 	}
 	pollClient, err := newPushPollClient(generation.ctx, poll, versions, self.store, self.settings, sidecar.clock, sidecar.log,
 		sidecar.emitEvent)
@@ -281,7 +313,7 @@ func (self *sidecarHttpGeneration) run() {
 			// fails decoding while the instance stands open is §5.9's Failed, raised once, as at the generation's start
 			// (owner decision 616)
 			sidecar.log.Warningf("[sidecar]generation %d's poll did not start: %s", generation.generation, err)
-			self.report(false)
+			self.reportPoll(false)
 			if errors.Is(err, ErrSidecarStoreFailed) && sidecar.instance.stateError() == nil {
 				sidecar.subprotocolStoreFailed(generation.generation)
 			}
@@ -309,7 +341,7 @@ func (self *sidecarHttpGeneration) run() {
 			// the poll client ends only at Close or a 401
 			continue
 		}
-		self.report(false)
+		self.reportPoll(false)
 		// D-CORE-8: a 401 asks for a refresh and nothing more; a refused refresh ends the generation
 		generation.authorizationClosed(false)
 		if retryInterval == 0 || self.settings.RetryMaxInterval <= sidecar.clock.Now().Sub(startTime) {
