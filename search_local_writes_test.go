@@ -164,6 +164,13 @@ func TestMemberSearchReadsAnIndexItsPinHasPassed(t *testing.T) {
 	if level.valid() || ahead.valid == nil || !ahead.valid() || source.uncovered(repoId, refId, held.Version) != 2 {
 		t.Fatalf("an index two versions behind: %d not yet searchable", source.uncovered(repoId, refId, held.Version))
 	}
+	stream := &SearchScopeRef{RefId: evsTestId("stream"), indexRef: refId, Companion: true}
+	if err := source.follow(repo, stream); err != nil {
+		t.Fatal(err)
+	}
+	if stream.valid == nil || !stream.valid() {
+		t.Fatal("a log's index leaves its log out while a round fetches the next version")
+	}
 	source.host.running.searchOf().local.commit(&searchLocalWrite{repoId: repoId, refId: refId, version: held.Version + 1})
 	delta, err := proto.Marshal(&protocol.EvsHeadChanged{RefId: refId.Bytes(), Version: held.Version + 3})
 	if err != nil {
