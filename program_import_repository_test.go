@@ -375,6 +375,9 @@ func TestProgramImportRepositoryOpensPastItsOwnPush(t *testing.T) {
 		if err := world.imported.OpensInRoom(ctx, owner, device); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
 			t.Fatalf("%s: the room opened a held branch: %v", name, err)
 		}
+		if !world.imported.RoomLogged("push 1 of a branch is held", branch) || !world.imported.RoomLogged("a branch moved since the clone fetched it", branch) {
+			t.Fatal("the room's own log does not say what held")
+		}
 	}
 }
 

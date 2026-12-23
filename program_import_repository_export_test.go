@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -17,6 +18,8 @@ type ImportRepositoryForTest struct {
 	version    *ProgramVersion
 	review     *programPullReview
 	permit     *programPullPermit
+	// The room's own log.
+	log testApprovalLogger
 }
 
 // Whose device, store and connection it is.
@@ -121,8 +124,14 @@ func (self *ImportRepositoryForTest) room(ctx context.Context, owner Id, devices
 		Incarnation: uint64(len(devices)), Egress: "auto", Settings: &EnclaveSettingsRead{EnclaveId: self.run.EnclaveId, Version: 1, WriterSidecarId: NewId(), File: file}}
 	guard := &gitContainerGuard{repo: self.repository.client.Repo(self.repository.repoId), importWrites: scope, execution: host.active,
 		hold:      &HarnessHold{Observe: func(context.Context) (*HarnessHoldView, error) { return view, nil }, Repo: func(Id) HarnessHoldRepo { return nil }},
-		authorize: func(context.Context, bool) error { return nil }}
+		authorize: func(context.Context, bool) error { return nil }, log: &self.log}
 	return guard, guard.prepare(ctx)
+}
+
+// Whether the room's own log says a Git command was refused for why, and nothing of branch.
+func (self *ImportRepositoryForTest) RoomLogged(why string, branch string) bool {
+	return slices.ContainsFunc(self.log.lines, func(line string) bool { return strings.Contains(line, why) }) &&
+		!slices.ContainsFunc(self.log.lines, func(line string) bool { return strings.Contains(line, branch) })
 }
 
 // Reads branch at tip.
