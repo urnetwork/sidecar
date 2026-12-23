@@ -128,6 +128,10 @@ type ListenersSettings struct {
 	// 15 s, proposed, §6.6's default call timeout, within which a host's dump at once and its build answer. Positive, and
 	// within §6.6's call cap, MaxCallTimeout (55 s), past which a call is refused.
 	AskTimeout time.Duration
+	// The longest a live ask waits first for the lists the network's store holds, which tell a list written before the
+	// answer from a later one of the same minute: 2 s, proposed. Past it, or with the store out of reach, the ask goes on
+	// with those the viewer has taken. Positive.
+	AskStoredReadTimeout time.Duration
 	// The longest "map it"'s run on an enclave may take over the sponsor's root session (§26.4's Enclaves; LSTN-M14-01),
 	// its expose's wait for the sponsor's approval within it: 11 min, proposed, past `ur bridge expose`'s own 10 min
 	// wait for a decision, so the expose's own answer comes first. Positive.
@@ -190,14 +194,15 @@ func DefaultListenersSettings() *ListenersSettings {
 		AddressClaimRetryInterval:     1 * time.Minute,
 		HookRetryInterval:             1 * time.Second,
 
-		OfflineAge:         30 * time.Minute,
-		AskMinInterval:     10 * time.Second,
-		ViewLeaseWait:      30 * time.Second,
-		ViewReadTimeout:    1 * time.Minute,
-		ViewSubnetMaxCount: 512,
-		AskTimeout:         15 * time.Second,
-		MapTimeout:         11 * time.Minute,
-		DaemonWatchWait:    25 * time.Second,
+		OfflineAge:           30 * time.Minute,
+		AskMinInterval:       10 * time.Second,
+		ViewLeaseWait:        30 * time.Second,
+		ViewReadTimeout:      1 * time.Minute,
+		ViewSubnetMaxCount:   512,
+		AskTimeout:           15 * time.Second,
+		AskStoredReadTimeout: 2 * time.Second,
+		MapTimeout:           11 * time.Minute,
+		DaemonWatchWait:      25 * time.Second,
 
 		RulePlanTimeout:        10 * time.Minute,
 		RulePlanMaxCount:       16,
@@ -233,6 +238,7 @@ func (self *ListenersSettings) validate() error {
 		{name: "ViewLeaseWait", value: self.ViewLeaseWait},
 		{name: "ViewReadTimeout", value: self.ViewReadTimeout},
 		{name: "AskTimeout", value: self.AskTimeout},
+		{name: "AskStoredReadTimeout", value: self.AskStoredReadTimeout},
 		{name: "MapTimeout", value: self.MapTimeout},
 		{name: "DaemonWatchWait", value: self.DaemonWatchWait},
 		{name: "RulePlanTimeout", value: self.RulePlanTimeout},
