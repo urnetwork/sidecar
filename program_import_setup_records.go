@@ -227,6 +227,8 @@ func importSetupFailure(step string, err error) (string, string) {
 		// the four phases passed, and its signed record was not written
 		code = "install"
 	}
+	case errors.Is(err, ErrProgramImportLink):
+		return code, "One of its settings links to a folder that a start empties or a turn changes, so nothing could check it later."
 	switch {
 	case code == "source" && errors.Is(err, ErrProgramImportChanged):
 		return code, ErrProgramImportChanged.Error()

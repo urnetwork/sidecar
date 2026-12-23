@@ -41,6 +41,8 @@ var (
 	ErrProgramImportSnapshotSize = errors.New("the installed import is too large to keep")
 	// The sealed snapshot could not be read, or is not the one that was installed.
 	ErrProgramImportSnapshot = errors.New("the import's snapshot could not be read back whole")
+	// A link among the files a seal covers leads where none can.
+	ErrProgramImportLink = errors.New("a link among the import's settings leads to a folder that no seal can cover")
 	// This release's enclave cannot run the harness the import is set to.
 	ErrProgramImportNoDriver = errors.New("this enclave's release cannot run an import's harness")
 )
@@ -112,7 +114,7 @@ func programImportRoomErrors() []struct {
 		err  error
 	}{
 		{"setup_failed", ErrProgramImportSetupFailed}, {"install_failed", ErrProgramImportInstallFailed}, {"snapshot_size", ErrProgramImportSnapshotSize},
-		{"snapshot", ErrProgramImportSnapshot}, {"no_driver", ErrProgramImportNoDriver}, {"held", ErrProgramImportHeld}, {"budget", ErrProgramImportBudget},
+		{"snapshot", ErrProgramImportSnapshot}, {"link", ErrProgramImportLink}, {"no_driver", ErrProgramImportNoDriver}, {"held", ErrProgramImportHeld}, {"budget", ErrProgramImportBudget},
 		{"tree", ErrProgramImportTree}, {"changed", ErrProgramImportChanged}, {"timeout", context.DeadlineExceeded}, {"unavailable", ErrProgramImportUnavailable},
 	}
 }
