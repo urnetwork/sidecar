@@ -357,10 +357,24 @@ func (self *harnessManagementHost) redialWithLock() error {
 func (self *HarnessManagement) dialedWithLock(ctx context.Context) (*HarnessRemoteSession, error) {
 	if _, run := HarnessCallFromContext(ctx); !run && ctx.Err() == nil && self.host.owners[self] && self.life.Err() == nil {
 		if err := self.host.redialWithLock(); err != nil {
-			return nil, err
+			return nil, &harnessRemoteUnsent{err: err}
 		}
 	}
 	return self.currentWithLock(ctx)
+}
+
+// Why an act was not sent: its link could not be dialed, or ended before the act was written to it. An act that fails any
+// other way may have reached the host.
+type harnessRemoteUnsent struct {
+	err error
+}
+
+func (self *harnessRemoteUnsent) Error() string {
+	return self.err.Error()
+}
+
+func (self *harnessRemoteUnsent) Unwrap() error {
+	return self.err
 }
 
 // List only what this caller is allowed to see.

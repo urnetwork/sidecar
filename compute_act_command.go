@@ -2,7 +2,7 @@
 
 // The compute acts an owner makes with their own sign-in (DESIGN-COMPUTE §14.3, D-CACL-9). On Community, and on a Pro
 // network whose log is on its own devices, api holds no projection that names an Owner's sidecar, so it answers a
-// device's token neither a purchase, a redemption nor a refund, and takes the owner's sign-in. No daemon holds one
+// device's token neither a purchase, a redemption, a refund nor an acceptance, and takes the owner's sign-in. No daemon holds one
 // (D-TEAM-7), so `ur` runs the act as one admin command its person allows:
 //
 //	POST /compute/checkout        credits, or a tier with the month's price and the plan it replaces, as the person
@@ -10,6 +10,7 @@
 //	POST /compute/credits/crypto  a coin and the number of $5 steps
 //	POST /compute/refund          one lot
 //	POST /compute/promo/redeem    a commitment to one code
+//	POST /compute/terms           the web search clause at the version the person read
 //
 // A body is one JSON object of texts, byte for byte as this file writes it, and names the network, since the person's
 // browser may be signed in to another one. It rides in the browser's URL and the consent page shows it, and a promotion
@@ -64,7 +65,7 @@ type ComputeActCommand struct {
 
 // The acts' paths, in order. Each takes POST.
 func ComputeActCommandPaths() []string {
-	return []string{computeActCheckoutPath, computeActInvoicePath, computeActRedeemPath, computeActRefundPath}
+	return []string{computeActCheckoutPath, computeActInvoicePath, computeActRedeemPath, computeActRefundPath, computeTermsPath}
 }
 
 // path's command for networkId, fields its act.
@@ -138,6 +139,14 @@ func ComputeRedeemCommand(networkId Id, code string, random io.Reader) (command 
 		return nil, "", err
 	}
 	return command, base64.RawURLEncoding.EncodeToString(nonce) + "." + code, nil
+}
+
+// The act behind `ur compute terms accept`: the web search clause at version, the one the person read.
+func ComputeAcceptTermsCommand(networkId Id, version int64) (*AdminCommand, error) {
+	if version <= 0 {
+		return nil, computeArgsError(computeAcceptTermsRoute, "a clause's version is positive")
+	}
+	return computeActCommand(computeTermsPath, networkId, map[string]string{"clause": ComputeTermsClauseWebSearch, "version": strconv.FormatInt(version, 10)})
 }
 
 // The commitment to code under nonce, which a redemption's command carries in the code's place.
@@ -225,6 +234,11 @@ func ParseComputeActCommand(path string, body []byte) (*ComputeActCommand, error
 			return nil, ErrComputeActCommand
 		}
 		routeBody = map[string]Id{"lot_id": lotId}
+	case path == computeTermsPath && only("clause", "version"):
+		if number("version") <= 0 || fields["clause"] != ComputeTermsClauseWebSearch {
+			return nil, ErrComputeActCommand
+		}
+		routeBody = &computeAcceptTermsArgs{Clause: fields["clause"], Version: number("version")}
 	case path == computeActRedeemPath && only("code_commitment"):
 		if digest, err := base64.RawURLEncoding.Strict().DecodeString(fields["code_commitment"]); err != nil || len(digest) != sha256.Size {
 			return nil, ErrComputeActCommand

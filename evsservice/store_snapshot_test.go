@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
 	"testing"
 	"time"
 
@@ -287,8 +288,9 @@ func awaitStoreHold(t *testing.T, fixture *storeSnapshotFixture) (*sidecar.Stora
 		}
 		select {
 		case <-guard:
-			return nil, err
-		case <-time.After(time.Millisecond):
+			t.Fatalf("the store stays held: %v", err)
+		default:
+			runtime.Gosched()
 		}
 	}
 }

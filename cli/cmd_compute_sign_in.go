@@ -1,9 +1,10 @@
 // The compute views and acts on Community, and on a Pro network whose log is on its own devices (DESIGN-COMPUTE §14.3,
 // D-CACL-9). There api holds no projection that names an Owner's device, so it refuses the daemon's own token the
-// charges, a statement, the spend view, a purchase, a redemption and a refund, and takes the owner's sign-in for them.
+// charges, a statement, the spend view, the compute terms, a purchase, a redemption, a refund and an acceptance of the
+// web search clause, and takes the owner's sign-in for them.
 // No daemon holds one (D-TEAM-7): `ur` asks the person to allow that one command, as it asks for ur admin's. A view's
-// answer goes to the daemon alone, which checks it and names its ids; an act's is checked and printed here, so an act
-// that went is never told as a failure of the daemon's.
+// answer goes to the daemon alone, which checks it and names its ids; the terms' and an act's are checked and printed
+// here, so an act that went is never told as a failure of the daemon's.
 //
 // Only the person is asked. A caller with a harness process among its ancestors gets the refusal, as an agent on
 // Community reads no spend and buys nothing (§9.10), and so does a network whose log api holds, whose own devices api
@@ -25,8 +26,8 @@ import (
 )
 
 // The refusals of a caller api cannot tell for the owner's: the spend view's, the charges' and the statement's, a
-// purchase's and a redemption's, and a refund's.
-var urComputeUnknownDeviceCodes = []string{"consented_device_required", "may_not_see", "may_not_buy", "role_required"}
+// purchase's and a redemption's, a refund's and an acceptance's, and the terms'.
+var urComputeUnknownDeviceCodes = []string{"consented_device_required", "may_not_see", "may_not_buy", "role_required", "credential_refused"}
 
 // What a sign-in api refuses the view answers.
 var errUrComputeSignInNotOwner = errors.New("refused: allow this read signed in as the owner of this device's network, or run it on your own consented device")
@@ -80,17 +81,23 @@ func callUrComputeView(ctx context.Context, cli *urCli, options docopt.Opts, met
 	if err != nil {
 		return err
 	}
-	// on stderr, as the consent is, so --json prints the view alone
-	fmt.Fprintf(cli.stderr, "On this network this takes your own sign-in, for this one read.\n")
-	body, err := urAdminRunCommand(ctx, cli, command, urOptionBool(options, "--device"))
-	if httpErr := (*urcliHttpError)(nil); errors.As(err, &httpErr) && httpErr.Status == http.StatusForbidden {
-		return errUrComputeSignInNotOwner
-	}
+	body, err := urComputeReadSignedIn(ctx, cli, options, command)
 	if err != nil {
 		return err
 	}
 	*answer = body
 	return callUrCompute(ctx, cli, method, params, false, result)
+}
+
+// Runs one read with the person's own sign-in and answers api's body.
+func urComputeReadSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, command *sidecar.AdminCommand) ([]byte, error) {
+	// on stderr, as the consent is, so --json prints the view alone
+	fmt.Fprintf(cli.stderr, "On this network this takes your own sign-in, for this one read.\n")
+	body, err := urAdminRunCommand(ctx, cli, command, urOptionBool(options, "--device"))
+	if httpErr := (*urcliHttpError)(nil); errors.As(err, &httpErr) && httpErr.Status == http.StatusForbidden {
+		return nil, errUrComputeSignInNotOwner
+	}
+	return body, err
 }
 
 // Runs one act with the person's own sign-in, beside as headers that open what its command commits to, and answers api's
@@ -107,8 +114,12 @@ func urComputeActSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, 
 	}
 	switch {
 	case 500 <= httpErr.Status:
-		// sent, and its answer lost or failed: what it did is in the balance alone
-		return nil, fmt.Errorf("%w; look at `ur compute status` before you run it again", err)
+		// sent, and its answer lost or failed: what it did is in the balance alone, or in the terms
+		look := "ur compute status"
+		if command.Path == "/compute/terms" {
+			look = "ur compute terms"
+		}
+		return nil, fmt.Errorf("%w; look at `%s` before you run it again", err, look)
 	case httpErr.Status == http.StatusForbidden && httpErr.Code == "credential_refused":
 		return nil, errUrComputeActNotOwner
 	case httpErr.Status == http.StatusForbidden || httpErr.Status == http.StatusUnauthorized || httpErr.Code == "":

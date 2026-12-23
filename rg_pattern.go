@@ -1301,7 +1301,8 @@ func (self *rgPatternParser) classNodeOf(ranges []rgRuneRange) *syntax.Regexp {
 	if len(ranges) == 0 {
 		return &syntax.Regexp{Op: syntax.OpNoMatch}
 	}
-	if !self.flags.unicode {
+	if !self.flags.unicode && slices.ContainsFunc(ranges, func(bounds rgRuneRange) bool { return unicode.MaxASCII < bounds.hi }) {
+		// an ASCII byte is its character in either mode, and a class of characters tells an index what a match holds
 		return self.build.annotate(rgPatternAnnotation{byteClass: ranges})
 	}
 	runes := make([]rune, 0, 2*len(ranges))

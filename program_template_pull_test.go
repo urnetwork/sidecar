@@ -106,7 +106,8 @@ func TestTemplatePullLeavesADraftItMayNotMark(t *testing.T) {
 		"red":      {ready: true, state: "failure", ci: sidecar.ProgramTemplateCiFailing},
 		"unlisted": {state: "success", ci: sidecar.ProgramTemplateCiPassing},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, name)()
 			world, runs := newTestTemplatePull(t, &testImportRepositoryArgs{ready: one.ready}, func(world *testImportRepositoryWorld, runs *sidecar.TemplatePullArgsForTest) {
 				runs.Wait = func() { world.status(one.state) }
 			})
@@ -114,7 +115,7 @@ func TestTemplatePullLeavesADraftItMayNotMark(t *testing.T) {
 			if pulls := world.hostPulls(); left.State != sidecar.ProgramTemplateDeliveryDraft || left.Ci != one.ci || len(pulls) != 1 || !pulls[0].Draft || len(world.host.Calls("graphql")) != 0 {
 				t.Fatalf("the run left %+v as %+v", left, pulls)
 			}
-		})
+		}()
 	}
 }
 
@@ -122,7 +123,8 @@ func TestTemplatePullLeavesADraftItMayNotMark(t *testing.T) {
 // onto a branch somebody else made while the person read. The work stays the member's.
 func TestTemplatePullKeepsWhatItMayNotSend(t *testing.T) {
 	change := map[string]string{"rates.go": "package api\n\nconst rate = 1\n"}
-	t.Run("another history", func(t *testing.T) {
+	func() {
+		defer sidecar.NameTestCaseForTest(t, "another history")()
 		world, runs := newTestTemplatePull(t, &testImportRepositoryArgs{ready: true}, nil)
 		world.person.Commit(world.folder, "Not at the host", map[string]*string{"docs/plan.md": evsgit.Text("another plan\n")})
 		base := world.person.MustGit(world.folder, "rev-parse", "HEAD")
@@ -130,8 +132,9 @@ func TestTemplatePullKeepsWhatItMayNotSend(t *testing.T) {
 		if left.State != sidecar.ProgramTemplateDeliveryKept || left.Reason != sidecar.ProgramTemplateDeliveryNoHost || runs.Kept[left.Branch] != left.Head || len(runs.Asked) != 0 || len(world.hostPulls()) != 0 || world.hostHeads()[left.Branch] != "" {
 			t.Fatalf("the run left %+v and asked %q", left, runs.Asked)
 		}
-	})
-	t.Run("unlisted push", func(t *testing.T) {
+	}()
+	func() {
+		defer sidecar.NameTestCaseForTest(t, "unlisted push")()
 		world, runs := newTestTemplatePull(t, &testImportRepositoryArgs{ready: true, rules: func(rules []any) []any {
 			return slices.DeleteFunc(rules, func(rule any) bool { return rule.(map[string]any)["path"] == "/*/*/git-receive-pack" })
 		}}, nil)
@@ -139,8 +142,9 @@ func TestTemplatePullKeepsWhatItMayNotSend(t *testing.T) {
 		if left.State != sidecar.ProgramTemplateDeliveryKept || left.Reason != sidecar.ProgramTemplateDeliveryNoHost || runs.Kept[left.Branch] != left.Head || len(runs.Asked) != 0 || len(world.hostPulls()) != 0 || world.hostHeads()[left.Branch] != "" {
 			t.Fatalf("the run left %+v and asked %q", left, runs.Asked)
 		}
-	})
-	t.Run("another's branch", func(t *testing.T) {
+	}()
+	func() {
+		defer sidecar.NameTestCaseForTest(t, "another's branch")()
 		theirs := ""
 		world, runs := newTestTemplatePull(t, &testImportRepositoryArgs{ready: true}, func(world *testImportRepositoryWorld, runs *sidecar.TemplatePullArgsForTest) {
 			runs.Answer = func() {
@@ -154,7 +158,7 @@ func TestTemplatePullKeepsWhatItMayNotSend(t *testing.T) {
 		if left.State != sidecar.ProgramTemplateDeliveryKept || left.Reason != sidecar.ProgramTemplateDeliveryUncertain || len(runs.Asked) != 1 || len(world.hostPulls()) != 0 || world.hostHeads()[testTemplatePullBranch] != theirs {
 			t.Fatalf("the run left %+v, and the branch stands at %s, not %s", left, world.hostHeads()[testTemplatePullBranch], theirs)
 		}
-	})
+	}()
 }
 
 // A red check on a later page keeps the draft a draft, as does a list that can't be read to its end.

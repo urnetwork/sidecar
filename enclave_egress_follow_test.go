@@ -266,11 +266,11 @@ func TestEnclaveEgressFollowerPacesItsRetries(t *testing.T) {
 				t.Fatalf("%d tries within %s, %v", passes, time.Since(start), follower.Failure())
 			}
 			if try < tries {
-				time.Sleep(follower.settings.RetryInterval)
+				<-RealClock{}.After(follower.settings.RetryInterval)
 			}
 		}
 		test.tun.opening, test.tun.fails = nil, nil
-		time.Sleep(follower.settings.RetryInterval)
+		<-RealClock{}.After(follower.settings.RetryInterval)
 		synctest.Wait()
 		if applied, ok := test.plan.Applied(); !ok || applied.Mode != EnclaveEgressAuto || follower.Failure() != nil {
 			t.Fatalf("once it applies: %+v, %v", applied, follower.Failure())

@@ -117,7 +117,8 @@ func TestComputeCommunityRightsByCredential(t *testing.T) {
 }
 
 // The owner of a Pro network whose own devices hold its log signs in themself for what api cannot tell a device for
-// (the owner, 2026-12-22: "Same rules as Community"): the spend view, a purchase, an invoice, a redemption and a refund.
+// (the owner, 2026-12-22: "Same rules as Community"): the spend view, the terms, a purchase, an invoice, a redemption, a
+// refund and an acceptance.
 // The same credential without the owner's sign-in keeps an API key's rights, and the plan sheet tells the device alone
 // that the owner's sign-in is taken.
 func TestComputeLocalLogOwnerSignsIn(t *testing.T) {
@@ -134,6 +135,7 @@ func TestComputeLocalLogOwnerSignsIn(t *testing.T) {
 		{method: http.MethodGet, path: "/compute/charges", apiKey: true}, {method: http.MethodGet, path: "/compute/statement", apiKey: true},
 		{method: http.MethodPost, path: "/compute/checkout", apiKey: true}, {method: http.MethodPost, path: "/compute/promo/redeem", apiKey: true},
 		{method: http.MethodPost, path: "/compute/refund", apiKey: true},
+		{method: http.MethodGet, path: "/compute/terms", apiKey: true}, {method: http.MethodPost, path: "/compute/terms", apiKey: true},
 	} {
 		route := testComputeApiRoute(t, c.method, c.path)
 		if refusal := route.authorize(owner); refusal != nil {

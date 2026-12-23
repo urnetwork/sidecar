@@ -18,6 +18,9 @@
 //	          landed, with complete false and next_cursor; hits past limit go back to the cursor, first on its next
 //	          page, so no page is revised; a cursor of another session or a forged one is refused, and one an erasure,
 //	          a CUT, a drop or a lost read in scope ended answers cursor_expired
+//	anew      a call that names no cursor has shown nothing yet: where its search ends so before it answers, as when
+//	          somebody turns a repo's index off meanwhile, it begins another over what the index holds now, inside the
+//	          same wait, up to SearchToolSettings.RestartCount times
 //	group_by  a call collects up to HitMaxCount hits and groups those (search_group.go), limit counting groups; the
 //	          hits ride in the groups' tops, and a next_cursor groups the hits after them on its own
 //	trust     each hit judged for the reader (search_trust.go): untrusted text withheld as stubs unless include, whose
@@ -82,6 +85,8 @@ type SearchToolSettings struct {
 	// Hits a cursor keeps for their ids to open, the oldest forgotten first: 4,096, past what a cursor's pages give
 	// in its ten minutes at 100 hits a call. Positive.
 	OpenHitCount int
+	// How often a call begins its search anew where the first one ended before it answered: 3. None or more.
+	RestartCount int
 	// A sign-in hit's stand-in snippet, and each display field it masks, hold within §16.10's result row: a snippet at
 	// most 200 B and a field at most 256 B, the wire's (SearchWireSettings' SnippetMaxByteCount and
 	// HitFieldTextMaxByteCount). Positive.
@@ -94,14 +99,14 @@ func DefaultSearchToolSettings() *SearchToolSettings {
 	wire := DefaultSearchWireSettings()
 	return &SearchToolSettings{
 		HitCount: 20, HitMaxCount: 100, GroupCount: 10, GroupMaxCount: 50, Wait: 2 * time.Second, WaitMax: 25 * time.Second,
-		OpenHitCount: 4096, SnippetMaxByteCount: wire.SnippetMaxByteCount, FieldMaxByteCount: wire.HitFieldTextMaxByteCount,
+		OpenHitCount: 4096, RestartCount: 3, SnippetMaxByteCount: wire.SnippetMaxByteCount, FieldMaxByteCount: wire.HitFieldTextMaxByteCount,
 	}
 }
 
 // Refuses values no call can run on.
 func (self *SearchToolSettings) check() error {
 	if self.HitCount <= 0 || self.HitMaxCount < self.HitCount || self.GroupCount <= 0 || self.GroupMaxCount < self.GroupCount ||
-		self.Wait <= 0 || self.WaitMax < self.Wait || self.OpenHitCount <= 0 || self.SnippetMaxByteCount <= 0 || self.FieldMaxByteCount <= 0 {
+		self.Wait <= 0 || self.WaitMax < self.Wait || self.OpenHitCount <= 0 || self.RestartCount < 0 || self.SnippetMaxByteCount <= 0 || self.FieldMaxByteCount <= 0 {
 		return fmt.Errorf("%w: the search tools' bounds", errInvalidSettings)
 	}
 	return nil
@@ -835,11 +840,32 @@ func (self *SearchTools) stream(ctx context.Context, session Id, args *SearchToo
 	return stream, token, nil
 }
 
+// Runs a call that names cursor, empty for a new search, by the time it started, and anew where a new search ended
+// before it answered: see the file header's anew row.
+func searchToolAnew[T any](ctx context.Context, tools *SearchTools, cursor string, call func(started time.Time) (T, error)) (T, error) {
+	started := tools.engine.clock.Now()
+	result, err := call(started)
+	for range tools.settings.RestartCount {
+		if cursor != "" || !errors.Is(err, ErrSearchCursorExpired) || ctx.Err() != nil {
+			break
+		}
+		result, err = call(started)
+	}
+	return result, err
+}
+
 // Runs one search call: see the file header.
 func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *SearchToolArgs) (*SearchToolResult, error) {
 	if env == nil || args == nil {
 		return nil, ErrSearchToolArguments
 	}
+	return searchToolAnew(ctx, self, args.Cursor, func(started time.Time) (*SearchToolResult, error) {
+		return self.search(ctx, env, args, started)
+	})
+}
+
+// One search of a call that started at started.
+func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *SearchToolArgs, started time.Time) (*SearchToolResult, error) {
 	include, err := searchToolInclude(args.Untrusted)
 	if err != nil {
 		return nil, err
@@ -871,14 +897,14 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	if err != nil {
 		return nil, err
 	}
-	reader := self.reader()
-	started := self.engine.clock.Now()
+	wait = max(0, wait-self.engine.clock.Now().Sub(started))
+	reader, opened := self.reader(), self.engine.clock.Now()
 	stream, token, err := self.stream(self.syncWait(ctx, wait), env.Session, args, reader, count)
 	if err != nil {
 		return nil, err
 	}
 	// the open's own wait for a sync comes out of the call's, so the call still returns by wait_ms
-	wait = max(0, wait-self.engine.clock.Now().Sub(started))
+	wait = max(0, wait-self.engine.clock.Now().Sub(opened))
 	var report func(progress SearchProgress)
 	if env.Report != nil {
 		report = func(progress SearchProgress) {
@@ -944,6 +970,7 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 		}
 	}
 	if stream.scopeEnded() {
+		abandon()
 		return nil, ErrSearchCursorExpired
 	}
 	if result.delivery = self.mcpDelivery(env, stream, result, withheld.hits); result.delivery == nil && env.ScreenedWhole {
@@ -978,6 +1005,13 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	if env == nil || args == nil {
 		return nil, ErrSearchToolArguments
 	}
+	return searchToolAnew(ctx, self, "", func(started time.Time) (*SearchAgentsToolResult, error) {
+		return self.agents(ctx, env, args, started)
+	})
+}
+
+// One search of a search_agents call that started at started.
+func (self *SearchTools) agents(ctx context.Context, env *SearchToolEnv, args *SearchAgentsToolArgs, started time.Time) (*SearchAgentsToolResult, error) {
 	include, err := searchToolInclude(args.Untrusted)
 	if err != nil {
 		return nil, err
@@ -993,6 +1027,7 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	if err != nil {
 		return nil, err
 	}
+	wait = max(0, wait-self.engine.clock.Now().Sub(started))
 	reader := self.reader()
 	request := &SearchAgentsRequest{
 		Task: args.Task, GroupCount: groupCount, Include: include, Taint: env.Taint, Reader: reader, Secret: env.Secret, Admit: env.Admit, ExcludeMail: env.ExcludeMail,

@@ -49,12 +49,13 @@ func TestFetchFilledUrlActionCard(t *testing.T) {
 		}
 		return testComputeRender(t, stored, nil)
 	}
-	const words = "It sends the github-pat value you redacted to api.github.com, its own service"
-	if render := card("https://api.github.com/user?token="+marker, true); !render.Whole() || !strings.Contains(render.Meaning, words) ||
+	service := DefaultScrubSettings().KindServiceHosts["github-pat"][0]
+	words := "It sends the github-pat value you redacted to " + service + ", its own service"
+	if render := card("https://"+service+"/user?token="+marker, true); !render.Whole() || !strings.Contains(render.Meaning, words) ||
 		!strings.Contains(render.Meaning, marker) || strings.Contains(render.Meaning, "appeared in nothing") {
 		t.Errorf("the card of a filled request:\n%s", render.Meaning)
 	}
-	for _, render := range []*ApprovalRender{card("https://example.com/a?token="+marker, true), card("https://api.github.com/user?token="+marker, false)} {
+	for _, render := range []*ApprovalRender{card("https://example.com/a?token="+marker, true), card("https://"+service+"/user?token="+marker, false)} {
 		if strings.Contains(render.Meaning, "value you redacted") || !strings.Contains(render.Meaning, "appeared in nothing the run may fetch from") {
 			t.Errorf("the card of a request that carries no value:\n%s", render.Meaning)
 		}

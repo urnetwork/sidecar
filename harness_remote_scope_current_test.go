@@ -80,12 +80,8 @@ func TestRemoteHarnessesTargetsShareCurrentScope(t *testing.T) {
 			}
 			allowed <- ok
 		}()
-		select {
-		case <-allowed:
-			return errors.New("the read did not wait for the check")
-		case <-time.After(50 * time.Millisecond):
-			return nil
-		}
+		awaitTestParked(t, "a read during a check of the scope", "sync.Mutex.Lock", "sidecar.(*Sidecar).lockEnrollCheck", allowed)
+		return nil
 	}); err != nil || !<-allowed {
 		t.Fatal("a read during a check of the scope was refused", err)
 	}

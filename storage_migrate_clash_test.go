@@ -2315,6 +2315,30 @@ func TestStorageMigrateClashSameIdResumePreservesRepeatedContent(t *testing.T) {
 	}
 }
 
+// A store that is away as the run opens it leaves the move paused and says why, and the resume with it back goes on.
+func TestStorageMigrateStoreAwayAsTheRunOpensPauses(t *testing.T) {
+	test := newStorageClashTest(t)
+	test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+	test.heldRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes")
+	engine := test.engine()
+	test.propose(engine)
+	client := engine.args.Client
+	engine.args.Client = func(context.Context, StorageStoreRef) (*EvsClient, error) {
+		return nil, fmt.Errorf("open the store: %w", &EvsHolderOfflineError{HolderId: test.pixel, Holder: "nas", Err: errors.New("no listener")})
+	}
+	migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if _, offline := EvsHolderOfflineOf(err); !offline || migration.State != SidecarMigrationPaused || migration.Error == "" {
+		t.Fatalf("a start with the store away: %+v, %v", migration, err)
+	}
+	if kept, err := engine.Get(test.migrationId); err != nil || kept.State != SidecarMigrationPaused || kept.Error != migration.Error {
+		t.Fatalf("the record of it: %+v, %v", kept, err)
+	}
+	engine.args.Client = client
+	if migration, err := engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageClashOpen) || migration.State != SidecarMigrationClashed {
+		t.Fatalf("the resume with the store back: %+v, %v", migration, err)
+	}
+}
+
 // A repo that extended the destination at its detection, whose destination took a write of the same path before the
 // cut, reopens as a diverged clash, its source back to active, nothing written.
 func TestStorageMigrateClashSameIdDestinationMovedReopensDiverged(t *testing.T) {

@@ -381,6 +381,44 @@ func TestUrStorageMigrateResolveAnswersOneClash(t *testing.T) {
 	}
 }
 
+// A move that does not fit says which ids may stay, and --resolve with one leaves that repo out of it.
+func TestUrStorageMigrateLeavesOutARepo(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	short := scene.migration(sidecar.SidecarMigrationPaused, false, "inventoried", "inventoried")
+	short.NeedsReview, short.Reviewed, short.RoomByteCount = true, false, short.ByteCount-1
+	left := scene.migration(sidecar.SidecarMigrationPaused, false, "skipped", "inventoried")
+	left.NeedsReview, left.Reviewed = true, false
+	repoId := short.Repos[0].RepoId.String()
+	migrations := &testUrMigrations{
+		lists: [][]*sidecar.DaemonStorageMigration{{short}},
+		acts:  []*sidecar.DaemonStorageMigrateReply{{Migration: left}},
+	}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	cli, stdout, _, _ := newTestMigrateUrCli(daemon.socketPath, "n")
+	cli.main(context.Background(), []string{"ur", "storage", "migrate"})
+	if words := stdout.String(); !strings.Contains(words, ", "+repoId+"\n") || !strings.Contains(words, "--resolve=<its id> skip") {
+		t.Errorf("a move that does not fit reads %q", words)
+	}
+	cli, _, _, stderr := newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate", "--resolve=" + repoId, "merge"}); code == urExitOk || stderr.Len() == 0 {
+		t.Errorf("a repo that clashes with nothing was merged: exit %d, %q", code, stderr.String())
+	}
+	cli, stdout, tty, stderr := newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate", "--resolve=" + repoId, "skip"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	acts := migrations.actsTaken()
+	if len(acts) != 1 || !acts[0].confirmed {
+		t.Fatalf("acts %+v", acts)
+	}
+	if params := testUrParams(t, acts[0]); params["clash"] != repoId || params["choice"] != "skip" || params["migration"] != scene.migrationId.String() {
+		t.Errorf("params %s", acts[0].params)
+	}
+	if !strings.Contains(tty.written.String(), "Leave ") || !strings.Contains(stdout.String(), ", which stays where it is") {
+		t.Errorf("tty %q, stdout %q", tty.written.String(), stdout.String())
+	}
+}
+
 // ST9 on the terminal: the settings listed, the ones that come over by their numbers, all or none, asked once more and
 // sent confirmed; Enter, a no and a number not listed send nothing.
 func TestUrStorageMigrateReviewsSettings(t *testing.T) {

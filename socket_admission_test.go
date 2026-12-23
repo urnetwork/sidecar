@@ -577,11 +577,7 @@ func TestSocketEnginePolicyWaitsForItsPosition(t *testing.T) {
 		reached <- policy.WaitPosition(t.Context(), 3)
 	}()
 	install(2)
-	select {
-	case <-reached:
-		t.Fatal("the wait for position 3 ended at 2")
-	case <-time.After(20 * time.Millisecond):
-	}
+	awaitTestParked(t, "the wait for position 3, at 2", "select", "sidecar.(*AclEngine).WaitPosition", reached)
 	install(3)
 	if !testSocketAwait(t, reached, "the wait for position 3") {
 		t.Fatal("the wait for position 3 did not reach it")

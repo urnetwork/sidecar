@@ -59,11 +59,9 @@ func (self *SupportClient) personKey(ctx context.Context, look bool) (*SupportPe
 		return &kept, nil
 	}
 	reading := self.readPersonKey(ctx, source, look)
-	wait := time.NewTimer(self.settings.PersonKeyWait - time.Since(reading.began))
-	defer wait.Stop()
 	select {
 	case <-reading.done:
-	case <-wait.C:
+	case <-self.clock.After(self.settings.PersonKeyWait - self.clock.Now().Sub(reading.began)):
 		return &kept, nil
 	}
 	if reading.err != nil {
@@ -84,7 +82,7 @@ func (self *SupportClient) readPersonKey(ctx context.Context, source SupportPers
 	if reading := readings.lookReading[look]; reading != nil && reading.source == source {
 		return reading
 	}
-	reading := &supportPersonReading{source: source, began: time.Now(), done: make(chan struct{})}
+	reading := &supportPersonReading{source: source, began: self.clock.Now(), done: make(chan struct{})}
 	if readings.lookReading == nil {
 		readings.lookReading = map[bool]*supportPersonReading{}
 	}
@@ -101,7 +99,7 @@ func (self *SupportClient) readPersonKey(ctx context.Context, source SupportPers
 				}
 			}()
 			close(reading.done)
-			if moved && self.settings.PersonKeyWait <= time.Since(reading.began) {
+			if moved && self.settings.PersonKeyWait <= self.clock.Now().Sub(reading.began) {
 				// nobody waited for it, and what the watch published is not what holds
 				self.markState()
 			}

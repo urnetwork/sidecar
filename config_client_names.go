@@ -29,6 +29,11 @@ func (self *ConfigClient) clientNames(state *ConfigState) map[Id]string {
 	if head == nil {
 		return nil
 	}
+	return configHeadClientNames(head, state)
+}
+
+// clientNames from head, the one state's newest base names.
+func configHeadClientNames(head *ConfigHead, state *ConfigState) map[Id]string {
 	table, err := head.Names()
 	if err != nil {
 		return nil

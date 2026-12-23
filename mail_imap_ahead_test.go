@@ -377,7 +377,8 @@ func TestMailImapFetchReadsSmallMessagesTogether(t *testing.T) {
 		// none is small
 		{togetherByteCount: 1},
 	} {
-		t.Run(fmt.Sprint(each.togetherByteCount), func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, fmt.Sprint(each.togetherByteCount))()
 			settings := DefaultMailImapServerSettings()
 			settings.FetchTogetherCount, settings.FetchTogetherByteCount = 4, each.togetherByteCount
 			world, moving := newTestMailImapMovingWorld(t, settings, count, nil)
@@ -425,7 +426,7 @@ func TestMailImapFetchReadsSmallMessagesTogether(t *testing.T) {
 			if closed := closeCount == 1; closed != (0 < len(want)) {
 				t.Errorf("%d readers were closed", closeCount)
 			}
-		})
+		}()
 	}
 }
 
@@ -443,7 +444,8 @@ func TestMailImapFetchReadsAhead(t *testing.T) {
 		{aheadCount: 0, aheadByteCount: 1024 * 1024, want: 1},
 		{aheadCount: 4, aheadByteCount: 0, want: 1},
 	} {
-		t.Run(fmt.Sprintf("%d in %d", each.aheadCount, each.aheadByteCount), func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, fmt.Sprintf("%d in %d", each.aheadCount, each.aheadByteCount))()
 			settings := DefaultMailImapServerSettings()
 			settings.FetchAheadCount, settings.FetchAheadByteCount = each.aheadCount, each.aheadByteCount
 			world, moving := newTestMailImapMovingWorld(t, settings, count, nil)
@@ -508,7 +510,7 @@ func TestMailImapFetchReadsAhead(t *testing.T) {
 					t.Errorf("message %d is another's: %v", index+1, err)
 				}
 			}
-		})
+		}()
 	}
 }
 

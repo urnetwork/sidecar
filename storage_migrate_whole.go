@@ -173,8 +173,9 @@ func (self *StorageMigrationEngine) wholeUnopened(migration *SidecarMigration, c
 
 // Lists a whole move's repos again before its log is handed over: one made since the proposal joins it, one gone
 // leaves it, and each's rights are read afresh, after this device joined the admins of its own member's and of each
-// the person answered with take. One it does not administer is a clash that waits for its answer before anything moves, since a log handed over
-// leaves no way to grant the right in the source.
+// the person answered with take. That comes before the review, since only an admin may list what the review counts. One
+// it does not administer is a clash that waits for its answer before anything moves, since a log handed over leaves no
+// way to grant the right in the source.
 func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 	migration := self.migration
 	if migration.LogHandedOver {
@@ -233,8 +234,8 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 }
 
 // Has this device join the admins of each listed repo of its own member's and of each the person answered with take,
-// and what the source's log refused, by repo; nil where none was due. A statement whose answer was lost is asked for again by the next run, which
-// finds the right standing or files it once more.
+// but for one left out of the move. Answers what the source's log refused, by repo; nil where none was due. A statement
+// whose answer was lost is asked for again by the next run, which finds the right standing or files it once more.
 func (self *storageMigrationRun) administerWholeRepos(ctx context.Context, listed []*SidecarMigrationRepo) (map[Id]error, error) {
 	var refused map[Id]error
 	for _, repo := range listed {

@@ -336,6 +336,34 @@ func defaultCheckSettings() *checkSettings {
 			},
 		},
 		realTimeWaitExceptions: map[string]testRuleException{
+			"cli/cmd_enclave_change_test.go time.AfterFunc": {
+				since: "2026-12-23",
+				why:   "the person approves once urSettings.CallTimeout has run out, a context's deadline on a real socket that no clock of a test moves; the approval's firing proves nothing, the act's own end does",
+			},
+			"cli/cmd_enclave_egress_test.go time.AfterFunc": {
+				since: "2026-12-23",
+				why:   "as cmd_enclave_change_test.go: an approval that comes after urSettings.CallTimeout",
+			},
+			"cli/cmd_enclave_launch_test.go time.After": {
+				since: "2026-12-23",
+				why:   "as cmd_enclave_change_test.go: an instance whose boot outlasts urSettings.CallTimeout",
+			},
+			"cli/cmd_enclave_release_test.go time.AfterFunc": {
+				since: "2026-12-23",
+				why:   "as cmd_enclave_change_test.go: an approval that comes after urSettings.CallTimeout",
+			},
+			"cli/cmd_evs_repo_test.go time.After": {
+				since: "2026-12-23",
+				why:   "the daemon answers once urSettings.CallTimeout has run out, a context's deadline on a real socket that no clock of a test moves; the answer's delay proves nothing, the caller's own end does",
+			},
+			"cli/cmd_git_test.go time.After": {
+				since: "2026-12-23",
+				why:   "as cmd_evs_repo_test.go: a push that outlasts urSettings.CallTimeout",
+			},
+			"cli/cmd_import_change_test.go time.After": {
+				since: "2026-12-23",
+				why:   "as cmd_evs_repo_test.go: a removal that outlasts urSettings.CallTimeout",
+			},
 			"evs_heap_probe_test.go time.After": {
 				since: "2026-12-02",
 				why:   "the heap probe waits a millisecond of real time between two stopped-world collections, so the call it measures runs between its samples; the firing only takes the next sample and proves nothing",
@@ -343,6 +371,10 @@ func defaultCheckSettings() *checkSettings {
 			"sidecartest/localstack/stack_test.go time.Sleep": {
 				since: "2026-11-09",
 				why:   "redissuite on §22.4's local stack waits out a real Redis's own TTLs, whose clock no test can move",
+			},
+			"sidecartest/fault/fs145_app_test.go time.After": {
+				since: "2026-12-23",
+				why:   "FS-145's app asks its daemon again each fs145ClientPoll, as the apps do over a create they follow; its firing only takes the next look and is no proof",
 			},
 			"socket_stream_fake_test.go time.NewTimer": {
 				since: "2026-11-09",
@@ -358,6 +390,10 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-11-09",
 				why:   "a path into mmm's ur.io checkout, a directory name and no host",
 			},
+			"bridge_file_test.go 128.0.0.0": {
+				since: "2026-12-23",
+				why:   "the upper half of the IPv4 space, a /1 the wideness rule refuses, as device/bridge_table_test.go's; no host",
+			},
 			"check/fixture_test.go mozilla.org": {
 				since: "2026-11-09",
 				why:   "the MPL's own notice, which names its URL, in a fixture license",
@@ -369,6 +405,10 @@ func defaultCheckSettings() *checkSettings {
 			"check/planted_hygiene_test.go pkg.go.dev": {
 				since: "2026-11-09",
 				why:   "a vulnerability report's link as govulncheck prints it, planted",
+			},
+			"cli/cmd_compute_sign_in_test.go checkout.stripe.com": {
+				since: "2026-12-23",
+				why:   "ur opens a checkout only on ComputeClientSettings.CheckoutHosts, Stripe's own host, which nothing here dials",
 			},
 			"cli/cmd_keys_ssh_test.go openssh.com": {
 				since: "2026-12-14",
@@ -494,9 +534,13 @@ func defaultCheckSettings() *checkSettings {
 				since: "2026-12-19",
 				why:   "§43.6 resolves owner/repo to GitHub. The §43.16 comparison fixture accepts only that source and its two pinned commits.",
 			},
-			"program_import_featured_get_test.go github.com": {
-				since: "2026-12-19",
-				why:   "The §43.14 import notice identifies the GitHub URL resolved from the §43.6 shorthand.",
+			"program_import_change_test.go registry.npmjs.org": {
+				since: "2026-12-23",
+				why:   "§43.6's import adds the npm channel's own registry to the hosts a setup may open; the test reads that row and dials nothing",
+			},
+			"program_import_delist_test.go github.com": {
+				since: "2026-12-23",
+				why:   "§43.6's shorthand owner/repo and its GitHub URL name one source, and a delisting covers both spellings",
 			},
 			"program_import_featured_get_test.go registry.npmjs.org": {
 				since: "2026-12-19",
@@ -533,6 +577,14 @@ func defaultCheckSettings() *checkSettings {
 			"program_import_public_test.go gitlab.com": {
 				since: "2026-12-19",
 				why:   "§43.6 accepts GitLab pages. Its archive stays on GitLab and names the pinned commit in both directory and filename.",
+			},
+			"program_import_words_test.go github.com": {
+				since: "2026-12-23",
+				why:   "§43.6 resolves owner/repo to its GitHub URL, which the review of a renamed import shows",
+			},
+			"program_import_words_test.go www.apache.org": {
+				since: "2026-12-23",
+				why:   "the Apache-2.0 licence's own text, which names its URL, as the import reads it",
 			},
 			"record_presence_attest_test.go ur.io": {
 				since: "2026-11-09",

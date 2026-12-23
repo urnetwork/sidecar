@@ -86,7 +86,8 @@ func (self *programTemplateSandbox) exec(ctx context.Context, command *programTe
 	}
 	timeout := self.settings.TemplateInstallTimeout
 	if deadline, ok := ctx.Deadline(); ok {
-		timeout = time.Until(deadline)
+		// a context's deadline is the machine's own time
+		timeout = deadline.Sub(RealClock{}.Now())
 	}
 	env := []string{"PATH=" + path.Join(self.root, "bin") + ":" + self.searchPath, "HOME=" + path.Join(self.root, "home"), "TMPDIR=" + path.Join(self.root, "tmp")}
 	for _, name := range slices.Sorted(maps.Keys(command.env)) {

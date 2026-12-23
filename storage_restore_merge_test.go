@@ -116,7 +116,10 @@ func TestAnExportComesInBesideTheNetworksStore(t *testing.T) {
 // a second time. The device that holds the network's store keeps it open beside.
 func TestAnImportedStoreBecomesItsMovesSource(t *testing.T) {
 	for _, holds := range []bool{false, true} {
-		t.Run(fmt.Sprintf("holder=%t", holds), func(t *testing.T) { testImportedStoreIsItsMovesSource(t, holds) })
+		func() {
+			defer nameTestCase(t, fmt.Sprintf("holder=%t", holds))()
+			testImportedStoreIsItsMovesSource(t, holds)
+		}()
 	}
 }
 

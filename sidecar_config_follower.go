@@ -636,6 +636,16 @@ func (self *SidecarConfigFollower) AclLocal() *AclLocalPolicy {
 	return local
 }
 
+// Closed once AclLocal answers another policy, nil before the follower stands.
+func (self *SidecarConfigFollower) AclLocalChanged() <-chan struct{} {
+	aclFollower := self.AclFollower()
+	if aclFollower == nil {
+		return nil
+	}
+	_, changed := aclFollower.Local()
+	return changed
+}
+
 // The acl follower over the client, nil before the follower stands.
 func (self *SidecarConfigFollower) AclFollower() *AclFollower {
 	self.stateLock.Lock()

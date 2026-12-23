@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -42,6 +43,12 @@ func (self *testUrComputeTermsStand) methods() []*sidecar.DaemonMethod {
 				self.params = append(self.params, append(json.RawMessage{}, call.Params...))
 				return self.replies[name], nil
 			},
+		})
+	}
+	if tiers, ok := self.replies[sidecar.DaemonMethodComputeTiers]; ok {
+		methods = append(methods, &sidecar.DaemonMethod{
+			Name:    sidecar.DaemonMethodComputeTiers,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) { return tiers, nil },
 		})
 	}
 	return urComputeTermsGuardMethods(methods)
@@ -212,5 +219,108 @@ func TestTermsRefusedUnderAHarness(t *testing.T) {
 	// reading the terms under a harness is any member device's to do
 	if code := cli.main(context.Background(), []string{"ur", "compute", "terms"}); code != urExitOk {
 		t.Errorf("reading the terms under a harness: %s", output.stderr.String())
+	}
+}
+
+// A stand whose network's log is on its own devices: api refuses its device the terms and the acceptance.
+func newTestUrComputeTermsOwnerStand(networkId sidecar.Id, ownerSignIn bool) *testUrComputeTermsStand {
+	return &testUrComputeTermsStand{replies: map[string]any{
+		sidecar.DaemonMethodComputeTiers:       &sidecar.ComputeTiers{NetworkId: &networkId, OwnerSignIn: ownerSignIn},
+		sidecar.DaemonMethodComputeTerms:       &sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: "credential_refused"}},
+		sidecar.DaemonMethodComputeTermsAccept: &sidecar.DaemonComputeRefusalReply{Refusal: &sidecar.DaemonComputeRefusal{Code: "role_required"}},
+	}}
+}
+
+// api's answer for version 3 of the clause, accepted by memberId or by nobody.
+func testUrComputeTermsBody(memberId *sidecar.Id) string {
+	accepted := ""
+	if memberId != nil {
+		accepted = `{"clause":"web_search","version":3,"member_id":"` + memberId.String() + `","accept_time_ms":1796000000000}`
+	}
+	return `{"terms_version":1,"web_search_clause":{"version":3,"text":"Synthetic clause."},"accepted":[` + accepted + `],"may_accept":true}`
+}
+
+// Where api cannot tell the device for its owner's (DESIGN-COMPUTE §14.3, D-CACL-9), the terms are read with the
+// person's own sign-in, and the clause is accepted with another once its text was answered yes: each one command that
+// names the network and what it does. The daemon is asked for no acceptance.
+func TestTermsReadAndAcceptedWithTheOwnersSignIn(t *testing.T) {
+	networkId, memberId := sidecar.NewId(), sidecar.NewId()
+	id := networkId.String()
+	installTestUrComputeSignIn(t, false)
+	reads := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return testUrComputeTermsBody(nil) })
+	acts := installTestUrComputeAct(t, func(command *sidecar.AdminCommand) (string, error) { return testUrComputeTermsBody(&memberId), nil })
+
+	stand := newTestUrComputeTermsOwnerStand(networkId, true)
+	cli, output, _ := testUrComputeTermsCli(t, stand, nil)
+	if code := cli.main(t.Context(), []string{"ur", "compute", "terms", "--json"}); code != urExitOk {
+		t.Fatalf("ur compute terms: exit %d: %s", code, output.stderr.String())
+	}
+	if text := output.stdout.String(); !strings.Contains(text, `"may_accept": true`) || strings.Contains(text, "sign-in") {
+		t.Errorf("ur compute terms --json printed:\n%s", text)
+	}
+	stand = newTestUrComputeTermsOwnerStand(networkId, true)
+	cli, output, tty := testUrComputeTermsCli(t, stand, []string{"yes"})
+	if code := cli.main(t.Context(), []string{"ur", "compute", "terms", "accept", "--device"}); code != urExitOk {
+		t.Fatalf("ur compute terms accept: exit %d: %s", code, output.stderr.String())
+	}
+	if len(*reads) != 2 || len(*acts) != 1 {
+		t.Fatalf("asked for %d reads and %d acceptances", len(*reads), len(*acts))
+	}
+	for i, read := range *reads {
+		if read.command.Method != "GET" || read.command.Path != "/compute/terms" || string(read.command.Body) != `{"network":"`+id+`"}` || read.device != (i == 1) {
+			t.Errorf("the terms were read by %s %s %s, device %v", read.command.Method, read.command.Path, read.command.Body, read.device)
+		}
+	}
+	act := (*acts)[0]
+	if act.command.Method != "POST" || act.command.Path != "/compute/terms" ||
+		string(act.command.Body) != `{"clause":"web_search","network":"`+id+`","version":"3"}` || !act.device || len(act.beside) != 0 {
+		t.Errorf("accepted by %s %s %s, device %v", act.command.Method, act.command.Path, act.command.Body, act.device)
+	}
+	if calls, _, _ := stand.recorded(); slices.Contains(calls, sidecar.DaemonMethodComputeTermsAccept) {
+		t.Errorf("the daemon was asked too: %v", calls)
+	}
+	if !strings.Contains(tty.written.String(), "Synthetic clause.") || !strings.Contains(output.stdout.String(), "accepted    web_search version 3, by member "+memberId.String()) {
+		t.Errorf("the terminal showed %q, and ur printed %q", tty.written.String(), output.stdout.String())
+	}
+}
+
+// Nothing is read or accepted with a sign-in under a harness process or on a network whose log api holds, where the
+// refusal stands; nothing is accepted without a yes; and a refused or lost acceptance says so.
+func TestTermsRefusedWithTheOwnersSignIn(t *testing.T) {
+	networkId := sidecar.NewId()
+	var answered error
+	reads := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string { return testUrComputeTermsBody(nil) })
+	acts := installTestUrComputeAct(t, func(command *sidecar.AdminCommand) (string, error) { return testUrComputeTermsBody(nil), answered })
+	for _, c := range []struct {
+		name         string
+		underHarness bool
+		hosted       bool
+		lines        []string
+		answered     error
+		says         string
+		readCount    int
+		actCount     int
+	}{
+		{name: "a harness", underHarness: true, lines: []string{"yes"}, says: "refused: credential_refused"},
+		{name: "a log api holds", hosted: true, lines: []string{"yes"}, says: "refused: credential_refused"},
+		{name: "a no", lines: []string{"no"}, says: "nothing was recorded", readCount: 1},
+		{name: "no terminal", says: errUrNoTty.Error(), readCount: 1},
+		{name: "a changed clause", lines: []string{"yes"}, answered: &urcliHttpError{Status: 409, Code: "terms_changed"},
+			says: "the clause changed since it was shown", readCount: 1, actCount: 1},
+		{name: "a lost answer", lines: []string{"yes"}, answered: fmt.Errorf("lost: %w", &urcliHttpError{Status: 503}),
+			says: "look at `ur compute terms` before you run it again", readCount: 1, actCount: 1},
+		{name: "an answer with no acceptance", lines: []string{"yes"}, says: "no acceptance of the version sent", readCount: 1, actCount: 1},
+	} {
+		installTestUrComputeSignIn(t, c.underHarness)
+		answered = c.answered
+		*reads, *acts = nil, nil
+		cli, output, _ := testUrComputeTermsCli(t, newTestUrComputeTermsOwnerStand(networkId, !c.hosted), c.lines)
+		code := cli.main(t.Context(), []string{"ur", "compute", "terms", "accept"})
+		if code == urExitOk || !strings.Contains(output.stderr.String(), c.says) || strings.Contains(output.stdout.String(), "accepted ") {
+			t.Errorf("%s: exit %d, %q and %q", c.name, code, output.stderr.String(), output.stdout.String())
+		}
+		if len(*reads) != c.readCount || len(*acts) != c.actCount {
+			t.Errorf("%s: %d reads and %d acceptances", c.name, len(*reads), len(*acts))
+		}
 	}
 }

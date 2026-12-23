@@ -10,6 +10,10 @@
 //	                            process among its ancestors, as compute.redeem; without a terminal nothing is asked or
 //	                            accepted
 //
+// On Community, and on a Pro network whose log is on its own devices, api cannot tell the device for its owner's, so the
+// read and the acceptance each take the owner's own sign-in, allowed for that one command in the browser, or with --device
+// on another one (cmd_compute_sign_in.go); the question on /dev/tty comes between them.
+//
 // A refusal prints its code and its fix. The clause's text reaches the terminal line by line through
 // HarnessSanitizeLine, so no byte of it acts on the terminal.
 
@@ -31,8 +35,8 @@ import (
 var errUrComputeTermsUnderHarness = errors.New("the web search clause is accepted by a person, never under a harness process (§21.9)")
 
 func init() {
-	registerUrComputeSubcommand(&urComputeSubcommand{words: []string{"terms"}, usage: "  ur compute terms [--json] [--network=<net>]", run: runUrComputeTerms})
-	registerUrComputeSubcommand(&urComputeSubcommand{words: []string{"terms", "accept"}, usage: "  ur compute terms accept [--network=<net>]", run: runUrComputeTermsAccept})
+	registerUrComputeSubcommand(&urComputeSubcommand{words: []string{"terms"}, usage: "  ur compute terms [--json] [--device] [--network=<net>]", run: runUrComputeTerms})
+	registerUrComputeSubcommand(&urComputeSubcommand{words: []string{"terms", "accept"}, usage: "  ur compute terms accept [--device] [--network=<net>]", run: runUrComputeTermsAccept})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urComputeTermsMethods)
 }
 
@@ -79,10 +83,11 @@ func urComputeTermsRefusalFix(code string) string {
 	return urComputeRefusalFix(code)
 }
 
-// err as the terms commands print it: a refusal's code with the terms' own fix.
+// err as the terms commands print it: a refusal's code with the terms' own fix. A refusal that comes with more beside it
+// stays as it is.
 func urComputeTermsError(err error) error {
-	var refusal *urComputeRefusalError
-	if !errors.As(err, &refusal) {
+	refusal, ok := err.(*urComputeRefusalError)
+	if !ok {
 		return err
 	}
 	text := "refused: " + refusal.code
@@ -95,13 +100,30 @@ func urComputeTermsError(err error) error {
 	return errors.New(text)
 }
 
-// The terms, read through the daemon.
-func urComputeTermsOf(ctx context.Context, cli *urCli, network string) (*sidecar.ComputeTerms, error) {
-	terms := &sidecar.ComputeTerms{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTerms, &sidecar.DaemonComputeParams{Network: network}, false, terms); err != nil {
-		return nil, urComputeTermsError(err)
+// The terms, read through the daemon, or where api cannot tell the device with the person's own sign-in, and then the
+// network whose acceptance takes it too.
+func urComputeTermsOf(ctx context.Context, cli *urCli, options docopt.Opts) (terms *sidecar.ComputeTerms, signInNetworkId *sidecar.Id, err error) {
+	terms = &sidecar.ComputeTerms{}
+	params := &sidecar.DaemonComputeParams{Network: urOptionString(options, "--network")}
+	refused := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTerms, params, false, terms)
+	if refused == nil {
+		return terms, nil, nil
 	}
-	return terms, nil
+	if signInNetworkId, err = urComputeSignInNetwork(ctx, cli, options, refused); err != nil {
+		return nil, nil, urComputeTermsError(err)
+	}
+	command, err := sidecar.ComputeTermsCommand(*signInNetworkId)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err := urComputeReadSignedIn(ctx, cli, options, command)
+	if err != nil {
+		return nil, nil, err
+	}
+	if terms, err = sidecar.ReadComputeTerms(body); err != nil {
+		return nil, nil, err
+	}
+	return terms, signInNetworkId, nil
 }
 
 // Prints terms: the compute terms' version, each acceptance, and the web search clause's state.
@@ -132,7 +154,7 @@ func printUrComputeTerms(cli *urCli, terms *sidecar.ComputeTerms) {
 
 // The compute terms and the web search clause's state.
 func runUrComputeTerms(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	terms, err := urComputeTermsOf(ctx, cli, urOptionString(options, "--network"))
+	terms, _, err := urComputeTermsOf(ctx, cli, options)
 	if err != nil {
 		return err
 	}
@@ -146,8 +168,7 @@ func runUrComputeTerms(ctx context.Context, cli *urCli, options docopt.Opts) err
 // The web search clause's whole text and the person's answer on /dev/tty, then the Confirm method for the version
 // shown: see the file header.
 func runUrComputeTermsAccept(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	network := urOptionString(options, "--network")
-	terms, err := urComputeTermsOf(ctx, cli, network)
+	terms, signInNetworkId, err := urComputeTermsOf(ctx, cli, options)
 	if err != nil {
 		return err
 	}
@@ -180,8 +201,13 @@ func runUrComputeTermsAccept(ctx context.Context, cli *urCli, options docopt.Opt
 		return errors.New("not accepted: nothing was recorded")
 	}
 	accepted := &sidecar.ComputeTerms{}
-	params := &sidecar.DaemonComputeTermsAcceptParams{Network: network, Version: clause.Version}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTermsAccept, params, true, accepted); err != nil {
+	if signInNetworkId == nil {
+		params := &sidecar.DaemonComputeTermsAcceptParams{Network: urOptionString(options, "--network"), Version: clause.Version}
+		err = callUrCompute(ctx, cli, sidecar.DaemonMethodComputeTermsAccept, params, true, accepted)
+	} else {
+		accepted, err = urComputeAcceptTermsSignedIn(ctx, cli, options, *signInNetworkId, clause.Version)
+	}
+	if err != nil {
 		return urComputeTermsError(err)
 	}
 	if acceptance := accepted.AcceptedClause(sidecar.ComputeTermsClauseWebSearch); acceptance != nil {
@@ -189,4 +215,17 @@ func runUrComputeTermsAccept(ctx context.Context, cli *urCli, options docopt.Opt
 			acceptance.AcceptTime.UTC().Format(time.RFC3339))
 	}
 	return nil
+}
+
+// The web search clause accepted at version for networkId with the person's own sign-in, and the terms after it.
+func urComputeAcceptTermsSignedIn(ctx context.Context, cli *urCli, options docopt.Opts, networkId sidecar.Id, version int64) (*sidecar.ComputeTerms, error) {
+	command, err := sidecar.ComputeAcceptTermsCommand(networkId, version)
+	if err != nil {
+		return nil, err
+	}
+	body, err := urComputeActSignedIn(ctx, cli, options, command, nil)
+	if err != nil {
+		return nil, err
+	}
+	return sidecar.ReadComputeAcceptedTerms(body, version)
 }

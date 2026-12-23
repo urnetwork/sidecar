@@ -223,21 +223,25 @@ func (self *Sidecar) InstallSshRoster(dial, dialEnclave SshDeviceDial, watch fun
 			ask = func() bool {
 				probe, cancel := context.WithTimeout(ctx, settings.EvidenceTimeout)
 				defer cancel()
+				kind := "device"
+				var err error
 				if target.EnclaveId != (Id{}) {
-					_, err := self.openSshEnclaveHarness(probe, target, Id{}, origin, true, dialEnclave)
-					return err == nil && target.currentScope()
-				}
-				local, conn, err := self.dialDeviceRoster(probe, target, dial)
-				if err == nil {
-					_, err = local.openDeviceChannel(probe, conn, target.DeviceId, Id{}, self.SignHarnessAttachOrigin, origin, true)
+					kind = "enclave"
+					_, err = self.openSshEnclaveHarness(probe, target, Id{}, origin, true, dialEnclave)
+				} else {
+					var local *sshDeviceIdentity
+					var conn net.Conn
+					if local, conn, err = self.dialDeviceRoster(probe, target, dial); err == nil {
+						_, err = local.openDeviceChannel(probe, conn, target.DeviceId, Id{}, self.SignHarnessAttachOrigin, origin, true)
+					}
 				}
 				cause := ""
 				if err != nil {
 					cause = err.Error()
 				}
-				// the list itself says only that the device does not answer; the cause may quote the other end
-				if probes.newCause(target.DeviceId, cause) && ctx.Err() == nil && self.log != nil {
-					self.log.Infof("[ssh]device %s does not answer: %q", target.DeviceId, cause)
+				// the list itself says only that it does not answer; the cause may quote the other end
+				if probes.newCause(target.writer, cause) && ctx.Err() == nil && self.log != nil {
+					self.log.Infof("[ssh]%s %s does not answer: %q", kind, target.writer, cause)
 				}
 				return err == nil && target.currentScope()
 			}

@@ -287,8 +287,8 @@ func storageHeldMigrate(ctx context.Context, driver *StorageMigrateDriver, holde
 	return storageHeldAnswer(holderId, migration, err)
 }
 
-// A clash answer for a migration the holder's records hold: a detected clash by its id, or one a repo's run raised by
-// its repo's id in the migration named. Nil, with no error, where no migration of the holder's holds it.
+// A clash answer for a migration the holder's records hold: a detected clash by its id, or by its repo's id in the
+// migration named one a repo's run raised, or a repo left out while the review waits. Nil, with no error, where no migration of the holder's holds it.
 func (self *StorageMigrationJobs) heldClash(ctx context.Context, running *Sidecar, migrationId *Id, clashId Id, choice SidecarMigrationResolution, origin SidecarActOrigin) (*StorageMigrationJobState, error) {
 	raised := false
 	driver, holderId, held, err := self.heldMigration(ctx, running, func(candidate *SidecarMigration) bool {
@@ -298,9 +298,10 @@ func (self *StorageMigrationJobs) heldClash(ctx context.Context, running *Sideca
 		if candidate.clash(clashId) != nil {
 			return true
 		}
-		raised = migrationId != nil && slices.ContainsFunc(candidate.Clashes, func(clash *SidecarMigrationClash) bool {
-			return clash.ClashId == nil && clash.RepoId == clashId
-		})
+		raised = migrationId != nil && (candidate.awaitsReview() && candidate.repo(clashId) != nil ||
+			slices.ContainsFunc(candidate.Clashes, func(clash *SidecarMigrationClash) bool {
+				return clash.ClashId == nil && clash.RepoId == clashId
+			}))
 		return raised
 	})
 	if err != nil || held == nil {
@@ -524,6 +525,14 @@ func (self *StorageMigrationJobs) answerClash(ctx context.Context, running *Side
 			if raised.ClashId == nil && raised.RepoId == clashId {
 				migration, clash = candidate, raised
 			}
+		}
+		if clash == nil && candidate.awaitsReview() && candidate.repo(clashId) != nil {
+			// a repo left out before the move starts, or taken in again: recorded, and nothing runs
+			if self.state(running, candidate).Running {
+				return nil, storageJobRefused(StorageRefusalRefused, ErrStorageMigrationRunning.Error())
+			}
+			picked, err := engine.Resolve(ctx, candidate.MigrationId, clashId, choice, origin)
+			return self.answer(running, picked, err)
 		}
 	}
 	if clash == nil {

@@ -35,7 +35,8 @@ func TestRegisterWaitsForAnAgentsRepoInTheMaking(t *testing.T) {
 		sameDevice bool
 		never      bool
 	}{{name: "this device's", sameDevice: true}, {name: "another device's"}, {name: "one that never forms", never: true}} {
-		t.Run(c.name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, c.name)()
 			synctest.Test(t, func(t *testing.T) {
 				world := newTestAgentCardsWorld(t)
 				world.timers = newHarnessTestClock()
@@ -117,6 +118,6 @@ func TestRegisterWaitsForAnAgentsRepoInTheMaking(t *testing.T) {
 					t.Fatalf("%d agents repos made, and the second registration is %+v", agentsRepoCount, ended.registration)
 				}
 			})
-		})
+		}()
 	}
 }

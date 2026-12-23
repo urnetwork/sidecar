@@ -390,7 +390,8 @@ func TestProgramTemplateFirstRunStopsWithItsSchedule(t *testing.T) {
 			return err
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, name)()
 			run := newTemplateFirstRun(t)
 			checked := false
 			run.host.opened = func(ctx context.Context) {
@@ -409,6 +410,6 @@ func TestProgramTemplateFirstRunStopsWithItsSchedule(t *testing.T) {
 			if !checked {
 				t.Fatal("the install never started")
 			}
-		})
+		}()
 	}
 }

@@ -11,6 +11,7 @@ package sidecar
 // directory. Synthetic values only.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -439,6 +440,56 @@ func TestStorageComponentKeepsItsStoreFromAnUpgradeUntilItsMove(t *testing.T) {
 	}
 }
 
+// A move another device drives ends on the store it came through: its last step closes that store, whose close waits for
+// the route's jobs, and it does not wait for itself.
+func TestStorageComponentClosesTheStoreAMoveWasDrivenThrough(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "nas", true })
+	component := newTestStorageComponent(t, sidecar, false)
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if component.Service() == nil {
+		t.Fatal("the store did not open")
+	}
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	route := newStorageMigrateDriverRoute(sidecar)
+	component.stateLock.Lock()
+	mounted := component.closeDriver
+	component.closeDriver = route.close
+	component.stateLock.Unlock()
+	mounted()
+
+	// another job of the route is waited for
+	stopped := make(chan struct{})
+	route.job(func(ctx context.Context) {
+		<-ctx.Done()
+		close(stopped)
+	})
+	switched := make(chan error, 1)
+	route.job(func(ctx context.Context) {
+		switched <- sidecar.switchWholeStore(ctx, StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: bytes.Repeat([]byte{0x28}, 32)})
+	})
+	select {
+	case err := <-switched:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the move waits for the store's close, and the close for the move")
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Error("the store closed under a job that had not stopped")
+	}
+	if _, inUse := sidecar.StorageStoreRefs(); component.Service() != nil || !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
+		t.Errorf("after the move the store is open or in use: %+v", inUse)
+	}
+}
+
 // The network store's holder starts again, and api's limits come before the join's first pass and before the holder's
 // config is read: the device stays the network store's holder, and the store its clients use stays open.
 func TestStorageComponentKeepsTheNetworkStoreOverItsFirstLimitsAnswer(t *testing.T) {
@@ -698,20 +749,13 @@ func TestStorageComponentCountsAnAppsIsland(t *testing.T) {
 	if service == nil {
 		t.Fatal("the app's island did not open")
 	}
-	deadline := time.Now().Add(sidecarTestTimeout)
-	for {
+	awaitTestState(t, "the count of the app's island's files", func() bool {
 		status, err := service.Status()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if status.StoreCounted {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the app's island never counts its files: %+v", status)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return status.StoreCounted
+	})
 }
 
 // The jobs stop with the app role's generation when the app leaves the foreground and go on with the next one.
@@ -722,19 +766,11 @@ func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 	component := &storageComponent{sidecar: local, appHost: true, service: &StorageService{tasks: tasks}}
 	awaitInUse := func(want bool, when string) {
 		t.Helper()
-		deadline := time.Now().Add(sidecarTestTimeout)
-		for {
+		awaitTestState(t, fmt.Sprintf("%s the jobs may run: %t", when, want), func() bool {
 			tasks.stateLock.Lock()
-			inUse := tasks.inUse
-			tasks.stateLock.Unlock()
-			if inUse == want {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s the jobs may run: %t", when, inUse)
-			}
-			time.Sleep(time.Millisecond)
-		}
+			defer tasks.stateLock.Unlock()
+			return tasks.inUse == want
+		})
 	}
 	generationCtx, endGeneration := context.WithCancel(t.Context())
 	defer endGeneration()
@@ -749,13 +785,7 @@ func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
 	awaitInUse(false, "with the app in the background past its grace")
 
 	local.SetForeground(true)
-	deadline := time.Now().Add(sidecarTestTimeout)
-	for local.ForegroundPaused() {
-		if time.Now().After(deadline) {
-			t.Fatal("the app came back and stays paused")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	awaitTestState(t, "the end of the pause, with the app back", func() bool { return !local.ForegroundPaused() })
 	nextCtx, endNext := context.WithCancel(t.Context())
 	defer endNext()
 	if err := component.Attach(&SidecarEnv{Ctx: nextCtx, SidecarApi: local.sidecarApi}); err != nil {

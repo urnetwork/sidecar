@@ -703,6 +703,99 @@ func TestPathEpochFoldsEveryUnfoldedVersionOfAnIdleRef(t *testing.T) {
 	}
 }
 
+// A PATH_EPOCH whose folds the budget refuses doesn't only ask again: its process folds the ref's versions off the reply
+// path, queued in the budget, where the governor sees the demand it funds. A retry meanwhile asks for no write of its
+// own, and one after it finds nothing left to fold, whatever the budget has.
+func TestAPathEpochsFoldTheBudgetRefusesIsFinishedOffTheReplyPath(t *testing.T) {
+	world := newEvsWorld(t)
+	files := []sidecar.EvsTokenPath{worldPath("a"), worldPath("b"), worldPath("c")}
+	for version := uint64(1); version <= 10; version += 1 {
+		world.push(world.nextWrite(files[version%3]))
+	}
+	foldAll := func() error {
+		readAt := world.clock.Now()
+		_, err := world.folder.FoldAll(world.ctx, world.foldCluster, world.repoId, world.refId, world.head, readAt, readAt.Add(5*time.Second))
+		return err
+	}
+	budget := newGatedBudget(world.host.Budget)
+	world.folder.budget = budget
+	_, finished := world.folder.BackgroundFolds()
+	if err := foldAll(); !errors.Is(err, ErrEvsFoldDeferred) {
+		t.Fatalf("a fold with no budget: %v", err)
+	}
+	awaitClosed(t, budget.waiting, "the epoch's fold in P2's queue")
+	tries := budget.tries()
+	if err := foldAll(); !errors.Is(err, ErrEvsFoldDeferred) || budget.tries() != tries {
+		t.Fatalf("a retry beside the fold off the reply path: %v, %d writes asked for", err, budget.tries()-tries)
+	}
+	budget.open()
+	awaitClosed(t, finished, "the epoch's fold off the reply path")
+	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 10 {
+		t.Fatalf("the epoch's commit would carry %d", horizon)
+	}
+	world.folder.budget = newGatedBudget(world.host.Budget)
+	if err := foldAll(); err != nil {
+		t.Fatalf("the retry after it: %v", err)
+	}
+	world.folder.budget = world.host.Budget
+	world.raiseHorizon()
+	for _, path := range files {
+		world.requireNewest(path)
+	}
+}
+
+// A fold off the reply path queues for one entry at a time and tells the budget of all it has left: with the budget
+// spent, the governor then funds the lot as its credit allows, where it would fund one entry an interval, and a version
+// that changed a folder's every file would keep a PATH_EPOCH waiting for minutes (IMP-5).
+func TestAFoldOffTheReplyPathIsFundedForEveryEntryItHasLeft(t *testing.T) {
+	const pathCount = 40
+	world, budget := newEvsWorld(t), newBudgetFixture(t)
+	changes := []*worldChange{}
+	for index := range pathCount {
+		changes = append(changes, world.nextWrite(worldPath(fmt.Sprintf("f%d", index))))
+	}
+	world.push(changes...)
+	budget.warm(1)
+	budget.setPools(&WriteBudgetShare{})
+	world.folder.budget = budget.client
+	_, finished := world.folder.BackgroundFolds()
+	readAt := world.clock.Now()
+	if _, err := world.folder.FoldAll(world.ctx, world.foldCluster, world.repoId, world.refId, world.head, readAt, readAt.Add(5*time.Second)); !errors.Is(err, ErrEvsFoldDeferred) {
+		t.Fatalf("a fold with a spent budget: %v", err)
+	}
+	budget.awaitWaits(1)
+	price, err := world.folder.priceTable.Price(WriteOperation{Kind: WriteOperationOverwrite, Count: pathCount})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := budget.report()
+	if declared := report.FundedBacklogByteCounts[sidecar.WriteP2RankPageOutFold]; declared != price {
+		t.Fatalf("the fold waits with %d bytes declared for %d entries, want %d", declared, pathCount, price)
+	}
+	intervals := 0
+	for ended := false; !ended; {
+		if intervals += 1; pathCount/4 < intervals {
+			t.Fatalf("%d entries are not folded after %d intervals", pathCount, intervals-1)
+		}
+		budget.interval(0)
+		// the interval's share is spent once the fold waits again or has ended
+		select {
+		case <-finished:
+			ended = true
+		case <-budget.waits:
+			budget.waitSeen += 1
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+	}
+	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 1 {
+		t.Errorf("the fold ended at version %d", horizon)
+	}
+	if declared := budget.report().FundedBacklogByteCounts[sidecar.WriteP2RankPageOutFold]; declared != 0 {
+		t.Errorf("the ended fold still declares %d bytes", declared)
+	}
+}
+
 // FS-58: a directory changed in every version across a page-out keeps its whole listing, its folded table and the
 // window's deltas together.
 func TestADirectoryChangedInEveryVersionAcrossAPageOutKeepsItsWholeListing(t *testing.T) {

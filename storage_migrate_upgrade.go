@@ -269,12 +269,14 @@ func (self *Sidecar) hostedConfigServed(ctx context.Context, signedGenesis []byt
 	if err != nil {
 		return false, err
 	}
-	client, err := self.storageMigrationClient(ctx, StorageStoreRef{Mode: StorageModeHosted})
-	if err != nil {
+	handle := self.StoreHandle(StorageStoreRef{Mode: StorageModeHosted})
+	if err := handle.Err(); err != nil {
 		return false, err
 	}
-	defer client.Close()
-	err = client.http.callMessage(ctx, &evsCall{
+	// calls of its own: an app that starts with no log kept has no evs client before a store that answers gives it one
+	calls := &evsHttp{settings: self.settings.Evs, clock: self.clock}
+	calls.setEndpoint(handle.Evs())
+	err = calls.callMessage(ctx, &evsCall{
 		route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId) + "/refs",
 		repoId: repoId, role: evsScopeRead, retry: true,
 	}, &protocol.EvsRefsReply{})

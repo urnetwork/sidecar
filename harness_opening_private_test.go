@@ -108,7 +108,8 @@ func TestHarnessOpeningKeepsPrivateReads(t *testing.T) {
 		{name: "diary, then a command", first: diary, then: shell, private: true},
 		{name: "a command, then the diary", first: shell, then: diary, commanded: true},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, test.name)()
 			router, container, agent := newTestHarnessOpening(t)
 			run := agent.Run()
 			var opening []RunTaintReason
@@ -136,7 +137,7 @@ func TestHarnessOpeningKeepsPrivateReads(t *testing.T) {
 			if err != nil || commanded != test.commanded || (marks&HarnessMarkPrivate != 0) != test.private {
 				t.Errorf("the container ran the agent's command: %t, the run is private: %t, %v", commanded, marks&HarnessMarkPrivate != 0, err)
 			}
-		})
+		}()
 	}
 }
 
