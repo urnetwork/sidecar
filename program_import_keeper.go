@@ -18,6 +18,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -28,13 +29,15 @@ const programImportKeeperComponent = "program-import-keeper"
 type ProgramImportKeeperSettings struct {
 	// The pause between two passes over this device's imports, so an idle stop comes at most this much late.
 	CheckInterval time.Duration
+	// The pause while an import's enclave starts, so it gets its snapshot back as soon as it can take it.
+	WakingInterval time.Duration
 	// The most one import's checks take beside a restore, which has a bound of its own.
 	CheckTimeout time.Duration
 }
 
 // The defaults: a minute, small beside the least idle stop, five.
 func DefaultProgramImportKeeperSettings() *ProgramImportKeeperSettings {
-	return &ProgramImportKeeperSettings{CheckInterval: time.Minute, CheckTimeout: time.Minute}
+	return &ProgramImportKeeperSettings{CheckInterval: time.Minute, WakingInterval: 5 * time.Second, CheckTimeout: time.Minute}
 }
 
 // One per Sidecar. It runs only on a device that can launch enclaves.
@@ -44,6 +47,8 @@ type programImportKeeper struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	running  sync.WaitGroup
+	// asks for a pass now
+	looks chan struct{}
 }
 
 func init() {
@@ -51,7 +56,7 @@ func init() {
 }
 
 func newProgramImportKeeper(device *Sidecar) (*programImportKeeper, error) {
-	self := &programImportKeeper{device: device, settings: *DefaultProgramImportKeeperSettings()}
+	self := &programImportKeeper{device: device, settings: *DefaultProgramImportKeeperSettings(), looks: make(chan struct{}, 1)}
 	self.ctx, self.cancel = context.WithCancel(device.ctx)
 	if settings := device.settings; settings != nil && settings.Enclave != nil && settings.Enclave.Client != nil && settings.Enclave.Client.Provision != nil {
 		self.running.Go(self.run)
@@ -65,15 +70,30 @@ func (self *programImportKeeper) close() {
 }
 
 func (self *programImportKeeper) run() {
+	pause := self.settings.CheckInterval
 	for {
 		select {
-		case <-self.device.clock.After(self.settings.CheckInterval):
+		case <-self.device.clock.After(pause):
+		case <-self.looks:
 		case <-self.ctx.Done():
 			return
 		}
-		if err := self.pass(self.ctx); err != nil && self.ctx.Err() == nil && self.device.log != nil {
+		waking, err := self.pass(self.ctx)
+		if err != nil && self.ctx.Err() == nil && self.device.log != nil {
 			self.device.log.Infof("[import] an import was not looked after: %v", err)
 		}
+		pause = self.settings.CheckInterval
+		if waking {
+			pause = min(pause, self.settings.WakingInterval)
+		}
+	}
+}
+
+// Looks after this device's imports now, beside the pass under way.
+func (self *programImportKeeper) look() {
+	select {
+	case self.looks <- struct{}{}:
+	default:
 	}
 }
 
@@ -91,62 +111,95 @@ func (self *programImportKeeper) any() bool {
 	return err == nil && 0 < len(entries)
 }
 
-// Looks after each installed import of this device once. One that cannot be read now waits for the next pass.
-func (self *programImportKeeper) pass(ctx context.Context) error {
+// This device's owner of imports and those it installed itself, none where it hosts none or held none.
+func (self *programImportKeeper) installed(ctx context.Context) (*programImportOwner, []*ProgramImportProgress, error) {
 	if !self.any() {
-		return nil
+		return nil, nil, nil
 	}
 	settings, err := self.device.ProgramPacks()
 	if err != nil {
 		// not enrolled as one that hosts imports, or not yet
-		return nil
+		return nil, nil, nil
 	}
 	owner, ok := settings.ImportHost.(*programImportOwner)
 	if !ok || owner.provider == nil {
-		return nil
+		return nil, nil, nil
 	}
 	items, err := owner.ListImports(ctx)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	var failures []error
-	for _, item := range items {
-		if item.installedEntryId == (Id{}) {
-			// installed by another device, which looks after it
-			continue
-		}
-		failures = append(failures, owner.keepImport(ctx, item, self.settings.CheckTimeout))
-	}
-	return errors.Join(failures...)
+	// what another device installed, that device looks after
+	items = slices.DeleteFunc(slices.Clone(items), func(item *ProgramImportProgress) bool { return item.installedEntryId == (Id{}) })
+	return owner, items, nil
 }
 
-// One import's turn of a pass.
-func (self *programImportOwner) keepImport(ctx context.Context, receipt *ProgramImportProgress, timeout time.Duration) error {
+// Looks after each installed import of this device once, and answers whether one still starts. One that cannot be read
+// now waits for the next pass.
+func (self *programImportKeeper) pass(ctx context.Context) (bool, error) {
+	owner, items, err := self.installed(ctx)
+	if err != nil {
+		return false, err
+	}
+	var failures []error
+	waking := false
+	for _, item := range items {
+		starts, err := owner.keepImport(ctx, item, self.settings.CheckTimeout)
+		waking, failures = waking || starts, append(failures, err)
+	}
+	return waking, errors.Join(failures...)
+}
+
+// The name of this device's import whose enclave is enclaveId, where it is stopped and may start, else empty.
+func (self *programImportKeeper) stoppedImport(ctx context.Context, enclaveId Id) string {
+	ctx, cancel := context.WithTimeout(ctx, self.settings.CheckTimeout)
+	defer cancel()
+	owner, items, err := self.installed(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, item := range items {
+		if item.Reference.Enclave != enclaveId.String() {
+			continue
+		}
+		state, _, err := owner.keptState(ctx, item)
+		if err != nil || state.binding.Phase != "stopped" || !state.canWake {
+			return ""
+		}
+		return item.Reference.Name
+	}
+	return ""
+}
+
+// One import's turn of a pass, and whether its enclave still starts.
+func (self *programImportOwner) keepImport(ctx context.Context, receipt *ProgramImportProgress, timeout time.Duration) (bool, error) {
 	checkCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	state, facts, err := self.keptState(checkCtx, receipt)
-	if err != nil || state == nil {
-		return err
+	if err != nil {
+		return false, err
 	}
 	observed := facts.observation
 	switch {
 	case state.binding.Phase == "waking" && observed.fresh:
-		return self.resumeImport(ctx, state.binding)
+		return false, self.resumeImport(ctx, state.binding)
+	case state.binding.Phase == "waking":
+		return true, nil
 	case state.binding.Phase == "failed" && state.canStop:
 		self.live.refuseStart(state.binding, state.binding.Incarnation, observed.failure)
-		return self.stopImport(checkCtx, state.binding)
+		return false, self.stopImport(checkCtx, state.binding)
 	case state.binding.Phase != "ready" && state.binding.Phase != "running":
-		return nil
+		return false, nil
 	}
 	if !observed.bound {
 		if err := self.linkImport(checkCtx, receipt.Reference); err != nil {
-			return err
+			return false, err
 		}
 	}
 	if !observed.idleFor(receipt.Reference) {
-		return nil
+		return false, nil
 	}
-	return self.stopIdleImport(checkCtx, state.binding)
+	return false, self.stopIdleImport(checkCtx, state.binding)
 }
 
 // An installed import's state as this device's own controls see it, nil where another change of an import is under way.

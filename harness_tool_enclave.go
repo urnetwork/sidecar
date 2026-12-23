@@ -68,10 +68,8 @@ func (self *harnessEnclaveTool) Outward(ctx context.Context, call *HarnessCall, 
 		return nil, err
 	}
 	if self.name == "enclave_create" || self.name == "enclave_start" {
-		if call.enclaveLaunch != nil || len(call.announcedApprovals) != 0 {
-			if len(call.announcedApprovals) != 1 || tools.ContinueLaunch(call.announcedApprovals[0], call.enclaveLaunch) != nil {
-				return nil, ErrApprovalRefused
-			}
+		if err := tools.resumeLaunch(call); err != nil {
+			return nil, err
 		}
 		defer func() { call.enclaveLaunch = tools.pending }()
 	}
@@ -80,6 +78,7 @@ func (self *harnessEnclaveTool) Outward(ctx context.Context, call *HarnessCall, 
 		if !sshControlFields(args, &in, "name", "shape", "provider", "egress", "reserve_month") {
 			return nil, ErrSidecarActionInvalid
 		}
+		tools.proposal = call.agent.enclaveProposal()
 		return tools.Create(ctx, in)
 	}
 	var in enclaveToolName
@@ -93,6 +92,30 @@ func (self *harnessEnclaveTool) Outward(ctx context.Context, call *HarnessCall, 
 		return tools.Delete(ctx, in.Name)
 	}
 	return nil, ErrHarnessToolUngated
+}
+
+// A call that waited for its approval takes up the request it announced then, and never files another.
+func (self *EnclaveTools) resumeLaunch(call *HarnessCall) error {
+	if call.enclaveLaunch == nil && len(call.announcedApprovals) == 0 {
+		return nil
+	}
+	if len(call.announcedApprovals) != 1 || self.ContinueLaunch(call.announcedApprovals[0], call.enclaveLaunch) != nil {
+		return ErrApprovalRefused
+	}
+	return nil
+}
+
+// The request to start the enclave name that call asks for, whatever its tool.
+func (self *Harness) enclaveStartRequest(ctx context.Context, call *HarnessCall, name string) (*HarnessAuthorizeRequest, error) {
+	tools, err := self.enclaveCall(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	if err := tools.resumeLaunch(call); err != nil {
+		return nil, err
+	}
+	defer func() { call.enclaveLaunch = tools.pending }()
+	return tools.Start(ctx, name)
 }
 
 // An O effect ran at spend. Its outcome never authorizes a second

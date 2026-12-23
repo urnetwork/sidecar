@@ -75,19 +75,32 @@ func TestStorageMoveIslandMergeProposal(t *testing.T) {
 	thisId, holderId := NewId(), NewId()
 	islandGenesis, storeGenesis := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
 	island := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Clone(islandGenesis)}
-	proposal := storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, holderId, storeGenesis)
+	network := func(holderId Id, genesisSha256 []byte) StorageStoreRef {
+		return StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: genesisSha256}
+	}
+	proposal := storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, network(holderId, storeGenesis))
 	if proposal == nil || proposal.Reason != SidecarMigrationDesignated || !bytes.Equal(proposal.Source.GenesisSha256, islandGenesis) ||
 		storageMigrateHolder(proposal.Destinations[0]) != holderId || proposal.Destinations[0].Mode != StorageModeNetwork ||
 		!bytes.Equal(proposal.Destinations[0].GenesisSha256, storeGenesis) {
 		t.Fatalf("the island's merge: %+v", proposal)
 	}
+	// the store an export brought back to this device is an island of its own under another Genesis
+	restored := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: storeGenesis}
+	if proposal := storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, restored); proposal == nil ||
+		!storageMoveSameRef(proposal.Destinations[0], restored) || storageMigrateCheckHolders(proposal.Source, proposal.Destinations[0]) != nil {
+		t.Fatalf("the merge into the restored store: %+v", proposal)
+	}
+	if err := storageMigrateCheckHolders(island, StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId}); !errors.Is(err, ErrStorageMigrationIncomplete) {
+		t.Fatalf("a merge into an island whose Genesis nobody read: %v", err)
+	}
 	for name, proposal := range map[string]*StorageMigrationProposal{
-		"the island's own store": storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, holderId, islandGenesis),
-		"an unknown Genesis":     storageMoveIslandMergeProposal(thisId, island, true, nil, holderId, storeGenesis),
-		"another island":         storageMoveIslandMergeProposal(NewId(), island, true, islandGenesis, holderId, storeGenesis),
-		"this device's store":    storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, thisId, storeGenesis),
-		"no store read":          storageMoveIslandMergeProposal(thisId, island, false, islandGenesis, holderId, storeGenesis),
-		"a network store in use": storageMoveIslandMergeProposal(thisId, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId}, true, islandGenesis, holderId, storeGenesis),
+		"another's island":       storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, StorageStoreRef{Mode: StorageModeIsland, HolderId: &holderId, GenesisSha256: storeGenesis}),
+		"the island's own store": storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, network(holderId, islandGenesis)),
+		"an unknown Genesis":     storageMoveIslandMergeProposal(thisId, island, true, nil, network(holderId, storeGenesis)),
+		"another island":         storageMoveIslandMergeProposal(NewId(), island, true, islandGenesis, network(holderId, storeGenesis)),
+		"this device's store":    storageMoveIslandMergeProposal(thisId, island, true, islandGenesis, network(thisId, storeGenesis)),
+		"no store read":          storageMoveIslandMergeProposal(thisId, island, false, islandGenesis, network(holderId, storeGenesis)),
+		"a network store in use": storageMoveIslandMergeProposal(thisId, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &thisId}, true, islandGenesis, network(holderId, storeGenesis)),
 	} {
 		if proposal != nil {
 			t.Errorf("%s: %+v", name, proposal)

@@ -178,6 +178,18 @@ func (self *AclState) SubjectHoldsAtom(subject AclSubject, atomId Id, now time.T
 	if resolved.deny != 0 {
 		return false
 	}
+	return self.resolvedHoldsAtomId(&resolved, atomId)
+}
+
+// Whether an agents' enclave's incarnation in standing holds atomId at now as its sponsor's untagged device would
+// (agentsEnclaveSource); false for every other subject.
+func (self *AclState) agentsEnclaveSponsorHoldsAtom(subject AclSubject, atomId Id, now time.Time) bool {
+	resolved, sponsored := self.agentsEnclaveSource(&subject, protocol.AclAction_ACL_ACTION_INFER, now.UnixMilli())
+	return sponsored && self.resolvedHoldsAtomId(&resolved, atomId)
+}
+
+// Whether a resolved subject that nothing denies holds atomId.
+func (self *AclState) resolvedHoldsAtomId(resolved *aclResolved, atomId Id) bool {
 	if autogroup, isAutogroup := aclAtomAutogroup(atomId); isAutogroup {
 		bit := aclAutogroupBit(autogroup)
 		if resolved.sidecar != nil {
@@ -193,7 +205,7 @@ func (self *AclState) SubjectHoldsAtom(subject AclSubject, atomId Id, now time.T
 		_, found := slices.BinarySearch(resolved.sidecar.atoms, index)
 		return found
 	}
-	return self.holdsAtom(&resolved, index)
+	return self.holdsAtom(resolved, index)
 }
 
 // Whether rule's targets take action on target.

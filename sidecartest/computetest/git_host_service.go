@@ -48,6 +48,8 @@ type FakeGitServiceArgs struct {
 	Issuer *FakeOauthIssuer
 	// The desktop client registered with the issuer, its redirect on /cb/<id>.
 	ClientId string
+	// Lists GraphQL's one endpoint as a send too, the only way GitHub marks a draft ready. Only its site has one.
+	Ready bool
 }
 
 // The definition of a connection to the host, checked as a policy's is: read, and write, which reaches other people's
@@ -93,6 +95,12 @@ func (self *FakeGitHost) ServiceDefinition(args *FakeGitServiceArgs) (*sidecar.S
 		{Class: sidecar.ServiceRuleRead, Methods: []string{"GET", "HEAD"}, Path: repository, Feature: "read"},
 		{Class: sidecar.ServiceRuleRead, Methods: []string{"GET", "HEAD"}, Path: repository + "/**", Feature: "read"},
 		{Class: sidecar.ServiceRuleSend, Methods: []string{"POST", "PUT", "PATCH", "DELETE"}, Path: repository + "/**", Feature: "write"},
+	}
+	if args.Ready {
+		if site.Dialect != FakeGitGithub || site.ApiHost == "" {
+			return nil, fmt.Errorf("%w: %s has no GraphQL endpoint", ErrFakeGitArgs, site.WebHost)
+		}
+		rules = append(rules, &sidecar.ServiceRule{Class: sidecar.ServiceRuleSend, Methods: []string{"POST"}, Path: "/graphql", Feature: "write"})
 	}
 	definition := &sidecar.ServiceDefinition{
 		Id:     id,

@@ -358,3 +358,47 @@ func TestRedactionShareRefusesOtherWords(t *testing.T) {
 		t.Fatalf("an auditor reads %d headers, want the three refused words' and the decision's", read)
 	}
 }
+
+// A device that no push was told of reads the vault again after an interval, and not before.
+func TestRedactionShareReadsTheVaultAgain(t *testing.T) {
+	world := newTestRecordWorld(t)
+	laptop, desktop := world.shareDevice(1, nil), world.shareDevice(2, nil)
+	desktop.step()
+	laptop.seal("the deploy key is "+testShareToken(6)+" for now", sidecar.NewId())
+	laptop.decide(sidecar.RedactionAnswerKeep)
+	if err := desktop.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	laptop.step()
+	for _, look := range []struct {
+		wait  time.Duration
+		count int
+	}{{wait: 0, count: 0}, {wait: desktop.list.Settings().ShareInterval, count: 1}} {
+		world.clock.Advance(look.wait)
+		if _, err := desktop.share.StepLocal(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if entries := desktop.view().Entries; len(entries) != look.count {
+			t.Errorf("%s after the last read the desktop lists %d values, want %d", look.wait, len(entries), look.count)
+		}
+	}
+}
+
+// A device that cannot read the vault yet, admitted a moment ago, looks again soon and not after a whole interval.
+func TestRedactionShareLooksForItsVault(t *testing.T) {
+	world := newTestRecordWorld(t)
+	phone := world.shareDevice(1, nil)
+	repo := world.fixture.Repos[world.vaultId]
+	readers := repo.Readers
+	repo.Readers = nil
+	world.publish()
+	settings := phone.list.Settings()
+	if wait, err := phone.share.Step(t.Context()); err != nil || wait != settings.ShareRetryTimeout {
+		t.Fatalf("with no vault to read the next look waits %s, %v", wait, err)
+	}
+	repo.Readers = readers
+	world.publish()
+	if wait, err := phone.share.Step(t.Context()); err != nil || wait != settings.ShareInterval {
+		t.Fatalf("with its vault the next look waits %s, %v", wait, err)
+	}
+}

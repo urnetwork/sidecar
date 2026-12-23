@@ -16,6 +16,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -30,6 +32,8 @@ type mirrorHostWorld struct {
 	stateLock sync.Mutex
 	repoIds   []sidecar.Id
 	fate      sidecar.EvsMirrorFate
+	// When each round read the plan, on the world's clock: a round's first act, so its place here is its count.
+	begunAt []time.Time
 }
 
 func newMirrorHostWorld(t *testing.T, world *epochWorld, device *epochDevice) *mirrorHostWorld {
@@ -41,6 +45,7 @@ func newMirrorHostWorld(t *testing.T, world *epochWorld, device *epochDevice) *m
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			fate := self.fate
+			self.begunAt = append(self.begunAt, world.clock.Now())
 			return &sidecar.EvsMirrorHostPlan{RepoIds: self.repoIds, Fate: func(repoId sidecar.Id) sidecar.EvsMirrorFate { return fate }}
 		},
 		Clock: world.clock,
@@ -77,12 +82,23 @@ func (self *mirrorHostWorld) awaitRound(past int) {
 	}
 }
 
-// Moves the world's clock on and waits for the round it brings.
+// Moves the world's clock on and waits until a round that began after the move has ended. A change of the mirror's own
+// lease can wake the host as the clock moves, and the round it brings began before the move.
 func (self *mirrorHostWorld) advance(timeout time.Duration) {
 	self.t.Helper()
-	count, _ := self.host.Rounds()
 	self.world.clock.Advance(timeout)
-	self.awaitRound(count)
+	moved := self.world.clock.Now()
+	for past := 0; ; past += 1 {
+		self.awaitRound(past)
+		begunAt := func() time.Time {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.begunAt[past]
+		}()
+		if !begunAt.Before(moved) {
+			return
+		}
+	}
 }
 
 // The version the device's sealed store holds of the repo's main ref, 0 for none.
@@ -162,6 +178,8 @@ func TestEvsMirrorHostTakesAHintedErasureOut(t *testing.T) {
 	world, writer, smallSlot := newMirrorWorld(t)
 	mirrorWorldAdmin(world, "w")
 	world.deviceClock = world.clock
+	// a network with no limits set may hold no lease, and an unleased mirror waits for its interval
+	world.host.Quota.SetLimits(connect.Id(world.networkId), &sidecar.QuotaLimits{Limits: map[string]int64{"evs_subscribers_per_repo": -1, "evs_repos_per_client": -1}})
 	reader := world.device("r", nil)
 	hosted := newMirrorHostWorld(t, world, reader)
 	leased := make(chan struct{})
@@ -180,6 +198,8 @@ func TestEvsMirrorHostTakesAHintedErasureOut(t *testing.T) {
 	if held, err := store.Has(key); err != nil || !held {
 		t.Fatalf("the slot before its erasure: %v %v", held, err)
 	}
+	// the lease's own first reread may find the erasure before the hint does, so the wait counts from before it
+	count, _ := hosted.host.Rounds()
 	erased := []*sidecar.EvsErasedKey{{SlotId: smallSlot, KeyIndex: 0}}
 	erasureId := sidecar.NewId()
 	if _, err := writer.repo.Closure(world.ctx, &sidecar.EvsClosureArgs{
@@ -195,7 +215,6 @@ func TestEvsMirrorHostTakesAHintedErasureOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	count, _ := hosted.host.Rounds()
 	reader.client.ReceiveHint(world.repoId, 1, delta)
 	// the change wakes the host, which waits HintWait for those that follow it
 	hosted.awaitRound(count)
