@@ -619,13 +619,19 @@ func (self *Forwarder) handDeltas(from uint64, through uint64, at time.Time) {
 	}
 }
 
+// Whether a statement takes its subject out of the network for good, with the names and the addresses the state gives it. The
+// denial closes its flows at once; without a compile the state would go on naming it until some later entry wanted one.
+func bridgeStatementRemoves(signedType bridge.SignedType) bool {
+	return signedType == bridge.SignedType_SIGNED_SIDECAR_REVOKE || signedType == bridge.SignedType_SIGNED_MEMBER_REVOKE
+}
+
 // Whether a run of entries revokes a device or a member, which leaves the network with its names and addresses
-// (bridgeDenialRemoves). Read by type alone: the sink checked the statement, and one it refused compiles all the same.
+// (bridgeStatementRemoves). Read by type alone: the sink checked the statement, and one it refused compiles all the same.
 func forwarderEntriesRemove(entries [][]byte) bool {
 	return slices.ContainsFunc(entries, func(entryBytes []byte) bool {
 		entry, signed := &bridge.AuthEntry{}, &bridge.Signed{}
 		return proto.Unmarshal(entryBytes, entry) == nil && entry.GetKind() == bridge.AuthEntryKindStatement &&
-			proto.Unmarshal(entry.GetBody(), signed) == nil && bridgeDenialRemoves(BridgeDenial{Type: bridge.SignedType(signed.GetType())})
+			proto.Unmarshal(entry.GetBody(), signed) == nil && bridgeStatementRemoves(bridge.SignedType(signed.GetType()))
 	})
 }
 
