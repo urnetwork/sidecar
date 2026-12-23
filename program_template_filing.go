@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// The member's side of a first run that starts by itself (DESIGN-COMPUTE §41.7, §41.23). The device that asked for a
+// The member's side of a first run that starts by itself (DESIGN-COMPUTE §41.7, §41.29). The device that asked for a
 // template's approval waits for the answer and then files the approved schedule, as the person's second press would. It
 // decides nothing: only the exact action the person approved is spent, once, and anything that changed since leaves the
 // approval unused for the person to look at again.

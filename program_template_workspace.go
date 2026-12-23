@@ -48,6 +48,15 @@ type ProgramTemplateRunReview struct {
 	Attempts        int
 	Fixed           int
 	Left            int
+	// What the run came to, as its schedule's record will hold it (§41.8): the
+	// words, counts and notes a pull request's body and an open thread are made of.
+	Result ProgramTemplateRunResult
+	// Files the Harness itself adds to the work, by path, for its branch: the mutation score (§41.16). They are no part
+	// of Candidate, which is the agent's alone.
+	Written map[string]string
+	// The agent's last words, whole. A pull request's body holds at most 500 characters of them, under their own
+	// heading (§41.12), and no record holds them.
+	Reply string
 }
 
 // The runner reports an observed fix. Marks and resumption belong to a person.
@@ -91,7 +100,7 @@ func (self *ProgramTemplateRunBase) guard(scope ProgramTemplateRunScope, files m
 // Copy the checked result. A host receiving the review never gains the signed
 // observation, prior marks, vault keys or the authority to close a finding.
 func (self *templateRunResult) privateReview() *ProgramTemplateRunReview {
-	review := &ProgramTemplateRunReview{Candidate: maps.Clone(self.tree), Paused: slices.Clone(self.paused), Attempts: self.attempts, Fixed: self.fixed, Left: self.left}
+	review := &ProgramTemplateRunReview{Candidate: maps.Clone(self.tree), Paused: slices.Clone(self.paused), Attempts: self.attempts, Fixed: self.fixed, Left: self.left, Reply: self.reply}
 	for _, item := range self.observations {
 		review.Findings = append(review.Findings, ProgramTemplateRunFinding{Rule: item.Rule, FindingId: item.FindingId, Fixed: item.Fixed})
 	}

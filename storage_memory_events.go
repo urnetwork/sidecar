@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // StorageMemory's one key-event subscriber (host_redis.go's AddKeyEventCallback): one goroutine, every callback on it
 // in order, as server/connect/key_event_subscriber.go runs a process's. A callback hears only what fired after it was

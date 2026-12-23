@@ -1,4 +1,4 @@
-//go:build (sidecar_http || sidecar_page) && !ios_extension
+//go:build sidecar_http && !ios_extension
 
 // The page and HTTP Workers hold and dial no store of their own (storage_page.go), so they know no holder's format 2.
 

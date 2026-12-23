@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A store export's layout and manifest (D-EVS-79; §11.13.1's export and import; protocol/EVS-FORMAT.md's local stores
 // chapter; question storage-plan-manifest-shape, QD-1553), format 1, which freezes with evs's format 1 at M2

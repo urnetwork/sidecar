@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 )
 
 // The directory, its class, and the file.
@@ -63,6 +64,61 @@ type StorageStateRecord struct {
 	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
 	// Named switches are blocked while this device's durable migration is open or paused.
 	StoreMoveOpen bool `json:"store_move_open,omitempty"`
+	// The store of this device's own that an open move down is bringing the network's store into, from the move's claim
+	// until its clients switch: it stays open whatever the tier names meanwhile (storage_migrate_whole_down.go).
+	StoreArriving *storageStateStoreRef `json:"store_arriving,omitempty"`
+	// The store an export brought back to this device, from before its first object: beside the store in use until its
+	// log admits this device, and the one in use from then on, at a directory of its own (storage_restore.go).
+	StoreRestored *storageStateRestored `json:"store_restored,omitempty"`
+	// The hosted log this device's clients still use was seen to stop with the plan, so a plan that comes back needs an
+	// Owner's device to hand it back to api (storage_log_handback.go).
+	HostedLogStopped bool `json:"hosted_log_stopped,omitempty"`
+}
+
+// The store an export brought back, as storage.state keeps it, from before its first object for as long as the store
+// stands: its Genesis names its directory (storage_component_restored.go).
+type storageStateRestored struct {
+	// The recovery's id, the same at every run of the restore.
+	RecoveryId Id `json:"recovery_id"`
+	ExportId   Id `json:"export_id"`
+	// When the export was taken, by its manifest.
+	ExportTimeMs  int64  `json:"export_time_ms"`
+	GenesisSha256 []byte `json:"genesis_sha256"`
+	// Every object of the export stands, so the store opens.
+	Restored bool `json:"restored,omitempty"`
+	// The person's words filed this device's admission in the store's log.
+	Filed bool `json:"filed,omitempty"`
+}
+
+// Whether the record is one.
+func (self *storageStateRestored) valid() bool {
+	return self.RecoveryId != (Id{}) && self.ExportId != (Id{}) && len(self.GenesisSha256) == sha256.Size
+}
+
+// What the restored store waits for and when its export was taken; "" for none, and for the store in use.
+func (self *StorageStateRecord) restoredStatus() (string, time.Time) {
+	restored := self.StoreRestored
+	if restored == nil || self.StoreInUse != nil && bytes.Equal(self.StoreInUse.GenesisSha256, restored.GenesisSha256) {
+		return "", time.Time{}
+	}
+	at := time.UnixMilli(restored.ExportTimeMs)
+	switch {
+	case !restored.Restored:
+		return StorageRestoredUnfinished, at
+	case !restored.Filed:
+		return StorageRestoredWords, at
+	}
+	return StorageRestoredWindow, at
+}
+
+// A copy, nil for none.
+func (self *storageStateRestored) clone() *storageStateRestored {
+	if self == nil {
+		return nil
+	}
+	restored := *self
+	restored.GenesisSha256 = bytes.Clone(self.GenesisSha256)
+	return &restored
 }
 
 // The sealed representation of one selected store, shared with the leg that compiles without store handles.
@@ -99,20 +155,28 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 		backup := *self.Backup
 		record.Backup = &backup
 	}
+	record.StoreInUse = self.StoreInUse.clone()
+	record.StoreArriving = self.StoreArriving.clone()
+	record.StoreRestored = self.StoreRestored.clone()
 	if self.Format2 != nil {
 		format2 := *self.Format2
 		record.Format2 = &format2
 	}
-	if self.StoreInUse != nil {
-		inUse := *self.StoreInUse
-		if inUse.HolderId != nil {
-			holderId := *inUse.HolderId
-			inUse.HolderId = &holderId
-		}
-		inUse.GenesisSha256 = bytes.Clone(inUse.GenesisSha256)
-		record.StoreInUse = &inUse
-	}
 	return &record
+}
+
+// A copy, nil for none.
+func (self *storageStateStoreRef) clone() *storageStateStoreRef {
+	if self == nil {
+		return nil
+	}
+	ref := *self
+	if ref.HolderId != nil {
+		holderId := *ref.HolderId
+		ref.HolderId = &holderId
+	}
+	ref.GenesisSha256 = bytes.Clone(ref.GenesisSha256)
+	return &ref
 }
 
 // The cap in force: the person's, else settings'. 0 is none.
@@ -170,7 +234,7 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 	}
 	record := &StorageStateRecord{}
 	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
-		(record.StoreInUse != nil && !record.StoreInUse.valid()) {
+		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) {
 		return nil, fmt.Errorf("%w: storage.state does not decode", ErrSidecarStoreFailed)
 	}
 	return record, nil

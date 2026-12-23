@@ -538,6 +538,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 		scheduleId := recordIdOf(body.GetScheduleId())
 		row := &ProgramListSchedule{ProgramId: id, ScheduleId: &scheduleId, Trigger: body.GetTrigger(), Zone: body.GetZone(),
 			Runner: recordIdOf(body.GetRunnerSidecarId()).String(), LastOutcome: body.GetLastOutcome(),
+			LastResult:     view.history.templateResult(head, &self.standing.program),
 			CatchUpMinutes: body.GetCatchUpMinutes(), PauseLimitMinutes: body.GetPauseLimitMinutes()}
 		switch body.GetState() {
 		case programScheduleStateOff:

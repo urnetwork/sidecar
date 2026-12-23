@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's cap and its disk's reserve (§11.13.1's cap and refusal rows, D-EVS-75, D-QUOTA-16, §20.7's local
 // stores row; owner decision 816): the StorageCapSource StorageQuota reads, so evs refuses payload at the cap or within
