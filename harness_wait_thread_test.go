@@ -11,7 +11,7 @@ import (
 )
 
 // Make the store and the ordinary test gate observe one original action.
-func harnessTestParkedThread(t *testing.T, drop bool) {
+func harnessTestParkedThread(t *testing.T, drop bool, stop bool) {
 	t.Helper()
 	store, _ := newThreadTestStore(nil)
 	approval := newHarnessApprovalWorld(t, nil)
@@ -53,6 +53,9 @@ func harnessTestParkedThread(t *testing.T, drop bool) {
 			t.Fatal(err)
 		}
 	}
+	if stop {
+		agent.Abort()
+	}
 	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
 	ended := log.until(t, HarnessEventCallResumed)
 	result := ended[len(ended)-1].ParkedCall()
@@ -62,7 +65,12 @@ func harnessTestParkedThread(t *testing.T, drop bool) {
 		t.Fatalf("settled thread %v, %v", versions, err)
 	}
 	thread := versions[0].Thread
-	if drop {
+	if stop {
+		if result.Outcome != HarnessParkedWithdrawn || approval.effect.count() != 0 || thread.State == ThreadStateOpen ||
+			agent.Running() || len(world.router.made()) != 2 {
+			t.Fatalf("stopped result %+v, effect count %d, thread %+v, %d calls", result, approval.effect.count(), thread, len(world.router.made()))
+		}
+	} else if drop {
 		if result.Outcome != HarnessParkedWithdrawn || approval.effect.count() != 0 || thread.State != ThreadStateDropped {
 			t.Fatalf("withdrawn result %+v, effect count %d, thread %+v", result, approval.effect.count(), thread)
 		}
@@ -74,10 +82,15 @@ func harnessTestParkedThread(t *testing.T, drop bool) {
 
 // A late approval after Drop cannot reserve a use.
 func TestHarnessParallelParkedThreadDrop(t *testing.T) {
-	harnessTestParkedThread(t, true)
+	harnessTestParkedThread(t, true, false)
 }
 
 // One approval closes one thread even after repeated end observations.
 func TestHarnessParallelParkedThreadApproved(t *testing.T) {
-	harnessTestParkedThread(t, false)
+	harnessTestParkedThread(t, false, false)
+}
+
+// A stop of the agent withdraws the action too: an approval that comes later, from anyone, runs nothing.
+func TestHarnessParallelParkedThreadStopped(t *testing.T) {
+	harnessTestParkedThread(t, false, true)
 }

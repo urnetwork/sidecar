@@ -4,7 +4,11 @@
 // authorize execution, even when the person chooses Finish (§36.7).
 package sidecar
 
-import "context"
+import (
+	"context"
+	"maps"
+	"slices"
+)
 
 // A decision can land during File. Attach the thread or close it on the spot.
 func (self *harnessAgent) fileParkedThreads(ctx context.Context) {
@@ -93,6 +97,22 @@ func (self *harnessParkedCalls) withdraw(agentId, runId, id, threadId Id) bool {
 	cancel()
 	self.emit(agentId, newHarnessParkedEvent(HarnessEventCallResumed, &view))
 	return true
+}
+
+// Withdraws every call of a stopped agent that still waits, and ends one that runs again now.
+func (self *harnessParkedCalls) stop(agentId Id) {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	entries := slices.Collect(maps.Values(self.agents[agentId]))
+	self.stateLock.Unlock()
+	for _, entry := range entries {
+		// the ids of an entry never change
+		if !self.withdraw(agentId, entry.view.RunId, entry.view.Id, Id{}) {
+			entry.cancel()
+		}
+	}
 }
 
 // Recheck after acquiring the invocation keys. A late approval cannot

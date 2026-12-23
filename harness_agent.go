@@ -239,6 +239,8 @@ type harnessAgent struct {
 	settled bool
 	// the running run was stopped: a person's text is refused until it has ended, and endRun starts nothing
 	stopping bool
+	// the agent was stopped, itself or with one that launched it: what its own work still sends waits for a prompt
+	stopped bool
 	// the idle of that next run, for who already waits on it
 	nextIdle  chan struct{}
 	steering  []*harnessQueued
@@ -960,7 +962,7 @@ func (self *harnessAgent) isClosed() bool {
 func (self *harnessAgent) emit(event *HarnessEvent) {
 	if event.Type == HarnessEventQueueUpdate {
 		self.stateLock.Lock()
-		self.workEntryAgent().workActivity.setQueued(self.id, len(self.steering)+len(self.followUps) != 0)
+		self.workEntryAgent().workActivity.setQueued(self.id, len(self.shownSteeringWithLock())+len(self.followUps) != 0)
 		self.stateLock.Unlock()
 		self.workActivityChanged()
 	}
@@ -1007,7 +1009,16 @@ func harnessQueuedTexts(queued []*harnessQueued) []string {
 func (self *harnessAgent) queues() ([]string, []string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return harnessQueuedTexts(self.steering), harnessQueuedTexts(self.followUps)
+	return harnessQueuedTexts(self.shownSteeringWithLock()), harnessQueuedTexts(self.followUps)
+}
+
+// The steering queue as a person sees it, with stateLock held: after a stop, without the results of the agent's own work,
+// which wait for the next prompt.
+func (self *harnessAgent) shownSteeringWithLock() []*harnessQueued {
+	if !self.stopped {
+		return self.steering
+	}
+	return slices.DeleteFunc(slices.Clone(self.steering), func(item *harnessQueued) bool { return item.wake })
 }
 
 // Starts a run on text and images as the person's, refused while running.
@@ -1176,7 +1187,7 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	if self.idle == nil {
 		self.idle = make(chan struct{})
 	}
-	self.nextIdle, self.settled, self.stopping = nil, false, false
+	self.nextIdle, self.settled, self.stopping, self.stopped = nil, false, false, false
 	runCtx, cancel := context.WithCancel(self.lifeCtx)
 	self.cancelRun = cancel
 	return self.workContext(runCtx), nil
@@ -1184,6 +1195,11 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 
 // Marks the agent idle once its run settled, and starts the next run where something waits for it.
 func (self *harnessAgent) endRun() {
+	if self.isStopping() {
+		// what the run's last calls had started when the stop came
+		self.cancelAhead()
+		self.stopLaunched()
+	}
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
 	if self.cancelRun != nil {
@@ -1199,8 +1215,14 @@ func (self *harnessAgent) endRun() {
 	stopped, failed := self.lastStopReason, self.failedDelivery
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
+	var stopCtx context.Context
+	var stoppedPause *harnessPause
+	if self.stopping {
+		// stopped while it settled as paused: under this lock, so that no return comes between
+		stopCtx, stoppedPause = self.claimStopWithLock()
+	}
 	unclaimed := self.nextIdle
-	if input == nil {
+	if input == nil && stoppedPause == nil {
 		self.nextIdle, self.settled, self.stopping = nil, false, false
 	}
 	self.stateLock.Unlock()
@@ -1213,6 +1235,9 @@ func (self *harnessAgent) endRun() {
 			self.emitQueues()
 		}
 		go self.runPrompt(next, input)
+	}
+	if stoppedPause != nil {
+		go self.settleStopped(stopCtx, stoppedPause)
 	}
 	if self.run != nil && self.run.schedule != nil {
 		var outcome error
@@ -1360,19 +1385,120 @@ func (self *harnessAgent) takeFollowUps() []*harnessQueued {
 	return taken
 }
 
-// Ends the turn: the run settles with stop reason aborted.
+// Ends the turn, and with it every agent it launched, at any depth: each run settles with stop reason aborted. A run
+// that is paused because the app is away settles so at once, and no return takes it up. Jobs end, and calls that still
+// wait, for an approval too, are withdrawn as by a person's Drop. What was under way starts no turn afterwards: its
+// results wait for the next prompt.
 func (self *harnessAgent) Abort() {
+	self.stop()
+	self.stopLaunched()
+}
+
+// Ends this agent's own turn, or its pause.
+func (self *harnessAgent) stop() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, child := range self.remoteChildren {
 		child.Cancel()
 	}
+	self.stopped = true
 	if self.running {
 		self.stopping = true
+	} else {
+		// a summary written ahead outlives the run that asked for it
+		self.cancelAhead()
 	}
 	if self.cancelRun != nil {
 		self.cancelRun()
 	}
+	if runCtx, paused := self.claimStopWithLock(); paused != nil {
+		go self.settleStopped(runCtx, paused)
+	}
+}
+
+// Stops what runs or waits beside the agent's own turn: its jobs, its parked calls, and the agents it launched with
+// theirs.
+func (self *harnessAgent) stopLaunched() {
+	self.jobs.stop()
+	self.harness.parked.stop(self.id)
+	for _, agent := range self.harness.launchedBy(self) {
+		agent.stop()
+		agent.jobs.stop()
+		self.harness.parked.stop(agent.id)
+	}
+}
+
+// Whether the running run was stopped.
+func (self *harnessAgent) isStopping() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.running && self.stopping
+}
+
+// Takes the pause of a run that is stopped, with stateLock held, so that no Resume can: the agent runs once more, under
+// an ended context, to settle as stopped (settleStopped). Nil where the agent isn't paused, or still runs.
+func (self *harnessAgent) claimStopWithLock() (context.Context, *harnessPause) {
+	paused := self.paused
+	if paused == nil || self.running || self.closed {
+		return nil, nil
+	}
+	if paused.foreground != nil {
+		close(paused.foreground)
+	}
+	self.paused = nil
+	runCtx, err := self.startRunWithLock()
+	if err != nil {
+		// nothing may run here any more: only a question that a restart would take up again is left to end
+		self.stopped = true
+		self.workEntryAgent().workActivity.setRunning(self.id, false)
+		ended, cancel := context.WithCancel(self.lifeCtx)
+		cancel()
+		questionCtx := self.workContext(ended)
+		self.parkedWorkers.Go(func() { self.harness.questions.stopPaused(questionCtx, self.questionPrompt, paused) })
+		return nil, nil
+	}
+	self.stopped, self.stopping = true, true
+	self.cancelRun()
+	return runCtx, paused
+}
+
+// Settles a paused run as stopped, once the stop of its open question is written: a restart reads that, and takes
+// nothing up again.
+func (self *harnessAgent) settleStopped(ctx context.Context, paused *harnessPause) {
+	defer self.endRun()
+	self.harness.questions.stopPaused(ctx, self.questionPrompt, paused)
+	self.settle(ctx, nil, self.aborted())
+}
+
+// Abort for who asks from elsewhere: it hears that the run is stopped once it is, never because it asked. An error
+// where that takes longer than AbortTimeout; the stop holds all the same.
+func (self *harnessAgent) abortUntilStopped(ctx context.Context) error {
+	self.Abort()
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopWait := self.harness.clock.AfterFunc(self.harness.settings.AbortTimeout, cancel)
+	defer stopWait()
+	return self.waitUntilStopped(waitCtx)
+}
+
+func harnessAbortUntilStopped(ctx context.Context, agent HarnessAgent) error {
+	if native, ok := agent.(*harnessAgent); ok {
+		return native.abortUntilStopped(ctx)
+	}
+	agent.Abort()
+	return nil
+}
+
+// Returns once a stop of the agent stands: its run, and that of each agent it launched, has settled.
+func (self *harnessAgent) waitUntilStopped(ctx context.Context) error {
+	for _, agent := range append([]*harnessAgent{self}, self.harness.launchedBy(self)...) {
+		for agent.isStopping() {
+			if err := agent.WaitForIdle(ctx); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Returns once the agent is idle, a prompt kept for the next run answered too, or ctx ends.

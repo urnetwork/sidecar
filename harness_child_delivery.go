@@ -41,7 +41,8 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 		self.stateLock.Unlock()
 		return ErrHarnessAgentClosed
 	}
-	if self.running || self.paused != nil {
+	if self.running || self.paused != nil || self.stopped {
+		// after a stop it waits for a prompt: the work a person stopped starts nothing by itself
 		self.steering = append(self.steering, item)
 		self.stateLock.Unlock()
 		steering, followUps := self.queues()
