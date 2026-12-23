@@ -949,3 +949,33 @@ func TestUpdateCallbacksOnDecisionCancelAndUse(t *testing.T) {
 		t.Errorf("updates %v, want %v", updates, want)
 	}
 }
+
+// An asker that stops waiting sooner has a request that ends with its wait, and never one that lives longer.
+func TestApprovalRequestEndsWithItsAsker(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	life := world.router.args.Settings.ApprovalRequestTimeout
+	now := world.router.args.Clock.Now()
+	for name, c := range map[string]struct{ wait, want time.Duration }{
+		"sooner": {wait: time.Minute, want: time.Minute},
+		"later":  {wait: 2 * life, want: life},
+		"none":   {want: life},
+	} {
+		action := world.action(world.mailAction(name + "@example.com"))
+		if c.wait != 0 {
+			action.notAfter = now.Add(c.wait)
+		}
+		request, err := world.router.FindOrFile(t.Context(), action)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if got := request.Request.GetNotAfterMillis() - now.UnixMilli(); got != c.want.Milliseconds() {
+			t.Errorf("%s: the request ends after %d ms, not %d", name, got, c.want.Milliseconds())
+		}
+	}
+	filed := world.log.filedCount()
+	action := world.action(world.mailAction("nobody@example.com"))
+	action.notAfter = now
+	if _, err := world.router.FindOrFile(t.Context(), action); err == nil || world.log.filedCount() != filed {
+		t.Fatal("a request was made for an asker that waits no more", err)
+	}
+}

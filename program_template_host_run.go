@@ -296,7 +296,7 @@ func (self *programTemplateRun) Fix(ctx context.Context, request ProgramTemplate
 // Regression witnesses and final evidence cover the same immutable pair.
 func (self *programTemplateRun) pair(ctx context.Context, base, candidate map[string]string) error {
 	if self.retained || self.candidate == nil || self.guard == nil || !maps.Equal(base, self.guard.base) || !maps.Equal(candidate, self.candidate) ||
-		self.reviewed(candidate) != nil || templateEditLimit(base, candidate) != nil {
+		self.reviewed(candidate) != nil || templateEditRoom(base, candidate, self.settings.templateDelivery().LineMaxCount) != nil {
 		return ErrProgramStandingNotCovered
 	}
 	return self.current(ctx, Id{})

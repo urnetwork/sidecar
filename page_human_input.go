@@ -11,15 +11,20 @@
 //	          its stand-ins, where the value goes with every warning, a tainted run's warning, and each field
 //	submit    human_input_answer holds one value for each new field, and takes this browser's own presence key: its reply
 //	          is the ceremony the protected top-level page runs on the person's click (page_member_presence.go), whose
-//	          evidence countersigns exactly this request (human_presence.go). A cancelled or refused ceremony fails the
-//	          call, and nothing was supplied
-//	decline   human_input_decline fails that call alone, which reads "declined"
+//	          evidence countersigns exactly this request (human_presence.go). A ceremony that fails, runs out or is
+//	          dismissed sends nothing and declines nothing: the values are cleared, and the dialog asks again until the
+//	          call's own deadline
+//	decline   human_input_decline alone declines: it fails that call, which reads "declined", and wins over a ceremony
+//	          still under way
+//	ends      with the page, its sign-out, or this device's enrollment or admission: the call ends with nothing
+//	          supplied, and its record says that it ended, since the person declined nothing
 //	ready     only while the page stands as the member's own approval-capable device and this browser holds a live
 //	          presence key of it. Otherwise the call is refused at once, naming one of the person's devices that can
 //	          answer (Sidecar.humanInputRefusal), and no dialog opens
 //
-// Entered bytes stay in this Worker's memory: they arrive as base64 into buffers cleared once the broker holds its own
-// copies, and enter no event, log, reply or proof. Safe for concurrent use.
+// Entered bytes stay in this Worker's memory and enter no event, log, reply or proof: the decoded copies are cleared once
+// the broker holds its own, and the broker's with its call, its run, this enrollment or the page. Safe for concurrent
+// use.
 
 package sidecar
 
@@ -138,12 +143,21 @@ func NewPageHumanInput(args *PageHumanInputArgs) (*PageHumanInput, error) {
 		slot: make(chan struct{}, 1)}, nil
 }
 
-// Ends every dialog with its page, supplying nothing.
+// Ends every dialog with its page, supplying nothing, and erases what its runs held.
 func (self *PageHumanInput) Close() {
 	self.cancel()
+	input := func() *HumanInput {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		input := self.input
+		self.owner, self.identity, self.input = nil, nil, nil
+		return input
+	}()
+	input.endRuns()
 }
 
-// The broker over owner's current enrollment, nil where there is none. A new enrollment inherits no run's held values.
+// The broker over owner's current enrollment, nil where there is none. A new enrollment erases what the last one's runs
+// held.
 func (self *PageHumanInput) HumanInputFor(owner *Sidecar) *HumanInput {
 	if self == nil || owner == nil || self.ctx.Err() != nil {
 		return nil
@@ -167,15 +181,24 @@ func (self *PageHumanInput) HumanInputFor(owner *Sidecar) *HumanInput {
 	host := &pageHumanInputHost{page: self}
 	host.device = &humanInputDevice{owner: owner, dialog: self.dialog, check: self.check}
 	input, err := self.newInput(owner, host)
-	if err != nil {
+	if err != nil || !connectionStatusIdentityMatches(owner.currentIdentity(), identity) {
 		return nil
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.owner != owner || !connectionStatusIdentityMatches(self.identity, identity) {
+	kept, retired := func() (*HumanInput, *HumanInput) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.ctx.Err() != nil {
+			return nil, nil
+		}
+		if self.owner == owner && connectionStatusIdentityMatches(self.identity, identity) {
+			return self.input, nil
+		}
+		retired := self.input
 		self.owner, self.identity, self.input = owner, identity, input
-	}
-	return self.input
+		return input, retired
+	}()
+	retired.endRuns()
+	return kept
 }
 
 // The approval channel and the browser's presence behind it, where both can confirm an answer now.
@@ -211,8 +234,8 @@ func (self *pageHumanInputHost) HumanInputReady() bool {
 	return err == nil && self.device.HumanInputReady()
 }
 
-// Waits for the dialogs ahead of it, then asks, holding the slot until the answer is signed: the presence check then
-// belongs to exactly this request.
+// Waits for the dialogs ahead of it, then asks until an answer is signed, the person declines, or the call or this device's
+// standing ends, holding the slot: the presence check then belongs to exactly this request.
 func (self *pageHumanInputHost) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
 	if request == nil {
 		return nil, ErrHumanInputUnavailable
@@ -223,7 +246,7 @@ func (self *pageHumanInputHost) Prompt(ctx context.Context, request *HumanInputR
 	select {
 	case page.slot <- struct{}{}:
 	case <-ctx.Done():
-		return nil, ErrHumanInputDeclined
+		return nil, ErrHumanInputUnavailable
 	case <-page.ctx.Done():
 		return nil, ErrHumanInputUnavailable
 	}
@@ -232,21 +255,43 @@ func (self *pageHumanInputHost) Prompt(ctx context.Context, request *HumanInputR
 	// this context here: otherwise the call does, or the page's end
 	ctx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(page.ctx, cancel)
-	context.AfterFunc(ctx, func() { stop() })
-	prompt := &pageHumanInputPrompt{ctx: ctx, answers: make(chan *HumanInputAnswer, 1), steps: make(chan pageHumanInputStep, 1),
-		ended: make(chan struct{})}
+	// nor does a dialog outlive the enrollment it asks for
+	remove := self.device.owner.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventState && event.State != SidecarStateOnline && event.State != SidecarStateOffline {
+			cancel()
+		}
+	})
+	context.AfterFunc(ctx, func() {
+		stop()
+		remove()
+	})
+	prompt := &pageHumanInputPrompt{ctx: ctx}
+	prompt.attempt = newPageHumanInputAttempt(ctx)
 	page.setActive(prompt)
 	defer func() {
-		close(prompt.ended)
 		page.setActive(nil)
 		page.post()
 	}()
-	answer, err := self.device.Prompt(ctx, request)
-	if err != nil {
+	for {
+		answer, err := self.device.Prompt(ctx, request)
+		declined, again := page.settle(prompt, err, request.NotAfterMs <= self.device.owner.clock.Now().UnixMilli())
+		switch {
+		case again:
+			continue
+		case err == nil && !declined:
+			return answer, nil
+		}
+		answer.clear()
 		cancel()
+		if !declined && errors.Is(err, ErrHumanInputDeclined) {
+			// the call, the page or this device's standing ended, and the person declined nothing (§37.17's why)
+			return nil, ErrHumanInputUnavailable
+		}
+		if declined {
+			return nil, ErrHumanInputDeclined
+		}
 		return nil, err
 	}
-	return answer, nil
 }
 
 // The device's own check of its own signature.
@@ -257,15 +302,30 @@ func (self *pageHumanInputHost) Verify(ctx context.Context, deviceId Id, transcr
 // One call's dialog, between the broker's goroutine and the frame's operations.
 type pageHumanInputPrompt struct {
 	ctx context.Context
-	// the shown request, nil until the dialog opens, and whether the frame answered it, both under the page's lock
-	request *HumanInputRequest
-	taken   bool
+	// under the page's lock: the shown request, nil until the dialog opens; the try under way, a new one each time a
+	// ceremony failed; whether the last one failed; and whether the person declined or a signed answer settled it
+	request     *HumanInputRequest
+	attempt     *pageHumanInputAttempt
+	unconfirmed bool
+	declined    bool
+	answered    bool
+}
+
+// One try at a dialog: the frame's answer to it and the ceremony that confirms it.
+type pageHumanInputAttempt struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	// whether the frame answered it, under the page's lock
+	taken bool
 	// the frame's one answer, nil for a decline
 	answers chan *HumanInputAnswer
 	// the first step of the answer's presence ceremony
 	steps chan pageHumanInputStep
-	// closed once the call's prompt ended
-	ended chan struct{}
+}
+
+func newPageHumanInputAttempt(ctx context.Context) *pageHumanInputAttempt {
+	ctx, cancel := context.WithCancel(ctx)
+	return &pageHumanInputAttempt{ctx: ctx, cancel: cancel, answers: make(chan *HumanInputAnswer, 1), steps: make(chan pageHumanInputStep, 1)}
 }
 
 // Where an answer's presence stands, or why it did not start.
@@ -289,25 +349,52 @@ func (self *PageHumanInput) setActive(prompt *pageHumanInputPrompt) {
 	self.stateLock.Unlock()
 }
 
-// The prompt whose call holds the slot.
-func (self *PageHumanInput) current() *pageHumanInputPrompt {
+// The try under way of the call that holds the slot, nil for none.
+func (self *PageHumanInput) current() *pageHumanInputAttempt {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.active
+	if self.active == nil {
+		return nil
+	}
+	return self.active.attempt
+}
+
+// Ends prompt's try, which came to err. Answers whether the person declined the call meanwhile, and whether the dialog
+// asks again: only where they had answered it and their presence did not confirm it, before the call's deadline.
+func (self *PageHumanInput) settle(prompt *pageHumanInputPrompt, err error, expired bool) (declined bool, again bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	attempt := prompt.attempt
+	attempt.cancel()
+	switch {
+	case prompt.declined:
+		return true, false
+	case err == nil:
+		prompt.answered = true
+	case attempt.taken && errors.Is(err, ErrHumanInputDeclined) && prompt.ctx.Err() == nil && !expired:
+		prompt.attempt, prompt.unconfirmed = newPageHumanInputAttempt(prompt.ctx), true
+		return false, true
+	}
+	return false, false
 }
 
 // Shows request and waits for the frame's answer: the device's HumanInputDialog.
 func (self *PageHumanInput) dialog(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
-	prompt := self.current()
-	if prompt == nil {
+	attempt := func() *pageHumanInputAttempt {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.active == nil {
+			return nil
+		}
+		self.active.request = request
+		return self.active.attempt
+	}()
+	if attempt == nil {
 		return nil, ErrHumanInputUnavailable
 	}
-	self.stateLock.Lock()
-	prompt.request = request
-	self.stateLock.Unlock()
 	self.post()
 	select {
-	case answer := <-prompt.answers:
+	case answer := <-attempt.answers:
 		// the frame clears its fields before the ceremony
 		self.post()
 		if answer == nil {
@@ -316,12 +403,12 @@ func (self *PageHumanInput) dialog(ctx context.Context, request *HumanInputReque
 		return answer, nil
 	case <-ctx.Done():
 		self.stateLock.Lock()
-		taken := prompt.taken
-		prompt.taken = true
+		taken := attempt.taken
+		attempt.taken = true
 		self.stateLock.Unlock()
 		if taken {
 			// the answer raced the end: its buffers are this call's to clear
-			(<-prompt.answers).clear()
+			(<-attempt.answers).clear()
 		}
 		return nil, ErrHumanInputDeclined
 	}
@@ -330,26 +417,26 @@ func (self *PageHumanInput) dialog(ctx context.Context, request *HumanInputReque
 // Asserts this browser's presence key over message in a ceremony of the page's approval channel, whose first step
 // answers the frame's human_input_answer: the device's presence check, which it asks once for each signature.
 func (self *PageHumanInput) check(message []byte) (*bridge.WebAuthnEvidence, error) {
-	prompt := self.current()
-	if prompt == nil {
+	attempt := self.current()
+	if attempt == nil {
 		return nil, ErrHumanInputUnavailable
 	}
-	channel, host, err := self.presence(prompt.ctx)
+	channel, host, err := self.presence(attempt.ctx)
 	if err != nil {
 		return nil, err
 	}
 	var evidence *bridge.WebAuthnEvidence
 	ended := make(chan error, 1)
-	step, err := channel.beginPresence(prompt.ctx, func(ctx context.Context, session *pagePresenceSession) error {
-		stop := context.AfterFunc(prompt.ctx, session.cancel)
+	step, err := channel.beginPresence(attempt.ctx, func(ctx context.Context, session *pagePresenceSession) error {
+		stop := context.AfterFunc(attempt.ctx, session.cancel)
 		defer stop()
 		found, err := host.check(session)(message)
 		evidence = found
 		return err
 	}, func(err error) { ended <- err })
 	select {
-	case prompt.steps <- pageHumanInputStep{step: step, err: err}:
-	case <-prompt.ctx.Done():
+	case attempt.steps <- pageHumanInputStep{step: step, err: err}:
+	case <-attempt.ctx.Done():
 	}
 	if err := <-ended; err != nil {
 		return nil, err
@@ -369,8 +456,10 @@ type PageHumanInputView struct {
 // T42's dialog, whole: stand-ins only, never a value. The agent's name, task, call and labels are the agent's own words,
 // which the frame shows as text under ur's.
 type PageHumanInputDialog struct {
-	Request     string                    `json:"request"`
-	State       string                    `json:"state"`
+	Request string `json:"request"`
+	State   string `json:"state"`
+	// The person's last answer was not confirmed, and nothing of it was sent.
+	Unconfirmed bool                      `json:"unconfirmed,omitempty"`
 	Agent       string                    `json:"agent"`
 	AgentName   string                    `json:"agent_name,omitempty"`
 	Task        string                    `json:"task,omitempty"`
@@ -413,8 +502,10 @@ func (self *PageHumanInput) viewWithLock() *PageHumanInputView {
 		Destination: PageHumanInputDestination{Origin: ApprovalPrintable(request.Destination.Origin),
 			Provider: ApprovalPrintable(request.Destination.Provider), Label: ApprovalPrintable(request.Destination.Label),
 			Egress: ApprovalPrintable(request.Destination.Egress), Warning: ApprovalPrintable(request.Destination.Warning)}}
-	if self.active.taken {
+	if self.active.attempt.taken {
 		view.Dialog.State = PageHumanInputStateConfirming
+	} else {
+		view.Dialog.Unconfirmed = self.active.unconfirmed
 	}
 	for _, field := range request.Fields {
 		view.Dialog.Fields = append(view.Dialog.Fields, PageHumanInputField{Kind: field.Kind, Label: ApprovalPrintable(field.Label),
@@ -541,7 +632,7 @@ func (self *PageHumanInput) handle(ctx context.Context, requestJson []byte) *pag
 			err = errPageHumanInputRequest
 			break
 		}
-		err = self.take(request.Request, nil)
+		err = self.decline(request.Request)
 	}
 	if err != nil {
 		reply.Code = pageHumanInputCode(err)
@@ -566,31 +657,61 @@ func pageHumanInputCode(err error) string {
 	return pageHumanInputCodeFailed
 }
 
-// Gives the shown dialog its one answer, nil for a decline. An answer that does not fit its fields leaves it open.
-func (self *PageHumanInput) take(requestId string, answer *HumanInputAnswer) error {
+// The shown dialog named requestId, while it waits for the person.
+func (self *PageHumanInput) shownWithLock(requestId string) (*pageHumanInputPrompt, error) {
 	id, err := ParseId(requestId)
 	if err != nil {
-		return errPageHumanInputRequest
+		return nil, errPageHumanInputRequest
 	}
+	prompt := self.active
+	if prompt == nil || prompt.request == nil || prompt.request.RequestId != id || prompt.declined || prompt.answered || prompt.ctx.Err() != nil {
+		return nil, errPageHumanInputChanged
+	}
+	return prompt, nil
+}
+
+// Gives the shown dialog the person's answer, for the try it returns. One that does not fit its fields leaves it open.
+func (self *PageHumanInput) take(requestId string, answer *HumanInputAnswer) (*pageHumanInputAttempt, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	prompt := self.active
-	if prompt == nil || prompt.request == nil || prompt.request.RequestId != id || prompt.taken || prompt.ctx.Err() != nil {
-		return errPageHumanInputChanged
+	prompt, err := self.shownWithLock(requestId)
+	if err != nil {
+		return nil, err
 	}
-	if answer != nil && !humanInputDialogAnswer(prompt.request, answer) {
-		return errPageHumanInputRequest
+	attempt := prompt.attempt
+	if attempt.taken {
+		return nil, errPageHumanInputChanged
 	}
-	prompt.taken = true
-	prompt.answers <- answer
+	if !humanInputDialogAnswer(prompt.request, answer) {
+		return nil, errPageHumanInputRequest
+	}
+	attempt.taken = true
+	attempt.answers <- answer
+	return attempt, nil
+}
+
+// human_input_decline: the person's Cancel, which fails the call and ends a ceremony under way.
+func (self *PageHumanInput) decline(requestId string) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	prompt, err := self.shownWithLock(requestId)
+	if err != nil {
+		return err
+	}
+	prompt.declined = true
+	attempt := prompt.attempt
+	if !attempt.taken {
+		attempt.taken = true
+		attempt.answers <- nil
+	}
+	attempt.cancel()
 	return nil
 }
 
 // human_input_answer: the person's values, answered with the presence ceremony that confirms them. Nothing is taken
 // while this page could not confirm it, so the dialog stays open for another try.
 func (self *PageHumanInput) answer(ctx context.Context, request *pageHumanInputRequest) (*PagePresenceStep, error) {
-	prompt := self.current()
-	if prompt == nil {
+	if self.current() == nil {
 		return nil, errPageHumanInputChanged
 	}
 	channel, _, err := self.presence(ctx)
@@ -606,14 +727,15 @@ func (self *PageHumanInput) answer(ctx context.Context, request *pageHumanInputR
 		answer.Values = append(answer.Values, bytes.Clone(field.Value))
 		answer.Uses = append(answer.Uses, field.Use)
 	}
-	if err := self.take(request.Request, answer); err != nil {
+	attempt, err := self.take(request.Request, answer)
+	if err != nil {
 		answer.clear()
 		return nil, err
 	}
 	select {
-	case started := <-prompt.steps:
+	case started := <-attempt.steps:
 		return started.step, started.err
-	case <-prompt.ended:
+	case <-attempt.ctx.Done():
 		return nil, ErrHumanInputUnavailable
 	case <-ctx.Done():
 		return nil, ctx.Err()

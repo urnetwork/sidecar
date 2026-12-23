@@ -98,8 +98,9 @@ func init() {
 		tracker.stateLock.Lock()
 		inUse := tracker.inUse.clone()
 		tracker.stateLock.Unlock()
-		return sidecar.joinedStorageAnchor(inUse)
+		return sidecar.storageLogAnchor(inUse)
 	}
+	joinedStoreAnchorOf = (*Sidecar).joinedStorageAnchor
 	checkJoinedStoreFollower = checkStorageJoinFollower
 	keepJoinedStoreFloor = newStorageJoinFloorKeeper
 	noteJoinedStoreState = (*SidecarConfigFollower).noteJoinedStoreState
@@ -1610,7 +1611,7 @@ func (self *Sidecar) storageJoinLogSettings() *ConfigLogSettings {
 	if follower := self.ConfigFollower(); follower != nil {
 		return follower.logSettings()
 	}
-	settings := DefaultConfigLogSettings()
+	settings := ConfigLogSettingsWithSpendCheck(nil)
 	settings.Log = self.log
 	return settings
 }

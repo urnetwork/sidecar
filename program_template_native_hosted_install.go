@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,6 +28,9 @@ type templateInstallPublishHost interface {
 	// Pushes the branch and opens its draft under the approval of the install itself, until a time. The caller has held
 	// the branch to what that approval covers. Doing it again finds the pull request that stands.
 	Covered(ctx context.Context, args *templateDeliverArgs, approval Id, until time.Time) (*templateDelivered, error)
+	// The pull request that an earlier try of this same install opened, also once the person merged, closed or added to
+	// it. "" for none.
+	Standing(ctx context.Context, args *templateDeliverArgs) (string, error)
 	// Marks that draft ready, as Ready does for one the person answered for.
 	CoveredReady(ctx context.Context, delivery *ProgramTemplateRunDelivery) error
 }
@@ -94,12 +98,32 @@ func templateInstallDifference(unlisted []string, before, after map[string]strin
 	return text[:cut] + "\nThe rest isn't shown here."
 }
 
+// The first file that would take a secret to the host, "" for none. The tap shows only a part of a long change, so the
+// whole of each file is read. A secret that the approved commit already has in that file is there already, and one more
+// beside it isn't.
+func templateSecretFile(before, files map[string]string, secrets SafetySecretMatcher) string {
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if SafetySecretHolds(files[name], secrets) && (before[name] == "" || !SafetySecretHolds(before[name], secrets) ||
+			SafetySecretHolds(templateRemovedLines(files[name], before[name]), secrets)) {
+			return name
+		}
+	}
+	return ""
+}
+
 // Builds the install's one commit from the checkout, and sends it where the approval covers it.
 func (self *programTemplateNativeInstall) commitHosted(ctx context.Context, delivery *ProgramTemplateDelivery) error {
 	native, claim, base := self.native, self.claim, self.checkout.Scope.Base
 	identity, release := native.device.Identity(), releaseTemplate(self.checkout.Template)
 	if identity == nil || release == nil || claim == nil || claim.current == nil {
 		return ErrProgramTemplateUnavailable
+	}
+	secrets, err := native.device.SecretMatcher()
+	if err != nil {
+		return err
+	}
+	if name := templateSecretFile(self.texts, delivery.Files, secrets); name != "" {
+		return templateRefusal(nil, "%s holds a secret. Nothing was pushed.", name)
 	}
 	settings := native.settings.templateDelivery()
 	candidate := maps.Clone(self.texts)
@@ -127,10 +151,6 @@ func (self *programTemplateNativeInstall) commitHosted(ctx context.Context, deli
 	if err != nil {
 		return templatePassing(err, "The repository's host could not be read.")
 	}
-	if head != "" && head != built.branch.Head {
-		// nothing here forces a branch, and what stands there may be someone's work
-		return templateRefusal(nil, "The branch %s is already there with other commits. Delete it on the host, then install again.", delivery.Branch)
-	}
 	install := &programTemplateHostedInstall{host: host, settings: settings, claim: claim,
 		record: ProgramTemplateInstallRecord{Entry: claim.entry, Branch: delivery.Branch, Findings: delivery.Result.Findings, Parked: delivery.Parked},
 		args: &templateDeliverArgs{branch: built.branch, pack: built.pack, line: templateInstallLine(delivery.Title, self.place.host.name(), self.unlistedFor(delivery), settings.UnlistedMaxCount),
@@ -138,7 +158,18 @@ func (self *programTemplateNativeInstall) commitHosted(ctx context.Context, deli
 			proposal: programPullProposal{Program: claim.program, Run: claim.run, Connection: self.place.connection(), Repository: self.place.host.name(),
 				Target: state.Target, Base: base, Branch: delivery.Branch, NewHead: built.branch.Head, Commits: built.commits, Files: built.files,
 				Title: delivery.Title, Body: delivery.Body}}}
-	if delivery.Draft {
+	standing, err := host.Standing(ctx, install.args)
+	if err != nil {
+		return templatePassing(err, "The repository's host could not be read.")
+	}
+	if head != "" && head != built.branch.Head && standing == "" {
+		// nothing here forces a branch, and what stands there may be someone's work
+		return templateRefusal(nil, "The branch %s is already there with other commits. Delete it on the host, then install again.", delivery.Branch)
+	}
+	switch {
+	case delivery.Draft && standing != "":
+		install.record.Pull = standing
+	case delivery.Draft:
 		delivered, err := host.Covered(ctx, install.args, claim.approval, clockOrReal(native.device.clock).Now().Add(native.settings.TemplateInstallTimeout))
 		if err != nil {
 			return templatePassing(err, "The install's pull request could not be opened.")
@@ -172,8 +203,12 @@ func (self *programTemplateHostedInstall) finish(ctx context.Context, clock Cloc
 		if errors.Is(err, errTemplateUnanswered) || errors.Is(err, errTemplateDeclined) {
 			return &record, ctx.Err()
 		}
-		if err != nil {
+		if errors.Is(err, errProgramPullParked) || errors.Is(err, errTemplateNoHost) || errors.Is(err, errTemplateSecret) {
 			return nil, templateRefusal(err, "The install's pull request could not be opened.")
+		}
+		if err != nil {
+			// asked once: the next try finds the person's answer, and whatever left already
+			return nil, templatePassing(err, "The install's pull request could not be opened.")
 		}
 		record.Pull, request, delivery.host = delivered.Pull, delivered.Request, self.host
 	}

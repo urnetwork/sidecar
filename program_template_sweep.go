@@ -252,7 +252,7 @@ func templateEntry(item *templateSweepItem, declaration *templateDeclaration, fi
 		if templateVendored(name) || !strings.Contains(text, item.symbol) {
 			continue
 		}
-		if path.Ext(name) == ".go" && strings.Contains(text, "//go:linkname "+item.symbol+" ") {
+		if path.Ext(name) == ".go" && templateLinked(text, item.symbol) {
 			return "a linker directive enters it"
 		}
 		if len(item.symbol) > 2 && (strings.Contains(text, `"`+item.symbol+`"`) || strings.Contains(text, `'`+item.symbol+`'`)) && templateLanguageOf(name) != "" {
@@ -260,6 +260,16 @@ func templateEntry(item *templateSweepItem, declaration *templateDeclaration, fi
 		}
 	}
 	return ""
+}
+
+// Whether a linker directive of a Go file names symbol, as its own name or as another package's.
+func templateLinked(text, symbol string) bool {
+	for line := range strings.Lines(text) {
+		if directive, ok := strings.CutPrefix(line, "//go:linkname"); ok && templateNames(directive, symbol) {
+			return true
+		}
+	}
+	return false
 }
 
 // The language of a source file, "" for any other.

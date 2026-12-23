@@ -7,7 +7,7 @@ package sidecar
 // Only an available personal list can shape the editor's source words.
 // Every projected node and every call must still use the same enrollment.
 func (self *Sidecar) programHistoryList() (*RedactionList, uint64, error) {
-	if self == nil || self.Identity() == nil {
+	if self == nil || self.Identity() == nil || !self.RedactionsPersonal() {
 		return nil, 0, ErrRedactionListUnavailable
 	}
 	list := self.activeRedactions()

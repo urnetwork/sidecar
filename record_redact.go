@@ -267,7 +267,7 @@ func (self *Redactor) Rotate(random io.Reader) error {
 	return nil
 }
 
-// Attaches the person's redaction list, used while personal answers true: on the person's own devices and enclaves,
+// Attaches the person's redaction list, used while personal answers true: on the person's own devices and their agents' enclaves,
 // never on a tagged sidecar (DESIGN-COMPUTE §37.5's tagged row). A nil list detaches it.
 func (self *Redactor) SetList(list *RedactionList, personal func() bool) {
 	self.stateLock.Lock()

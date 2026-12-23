@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -155,18 +156,29 @@ func runUrProgramTemplateInstall(ctx context.Context, cli *urCli, options docopt
 	if asJson {
 		return printUrProgramJson(cli, result)
 	}
+	cli.printf("%s", urProgramTemplateEnd(result))
+	return nil
+}
+
+// What an install came to, whose last line is the first run's own where its record has one (DESIGN-COMPUTE §41.29).
+func urProgramTemplateEnd(result *sidecar.ProgramTemplateResult) string {
+	var text strings.Builder
+	words := ""
+	if result.Words != "" {
+		words = sidecar.HarnessSanitizeLine(result.Words) + "\n"
+	}
 	switch {
 	case result.Pending != "":
-		cli.printf("Waiting for approval %s\n", sidecar.HarnessSanitizeLine(result.Pending))
+		return "Waiting for approval " + sidecar.HarnessSanitizeLine(result.Pending) + "\n"
 	case result.Running:
-		cli.printf("Approved. The first run is on its way: ur program show %s\n", result.Program)
+		return fmt.Sprintf("Approved. The first run is on its way: ur program show %s\n", result.Program)
 	case result.Parked && result.Pull == "":
-		cli.printf("First run waiting for review. Nothing pushed.\n")
-	default:
-		cli.printf("Program %s, branch %s\n", result.Program, sidecar.HarnessSanitizeLine(result.Branch))
-		if result.Pull != "" {
-			cli.printf("Pull request #%s\n", sidecar.HarnessSanitizeLine(result.Pull))
-		}
+		return cmp.Or(words, "First run waiting for review. Nothing pushed.\n")
 	}
-	return nil
+	fmt.Fprintf(&text, "Program %s, branch %s\n", result.Program, sidecar.HarnessSanitizeLine(result.Branch))
+	if result.Pull != "" {
+		fmt.Fprintf(&text, "Pull request #%s\n", sidecar.HarnessSanitizeLine(result.Pull))
+	}
+	text.WriteString(words)
+	return text.String()
 }

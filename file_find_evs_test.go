@@ -109,6 +109,44 @@ func fileNamesTestReadCounts(t *testing.T) (int, int) {
 	return reads, freshReads
 }
 
+// FILE-9. A colleague's new device moves the network's policy after a phone read a repo's names, and then the phone goes
+// offline: a find still answers from what it holds. It holds nothing it may not read now.
+func TestHeldFileNamesOutliveAMoveOfThePolicy(t *testing.T) {
+	writer, config, _ := newFileNamesTestReader(t)
+	if names, err := writer.repo.FileNames(t.Context(), nil, false); err != nil || !slices.Equal(fileNamesTestPaths(names), fileNamesTestNotes) {
+		t.Fatalf("online %+v, %v", names, err)
+	}
+	held := func() []string {
+		t.Helper()
+		names, err := writer.repo.HeldFileNames(t.Context(), nil)
+		if err != nil || names.OfflineSince == "" {
+			t.Fatalf("offline %+v, %v", names, err)
+		}
+		return fileNamesTestPaths(names)
+	}
+	config.move(nil)
+	if paths := held(); !slices.Equal(paths, fileNamesTestNotes) {
+		t.Errorf("after the policy moved the device holds %v", paths)
+	}
+
+	ruled := proto.Clone(config.Repo(writer.world.repoId)).(*protocol.AclRepo)
+	ruled.PrefixRules = []*protocol.AclRepoPrefixRulesRow{{}}
+	config.move(ruled)
+	if paths := held(); len(paths) != 0 {
+		t.Errorf("under a prefix's own rules the device still shows %v", paths)
+	}
+
+	config.move(nil)
+	func() {
+		config.evsTestConfig.stateLock.Lock()
+		defer config.evsTestConfig.stateLock.Unlock()
+		config.evsTestConfig.readers = nil
+	}()
+	if paths := held(); len(paths) != 0 {
+		t.Errorf("a device that no longer reads the repo still shows %v", paths)
+	}
+}
+
 // FILE-9, OPEN-1. Another device changes the network's configuration at any moment of a names read, the first one or
 // one that has the names in hand: a tap on a link still finds its file.
 func TestFileNamesReadAgainWhenThePolicyMoved(t *testing.T) {

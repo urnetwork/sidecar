@@ -11474,6 +11474,9 @@
                       "type": "integer",
                       "minimum": 0
                     },
+                    "uncovered": {
+                      "type": "integer"
+                    },
                     "latest_from": {
                       "type": "string"
                     },

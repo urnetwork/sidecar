@@ -397,8 +397,11 @@ func (self *programTemplateEvalAgents) Raise(ctx context.Context, nanoUsd uint64
 		return ErrProgramSchedulePausedTimeout
 	case err != nil:
 		return err
-	case outcome == nil || outcome.State != ApprovalOutcomeDone:
-		return ErrHarnessApprovalRefused
+	case outcome == nil:
+		return ErrHarnessApprovalUnavailable
+	case outcome.State != ApprovalOutcomeDone:
+		// the person said yes, so this is no refusal of theirs: what the broker answered is under the words
+		return &templateRunStop{text: "the raise you approved didn't go through; nothing was measured", err: errors.Join(ErrProgramScheduledStopped, fmt.Errorf("the raise is %s", outcome.State), outcome.Err)}
 	}
 	writer.raiseRunBudget(nanoUsd)
 	self.origin.raiseRun(nanoUsd)

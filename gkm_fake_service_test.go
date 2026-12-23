@@ -98,6 +98,8 @@ type gkmFakeStore struct {
 	itemRefusals map[string]int
 	// gkm stopped: every call fails as a transport would (KF7)
 	down bool
+	// what a call answers while gkm is stopped, in place of the transport's fault: a store's holder that is away
+	holderAway error
 	// the lb's own answer a test planted at a route, a 502 or 504, once each (QD-876): in place of gkm acting, both of
 	// nginx's tries having failed, or after gkm acted, the block having died once it wrote
 	lbBeforeStatuses map[string][]int
@@ -225,6 +227,13 @@ func (self *gkmFakeStore) setDown(down bool) {
 	self.down = down
 }
 
+// Stops gkm as a store's holder that is away does, each call answering err.
+func (self *gkmFakeStore) setHolderAway(err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.down, self.holderAway = true, err
+}
+
 // Runs hook once, just before the next call of route by the device labelled label acts.
 func (self *gkmFakeStore) plantHook(label string, route string, hook func()) {
 	self.stateLock.Lock()
@@ -320,6 +329,9 @@ func (self *gkmFakeApi) call(route string, act func() error) error {
 	defer store.stateLock.Unlock()
 	store.calls = append(store.calls, self.label+":"+route)
 	if store.down {
+		if store.holderAway != nil {
+			return store.holderAway
+		}
 		return errGkmFakeFault
 	}
 	if store.lbStatus != 0 {

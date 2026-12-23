@@ -148,7 +148,9 @@ func (self *programScheduleHistory) permitted(program Id, now time.Time, dailyLi
 }
 
 // Count each unique claim at its signed start time, across all schedules
-// for one program. A skip while a run is busy leaves that run active.
+// for one program. A skip while a run is busy leaves that run active. A
+// schedule that is off, or that has another runner now, refuses each further
+// step of an earlier run, whose claim then holds back no later one.
 func (self *programScheduleHistory) usage(program Id, now time.Time) (int, bool, error) {
 	counts := map[Id]bool{}
 	active := false
@@ -158,6 +160,7 @@ func (self *programScheduleHistory) usage(program Id, now time.Time) (int, bool,
 			continue
 		}
 		finished := map[Id]bool{}
+		on := head.body.GetState() == programScheduleStateActive
 		for v := head; v != nil; v = self.entries[recordIdOf(v.body.GetReplaces())] {
 			id := recordIdOf(v.body.GetLastRunId())
 			switch v.body.GetLastOutcome() {
@@ -170,7 +173,9 @@ func (self *programScheduleHistory) usage(program Id, now time.Time) (int, bool,
 				if id == (Id{}) {
 					return 0, false, ErrProgramStandingHistoryUnproved
 				}
-				active = active || !finished[id]
+				previous := self.entries[recordIdOf(v.body.GetReplaces())]
+				claimed := previous == nil || !bytes.Equal(previous.body.GetLastRunId(), v.body.GetLastRunId())
+				active = active || on && claimed && !finished[id] && bytes.Equal(v.body.GetRunnerSidecarId(), head.body.GetRunnerSidecarId())
 				written := time.UnixMilli(v.writtenMillis).UTC()
 				// Walk newest to oldest. A later approval may have copied the
 				// running row, so the earliest claim determines its UTC day.

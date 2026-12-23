@@ -20,3 +20,12 @@ func TestProgramTemplateDraftBudget(t *testing.T) {
 		}
 	}
 }
+
+// The phone names the drafts' price in whole cents that hold all they can cost.
+func TestProgramTemplateDraftCents(t *testing.T) {
+	for nanoUsd, want := range map[uint64]uint64{0: 10_000_000, 1: 10_000_000, 8_990_000_000: 8_990_000_000, 8_990_000_001: 9_000_000_000} {
+		if cents := templateDraftCents(nanoUsd); cents != want {
+			t.Errorf("%d nano-dollars are offered as %d, not %d", nanoUsd, cents, want)
+		}
+	}
+}

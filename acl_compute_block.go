@@ -26,6 +26,9 @@
 //	                         Q-CTXH-16), which §16.4's example omits
 //	programs                 {share}: anyone, team or off, who may see a member's shared program (§29.12; QD-1521,
 //	                         PROG-M13-14), compiled into AclComputeRows.programs_share for every reader alike
+//	harness                  {own_devices}: one boolean, whether a member's own devices may open the agents on one
+//	                         another, allowed by default (§7.10, QD-2006), compiled into
+//	                         AclComputeRows.own_device_attach_off
 //
 // Each key narrows where §16.4 says so, and none lets an admin read a member's connection. A network with no document
 // keeps the block alone in the config head's compute.hujson (ConfigHeadComputePath), a document holding the compute key
@@ -226,6 +229,7 @@ type AclComputeBlock struct {
 	Disclosures []AclComputeDisclosure
 	History     *AclComputeHistory
 	Programs    *AclComputePrograms
+	Harness     *AclComputeHarness
 }
 
 // One budget (§16.4).
@@ -309,6 +313,12 @@ type AclComputeHistory struct {
 type AclComputePrograms struct {
 	// anyone, team or off as written, never 0: a programs key names its share.
 	Share protocol.ProgramsShareMode
+}
+
+// harness (§7.10).
+type AclComputeHarness struct {
+	// Whether a member's own devices may attach to one another's Harness, as written: a harness key names it.
+	OwnDevices bool
 }
 
 // Every selector the block names, budgets' subjects and egress exits, in the order written: what a writer's tables must
@@ -434,6 +444,11 @@ func (self *aclPolicyReader) readComputeBlock() (*AclComputeBlock, error) {
 		case "programs":
 			return func() (err error) {
 				block.Programs, err = self.readComputePrograms()
+				return err
+			}
+		case "harness":
+			return func() (err error) {
+				block.Harness, err = self.readComputeHarness()
 				return err
 			}
 		}
@@ -961,6 +976,27 @@ func (self *aclPolicyReader) readComputePrograms() (*AclComputePrograms, error) 
 		return nil, self.refuse(aclPolicyRefusal("programs with no share"))
 	}
 	return programs, nil
+}
+
+// harness: {own_devices: bool}, the switch named, since a harness key that names none would read as no choice.
+func (self *aclPolicyReader) readComputeHarness() (*AclComputeHarness, error) {
+	var allowed *bool
+	err := self.readFields(func(key string) func() error {
+		if key != "own_devices" {
+			return nil
+		}
+		return func() (err error) {
+			allowed, err = self.readBool()
+			return err
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	if allowed == nil {
+		return nil, self.refuse(aclPolicyRefusal("harness with no own_devices"))
+	}
+	return &AclComputeHarness{OwnDevices: *allowed}, nil
 }
 
 // The block a network with no document keeps alone (ConfigHeadComputePath): HuJSON holding {"compute": {...}} and no

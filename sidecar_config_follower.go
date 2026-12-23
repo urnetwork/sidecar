@@ -61,6 +61,11 @@ import (
 // authlog/.
 const sidecarConfigFollowerComponentName = "config"
 
+// The authlog/ directory of a store another device holds, one a Genesis, whichever device holds it.
+func sidecarJoinedAuthlogDirectoryFor(genesisChain [sha256.Size]byte) string {
+	return fmt.Sprintf("%s-joined-%x", sidecarAuthlogDirectoryName, genesisChain)
+}
+
 // §5.9's authlog/: its directory under net/<network_id>/ and its file class.
 const (
 	sidecarAuthlogDirectoryName = "authlog"
@@ -993,7 +998,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		if ref.HolderId == nil || handle.selection == 0 || identity == nil || ref.Mode != StorageModeNetwork && *ref.HolderId != identity.SidecarId {
 			return nil, ErrStorageStoreUnreachable
 		}
-		directory = fmt.Sprintf("%s-joined-%x", sidecarAuthlogDirectoryName, genesisChain)
+		directory = sidecarJoinedAuthlogDirectoryFor(genesisChain)
 	}
 	store, err := self.sidecar.LocalStore().Directory(directory, sidecarAuthlogClass)
 	if err != nil {
@@ -1027,11 +1032,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		return nil, err
 	}
 	projection := &sidecarConfigFollowerProjection{
-		follower: self, source: ref, genesisChain: genesisChain, kept: kept, scratch: store,
-	}
-	if anchor.Source != SidecarAnchorStoreJoin {
-		// a joined store's log keeps the one directory its Genesis names, whatever store it moves to
-		projection.directory = directory
+		follower: self, source: ref, genesisChain: genesisChain, kept: kept, scratch: store, directory: directory,
 	}
 	clientArgs := &ConfigClientArgs{
 		SupportLog:   self.sidecar.settings.SupportLog,
@@ -1350,6 +1351,7 @@ func (self *SidecarConfigFollower) seedJoinedStoreSelection(client *ConfigClient
 // The storage join supplies these on legs that can follow a store held by another device.
 var (
 	readJoinedStoreAnchor       func(*SidecarConfigFollower, StorageStoreRef) (*SidecarAnchor, error)
+	joinedStoreAnchorOf         func(*Sidecar, StorageStoreRef) (*SidecarAnchor, error)
 	checkJoinedStoreFollower    func(*Sidecar, *SidecarAnchor, *ConfigState, uint64) (StorageStoreRef, error)
 	keepJoinedStoreFloor        func(*SidecarConfigFollower, *SidecarAnchor) func(*ConfigState, *ConfigState, uint64) error
 	noteJoinedStoreState        func(*SidecarConfigFollower, *ConfigClient, *ConfigState, uint64)
@@ -1387,7 +1389,7 @@ type sidecarConfigFollowerProjection struct {
 
 	stateLock sync.Mutex
 	source    StorageStoreRef
-	// the authlog/ directory the client keeps the log in, "" for one no change of store moves
+	// the authlog/ directory the client keeps the log in
 	directory string
 }
 
@@ -1457,10 +1459,20 @@ func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context)
 // store's copy alone the device would start again with no pin of its own to hold what it is served to.
 func (self *sidecarConfigFollowerProjection) keepLogOf(ref StorageStoreRef) {
 	directory := sidecarAuthlogDirectoryFor(ref.Mode, self.genesisChain)
+	if joinedStoreAnchorOf != nil {
+		anchor, err := joinedStoreAnchorOf(self.follower.sidecar, ref)
+		if err != nil {
+			self.follower.log.Warningf("[config]the log is not kept beside the store it moved to: %v", err)
+			return
+		}
+		if anchor != nil {
+			directory = sidecarJoinedAuthlogDirectoryFor(self.genesisChain)
+		}
+	}
 	moves := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.directory != "" && self.directory != directory
+		return self.directory != directory
 	}()
 	if !moves {
 		return

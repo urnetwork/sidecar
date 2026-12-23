@@ -798,6 +798,14 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	binding := programImportBinding{EnclaveId: world.target.EnclaveId, Incarnation: 1}
 	paid := errors.New("the month is spent")
 	var refusal error
+	unlinked := func() bool {
+		t.Helper()
+		seen, err := world.rooms.importObservation(world.ctx, world.target, "2026-12")
+		if err != nil || !seen.restored {
+			t.Fatal(seen, err)
+		}
+		return seen.unlinked
+	}
 	payments := programImportPayments{check: func(context.Context) error { return refusal }, wake: func(context.Context, *programImportWake) error { return nil }}
 	settings := &ProgramSettings{importWrites: func() *ProgramImportWrites { return scope }}
 	if err := world.rooms.bindImportRuntime(world.ctx, binding, settings); !errors.Is(err, ErrProgramImportChanged) {
@@ -812,10 +820,16 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 		t.Fatal("a runtime was bound without the import's billing agent")
 	}
 	world.billing = nil
+	if !unlinked() {
+		t.Fatal("a ready room that takes no turn yet does not say so")
+	}
 	for range 2 {
 		if err := world.rooms.bindImportRuntime(world.ctx, binding, settings); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if unlinked() {
+		t.Fatal("a linked room says it takes no turn")
 	}
 	if !slices.Equal(world.billed, []Id{world.claim.agentId, world.claim.agentId}) {
 		t.Fatal("the enclave's calls were charged to", world.billed)

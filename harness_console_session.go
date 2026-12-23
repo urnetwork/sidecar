@@ -83,12 +83,9 @@ func harnessConsoleSessionMethod(source *harnessDaemonSource) *DaemonMethod {
 				return nil, err
 			}
 			shortGuide := params.Save == nil && harnessConsoleShortGuide(ctx, call.Sidecar)
-			var list *RedactionList
-			if call.Sidecar.RedactionsPersonal() {
-				list, err = call.Sidecar.Redactions()
-				if err != nil {
-					return nil, err
-				}
+			list, err := call.Sidecar.appliedRedactions()
+			if err != nil {
+				return nil, err
 			}
 			if params.Save != nil {
 				params.Save.Working = 0
@@ -199,11 +196,11 @@ func (self *Sidecar) harnessConsoleHistory(ctx context.Context, settings *Harnes
 		nodes = append(nodes, view.Nodes...)
 	}
 	prompts := settings.prompts(nodes)
-	if self.RedactionsPersonal() {
-		list, err := self.Redactions()
-		if err != nil {
-			return nil, err
-		}
+	list, err := self.appliedRedactions()
+	if err != nil {
+		return nil, err
+	}
+	if list != nil {
 		for i, text := range prompts {
 			prompts[i], err = HarnessConsoleText(list, text)
 			if err != nil {

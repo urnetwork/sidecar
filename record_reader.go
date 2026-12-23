@@ -1245,9 +1245,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			if header, _, parseErr := recordSignedHeader(fields.signed); parseErr == nil {
 				writerId = recordIdOf(header.Header.GetWriterSidecarId())
 			}
-			if self.log.V(1).Enabled() {
-				self.log.Infof("[record]an entry in log %s refused: %s", log.logId, err)
-			}
+			self.log.Warningf("[record]an entry of %s in log %s refused: %s", writerId, log.logId, err)
 			if !errors.Is(err, ErrRecordAuthNotRetained) {
 				self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
 			}
@@ -1292,6 +1290,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		writerId := recordIdOf(header.Header.GetWriterSidecarId())
 		// a merged entry's narrowing was judged in its source's log, at positions of that log (the file header)
 		if !merged && !self.kindAdmitted(auth, log.logId, writerId, header) {
+			self.log.Warningf("[record]an entry of %s in log %s refused: it may not write kind %d there", writerId, log.logId, header.Kind())
 			self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
 			continue
 		}
@@ -1881,6 +1880,7 @@ func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordR
 	}
 	invalid := func(alarm SidecarRecordAlarm) error {
 		entry.BodyInvalid = true
+		self.log.Warningf("[record]the body of an entry of %s in log %s, of kind %d, does not read: %s", writerId, logId, entry.Kind(), alarm)
 		self.raise(alarm, logId, &writerId)
 		return nil
 	}
