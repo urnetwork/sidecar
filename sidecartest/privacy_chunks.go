@@ -130,3 +130,22 @@ func (self *PrivacyCapture) handlerItem(name string, body []byte) *PrivacyItem {
 	}
 	return &PrivacyItem{Class: PrivacyClassHandler, Name: name, chunked: chunks.hold(body)}
 }
+
+// items without those whose held body an item before them has, and where in the answer each of items is, or the item that
+// has its body: what is found in one is in the other.
+func privacyDistinctItems(items []*PrivacyItem) (distinct []*PrivacyItem, ats []int) {
+	bodyAts := map[*privacyChunkedBody]int{}
+	ats = make([]int, len(items))
+	for i, item := range items {
+		if item.chunked != nil {
+			if at, ok := bodyAts[item.chunked]; ok {
+				ats[i] = at
+				continue
+			}
+			bodyAts[item.chunked] = len(distinct)
+		}
+		ats[i] = len(distinct)
+		distinct = append(distinct, item)
+	}
+	return distinct, ats
+}

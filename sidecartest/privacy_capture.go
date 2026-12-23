@@ -565,44 +565,29 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 				(rule.says == nil || rule.says.Match(item.heldBody()))
 		})
 	}
+	givenItems := items
+	items, itemAts := privacyDistinctItems(givenItems)
 	// the matcher is only read from here on; the findings keep the items' order
 	itemFindings := make([][]*PrivacyFinding, len(items))
-	// what each item's findings are read from: itself, or the first item of the same held body
-	readAts := make([]int, len(items))
-	scanAts := []int{}
-	bodyAts := map[*privacyChunkedBody]int{}
-	for at, item := range items {
-		readAts[at] = at
-		if item.Class == PrivacyClassMx4Input {
-			continue
-		}
-		if item.chunked != nil {
-			if bodyAt, ok := bodyAts[item.chunked]; ok {
-				readAts[at] = bodyAt
-				continue
-			}
-			bodyAts[item.chunked] = at
-		}
-		scanAts = append(scanAts, at)
-	}
 	var taken atomic.Int64
 	var scans sync.WaitGroup
-	for range min(max(1, self.settings.ScanItemConcurrency), len(scanAts)) {
+	for range min(max(1, self.settings.ScanItemConcurrency), len(items)) {
 		scans.Go(func() {
-			for i := int(taken.Add(1)) - 1; i < len(scanAts); i = int(taken.Add(1)) - 1 {
-				itemFindings[scanAts[i]] = matcher.scanItem(items[scanAts[i]])
+			for at := int(taken.Add(1)) - 1; at < len(items); at = int(taken.Add(1)) - 1 {
+				if items[at].Class != PrivacyClassMx4Input {
+					itemFindings[at] = matcher.scanItem(items[at])
+				}
 			}
 		})
 	}
 	scans.Wait()
-	for at, item := range items {
+	for i, item := range givenItems {
 		classItemCounts[item.Class] += 1
-		for _, finding := range itemFindings[readAts[at]] {
-			if readAts[at] != at {
-				itemFinding := *finding
-				itemFinding.Class, itemFinding.Source = item.Class, item.Name
-				finding = &itemFinding
-			}
+		for _, bodyFinding := range itemFindings[itemAts[i]] {
+			// under this item's own name, where the body was read for another
+			itemFinding := *bodyFinding
+			itemFinding.Class, itemFinding.Source = item.Class, item.Name
+			finding := &itemFinding
 			if !declared(item, finding) {
 				findings = append(findings, finding)
 			}
