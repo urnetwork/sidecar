@@ -796,6 +796,7 @@ func newSidecarModels(sidecar *Sidecar) (*sidecarModels, error) {
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
 		},
 		Lifetime: sidecar.ctx,
+		Clock:    sidecar.clock,
 		Settings: settings,
 	})
 	if err != nil {

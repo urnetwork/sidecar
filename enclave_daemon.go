@@ -846,7 +846,7 @@ func (self *Sidecar) EnclaveDaemonSponsorReader(enclaveId Id, sidecarId Id) (fun
 		return nil, err
 	}
 	harness, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{
-		Self: selfId, Authority: authority, Vault: vault, Alarm: alarm, Settings: self.settings.ModelsKey,
+		Self: selfId, Authority: authority, Vault: vault, Alarm: alarm, Clock: self.clock, Settings: self.settings.ModelsKey,
 	})
 	if err != nil {
 		return nil, err
