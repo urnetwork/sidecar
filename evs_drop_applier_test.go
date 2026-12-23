@@ -132,6 +132,24 @@ func (self *evsTestDropDevice) report(statuses ...*protocol.EvsDropStatus) {
 	self.server.drops = statuses
 }
 
+// Sets evs's clock as its drop list gives it.
+func (self *evsTestDropDevice) clock(at time.Time) {
+	self.server.stateLock.Lock()
+	defer self.server.stateLock.Unlock()
+	self.server.dropsAt = at
+}
+
+// Deletes a segment from evs, as a drop's job does.
+func (self *evsTestDropDevice) deletes(id []byte) {
+	world := self.writer.world
+	world.stateLock.Lock()
+	defer world.stateLock.Unlock()
+	if world.collectedIds == nil {
+		world.collectedIds = map[string]bool{}
+	}
+	world.collectedIds[string(id)] = true
+}
+
 // The mirror opened from what its store holds, as after a restart.
 func (self *evsTestDropDevice) open(t *testing.T) {
 	t.Helper()
@@ -192,12 +210,20 @@ func (self *evsTestDropDevice) sync(t *testing.T, what string, dropCount int) {
 	}
 }
 
-// Syncs a mirror that then holds the drop and takes nothing, and passes the time a push that crossed it may still land.
+// Syncs a mirror that meets the drop, of which it could not ask before it listed the heads, so it takes nothing yet.
 func (self *evsTestDropDevice) meets(t *testing.T) {
 	t.Helper()
 	self.sync(t, "the sync that meets the drop", 0)
 	self.holds(t, "the sync that meets the drop", 4)
-	self.host.clock.advance(self.mirror.settings.DropCiteBound)
+}
+
+// Answers the device's requests by handle from now on, or by the server alone again where it is nil.
+func (self *evsTestDropDevice) serve(handle http.HandlerFunc) {
+	handler := http.Handler(self.server)
+	if handle != nil {
+		handler = handle
+	}
+	self.reader.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: handler})
 }
 
 // Holds the mirror to how many of the segments listed alone it has, and to every live one.
@@ -258,15 +284,28 @@ func TestExecutedDropDeletesItsContentFromTheDevice(t *testing.T) {
 	}
 }
 
-// A drop takes nothing until its window passed by this device's clock and evs, by its own, started it: a clock a year
-// fast deletes nothing of a drop its owner can still cancel, and a list evs does not give waits. The device then
-// applies it at its next sync, however late.
+// A drop takes nothing until its window passed by this device's clock, before which evs is asked nothing, and evs, by its
+// own, is done with it: a clock a year fast deletes nothing of a drop its owner can still cancel, and a list evs does
+// not give waits. The device then applies it at its next sync, however late.
 func TestDropWaitsForItsWindowOnBothClocks(t *testing.T) {
 	device := newEvsTestDropDevice(t, false, nil)
 	pending := proto.Clone(device.status).(*protocol.EvsDropStatus)
 	pending.State = protocol.EvsDropState_EVS_DROP_PENDING
-	device.sync(t, "a sync inside the window by this device's clock", 0)
-	device.holds(t, "inside the window by this device's clock", 4)
+	asked := 0
+	device.serve(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, "/drops") {
+			asked += 1
+		}
+		device.server.ServeHTTP(writer, request)
+	})
+	for range 2 {
+		device.sync(t, "a sync inside the window by this device's clock", 0)
+		device.holds(t, "inside the window by this device's clock", 4)
+	}
+	if asked != 0 {
+		t.Errorf("a drop inside its window was asked of %d times", asked)
+	}
+	device.serve(nil)
 	device.report(pending)
 	device.host.clock.advance(365 * 24 * time.Hour)
 	device.sync(t, "a sync on a clock a year fast", 0)
@@ -276,40 +315,58 @@ func TestDropWaitsForItsWindowOnBothClocks(t *testing.T) {
 	device.report(elsewhere)
 	device.sync(t, "a sync where evs names another DROP by its id", 0)
 	device.holds(t, "where evs names another DROP by its id", 4)
-	listed := device.reader.client.http.transport
-	device.reader.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	device.report(device.status)
+	device.serve(func(writer http.ResponseWriter, request *http.Request) {
 		if strings.HasSuffix(request.URL.Path, "/drops") {
 			writer.WriteHeader(http.StatusNotFound)
 			return
 		}
 		device.server.ServeHTTP(writer, request)
-	})})
+	})
 	device.sync(t, "a sync evs gives no list", 0)
 	device.holds(t, "where evs gives no list", 4)
-	device.reader.client.http.transport = listed
-	device.report(device.status)
+	device.serve(nil)
 	device.sync(t, "the sync after the window", 1)
 	device.holds(t, "after the window", 0)
 }
 
-// evs lists no drop past 30 days after it ended: a device away longer takes one absent as executed, and not sooner.
+// evs lists no drop past 30 days after it ended: a device away longer takes one absent as done, and not sooner, by
+// evs's clock and never its own, which may run fast, and not while evs serves any of its content, as it does of a drop
+// it lost before its job ran.
 func TestDropPastEvssListAppliesOnADeviceLongAway(t *testing.T) {
 	device := newEvsTestDropDevice(t, false, nil)
 	device.report()
-	device.host.clock.advance(8 * 24 * time.Hour)
-	device.sync(t, "a day after its window", 0)
-	device.holds(t, "a day after its window", 4)
-	device.host.clock.advance(30 * 24 * time.Hour)
-	device.sync(t, "a month after its window", 1)
-	device.holds(t, "a month after its window", 0)
+	device.sync(t, "in its window", 0)
+	windowEnd := evsTime(device.status.GetNotBeforeMs())
+	device.host.clock.advance(365 * 24 * time.Hour)
+	for what, at := range map[string]time.Time{
+		"where evs gives no clock":                       {},
+		"a day after its window, on a clock a year fast": windowEnd.Add(24 * time.Hour),
+		"just under a month after its window":            windowEnd.Add(device.mirror.settings.DropUnlistedAge - time.Minute),
+	} {
+		device.clock(at)
+		device.sync(t, what, 0)
+		device.holds(t, what, 4)
+	}
+	device.clock(windowEnd.Add(device.mirror.settings.DropUnlistedAge + time.Minute))
+	for i, id := range device.listedOnly {
+		what := fmt.Sprintf("a month after its window, evs serving %d of its segments", len(device.listedOnly)-i)
+		device.sync(t, what, 0)
+		device.holds(t, what, 4)
+		device.deletes(id)
+	}
+	device.sync(t, "a month after its window, its content gone from evs", 1)
+	device.holds(t, "a month after its window, its content gone from evs", 0)
 }
 
 // A drop evs reports cancelled or refused takes nothing, then or later, by its id and state alone.
 func TestVoidDropTakesNothing(t *testing.T) {
 	for _, state := range []protocol.EvsDropState{protocol.EvsDropState_EVS_DROP_CANCELLED, protocol.EvsDropState_EVS_DROP_REFUSED} {
 		device := newEvsTestDropDevice(t, false, nil)
+		device.sync(t, "before "+state.String(), 0)
 		device.report(&protocol.EvsDropStatus{DropId: device.status.GetDropId(), State: state})
 		device.host.clock.advance(60 * 24 * time.Hour)
+		device.clock(device.host.clock.Now())
 		device.sync(t, state.String(), 0)
 		device.holds(t, state.String(), 4)
 		device.report()
@@ -415,14 +472,43 @@ func TestDropWaitsWhileTheMirrorLacksAVersion(t *testing.T) {
 	waiting("a drop that applied", 0)
 }
 
-// A push evs validated just before an owner's drop may commit after it, naming a version the drop lists: evs refuses
-// every later one (evsservice's TestPushDroppedRefusesAListedReuseSource and TestPushDroppedRefusesASealAfterTheDrop) and
-// keeps what this one names. A mirror reads a segment only with the push that introduces it, so one taken too soon would
-// never come back: the drop waits past the time such a push may land, and then keeps what it names.
-func TestDropKeepsWhatAPushThatCrossedItNames(t *testing.T) {
+// Every state and phase evs may report of a drop but done takes nothing: until then its job may still refuse or cancel
+// it, or a push that crossed it may land, and observe mode ends short of it. Nor does one this build does not know.
+func TestDropWaitsUntilEvsReportsItDone(t *testing.T) {
 	device := newEvsTestDropDevice(t, true, nil)
-	later := device.second(t)
-	world := device.writer.world
+	device.meets(t)
+	reported := func(state protocol.EvsDropState, phase protocol.EvsDropPhase) {
+		t.Helper()
+		status := proto.Clone(device.status).(*protocol.EvsDropStatus)
+		status.State, status.Phase = state, phase
+		device.report(status)
+		device.host.clock.advance(2 * 24 * time.Hour)
+		what := fmt.Sprintf("a drop evs reports %s in phase %s", state, phase)
+		device.sync(t, what, 0)
+		device.holds(t, what, 4)
+	}
+	unknown := int32(len(protocol.EvsDropPhase_name))
+	for phase := range unknown + 1 {
+		reported(protocol.EvsDropState_EVS_DROP_EXECUTING, protocol.EvsDropPhase(phase))
+	}
+	for _, state := range []protocol.EvsDropState{
+		protocol.EvsDropState_EVS_DROP_STATE_UNSPECIFIED, protocol.EvsDropState_EVS_DROP_PENDING,
+		protocol.EvsDropState_EVS_DROP_OBSERVED, protocol.EvsDropState(len(protocol.EvsDropState_name)),
+	} {
+		reported(state, protocol.EvsDropPhase_EVS_DROP_PHASE_UNSPECIFIED)
+	}
+	device.report(device.status)
+	device.sync(t, "a drop evs reports done", 1)
+	device.holds(t, "a drop evs reports done", 0)
+}
+
+// Lands a push that names the segment of a version the drop lists, as one evs validated before the drop may after it,
+// and returns the segment's key. evs refuses every later one (evsservice's TestPushDroppedRefusesAListedReuseSource and
+// TestPushDroppedRefusesASealAfterTheDrop) and keeps what this one names. A mirror reads a segment only with the push
+// that introduces it, so one taken too soon never comes back.
+func (self *evsTestDropDevice) cross(t *testing.T) EvsMirrorKey {
+	t.Helper()
+	world := self.writer.world
 	crossed := &protocol.EvsEntryVersion{}
 	world.stateLock.Lock()
 	err := proto.Unmarshal(world.paths["notes/plan.md"].versions[2].entryBytes, crossed)
@@ -430,22 +516,95 @@ func TestDropKeepsWhatAPushThatCrossedItNames(t *testing.T) {
 	if err != nil || len(crossed.GetChain()) != 1 {
 		t.Fatalf("the listed version: %d records, %v", len(crossed.GetChain()), err)
 	}
-	named := EvsMirrorSegmentKey(crossed.GetChain()[0].GetId())
-	device.sync(t, "a sync before the push lands", 0)
-	device.holds(t, "a sync before the push lands", 4)
 	world.push(&evsTestChange{path: "notes/copy.md", content: evsTestDropContent("plan 2"), segment: true, format2: func(entry *protocol.EvsEntryVersion) {
 		entry.Chain, entry.SealedFields, entry.PaddedSize = crossed.GetChain(), crossed.GetSealedFields(), crossed.GetPaddedSize()
 	}})
-	device.host.clock.advance(device.mirror.settings.DropCiteBound)
-	device.sync(t, "a sync past evs's bound", 1)
-	later.meets(t)
-	later.sync(t, "a device that meets both at once", 1)
-	for what, held := range map[string]*evsTestDropDevice{"a device the push crossed": device, "a device that met both at once": later} {
-		held.holds(t, what, 1)
-		if !testDropHeld(t, held.mirror.Store(), named) {
-			t.Errorf("%s took the segment the push names", what)
-		}
+	return EvsMirrorSegmentKey(crossed.GetChain()[0].GetId())
+}
+
+// Holds the mirror to the crossed push's segment alone of those the drop lists.
+func (self *evsTestDropDevice) keeps(t *testing.T, what string, named EvsMirrorKey) {
+	t.Helper()
+	self.holds(t, what, 1)
+	if !testDropHeld(t, self.mirror.Store(), named) {
+		t.Errorf("%s: the segment the crossing push names went", what)
 	}
+}
+
+// A push that crossed the drop, its writer paused since evs validated it, lands a day later, while evs's job waits for
+// its horizon: the drop waits as long, and then keeps what the push names, also on a device that meets both at once.
+func TestDropKeepsWhatAPushThatCrossedItNames(t *testing.T) {
+	device := newEvsTestDropDevice(t, true, nil)
+	later := device.second(t)
+	waiting := proto.Clone(device.status).(*protocol.EvsDropStatus)
+	waiting.State, waiting.Phase = protocol.EvsDropState_EVS_DROP_EXECUTING, protocol.EvsDropPhase_EVS_DROP_HORIZON
+	device.report(waiting)
+	device.meets(t)
+	for range 24 {
+		device.host.clock.advance(time.Hour)
+		device.sync(t, "a sync while evs waits for its horizon", 0)
+	}
+	device.holds(t, "while evs waits for its horizon", 4)
+	named := device.cross(t)
+	device.report(device.status)
+	device.sync(t, "a sync once evs is done", 1)
+	device.keeps(t, "a device the push crossed", named)
+	later.host.clock.current = device.host.clock.Now()
+	later.meets(t)
+	later.sync(t, "a device that met both at once", 1)
+	later.keeps(t, "a device that met both at once", named)
+}
+
+// evs's word on a drop is of use only to heads listed after it: where the push lands and evs is done once the sync has
+// listed the heads, that sync deletes nothing, and the next finds both.
+func TestDropIsAskedOfBeforeTheHeadsAreListed(t *testing.T) {
+	device := newEvsTestDropDevice(t, true, nil)
+	waiting := proto.Clone(device.status).(*protocol.EvsDropStatus)
+	waiting.State, waiting.Phase = protocol.EvsDropState_EVS_DROP_EXECUTING, protocol.EvsDropPhase_EVS_DROP_HORIZON
+	device.report(waiting)
+	device.meets(t)
+	landed, named := false, EvsMirrorKey{}
+	device.serve(func(writer http.ResponseWriter, request *http.Request) {
+		device.server.ServeHTTP(writer, request)
+		if !landed && strings.HasSuffix(request.URL.Path, "/refs") {
+			landed, named = true, device.cross(t)
+			device.report(device.status)
+		}
+	})
+	device.sync(t, "a sync that listed the heads before the push", 0)
+	device.holds(t, "a sync that listed the heads before the push", 4)
+	if !landed {
+		t.Fatal("the sync listed no heads")
+	}
+	device.sync(t, "the next sync", 1)
+	device.keeps(t, "the next sync", named)
+}
+
+// Heads another store lists say nothing of a drop this one reports done: where the client's store changes between the
+// two, the drop waits for a sync one store answers whole.
+func TestDropWaitsWhereAnotherStoreListsTheHeads(t *testing.T) {
+	device := newEvsTestDropDevice(t, true, nil)
+	device.meets(t)
+	client := device.reader.client
+	swapped := false
+	device.serve(func(writer http.ResponseWriter, request *http.Request) {
+		device.server.ServeHTTP(writer, request)
+		if !swapped && strings.HasSuffix(request.URL.Path, "/drops") {
+			swapped = true
+			if err := client.SetStoreEndpoint(StorageEndpoint{
+				Url: client.http.baseUrl, Transport: &evsTestTransport{handler: device.server}, Token: client.http.serviceToken,
+			}); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	device.sync(t, "a sync two stores answered", 0)
+	device.holds(t, "a sync two stores answered", 4)
+	if !swapped {
+		t.Fatal("the sync asked nothing of its drops")
+	}
+	device.sync(t, "a sync the second answered", 1)
+	device.holds(t, "a sync the second answered", 0)
 }
 
 // A drop stopped part way, its process killed before the sync kept anything, is finished by the next sync.
