@@ -122,7 +122,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	network := wire.network()
 	network.config = &urBridgeConfig{
 		SidecarId: identity.SidecarId, Filer: filer, Rules: filer.ListRules,
-		Resolve: filer.ResolvePeer, grantsChanged: acl.GrantsChanged,
+		Resolve: filer.ResolvePeer, rulesChanged: acl.RulesChanged,
 		PairedRoutes: func(ctx context.Context) ([]*sidecar.BridgePairedRoute, error) {
 			peers := wire.component.PairedReachAnswers()
 			if len(peers) == 0 {
