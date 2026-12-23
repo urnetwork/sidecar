@@ -6,6 +6,7 @@
 package sidecar_test
 
 import (
+	"errors"
 	"os/exec"
 	"slices"
 	"strings"
@@ -154,4 +155,40 @@ func TestTemplatePullKeepsWhatItMayNotSend(t *testing.T) {
 			t.Fatalf("the run left %+v, and the branch stands at %s, not %s", left, world.hostHeads()[testTemplatePullBranch], theirs)
 		}
 	})
+}
+
+// A red check on a later page keeps the draft a draft, as does a list that can't be read to its end.
+func TestTemplatePullReadsEveryCheckBeforeItsMark(t *testing.T) {
+	world, runs := newTestTemplatePull(t, &testImportRepositoryArgs{ready: true}, func(world *testImportRepositoryWorld, runs *sidecar.TemplatePullArgsForTest) {
+		runs.PageCount = 1
+		runs.Wait = func() {
+			for name, state := range map[string]string{"build": "success", "lint": "failure", "test": "success"} {
+				if err := world.host.SetStatus(t.Context(), testImportHostRepository, testTemplatePullBranch, &computetest.FakeGitStatus{Context: name, State: state, Login: "marc"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	})
+	left := runs.Run(t.Context(), world.hostHeads()["main"], testTemplatePullFiles(), map[string]string{"rates.go": "package api\n\nconst rate = 1\n"})
+	if pulls := world.hostPulls(); left.State != sidecar.ProgramTemplateDeliveryDraft || left.Ci != sidecar.ProgramTemplateCiFailing || len(pulls) != 1 || !pulls[0].Draft || len(world.host.Calls("graphql")) != 0 {
+		t.Fatalf("the run left %+v as %+v", left, pulls)
+	}
+
+	settings, refused, broken := sidecar.DefaultThreadSettings(), sidecar.ThreadHostRefusedForTest(), errors.New("no answer")
+	settings.HostHeadPageCount = 3
+	for name, c := range map[string]struct {
+		answers []error
+		read    bool
+		asked   int
+		err     error
+	}{
+		"to its end":    {answers: []error{nil, nil}, read: true, asked: 2},
+		"no right":      {answers: []error{refused}, asked: 1},
+		"past its cap":  {answers: []error{nil, nil, nil, nil}, asked: 3},
+		"without a way": {answers: []error{nil, broken}, read: true, asked: 2, err: broken},
+	} {
+		if read, asked, err := sidecar.TemplateCiPagesForTest(settings, c.answers...); read != c.read || asked != c.asked || !errors.Is(err, c.err) {
+			t.Errorf("%s: read %v after %d pages, %v", name, read, asked, err)
+		}
+	}
 }

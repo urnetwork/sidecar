@@ -219,6 +219,9 @@ func (self *ProgramTemplateRunDelivery) words() string {
 		text = pull + " waited for your tap, and its branch is kept"
 	case ProgramTemplateDeliveryDeclined:
 		text = "you declined " + pull
+		if self.Pull != "" {
+			text = "you declined the update of " + pull
+		}
 	case ProgramTemplateDeliveryTheirs:
 		text = pull + " has commits that aren't the program's, so the program leaves it"
 	case ProgramTemplateDeliveryConflict:
@@ -463,8 +466,11 @@ type templatePublishHost interface {
 	Pull(ctx context.Context, number string) (*templateHostPull, error)
 	// The head of a branch of the repository State read, "" where the host has none.
 	Head(ctx context.Context, branch string) (string, error)
+	// The number of the one pull request open from a branch of the repository's own, "" for none and for more than one.
+	Open(ctx context.Context, branch string) (string, error)
 	// Asks the person once for the push, the draft and its ready mark together (QD-2096), waits until the pause limit,
-	// then pushes and sends the draft. errTemplateUnanswered and errTemplateDeclined say that nothing left.
+	// then pushes and sends the draft. errTemplateUnanswered and errTemplateDeclined say that nothing left. Any other
+	// error may come with the request that the person answered, since what it covers may have left.
 	Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error)
 	// CI's checks on a commit: how many failed, whether any is still going, and whether there are any.
 	Checks(ctx context.Context, head string) (failed int, going bool, found bool, err error)
@@ -529,6 +535,8 @@ type templateDelivery struct {
 	review *HarnessReview
 	// Set by keep.
 	built *templateBuilt
+	// Hears of the pull request as soon as the host has it, before the wait for its CI. Nil for nobody.
+	landed func(delivery *ProgramTemplateRunDelivery)
 }
 
 // Reads where the program's own work stands and answers the tree the run starts from, nil for the default branch's.
@@ -552,6 +560,14 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 		}
 	}
 	prior := self.prior
+	if prior != nil && prior.Reason == ProgramTemplateDeliveryUncertain && len(prior.Unpushed) != 0 && self.state != nil {
+		confirmed, err := self.confirmed(ctx, prior)
+		if err != nil {
+			// it may be there: starting over now could open a second one
+			return nil, prior.clone(), ctx.Err()
+		}
+		prior, self.prior = confirmed, confirmed
+	}
 	if prior == nil || self.objects == nil || prior.Pull == "" && (prior.Reason == ProgramTemplateDeliveryDeclined || self.settings.UnpushedMaxCount <= len(prior.Unpushed)) {
 		self.prior = nil
 		return nil, nil, nil
@@ -594,11 +610,14 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 			self.prior = prior
 		}
 	} else if self.state != nil {
-		if head, err := self.host.Head(ctx, prior.Branch); err != nil || head != "" {
+		if head, err := self.host.Head(ctx, prior.Branch); head != "" {
 			// a branch that was never pushed is on the host all the same: it is not this program's
 			self.prior = nil
 			return nil, nil, ctx.Err()
+		} else if err != nil && ctx.Err() != nil {
+			return nil, nil, ctx.Err()
 		}
+		// a host that didn't answer is asked again before the push, which starts no branch that is there already
 	}
 	taken, err := self.objects.takeUp(ctx, files, prior.Base, prior.Head, controlled)
 	switch {
@@ -634,6 +653,32 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 		return nil, held, nil
 	}
 	return taken, nil, nil
+}
+
+// Where a push or a draft stands whose answer was lost: it is the program's where the host's branch is at the very commit
+// the program built, with one pull request open from it. Any other head leaves it as it was, and nothing is sent again.
+func (self *templateDelivery) confirmed(ctx context.Context, prior *ProgramTemplateRunDelivery) (*ProgramTemplateRunDelivery, error) {
+	number := prior.Pull
+	if number == "" {
+		head, err := self.host.Head(ctx, prior.Branch)
+		if err != nil || head != prior.Head {
+			return prior, err
+		}
+		if number, err = self.host.Open(ctx, prior.Branch); err != nil || number == "" {
+			return prior, err
+		}
+	}
+	pull, err := self.host.Pull(ctx, number)
+	if err != nil || pull == nil || pull.Branch != prior.Branch || pull.Head != prior.Head {
+		return prior, err
+	}
+	confirmed := prior.clone()
+	confirmed.Pull, confirmed.PullHead, confirmed.Unpushed, confirmed.Reason = number, prior.Head, nil, ""
+	confirmed.State = ProgramTemplateDeliveryDraft
+	if !pull.Draft {
+		confirmed.State = ProgramTemplateDeliveryReady
+	}
+	return confirmed, nil
 }
 
 // What the check health learns of the findings of a pull request that ended: merged, each was acted on, and closed, none
@@ -808,6 +853,10 @@ func (self *templateDelivery) propose(ctx context.Context, kept *ProgramTemplate
 		return result, nil
 	case err != nil:
 		result.Reason = ProgramTemplateDeliveryUncertain
+		if delivered != nil && delivered.Request != (Id{}) {
+			// the next run reads the host, and may mark ready what this answer covered
+			result.Request = &delivered.Request
+		}
 		return result, ctx.Err()
 	}
 	if result.State != ProgramTemplateDeliveryReady {
@@ -817,6 +866,9 @@ func (self *templateDelivery) propose(ctx context.Context, kept *ProgramTemplate
 	result.Pull, result.PullHead, result.Unpushed = delivered.Pull, result.Head, nil
 	result.Request = &delivered.Request
 	result.SentAnyway = result.Review.failed()
+	if self.landed != nil {
+		self.landed(result)
+	}
 	self.watch(ctx, result)
 	return result, nil
 }

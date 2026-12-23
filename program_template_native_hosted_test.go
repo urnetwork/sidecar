@@ -288,6 +288,11 @@ func (self *testTemplateInstallHost) Head(ctx context.Context, branch string) (s
 }
 
 // See templatePublishHost.
+func (self *testTemplateInstallHost) Open(ctx context.Context, branch string) (string, error) {
+	return "", ctx.Err()
+}
+
+// See templatePublishHost.
 func (self *testTemplateInstallHost) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
 	self.delivered++
 	return &templateDelivered{Pull: "8", Request: NewId()}, self.refuse

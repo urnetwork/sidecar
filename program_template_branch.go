@@ -106,6 +106,8 @@ type templateObjects struct {
 	guest    ProgramTemplateRepositoryGuest
 	checkout ProgramTemplateCheckout
 	settings *ProgramTemplateDeliverySettings
+	// Reads the suppressions of what is taken up, nil for the usual ones.
+	guard *templateGuard
 }
 
 var _ EvsGitObjectSource = (*templateObjects)(nil)
@@ -166,6 +168,10 @@ func (self *templateObjects) takeUp(ctx context.Context, files map[string]string
 		return nil, err
 	}
 	merged := maps.Clone(files)
+	guard := self.guard
+	if guard == nil {
+		guard = &templateGuard{}
+	}
 	for _, change := range changes {
 		written := change.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE
 		stood := change.Stood == protocol.EvsEntryKind_EVS_ENTRY_FILE
@@ -208,6 +214,10 @@ func (self *templateObjects) takeUp(ctx context.Context, files map[string]string
 			}
 			merged[change.Path] = string(text.Content)
 		default:
+			return nil, fmt.Errorf("%w: %s", errTemplateBranchConflict, change.Path)
+		}
+		if guard.restores(before, after, current, merged[change.Path]) {
+			// the branch only moved a suppression that the default branch has dropped since
 			return nil, fmt.Errorf("%w: %s", errTemplateBranchConflict, change.Path)
 		}
 	}

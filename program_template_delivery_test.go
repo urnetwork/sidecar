@@ -27,6 +27,10 @@ type templateTestHost struct {
 	readied  []string
 	noReady  bool
 	down     bool
+	// The answer to a push and its draft gets lost, before the draft with undrafted.
+	lost, undrafted bool
+	// Reads of a branch's head fail.
+	unread bool
 }
 
 var _ templatePublishHost = (*templateTestHost)(nil)
@@ -46,7 +50,23 @@ func (self *templateTestHost) Pull(ctx context.Context, number string) (*templat
 }
 
 func (self *templateTestHost) Head(ctx context.Context, branch string) (string, error) {
+	if self.unread {
+		return "", errors.New("no answer")
+	}
 	return self.branches[branch], nil
+}
+
+func (self *templateTestHost) Open(ctx context.Context, branch string) (string, error) {
+	open := []string{}
+	for number, pull := range self.pulls {
+		if pull.Branch == branch && !pull.Closed {
+			open = append(open, number)
+		}
+	}
+	if len(open) != 1 {
+		return "", nil
+	}
+	return open[0], nil
 }
 
 func (self *templateTestHost) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
@@ -66,7 +86,13 @@ func (self *templateTestHost) Deliver(ctx context.Context, args *templateDeliver
 		draft = self.pulls[number].Draft
 	}
 	self.branches[proposal.Branch] = proposal.NewHead
+	if self.undrafted {
+		return &templateDelivered{Request: NewId()}, errors.New("the synthetic answer was lost")
+	}
 	self.pulls[number] = templateHostPull{Branch: proposal.Branch, Head: proposal.NewHead, Draft: draft}
+	if self.lost {
+		return &templateDelivered{Request: NewId()}, errors.New("the synthetic answer was lost")
+	}
 	return &templateDelivered{Pull: number, Request: NewId()}, nil
 }
 
@@ -465,5 +491,62 @@ func TestTemplateDeliveredFindingReadsRuleAndPlace(t *testing.T) {
 	}
 	if got := templateDeliveredFinding(ProgramTemplateCheck{Tool: "tsc", Reader: "tsc"}, "web/page.ts:7:3 TS2322"); got.Rule != "TS2322" || got.Place != "web/page.ts:7" {
 		t.Fatalf("a line of text reads %+v", got)
+	}
+}
+
+// A push and a draft whose answer was lost are the program's own once the host shows them: no second pull request, and
+// no pull request of its own that it takes for another's.
+func TestTemplateDeliveryFindsWhatItsAnswerDidNotSay(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	world.host.lost = true
+	first, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil || first.State != ProgramTemplateDeliveryKept || first.Reason != ProgramTemplateDeliveryUncertain || first.Pull != "" || first.Request == nil || len(first.Unpushed) != 1 {
+		t.Fatalf("without its answer the delivery is %+v, %v", first, err)
+	}
+	// the host can't say yet: nothing starts over
+	world.host.unread = true
+	if held, err := world.deliver(t, map[string]string{"api/item.go": "fixed\n"}, templateTestFinding("api/item.go:1")); err != nil || held.Reason != ProgramTemplateDeliveryUncertain ||
+		held.Head != first.Head || len(world.host.asked) != 1 {
+		t.Fatalf("with no word of the branch the run delivers %+v, %v", held, err)
+	}
+	world.host.unread, world.host.lost = false, false
+	delivery := world.run()
+	if taken, held, err := delivery.start(t.Context(), world.files, func(string) bool { return false }); err != nil || held != nil || taken["api/user.go"] != "fixed\n" ||
+		delivery.prior.Pull != "1" || delivery.prior.PullHead != first.Head || len(delivery.prior.Unpushed) != 0 || !slices.Equal(world.host.readied, []string{first.Head}) {
+		t.Fatalf("the next run finds %+v and %+v, %v", delivery.prior, held, err)
+	}
+	// an update whose answer is lost
+	world.host.lost = true
+	second, err := world.deliver(t, map[string]string{"api/item.go": "fixed\n"}, templateTestFinding("api/item.go:1"))
+	if err != nil || second.Pull != "1" || second.Reason != ProgramTemplateDeliveryUncertain || second.PullHead != first.Head || world.host.pulls["1"].Head != second.Head {
+		t.Fatalf("the update without its answer is %+v, %v", second, err)
+	}
+	world.host.lost = false
+	third, err := world.deliver(t, map[string]string{"web/page.ts": "fixed\n"}, templateTestFinding("web/page.ts:1"))
+	if err != nil || third.Pull != "1" || third.Reason != "" || third.State != ProgramTemplateDeliveryReady || len(third.Findings) != 3 || len(world.host.pulls) != 1 {
+		t.Fatalf("the run after it delivers %+v beside %+v, %v", third, world.host.pulls, err)
+	}
+	// another's commit on the branch is still another's
+	world.host.lost = true
+	if _, err := world.deliver(t, map[string]string{"run.md": "fixed\n"}, templateTestFinding("run.md:1")); err != nil {
+		t.Fatal(err)
+	}
+	pull := world.host.pulls["1"]
+	pull.Head = world.repository.commit(t, world.files, pull.Head)
+	world.host.pulls["1"], world.host.branches[pull.Branch], world.host.lost = pull, pull.Head, false
+	if held, err := world.deliver(t, map[string]string{"x.md": "fixed\n"}, templateTestFinding("x.md:1")); err != nil || held.Reason != ProgramTemplateDeliveryTheirs {
+		t.Fatalf("another's commit leaves %+v, %v", held, err)
+	}
+
+	// pushed, and no pull request: the next run opens its one under another name
+	world = newTemplateTestDelivery(t)
+	world.host.undrafted = true
+	pushed, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil || pushed.Pull != "" || world.host.branches[pushed.Branch] != pushed.Head {
+		t.Fatalf("a branch without its draft is %+v, %v", pushed, err)
+	}
+	world.host.undrafted = false
+	if next, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1")); err != nil || next.Pull != "1" || next.Branch == pushed.Branch || len(next.Findings) != 1 {
+		t.Fatalf("after it the run delivers %+v, %v", next, err)
 	}
 }
