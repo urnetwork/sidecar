@@ -14,6 +14,9 @@
 //	         bundle nobody got, for an act that failed after it was posted, admits nothing
 //	order    the Delegation lands and this device reads it back before a bundle names it, so the anchor's head holds it;
 //	         then its DelegationWraps are written, best effort, since a holder answers the agent's late ask otherwise
+//	store    hosted, or a Community network's store indexer's, whose holder the bundle names. An island is one device's
+//	         own store, which no device's join takes (storage_join.go), so a key made on one is refused: its device would
+//	         enroll and wait for a store it never finds
 //
 // The bundle goes to the person and nowhere else: no request, log, record or server gets it.
 
@@ -35,8 +38,8 @@ import (
 )
 
 var (
-	// This device signs no Delegation for the key: its member's role or the tags' owners do not let it, or the key has no
-	// tag. Nothing was signed.
+	// This device signs no Delegation for the key: its member's role or the tags' owners do not let it, the key has no
+	// tag, or the network's store is an island. Nothing was signed.
 	ErrPreApprovalRefused = errors.New("this device cannot pre-approve the auth key")
 	// No verified log runs here, or the Delegation did not land in time. Whatever was posted admits nothing.
 	ErrPreApprovalUnavailable = errors.New("the pre-approval could not be signed now")
@@ -100,6 +103,9 @@ func (self *Sidecar) preApprovalSources() (*ForwardingSetupSources, *SidecarIden
 	state := setup.sources.Config.State()
 	if state == nil {
 		return nil, nil, nil, fmt.Errorf("%w: no verified log is followed here", ErrPreApprovalUnavailable)
+	}
+	if self.StorageMode() == StorageModeIsland {
+		return nil, nil, nil, fmt.Errorf("%w: this device alone keeps its storage, and no other device joins it: choose a device that keeps the network's storage first", ErrPreApprovalRefused)
 	}
 	return setup.sources, identity, state, nil
 }
@@ -220,7 +226,7 @@ func (self *Sidecar) PreApproveAuthKey(ctx context.Context, args *PreApprovalArg
 	bundle.GenesisSha256 = bytes.Clone(state.genesisChain[:])
 	bundle.HeadVersion, bundle.HeadChain = pin.GetVersion(), bytes.Clone(pin.GetChain())
 	bundle.DelegationId = delegationId
-	if mode, holderId, _ := self.storageModeAndHolder(); mode != StorageModeHosted && holderId != nil {
+	if mode, holderId, _ := self.storageModeAndHolder(); mode == StorageModeNetwork && holderId != nil {
 		bundle.HolderSidecarId = holderId.Bytes()
 	}
 	return formatAuthKey(args.AuthKey, bundle)
