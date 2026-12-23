@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,6 +26,8 @@ type harnessHostReporter struct {
 	stop      func() bool
 	workers   sync.WaitGroup
 	nextWrite time.Time
+	// The last write of this device's status failed, so the next report writes it again.
+	unsaved atomic.Bool
 }
 
 // Start with a synchronous measurement so callers do not race the first
@@ -51,6 +54,9 @@ func (self *harnessHostReporter) tick() {
 	}
 	pool := self.pool
 	now := pool.clock.Now()
+	if self.unsaved.Swap(false) {
+		self.nextWrite = now
+	}
 	save := !now.Before(self.nextWrite)
 	// The reporter may outlive multiple connections to the same device.
 	for link := range self.sampled {
@@ -69,7 +75,7 @@ func (self *harnessHostReporter) tick() {
 			// A read of this machine that fails leaves its write due, and the next report makes it.
 			if save && source.Local {
 				self.nextWrite = now.Add(pool.settings.WriteInterval)
-				self.agent.harness.saveHost(self.ctx, pool, source, sample.clone())
+				self.agent.harness.saveHost(self.ctx, pool, source, sample.clone(), func() { self.unsaved.Store(true) })
 			}
 		}
 		if err != nil && self.ctx.Err() == nil && self.agent.harness.log != nil {
@@ -111,7 +117,7 @@ func (self *harnessHostReporter) close() {
 	for _, source := range pool.sources {
 		if source.Local && source.Save != nil && self.agent.lifeCtx != nil {
 			if sample, err := pool.refresh(self.agent.lifeCtx, source, false); err == nil {
-				self.agent.harness.saveHost(context.WithoutCancel(self.agent.lifeCtx), pool, source, sample.clone())
+				self.agent.harness.saveHost(context.WithoutCancel(self.agent.lifeCtx), pool, source, sample.clone(), func() {})
 			}
 		}
 	}
@@ -120,7 +126,7 @@ func (self *harnessHostReporter) close() {
 // The vault's copy follows the run without holding it. A store that is slow
 // or out of reach delays neither the prompt, the next report nor the run's
 // end. Each write has one sample interval, and closing the Harness joins it.
-func (self *Harness) saveHost(ctx context.Context, pool *HarnessHostPool, source HarnessHostSource, sample HarnessHostSample) {
+func (self *Harness) saveHost(ctx context.Context, pool *HarnessHostPool, source HarnessHostSource, sample HarnessHostSample, failed func()) {
 	if !source.Local || source.Save == nil {
 		return
 	}
@@ -132,8 +138,11 @@ func (self *Harness) saveHost(ctx context.Context, pool *HarnessHostPool, source
 		if !source.Allowed(write) {
 			return
 		}
-		if err := source.Save(write, sample); err != nil && ctx.Err() == nil && self.log != nil {
-			self.log.Warningf("[harness] host status was not saved")
+		if err := source.Save(write, sample); err != nil && ctx.Err() == nil {
+			failed()
+			if self.log != nil {
+				self.log.Warningf("[harness] host status was not saved")
+			}
 		}
 	})
 }
