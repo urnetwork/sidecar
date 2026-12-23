@@ -138,3 +138,17 @@ func TestUrOpenConsoleMore(t *testing.T) {
 		}
 	}
 }
+
+// One strong match shows its card with nothing to answer first, and says that weaker matches were left out.
+func TestUrOpenConsoleStrongMatch(t *testing.T) {
+	tty := &testTty{}
+	editor := &urFileEditor{tty: tty}
+	strong := &sidecar.FileCard{Path: "notes/attic.md", Location: "laptop", Why: "name"}
+	card, err := editor.chooseConsoleCard(t.Context(), sidecar.FileOpenArgs{AgentId: "agent", Query: "attic"}, &sidecar.FileCardResult{Cards: []*sidecar.FileCard{strong}, More: 2})
+	if err != nil || card != strong {
+		t.Fatalf("the strong match gave %+v, %v", card, err)
+	}
+	if said := tty.written.String(); said != "2 more. Use /open with more words to find them.\n" {
+		t.Errorf("the console said %q", said)
+	}
+}
