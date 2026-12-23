@@ -23,7 +23,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"syscall"
 )
 
 // A file system whose files may share blocks with another's of the host.
@@ -141,7 +140,7 @@ func (self *gitCloneSources) clone(fileSystem GitFileSystem, temp string, name s
 			continue
 		}
 		// never waits on a pipe that stands in the file's place
-		file, err := source.fileSystem.root.OpenFile(gitOsName(name), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+		file, err := source.fileSystem.root.OpenFile(gitOsName(name), gitCloneOpenFlags, 0)
 		if err != nil {
 			continue
 		}
