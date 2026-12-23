@@ -581,20 +581,42 @@ type computeSpendBindingPin struct {
 	digest    [sha256.Size]byte
 }
 
+// A check that met a state lock other work of the device holds for a moment, which says nothing of the scope. The read
+// waits lock out with nothing held and checks again from the start; anywhere else it reads as a changed scope.
+type computeSpendCrossed struct {
+	lock sync.Locker
+}
+
+// The scope's error, with what the check crossed.
+func (self *computeSpendCrossed) Error() string {
+	return errComputeSpendScope.Error() + ": the check crossed other work"
+}
+
+// errComputeSpendScope, so a check that is not made again fails closed.
+func (self *computeSpendCrossed) Unwrap() error {
+	return errComputeSpendScope
+}
+
 // Rechecks the published store state without opening a keychain, reading a file, or waiting for a lock.
-func (self computeSpendBindingPin) current(instance *SidecarInstance) bool {
+func (self computeSpendBindingPin) check(instance *SidecarInstance) error {
 	if !instance.stateLock.TryLock() {
-		return false
+		return &computeSpendCrossed{lock: &instance.stateLock}
 	}
 	defer instance.stateLock.Unlock()
 	document := instance.document
 	opened := instance.networkIdKeychains[self.row.NetworkId]
-	if document == nil || !slices.Contains(document.NetworkRecords, self.row) || opened == nil || !opened.stateLock.TryLock() {
-		return false
+	if document == nil || !slices.Contains(document.NetworkRecords, self.row) || opened == nil {
+		return errComputeSpendScope
+	}
+	if !opened.stateLock.TryLock() {
+		return &computeSpendCrossed{lock: &opened.stateLock}
 	}
 	defer opened.stateLock.Unlock()
 	encoded := opened.records[sidecarCoreSecretsNamespace+"/"+sidecarIdentityRecordName]
-	return !opened.closed && len(encoded) == self.byteCount && sha256.Sum256(encoded) == self.digest
+	if opened.closed || len(encoded) != self.byteCount || sha256.Sum256(encoded) != self.digest {
+		return errComputeSpendScope
+	}
+	return nil
 }
 
 // Reads and names the recent UTC window under one enrolled scope. Tool-specific consent and the app's
@@ -683,7 +705,7 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 				return errComputeSpendScope
 			}
 		}
-		if permission != nil && !permission.current(core, api, identity, epoch, false) {
+		if permission != nil && permission.current(core, api, identity, epoch, false) != nil {
 			return ErrComputeSpendNotConsentedDevice
 		}
 		current := self.host.currentIdentity()
@@ -699,7 +721,7 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 		return checkCtx.Err()
 	}
 	// Admission is serialized with the durable binding commit. The transport and the labeler run outside this lock.
-	lockScope := func(checkCtx context.Context) (func(), error) {
+	lockScopeOnce := func(checkCtx context.Context) (func(), error) {
 		if err := checkCtx.Err(); err != nil {
 			return nil, err
 		}
@@ -755,6 +777,20 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 		}
 		return release, nil
 	}
+	// A state lock that other work holds for a moment is waited out, and everything is asked and checked again.
+	lockScope := func(checkCtx context.Context) (func(), error) {
+		for {
+			release, err := lockScopeOnce(checkCtx)
+			var crossed *computeSpendCrossed
+			if !errors.As(err, &crossed) {
+				return release, err
+			}
+			if err := recordLockContext(checkCtx, crossed.lock); err != nil {
+				return nil, err
+			}
+			crossed.lock.Unlock()
+		}
+	}
 	admit := func() error {
 		release, err := lockScope(ctx)
 		if err == nil {
@@ -806,34 +842,37 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 }
 
 // Checks the pins sampled before the host's affirmative answer. Admission uses only cached values
-// here. When enrollment or publication cannot be checked immediately, this read fails closed.
+// here. It waits for no lock: one that other work holds is a *computeSpendCrossed naming it.
 func (self *ComputeClient) checkSpendPublication(ctx context.Context, generation *sidecarGeneration, instanceChanged <-chan struct{}, permission *computeSpendPermission, pin computeSpendBindingPin) error {
 	core, api, identity := permission.owner, permission.api, permission.identity
 	if !self.stateLock.TryLock() {
-		return errComputeSpendScope
+		return &computeSpendCrossed{lock: &self.stateLock}
 	}
 	defer self.stateLock.Unlock()
 	if self.closed {
 		return ErrComputeClientClosed
 	}
 	if !core.stateLock.TryLock() {
-		return errComputeSpendScope
+		return &computeSpendCrossed{lock: &core.stateLock}
 	}
 	defer core.stateLock.Unlock()
 	live := !core.closed && core.generation == generation && core.endedGeneration < generation.generation &&
 		core.networkId != nil && *core.networkId == identity.NetworkId && computeSpendIdentityMatches(identity, core.identity)
-	if !live || generation.ctx.Err() != nil || !pin.current(core.instance) {
+	if !live || generation.ctx.Err() != nil {
 		return errComputeSpendScope
 	}
+	if err := pin.check(core.instance); err != nil {
+		return err
+	}
 	if !api.stateLock.TryLock() {
-		return errComputeSpendScope
+		return &computeSpendCrossed{lock: &api.stateLock}
 	}
 	defer api.stateLock.Unlock()
 	if api.bearerEpoch != permission.epoch {
 		return errComputeSpendScope
 	}
-	if !permission.current(core, api, identity, api.bearerEpoch, true) {
-		return ErrComputeSpendNotConsentedDevice
+	if err := permission.current(core, api, identity, api.bearerEpoch, true); err != nil {
+		return err
 	}
 	select {
 	case <-instanceChanged:
