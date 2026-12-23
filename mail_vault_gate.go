@@ -10,6 +10,10 @@
 //	unnamed   a file of a mailbox whose path the reader does not know is refused as one of the family is; a deposit,
 //	          which has its random id in a path's place, is none
 //
+// A read asks of the path a version stands at, so a login that stood outside vault/ would open to any reader there. No
+// call moves or copies a mailbox's file: git and an import are refused one (ErrEvsMailboxGit, ErrEvsMailboxImport), and
+// evs has no move. Whatever comes to offer one asks this gate first, and leaves vault/ where it is.
+//
 // What stays sealed asks nothing: an export of the store, a replica, a backup. Neither do names, versions and sizes: a
 // login's file is named by a random id.
 //
@@ -34,8 +38,9 @@ const mailVaultFamily = "vault"
 var (
 	// A read of a mailbox's vault/ file by anything but the vault's own code.
 	ErrMailVaultClosed = errors.New("evs: a mailbox's saved logins are opened in Burner alone")
-	// Git over a mailbox: leaving the logins out of a clone would change every commit's id.
-	ErrEvsMailboxGit = errors.New("a mailbox can't be cloned, fetched or mounted with git, because its saved logins would come with it. Use ur evs export: it writes the mail without them")
+	// A git repository's history into a mailbox, and git over one: leaving the logins out of a clone would change every commit's id.
+	ErrEvsMailboxImport = errors.New("a mailbox takes no import of a git repository")
+	ErrEvsMailboxGit    = errors.New("a mailbox can't be cloned, fetched or mounted with git, because its saved logins would come with it. Use ur evs export: it writes the mail without them")
 )
 
 // A reader the gate lets through. TestMailVaultReadersAreTheseAlone holds each to the functions that may take it.

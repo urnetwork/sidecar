@@ -291,6 +291,13 @@ func TestMailVaultClosedToProgramsOverTheSocket(t *testing.T) {
 			}
 			return repo.Export(ctx, &EvsExportArgs{Dir: args.Dir})
 		}},
+		{Name: "evs.import", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			args := &params{}
+			if err := json.Unmarshal(call.Params, args); err != nil {
+				return nil, err
+			}
+			return repo.Import(ctx, &EvsImportArgs{Dir: args.Dir})
+		}},
 		{Name: "synthetic.read", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			args, out := &params{}, &bytes.Buffer{}
 			if err := json.Unmarshal(call.Params, args); err != nil {
@@ -317,6 +324,10 @@ func TestMailVaultClosedToProgramsOverTheSocket(t *testing.T) {
 		mailbox.checkExport(t, dir)
 		var content []byte
 		var refused *DaemonRpcError
+		// what an export wrote does not come back in, where a login could stand outside vault/
+		if err := client.Call(t.Context(), "evs.import", &params{Dir: dir}, false, nil); !errors.As(err, &refused) || !strings.Contains(refused.Message, ErrEvsMailboxImport.Error()) {
+			t.Errorf("agent %q imported into a mailbox: %v", agent, err)
+		}
 		if err := client.Call(t.Context(), "synthetic.read", &params{Path: mailbox.standingPath}, false, &content); !errors.As(err, &refused) ||
 			!strings.Contains(refused.Message, ErrMailVaultClosed.Error()) || len(content) != 0 {
 			t.Errorf("agent %q read a login: %d bytes, %v", agent, len(content), err)
@@ -413,6 +424,10 @@ func TestMountBeforeTheKindIsKnownGivesNothing(t *testing.T) {
 	if err := mount.Sync().ReplayFollowed(t.Context()); err == nil {
 		t.Error("a repo of unknown kind was replayed")
 	}
+	imported := &EvsImportArgs{Dir: mount.BareDir}
+	if _, err := publisher.writer.repo.Import(t.Context(), imported); !errors.Is(err, ErrEvsNoConfig) {
+		t.Errorf("an import before the kind is known: %v", err)
+	}
 	if out, ok := clone(); ok || !strings.Contains(out, "cannot be read from evs now") {
 		t.Errorf("a clone before the kind is known: %t %s", ok, out)
 	}
@@ -423,6 +438,9 @@ func TestMountBeforeTheKindIsKnownGivesNothing(t *testing.T) {
 	world.config.repo = mailbox
 	if err := mount.Sync().ReplayFollowed(t.Context()); !errors.Is(err, ErrEvsMailboxGit) {
 		t.Errorf("a mounted mailbox's replay: %v", err)
+	}
+	if _, err := publisher.writer.repo.Import(t.Context(), imported); !errors.Is(err, ErrEvsMailboxImport) {
+		t.Errorf("an import into a mounted mailbox: %v", err)
 	}
 	if out, ok := clone(); ok || !strings.Contains(out, ErrEvsMailboxGit.Error()) {
 		t.Errorf("a clone once it is a mailbox: %t %s", ok, out)
