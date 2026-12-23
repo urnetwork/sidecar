@@ -70,5 +70,5 @@ func runGitContainerWorker(args []string) error {
 	if err := gitContainerWorkerAdmitted(args[2], args[3]); err != nil {
 		return err
 	}
-	return serveGitContainerFolder("/", args[0], args[1], os.Stdin, os.Stdout)
+	return serveGitContainerWorker(args[:2])
 }
