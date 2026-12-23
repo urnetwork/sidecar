@@ -123,10 +123,16 @@ type ProgramImportRoomArgs struct {
 	Writes *ProgramImportWritesHolder
 	// The egress in force at the enclave's daemon, empty where it cannot be read.
 	Egress func() EnclaveEgressMode
+	// Has every model call of this enclave spend agentId's budget, whichever of its agents makes it. A second agent is
+	// refused.
+	Billing func(agentId Id) error
 	// What this enclave's own ledger still holds of paid calls, by call. Nil answers unknown.
 	Holds func() map[Id]uint64
 	Clock Clock
 	Log   Logger
+	// Told each refusal whole, for a test; nil in a release, whose log names its code alone, since an error may name the
+	// person's or the pack's own files.
+	Refused func(op string, err error)
 }
 
 // An import's room. Safe for concurrent use.
@@ -172,7 +178,7 @@ const (
 // A room that serves no call yet.
 func NewProgramImportRoom(ctx context.Context, args *ProgramImportRoomArgs) (*ProgramImportRoom, error) {
 	if args == nil || args.Settings == nil || args.EnclaveId == (Id{}) || args.Incarnation == 0 || args.Authorize == nil || args.Exits == nil ||
-		args.StartSetup == nil || args.StartAgents == nil || args.ReadVault == nil || args.Writes == nil || args.Egress == nil || args.Holds == nil || args.Clock == nil ||
+		args.StartSetup == nil || args.StartAgents == nil || args.ReadVault == nil || args.Writes == nil || args.Egress == nil || args.Holds == nil || args.Billing == nil || args.Clock == nil ||
 		args.LayerPath == "" || args.ScratchPath == "" {
 		return nil, ErrProgramImportUnavailable
 	}
@@ -260,6 +266,9 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 		return
 	}
 	fail := func(err error) {
+		if self.args.Refused != nil {
+			self.args.Refused(call.Op, err)
+		}
 		if self.args.Log != nil && ctx.Err() == nil {
 			self.args.Log.Infof("[import] %s refused: %s", call.Op, programImportRoomCode(err))
 		}
@@ -271,6 +280,7 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 	}
 	if call.EnclaveId != self.args.EnclaveId || call.Incarnation != self.args.Incarnation || !authorized() {
 		fail(ErrProgramImportChanged)
+		link.drain()
 		return
 	}
 	stopAlive := link.alive()
@@ -284,6 +294,7 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 	body, err := self.body(link)
 	if err != nil {
 		fail(err)
+		link.drain()
 		return
 	}
 	defer body.close()

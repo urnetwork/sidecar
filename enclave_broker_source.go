@@ -251,6 +251,19 @@ func (self *enclaveBrokerSource) roomImage() (*EnclaveRoomImage, error) {
 	return pins.RoomImage(self.clock.Now().UnixMilli())
 }
 
+// See ProgramImportRoomsSource: what the image a new room is made of now says of imports in the signed policy.
+func (self *enclaveBrokerSource) ImportRoomsImage() *ProgramImportRoomsImage {
+	policy, err := self.policy()
+	if err != nil {
+		return nil
+	}
+	pins, err := policy.CathedralPins(self.device.settings.Attest)
+	if err != nil {
+		return nil
+	}
+	return pins.importsImage(self.clock.Now().UnixMilli())
+}
+
 // See EnclaveShapeSource: none while the policy pins no room to make, whatever the catalog lists.
 func (self *enclaveBrokerSource) EnclaveShapes(ctx context.Context) ([]*EnclaveShape, error) {
 	if _, err := self.roomImage(); err != nil {

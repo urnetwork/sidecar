@@ -211,6 +211,33 @@ func TestCheckFailedProbeRefusesHarnessRuns(t *testing.T) {
 	}
 }
 
+// A run that moves to another provider, or starts a second request there, passes over one whose model failed its probe.
+func TestAlternateSkipsAFailedProbe(t *testing.T) {
+	ctx := t.Context()
+	world := newTestAlternateWorld(t)
+	world.acks.acknowledge("inference:saygm", 1)
+	world.key.read.Key.Alternates = map[string][]string{testAlternatePrimary: {testAlternateOther}}
+	primary, err := world.router.brokerCatalog(ctx).Resolve(testAlternatePrimary, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(world.policy.policy.Direct.Providers, func(direct *ComputePolicyDirect) bool { return direct.Slug == "saygm" })
+	row := world.policy.policy.Direct.Providers[index].Models[0]
+	for name, probe := range map[string]*HarnessProbe{"nobody probed": nil, "that passed": {ProbedOn: "2026-12-20"}} {
+		row.Probe = probe
+		if next := world.router.nextAlternate(ctx, primary, nil); next == nil || next.Name != testAlternateOther {
+			t.Errorf("an alternate %s is passed over: %+v", name, next)
+		}
+	}
+	row.Probe = &HarnessProbe{ProbedOn: "2026-12-20", Failed: []HarnessProbeCheck{HarnessProbeReasoning}}
+	if next := world.router.nextAlternate(ctx, primary, nil); next != nil {
+		t.Errorf("a run moves to a model that failed its probe: %+v", next)
+	}
+	if once := world.router.alternateSelection(ctx, primary, &inferAlternate{name: testAlternateOther, once: true}); once != nil {
+		t.Errorf("a person's one choice of an alternate runs a model that failed its probe: %+v", once)
+	}
+}
+
 // A joined entry carries the probe of the verified policy alone, a copy that changes it no longer matches what was
 // signed, and the person's list and picker say why the Harness does not run there.
 func TestCatalogCarriesTheSignedProbe(t *testing.T) {

@@ -42,6 +42,27 @@
         "holds": true
       },
       {
+        "language": "Go",
+        "tool": "go fuzz",
+        "version": "1.27.5",
+        "licence": "BSD-3-Clause",
+        "command": [
+          "sh",
+          "-c",
+          "seconds=$1 input=$2 package=$3 target=$4\ndirectory=\"$package/testdata/fuzz/$target\"\nwork=$(mktemp -d)\nmkdir -p \"$directory\"\nreplay() {\n  for turn in 1 2 3; do\n    if go test -count=1 -run=\"^$target\\$/^$1\\$\" \"./$package\" > \"$work/replay\" 2>&1; then echo \"ur-fuzz replay pass\"; else echo \"ur-fuzz replay fail\"; fi\n  done\n}\nif [ -n \"$input\" ]; then\n  printf %s \"${input#*:}\" | base64 -d > \"$directory/${input%%:*}\"\n  replay \"${input%%:*}\"\n  echo \"ur-fuzz end 0\"\n  exit 0\nfi\nls \"$directory\" | sort > \"$work/before\"\nbegin=$(date +%s)\nhits=0\nwhile left=$((seconds - $(date +%s) + begin)); [ \"$left\" -gt 0 ]; do\n  echo \"ur-fuzz from $((seconds - left))\"\n  code=0\n  go test -run='^$' -fuzz=\"^$target\\$\" -fuzztime=\"${left}s\" -parallel=1 \"./$package\" > \"$work/log\" 2>&1 || code=$?\n  sed -nE 's/^fuzz: elapsed: ([0-9hms.]+), .*new interesting: ([0-9]+).*/ur-fuzz at \\1 \\2/p' \"$work/log\"\n  if [ \"$code\" -eq 0 ]; then break; fi\n  found=$(ls \"$directory\" | sort | comm -13 \"$work/before\" - | head -n 1)\n  if [ -z \"$found\" ]; then exit 1; fi\n  hits=$((hits + 1))\n  echo \"ur-fuzz hit $found $(base64 < \"$directory/$found\" | tr -d '\\n')\"\n  if [ \"$hits\" -eq 1 ]; then\n    replay \"$found\" > \"$work/replays\"\n    cat \"$work/replays\"\n    if ! grep -q pass \"$work/replays\"; then break; fi\n  fi\n  rm -f \"$directory/$found\"\ndone\necho \"ur-fuzz end $(($(date +%s) - begin))\"\n",
+          "ur-fuzz",
+          "{seconds}",
+          "{input}",
+          "{package}",
+          "{target}"
+        ],
+        "reader": "fuzz",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
         "language": "TypeScript and JavaScript",
         "tool": "fast-check",
         "version": "4.11.0",
@@ -57,6 +78,27 @@
         "whole": true,
         "seconds": 600,
         "holds": true
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Jazzer.js",
+        "version": "4.0.0",
+        "licence": "Apache-2.0",
+        "command": [
+          "sh",
+          "-c",
+          "seconds=$1 input=$2\nshift 2\nwork=$(mktemp -d)\nreplay() {\n  for turn in 1 2 3; do\n    if \"$@\" \"$work/input\" > \"$work/replay\" 2>&1; then echo \"ur-fuzz replay pass\"; else echo \"ur-fuzz replay fail\"; fi\n  done\n}\nif [ -n \"$input\" ]; then\n  printf %s \"${input#*:}\" | base64 -d > \"$work/input\"\n  replay \"$@\"\n  echo \"ur-fuzz end 0\"\n  exit 0\nfi\nbegin=$(date +%s)\nhits=0\nwhile left=$((seconds - $(date +%s) + begin)); [ \"$left\" -gt 0 ]; do\n  { \"$@\" -- \"-max_total_time=$left\" \"-artifact_prefix=$work/found-\" 2>&1; echo \"$?\" > \"$work/code\"; } | {\n    best=0\n    while IFS= read -r line; do\n      case \"$line\" in \"#\"*\" cov: \"*)\n        cover=${line#* cov: }; cover=${cover%% *}\n        if [ \"$cover\" -gt \"$best\" ]; then best=$cover; echo \"ur-fuzz at $(($(date +%s) - begin))s $cover\"; fi ;;\n      esac\n    done\n  }\n  if [ \"$(cat \"$work/code\")\" -eq 0 ]; then break; fi\n  found=$(ls \"$work\" | grep '^found-' | head -n 1)\n  if [ -z \"$found\" ]; then exit 1; fi\n  hits=$((hits + 1))\n  if [ \"$hits\" -eq 1 ]; then\n    cp \"$work/$found\" \"$work/input\"\n    \"$@\" \"$work/input\" -- -minimize_crash=1 -max_total_time=60 \"-exact_artifact_path=$work/small\" > \"$work/replay\" 2>&1 || true\n    if [ -s \"$work/small\" ]; then cp \"$work/small\" \"$work/input\"; fi\n    echo \"ur-fuzz hit ${found#found-} $(base64 < \"$work/input\" | tr -d '\\n')\"\n    replay \"$@\" > \"$work/replays\"\n    cat \"$work/replays\"\n    if ! grep -q pass \"$work/replays\"; then break; fi\n  else\n    echo \"ur-fuzz hit ${found#found-} $(base64 < \"$work/$found\" | tr -d '\\n')\"\n  fi\n  rm -f \"$work/$found\"\ndone\necho \"ur-fuzz end $(($(date +%s) - begin))\"\n",
+          "ur-fuzz",
+          "{seconds}",
+          "{input}",
+          "jazzer",
+          "{target}"
+        ],
+        "reader": "fuzz",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
       },
       {
         "language": "Python",
@@ -77,6 +119,30 @@
         "holds": true
       },
       {
+        "language": "Python",
+        "tool": "Atheris",
+        "version": "3.1.0",
+        "licence": "Apache-2.0",
+        "command": [
+          "sh",
+          "-c",
+          "seconds=$1 input=$2\nshift 2\nwork=$(mktemp -d)\nreplay() {\n  for turn in 1 2 3; do\n    if \"$@\" \"$work/input\" > \"$work/replay\" 2>&1; then echo \"ur-fuzz replay pass\"; else echo \"ur-fuzz replay fail\"; fi\n  done\n}\nif [ -n \"$input\" ]; then\n  printf %s \"${input#*:}\" | base64 -d > \"$work/input\"\n  replay \"$@\"\n  echo \"ur-fuzz end 0\"\n  exit 0\nfi\nbegin=$(date +%s)\nhits=0\nwhile left=$((seconds - $(date +%s) + begin)); [ \"$left\" -gt 0 ]; do\n  { \"$@\" -- \"-max_total_time=$left\" \"-artifact_prefix=$work/found-\" 2>&1; echo \"$?\" > \"$work/code\"; } | {\n    best=0\n    while IFS= read -r line; do\n      case \"$line\" in \"#\"*\" cov: \"*)\n        cover=${line#* cov: }; cover=${cover%% *}\n        if [ \"$cover\" -gt \"$best\" ]; then best=$cover; echo \"ur-fuzz at $(($(date +%s) - begin))s $cover\"; fi ;;\n      esac\n    done\n  }\n  if [ \"$(cat \"$work/code\")\" -eq 0 ]; then break; fi\n  found=$(ls \"$work\" | grep '^found-' | head -n 1)\n  if [ -z \"$found\" ]; then exit 1; fi\n  hits=$((hits + 1))\n  if [ \"$hits\" -eq 1 ]; then\n    cp \"$work/$found\" \"$work/input\"\n    \"$@\" \"$work/input\" -- -minimize_crash=1 -max_total_time=60 \"-exact_artifact_path=$work/small\" > \"$work/replay\" 2>&1 || true\n    if [ -s \"$work/small\" ]; then cp \"$work/small\" \"$work/input\"; fi\n    echo \"ur-fuzz hit ${found#found-} $(base64 < \"$work/input\" | tr -d '\\n')\"\n    replay \"$@\" > \"$work/replays\"\n    cat \"$work/replays\"\n    if ! grep -q pass \"$work/replays\"; then break; fi\n  else\n    echo \"ur-fuzz hit ${found#found-} $(base64 < \"$work/$found\" | tr -d '\\n')\"\n  fi\n  rm -f \"$work/$found\"\ndone\necho \"ur-fuzz end $(($(date +%s) - begin))\"\n",
+          "ur-fuzz",
+          "{seconds}",
+          "{input}",
+          "uv",
+          "run",
+          "--locked",
+          "python",
+          "{target}"
+        ],
+        "reader": "fuzz",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
         "language": "Rust",
         "tool": "proptest",
         "version": "1.12.0",
@@ -93,6 +159,49 @@
         "config": [
           ".config/nextest.toml"
         ],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Rust",
+        "tool": "cargo-fuzz",
+        "version": "0.13.2",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "sh",
+          "-c",
+          "seconds=$1 input=$2\nshift 2\nwork=$(mktemp -d)\nreplay() {\n  for turn in 1 2 3; do\n    if \"$@\" \"$work/input\" > \"$work/replay\" 2>&1; then echo \"ur-fuzz replay pass\"; else echo \"ur-fuzz replay fail\"; fi\n  done\n}\nif [ -n \"$input\" ]; then\n  printf %s \"${input#*:}\" | base64 -d > \"$work/input\"\n  replay \"$@\"\n  echo \"ur-fuzz end 0\"\n  exit 0\nfi\nbegin=$(date +%s)\nhits=0\nwhile left=$((seconds - $(date +%s) + begin)); [ \"$left\" -gt 0 ]; do\n  { \"$@\" -- \"-max_total_time=$left\" \"-artifact_prefix=$work/found-\" 2>&1; echo \"$?\" > \"$work/code\"; } | {\n    best=0\n    while IFS= read -r line; do\n      case \"$line\" in \"#\"*\" cov: \"*)\n        cover=${line#* cov: }; cover=${cover%% *}\n        if [ \"$cover\" -gt \"$best\" ]; then best=$cover; echo \"ur-fuzz at $(($(date +%s) - begin))s $cover\"; fi ;;\n      esac\n    done\n  }\n  if [ \"$(cat \"$work/code\")\" -eq 0 ]; then break; fi\n  found=$(ls \"$work\" | grep '^found-' | head -n 1)\n  if [ -z \"$found\" ]; then exit 1; fi\n  hits=$((hits + 1))\n  if [ \"$hits\" -eq 1 ]; then\n    cp \"$work/$found\" \"$work/input\"\n    \"$@\" \"$work/input\" -- -minimize_crash=1 -max_total_time=60 \"-exact_artifact_path=$work/small\" > \"$work/replay\" 2>&1 || true\n    if [ -s \"$work/small\" ]; then cp \"$work/small\" \"$work/input\"; fi\n    echo \"ur-fuzz hit ${found#found-} $(base64 < \"$work/input\" | tr -d '\\n')\"\n    replay \"$@\" > \"$work/replays\"\n    cat \"$work/replays\"\n    if ! grep -q pass \"$work/replays\"; then break; fi\n  else\n    echo \"ur-fuzz hit ${found#found-} $(base64 < \"$work/$found\" | tr -d '\\n')\"\n  fi\n  rm -f \"$work/$found\"\ndone\necho \"ur-fuzz end $(($(date +%s) - begin))\"\n",
+          "ur-fuzz",
+          "{seconds}",
+          "{input}",
+          "env",
+          "RUSTC_BOOTSTRAP=1",
+          "cargo",
+          "fuzz",
+          "run",
+          "{target}"
+        ],
+        "reader": "fuzz",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "Swift",
+        "tool": "PropertyBased",
+        "version": "2.1.0",
+        "licence": "MIT",
+        "command": [
+          "swift",
+          "test",
+          "--parallel",
+          "--xunit-output",
+          "tests.xml"
+        ],
+        "reader": "junit",
+        "config": [],
         "whole": true,
         "seconds": 600,
         "holds": true
@@ -130,10 +239,10 @@
         "language": "Any",
         "path": ".ur/properties/pins.json",
         "strategy": "adopt",
-        "content": "{\n  \"rapid\": \"1.3.0\",\n  \"fast-check\": \"4.11.0\",\n  \"Hypothesis\": \"6.170.35\",\n  \"proptest\": \"1.12.0\",\n  \"Kotest\": \"6.2.7\"\n}\n"
+        "content": "{\n  \"rapid\": \"1.3.0\",\n  \"go fuzz\": \"1.27.5\",\n  \"fast-check\": \"4.11.0\",\n  \"Jazzer.js\": \"4.0.0\",\n  \"Hypothesis\": \"6.170.35\",\n  \"Atheris\": \"3.1.0\",\n  \"proptest\": \"1.12.0\",\n  \"cargo-fuzz\": \"0.13.2\",\n  \"PropertyBased\": \"2.1.0\",\n  \"Kotest\": \"6.2.7\"\n}\n"
       }
     ],
     "evals": []
   },
-  "checks": "rapid, fast-check, Hypothesis, proptest, Kotest."
+  "checks": "rapid, go fuzz, fast-check, Jazzer.js, Hypothesis, Atheris, proptest, cargo-fuzz, PropertyBased, Kotest."
 }

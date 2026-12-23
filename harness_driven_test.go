@@ -101,9 +101,26 @@ func (self *harnessDrivenTestWorld) start(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(driven.Close)
+	t.Cleanup(func() { self.end(driven) })
 	self.driven = driven
 	self.log = harnessCollect(t, driven.agent)
+}
+
+// Closes driven. A program that is at a prompt sees no end of its input, so the clock passes the time it has to leave.
+func (self *harnessDrivenTestWorld) end(driven *HarnessDriven) {
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		driven.Close()
+	}()
+	for {
+		select {
+		case <-closed:
+			return
+		case <-time.After(10 * time.Millisecond):
+			self.clock.Advance(driven.settings.StopTimeout)
+		}
+	}
 }
 
 func (self *harnessDrivenTestWorld) startArgs() *HarnessDrivenStart {
@@ -190,6 +207,10 @@ func (self *harnessDrivenTestWorld) record(t *testing.T) []string {
 			continue
 		}
 		message := node.Entry.Message()
+		if message.Role() == HarnessPiRoleSystem {
+			// every agent's record opens with its instructions, and a driven one's are its own program's
+			continue
+		}
 		line := string(message.Role()) + ": " + message.Text()
 		for _, call := range message.ToolCalls() {
 			line += " <" + call.Name + ">"

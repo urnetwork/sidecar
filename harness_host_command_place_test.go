@@ -1,0 +1,305 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// DUE-19 and DUE-24's commands: which of the enclaves a command names it runs
+// in. Every host and clock here is scripted. No command runs anywhere.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+	"time"
+)
+
+// A device's agent and the enclaves its commands may name.
+type testCommandWorld struct {
+	world  *harnessTestWorld
+	agent  *harnessAgent
+	ctx    context.Context
+	hosts  []harnessCommandHost
+	loads  []float64
+	asleep []bool
+}
+
+// The first enclave holds the data. The others need the setup.
+func newTestCommandWorld(t *testing.T, loads ...float64) *testCommandWorld {
+	t.Helper()
+	world, value := newHarnessWorkEventWorld(t, nil)
+	self := &testCommandWorld{world: world, agent: value.(*harnessAgent), loads: loads, asleep: make([]bool, len(loads))}
+	local := testHarnessHostSample(world.clock, Id{9})
+	world.harness.hosts = testHarnessHostPool(t, world.clock, &local).hosts
+	device := world.harness.hosts.sources[local.SidecarId]
+	device.Enclave = false
+	world.harness.hosts.sources[local.SidecarId] = device
+	world.harness.hosts.hosts[local.SidecarId].source = device
+	ctx, err := self.agent.startRun()
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.ctx = ctx
+	t.Cleanup(func() {
+		self.agent.stateLock.Lock()
+		self.agent.steering = nil
+		self.agent.stateLock.Unlock()
+		self.agent.endRun()
+	})
+	for i := range loads {
+		id := Id{byte(i + 1)}
+		host := harnessCommandHost{name: "build" + string(rune('1'+i)), source: HarnessHostSource{SidecarId: id, Enclave: true,
+			Allowed: func(ctx context.Context) bool { return ctx.Err() == nil },
+			Sample: func(ctx context.Context) (*HarnessHostSample, error) {
+				if agent, _ := ctx.Value(harnessSchedulerAgent{}).(*harnessAgent); agent != self.agent {
+					return nil, errors.New("no agent asks for this report")
+				}
+				world.harness.hosts.stateLock.Lock()
+				defer world.harness.hosts.stateLock.Unlock()
+				if self.asleep[i] {
+					return nil, errors.New("asleep")
+				}
+				sample := testHarnessHostSample(world.clock, id)
+				sample.Logical, sample.Load = sample.Physical, self.loads[i]
+				return &sample, nil
+			}}}
+		if i > 0 {
+			host.setup = world.harness.commandHosts.setup(self.agent, id, "git fetch origin 0123abcd")
+		}
+		self.hosts = append(self.hosts, host)
+	}
+	return self
+}
+
+// Script one enclave's next reports.
+func (self *testCommandWorld) load(i int, load float64) {
+	pool := self.world.harness.hosts
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	self.loads[i] = load
+}
+
+// Where one command went.
+type testCommandPlaced struct {
+	lease *harnessHostLease
+	host  string
+	err   error
+}
+
+// Place a build in the background and wait until it is queued or answered.
+func (self *testCommandWorld) place(t *testing.T, short bool) chan testCommandPlaced {
+	t.Helper()
+	placed := make(chan testCommandPlaced, 1)
+	go func() {
+		lease, host, err := self.agent.placeCommand(self.ctx, harnessHostWork{kind: "bash make", shell: true, short: short, threads: 1}, self.hosts)
+		result := testCommandPlaced{lease: lease, err: err}
+		if host != nil {
+			result.host = host.name
+		}
+		placed <- result
+	}()
+	return placed
+}
+
+// Wait until the command waits on that row, at the scripted time.
+func (self *testCommandWorld) awaitWait(t *testing.T, row string) {
+	t.Helper()
+	testMoveUntil(t, "the command waits on "+row, func() bool {
+		for _, wait := range self.world.harness.RunWaits(self.agent.run.Id()).Open {
+			if wait.Row == row {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// A build waits for the full enclave that holds its data, goes there when it
+// frees in time, and goes to the next one at five seconds.
+func TestHarnessHostsCommandWaitsForItsData(t *testing.T) {
+	world := newTestCommandWorld(t, 1, .1)
+	first := world.place(t, false)
+	world.awaitWait(t, "K-98")
+	world.load(0, .1)
+	pool := world.world.harness.hosts
+	world.world.clock.Advance(3 * time.Second)
+	ctx := context.WithValue(world.ctx, harnessSchedulerAgent{}, world.agent)
+	if _, err := pool.refresh(ctx, pool.sourceSnapshot()[Id{1}], false); err != nil {
+		t.Fatal(err)
+	}
+	if placed := <-first; placed.err != nil || placed.host != "build1" {
+		t.Fatalf("freed in time, the build went to %q, %v", placed.host, placed.err)
+	} else {
+		placed.lease.close()
+	}
+	world.load(0, 1)
+	if _, err := pool.refresh(ctx, pool.sourceSnapshot()[Id{1}], false); err != nil {
+		t.Fatal(err)
+	}
+	second := world.place(t, false)
+	world.awaitWait(t, "K-98")
+	world.world.clock.Advance(5 * time.Second)
+	placed := <-second
+	if placed.err != nil || placed.host != "build2" || !placed.lease.request.work.shell {
+		t.Fatalf("at five seconds the build went to %q, %v", placed.host, placed.err)
+	}
+	placed.lease.close()
+	// A short command does not wait for its data's host.
+	if placed := <-world.place(t, true); placed.err != nil || placed.host != "build2" {
+		t.Fatalf("a short command went to %q, %v", placed.host, placed.err)
+	} else {
+		placed.lease.close()
+	}
+}
+
+// With no room anywhere a command waits, and starts on the enclave that frees.
+func TestHarnessHostsCommandWaitsForRoom(t *testing.T) {
+	world := newTestCommandWorld(t, 1, 1)
+	placed := world.place(t, false)
+	world.awaitWait(t, "K-97")
+	world.load(1, .1)
+	world.world.clock.Advance(6 * time.Second)
+	result := <-placed
+	if result.err != nil || result.host != "build2" {
+		t.Fatalf("the command went to %q, %v", result.host, result.err)
+	}
+	result.lease.completed(false)
+	history := world.world.harness.hosts.hosts[Id{2}].history["bash make"]
+	if history == nil {
+		t.Fatal("what the command took there was not kept for the next one")
+	}
+}
+
+// An enclave that is asleep takes nothing and is not waited for. Where none
+// answers the command runs on the host it names.
+func TestHarnessHostsCommandLeavesOutSleepingHosts(t *testing.T) {
+	world := newTestCommandWorld(t, .1, .1)
+	world.asleep[0] = true
+	if placed := <-world.place(t, false); placed.err != nil || placed.host != "build2" {
+		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
+	} else {
+		placed.lease.close()
+	}
+	world = newTestCommandWorld(t, .1, .1)
+	world.asleep[0], world.asleep[1] = true, true
+	if placed := <-world.place(t, false); placed.err != nil || placed.lease != nil || placed.host != "" {
+		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
+	}
+}
+
+// An enclave whose report never comes holds a command up no longer than the
+// time between two reports.
+func TestHarnessHostsCommandLeavesOutSilentHosts(t *testing.T) {
+	world := newTestCommandWorld(t, .1, .1)
+	asked := make(chan struct{})
+	world.hosts[0].source.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
+		close(asked)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	command := world.place(t, false)
+	<-asked
+	world.world.clock.Advance(world.world.harness.hosts.settings.SampleInterval)
+	placed := <-command
+	if placed.err != nil || placed.host != "build2" {
+		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
+	}
+	placed.lease.close()
+}
+
+// A run that read something untrusted or private spreads no command, and
+// asks no enclave for its capacity.
+func TestHarnessHostsCommandStaysOnceTainted(t *testing.T) {
+	for name, mark := range map[string]func(*testCommandWorld) error{
+		"tainted": func(world *testCommandWorld) error {
+			return world.agent.run.Taint(world.ctx, RunTaintUntrustedData)
+		},
+		"private": func(world *testCommandWorld) error { return world.agent.run.Mark(world.ctx, harnessMarkAll) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			world := newTestCommandWorld(t, 1, .1)
+			if err := mark(world); err != nil {
+				t.Fatal(err)
+			}
+			if placed := <-world.place(t, false); placed.err != nil || placed.lease != nil {
+				t.Fatalf("the command was placed on %q, %v", placed.host, placed.err)
+			}
+			if links := len(world.world.harness.hosts.links); links != 0 {
+				t.Fatalf("%d enclaves were asked", links)
+			}
+		})
+	}
+}
+
+// Only a completed setup counts, and one text runs once on one enclave.
+// Commands that need it at once take turns.
+func TestHarnessCommandSetup(t *testing.T) {
+	var hosts harnessCommandHosts
+	life, end := context.WithCancel(t.Context())
+	root := &harnessAgent{lifeCtx: life}
+	setup := hosts.setup(root, Id{1}, "fetch a")
+	if setup != hosts.setup(root, Id{1}, "fetch a") || setup == hosts.setup(root, Id{2}, "fetch a") || setup == hosts.setup(root, Id{1}, "fetch b") {
+		t.Fatal("a setup was mistaken for another")
+	}
+	none := func(<-chan struct{}) error { t.Fatal("nothing runs the setup"); return nil }
+	failed := errors.New("failed")
+	if err := setup.run(none, func() (bool, error) { return false, failed }); err != failed || setup.complete() {
+		t.Fatal("an error completed the setup", err)
+	}
+	if err := setup.run(none, func() (bool, error) { return false, nil }); err != nil || setup.complete() {
+		t.Fatal("a failing setup completed", err)
+	}
+	started, finish := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		first <- setup.run(none, func() (bool, error) { close(started); <-finish; return true, nil })
+	}()
+	<-started
+	waited := false
+	err := setup.run(func(busy <-chan struct{}) error {
+		waited = true
+		close(finish)
+		<-busy
+		return nil
+	}, func() (bool, error) { t.Error("the setup ran twice"); return false, nil })
+	if err != nil || !waited || <-first != nil || !setup.complete() {
+		t.Fatal("the second command did not wait for the first one's setup", err)
+	}
+	end()
+	testMoveUntil(t, "the ended agent's setups are forgotten", func() bool {
+		hosts.stateLock.Lock()
+		defer hosts.stateLock.Unlock()
+		return len(hosts.setups) == 0 && len(hosts.roots) == 0
+	})
+}
+
+// The other enclaves are named once each and are few. A setup needs one.
+func TestHarnessSshExecOtherHosts(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.Hosts.CommandHostCount = 2
+	tool := &harnessSshExec{harness: &Harness{settings: settings}}
+	call := &HarnessCall{toolName: "ssh_exec"}
+	in, err := tool.input(call, []byte(`{"host":"build1","command":"make","or_hosts":["build2","build3"],"setup":"git fetch"}`))
+	if err != nil || in.Host != "build1" || in.Setup != "git fetch" || !reflect.DeepEqual(in.OrHosts, []string{"build2", "build3"}) {
+		t.Fatalf("%+v, %v", in, err)
+	}
+	for _, args := range []string{
+		`{"host":"build1","command":"make","or_hosts":["build1"]}`,
+		`{"host":"build1","command":"make","or_hosts":["build2","build2"]}`,
+		`{"host":"build1","command":"make","or_hosts":["build2","build3","build4"]}`,
+		`{"host":"build1","command":"make","or_hosts":[""]}`,
+		`{"host":"build1","command":"make","or_hosts":null}`,
+		`{"host":"build1","command":"make","setup":"git fetch"}`,
+		`{"host":"build1","command":"make","user":"root"}`,
+	} {
+		if _, err := tool.input(call, []byte(args)); !errors.Is(err, ErrSshCommandRefused) {
+			t.Fatalf("accepted %s: %v", args, err)
+		}
+	}
+	plain := harnessCallKeys(tool, []byte(`{"host":"build1","command":"make"}`))
+	if len(plain) != 1 || plain[0].String() != "enclave:build1" || !plain[0].Writes {
+		t.Fatalf("a command on one enclave writes %v", plain)
+	}
+	several := harnessCallKeys(tool, []byte(`{"host":"build1","command":"make","or_hosts":["build2"]}`))
+	if len(several) != 1 || !several[0].ownCalls || !several[0].Writes {
+		t.Fatalf("a command that may run in several enclaves writes %v", several)
+	}
+}

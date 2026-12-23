@@ -11,7 +11,7 @@
 //	                 Suspend or an expiry drops loses the scope within §8.9's 5 s, not at the token's 15 minutes
 //	Repo             the repo's AclRepo row in the token's network's state: its kind, owner and newest RepoDelete, with
 //	                 the RepoDelete's time (QD-743) and signer (QD-798) from its row, the signer the log's entry while
-//	                 the gate's log keeps it
+//	                 the gate's log keeps it; for a standing agent repo an agents' enclave created, that enclave
 //	RepoDeletion     the same RepoDelete by network rather than by token, so the state is also taskworker's
 //	                 EvsRepoDeletionSource: §11.12's shred start and reconciler judge from rows alone, the reconciler
 //	                 applying a RepoDelete whose entry the gate's log no longer keeps, or never held
@@ -157,6 +157,9 @@ func (self *AclEvsAuthState) Repo(principal *sidecar.Principal, repoId sidecar.I
 			return nil, EvsAuthUnknown
 		}
 		facts.OwnerMemberId = ownerMemberId
+	}
+	if enclaveId, ok := snapshot.Acl.AgentRepoEnclave(repoId); ok {
+		facts.EnclaveCreatorId = enclaveId
 	}
 	facts.Deletion = aclEvsDeletionFacts(snapshot.RepoDeletion(repoId))
 	return facts, EvsAuthAllowed

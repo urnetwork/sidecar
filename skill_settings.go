@@ -56,6 +56,12 @@ type SkillSettings struct {
 	// How many parents a message's landing walks up for a child with no repo of its own (AgentsClient.AgentRepo): 16,
 	// deeper than any launch tree a Harness's eight concurrent agents make. Positive.
 	AncestorWalkMaxCount int
+	// How long an enclave's registration waits before it asks again whether a device of its sponsor has formed the group
+	// of the agent repo it just created (§16.6, §20.5): 2 s, since a device awake forms it in seconds. Positive.
+	EnclaveRepoWait time.Duration
+	// How many such waits it makes: 10, 20 s in all, once for each agent. With no device awake the agent starts without
+	// its repo, and takes it at a later registration or send. Zero asks once.
+	EnclaveRepoWaitCount int `settings:"zero"`
 
 	// The integration skills (§20.9).
 	// Names carried by this release, read in the release table's order. Nil takes the release defaults: every skill
@@ -274,6 +280,8 @@ func DefaultSkillSettings() *SkillSettings {
 		CardListMaxCount:      1024,
 		CardWriteAttemptCount: 3,
 		AncestorWalkMaxCount:  16,
+		EnclaveRepoWait:       2 * time.Second,
+		EnclaveRepoWaitCount:  10,
 
 		Installed: []string{
 			SkillName, SkillGitName, SkillApprovalsName, SkillNetworkName, SkillSharingName, SkillPublishName, SkillMailName,

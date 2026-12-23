@@ -100,7 +100,21 @@ type SidecarStorageState struct {
 	Paired int
 	// A pairing waits for the person to compare its safety number on both devices.
 	PairingPending bool
+	// The store an export brought back beside the one in use, one of the StorageRestored values below, and when its
+	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
+	Restored       string
+	RestoredExport time.Time
 }
+
+// What the store an export brought back waits for, on every leg.
+const (
+	// Its restore stopped part way: importing the same export again goes on.
+	StorageRestoredUnfinished = "unfinished"
+	// The person's 12 words.
+	StorageRestoredWords = "words"
+	// Its log's admission of this device, which the words asked for: Recovery's window in a personal network.
+	StorageRestoredWindow = "window"
+)
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
 const (
@@ -251,6 +265,7 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	}
 	if record, err := self.storageStateRecord(); err == nil {
 		state.CacheCapBytes = record.cacheByteCount(self.storageSettings())
+		state.Restored, state.RestoredExport = record.restoredStatus()
 	}
 	if mode == StorageModeIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()

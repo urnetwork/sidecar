@@ -29,8 +29,7 @@ const laterEngine = "§6.5, the browser's own engine, held until after version 1
 // through Harness.Wait, each with the sections its code lives in. A row both named by the code and listed fails as
 // stale, so the list only shrinks.
 var RowsAwaitingCode = map[string]string{
-	"K-14": laterEngine, "K-15": laterEngine, "K-101": "§37.9", "K-116": "§41.12", "K-117": "§41.17",
-	"K-118": "§41.12",
+	"K-14": laterEngine, "K-15": laterEngine,
 }
 
 // Row is one row of Appendix K, or of a decided amendment to it, its cells as the design writes them.
@@ -190,7 +189,7 @@ func (self *Row) EventDeadline() bool {
 // What a row's holds cell calls the four things a wait can hold (§34.5).
 var heldWords = map[string]string{
 	"call": "call", "calls": "call", "retry": "call", "job": "call", "action": "call", "request": "call", "command": "call",
-	"agent": "agent", "agents": "agent", "parent": "agent", "child": "agent",
+	"agent": "agent", "agents": "agent", "parent": "agent", "child": "agent", "turn": "agent",
 	"delivery": "agent", "run": "run", "runs": "run", "session": "session", "save": "session",
 }
 

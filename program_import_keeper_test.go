@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -224,13 +225,13 @@ func TestProgramPackSetupAgainOffer(t *testing.T) {
 
 // A device that never held an import reads nothing and starts nothing.
 func TestProgramImportKeeperWithoutImports(t *testing.T) {
-	member, _, _ := newIdentityTestSidecar(t)
+	member := newImportTestMember(t)
 	keeper := &programImportKeeper{device: member}
 	if keeper.any() {
 		t.Fatal("a new device holds an import")
 	}
-	if err := keeper.pass(t.Context()); err != nil {
-		t.Fatal(err)
+	if waking, err := keeper.pass(t.Context()); waking || err != nil {
+		t.Fatal(waking, err)
 	}
 	store, err := member.LocalStore().Directory(programImportRoomsDirectory, programImportRoomsDirectory)
 	if err != nil {
@@ -248,7 +249,83 @@ func TestProgramImportKeeperWithoutImports(t *testing.T) {
 		t.Fatal("the device's own record was not seen")
 	}
 	// it is no device that can host one now, so there is nothing to look after
-	if err := keeper.pass(t.Context()); err != nil {
+	if waking, err := keeper.pass(t.Context()); waking || err != nil {
+		t.Fatal(waking, err)
+	}
+	if name := keeper.stoppedImport(t.Context(), NewId()); name != "" {
+		t.Fatal("a stopped import", name)
+	}
+}
+
+// A run's message to a stopped import asks for its start and is sent once that was made. It never starts one that a
+// tainted run writes to, and with the start refused nothing is sent.
+func TestAgentSendStartsAStoppedImport(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	enclaveId := testConfigId("agents build1 enclave id")
+	client := func() (*AgentsClient, error) { return env.laptop, nil }
+	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: client, EnclaveReach: func(ctx context.Context, enclave *AgentsEnclave) (*AgentsEnclaveReach, error) {
+		return &AgentsEnclaveReach{Fields: &protocol.EnclaveFields{EnclaveId: enclaveId.Bytes()}, EgressMode: 1, Egress: "auto"}, nil
+	}})
+	if err != nil {
 		t.Fatal(err)
+	}
+	gate := &testAgentsRunGate{gate: &testAgentsGate{approved: true}}
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	stopped, asked, looks := "builder", []string{}, 0
+	wakes := &harnessImportWakes{
+		any: func() bool { return true },
+		stopped: func(ctx context.Context, id Id) string {
+			if id != enclaveId {
+				t.Fatal("asked of another enclave", id)
+			}
+			return stopped
+		},
+		start: func(ctx context.Context, call *HarnessCall, name string) (*HarnessAuthorizeRequest, error) {
+			asked = append(asked, name)
+			return &HarnessAuthorizeRequest{Kind: SidecarActionEnclaveCreate}, nil
+		},
+		look: func() { looks++ },
+	}
+	index := slices.IndexFunc(AgentToolSpecs(), func(spec *AgentToolSpec) bool { return spec.Name == AgentToolSend })
+	tool := &harnessAgentsTool{spec: AgentToolSpecs()[index], tools: tools, wakes: wakes, callSends: map[*HarnessCall]*AgentTaintedSend{},
+		skill: NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{Client: client, Tools: tools, Harness: "ur test"})}
+	args := []byte(`{"to":"builder","body":"run the tests"}`)
+	newCall := func(run *HarnessRun) *HarnessCall {
+		return NewHarnessCall(&HarnessCallArgs{Run: run, AgentName: "orchestrator", Profile: HarnessProfileLocal, ToolCallId: "call_1", ToolName: AgentToolSend})
+	}
+	send := func(outcome *SidecarOutcome) (*HarnessToolResult, error) {
+		t.Helper()
+		call := newCall(newHarnessTestRun(t, runs, &HarnessRunArgs{Gate: gate}))
+		if tier := tool.RunTier(call, args); tier != HarnessToolTierOutward {
+			t.Fatalf("a message to a stopped import runs at %s", tier)
+		}
+		request, err := tool.Outward(world.ctx, call, args)
+		if err != nil || request.Kind != SidecarActionEnclaveCreate {
+			t.Fatal(request, err)
+		}
+		call.outcome = outcome
+		return tool.Execute(harnessCallContext(world.ctx, call), "call_1", args, nil)
+	}
+	writes := world.writeCount
+	refusal := &EnclaveLimitError{Reason: EnclaveLimitReasonEnclaves}
+	if _, err := send(&SidecarOutcome{State: ApprovalOutcomeNotDone, Err: refusal}); !errors.Is(err, error(refusal)) || world.writeCount != writes || looks != 0 {
+		t.Fatalf("a refused start: %v, %d writes", err, world.writeCount-writes)
+	}
+	if _, err := send(nil); !errors.Is(err, ErrHarnessToolUngated) || world.writeCount != writes {
+		t.Fatalf("a start nobody approved: %v, %d writes", err, world.writeCount-writes)
+	}
+	result, err := send(&SidecarOutcome{State: ApprovalOutcomeDone})
+	if err != nil || !strings.Contains(result.Text, "starting") || world.writeCount == writes || looks != 1 || !slices.Equal(asked, []string{"builder", "builder", "builder"}) {
+		t.Fatalf("an approved start: %+v, %v, %d looks, %q", result, err, looks, asked)
+	}
+	// a tainted run's message asks for itself alone, and a running import's for nothing
+	tainted := newCall(newHarnessTestRun(t, runs, &HarnessRunArgs{Gate: gate, TaintReasons: []RunTaintReason{"mail_read"}}))
+	if request, err := tool.Outward(world.ctx, tainted, args); err != nil || request.Kind != SidecarActionTaintedSend || len(asked) != 3 {
+		t.Fatal(request, err, asked)
+	}
+	stopped = ""
+	if tier := tool.RunTier(newCall(newHarnessTestRun(t, runs, &HarnessRunArgs{Gate: gate})), args); tier != HarnessToolTierWrite {
+		t.Fatalf("a message to a running import runs at %s", tier)
 	}
 }

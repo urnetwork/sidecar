@@ -81,6 +81,49 @@ func TestAclOwnDeviceAttachNeverTagged(t *testing.T) {
 	}
 }
 
+// A device paired with this island's own attaches to it and is attached to, as the member's device is (D-ACL-29). It is
+// no member device for any other rule, two paired devices are nothing to one another, and a denial, an explicit
+// document and the unpairing end it.
+func TestAclPairedDeviceAttachesToItsIslandsDevice(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	laptop, tablet := net.admitPaired("laptop"), net.admitPaired("tablet")
+	own, paired, other := AclSidecarSubject(net.owner.sidecarId), AclSidecarSubject(laptop.sidecarId), AclSidecarSubject(tablet.sidecarId)
+	now := time.UnixMilli(net.timeMs)
+	acl := testConsentReplayAcl(t, net.log.State())
+	if !acl.AllowsDeviceHarnessAttach(own, paired, "agent", now) || !acl.AllowsDeviceHarnessAttach(paired, own, "agent", now) {
+		t.Fatal("a paired device could not attach, or be attached to")
+	}
+	if acl.AllowsDeviceHarnessAttach(paired, other, "agent", now) || acl.AllowsDeviceHarnessAttach(own, paired, "root", now) ||
+		acl.AllowsDeviceHarnessAttach(paired, AclSidecarSubject(net.sponsorDevice.sidecarId), "agent", now) {
+		t.Fatal("a pairing opened more than this island's own device to the paired one, as agent")
+	}
+	if acl.harnessDeviceMember(paired, net.timeMs) != (Id{}) {
+		t.Fatal("a paired device passed as a device of the member's")
+	}
+	if member, isPaired := acl.harnessAttachMember(paired, net.timeMs); member != net.ownerMemberId || !isPaired {
+		t.Fatalf("a paired device's attach member: %s, paired %t", member, isPaired)
+	}
+	blocked := paired
+	blocked.Deny = AclReasonAbuseHalt
+	if acl.AllowsDeviceHarnessAttach(blocked, own, "agent", now) {
+		t.Fatal("a pairing bypassed a supplied denial")
+	}
+	rows := aclRowsCopy(acl.rows)
+	rows.HasDocument = true
+	explicit, err := NewAclState(rows, net.log.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if explicit.AllowsDeviceHarnessAttach(paired, own, "agent", now) {
+		t.Fatal("an explicit document inherited a pairing's attach")
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
+	acl = testConsentReplayAcl(t, net.log.State())
+	if acl.AllowsDeviceHarnessAttach(paired, own, "agent", time.UnixMilli(net.timeMs)) || acl.AllowsDeviceHarnessAttach(own, paired, "agent", time.UnixMilli(net.timeMs)) {
+		t.Fatal("an unpaired device kept its attach")
+	}
+}
+
 // The same signed admissions on both readers before the enclaves base.
 func TestAclOwnDeviceAttachBeforeFeatureRefusedAlike(t *testing.T) {
 	net := newTestConfigNet(t)
