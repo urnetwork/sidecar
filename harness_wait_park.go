@@ -384,6 +384,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	self.agents[agent.id][entry.view.Id] = entry
 	view := entry.view
 	self.stateLock.Unlock()
+	agent.parkWork(1)
 	self.emit(agent.id, newHarnessParkedEvent(HarnessEventCallParked, &view))
 	if view.Later {
 		entry.timer = agent.watchLater(func() { self.withdrawLater(entry) })
@@ -811,6 +812,7 @@ func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 		delete(self.agents, entry.agent.id)
 	}
 	self.stateLock.Unlock()
+	entry.agent.parkWork(-1)
 	self.closeThread(threadId, &view)
 }
 

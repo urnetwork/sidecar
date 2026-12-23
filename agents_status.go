@@ -1243,19 +1243,23 @@ func (self *agentsTurnHook) note(agent HarnessAgent, state AgentState, activity 
 
 // A native report is another reason to write status, through the same minute gate.
 func (self *agentsTurnHook) noteWork(agent *harnessAgent) {
-	member, _, _ := agent.workMember(agent.harness.clock.Now())
-	self.noteStatus(agent, member.Busy, member.Activity, nil, true)
+	state, activity := agentsMeasuredState(agent)
+	self.noteStatus(agent, state, activity, nil, true)
 }
 
-// Native states follow observed work even when a turn is queued or waiting. An idle agent reads "idle", as every other
-// writer's idle note does.
+// Native states follow observed work even when a turn is queued or waiting.
 func (self *agentsTurnHook) noteMeasured(agent *harnessAgent, summary *AgentSummary) {
+	state, activity := agentsMeasuredState(agent)
+	self.noteStatus(agent, state, activity, summary, false)
+}
+
+// The agent's measured state and what it does. An idle agent reads "idle", as every other writer's idle note does.
+func agentsMeasuredState(agent *harnessAgent) (AgentState, string) {
 	member, _, _ := agent.workMember(agent.harness.clock.Now())
-	activity := member.Activity
-	if member.Busy == AgentStateIdle && activity == "" {
-		activity = "idle"
+	if member.Busy == AgentStateIdle && member.Activity == "" {
+		return member.Busy, "idle"
 	}
-	self.noteStatus(agent, member.Busy, activity, summary, false)
+	return member.Busy, member.Activity
 }
 
 // Routes native work only to its actual network's writer.
