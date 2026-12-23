@@ -8,9 +8,12 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -130,6 +133,81 @@ func TestHarnessWaitAsksAgainBeforeItBegins(t *testing.T) {
 	}
 	if err := WaitRegistered(t.Context(), clock, wait, changed, nil); err != nil || !began || asked != 2 {
 		t.Fatalf("the wait ended with %v, begun %t, asked again %d times", err, began, asked)
+	}
+}
+
+// Hardware makers' records that never come, but for the one whose path ends in served.
+type testSilentRecords struct {
+	served string
+	once   sync.Once
+	asked  chan struct{}
+}
+
+func (self *testSilentRecords) RoundTrip(request *http.Request) (*http.Response, error) {
+	if self.served != "" && strings.HasSuffix(request.URL.Path, self.served) {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("a record")), Request: request}, nil
+	}
+	self.once.Do(func() { close(self.asked) })
+	<-request.Context().Done()
+	return nil, request.Context().Err()
+}
+
+// Nor does it refuse the instances, or end what an earlier read of them assigned, where the records it was reading are the
+// hardware maker's (K-2).
+func TestHarnessRunLimitIsNoTeeRefusalOfRecords(t *testing.T) {
+	tee, call, verifier, _ := testInferTeeAdmissionWorld(t, nil)
+	world, agent := testAgentNearItsLimit(t)
+	records := &testSilentRecords{asked: make(chan struct{})}
+	collateral, err := NewAttestCollateralClient(&AttestCollateralClientArgs{Settings: tee.tdx.settings, CacheUrl: "https://collateral.example",
+		CacheHttpClient: &http.Client{Transport: records}, Clock: tee.tdx.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier.collateral = collateral
+	ctx := agent.workContext(t.Context())
+	admission, err := beginInferTeeAdmission(ctx, call, verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := tee.tdx.provider.Transport
+	answers := make(chan error, 1)
+	go func() {
+		_, err := admission.takeInvocation(ctx, testInferTeePrepared(tee), http.MethodPost, transport.Invoke, transport.Envelope)
+		answers <- err
+	}()
+	<-records.asked
+	world.clock.Advance(10 * time.Second)
+	err = <-answers
+	var failure *InferError
+	if !errors.As(err, &failure) || failure.Code != InferErrorCanceled {
+		t.Fatalf("the records read at the run's limit answered %v", err)
+	}
+}
+
+// A record that needs another first says why that one is missing, so an ended wait is not taken for a refused record.
+func TestAttestCollateralSaysWhyItsRootIsMissing(t *testing.T) {
+	tdx := newTestTdxWorld(t)
+	records := &testSilentRecords{served: "/" + AttestCollateralIntelRootCaCrl, asked: make(chan struct{})}
+	client, err := NewAttestCollateralClient(&AttestCollateralClientArgs{Settings: tdx.settings, CacheUrl: "https://collateral.example",
+		CacheHttpClient: &http.Client{Transport: records}, Clock: tdx.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := NewAttestCollateralRef(ComputePolicyVendorIntel, AttestCollateralIntelRootCaCrl, nil, tdx.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world, agent := testAgentNearItsLimit(t)
+	ctx := agent.workContext(t.Context())
+	answers := make(chan error, 1)
+	go func() {
+		_, err := client.Get(ctx, ref, tdx.policy)
+		answers <- err
+	}()
+	<-records.asked
+	world.clock.Advance(10 * time.Second)
+	if err := <-answers; AttestCollateralCheckOf(err) != AttestCollateralCheckRoot || !errors.Is(err, errHarnessWaitRunLimit) {
+		t.Fatalf("the root's record cut at the run's limit answered %v", err)
 	}
 }
 

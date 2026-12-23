@@ -12,6 +12,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/urnetwork/connect"
@@ -27,6 +28,8 @@ type testEnclaveEgressModeTun struct {
 	// the gate closed under the mode, as a bridge whose rules moved does
 	moved bool
 	fails error
+	// runs as a mode opens, before it fails or holds, as the bridge's change callbacks do; nil for nothing
+	opening func()
 }
 
 func (self *testEnclaveEgressModeTun) SetDefaultEgress(ctx context.Context, on bool) error {
@@ -35,11 +38,15 @@ func (self *testEnclaveEgressModeTun) SetDefaultEgress(ctx context.Context, on b
 }
 
 func (self *testEnclaveEgressModeTun) SetEgressMode(ctx context.Context, mode EnclaveEgressMode) error {
-	if self.fails != nil && (mode == EnclaveEgressAuto || mode == EnclaveEgressExits) {
+	opens := mode == EnclaveEgressAuto || mode == EnclaveEgressExits
+	if opens && self.opening != nil {
+		self.opening()
+	}
+	if self.fails != nil && opens {
 		return self.fails
 	}
 	self.mode, self.moved = mode, false
-	return self.testEnclaveEgressTun.SetDefaultEgress(ctx, mode == EnclaveEgressAuto || mode == EnclaveEgressExits)
+	return self.testEnclaveEgressTun.SetDefaultEgress(ctx, opens)
 }
 
 func (self *testEnclaveEgressModeTun) EgressModeStands(mode EnclaveEgressMode) bool {
@@ -151,7 +158,15 @@ func TestEnclaveEgressFollowerClosesOnAnyFailure(t *testing.T) {
 	test.pass(t, "under the network's none", none, false)
 	test.specs = nil
 	test.file.Egress, test.file.EgressOffEffectKey = string(direct), hex.EncodeToString(make([]byte, 32))
+	test.file.Incarnations = []*EnclaveProvisionState{{Incarnation: 1, SidecarId: &incarnationId}}
 	test.pass(t, "with an approved direct", direct, false)
+	next := NewId()
+	test.file.Incarnations = append(test.file.Incarnations, &EnclaveProvisionState{Incarnation: 2, SidecarId: &next})
+	test.pass(t, "with a direct of another incarnation", none, true)
+	test.file.Incarnations = nil
+	test.pass(t, "with a direct of no incarnation", none, true)
+	test.file.Incarnations = []*EnclaveProvisionState{{Incarnation: 1, SidecarId: &incarnationId}}
+	test.pass(t, "with its own direct again", direct, false)
 	test.fileErr = errors.New("the vault went away")
 	test.pass(t, "with a direct that no longer reads", none, true)
 
@@ -214,6 +229,62 @@ func TestEnclaveEgressFollowerRuns(t *testing.T) {
 	if applied, ok := test.plan.Applied(); !ok || applied.Mode != EnclaveEgressNone || test.tun.on {
 		t.Fatalf("in force once it ended: %+v, routes on %t", applied, test.tun.on)
 	}
+}
+
+// A mode that does not apply is tried again each RetryInterval and no sooner, though each try moves the bridge, whose
+// callback wakes the follower; and once it applies, a wake brings the next pass at once again (§11.8).
+func TestEnclaveEgressFollowerPacesItsRetries(t *testing.T) {
+	test := newTestEnclaveEgressFollow(t, NewEnclaveId(), NewId(), false)
+	synctest.Test(t, func(t *testing.T) {
+		args := *test.follower.args
+		follower, err := NewEnclaveEgressFollower(&args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// written by the follower alone, and read while it waits
+		const tries = 4
+		passes := 0
+		test.tun.fails = errors.New("no such device")
+		test.tun.opening = func() {
+			passes += 1
+			if tries < passes {
+				// a follower that never waits would keep the bubble's clock from moving
+				cancel()
+			}
+			follower.Wake()
+		}
+		start, done := time.Now(), make(chan struct{})
+		go func() {
+			defer close(done)
+			follower.Run(ctx)
+		}()
+		for try := 1; try <= tries; try += 1 {
+			synctest.Wait()
+			if passes != try || follower.Failure() == nil || test.tun.on {
+				t.Fatalf("%d tries within %s, %v", passes, time.Since(start), follower.Failure())
+			}
+			if try < tries {
+				time.Sleep(follower.settings.RetryInterval)
+			}
+		}
+		test.tun.opening, test.tun.fails = nil, nil
+		time.Sleep(follower.settings.RetryInterval)
+		synctest.Wait()
+		if applied, ok := test.plan.Applied(); !ok || applied.Mode != EnclaveEgressAuto || follower.Failure() != nil {
+			t.Fatalf("once it applies: %+v, %v", applied, follower.Failure())
+		}
+		at := time.Now()
+		test.file = &EnclaveSettingsFile{Version: 1, EnclaveId: args.EnclaveId, Role: "agents", Egress: "none"}
+		follower.Wake()
+		synctest.Wait()
+		if applied, ok := test.plan.Applied(); !ok || applied.Mode != EnclaveEgressNone || time.Since(at) != 0 {
+			t.Fatalf("a wake after a pass that stood, %s later: %+v", time.Since(at), applied)
+		}
+		cancel()
+		<-done
+	})
 }
 
 // One wait on a testEnclaveEgressClock, which ends as the test closes fire.

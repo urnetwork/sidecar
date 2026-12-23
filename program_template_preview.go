@@ -530,6 +530,10 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if preview.Model == "" {
+		// no model is chosen for a person, and the program's own refusal of a nameless one is no words for them
+		return nil, nil, nil, templateRefusal(ErrInferPickRequired, "Pick a model first. This template's agent works with it.")
+	}
 	if preview.Proposal && !previous.Program.matchesTemplateOrigin() {
 		kept := slices.DeleteFunc(preview.Changes, func(change ProgramTemplateChange) bool { return change.Action == "update" })
 		preview.Changes = append(templateProposal(installed, previous.Program, program), kept...)
