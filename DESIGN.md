@@ -9207,6 +9207,8 @@ message AclComputeRows {
   // JSON for "custodian" or one allow or deny list. Require a broker that enforces it and independent evidence
   // of the allowed place. The person's narrowing, private marks and anonymous exceptions stay on devices.
   string residency = 10;
+  // The block turns off attaching between a member's own devices (DESIGN-COMPUTE.md §7.10, QD-2006). Devices read it.
+  bool own_device_attach_off = 11;
 }
 enum ProgramsShareMode {
   PROGRAMS_SHARE_MODE_UNSPECIFIED = 0;    // the block leaves it out: anyone
