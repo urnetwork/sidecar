@@ -182,6 +182,40 @@ func TestContainerGatewayKeepsItsPort(t *testing.T) {
 	}
 }
 
+// A new incarnation's daemon has no grant for the settings an import's snapshot brings back, so its container gets no
+// token until the room makes the grant again: the same subject, limits and models as an install's, and only those.
+func TestContainerGrantRestored(t *testing.T) {
+	w := newTestContainerGatewayWorld(t)
+	token := func() error {
+		grant, err := w.gateway.ContainerGrant(t.Context(), HarnessModelsCodex, "")
+		if err != nil {
+			return err
+		}
+		_, err = w.gateway.MintContainerToken(t.Context(), w.caller, grant)
+		return err
+	}
+	if err := token(); !errors.Is(err, ErrGatewayGrantUnknown) {
+		t.Fatalf("a token before any grant: %v", err)
+	}
+	if err := restoreGatewayContainerGrant(t.Context(), w.network, "unknown"); !errors.Is(err, ErrEnclaveContainerNoGrant) {
+		t.Fatalf("a grant for no harness: %v", err)
+	}
+	if err := restoreGatewayContainerGrant(t.Context(), w.network, HarnessModelsCodex); err != nil {
+		t.Fatal(err)
+	}
+	if err := token(); err != nil {
+		t.Fatalf("a token of the grant made again: %v", err)
+	}
+	restored, err := w.network.grants.GrantOf(HarnessModelsCodex, HarnessModelsCodex)
+	if err != nil || !restored.Container || restored.DayNanoUsd != nil || restored.MonthNanoUsd != nil || !slices.Equal(restored.Models, []string{"engy-glm-5.2-off"}) {
+		t.Fatalf("%+v %v", restored, err)
+	}
+	w.network.key.Unreadable = true
+	if err := restoreGatewayContainerGrant(t.Context(), w.network, HarnessModelsCodex); !errors.Is(err, ErrGatewayGrantInvalid) {
+		t.Fatalf("a grant from settings that do not read: %v", err)
+	}
+}
+
 // Preview an unregistered harness, install with its current settings, and
 // verify that changed authority and unrecognized subjects fail closed.
 func TestContainerGrantFromSponsorSettings(t *testing.T) {
