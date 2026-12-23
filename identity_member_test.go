@@ -48,6 +48,14 @@ func newMemberTestWorld(t *testing.T, owner testTokenOwner) *testEnrollWorld {
 
 func newMemberTestWorldOn(t *testing.T, backend SidecarStoreBackend, owner testTokenOwner) *testEnrollWorld {
 	t.Helper()
+	world := newRunningMemberTestWorld(t, backend, owner)
+	world.endGeneration(t)
+	return world
+}
+
+// A world whose identity owner enrolled, its generation 1 online.
+func newRunningMemberTestWorld(t *testing.T, backend SidecarStoreBackend, owner testTokenOwner) *testEnrollWorld {
+	t.Helper()
 	world := newTestEnrollWorldOn(t, backend)
 	world.mintFor(owner)
 	if err := world.enroll(t.Context()); err != nil {
@@ -55,7 +63,6 @@ func newMemberTestWorldOn(t *testing.T, backend SidecarStoreBackend, owner testT
 	}
 	world.platform.connected.Set(true)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
-	world.endGeneration(t)
 	return world
 }
 
@@ -152,7 +159,9 @@ func TestOnlyTheSameMemberContinuesAnIdentity(t *testing.T) {
 		next      testTokenOwner
 		continues bool
 	}{
-		"a personal network's owner":              {bound: personal, next: personal, continues: true},
+		"a personal network's owner": {bound: personal, next: personal, continues: true},
+		// so does the owner on a server they tagged before the team, whose token names its owner too: the core can't tell; api
+		// refuses it as other_member (TestApiRefusesTheOwnerOnAServerTaggedBeforeTheTeam)
 		"the owner, once it is a team":            {bound: personal, next: founder, continues: true},
 		"the owner, a sign-in of before the team": {bound: founder, next: personal, continues: true},
 		"a member":                              {bound: member, next: member, continues: true},
@@ -163,9 +172,11 @@ func TestOnlyTheSameMemberContinuesAnIdentity(t *testing.T) {
 		"a member who left and joined again":    {bound: member, next: testTokenOwner{userId: person, memberId: NewId()}},
 		"a tag, on a member's":                  {bound: member, next: tagged},
 		"a member, on a tagged one":             {bound: tagged, next: member},
-		"nobody, on a member's":                 {bound: member, next: testTokenOwner{}},
-		"a member, on nobody's":                 {bound: testTokenOwner{}, next: member},
-		"nobody, on nobody's":                   {bound: testTokenOwner{}, next: testTokenOwner{}},
+		// a key made with the first Owner's credential, which names no member, enrolls a client that names the membership
+		"a converted team's first Owner, on a tagged one": {bound: tagged, next: founder},
+		"nobody, on a member's":                           {bound: member, next: testTokenOwner{}},
+		"a member, on nobody's":                           {bound: testTokenOwner{}, next: member},
+		"nobody, on nobody's":                             {bound: testTokenOwner{}, next: testTokenOwner{}},
 	} {
 		for path, bind := range memberTestPaths {
 			world := newMemberTestWorld(t, c.bound)
@@ -361,24 +372,61 @@ func TestAnotherMembersCandidateIsDropped(t *testing.T) {
 	}
 }
 
-// api holds its owner rows to the same rule, and its refusal reads as the core's own: nothing changed, no client left.
-func TestApiRefusesAnotherMembersBinding(t *testing.T) {
-	member := testTokenOwner{userId: NewId(), memberId: NewId()}
-	world := newMemberTestWorld(t, member)
-	world.api.stateLock.Lock()
-	world.api.bindRefusal = &testApiRefusal{status: http.StatusForbidden, code: SidecarApiCodeOtherMember}
-	world.api.stateLock.Unlock()
-	before, clientId := world.identityState(t), NewId()
-	if err := world.sidecar.Pair(t.Context(), member.token(world.api.networkId, clientId)); !errors.Is(err, ErrSidecarOtherMember) {
-		t.Fatalf("api's refusal: %v", err)
-	}
-	if world.identityState(t) != before || world.pending(t) != nil {
-		t.Fatal("api's refusal changed the identity or left a candidate")
-	}
-	world.api.stateLock.Lock()
-	defer world.api.stateLock.Unlock()
-	if len(world.api.removed) != 1 || world.api.removed[0] != clientId {
-		t.Fatalf("removed %v", world.api.removed)
+// The owner on a server they tagged before the network became a team: the core can't tell it from their own device, and api,
+// whose row knows the tag, refuses it as other_member. That reads as the core's own refusal, which the host answers with ur
+// logout: the candidate and its client are gone, the identity runs on where it ran, and a tagged key still goes on with it.
+func TestApiRefusesTheOwnerOnAServerTaggedBeforeTheTeam(t *testing.T) {
+	owner := NewId()
+	founder := testTokenOwner{userId: owner, memberId: owner}
+	for path, running := range map[string]bool{"pair": true, "auth key": false} {
+		world := newRunningMemberTestWorld(t, NewSidecarMemoryBackend(), testTokenOwner{userId: owner})
+		if !running {
+			world.endGeneration(t)
+		}
+		sidecarId := world.instance.Networks()[0].SidecarId
+		authority := newTestActAuthority()
+		authority.sidecars[sidecarId] = &AclSidecar{TagIds: []Id{NewId()}, Row: &bridge.SidecarRow{SidecarId: sidecarId.Bytes()}}
+		defer world.sidecar.InstallAuthority(authority)()
+		world.api.stateLock.Lock()
+		world.api.bindRefusal = &testApiRefusal{status: http.StatusForbidden, code: SidecarApiCodeOtherMember}
+		sent := len(world.api.paths)
+		world.api.stateLock.Unlock()
+		before, generation := world.identityState(t), world.sidecar.runningGeneration()
+
+		err := memberTestPaths[path](t.Context(), world, founder)
+		if !errors.Is(err, ErrSidecarOtherMember) || errors.Is(err, ErrSidecarBindingPending) {
+			t.Fatalf("%s: api's refusal: %v", path, err)
+		}
+		if !slices.Contains(world.actPathsSince(sent), "/sidecar/bind") {
+			t.Fatalf("%s: the core refused it itself", path)
+		}
+		if world.identityState(t) != before || world.pending(t) != nil {
+			t.Fatalf("%s: api's refusal changed the identity or left a candidate", path)
+		}
+		if running && (world.sidecar.runningGeneration() != generation || !atStatus(SidecarStateOnline, 1)(world.sidecar.Status())) {
+			t.Fatalf("%s: the running generation did not go on: %+v", path, world.sidecar.Status())
+		}
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			if len(world.api.removed) != 1 {
+				t.Fatalf("%s: removed %v", path, world.api.removed)
+			}
+			if _, clientId, ok := sidecarJwtClient(world.api.removers[0]); !ok || clientId != world.api.removed[0] {
+				t.Fatalf("%s: removed %s with another client's token", path, world.api.removed[0])
+			}
+			world.api.bindRefusal = nil
+		}()
+
+		if running {
+			world.endGeneration(t)
+		}
+		if err := memberTestPaths["auth key"](t.Context(), world, testTokenOwner{userId: NewId()}); err != nil {
+			t.Fatalf("%s: a tagged key after the refusal: %v", path, err)
+		}
+		if network := world.instance.Networks()[0]; network.Generation != 2 || network.SidecarId != sidecarId {
+			t.Fatalf("%s: after the tagged key: %+v", path, network)
+		}
 	}
 }
 
