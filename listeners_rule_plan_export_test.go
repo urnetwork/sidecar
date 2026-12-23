@@ -54,6 +54,11 @@ func (self *listenersRulesForTest) Save(ctx context.Context, document []byte, ba
 	return nil
 }
 
+// Whether running's own device may add the rule on a blocked endpoint, as AddRule asks it.
+func ListenersRulesMayEditForTest(running *Sidecar) bool {
+	return (&listenersSidecarRules{sidecar: running}).MayEdit()
+}
+
 // A clock a test moves; its timers are real time's, which nothing here waits on.
 type listenersRuleClockForTest struct {
 	RealClock
