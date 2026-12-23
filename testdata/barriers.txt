@@ -1200,6 +1200,8 @@ barrier state.commit.before agents_person.go
 barrier state.commit.before disclosure_personal_review.go
 barrier state.commit.before keys_keychain.go
 barrier state.commit.before support_state.go
+barrier state.log.sync.after state_network_log.go
+barrier state.log.sync.before state_network_log.go
 barrier state.remove.after keys_keychain.go
 barrier state.remove.before keys_keychain.go
 barrier storage.backend.delete.after storage_backend_object.go
