@@ -193,14 +193,13 @@ func TestCalendarListModelFields(t *testing.T) {
 	}
 }
 
-// On a device admitted minutes ago, whose person's other devices have not sealed the link's secret to it yet, the model
-// is told that the calendar is linked: "no_link" would have the person add the link they have. A link that is gone is
-// no link.
-func TestCalendarListNamesALinkNotHereYet(t *testing.T) {
+// On a device that the link's secret is not sealed to, one admitted minutes ago or ur.io's page, the model is told that
+// the calendar is linked: "no_link" would have the person add the link they have. A link that is gone is no link.
+func TestCalendarListNamesALinkNotHere(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	tools, links := stand.tools(nil)
 	for refused, want := range map[error]sidecar.CalendarErrorCode{
-		sidecar.ErrDeviceSealNoEntry: sidecar.CalendarCodeLinkNotHereYet, sidecar.ErrCalendarLinkNotFound: sidecar.CalendarCodeNoLink,
+		sidecar.ErrDeviceSealNoEntry: sidecar.CalendarCodeLinkNotHere, sidecar.ErrCalendarLinkNotFound: sidecar.CalendarCodeNoLink,
 	} {
 		links.refused = refused
 		result, err := tools.List(context.Background(), stand.env(&testCalendarRun{}, false), testCalendarListArgs(stand, ""))

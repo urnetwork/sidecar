@@ -291,8 +291,8 @@ func (self *calendarToolCall) close() {
 func calendarToolOpen(ctx context.Context, links CalendarToolLinks, transport *CalendarTransport, entry *CalendarLinkEntry, ask func(ctx context.Context, request *HarnessUiRequest) (*HarnessUiResponse, error)) (*calendarToolCall, error) {
 	opened, err := links.Open(ctx, entry.RepoId)
 	if errors.Is(err, ErrDeviceSealNoEntry) {
-		// the link stands, and the store has asked the member's other devices for its secret
-		return nil, calendarRefusal(CalendarCodeLinkNotHereYet, err)
+		// the link stands, which "no_link" would have the person add again
+		return nil, calendarRefusal(CalendarCodeLinkNotHere, err)
 	}
 	if err != nil {
 		return nil, calendarRefusal(CalendarCodeNoLink, err)
