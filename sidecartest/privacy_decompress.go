@@ -98,15 +98,15 @@ func privacyViewStarts(body []byte, magic []byte) []int {
 	return starts
 }
 
-// The views body opens, one level down.
-func openPrivacyViews(body []byte, settings *privacyDecodeSettings) []*privacyView {
+// Hands opened the views body opens, one level down, each as it is opened: held together, the views of one large body
+// are many times its size.
+func openPrivacyViews(body []byte, settings *privacyDecodeSettings, opened func(view *privacyView)) {
 	if len(body) < 2 || settings.MaxViewByteCount < len(body) {
-		return nil
+		return
 	}
-	views := []*privacyView{}
 	add := func(name string, view []byte, ok bool) {
 		if ok && !bytes.Equal(view, body) {
-			views = append(views, &privacyView{name: name, body: view})
+			opened(&privacyView{name: name, body: view})
 		}
 	}
 	for _, start := range privacyViewStarts(body, gzipMagic) {
@@ -156,7 +156,6 @@ func openPrivacyViews(body []byte, settings *privacyDecodeSettings) []*privacyVi
 	if view, ok := decodePercent(body); ok {
 		add("percent", view, true)
 	}
-	return views
 }
 
 // body with quoted-printable's soft breaks taken out and its =XX escapes decoded, leniently: what is

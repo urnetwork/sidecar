@@ -16,6 +16,7 @@ import (
 	"math/bits"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // The prefilter's bitset: 2^20 bits, 128 KiB, so thousands of patterns leave it sparse, and as many more as keep 32 bits
@@ -148,6 +149,50 @@ func (self *privacyMatcher) scanRange(view []byte, from int, to int, emit func(p
 	}
 }
 
+// The bytes the items being read may have together.
+type privacyScanBudget struct {
+	stateLock    sync.Mutex
+	given        *sync.Cond
+	maxByteCount int64
+	byteCount    int64
+}
+
+func newPrivacyScanBudget(maxByteCount int64) *privacyScanBudget {
+	budget := &privacyScanBudget{maxByteCount: maxByteCount}
+	budget.given = sync.NewCond(&budget.stateLock)
+	return budget
+}
+
+// Waits until byteCount fits beside what is read, or nothing is. The answer gives it back.
+func (self *privacyScanBudget) take(byteCount int64) func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for 0 < self.byteCount && self.maxByteCount < self.byteCount+byteCount {
+		self.given.Wait()
+	}
+	self.byteCount += byteCount
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.byteCount -= byteCount
+		self.given.Broadcast()
+	}
+}
+
+// What an item counts for in a scan's budget. An empty one counts too, or it would pass for none being read.
+func (self *privacyMatcher) itemByteCount(item *PrivacyItem) int64 {
+	switch {
+	case item.Open != nil:
+		if item.openByteCount <= 0 {
+			return int64(self.decode.MaxViewByteCount)
+		}
+		return min(1+item.openByteCount, int64(self.decode.MaxViewByteCount))
+	case item.chunked != nil:
+		return int64(1 + item.chunked.byteCount)
+	}
+	return int64(1 + len(item.Body))
+}
+
 // Every needle in one item, through every view its body opens.
 func (self *privacyMatcher) scanItem(item *PrivacyItem) []*PrivacyFinding {
 	findings := []*PrivacyFinding{}
@@ -210,9 +255,9 @@ func (self *privacyMatcher) scanViews(view []byte, depth int, views []string, em
 	if self.decode.MaxDepth < depth {
 		return
 	}
-	for _, opened := range openPrivacyViews(view, self.decode) {
+	openPrivacyViews(view, self.decode, func(opened *privacyView) {
 		self.scanView(opened.body, depth, append(append([]string{}, views...), opened.name), emit)
-	}
+	})
 }
 
 // Scans a stream chunk by chunk, keeping the last maxByteCount-1 bytes of each for the next, so what
