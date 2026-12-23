@@ -32,6 +32,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -61,6 +62,8 @@ type configClientDocument struct {
 	VerifiedHeads []*configClientHeadRecord `json:"verified_heads,omitempty"`
 	// the authorization features the release that wrote the file implemented (§16.6's update row)
 	AuthFeatures uint32 `json:"auth_features,omitempty"`
+	// the records this device's writer left out of its heads (config_records_in_force.go)
+	LeftOut []*ConfigLeftOutRecord `json:"left_out,omitempty"`
 
 	// A save borrows the log's entry slice under followLock.
 	kept []*configKeptEntry
@@ -171,6 +174,7 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			record.recoveryBodies = verified.recoveryBodies
 			document.VerifiedHeads = append(document.VerifiedHeads, record)
 		}
+		document.LeftOut = self.leftOut
 	}()
 	writer, err := store.Create(configClientFileName)
 	if err != nil {
@@ -217,6 +221,9 @@ func (self *ConfigClient) restoreFromStore() error {
 	}
 	if !bytes.Equal(genesisDigest, self.args.GenesisChain[:]) {
 		return errConfigClientDocument
+	}
+	if 0 < len(document.LeftOut) {
+		self.keepLeftOut(slices.DeleteFunc(document.LeftOut, func(record *ConfigLeftOutRecord) bool { return record == nil }))
 	}
 	if document.Pin != nil {
 		if len(document.Pin.Chain) != sha256.Size {

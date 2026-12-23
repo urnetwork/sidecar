@@ -1445,6 +1445,7 @@ The design-records track for §4 folded the answers below on 2026-11-16, each ci
     - Cost: only promoted releases install through `install.sh`; a fresh install cannot tell an older signed pair from the newest, so ur.io could roll a new install back to an older signed release, which §4.10 states.
     - Not taken: (2) stopping each release until the holders upload a signature, which also holds the apps' releases; (3) signing in the run with an online key on the build host, neither offline nor two-person.
     - Raised by the build (plan-REPO; the build's ledger, QD-017).
+    - Amended by owner decision 1149 (2026-12-23): signed releases are published on the sidecar repository, and `ur update` looks there.
 
 265. **A copy of the `ur` command sketch, cli/UI.md, goes to `sidecar/design/UI.md`, and its spellings replace the build's own (the recommendation, accepted with the build's owner items in bulk on 2026-11-06).**
     - Question: DESIGN.md cites cli/UI.md for `ur`'s commands, and the file sits at `urnetwork/cli/UI.md`, outside every git repository, on no path the build can read.
@@ -5669,6 +5670,7 @@ The owner stated a decision on 2026-12-01, unasked, in the conversation of owner
     - Cost: mmm's 301 for recurd.dev and the apex's redirect name the new target; mmm moves the page, the hosts list and the release tree, and `install.sh` and `ur-promote.zsh` name the new tree. The record log's origin changes before any record is signed under the old one, so nothing migrates.
     - Not taken: ur.io/recurd, and DESIGN-UI.md's ur.io/bot, for recurd.dev; ur.io for the root; ur.io/sidecar/, which the owner corrected to ur.io/app/; keeping ur.io/recurd/, which would mean a migration once records are signed under it; for the signed-out page, "Install page first" and "Two pages".
     - Raised by the owner (2026-12-01), unasked, the first statement; the second answers the fold's question, the third corrects it, and the fourth answers its second question. It amends owner decision 15's ur.io/recurd and its target for recurd.dev, 223's page, DESIGN-UI.md's ur.io/bot of 2026-11-27, and RECORD.md's log origin.
+    - Its release tree on ur.io is amended by owner decision 1149 (2026-12-23).
 
 ## The owner's answers of 2026-12-03 on the NSA's advisory: double signatures, and what else rests on a 256-bit curve
 
@@ -7379,7 +7381,47 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Raised by the build (the tp-session track), 2026-12-23.
 
 1143. **What does ur.io's privacy page say about the Services form?**
-    - Statement: shown the whole text of a new section, “Services requests”, the owner chose “Yes, add it as written” (2026-12-23).
-    - Answer: The section goes in word for word. Its text is in ur.io/docs/legal/privacy.md, in mmm, and isn't repeated here. A change to it needs the owner again.
+    - Statement: shown the whole text of a new section, “Services requests”, the owner chose “Yes, add it as written” (2026-12-23). Shown a corrected last sentence the same day, on how long backups keep the keyed hash of an address block, they chose “Yes, use the new sentence”.
+    - Answer: The section goes in word for word, with the corrected last sentence. Its text is in ur.io/docs/legal/privacy.md, in mmm, and isn't repeated here. A change to it needs the owner again.
     - It goes live together with the deletion after 12 months (entry 1140), once the owner has set the Slack channel (entry 1141).
     - No lawyer has read it (2026-12-23). Not live yet.
+
+1144. **In a team, may people open the Bot sessions of their own other devices?**
+    - Statement: asked whether people in a team may, for example, read and continue on the phone what runs on their computer, the owner chose “Yes, admins can turn it off” (2026-12-23). Asked the same day whether that also covers sessions on the cloud computers a person runs their agents on, they chose “Yes, same rule and switch”.
+    - Answer: Yes, for a person's own approved devices and their own cloud computers alone, never a colleague's. A rule in the team's access policy allows it, and admins can remove it. DESIGN-COMPUTE.md §7.10 has the rule's form, which is the build's design.
+    - It amends QD-1417 and QD-2006, by which any access policy switched the person's own devices off, and no admin could switch them on again.
+    - Cost: a team whose policy is older than the rule stays off until an admin adds it.
+    - Not built (2026-12-23).
+
+1145. **In a team, who may let the team pay for data at other people's sites?**
+    - Statement: asked which people in a team may agree that the team pays for the data of a site that asks its visitors to pay, the owner chose “Everyone, team can turn it off” (2026-12-23).
+    - Answer: Every role may. One switch for the team, which an Owner, Admin or Billing admin sets, turns it off for all. Turning it off also ends the permissions already given.
+    - It amends owner decisions 812 and 813, which don't say who may agree in a team.
+    - The switch is not built (2026-12-23). Until then every role may, and nobody can turn it off.
+
+1146. **May agents on a phone clone from and push to GitHub and other git hosts, and whose name does git use?**
+    - Statement: “Is it possible for the mobile appharness to clone a git repo, make a commit, and push using the bundled tools? also can we prompt the user to set git@\<you>.ur.network and \<your network name> as the default git credentials, and have a settings section to edit the git credentials and other tool credentials?” Asked then whether agents on a phone should also reach GitHub and other git hosts: “The user should be able to add their ssh keys as the access to github and others. I want to avoid access tokens” (2026-12-23).
+    - Answer: Yes, over SSH, with keys the person adds, and never with an access token. The app asks the person once for git's name and address, with the network's name and `git@<you>.ur.network` filled in. A section of the settings edits these and the other tools' sign-ins.
+    - It amends Q-GIT-2 (QD-1305), which kept the local Harness to repositories stored in URnetwork.
+    - Cost: a key on a git host usually opens everything its owner can reach there, so the design has to hold an agent to the repositories the person allows.
+    - Not built (2026-12-23). Until then the app's git reaches repositories stored in URnetwork alone.
+
+1147. **One SSH key for all of a person's devices, or one for each device?**
+    - Statement: asked about the SSH key that opens git hosts outside URnetwork (owner decision 1146), the owner chose “One key for all devices” (2026-12-23).
+    - Answer: One key, sealed to each of the person's devices, so they add it at a host once.
+    - Cost: a lost device had the key, and only the git host can end that. The person then makes a new key and removes the old one at each host. One key for each device would confine the loss to that device.
+    - Not built (2026-12-23).
+
+1148. **What does a person need to start and to use the product?**
+    - Statement: told that Burner, Bot and Storage can't be set up from our apps alone, the owner wrote: “we need to fix this so that the product is fully usable from any app - android, ios, mmm/ur.io /app, windows, linux, ur cli” (2026-12-23).
+    - Answer: Any one of these. The first setup works from each, ur.io in the browser included, and nobody is sent to another app for it.
+    - Reading (the lead's, not the owner's words): on the free Community plan the network's storage lives on its own devices (owner decision 816), so a phone and a browser hold it too, and that is part of the same release. It amends owner decision 816's answer 17, which put the apps' part at M8 and the browser's at M13a.
+    - Cost: a phone's or a browser's store is there only while the app or the page is open, and a browser may clear its own.
+    - Not built (2026-12-23). Today only a computer where the person ran `ur login` can start a network.
+
+1149. **Where do `ur`'s releases and updates live?**
+    - Statement: “We need to add the sidecar/cli/ur to the build/all/run.sh and publish signed updates to the sidecar repo in factury/release . THe `ur update` should check the releases on the sidecar repo” (2026-12-23).
+    - Answer: `ur` is built in the full build with the apps. factury/release publishes its signed releases on the sidecar repository, and `ur update` looks for them there.
+    - It amends owner decisions 264 and 820, by which the signed sums and the pointer to the newest release are on ur.io.
+    - Open: which keys sign them, the two offline keys of owner decisions 821 and 822 or the keys that sign the apps' updates. The owner is being asked.
+    - Not built (2026-12-23), except that the full build on this release's branch already makes `ur`. Until its design is written, §§4.10 and 4.12 and DESIGN-COMPUTE.md §45 describe the way it was.

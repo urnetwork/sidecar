@@ -216,12 +216,12 @@ func TestHarnessWorkEventsKeepTheOrder(t *testing.T) {
 		offers []offer
 		want   []uint64
 	}{
-		"the view began first":                             {[]offer{{1, true}, {2, true}}, []uint64{1, 2}},
-		"the change came first":                            {[]offer{{1, false}, {2, false}, {2, true}}, []uint64{2}},
-		"the change looked before the view, and came late": {[]offer{{1, true}, {2, true}, {2, false}}, []uint64{1, 2}},
-		"the view read the older plan, and came late":      {[]offer{{1, false}, {2, true}, {1, true}}, []uint64{2}},
-		"the older plan was told before":                   {[]offer{{1, true}, {2, false}, {2, true}, {1, true}}, []uint64{1, 2}},
-		"a plan older than any the agent knows":            {[]offer{{2, false}, {0, true}, {2, true}}, []uint64{2}},
+		"the view began first":                             {offers: []offer{{serial: 1, observed: true}, {serial: 2, observed: true}}, want: []uint64{1, 2}},
+		"the change came first":                            {offers: []offer{{serial: 1, observed: false}, {serial: 2, observed: false}, {serial: 2, observed: true}}, want: []uint64{2}},
+		"the change looked before the view, and came late": {offers: []offer{{serial: 1, observed: true}, {serial: 2, observed: true}, {serial: 2, observed: false}}, want: []uint64{1, 2}},
+		"the view read the older plan, and came late":      {offers: []offer{{serial: 1, observed: false}, {serial: 2, observed: true}, {serial: 1, observed: true}}, want: []uint64{2}},
+		"the older plan was told before":                   {offers: []offer{{serial: 1, observed: true}, {serial: 2, observed: false}, {serial: 2, observed: true}, {serial: 1, observed: true}}, want: []uint64{1, 2}},
+		"a plan older than any the agent knows":            {offers: []offer{{serial: 2, observed: false}, {serial: 0, observed: true}, {serial: 2, observed: true}}, want: []uint64{2}},
 	} {
 		events, clock := &harnessWorkEvents{}, newHarnessTestClock()
 		told := []uint64{}
