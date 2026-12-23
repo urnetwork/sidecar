@@ -102,6 +102,8 @@ type startOverTestWorld struct {
 	retainedPath string
 	sealedFile   []byte
 	otherFile    []byte
+	// the lost network's keychain.wrap, whose loss is all that is wrong with it
+	lostWrap []byte
 }
 
 const (
@@ -135,6 +137,7 @@ func newStartOverTestWorld(t *testing.T) *startOverTestWorld {
 	writeStoreFile(t, storeOf(t, world.instance, otherTestNetworkId, "evs"), startOverTestFileName, []byte("second synthetic network"))
 	world.sealedFile = readBackend(t, world.backend, networkFilePath(world.api.networkId, startOverTestFilePath))
 	world.otherFile = readBackend(t, world.backend, networkFilePath(otherTestNetworkId, startOverTestFilePath))
+	world.lostWrap = readBackend(t, world.backend, keychainWrapPath(world.api.networkId))
 	world.close(t)
 	if err := world.backend.Remove(keychainWrapPath(world.api.networkId)); err != nil {
 		t.Fatal(err)

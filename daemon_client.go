@@ -84,6 +84,10 @@ type daemonRpcResponse struct {
 	Id      json.RawMessage `json:"id"`
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   *DaemonRpcError `json:"error,omitempty"`
+
+	// The whole line with its end, in the daemon alone, where it holds a secret a person unlocked
+	// (daemonUnlockedReply): written as it is and then cleared.
+	unlocked []byte
 }
 
 // A JSON-RPC 2.0 error object, which DaemonClient.Call returns as its error.
@@ -253,6 +257,9 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 		if string(response.Id) != string(id) {
 			return errors.New("daemon rpc: not this call's answer")
 		}
+		// it may hold a secret the person unlocked (mail_secret_wire.go), and what the caller keeps is a copy
+		clear(line)
+		defer clear(response.Result)
 		break
 	}
 	if response.Error != nil {
