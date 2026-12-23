@@ -13,8 +13,9 @@
 // --auto-spawned is the relay's: such a daemon exits when idle. --unit is its unit's (install-daemon), and never
 // idles out; neither does a daemon a person runs by hand. On a Linux release each runs the person's daily update check,
 // and once ur update puts another release at ur's stable path it restarts at its idle minute (daemon_update.go).
-// A ur older than the one that last ran the instance refuses to, except at that one's path or with --allow-older
-// (daemon_release.go). --app-ur names the app's installed ur that this one is a copy of (app_daemon_copy.go).
+// A ur older than the one that last ran the instance refuses to, except at that one's path or with --allow-older, and
+// even there where it cannot read what that one wrote (daemon_release.go). --app-ur names the app's installed ur that
+// this one is a copy of (app_daemon_copy.go).
 // --ephemeral keeps everything in memory, for an ephemeral enrollment (§5.6). --port sets the first port of the local
 // services and --listen the addresses they bind, every interface otherwise (owner decision 84; plan-CORE-cli-ui-missing
 // #6). Service urls come from §18.9's host table, the one copy of those names (QD-119), and every dial goes through
