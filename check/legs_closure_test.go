@@ -121,11 +121,11 @@ var iosExtensionLegSeams = []*closureSeam{
 	},
 	{
 		name:   "storage_join.go",
-		reason: "init sets identity_anchor.go's joinedLogAnchor (DESIGN 11.13.1): the legs join no store another device holds, so there a log's anchor is the one this device keeps",
+		reason: "init sets identity_anchor.go's joinedLogAnchor (DESIGN 11.13.1): the legs join no store another device holds, as identity_anchor.go says, so there a log's anchor is the enrollment's",
 	},
 	{
 		name:   "storage_join_bundle.go",
-		reason: "init sets identity_bundle.go's hold of an admission for the store its auth key named (DESIGN 5.6, 7.9): the legs enroll no device, so no admission waits there for a store",
+		reason: "init sets identity_pending.go's bundleAdmissionAwaitsStore and resumeBundleStoreJoin (DESIGN 5.6, 7.9): the legs enroll no device and join no store, so no admission waits there for one",
 	},
 	{
 		name:   "storage_join_recover.go",
