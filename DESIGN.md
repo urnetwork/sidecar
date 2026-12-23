@@ -4903,7 +4903,9 @@ type SidecarSettings struct { // validate refuses every number that is not posit
 	                             // only by an auto-spawned daemon (5.8); RequestTimeout: 30 s for a local request's
 	                             // own work, a person's wait (a /dev/tty confirmation, the daemon's presence
 	                             // prompt) running under its method's own bound, and git-mode streams and MCP
-	                             // sessions keeping theirs (Mcp.CallTimeout); FirstPort: 17000 (5.8);
+	                             // sessions keeping theirs (Mcp.CallTimeout); a ur git command, an evs import or
+	                             // export and a file's transfer have none and end with their caller;
+	                             // FirstPort: 17000 (5.8);
 	                             // EventRingEventCount and EventWaitTimeout: 5.8's events method
 	Mcp                   *SidecarMcpSettings          // §16
 	Ingest                *SidecarIngestSettings       // §16.7

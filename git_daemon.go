@@ -367,7 +367,8 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		return &DaemonGitStatusResult{Unsupported: held}, nil
 	}
 	return []*DaemonMethod{
-		{Name: DaemonMethodGitRun, Handler: run},
+		// a clone, a fetch and a push are as long as the history they move
+		{Name: DaemonMethodGitRun, Long: true, Handler: run},
 		{Name: DaemonMethodGitStatus, Handler: status},
 	}
 }
