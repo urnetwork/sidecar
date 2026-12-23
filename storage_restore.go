@@ -126,7 +126,13 @@ func (self *storageComponent) restoreExport(ctx context.Context, offer *StorageI
 	_, err = RestoreStorageRecovery(ctx, &StorageRecoverRestoreArgs{
 		Backend: backend, Offer: offer, RecoveryId: restored.RecoveryId, Origin: origin,
 		Barrier: func(barrier StorageRecoverBarrier, recoveryId Id) error {
-			testHookBarrier("storage_restore."+string(barrier), recoveryId.String())
+			// each under its own name, which the barriers' inventory reads
+			switch barrier {
+			case StorageRecoverBarrierRecord:
+				testHookBarrier("storage_restore.record", recoveryId.String())
+			case StorageRecoverBarrierRestore:
+				testHookBarrier("storage_restore.restore", recoveryId.String())
+			}
 			return nil
 		},
 	})
