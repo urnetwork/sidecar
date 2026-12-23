@@ -845,12 +845,11 @@ func (self *FakeTeeInstance) RotateKey() error {
 	return nil
 }
 
-// Takes it out of service.
+// Takes it out of service: it leaves the list, and a call under a nonce it gave before finds it gone and never runs.
 func (self *FakeTeeInstance) Withdraw() {
 	self.service.stateLock.Lock()
 	defer self.service.stateLock.Unlock()
 	self.withdrawn = true
-	self.service.dropNoncesWithLock(self)
 }
 
 func (self *FakeTeeService) dropNoncesWithLock(instance *FakeTeeInstance) {
