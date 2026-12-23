@@ -2443,7 +2443,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
 | UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
 | UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
-| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-15 to D-UI-57) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-109) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-116 | Process: open items that are the owner's are asked one at a time again | *not a test: a process statement* |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
