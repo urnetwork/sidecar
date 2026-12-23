@@ -32,6 +32,12 @@ func (self *foregroundTestHost) SidecarForegroundSettings() SidecarForegroundSet
 	return self.policy
 }
 
+// connect's message pool starts a goroutine at its first use, for good: started in a test's synctest bubble it would keep
+// the bubble from ending, so it starts here, before any test.
+func init() {
+	connect.MessagePoolReturn(connect.MessagePoolGet(1))
+}
+
 // An enrolled sidecar on a fake platform and a clock advanced only by the test.
 func openForegroundTestSidecar(t *testing.T, policy SidecarForegroundSettings, components ...SidecarComponent) (*Sidecar, *SidecarInstance, *testSidecarPlatform, *testConfigClock) {
 	t.Helper()
@@ -574,6 +580,50 @@ func TestMailEnableWaitsForTheFirstBinding(t *testing.T) {
 		client.Bind(&MailBinding{Evs: &EvsClient{}, Engine: engine})
 		synctest.Wait()
 		if err := <-done; !errors.Is(err, ErrMailUnbound) || !strings.Contains(err.Error(), "no api to enable through") {
+			t.Fatalf("bound while it waited: %v", err)
+		}
+	})
+}
+
+// A push may open the app itself, before its mail is bound: the wake waits for the first binding, no longer than the time
+// its caller gives a push (HOME-9).
+func TestMailWakeWaitsForTheFirstBinding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		component := newTestComponent("mail-wake-test")
+		local, _, platform, _ := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true}, component)
+		platform.awaitOpened(t, 1)
+		component.awaitAttached(t, 1)
+		client, err := local.MailWith(DefaultMailSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		wake := func(ctx context.Context) chan error {
+			done := make(chan error, 1)
+			go func() {
+				_, err := client.WakeRemote(ctx)
+				done <- err
+			}()
+			synctest.Wait()
+			select {
+			case err := <-done:
+				t.Fatalf("an unbound client answered at once: %v", err)
+			default:
+			}
+			return done
+		}
+		push, end := context.WithCancel(t.Context())
+		done := wake(push)
+		end()
+		synctest.Wait()
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("once the push's time was up: %v", err)
+		}
+		done = wake(t.Context())
+		engine := NewAclEngine(client.sidecarId, nil, nil, nil)
+		engine.installed.Store(&aclEngineInstall{state: &AclState{}})
+		client.Bind(&MailBinding{Evs: &EvsClient{}, Engine: engine})
+		synctest.Wait()
+		if err := <-done; errors.Is(err, ErrMailUnbound) {
 			t.Fatalf("bound while it waited: %v", err)
 		}
 	})
