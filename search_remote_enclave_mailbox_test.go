@@ -5,7 +5,6 @@
 package sidecar
 
 import (
-	"bytes"
 	"slices"
 	"testing"
 
@@ -153,6 +152,7 @@ func TestMemberSearchFollowsTheMailboxAnIndexerIsLetInto(t *testing.T) {
 			t.Fatal(err)
 		}
 		source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
+		source.evs.args.NetworkId = world.net.networkId
 		source.syncer, source.policy = syncWorld.sync, policy
 		source.lease = func(repoId Id, ref *SearchScopeRef) *memberSearchLease {
 			leased = append(leased, repoId, ref.indexId())
@@ -163,9 +163,7 @@ func TestMemberSearchFollowsTheMailboxAnIndexerIsLetInto(t *testing.T) {
 	follows := func(source *memberSearchSource) bool {
 		t.Helper()
 		if _, err := source.Repos(t.Context()); err != nil {
-			running, state := source.host.running, world.net.log.State()
-			t.Fatalf("%v: admitted %t at %s, in network %s of %s, its key stands %t", err, running.Admitted(), running.clock.Now(), source.evs.NetworkId(),
-				state.NetworkId(), bytes.Equal(state.IdentityKey(running.identity.SidecarId), running.identity.IdentityPublicKey))
+			t.Fatal(err)
 		}
 		return len(syncWorld.sync.followedRefs(&world.mailbox)) != 0
 	}
