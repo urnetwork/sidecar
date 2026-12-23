@@ -9,7 +9,7 @@
 //	yes, but it ended since, or the   unchecked, unless one of the grounds below stands
 //	rows do not say
 //
-// Two grounds judge such an entry in full:
+// Three grounds judge such an entry in full:
 //
 //	ingested  It lies in the stream of another device, whose own signed push took it in as a deposit and judged it at
 //	          the state then held (section 5.4). That device writes there at its push's pin and still, and no compromise
@@ -17,6 +17,7 @@
 //	kept      This device judged it before, and says so in its sealed store: at or below the head it pinned of the
 //	          writer (record_pins.go), or in judged/<log_id> below, on the chain that is read now. What it merely read
 //	          is in neither as judged.
+//	told      A device that stands and was there judged it, and says so in an entry of its own (record_judged_word.go).
 //
 // One more takes the mark off without judging: an entry is vouched for by a judged one above it on its writer's unforked
 // chain, which signed over it. That holds for showing it. The writer may have had less right at the lower entry's pin
@@ -277,8 +278,18 @@ func writeRecordJudged(chain *RecordChainStore, logId Id, sidecarId Id, chains m
 
 // At a sync's end, takes in the entries apart that are judged by now, as read last, so every reader that goes on from
 // where it was finds them, applies what one does here, marks the ones a judged entry vouches for, and keeps what this
-// device judged where that changed.
-func (self *RecordReader) settleApart(ctx context.Context, log *recordReadLog) error {
+// device judged where that changed. complete is whether the sync read every stream to its head.
+func (self *RecordReader) settleApart(ctx context.Context, auth RecordAuthView, log *recordReadLog, complete bool) error {
+	wordFindings := func() []*recordWordFinding {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return log.takeWordsWithLock(auth, complete)
+	}()
+	for _, finding := range wordFindings {
+		if self.alarm != nil {
+			self.alarm(&RecordAlarm{Reason: finding.reason, LogId: log.logId, SidecarId: &finding.writerId, WordSidecarId: &finding.deviceId})
+		}
+	}
 	chainIds, apart := func() (map[Id]bool, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -378,14 +389,19 @@ func (self *recordReadChain) holds(head RecordChainHead) bool {
 }
 
 // Marks as judged the entries this device judged before, pinned being the head it pinned and kept what it keeps beside
-// it, a chain this one holds or nil, and as vouched the others with a judged entry above. True where any changed.
+// it, a chain this one holds or nil, and those another's word judges, and as vouched the others with one above that this
+// device judged. True where any changed.
 func (self *recordReadChain) settle(pinned RecordChainHead, kept *recordJudgedChain) bool {
 	pinnedHeld := self.holds(pinned)
 	changed := false
 	for seq, entry := range self.unjudged {
 		if pinnedHeld && seq <= pinned.Seq || kept != nil && seq <= kept.Seq && (seq < kept.UnjudgedFrom || kept.UnjudgedTo < seq) {
-			entry.Right = RecordEntryRightJudged
 			delete(self.unjudged, seq)
+		} else if self.wordSeq < seq {
+			continue
+		}
+		if entry.Right != RecordEntryRightJudged {
+			entry.Right = RecordEntryRightJudged
 			changed = true
 		}
 	}
@@ -398,7 +414,7 @@ func (self *recordReadChain) settle(pinned RecordChainHead, kept *recordJudgedCh
 	}
 	self.vouchedSeq = max(self.vouchedSeq, highest)
 	for seq, entry := range self.unjudged {
-		if seq <= self.vouchedSeq && entry.Right != RecordEntryRightVouched {
+		if seq <= self.vouchedSeq && entry.Right == RecordEntryRightUnchecked {
 			entry.Right = RecordEntryRightVouched
 			changed = true
 		}

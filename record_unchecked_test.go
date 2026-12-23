@@ -61,6 +61,11 @@ func (self *testRecordPastWorld) write(device *testRecordDevice, count int, text
 // Takes in the waiting deposits as device.
 func (self *testRecordPastWorld) takeIn(device *testRecordDevice) {
 	self.t.Helper()
+	self.takeInFrom(device, self.helper)
+}
+
+func (self *testRecordPastWorld) takeInFrom(device *testRecordDevice, depositor *testRecordDevice) {
+	self.t.Helper()
 	record := device.open()
 	for range 2 {
 		testRecordIngest(self.t, record, self.testRecordWorld)
@@ -68,7 +73,7 @@ func (self *testRecordPastWorld) takeIn(device *testRecordDevice) {
 			self.t.Fatal(err)
 		}
 	}
-	if waiting := self.waitingDeposits(device, self.helper.sidecarId); len(waiting) != 0 {
+	if waiting := self.waitingDeposits(device, depositor.sidecarId); len(waiting) != 0 {
 		self.t.Fatalf("%d deposits still wait", len(waiting))
 	}
 }

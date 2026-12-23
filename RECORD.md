@@ -471,13 +471,14 @@ verify      per entry, in stream order, on every reader:
             confirmations, revocation, parks and cascades standing with their positions for the network's life (owner
             decision 1125). Every other check holds as at any pin, a compromise revocation's position included. The
             rows say no: ignore and alarm. Yes, and the writer has the right still: judged, as any entry. Yes, but it
-            ended since, or the rows do not say: unchecked, unless one of two grounds judges it. The entry lies in
+            ended since, or the rows do not say: unchecked, unless one of three grounds judges it. The entry lies in
             the stream of an ingester that wrote there at its push's pin, writes there still and is under no
             compromise revocation reaching that pin, whose own signed push so took it in as a deposit it judged. Or
             this reader judged it before, by its pinned head, which rises over judged entries alone, or by its sealed
             judged/<log_id>, which names the log and the reader and holds, of each writer with an entry it did not
             judge, the head read {seq, leaf}, the seqs up to it not judged and how far up others vouched; a chain
-            without that leaf gets nothing from it but the alarm. An unchecked entry with a judged one above it on its
+            without that leaf gets nothing from it but the alarm. Or a device that stands judged it before and says so
+            (the word row). An unchecked entry with a judged one above it on its
             writer's unforked chain, which signed over it, is vouched for: shown as any other, and still not judged,
             since its writer may have had less right at its pin than at the later one. Nothing starts or allows
             anything on an entry that is not judged. Those are kept apart from the log's entries and counted by
@@ -486,6 +487,19 @@ verify      per entry, in stream order, on every reader:
             pin is ignored and alarmed. Three things leave no row, and a position inside one reads as the rows around
             it do: a Suspend since lifted, a deletion of the vault that a later one replaced, and a sponsor set away
             and back. Nothing vouches in a chain cut from below, whose head does not reach from seq 1
+  word      once a device of member M is removed, each other consented device of M's writes one membership entry of
+            that removal, event 2, with judged_heads: for each writer with no right in the vault any more and an entry
+            the removed device wrote or took in, the {seq, leaf} up to which this device judged the writer's whole
+            chain itself, never on another's word nor over an entry not judged. Once a writer; of a device
+            removed before this device was admitted, once this device is JudgedWordAge (14 days) old. The entry
+            names the revocation's auth_position and no statement, and readers show one a removal. A reader
+            takes such a head while the entry's own writer is a device of the vault's owner that writes there, as
+            judging every entry of that chain at or below it, and neither pins nor keeps that as its own judgement.
+            A leaf that is not on the chain, or two devices' heads that name other leaves at one seq, make every head
+            named on that chain count for nothing, alarmed chain_fork, naming the writer and the device; a seq the
+            whole log does not hold makes that head alone count for nothing, alarmed chain_gap. A compromise
+            revocation refuses what it reaches before any head is asked. A build from before the field reads the entry
+            as any removal's
   expired   a gap, or a chain whose first readable entry is past seq 1, raises nothing once committed BASEs account for
             it (§11.8): where n equals seq, they removed those seqs' own paths; in an ingested stream, where paths do
             not map to seqs, they removed at least as many of the log's paths as the gap holds; any other gap stands;
@@ -912,6 +926,11 @@ message MembershipBody {                    // membership: §16.8's mirror of §
   bytes assertion = 8;                      // evidence 1: the WebAuthnEvidence as stored (§6.9)
   uint32 reason = 9;                        // the revocation's reason, as its statement gives it
   uint32 signed_type = 10;                  // §6.11's SignedType of the statement that raised it, such as SidecarAdmit
+  repeated RecordJudgedHead judged_heads = 11;  // event 2: <= 64 chains of this log with an entry sidecar_id wrote or
+                                            // took in, as far as the device that writes this one judged them itself
+}
+message RecordJudgedHead {                  // every entry of the writer's chain from seq 1 to this one was judged
+  bytes writer_sidecar_id = 1; uint64 seq = 2; bytes leaf = 3;  // the entry's RFC 9162 leaf, as prev_sha256 has it
 }
 message KeyBody {                           // key: §5.4's key_changed
   uint32 event = 1;                         // 1 key_changed
@@ -1930,6 +1949,7 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	SignatureCheckCount      int           // half the device's cores: header signatures a sync checks at once (section 5.5)
 	TimeSkewTimeout          time.Duration // 10 min past its push reads as skewed (section 5.3)
 	ChainGapTimeout          time.Duration // 1 h a depositing writer's gap stays open (section 5.5)
+	JudgedWordAge            time.Duration // 14 days: how old a device is that speaks of one removed before it came (section 5.5)
 	CardInterval             time.Duration // 5 min (§16.10's re-index)
 	ExpiryInterval           time.Duration // 24 h (section 8)
 	ExpiryDelay              time.Duration // up to 10 min after first syncing the work (section 8)

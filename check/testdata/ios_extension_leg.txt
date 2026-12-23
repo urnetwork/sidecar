@@ -334,6 +334,7 @@ record_export_otel.go
 record_file_opening.go
 record_hash.go
 record_ingest.go
+record_judged_word.go
 record_kind.go
 record_ledger.go
 record_log.go

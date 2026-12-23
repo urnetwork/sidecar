@@ -27,6 +27,8 @@ type RecordAlarm struct {
 	LogId Id
 	// The writer or signer it names, nil where none is known.
 	SidecarId *Id
+	// The other device whose signed word SidecarId's entries contradict (record_judged_word.go), nil for none.
+	WordSidecarId *Id
 }
 
 // An entry fails section 5.5's header or right step: a reader ignores it and alarms bad_entry, an ingester consumes

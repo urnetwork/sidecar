@@ -47,6 +47,9 @@ type recordReadChain struct {
 	// how far up the chain a judged entry vouches for them (record_unchecked.go)
 	unjudged   map[uint64]*RecordReadEntry
 	vouchedSeq uint64
+	// how far up the chain other devices' words judge it (record_judged_word.go): those entries stay in unjudged, so
+	// that no pin of this device's rests on them
+	wordSeq uint64
 	// this run raised that the chain does not hold what this device keeps of it
 	judgedAlarmed bool
 	// when the current gap was first seen, Unix milliseconds, 0 for none

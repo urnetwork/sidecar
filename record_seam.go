@@ -586,6 +586,23 @@ type recordPastRights interface {
 	vaultRightAt(logId Id, sidecarId Id, position uint64) recordPastRight
 }
 
+// A member's device whose revocation the state's rows hold.
+type recordRemovedDevice struct {
+	sidecarId Id
+	// its revocation's position, and its reason as the statement gives it
+	revokedAt uint64
+	reason    uint32
+}
+
+// A state that can list what a member's devices were. The config log's does; with a stand-in that does not, no device
+// says what it judged of a removed one (record_judged_word.go).
+type recordRemovedDevices interface {
+	// memberId's own removed devices, in the order of their revocations.
+	removedDevices(memberId Id) []*recordRemovedDevice
+	// where the device was admitted, and that entry's time in Unix milliseconds
+	deviceAdmitted(sidecarId Id) (uint64, int64)
+}
+
 // The state a sidecar reads until TEAM's and ACL's states bind RecordAuthView: no pin, no key, no right and no log,
 // so every check that asks it refuses.
 type RecordAuthUnavailable struct{}

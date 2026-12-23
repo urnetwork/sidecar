@@ -493,9 +493,14 @@ type recordReadLog struct {
 	ordered        []*RecordReadEntry
 	// the entries read whose writer's right was not judged at their own pin, in read order, what each stream held that
 	// failed a check, and what this device keeps of the chains with such entries, nil until read (record_unchecked.go)
-	apart          []*RecordReadEntry
-	refusedCounts  map[Id]int
-	judgedChains   map[Id]*recordJudgedChain
+	apart         []*RecordReadEntry
+	refusedCounts map[Id]int
+	judgedChains  map[Id]*recordJudgedChain
+	// what other devices' entries among ordered say they judged, by writer, how far ordered was read for them, and what
+	// was raised of them (record_judged_word.go)
+	writerWords    map[Id][]recordJudgedWord
+	wordCursor     int
+	wordFindings   map[recordWordFinding]bool
 	writerChains   map[Id]*recordReadChain
 	erasureVersion uint64
 	erasedKeys     map[RecordSlotKey]bool
@@ -812,7 +817,7 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 	if err := self.readErasures(ctx, streams, log); err != nil {
 		return err
 	}
-	if err := self.settleApart(ctx, log); err != nil {
+	if err := self.settleApart(ctx, auth, log, complete); err != nil {
 		return err
 	}
 	self.checkChains(auth, log)
@@ -1307,7 +1312,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 				return nil
 			}
 			held = true
-			if entry.Right != RecordEntryRightJudged && !arrival.verified.RightUnchecked {
+			if !arrival.verified.RightUnchecked {
 				log.judgeEntryWithLock(arrival.chainId, entry)
 			}
 			repeated := false

@@ -28,13 +28,43 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-var _ recordPastRights = (*configRecordAuth)(nil)
+var (
+	_ recordPastRights     = (*configRecordAuth)(nil)
+	_ recordRemovedDevices = (*configRecordAuth)(nil)
+)
+
+// The member's untagged devices whose revocation the rows keep, a paired one never having written.
+func (self *configRecordAuth) removedDevices(memberId Id) []*recordRemovedDevice {
+	removed := []*recordRemovedDevice{}
+	for i := range self.acl.sidecars {
+		sidecar := &self.acl.sidecars[i]
+		if sidecar.tagged || sidecar.paired || sidecar.memberId != memberId {
+			continue
+		}
+		if row := self.state.SidecarRow(sidecar.id); row.GetRevokedAt() != 0 && !configRowEnclave(row) {
+			removed = append(removed, &recordRemovedDevice{
+				sidecarId: sidecar.id, revokedAt: row.GetRevokedAt(), reason: uint32(row.GetRevokeReason()),
+			})
+		}
+	}
+	slices.SortFunc(removed, func(a *recordRemovedDevice, b *recordRemovedDevice) int {
+		return cmp.Or(cmp.Compare(a.revokedAt, b.revokedAt), a.sidecarId.Cmp(b.sidecarId))
+	})
+	return removed
+}
+
+func (self *configRecordAuth) deviceAdmitted(sidecarId Id) (uint64, int64) {
+	row := self.state.SidecarRow(sidecarId)
+	return row.GetAdmittedAt(), row.GetAdmittedTimeMs()
+}
 
 // What sidecarId held in the vault logId at position, from this state's rows (the file header).
 func (self *configRecordAuth) vaultRightAt(logId Id, sidecarId Id, position uint64) recordPastRight {

@@ -49,6 +49,23 @@ func (self *RecordAuthTestNetwork) admit(signer testConfigDevice, device testCon
 	self.devices[device.sidecarId] = device
 }
 
+// Makes a tag memberId owns, whose agents its devices admit and it sponsors.
+func (self *RecordAuthTestNetwork) AddTag(memberId Id) Id {
+	self.net.t.Helper()
+	tagId := testConfigId("agents of " + memberId.String())
+	self.net.withTagOwner(tagId, memberId)
+	return tagId
+}
+
+// Admits an agent under tagId by signerId, a device of the tag's owner.
+func (self *RecordAuthTestNetwork) AdmitAgent(signerId Id, tagId Id, sidecarId Id, key ed25519.PrivateKey) {
+	self.net.t.Helper()
+	agent := testConfigDevice{sidecarId: sidecarId, key: key}
+	notAfter := self.net.timeMs + 240*testConfigHourMs
+	self.net.mustPost(self.devices[signerId], bridge.SignedType_SIGNED_SIDECAR_ADMIT, self.net.admission(agent, []Id{tagId}, false, notAfter, 0))
+	self.devices[sidecarId] = agent
+}
+
 // Creates signerId's member's vault, answering its position.
 func (self *RecordAuthTestNetwork) CreateVault(signerId Id, vaultId Id) uint64 {
 	self.net.t.Helper()
@@ -99,6 +116,19 @@ func (self *RecordAuthTestNetwork) FoldConfig() uint64 {
 		self.net.t.Fatal(verdict.Refusal)
 	}
 	return self.net.n
+}
+
+// The time of the log's newest entry.
+func (self *RecordAuthTestNetwork) Now() time.Time {
+	return time.UnixMilli(self.net.timeMs)
+}
+
+// One pass of what the record's loop says of the member's removed devices (record_judged_word.go).
+func RecordGiveWords(t testing.TB, record *SidecarRecord) {
+	t.Helper()
+	if err := record.accounting.giveWords(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // The rights a process that never stopped judges by.

@@ -135,7 +135,7 @@ func TestRecordReaderAlarmsAChainThatIsNotTheOneKept(t *testing.T) {
 		t.Fatal("no pin index")
 	}
 	log.writerChains[writerId], log.apart = chain, slices.Clone(entries)
-	if err := reader.settleApart(t.Context(), log); err != nil {
+	if err := reader.settleApart(t.Context(), RecordAuthUnavailable{}, log, true); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(log.ordered, entries[:1]) || !slices.Equal(log.apart, entries[1:]) || len(alarms) != 0 {
@@ -155,7 +155,7 @@ func TestRecordReaderAlarmsAChainThatIsNotTheOneKept(t *testing.T) {
 		chain, entries := testRecordUncheckedChain(writerId, other.count, other.name)
 		log.writerChains[writerId], log.ordered, log.apart, log.judgedChains = chain, nil, slices.Clone(entries), nil
 		for range 2 {
-			if err := reader.settleApart(t.Context(), log); err != nil {
+			if err := reader.settleApart(t.Context(), RecordAuthUnavailable{}, log, true); err != nil {
 				t.Fatal(err)
 			}
 		}
