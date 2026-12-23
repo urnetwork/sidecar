@@ -151,7 +151,8 @@ func TestStorageMoveUpgradeProposal(t *testing.T) {
 }
 
 // A device that starts hears of its plan before its log stands: the move up is offered as the log stands, not at the
-// limits' next answer, and api is asked for its own log once an interval at most.
+// limits' next answer. Each of the two looks at api's own log, the join's for another store's log to merge into
+// (storage_join_hosted.go) and the offer's, asks once an interval at most.
 func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
 	net := newTestConfigNet(t)
 	device := newStorageJoinTestDeviceWith(t, net.networkId, net.owner, &QuotaLimits{Tier: "team"})
@@ -161,7 +162,9 @@ func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
 	answered := `{"entries":[],"rows":[],"genesis":"bm90IHRoaXMgbG9n","tip":{"n":1,"chain":"` + strings.Repeat("A", 43) + `="}}`
 	device.sidecar.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{
 		answer: func(request *http.Request, requestBody []byte) (*http.Response, error) {
-			asked++
+			if strings.HasSuffix(request.URL.Path, "/network/config/projection") {
+				asked++
+			}
 			return syntheticResponse(request, status, answered, nil), nil
 		},
 	})
@@ -186,12 +189,12 @@ func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
 		t.Fatalf("before the log stands the device offers %d moves and asked api %d times", len(moves), asked)
 	}
 	device.ownIsland(net)
-	if moves := offered(); len(moves) != 0 || asked != 1 {
+	if moves := offered(); len(moves) != 0 || asked != 2 {
 		t.Fatalf("with another log at api the device offers %d moves, api asked %d times", len(moves), asked)
 	}
 	// the device enrolled at home before the plan, so its store keeps the log and api holds none of it
 	status, answered = http.StatusConflict, `{"code":"local_store"}`
-	if moves := offered(); len(moves) != 0 || asked != 1 {
+	if moves := offered(); len(moves) != 0 || asked != 2 {
 		t.Fatalf("api was asked %d times inside one interval, %d moves", asked, len(moves))
 	}
 	_, settings := device.sidecar.storageJoinSettings()
@@ -199,6 +202,9 @@ func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
 	for range 2 {
 		if moves := offered(); len(moves) != 1 || moves[0].Reason != SidecarMigrationUpgrade || moves[0].State != SidecarMigrationPending || !moves[0].Whole {
 			t.Fatalf("once the log stands the device offers %+v", moves)
+		}
+		if asked != 4 {
+			t.Fatalf("api was asked %d times in two intervals", asked)
 		}
 	}
 }
