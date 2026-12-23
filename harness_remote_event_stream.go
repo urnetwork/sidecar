@@ -96,19 +96,28 @@ func (self *HarnessRemoteSession) watchCommand(ctx context.Context, cmd *Harness
 // separate bounded callback queue prevents a slow UI from blocking RPC.
 func (self *HarnessRemoteSession) receiveEvents(stream *harnessRemoteEventStream) {
 	defer self.Close()
-	events := make(chan *HarnessEvent, max(1, self.codec.settings.EventSubscriberBufferCount))
+	events := NewHarnessEventQueue(self.codec.settings)
 	go func() {
 		for {
+			event := events.Take()
+			if event == nil {
+				select {
+				case <-self.closed:
+					return
+				case <-events.Wake():
+				}
+				continue
+			}
 			select {
 			case <-self.closed:
 				return
-			case event := <-events:
-				if !self.allowed(self.life) {
-					self.Close()
-					return
-				}
-				stream.deliver(event)
+			default:
 			}
+			if !self.allowed(self.life) {
+				self.Close()
+				return
+			}
+			stream.deliver(event)
 		}
 	}()
 	for self.allowed(self.life) {
@@ -133,9 +142,8 @@ func (self *HarnessRemoteSession) receiveEvents(stream *harnessRemoteEventStream
 		}
 		stream.cursor[event.Agent] = event.Seq
 		clean.Enclave = stream.name
-		select {
-		case events <- clean:
-		default:
+		// text joins what a slow view has waiting; one that falls further behind ends, and resumes from its cursor
+		if !events.Offer(clean) {
 			return
 		}
 	}

@@ -24,10 +24,12 @@
 // sync engine runs it, through EvsGitCheckUpdate with the same arguments and EvsGitCheckPrefixTrees once the
 // version's objects stand (DESIGN-DETAILS 8.2.7, 16.2.6): a breach stops the ref, alarmed prefix_rule and reported with
 // that reason; a set export cannot read, pending or a later release's, ends the export with EVS_PREFIX_RULE, since
-// export cannot wait. Export keeps no tainted token paths, so a re-creating push's are not judged here. Provenance goes in refs/notes/ur (evs_export_notes.go). ur/index and ur/lfs are
-// derived or stores, never exported, and .ur-index/ files are left out of every file-mode tree. A format-2 repo's
-// collected or dropped versions (M10's) refuse. A history diff that does not apply fails its version's check, in
-// export, the bundled git's fetch and the local tier's sync alike (owner decision 815).
+// export cannot wait. Export keeps no tainted token paths, so a re-creating push's are not judged here. Provenance goes
+// in refs/notes/ur (evs_export_notes.go). ur/index and ur/lfs are derived or stores, never exported, and .ur-index/
+// files and a mailbox's saved logins (evs_export_logins.go) are left out of every file-mode tree; a mailbox's git-mode
+// ref, which no app makes, is refused. A format-2 repo's collected or dropped versions (M10's) refuse. A history diff
+// that does not apply fails its version's check, in export, the bundled git's fetch and the local tier's sync alike
+// (owner decision 815).
 //
 // A file-mode version whose key a committed ERASE destroyed exports as its stub and the export goes on (§11.12's
 // retention row; evs_export_file.go, evs_export_format2.go). A git-mode version's blob so erased exports as that stub
@@ -43,7 +45,8 @@
 // ref from the state its worktree kept (.git/ur/refs: the version passed, its chain, tip, last tip, kind, stopped spans
 // and each tip move), so a fetch replays only from its last pin; deferring a blob, its locator (the version that carries
 // it, the chains around that version, whether it is an entry or a history record) recorded in the promisor table in
-// place of its bytes, so trees and commits are built from the changes' modes and oids while content waits; and seeing
+// place of its bytes, so trees and commits are built from the changes' modes and oids while content waits; passing
+// over a blob the device's store holds already (§52.2), which a push it judged carries; and seeing
 // each version's push's provenance before any of its objects is written, so the run is tainted first (§13.6). Export
 // and the local tier set none of them, so their output does not change by a byte.
 //
@@ -136,6 +139,10 @@ func (self *EvsRepo) exportRef(ctx context.Context, export *evsGitExport, refId 
 		}
 		switch protocol.EvsRefMode(head.Head.GetRefMode()) {
 		case protocol.EvsRefMode_EVS_REF_GIT:
+			if err := self.checkMailboxGit(); err != nil {
+				done()
+				return nil, nil, fmt.Errorf("%w: a mailbox's ref in git mode (%w)", ErrEvsExport, err)
+			}
 			export.reading(done)
 			return export.exportGitRef(ctx, head, refName, gitRef)
 		case protocol.EvsRefMode_EVS_REF_FILE:
@@ -277,6 +284,10 @@ type evsGitReplayOptions struct {
 	resume map[Id]*EvsGitReplayState
 	// Records a blob's locator in place of reading it; nil reads every blob, as export does.
 	deferBlob func(locator *EvsGitBlobLocator) error
+	// Whether a blob the version being applied carries stands in the store already, put there by whoever, so nothing
+	// of it is read (DESIGN-COMPUTE §52.2): the version's push was seen first, and its content is its oid's. Nil asks
+	// whether the store holds it.
+	carried func(ctx context.Context, oid EvsGitOid) (bool, error)
 	// Sees each version's push, its sealed metadata opened, before any of its objects is written; an error ends the
 	// replay there.
 	provenance func(ctx context.Context, refId Id, statement *EvsVerifiedStatement, metadata *protocol.EvsSealedMetadata) error
@@ -857,6 +868,7 @@ func (self *evsGitExport) applyUpdate(ctx context.Context, head *EvsVerifiedHead
 		self.store.beginPush()
 	}
 	written := map[string]*evsGitWrittenFile{}
+	sharing := self.options != nil && self.options.carried != nil && self.applying != nil
 	deferring := self.options != nil && self.options.deferBlob != nil && self.applying != nil
 	for _, change := range payload.Changes {
 		if !change.WritesEntry() {
@@ -872,6 +884,22 @@ func (self *evsGitExport) applyUpdate(ctx context.Context, head *EvsVerifiedHead
 			}
 			continue
 		}
+		if sharing {
+			file, err := self.entryFields(ctx, self.applying.refId, statement, change)
+			if err != nil {
+				return nil, err
+			}
+			if file != nil && file.mode != EvsGitModeGitlink {
+				stands, err := self.stands(ctx, file.oid)
+				if err != nil {
+					return nil, err
+				}
+				if stands {
+					written[change.TokenPath.KeyString()] = file
+					continue
+				}
+			}
+		}
 		file, err := self.repo.exportBlob(ctx, self.objects, head, self.keys, statement, change, "")
 		if errors.Is(err, ErrEvsErased) && self.store != nil {
 			file, err = self.erasedBlob(ctx, head, statement, change)
@@ -886,7 +914,9 @@ func (self *evsGitExport) applyUpdate(ctx context.Context, head *EvsVerifiedHead
 	if deferring {
 		for _, blob := range git.GetBlobs() {
 			oid := EvsGitOid(blob.GetGitOid())
-			if self.objects.HasGitObject(oid) {
+			if stands, err := self.stands(ctx, oid); err != nil {
+				return nil, err
+			} else if stands {
 				continue
 			}
 			if err := self.options.deferBlob(self.locator(oid, blob.GetSize(), true)); err != nil {
@@ -953,6 +983,14 @@ func (self *evsGitExport) applyUpdate(ctx context.Context, head *EvsVerifiedHead
 	return written, nil
 }
 
+// Whether a blob the version being applied carries needs no read: see evsGitReplayOptions.carried.
+func (self *evsGitExport) stands(ctx context.Context, oid EvsGitOid) (bool, error) {
+	if self.options != nil && self.options.carried != nil {
+		return self.options.carried(ctx, oid)
+	}
+	return self.objects.HasGitObject(oid), nil
+}
+
 // A deferred blob's locator at the version applyUpdate writes.
 func (self *evsGitExport) locator(oid EvsGitOid, size uint64, history bool) *EvsGitBlobLocator {
 	return &EvsGitBlobLocator{
@@ -968,8 +1006,11 @@ func (self *evsGitExport) deferEntry(ctx context.Context, statement *EvsVerified
 	if err != nil || file == nil {
 		return nil, err
 	}
-	if file.mode == EvsGitModeGitlink || self.objects.HasGitObject(file.oid) {
+	if file.mode == EvsGitModeGitlink {
 		return file, nil
+	}
+	if stands, err := self.stands(ctx, file.oid); err != nil || stands {
+		return file, err
 	}
 	if err := self.options.deferBlob(self.locator(file.oid, file.size, false)); err != nil {
 		return nil, err
@@ -1125,6 +1166,12 @@ func (self *evsGitExport) parents(ctx context.Context, oid EvsGitOid) ([]EvsGitO
 // opened.
 func (self *evsGitExport) historyBlobs(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement, git *protocol.EvsGitUpdate) error {
 	blobs := git.GetBlobs()
+	if 0 < len(blobs) {
+		// they name no path, so nothing says which are a mailbox's logins (mail_vault_gate.go)
+		if err := self.repo.checkMailVaultPath(ctx, ""); err != nil {
+			return err
+		}
+	}
 	for start := 0; start < len(blobs); {
 		segment := blobs[start].GetRecords()[0].GetSegment()
 		end := start
@@ -1135,7 +1182,9 @@ func (self *evsGitExport) historyBlobs(ctx context.Context, head *EvsVerifiedHea
 		spans := map[uint32][2]uint64{}
 		order := []uint32{}
 		for _, blob := range blobs[start:end] {
-			if self.objects.HasGitObject(EvsGitOid(blob.GetGitOid())) {
+			if stands, err := self.stands(ctx, EvsGitOid(blob.GetGitOid())); err != nil {
+				return err
+			} else if stands {
 				continue
 			}
 			for _, record := range blob.GetRecords() {
@@ -1184,8 +1233,8 @@ func (self *evsGitExport) historyBlobs(ctx context.Context, head *EvsVerifiedHea
 // read's budget, then its size and oid checked and the blob written. One held already is skipped.
 func (self *evsGitExport) historyBlob(ctx context.Context, result *evsReadResult, statement *EvsVerifiedStatement, git *protocol.EvsGitUpdate, blob *protocol.EvsSealedBlob) error {
 	oid := EvsGitOid(blob.GetGitOid())
-	if self.objects.HasGitObject(oid) {
-		return nil
+	if stands, err := self.stands(ctx, oid); err != nil || stands {
+		return err
 	}
 	fileId, err := IdFromBytes(blob.GetFileId())
 	if err != nil {

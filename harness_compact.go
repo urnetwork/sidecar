@@ -243,9 +243,9 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 func (self *harnessAgent) installSummary(ctx context.Context, reason string, nodes []*harnessContextNode, lead *harnessCompactionLead,
 	cut int, summary string, leaf string, system string, branchable bool, tokensBefore int64) error {
 	var err error
-	firstKept := ""
+	firstKept, entryId := "", ""
 	if branchable {
-		firstKept, err = self.compactByBranch(ctx, nodes, lead, cut, summary, leaf, system)
+		firstKept, entryId, err = self.compactByBranch(ctx, nodes, lead, cut, summary, leaf, system)
 		if err != nil && !errors.Is(err, errHarnessCompactionNoBranch) {
 			self.emit(NewHarnessCompactionEndEvent(reason, nil, false, false, err.Error()))
 			return err
@@ -253,7 +253,7 @@ func (self *harnessAgent) installSummary(ctx context.Context, reason string, nod
 		branchable = err == nil
 	}
 	if !branchable {
-		firstKept, err = self.compactByEntry(ctx, nodes, cut, summary, tokensBefore)
+		firstKept, entryId, err = self.compactByEntry(ctx, nodes, cut, summary, tokensBefore)
 		if err != nil {
 			self.emit(NewHarnessCompactionEndEvent(reason, nil, false, false, err.Error()))
 			return err
@@ -262,15 +262,14 @@ func (self *harnessAgent) installSummary(ctx context.Context, reason string, nod
 	self.amplifier.rotation.compactions++
 	tokensAfter := self.contextTokens()
 	self.emit(NewHarnessCompactionEndEvent(reason, &HarnessCompactionResult{Summary: summary, FirstKeptEntryId: firstKept,
-		TokensBefore: tokensBefore, EstimatedTokensAfter: tokensAfter}, false, false, ""))
+		TokensBefore: tokensBefore, EstimatedTokensAfter: tokensAfter, EntryId: entryId}, false, false, ""))
 	return nil
 }
 
 // Pi's compaction entry at the leaf (the file header's last paragraph): the context gives way to the summary up to
 // nodes[cut], and the openings it replaced are written again after it. Answers the first kept entry's id, the entry's
-// own where nothing is kept.
-func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessContextNode, cut int, summary string, tokensBefore int64) (string, error) {
-	firstKept := ""
+// own where nothing is kept, and the entry's id.
+func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessContextNode, cut int, summary string, tokensBefore int64) (firstKept string, entryId string, err error) {
 	if cut < len(nodes) {
 		firstKept = nodes[cut].entry.Id()
 	}
@@ -279,14 +278,14 @@ func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessCo
 		defer self.stateLock.Unlock()
 		return self.leafNodeId
 	}()
-	entryId := NewHarnessPiEntryId()
+	entryId = NewHarnessPiEntryId()
 	if firstKept == "" {
 		// a retain-none compaction names itself, as Pi's does
 		firstKept = entryId
 	}
 	entry := NewHarnessPiCompactionEntry(entryId, leaf, self.harness.clock.Now(), summary, firstKept, tokensBefore)
 	if err := self.journalWith(ctx, entry, nil, false, ""); err != nil {
-		return "", err
+		return "", "", err
 	}
 	summaryNode := &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)}
 	func() {
@@ -299,10 +298,10 @@ func (self *harnessAgent) compactByEntry(ctx context.Context, nodes []*harnessCo
 	}()
 	for _, text := range harnessOpeningTexts(nodes[:cut]) {
 		if err := self.journalOpeningText(ctx, text); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
-	return firstKept, nil
+	return firstKept, entryId, nil
 }
 
 // Summarizes the agent's context under selection, the model's selection its call is admitted under, with instruction
@@ -346,7 +345,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		return "", ErrHarnessApprovalRefused
 	}
 	journal := func(entry *HarnessPiEntry) error {
-		return self.harness.journal.Journal(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
+		return self.appendNode(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
 			Tainted: trial != nil || self.run.Tainted(), Marks: marks})
 	}
 	if err := journal(request); err != nil {

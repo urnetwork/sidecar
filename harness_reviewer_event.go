@@ -41,12 +41,15 @@ func (self *harnessDeliveryReviewer) record(ctx context.Context, result *Harness
 	if err != nil {
 		marks = harnessMarkAll
 	}
-	if err := agent.harness.journal.Journal(ctx, &HarnessJournalNode{
+	if err := agent.appendNode(ctx, &HarnessJournalNode{
 		RunId: agent.run.Id(), AgentId: agent.id, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
 	}); err != nil {
 		return ErrHarnessReviewUnavailable
 	}
-	_, err = agent.harness.publishEvent(agent.id, harnessReviewCard(result), nil)
+	card := harnessReviewCard(result)
+	// the session's node that holds it, by which a view knows the two for one
+	card.fields.set("entry", entry.Id())
+	_, err = agent.harness.publishEvent(agent.id, card, nil)
 	return err
 }
 
@@ -73,6 +76,20 @@ func renderHarnessReview(event *HarnessEvent) ([]string, error) {
 		}
 	}
 	return append(lines, "reviewer 1 check, "+harnessMeterMoney(cost)), nil
+}
+
+// The question to an attended run whose delivery didn't pass: its card, and the
+// same in words for a view that knows no card. Without a card the words hold
+// the verdict and the actions as they were encoded, so nothing is left out.
+func harnessReviewQuestion(review *HarnessReview, previews []string) (string, *DeliveryReviewCard, error) {
+	if card := newDeliveryReviewCard(review, previews); card != nil {
+		return "Didn't pass review (" + card.Severity + ")\n" + strings.Join(card.lines(), "\n"), card, nil
+	}
+	verdict, err := json.Marshal(review.Verdict)
+	if err != nil {
+		return "", nil, err
+	}
+	return "Didn't pass review. " + ApprovalPrintable(string(verdict)) + "\n" + strings.Join(previews, "\n"), nil, nil
 }
 
 // Mark a review dialog and its response without inspecting the person's

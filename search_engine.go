@@ -178,11 +178,12 @@ func (self *SearchEngine) open(ctx context.Context, session Id, request *SearchR
 	if request.Scope != SearchCached && request.Scope != SearchLatest && request.Scope != SearchAll {
 		return nil, "", fmt.Errorf("%w: scope %d", ErrSearchRequest, request.Scope)
 	}
-	release, err := self.limits.admit(ctx, session, true)
+	admission, err := self.limits.admit(ctx, session, true)
 	if err != nil {
 		return nil, "", err
 	}
-	defer release()
+	defer admission.release()
+	ctx = admission.context(ctx)
 	normalizer, err := indexNewNormalizer(indexLinkedTables())
 	if err != nil {
 		return nil, "", err
@@ -202,6 +203,10 @@ func (self *SearchEngine) open(ctx context.Context, session Id, request *SearchR
 	ctx = withSearchSyncWait(ctx, self.clock, self.args.Settings.RecordSyncWaitTimeout)
 	repos, err := self.args.Scope.Repos(ctx)
 	if err != nil {
+		return nil, "", err
+	}
+	// ctx may have ended before a wait for a sync got the slot back
+	if err := admission.hold(ctx); err != nil {
 		return nil, "", err
 	}
 	scoped, excluded := searchResolveScope(repos, request)
@@ -701,12 +706,12 @@ func (self *searchEngineStream) nextReporting(ctx context.Context, report func(p
 	if self.done && len(self.held) == 0 {
 		return nil, self.progressNow(), true, nil
 	}
-	release, err := self.engine.limits.admit(ctx, self.session, false)
+	admission, err := self.engine.limits.admit(ctx, self.session, false)
 	if err != nil {
 		return nil, self.progressNow(), false, err
 	}
-	defer release()
-	pageCtx, stop := self.engine.limits.pageContext(ctx)
+	defer admission.release()
+	pageCtx, stop := self.engine.limits.pageContext(admission.context(ctx))
 	defer stop()
 
 	settings := self.engine.args.Settings

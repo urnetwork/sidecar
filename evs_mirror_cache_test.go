@@ -158,6 +158,41 @@ func TestEvsMirrorCachePagesRoundTripAndRefuseWhatTheyDoNotGive(t *testing.T) {
 	}
 }
 
+// The device's git stores count against the cap once, as what is pinned does: the least recently used file goes as they
+// grow, and nothing goes where there is no cap (DESIGN-COMPUTE §52.2's cap row).
+func TestEvsMirrorCacheCountsGitStores(t *testing.T) {
+	test := evsMirrorCacheTestClient(t)
+	repoId := evsTestId("repo")
+	aId, a := evsMirrorCacheTestSegment("a", 1000)
+	bId, b := evsMirrorCacheTestSegment("b", 1000)
+	evsMirrorCacheTestPut(t, test, repoId, aId, a, 0)
+	test.clock.advance(2 * time.Minute)
+	evsMirrorCacheTestPut(t, test, repoId, bId, b, 0)
+	if err := test.client.countGitStores(1 << 40); err != nil {
+		t.Fatal(err)
+	}
+	if usage := evsMirrorCacheTestUsage(t, test); usage.FileCount != 2 || usage.GitStoreByteCount != 1<<40 {
+		t.Fatalf("with no cap: %+v", usage)
+	}
+	if err := test.client.countGitStores(100); err != nil {
+		t.Fatal(err)
+	}
+	if err := test.client.SetCacheCap(int64(len(a)+len(b)) + 200); err != nil {
+		t.Fatal(err)
+	}
+	if usage := evsMirrorCacheTestUsage(t, test); usage.FileCount != 2 || usage.ByteCount != int64(len(a)+len(b))+100 || usage.PinnedByteCount != 100 {
+		t.Fatalf("within the cap: %+v", usage)
+	}
+	if err := test.client.countGitStores(500); err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range map[string][]byte{"a": aId, "b": bId} {
+		if indexed, stored := evsMirrorCacheTestHeld(t, test, repoId, id); indexed != (name == "b") || stored != indexed {
+			t.Fatalf("%s once the stores grew: indexed %v, stored %v", name, indexed, stored)
+		}
+	}
+}
+
 // Past the cap the least recently used clean file goes first, by its coarse access, and no more than the cap asks:
 // a file read again is younger for it. A lower cap evicts at once; none is no cap.
 func TestEvsMirrorCacheEvictsLeastRecentlyUsedFirst(t *testing.T) {

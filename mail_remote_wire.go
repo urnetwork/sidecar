@@ -932,6 +932,8 @@ func (self *mailRemoteUsedAt) usedAt() ([]*protocol.VaultUsedAt, error) {
 // one_time_codes' request: the codes from since on, in ms since the epoch.
 type mailRemoteCodesRequest struct {
 	SinceMillis int64 `json:"since_ms"`
+	// Only the codes that arrived by mail: the receiver leaves the vault closed.
+	MailedOnly bool `json:"mailed_only,omitempty"`
 }
 
 // group_member_add's and group_member_remove's request: the group, the member, and the group's repo where the caller

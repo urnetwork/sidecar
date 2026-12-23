@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"reflect"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -18,56 +19,47 @@ func (self *EvsPinStore) observeSearchFile(repo Id, args *EvsReadArgs, info *Evs
 	if !self.bound.Load() || args.Version != 0 || info.Version == 0 || info.HeadVersion == 0 || len(auth.GetChain()) != sha256.Size {
 		return nil
 	}
-	self.writeLock.Lock()
-	defer self.writeLock.Unlock()
-	self.stateLock.Lock()
-	state := self.repoIdRepos[repo]
-	if state == nil {
-		self.stateLock.Unlock()
-		return nil
-	}
-	pin := state.refIdPins[info.RefId]
-	key := evsReadKey{refId: info.RefId, path: args.Path}
-	record := state.reads[key]
-	if pin == nil || pin.Version != info.HeadVersion || record == nil || record.PinVersion != pin.Version || record.PinChain == nil || *record.PinChain != pin.Chain {
-		self.stateLock.Unlock()
-		return nil
-	}
-	if effective := record.Accepted; effective != nil {
-		if effective.Absent || effective.Version != info.Version || effective.PushId != info.PushId {
-			self.stateLock.Unlock()
+	return self.change(func(change *evsPinChange) error {
+		pin := change.pin(repo, info.RefId)
+		record := change.read(repo, evsReadKey{refId: info.RefId, path: args.Path})
+		if pin == nil || pin.Version != info.HeadVersion || record == nil || record.PinVersion != pin.Version || record.PinChain == nil || *record.PinChain != pin.Chain {
 			return nil
 		}
-	} else if record.EntryVersion != info.Version || record.CommitVersion != info.CommitVersion {
-		self.stateLock.Unlock()
-		return nil
-	}
-	reads := make(map[evsReadKey]*EvsReadRecord, len(state.reads))
-	for k, r := range state.reads {
-		reads[k] = r
-	}
-	observed := *record
-	refName := ""
-	if args.RefId == nil {
-		name := args.RefName
-		if name == nil {
-			name = EvsMainRefName
+		if effective := record.Accepted; effective != nil {
+			if effective.Absent || effective.Version != info.Version || effective.PushId != info.PushId {
+				return nil
+			}
+		} else if record.EntryVersion != info.Version || record.CommitVersion != info.CommitVersion {
+			return nil
 		}
-		refName = string(name)
-	} else if old := record.search; old != nil {
-		refName = old.RefName
-	}
-	observed.search = &evsSearchObservation{RefName: refName, Version: info.Version, Commit: info.CommitVersion, Push: info.PushId, Signer: info.SignerSidecarId, TimeMs: info.Time.UnixMilli(),
-		Head: pin.Version, Chain: pin.Chain, AuthChain: bytes.Clone(auth.Chain), Tainted: info.Provenance == nil || info.Provenance.Tainted, Outside: info.Provenance != nil && info.Provenance.Imported}
-	reads[key] = &observed
-	self.stateLock.Unlock()
-	if err := self.writeReadsWithWriteLock(repo, reads); err != nil {
-		return err
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	state.reads = reads
-	return nil
+		refName := ""
+		if args.RefId == nil {
+			name := args.RefName
+			if name == nil {
+				name = EvsMainRefName
+			}
+			refName = string(name)
+		} else if old := record.search; old != nil {
+			refName = old.RefName
+		}
+		search := &evsSearchObservation{RefName: refName, Version: info.Version, Commit: info.CommitVersion, Push: info.PushId, Signer: info.SignerSidecarId, TimeMs: info.Time.UnixMilli(),
+			Head: pin.Version, Chain: pin.Chain, AuthChain: bytes.Clone(auth.Chain), Tainted: info.Provenance == nil || info.Provenance.Tainted, Outside: info.Provenance != nil && info.Provenance.Imported}
+		if record.search != nil && record.search.says(search) {
+			return nil
+		}
+		observed := *record
+		observed.search = search
+		change.setRead(repo, &observed)
+		return nil
+	})
+}
+
+// Whether two observations are of the same version under the same head and policy, with the same marks.
+func (self *evsSearchObservation) says(other *evsSearchObservation) bool {
+	left, right := *self, *other
+	sameChain := bytes.Equal(left.AuthChain, right.AuthChain)
+	left.AuthChain, right.AuthChain = nil, nil
+	return sameChain && reflect.DeepEqual(left, right)
 }
 
 // A current effective read may retain a name from a general repo only while the same verified policy still stands.

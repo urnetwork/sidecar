@@ -33,6 +33,7 @@ import (
 	"context"
 	cryptorand "crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -54,17 +55,10 @@ const evsLocalDaemonRefPrefix = "refs/ur"
 
 // The local tier's plaintext tree in a network's directory, and what each mount keeps there.
 const (
-	evsLocalGitDirectory      = "git"
-	evsLocalBareRepoExtension = ".git"
-	evsLocalHooksExtension    = ".hooks"
+	evsLocalHooksExtension = ".hooks"
 	// core.sharedRepository's value: <state>'s file mode, which git also turns into 0700 directories
 	evsLocalSharedRepository = "0600"
 )
-
-// <state>/net/<network_id>/git: where a network's bare repositories and hooks sit, beside its sealed directories.
-func evsLocalGitTree(state string, networkId Id) string {
-	return filepath.Join(state, filepath.FromSlash(networkDirectoryPath(networkId)), evsLocalGitDirectory)
-}
 
 // Recognizes the bare repository and hooks subtrees by the exact on-disk
 // mount layout. Crash leftovers use the same paths as registered mounts.
@@ -188,7 +182,7 @@ func NewEvsMounts(client *EvsClient, state string, git *EvsGitRunner) (*EvsMount
 	workerCtx, cancelWorkers := context.WithCancel(context.Background())
 	self := &EvsMounts{
 		client:       client,
-		gitTree:      evsLocalGitTree(state, client.NetworkId()),
+		gitTree:      EvsGitDirectory(state, client.NetworkId()),
 		git:          git,
 		repoIdMounts: map[Id]*EvsLocalRepo{},
 		workerCtx:    workerCtx, cancelWorkers: cancelWorkers,
@@ -202,6 +196,16 @@ func NewEvsMounts(client *EvsClient, state string, git *EvsGitRunner) (*EvsMount
 // The network's plaintext git tree.
 func (self *EvsMounts) GitTree() string {
 	return self.gitTree
+}
+
+// The system git as the packer of the network's stores (git_store_directory.go).
+func (self *EvsMounts) gitStorePacker() GitStorePacker {
+	return self.git.packStore
+}
+
+// Whether a mount serves the bare repository at directory, whose sync engine keeps it.
+func (self *EvsMounts) mountedAt(directory string) bool {
+	return slices.ContainsFunc(self.List(), func(mount *EvsLocalRepo) bool { return mount.BareDir == directory })
 }
 
 // Reopens every mount the store records.
@@ -329,6 +333,10 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 	}
 	if args.Dir != "" && !filepath.IsAbs(args.Dir) {
 		return nil, fmt.Errorf("%w: a mount by a relative path", errInvalidSettings)
+	}
+	// a repo whose kind is not known yet is mounted and filled with nothing: each read asks again
+	if err := self.client.Repo(repoId).checkMailboxGit(); errors.Is(err, ErrEvsMailboxGit) {
+		return nil, err
 	}
 	identity := self.client.args.Identity()
 	label := args.AgentLabel

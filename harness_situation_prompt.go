@@ -195,7 +195,7 @@ func (self *harnessAgent) deliverSituationNote(ctx context.Context, person *Harn
 		self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: self.entryTokens(entry)})
 	}()
 	message := NewHarnessPiCustomMessage(harnessSituationCustomType, content, false, nil, entry.Timestamp().UnixMilli())
-	self.emitDeliveredMessage(message, newMessages)
+	self.emitDeliveredMessage(message.journaledAs(entry, false), newMessages)
 }
 
 // The note as the model reads it: a user message of its text alone.
@@ -225,15 +225,7 @@ func (self *harnessAgent) situationRequest(ctx context.Context, selection *Infer
 	var request *InferRequest
 	var err error
 	if journal, ok := self.harness.journal.(*harnessSessionJournal); ok && journal != nil {
-		request, err = func() (*InferRequest, error) {
-			journal.stateLock.Lock()
-			defer journal.stateLock.Unlock()
-			if journal.runs[runId] == nil {
-				return nil, ErrSessionRenderRefused
-			}
-			request, _, err := journal.renderWithLock(args)
-			return request, err
-		}()
+		request, _, err = journal.render(ctx, args, nil)
 	} else {
 		request, err = self.harness.journal.Render(ctx, args)
 	}

@@ -406,3 +406,28 @@ ur support report <code> [--network=<net>]
 - `report <code>` names a code as `component.code` (`support.message_given_up`); the sidecar fills the rest from the
   registry and this device's support log, which must hold the code: severity, occurrences in FB's buckets, the day it
   first did, and ur's version, OS and architecture, never text.
+
+## ur jj (DESIGN-COMPUTE.md §52.3)
+
+Stock jj on a ur:// repo. jj pushes and fetches through git, so it needs nothing of ur's but to know who it commits as.
+
+```text
+ur jj setup [<dir>] [--network=<net>] [--agent=<label>] [--json]
+                                        in the jj repository <dir> is in, the working directory's when none is given,
+                                        sets user.name, user.email and templates.git_push_bookmark, then restates the
+                                        committer of the changes no remote holds
+ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
+                                        mounts the repo and makes <dir> a new clone of it with jj beside git, set up
+                                        the same way
+```
+
+- The settings go in jj's own config for that one repository. In an agents' enclave a fourth, `snapshot.auto-track`,
+  stops jj from tracking a new file until it is named (Q-JJ-5).
+- jj keeps the committer a change was made with, and a push of one ur doesn't know is refused, so setup restates those
+  too. Their authors, contents and change ids stay, and `jj undo` takes it back. It touches nothing a remote holds.
+- The network is the one the repository's ur:// remotes name. `--network` is for a repository with none.
+- Setup needs jj on PATH and a git of 2.42 or later, and refuses a repository whose files need git-lfs, which jj
+  checks out as pointers. It says so when the jj release is one that hasn't been tested with ur://.
+- `--json` answers `dir`, `jj_version`, `git_version`, `settings`, `restated_count` and `untested`, with `network_id`,
+  `client_id`, `sidecar_id`, `agent` and `enclave`.
+- After it, push with `jj git push -c @`.

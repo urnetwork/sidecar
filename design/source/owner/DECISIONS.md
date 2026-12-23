@@ -7215,3 +7215,67 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Cost: the unlocked keys stay in the phone's memory for up to 5 minutes more. A test on a real phone, before the release, confirms that a paused app sends nothing.
     - Not taken: closing at once, as Android did, after which each return began from an empty screen and waited up to 3 seconds.
     - Raised by: the phone apps' shell, 2026-12-22.
+
+1098. **Does a desktop computer's sidecar run while the URnetwork app is closed?**
+    - Statement: asked “On Windows, Linux and Mac, should the app offer a switch to keep the sidecar running in the background? As built, it keeps running after the app closes only while it has work, then stops until the app is opened again. So a scheduled program or arriving mail waits until then, unless the person has set up `ur` themselves.”, the owner answered “A switch, off at first (Recommended)”.
+    - Answer: Settings on Windows, on Linux and in the Mac app that ur.io gives out has "Keep running in the background". It is off at first. On, the app's `ur daemon` starts when the person signs in to the computer and does not end when idle, as after `ur install-daemon`. It outlives an update of the app and goes with the app's package. A unit that the person installed from their own `ur` is shown and left alone. The App Store's app, a Flatpak and an AppImage carry no `ur` that stays in place, so they do not show it. Where a person first schedules a program, the page may point to it. Amends nothing: 5.8's units stay the person's own.
+    - Cost: a process of the person's that runs whenever they are signed in, which is why it is theirs to turn on.
+    - Not taken: always on once the app is installed; and no switch, `ur install-daemon` in a terminal staying the only way.
+    - Raised by: the desktop apps' daemon, 2026-12-23.
+
+1099. **Does a send or a new address in a desktop app finish by itself once it is approved?**
+    - Statement: asked “Three things work on the phones but not in the Windows, Linux and Mac apps, because those apps reach the sidecar through the separate `ur` program and the design limits these to a device that runs the sidecar itself: finishing a send by itself once it's approved, comparing cloud regions and enclave offers, and setting up another device as the mail store. Should the desktop apps do them too?”, the owner answered “Yes, all three (Recommended)”. This entry is the first of the three.
+    - Answer: Yes, with the same choice, “Send when approved”, off at first. `ur daemon` holds the action for the app, under the rules a phone holds it under (QD-2011, QD-2025): one exact message or address in bounded memory, `ApprovalRequest` version 3, one use, no template, agent or run, and the exact action and the live gate checked at filing and again at the spend. The app sends the choice with each request, so the daemon acts on no remembered yes. The action belongs to the app's session that asked: it ends when that app closes, and at a restart, a sign-out or a lock. Its approval completes nothing that another app or a `ur` command asked for. The daemon gets no way to approve. An app or a daemon from before this keeps the second press. Amends QD-2011's and QD-2025's limit to a device that runs the sidecar in the app's own process.
+    - Cost: the daemon holds the text of a waiting message in memory until it is decided, the app closes or it expires. A person who closes the app before the approval presses Send again.
+    - Not taken: keeping a waiting send after its app closed, which would send mail whose result nobody sees, and twice if the person had pressed Send again.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.
+
+1100. **Can a desktop app compare cloud regions and enclave offers?**
+    - Statement: asked with owner decision 1099’s question, the owner answered “Yes, all three (Recommended)”. This entry is the second of the three.
+    - Answer: Yes. `ur daemon` runs on the person's own device, so its round trips are that device's, and it holds the cloud credentials the wizard uses. It makes CL5's region comparison and T67's own-cloud offers with the checks a phone makes (QD-2178, QD-2195), and only when the person asks in the app: never at startup, on a list, in the background or for an agent. A missing or stale proof still answers no rows. Amends QD-2178's and QD-2195's limit to an app that runs the sidecar in its own process.
+    - Cost: none. The cloud sees one connection to each region from this device, as it does for a phone, once the person asked.
+    - On T67: the person's own tap on Start an enclave, on Retry or on Refresh asks, and each tap compares once. A sheet that comes back after a payment or as the app starts again compares nothing, and says so with Refresh. Settled the same day as the recommended answer, under the owner's standing word to take those.
+    - Not taken: kept measurements, which would age, and measuring before the person asks.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.
+
+1101. **Can a desktop app set up another device as the mail store?**
+    - Statement: asked with owner decision 1099’s question, the owner answered “Yes, all three (Recommended)”. This entry is the third of the three.
+    - Answer: Yes. B8 offers it on a desktop as on a phone (QD-2037, QD-2039). `ur daemon` checks the Owner, the island, the pairing, the receiver's own answer, the signer's rules and the quorum, asks the receiver again at confirmation, and answers the bytes of the one designation to sign. The app's presence key signs them, and the daemon signs nothing before that evidence. An agent, a hook, MCP and a harness process are refused. Amends QD-2037's and QD-2039's limit to a device that runs the sidecar in the app's own process.
+    - Cost: none. The receiver learns no more than it does from a phone.
+    - Not taken: one confirmed call that names a device, which would sign without the person's presence over what is signed.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.
+
+1120. **Where does an app open the view controller of a sidecar screen?**
+    - Statement: on 2026-12-22 the owner said “Also use common go view controllers in the sdk for all views. All complex view controllers should be in go”, and “All view perfomrance testing can be done in the sdk against the view controllers”. On 2026-12-23, asked whether a sidecar screen's controller may open from the Sidecar object instead of from `ViewControllerManager`, as the connect repo's CODESTYLE.md said, the owner answered “Yes, from the Sidecar (Recommended)”.
+    - Answer: From the Sidecar, as in `sidecar.OpenMemoryViewController`. `ViewControllerManager` belongs to a device, and the desktop apps and ur.io have a Sidecar and no device. A controller that also shows without a Sidecar opens from the Api. The logic of every sidecar screen is in these controllers, one for all the apps, and each has its performance tests beside it in package sdk. CODESTYLE.md says so since 2026-12-23. With entry 1096, which says where they run on ur.io.
+    - Cost: none to a person. About 45 controllers were already written this way.
+    - Not taken: opening them from `ViewControllerManager`, which leaves the desktop apps and ur.io without these screens.
+    - Raised by: the apps' screens, 2026-12-23.
+
+1121. **How does an app show a long session?**
+    - Statement: on 2026-12-22 the owner said “Review the performance of the bot harness for long session text and make sure that it is real time. Older session text can be loaded from the session in evs, it does not need to be stored in memory”.
+    - Answer: The thread's controller holds a window of the session with a bound in bytes, and reads older text from the session's record in EVS a page at a time as the person scrolls. New text shows as it arrives, however long the session is. The memory a session takes does not grow with its text: only an index of about 22 bytes an entry does (DESIGN-COMPUTE.md §7.6).
+    - Cost: scrolling far back reads from the store, so with the holder away only what the cache has can be read.
+    - Not taken: the whole session in the app's memory, as the first Android screens held it.
+    - Raised by: the owner, 2026-12-22.
+
+1122. **What does a phone say of moving its storage, and of its backup?**
+    - Statement: asked in one question on 2026-12-23 whether five small things in Team, Bridge and Storage may differ from DESIGN-UI.md, the owner answered “Yes, all five (Recommended)”. One of them: the phone no longer says that its data is in the device's backup, because on Android that is not true today. Another was a phone's words for a move of its storage. The words were asked again the same day, since no computer can see or move what a phone stores: “This phone can't move its storage yet. It stays on this phone.” The owner answered “Yes, use that sentence (Recommended)”.
+    - Answer: Until phones can move their own storage, a phone has no Move button and says that sentence. A phone says nothing of a backup, and shows no switch for one, until its app can put the island in the system's backup and the system has confirmed it. Until then its storage screen reads “Your data lives on your devices.” Amends entry 816's answer 16 as to when a phone shows the switch and says the longer sentence. The backup itself stays the design.
+    - Cost: a person who loses a phone that holds its own storage loses that storage, unless they exported it.
+    - Not taken: sending the person to a computer, and the longer sentence on a phone whose backup leaves the storage out.
+    - Raised by: the phone apps' storage screens, 2026-12-23.
+
+1123. **Which price does an app show for a Team's seats?**
+    - Statement: one of the five things of entry 1122's first question: Team seats show the store's own price, and no buy button until the product exists in the store. The owner answered “Yes, all five (Recommended)”.
+    - Answer: The price the store gives, in the person's currency, never one written in the app. Until the store has the product the row says “Coming soon”, with no price and no button. What a seat costs, entry 922's and 929's, does not change.
+    - Cost: a Team cannot be bought in an app until its product is in that app's store. ur.io sells it.
+    - Not taken: “$10 a month” written in the app, which is wrong wherever a store's price differs.
+    - Raised by: the phone apps' Team screens, 2026-12-23.
+
+1124. **Can a person refuse a device that waits for approval?**
+    - Statement: one of the five things of entry 1122's first question: no Refuse button for a waiting device yet, because nothing behind it can refuse, and the request says so in one line. The owner answered “Yes, all five (Recommended)”.
+    - Answer: Not yet. The request has Approve alone and says that a device nobody approves gets no access. Refuse comes when the core has an act for it.
+    - Cost: a device the person does not know stays in the list, without access.
+    - Not taken: a Refuse button that only hides the request.
+    - Raised by: the phone apps' Team screens, 2026-12-23.

@@ -11,7 +11,8 @@
 //     (harness_git_path.go) are refused, each by the component that fails, never by a host path. The rules are every
 //     leg's (harness_workspace_path.go).
 //   - The cap (HarnessSettings.WorkspaceDesktopByteCount, WorkspacePhoneByteCount) counts every file beneath the root,
-//     the bundled git's worktrees among them, and is checked before a write lands, never after.
+//     the bundled git's worktrees among them, and is checked before a write lands, never after, against a running
+//     total (harness_workspace_usage.go).
 //   - Writes to one path go one at a time through the workspace's mutation queue, as Pi's withFileMutationQueue does.
 //   - Nothing here starts a process or opens a socket (IC-7).
 //
@@ -29,6 +30,7 @@ import (
 	"path"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // A local agent's cap on this leg, where no app's host names a phone: the desktop's.
@@ -46,6 +48,13 @@ type harnessWorkspace struct {
 	hostPath     string
 	root         *os.Root
 	capByteCount int64
+	// How often the total and the names read the whole tree again.
+	recountInterval time.Duration
+	usage           workspaceUsage
+	// When the names last read the whole tree.
+	namesSurvey workspaceSurvey
+	// Held by one read of the disk for the names until it published, so an older read never lands over a newer one.
+	namesGate sync.Mutex
 
 	stateLock sync.Mutex
 	removed   bool
@@ -68,14 +77,18 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 		os.RemoveAll(hostPath)
 		return nil, err
 	}
-	return &harnessWorkspace{
-		clock:        clockOrReal(args.Clock),
-		volume:       args.volume,
-		hostPath:     hostPath,
-		root:         root,
-		capByteCount: args.CapByteCount,
-		pathLocks:    map[string]*sync.Mutex{},
-	}, nil
+	workspace := &harnessWorkspace{
+		clock:           clockOrReal(args.Clock),
+		volume:          args.volume,
+		hostPath:        hostPath,
+		root:            root,
+		capByteCount:    args.CapByteCount,
+		recountInterval: args.RecountInterval,
+		pathLocks:       map[string]*sync.Mutex{},
+	}
+	// the names of an empty directory are known
+	workspace.namesSurvey.taken(workspace.namesSurvey.begin(workspace.clock.Now()))
+	return workspace, nil
 }
 
 // The workspace's root on this host, for the bundled git's worktrees, which live beneath it; never shown to a model.
@@ -132,31 +145,6 @@ func (self *harnessWorkspace) usable() error {
 // The root's name for a held path, in the host's separators.
 func harnessWorkspaceHostName(held string) string {
 	return filepath.FromSlash(held)
-}
-
-// What the workspace holds now, every regular file beneath its root counted, the bundled git's worktrees among them.
-func (self *harnessWorkspace) Usage() (int64, error) {
-	if err := self.usable(); err != nil {
-		return 0, err
-	}
-	total := int64(0)
-	err := fs.WalkDir(self.walkFS(), ".", func(name string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			// a file gone since the listing counts nothing
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			return err
-		}
-		if entry.Type().IsRegular() {
-			info, err := entry.Info()
-			if err == nil {
-				total += info.Size()
-			}
-		}
-		return nil
-	})
-	return total, err
 }
 
 // held's mutation lock, the queue a write to it waits in.
@@ -255,33 +243,29 @@ func (self *harnessWorkspace) writeWithMutation(held string, data []byte) error 
 	if self.container != nil {
 		return self.saveContainerFile(held, data, nil, false)
 	}
-	usage, err := self.Usage()
-	if err != nil {
-		return err
+	if info, err := self.root.Stat(harnessWorkspaceHostName(held)); err == nil && info.IsDir() {
+		return fmt.Errorf("%s is a directory", held)
 	}
-	existing := int64(0)
-	if info, err := self.root.Lstat(harnessWorkspaceHostName(held)); err == nil {
-		if info.IsDir() {
-			return fmt.Errorf("%s is a directory", held)
+	err := self.replaceFile(held, int64(len(data)), func() error {
+		if parent := path.Dir(held); parent != "." {
+			if err := self.root.MkdirAll(harnessWorkspaceHostName(parent), 0o700); err != nil {
+				return harnessWorkspaceError(err)
+			}
 		}
-		if info.Mode().IsRegular() {
-			existing = info.Size()
-		}
-	}
-	if self.capByteCount < usage-existing+int64(len(data)) {
-		return fmt.Errorf("%w: %d bytes held, %d asked, %d allowed", ErrHarnessWorkspaceFull, usage-existing,
-			len(data), self.capByteCount)
-	}
-	if parent := path.Dir(held); parent != "." {
-		if err := self.root.MkdirAll(harnessWorkspaceHostName(parent), 0o700); err != nil {
+		started := self.volume.begin()
+		if err := self.root.WriteFile(harnessWorkspaceHostName(held), data, 0o600); err != nil {
 			return harnessWorkspaceError(err)
 		}
+		self.volume.end(started, int64(len(data)))
+		return nil
+	})
+	if err != nil {
+		if !errors.Is(err, ErrHarnessWorkspaceFull) {
+			// what a failed write left is not what the names hold
+			self.namesSurvey.forget()
+		}
+		return err
 	}
-	started := self.volume.begin()
-	if err := self.root.WriteFile(harnessWorkspaceHostName(held), data, 0o600); err != nil {
-		return harnessWorkspaceError(err)
-	}
-	self.volume.end(started, int64(len(data)))
 	info, _ := self.root.Lstat(harnessWorkspaceHostName(held))
 	self.names.publishFile(held, data, self.clock.Now(), info)
 	return nil
@@ -314,7 +298,12 @@ func (self *harnessWorkspace) undoCreatedFile(held string) error {
 	if self.container != nil {
 		return ErrHarnessWorkspacePath
 	}
-	return harnessWorkspaceError(self.root.Remove(harnessWorkspaceHostName(held)))
+	if err := self.replaceFile(held, 0, func() error {
+		return harnessWorkspaceError(self.root.Remove(harnessWorkspaceHostName(held)))
+	}); err != nil {
+		return err
+	}
+	return self.refreshNames(map[string]bool{held: false})
 }
 
 // Linux supplies this adapter only in the measured agents' image.

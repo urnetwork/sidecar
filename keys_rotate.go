@@ -276,6 +276,10 @@ func (self *SidecarInstance) rotateNetworkWithLock(ctx context.Context, networkI
 	}
 	for {
 		staleCommitCount := opened.staleCommitCount.Load()
+		// the log's next segment is under the new root, and a checkpoint cuts the ones that are not
+		if err := opened.log.checkpoint(); err != nil {
+			return err
+		}
 		if err := opened.resealFiles(ctx); err != nil {
 			return err
 		}
@@ -425,7 +429,7 @@ func (self *keychain) resealFiles(ctx context.Context) error {
 				return err
 			}
 			path := strings.TrimPrefix(entry.Name, directory)
-			if path == keychainWrapName {
+			if path == keychainWrapName || isNetworkLogPath(path) {
 				continue
 			}
 			resealed, err := self.resealFile(path)

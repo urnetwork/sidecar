@@ -627,6 +627,7 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
 			[]*HarnessPiBlock{NewHarnessPiTextBlock(result.text)}, result.details, result.isError, timestampMs)
 		shown.readResult = result.readResult
+		shown.entryId, shown.entryUntrusted = entry.Id(), result.untrusted
 		if meter != nil {
 			shown.object.set(harnessTurnMeterMember, meter)
 		}

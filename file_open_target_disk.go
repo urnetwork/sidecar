@@ -180,13 +180,6 @@ func (self *fileWorkspaceTarget) write(ctx context.Context, base *fileEditorVers
 		}
 		return workspace.saveContainerFile(base.path, data, expected, base.token == "")
 	}
-	used, err := workspace.Usage()
-	if err != nil {
-		return err
-	}
-	if used-int64(base.size)+int64(len(data)) > workspace.capByteCount {
-		return ErrHarnessWorkspaceFull
-	}
 	target := &fileDiskTarget{root: workspace.root, writeLock: &sync.Mutex{}, settings: self.settings, allowed: func(name string, create bool) bool {
 		return name == base.path && self.check(ctx, name) == nil
 	}}
@@ -194,7 +187,9 @@ func (self *fileWorkspaceTarget) write(ctx context.Context, base *fileEditorVers
 	if base.token != "" {
 		expected = base.link.Sha256
 	}
-	if err := target.save(ctx, base.path, expected, data); err != nil {
+	if err := workspace.replaceFile(base.path, int64(len(data)), func() error {
+		return target.save(ctx, base.path, expected, data)
+	}); err != nil {
 		return err
 	}
 	info, err := target.root.Lstat(filepath.FromSlash(base.path))
@@ -205,13 +200,15 @@ func (self *fileWorkspaceTarget) write(ctx context.Context, base *fileEditorVers
 	return nil
 }
 
-// Rescan just this path when the terminal's editor returns.
+// Rescan just this path when the terminal's editor returns. Whatever else
+// that program wrote is counted before the workspace's next write.
 func (self *fileWorkspaceTarget) external(ctx context.Context, base *fileEditorVersion, finished bool) (*fileEditorVersion, error) {
 	if err := self.check(ctx, base.path); err != nil {
 		return nil, err
 	}
 	workspace := self.agent.workspace
 	if finished {
+		workspace.wroteBehind()
 		if err := workspace.rescanNames(base.path); err != nil {
 			return nil, err
 		}

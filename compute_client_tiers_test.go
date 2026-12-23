@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -133,6 +134,51 @@ func TestComputePlanClientWire(t *testing.T) {
 	}
 }
 
+// A plan that another store bills stops no payment: the client sends the checkout, and api adds that plan's paid days to
+// the new one (§48.6). A purchase past a limit comes back with the most that can be bought now.
+func TestComputePlanBesideAnotherStoreAndTheMostThatWorks(t *testing.T) {
+	page := "https://" + testComputeCheckoutHost + "/plan"
+	answer := `{"url":"` + page + `","expire_time_ms":1795003600000}`
+	status := 200
+	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"POST /compute/checkout": func(request *http.Request, body []byte) (int, string) { return status, answer },
+	})
+	client, _, _ := newTestRecentComputeClient(t, transport)
+	checkout, err := client.Subscribe(t.Context(), "pro")
+	if err != nil || checkout.Url != page {
+		t.Fatalf("subscribe %v %v", checkout, err)
+	}
+	for _, market := range []string{"stripe", "app_store", "google_play"} {
+		network := NewId()
+		tiers := &ComputeTiers{
+			NetworkId: &network, NetworkPlan: "community", SalesOpen: true, MayBuy: true,
+			Plans:  []*ComputePlan{{Plan: "pro", Tier: "pro", MonthNanoUsd: 29_990_000_000}},
+			Period: &ComputePeriod{Tier: "mini", State: "active", Market: market, StartMs: 1, EndMs: 2},
+		}
+		if review := tiers.Review(ComputeTierPro); review == nil || review.Current != *tiers.Period || review.MonthNanoUsd != 29_990_000_000 {
+			t.Errorf("%s: no change to review: %+v", market, review)
+		}
+	}
+	status = 409
+	for _, test := range []struct {
+		body string
+		most int64
+		wait uint32
+	}{
+		{body: `{"code":"balance_cap","max_nano_usd":40000000000}`, most: 40_000_000_000},
+		{body: `{"code":"daily_limit","retry_after_ms":7000}`, wait: 7000},
+		{body: `{"code":"daily_limit","retry_after_ms":7000,"max_nano_usd":-5}`, wait: 7000},
+		{body: `{"code":"daily_limit","retry_after_ms":7000,"max_nano_usd":"all"}`, wait: 7000},
+	} {
+		answer = test.body
+		_, err := client.Subscribe(t.Context(), "pro")
+		var apiErr *SidecarApiError
+		if !errors.As(err, &apiErr) || apiErr.MaxNanoUsd != test.most || apiErr.RetryAfterMs != test.wait {
+			t.Errorf("%s: %+v", test.body, err)
+		}
+	}
+}
+
 // Cache writes are already part of all input. The count of longer writes
 // is a subset of writes. Lifetime totals can approach int64's limit.
 func TestComputePlanSpendCountsWritesOnce(t *testing.T) {
@@ -164,9 +210,14 @@ func TestComputeInvoiceRejectsUnreviewedFields(t *testing.T) {
 			t.Fatal("accepted extra invoice data")
 		}
 	}
-	for _, bad := range []string{`{"refusal":{"code":"spaced text"}}`, `{"refusal":{"code":"limit","refund_code":"private"}}`, `{"refusal":{"code":"limit","code":"other"}}`, `{"refusal":{"code":"limit","retry_after_ms":-1}}`, invoice + invoice} {
+	for _, bad := range []string{`{"refusal":{"code":"spaced text"}}`, `{"refusal":{"code":"limit","refund_code":"private"}}`, `{"refusal":{"code":"limit","code":"other"}}`, `{"refusal":{"code":"limit","retry_after_ms":-1}}`, `{"refusal":{"code":"limit","max_nano_usd":-1}}`, `{"refusal":{"code":"limit","max_nano_usd":"1"}}`, invoice + invoice} {
 		if result, err := ReadComputeInvoice([]byte(bad), "btc", 2); result != nil || err == nil {
 			t.Fatal("accepted a malformed reply")
 		}
+	}
+	_, err := ReadComputeInvoice([]byte(`{"refusal":{"code":"daily_limit","retry_after_ms":5,"max_nano_usd":40000000000}}`), "btc", 2)
+	var apiErr *SidecarApiError
+	if !errors.As(err, &apiErr) || apiErr.Code != "daily_limit" || apiErr.RetryAfterMs != 5 || apiErr.MaxNanoUsd != 40_000_000_000 {
+		t.Fatalf("lost the most that works now: %v", err)
 	}
 }

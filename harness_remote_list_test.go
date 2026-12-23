@@ -142,17 +142,10 @@ func TestRemoteHarnessDevicesRequireFreshKeyAfterCascade(t *testing.T) {
 	}
 }
 
-// Duplicate names take config's normal suffixes. Ids and order survive loss of the cached names.
-func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
-	core, net := newTestRemoteHarnessRoster(t)
-	first := net.admitRemoteHarnessDevice("first desktop")
-	second := net.admitRemoteHarnessDevice("second desktop")
-	net.registerRemoteHarnessKey(second, "second desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
-	net.registerRemoteHarnessKey(first, "first desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
-	names := &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
-		{SidecarId: second.sidecarId.Bytes(), Name: "desk"},
-		{SidecarId: first.sidecarId.Bytes(), Name: "desk"},
-	}}
+// Posts a base whose head carries the names, and has the client hold that head. Answers the held one.
+func (self *testEnclaveNet) holdConfigNames(client *ConfigClient, names *protocol.ConfigNameTable) *configClientLocalHead {
+	self.t.Helper()
+	t, net := self.t, self
 	settings := &protocol.ServiceSettings{AuthFeatures: uint32(AuthFeatureEnclaves)}
 	head, err := NewConfigHead(map[string][]byte{
 		ConfigHeadGenesisPath:         net.signedGenesis,
@@ -183,8 +176,24 @@ func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
 	if verdict := net.push(entry); !verdict.Accepted() {
 		t.Fatal(verdict.Refusal)
 	}
+	held := &configClientLocalHead{version: version, chain: digest, head: head}
+	client.localHead.Store(held)
+	return held
+}
+
+// Duplicate names take config's normal suffixes. Ids and order survive loss of the cached names.
+func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
+	core, net := newTestRemoteHarnessRoster(t)
+	first := net.admitRemoteHarnessDevice("first desktop")
+	second := net.admitRemoteHarnessDevice("second desktop")
+	net.registerRemoteHarnessKey(second, "second desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	net.registerRemoteHarnessKey(first, "first desktop key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	names := &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: second.sidecarId.Bytes(), Name: "desk"},
+		{SidecarId: first.sidecarId.Bytes(), Name: "desk"},
+	}}
 	client := core.MemberReplica().Config()
-	client.localHead.Store(&configClientLocalHead{version: version, chain: digest, head: head})
+	held := net.holdConfigNames(client, names)
 	want := []remoteHarnessDevice{
 		{Id: "device:" + first.sidecarId.String(), Name: "desk", Kind: "device", State: "unknown"},
 		{Id: "device:" + second.sidecarId.String(), Name: "desk-2", Kind: "device", State: "unknown"},
@@ -195,8 +204,9 @@ func TestRemoteHarnessDevicesKeepDistinctIdsForDuplicateNames(t *testing.T) {
 	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || !slices.Equal(rows, want) {
 		t.Fatalf("named devices = %+v, %v, want %+v", rows, err, want)
 	}
-	digest[0] ^= 1
-	client.localHead.Store(&configClientLocalHead{version: version, chain: digest, head: head})
+	other := *held
+	other.chain[0] ^= 1
+	client.localHead.Store(&other)
 	want[0].Name, want[1].Name = "", ""
 	if rows, err := core.remoteHarnessDevices(t.Context(), net.member); err != nil || !slices.Equal(rows, want) {
 		t.Fatalf("unverified names = %+v, %v, want %+v", rows, err, want)

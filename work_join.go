@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Identical work in flight, done once (DESIGN-THIRD-PASS §53.4; R-MANY-2, R-MANY-3): WorkJoin, by key.
 //
 //	first   the first caller of a key starts its work, on a goroutine of its own
