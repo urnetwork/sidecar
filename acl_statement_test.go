@@ -1207,7 +1207,7 @@ func TestAclStatementNeedsTeamTier(t *testing.T) {
 	}{
 		{name: "the directory", signed: create(protocol.RepoKind_REPO_KIND_DIRECTORY), team: true},
 		{name: "a general repo", signed: create(protocol.RepoKind_REPO_KIND_GENERAL)},
-		{name: "the team record", signed: create(protocol.RepoKind_REPO_KIND_TEAM_RECORD)},
+		{name: "the team record", signed: create(protocol.RepoKind_REPO_KIND_TEAM_RECORD), team: true},
 		{name: "another type", signed: net.sign(net.owner, bridge.SignedType_SIGNED_MEMBER_ADMIT, net.memberAdmitStatement("tier"))},
 		{name: "no Signed", signed: []byte{0x0A, 0xFF}},
 	}

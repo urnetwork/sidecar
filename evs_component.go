@@ -175,6 +175,10 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go self.client.runQueue(env.Ctx)
 	// this device's file erasures cut off part way (evs_file_erase_journal.go)
 	go self.client.runFileErasures(env.Ctx)
+	// a Team's directory and team record, which its first Owner device files (team_repos.go)
+	if runTeamRepos := self.client.args.runTeamRepos; runTeamRepos != nil {
+		go runTeamRepos(env.Ctx, self.client)
+	}
 	// a reconnect: the owned refs' queues held for want of an enrolled client build on this generation (DESIGN-DETAILS
 	// 8.2.8's offline row; evs_local_receive.go)
 	localTier := func() interface{ reconnected() } {
@@ -334,7 +338,8 @@ func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
 // Files the statements of one act a person confirmed, as a daemon's command does for `ur mount add` and `ur evs
 // delete`: each signed at the installed authority and followed to before it answers. check is the presence prompt an
 // act takes where the verified policy asks for one. A daemon's EvsClient holds no poster of its own, so nothing its
-// components do unasked files a statement, but the RepoCreate of an agent's registration (fileAgentRepo).
+// components do unasked files a statement, but the RepoCreate of an agent's registration (fileAgentRepo) and those of a
+// Team's directory and team record (fileTeamRepoCreate).
 func (self *Sidecar) ConfirmedStatements(check SidecarPresenceCheck) EvsFileStatementFunction {
 	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		return self.fileConfirmedStatement(ctx, self.followedConfigClient(), check, kind, body)
@@ -355,6 +360,21 @@ func (self *Sidecar) fileAgentRepo(ctx context.Context, kind bridge.SignedType, 
 	return self.fileStatement(ctx, self.followedConfigClient(), SidecarActUnconfirmed, nil, kind, body)
 }
 
+// Files the RepoCreate of a Team's directory or team record, as §7.5 has a config writer's device do with nobody asked: an
+// act that takes no other statement and answers no presence check.
+func (self *Sidecar) fileTeamRepoCreate(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+	client := self.followedConfigClient()
+	if client == nil {
+		return ErrEvsNoConfig
+	}
+	act, err := self.newAct(SidecarActUnconfirmed)
+	if err != nil {
+		return err
+	}
+	act.teamRepo = true
+	return runStatementAct(ctx, client, act, nil, kind, body)
+}
+
 // Files one statement as an act its person confirms, and waits until client has read the config that holds it.
 func (self *Sidecar) fileConfirmedStatement(ctx context.Context, client *ConfigClient, check SidecarPresenceCheck, kind bridge.SignedType, body proto.Message) error {
 	return self.fileStatement(ctx, client, SidecarActConfirmed, check, kind, body)
@@ -369,6 +389,11 @@ func (self *Sidecar) fileStatement(ctx context.Context, client *ConfigClient, or
 	if err != nil {
 		return err
 	}
+	return runStatementAct(ctx, client, act, check, kind, body)
+}
+
+// Runs act over the one statement, and waits until client has read the config that holds it.
+func runStatementAct(ctx context.Context, client *ConfigClient, act *sidecarAct, check SidecarPresenceCheck, kind bridge.SignedType, body proto.Message) error {
 	if err := act.Add(kind, body); err != nil {
 		return err
 	}
@@ -391,6 +416,7 @@ func (self *Sidecar) fileStatement(ctx context.Context, client *ConfigClient, or
 // ahead of it, and its count joins the storage status.
 func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.fileAgentRepo = self.fileAgentRepo
+	args.runTeamRepos = self.runTeamRepos
 	args.PrivateCreate = self.readyPrivateRepo
 	args.QueueChanged = self.StorageChanged
 	args.QueueFirst = self.postQueuedRevocations
