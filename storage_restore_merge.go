@@ -215,6 +215,9 @@ func (self *Sidecar) recoverImported(ctx context.Context, identity *SidecarIdent
 	}
 	if err == nil {
 		result.Waiting = importedWaiting
+	} else {
+		// the app tells the person to try again and no more
+		self.log.Infof("[storage]the words did not open the imported store: %s", err)
 	}
 	return result, true, err
 }
@@ -228,10 +231,14 @@ func (self *Sidecar) openImported(ctx context.Context, identity *SidecarIdentity
 	repos, err := func() ([]*SidecarMigrationRepo, error) {
 		clients, err := self.openStorageMigrationStoreWith(ctx, *source, true, recovery)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("the imported store's clients: %w", err)
 		}
 		defer clients.Close()
-		return self.administerImported(ctx, clients, identity.SidecarId)
+		repos, err := self.administerImported(ctx, clients, identity.SidecarId)
+		if err != nil {
+			return nil, fmt.Errorf("the imported store's repos: %w", err)
+		}
+		return repos, nil
 	}()
 	if err != nil {
 		return err
@@ -251,7 +258,7 @@ func (self *Sidecar) openImported(ctx context.Context, identity *SidecarIdentity
 		SourceExportMillis: restored.ExportTimeMs, Count: true, LeaveEmptyVaults: true,
 	}, false)
 	if err != nil {
-		return err
+		return fmt.Errorf("the imported store's move: %w", err)
 	}
 	if migration == nil {
 		return errStorageRestoreEmpty
