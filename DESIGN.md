@@ -14282,7 +14282,10 @@ cut       POST /evs/v1/repos/<id>/move (admin, source) {migration_id, to: moving
           route's 409 MOVED names (QD-1714)
 store     on a local store only, for an Owner's consented device: GET /evs/v1/store/objects?after=<key>, a page of up
           to 1,000 of the store's object keys with their sizes and SHA-256, and GET /evs/v1/store/object/<key>, one
-          object's bytes as stored, by which a device whose store another holds exports it (11.13.1's export);
+          object's bytes as stored, by which a device whose store another holds exports it (11.13.1's export).
+          That device is one whose signature counts as the Owner's (16.6's config_signer), so no read_only device,
+          paired device or agents' enclave, and it signs no export unless the snapshot's log holds the newest
+          position it had verified before it asked;
           ?snapshot=new on the list has the holder take one consistent snapshot for that device and name it in
           Evs-Store-Snapshot, with the time it was taken in Evs-Store-Snapshot-Time, and every later page and
           object read names it, ?snapshot=<id>. A store keeps one snapshot at a time, its holder's own export's
