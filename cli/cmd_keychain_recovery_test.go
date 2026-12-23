@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"strings"
 	"testing"
 
@@ -25,13 +26,41 @@ type testUrRecoveryTarget struct {
 	// What the rotation answers beside the new binding's name: the binding it replaced, and a post still going.
 	previousKeySha256 []byte
 	pending           bool
+	// D-CORE-25's offer
+	offer bool
 }
 
-func (self *testUrRecoveryTarget) recoveryAnchor() (sidecar.Id, []byte, error) {
+// The daemon's own methods over a target.
+func testUrRecoveryMethods(target sidecar.DaemonRecoveryTarget) []*sidecar.DaemonMethod {
+	return sidecar.DaemonRecoveryMethods(&sidecar.DaemonRecoveryArgs{Target: target})
+}
+
+func (self *testUrRecoveryTarget) recoveryMethods() []*sidecar.DaemonMethod {
+	return testUrRecoveryMethods(self)
+}
+
+func (self *testUrRecoveryTarget) Enrollment() sidecar.SidecarEnrollment {
+	return sidecar.SidecarEnrollment{}
+}
+
+func (self *testUrRecoveryTarget) RecoveryAnchor() (sidecar.Id, []byte, error) {
 	return self.networkId, self.genesisSha256, nil
 }
 
-func (self *testUrRecoveryTarget) bindRecovery(ctx context.Context, binding *sidecar.RecoveryBinding, compromise bool) (*sidecar.RecoveryRotation, error) {
+func (self *testUrRecoveryTarget) IslandRecoveryBindOffer() (bool, error) {
+	return self.offer, nil
+}
+
+func (self *testUrRecoveryTarget) RecoverWithCode(ctx context.Context, code *sidecar.RecoveryCode, origin sidecar.SidecarActOrigin) (*sidecar.SidecarRecovery, error) {
+	code.Erase()
+	return nil, errors.New("no recovery in this test")
+}
+
+func (self *testUrRecoveryTarget) BindRecovery(ctx context.Context, binding *sidecar.RecoveryBinding, compromise bool, origin sidecar.SidecarActOrigin,
+	check sidecar.SidecarPresenceCheck) (*sidecar.RecoveryRotation, error) {
+	if origin != sidecar.SidecarActConfirmed {
+		return nil, sidecar.ErrSidecarActMode
+	}
 	self.bindings = append(self.bindings, binding)
 	self.compromises = append(self.compromises, compromise)
 	return &sidecar.RecoveryRotation{
@@ -153,16 +182,16 @@ func TestKeychainRecoveryRotateSaysWhenItReplacesNoCode(t *testing.T) {
 
 // keychain.recovery_bind is a Confirm method: only a confirmed control call runs it, never MCP or an unconfirmed call.
 func TestKeychainRecoveryBindIsConfirmOnly(t *testing.T) {
-	methods := urKeychainRecoveryMethods(&testUrRecoveryTarget{})
+	methods := urRecoveryMethods(&testUrRecoveryTarget{})
 	for _, method := range methods {
-		if method.Name == urMethodKeychainRecoveryBind && !method.Confirm {
+		if method.Name == sidecar.DaemonMethodRecoveryBind && !method.Confirm {
 			t.Error("keychain.recovery_bind runs unconfirmed")
 		}
 	}
-	if len(methods) != 2 {
+	if len(methods) != 3 {
 		t.Errorf("%d methods", len(methods))
 	}
-	if methods := urKeychainRecoveryMethods(&testUrDaemonTarget{}); len(methods) != 0 {
+	if methods := urRecoveryMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no Sidecar serves the recovery methods")
 	}
 }

@@ -14,22 +14,10 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// A recovery target that answers D-CORE-25's offer.
-type testUrIslandRecoveryTarget struct {
-	testUrRecoveryTarget
-	offer bool
-}
-
-func (self *testUrIslandRecoveryTarget) islandRecoveryBindOffer() (bool, error) {
-	return self.offer, nil
-}
-
-func newTestIslandRecoveryTarget(offer bool) *testUrIslandRecoveryTarget {
+// A recovery target of an island's first device, which offers its member's existing code or not.
+func newTestIslandRecoveryTarget(offer bool) *testUrRecoveryTarget {
 	genesisSha256 := sha256.Sum256([]byte("an island's synthetic Signed Genesis"))
-	return &testUrIslandRecoveryTarget{
-		testUrRecoveryTarget: testUrRecoveryTarget{networkId: sidecar.NewId(), genesisSha256: genesisSha256[:]},
-		offer:                offer,
-	}
+	return &testUrRecoveryTarget{networkId: sidecar.NewId(), genesisSha256: genesisSha256[:], offer: offer}
 }
 
 // Fixed synthetic input keeps the words checked for leaks distinct from the status text.
@@ -51,7 +39,7 @@ func testRecoveryBindCode(t *testing.T) (string, []byte, []byte) {
 	return strings.Join(words, " "), keys.SigningPublicKey(), keys.XwingPublicKey()
 }
 
-func checkTestRecoveryBinding(t *testing.T, target *testUrIslandRecoveryTarget, signingPublicKey []byte, xwingPublicKey []byte) {
+func checkTestRecoveryBinding(t *testing.T, target *testUrRecoveryTarget, signingPublicKey []byte, xwingPublicKey []byte) {
 	t.Helper()
 	if len(target.bindings) != 1 {
 		t.Fatalf("%d bindings", len(target.bindings))
