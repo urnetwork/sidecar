@@ -887,6 +887,9 @@ type MemberDevice struct {
 	ReadOnly bool
 	// A quick burner.
 	Ephemeral bool
+	// It can answer this member's approvals (§16.6's approval-capable device): consented, neither ReadOnly nor
+	// Ephemeral, and standing. False while this sidecar can't tell.
+	CanApprove bool
 	// live, pending (suspended while its revocation awaits cosigns), parked, stale (§10.9 removed its
 	// leaf as stale from every group this device is a leaf of that seated it, at least one) or
 	// revoked.
