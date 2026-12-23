@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -183,5 +184,35 @@ func TestStorageMigrationStorePreservesSelectedSigningKeyLookup(t *testing.T) {
 	}
 	if _, err := wrapped.ReadConfigProjection(t.Context(), 0); err != nil {
 		t.Fatalf("the selected log's Genesis: %v", err)
+	}
+}
+
+// Every client a move reads or fills a store with takes format 2 by its settings, and not only where the device's own
+// client does, so a repo that holds a versionless file moves whatever that client is doing; settings that hold it to
+// format 1 still do.
+func TestStorageMigrationClientReadsFormat2ByItself(t *testing.T) {
+	device := newStorageCurrentRemoteTestDevice(t, newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler()), nil)
+	device.sidecarApi = newTestSidecarApi(t, answerWith(http.StatusServiceUnavailable, `{}`))
+	for _, maxFormat := range []int{1, 2} {
+		current := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+		args := *current.args
+		settings := *args.Settings
+		settings.MaxFormat = maxFormat
+		args.Settings = &settings
+		held, err := NewEvsClient(&args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held.format2Reader() != nil {
+			t.Fatal("the device's own client reads format 2 before its composition says so")
+		}
+		device.leg = &sidecarConnectLeg{sidecar: device, components: []SidecarComponent{NewEvsComponent(held)}}
+		moving, err := device.storageMigrationClient(t.Context(), StorageStoreRef{Mode: StorageModeHosted})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reads := moving.format2Reader() != nil; reads != (maxFormat == 2) {
+			t.Errorf("a move's client of settings for format %d reads format 2: %t", maxFormat, reads)
+		}
 	}
 }

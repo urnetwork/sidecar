@@ -212,6 +212,18 @@ func (self *Sidecar) openStorageMigrationStoreWith(ctx context.Context, ref Stor
 	return opened, nil
 }
 
+// The evs client of a store a move reads or fills. It reads format 2 wherever its settings allow it, and not only while
+// the device's own client is there to say so: that one is away while the device changes its store or cannot reach it,
+// and a move begun then would refuse each repo that holds a versionless file and end as failed.
+func newStorageMigrationEvsClient(args *EvsClientArgs) (*EvsClient, error) {
+	client, err := NewEvsClient(args)
+	if err != nil {
+		return nil, err
+	}
+	client.EnableFormat2Reader()
+	return client, nil
+}
+
 // Initializes the selected endpoint's EVS and key clients, then follows its own authorization log.
 func (self *Sidecar) openStorageMigrationClients(
 	ctx context.Context,
@@ -284,12 +296,9 @@ func (self *Sidecar) openStorageMigrationClients(
 			return err
 		},
 	}
-	evs, err := NewEvsClient(evsArgs)
+	evs, err := newStorageMigrationEvsClient(evsArgs)
 	if err != nil {
 		return nil, err
-	}
-	if current := self.EvsClient(); current != nil && current.format2Reader() != nil {
-		evs.EnableFormat2Reader()
 	}
 	heads, err := NewEvsConfigHeadReader(&EvsConfigHeadReaderArgs{Repo: evs.Repo(configRepoId)})
 	if err != nil {
