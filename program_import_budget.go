@@ -85,6 +85,11 @@ func (self *ProgramImportCharges) admits(budget *ProgramImportBudget) bool {
 		self.HeldNanoUsd < budget.LimitNanoUsd-budget.SpentNanoUsd
 }
 
+// Whether the month's charges came to the limit. What a call under way holds is not charged yet, so it stops nothing.
+func (self *ProgramImportBudget) reached() bool {
+	return self.LimitNanoUsd <= self.SpentNanoUsd
+}
+
 // Replacements may change the incarnation or enclave, never the bill's
 // identity. Scope a session to the first authenticated read of its install.
 type programImportSubject struct {

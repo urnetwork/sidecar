@@ -296,6 +296,43 @@ func TestComputeStoreReportKeepsOnePlanAndPrefersPlayOverTheAppStore(t *testing.
 	}
 }
 
+// A Stripe plan set to end at its period's end reads as off from then on, as a store's does, and as on again once it is
+// kept after all. In its billing retry it still renews, and another subscription's tier, or a store's of the same
+// name, says nothing of it (§9.12).
+func TestComputeAutoRenewIsOffOnceAStripePlanEnds(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	networkId := sidecar.NewId()
+	credits, subscriptionId := int64(15), "sub_synthetic_plan"
+	plan := func(enabled bool) *model.ComputeAutoRenew {
+		return &model.ComputeAutoRenew{
+			NetworkId: networkId, Mode: model.ComputeAutoRenewModeMonthly, Enabled: enabled, Market: model.ComputeMarketStripe,
+			MonthlyCredits: &credits, StripeSubscriptionId: &subscriptionId,
+		}
+	}
+	tier := func(market model.ComputeMarket, ref string, state model.ComputeTierState) *model.ComputeTier {
+		return &model.ComputeTier{NetworkId: networkId, Market: market, MarketRef: ref, State: state}
+	}
+	stripe := model.ComputeMarketStripe
+	for name, c := range map[string]struct {
+		monthly *model.ComputeAutoRenew
+		tier    *model.ComputeTier
+		want    bool
+	}{
+		"renewing":                              {plan(true), tier(stripe, subscriptionId, model.ComputeTierStateActive), true},
+		"in its billing retry":                  {plan(true), tier(stripe, subscriptionId, model.ComputeTierStateRetry), true},
+		"not yet paid, so no tier":              {plan(true), nil, true},
+		"set to end":                            {plan(true), tier(stripe, subscriptionId, model.ComputeTierStateEnding), false},
+		"another subscription set to end":       {plan(true), tier(stripe, "sub_synthetic_other", model.ComputeTierStateEnding), true},
+		"a store's plan of the name set to end": {plan(true), tier(model.ComputeMarketAppStore, subscriptionId, model.ComputeTierStateEnding), true},
+		"ended":                                 {plan(false), tier(stripe, subscriptionId, model.ComputeTierStateEnded), false},
+	} {
+		state := computeAutoRenewStateOf(settings, nil, c.monthly, c.tier, time.Now()).Monthly
+		if state.On != c.want || state.Credits != credits || state.Market != stripe {
+			t.Errorf("%s: %+v, want on %t with its %d credits on Stripe", name, state, c.want, credits)
+		}
+	}
+}
+
 // With no Stripe for auto-renew registered, a tier's checkout refuses before anything is read.
 func TestComputeTierCheckoutRefusesWithoutStripe(t *testing.T) {
 	if ComputeRegisteredStripeRenew() != nil {

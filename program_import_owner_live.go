@@ -617,23 +617,32 @@ func (self *programImportOwner) stopImportWhile(ctx context.Context, b programIm
 // No paid operation may borrow a related program's budget or use a
 // reservation left over from a different run.
 func (self *programImportOwner) checkImportPayment(ctx context.Context, receipt *ProgramImportProgress) error {
-	id, err := ParseId(receipt.Reference.Enclave)
-	snapshot, ok := agentxSha256(receipt.Reference.Snapshot)
-	if err != nil || !ok {
-		return ErrProgramImportChanged
-	}
-	charges, err := self.ImportCharges(ctx, id, snapshot)
+	charges, budget, err := self.importBudget(ctx, receipt)
 	if err != nil {
 		return err
-	}
-	budget, err := charges.budget(self.importClock().Now(), id, snapshot, receipt.Reference.Fields.BudgetMonth)
-	if err != nil || charges.ProgramId != receipt.programId || charges.BillingAgentId != receipt.billingAgentId {
-		return ErrProgramImportChanged
 	}
 	if !charges.admits(budget) {
 		return ErrProgramImportBudget
 	}
 	return ctx.Err()
+}
+
+// What an import was charged this month and the budget that is under.
+func (self *programImportOwner) importBudget(ctx context.Context, receipt *ProgramImportProgress) (*ProgramImportCharges, *ProgramImportBudget, error) {
+	id, err := ParseId(receipt.Reference.Enclave)
+	snapshot, ok := agentxSha256(receipt.Reference.Snapshot)
+	if err != nil || !ok {
+		return nil, nil, ErrProgramImportChanged
+	}
+	charges, err := self.ImportCharges(ctx, id, snapshot)
+	if err != nil {
+		return nil, nil, err
+	}
+	budget, err := charges.budget(self.importClock().Now(), id, snapshot, receipt.Reference.Fields.BudgetMonth)
+	if err != nil || charges.ProgramId != receipt.programId || charges.BillingAgentId != receipt.billingAgentId {
+		return nil, nil, ErrProgramImportChanged
+	}
+	return charges, budget, nil
 }
 
 // A retry is a personal start for this exact reconciled failure. Recheck
