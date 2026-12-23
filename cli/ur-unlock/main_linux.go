@@ -1,0 +1,278 @@
+// ur-unlock: the one part of URnetwork's desktop packages for Linux that ur needs root for (§15.8; owner decision
+// 1102). polkit shows a text of the asker's in its password prompt only for root, so ur, which runs as the person,
+// cannot say there which saved login it wants to show. This program asks polkit for it and answers yes, no, or why
+// nobody was asked. It never sees a password: the desktop's own dialog takes it and polkit checks it.
+//
+//	the ask      Ask(field, site, account) on the system bus, field being password, code or notes. The caller is who
+//	             the bus says it is, never who the message says, and polkit asks that caller's own user for that
+//	             user's own password (auth_self, kept for no later ask)
+//	the text     site and account alone, cleaned and cut (clean): the words around them are the policy file's
+//	an end       a caller that leaves the bus takes its prompt with it, which polkit sees to, and AskTimeout ends any
+//	one each     a user has one prompt open here at a time, so no program of one user keeps another's from opening
+//	nothing else no option, no file, no state that outlives an ask, no log. The bus starts it, and it ends IdleTimeout
+//	             after its last ask
+//
+// It runs as ur-unlock.service, which takes every capability and everything it does not need from it.
+
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/godbus/dbus/v5"
+)
+
+const (
+	// The system bus where polkitd and every desktop have it, whatever the environment says.
+	systemBusAddress = "unix:path=/run/dbus/system_bus_socket"
+
+	// The bus name, which the bus lets root alone own, its one object and its interface.
+	unlockName = "network.ur.Unlock1"
+	unlockPath = "/network/ur/Unlock1"
+
+	// How long a prompt stands, longer than ur's own wait for one, and how long the program stays with nothing to do.
+	askTimeout  = 3 * time.Minute
+	idleTimeout = 20 * time.Second
+
+	// The most characters of a site or an account that a prompt shows.
+	textMaxCount = 80
+
+	polkitName      = "org.freedesktop.PolicyKit1"
+	polkitPath      = "/org/freedesktop/PolicyKit1/Authority"
+	polkitInterface = "org.freedesktop.PolicyKit1.Authority"
+	// AllowUserInteraction of CheckAuthorization's flags.
+	polkitAsk uint32 = 1
+)
+
+// What Ask answers.
+const (
+	// The person gave their password, just now and for this ask.
+	answerYes = "yes"
+	answerNo  = "no"
+	// Nothing in the person's session shows polkit's prompts.
+	answerNoAgent = "no_agent"
+	// This system's rules allow it without asking the person, which proves nothing.
+	answerNeverAsks = "never_asks"
+	// A prompt of this user's is open.
+	answerBusy = "busy"
+	// polkit is not there, or failed.
+	answerFailed = "failed"
+)
+
+// The fields, each with its action in network.ur.unlock.policy, whose message has the words.
+var actions = map[string]string{
+	"password": "network.ur.unlock.password",
+	"code":     "network.ur.unlock.code",
+	"notes":    "network.ur.unlock.notes",
+}
+
+// polkit's answer (CheckAuthorization).
+type polkitResult struct {
+	IsAuthorized bool
+	IsChallenge  bool
+	Details      map[string]string
+}
+
+// The object on the bus.
+type unlocker struct {
+	// CheckAuthorization for the caller of that bus name, with flags; the prompt goes when ctx ends.
+	check func(ctx context.Context, caller string, action string, details map[string]string, flags uint32) (*polkitResult, error)
+	// The user of a bus name, as the bus says.
+	user func(caller string) (uint32, error)
+
+	stateLock sync.Mutex
+	// the users with a prompt open
+	open map[uint32]bool
+	// gets a value at each ask's end
+	ended chan struct{}
+}
+
+// Asks the caller's user for their password to show field of the login site and account name.
+func (self *unlocker) Ask(field string, site string, account string, caller dbus.Sender) (string, *dbus.Error) {
+	action, ok := actions[field]
+	if !ok {
+		return answerFailed, nil
+	}
+	user, err := self.user(string(caller))
+	if err != nil {
+		return answerFailed, nil
+	}
+	if !self.begin(user) {
+		return answerBusy, nil
+	}
+	defer self.end(user)
+	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
+	defer cancel()
+	// a yes before anyone was asked is not the person's
+	result, err := self.check(ctx, string(caller), action, nil, 0)
+	switch {
+	case err != nil:
+		return answerFailed, nil
+	case result.IsAuthorized:
+		return answerNeverAsks, nil
+	case !result.IsChallenge:
+		return answerNo, nil
+	}
+	result, err = self.check(ctx, string(caller), action, map[string]string{"login": login(site, account)}, polkitAsk)
+	switch {
+	case err != nil:
+		return answerFailed, nil
+	case result.IsAuthorized:
+		return answerYes, nil
+	case result.IsChallenge:
+		return answerNoAgent, nil
+	}
+	return answerNo, nil
+}
+
+// Takes user's one prompt, false when it is taken.
+func (self *unlocker) begin(user uint32) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.open[user] {
+		return false
+	}
+	self.open[user] = true
+	return true
+}
+
+// Gives user's prompt back.
+func (self *unlocker) end(user uint32) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.open, user)
+	select {
+	case self.ended <- struct{}{}:
+	default:
+	}
+}
+
+// Whether no prompt is open.
+func (self *unlocker) idle() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return len(self.open) == 0
+}
+
+// The login as the prompt names it: "shop.example (ada)", or the one of the two there is.
+func login(site string, account string) string {
+	site, account = clean(site), clean(account)
+	switch {
+	case site != "" && account != "":
+		return site + " (" + account + ")"
+	case site != "":
+		return site
+	case account != "":
+		return account
+	}
+	return "?"
+}
+
+// text on one line of at most textMaxCount characters. A character that shows nothing, ends the line, turns the
+// direction of the text around it or is markup to a dialog that reads any is shown as "?", so none goes unseen.
+func clean(text string) string {
+	out := &strings.Builder{}
+	count := 0
+	for _, r := range text {
+		if count == textMaxCount {
+			return strings.TrimSpace(out.String()) + "…"
+		}
+		count += 1
+		switch {
+		case r == ' ':
+		case r == unicode.ReplacementChar, !unicode.IsPrint(r), strings.ContainsRune("<>&$", r):
+			r = '?'
+		}
+		out.WriteRune(r)
+	}
+	return strings.TrimSpace(out.String())
+}
+
+// polkit's CheckAuthorization over conn.
+func polkitCheck(conn *dbus.Conn) func(ctx context.Context, caller string, action string, details map[string]string, flags uint32) (*polkitResult, error) {
+	type subject struct {
+		Kind    string
+		Details map[string]dbus.Variant
+	}
+	var count uint64
+	countLock := sync.Mutex{}
+	polkit := conn.Object(polkitName, polkitPath)
+	return func(ctx context.Context, caller string, action string, details map[string]string, flags uint32) (*polkitResult, error) {
+		countLock.Lock()
+		count += 1
+		id := fmt.Sprint(count)
+		countLock.Unlock()
+		if details == nil {
+			details = map[string]string{}
+		}
+		result := &polkitResult{}
+		err := polkit.CallWithContext(ctx, polkitInterface+".CheckAuthorization", 0,
+			subject{Kind: "system-bus-name", Details: map[string]dbus.Variant{"name": dbus.MakeVariant(caller)}},
+			action, details, flags, id).Store(result)
+		if ctx.Err() != nil {
+			polkit.Call(polkitInterface+".CancelCheckAuthorization", 0, id)
+		}
+		return result, err
+	}
+}
+
+// Serves until idleTimeout has passed with nothing asked.
+func run() error {
+	conn, err := dbus.Connect(systemBusAddress)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	self := &unlocker{
+		check: polkitCheck(conn),
+		user: func(caller string) (uint32, error) {
+			var user uint32
+			err := conn.BusObject().Call("org.freedesktop.DBus.GetConnectionUnixUser", 0, caller).Store(&user)
+			return user, err
+		},
+		open:  map[uint32]bool{},
+		ended: make(chan struct{}, 1),
+	}
+	if err := conn.Export(self, unlockPath, unlockName); err != nil {
+		return err
+	}
+	reply, err := conn.RequestName(unlockName, dbus.NameFlagDoNotQueue)
+	if err != nil {
+		return err
+	}
+	if reply != dbus.RequestNameReplyPrimaryOwner {
+		return fmt.Errorf("%s is taken", unlockName)
+	}
+	for {
+		select {
+		case <-self.ended:
+			continue
+		case <-conn.Context().Done():
+			return conn.Context().Err()
+		case <-time.After(idleTimeout):
+		}
+		if self.idle() {
+			break
+		}
+	}
+	// an ask that came before the name was given up is answered still
+	if _, err := conn.ReleaseName(unlockName); err != nil {
+		return err
+	}
+	for time.Sleep(time.Second); !self.idle(); time.Sleep(time.Second) {
+	}
+	return nil
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "ur-unlock:", err)
+		os.Exit(1)
+	}
+}

@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<!--
+  What ur-unlock asks polkit for before ur shows one secret of one saved login (main_linux.go; owner decision 1102).
+  Installed to /usr/share/polkit-1/actions/network.ur.unlock.policy, 0644 root:root.
+
+  auth_self and never auth_self_keep, whatever the session: each showing asks the person for their own password again.
+  A site that answers yes here without asking gets no secret shown: ur-unlock takes such a yes for nobody's.
+
+  $(login) is the site and the account, which ur-unlock cleans. The rest of the message is this file's.
+-->
+<policyconfig>
+  <vendor>URnetwork</vendor>
+  <vendor_url>https://ur.io</vendor_url>
+  <icon_name>urnetwork</icon_name>
+
+  <action id="network.ur.unlock.password">
+    <description>Show a saved password</description>
+    <message>URnetwork was asked to show the password for $(login). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.code">
+    <description>Show a one-time code</description>
+    <message>URnetwork was asked to show the one-time code for $(login). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+
+  <action id="network.ur.unlock.notes">
+    <description>Show a login's notes</description>
+    <message>URnetwork was asked to show the notes, which hold old passwords, for $(login). Unlock only if you asked for this just now.</message>
+    <defaults>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>
