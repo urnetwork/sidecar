@@ -56,6 +56,9 @@ var testCloudEnvironmentReaders = []string{
 	"daemon_socket_unix.go",
 	// the enclave's seccomp shim, which passes its whole environment on to the program it execs, reading no variable
 	"enclave_container_linux.go",
+	// ur jj setup, which passes its whole environment on to the person's jj and compares its PATH, reading no other
+	// variable. testCloudJjInheritors holds who may leave it to do so.
+	"evs_local_jj.go",
 	"identity_host_stores.go",
 	// the ur-engine helper's main, which reads what to confine itself to, three directories, and passes its whole
 	// environment on to its exec into the confined image (INFER-M11-05)
@@ -65,6 +68,10 @@ var testCloudEnvironmentReaders = []string{
 	"plan_google_process_unix.go",
 	"state_dir.go",
 }
+
+// The files that may open the person's jj without giving it an environment, so that it inherits this process's: the ur
+// command alone. The daemon and the harnesses it starts name the environment, or a key in theirs would reach jj.
+var testCloudJjInheritors = []string{"cli/cmd_jj.go"}
 
 // A directory the release puts a tagged module in, such as v2026 (§4.9).
 var testCloudVersionDirectoryPattern = regexp.MustCompile(`^v[0-9]+$`)
@@ -196,6 +203,81 @@ func testCloudReviewedRead(file string, parsed *ast.File) bool {
 	return len(reads) == 1 && reads[0] == allowed
 }
 
+// Whether a file opens jj without giving it an environment. Only a call with its arguments written out in place, an
+// Environment among them that is not nil, gives one; any other use of OpenEvsJj counts as none.
+func testCloudJjInherits(parsed *ast.File) bool {
+	const open = "OpenEvsJj"
+	given := map[*ast.Ident]bool{}
+	inherits := false
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		switch item := node.(type) {
+		case *ast.FuncDecl:
+			given[item.Name] = true
+		case *ast.CallExpr:
+			var name *ast.Ident
+			switch fun := item.Fun.(type) {
+			case *ast.Ident:
+				name = fun
+			case *ast.SelectorExpr:
+				name = fun.Sel
+			}
+			if name == nil || name.Name != open || len(item.Args) != 2 {
+				return true
+			}
+			address, ok := item.Args[1].(*ast.UnaryExpr)
+			if !ok || address.Op != token.AND {
+				return true
+			}
+			args, ok := address.X.(*ast.CompositeLit)
+			if !ok {
+				return true
+			}
+			for _, element := range args.Elts {
+				field, ok := element.(*ast.KeyValueExpr)
+				if !ok {
+					continue
+				}
+				key, isIdent := field.Key.(*ast.Ident)
+				value, isValueIdent := field.Value.(*ast.Ident)
+				if isIdent && key.Name == "Environment" && !(isValueIdent && value.Name == "nil") {
+					given[name] = true
+				}
+			}
+		case *ast.Ident:
+			// a call is seen before its name
+			if item.Name == open && !given[item] {
+				inherits = true
+			}
+		}
+		return true
+	})
+	return inherits
+}
+
+// A call that leaves the environment out, gives nil, or hides its arguments counts as inheriting.
+func TestCloudJjInheritsUnlessGivenAnEnvironment(t *testing.T) {
+	for _, test := range []struct {
+		name, body string
+		inherits   bool
+	}{
+		{name: "none given", body: "sidecar.OpenEvsJj(ctx, &sidecar.EvsJjArgs{Path: path})", inherits: true},
+		{name: "nil given", body: "sidecar.OpenEvsJj(ctx, &sidecar.EvsJjArgs{Path: path, Environment: nil})", inherits: true},
+		{name: "arguments made elsewhere", body: "args := &EvsJjArgs{Environment: environment}; OpenEvsJj(ctx, args)", inherits: true},
+		{name: "no direct call", body: "open := sidecar.OpenEvsJj; open(ctx, args)", inherits: true},
+		{name: "one of two", body: "OpenEvsJj(ctx, &EvsJjArgs{Environment: environment}); OpenEvsJj(ctx, &EvsJjArgs{})", inherits: true},
+		{name: "given", body: "sidecar.OpenEvsJj(ctx, &sidecar.EvsJjArgs{Path: path, Environment: environment})", inherits: false},
+		{name: "not used", body: "sidecar.OpenOther(ctx, &sidecar.EvsJjArgs{Path: path})", inherits: false},
+	} {
+		parsed, err := parser.ParseFile(token.NewFileSet(), "fixture.go", "package fixture\nfunc OpenEvsJjFixture() { "+test.body+" }", parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("%s did not parse: %v", test.name, err)
+		}
+		if testCloudJjInherits(parsed) != test.inherits {
+			t.Errorf("%s: inherits %t", test.name, !test.inherits)
+		}
+	}
+}
+
 // Recognize only the reviewed environment reads in their designated files.
 func TestCloudReviewedEnvironmentNames(t *testing.T) {
 	const editor = "daemon_file_editor_copy_unix.go"
@@ -256,6 +338,7 @@ func TestNoKeyInAgentEnv(t *testing.T) {
 	// the source: every read of the environment in ur's own packages
 	sourceFilePaths := testCloudSourceFiles(t, "..")
 	readers := map[string]bool{}
+	jjInheritors := []string{}
 	fileSet := token.NewFileSet()
 	for _, file := range slices.Sorted(maps.Keys(sourceFilePaths)) {
 		parsed, err := parser.ParseFile(fileSet, sourceFilePaths[file], nil, parser.SkipObjectResolution)
@@ -264,6 +347,9 @@ func TestNoKeyInAgentEnv(t *testing.T) {
 		}
 		if (file == "daemon_file_editor_copy_unix.go" || file == "plan_google_process_unix.go") && !testCloudReviewedRead(file, parsed) {
 			t.Errorf("%s reads outside its reviewed environment names", file)
+		}
+		if testCloudJjInherits(parsed) {
+			jjInheritors = append(jjInheritors, file)
 		}
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			switch node := node.(type) {
@@ -306,6 +392,9 @@ func TestNoKeyInAgentEnv(t *testing.T) {
 	slices.Sort(found)
 	if !slices.Equal(found, testCloudEnvironmentReaders) {
 		t.Errorf("the files reading the environment:\n%s\nlisted:\n%s", strings.Join(found, "\n"), strings.Join(testCloudEnvironmentReaders, "\n"))
+	}
+	if !slices.Equal(jjInheritors, testCloudJjInheritors) {
+		t.Errorf("the files whose jj inherits the environment: %v, listed: %v", jjInheritors, testCloudJjInheritors)
 	}
 }
 
