@@ -12,7 +12,7 @@ const HarnessCloudKeyFileFlag = "--token-file"
 // The program's name, whatever folder it is in.
 const harnessUrBinaryName = "ur"
 
-// HarnessShellWords is a shell command's words, by POSIX quoting: single quotes literal, double quotes with \ escaping
+// A shell command's words, by POSIX quoting: single quotes literal, double quotes with \ escaping
 // $ ` " \ and a newline, a bare \ escaping the next byte. Enough to read ur's own commands and the first word of anyone's.
 func HarnessShellWords(command string) []string {
 	words := []string{}
@@ -61,7 +61,7 @@ func HarnessShellWords(command string) []string {
 	return words
 }
 
-// HarnessUrStepWords is whether words, a command's, are a step ur installs: ur hook, or the cloud profile's session-start
+// Whether words, a command's, are a step ur installs: ur hook, or the cloud profile's session-start
 // step, which begins ur connect --token-file.
 func HarnessUrStepWords(words []string) bool {
 	if len(words) < 2 {
@@ -70,7 +70,7 @@ func HarnessUrStepWords(words []string) bool {
 	return words[1] == "hook" || (words[1] == "connect" && 3 <= len(words) && words[2] == HarnessCloudKeyFileFlag)
 }
 
-// HarnessUrCommand is whether a hook command is any ur's step: its first word's base name ur, then hook, or the cloud
+// Whether a hook command is any ur's step: its first word's base name ur, then hook, or the cloud
 // profile's connect. The install replaces every one of these, an older ur's included.
 func HarnessUrCommand(command string) bool {
 	words := HarnessShellWords(command)

@@ -24,7 +24,7 @@ import (
 	"unicode"
 )
 
-// ProgramImportHookPlacing is where the hooks of one import go.
+// Where the hooks of one import go.
 type ProgramImportHookPlacing struct {
 	Harness string
 	// The harness user's home and the workspace, as the container names them.
@@ -40,7 +40,7 @@ type ProgramImportHookPlacing struct {
 	Write func(name string, data []byte) error
 }
 
-// Place puts the hooks where the harness runs them from, sidecar's first. It fails where `ur install` left none.
+// Puts the hooks where the harness runs them from, sidecar's first. It fails where `ur install` left none.
 func (self *ProgramImportHookPlacing) Place() error {
 	switch self.Harness {
 	case "claude":
@@ -69,6 +69,7 @@ func (self *ProgramImportHookPlacing) read(name string) (document map[string]jso
 	return document, hooks, nil
 }
 
+// Writes document at name with hooks as its hooks.
 func (self *ProgramImportHookPlacing) write(name string, document map[string]json.RawMessage, hooks map[string][]json.RawMessage) error {
 	raw, err := json.Marshal(hooks)
 	if err != nil {
@@ -128,6 +129,7 @@ func (self *ProgramImportHookPlacing) placeClaude() error {
 	return self.write(programImportManagedFile, document, managed)
 }
 
+// Codex's hooks file with the pack's hooks after sidecar's, and in its config the hash each is trusted by.
 func (self *ProgramImportHookPlacing) placeCodex() error {
 	const hooksFile, configFile = ".codex/hooks.json", ".codex/config.toml"
 	document, hooks, err := self.read(hooksFile)
@@ -219,6 +221,7 @@ type codexHookIdentity struct {
 	Hooks   []*codexHookHandler `json:"hooks"`
 }
 
+// One handler as Codex hashes it, its fields in Codex's order.
 type codexHookHandler struct {
 	Type                   string  `json:"type"`
 	Command                string  `json:"command"`
