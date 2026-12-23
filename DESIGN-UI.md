@@ -1223,7 +1223,7 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 
 ### Owner decisions of 2026-12-22
 
-- **Send when approved (B1, B2, B9, B12, QD-2011, AN-58, AN-75).** Asked where a person opts in to mail that this device sends the moment they approve it, the owner chose "One switch, off at first (Recommended)": one switch, “Send when approved”, in the menu of the screen that writes a message, kept on this device, off at first, with the same choice beside Create address. The shared view controllers hold the switch and its rule, so every app has the same. Existing installs start with it off, since nobody was asked before. A sign-out removes the choice.
+- **Send when approved (B1, B2, B9, B12, QD-2011, AN-58, AN-75).** Asked where a person opts in to mail that this device sends the moment they approve it, the owner chose "One switch, off at first (Recommended)": one switch, “Send when approved”, in the menu of the screen that writes a message, kept on this device for the member, off at first, with the same choice beside Create address. A desktop app sends the choice with each message, and its `ur daemon` holds that message until the approval or until the app closes (owner decision 1099). The shared view controllers hold the switch and its rule, so every app has the same. Existing installs start with it off, since nobody was asked before. A sign-out removes the choice.
 
 ### Owner decisions of 2026-12-23
 

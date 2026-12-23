@@ -690,7 +690,9 @@ type SidecarMailApprovalListener interface {
 }
 // These two calls opt in to §16.6's one-use version 3 request (QD-2011, QD-2025). Approval sends this exact
 // message or creates this personal address. The app shows that consequence before the person approves.
-// A paired or remote call, an older host or a nil listener keeps the ordinary result and any second press.
+// A desktop app's daemon holds the action for it, and drops it when the app closes (owner decision 1099, §15.10).
+// Another paired or remote call, an older host or daemon, or a nil listener keeps the ordinary result and any second
+// press.
 // The app keeps the listener until the result callback. An edit must withdraw the waiting action first.
 // A late answer, reconnect or restart cannot initiate another send or create another address.
 func (self *SidecarMail) SendOnApproval(draft *SidecarDraft, listener SidecarMailApprovalListener, callback SidecarResultCallback)
