@@ -24,10 +24,13 @@ type fileAgentNotice struct {
 	token string
 	link  *protocol.FileLink
 	text  string
-	// Redacted basis of the first undelivered change, shared between
-	// readers of that exact version until they each receive a notice.
+	// The version the agent last read and its redacted text, which the diff
+	// is taken from, so a save after this one is told from there too.
 	basis  *protocol.FileLink
 	before []byte
+	// The message is in the context. It stays for its basis alone, until the
+	// next save. Guarded by the agent's stateLock.
+	told bool
 }
 
 // The agent's latest successful access, never a plain mention.
@@ -149,7 +152,9 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 		defer self.stateLock.Unlock()
 		var out []*fileAgentNotice
 		for _, notice := range self.fileNotices {
-			out = append(out, notice)
+			if !notice.told {
+				out = append(out, notice)
+			}
 		}
 		return out
 	}()
@@ -159,6 +164,7 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 			return err
 		}
 		key, _ := fileLinkIdentity(notice.link)
+		told := false
 		target, err := notice.owner.fileTarget(self.id.String(), notice.path, DefaultFileEditorSettings())
 		if err == nil {
 			if _, err := target.read(ctx, notice.path); err == nil {
@@ -183,11 +189,14 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 				self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: tokens})
 				self.leafNodeId = entry.Id()
 				self.stateLock.Unlock()
+				told = true
 			}
 		}
 		self.stateLock.Lock()
 		if self.fileNotices[key] == notice {
-			delete(self.fileNotices, key)
+			if notice.told = told; !told || notice.basis == nil {
+				delete(self.fileNotices, key)
+			}
 		}
 		self.stateLock.Unlock()
 	}

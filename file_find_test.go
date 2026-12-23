@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,34 @@ func TestFileFindWorkspaceWriteAndRank(t *testing.T) {
 	out, err = findFileNames(context.Background(), FileFindArgs{Pattern: "*.md"}, DefaultFileFindSettings(), time.Unix(0, 0), names, &fileFindAccess{})
 	if err != nil || len(out.Files) != 4 || out.Files[3].Path != "finance.md" {
 		t.Fatalf("glob %+v, %v", out, err)
+	}
+}
+
+// OPEN-6. One device knows the network's label and another only its id: a path one of them showed finds the file on the
+// other, under the name it was asked by. Another network's id or label finds nothing.
+func TestFileFindByTheNetworksIdOrLabel(t *testing.T) {
+	identity, repoId := &SidecarIdentity{NetworkId: NewId()}, NewId()
+	labeled, canonical := (&GitRemoteUrl{Network: "amber-river", RepoId: repoId}).String(), EvsRepoIdUrl(identity, repoId)
+	repo := &FileFindRepo{Remote: EvsRepoRemote{Url: labeled}, IdUrl: canonical, Allow: func(string) bool { return true },
+		Names: func(context.Context, []byte, bool) (*FileNames, error) {
+			return &FileNames{RepoId: repoId, Files: []*FileName{{Path: "notes/123.md", Kind: "file"}, {Path: "other.md", Kind: "file"}}}, nil
+		}}
+	find := func(path string) (*FileFindResult, error) {
+		return FindRepoFiles(t.Context(), FileFindArgs{Path: path, Pattern: "*"}, []*FileFindRepo{repo}, time.Unix(0, 0), false)
+	}
+	for _, root := range []string{labeled, canonical, labeled + "@main", canonical + "@main"} {
+		out, err := find(root + "/notes/123.md")
+		if err != nil || len(out.Files) != 1 || out.Files[0].Path != root+"/notes/123.md" {
+			t.Errorf("the file by %s is %+v, %v", root, out, err)
+		}
+	}
+	for _, other := range []string{EvsRepoIdUrl(&SidecarIdentity{NetworkId: NewId()}, repoId), EvsRepoIdUrl(identity, NewId()), "ur://other/id:" + repoId.String()} {
+		if out, err := find(other + "/notes/123.md"); !errors.Is(err, errHarnessDesignNotAllowed) {
+			t.Errorf("%s answers %+v, %v", other, out, err)
+		}
+	}
+	if EvsRepoIdUrl(nil, repoId) != "" || EvsRepoIdUrl(&SidecarIdentity{}, repoId) != "" {
+		t.Error("a device before enrollment names a repo")
 	}
 }
 
