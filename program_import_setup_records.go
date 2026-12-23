@@ -15,11 +15,13 @@ import (
 	"io"
 	"slices"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 )
 
 const programImportSetupsDirectory = "program-import-setups"
 
-// One setup that ended.
+// One setup that ended, or one that began: a device that goes away in the middle of it finds it here.
 type programImportSetupRecord struct {
 	Revision  Id                      `json:"revision"`
 	NetworkId Id                      `json:"network_id"`
@@ -28,8 +30,10 @@ type programImportSetupRecord struct {
 	Reference *ProgramImportReference `json:"reference"`
 	Offer     ProgramImportOffer      `json:"offer"`
 	// Empty for an installed one, whose reference then names its enclave and snapshot.
-	Failure   string                 `json:"failure,omitempty"`
-	Reason    string                 `json:"reason,omitempty"`
+	Failure string `json:"failure,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	// The step it was in, empty once it ended.
+	Step      string                 `json:"step,omitempty"`
 	Log       []ProgramImportLogLine `json:"log,omitempty"`
 	Usage     []ProgramImportUsage   `json:"usage,omitempty"`
 	EndMillis int64                  `json:"end_millis"`
@@ -162,32 +166,88 @@ func (self *programImportOwner) followImportSetup(reference *ProgramImportRefere
 	if self.live != nil {
 		self.live.followSetup(run)
 	}
+	keep := func(record *programImportSetupRecord) {
+		if err := self.keepSetup(record); err != nil && self.member.log != nil {
+			self.member.log.Infof("[import] a setup's log was not kept: %v", err)
+		}
+	}
+	record := func() *programImportSetupRecord {
+		step, log, usage := track.read()
+		return &programImportSetupRecord{
+			Revision: run.id, NetworkId: self.networkId, DeviceId: self.deviceId, VaultId: self.scope.vaultId,
+			Reference: run.reference, Offer: run.offer, Step: step, Log: log, Usage: usage, EndMillis: self.importClock().Now().UnixMilli(),
+		}
+	}
+	if !replaces {
+		track.entered = func() { keep(record()) }
+	}
 	return func(ctx context.Context, state *ProgramImportProgress, err error) {
 		if self.live != nil {
 			defer self.live.endSetup(run)
 		}
-		step, log, usage := track.read()
+		record := record()
+		step := record.Step
 		if step == "" || replaces && err != nil {
 			// refused before anything was approved, so nothing of it is left to look for; or the installed import runs on
 			// as before, its own log with it
 			return
 		}
-		record := &programImportSetupRecord{
-			Revision: run.id, NetworkId: self.networkId, DeviceId: self.deviceId, VaultId: self.scope.vaultId,
-			Reference: run.reference, Offer: run.offer, Log: log, Usage: usage, EndMillis: self.importClock().Now().UnixMilli(),
-		}
+		record.Step = ""
 		if err == nil && state != nil && state.Reference != nil {
 			record.Reference = state.Reference.clone()
 		} else {
 			record.Failure, record.Reason = importSetupFailure(step, err)
 			if state != nil && state.rollback != nil {
-				record.Log = append(record.Log, ProgramImportLogLine{Phase: step, Text: "Its enclave could not be ended and may still run. Stop it under Enclaves."})
+				record.Log = append(record.Log, ProgramImportLogLine{Phase: step, Text: "Its enclave could not be ended yet and may still run. This device keeps trying, and you can stop it under Enclaves."})
 			}
 		}
-		if err := self.keepSetup(record); err != nil && self.member.log != nil {
-			self.member.log.Infof("[import] a setup's log was not kept: %v", err)
+		keep(record)
+	}
+}
+
+// The kept setups that began on this device and never ended, since it went away in the middle of them.
+func (self *programImportOwner) openSetups() ([]*programImportSetupRecord, error) {
+	records, err := self.keptSetups()
+	if err != nil {
+		return nil, err
+	}
+	running := map[Id]bool{}
+	for _, run := range self.live.runningSetups() {
+		running[run.id] = true
+	}
+	return slices.DeleteFunc(records, func(record *programImportSetupRecord) bool { return record.Step == "" || running[record.Revision] }), nil
+}
+
+// Ends the open setups as they ended: one of items holds what was installed, and every other failed. Call it with the
+// turn held, so none of them can still become one of items.
+func (self *programImportOwner) settleSetups(items []*ProgramImportProgress) error {
+	records, err := self.openSetups()
+	if err != nil {
+		return err
+	}
+	for _, record := range records {
+		i := slices.IndexFunc(items, func(item *ProgramImportProgress) bool {
+			return item.Reference.Name == record.Reference.Name && proto.Equal(item.Reference.detail(), record.Reference.detail())
+		})
+		if 0 <= i {
+			record.Reference = items[i].Reference.clone()
+		} else {
+			record.Failure, record.Reason = record.ended()
+		}
+		record.Step = ""
+		if err := self.keepSetup(record); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+// Why it failed: as it says itself, or, of one that never ended, that this device went away in its step.
+func (self *programImportSetupRecord) ended() (string, string) {
+	if self.Step == "" {
+		return self.Failure, self.Reason
+	}
+	return importSetupFailure(self.Step, context.Canceled)
 }
 
 func (self *programImportLiveRegistry) followSetup(run *programImportSetupRun) {
@@ -275,11 +335,12 @@ func (self *programImportOwner) setupViews(name string) ([]*programImportSetupVi
 	}
 	failed := []*programImportSetupView{}
 	for _, record := range records {
-		if record.Failure == "" || name != "" && record.Reference.Name != name || running[record.Reference.Name] {
+		failure, reason := record.ended()
+		if failure == "" || name != "" && record.Reference.Name != name || running[record.Reference.Name] {
 			continue
 		}
 		failed = append(failed, &programImportSetupView{
-			revision: record.Revision, reference: record.Reference, offer: record.Offer, phase: "failed", failure: record.Failure, reason: record.Reason,
+			revision: record.Revision, reference: record.Reference, offer: record.Offer, phase: "failed", failure: failure, reason: reason,
 			log: record.Log, usage: record.Usage,
 		})
 	}
@@ -293,7 +354,7 @@ func (self *programImportOwner) installedSetup(ctx context.Context, reference *P
 		return nil, nil
 	}
 	record, err := self.setupRecord(store, self.setupRecordName(reference.Name))
-	if err != nil || record == nil || record.Failure != "" || record.Reference.Enclave != reference.Enclave || record.Reference.Snapshot != reference.Snapshot {
+	if err != nil || record == nil || record.Failure != "" || record.Step != "" || record.Reference.Enclave != reference.Enclave || record.Reference.Snapshot != reference.Snapshot {
 		return nil, nil
 	}
 	return record.Log, record.Usage

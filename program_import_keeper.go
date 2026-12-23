@@ -7,6 +7,8 @@
 //	           which their Get approved
 //	started    an import whose enclave runs with nothing in it yet, because a keeper, another device or a run its person
 //	           said yes to started it, gets its snapshot back, as a wake on this device does
+//	left       what a setup, an update or a removal left behind when this device went away in the middle of it is ended
+//	           (program_import_recover.go)
 //	linked     an import whose link to this device ended, as this device restarts, gets a new one, without which it
 //	           starts no turn
 //	ended      an import whose harness ended by itself is stopped, and its page says so, with Retry
@@ -100,7 +102,8 @@ func (self *programImportKeeper) any() bool {
 	return err == nil && 0 < len(entries)
 }
 
-// This device's owner of imports and those it installed itself, none where it hosts none or held none.
+// This device's owner of imports and every import of its person's, none where it hosts none or held none. One that another
+// device installed, which that device looks after, has no installedEntryId.
 func (self *programImportKeeper) installed(ctx context.Context) (*programImportOwner, []*ProgramImportProgress, error) {
 	if !self.any() {
 		return nil, nil, nil
@@ -118,8 +121,6 @@ func (self *programImportKeeper) installed(ctx context.Context) (*programImportO
 	if err != nil {
 		return nil, nil, err
 	}
-	// what another device installed, that device looks after
-	items = slices.DeleteFunc(slices.Clone(items), func(item *ProgramImportProgress) bool { return item.installedEntryId == (Id{}) })
 	return owner, items, nil
 }
 
@@ -130,9 +131,15 @@ func (self *programImportKeeper) pass(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	var failures []error
+	if owner == nil {
+		return false, nil
+	}
+	failures := []error{owner.recoverImports(ctx, items, self.settings.CheckTimeout)}
 	waking := false
 	for _, item := range items {
+		if item.installedEntryId == (Id{}) {
+			continue
+		}
 		starts, err := owner.keepImport(ctx, item, self.settings.CheckTimeout)
 		waking, failures = waking || starts, append(failures, err)
 	}
@@ -154,7 +161,7 @@ func (self *programImportKeeper) stoppedImport(ctx context.Context, enclave *Age
 		return ""
 	}
 	for _, item := range items {
-		if !item.Reference.runsIn(enclave) {
+		if item.installedEntryId == (Id{}) || !item.Reference.runsIn(enclave) {
 			continue
 		}
 		state, _, err := owner.keptState(ctx, item)

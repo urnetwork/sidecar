@@ -198,6 +198,8 @@ type programImportLiveRegistry struct {
 	removal                *programImportRemovalGrant
 	// The new imports under way on this device, in the order they were asked for.
 	setups []*programImportSetupRun
+	// The enclaves set up for an import that no signed record names, each stopped once by this process.
+	haltedEnclaveIds map[Id]bool
 }
 
 // Build an empty registry even before the first signed installation.
