@@ -22465,7 +22465,7 @@ The owner decided Q-MANY-1, Q-MANY-7 and Q-MANY-8. The rest are taken with the a
 | Syncs for one tool call, one agent (code not yet joined) | 6 | 1 |
 | Syncs for an EVS read whose head is where its pin is | 4 | 0 |
 | Bytes written for 20 budget holds, 200 held | 3,222,063 | 19,533 |
-| Syncs for 200 agents with 20 tool calls each (code not yet joined) | 24,000 | 230 that a caller waits for, or 49 on a slower disk, since writers share a sync only while one is running; and 12,209 in checkpoints that nobody waits for |
+| Syncs for 200 agents with 20 tool calls each (code not yet joined) | 24,000 | 230 that a caller waits for, or 49 where each sync lasts until every working agent has appended, since writers share a sync only while one is running; and 12,209 in checkpoints that nobody waits for |
 | Requests for ten reads of one file at once | 30 | 3 |
 | Requests to list 130 files with their settings again | 4 | 1 |
 | Index tables a second search opens | 14 | 0 |
