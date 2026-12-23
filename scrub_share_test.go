@@ -137,7 +137,12 @@ func TestRedactionShareKeptIsAskedOnce(t *testing.T) {
 	token := testShareToken(1)
 	laptop.seal("the deploy key is "+token+" for now", sidecar.NewId())
 	laptop.decide(sidecar.RedactionAnswerKeep)
-	laptop.step()
+	if wait, err := laptop.share.Step(t.Context()); !errors.Is(err, sidecar.ErrRedactionKeyUnavailable) || wait != laptop.list.Settings().ShareRetryTimeout {
+		t.Fatalf("with a key no other device has the next pass waits %s, %v", wait, err)
+	}
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if written := len(world.decisions(laptop.sidecarId)); written != 0 {
 		t.Fatalf("%d decisions left before another device could match one", written)
 	}
@@ -328,7 +333,7 @@ func TestRedactionShareRefusesOtherWords(t *testing.T) {
 	} {
 		testRecordAppend(t, laptop.record, draft(change))
 	}
-	if _, err := laptop.record.Writer().Append(draft(func(row *protocol.RedactionBody) { row.Epoch = 0 })); !errors.Is(err, sidecar.ErrRecordBodyInvalid) {
+	if _, err := laptop.record.Writer().Append(draft(func(row *protocol.RedactionBody) { row.Epoch = 0 })); !errors.Is(err, sidecar.ErrRecordBodyOverCap) {
 		t.Fatalf("a decision of no epoch: %v", err)
 	}
 	agents := draft(func(row *protocol.RedactionBody) {})
@@ -354,8 +359,8 @@ func TestRedactionShareRefusesOtherWords(t *testing.T) {
 			}
 		}
 	}
-	if read != 4 {
-		t.Fatalf("an auditor reads %d headers, want the three refused words' and the decision's", read)
+	if read != 5 {
+		t.Fatalf("an auditor reads %d headers, want the four refused versions' and the decision's", read)
 	}
 }
 
