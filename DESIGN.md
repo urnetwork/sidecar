@@ -15151,7 +15151,8 @@ join      a device learns that its network has a network store, and its holder, 
           holder: the device joins by an ordinary admission there (§7.9's join row), the person comparing the safety
           number over that store's Genesis on it and on a device of the store (§5.6's safety row), and acts on that
           store only once the admission and the store's signed designation verify; until then it keeps using its
-          island, which shows the bar
+          island, which shows the bar. It joins once it has read its own island's log since it started, so what the
+          island holds is recorded as waiting to move before the store in use changes
 move      moving store to another indexer, or removing the store indexer, moves the whole store to the new indexer or
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach
