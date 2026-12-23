@@ -1303,7 +1303,7 @@ Consumers (PLAN.md:5-31; D-CTX-1):
 | Agent identity and directory | RA:918-971,1854 | §7, §12 |
 | Agent chat from web and phone; a broadcast "global mic"; agent-to-agent mail | RA:736-744,1304; MM:739-745 | §15, §16 |
 | QR and MDM join | TM:648-771 | §7.8 |
-| Every receipt names its relay | EXT:176-180 | §16.8 `ReachReceipt.relays` |
+| Every receipt names its relay | EXT:176-180 | §16.8 `ReachReceipt.relays`: named where the endpoint proves it, mail's sends and receives; any other receipt says that no relay is known |
 | Global harness config with per-agent overrides: two keys act, PII hashing from M3 and `claims` from M6, applied at each run's next SessionStart, while capture narrowing, `reach`, `models` and `identity` wait for a later design ([owner decision 452](#od-452)) | RA:986-1009 | §16.7 |
 | Versionless objects; an encrypted per-repo search index; search in `ur` and MCP | owner decisions [151](#od-151)-[166](#od-166) | §11, §15, §16, §18 (R-CTX-34 to R-CTX-36) |
 | A team directory of runs, workers and repos, with requested access; a phone's search through an indexer; an admin drop-history action | owner decisions [170](#od-170), [171](#od-171), [173](#od-173), [175](#od-175)-[184](#od-184) | §4.6, §7.9, §8, §10, §11.7, §11.12-§11.14, §16.11, §18 (R-CTX-37 to R-CTX-39) |
@@ -5274,6 +5274,8 @@ pairing  the pairing number of two Community islands' devices (owner decision 81
          number is, ur pair add and §18.5's Pairings() alike; the person compares the two screens, the
          only trust step, and each device signs its island's admission of the other, for reach alone,
          only on a match its own person confirms (5.8's storage.pair)
+         what the paired devices sign for each other afterwards, their reach answers and SSH keys, names
+         this digest (§7.9's PairedReach and PairedSshKey), so it holds for this pairing's two keys alone
 signers  one admin: a device of a member outside the AdminSet
          alone, the member's consented device (§8.5): its own untagged devices, admitting them
            unless the network turns self_admit off and revoking them always (§7.10); its recovery
@@ -6443,7 +6445,9 @@ enum MessageType {
 enum SignedType {
   SIGNED_TYPE_NONE = 0;
   reserved 0x1A02;                        // AgentCert has no signature (§5.5, owner decision 821)
-  // 0x10xx §9: SIGNED_SOCKET_REGISTRATION 0x1001, SIGNED_SOCKET_TICKET 0x1002
+  // 0x10xx §9: SIGNED_SOCKET_REGISTRATION 0x1001, SIGNED_SOCKET_TICKET 0x1002; and what a paired device states of
+  //   itself (§7.9's pair row): SIGNED_PAIRED_REACH 0x1003 (purpose paired-reach), SIGNED_PAIRED_SSH_KEY 0x1004
+  //   (paired-ssh-key)
   // 0x11xx §8 acl statements, GrantActivate: 0x1101 to 0x110F in §8.8's row order, then 0x1110
   //   ApprovalDelivery (§16.8; owner decision 447), which signed.proto reserves until its code, and 0x1111
   //   RepoPrefixRules
@@ -8263,7 +8267,11 @@ pair       with no store indexer two untagged member devices whose islands diffe
            derivation's i, the subnet routes it serves the asker, and, for each blinded name it listens on that
            its island's policy lets the asker dial, that name with its token path (§9.9), never K_sock, the
            config or the policy, listed services' entries and badges coming by the live LISTENERS ask, the
-           device's own evaluation (DESIGN-COMPUTE.md §26.8); the paired device then reaches that device's
+           device's own evaluation (DESIGN-COMPUTE.md §26.8); the answer also carries the address, i and routes,
+           never a socket or a token path, as a PairedReach the answering device signed for the asker (below),
+           which the asker's VPN component checks, since the stream that proved the answer ends in the app; and
+           the confirm and reach forms and their answers carry each device's PairedSshKey for the other, the key
+           a Harness attach between the two is held to (below); the paired device then reaches that device's
            listed services and maps at its address (§17.4, §17.8), those routes through it, those sockets and
            its Harness, under that island's policy, which that device's hooks and admission enforce, and where
            that device is the network's mail receiver its remote mail service, a service call, the paired
@@ -8366,6 +8374,56 @@ restore    a store restored from an export (§11.13.1), or a holder whose tip li
            with an alarm (§6.4), and re-delivers what its write queue holds (§11.11)
 removal    a signed revocation binds the holder and every device, never api, which sees no log, and the
            revoking device also removes the revoked client at api (7.10)
+```
+
+**What paired devices state for one another (pair, above; D-ACL-29, D-SDK-35; CO-48).** The pairing stream proves the device that answers, and only to the process that holds the stream. Two readers stand past it: the asker's VPN component, which trusts its sidecar role with nothing it does not verify, and an SSH handshake, where each island's config holds the keys of its own devices alone. So each of two paired devices signs two statements for the other, each a §6 `Signed` under its identity key with both halves of §6.9's double signature, carrying that key, which the reader holds to the hash its own bit-5 row names:
+
+```proto
+// sidecar/protocol/bridge/bridge.proto: what one of two paired devices states of itself for the other
+message PairedReach {                 // Signed, purpose paired-reach (0x1003)
+  bytes network_id = 1; bytes pairing_sha256 = 2; bytes sidecar_id = 3; bytes peer_sidecar_id = 4;
+  string address = 5; uint32 derivation = 6; repeated string routes = 7; int64 issued_ms = 8;
+  bytes forward_delegation_id = 9; bytes forward_key_sha256 = 10;
+}
+message PairedSshKey {                // Signed, purpose paired-ssh-key (0x1004)
+  bytes network_id = 1; bytes pairing_sha256 = 2; bytes sidecar_id = 3; bytes peer_sidecar_id = 4;
+  bytes ssh_public_key = 5; int64 issued_ms = 6;
+}
+```
+
+```text
+binding      pairing_sha256 is the digest the pairing number's digits are of (§5.6's pairing row), so a statement
+             holds for the two keys whose number the persons compared, in that network, and names the one device
+             that made it and the one it is for. A reader refuses one with another signer, key, peer, network or
+             pairing, and one that fails either half of its signature
+reach        the reach form's answer states its address, i and routes so, and no socket or token path, which never
+             leave the asking app. The asker's sidecar role hands its VPN component every paired device at once,
+             each with the last answer it signed (§18.6's community row). The component checks each when it takes
+             it and again at each compile, against the row then in force, so an unpairing, a revocation or a
+             suspension ends the route whatever it holds. Of two answers the later issued stands, one issued more
+             than 10 minutes ahead of the component's clock is passed over, and a device that did not answer keeps
+             its last, as the component keeps its last verified state between the role's runs. An answer that does
+             not check refuses the page that brings it and changes nothing
+forwarding   a device whose VPN component bridges for it (§18.6) also states the forwarding Delegation in force in its
+             own island and that key's hash, since that Delegation is in no other island's log and the peer's host
+             takes a window client only under a key it can check (§17.9's verify). The peer's daemon alone reads it,
+             asks again every 30 seconds and holds it no longer than the answer that states it, so a Delegation
+             revoked or superseded there ends at the next answer, or at the first ask that fails; its VPN component,
+             where no paired device's link ends, reads none. A key or id that any Delegation in the reader's own log
+             names, live or ended, is never taken, and one that two paired devices state is neither's. The key signs
+             what §7.9's forwarding row lets it, that device's WindowDelegations, and gives no reach the island's
+             policy does not give the device
+ssh key      the Ed25519 key the device registered in its own island (DESIGN-COMPUTE.md §12.5), or none where its
+             person registered none: a statement never makes or registers a key. Each side's travels in the confirm
+             form and its answer, the answering side's once its person confirmed too, and in each reach form and
+             its answer, so a key replaced or revoked is learned at the next. What arrives is kept only once the
+             pairing is filed, for at most 24 hours after the device last stated it (Storage.Pairing's
+             PairedSshKeyMaxAge), and is dropped by an unpairing on either side. One that does not check is
+             dropped, and the pairing goes on without it
+what it opens  neither statement opens anything by itself. The compile, the island's policy, both devices' standing
+             and the attach's own rule decide as they do for a member's device (D-ACL-29). A key any row of the
+             reader's own registry holds, live or ended, is never taken from a statement, and one that two paired
+             devices state is neither's
 ```
 
 **Recovery** (owner decisions [3](#od-3), [62](#od-62), [112](#od-112), [126](#od-126)-[128](#od-128), [592](#od-592); D-TEAM-21). A member M's recovery key (`RecoveryBind`) admits M's new untagged device:
@@ -21028,7 +21086,7 @@ message ReachReceipt {                      // coalesced per (grant, peer) per 5
                                             // receipts per server name too
   bytes grant_id = 1; uint64 policy_version = 2; uint32 kind = 3; bytes owner = 4; bytes approver = 5;
   int64 window_start_millis = 6; repeated bytes peers = 7; uint64 stream_count = 8; uint64 byte_count = 9;
-  repeated string relays = 10;              // host, IP and operator of each relay or edge in the path
+  repeated string relays = 10;              // host, IP and operator of each relay the endpoint proved, mail's alone; empty: none known
   string server_name = 11;                  // the name the visitor asked for, the TLS SNI, which only the TLS
                                             // front's publish receipts set; never a relay (owner decision 465)
   // kind 7 ssh alone, one receipt a session, never coalesced (DESIGN-COMPUTE.md §12.7): the enclave's sidecar
@@ -21167,7 +21225,8 @@ semantics  DESIGN.md's, which RECORD.md may not change: the logs' reader and wri
 - **Redaction** (DESIGN-COMPUTE.md §37.9; CO-74). A member's redaction rewrites each entry of their vault that holds the value as an erasure does: a `redacted` entry, kind 63, holds the body with each occurrence replaced by its marker and names the entry it replaces by `ContentRef`; then an ERASE of the old body's key, which reaches every copy as above, and an `erasure` entry, reason 5, `redaction`. The old header stays in its writer's chain, so every chain still verifies, and readers show the replacement in its place. Verify the sealed replacement before ERASE. Suppress the old bytes, enforce the original retention and visibility, and never act on rewritten approval or grant bytes. Keep completion pending until every holder confirms read-back and purge or the person's removal of that device verifies (RECORD.md section 6.4). A team record entry is its admins' to redact, since an author can't erase one (RECORD.md section 8).
 - **Mirrors and site loss (D-MCP-10).** After a site loss, the table's designated mirrors (slot copies included; `ur status` reports one partial past 1 h behind, §11.13) and depositors' spools, each deposit kept until a CONSUME's consumed_through mark passes it (§11.12), re-upload signed entries verbatim (§19.10), so chains and pins verify; entries in neither are lost. On Community no site loss touches a log ([owner decision 816](#od-816)): its holder's loss is its store's site loss, a new holder taking the newest export whole, or a phone its island's OS backup, then what devices' retained runs, mirrors and caches hold past it, every entry's bytes verbatim, so chains and pins verify, and losing what none of them, a depositor's spool or a write queue holds (§11.13.1's lost holder).
 - **Approvals.** A request goes to a log its approver reads, copied to any team record: the member's vault; for a tagged sidecar, its sponsor's by deposit, or the team record while it has none (§7.10); for an admin, the team record. A phone learns of requests by a lease on each such log whole (§11.10), every push to it hinting the phone or, with the app closed, waking it (§18.7), a Community store's holder sending both (§18.7's Community wakes; [owner decision 816](#od-816)); should §22.8's wake counts on T4's surrogates show capture pushes spending the phones' wake budget, the review phase gives the vault a notice per pending request, as the directory has (D-SDK-28, 16.11's `q/` notices): the requester writes `a/<approval_id>` beside its request entry, a decision or cancel removes or rewrites it, phones lease that prefix alone, and a repair rule like the directory's covers a crash between the entry and the notice ([owner decision 573](#od-573)). From M11, since DESIGN-COMPUTE.md's session entries push with their runs' calls, each request writes its `a/<approval_id>` notice, and phones lease `a/` and the inbox prefixes rather than the whole vault ([owner decision 757](#od-757), which amends [owner decision 573](#od-573); DESIGN-COMPUTE.md §24.7). A directory access request takes this route for its endorsement, then the directory's (16.11). A member's decision returns through that vault; admin approvals, and all for deposit-only requesters, activate requested grants once, as §8.8 `GrantActivate` deltas (D-ACL-7, D-MCP-12), which every admitted sidecar reads. A decision on any other action, or a cancel, for a requester that reads no vault (a tagged or ephemeral sidecar), and an admin's decision on a member's, return as an `ApprovalDelivery{header, requester_sidecar_id, sealed}`, a §7.9 delta with SignedType 0x1110 that the approver's device files after it signs, `sealed` being the Signed `ApprovalDecision` or `ApprovalCancel` HPKE-XWing to the requester's current ReaderKey (`gkm/rk/<sidecar_id>`, §10.5), so only the requester opens it; it counts against `config_statements_per_day`, shows api its signer, requester and size (§2.8's api-7), a Community store's holder sequencing it instead, which shows api nothing ([owner decision 816](#od-816)), and authorizes nothing, since the requester still runs the spend check, and it serves 16.11's endorsement too, `filed_by` 3 keeping its meaning ([owner decision 447](#od-447)). Verifiers run 16.6's spend check against §7.9's admissions, §8.5's consent, `KeyRegister` records and pins (I-16). A person's statement about a change is no approval: an `attestation` entry (RECORD.md's kind 29), which `ur record attest` files on `/dev/tty` or in an app's UI, says one reviewed, tested or approved named commits, with an SSHSIG where the member holds a key; it sits outside the I-8 gate and is never called an approval ([owner decision 453](#od-453)).
-- **Reach receipts** ([owner decision 25](#od-25)) come from the endpoint enforcing the grant: the listener for listens and publishes (§9 tickets, §13.7's front), the provider for forwards and routes (§17.9; sealed source subject, grant), §14.9's `SmtpSender` for sends and §15.7's ingest for received mail. The TLS front's receipt names the publishing sidecar as `owner`, leaves `approver` empty, carries in `server_name` the name the visitor asked for, the TLS SNI, publish receipts coalescing per (grant, peer, server name, window), so a visitor who reaches two aliases in a window gets two receipts and `relays` keeps R-MCP-7's meaning ([owner decision 465](#od-465)), takes as `grant_id` the lowest agreeing rule_id bytewise, the header's grant_id set only for a 32-byte activated grant's id, and as `policy_version` the config version the grant was read at; a stream counts when its first target connection opens and its TLS bytes, both ways, when it ends, in windows aligned to `ReachReceiptCoalesce` from the epoch (§13.7; [owner decision 431](#od-431)). DESIGN-COMPUTE.md §12.7's SSH sessions into an enclave are receipts of kind 7 `ssh` from the enclave's SSH server, `ur ssh-server`: one a session and never coalesced, the enclave's sidecar the `owner` and the client sidecar the one peer, with the login user, the open and close times and the bytes each way in fields 12 to 16, which any other kind leaves unset ([owner decision 737](#od-737); RECORD.md sections 6.2 and 21).
+- **Reach receipts** ([owner decision 25](#od-25)) come from the endpoint enforcing the grant: the listener for listens and publishes (§9 tickets, §13.7's front), the provider for forwards and routes (§17.9; sealed source subject, grant), §14.9's `SmtpSender` for sends and §15.7's ingest for received mail. The TLS front's receipt names the publishing sidecar as `owner`, leaves `approver` empty, carries in `server_name` the name the visitor asked for, the TLS SNI, publish receipts coalescing per (grant, peer, server name, window), so a visitor who reaches two aliases in a window gets two receipts and `relays` keeps R-MCP-7's meaning ([owner decision 465](#od-465)), leaves `relays` empty, takes as `grant_id` the lowest agreeing rule_id bytewise, the header's grant_id set only for a 32-byte activated grant's id, and as `policy_version` the config version the grant was read at; a stream counts when its first target connection opens and its TLS bytes, both ways, when it ends, in windows aligned to `ReachReceiptCoalesce` from the epoch (§13.7; [owner decision 431](#od-431)). DESIGN-COMPUTE.md §12.7's SSH sessions into an enclave are receipts of kind 7 `ssh` from the enclave's SSH server, `ur ssh-server`: one a session and never coalesced, the enclave's sidecar the `owner` and the client sidecar the one peer, with the login user, the open and close times and the bytes each way in fields 12 to 16, which any other kind leaves unset ([owner decision 737](#od-737); RECORD.md sections 6.2 and 21).
+- **Relays in receipts** (REC-5; decided 2026-12-22). A receipt names a relay only where the enforcing endpoint proves it: mail's, whose sender and ingest each held the TLS session with the mail host they name, by its host alone where its address and operator are not proven. A listener, the TLS front, a provider and an enclave's SSH server prove no relay of the path that reached them, and take none on the word of a client, an edge or a relay, so `RecordReach` refuses a note of theirs that names one, and their receipts name none. A reader never takes an empty `relays` for a path that crossed no relay: `ur record verify` says "no relay is known" of it, an export with bodies carries `relays_known` false, and a relay on any other kind of receipt, its writer's word alone, is read as none known. *Later:* an edge that signs itself into `TlsEdgeOpen` could be named by the front.
 - **Retention.** Defaults: 400 days (90 searchable) for the team record, owner-set for the vault. Expiry erases entries as above, from the log admin's device; an admin BASE then re-lists the live set, removing only entries whose erasure is complete ([owner decision 461](#od-461)), keeping every push statement (§11.8's refs table), and the expired ciphertext stays, keyless, until a later GC, unscheduled (§11.13; [owner decision 246](#od-246)), which a preservation hold would pause as it pauses every server-side GC (§21.9; [owner decision 133](#od-133)). A team's own legal hold (Later) suspends expiry.
 - **Export** ([owner decision 932](#od-932)). RECORD.md section 9's `ur record export` exports a log its reader holds, the agents' record in the member's vault with its sessions among them, beside §11.12's `ur evs export`; the first release brings that export to the apps too, through an sdk call decided ahead of its code.
 - **Search (16.10).** Each log's index holds only documents built from that log's own entries, for its own readers: its coordination entries and, in the vault and the team record, one run card per run and stream, registered as `run/` || run_id under its stream's ref_id (16.10; [owner decision 459](#od-459)); the directory's documents and fields are 16.11's. Each entry's header fields come from the verified entry, as §11.14's fields 6-15 for this class: 6 kind, 7 writer sidecar_id, 8 agent_id, 9 agent label, 10 run_id, 11 session ids, 12 tools, 13 claim expires, 14 claim state, 15 reserved; the title is field 4 and the text field 5. `searchable_days` masks older entries at query time; the team directory's index takes one, its cards ref and its ur/index alike: the coordination class's governing RetentionPolicy, which `ur admin directory --searchable` sets (16.11's settings row; [owner decision 660](#od-660)).
@@ -23286,7 +23345,9 @@ verify   once per contract, before the first flow's dial: the signature, by the 
          pinned through its SidecarAdmit and neither revoked nor suspended at this state, by the key of the
          subject's forwarding Delegation live at this state (§7.9's forwarding row: forward names the
          subject, and it is neither superseded, revoked nor void; a 32-byte signer_id is its delegation_id,
-         verified only under the key whose hash is that subject's BridgeIdentity.forward_key_sha256, never by trying keys), which
+         verified only under the key whose hash is that subject's BridgeIdentity.forward_key_sha256, never by trying keys;
+         for a device paired across islands, whose Delegation is in its own island's log, the one its PairedReach
+         states, §7.9), which
          the host denies again from the entry that revokes or supersedes it (§17.8's forwarding roles), or by
          a ShareSigner that share signers
          admit; window_client_id = the contract's source; window_client_public_key = the
@@ -24519,6 +24580,9 @@ type SidecarBlockEntry struct {
 }
 type SidecarBlockHistoryCallback connect.ApiCallback[*SidecarBlockHistory]
 func (self *SidecarSockets) Dial(address string, timeoutMillis int64) (*Socket, error) // §9
+func (self *SidecarSockets) DialPaired(sidecarId *Id, address string, timeoutMillis int64) (*Socket, error)
+	// a name the paired device sidecarId listens on and lets this one dial, by the token path of its reach answer
+	// (§9.9's Pairing); Dial never reaches one, a paired island blinding its names under its own K_sock
 func (self *SidecarSockets) Listen(address string, weight int32) (*SidecarSocketListener, error)
 func (self *SidecarSockets) ListenExpires(address string, weight int32, expiresMillis int64) (*SidecarSocketListener, error)
 	// Listen whose tls/ or smtp/ grant asks to last expiresMillis from now, as Dial's timeout and the daemon's expires_ms
@@ -24960,7 +25024,12 @@ community   a Community network's log and config live only in its local store, w
             component, by an additive device RPC method beside the witness hint (Mirror, below), the log
             entries past the component's pin and the head each new base names, read from its store or cache,
             which the component verifies against its anchor and compiles exactly as it does api's pages,
-            trusting nothing more; between the role's runs it keeps its last verified state, so a policy
+            trusting nothing more, and every device the island is paired with, in one page, each with the
+            PairedReach it signed for this device (§7.9), which the component checks under the key its own
+            row names. The role runs every 5 minutes, at once when its log applies an entry or the number of
+            devices the island is paired with changes, and after a run that left a part behind, as a paired
+            device that did not answer, 2 seconds later, twice as long each time up to the 5 minutes; an
+            answer that states the same as the last compiles nothing. Between the role's runs the component keeps its last verified state, so a policy
             narrowing signed on another device applies at the role's next run, as owner decision 816 accepts
             for Community, while a revocation cuts off at once, the revoking device removing the revoked
             device's clients at api, which every gate then refuses (§7.10, §8.9; D-SDK-35)
@@ -25596,7 +25665,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-34 (proposed; its backup rule decided by [owner decision 816](#od-816)).** An iOS or Android app holds its Community island in its own container and serves it only while open; the island alone goes into the phone's iCloud or Google backup, sealed objects only, while the person's `SetBackup` switch is on, the default, applied through the host seam `SidecarStorageBackupHost.ApplyBackup(storeRoot, included) int32` at each start and change (QD-1563), its keys staying out but for what the platform's own keychain backup carries, so a restore opens it with that or the member's recovery code and otherwise leaves it unreadable, as `Status` and the storage screen say, Android's Google cloud backup taking it only within Auto Backup's 25 MB an app; a device that does not hold its store caches it within `Storage.CacheByteCount`, 2 GiB on phones and js legs and uncapped on desktops, over the host class's default, as each device sets; exports and imports pass through the host's `SidecarStorageFolders`, file descriptors in the folder the person picked in Files or the Storage Access Framework. *Why:* [owner decision 816](#od-816)'s answers 4, 9 and 16, the last reversing this item's first form, which kept islands out of OS backups; the core reads no platform API; and a staging copy would double an island on the phone that holds it.
 
-**D-SDK-35 (proposed).** On Community a VPN component follows its network's store through its sidecar role, which hands it the log entries past its pin and each new base's head over an additive device RPC method that it verifies against its anchor and compiles as it does api's pages, and also the config repo's gkm objects and each paired peer's reach answer, each verified as gkm's and the pairing route's answers are (QD-1579); between the role's runs it keeps its last verified state, a policy narrowing signed elsewhere applying at the role's next run, which [owner decision 816](#od-816) accepts for Community, while a revocation cuts off at once through api's removal of the revoked device's clients (§7.10); Pro and Team keep [owner decision 197](#od-197) as it stands, through their gates, and the trust page says so. *Why:* a Community network's api holds no log or projection ([owner decision 816](#od-816)), the extension can link neither sockets nor the sidecar subprotocol within its budget, and the hand-off trusts the role with nothing the component does not verify.
+**D-SDK-35 (proposed).** On Community a VPN component follows its network's store through its sidecar role, which hands it the log entries past its pin and each new base's head over an additive device RPC method that it verifies against its anchor and compiles as it does api's pages, and also the config repo's gkm objects and each paired peer's reach answer, each verified as gkm's and the pairing route's answers are (QD-1579), the latter by the statement the paired device signed for this one (§7.9's PairedReach), since the pairing stream proves nothing past the app; between the role's runs it keeps its last verified state, a policy narrowing signed elsewhere applying at the role's next run, which [owner decision 816](#od-816) accepts for Community, while a revocation cuts off at once through api's removal of the revoked device's clients (§7.10); Pro and Team keep [owner decision 197](#od-197) as it stands, through their gates, and the trust page says so. *Why:* a Community network's api holds no log or projection ([owner decision 816](#od-816)), the extension can link neither sockets nor the sidecar subprotocol within its budget, and the hand-off trusts the role with nothing the component does not verify.
 
 **D-SDK-36 (proposed).** A browser's Community island is the store's place names in the origin private file system, in the bucket that holds the network's keys, written by the Web Lock's holder alone; its room is the smaller of its cap and the origin's quota; the storage screen says the browser may clear it and that an export or a store indexer keeps a copy; exports go to a picked folder or as tar parts staged one at a time; and a page Worker before M13a, HTTPS-only, reaches no Community store. *Why:* [owner decision 816](#od-816) puts a browser device's island in browser storage the browser may clear; the origin private file system reads and writes file-shaped objects in place; one bucket evicts the island with the keys that open it, never one without the other.
 

@@ -3877,7 +3877,7 @@ type ReachReceipt struct {
 	Peers             [][]byte `protobuf:"bytes,7,rep,name=peers,proto3" json:"peers,omitempty"`
 	StreamCount       uint64   `protobuf:"varint,8,opt,name=stream_count,json=streamCount,proto3" json:"stream_count,omitempty"`
 	ByteCount         uint64   `protobuf:"varint,9,opt,name=byte_count,json=byteCount,proto3" json:"byte_count,omitempty"`
-	Relays            []string `protobuf:"bytes,10,rep,name=relays,proto3" json:"relays,omitempty"`                           // host, IP and operator of each relay or edge in the path
+	Relays            []string `protobuf:"bytes,10,rep,name=relays,proto3" json:"relays,omitempty"`                           // host, IP and operator of each relay the endpoint proved, mail's alone; empty: none known
 	ServerName        string   `protobuf:"bytes,11,opt,name=server_name,json=serverName,proto3" json:"server_name,omitempty"` // the name the visitor asked for, the TLS SNI, which only the TLS
 	// front's publish receipts set (§13.7; QD-850); never a relay
 	// kind 7 ssh alone, one receipt a session, never coalesced (DESIGN-COMPUTE §12.7; compute-plan-enc-readings (3)):

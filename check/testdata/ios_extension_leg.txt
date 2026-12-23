@@ -301,6 +301,7 @@ mls_secrettree.go
 mls_treekem.go
 mls_treemath.go
 monitor.go
+pairing_statement.go
 protocol/acl.pb.go
 protocol/attest.pb.go
 protocol/config.pb.go
