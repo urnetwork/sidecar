@@ -1423,7 +1423,7 @@ ur update</pre>
 <p>The preview identifies your installation, checks both release signatures and lists each step that needs sudo. Only the second command asks whether to update. Press Enter to decline. Run ur as yourself.</p>
 <dl>
   <dt>Installed by script</dt><dd>The new folder is verified before the link moves. A failed self-test restores the link immediately. Use <code>ur update --rollback</code> to return to the previous release later.</dd>
-  <dt>Installed by package</dt><dd>The manager installs the checked local file. To return to 0.4.2, use the previous package from <a href="https://github.com/urnetwork/build/releases/tag/v0.4.2">its release page</a> with the same manager.</dd>
+  <dt>Installed by package</dt><dd>The manager installs the checked local file. To return to 0.4.2, use the previous package from <a href="https://github.com/urnetwork/sidecar/releases/tag/v0.4.2">its release page</a> with the same manager.</dd>
   <dt>Installed another way</dt><dd>Homebrew users run <code>brew upgrade ur</code>. A cloud VM moves to a new image through the wizard. Snap, macOS and Windows keep their own update channels.</dd>
 </dl>
 <p>Your daemons restart at the next idle minute, within 24 hours. Check <code>ur status</code> to see which version is running. To restart immediately, add <code>--restart now</code> to the update.</p>
