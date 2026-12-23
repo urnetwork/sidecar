@@ -14,7 +14,7 @@ func TestThreadPullsNameTheRemotesRepository(t *testing.T) {
 		"git@git.example:acme/api.git":            {"git.example", "acme/api"},
 		"/srv/git/acme/api.git":                   {},
 		"file:///srv/git/acme/api.git":            {},
-		"ur://net/repo":                           {},
+		"ur://fixture/repo":                       {},
 		"https://git.example/acme":                {},
 		"https://git.example/acme/api/wiki":       {},
 		"https://git.example/acme/..":             {},

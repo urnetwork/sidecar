@@ -137,7 +137,7 @@ func (self *testGateRun) helped(t *testing.T) <-chan struct{} {
 }
 
 // Waits until no command and no helper of the run holds a core or waits for one.
-func (self *testGateRun) quiet(ctx context.Context, helped <-chan struct{}) {
+func (self *testGateRun) quiet(ctx context.Context, t *testing.T, helped <-chan struct{}) {
 	pool := self.world.harness.hosts
 	for ctx.Err() == nil {
 		pool.stateLock.Lock()
@@ -147,7 +147,7 @@ func (self *testGateRun) quiet(ctx context.Context, helped <-chan struct{}) {
 		}
 		pool.stateLock.Unlock()
 		if open != 0 {
-			testLaterItemWait(ctx, changed)
+			testLaterItemWait(ctx, t, changed)
 			continue
 		}
 		help := self.agent.idleHelp.Load()
@@ -160,7 +160,7 @@ func (self *testGateRun) quiet(ctx context.Context, helped <-chan struct{}) {
 		if !running {
 			return
 		}
-		testLaterItemWait(ctx, helped)
+		testLaterItemWait(ctx, t, helped)
 	}
 }
 
@@ -240,7 +240,7 @@ func TestHarnessDeadlineIdleCoresTestTheFirstPass(t *testing.T) {
 		case 4, 5:
 			// The command that let the test go is a job once it waited for the core, so the model is asked again beside it.
 			// The test runs again from the turn that finds the core free, and nothing takes it while that call is held.
-			run.quiet(ctx, helped)
+			run.quiet(ctx, t, helped)
 		}
 	}
 	router.script(
@@ -351,7 +351,7 @@ func TestHarnessDeadlineIdleCoresAttemptAWaitingStep(t *testing.T) {
 			waits = record.Row == "K-19" && record.CallId == "wire" && record.Phase == HarnessWaitPhaseStart
 		}
 		run.world.clock.Advance(run.world.harness.settings.Deadline.IdleWait)
-		testLaterItemWait(t.Context(), helped)
+		testLaterItemWait(t.Context(), t, helped)
 		for settled := 0; settled < 2; {
 			events := run.log.until(t, HarnessEventAgentSettled)
 			if last := events[len(events)-1]; last.Agent == run.agent.id.String() {
@@ -421,7 +421,7 @@ func TestHarnessDeadlineIdleCoresCountOverTheFirstPass(t *testing.T) {
 		if index < 3 || 5 < index {
 			return
 		}
-		run.quiet(ctx, helped)
+		run.quiet(ctx, t, helped)
 		runs, err := os.ReadFile(filepath.Join(run.container.root, "home", "runs"))
 		if err != nil || strings.Count(string(runs), "ran") != 1 {
 			t.Errorf("before call %d idle cores had run the whole test: %q, %v", index, runs, err)

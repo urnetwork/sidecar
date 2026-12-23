@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -40,11 +41,18 @@ func TestEnrollChecksWaitForOneAnother(t *testing.T) {
 		go func() {
 			checked <- core.withSafetyApprovalWriteBinding(t.Context(), scope, core.checkSafetyApprovalScope, nil, func() error {
 				close(held)
-				select {
-				case read := <-answered:
-					early = true
-					answered <- read
-				case <-time.After(100 * time.Millisecond):
+				guard := time.After(testScaled(30 * time.Second))
+				for !testParkedAt("sync.Mutex.Lock", "sidecar.(*Sidecar).lockEnrollCheck") {
+					select {
+					case read := <-answered:
+						early = true
+						answered <- read
+						return nil
+					case <-guard:
+						return errors.New("the read neither waited for the check nor answered")
+					default:
+						runtime.Gosched()
+					}
 				}
 				return nil
 			})
@@ -104,11 +112,7 @@ func TestEnrollCheckWaitsForALookAtTheCalendars(t *testing.T) {
 		}
 		checked <- ok
 	}()
-	select {
-	case ok := <-checked:
-		t.Fatalf("a check was answered %t while the look held the enrollment", ok)
-	case <-time.After(100 * time.Millisecond):
-	}
+	awaitTestParked(t, "a check while the look holds the enrollment", "sync.Mutex.Lock", "sidecar.(*Sidecar).lockEnrollCheck", checked)
 	release()
 	if !<-checked {
 		t.Fatal("a check was refused for a look at the calendars")

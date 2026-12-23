@@ -38,7 +38,8 @@ func TestEvsConfigHeadReadsAReseededConfigRepo(t *testing.T) {
 		{recordType: protocol.EvsBatchRecordType_EVS_BATCH_PART},
 		{recordType: protocol.EvsBatchRecordType_EVS_BATCH_SEAL},
 	} {
-		t.Run(test.recordType.String(), func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, test.recordType.String())()
 			world.pushRecordType = test.recordType
 			_, reader := evsConfigHeadTestReader(t, world, newEvsReadWorkingSetReplies(t, world), newEvsTestStore(t))
 			head, err := reader.ReadConfigHead(ctx, version, chain[:])
@@ -60,6 +61,6 @@ func TestEvsConfigHeadReadsAReseededConfigRepo(t *testing.T) {
 					t.Errorf("%s read back as other bytes", path)
 				}
 			}
-		})
+		}()
 	}
 }

@@ -223,7 +223,8 @@ func TestUrBridgeStrategyLetsClosingClientsReport(t *testing.T) {
 		writer.Write([]byte("{}"))
 	}))
 	defer server.Close()
-	report := func(timeout time.Duration, wait func(ctx context.Context)) error {
+	// one report after another by the strategy of an ended generation, until ended says that is enough
+	report := func(timeout time.Duration, ended func(err error) bool) error {
 		settings := sidecar.DefaultSidecarSettings()
 		settings.Connect.CloseReportTimeout = timeout
 		settings.Connect.ClientStrategySettings.ConnectSettings.DialContextSettings = &connect.DialContextSettings{
@@ -235,19 +236,34 @@ func TestUrBridgeStrategyLetsClosingClientsReport(t *testing.T) {
 		strategy := newUrBridgeStrategy(ctx, settings)
 		defer strategy.Close()
 		cancel()
-		wait(t.Context())
-		_, err := connect.HttpPostWithStrategyRaw(t.Context(), strategy, "http://api.example/connect/control", []byte("{}"), "")
-		return err
+		guard := time.After(30 * time.Second)
+		for {
+			_, err := connect.HttpPostWithStrategyRaw(t.Context(), strategy, "http://api.example/connect/control", []byte("{}"), "")
+			if ended(err) {
+				return err
+			}
+			select {
+			case <-guard:
+				return errors.New("the reports never came to an end")
+			default:
+			}
+		}
 	}
-	if err := report(30*time.Second, func(context.Context) {}); err != nil {
+	if err := report(30*time.Second, func(error) bool { return true }); err != nil {
 		t.Errorf("a report after the generation ended: %v", err)
 	}
-	if err := report(time.Millisecond, func(ctx context.Context) {
-		select {
-		case <-time.After(250 * time.Millisecond):
-		case <-ctx.Done():
+	// the strategy's time passes while it reports, and from then on none leaves
+	refused := 0
+	report(time.Millisecond, func(err error) bool {
+		if err != nil {
+			refused++
+		} else if refused != 0 {
+			t.Error("a report left past the time a close may take")
+			return true
 		}
-	}); err == nil {
-		t.Error("a report left past the time a close may take")
+		return refused == 3
+	})
+	if refused != 3 {
+		t.Errorf("%d reports were refused past the time a close may take", refused)
 	}
 }

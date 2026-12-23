@@ -193,7 +193,8 @@ func TestProgramImportStopsCutOffRoom(t *testing.T) {
 		"it came up without a word":  {step: EnclaveStepJoined, state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, finishes: true, stops: 1},
 		"it was admitted and starts": {step: EnclaveStepAdmitted, status: EnclaveRemovalStatus{Known: true, Starting: true}, stops: 1},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
 			world.facts.View.State = c.state
 			store, ctx := world.keeper.Store, t.Context()
@@ -237,7 +238,7 @@ func TestProgramImportStopsCutOffRoom(t *testing.T) {
 			if err := stopImportRoom(ctx, lifecycle, NewId()); err != nil || stops != c.stops {
 				t.Fatal("an enclave without settings", err, stops)
 			}
-		})
+		}()
 	}
 }
 

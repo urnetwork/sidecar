@@ -46,7 +46,7 @@ func testConnectHost(t *testing.T, adjust func(settings *FakeDnsHostSettings)) (
 	settings.Connect = DefaultFakeDnsHostConnectSettings()
 	settings.Connect.Templates = []*FakeConnectTemplate{UrnetworkMailTemplate("zone.example", "rpt.example")}
 	settings.Connect.LookupKey = func(ctx context.Context, name string) ([]string, error) {
-		if name != "_dck1.bringyour.com." {
+		if name != "_dck1."+settings.Connect.Templates[0].KeyDomain+"." {
 			return nil, errors.New("no key at " + name)
 		}
 		return FakeConnectKeyTxts(&key.PublicKey, 200)
@@ -192,7 +192,7 @@ func TestFakeDnsHostConnectRefusesTampering(t *testing.T) {
 		{applyUrl: signed[:strings.Index(signed, "&sig=")] + "&key=_dck1", err: ErrFakeDnsHostSignature},
 		{applyUrl: strings.Replace(signed, "key=_dck1", "key=_dck2", 1), err: ErrFakeDnsHostSignature},
 		{applyUrl: testConnectUrl(t, otherKey, testConnectValues("delegate")), err: ErrFakeDnsHostSignature},
-		{applyUrl: strings.Replace(signed, "bringyour.com", "attacker.example", 1), err: ErrFakeDnsHostTemplate},
+		{applyUrl: strings.Replace(signed, UrnetworkMailTemplate("zone.example", "rpt.example").ProviderId, "attacker.example", 1), err: ErrFakeDnsHostTemplate},
 		{applyUrl: testConnectUrl(t, key, testConnectValues("delegate,everything")), err: ErrFakeDnsHostVariables},
 		{applyUrl: testConnectUrl(t, key, incomplete), err: ErrFakeDnsHostVariables},
 		{applyUrl: testConnectUrl(t, key, strange), err: ErrFakeDnsHostUnscripted},

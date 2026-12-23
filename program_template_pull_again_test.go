@@ -38,7 +38,8 @@ func (self *testImportRepositoryWorld) installed(count int) {
 // answer given meanwhile is that answer, a no as much as a yes.
 func TestTemplateInstallAsksOnceAcrossARestart(t *testing.T) {
 	for name, yes := range map[string]bool{"yes": true, "no": false} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, name)()
 			world, install := newTestTemplateInstallPull(t)
 			if pull, _, err := install.Start(func(stop func()) { stop() }); !errors.Is(err, context.Canceled) || install.Asked() != 1 {
 				t.Fatalf("the stopped runner left %q %v after %d questions", pull, err, install.Asked())
@@ -61,7 +62,7 @@ func TestTemplateInstallAsksOnceAcrossARestart(t *testing.T) {
 				t.Fatalf("their yes came to %q %v", pull, err)
 			}
 			world.installed(1)
-		})
+		}()
 	}
 }
 
@@ -87,7 +88,8 @@ func TestTemplateInstallDeliversOnceAcrossARestart(t *testing.T) {
 			return err
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, name)()
 			world, install := newTestTemplateInstallPull(t)
 			if standing := install.Standing(); standing != "" {
 				t.Fatalf("pull request %s stands before the install", standing)
@@ -111,7 +113,7 @@ func TestTemplateInstallDeliversOnceAcrossARestart(t *testing.T) {
 			if pulls, drafts := world.hostPulls(), world.host.Calls("pulls.create"); len(pulls) != 1 || len(drafts) != 1 {
 				t.Fatalf("the host has %d pull requests from %d drafts sent", len(pulls), len(drafts))
 			}
-		})
+		}()
 	}
 }
 
@@ -126,7 +128,8 @@ func TestTemplateInstallFinishesALostDelivery(t *testing.T) {
 		"answer lost": {kind: computetest.FakeGitFaultDropAfter, pull: "1"},
 		"draft lost":  {kind: computetest.FakeGitFaultDropBefore},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, name)()
 			world, install := newTestTemplateInstallPull(t)
 			fault, err := world.host.AddFault(&computetest.FakeGitFault{Kind: one.kind, Operation: "pulls.create", Count: -1})
 			if err != nil {
@@ -151,6 +154,6 @@ func TestTemplateInstallFinishesALostDelivery(t *testing.T) {
 			if pushes := world.hostPushes(testTemplateInstallBranch); len(pushes) != 1 || (len(pulls) != 0) != (one.pull != "") || len(pulls) == 1 && !pulls[0].Draft || 1 < len(pulls) {
 				t.Fatalf("the host has %d pushes and %d pull requests", len(pushes), len(pulls))
 			}
-		})
+		}()
 	}
 }

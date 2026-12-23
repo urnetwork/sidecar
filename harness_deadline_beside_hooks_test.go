@@ -39,12 +39,13 @@ func (self *testLaterItemsRouter) Infer(ctx context.Context, request *InferReque
 	return router.Infer(ctx, request)
 }
 
-// Waits for ready, but no longer than a test's guard, or for the call to be given up.
-func testLaterItemWait(ctx context.Context, ready <-chan struct{}) {
+// Waits for ready, or for the call to be given up, and fails the test past its guard.
+func testLaterItemWait(ctx context.Context, t *testing.T, ready <-chan struct{}) {
 	select {
 	case <-ready:
 	case <-ctx.Done():
-	case <-time.After(60 * time.Second):
+	case <-time.After(testScaled(60 * time.Second)):
+		t.Error("what a later step waits for never came")
 	}
 }
 
@@ -168,12 +169,12 @@ func TestHarnessDeadlineLaterItemsAtOnce(t *testing.T) {
 		case started[item] != nil && index == 0:
 			close(started[item])
 			for _, other := range started {
-				testLaterItemWait(ctx, other)
+				testLaterItemWait(ctx, t, other)
 			}
 		case item == "guard" && index == 1:
-			testLaterItemWait(ctx, flagsKept)
+			testLaterItemWait(ctx, t, flagsKept)
 		case item == "docs" && index == 1:
-			testLaterItemWait(ctx, guardTried)
+			testLaterItemWait(ctx, t, guardTried)
 		}
 	}
 	guard := "import os\nimport unittest\n\n\nclass TestGuard(unittest.TestCase):\n    def test_answer(self):\n        self.assertFalse(os.path.exists(\"flags.py\"))\n"
@@ -223,7 +224,7 @@ func TestHarnessDeadlineLaterItemBesideOwn(t *testing.T) {
 		router.before = func(ctx context.Context, item string, index int) {
 			switch {
 			case item == "guide" && index == 1:
-				testLaterItemWait(ctx, own)
+				testLaterItemWait(ctx, t, own)
 			case item == "" && index == 4:
 				// the agent's own item is in hand, and the child's answer comes while it is
 				close(own)

@@ -209,7 +209,7 @@ func TestScrubWebFetchTaintedFillAsks(t *testing.T) {
 	value := testScrubToken("ghp_", testScrubAlnum, 36, 62)
 	const marker = "[REDACTED:github-pat:1234abcd]"
 	world.run.ScrubFills().add(marker, []byte(value), "github-pat", DefaultScrubSettings().KindServiceHosts["github-pat"])
-	own := "https://api.github.com/user?token=" + marker + "&v=1"
+	own := "https://" + DefaultScrubSettings().KindServiceHosts["github-pat"][0] + "/user?token=" + marker + "&v=1"
 	// the person's own URL, which a tainted run fetches without approval where it carries no value
 	world.personSays("look at " + own)
 	if err := world.run.Taint(context.Background(), RunTaintUntrustedData); err != nil {

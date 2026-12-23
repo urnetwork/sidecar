@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -115,8 +116,9 @@ func (self *harnessDrivenTestWorld) end(driven *HarnessDriven) {
 		select {
 		case <-closed:
 			return
-		case <-time.After(10 * time.Millisecond):
+		default:
 			self.clock.Advance(driven.settings.StopTimeout)
+			runtime.Gosched()
 		}
 	}
 }
@@ -698,8 +700,9 @@ func TestHarnessDrivenKillsTheDeaf(t *testing.T) {
 		select {
 		case <-world.driven.Done():
 			closed = true
-		case <-time.After(10 * time.Millisecond):
+		default:
 			world.pass(10 * time.Second)
+			runtime.Gosched()
 		}
 	}
 	world.settled(t, HarnessStopAborted)

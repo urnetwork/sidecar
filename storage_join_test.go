@@ -1214,7 +1214,8 @@ func TestStorageJoinFloorFollowsVerifiedHolderHandoff(t *testing.T) {
 // log keeps its enrollment's.
 func TestStorageJoinAnchorsItsStoreOnceItMovedUp(t *testing.T) {
 	for name, founded := range map[string]bool{"joined": false, "founded": true} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			world := newStorageJoinTestWorld(t)
 			log := world.net
 			device := newStorageJoinTestDevice(t, log.networkId, log.owner)
@@ -1256,7 +1257,7 @@ func TestStorageJoinAnchorsItsStoreOnceItMovedUp(t *testing.T) {
 					t.Fatalf("the log's anchor is said to be %+v, %v", said, err)
 				}
 			}
-		})
+		}()
 	}
 }
 
@@ -2346,7 +2347,8 @@ func TestStorageJoinHolderOnceThePlanEnded(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	holderId := world.holder.sidecarId
 	for name, device := range map[string]testConfigDevice{"the holder": world.holder, "another device": world.net.owner} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			joining := newStorageJoinTestDeviceWith(t, world.net.networkId, device, &QuotaLimits{Tier: "pro"})
 			state := joining.ownIsland(world.net)
 			joining.sidecar.RefreshCurrentStore()
@@ -2368,7 +2370,7 @@ func TestStorageJoinHolderOnceThePlanEnded(t *testing.T) {
 			if mode, _, _ := joining.sidecar.storageModeAndHolder(); mode != StorageModeIsland {
 				t.Fatalf("with another log in the hosted store the mode is %s", mode)
 			}
-		})
+		}()
 	}
 }
 
