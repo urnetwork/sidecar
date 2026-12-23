@@ -91,17 +91,11 @@ func (self *programImportRuntime) file(ctx context.Context, action *SidecarActio
 	return request, nil
 }
 
-// Arm the notification before reading the ledger. The same immutable
-// request owns expiry, refusal and the final synchronized spend.
-func (self *programImportRuntime) spend(ctx context.Context, action *SidecarAction, effect *programImportRuntimeEffect) error {
-	member := self.owner.member
-	gate, err := member.ApprovalGate()
-	if err != nil || gate == nil || action == nil || effect == nil || effect.current == nil || effect.request == nil ||
-		effect.request.Action == nil || effect.request.Request == nil || gate.args.SidecarId != self.owner.deviceId ||
-		!bytes.Equal(action.Canonical, effect.request.Action.Bytes) {
-		return ErrProgramImportHeld
-	}
-	id := effect.request.ApprovalId()
+// Waits for the person's decision on request and answers their approval: an error where they refused it, at its
+// not_after, or where the request no longer reads. The notification is armed before the ledger is read. pull tells the tap
+// on a pull request, whose branch stays, from a write, which expires unrun (Appendix K's K-125 and K-126).
+func (self *programImportRuntime) approved(ctx context.Context, gate *ApprovalGate, request *StoredApprovalRequest, pull bool) (*ApprovalStatus, error) {
+	id, clock := request.ApprovalId(), gate.args.Clock
 	changed := make(chan struct{}, 1)
 	remove := gate.Inbox().AddUpdateCallback(func(updated Id) {
 		if id == updated {
@@ -112,47 +106,64 @@ func (self *programImportRuntime) spend(ctx context.Context, action *SidecarActi
 		}
 	})
 	defer remove()
-	effect.clock = gate.args.Clock
-	effect.deviceId, effect.memberId = self.owner.deviceId, self.binding.MemberId
 	wait := &HarnessWait{Row: "K-126", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall, On: "your answer about an import's write",
-		Deadline: time.UnixMilli(effect.request.Request.GetNotAfterMillis()), Default: "expires unrun"}
-	if effect.deliver != nil {
-		wait.Row, wait.On, wait.Default = "K-125", "your tap on an import's pull request", "the branch stays"
+		Deadline: time.UnixMilli(request.Request.GetNotAfterMillis())}
+	if pull {
+		wait.Row, wait.On = "K-125", "your tap on an import's pull request"
 	}
-	if !effect.clock.Now().Before(wait.Deadline) {
-		return ErrProgramImportHeld
+	if !clock.Now().Before(wait.Deadline) {
+		return nil, ErrProgramImportHeld
 	}
-	// the request's not_after bounds this wait, never the time its caller gives a call
-	resume := programImportWait(ctx)
-	defer resume()
 	for {
 		status, err := gate.Inbox().Status(id)
-		if err != nil || status == nil || !status.Tainted || ctx.Err() != nil || !effect.clock.Now().Before(status.NotAfter) {
-			return ErrProgramImportHeld
+		if err != nil || status == nil || !status.Tainted || ctx.Err() != nil || !clock.Now().Before(status.NotAfter) {
+			return nil, ErrProgramImportHeld
 		}
 		switch status.State {
 		case ApprovalStatusApproved:
-			effect.expires = status.NotAfter
-			if deadline := time.UnixMilli(effect.request.Request.GetNotAfterMillis()); deadline.Before(effect.expires) {
-				effect.expires = deadline
-			}
-			action.Effect = effect
-			action.mayReserve = func(approvalId Id) bool { return approvalId == id && ctx.Err() == nil }
-			if resume() != nil || effect.current(ctx) != nil || member.Authorize(ctx, action, nil) != nil || action.Outcome == nil ||
-				action.Outcome.State != ApprovalOutcomeDone || action.Outcome.Err != nil || !effect.consumed.Load() {
-				return ErrProgramImportHeld
-			}
-			return ctx.Err()
+			return status, nil
 		case ApprovalStatusPending:
 		default:
-			return ErrProgramImportHeld
+			return nil, ErrProgramImportHeld
 		}
-		if err := WaitRegistered(ctx, effect.clock, wait, changed, nil); ctx.Err() != nil {
-			return ctx.Err()
+		if err := WaitRegistered(ctx, clock, wait, changed, nil); ctx.Err() != nil {
+			return nil, ctx.Err()
 		} else if err != nil {
-			return ErrProgramImportHeld
+			return nil, ErrProgramImportHeld
 		}
 	}
+}
+
+// The same immutable request owns expiry, refusal and the final synchronized spend.
+func (self *programImportRuntime) spend(ctx context.Context, action *SidecarAction, effect *programImportRuntimeEffect) error {
+	member := self.owner.member
+	gate, err := member.ApprovalGate()
+	if err != nil || gate == nil || action == nil || effect == nil || effect.current == nil || effect.request == nil ||
+		effect.request.Action == nil || effect.request.Request == nil || gate.args.SidecarId != self.owner.deviceId ||
+		!bytes.Equal(action.Canonical, effect.request.Action.Bytes) {
+		return ErrProgramImportHeld
+	}
+	id := effect.request.ApprovalId()
+	effect.clock = gate.args.Clock
+	effect.deviceId, effect.memberId = self.owner.deviceId, self.binding.MemberId
+	// the request's not_after bounds this wait, never the time its caller gives a call
+	resume := programImportWait(ctx)
+	defer resume()
+	status, err := self.approved(ctx, gate, effect.request, effect.deliver != nil)
+	if err != nil {
+		return err
+	}
+	effect.expires = status.NotAfter
+	if deadline := time.UnixMilli(effect.request.Request.GetNotAfterMillis()); deadline.Before(effect.expires) {
+		effect.expires = deadline
+	}
+	action.Effect = effect
+	action.mayReserve = func(approvalId Id) bool { return approvalId == id && ctx.Err() == nil }
+	if resume() != nil || effect.current(ctx) != nil || member.Authorize(ctx, action, nil) != nil || action.Outcome == nil ||
+		action.Outcome.State != ApprovalOutcomeDone || action.Outcome.Err != nil || !effect.consumed.Load() {
+		return ErrProgramImportHeld
+	}
+	return ctx.Err()
 }
 
 // The card displays the full argument object or the complete git update.

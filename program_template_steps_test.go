@@ -357,6 +357,61 @@ func TestProgramTemplateFuzzRun(t *testing.T) {
 	}
 }
 
+// A worker whose replays of a crash never end.
+type templateTestHungReplays struct {
+	*templateTestSteps
+	clock *harnessTestClock
+	limit time.Duration
+}
+
+func (self *templateTestHungReplays) CheckTree(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+	if check.Reader == templateFuzzReader && check.Command[5] != "" {
+		self.clock.Advance(self.limit)
+		<-ctx.Done()
+		return nil, 0, ctx.Err()
+	}
+	return self.templateTestSteps.CheckTree(ctx, tree, check, pin, env)
+}
+
+// The replays of a crash on its fix have the row's own time and three times the target's budget (K-117). Past that the
+// crash is flaky: the person reads its hit count, nothing counts as its fix, and the agent isn't asked again.
+func TestProgramTemplateFuzzReplaysThatNeverEnd(t *testing.T) {
+	base := map[string]string{"go.mod": "module acme.example/api\n", "parse/parse.go": "package parse // broken\n",
+		"parse/parse_test.go": "package parse\nfunc FuzzParse(f *testing.F) {}\n"}
+	run, work := newTemplateTestSteps("properties", "Go", base, "rapid", "go fuzz")
+	run.settings.TemplateFuzzTargetTimeout = 10 * time.Second
+	work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
+		if check.Whole {
+			return templateTestSuite("TestParse")
+		}
+		return "ur-fuzz from 0\nur-fuzz hit 5838cdfa " + base64.StdEncoding.EncodeToString([]byte("go test fuzz v1\nstring(\"(\")\n")) + "\n" +
+			strings.Repeat("ur-fuzz replay fail\n", 3) + "ur-fuzz end 40\n"
+	}
+	work.fix = func(request ProgramTemplateFixRequest) map[string]string {
+		tree := maps.Clone(base)
+		tree["parse/parse.go"] = "package parse // fixed\n"
+		return tree
+	}
+	limit := 30 * time.Second
+	for _, check := range run.checks {
+		if check.Reader == templateFuzzReader {
+			limit += time.Duration(check.Seconds) * time.Second
+		}
+	}
+	clock := newHarnessTestClock()
+	run.clock, run.work = clock, &templateTestHungReplays{templateTestSteps: work, clock: clock, limit: limit}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Hour)
+	defer cancel()
+	result, err := run.run(ctx)
+	if err != nil || result.tree != nil || result.fixed != 0 || result.left != 1 || len(result.observations) != 0 || len(work.requests) != 1 {
+		t.Fatalf("%+v after %d requests: %v", result, len(work.requests), err)
+	}
+	if len(result.notes) != 1 || result.notes[0].Kind != ProgramTemplateNoteFlaky ||
+		result.notes[0].Text != fmt.Sprintf("Flaky crash in parse/FuzzParse: not replayed on a fix in %s, 1 hits", limit) {
+		t.Fatalf("the person reads %+v", result.notes)
+	}
+}
+
 // With nothing found the agent is asked for properties where a shape has none, and only one that catches a seeded fault
 // and discards little counts. A repository with no such place asks no agent.
 func TestProgramTemplateProposesProperties(t *testing.T) {
