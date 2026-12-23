@@ -15,6 +15,11 @@ import (
 // and the session goes on there.
 var ErrHarnessRemoteOutdated = errors.New("the other device needs an update before this session can be shown here")
 
+// ErrHarnessRemoteMissed: while the connection was down the other device let go of events that a view of it had not had, or
+// one of the agents it showed closed there. The view ends, since it can't go on without saying so. Opened again it begins
+// at the oldest event that the device keeps.
+var ErrHarnessRemoteMissed = errors.New("some events of this session were missed while the connection was down: open it again")
+
 // The other device answered a watch with a refusal, as against one that this device did not send.
 var errHarnessWatchDeclined = fmt.Errorf("%w: watch declined by the receiver", ErrHarnessRpcRefused)
 

@@ -277,6 +277,14 @@ func (self *harnessViewLog) beginWatch(agentId Id, seq uint64, after uint64) (st
 	return &harnessWatchStart{after: after, next: after}, true
 }
 
+// Whether the agent closed and seq was its last event, so that a watch that has it is owed nothing more.
+func (self *harnessViewLog) endedAt(agentId Id, seq uint64) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ring, ok := self.agentRings[agentId]
+	return ok && ring.closed && ring.journal.seq == seq
+}
+
 // Keeps every agent's events from now on.
 func (self *harnessViewLog) keepAll() {
 	self.stateLock.Lock()

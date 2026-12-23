@@ -44,6 +44,10 @@ func TestHarnessThreadOfARun(t *testing.T) {
 	if events, err := world.harness.ViewEvents(t.Context(), agent.Id(), start.After, 0); err != nil || len(events.Events) != 0 || events.Gap {
 		t.Fatalf("a settled agent has more to tell: %+v, %v", events, err)
 	}
+	// it is idle a moment after it says that it settled, and takes no prompt before
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if err := agent.Prompt(context.Background(), "two", nil); err != nil {
 		t.Fatal(err)
 	}
