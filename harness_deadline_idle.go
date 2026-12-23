@@ -228,7 +228,7 @@ func (self *harnessIdleHelp) start(help func()) bool {
 
 // Looks for idle cores while a first-pass call of this agent waits for a key, until the returned function ends it. A
 // wait shorter than IdleWait starts nothing.
-func (self *harnessAgent) helpWhileWaiting() func() {
+func (self *harnessAgent) helpWhileKeyWaits() func() {
 	owner := self
 	if self.parent != nil {
 		owner = self.parent

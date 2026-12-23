@@ -291,7 +291,7 @@ func (self *templateRun) fuzzStep(ctx context.Context, tree map[string]string, c
 	if input != "" {
 		seconds, more = 0, templateFuzzReplays*budget
 	}
-	output, exit, err := self.start(ctx, tree, templateStep(check, target, seconds, input), more)
+	output, exit, err := self.startRow(ctx, tree, templateStep(check, target, seconds, input), more)
 	if err != nil {
 		return nil, err
 	}
