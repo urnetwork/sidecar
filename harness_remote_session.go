@@ -249,7 +249,7 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-self.closed:
-		return nil, ErrHarnessRpcClosed
+		return nil, &harnessRemoteUnsent{err: ErrHarnessRpcClosed}
 	case self.busy <- struct{}{}:
 		defer func() { <-self.busy }()
 	}
