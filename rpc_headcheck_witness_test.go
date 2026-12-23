@@ -48,6 +48,29 @@ func TestHeadStopAlarmsUnwitnessedAt24Hours(t *testing.T) {
 	}
 }
 
+// A device that was off or asleep as its alarm came due compares first: the alarm waits one HeadCheckInterval, a witness
+// in it raises none, and one that finds no witness alarms as it ends.
+func TestHeadStopComparesBeforeItAlarmsAfterAnAbsence(t *testing.T) {
+	interval := DefaultSidecarProtocolSettings().HeadCheckInterval
+	fixture := newTestHeadStop(t)
+	fixture.advance(30*24*time.Hour, true)
+	fixture.noAlarm()
+	if fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(10))) == nil {
+		t.Fatal("no witness")
+	}
+	fixture.advance(interval, false)
+	fixture.noAlarm()
+
+	fixture.advance(30*24*time.Hour, true)
+	fixture.noAlarm()
+	fixture.advance(interval-time.Minute, false)
+	fixture.noAlarm()
+	fixture.advance(time.Minute, true)
+	if alarm := fixture.alarm(); alarm.HeadAlarm != SidecarHeadAlarmUnwitnessed {
+		t.Fatalf("alarm %+v", alarm)
+	}
+}
+
 func TestHeadStopWitnessRefreshesOnlyWhatItCompared(t *testing.T) {
 	fixture := newTestHeadStop(t)
 	// a peer behind refreshes nothing

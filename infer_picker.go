@@ -115,6 +115,9 @@ func inferPickerProvider(provider string) (name string, company string) {
 // Any other reason stays the router's own.
 func (self *InferModelsEntry) pickerRefusal(device *InferDeviceCapabilities) string {
 	switch {
+	case self.Unavailable == "" && self.Probe.Refuses():
+		// the picker chooses for the Harness, which the router keeps off the pair
+		return "Failed the Harness probe on " + self.Probe.ProbedOn
 	case self.Unavailable == "":
 		return ""
 	case self.RefusedBy == ComputeModelRuleProvider:
@@ -164,7 +167,7 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 
 // Whether the entry is a remote model the person can pick now.
 func (self *InferModelsEntry) pickerRemote() bool {
-	if self == nil || self.Unavailable != "" || self.Attached != nil {
+	if self == nil || self.Unavailable != "" || self.Attached != nil || self.Probe.Refuses() {
 		return false
 	}
 	switch self.Kind {

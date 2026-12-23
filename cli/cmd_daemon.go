@@ -752,6 +752,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings.Connect.StorageEngines = urStorageEngines
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
 	urFetchSetHostLanguage(settings, cli.getenv)
+	// a person's rooms on Cathedral, once the signed policy pins one; no_enclave_provider until then (DESIGN-COMPUTE
+	// §11.7's "The device's source")
+	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
 	urlsErr := cli.serviceUrls(settings)
 	if urlsErr == nil {
 		// a proxy ur cannot use runs no Sidecar, rather than a direct one
@@ -940,10 +943,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
 		}
-		// a mount an earlier daemon served over http is served again, with no ur mount add
+		// a mount an earlier daemon served over http and ssh is served again, with no ur mount add
 		urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) {
 			if _, err := daemon.GitHttp().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitHttpNoMount) {
 				log.Warningf("[ur]git's http did not start: %s", err)
+			}
+			if _, err := daemon.GitSsh().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitSshNoMount) &&
+				!errors.Is(err, sidecar.ErrDaemonGitSshNoKey) {
+				log.Warningf("[ur]git's ssh did not start: %s", err)
 			}
 		}
 	}
@@ -1193,12 +1200,15 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// Only the kernel peer's live, synchronized run may enter a
 	// noninteractive command. No shell or person grant crosses here.
-	sshRun := daemon.SshRunMethod(settings.Ingest, func(ctx context.Context, core *sidecar.Sidecar, pid int) (*sidecar.Id, error) {
+	runForPid := func(ctx context.Context, core *sidecar.Sidecar, pid int) (*sidecar.Id, error) {
 		return mcpServer.Binder().RunForPid(ctx, core, pid)
-	})
-	if err := daemon.RegisterMethod(sshRun); err != nil {
-		daemon.Close()
-		return err
+	}
+	// ur bash binds to the same runs, so an agent's is never taken for the person's (DESIGN-COMPUTE §37.16)
+	for _, method := range []*sidecar.DaemonMethod{daemon.SshRunMethod(settings.Ingest, runForPid), daemon.HumanBashMethod(settings.Ingest, runForPid, mcpServer.Binder().AgentForPid)} {
+		if err := daemon.RegisterMethod(method); err != nil {
+			daemon.Close()
+			return err
+		}
 	}
 	// ur hook's hook.event, which shares the server's run bindings (§16.7)
 	for _, method := range mcpServer.DaemonMethods() {

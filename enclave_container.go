@@ -204,6 +204,10 @@ type EnclaveContainerSettings struct {
 	Edit *EnclaveContainerRoleSettings
 	// The container socket (ENC-M14-14), which only the agents' container takes.
 	Socket *EnclaveContainerSocketSettings
+	// The user and group, in the agents' container's own ids, that a command with a person's private values runs as
+	// (DESIGN-COMPUTE §37.16): 60800, in the range systemd's uid table leaves unused, so no package, person or dynamic
+	// service of the container has it.
+	PrivateUid uint32
 	// The loopback address a setup container's one nameserver listens on, inside the container (§43.9).
 	SetupResolverAddress netip.Addr
 }
@@ -258,6 +262,7 @@ func DefaultEnclaveContainerSettings() *EnclaveContainerSettings {
 		},
 		Socket:               DefaultEnclaveContainerSocketSettings(),
 		SetupResolverAddress: netip.MustParseAddr("127.83.0.1"),
+		PrivateUid:           60800,
 	}
 }
 
@@ -404,6 +409,9 @@ func (self *EnclaveContainerSettings) check() error {
 				return fail("%s's and %s's veths overlap", role.MachineName, other.MachineName)
 			}
 		}
+	}
+	if self.PrivateUid == 0 {
+		return fail("private commands as the container's root")
 	}
 	if !self.SetupResolverAddress.Is4() || !self.SetupResolverAddress.IsLoopback() {
 		return fail("a setup's resolver is not on the loopback")
