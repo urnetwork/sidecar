@@ -413,6 +413,7 @@ settings_connect.go
 settings_leg_ios.go
 settings_leg_other.go
 settings_mcp.go
+settings_signature_check_extension.go
 settings_storage.go
 settings_validate.go
 sidecar.go
