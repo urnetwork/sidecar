@@ -63,8 +63,11 @@ type EvsMirrorCoverage struct {
 	// Objects a mirrored push names that the mirror does not hold, all told, and the first of them by name.
 	MissingCount int
 	Missing      []*EvsMirrorMissing
-	// Slot copies an ERASE removed that a sync has not yet read again from evs.
+	// Slots an ERASE named that the mirror didn't hold and no sync has read from evs since.
 	StaleSlotCount int
+	// ERASEs that wait: nothing says an admin signed them, so the copies keep the keys they name. The coverage is full
+	// all the same.
+	WaitingErasureCount int
 	// Generations a mirrored push names whose key gkm did not give.
 	KeyGenerationsMissing []uint64
 	// The newest hash check, zero for none, and what it found wrong.
@@ -94,6 +97,7 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 		MissingCount:          state.MissingCount,
 		Missing:               state.Missing,
 		StaleSlotCount:        len(state.StaleSlotIds),
+		WaitingErasureCount:   len(state.WaitingErasures),
 		KeyGenerationsMissing: state.KeyGenerationsMissing,
 		CheckFailures:         state.CheckFailures,
 	}
@@ -164,7 +168,7 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 		reasons = append(reasons, fmt.Sprintf("%d objects missing (%s)", state.MissingCount, strings.Join(named, ", ")))
 	}
 	if 0 < len(state.StaleSlotIds) {
-		reasons = append(reasons, fmt.Sprintf("%d slot copies an ERASE removed not yet read again", len(state.StaleSlotIds)))
+		reasons = append(reasons, fmt.Sprintf("%d slots an ERASE named not yet read", len(state.StaleSlotIds)))
 	}
 	if 0 < len(state.KeyGenerationsMissing) {
 		reasons = append(reasons, fmt.Sprintf("no key held for %d generations", len(state.KeyGenerationsMissing)))

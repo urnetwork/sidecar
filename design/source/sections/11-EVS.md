@@ -3084,7 +3084,11 @@ status    `ur status` reports each repo's coverage: full when every ref is mirro
           segment and map part through its hash, never reading one whole (owner decision 815); otherwise partial,
           naming what is missing; an unmirrored record-class repo is named, as is a network no indexer mirrors, and
           each indexer is listed with its services and the newest sign of it this device holds (§3.6)
-erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12)
+erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12), but one
+          that nothing says a standing admin signed (its signer removed, and its auth pin older than the states the
+          config retains): the server dropped its keys, so the mirror may hold the last copy. It keeps it, judges
+          the ERASE again at each sync, and asks the person, whose answer stays on this device, as evs takes no
+          second ERASE of a key it dropped; a storage move's copy of its source keeps the same
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
           current head in version order, as reseed records, and last, after every ref's history, the slots; the
