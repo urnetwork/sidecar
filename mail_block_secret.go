@@ -50,7 +50,9 @@ type mailBlockReader struct {
 	key    *GkmReaderKey
 }
 
-// A new ReaderKey must cause a new envelope even with unchanged sender tags.
+// Those of receivers that serve a ReaderKey a set may be sealed to. One that was away for longer than its key lasts has
+// none until it is back, and is left out until then. A new ReaderKey must cause a new envelope even with unchanged sender
+// tags.
 func mailBlockReaders(ctx context.Context, sealer *DeviceSealer, repo Id, receivers []Id, now time.Time) ([]mailBlockReader, error) {
 	if len(receivers) > sealer.settings.EntryMaxCount {
 		return nil, errMailBlockInvalid
@@ -68,14 +70,20 @@ func mailBlockReaders(ctx context.Context, sealer *DeviceSealer, repo Id, receiv
 		return nil, ErrDeviceSealNoReaderKey
 	}
 	for i, device := range receivers {
+		if served[i] == nil || len(served[i].GetBody()) == 0 {
+			continue
+		}
 		identity, err := sealer.host.identityKey(device)
 		if err != nil {
 			return nil, err
 		}
-		if served[i] == nil || len(identity) == 0 {
+		if len(identity) == 0 {
 			return nil, ErrDeviceSealNoReaderKey
 		}
 		reader, err := CheckGkmReaderKey(served[i], device, identity, now.UnixMilli())
+		if errors.Is(err, ErrGkmKeyMissing) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -402,7 +410,12 @@ func (self *MailClient) publishMailBlocksInTurn(ctx context.Context, book *mailB
 // it: her choice waits for it here, and does not come back to her as refused. So it does while another of her devices,
 // which publishes the same decision in its own pass, makes the set's repo.
 func (self *MailClient) publishMailChoice(ctx context.Context, book *mailBlockBook) error {
-	return awaitMailReceivers(ctx, self.clock, self.settings.Vault.blockSettings(), func() error { return self.publishMailBlocks(ctx, book) })
+	err := awaitMailReceivers(ctx, self.clock, self.settings.Vault.blockSettings(), func() error { return self.publishMailBlocks(ctx, book) })
+	if errors.Is(err, ErrDeviceSealNoReaderKey) {
+		// the choice stands, and a receiver that is away hears of it from a later pass
+		return nil
+	}
+	return err
 }
 
 // A choice is kept, and no receiver hears of it before the store takes a block set. On Community the person who holds the
@@ -474,7 +487,8 @@ func publishMailBlockBook(ctx context.Context, book *mailBlockBook, publish func
 	}
 }
 
-// Rotates on departure, conditionally writes the versionless file and updates local delivery.
+// Rotates on departure, conditionally writes the versionless file and updates local delivery. A receiver with no
+// ReaderKey to seal to now holds up nobody else's set: the answer is then ErrDeviceSealNoReaderKey, once the rest have it.
 func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlockBook) error {
 	mailbox, err := self.mailboxId()
 	if err != nil {
@@ -553,6 +567,14 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 	if err != nil {
 		return err
 	}
+	var away error
+	if len(readers) < len(devices) {
+		away = ErrDeviceSealNoReaderKey
+		if len(readers) == 0 {
+			// nobody could open a new set, and one that comes back may still open the set that stands
+			return away
+		}
+	}
 	digest := mailBlockDigest(key, senders, readers)
 	// Whether the set that stands is the one this device would write. The set itself says so, by its mark: the receipt
 	// is written after it, in another repo, so a device that went by the receipt alone took a set whose receipt was on
@@ -562,11 +584,14 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 	// The receipt of the set that stands at version.
 	receipt := func(version uint64) error {
 		if publication.Version == version && hmac.Equal(publication.Digest, digest) {
-			return nil
+			return away
 		}
 		publication.KeyDigest, publication.Digest = keyDigest[:], digest
 		publication.Receivers, publication.Version = devices, version
-		return publication.save(ctx, book.vault)
+		if err := publication.save(ctx, book.vault); err != nil {
+			return err
+		}
+		return away
 	}
 	if stands() {
 		return receipt(previous.Version)
