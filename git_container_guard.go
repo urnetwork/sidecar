@@ -82,7 +82,7 @@ func (self *gitContainerGuard) history(ctx context.Context, id Id) error {
 			return ErrHarnessHoldUnavailable
 		}
 		provenance, err := reads.of(ctx, entry)
-		if err != nil || !self.permits(provenance) {
+		if err != nil || !self.permits(provenance) && !self.ownImport(entry.Statement, provenance) {
 			return ErrHarnessHoldUnavailable
 		}
 		ref.statements[entry.Statement.Sha256] = true
@@ -103,6 +103,16 @@ func (self *gitContainerGuard) permits(provenance *EvsPushProvenance) bool {
 		return !self.view.reaches() || !provenance.Tainted
 	}
 	return false
+}
+
+// Whether the push left this import's own container, which so held all of it already: §7.8's exception, read as narrowly
+// as it serves an import (§43.12). Anyone else's tainted push stays held, another enclave's of the same member included.
+func (self *gitContainerGuard) ownImport(statement *EvsStatement, provenance *EvsPushProvenance) bool {
+	if self.importWrites == nil || self.view == nil || self.view.Settings == nil || self.view.Settings.File == nil ||
+		provenance == nil || provenance.LimitedUse {
+		return false
+	}
+	return programImportPushed(statement, provenance, enclaveIncarnationDevices(self.view.Settings.File), self.execution.AgentId)
 }
 
 // A revoked grant or changed reach invalidates the complete call.

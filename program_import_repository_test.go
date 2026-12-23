@@ -325,6 +325,34 @@ func TestProgramImportRepositoryOwnBranchAlone(t *testing.T) {
 	}
 }
 
+// An import works on past its own push: its room's Git opens the repository as long as every tainted push in it left that
+// room, before a new start of its enclave too. One of anybody else's holds the repository from it, as an agents' enclave's.
+func TestProgramImportRepositoryOpensPastItsOwnPush(t *testing.T) {
+	ctx := t.Context()
+	other := sidecar.NewId()
+	for name, args := range map[string]*sidecar.GitPushArgs{
+		"another-agent": {RunTainted: true, AgentId: &other},
+		"no-agent":      {RunTainted: true},
+	} {
+		world := newTestImportRepositoryWorld(t, &testImportRepositoryArgs{})
+		device := world.enclave.SidecarId
+		world.push("limits", "Add rate limits")
+		if err := world.imported.OpensInRoom(ctx, device); err != nil {
+			t.Fatalf("after its own push: %v", err)
+		}
+		if err := world.imported.OpensInRoom(ctx, device, sidecar.NewId()); err != nil {
+			t.Fatalf("after its enclave's new start: %v", err)
+		}
+		if err := world.imported.OpensInRoom(ctx, sidecar.NewId()); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
+			t.Fatalf("another enclave opened a held branch: %v", err)
+		}
+		world.pushAs(name, args, "Add rate limits")
+		if err := world.imported.OpensInRoom(ctx, device); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
+			t.Fatalf("%s: the room opened a held branch: %v", name, err)
+		}
+	}
+}
+
 // What moved at the host or in the store since the review stops the delivery with nothing sent: a branch of that name,
 // a later push of the import's, and a host that protects the name.
 func TestProgramImportRepositoryStopsWhenMoved(t *testing.T) {
