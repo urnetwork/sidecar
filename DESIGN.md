@@ -5224,7 +5224,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 
 ### 5.6 Login, enrollment, admission, refresh, revocation
 
-**Enrollment and sign-out (QD-1764, QD-1767).** When a single network loses its keychain, follow §5.9’s single-network recovery before enrollment. Account sign-out closes the Sidecar and keeps its state. The phone stays admitted until the person signs the device out or another device revokes it. Only “Sign out” on this device’s row calls `Logout`. First explain what will be lost. If this phone holds a repo’s only copy, identify it and offer to move it before confirmation.
+**Enrollment and sign-out (QD-1764, QD-1767).** When a single network loses its keychain, follow §5.9’s single-network recovery before enrollment. Account sign-out closes the Sidecar and keeps its state. The phone stays admitted until the person signs the device out or another device revokes it. Only “Sign out” on this device’s row calls `Logout`. First explain what will be lost. If this phone holds a repo’s only copy, identify it and offer to move it before confirmation. A vault its own store lists no object of is no loss and is not named; where the store does not say so, it is.
 
 | Path | Credential (used once, then erased) | Client |
 |---|---|---|
@@ -15334,7 +15334,9 @@ clash     the two logs each name their own of what a network or a member holds o
           by its own keys of the destination's repo, and waits while it has none. The source is cut first, and freed
           only once the destination's log still names that repo and every ref of it answers fresh from what this
           device wrote and pinned. A vault and an agents repo offer skip alone, since what they hold is bound to the
-          log it was made under, and stay readable where they are, the bar counting them
+          log it was made under, and stay readable where they are, the bar counting them. A vault the source lists
+          no object of, as the one an app makes for its member before anything is put in it, holds nothing to move or
+          to ask about: a joining island's merge leaves it out, and an island that holds no more has no merge
 names     a repo meets another of its kind by the display names the two logs' configs give them (11.12), where merge
           is offered for a general repo whose refs all hold files: a git ref's merge runs through a device's own
           mounts of the store it uses, so such a repo is kept beside the other or stays. Once every clash is
