@@ -34,7 +34,7 @@ func (self *templatePullHost) Covered(ctx context.Context, args *templateDeliver
 		return nil, errTemplateNoHost
 	}
 	pull := &templatePull{host: self, args: args, proposal: args.proposal.clone(), clock: gate.args.Clock, expires: until}
-	summary, err := templatePullSummary(args.line, pull.proposal)
+	summary, err := templatePullSummary(args.line, args.difference, pull.proposal)
 	if err != nil {
 		return nil, err
 	}

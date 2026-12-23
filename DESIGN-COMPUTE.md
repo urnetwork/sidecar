@@ -18781,6 +18781,8 @@ install     the first run builds `ur/<template>/install` as one commit dated by 
             of that name with any other head is never moved: the person deletes it first
 parked      an install that changes a file its preview didn't list, and every update's "Changes checks:", asks the
             person once the checkout is closed (kind 26, §29.10), naming those files, for the schedule's pause limit.
+            The card shows what the first `UnlistedMaxCount` unlisted files change, line by line, in at most
+            `DifferenceMaxByteCount` bytes. One that holds a secret of the member's is not asked for and stays here.
             Unanswered or declined, nothing is pushed and the record says so; the person installs or updates again
 ready       both drafts are marked ready where CI passes within `CiWaitTimeout`, as a run's is (41.12), and else stay
             drafts for the person, since no later run takes an install's pull request up
