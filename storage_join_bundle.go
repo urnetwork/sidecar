@@ -20,8 +20,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"errors"
-	"net/http"
 	"time"
 )
 
@@ -111,24 +109,6 @@ func (self *Sidecar) storageJoinBundleWait(wait time.Duration) time.Duration {
 	return min(wait, settings.HolderRetryInterval)
 }
 
-// The kept admission this device signed by its auth key and has not landed, nil for none.
-func (self *Sidecar) pendingBundleAdmission() *sidecarPendingStatement {
-	identity := self.currentIdentity()
-	if identity == nil {
-		return nil
-	}
-	pendings, err := self.pendingStatements()
-	if err != nil {
-		return nil
-	}
-	for _, pending := range pendings {
-		if ownBundleAdmission(pending, identity) {
-			return pending
-		}
-	}
-	return nil
-}
-
 // Admits this device on the store its auth key names: signs with the held bundle, or takes the admission it signed
 // before, and posts it to the store's holder. Answers the store as it stands after, nil where nothing landed, and the
 // words of a definite refusal, "" for none.
@@ -163,9 +143,7 @@ func (self *Sidecar) admitByStoreBundle(ctx context.Context, networkId Id, entry
 	}
 	defer closeClient()
 	if _, err := client.PostConfigDelta(ctx, pending.signed); err != nil {
-		apiErr := &SidecarApiError{}
-		if !errors.As(err, &apiErr) || apiErr.localStoreMoved() || apiErr.localStore() ||
-			(apiErr.Status != http.StatusForbidden && apiErr.Status != http.StatusConflict && apiErr.Status != http.StatusBadRequest) {
+		if !bundleAdmissionRefused(err) {
 			self.log.Infof("[storage]the auth key's admission stays pending: %s", err)
 			return nil, ""
 		}

@@ -364,8 +364,9 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 	if err != nil {
 		apiErr := &SidecarApiError{}
 		// A local Store handoff does not refuse the statement itself. Keep the exact signed act
-		// pending until a verified route is available, without using the reply as a route.
-		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() && !(apiErr.localStore() && ownBundleAdmission(pending, self.currentIdentity())) &&
+		// pending until a verified route is available, without using the reply as a route. No 409 refuses a bundle's
+		// admission, which nobody can sign again (bundleAdmissionRefused).
+		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() && (bundleAdmissionRefused(err) || !ownBundleAdmission(pending, self.currentIdentity())) &&
 			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
 			if dropErr := self.dropPendingStatement(pending); dropErr != nil {
 				return nil, dropErr
