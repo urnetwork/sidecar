@@ -389,7 +389,12 @@ func (self *programImportLiveRegistry) attach(state *programImportState) error {
 		if control != nil && control.source.EntryId == b.EntryId && control.source.Incarnation > b.Incarnation {
 			return ErrProgramImportChanged
 		}
+		held := control
 		control = &programImportControl{source: b, revision: NewId()}
+		// a turn that begins or ends leaves what the person has not decided yet
+		if held != nil && held.pull != nil && !held.pending && held.source.sameStart(b) && held.pull.proposal.Run == state.runId {
+			control.pull, control.service = held.pull, held.service
+		}
 		self.programIdControls[b.ProgramId] = control
 	}
 	state.binding.Revision = control.revision
@@ -888,7 +893,11 @@ func (self *programImportOwner) confirmImportPull(ctx context.Context, b program
 		return ErrProgramImportChanged
 	}
 	defer self.live.mutation.Unlock()
-	return self.confirmPull(ctx, b, proposal)
+	state, err := self.importState(ctx, b.EntryId)
+	if err != nil || state.binding != b {
+		return ErrProgramImportChanged
+	}
+	return self.confirmPull(ctx, state, proposal)
 }
 
 // Delivers draft, whose card its person approved, if it is still what waits. A press on the import's page may hold the
@@ -902,21 +911,24 @@ func (self *programImportOwner) deliverImportPull(ctx context.Context, draft *pr
 	if err != nil || state.pull == nil || state.service != programPullHost(draft) {
 		return ErrProgramImportChanged
 	}
-	return self.confirmPull(ctx, state.binding, state.pull.proposal)
+	return self.confirmPull(ctx, state, state.pull.proposal)
 }
 
-// Under the turn.
-func (self *programImportOwner) confirmPull(ctx context.Context, b programImportBinding, proposal programPullProposal) error {
-	state, err := self.importState(ctx, b.EntryId)
-	if err != nil || state.binding != b || state.pull == nil || state.service == nil || proposal.Run != state.runId {
+// Under the turn, with state just read.
+func (self *programImportOwner) confirmPull(ctx context.Context, state *programImportState, proposal programPullProposal) error {
+	if state.pull == nil || state.service == nil || proposal.Run != state.runId {
 		return ErrProgramImportChanged
 	}
 	checked, err := proposal.clone().review(ctx, state.service, state.pull.secrets)
 	if err != nil || checked.digest != state.pull.digest {
 		return ErrProgramImportChanged
 	}
-	if err := self.authorizeImportPull(ctx, b, checked, state.service); err != nil {
+	if err := self.authorizeImportPull(ctx, state.binding, checked, state.service); err != nil {
 		return err
 	}
-	return self.live.claim(b, "pull")
+	// it is open; an import that began or ended a turn meanwhile has another revision, and the proposal still goes
+	if self.live.claim(state.binding, "pull") != nil {
+		self.live.dropPull(state.binding.ProgramId, state.service)
+	}
+	return nil
 }
