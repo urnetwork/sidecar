@@ -29,35 +29,10 @@ Folded on 2026-12-23 in commit ca036cb1a. See DESIGN-COMPUTE.md §52 and [the JJ
 
 ### Measured before it was built (2026-12-22)
 
-On an Apple silicon Mac (APFS, 4 KiB blocks) with git 2.56.1 and jj 0.48.0, the current release. "This repo" is a copy of the `sidecar` branch at d0761af59: 10,948 commits, 73,943 objects, 11,731 files, 232 MB checked out. Sizes are `du`'s, on disk.
+DESIGN-COMPUTE.md 52.11 holds the sizes of each kind of clone, what each agent adds, jj's snapshots, and what jj brings and lacks. These stayed here:
 
-**One clone's history:**
-
-| Store | This repo | ripgrep (2,381 commits) |
-|---|---|---|
-| Stock git, packed | 165 MB | 7.6 MB |
-| jj clone: `.git` + `.jj` | 172 + 1.8 MB | not measured |
-| Every object loose, as `ur git` keeps them | **1.7 GB** | **77 MB** |
-| `ur git --sparse`, before any file is checked out (estimate) | 962 MB | 58 MB |
-| Stock git, `--filter=blob:none` | 95 MB with the tip checked out | not measured |
-| A git clone borrowing a packed repository on the same disk | **2.3 MB** | not measured |
-| The same clone with jj added | **2.3 + 1.8 MB** | not measured |
-
-- The loose rows are stock git's `unpack-objects` at zlib level 6, the format git_objects.go writes. `ur git` itself was not run.
-- The sparse row adds the loose trees and commits to one 4 KiB block for each deferred blob, since the promisor table keeps one small file per blob (git_promisor.go). For this repo that table alone is 164 MB.
-- Counted in bytes, as §7.5's cap counts, this repo's loose objects are 1.59 GB. That is over the 1 GiB desktop cap. The sparse form is about 710 MB, over a phone's 256 MiB.
-
-**Several agents on one repo:**
-
-| Setup | Added per agent |
-|---|---|
-| `ur git`, a copy each (§34.8), by calculation | 1.7 GB + 232 MB of files |
-| Stock git, a clone each | 165 MB + 232 MB of files |
-| git worktree on a shared store | about 2 MB + 232 MB of files |
-| jj workspace on a shared store | under 1 MB + 232 MB of files |
-| Either one, its files copied by APFS clonefile | about 2 MB or less, plus the files the agent changes |
-
-The clonefile copy moved the disk's used space by 7 MB, with other work running on the machine, so the true cost is at most about that.
+- The sparse estimate adds the loose trees and commits to one 4 KiB block for each deferred blob, since the promisor table then kept one small file per blob. For this repo that table alone was 164 MB.
+- The clonefile copy moved the disk's used space by 7 MB, with other work running on the machine, so the true cost is at most about that.
 
 **Our own code can pack this well.** For devices with no system git, a test program packed ripgrep's 14,534 objects with evs_git_delta.go's encoder and git's default rule. Stock git's `index-pack --strict` and `fsck` passed the result.
 
@@ -68,10 +43,6 @@ The clonefile copy moved the disk's used space by 7 MB, with other work running 
 | Our encoder, 4 tries | 4.3 MB | 2.4 s |
 
 It held every object in memory, which a phone can't, and was not run on this repo's larger history.
-
-**What jj's automatic snapshots cost.** 100 edits to one file, each followed by `jj status`, added 19 MB, against 1.6 MB for git with a commit every 10 edits. `jj util gc` brought `.git` back to its cloned size in 2.5 s. `.jj` did not shrink, and jj's docs say its own structures have no repacking yet.
-
-**Concurrency.** Five workspaces on one store made 20 commits each at once. All 100 were kept, git's connectivity check was clean, and the run took 11 s. Its `.jj` reached 22 MB, more than ripgrep's whole history.
 
 **Over `ur://`.** A stand-in `git-remote-ur`, answering `connect` as ours does, served a local bare repository whose hook enforced [owner decision 81](DESIGN.md#od-81)'s committer rule. The real daemon, its proc-receive hook and EVS were not in the test.
 
@@ -84,18 +55,6 @@ It held every object in memory, which a phone can't, and was not run on this rep
 | Push to `ur/<sidecar_id>/<change>` with `templates.git_push_bookmark` | works |
 | Push of a commit with an unresolved conflict | jj refuses it itself |
 | jj's extra commit headers through our strict codec (evs_git_object.go) | decode and re-encode to the same bytes, `change-id` and `jj:trees` both |
-
-### What jj brings, and what it lacks
-
-| For agents | Against |
-|---|---|
-| `jj undo` and an operation log: any step can be taken back | Models have seen far more git; no head-to-head measurement of agents was found |
-| Work is never uncommitted, so less is lost (§36's aim) | **It commits what you did not ask for:** a new untracked `.env.test-secret` was in the store after `jj status` |
-| Conflicts are recorded in the commit, so a rebase never stops halfway | A conflicted commit can't be pushed, and git tools misread one |
-| Workspaces share one store, with no lock to wait on | jj documents possible corruption with the git backend on network and synced file systems |
-| Stable change ids across amends and rebases | Each amend after a push is a forced push |
-
-jj also has no git-lfs, `.gitattributes`, hooks, submodules or partial clone. It runs the system git to fetch, push and collect garbage. It is before 1.0, releases about monthly and lists breaking changes in each release.
 
 ### Sources
 
