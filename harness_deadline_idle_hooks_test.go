@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -126,7 +127,7 @@ func (self *testGateRun) helped(t *testing.T) <-chan struct{} {
 		if name == "harness.idle.helped" && key == self.agent.id.String() {
 			if help := self.agent.idleHelp.Load(); help != nil {
 				help.stateLock.Lock()
-				t.Logf("a helper ended: %d whole tests ran, %d failures and %d sets of attempts wait to be told", help.testCount, len(help.failures), len(help.attempts))
+				t.Logf("a helper ended: %d whole tests ran, %d failures and %d sets of attempts wait to be told", help.counts.testCount, len(help.failures), len(help.attempts))
 				help.stateLock.Unlock()
 			}
 			helped <- struct{}{}
@@ -405,5 +406,129 @@ func TestHarnessDeadlineIdleCoresAttemptAWaitingStep(t *testing.T) {
 		if tests := run.git(t, "diff", "--name-only"); strings.Contains(tests, "test_login.py") {
 			t.Fatalf("moved %t: an attempt changed the run's tests", moved)
 		}
+	}
+}
+
+// DUE-21. A run that waits for a child or a job ends its turns, and is woken with the same first pass open. What idle
+// cores did for that pass still counts: the same files are not tested again, nor more often than the setting allows.
+func TestHarnessDeadlineIdleCoresCountOverTheFirstPass(t *testing.T) {
+	const test = `echo ran >> "$HOME/runs"; ` + testGateTest
+	router := &testIdleRouter{harnessScriptedRouter: newHarnessScriptedRouter(t), runs: map[Id]*harnessScriptedRouter{}}
+	router.before = func(context.Context, int) {}
+	run := newTestIdleRun(t, router, 16, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests}, &HarnessAgentSpec{Test: test})
+	helped := run.helped(t)
+	router.before = func(ctx context.Context, index int) {
+		if index < 3 || 5 < index {
+			return
+		}
+		run.quiet(ctx, helped)
+		runs, err := os.ReadFile(filepath.Join(run.container.root, "home", "runs"))
+		if err != nil || strings.Count(string(runs), "ran") != 1 {
+			t.Errorf("before call %d idle cores had run the whole test: %q, %v", index, runs, err)
+		}
+		// as at the end of the turns, whose next ones find no helper
+		run.agent.endIdleHelp(ctx)
+	}
+	router.script(
+		harnessToolsCall(testIdlePlan(t, AgentWorkDoing, AgentWorkTodo)),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed})),
+		harnessToolsCall(testIdlePlan(t, AgentWorkDone, AgentWorkDoing)),
+		harnessToolsCall(testIdleBash(t, "look", "cat login.py")),
+		harnessToolsCall(testIdleBash(t, "again", "cat login.py")),
+		harnessToolsCall(testGateWrite(t, "notes", [2]string{"notes.md", "The notes\n"})),
+		harnessToolsCall(testIdlePlan(t, AgentWorkDone, AgentWorkDone)),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	if results := run.results(t); len(results) != 1 || results[0].Stage != "delivered" {
+		t.Fatalf("delivered %+v", results)
+	}
+	run.checkNoCopies(t)
+}
+
+// An attempt's clone of a copy of the files, with these files written in it.
+func (self *testGateRun) attempt(t *testing.T, copied *harnessIdleCopy, files ...[2]string) *harnessAttempt {
+	t.Helper()
+	id := NewId()
+	item := &harnessAttempt{dir: "/tmp/ur-attempt-" + hex.EncodeToString(id.Bytes())}
+	if _, err := self.agent.idleCommand(t.Context(), harnessAttemptSource, fmt.Sprintf(harnessIdleAttemptCommand, item.dir, copied.directory, copied.commit)); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		self.write(t, item.dir, file[0], file[1])
+	}
+	return item
+}
+
+// DUE-21, §35.18. The checks alone decide an attempt, so one that changed what the tests run, or added a file that runs
+// before them and can answer for them, is not kept. One that adds a test of its own is.
+func TestHarnessDeadlineIdleAttemptsLeaveTheTestsAlone(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests, "package.json": `{"scripts":{"test":"python3 -m unittest"}}`})
+	copied, err := run.agent.copyIdle(t.Context(), strings.TrimSpace(run.git(t, "rev-parse", "HEAD")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := &harnessIdleAttempts{copied: *copied}
+	for _, test := range []struct {
+		name, text string
+		kept       bool
+	}{
+		{name: "login.py", text: testGateFixed, kept: true},
+		{name: "test_extra.py", text: testGateTests, kept: true},
+		{name: "test_login.py", text: "import unittest\n"},
+		{name: "package.json", text: `{"scripts":{"test":"true"}}`},
+		{name: "conftest.py", text: "collect_ignore = [\"test_login.py\"]\n"},
+		{name: "tests/__init__.py", text: "import sys\n"},
+	} {
+		if _, err := run.agent.idleChange(t.Context(), attempts, run.attempt(t, copied, [2]string{test.name, test.text})); (err == nil) != test.kept {
+			t.Errorf("an attempt that wrote %s answered %v", test.name, err)
+		}
+	}
+}
+
+// DUE-21, §35.18. A change goes into the run's files whole or not at all. A folder that takes no file fails it after git
+// removed the login it replaces, which then stands again. A person's stop doesn't cut it half way.
+func TestHarnessDeadlineIdleAttemptAppliesWhole(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests, "docs/keep.md": "Keep\n"})
+	ctx, agent := t.Context(), run.agent
+	copied, err := agent.copyIdle(ctx, strings.TrimSpace(run.git(t, "rev-parse", "HEAD")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempts := &harnessIdleAttempts{copied: *copied}
+	item := run.attempt(t, copied, [2]string{"login.py", testGateFixed}, [2]string{"docs/new.md", "New\n"})
+	change, err := agent.idleChange(ctx, attempts, item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs := filepath.Join(run.container.Workspace(), "docs")
+	t.Cleanup(func() { os.Chmod(docs, 0o700) })
+	if err := os.Chmod(docs, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := agent.applyIdle(ctx, attempts, item, change)
+	if err != nil || outcome != "failed" {
+		t.Fatalf("a change that can't be written came to %q, %v", outcome, err)
+	}
+	if left := run.git(t, "status", "--porcelain"); left != "" {
+		t.Fatalf("a change that failed left %q", left)
+	}
+	if err := os.Chmod(docs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stopped, stop := context.WithCancel(ctx)
+	stop()
+	if outcome, err = agent.applyIdle(stopped, attempts, item, change); err != nil || outcome != "applied" {
+		t.Fatalf("the change came to %q, %v", outcome, err)
+	}
+	want := " M login.py\n?? docs/new.md\n"
+	if left := run.git(t, "status", "--porcelain"); left != want {
+		t.Fatalf("the change left %q", left)
+	}
+	if outcome, err = agent.applyIdle(ctx, attempts, item, change); err != nil || outcome != "changed" {
+		t.Fatalf("a second time the change came to %q, %v", outcome, err)
+	}
+	if left := run.git(t, "status", "--porcelain"); left != want {
+		t.Fatalf("a second time the change left %q", left)
 	}
 }

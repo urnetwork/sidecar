@@ -439,9 +439,16 @@ func TestTheWordsTakeTheRestoredStoreIntoUse(t *testing.T) {
 		t.Fatalf("once admitted InUse is %+v, the join %+v", inUse, phone.sidecar.StoreJoinStatus())
 	}
 	phone.expectRestored("in use", "")
-	// the words again are for this store's own log now, which admitted the phone: on to the anchor, for which this
-	// fixture has no groups, and no longer an answer that the statement waits
-	defer phone.sidecar.setAuthority(&storageJoinRecoveryStore{sidecar: phone.sidecar, log: verified.log})()
+	// the words again are for this store's own log now, which admitted the phone. Its follower cannot stand before the
+	// words give it the store's keys, so the log is the joining one: on to the anchor, which this fixture's reading of
+	// the log cannot serve, and no longer an answer that the statement waits
+	phone.sidecar.setAuthority(nil)
+	defer phone.sidecar.InstallRecovery(&SidecarRecoveryArgs{
+		Groups: struct{ SidecarRecoveryGroups }{}, Heads: struct{ SidecarRecoveryHeads }{},
+		JoiningAuthority: func() SidecarAuthority {
+			return &storageJoinRecoveryStore{sidecar: phone.sidecar, log: verified.log}
+		},
+	})()
 	if again, err := phone.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, loss.words), SidecarActConfirmed); !errors.Is(err, ErrSidecarRecoveryUnavailable) {
 		t.Fatalf("the words in the store in use: %+v, %v", again, err)
 	}

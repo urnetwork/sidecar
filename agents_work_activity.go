@@ -234,9 +234,11 @@ type agentWorkActivityState struct {
 	// why the agent's inbox messages wait, past a wake limit
 	inboxWait string
 	// why others wait for a turn the person drives (K-63), which a limit's reason goes before
-	inboxHeld  string
-	running    bool
-	queued     bool
+	inboxHeld string
+	running   bool
+	queued    bool
+	// parked calls whose answers will wake the agent
+	parked     int
 	lastActive time.Time
 	clock      agentWorkTime
 	operations map[*agentWorkOperationState]bool
@@ -296,6 +298,17 @@ func (self *agentWorkActivity) setQueued(agentId Id, queued bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.stateWithLock(agentId).queued = queued
+}
+
+// Counts the agent's parked calls. One that leaves after its agent registers nothing anew.
+func (self *agentWorkActivity) addParked(agentId Id, delta int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if delta < 0 && self.agentIdStates[agentId] == nil {
+		return
+	}
+	state := self.stateWithLock(agentId)
+	state.parked = max(0, state.parked+delta)
 }
 
 // An actual invocation, with independent nested waits while it is blocked.

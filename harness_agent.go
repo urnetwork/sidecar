@@ -1125,6 +1125,8 @@ type harnessQueued struct {
 	// never ran.
 	decided *harnessCallResult
 	wake    bool
+	// the person's own words, their answer to a question, which start the run's clock again once its time is up
+	person bool
 	// a wake that opens a prompt of its own once no work remains, rather than joining the turn that runs
 	followUp bool
 	// When a steer or follow-up came for a running agent, zero for any other item. The run may have read its queues for
@@ -1736,6 +1738,7 @@ type harnessInput struct {
 	calendar  *calendarParkedDelivery
 	requested time.Time
 	wake      bool
+	person    bool
 	job       string
 	step      *harnessStepReceipt
 	decisions []HarnessQuestionDecision

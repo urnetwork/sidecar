@@ -84,8 +84,8 @@ func TestHumanBash(t *testing.T) {
 	}
 	channel.executed = ""
 	channel.changed = true
-	if _, err := input.bash(t.Context(), channel, "", request); !errors.Is(err, ErrHumanInputEnclave) || channel.executed != "" {
-		t.Fatal("incarnation changed")
+	if _, err := input.bash(t.Context(), channel, "", request); err != error(errHumanEnclaveMoved) || channel.executed != "" {
+		t.Fatalf("the incarnation changed after the person answered: %v", err)
 	}
 }
 
@@ -138,9 +138,13 @@ func TestHumanBashReasons(t *testing.T) {
 	if _, err := input.bash(t.Context(), &testHumanEnclaveEnd{testHumanEnclave: channel, runErr: errors.New("remote text")}, "", request); err == nil || err.Error() != ErrHumanInputEnclave.Error() {
 		t.Fatal(err)
 	}
+	// a command that started is never told as one that did not run
+	if _, err := input.bash(t.Context(), &testHumanEnclaveEnd{testHumanEnclave: channel, runErr: ErrHumanBashLost}, "", request); err != ErrHumanBashLost {
+		t.Fatal(err)
+	}
 }
 
-// Output cut at ur's limit can end in half a value, which no filter knows.
+// Output cut at ur's limit, or by the command's, can end in half a value, which no filter knows.
 // The cut's end goes, whatever form the value stood in.
 func TestHumanBashCutOutput(t *testing.T) {
 	host := &testHumanHost{text: "synthetic plum with a long tail"}
@@ -155,13 +159,15 @@ func TestHumanBashCutOutput(t *testing.T) {
 	if err != nil || out.Stdout != lines+half || out.Truncated || out.TimedOut {
 		t.Fatalf("whole output changed: %+v, %v", out, err)
 	}
-	end.truncated, end.timedOut = true, true
-	out, err = input.bash(t.Context(), end, "", request)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !out.Truncated || !out.TimedOut || out.ExitCode != 124 || strings.Contains(out.Stdout, "synthetic") || !strings.HasPrefix(lines, out.Stdout) ||
-		len(out.Stdout) != len(lines)+len(half)-humanEchoEncodedByteCount*len(host.text) {
-		t.Fatalf("a cut value was shown: %+v", out)
+	for _, cut := range []struct{ truncated, timedOut bool }{{truncated: true}, {timedOut: true}, {truncated: true, timedOut: true}} {
+		end.truncated, end.timedOut = cut.truncated, cut.timedOut
+		out, err = input.bash(t.Context(), end, "", request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Truncated != cut.truncated || out.TimedOut != cut.timedOut || out.ExitCode != 124 || strings.Contains(out.Stdout, "synthetic") ||
+			!strings.HasPrefix(lines, out.Stdout) || len(out.Stdout) != len(lines)+len(half)-humanEchoEncodedByteCount*len(host.text) {
+			t.Fatalf("a cut value was shown: %+v", out)
+		}
 	}
 }

@@ -54,6 +54,9 @@ type testLaterItem struct {
 	makes    string
 	estimate int
 	child    bool
+	// The step it builds on, and whether the agreed list only offers it.
+	after string
+	offer bool
 }
 
 // A plan of the login's first pass and these later items, in this order.
@@ -63,8 +66,12 @@ func testLaterItemsPlan(t *testing.T, done bool, items ...testLaterItem) [3]stri
 	steps := []map[string]any{{"id": "login", "title": "Fix the login", "state": state, "makes": []string{"login.py"}, "estimate": 8}}
 	later := []map[string]any{}
 	for _, item := range items {
-		later = append(later, map[string]any{"text": "Add " + item.name, "kind": "do", "why": "Agreed for later"})
+		kind := map[bool]string{false: agentWorkIntentDo, true: agentWorkIntentOffer}[item.offer]
+		later = append(later, map[string]any{"text": "Add " + item.name, "kind": kind, "why": "Agreed for later"})
 		step := map[string]any{"id": item.name, "title": "Add " + item.name, "state": "todo", "pass": "later", "makes": []string{item.makes}, "estimate": item.estimate}
+		if item.after != "" {
+			step["after"] = []string{item.after}
+		}
 		if item.child {
 			step["agent"] = map[string]any{"model": harnessTestModel, "instructions": "Do the item " + item.name + " now.", "tools": []string{harnessToolBash}}
 		}
@@ -249,6 +256,43 @@ func TestHarnessDeadlineLaterItemBesideOwn(t *testing.T) {
 		if notes.Stage != "kept" || run.git(t, "show", notes.Branch+":guide.md") != "The guide\n" {
 			t.Fatalf("the agent's own item came to %+v", notes)
 		}
+	}
+}
+
+// DUE-5, §35.6. An item the agreed list only offers is the person's to take: the harness starts no child on it, though its
+// step names one.
+func TestHarnessDeadlineLaterItemOffered(t *testing.T) {
+	run, router := newTestLaterItemsRun(t, testLaterItem{name: "guide", makes: "guide.md", estimate: 2, child: true, offer: true})
+	router.items["guide"].script(testLaterItemWork(t, "guide", "guide.md", testGateWrite(t, "guide", [2]string{"guide.md", "The guide\n"})), harnessTextCall("The guide stands."))
+	router.script(harnessTextCall("Noted."))
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	if results := run.results(t); len(results) != 1 || results[0].Stage != "delivered" {
+		t.Fatalf("the run came to %+v", results)
+	}
+	run.checkNoCopies(t)
+	if calls := len(router.items["guide"].made()); calls != 0 || len(run.agent.delivery.beside) != 0 {
+		t.Fatalf("an offer had a child that made %d calls", calls)
+	}
+}
+
+// DUE-5, §35.7. The agent's own item that builds on one only tried has nothing to stand on, so the run ends without it.
+func TestHarnessDeadlineLaterItemOnTried(t *testing.T) {
+	run, router := newTestLaterItemsRun(t, testLaterItem{name: "guide", makes: "test_guide.py", estimate: 2, child: true},
+		testLaterItem{name: "notes", makes: "notes.md", estimate: 1, after: "guide"})
+	guide := "import unittest\n\n\nclass TestGuide(unittest.TestCase):\n    def test_guide(self):\n        self.fail()\n"
+	router.items["guide"].script(testLaterItemWork(t, "guide", "test_guide.py", testGateWrite(t, "guide", [2]string{"test_guide.py", guide})), harnessTextCall("The guide stands."))
+	router.script(harnessTextCall("Noted."), harnessTextCall("The notes stand."))
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	if tried := run.nextLaterResult(t); tried.Stage != "tried, not kept" {
+		t.Fatalf("the first item came to %+v", tried)
+	}
+	run.checkNoCopies(t)
+	calls := router.made()
+	if len(calls) != 5 {
+		t.Fatalf("the agent made %d calls", len(calls))
+	}
+	if results := run.agent.delivery.results; len(results) != 2 {
+		t.Fatalf("the run came to %+v", results)
 	}
 }
 

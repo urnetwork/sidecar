@@ -107,7 +107,9 @@ type programImportBinding struct {
 
 // Private observations and capabilities stay in the enrolled process.
 type programImportState struct {
-	binding      programImportBinding
+	binding programImportBinding
+	// What the enclave said of the import, to name what changed between two reads.
+	report       []string
 	session      Id
 	runId        Id
 	agentName    string
@@ -244,6 +246,46 @@ func (self *programImportState) view(ctx context.Context, record *ProgramImportP
 	return live, ctx.Err()
 }
 
+// An import that changed between two looks of one read of its page, with what changed.
+type programImportMovedError struct {
+	what string
+	err  error
+}
+
+// err is why the second look failed, nil where it only read something else.
+func importMoved(what string, err error) error {
+	var moved *programImportMovedError
+	if errors.As(err, &moved) {
+		return err
+	}
+	return &programImportMovedError{what: what, err: err}
+}
+
+func (self *programImportMovedError) Error() string {
+	text := "The import changed while its page was read (" + self.what + "). Read it again."
+	if self.err != nil && !errors.Is(self.err, ErrProgramImportChanged) {
+		text += " " + self.err.Error()
+	}
+	return text
+}
+
+func (self *programImportMovedError) Unwrap() []error {
+	if self.err == nil {
+		return []error{ErrProgramImportChanged}
+	}
+	return []error{ErrProgramImportChanged, self.err}
+}
+
+// What two reads of an import's enclave say of it that differs, each a list of the same statements in the same order.
+func importReportMoved(before, after []string) string {
+	for i, statement := range before {
+		if i < len(after) && after[i] != statement {
+			return statement + ", then " + after[i]
+		}
+	}
+	return "its record or its enclave"
+}
+
 // A card is never a write-back channel for old controls. The owner and
 // installation must agree on both sides of the live and accounting reads.
 func (self *ProgramSettings) livePack(ctx context.Context, host programImportLiveHost, item *ProgramImportProgress) (*ProgramImportProgress, *programImportState, error) {
@@ -260,9 +302,12 @@ func (self *ProgramSettings) livePack(ctx context.Context, host programImportLiv
 	copy.Live = nil
 	v, err := self.importVersion(ctx, copy.Reference)
 	if err != nil || v == nil || v.EntryId == (Id{}) || v.Program.Id == (Id{}) {
-		return nil, nil, ErrProgramImportChanged
+		return nil, nil, importMoved("its record", err)
 	}
 	active, err := host.importState(ctx, v.EntryId)
+	if errors.As(err, new(*programImportMovedError)) {
+		return nil, nil, err
+	}
 	if err != nil || active == nil {
 		return nil, nil, ErrProgramImportUnavailable
 	}
@@ -272,9 +317,12 @@ func (self *ProgramSettings) livePack(ctx context.Context, host programImportLiv
 	if b.ProgramId != v.Program.Id || b.EntryId != v.EntryId || b.EnclaveId.String() != copy.Reference.Enclave ||
 		b.Snapshot.String() != copy.Reference.Snapshot || b.Seal != copy.Seal ||
 		b.Revision == (Id{}) || b.Incarnation == 0 || b.MemberId == (Id{}) {
-		return nil, nil, ErrProgramImportChanged
+		return nil, nil, importMoved("its record", nil)
 	}
 	charges, err := host.ImportCharges(ctx, b.EnclaveId, b.Snapshot)
+	if errors.As(err, new(*programImportMovedError)) {
+		return nil, nil, err
+	}
 	if err != nil || charges == nil || charges.MemberId != b.MemberId || charges.ProgramId != b.ProgramId ||
 		b.BillingAgentId != (Id{}) && charges.BillingAgentId != b.BillingAgentId {
 		return nil, nil, ErrProgramImportChanged
@@ -289,12 +337,15 @@ func (self *ProgramSettings) livePack(ctx context.Context, host programImportLiv
 	}
 	copy.Phase, copy.MonthSpentNanoUsd = b.Phase, budget.SpentNanoUsd
 	current, err := host.importState(ctx, b.EntryId)
-	if err != nil || current == nil || current.uncertain || current.binding != b || current.session != s.session {
-		return nil, nil, ErrProgramImportChanged
+	if err != nil || current == nil {
+		return nil, nil, importMoved("its last look", err)
+	}
+	if current.uncertain || current.binding != b || current.session != s.session {
+		return nil, nil, importMoved(importReportMoved(s.report, current.report), nil)
 	}
 	entry, err := self.packCopyEntry(ctx, copy.Reference)
 	if err != nil || entry != b.EntryId {
-		return nil, nil, ErrProgramImportChanged
+		return nil, nil, importMoved("its record", err)
 	}
 	return &copy, s, ctx.Err()
 }

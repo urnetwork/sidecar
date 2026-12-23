@@ -145,6 +145,42 @@ func TestThreadWaitingQuestionClosesWithTheAnswer(t *testing.T) {
 	}
 }
 
+// The person answers days after the run's own time was up: the run still goes on with the answer, on a clock of its own.
+// What the Harness decided for them then starts no clock.
+func TestThreadWaitingQuestionAnsweredDaysLaterContinuesTheRun(t *testing.T) {
+	world := newHarnessQuestionThreadWorld(t)
+	world.clock.Advance(48 * time.Hour)
+	if phase := world.agent.deadlineSnapshot(world.clock.Now()).Phase; phase != "stop" {
+		t.Fatalf("the run's time is not up after two days but in %q", phase)
+	}
+	choice := &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(world.thread.Id), Recommended: true}
+	preview, err := world.harness.PreviewThread(t.Context(), choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.router.script(harnessTextCall("Sent as text."))
+	if err := world.harness.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	world.log.until(t, HarnessEventAgentSettled)
+	if made := len(world.router.made()); made != 3 {
+		t.Fatalf("the answered run made %d model calls, not its third", made)
+	}
+	reading := world.agent.deadlineSnapshot(world.clock.Now())
+	if !reading.Requested.Equal(world.clock.Now()) || reading.Phase == "stop" {
+		t.Fatalf("the answer started the clock %+v", reading)
+	}
+
+	world.clock.Advance(48 * time.Hour)
+	if err := world.agent.deliverLater(t.Context(), "Decided for you: Text", false); err != nil {
+		t.Fatal(err)
+	}
+	world.log.until(t, HarnessEventAgentSettled)
+	if made := len(world.router.made()); made != 3 {
+		t.Fatalf("what nobody answered took the run on for %d model calls", made-3)
+	}
+}
+
 // The agent settles the question itself later: its thread closes as withdrawn, with why.
 func TestThreadWaitingQuestionClosesWhenWithdrawn(t *testing.T) {
 	world := newHarnessQuestionThreadWorld(t)

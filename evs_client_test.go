@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -132,6 +133,60 @@ func (self *evsTestGkm) ForgetRepo(ctx context.Context, repoId Id) error {
 }
 
 // A test client on handler and store.
+// A transport that loses its first answers with their connection, whose requests the store served all the same.
+type evsTestLossyTransport struct {
+	served http.RoundTripper
+	losses []error
+	count  int
+}
+
+func (self *evsTestLossyTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	self.count += 1
+	response, err := self.served.RoundTrip(request)
+	if err != nil || len(self.losses) < self.count {
+		return response, err
+	}
+	response.Body.Close()
+	return nil, self.losses[self.count-1]
+}
+
+// A read whose answer was lost with its connection asks again and answers, a few times at most. A push never does, and
+// neither does a read of a store its dial did not reach.
+func TestEvsTransportReadsAgainWhereTheConnectionDropped(t *testing.T) {
+	served := http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, _ := proto.Marshal(&protocol.EvsRefsReply{Format: 1, PushSequence: 42})
+		writer.WriteHeader(http.StatusOK)
+		writer.Write(body)
+	})
+	reset := &net.OpError{Op: "read", Net: "tcp", Err: errors.New("connection reset by peer")}
+	unreached := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no route to host")}
+	tests := []struct {
+		losses []error
+		push   bool
+		count  int
+		lost   bool
+	}{
+		{losses: []error{io.EOF, reset, io.ErrUnexpectedEOF}, count: 4},
+		{losses: []error{io.EOF, io.EOF, io.EOF, io.EOF}, count: 4, lost: true},
+		{losses: []error{io.EOF}, push: true, count: 1, lost: true},
+		{losses: []error{unreached}, count: 1, lost: true},
+	}
+	for index, test := range tests {
+		client := newEvsTestClient(t, served, newEvsTestStore(t))
+		transport := &evsTestLossyTransport{served: client.client.http.transport, losses: test.losses}
+		client.client.http.transport = transport
+		reply := &protocol.EvsRefsReply{}
+		err := client.client.http.callMessage(context.Background(), &evsCall{route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet,
+			path: "/evs/v1/repos/" + evsUrlId(evsTestId("repo")) + "/refs", repoId: evsTestId("repo"), role: evsScopeRead, retry: !test.push}, reply)
+		if (err != nil) != test.lost || transport.count != test.count || (!test.lost && reply.GetPushSequence() != 42) {
+			t.Errorf("case %d: %v after %d requests, %v", index, err, transport.count, reply)
+		}
+		if waits := client.clock.waited(); len(waits) != test.count-1 {
+			t.Errorf("case %d waited %v", index, waits)
+		}
+	}
+}
+
 type evsTestClient struct {
 	client *EvsClient
 	tokens *evsTestTokens

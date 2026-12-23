@@ -774,6 +774,32 @@ func TestFakeGitHostProductEgress(t *testing.T) {
 	if pushes := host.Pushes(); len(pushes) != 1 || pushes[0].Token != "dana's connection" {
 		t.Fatalf("%+v", pushes)
 	}
+	// and pushes a CI job only where the definition asked for it, in the words of its consent
+	pushJob := func(token string, branch string) (string, error) {
+		client := newTestGitClient(t, host, token)
+		client.git("", "clone", "--quiet", host.CloneUrl(testGitApp), branch)
+		client.commit(branch, "A job", map[string]string{".github/workflows/" + branch + ".yml": "on: pull_request\n"})
+		return client.try(branch, "push", "--quiet", "origin", "HEAD:refs/heads/"+branch)
+	}
+	if out, err := pushJob(accessToken, "unasked"); err == nil || !strings.Contains(out, "without `workflow` scope") {
+		t.Fatalf("a CI job the connection may not write: %v\n%s", err, out)
+	}
+	jobs, err := host.ServiceDefinition(&FakeGitServiceArgs{Issuer: issuer, ClientId: client.Id, Workflows: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := []string{"openid"}
+	for _, feature := range jobs.Features {
+		asked = append(asked, feature.Scopes...)
+	}
+	if words := jobs.Features[1].Words[0].Text; !strings.Contains(words, "CI jobs") || strings.Contains(definition.Features[1].Words[0].Text, "CI jobs") {
+		t.Fatal(words)
+	}
+	_, granted = testOauthConnect(t, issuer, client.Id, "http://127.0.0.1:50311/cb/git-host", asked, &FakeOauthConsent{User: testGitDana})
+	jobsToken, _ := granted["access_token"].(string)
+	if out, err := pushJob(jobsToken, "asked"); err != nil {
+		t.Fatalf("a CI job the connection may write: %v\n%s", err, out)
+	}
 	checkTestGitHost(t, host)
 }
 

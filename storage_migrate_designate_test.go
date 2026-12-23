@@ -318,7 +318,14 @@ func TestStorageMoveLeavesAnEmptyVaultOut(t *testing.T) {
 	full := test.sourceRepo("full", protocol.RepoKind_REPO_KIND_VAULT, "full", 64)
 	listeners := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "listeners", 64)
 	refused := test.sourceRepo("refused", protocol.RepoKind_REPO_KIND_VAULT, "refused", 64)
+	unkeyed := test.sourceRepo("unkeyed", protocol.RepoKind_REPO_KIND_VAULT, "unkeyed", 0)
 	test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.Contains(request.URL.Path, evsUrlId(unkeyed.RepoId)) {
+			evsTestRefuse(writer, &evsTestRefusal{
+				status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
+			})
+			return
+		}
 		if strings.Contains(request.URL.Path, evsUrlId(refused.RepoId)) {
 			evsTestRefuse(writer, &evsTestRefusal{
 				status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND},
@@ -359,14 +366,14 @@ func TestStorageMoveLeavesAnEmptyVaultOut(t *testing.T) {
 		}
 		return repoIds
 	}
-	if have, want := propose(false, notes, unused, empty, full, refused), []Id{notes.RepoId, unused.RepoId, full.RepoId, refused.RepoId}; !slices.Equal(have, want) {
+	if have, want := propose(false, notes, unused, empty, full, refused, unkeyed), []Id{notes.RepoId, unused.RepoId, full.RepoId, refused.RepoId}; !slices.Equal(have, want) {
 		t.Errorf("an island's merge names %v, not %v", have, want)
 	}
 	before, err := engine.List()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if have := propose(false, empty); have != nil {
+	if have := propose(false, empty, unkeyed); have != nil {
 		t.Errorf("a merge of an empty vault alone names %v", have)
 	}
 	if after, err := engine.List(); err != nil || len(after) != len(before) {

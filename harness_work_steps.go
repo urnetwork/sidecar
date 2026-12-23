@@ -227,7 +227,7 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 		if plan, _ := self.run.work.deadlinePlan(); self.checkSkeletonFirst(plan, step) != nil {
 			continue
 		}
-		if self.holdsLaterStep(step) {
+		if self.offersLaterStep(step) || self.holdsLaterStep(step) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
