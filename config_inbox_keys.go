@@ -85,6 +85,7 @@ type InboxKeysError struct {
 	Inboxes []*InboxKeys
 }
 
+// ErrInboxKeysLost's words, then each inbox's notice.
 func (self *InboxKeysError) Error() string {
 	notices := []string{}
 	for _, inbox := range self.Inboxes {
@@ -93,6 +94,7 @@ func (self *InboxKeysError) Error() string {
 	return fmt.Sprintf("%s: %s", ErrInboxKeysLost, strings.Join(notices, "; "))
 }
 
+// So that errors.Is finds ErrInboxKeysLost.
 func (self *InboxKeysError) Unwrap() error {
 	return ErrInboxKeysLost
 }
