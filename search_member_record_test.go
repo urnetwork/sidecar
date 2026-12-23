@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // What a member's search reads of a record stream beside the log's index (search_member_record.go; §11.14's coverage
 // and confirm rows; SEARCH-M10-25; FI-18): the documents a stream gained past the version its index covers, a run that
