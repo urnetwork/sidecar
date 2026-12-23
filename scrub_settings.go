@@ -61,6 +61,13 @@ type ScrubSettings struct {
 	// How long a history preview reads the vault, its newest entries and then the bodies this device does not hold,
 	// before it counts what it has: 10 s.
 	HistorySyncTimeout time.Duration
+	// The most versions of the list's entries one pass writes to the person's vault for their other devices: 256; the
+	// next pass writes on (§37.6, scrub_share.go).
+	ShareVersionCount int
+	// How often the list and the key it is shared under are looked at with nothing new to say so: 10 minutes.
+	ShareInterval time.Duration
+	// How soon a pass that could not read or write the vault or the key is tried again: 30 s.
+	ShareRetryTimeout time.Duration
 	// The most entries the list keeps: 65,536, a bound on its file; a value met past it is asked about and redacted
 	// at seal, failing closed, and never remembered.
 	ListEntryCount int
@@ -71,6 +78,8 @@ type ScrubSettings struct {
 	// The hosts each kind's fill may go to (§37.8's service row), by rule id: a fill goes over https to one of these
 	// hosts, or a subdomain of a host that starts with a dot.
 	KindServiceHosts map[string][]string
+	// The search and rewrite of an attached harness's own files (§37.13): nil takes DefaultScrubStoreSettings.
+	Stores *ScrubStoreSettings
 }
 
 // The defaults, a new instance at each call.
@@ -93,6 +102,9 @@ func DefaultScrubSettings() *ScrubSettings {
 		KeepNewValuesUntilAnswered: false,
 		HistoryPageCount:           64,
 		HistorySyncTimeout:         10 * time.Second,
+		ShareVersionCount:          256,
+		ShareInterval:              10 * time.Minute,
+		ShareRetryTimeout:          30 * time.Second,
 		ListEntryCount:             65536,
 		ListByteCount:              32 * 1024 * 1024,
 		SeenAgainCount:             16,
@@ -116,6 +128,7 @@ func DefaultScrubSettings() *ScrubSettings {
 			"linear-api-key":           {"api.linear.app"},
 			"sendgrid-api-token":       {"api.sendgrid.com"},
 		},
+		Stores: DefaultScrubStoreSettings(),
 	}
 }
 
@@ -146,8 +159,14 @@ func (self *ScrubSettings) validate() error {
 	if self.HistorySyncTimeout <= 0 {
 		return fmt.Errorf("%w: a redaction history preview needs time to read the vault", errInvalidSettings)
 	}
+	if self.ShareVersionCount <= 0 || self.ShareInterval <= 0 || self.ShareRetryTimeout <= 0 {
+		return fmt.Errorf("%w: sharing the list needs a version a pass and times to wait", errInvalidSettings)
+	}
 	if self.ListEntryCount <= 0 || self.ListByteCount <= 0 {
 		return fmt.Errorf("%w: the list needs room for an entry", errInvalidSettings)
+	}
+	if self.Stores != nil {
+		return self.Stores.validate()
 	}
 	return nil
 }

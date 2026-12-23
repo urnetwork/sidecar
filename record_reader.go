@@ -1820,6 +1820,13 @@ func (self *RecordReader) openBody(logId Id, writerId Id, entry *RecordReadEntry
 	return self.openBodyWithSink(logId, writerId, entry, fields, sealedBody, slotRows, inThisSlot, nil)
 }
 
+// Whether this reader opens the owner's private redaction entries in logId: the log is its own member's vault, and this
+// sidecar one of their consented devices or their agents' enclave (RECORD.md section 6.4).
+func (self *RecordReader) opensRedactions(logId Id) bool {
+	vaultId, ok := recordThreadVault(self.authNow(), self.sidecarId)
+	return ok && vaultId == logId
+}
+
 // Admission selects the sink. Deferred fetches keep ordinary ownership.
 func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordReadEntry, fields *recordEntryFields, sealedBody BlobSource, slotRows map[uint32][]byte, inThisSlot bool, payloads *recordPayloadSink) error {
 	row, ok := slotRows[fields.keyIndex]
@@ -1832,11 +1839,11 @@ func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordR
 		self.raise(alarm, logId, &writerId)
 		return nil
 	}
-	// Until the owner has authenticated publication, read-back and
-	// purge confirmations, keep only the verified header. In particular
-	// do not materialize a body through the generic blob path.
-	if entry.Kind().reservedRedaction() {
-		return invalid(SidecarRecordAlarmBadEntry)
+	private := entry.Kind().privateRedaction()
+	if private && !self.opensRedactions(logId) {
+		// an audit block's reader, or a tagged sidecar: the header stands, and the body is the owner's devices' alone
+		entry.BodyGeneric = true
+		return nil
 	}
 	key, salt, err := RecordSlotRowSplit(row)
 	if err != nil {
@@ -1885,8 +1892,13 @@ func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordR
 	var body BlobSource = committed
 	var provenance RecordAgentProvenance
 	switch {
-	case version == recordEntryVersion:
-	case recordEntryVersionAgentSigned(version) && recordAgentBodyStreamOpener != nil:
+	case private && version != recordEntryVersion:
+		// no agent signs one, and a later version is no word of a build that knows what it holds
+		clear(salt)
+		entry.Version = version
+		return invalid(SidecarRecordAlarmBadEntry)
+	case version == recordEntryVersion && !private:
+	case !private && recordEntryVersionAgentSigned(version) && recordAgentBodyStreamOpener != nil:
 		// the agent's subkey signed inside the body, as its version says: the kind's message is the
 		// AgentSignedBody's body
 		opened, openErr := recordAgentBodyStreamOpener(&recordAgentBodyOpenArgs{
@@ -1907,7 +1919,20 @@ func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordR
 		}
 		body, provenance = opened.Body, opened.Provenance
 	default:
-		// a version this reader does not know: kept, its header verified, its body shown generically
+		// a version this reader does not know, or a private kind: kept, its header verified, its body shown generically
+		if private {
+			stored, err := RecordStreamBytes(committed)
+			if err != nil {
+				clear(salt)
+				return err
+			}
+			capErr := RecordBodyValidateStored(entry.Kind(), stored)
+			clear(stored)
+			if capErr != nil {
+				clear(salt)
+				return invalid(SidecarRecordAlarmOverCap)
+			}
+		}
 		entry.Version = version
 		entry.Salt = salt
 		entry.BodyGeneric = true

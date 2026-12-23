@@ -83,6 +83,12 @@ func TestAttachedDeliveryManifest(t *testing.T) {
 			t.Fatal("a release that names a later harness kept it closed", row.Peer)
 		}
 	}
+	// a new session is never a way into an open one, and no other version
+	// inherits a pinned release's
+	if m.selectPath("claude", "2.1.334", []string{AttachedNewSessionPath}) != "" || m.enabled("claude", "2.1.335", AttachedNewSessionPath) ||
+		m.enabled("copilot", "1.0.118", AttachedNewSessionPath) || m.enabled("grok", "1.0.97", AttachedNewSessionPath) {
+		t.Fatal("a new session's path was taken for another")
+	}
 	paths := attachedPaths("codex")
 	if m.selectPath("codex", "0.172.0", paths) != "app-server" || m.selectPath("codex", "0.172.1", paths) != "queue" ||
 		m.selectPath("claude", "2.1.335", attachedPaths("claude")) != "hook" || m.selectPath("grok", "2.0.0", attachedPaths("grok")) != "" ||

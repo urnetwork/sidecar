@@ -927,6 +927,17 @@ func (self *StorageBackend) HoldExport(ctx context.Context) (*StorageExportHold,
 	return &StorageExportHold{backend: self, hold: hold}, nil
 }
 
+// Takes the export hold of the store whose service filled host, for the evs engine that hands a store out to the device
+// exporting it (§11.12's store row): HoldExport on the store's backend. ErrStorageStoreUnreachable for any other host.
+func StorageHostHoldExport(ctx context.Context, host *ServiceHost) (*StorageExportHold, error) {
+	if host != nil {
+		if store, ok := host.Blobs.(*storageBlobStore); ok && store != nil {
+			return store.backend.HoldExport(ctx)
+		}
+	}
+	return nil, ErrStorageStoreUnreachable
+}
+
 // Makes holdStampMs no earlier than the stamp of any object that stands, once a process: one pass over every object's
 // header, a page of CountPageCount at a time, writes going on between its pages. A write of this process raises
 // holdStampMs before it lands (holdBefore), so what the pass does not meet is bounded too, and from the pass's end on

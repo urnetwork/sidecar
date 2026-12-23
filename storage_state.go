@@ -1,7 +1,7 @@
 // §5.9's storage.state: the person's storage choices for one network, sealed at net/<network_id>/storage/storage.state
 // under the class "storage", which no file class takes (sidecar_component.go's reserved names). It holds the person's
-// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, and the last mode and holder api's limits
-// gave, which an offline start reads (StorageMode). The confirmed store in use is kept separately so a tier change
+// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, whether the store this device holds takes
+// format 2 (storage.format2), and the last mode and holder api's limits gave, which an offline start reads (StorageMode). The confirmed store in use is kept separately so a tier change
 // cannot change the store after a restart.
 //
 // A file that is not there reads as no choice made. A file that fails to open or to decode reads Failed, never Absent:
@@ -52,6 +52,9 @@ type StorageStateRecord struct {
 	CacheByteCount int64  `json:"cache_byte_count,omitempty"`
 	// The phone's backup switch: nil keeps the settings' OsBackup.
 	Backup *bool `json:"backup,omitempty"`
+	// What the person chose for storage format 2 in the store this device holds: nil keeps the settings' Format2, Purge
+	// and Drop. It is this holder's alone and never moves with the store to another one.
+	Format2 *StorageFormat2 `json:"format2,omitempty"`
 	// The mode and holder the newest limits gave, for an offline start.
 	LastMode     string `json:"last_mode,omitempty"`
 	LastHolderId *Id    `json:"last_holder_id,omitempty"`
@@ -96,6 +99,10 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 		backup := *self.Backup
 		record.Backup = &backup
 	}
+	if self.Format2 != nil {
+		format2 := *self.Format2
+		record.Format2 = &format2
+	}
 	if self.StoreInUse != nil {
 		inUse := *self.StoreInUse
 		if inUse.HolderId != nil {
@@ -126,6 +133,14 @@ func (self *StorageStateRecord) cacheByteCount(settings *SidecarStorageSettings)
 	default:
 		return settings.CacheByteCount
 	}
+}
+
+// Storage format 2 in the store this device holds: the person's choice, else settings'.
+func (self *StorageStateRecord) format2(settings *SidecarStorageSettings) StorageFormat2 {
+	if self.Format2 != nil {
+		return self.Format2.normalized()
+	}
+	return StorageFormat2{On: settings.Format2, Purge: settings.Format2Purge, Drop: settings.Format2Drop}.normalized()
 }
 
 // The cache of the record, by network.

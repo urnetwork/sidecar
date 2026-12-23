@@ -93,6 +93,8 @@ type storageJoinTestStore struct {
 	pageSize int
 	padding  []byte
 	sample   func()
+	// answers a posted statement, nil for a store that takes none
+	post func(signed []byte) (*sidecarConfigPinReply, *ConfigSequencerError)
 
 	stateLock     sync.Mutex
 	signedGenesis []byte
@@ -160,6 +162,10 @@ func (self *storageJoinTestStore) readCount() int {
 }
 
 func (self *storageJoinTestStore) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if self.post != nil && request.Method == http.MethodPost && request.URL.Path == "/network/config/delta" {
+		self.servePost(writer, request)
+		return
+	}
 	if request.Method != http.MethodGet || request.URL.Path != "/network/config/projection" {
 		http.NotFound(writer, request)
 		return
@@ -198,6 +204,23 @@ func (self *storageJoinTestStore) ServeHTTP(writer http.ResponseWriter, request 
 		return
 	}
 	_ = writeConfigLogProjection(writer, projection)
+}
+
+// POST /network/config/delta, as post answers it.
+func (self *storageJoinTestStore) servePost(writer http.ResponseWriter, request *http.Request) {
+	statement := &sidecarConfigDeltaWire{}
+	if err := json.NewDecoder(request.Body).Decode(statement); err != nil {
+		http.Error(writer, "signed", http.StatusBadRequest)
+		return
+	}
+	reply, refusal := self.post(statement.Signed)
+	writer.Header().Set("Content-Type", "application/json")
+	if refusal != nil {
+		writer.WriteHeader(refusal.Status)
+		_ = json.NewEncoder(writer).Encode(refusal.HttpErrorResultBody())
+		return
+	}
+	_ = json.NewEncoder(writer).Encode(reply)
 }
 
 // The holders a join dials, by sidecar_id, through the remote store's dial seam; a holder with no store finds no
@@ -841,7 +864,7 @@ func TestStorageJoinKeepsSealingStoppedThroughFollowerReplacement(t *testing.T) 
 	attachWitness := func() *pageWitness {
 		t.Helper()
 		witness := newPageWitness(ctx, sidecar, newPageWitnessSources(sidecar), DefaultPageWitnessSettings())
-		witness.localOnly = true
+		witness.native = true
 		t.Cleanup(witness.close)
 		if err := witness.attach(env); err != nil {
 			t.Fatal(err)

@@ -152,9 +152,6 @@ type CaseCloseSettings struct {
 	DumpCallCount int
 	// What counts as left. nil reads nothing, and the check cannot be turned on.
 	Leftovers *CaseLeftoversSettings
-	// Prints what a source has only begun to look for as a note on the receipt, in place of failing the case: while every
-	// case that shares the close is read for it. Off judges it as everything else.
-	TrialNotes bool
 }
 
 // A P0 case's settings.
@@ -175,9 +172,8 @@ type CaseReading struct {
 	// What had to be there, by name. A count of zero is a finding: the source read nothing.
 	counts map[string]int
 	// What is worth saying and may be zero.
-	notes      map[string]string
-	findings   []string
-	trialCount int
+	notes    map[string]string
+	findings []string
 }
 
 func NewCaseReading() *CaseReading {
@@ -192,16 +188,6 @@ func (self *CaseReading) Looked(name string, count int) {
 // Something the receipt carries that may be empty.
 func (self *CaseReading) Note(name string, value string) {
 	self.notes[name] = value
-}
-
-// Something wrong, or while settings are on trial a note of it.
-func (self *CaseReading) findTrial(settings *CaseCloseSettings, format string, args ...any) {
-	if settings.TrialNotes {
-		self.trialCount += 1
-		self.Note(fmt.Sprintf("on trial, %d", self.trialCount), fmt.Sprintf(format, args...))
-		return
-	}
-	self.Findf(format, args...)
 }
 
 // Something wrong.
@@ -302,7 +288,7 @@ func NewCaseClose(reporter CaseReporter, caseId string, settings *CaseCloseSetti
 		log:          log,
 		start:        time.Now(),
 		effects:      newCaseEffects(log),
-		ledgers:      newCaseLedgers(log, settings),
+		ledgers:      newCaseLedgers(log),
 		records:      newCaseRecords(log),
 		screens:      newCaseScreens(log),
 		surprises:    newCaseSurprises(log),
@@ -554,7 +540,7 @@ func (self *CaseClose) callLines() string {
 }
 
 // Reads every source that needs the world, once, after the case's last step and before anything closes. A case that
-// ends without it fails, unless it had already failed or skipped.
+// ends without it fails, unless it had already failed or skipped. One that skips after it is judged.
 func (self *CaseClose) CheckWorld(ctx context.Context) {
 	self.reporter.Helper()
 	probes, why := func() ([]*caseProbe, string) {
@@ -628,12 +614,18 @@ func (self *CaseClose) finish() {
 		// the dump is being written: the test may not end under it
 		<-self.stallDone
 	}
-	if self.reporter.Skipped() {
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
+	// a case that skips before its steps are done proves nothing, and one that has read its world and then names the part
+	// it does not reach is judged for the rest like any other
+	unread := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.reporter.Skipped() && !self.worldRead {
 			self.finished = true
-		}()
+			return true
+		}
+		return false
+	}()
+	if unread {
 		return
 	}
 	// a case that failed has already said why: what it left behind follows from it, and is logged beside it

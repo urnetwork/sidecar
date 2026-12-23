@@ -244,3 +244,25 @@ func TestSidecarApiLimitsGrace(t *testing.T) {
 		}
 	}
 }
+
+// The grace's reason is read beside the limits, and only a failed payment in a lapse: a reason this build does not know,
+// one beside another kind and one with no grace read as none, and none of them makes the answer malformed.
+func TestSidecarApiLimitsReadsTheGraceReason(t *testing.T) {
+	const end = `,"grace_end_time":"2027-04-01T00:00:00Z"`
+	for _, c := range []struct {
+		grace string
+		want  string
+	}{
+		{grace: `,"grace_kind":"lapse"` + end + `,"grace_reason":"payment_failed"`, want: StorageGraceReasonPaymentFailed},
+		{grace: `,"grace_kind":"lapse"` + end, want: ""},
+		{grace: `,"grace_kind":"lapse"` + end + `,"grace_reason":"payment_disputed"`, want: ""},
+		{grace: `,"grace_kind":"chosen"` + end + `,"grace_reason":"payment_failed"`, want: ""},
+		{grace: `,"grace_reason":"payment_failed"`, want: ""},
+	} {
+		api := newTestSidecarApi(t, answerWith(http.StatusOK, `{"tier":"free","limits":{"storage":0}`+c.grace+`}`))
+		limits, reason, err := api.limitsWithGraceReason(context.Background())
+		if err != nil || limits.Tier != "free" || reason != c.want {
+			t.Errorf("%s: %+v, reason %q, %v, want %q", c.grace, limits, reason, err, c.want)
+		}
+	}
+}

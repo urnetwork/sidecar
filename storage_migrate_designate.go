@@ -24,17 +24,16 @@
 // Each names what its source holds of every repo, counted as it is recorded, which the bar shows before anyone starts
 // it. A host that runs no evs client counts nothing.
 //
-// A whole move's run fails closed (storage_migrate_whole.go), so these record the bar's moves and the wizard's
-// choices; a merge runs through the engine's merge provider, which a Sidecar's own engine has none of yet
-// (StorageMigrationEngineArgs.MergeAccess), so its Start fails closed too.
+// A whole move into a store a device holds has no run (storage_migrate_whole.go), so these record the bar's moves and
+// the wizard's choices. A merge runs through the engine's merge provider (storage_migrate_scoped_merge.go), with the island the
+// device left reopened as its source (storage_component_source.go).
 //
-// Incomplete: the island kept open as its migration's source after the join, which the storage component closes once
-// this device no longer holds the current store (storage_component.go's holds), and the indexer's second store beside
-// its own island; a merge proposal lost to a restart between a join's completion and its record (the join keeps no
-// island Genesis); the new designation or the retire a store move's wizard signs, which the designation refuses while
-// a store indexer stands and storage.designate's retire refuses while the store is held (daemon_storage_migrate.go); a
-// lost holder's move, which is the recovery's (storage_recover.go); and the removal's other devices, whose islands
-// are built from their write queues (storage_migrate_removal.go is not built).
+// Incomplete: the indexer's second store beside its own island; a merge proposal lost to a restart between a join's
+// completion and its record (the join keeps no island Genesis); the new designation or the retire a store move's
+// wizard signs, which the designation refuses while a store indexer stands and storage.designate's retire refuses
+// while the store is held (daemon_storage_migrate.go); a lost holder's move, which is the recovery's
+// (storage_recover.go); and the removal's other devices, whose islands are built from their write queues
+// (storage_migrate_removal.go is not built).
 
 package sidecar
 
@@ -71,8 +70,9 @@ type StorageMoveParams struct {
 // Proposals run one at a time in the process, so two callers never record one move twice.
 var storageMoveProposeLock sync.Mutex
 
-// The designating island's whole move, as this device's state stands: recorded pending, or the one already recorded;
-// nil with no error where none is due (the file header's designated row). Called at each limits answer.
+// The designating island's whole move, or an upgrade's (storage_migrate_upgrade.go), as this device's state stands:
+// recorded pending, or the one already recorded; nil with no error where none is due (the file header's designated
+// row). Called at each limits answer.
 func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration, error) {
 	identity := self.currentIdentity()
 	engine := self.StorageMigrations()
@@ -86,8 +86,9 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 	}
 	inUse, initialized := self.storageJoinInUse()
 	proposal := storageMoveDesignatedProposal(identity.SidecarId, inUse, initialized, state)
-	if proposal == nil {
-		return nil, nil
+	if proposal == nil || storageRefHosted(self.currentStoreRef()) {
+		// at a paid tier the store moves up instead (storage_migrate_upgrade.go)
+		return self.proposeStoreUpgrade(ctx, engine, identity, inUse, initialized, state)
 	}
 	repos, err := storageMigrationReposFrom(state, identity.SidecarId, self.clock.Now())
 	if err != nil {

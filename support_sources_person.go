@@ -53,16 +53,33 @@ func (self *memberSupportPersonSource) SetSupportPerson(ctx context.Context, key
 	if err != nil {
 		return err
 	}
+	err = setSupportPersonKey(ctx, config, key)
+	if errors.Is(err, ErrHarnessConfigUnavailable) || errors.Is(err, ErrHarnessConfigNoVault) {
+		return nil
+	}
+	return err
+}
+
+// Writes the person's support key in config by their confirmed act.
+func setSupportPersonKey(ctx context.Context, config *MemberHarnessConfig, key *SupportPersonKey) error {
 	value, err := json.Marshal(key)
 	if err != nil {
 		return err
 	}
-	_, err = config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
-		return []*MemberHarnessConfigEdit{{Path: []string{supportPersonConfigKey}, Value: value}}, nil
+	_, err = config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		edits := []*MemberHarnessConfigEdit{{Path: []string{supportPersonConfigKey}, Value: value}}
+		if !key.Agents {
+			// off for the agents ends each agent's own grant of automatic reports, in the same write
+			edit, err := supportAutoAgentsEndedEdit(read)
+			if err != nil {
+				return nil, err
+			}
+			if edit != nil {
+				edits = append(edits, edit)
+			}
+		}
+		return edits, nil
 	})
-	if errors.Is(err, ErrHarnessConfigUnavailable) || errors.Is(err, ErrHarnessConfigNoVault) {
-		return nil
-	}
 	return err
 }
 

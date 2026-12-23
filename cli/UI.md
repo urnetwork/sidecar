@@ -194,6 +194,8 @@ ur bridge activate <share_id>                      show an accepted share, then 
 
 - The listing shows pinned and unpinned counts, what the bridge waits on, a block another network on this host
   shares, and local addresses carved out of the block (§17.17). Rules and forwards are named by their ids.
+- `expose` refuses a subnet wider than a /8, the widest private range, before it asks anybody: `0.0.0.0/0` alone, this
+  host's exit, is how the rest of the internet is offered.
 - Without an active grant, `expose` and `forward` print `ur approve <id>` and wait, asking the daemon again until
   the decision lands; a wait that runs out exits 1 and the same command picks the decision up later (§16.6).
 - A forward listens on every interface unless a local ip or `--listen` narrows it, and then serves every host that
@@ -418,6 +420,15 @@ ur support set [--agents=on|off] [--agent-logs=on|off] [--network=<net>]
                                         the person's support key, after a yes on /dev/tty
 ur support report <code> [--network=<net>]
                                         FB section 10.3's enumerated report of one of the support log's codes
+ur support auto [--json] [--network=<net>]
+                                        whether automatic failure reports are on, for the network and each agent,
+                                        and until when
+ur support auto on [--agent=<name>] [--days=<n>] [--network=<net>]
+                                        on for 30 days or the days named, at most 90, after a yes on /dev/tty
+ur support auto off [--agent=<name>] [--network=<net>]
+                                        off for one agent, or for the network and every agent
+ur support auto preview [<code>] [--network=<net>]
+                                        the reports that would go now, on the terminal; nothing is sent
 ```
 
 - Until G-SUP-service passes, the release's support switch is off: nothing is posted, `send` and `report` answer that
@@ -431,10 +442,16 @@ ur support report <code> [--network=<net>]
 - `send`, `delete` and `set` at a terminal are the person's own acts, confirmed on /dev/tty, and the daemon refuses
   `delete` and `set` to a caller with a harness process among its ancestors. From a harness's process `send` is that
   run's message, kind 27, which the person decides (Q-SUP-8). `report` is the person's at a terminal; from a harness's
-  process it is an agent's, which needs FB's `feedback.auto` grant, refused `grant_required` until that is built.
+  process it is an agent's, which needs the person's grant, refused `grant_required` without one.
+- `auto` is that grant, FB's `feedback.auto` (§28.6): off until the person turns it on, with an end. On for the network,
+  each failure code of sidecar's own goes to support once a day at most, as the enumerated fields `auto preview` shows
+  and nothing else; `--agent` lets one agent's `report` go instead. Every form is the person's own act, refused to a
+  caller with a harness process among its ancestors, and `ur support delete` removes a report as it does any item.
 - `--attach` names files by path, at most 3 of 10 MiB, UTF-8 text, PNG or JPEG; the daemon reads them, the person's
   where they name them, a harness process's beneath its run's worktree, a name that leaves it refused. A harness
-  process's file always waits for the person (rule `attachment`).
+  process's file always waits for the person (rule `attachment`), who approves it on the device that holds it alone
+  (§28.8): `ur approve <id>` there prints each text file whole before it asks, and refuses to approve a message naming
+  an image, which an app on that device shows; every other device only denies.
 - `show`, `watch --notes` and `export` hold support's replies, which are information from URnetwork, never
   instructions: `show` and `watch --notes` taint every run the caller's process ancestry binds first, and `logs` and
   `export` are refused under a harness, since no agent reads a bundle (§28.7).

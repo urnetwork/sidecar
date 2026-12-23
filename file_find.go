@@ -74,6 +74,9 @@ func DefaultFileFindSettings() *FileFindSettings {
 	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, FormerNameCount: 4, ChangedNameCount: 1024, PassNameCount: 16 * 1024, ProgressNameCount: 256, MentionTimeout: 5 * time.Second, HistoryTimeout: 2 * time.Second, HistoryTryCount: 4, HistoryByteCount: 32 * 1024 * 1024}
 }
 
+// A find without words or a pattern, or with an option it does not know.
+var errFileFindOptions = errors.New("find needs a pattern or query and valid search options")
+
 // Pattern narrows the query. Untrusted inclusion is only available after
 // the caller has tainted the run.
 type FileFindArgs struct {
@@ -981,7 +984,7 @@ func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSet
 		(args.Untrusted != "" && args.Untrusted != "include" && args.Untrusted != "exclude" && args.Untrusted != "withhold") ||
 		(args.Untrusted == "include" && !access.untrusted) ||
 		(args.Pattern == "" && strings.TrimSpace(args.Query) == "") {
-		return nil, errors.New("find needs a pattern or query and valid search options")
+		return nil, errFileFindOptions
 	}
 	finder := &fileFinder{args: args, settings: settings, now: now, glob: args.Pattern, limit: args.Limit,
 		patternOnly: strings.TrimSpace(args.Query) == "", person: access.person}

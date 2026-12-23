@@ -109,6 +109,9 @@ type Sidecar struct {
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
 	// so this file, which the forwarding leg links, names none of their types: that leg runs no search (§18.10).
 	search atomic.Value
+	// The full mirrors this device keeps by its designation (sidecar_mirrors.go), nil where no host binds them. Held as
+	// any, as search is.
+	mirrors atomic.Value
 	// Enrolled device's attached folders (§39.5). Other legs do not index host paths.
 	fileFolders atomic.Value
 	// File editors are held on enrolled devices only.
@@ -838,9 +841,35 @@ type SidecarErasure struct {
 	BytesLeft int64
 	// The last 429's retry_after_ms. Zero when none waits.
 	NextTry time.Time
-	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit.
+	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit. A file erasure by history's is
+	// the latest its deletions start.
 	Finish time.Time
+	// The file it erased as this device names it, empty for an erasure of anything else. Never logged (I-13).
+	Path string
+	// When its newest ERASE, or its DROP, was signed, and by which sidecar. Zero in an event.
+	ErasedAt        time.Time
+	EraserSidecarId Id
+	// Whether Holders was derived: false in an event, and where evs did not serve what it rests on, which says nothing
+	// of who holds a copy.
+	HoldersKnown bool
+	// The devices that may still hold a copy: each other one that read the repo as it was erased and is not known to
+	// have synced since (§11.12's holders row). Never the copies no device can report (SidecarErasureUnknownCopies).
+	Holders []*SidecarErasureHolder
 }
+
+// One device that may still hold a copy of what an erasure destroyed.
+type SidecarErasureHolder struct {
+	SidecarId Id
+	// Its member, nil for a tagged device.
+	MemberId *Id
+	// The newest moment this device knows it was in sync with the repo, which is before the erasure. Zero: none known.
+	LastSync time.Time
+	// It lost its access since the erasure, so it does not sync again and its copy is not recalled.
+	Removed bool
+}
+
+// What every list of an erasure's holders says beside them, in the app and in ur alike: the copies nobody can report.
+const SidecarErasureUnknownCopies = "A copy made outside UR, such as a clone made with stock git, a saved file or a screenshot, cannot be known or taken back."
 
 // What Status() answers: `ur status`, §18.5's GetState and GetStateReason.
 type SidecarStatus struct {

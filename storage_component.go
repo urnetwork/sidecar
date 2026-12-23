@@ -17,7 +17,7 @@
 //	         island on Community with no store indexer, or the network store where this device is the store indexer,
 //	         which only a daemon host holds; an app's or a browser's role holds only its island, and refuses a network
 //	         store. Pro and Team, and a Community network whose store another device holds, open nothing. The person's
-//	         cap in storage.state is the service's cap. A storage.state that reads Failed opens nothing. A network
+//	         cap in storage.state is the service's cap, and their choice of format 2 its gates' (storage_format2.go). A storage.state that reads Failed opens nothing. A network
 //	         that moves to a hosted plan keeps the store this device holds open while its clients use it (InUse), until
 //	         its move completes (D-EVS-80)
 //	Attach   asks api for the limits now and each Storage.Device.LimitsRefreshInterval on the generation's api, on
@@ -47,8 +47,10 @@
 // storage-restricted-session's (rpc_restricted.go), which comes after this component: the component finds it through
 // storageRestrictedSessionsSwitch, and sets nothing on a build without it.
 //
-// Not here yet: the second store at store/<network_id>-<g8>/, which only a migration's record opens
-// (storage-migrate-engine), and which this build has no record for.
+// Once this device joins another store, the island it left stays open as its move's source, for its own calls alone
+// (storage_component_source.go).
+//
+// Not here yet: the second store at store/<network_id>-<g8>/, which a whole move's record opens at its destination.
 
 package sidecar
 
@@ -104,6 +106,8 @@ type storageComponent struct {
 	closed          bool
 	// the downgrade grace's source and warnings while the instance is open (storage_grace_status.go)
 	grace *StorageGraceStatus
+	// the island this device left, open as its move's source (storage_component_source.go)
+	source storageSourceStore
 }
 
 // D-PROTO-25's restricted sessions switch on the Sidecar, which storage-restricted-session adds (rpc_restricted.go):
@@ -178,6 +182,7 @@ func (self *storageComponent) Locked() {
 	self.stateLock.Unlock()
 	self.closeIslandPairings()
 	self.closeGrace()
+	self.closeSource()
 	self.closeStore()
 }
 
@@ -189,6 +194,7 @@ func (self *storageComponent) Close() {
 	self.stateLock.Unlock()
 	self.closeIslandPairings()
 	self.closeGrace()
+	self.closeSource()
 	self.closeStore()
 }
 
@@ -220,8 +226,13 @@ func (self *storageComponent) limitsAnswered() {
 	if grace != nil {
 		grace.Check()
 	}
+	if open {
+		if err := self.sidecar.followStoreUpgrade(context.Background()); err != nil {
+			self.sidecar.log.Warningf("[storage]the store's move was not followed: %s", err)
+		}
+	}
 	if _, confined := self.fs.(storageIndexerVolume); !confined && open && self.holdsStores() {
-		// the proposal reads only this device's verified state and its sealed records
+		// the proposal reads this device's verified state and its sealed records, and before an upgrade's asks api for a log
 		if _, err := self.sidecar.ProposeStorageMoves(context.Background()); err != nil {
 			self.sidecar.log.Warningf("[storage]the designated move was not recorded: %s", err)
 		}
@@ -293,6 +304,7 @@ func (self *storageComponent) reconcile() {
 	if err != nil {
 		self.sidecar.log.Warningf("[storage]no store opened: %s", err)
 		self.closeStore()
+		self.syncSource()
 		return
 	}
 	self.stateLock.Lock()
@@ -302,10 +314,14 @@ func (self *storageComponent) reconcile() {
 	switch {
 	case !hold:
 		self.closeStore()
+		self.syncSource()
 	case same:
 	default:
 		self.closeStore()
-		if err := self.openStore(*networkId, network); err != nil {
+		opened := self.currentStoreOpening()
+		err := self.openStore(*networkId, network)
+		opened()
+		if err != nil {
 			self.sidecar.log.Warningf("[storage]the store did not open: %s", err)
 		}
 	}
@@ -384,6 +400,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
+	format2 := record.format2(self.sidecar.storageSettings())
+	settings.Format2, settings.Format2Purge, settings.Format2Drop = format2.On, format2.Purge, format2.Drop
 	stateDirectory := ""
 	if self.fs == nil {
 		stateDirectory = self.sidecar.storageStateDirectory()
@@ -456,6 +474,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.DiskBytes = status.DiskBytes
 		state.FreeBytes = status.FreeBytes
 		state.Full = status.Full
+		format2 := service.Format2()
+		state.Format2, state.Format2Purge, state.Format2Drop = format2.On, format2.Purge, format2.Drop
 		// A migration can appear in both sources. Keep the larger count whichever source registered first.
 		state.Migrations = max(state.Migrations, len(status.Migrations))
 		state.HolderReachable = true

@@ -200,7 +200,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v90; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v93; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -601,6 +601,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # references and bundles. Preserve authorized holds. Restore under restore_hold and reconcile surviving
 # authority before lifting any hold. Physical copies need independent evidence of timely expiry (§21).
 # api-13 distinguishes uncharged grace starts and warnings from storage on credits (QD-1549, QD-1933).
+# It also keeps that a failed payment began a lapse's grace, payment_failed, and no other reason (§20.7).
 # v86, updated 2026-12-18 for entry 29 (QD-1703). This entry distinguishes the three Cathedral room launch fields from the broker’s first reply.
 # The create request carries the bootstrap and its hash. Only the hash belongs in compute-4.
 # v87, updated 2026-12-19 for balance stops (QD-2225, QD-2226). The two private compute-4 fields keep the existing lifecycle retention.
@@ -609,6 +610,10 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # The existing dns-1 row covers policy MX names and withdrawal time, and up to 30 days of check results.
 # The admin event rules and the separate 90-day duties for departed domains stay in force.
 # v90, updated 2026-12-22 for a month reserve its person turned off (DESIGN-COMPUTE §48.13). compute-4 keeps the choice as long as the enclave's row.
+# v91, updated 2026-12-22 for MCP enclaves (DESIGN-MCP §51.7, §51.27). compute-4 names which enclave is a network's MCP enclave, until that enclave
+# is deleted, and one count over all networks.
+# v92, updated 2026-12-22 for the device a store sold a compute tier on (DESIGN-COMPUTE §48.6). compute-6 keeps its sidecar's opaque id with the tier.
+# v93, updated 2026-12-22 for a new team member's first device (§7.5's join). api-5 keeps the invite it joins by and its join's MAC with its identity.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -712,7 +717,7 @@ api-4:
 api-5:
   service: api
   store: sidecar_identity, sidecar_identity_binding
-  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record)
+  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time); of a new team member's first device, the id of the invite it joins by and its join's MAC, made with the invite link's one-time secret, which api never holds (§7.5); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record)
   why: durable identity across the reaper; peer binding checks (§5.5, §6.4); git committer resolution (owner decision 81)
   ttl: never reaped; deleted with their network; lookups only in ops-1's logs
   owner: §5.15
@@ -1386,10 +1391,10 @@ compute-3:
   owner: DESIGN-COMPUTE §14.6 (§9.4, §9.13)
 compute-4:
   service: compute (the orchestrator) and taskworker (compute_enclave_meter, compute_suspend)
-  store: compute_enclave and compute_enclave_event (MG-C3); compute_reserve (MG-C1); Redis {cmpe_<enclave_id>} (the orchestrator's lease and the nonces in flight)
-  sees: "per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (balance_stop_time) and balance stop flag (balance_restart), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use, and the label and price per hour its create's action shows, the catalog's own values for its shape and provider (DESIGN-COMPUTE §16.3); start authority and role-specific readiness checks in memory during validation only; whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned, and whether its person turned the month off (month_off, §48.13); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)"
-  why: enclave lifecycles, one owner per enclave, the meter and its holds (DESIGN-COMPUTE §11.6, §9.6, §14.2); credit set aside for an enclave's month and for a hosted store's retention, which only their own charges draw (§48.11, §48.13)
-  ttl: "life + 90 days; a reserve 400 days; the lease while its orchestrator renews it"
+  store: compute_enclave, compute_enclave_event, compute_mcp_enclave and compute_mcp_enclave_count (MG-C3); compute_reserve (MG-C1); Redis {cmpe_<enclave_id>} (the orchestrator's lease and the nonces in flight)
+  sees: "per enclave: id, network, sponsor sidecar, shape, provider, the provider's VM id, states and times including the private funded deadline (balance_stop_time) and balance stop flag (balance_restart), incarnations, the bootstrap hash, egress mode (already api-7's), its create's approval id and use, and the label and price per hour its create's action shows, the catalog's own values for its shape and provider (DESIGN-COMPUTE §16.3); start authority and role-specific readiness checks in memory during validation only; whether it is the network's indexer, for its grace (§9.9); each month reserved for it, its period, amount, what it drew and what returned, and whether its person turned the month off (month_off, §48.13); per network with an MCP enclave (DESIGN-MCP §51.7), which enclave and incarnation that is, its sidecar, whether the network is agent-only, the time of its last session, whether it stopped idle and when it was made, for an agent-only network the agent's call that made it, by its hash alone (DESIGN-MCP §51.6), and at a replacement the next enclave and its sidecar and the one before with its incarnation; over all networks, how many MCP enclaves were ever made, one number that names none (DESIGN-MCP §51.27); per network, its storage retention reserve: when its hosted store first held bytes, the logical bytes held, live and retained, and the target at the last hourly recompute, what it holds, what storage charges drew and what returned to the balance (§48.11)"
+  why: enclave lifecycles, one owner per enclave, the meter and its holds (DESIGN-COMPUTE §11.6, §9.6, §14.2); one MCP enclave a network, stopped when idle and replaced without a gap (DESIGN-MCP §51.7), and their public count (DESIGN-MCP §51.27); credit set aside for an enclave's month and for a hosted store's retention, which only their own charges draw (§48.11, §48.13)
+  ttl: "life + 90 days; which enclave is a network's MCP enclave until that enclave is deleted; their count kept, since it names nobody; a reserve 400 days; the lease while its orchestrator renews it"
   owner: DESIGN-COMPUTE §14.6 (§11.6)
 compute-5:
   service: compute (the broker's evidence tunnel and provisioning relay)
@@ -1401,7 +1406,7 @@ compute-5:
 compute-6:
   service: compute (the broker) and api (the pay as you go, budget raise and provider decision routes); taskworker (compute_auto_renew)
   store: compute_auto_renew, compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id and per-provider pauses) and {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month)
-  sees: "auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
+  sees: "auto-renew settings; the network's compute tier, its market and period, the sidecar whose app first reported a store's purchase of it (DESIGN-COMPUTE §48.6), and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
   why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.7)
   ttl: "while set; a raise until its expiry; a day's counters a day, a month's a month; provider questions for the network's life, deleted with the network"
   owner: DESIGN-COMPUTE §14.6 (§16.4)
