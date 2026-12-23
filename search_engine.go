@@ -212,6 +212,7 @@ func (self *SearchEngine) open(ctx context.Context, session Id, request *SearchR
 	}
 	// one wait for the syncs this search starts beside (search_sync_wait.go)
 	ctx = withSearchSyncWait(ctx, self.clock, self.args.Settings.RecordSyncWaitTimeout)
+	self.refreshMail(ctx, request.Repos)
 	repos, err := self.args.Scope.Repos(ctx)
 	if err != nil {
 		return nil, "", err

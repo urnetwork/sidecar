@@ -276,6 +276,9 @@ type ComputeProviderBatch struct {
 type ComputeProviderModel struct {
 	// The provider's own id for it, which the catalog normalizes into its canonical model part (§6.3).
 	ModelId string
+	// The provider's public name for it where ModelId is no name, as Chutes' chute_id: normalized in ModelId's place,
+	// while a TEE model's row still needs the signed policy to pin that name to ModelId (§5.4). Empty: ModelId names it.
+	Name string
 	// The label it is offered under: none for a direct provider, AP or A1 for a TEE one (§4.3).
 	Label sidecar.ComputeLabel
 	// The efforts it takes (§6.3): off alone where it has no reasoning.

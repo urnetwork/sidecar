@@ -241,6 +241,8 @@ sealed_messages:
   Pending: "in process, or DeviceLocalRpc on the device (§18.6)"
   ForwardingKeys: "a VPN component's public keys for its sidecar role, in process or DeviceLocalRpc on the device (§18.6, DESIGN-DETAILS 4.2.6)"
   ForwardingHandOff: "a sidecar role's hand-off to its VPN component, in process or DeviceLocalRpc on the device (§18.6, DESIGN-DETAILS 4.2.6)"
+  PairedReach: "one of two paired islands' devices to the other, end to end over evs/store in the pairing route, then in process or DeviceLocalRpc on that device; no hosted store serves the route (§7.9's pair row, §9.9, §18.6)"
+  PairedSshKey: "one of two paired islands' devices to the other, end to end over evs/store in the pairing route, which no hosted store serves (§7.9's pair row, §9.9)"
   BridgeRules: "BridgeState.rules, in process, or DeviceLocalRpc on the device (§18.6, plan-BRIDGE-small-readings #2)"
   WindowDelegation: "C13 seals it into StoredContract, in every mode (§2.8's connect-1, §8.10, §17.9)"
   ShareCert: "rides sealed in a WindowDelegation (§17.9)"

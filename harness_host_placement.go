@@ -216,7 +216,7 @@ func harnessHostRoom(total, free int64, margin float64) int64 {
 // Check permanent failures before transient ones. A full memory bar cannot
 // disguise that the requested copy would never fit on this volume.
 func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork, target harnessHostTarget, now time.Time) harnessHostFit {
-	settings := self.settings
+	settings := host.source.classSettings(self.settings)
 	sample := host.sample
 	memory, cpu := self.demandWithLock(host, work.kind, now)
 	if work.readAhead > 0 {

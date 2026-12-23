@@ -108,10 +108,30 @@ func cloudEnclaveSettingsRole(kind string) string {
 	return "agents"
 }
 
+// Refuses, before anything is made or started again, an enclave on a Google Cloud SEV-SNP machine that the policy pins an
+// image for on a device with no release source. What the policy pins nothing for is NewBootstrap's and the evidence's to refuse.
+func (self *CloudEnclaveProvider) checkMachine(cloud string, machineType string) error {
+	if self.settings.Release != nil || cloud != EnclaveProviderGcp || CloudEnclaveMachine(cloud, machineType) != "sev-snp" {
+		return nil
+	}
+	policy, err := self.args.Policy()
+	if err != nil {
+		return nil
+	}
+	rules, err := NewEnclaveProviderRules(policy, cloud, self.clock.Now())
+	if err != nil || !slices.ContainsFunc(rules.Images, func(image *EnclaveImage) bool { return slices.Contains(image.Cpus, ComputePolicyCpuSnp) }) {
+		return nil
+	}
+	return cloudReleaseSourceRefusal()
+}
+
 // The invite step's enclave part: the enclave's id, B and nonce made into record, once.
 func (self *cloudCreateRun) makeEnclaveBootstrap(record *CloudStackRecord) error {
 	if !cloudEnclaveKind(record.Kind) || self.wizard.args.Enclaves == nil || record.EnclaveId != nil {
 		return nil
+	}
+	if err := self.wizard.args.Enclaves.checkMachine(record.Cloud, record.MachineType); err != nil {
+		return err
 	}
 	enclaveId := NewEnclaveId()
 	bootstrap, nonce, err := self.wizard.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{

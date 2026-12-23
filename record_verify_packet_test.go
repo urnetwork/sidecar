@@ -365,3 +365,65 @@ func anyTestEntry(report *sidecar.RecordVerifyReport, check func(entry *sidecar.
 	}
 	return false
 }
+
+// A packet names the relay of a mail receipt, whose endpoint proved it, and says of every other reach that no relay is
+// known, one that carries a relay on its writer's word alone among them. An export's lines with bodies say the same.
+func TestRecordVerifyPacketNamesOnlyAProvenRelay(t *testing.T) {
+	world := newTestDiscloseWorld(t)
+	const relay = "mx.example 203.0.113.9 -"
+	for _, receipt := range []*protocol.ReachReceipt{
+		{Kind: uint32(sidecar.RecordReachKindReceive), Relays: []string{relay}},
+		{Kind: uint32(sidecar.RecordReachKindReceive)},
+		{Kind: uint32(sidecar.RecordReachKindForward)},
+		{Kind: uint32(sidecar.RecordReachKindPublish), Relays: []string{relay}},
+	} {
+		receipt.GrantId, receipt.Peers, receipt.StreamCount = bytes.Repeat([]byte{0x31}, 32), [][]byte{sidecar.NewId().Bytes()}, 1
+		testRecordAppend(t, world.adminRecord, &sidecar.RecordDraft{Kind: sidecar.RecordKindReach, Source: sidecar.RecordSourceObserved, NoSession: true,
+			GrantId: receipt.GrantId, Body: receipt})
+	}
+	if err := world.adminRecord.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.ingest()
+	testLogCheckpoint(t, world.testLogWorld, world.adminRecord)
+	entryIds := []sidecar.Id{}
+	kinds := map[sidecar.Id]sidecar.RecordReachKind{}
+	named := map[sidecar.Id]bool{}
+	for _, entry := range world.entriesOf(sidecar.RecordKindReach) {
+		receipt := &protocol.ReachReceipt{}
+		if err := proto.Unmarshal(entry.Body, receipt); err != nil {
+			t.Fatal(err)
+		}
+		entryIds = append(entryIds, entry.EntryId)
+		kinds[entry.EntryId] = sidecar.RecordReachKind(receipt.GetKind())
+		named[entry.EntryId] = kinds[entry.EntryId] == sidecar.RecordReachKindReceive && len(receipt.GetRelays()) != 0
+	}
+	if len(entryIds) != 4 {
+		t.Fatalf("%d receipts in the log", len(entryIds))
+	}
+	disclosed, err := world.adminRecord.Disclosure().Disclose(t.Context(), &sidecar.RecordDiscloseArgs{
+		LogId: world.teamRecordId, EntryIds: entryIds, Recipient: "client.example", Purpose: "where the work went", Confirmed: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := testVerifyPacket(t, disclosed.Packet, &sidecar.RecordVerifyArgs{LogKeys: world.logKeys})
+	if !report.Ok || len(report.Entries) != 4 {
+		t.Fatalf("the packet: %v", testVerifyFailures(report))
+	}
+	for _, entry := range report.Entries {
+		if entry.NoRelayKnown == named[entry.EntryId] || named[entry.EntryId] != (len(entry.Relays) == 1 && entry.Relays[0] == relay) {
+			t.Errorf("a receipt of kind %d says %q, none known %t", kinds[entry.EntryId], entry.Relays, entry.NoRelayKnown)
+		}
+	}
+	lines, _ := testExport(t, world.adminRecord, &sidecar.RecordExportArgs{LogId: world.teamRecordId, Format: sidecar.RecordExportFormatJsonl, Bodies: true, Confirmed: true})
+	known := map[bool]int{}
+	for _, line := range lines {
+		if line["kind"] == "reach" {
+			known[line["fields"].(map[string]any)["relays_known"].(bool)] += 1
+		}
+	}
+	if known[true] != 1 || known[false] != 3 {
+		t.Errorf("the export's lines know the relays of %v", known)
+	}
+}
