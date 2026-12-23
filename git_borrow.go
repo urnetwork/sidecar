@@ -642,10 +642,6 @@ func (self *GitRepository) settle(ctx context.Context) error {
 		return nil
 	}
 	store := self.objects.lent
-	oidErasedAts, err := store.erased()
-	if err != nil {
-		return err
-	}
 	writer, err := store.writer()
 	if err != nil {
 		return err
@@ -680,24 +676,15 @@ func (self *GitRepository) settle(ctx context.Context) error {
 	}
 	// what an object names goes before it, so whatever stands in the store has all it names, even where this stops
 	copied := own[:0:0]
-	// those an erase would have taken had the store known the worktree: one written since is a new push's
-	outlived := map[EvsGitOid]bool{}
 	for at := len(own) - 1; 0 <= at; at -= 1 {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		oid := own[at]
-		if erasedAt, erased := oidErasedAts[oid]; erased {
-			info, err := self.fileSystem.Lstat(gitObjectName(oid))
-			if err != nil {
-				return err
-			}
-			outlived[oid] = !erasedAt.Before(info.ModTime())
-		}
 		kind, size, content, err := self.objects.openLoose(oid)
 		if err == nil {
 			held := false
-			if held, err = store.has(oid); err == nil && !held && !outlived[oid] {
+			if held, err = store.has(oid); err == nil && !held {
 				err = gitStoreCopy(ctx, writer, kind, content, size, oid)
 			}
 			content.Close()
@@ -721,12 +708,12 @@ func (self *GitRepository) settle(ctx context.Context) error {
 	}
 	testHookBarrier("git.settle_registered", "")
 	for _, oid := range copied {
-		// what the store does not answer stays here, but for what outlived its erase
+		// what the store does not answer stays here
 		held, err := store.has(oid)
 		if err != nil {
 			return err
 		}
-		if !held && !outlived[oid] {
+		if !held {
 			continue
 		}
 		if err := self.fileSystem.Remove(gitObjectName(oid)); err != nil && !errors.Is(err, fs.ErrNotExist) {
