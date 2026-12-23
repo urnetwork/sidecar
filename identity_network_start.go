@@ -89,11 +89,11 @@ func (self *Sidecar) StartNetwork(ctx context.Context, origin SidecarActOrigin, 
 	if self.instance.memoryOnly() {
 		return ErrSidecarEnrollEphemeral
 	}
-	storage := self.StorageStatus()
-	island := storage.Mode == string(StorageModeIsland) && storage.HolderThis && storage.HolderReachable
-	if !sidecarBootstraps || !island && storage.Mode != string(StorageModeHosted) {
+	mode, open := self.NetworkStartStore()
+	if !sidecarBootstraps || !open {
 		return ErrSidecarNetworkStartStore
 	}
+	island := mode == StorageModeIsland
 	switch _, err := self.Anchor(); {
 	case err == nil:
 		return ErrSidecarNetworkStarted
@@ -122,6 +122,17 @@ func (self *Sidecar) StartNetwork(ctx context.Context, origin SidecarActOrigin, 
 	self.tellNetworkStart()
 	self.AskNetworkLog()
 	return nil
+}
+
+// Where this device would start the network, "" while the network's plan isn't known, and whether that store takes its log
+// now. A store of the device's own (StorageModeIsland) opens a while after the enrollment.
+func (self *Sidecar) NetworkStartStore() (mode StorageMode, open bool) {
+	mode, _, _ = self.knownStorageModeAndHolder()
+	if mode == StorageModeIsland {
+		storage := self.StorageStatus()
+		return mode, storage.HolderThis && storage.HolderReachable
+	}
+	return mode, mode == StorageModeHosted
 }
 
 // Tells the host once each time NetworkStart is another than it heard last.

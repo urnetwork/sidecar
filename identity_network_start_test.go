@@ -30,6 +30,13 @@ func newNetworkStartWorld(t *testing.T) *networkStartWorld {
 	}
 	world.platform.connected.Set(true)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+	if mode, open := world.sidecar.NetworkStartStore(); mode != "" || open {
+		t.Fatalf("before the plan is known the network starts in %q: %t", mode, open)
+	}
+	if err := world.sidecar.StartNetwork(t.Context(), SidecarActConfirmed, world.mint); !errors.Is(err, ErrSidecarNetworkStartStore) || world.mints != 0 {
+		t.Fatalf("a network whose plan isn't known took the ask: %v", err)
+	}
+	world.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierTeam})
 	return world
 }
 
@@ -197,6 +204,7 @@ func TestABrowserStartsTheNetworkOnTheClientItHas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	running.setStorageLimits(&QuotaLimits{Tier: storageTierTeam})
 	browser := running.Identity()
 	follower := world.follower(running)
 	if follower.bootstraps(StorageModeHosted) {
@@ -238,6 +246,9 @@ func TestAStoresHolderStartsItsLogOnTheClientItHas(t *testing.T) {
 	})()
 	if err := running.StartNetwork(ctx, SidecarActConfirmed, world.mint); !errors.Is(err, ErrSidecarNetworkStartStore) {
 		t.Fatalf("a store that isn't open yet took the ask: %v", err)
+	}
+	if mode, open := running.NetworkStartStore(); mode != StorageModeIsland || open {
+		t.Fatalf("before its store is open the network starts in %q: %t", mode, open)
 	}
 	reachable = true
 	client := running.Identity().ClientId
