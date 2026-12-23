@@ -27,9 +27,6 @@ import (
 	"slices"
 )
 
-// A custom message, distinct from a person's words, tool output and the compaction instruction.
-const harnessSituationCustomType = "ur-harness-situation"
-
 // What the turn owner knows for this prompt. The input count includes the conversation, the pending words
 // and images, system text, tool schemas and framing, excluding only the note's text. An unknown count
 // withholds the note. The counter, where available, belongs to this selection.

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"math"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -100,6 +101,13 @@ func harnessCrossingParked(message *HarnessPiMessage, call *HarnessPiToolCall) b
 		parked.Id != (Id{}) && parked.CallId == call.Id && parked.ToolName == call.Name
 }
 
+// Whether entry is the run's opening or a note the Harness wrote of its own, which holds no result a tool answered: it
+// counts as a node alone. A compaction's summary, the problems of a program and what a check of the workspace found do.
+func harnessCrossingNote(entry *HarnessPiEntry) bool {
+	return slices.ContainsFunc([]string{harnessOpeningCustomType, harnessSituationCustomType, harnessGraphReminderCustomType, harnessBatchReminderCustomType,
+		harnessDeadlineCustomType, harnessGuardCustomType}, func(customType string) bool { return harnessIsCustomMessageOf(entry, customType) })
+}
+
 // The hash is the concatenation of 16-byte node ids. The tip's entry id
 // (a record id) and the run id are bound separately in the same action.
 func harnessCrossingContext(work *sessionContinueWork) (*protocol.ContextFields, []byte, error) {
@@ -155,6 +163,9 @@ func harnessContextFields(work *sessionContinueWork, act uint32) (*protocol.Cont
 		}
 		if node.read.Untrusted || node.untrusted {
 			fields.Untrusted++
+		}
+		if harnessCrossingNote(node.entry) {
+			continue
 		}
 		msg := node.entry.Message()
 		if msg == nil {
