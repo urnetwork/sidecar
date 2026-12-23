@@ -189,10 +189,11 @@ func (self *programTemplateEvalAgents) ask(ctx context.Context, agent *harnessAg
 	}
 	agent.stateLock.Lock()
 	defer agent.stateLock.Unlock()
+	reason := templateStopReasonWithLock(agent)
 	if agent.lastMessage == nil {
-		return "", agent.lastStopReason, nil
+		return "", reason, nil
 	}
-	return agent.lastMessage.Text(), agent.lastStopReason, nil
+	return agent.lastMessage.Text(), reason, nil
 }
 
 // A reply that is a text, without the fence a model may have put around it.

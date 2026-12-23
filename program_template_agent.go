@@ -177,10 +177,21 @@ func (self *programTemplateAgent) settled() (string, string) {
 	agent := self.agent
 	agent.stateLock.Lock()
 	defer agent.stateLock.Unlock()
+	reason := templateStopReasonWithLock(agent)
 	if agent.lastMessage == nil {
-		return "", agent.lastStopReason
+		return "", reason
 	}
-	return agent.lastMessage.Text(), agent.lastStopReason
+	return agent.lastMessage.Text(), reason
+}
+
+// Why an agent's last prompt ended, a call refused by a run's or a month's budget named apart from any other failure.
+// The caller holds the agent's lock.
+func templateStopReasonWithLock(agent *harnessAgent) string {
+	if failure := agent.lastFailure; agent.lastStopReason == HarnessStopError && failure != nil &&
+		failure.Code == InferErrorInsufficientQuota && failure.Reason == InferQuotaReasonBudget {
+		return string(InferErrorInsufficientQuota)
+	}
+	return agent.lastStopReason
 }
 
 // What the run's budget has left and the turns the agent took, for the runner's meter: the budget is the device's own

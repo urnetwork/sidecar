@@ -225,6 +225,21 @@ func TestProgramTemplateAgentTurns(t *testing.T) {
 	}
 }
 
+// A call the run's budget has no room for is never sent, and the run says which limit stopped it.
+func TestProgramTemplateAgentBudget(t *testing.T) {
+	first := harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"suppress"}`})
+	first.events[len(first.events)-2].Usage.ChargeNanoUsd = harnessRunBudgetTestCharge
+	ctx, run, work, world := newTemplateAgentTest(t, first, harnessTextCall("Done."))
+	work.agent.origin.runNanoUsd = harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
+	result, err := run.run(ctx)
+	if !errors.Is(err, ErrProgramScheduledStopped) || result.tree != nil || len(world.router.made()) != 1 {
+		t.Fatalf("a run without room for a second call came to %+v after %d calls, error %v", result, len(world.router.made()), err)
+	}
+	if outcome := templateRunOutcome("Guardrails", result, err); outcome.State != ProgramTemplateRunStopped || outcome.Words != "Guardrails: stopped at its budget; nothing was pushed" {
+		t.Fatalf("its result is %+v", outcome)
+	}
+}
+
 // Only a template's checked launch opens the agent, and only in a clean absolute folder of the container.
 func TestProgramTemplateAgentNeedsLaunch(t *testing.T) {
 	ctx, _, work, world := newTemplateAgentTest(t)
