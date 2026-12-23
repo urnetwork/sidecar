@@ -61,8 +61,12 @@ type programTemplateNative struct {
 	model func(ctx context.Context, task string) (string, error)
 	// The agents' container of this device, an error where it serves none.
 	container func() (HarnessContainer, error)
-	// Whether the enclave may read the repository and write to it now.
+	// Whether the enclave may read the repository on evs and write to it now.
 	writes func(repoId, runner Id) bool
+	// A repository on a git host, through the person's one connection that reads it (program_template_native_hosted.go).
+	hosted func(ctx context.Context, repository string) (programTemplateGitHost, error)
+	// Where an install's branch and pull request go out.
+	publisher func(args templatePullHostArgs) templatePublishHost
 	// The install's ends in the member's signed history.
 	installs programTemplateInstalls
 }
@@ -78,6 +82,11 @@ func newProgramTemplateNative(sidecar *Sidecar, standing *ProgramStanding) *prog
 	native.model = native.pickedModel
 	native.container = native.agentsContainer
 	native.writes = native.runnerWrites
+	native.hosted = native.connectedHost
+	native.publisher = newTemplatePublishHost
+	native.repositories.kept = func() (SidecarStore, error) {
+		return sidecar.LocalStore().Directory("template-branches", "template-branches")
+	}
 	return native
 }
 
@@ -92,15 +101,6 @@ func (self *programTemplateNative) Close() error {
 // Whether this device can read the member's repositories at all.
 func (self *programTemplateNative) available() bool {
 	return self != nil && self.device.EvsClient() != nil
-}
-
-// The EVS repository a template names: its id as every other surface writes it.
-func templateRepositoryId(repository string) (Id, error) {
-	id, err := ParseId(repository)
-	if err != nil || id == (Id{}) || id.String() != repository {
-		return Id{}, templateRefusal(nil, "A template works on a repository of yours by its id here. Repositories on a git host can't be read yet.")
-	}
-	return id, nil
 }
 
 // The member's agents' enclave admitted last, by the network's config. The enclave itself answers itself.
@@ -210,7 +210,7 @@ func templateOfferNames(tree *programTemplateTree) ([]string, error) {
 }
 
 // The offer's files at one commit, read once for that commit.
-func (self *programTemplateNative) offered(ctx context.Context, repoId Id, tree *programTemplateTree) (map[string]string, error) {
+func (self *programTemplateNative) offered(ctx context.Context, place programTemplatePlace, tree *programTemplateTree) (map[string]string, error) {
 	files := map[string]string{}
 	for name := range tree.entries {
 		files[name] = ""
@@ -219,7 +219,7 @@ func (self *programTemplateNative) offered(ctx context.Context, repoId Id, tree 
 	if err != nil {
 		return nil, err
 	}
-	texts, err := self.repositories.texts(ctx, repoId, tree, names)
+	texts, err := self.repositories.texts(ctx, place, tree, names)
 	if err != nil {
 		return nil, err
 	}
@@ -230,15 +230,21 @@ func (self *programTemplateNative) offered(ctx context.Context, repoId Id, tree 
 // The repository, runner, model and pins for one task. Two reads of an unchanged repository answer the same offer.
 func (self *programTemplateNative) TemplateOffer(ctx context.Context, owner ProgramTemplateOwner, repository, task string) (*ProgramTemplateOffer, error) {
 	approved := templateApproved(ctx)
-	repoId, err := templateRepositoryId(repository)
+	place, err := self.place(ctx, repository)
 	if err != nil {
 		return nil, err
 	}
-	tree, err := self.repositories.tree(ctx, repoId, approved.Base)
+	if place.host != nil {
+		// said before the person approves anything, since the first run would only stop there
+		if err := place.host.writable(ctx); err != nil {
+			return nil, err
+		}
+	}
+	tree, err := self.repositories.tree(ctx, place, approved.Base)
 	if err != nil {
 		return nil, err
 	}
-	files, err := self.offered(ctx, repoId, tree)
+	files, err := self.offered(ctx, place, tree)
 	if err != nil {
 		return nil, err
 	}
@@ -246,14 +252,15 @@ func (self *programTemplateNative) TemplateOffer(ctx context.Context, owner Prog
 		return nil, templateRefusal(nil, "The repository has no files yet.")
 	}
 	offer := &ProgramTemplateOffer{Owner: owner, Repository: repository, Task: task, Base: tree.base, Files: files, Zone: cmp.Or(ProgramLocalZone(), "UTC"),
-		RunnerId: approved.RunnerId, Runner: approved.Runner, Model: approved.Model, ToolPins: templateToolPins(releaseTemplateTools(self.settings.TemplateToolPlatform))}
+		RunnerId: approved.RunnerId, Runner: approved.Runner, Model: approved.Model, ToolPins: templateToolPins(releaseTemplateTools(self.settings.TemplateToolPlatform)),
+		Hosted: place.host != nil, Connection: place.connection(), Actions: place.host != nil && place.host.actions()}
 	if offer.RunnerId == (Id{}) {
 		if offer.RunnerId, offer.Runner, err = self.runner(ctx, owner); err != nil {
 			return nil, err
 		}
 	}
-	// said before the person approves anything, since the first run would only stop there
-	if offer.RunnerId != (Id{}) && !self.writes(repoId, offer.RunnerId) {
+	// as above; one on a git host is the connection's to write, which the enclave has from the person (CO-43)
+	if place.host == nil && offer.RunnerId != (Id{}) && !self.writes(place.repoId, offer.RunnerId) {
 		return nil, templateRefusal(nil, "%s can't write to this repository. Give it access as a writer first.", offer.Runner)
 	}
 	if offer.Model == "" {
@@ -298,14 +305,19 @@ func (self *programTemplateNative) TemplateInstalled(ctx context.Context, owner 
 	return self.result(ctx, end)
 }
 
-// The person's view of one finished install. The record proves that it ended; its branch's commit says what it found.
+// The person's view of one finished install. The record proves that it ended. What it found is in that record for a
+// repository on a git host, whose commit must not name this member's records to its readers, and else in the commit.
 func (self *programTemplateNative) result(ctx context.Context, end *programTemplateInstallEnd) (*ProgramTemplateResult, error) {
 	result := &ProgramTemplateResult{Program: end.program, Schedule: end.schedule, Branch: end.branch}
-	repoId, err := templateRepositoryId(end.repository)
+	if record := end.record; record != nil {
+		result.Parked, result.Draft, result.Findings, result.Pull = record.Parked, !record.Parked, record.Findings, record.Pull
+		return result, nil
+	}
+	place, err := self.place(ctx, end.repository)
 	if err != nil {
 		return nil, err
 	}
-	view, err := self.repositories.branch(ctx, repoId, end.branch)
+	view, err := self.repositories.branch(ctx, place, end.branch)
 	if err != nil {
 		return nil, err
 	}
@@ -320,21 +332,22 @@ func (self *programTemplateNative) result(ctx context.Context, end *programTempl
 // Opens the install that an approval's schedule entry names: the work itself for its runner's own claim, and for every
 // other caller only a view that waits for that claim's end.
 func (self *programTemplateNative) OpenTemplateInstall(ctx context.Context, checkout ProgramTemplateCheckout) (ProgramTemplateInstaller, error) {
-	guest, err := self.guest(checkout)
-	if err != nil {
-		return nil, err
-	}
 	if checkout.InstallEntryId == (Id{}) || checkout.Scope.RunId != (Id{}) {
 		return nil, ErrProgramStandingNotCovered
 	}
-	claimed, _ := ctx.Value(programTemplateInstallKey{}).(Id)
-	if checkout.Owner.DeviceId != checkout.Scope.RunnerId || claimed != checkout.InstallEntryId {
-		return &programTemplateNativeView{programTemplateNativeGuest: *guest}, nil
+	claim, _ := ctx.Value(programTemplateInstallKey{}).(*programTemplateInstallClaim)
+	if checkout.Owner.DeviceId != checkout.Scope.RunnerId || claim == nil || claim.entry != checkout.InstallEntryId {
+		// it reads the record alone, so it opens no repository
+		return &programTemplateNativeView{programTemplateNativeGuest: programTemplateNativeGuest{native: self, checkout: checkout}}, nil
+	}
+	guest, err := self.guest(ctx, checkout)
+	if err != nil {
+		return nil, err
 	}
 	if err := guest.enter(); err != nil {
 		return nil, err
 	}
-	return &programTemplateNativeInstall{programTemplateNativeGuest: *guest}, nil
+	return &programTemplateNativeInstall{programTemplateNativeGuest: *guest, claim: claim}, nil
 }
 
 // Opens the checkout of one claimed run. The caller proved the claim; this proves that the checkout is here.
@@ -344,7 +357,7 @@ func (self *programTemplateNative) OpenTemplateRun(ctx context.Context, checkout
 		checkout.Scope.RunId != access.start.RunId || checkout.Owner.DeviceId != checkout.Scope.RunnerId {
 		return nil, ErrProgramStandingNotCovered
 	}
-	guest, err := self.guest(checkout)
+	guest, err := self.guest(ctx, checkout)
 	if err != nil {
 		return nil, err
 	}
@@ -355,19 +368,19 @@ func (self *programTemplateNative) OpenTemplateRun(ctx context.Context, checkout
 }
 
 // The parts a checkout's guest shares, before anything of the container is used.
-func (self *programTemplateNative) guest(checkout ProgramTemplateCheckout) (*programTemplateNativeGuest, error) {
-	repoId, err := templateRepositoryId(checkout.Scope.Repository)
+func (self *programTemplateNative) guest(ctx context.Context, checkout ProgramTemplateCheckout) (*programTemplateNativeGuest, error) {
+	place, err := self.place(ctx, checkout.Scope.Repository)
 	if err != nil {
 		return nil, err
 	}
-	return &programTemplateNativeGuest{native: self, checkout: checkout, repoId: repoId}, nil
+	return &programTemplateNativeGuest{native: self, checkout: checkout, place: place}, nil
 }
 
 // One checkout of the provider's. One caller at a time.
 type programTemplateNativeGuest struct {
 	native   *programTemplateNative
 	checkout ProgramTemplateCheckout
-	repoId   Id
+	place    programTemplatePlace
 	sandbox  *programTemplateSandbox
 	tree     *programTemplateTree
 	texts    map[string]string
@@ -436,11 +449,11 @@ func (self *programTemplateNativeGuest) files(ctx context.Context) (map[string]s
 	if self.texts != nil {
 		return maps.Clone(self.texts), nil
 	}
-	tree, err := self.native.repositories.tree(ctx, self.repoId, self.checkout.Scope.Base)
+	tree, err := self.native.repositories.tree(ctx, self.place, self.checkout.Scope.Base)
 	if err != nil {
 		return nil, err
 	}
-	texts, err := self.native.repositories.texts(ctx, self.repoId, tree, tree.names())
+	texts, err := self.native.repositories.texts(ctx, self.place, tree, tree.names())
 	if err != nil {
 		return nil, err
 	}
