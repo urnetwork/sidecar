@@ -73,12 +73,29 @@ func TestHarnessPersonTextReachesAPairedDevicesAgent(t *testing.T) {
 			t.Fatalf("a text arrived as %+v", origin)
 		}
 	}
+	// a prompt for an agent at work is refused and joins no queue, and the link takes the next text
+	working := func(running bool) {
+		paired.agent.stateLock.Lock()
+		defer paired.agent.stateLock.Unlock()
+		paired.agent.running = running
+	}
+	working(true)
+	if _, err := session.ManageAgent(ctx, paired.agent.id, HarnessRpcPrompt, "while it works"); !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatalf("a prompt for an agent at work: %v", err)
+	}
+	if texts, _ := paired.queued(); len(texts) != 2 {
+		t.Fatalf("after the refused prompt the agent holds %q", texts)
+	}
+	if _, err := session.ManageAgent(ctx, paired.agent.id, HarnessRpcSteer, "one day more"); err != nil {
+		t.Fatalf("a steer after the refused prompt: %v", err)
+	}
+	working(false)
 	// the pairing's end is the texts' end, on the open link too
 	paired.net.mustPost(paired.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, paired.net.revocation(paired.laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
 	if _, err := session.ManageAgent(ctx, paired.agent.id, HarnessRpcSteer, "after the unpairing"); err == nil {
 		t.Fatal("an unpaired device's agent took a text")
 	}
-	if texts, _ := paired.queued(); len(texts) != 2 {
+	if texts, _ := paired.queued(); len(texts) != 3 {
 		t.Fatalf("after the unpairing the agent holds %q", texts)
 	}
 }
