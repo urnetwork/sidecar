@@ -357,23 +357,25 @@ func (self *ProgramStore) CommunityShares(ctx context.Context) (*ProgramCommunit
 	if err != nil {
 		return nil, err
 	}
-	versions := []*programCommunityShareVersion{}
+	catalog := &programShareCatalog{}
 	err = reader.viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
 		if log == nil {
 			return
 		}
-		for _, entry := range log.ordered {
+		for _, entry := range log.shownWithLock() {
 			if entry.Kind() != RecordKindProgramShare || entry.State == RecordEntryForked || entry.State == RecordEntryLost {
 				continue
 			}
-			version := &programCommunityShareVersion{entryId: entry.EntryId}
+			version := &programShareVersion{
+				entryId: entry.EntryId, pushTimeMillis: entry.PushTimeMillis, unchecked: entry.Right != RecordEntryRightJudged,
+			}
 			if entry.State == RecordEntryLive && !entry.BodyInvalid && len(entry.Body) != 0 {
 				body := &protocol.ProgramShareBody{}
 				if proto.Unmarshal(entry.Body, body) == nil {
 					version.body = body
 				}
 			}
-			versions = append(versions, version)
+			catalog.versions = append(catalog.versions, version)
 		}
 	})
 	if err != nil {
@@ -382,12 +384,18 @@ func (self *ProgramStore) CommunityShares(ctx context.Context) (*ProgramCommunit
 	if err := self.checkReadVault(ctx, vaultId); err != nil {
 		return nil, err
 	}
-	heads, err := programCommunityActiveShares(versions)
+	line, _ := catalog.lines()
+	heads, err := programCommunityActiveShares(line)
 	if err != nil {
 		return nil, err
 	}
+	stops := catalog.stops()
 	shares := &ProgramCommunityShares{Shares: []*ProgramCommunityShare{}, FromCache: cached}
 	for _, head := range heads {
+		if stops[string(head.body.GetShareId())] != nil {
+			// a version not judged, a withdrawal it may be, is newer: served to nobody until the program is shared again
+			continue
+		}
 		shares.Shares = append(shares.Shares, &ProgramCommunityShare{
 			EntryId: head.entryId, Body: proto.Clone(head.body).(*protocol.ProgramShareBody),
 		})
@@ -395,19 +403,12 @@ func (self *ProgramStore) CommunityShares(ctx context.Context) (*ProgramCommunit
 	return shares, nil
 }
 
-// One kind-60 version as read.
-type programCommunityShareVersion struct {
-	entryId Id
-	// nil where the version is erased or expired, or its body does not read
-	body *protocol.ProgramShareBody
-}
-
 // The newest versions of the shares whose versions read as one unbroken line naming one host, none revoked, by share
 // id. A version whose body does not read could be any share's revocation, so it refuses the whole read
 // (ErrProgramStandingHistoryUnproved), as a schedule's does; a share whose line forks, breaks, loops or changes host
 // is left out.
-func programCommunityActiveShares(versions []*programCommunityShareVersion) ([]*programCommunityShareVersion, error) {
-	entries := map[Id]*programCommunityShareVersion{}
+func programCommunityActiveShares(versions []*programShareVersion) ([]*programShareVersion, error) {
+	entries := map[Id]*programShareVersion{}
 	replaced := map[Id]int{}
 	broken := map[string]bool{}
 	for _, version := range versions {
@@ -433,14 +434,14 @@ func programCommunityActiveShares(versions []*programCommunityShareVersion) ([]*
 			broken[programCommunityShareKey(version.body.GetShareId())] = true
 		}
 	}
-	heads := map[string][]*programCommunityShareVersion{}
+	heads := map[string][]*programShareVersion{}
 	for id, version := range entries {
 		if replaced[id] == 0 {
 			key := programCommunityShareKey(version.body.GetShareId())
 			heads[key] = append(heads[key], version)
 		}
 	}
-	active := []*programCommunityShareVersion{}
+	active := []*programShareVersion{}
 	for key, shareHeads := range heads {
 		if broken[key] || len(shareHeads) != 1 {
 			continue
@@ -449,7 +450,7 @@ func programCommunityActiveShares(versions []*programCommunityShareVersion) ([]*
 			active = append(active, shareHeads[0])
 		}
 	}
-	slices.SortFunc(active, func(a *programCommunityShareVersion, b *programCommunityShareVersion) int {
+	slices.SortFunc(active, func(a *programShareVersion, b *programShareVersion) int {
 		return bytes.Compare(a.body.GetShareId(), b.body.GetShareId())
 	})
 	return active, nil
@@ -457,7 +458,7 @@ func programCommunityActiveShares(versions []*programCommunityShareVersion) ([]*
 
 // A share's line from its head back to its first version: its host, and false where the line breaks, turns to another
 // share or host, or holds a revocation.
-func programCommunityShareLine(entries map[Id]*programCommunityShareVersion, head *programCommunityShareVersion, limit int) (string, bool) {
+func programCommunityShareLine(entries map[Id]*programShareVersion, head *programShareVersion, limit int) (string, bool) {
 	host := head.body.GetHost()
 	if !strings.HasPrefix(host, programCommunityHostPrefix) {
 		return "", false

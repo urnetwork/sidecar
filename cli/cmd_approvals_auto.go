@@ -226,5 +226,9 @@ func runUrApprovalsHistory(ctx context.Context, cli *urCli, network string, opti
 	if !history.Complete {
 		cli.printf("this device has not read the whole vault yet, so the history may lack decisions\n")
 	}
+	if 0 < history.UncheckedCount {
+		cli.printf("%d more automatic decisions could not be checked: the device that wrote them was removed before this one read them\n",
+			history.UncheckedCount)
+	}
 	return nil
 }

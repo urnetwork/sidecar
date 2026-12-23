@@ -190,7 +190,7 @@ func TestRecordReaderVouchesForWhatLiesBelowAJudgedEntry(t *testing.T) {
 	world.network.Revoke(world.laptop.sidecarId, world.phone.sidecarId, 0)
 	world.write(world.helper, 1, "by the laptop")
 	world.network.Revoke(world.laptop.sidecarId, world.helper.sidecarId, 0)
-	world.network.SaveConfig()
+	// one base: a device that starts keeps no state before it, and the running laptop still judges the waiting deposit
 	world.network.SaveConfig()
 	texts := []string{"by the phone 1", "by the phone 2"}
 	unchecked := testRecordRightTexts(sidecar.RecordEntryRightUnchecked, texts...)
@@ -298,7 +298,10 @@ func TestRecordReaderErasesNothingForAnUncheckedEntry(t *testing.T) {
 	record := world.phone.open()
 	testRecordAppend(t, record, &sidecar.RecordDraft{
 		Kind: sidecar.RecordKindErasure, Source: sidecar.RecordSourceObserved,
-		Body: &protocol.ErasureBody{EntryIds: [][]byte{entries[0].EntryId.Bytes(), entries[1].EntryId.Bytes()}},
+		Body: &protocol.ErasureBody{
+			ErasureId: entries[0].EntryId.Bytes(), Reason: uint32(sidecar.RecordErasureReasonPerson),
+			EntryIds: [][]byte{entries[0].EntryId.Bytes(), entries[1].EntryId.Bytes()},
+		},
 	})
 	if err := record.Flush(t.Context()); err != nil {
 		t.Fatal(err)

@@ -51,7 +51,7 @@ func TestHarnessRegistersNoProgramTool(t *testing.T) {
 		t.Errorf("Harness tools act on a program: %v", findings)
 	}
 	planted := []string{
-		"programs", "program_list", "program_show", "program_run", "run_program", "program_stop", "program_favorite",
+		"programs", "program_list", "program_show", "program_run", "run_program", "program_stop", "program_keep", "program_favorite",
 		"program_export", "agentx_import", "program_trust", "program_share", "program_unshare", "program_schedule",
 		"program-unschedule",
 	}

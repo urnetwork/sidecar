@@ -24,10 +24,11 @@
 // than at the upper one's, so nothing starts or allows anything on a vouched entry.
 //
 // The two that are not judged are kept apart from the log's entries, so that nothing takes one for judged: Entries and
-// every reader over the log's order leave them out, EntriesApart alone answers them, and UnshownCounts counts them by
-// writer, beside what was refused, so a log that shows nothing never reads as an empty one. They have no effect here: an
-// erasure entry among them erases nothing. A redaction is refused at such a pin whatever the rows say, and a vault is
-// not merged while its source holds one of them.
+// every reader over the log's order leave them out. shownWithLock holds them in their places, for the readers that show
+// a person what the log holds, each with its Right, and for what an erasure, an expiry or a size covers; EntriesApart
+// answers them alone, and UnshownCounts counts them by writer, beside what was refused, so a log that shows nothing
+// never reads as an empty one. They have no effect here: an erasure entry among them erases nothing. A redaction is
+// refused at such a pin whatever the rows say, and a vault is not merged while its source holds one of them.
 //
 //	judged/<log_id>  for each writer with an entry apart: the head read, {seq, leaf}, the span of seqs up to it that
 //	                 holds every entry this device did not judge, and how far up judged entries vouched for them. Sealed
@@ -46,7 +47,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"iter"
 	"maps"
 	"slices"
 )
@@ -81,6 +81,8 @@ type recordPastEntry struct {
 	// where the writer's right was asked of the rows, which a compromise revocation is held to
 	position uint64
 	right    recordPastRight
+	// whether the log is its writer's member's own vault now
+	ownVault recordPastAnswer
 	// neither the rows with the right today nor its ingester judge it
 	unchecked bool
 }
@@ -98,7 +100,8 @@ func judgeRecordPast(auth RecordAuthView, logId Id, writerId Id, policyVersion u
 			return nil, fmt.Errorf("%w: its writer wrote no stream here at its pin", ErrRecordEntryRefused)
 		}
 		return &recordPastEntry{
-			position: pushPosition, right: right, unchecked: right.writes != recordPastYes || !auth.Writes(logId, writerId),
+			position: pushPosition, right: right, ownVault: rows.ownVault(logId, writerId),
+			unchecked: right.writes != recordPastYes || !auth.Writes(logId, writerId),
 		}, nil
 	}
 	ingesterId := arrival.StreamSidecarId
@@ -124,7 +127,8 @@ func judgeRecordPast(auth RecordAuthView, logId Id, writerId Id, policyVersion u
 	held := (right.writes == recordPastYes || right.deposits == recordPastYes || right.receipts == recordPastYes) &&
 		(auth.Writes(logId, writerId) || auth.Deposits(logId, writerId))
 	return &recordPastEntry{
-		position: policyVersion, right: right, unchecked: ingesterWrote != recordPastYes || !ingested && !held,
+		position: policyVersion, right: right, ownVault: rows.ownVault(logId, writerId),
+		unchecked: ingesterWrote != recordPastYes || !ingested && !held,
 	}, nil
 }
 
@@ -185,17 +189,106 @@ func (self *RecordReader) EntriesApart(logId Id) []*RecordReadEntry {
 	return entries
 }
 
-// Every entry the log holds, those apart last, for what an erasure, a coverage or a body fetch does to each.
-func (self *recordReadLog) heldWithLock() iter.Seq[*RecordReadEntry] {
-	return func(yield func(entry *RecordReadEntry) bool) {
-		for _, entries := range [][]*RecordReadEntry{self.ordered, self.apart} {
-			for _, entry := range entries {
-				if !yield(entry) {
-					return
-				}
-			}
+// Every entry the log holds in read order, those apart in their places: what a person is shown, each with its Right, and
+// what an erasure, an expiry, a coverage or a size of the log covers. What starts or allows something reads ordered.
+func (self *recordReadLog) shownWithLock() []*RecordReadEntry {
+	if self.withApart == nil {
+		return self.ordered
+	}
+	return self.withApart
+}
+
+// Takes in an entry as read, in its place by its Right.
+func (self *recordReadLog) addWithLock(entry *RecordReadEntry) {
+	if entry.Right != RecordEntryRightJudged {
+		if self.withApart == nil {
+			self.withApart = slices.Clone(self.ordered)
+		}
+		self.apart = append(self.apart, entry)
+	} else {
+		self.ordered = append(self.ordered, entry)
+	}
+	if self.withApart != nil {
+		self.withApart = append(self.withApart, entry)
+	}
+}
+
+// Entry among all the log holds, for an erasure of one that is apart.
+func (self *RecordReader) shownEntry(logId Id, entryId Id) (*RecordReadEntry, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil, false
+	}
+	return recordEntryAmong(log.shownWithLock(), entryId)
+}
+
+// The entries of kinds among all the log holds, each a copy.
+func (self *RecordReader) shownEntriesOfKinds(logId Id, kinds ...RecordKind) []*RecordReadEntry {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	log := self.logs[logId]
+	if log == nil {
+		return nil
+	}
+	entries := []*RecordReadEntry{}
+	for _, entry := range log.shownWithLock() {
+		if entry.matchesKind(kinds) {
+			entries = append(entries, entry.clone())
 		}
 	}
+	return entries
+}
+
+// One version of a thing the log keeps as versions that replace one another: a schedule, a share, a program.
+type recordVersionLink struct {
+	entryId   Id
+	replaces  Id
+	unchecked bool
+}
+
+// Parts the versions into the line, each judged one and each unchecked one a judged one goes back to, since its writer
+// built on it, and the loose rest. What such things are is proved over the line alone. A loose version starts nothing:
+// it stops the one thing it names, whatever it says, until a person's act later than it starts that again. An unchecked
+// version under an id another version has already is loose.
+func recordVersionLines[T any](versions []T, linkOf func(version T) recordVersionLink) (line []T, loose []T) {
+	judged := map[Id]bool{}
+	uncheckedIndexes := map[Id]int{}
+	for index, version := range versions {
+		link := linkOf(version)
+		if !link.unchecked {
+			judged[link.entryId] = true
+		} else if _, held := uncheckedIndexes[link.entryId]; !held {
+			uncheckedIndexes[link.entryId] = index
+		}
+	}
+	if len(uncheckedIndexes) == 0 {
+		return versions, nil
+	}
+	below := map[int]bool{}
+	for _, version := range versions {
+		link := linkOf(version)
+		if link.unchecked {
+			continue
+		}
+		for {
+			index, held := uncheckedIndexes[link.replaces]
+			if !held || judged[link.replaces] || below[index] {
+				break
+			}
+			below[index] = true
+			link = linkOf(versions[index])
+		}
+	}
+	for index, version := range versions {
+		if linkOf(version).unchecked && !below[index] {
+			loose = append(loose, version)
+		} else {
+			line = append(line, version)
+		}
+	}
+	return line, loose
 }
 
 // Counts a copy of an entry apart that is judged where it lies: settleApart then takes the entry in.

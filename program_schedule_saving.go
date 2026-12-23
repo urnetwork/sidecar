@@ -31,7 +31,7 @@ func programSavingRow(page *ProgramPage, id Id, scope computeSavingScope) *Progr
 	}
 	row := page.Schedule
 	if row == nil || row != page.Program.Schedule || row.ProgramId != id || row.ScheduleId == nil || *row.ScheduleId == (Id{}) ||
-		row.State != "active" || row.Paused || row.Runner != scope.device.String() {
+		row.State != ProgramStateActive || row.Paused || row.Runner != scope.device.String() {
 		return nil
 	}
 	return row

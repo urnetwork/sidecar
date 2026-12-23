@@ -19,6 +19,11 @@ import (
 func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSchedules, *sidecar.ProgramPageScheduleRequest, *bridge.SidecarRow) {
 	t.Helper()
 	w := newTestStandingWorld(t)
+	sheet, draft, row := testScheduleSheetOf(w)
+	return w, sheet, draft, row
+}
+
+func testScheduleSheetOf(w *testStandingWorld) (*sidecar.ProgramSchedules, *sidecar.ProgramPageScheduleRequest, *bridge.SidecarRow) {
 	request := w.request()
 	row := &bridge.SidecarRow{SidecarId: w.device.sidecarId.Bytes(), MemberId: w.records.memberId.Bytes()}
 	sheet := sidecar.NewProgramSchedules(w.standing, w.records.clock, func() (*sidecar.ProgramPageDevices, error) {
@@ -33,7 +38,7 @@ func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSch
 	})
 	draft := &sidecar.ProgramPageScheduleRequest{Trigger: request.Trigger, Zone: request.Zone, Runner: w.device.sidecarId.String(), RunnerName: request.RunnerName,
 		Tools: request.Tools, Scope: &request.Scope, RunBudgetNanoUsd: request.RunBudgetNanoUsd, MonthBudgetNanoUsd: request.MonthBudgetNanoUsd}
-	return w, sheet, draft, row
+	return sheet, draft, row
 }
 
 // Editing the displayed object cannot alter the sealed action. A pending

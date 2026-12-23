@@ -211,7 +211,7 @@ func (self *RecordReader) judgedHeads(auth RecordAuthView, logId Id, removedId I
 // read before it.
 func (self *recordReadLog) headBeforeWithLock(writerId Id, chain *recordReadChain, head RecordChainHead, since uint64) RecordChainHead {
 	seq := head.Seq
-	for entry := range self.heldWithLock() {
+	for _, entry := range self.shownWithLock() {
 		header := entry.Header.Header
 		if recordIdOf(header.GetWriterSidecarId()) == writerId && since <= header.GetPolicyVersion() && 0 < header.GetSeq() {
 			seq = min(seq, header.GetSeq()-1)

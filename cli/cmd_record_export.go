@@ -61,6 +61,8 @@ type urRecordExportParams struct {
 type urRecordExportReply struct {
 	Lines        []string `json:"lines"`
 	ReceiptsOnly bool     `json:"receipts_only,omitempty"`
+	// entries left out, the device that wrote them having been removed before this one read them
+	UncheckedCount int `json:"unchecked_count,omitempty"`
 }
 
 // record.export.follow's reply.
@@ -123,7 +125,7 @@ func (self *urDaemonNetwork) recordExport(ctx context.Context, params *urRecordE
 	if err != nil {
 		return nil, err
 	}
-	reply := &urRecordExportReply{Lines: []string{}, ReceiptsOnly: exported.ReceiptsOnly}
+	reply := &urRecordExportReply{Lines: []string{}, ReceiptsOnly: exported.ReceiptsOnly, UncheckedCount: exported.UncheckedCount}
 	for _, line := range lines {
 		reply.Lines = append(reply.Lines, string(line))
 	}
@@ -288,6 +290,9 @@ func runUrRecordExport(ctx context.Context, cli *urCli, options docopt.Opts) err
 			os.Remove(file.Name())
 		}
 		return err
+	}
+	if 0 < reply.UncheckedCount {
+		fmt.Fprintf(cli.stderr, "left out %d entries that could not be checked: the device that wrote them was removed before this one read them\n", reply.UncheckedCount)
 	}
 	text := ""
 	if 0 < len(reply.Lines) {

@@ -168,7 +168,7 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 		if log.searchRevision != revision {
 			return members
 		}
-		for _, entry := range log.ordered {
+		for _, entry := range log.shownWithLock() {
 			if entry == nil || entry.Header == nil {
 				continue
 			}
@@ -181,7 +181,8 @@ func (self *memberSearchSource) recordIndexRows(ctx context.Context, repo *Searc
 			}
 			for _, copy := range entry.Copies {
 				ref := log.streamRefIds[copy.StreamSidecarId]
-				live := entry.State == RecordEntryLive && !entry.BodyInvalid && !entry.BodyGeneric &&
+				// a row carries no mark: what is unchecked is found by the scan, which says so
+				live := entry.State == RecordEntryLive && !entry.BodyInvalid && !entry.BodyGeneric && entry.Right != RecordEntryRightUnchecked &&
 					memberSearchCopyVisible(now, retention.settings.Day, policy[kind.Class()], copy)
 				if counts && live {
 					members[name{ref: ref, path: copy.Path}] = kind
@@ -285,7 +286,7 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 			if ref == held {
 				verified, err := EvsRefId(key, RecordStreamRefName(writer))
 				if err == nil && verified == ref {
-					scan.log, scan.writer, scan.revision, scan.length = log, writer, log.searchRevision, len(log.ordered)
+					scan.log, scan.writer, scan.revision, scan.length = log, writer, log.searchRevision, len(log.shownWithLock())
 					if indexRunCardLog(kind) {
 						erased = log.erasureVersion != 0
 						scan.collectCardsWithLock()
@@ -344,7 +345,7 @@ func (self *memberRecordSearchScan) valid() bool {
 func (self *memberRecordSearchScan) collectCardsWithLock() {
 	sources := indexRunCardSources(self.kind)
 	runs := map[Id]int{}
-	for i, entry := range self.log.ordered {
+	for i, entry := range self.log.shownWithLock() {
 		if entry == nil || entry.Header == nil || !slices.Contains(sources, entry.Kind()) {
 			continue
 		}
@@ -374,7 +375,7 @@ func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocum
 	var latest int64
 	var tainted bool
 	for _, pos := range card.positions {
-		entry := self.log.ordered[pos]
+		entry := self.log.shownWithLock()[pos]
 		if entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric {
 			reader.stateLock.Unlock()
 			return nil, nil
@@ -389,7 +390,7 @@ func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocum
 			}
 			entries = append(entries, &indexRecordEntry{entryId: entry.EntryId, header: entry.Header.Header, path: c.Path, version: c.Version, body: bytes.Clone(entry.Body)})
 			latest = max(latest, c.TimeMillis)
-			tainted = tainted || entry.Flagged
+			tainted = tainted || entry.Flagged || entry.Right == RecordEntryRightUnchecked
 		}
 	}
 	reader.stateLock.Unlock()
@@ -445,7 +446,7 @@ func (self *memberRecordSearchScan) SearchScan(ctx context.Context, after uint64
 			reader.stateLock.Unlock()
 			return ErrSearchCursorExpired
 		}
-		entry := self.log.ordered[i]
+		entry := self.log.shownWithLock()[i]
 		var copied *RecordReadEntry
 		if entry != nil && entry.State == RecordEntryLive && entry.Header != nil && !entry.BodyInvalid && !entry.BodyGeneric && indexRecordIndexesEntry(self.kind, entry.Kind()) {
 			copied = entry.clone()
@@ -496,7 +497,7 @@ func (self *memberRecordSearchScan) document(entry *RecordReadEntry) (*SearchSca
 	if err != nil {
 		return nil, err
 	}
-	return &SearchScanDocument{RefId: self.ref, Kind: d.Kind, Name: d.Name, Version: d.Version, TimeMs: newest.TimeMillis, Signer: signer, Tainted: entry.Flagged, Documents: []*IndexDocument{d}}, nil
+	return &SearchScanDocument{RefId: self.ref, Kind: d.Kind, Name: d.Name, Version: d.Version, TimeMs: newest.TimeMillis, Signer: signer, Tainted: entry.Flagged || entry.Right == RecordEntryRightUnchecked, Documents: []*IndexDocument{d}}, nil
 }
 
 // A card and a standalone entry use the same signed retention clock for each underlying copy.

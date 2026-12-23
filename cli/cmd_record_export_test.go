@@ -18,6 +18,7 @@ import (
 type testUrRecordExportTarget struct {
 	testUrDaemonTarget
 	lines     []string
+	unchecked int
 	exports   []*urRecordExportParams
 	confirmed []bool
 	follows   []*urRecordExportParams
@@ -26,7 +27,7 @@ type testUrRecordExportTarget struct {
 func (self *testUrRecordExportTarget) recordExport(ctx context.Context, params *urRecordExportParams, pid int, confirmed bool) (*urRecordExportReply, error) {
 	self.exports = append(self.exports, params)
 	self.confirmed = append(self.confirmed, confirmed)
-	return &urRecordExportReply{Lines: self.lines}, nil
+	return &urRecordExportReply{Lines: self.lines, UncheckedCount: self.unchecked}, nil
 }
 
 func (self *testUrRecordExportTarget) recordExportFollow(ctx context.Context, params *urRecordExportParams, pid int, confirmed bool) (*urRecordExportFollowReply, error) {
@@ -48,6 +49,9 @@ func TestRecordExportAsksOnlyForBodyData(t *testing.T) {
 	}
 	if stdout.String() != "{\"entry\":\"00\"}\n{\"entry\":\"01\"}\n" {
 		t.Errorf("stdout: %q", stdout.String())
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("an export that left nothing out said %q", stderr.String())
 	}
 	params := target.exports[0]
 	if params.SinceMillis != 1793836800000 || params.UntilMillis != 1793923200000 || params.Run == nil || *params.Run != runId ||
@@ -111,6 +115,19 @@ func TestRecordExportWritesAFileAndFollows(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), follow); code != urExitOk || len(target.follows) != 1 || !filepath.IsAbs(target.follows[0].Path) {
 		t.Fatalf("--follow after a yes: exit %d, %+v", code, target.follows)
+	}
+}
+
+// An export names how many entries it left out unchecked, beside the lines and never among them.
+func TestRecordExportSaysWhatItLeftOut(t *testing.T) {
+	target := &testUrRecordExportTarget{lines: []string{`{"entry":"00"}`}, unchecked: 3}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "record", "export", "--log=vault"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	if stdout.String() != "{\"entry\":\"00\"}\n" || !strings.Contains(stderr.String(), "left out 3 entries that could not be checked") {
+		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
 	}
 }
 

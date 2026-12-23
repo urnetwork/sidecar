@@ -138,6 +138,8 @@ type RecordExported struct {
 	Lines [][]byte
 	// The record is read receipts alone: this device files no disclosure entry in the log.
 	ReceiptsOnly bool
+	// The entries the arguments name that Lines leaves out, their writer's right not judged (RecordReader.EntriesApart).
+	UncheckedCount int
 	// the lines as written, a body past ReadBodyByteCount streaming into its own; nil where Lines holds every line
 	// whole, as a pi export's
 	outs []*recordExportOut
@@ -719,6 +721,11 @@ func (self *RecordExport) Export(ctx context.Context, args *RecordExportArgs) (*
 		return nil, err
 	}
 	exported := &RecordExported{ReceiptsOnly: receiptsOnly, outs: lines}
+	for _, entry := range record.reader.EntriesApart(args.LogId) {
+		if args.takes(entry) {
+			exported.UncheckedCount += 1
+		}
+	}
 	for _, line := range lines {
 		if line.body != nil {
 			// a line a body streams into is written by WriteLines alone

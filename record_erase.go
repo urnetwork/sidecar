@@ -62,6 +62,8 @@
 //	          is written, the first naming the entry. Its rewrite lists before it trusts a complete it reads
 //	          (IndexRewriteArgs.Relisted), so another device's ERASE that ended the erasure after this copy's reopened
 //	          it leaves no file holding the copy's documents unrewritten
+//	counts    the late pass, ResumeOthers and complete go by the ERASEs that count alone: one that nobody here can vouch
+//	          for, a removed device's at an old pin, hides what it names and destroys nothing more (record_hidden.go)
 //	complete  in a format-2 log an erasure is complete while its newest ERASE says so (recordEraseNewestStore and the
 //	          binding's complete), so a late copy's ERASE opens it again until that copy's rewrite ends it, and no CUT
 //	          drops its set entry meanwhile
@@ -566,7 +568,7 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 	slices.SortFunc(entryIds, Id.Cmp)
 	entryIds = slices.Compact(entryIds)
 	for _, entryId := range entryIds {
-		if entry, ok := reader.Entry(args.LogId, entryId); ok && entry.Header.Kind().Class() == RecordClassLog {
+		if entry, ok := reader.shownEntry(args.LogId, entryId); ok && entry.Header.Kind().Class() == RecordClassLog {
 			return nil, fmt.Errorf("%w: entry %s", ErrRecordEraseLogClass, entryId)
 		}
 	}
@@ -724,7 +726,7 @@ func (self *RecordEraser) documentReads(ctx context.Context, logId Id, count int
 		refs[stream.StreamSidecarId] = stream.RefId
 	}
 	return &recordEraseDocumentReads{refs: refs, point: func(entryId Id) (*recordEraseDocumentPoint, error) {
-		entry, ok := reader.Entry(logId, entryId)
+		entry, ok := reader.shownEntry(logId, entryId)
 		if !ok || entry.Header == nil || entry.Header.Header == nil {
 			return nil, nil
 		}
@@ -762,7 +764,7 @@ func (self *RecordEraser) documentsOf(ctx context.Context, index RecordEraseInde
 	keyDocuments := map[[indexIdByteCount]byte]*recordEraseJournalDocument{}
 	var turnEntries []*RecordReadEntry
 	if logKind == protocol.RepoKind_REPO_KIND_VAULT && read.current == nil && self.record.reader != nil {
-		turnEntries, _ = self.record.reader.EntriesOfKinds(logId, 0, RecordKindSessionEntry, RecordKindTranscript, RecordKindToolCall)
+		turnEntries = self.record.reader.shownEntriesOfKinds(logId, RecordKindSessionEntry, RecordKindTranscript, RecordKindToolCall)
 	}
 	cards := []*recordEraseJournalCard{}
 	for _, entryId := range entryIds {
@@ -943,7 +945,7 @@ func (self *RecordEraser) plan(ctx context.Context, journal *recordEraseJournal,
 			keys = points[i].planningKeys(entryId, found, keys)
 			continue
 		}
-		entry, ok := reader.Entry(logId, entryId)
+		entry, ok := reader.shownEntry(logId, entryId)
 		if !ok {
 			continue
 		}
@@ -1100,7 +1102,7 @@ func (self *RecordEraser) rereadMetadata(ctx context.Context, reader *RecordRead
 		var point recordEraseRereadPoint
 		if points != nil {
 			point = points[i]
-		} else if entry, ok := reader.Entry(logId, entryId); ok {
+		} else if entry, ok := reader.shownEntry(logId, entryId); ok {
 			point.found, point.resident = true, entry.Copies
 		}
 		if !point.found {
@@ -1383,6 +1385,7 @@ func (self *RecordEraser) reenter(ctx context.Context, logId Id, index RecordEra
 	if err != nil {
 		return nil, err
 	}
+	erasures = recordErasuresJudged(erasures)
 	erasing := self.record.erasingState()
 	erasing.stateLock.Lock()
 	cardStream := erasing.cardStream
@@ -1583,6 +1586,8 @@ func (self *RecordEraser) eraseLateCopies(ctx context.Context, logId Id, sync bo
 	if err != nil {
 		return nil, err
 	}
+	// one that nobody here can vouch for is no reason to destroy anything (record_hidden.go)
+	erasures = recordErasuresJudged(erasures)
 	journals, err := self.readJournals()
 	if err != nil {
 		return nil, err
@@ -1707,6 +1712,8 @@ func (self *RecordEraser) ResumeOthers(ctx context.Context, logId Id) ([]*Record
 	if err != nil {
 		return nil, err
 	}
+	// one that nobody here can vouch for is no reason to destroy anything (record_hidden.go)
+	erasures = recordErasuresJudged(erasures)
 	journals, err := self.readJournals()
 	if err != nil {
 		return nil, err
@@ -1897,7 +1904,7 @@ func (self *RecordEraser) Plan(ctx context.Context, args *RecordEraseArgs) (*Rec
 	entries := reader.Entries(args.LogId)
 	plan := &RecordErasePlan{LogId: args.LogId}
 	for _, entryId := range args.EntryIds {
-		entry, ok := reader.Entry(args.LogId, entryId)
+		entry, ok := reader.shownEntry(args.LogId, entryId)
 		if !ok {
 			plan.Missing = append(plan.Missing, entryId)
 			continue
@@ -2096,7 +2103,7 @@ func NewRecordEvsEraseIndex(args *RecordEvsEraseIndexArgs) (RecordEraseIndexOpen
 				if err != nil {
 					return nil, err
 				}
-				return recordEraseCompleteByNewest(erasures, (*EvsErasure).completionState), nil
+				return recordEraseCompleteByNewest(evsErasuresJudged(erasures), (*EvsErasure).completionState), nil
 			},
 			refKey: refKey, padKey: padKey, events: args.Events, clock: client.clock, log: client.log,
 		})

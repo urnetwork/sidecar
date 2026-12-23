@@ -271,6 +271,11 @@ func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPa
 					invalidate = true
 					continue
 				}
+				if gone, err := self.uncheckedGone(ctx, mask, entry.RepoId, key.id); err != nil {
+					return nil, err
+				} else if gone {
+					continue
+				}
 			}
 			page.Entries = append(page.Entries, entry)
 			if len(page.Entries) == limit && (position+1 < len(month.keys) || monthName != monthNames[len(monthNames)-1]) {
@@ -328,6 +333,11 @@ func (self *MailView) find(ctx context.Context, month MailYearMonth, id Id) (*ma
 			if mask != nil {
 				if _, erased := mask.erased(id); erased {
 					self.InvalidateMonth(month)
+					return nil, mailViewKey{}, ErrMailViewEntryAbsent
+				}
+				if gone, err := self.uncheckedGone(ctx, mask, viewMonth.sources[key.source], id); err != nil {
+					return nil, mailViewKey{}, err
+				} else if gone {
 					return nil, mailViewKey{}, ErrMailViewEntryAbsent
 				}
 			}
@@ -810,16 +820,9 @@ func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key
 // The verified tombstones of one source, brought up to date even for a cached page.
 // A transient read error withholds the page. Memory-only stores without an erasure ref have no tombstones.
 func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedView, error) {
-	store := self.args.Mailbox
-	if repoId != self.args.MailboxId {
-		if self.args.Groups == nil {
-			return nil, ErrMailViewEntryAbsent
-		}
-		var err error
-		store, err = self.args.Groups(ctx, repoId)
-		if err != nil {
-			return nil, err
-		}
+	store, err := self.sourceStore(ctx, repoId)
+	if err != nil {
+		return nil, err
 	}
 	reader, ok := store.(interface {
 		Erasures(context.Context, uint64) ([]*EvsErasure, error)
@@ -834,8 +837,32 @@ func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedVie
 		self.erased[repoId] = mask
 	}
 	self.stateLock.Unlock()
-	_, err := mask.refresh(ctx, reader.Erasures)
+	_, err = mask.refresh(ctx, reader.Erasures)
 	return mask, err
+}
+
+// The store of the repo a row's message is in.
+func (self *MailView) sourceStore(ctx context.Context, repoId Id) (mailStore, error) {
+	if repoId == self.args.MailboxId {
+		return self.args.Mailbox, nil
+	}
+	if self.args.Groups == nil {
+		return nil, ErrMailViewEntryAbsent
+	}
+	return self.args.Groups(ctx, repoId)
+}
+
+// Whether a row's message opens no more though nobody can vouch for the ERASE that names it: not shown, as after any
+// erasure. A search asks no store, so it may still find one, which then does not open.
+func (self *MailView) uncheckedGone(ctx context.Context, mask *mailErasedView, repoId Id, id Id) (bool, error) {
+	if _, named := mask.uncheckedMessage(id); !named {
+		return false, nil
+	}
+	store, err := self.sourceStore(ctx, repoId)
+	if err != nil {
+		return false, err
+	}
+	return mask.uncheckedGone(ctx, store, id)
 }
 
 // Checks only the previously synced erasure ref, for joins whose query must select no reads.
