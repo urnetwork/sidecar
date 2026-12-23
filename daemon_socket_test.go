@@ -112,6 +112,7 @@ type testSocketBackend struct {
 	labelValue    string
 	sidecar       *Id
 	store         SidecarStore
+	offlineValue  atomic.Bool
 
 	stateLock sync.Mutex
 	pages     map[string]*SocketListResult
@@ -264,6 +265,10 @@ func (self *testSocketBackend) keyRing() *SocketKeyRing {
 
 func (self *testSocketBackend) label() string {
 	return self.labelValue
+}
+
+func (self *testSocketBackend) offline() bool {
+	return self.offlineValue.Load()
 }
 
 func (self *testSocketBackend) readLabel(ctx context.Context) (string, error) {
