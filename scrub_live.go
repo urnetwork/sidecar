@@ -32,11 +32,12 @@ import (
 )
 
 // text redacted by the list: live is the check before a model call, where a value asked about or kept goes as
-// written and PII is never hashed; else seal. fills keeps each marker the live check writes; sentTo, where set, is
-// noted on each listed value that went as written. ErrRedactionListUnavailable where the list does not read, for the
+// written and PII is never hashed; else seal. fills keeps each marker the live check writes. sentTo is noted on each
+// listed value that went there as written: before a model call the ones the check leaves, at seal every one, since text
+// sealed with a sentTo was read before it came here. ErrRedactionListUnavailable where the list does not read, for the
 // caller to fail closed.
 func (self *RedactionList) redactText(text []byte, pii bool, where *RedactWhere, live bool, fills *ScrubRunFills,
-	sentTo *RedactionSentTo) ([]byte, []RedactMatch, error) {
+	sentTo ...*RedactionSentTo) ([]byte, []RedactMatch, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -52,18 +53,19 @@ func (self *RedactionList) redactText(text []byte, pii bool, where *RedactWhere,
 			candidate.surroundings = scrubSurroundings(text, candidate, candidates, self.settings.AskSurroundingByteCount)
 		}
 		redact, marker, entry := self.considerWithLock(candidate, where, live, now)
+		if entry != nil && !(live && redact) {
+			sent = append(sent, entry)
+		}
 		if redact {
 			spans = append(spans, scrubSpan{start: candidate.start, end: candidate.end, rule: candidate.rule, class: candidate.class,
 				marker: marker})
 			if fills != nil {
 				fills.add(marker, candidate.value, candidate.rule, self.settings.KindServiceHosts[candidate.rule])
 			}
-		} else if entry != nil && live {
-			sent = append(sent, entry)
 		}
 	}
-	if live {
-		self.noteSentWithLock(sent, sentTo)
+	for _, destination := range sentTo {
+		self.noteSentWithLock(sent, destination)
 	}
 	// a write that fails leaves the change in memory, written again at the next: the redaction itself stands
 	_ = self.flushWithLock()
