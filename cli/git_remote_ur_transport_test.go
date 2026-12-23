@@ -64,6 +64,13 @@ func TestGitRemoteUrDrainsReplyAfterInput(t *testing.T) {
 
 // Only Git's two private aliases enter the CLI. Ordinary tests and the older helper process use the test runner.
 func TestMain(m *testing.M) {
+	if version := os.Getenv(testUrProcessVersionVariable); version != "" {
+		// this image as ur, on a private home (ur_process_test.go)
+		os.Exit(runTestUrProcess(version, os.Args))
+	}
+	if os.Getenv(testUrProcessApiVariable) == testUrProcessApiServe {
+		os.Exit(serveTestUrApi())
+	}
 	aliases := os.Getenv("UR_TEST_GIT_ROLE_DIR")
 	name := filepath.Base(os.Args[0])
 	if aliases != "" || name == urGitRemoteName || name == "ur" {

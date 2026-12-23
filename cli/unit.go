@@ -349,7 +349,7 @@ func uninstallDaemonUnit(ctx context.Context, env *unitEnv, runner unitRunner, i
 // The command that restarts instance's unit-run daemon through its unit once another release is at ur's stable path
 // (DESIGN-COMPUTE §45.8, D-UPD-9; daemon_update.go), run by that daemon itself: systemd's user unit ur@<i>, restarted
 // without waiting, so the daemon that asks is stopped and started again on the release its unit names. Nil elsewhere:
-// only a Linux install updates in place, and there the daemon's job asks for no restart.
+// there the daemon ends, which launchd's KeepAlive answers with another.
 func unitRestartCommand(goos string, instance string) []string {
 	if goos != "linux" {
 		return nil
