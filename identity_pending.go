@@ -558,6 +558,37 @@ func (self *Sidecar) postQueuedRevocations(ctx context.Context) error {
 	return nil
 }
 
+// The retry interval of a pending statement.
+func (self *SidecarSettings) pendingStatementRetryInterval() time.Duration {
+	if self.PendingStatementRetryInterval <= 0 {
+		return 30 * time.Second
+	}
+	return self.PendingStatementRetryInterval
+}
+
+// Posts the pending statements again every retry interval until none stays, where err, a post's, is one that only
+// another post settles: a lost answer, or an api that could not take it. One loop at a time.
+func (self *Sidecar) retryPendingStatements(err error) {
+	if !sidecarPostGoesAgain(err) {
+		return
+	}
+	self.pendingStatementRetry.start(self, self.settings.pendingStatementRetryInterval(), func(ctx context.Context) (bool, error) {
+		err := self.PostPendingStatements(ctx)
+		return sidecarPostGoesAgain(err), nil
+	})
+}
+
+// Whether a post that ended with err goes again by itself. A statement that waits for the holder, for this device's
+// store or for another statement goes with what it waits for.
+func sidecarPostGoesAgain(err error) bool {
+	if err == nil || errors.Is(err, ErrSidecarActRefused) || errors.Is(err, ErrSidecarNoIdentity) ||
+		errors.Is(err, errSidecarPendingAwaitsStore) || errors.Is(err, ErrSidecarActPending) {
+		return false
+	}
+	_, offline := EvsHolderOfflineOf(err)
+	return !offline
+}
+
 // Posts every pending remove-client (identity_remove_api.go), then every pending statement again, the same bytes: each act's in act order, a stale revocation re-checked first,
 // and each statement kept alone in id order. What the daemon runs at each start and after a post's lost answer, until
 // each lands, is refused or passes its not_after. An error leaves the rest of its act pending, so an act's order holds,

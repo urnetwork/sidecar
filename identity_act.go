@@ -692,6 +692,7 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 			if errors.Is(err, ErrSidecarActRefused) {
 				return pins, err
 			}
+			self.sidecar.retryPendingStatements(err)
 			return pins, fmt.Errorf("%w: %w", ErrSidecarActPending, err)
 		}
 		// nil for a stale revocation dropped unposted, its Worker holding a leaf again

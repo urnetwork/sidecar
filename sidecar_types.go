@@ -103,7 +103,9 @@ type Sidecar struct {
 	// The k > 1 revocations this device proposed, watched for their completing cosign (identity_revoke_device.go).
 	revokeWatches sidecarRevokeWatches
 	// Community's removals at api, retried one loop at a time (identity_remove_api.go).
-	apiRemovalRetry sidecarApiRemovalRetry
+	apiRemovalRetry sidecarRetryLoop
+	// The statements a post left pending, retried one loop at a time (identity_pending.go).
+	pendingStatementRetry sidecarRetryLoop
 	// A code-only recovery's seams and its one-at-a-time lock (identity_recover.go).
 	recoveries sidecarRecoveries
 	// §5.9's search state, the index cache and §5.4's search seams (sidecar_search.go), made on first use. Held as any,
