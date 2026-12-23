@@ -207,7 +207,7 @@ func TestScrubRecordReplacement(t *testing.T) {
 	if _, err := check.history.projectHistoryMessage(projected.ProtoReflect()); err != nil {
 		t.Fatal(err)
 	}
-	second := &protocol.RedactedBody{Original: ref, OriginalKind: uint32(RecordKindTranscript), Body: testScrubEncode(t, projected), ErasureId: NewId().Bytes()}
+	second := &protocol.RedactedBody{Original: ref, OriginalKind: uint32(RecordKindTranscript), Body: testScrubEncode(t, projected), ErasureId: NewId().Bytes(), First: row.Original}
 	if !check.validReplacement(second, next) {
 		t.Fatal("refused a single layer over the prior replacement")
 	}
@@ -240,7 +240,8 @@ func TestScrubRecordKindsStayPrivate(t *testing.T) {
 	}{
 		"a fingerprint of no length":        {RecordKindRedaction, &protocol.RedactionBody{Epoch: 1, ValueHmac: mac, FirstSeenMs: 1, State: 1, Fingerprint: mac[:8]}},
 		"a state past the format's":         {RecordKindRedaction, &protocol.RedactionBody{Epoch: 1, ValueHmac: mac, FirstSeenMs: 1, State: 5}},
-		"a replacement of a signed kind":    {RecordKindRedacted, &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindApproval), ErasureId: id, Body: []byte{1}}},
+		"a replacement of a signed kind":    {RecordKindRedacted, &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindApprovalDecision), ErasureId: id, Body: mac}},
+		"a replacement of a log's own kind": {RecordKindRedacted, &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindErasure), ErasureId: id, Body: testScrubEncode(t, &protocol.ErasureBody{ErasureId: id, EntryIds: [][]byte{id}, Reason: 1})}},
 		"a replacement of a replacement":    {RecordKindRedacted, &protocol.RedactedBody{Original: original, OriginalKind: uint32(RecordKindRedacted), ErasureId: id, Body: []byte{1}}},
 		"a confirmation of nothing":         {RecordKindRedactionConfirm, &protocol.RedactionConfirmBody{}},
 		"a sweep that names no decision":    {RecordKindRedactionConfirm, &protocol.RedactionConfirmBody{Sweeps: []*protocol.RedactionSweep{{PlaceCount: 1}}}},

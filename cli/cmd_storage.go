@@ -49,7 +49,8 @@ func init() {
 			"  ur storage format2 off [--network=<name>]",
 			"  ur storage cache <size> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
-			"  ur storage import <dir> [--network=<name>]",
+			"  ur storage import <dir> [--network=<name>]\n" +
+				"  ur storage import --give-up [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
 		}, "\n"),
 		summary: "show where the network's content lives, join its store, cap or export the store this device holds or turn its format 2 on, set this device's cache, or move the store",
@@ -102,6 +103,9 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "export"):
 		return runUrStorageExport(ctx, cli, network, urOptionString(options, "<dir>"))
 	case urOptionBool(options, "import"):
+		if urOptionBool(options, "--give-up") {
+			return runUrStorageGiveUp(ctx, cli, network)
+		}
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
 	default:
 		return runUrStorageMigrate(ctx, cli, network, urOptionString(options, "--resolve"), urOptionString(options, "<choice>"))
@@ -433,6 +437,9 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 			migrations += fmt.Sprintf("; %s of local content waits to move", urStorageSizeText(state.MigrationBytes))
 		}
 		lines = append(lines, migrations)
+	}
+	if text := urStorageRestoredText(state.Restored); text != "" {
+		lines = append(lines, fmt.Sprintf("import:     the store of the export of %s: %s", time.UnixMilli(state.RestoredMs).UTC().Format(time.DateOnly), text))
 	}
 	return lines
 }

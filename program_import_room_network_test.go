@@ -188,7 +188,7 @@ func newImportGateTest(t *testing.T) (*programImportGate, *importGateTestWorld, 
 // The product's own check of a public answer, which takes the documentation addresses these tests use.
 func importGateTestCheck(t *testing.T) *EgressAddressCheck {
 	t.Helper()
-	return (&importRunnerFixture{t: t}).AddressCheck()
+	return (&importRunnerFixture{}).AddressCheck()
 }
 
 // An approved host is reached on TCP 443 at the address its answer gave, its bytes counted, and nothing else is.

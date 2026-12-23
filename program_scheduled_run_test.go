@@ -364,3 +364,63 @@ func TestSchedulerPlanRefusalStopsWithoutRetry(t *testing.T) {
 		t.Fatal(again)
 	}
 }
+
+// A run's words and refusals stay in the signed schedule: its end holds them, the next claim starts without, a skipped
+// occurrence and an approved edit keep them, and the program's page shows the last finished run's while one is going.
+func TestSchedulerKeepsTemplateResult(t *testing.T) {
+	r := newTestProgramRunner(t, 0)
+	sheet := sidecar.NewProgramSchedules(r.world.standing, r.world.records.clock, nil, nil)
+	shown := func() *sidecar.ProgramTemplateRunResult {
+		t.Helper()
+		rows, err := sheet.List(t.Context())
+		if err != nil || len(rows) != 1 {
+			t.Fatal(rows, err)
+		}
+		return rows[0].LastResult
+	}
+	run := r.scheduler.Run
+	result := &sidecar.ProgramTemplateRunResult{State: sidecar.ProgramTemplateRunRefused, Words: "Guardrails: two changes refused; nothing was pushed",
+		Refusals: []string{"Refused: your change adds `//nolint:errcheck` at api/user.go:42. Fix the finding, or leave it and say why."}}
+	during := result
+	r.scheduler.Run = func(ctx context.Context, start *sidecar.ProgramScheduledStart) error {
+		if kept := shown(); (kept == nil) != (during == nil) || kept != nil && kept.Words != during.Words {
+			t.Errorf("during the run the page shows %+v", kept)
+		}
+		sidecar.SetProgramScheduledResultForTest(start, result)
+		return errors.Join(run(ctx, start), errors.New("the checks failed"))
+	}
+	during = nil
+	if _, err := r.scheduler.RunDue(t.Context(), r.schedule); err != nil || shown() != nil {
+		t.Fatal("a schedule that never ran shows a result", err)
+	}
+	r.world.records.clock.AdvanceTo(r.activated.Add(time.Hour))
+	if ended, err := r.scheduler.RunDue(t.Context(), r.schedule); err == nil || ended.Outcome != sidecar.ProgramScheduleStopped || ended.Template != result {
+		t.Fatal(ended, err)
+	}
+	if kept := shown(); kept == nil || kept.Words != result.Words || len(kept.Refusals) != 1 || kept.Refusals[0] != result.Refusals[0] {
+		t.Fatalf("the page shows %+v", kept)
+	}
+	// the next occurrence is missed, and keeps what the last run said
+	r.at(2*time.Hour + time.Hour/2)
+	if kept := shown(); kept == nil || kept.Words != result.Words {
+		t.Fatalf("after a skipped run the page shows %+v", kept)
+	}
+	during, result = result, &sidecar.ProgramTemplateRunResult{State: sidecar.ProgramTemplateRunQuiet, Words: "Guardrails: nothing to fix; checks pass"}
+	r.world.records.clock.AdvanceTo(r.activated.Add(3 * time.Hour))
+	if _, err := r.scheduler.RunDue(t.Context(), r.schedule); err == nil {
+		t.Fatal("the run's failure was lost")
+	}
+	if kept := shown(); kept == nil || kept.Words != result.Words || len(kept.Refusals) != 0 {
+		t.Fatalf("the page shows %+v", kept)
+	}
+	counts := map[string]int{}
+	for _, body := range r.world.schedules(r.schedule) {
+		if kept := sidecar.ProgramTemplateRunResultForTest(body); (kept != nil) != (body.GetLastOutcome() == sidecar.ProgramScheduleStopped || body.GetLastOutcome() == sidecar.ProgramScheduleSkippedLate) {
+			t.Errorf("a version with the outcome %q holds %+v", body.GetLastOutcome(), kept)
+		}
+		counts[body.GetLastOutcome()]++
+	}
+	if counts[sidecar.ProgramScheduleRunning] != 2 || counts[sidecar.ProgramScheduleStopped] != 2 || counts[sidecar.ProgramScheduleSkippedLate] != 1 {
+		t.Error(counts)
+	}
+}

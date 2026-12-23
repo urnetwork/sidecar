@@ -81,6 +81,8 @@ type SidecarSettings struct {
 	Ingest *SidecarIngestSettings
 	// §16.8's record defaults.
 	Record *SidecarRecordSettings
+	// The index files pushed beside each record log (record_index.go), at Record's CardInterval.
+	RecordIndex *RecordIndexSettings
 	// §16.10's limits, 5.9's index cache and §11.14's remote search.
 	Search *SidecarSearchSettings
 	// §16.11's team directory.
@@ -970,6 +972,11 @@ type GkmSettings struct {
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
 	CreateGroupDrawCount int
+	// How often and how many times a device tries again to form the group of an agent repo its member's enclave just
+	// created (DESIGN-COMPUTE §16.6), which evs places just after its RepoCreate: every 3 s, 5 times; gkm's pending
+	// hint tries it again after that.
+	AgentRepoFormWait     time.Duration
+	AgentRepoFormTryCount int
 	// QD-074's rule 4: the most Signed GenRotates one ladder call of a re-form carries: 64, the protocol's value,
 	// which gkm holds too. Below 1 sends one a call.
 	LadderBatchCount int
@@ -1044,6 +1051,8 @@ func DefaultGkmSettings() *GkmSettings {
 		PendingPassCount:             4,
 		CommitSendCount:              3,
 		CreateGroupDrawCount:         4,
+		AgentRepoFormWait:            3 * time.Second,
+		AgentRepoFormTryCount:        5,
 		LadderBatchCount:             64,
 		MovedLadderReplyMaxByteCount: 1200 * 1024,
 		GroupReplyMaxByteCount:       4*1024*1024 + 5,
@@ -1347,9 +1356,10 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PresenceActCount:       16,
 			ClockSkewThreshold:     5 * time.Minute,
 		},
-		Mcp:    defaultSidecarMcpSettings(),
-		Ingest: defaultSidecarIngestSettings(),
-		Record: defaultSidecarRecordSettings(),
+		Mcp:         defaultSidecarMcpSettings(),
+		Ingest:      defaultSidecarIngestSettings(),
+		Record:      defaultSidecarRecordSettings(),
+		RecordIndex: DefaultRecordIndexSettings(),
 		Search: &SidecarSearchSettings{
 			CacheByteCount:         4 * 1024 * 1024 * 1024,
 			MemoryByteCount:        64 * 1024 * 1024,

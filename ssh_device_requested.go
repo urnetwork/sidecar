@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"time"
 
@@ -106,7 +107,11 @@ func (self *Sidecar) RequestHarnessManagement(ctx context.Context, target Id, ex
 	if !local.active() || self.ConfigFollower() != follower {
 		return ErrHarnessRpcRefused
 	}
-	return self.Authorize(ctx, action, nil)
+	err = self.Authorize(ctx, action, nil)
+	if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
+		self.noteHeldWait(&HarnessWait{Row: "K-50", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsSession, On: "the sponsor's grant"})
+	}
+	return err
 }
 
 // Resolve the requested destination by concrete admission only. Do not

@@ -618,6 +618,9 @@ type HarnessSituationSettings struct {
 	// The most bytes of the note's text: 400, which bounds the formatter before any count. A worktree line past what
 	// is left is left out.
 	ByteCount int
+	// The most bytes of a template's program, its goal, its reasons and its done, beside ByteCount: 1200. Longer ones
+	// are left out whole. Zero leaves them out.
+	ProgramByteCount int `settings:"zero"`
 	// The longest device label the note names: 63 bytes, a DNS label's. Zero leaves the device out.
 	DeviceLabelByteCount int `settings:"zero"`
 	// The commits on the worktree head's first-parent history the note names: 3. Zero leaves history out.
@@ -629,6 +632,7 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 	return &HarnessSituationSettings{
 		TokenCount:           400,
 		ByteCount:            400,
+		ProgramByteCount:     1200,
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,
 	}

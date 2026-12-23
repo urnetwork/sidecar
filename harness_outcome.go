@@ -340,6 +340,11 @@ func (self *harnessAgent) withoutReview(checks harnessOutcome, err error) harnes
 // the prompt's journal point, retaining evidence but no failed conversation.
 func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStepReviews, message *HarnessPiMessage, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	guard := &self.amplifier
+	if self.template != nil && self.reviewer == nil {
+		// the runner reads the template's checks on the finished work, and sends a failure back itself (§41.8)
+		guard.checks = harnessOutcome{status: "none", detail: "the template's checks decide"}
+		return false, nil
+	}
 	guard.checks = self.outcome(ctx, message.Text())
 	refused := ""
 	if self.delivery.checkout != nil && guard.checks.status != "failed" && !self.checkoutUntouched(ctx) {

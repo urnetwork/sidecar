@@ -132,7 +132,8 @@ func (self *HarnessProcessContainerForTest) Exec(ctx context.Context, spec *Encl
 	if spec.Dir != "" {
 		cmd.Dir = self.into.Replace(spec.Dir)
 	}
-	cmd.Env = append(slices.Clone(spec.Env), "HOME="+filepath.Join(self.root, "home"), "TMPDIR="+filepath.Join(self.root, "tmp"), "PATH="+os.Getenv("PATH"))
+	// macOS's tar would otherwise add a file of its own beside each it packs
+	cmd.Env = append(slices.Clone(spec.Env), "HOME="+filepath.Join(self.root, "home"), "TMPDIR="+filepath.Join(self.root, "tmp"), "PATH="+self.searchPath(spec.Env), "COPYFILE_DISABLE=1")
 	cmd.Stdin = spec.Stdin
 	process := &harnessTestProcess{cmd: cmd, container: self, spec: spec}
 	cmd.Stdout, cmd.Stderr = &process.stdout, &process.stderr
@@ -141,6 +142,24 @@ func (self *HarnessProcessContainerForTest) Exec(ctx context.Context, spec *Encl
 		return nil, err
 	}
 	return process, nil
+}
+
+// This host's search path in place of the container's own, after any directory the command puts before that one: a
+// template's pinned tools stand there.
+func (self *HarnessProcessContainerForTest) searchPath(env []string) string {
+	container := strings.Split(DefaultEnclaveContainerSettings().ExecSearchPath, ":")
+	first := []string{}
+	for _, variable := range env {
+		if value, ok := strings.CutPrefix(variable, "PATH="); ok {
+			first = first[:0]
+			for _, dir := range strings.Split(value, ":") {
+				if !slices.Contains(container, dir) {
+					first = append(first, self.into.Replace(dir))
+				}
+			}
+		}
+	}
+	return strings.Join(append(first, os.Getenv("PATH")), ":")
 }
 
 // One command, ended as the container's cgroup ends one: with everything it started.

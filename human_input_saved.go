@@ -135,7 +135,7 @@ func (self *Sidecar) NewHumanInput(host HumanInputHost) (*HumanInput, error) {
 		settings.Clock = harness.clock
 	}
 	settings.Vault = vault
-	settings.Count = self.countPrivate
+	settings.Count, settings.Record = self.countPrivate, self.recordHeldHumanInput
 	return NewHumanInput(settings)
 }
 
