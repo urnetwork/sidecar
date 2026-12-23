@@ -130,11 +130,7 @@ func TestPlanLeaveEndsNoLoginMadeMeanwhile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	end, err := fixture.deviceA.Device.Lifecycle().PlanEnd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ended, err := end.Leave(t.Context(), sidecar.SidecarActConfirmed, []sidecar.Id{shown}, false)
+	ended, err := fixture.end.Leave(t.Context(), sidecar.SidecarActConfirmed, []sidecar.Id{shown}, false)
 	if !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) || len(ended) != 1 || ended[0].RepoId != shown {
 		t.Fatalf("ended %+v, %v", ended, err)
 	}
