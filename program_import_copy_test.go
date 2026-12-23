@@ -110,3 +110,42 @@ func TestProgramPackCopyLimits(t *testing.T) {
 		}
 	}
 }
+
+// The version a snapshot in hand shows is the one a snapshot taken for the question would, and is refused for the same
+// reasons, so a step that has just synced the record need not sync it again to ask.
+func TestProgramImportVersionInASnapshotInHand(t *testing.T) {
+	settings, _, store := testImportControls(t)
+	ref := store.current.Program.Import.clone()
+	view, err := store.DefinitionSnapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, askedErr := settings.importVersion(t.Context(), ref)
+	held, heldErr := ref.versionIn(view)
+	if askedErr != nil || heldErr != nil || asked == nil || held == nil || asked.EntryId != held.EntryId || view.version(held.Program.Id) != held {
+		t.Fatalf("asked %+v, %v; held %+v, %v", asked, askedErr, held, heldErr)
+	}
+	if view.version(NewId()) != nil || (*ProgramDefinitionSnapshot)(nil).version(held.Program.Id) != nil {
+		t.Fatal("a snapshot shows a program it does not hold")
+	}
+	moved := ref.clone()
+	moved.Enclave = NewId().String()
+	twice := &ProgramDefinitionSnapshot{Versions: []*ProgramVersion{held, held}}
+	device := *held
+	device.Source = RecordSourceObserved
+	for name, each := range map[string]struct {
+		ref  *ProgramImportReference
+		view *ProgramDefinitionSnapshot
+	}{
+		"no snapshot":            {ref, nil},
+		"an empty snapshot":      {ref, &ProgramDefinitionSnapshot{}},
+		"another enclave":        {moved, view},
+		"two of the name":        {ref, twice},
+		"one nobody approved":    {ref, &ProgramDefinitionSnapshot{Versions: []*ProgramVersion{&device}}},
+		"a version that is torn": {ref, &ProgramDefinitionSnapshot{Versions: []*ProgramVersion{nil}}},
+	} {
+		if version, err := each.ref.versionIn(each.view); version != nil || !errors.Is(err, ErrProgramImportChanged) {
+			t.Errorf("%s: %+v, %v", name, version, err)
+		}
+	}
+}

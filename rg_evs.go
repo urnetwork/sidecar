@@ -261,9 +261,9 @@ func (self *rgEvsRef) open(ctx context.Context, args *rgArgs, query *SearchQuery
 	if err := self.retainFrame(); err != nil {
 		return err
 	}
-	if !query.Empty() && self.coverage == "" {
+	if !query.Empty() && (self.coverage == "" || self.offline) {
 		if repo, ok := self.repo.Reader.(*EvsRepo); ok {
-			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, self.repo.Remote.RefMode == "git")
+			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, self.repo.Remote.RefMode == "git", self.offline)
 			if self.candidates != nil {
 				self.candidates.ahead = self.filesAfter
 			}

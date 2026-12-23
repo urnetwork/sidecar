@@ -107,7 +107,12 @@ func mailBlockPublicInbox(domain string) bool {
 // the organization from becoming the target of a domain block.
 func mailBlockSensitive(subject, snippet string) bool {
 	text := strings.ToLower(subject + " " + snippet)
-	for _, word := range []string{"receipt", "order confirmation", "your order", "invoice", "billing", "your bill", "statement", "delivery", "shipped", "security alert", "sign-in", "verification code", "password reset", "payment confirmation"} {
+	for _, word := range []string{
+		"receipt", "order confirmation", "order confirmed", "your order", "order #", "order no.", "refund",
+		"invoice", "billing", "your bill", "bill is ready", "bill is due", "amount due", "payment due", "payment received", "payment confirmation", "statement",
+		"delivery", "delivered", "shipped", "your parcel", "your package", "tracking number",
+		"security alert", "sign-in", "new sign in", "new login", "new device", "unusual activity", "verification code", "password reset", "password was changed",
+	} {
 		if strings.Contains(text, word) {
 			return true
 		}

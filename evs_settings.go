@@ -225,6 +225,11 @@ type EvsSettings struct {
 	// The checked file versions a client keeps in memory, each ref's at its newest head searched, so that the searches
 	// of one run ask evs once which files an index still speaks for: 65,536.
 	FileVersionCacheCount int
+	// The merged indexes a client keeps in memory, each ref's at its newest head searched, so that a run's next search
+	// reads no shard again, nor any at all once the store is out of reach: 32 MiB of them, each for an hour after its
+	// last search.
+	SearchIndexCacheByteCount int64
+	SearchIndexKeepTimeout    time.Duration
 	// The memory a client gives to what it holds for a person's looks at their repos (evs_look.go), all repos
 	// together: 8 MiB. A look past it asks evs, as any other read does.
 	LookHeldByteCount int64
@@ -571,6 +576,8 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
+		SearchIndexCacheByteCount:      32 << 20,
+		SearchIndexKeepTimeout:         time.Hour,
 		ReadPathMaxEpochCount:          DefaultEvsFormatSettings().ReadPathMaxEpochCount,
 		EpochOverdueAlarmInterval:      24 * time.Hour,
 		PathEpochMaxSourceCount:        DefaultEvsFormatSettings().PathEpochMaxSourceCount,
