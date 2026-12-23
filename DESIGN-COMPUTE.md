@@ -8593,7 +8593,7 @@ Without a tainted read first ("add lunch Friday at noon"), the add is W and goes
 | Code | When | The model is told |
 |---|---|---|
 | `no_link`, `read_only_link` | no link, or none that writes | to ask the person to add one (the app's calendar settings, or `ur calendar link set`); the events are offered as proposals |
-| `link_not_here_yet` | the member has the link, and none of their other devices has sealed its secret to this one yet (23.6), as on a device or a browser admitted minutes ago | that the calendar is linked and can be read here once another of the person's devices has been online for a few minutes, so there is no link to add |
+| `link_not_here` | the member has the link, and its secret is not sealed to this device (23.6): none of their other devices has sealed it yet, as on a device admitted minutes ago, or the device is ur.io's page, which holds no app password or secret address (QD-2038) | that the calendar is linked, so there is no link to add; that a new device can read it once another of the person's devices has been online for a few minutes; and that a browser reads a calendar only through a connection |
 | `link_rejected` | a refresh answered `invalid_grant`, or a `401` came back with a fresh token (23.6) | that the person must set the link again |
 | `not_organizer` | a change to an event someone else organizes (Google's `forbiddenForNonOrganizer`) | that only its organizer can change it |
 | `scope_required` | a write to a recurring event that names neither `occurrence` nor `series: true` (23.8) | to name the occurrence, or the series where the person means the whole of it |
@@ -15175,6 +15175,8 @@ exact     the values of the person's secret-named environment variables (`*_TOKE
 decodes   base64, at any offset inside a longer base64 string by its three alignments, percent encoding, hex,
           JSON, unicode and HTML escapes and UTF-16, to a depth of 5, before matching, as gitleaks and
           TruffleHog do; the same forms count for a value already on the list
+ends      a period that ends a sentence, or an ellipsis, is no part of the value before it, so a token written at
+          a sentence's end is the value met everywhere else, asked about once and redacted everywhere by one answer
 always    ur's own formats and PEM private keys are redacted at seal and before sending, with no ask, as §16.7
           does today (Q-SCRUB-11, CO-75: "Yes, always redacted (Recommended)")
 asked     every other match is kept as written until the person answers (37.7)
@@ -17182,8 +17184,12 @@ merge     where the file changed since it opened, by an agent, another device or
           person's and the current one, by lines (§13.5), and the merge saves without asking only where every
           two changed regions are separated by a line that occurs exactly once in each of the three, diff3's
           safe condition (39.4): "Merged with build-helper's change of 14:02"
+lost      a save whose answer was lost is looked for before it is sent again: where the file's current version is
+          the person's own and holds what was sent, it is that save, recorded then (39.17) and not written
+          twice, and an edit made since goes on from it
 conflict  otherwise the person sees the merge and chooses, nothing lost either way: Keep mine, a new version
-          over theirs, which stays in history; Take theirs, mine kept as a draft; Save mine as a copy, `123
+          over theirs, which stays in history; Take theirs, mine kept as a draft that no later edit in the same
+          editor writes over; Save mine as a copy, `123
           (my copy).md` beside it; or Resolve here, the merged text with diff3's markers, which Save refuses
           while one is left; a merge runs once, never again over its own output (Q-OPEN-6)
 draft     the editor keeps unsaved changes as a draft continuously, every few seconds, apart from the file, so
@@ -17263,6 +17269,10 @@ who       the person's own acts, in the app's UI or the console, never an agent'
           or a download, and the file's version and hash, never its content (RECORD.md section 6.4); a sheet
           the person closed records nothing as exported, and a browser names no target, so ur.io's entry
           holds its kind alone
+owed      a copy that left is owed to the record until the record has it: where the entry can't be written, no
+          further copy leaves that editor before it is, and leaving the editor tries once more; a browser says
+          nothing of a download, so ur.io records one just before it starts, and one it can't record doesn't
+          start
 staging   where a platform shares only a file, the app writes it to its own cache folder, 0600, and deletes it
           once the share sheet closes, or at the app's next start
 ```
@@ -17281,7 +17291,6 @@ ur.io     the same, its page Worker a full member device (CO-48), its names inde
           holds four editors at most, one file's contents in hand at a time; a page that is not the member's
           admitted device, or a tab that does not hold the network, is refused; that device reads its network's
           label from api as `ur daemon` and the apps do (DESIGN §12.5), so a `ur://` name reads the same on
-          each device, and a page that is no member's device reads none
           each device, and a page that is no member's device reads none; a repo another device made is found
           once the page has read the log entry that made it, at once by the hint over its platform socket
           (C4), and only at its hourly read where the environment's `connect.yml` names no `browser_origins`
@@ -18520,7 +18529,7 @@ The person's own rules get the same measurement as a template's: this is how a r
 
 - **The plan's own file.** `.ur/evals/plan` in the repository, reviewed as any file is, holds the person's choices, one a line: `rule <path>` or `rule <path>#<heading>` for a section, `task <commit>` for a task they add, `rewordings 1` or `2`, and `//` for a comment. Without a rule line every rule file and skill is measured, up to the settings' count, and the report says which were left out. The result names each line it can't read and each rule it can't measure, and measures the rest.
 - **Tasks.** A merged pull request, by merge or squash, of the last year by default, is a task where its description says what to do and its own tests prove it: with them, the base commit fails at least one test that the merged commit passes. The checker is those tests and every other test that passed on the merged commit. What the agent wrote into those test files is replaced before grading, and tests of its own don't count.
-- **Rooms.** Each measured agent has `bash` alone, and each of its commands enters a room of its own: no network but loopback, its own user id with no capability, every other run's work covered, and a copy of the base commit with no `.git`. Before anything is spent a probe checks each of these from inside a room, and any difference refuses the whole evaluation: "The agents' enclave can't hold an agent without a network, so nothing was measured." The container's list of processes may stay readable where its kernel lets a room mount none of its own, so no check runs while an agent works. A measured agent gets no memory, no reviewer, no program note and no list of the enclave's tools. It waits for each of its commands, and none becomes a background job, so how busy the runner is changes nothing an arm reads.
+- **Rooms.** Each measured agent has `bash` alone, and each of its commands enters a room of its own: no network but loopback, its own user id with no capability, every other run's work covered, and a copy of the base commit with no `.git`. Before anything is spent a probe checks each of these from inside a room, and any difference refuses the whole evaluation: "The agents' enclave can't hold an agent without a network, so nothing was measured." The container's list of processes may stay readable where its kernel lets a room mount none of its own, so no check runs while an agent works. A measured agent gets no memory, no reviewer, no program note and no list of the enclave's tools. It waits for each of its commands, and none becomes a background job, so how busy the runner is changes nothing an arm reads. Its end is not checked for open threads (§36.6): what it leaves goes with its room, no follow-up turn is added to what is measured, and nothing of it is filed with the person.
 - **Who writes.** The rewordings and the drafts are written by agents with no tool at all: the first on the program's model, the second on the drafting model the approval names, from the runs of a quarter of the tasks. A program whose run is private has no drafts, and its report says so.
 - **The cap.** An evaluation's price is stated before it starts: tasks, arms, runs, cost and the smallest detectable effect. Where it passes the run's budget one kind 21 request asks for that exact total and never for more than the schedule's month has left. No, or no answer, measures nothing. A yes that the broker didn't take measures nothing either, and the result says that the raise didn't go through, never that the person refused it. Rules that don't fit wait for the next run, and the result says which. The install's preview adds what the drafts cost to the run's budget as far as the person's ceilings allow and never raises a ceiling, so a suite whose budget stands at its ceiling installs with drafts on and asks for the rest once. A model on the person's own device spends none of it: its arms are compared by the electricity their tokens take. A single run on a paid model stops at its expected price and the worst case of one more call, and how it ends is never the schedule's outcome.
 - **The deadline.** Without a window of its own an evaluation has 12 hours by default, or the person's own longer default. Each measured agent has the evaluation's own bounds alone, 20 minutes, 60 turns and its price by default: it hears of no deadline or phase, so an arm measured late reads the same words as an early one, and the writer and drafter never read a measured run's answer as a child's. Where the store that keeps the runs is behind for a moment, an agent that hasn't started yet is started again, 6 times by default. What was measured before a stop stands: a finished rule keeps its report where a later one was cut off, and a rule keeps its verdict where only its drafts were cut off.
@@ -19706,7 +19715,7 @@ failed       a phase failed, or a start did: the import's page says which and wh
 - An enclave whose release has no driver of the import's harness refuses the setup and the restore, with that reason, before anything of the pack runs.
 - The snapshot is packed while the container runs, without what is under `run`, `tmp`, `var/tmp`, `var/log`. The device that got the import writes it, and the approved archive of the pack, to the vault. A start checks the archive's SHA-256 before it unpacks it, and the seal over the restored files before the agent starts.
 - In the first version a snapshot over 2 GiB packed is refused, "The installed import is too large to keep.", where the text above would run setup again at each start: that would run a pack's setup with no one there to read its log.
-- Removing an import, and a Get that failed, delete the enclave's snapshot and pack, erase their keys and then read again that neither is there. A failed Get stops its machine first.
+- Removing an import, and a Get that failed, delete the enclave's snapshot and pack, and then read again that neither is there. Both are written with no versions kept where the network admits format 2, so evs purges what a removal replaces (DESIGN.md §11.13). Their keys are destroyed as well where the device that removes them administers the vault, which is only the one that filed it, often the person's phone; no other device of theirs gains that right for it. A failed Get stops its machine first.
 - `hosts` as an import's own egress is refused on the review until an enclave can narrow its default to named hosts for an import; `none` and the network's default work.
 - Model calls of the room are charged under the import's billing agent, as its machine's time is. The device that got the import names that agent as it opens its link, before any turn, and an enclave takes one such agent for its whole life.
 
@@ -19942,7 +19951,7 @@ ImportFields{source 1, ref 2, commit 3, tree_sha256 4, formats 5 (repeated), har
              sha256 3}), licences 19 (repeated {path 1, spdx 2}), update_of 20 (the commit an update replaces)}
 ```
 
-**Reading a page.** A page is one moment's: its device looks at the import's record, enclave and charges, then looks again, and shows nothing the two looks disagree on. An import can change by itself between them (a call's charge settles, its agent goes idle, its idle stop begins), so a page is then read again whole, three times at most and only within ten seconds of the first (`ImportReadTryMaxCount`, `ImportReadRetryWindow`); one that never stands still says what changed, and not that the files at its commit did. An act never reads again: it is held to the page the person saw, and refuses once that changed. The device's own proofs of an import, which nobody saw a page for, read again as a page does: the last one of a Get, which binds the installed import to its device, and the one before each model call. Neither takes a moved read for a refusal, so a page open beside a Get or a turn ends neither.
+**Reading a page.** A page is one moment's: its device looks at the import's record, enclave and charges, then looks again, and shows nothing the two looks disagree on. An import can change by itself between them (a call's charge settles, its agent goes idle, its idle stop begins), so a page is then read again whole, four times at most and only within ten seconds of the first (`ImportReadTryMaxCount`, `ImportReadRetryWindow`), after pauses that begin at 250 ms and double (`ImportReadRetryWait`), so one stop of the import does not take all four; one that never stands still says what changed, and not that the files at its commit did. An act never reads again: it is held to the page the person saw, and refuses once that changed. The device's own proofs of an import, which nobody saw a page for, read again as a page does: the last one of a Get, which binds the installed import to its device, and the one before each model call. Neither takes a moved read for a refusal, so a page open beside a Get or a turn ends neither.
 
 **An import no device answers.** A turn starts only once the device that looks after the import has answered its enclave, so a page offers to talk to it only while the enclave holds that device's link: not in the moment between an import's restore and the link, and not while that device is off. The page still says ready, with Stop.
 

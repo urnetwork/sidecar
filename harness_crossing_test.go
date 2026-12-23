@@ -10,6 +10,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -37,7 +38,7 @@ func newTestHarnessCrossing(t *testing.T) (*HarnessRun, *testHarnessCrossingRole
 	view := &harnessCrossingView{owner: &Sidecar{}, guest: NewId(), sponsor: NewId(), mode: EnclaveEgressNone,
 		pin: &bridge.AuthPin{}, enclave: &protocol.EnclaveFields{EnclaveId: NewId().Bytes(), Name: "studio", Provider: "ur", Shape: "cpu-1", Incarnation: 2}}
 	role := &testHarnessCrossingRole{testHarnessBashContainer: newTestHarnessBashContainer(), view: view}
-	harness := &Harness{container: role, clock: RealClock{}}
+	harness := &Harness{container: role, clock: RealClock{}, log: NewNoopLogger()}
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	run, err := NewHarnessRun(t.Context(), &HarnessRunArgs{harness: harness, RunId: NewId(), AgentId: NewId(), Runs: runs})
 	if err != nil {
@@ -287,9 +288,13 @@ func TestHarnessPrivateCrossingCountsTheHarnessNotes(t *testing.T) {
 		}
 	}
 	for _, customType := range []string{harnessCompactionSummaryCustomType, harnessThreadsCheckType, "ur-harness-program-problems", "ur-synthetic"} {
-		if fields, err := with(customType); !errors.Is(err, ErrConnectionPrivateContainer) || fields != nil {
+		if fields, err := with(customType); !errors.Is(err, ErrConnectionPrivateContainer) || fields != nil ||
+			!strings.Contains(err.Error(), customType) {
 			t.Errorf("a context with a %s counted %+v, %v", customType, fields, err)
 		}
+	}
+	if fields, err := with("Dana's own"); !errors.Is(err, ErrConnectionPrivateContainer) || fields != nil || strings.Contains(err.Error(), "Dana") {
+		t.Errorf("a context with another's note counted %+v, %v", fields, err)
 	}
 }
 

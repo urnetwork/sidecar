@@ -207,6 +207,9 @@ type EvsSettings struct {
 	ReadPathMaxEpochCount int
 	// The verified listings a client keeps in memory for lookups, by ref, directory and head version: 256.
 	ListingCacheCount int
+	// The checked provenances of pushes a client keeps in memory, by ref and statement, so that opening many files of
+	// one push reads its record once: 1,024.
+	ProvenanceCacheCount int
 	// The pushes past a ref's names partition a find reads, the newest first, and a writer folds in: 256. Zero reads
 	// none, so a ref any writer without the partition pushed to reads "indexing".
 	NamePushCount int
@@ -537,6 +540,7 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
 		ListingCacheCount:        256,
+		ProvenanceCacheCount:     1024,
 		NamePushCount:            256,
 		NameChangeCount:          4096,
 		NamesHeldCount:           250_000,

@@ -7,6 +7,8 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
+	"fmt"
 	"slices"
 	"sync"
 )
@@ -109,37 +111,51 @@ func (self *HarnessRun) enterContainer(ctx context.Context, role harnessCrossing
 // A tool of either class still crosses after both marks stand. Failure
 // to read the file or its authoritative reasons grants no isolated path.
 func (self *HarnessRun) crossing(ctx context.Context, role harnessCrossingRole, private bool) error {
+	err := self.cross(ctx, role, private)
+	if errors.Is(err, ErrConnectionPrivateContainer) {
+		// the agent learns that it may not cross, and no more
+		self.harness.log.Infof("[harness]a crossing between private data and the container was refused: %v", err)
+		return ErrConnectionPrivateContainer
+	}
+	return err
+}
+
+// Decides a crossing, and says why it is refused.
+func (self *HarnessRun) cross(ctx context.Context, role harnessCrossingRole, private bool) error {
+	refuse := func(why string) error { return fmt.Errorf("%w: %s", ErrConnectionPrivateContainer, why) }
 	file, err := self.runs.Get(self.runId)
 	if err != nil || file == nil || file.RunId != self.runId || !file.NativeHarness ||
 		file.Tainted && len(file.TaintReasons) == 0 || slices.Contains(file.TaintReasons, RunTaintFileMissing) {
-		return ErrConnectionPrivateContainer
+		return refuse("its run's file does not hold its marks")
 	}
 	for _, mark := range file.Marks {
 		if mark != "private" && mark != "limited_use" {
-			return ErrConnectionPrivateContainer
+			return refuse("its run's file has a mark of another kind")
 		}
 	}
 	marks, err := self.Marks()
 	if err != nil {
-		return ErrConnectionPrivateContainer
+		return refuse("its run's marks could not be read")
 	}
 	usedContainer := slices.Contains(file.TaintReasons, harnessContainerTaint)
 	if !private && !usedContainer {
-		return ErrConnectionPrivateContainer
+		return refuse("its run never used the container")
 	}
 	if (private && !usedContainer) || (!private && marks&HarnessMarkPrivate == 0) {
 		return ctx.Err()
 	}
 	view, err := role.crossingView(ctx)
-	if err != nil || !view.valid() {
-		return ErrConnectionPrivateContainer
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrConnectionPrivateContainer, err)
+	} else if !view.valid() {
+		return refuse("its enclave's view is not whole")
 	}
 	if !view.reaches() {
 		return ctx.Err()
 	}
 	call, ok := HarnessCallFromContext(ctx)
 	if !ok || !self.validCrossingCall(call) {
-		return ErrConnectionPrivateContainer
+		return refuse("its call was not dispatched by the enclave")
 	}
 	return self.askCrossing(ctx, call, role, view, private)
 }

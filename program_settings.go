@@ -18,6 +18,9 @@ type ProgramSettings struct {
 	// read began within ImportReadRetryWindow (§43.13). Zero reads it once.
 	ImportReadTryMaxCount int
 	ImportReadRetryWindow time.Duration
+	// The pause before the second of those reads, doubled before each later one, so that one change of the import, such
+	// as its stop, does not take them all.
+	ImportReadRetryWait time.Duration
 	// Eval-suite runs per arm and task (§41.19), at least three.
 	EvalRunCount int
 	// Smallest paired benefit required for a draft, expressed as a fraction.
@@ -228,8 +231,9 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
-		ImportReadTryMaxCount:      3,
+		ImportReadTryMaxCount:      4,
 		ImportReadRetryWindow:      10 * time.Second,
+		ImportReadRetryWait:        250 * time.Millisecond,
 		EvalRunCount:               3,
 		EvalMargin:                 0.02,
 		EvalDraftByteCount:         64 * 1024,

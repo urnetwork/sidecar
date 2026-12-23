@@ -109,7 +109,8 @@ var scrubGenericRules = []*redactRule{
 		keywords: []string{"authorization", "bearer"},
 		pattern: "(?i)(?:\\bauthorization[\"']?\\s*[:=]\\s*[\"']?(?:bearer|basic|token|digest)\\s+|\\bbearer\\s+)" +
 			"([A-Za-z0-9._~+/-]{8,}=*)",
-		entropy: 3,
+		entropy:     3,
+		sentenceEnd: true,
 	},
 	// a session cookie's value, which holds no backslash (RFC 6265): in JSON text one opens an escape after it
 	{
@@ -126,6 +127,8 @@ var scrubGenericRules = []*redactRule{
 		class:    ScrubClassGeneric,
 		keywords: []string{"signature", "sig=", "security-token"},
 		pattern:  "(?i)[?&](?:x-amz-signature|x-goog-signature|signature|sig|x-amz-security-token)=([A-Za-z0-9%._~+/=-]{16,})",
+
+		sentenceEnd: true,
 	},
 	// a secret in a query string, which holds no backslash either
 	{
@@ -134,7 +137,8 @@ var scrubGenericRules = []*redactRule{
 		keywords: []string{"token=", "key=", "secret=", "password=", "passwd=", "pwd=", "auth="},
 		pattern: "(?i)[?&](?:access_token|refresh_token|id_token|api_key|apikey|api-key|token|auth|key|secret|" +
 			"client_secret|password|passwd|pwd)=((?:[^&#\\s\"'<>\\\\]|\\\\/){8,})",
-		entropy: 3,
+		entropy:     3,
+		sentenceEnd: true,
 	},
 	// a connection string's password: Password=...; or Pwd=...;
 	{

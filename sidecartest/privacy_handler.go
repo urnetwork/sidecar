@@ -61,7 +61,7 @@ func (self *PrivacyCapture) wrapHandler(engineName string, handler http.Handler,
 			requestHead := &bytes.Buffer{}
 			fmt.Fprintf(requestHead, "%s %s\n", request.Method, request.URL.RequestURI())
 			request.Header.Write(requestHead)
-			self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " request head", Body: requestHead.Bytes()})
+			self.AddItem(self.handlerItem(engineName+" request head", requestHead.Bytes()))
 		}
 		hijacked := false
 		recording := &privacyResponseWriter{ResponseWriter: writer, hijack: func() (net.Conn, *bufio.ReadWriter, error) {
@@ -82,7 +82,7 @@ func (self *PrivacyCapture) wrapHandler(engineName string, handler http.Handler,
 			fmt.Fprintf(responseHead, "%d\n", recording.statusCode())
 			recording.Header().Write(responseHead)
 			self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " response head", Body: responseHead.Bytes()})
-			self.AddItem(self.responseItem(engineName+" response body", recording.body.Bytes()))
+			self.AddItem(self.handlerItem(engineName+" response body", recording.body.Bytes()))
 		}
 		self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " request body", Body: requestBody.Bytes()})
 

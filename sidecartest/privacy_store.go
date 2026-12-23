@@ -89,9 +89,14 @@ func privacyTreeItems(class PrivacyClass, name string, fsys fs.FS) []*PrivacyIte
 			names.WriteByte('\n')
 			items = append(items, privacyUnreadItem(class, source, fmt.Errorf("a symbolic link to %s, which the scan does not follow, so what it points at was not read", target)))
 		case mode.IsRegular():
-			items = append(items, &PrivacyItem{Class: class, Name: source, Open: func() (io.ReadCloser, error) {
+			item := &PrivacyItem{Class: class, Name: source, Open: func() (io.ReadCloser, error) {
 				return openPrivacyTreeFile(fsys, path)
-			}})
+			}}
+			// only the scan's budget reads the size: a file that grows since is still read whole
+			if info, err := entry.Info(); err == nil {
+				item.openByteCount = info.Size()
+			}
+			items = append(items, item)
 		default:
 			// a pipe, socket or device: no stored bytes, and its name is read above
 		}

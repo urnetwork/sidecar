@@ -28,6 +28,9 @@ type redactRule struct {
 	allow []string
 	// Patterns a whole match containing a match of any of is not a secret: a name that says what it holds is none.
 	allowMatch []string
+	// Whether the secret's alphabet holds a period, so the period of a sentence that ends in it is matched too: it is
+	// cut off the secret, which is then the same value wherever it is written (DESIGN-COMPUTE §37.5).
+	sentenceEnd bool
 	// A PII rule: run only while the harness config hashes PII, and never by Scan, since PII is no credential.
 	pii bool
 	// The rule's class (scrub_rules.go); empty derives it: always for ur's formats and private keys, pii for PII,
@@ -240,12 +243,16 @@ var redactRules = []*redactRule{
 		keywords: []string{"pscale_tkn_"},
 		pattern:  "\\b(pscale_tkn_(?i)[\\w=\\.-]{32,64})" + redactTokenEnd,
 		entropy:  3,
+
+		sentenceEnd: true,
 	},
 	{
 		id:       "planetscale-password",
 		keywords: []string{"pscale_pw_"},
 		pattern:  "(?i)\\b(pscale_pw_(?i)[\\w=\\.-]{32,64})" + redactTokenEnd,
 		entropy:  3,
+
+		sentenceEnd: true,
 	},
 	{id: "prefect-api-token", keywords: []string{"pnu_"}, pattern: "\\b(pnu_[a-zA-Z0-9]{36})" + redactTokenEnd, entropy: 2},
 	{

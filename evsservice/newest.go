@@ -504,6 +504,17 @@ type recordPush struct {
 	drop *sidecar.EvsCheckedDrop
 }
 
+// About the bytes a checked one-part push takes beside its record's, which its entry versions and source paths point into.
+func (self *recordPush) byteCount() int64 {
+	// a change's struct, its pointer, its digest and the headers of its slices
+	const changeByteCount = 256
+	byteCount := int64(len(self.changes)) * changeByteCount
+	for _, change := range self.changes {
+		byteCount += int64(len(change.TokenPath)) * sidecar.EvsTokenByteCount
+	}
+	return byteCount
+}
+
 // A source for one ref of one repo on its cluster, reading a record whose batch evacuation emptied through locator
 // (QD-664): every caller in a process passes the process's own, the newest rule's, a fold's, a page-out's, a purge's,
 // a marker collection's and step 4's alike. nil reads batches alone, which only a test of the batch path does.
@@ -547,6 +558,9 @@ func (self *RecordPushSource) readRecord(ctx context.Context, place *protocol.Ev
 func (self *RecordPushSource) ChangesAt(ctx context.Context, version uint64, entry *sidecar.EvsWindowEntry, tokenPath sidecar.EvsTokenPath) ([]*EvsCommittedChange, error) {
 	push, ok := self.versionPushes[version]
 	if !ok {
+		if self.cache.rulesOut(self.cluster.ClusterId(), entry, self.repoId, self.refId, tokenPath) {
+			return nil, nil
+		}
 		var err error
 		push, err = self.readPush(ctx, entry)
 		if err != nil {
@@ -614,6 +628,7 @@ func (self *RecordPushSource) readPush(ctx context.Context, entry *sidecar.EvsWi
 	clusterId := self.cluster.ClusterId()
 	if push := self.cache.checkedPush(clusterId, entry.Place); push != nil && push.repoId == self.repoId && push.refId == self.refId &&
 		entry.Names(sidecar.Id(push.statement.Push.GetPushId()), push.statement.Sha256) {
+		self.cache.keepChangedPaths(clusterId, entry.Place, push)
 		return push, nil
 	}
 	record, err := self.readRecord(ctx, entry.Place)
@@ -641,6 +656,7 @@ func (self *RecordPushSource) readPush(ctx context.Context, entry *sidecar.EvsWi
 			statement: statement, repoId: self.repoId, refId: self.refId, changes: committedChanges(checked.Changes), drop: checked.Drop,
 		}
 		self.cache.keepCheckedPush(clusterId, entry.Place, push)
+		self.cache.keepChangedPaths(clusterId, entry.Place, push)
 		return push, nil
 	case protocol.EvsBatchRecordType_EVS_BATCH_SEAL:
 		statementBytes, parts, err := sidecar.ParseEvsSealRecordBody(record.Body)

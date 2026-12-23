@@ -13,6 +13,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -133,8 +134,9 @@ func TestEvsReadGivesTheWritingRunsTaint(t *testing.T) {
 	if newest.Provenance == nil || newest.Provenance.Tainted || older.Provenance == nil || !older.Provenance.Tainted {
 		t.Fatalf("history's provenance: newest %+v, older %+v", newest.Provenance, older.Provenance)
 	}
-	if pushReads.pushReads() != before+2 {
-		t.Errorf("%d push reads for two versions", pushReads.pushReads()-before)
+	// the older version's push was read above, and its checked answer kept
+	if pushReads.pushReads() != before+1 {
+		t.Errorf("%d push reads for one version new to the reader", pushReads.pushReads()-before)
 	}
 	plain, err := repo.History(ctx, &EvsReadArgs{Path: "notes.md"})
 	if err != nil || len(plain.Versions) != 2 || plain.Versions[0].Provenance != nil || plain.Versions[1].Provenance != nil {
@@ -152,6 +154,59 @@ func TestEvsReadGivesTheWritingRunsTaint(t *testing.T) {
 	}
 	if 0 < len(reader.eventsOf(SidecarEventEvsAlarm)) {
 		t.Fatal("a provenance read alarmed")
+	}
+}
+
+// Opening every file of one push reads the push's record once, however many the push brought; another push's files are
+// their own push's still, and a client past its count of kept answers reads again rather than guess.
+func TestEvsProvenanceOfOnePushIsReadOnce(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	ctx := context.Background()
+	writes := func(tainted bool, names ...string) {
+		t.Helper()
+		paths := []*EvsPathWrite{}
+		for _, name := range names {
+			paths = append(paths, &EvsPathWrite{Path: name, Content: strings.NewReader("the text of " + name)})
+		}
+		if _, err := writer.repo.WritePaths(ctx, &EvsWritePathsArgs{Tainted: tainted, Writes: paths}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	imported, own := []string{"a.md", "b.md", "c.md", "d.md"}, []string{"mine.md"}
+	writer.server.know(append(slices.Clone(imported), own...)...)
+	writes(true, imported...)
+	writes(false, own...)
+	reader := writer.provenanceReader(t, "one push reader")
+	pushReads := &evsTestPushReads{handler: writer.server}
+	reader.client.args.Transport = &evsTestTransport{handler: pushReads}
+	reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
+	repo := reader.client.Repo(writer.world.repoId)
+	open := func(name string, tainted bool) {
+		t.Helper()
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: name, Provenance: true}, io.Discard)
+		if err != nil || info.Provenance == nil || info.Provenance.Tainted != tainted {
+			t.Fatalf("%s: %+v %v, tainted %t wanted", name, info, err, tainted)
+		}
+		// what one reader does with its answer is no other's
+		info.Provenance.Tainted = !tainted
+	}
+	for range 2 {
+		for _, name := range imported {
+			open(name, true)
+		}
+		open(own[0], false)
+	}
+	if count := pushReads.pushReads(); count != 2 {
+		t.Fatalf("%d push reads for the files of two pushes", count)
+	}
+
+	reader.client.settings.ProvenanceCacheCount = 1
+	writes(false, "a.md")
+	open("a.md", false)
+	open("b.md", true)
+	open("mine.md", false)
+	if count := pushReads.pushReads(); count != 5 {
+		t.Fatalf("%d push reads, wanted one more for each of three pushes with one answer kept", count)
 	}
 }
 

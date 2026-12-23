@@ -133,7 +133,7 @@ func (self *filePersonDrafts) replace(ctx context.Context, id Id, version uint64
 	if data != nil {
 		write.Content = data
 	}
-	result, err := repo.WritePaths(ctx, &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
+	result, err := repo.WritePaths(withEvsWriteKept(ctx), &EvsWritePathsArgs{Writes: []*EvsPathWrite{write}})
 	if err != nil {
 		var conflict *EvsPathConflictError
 		if errors.Is(err, ErrEvsPathMoved) || errors.As(err, &conflict) {
@@ -179,7 +179,7 @@ func (self *filePersonDrafts) file(ctx context.Context, id Id, name string) erro
 	}
 	now := store.Now().UnixMilli()
 	thread := &Thread{Id: id, Kind: ThreadKindWork, What: ThreadWhatEditorDraft, Source: ThreadSource{Kind: ThreadSourceFolder, SidecarId: &self.device}, Title: threadTextCut("Draft of "+fileDraftName(name)+", not saved", store.Settings().TitleMaxCharCount), Where: ThreadWhere{Paths: []string{name}}, OpenedMillis: now, ActivityMillis: now, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson}
-	filed, err := store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceApprover})
+	filed, err := store.File(withEvsWriteKept(ctx), &ThreadFileArgs{Thread: thread, Source: RecordSourceApprover})
 	if err != nil {
 		return fileEvsEditError(err)
 	}

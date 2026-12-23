@@ -216,6 +216,37 @@ func TestEvsReadHeadAlarmsWhenTheNewestVersionIsGone(t *testing.T) {
 	}
 }
 
+// A path epoch that moves between the read of a staged version and the fetch of its content, as a device's removal
+// moves it: the ranges are asked again beside the path in the new epoch, and the content reads with no alarm. An epoch
+// that moves at every round ends the read as stale, never as a missing segment.
+func TestEvsReadHeadFollowsAnEpochThatMovesBeforeItsStagedContent(t *testing.T) {
+	for _, moves := range []int{1, 100} {
+		world := newEvsTestWorld(t)
+		evsTestWriteVersionless(world, "a.bin", []byte("version 1"), true)
+		reader := evsTestFormat2Reader(t, world)
+		reader.client.settings.ReadStaleRetryCount = 2
+		epoch := uint64(1)
+		world.beforeRead = func(read *protocol.EvsReadRequest) {
+			if len(read.GetRanges()) == 0 || uint64(moves) < epoch {
+				return
+			}
+			epoch += 1
+			world.cutOverTo(epoch)
+			world.copyAll()
+		}
+		content, _, err := evsTestRead(t, reader, world, "a.bin")
+		if moves == 1 && (err != nil || string(content) != "version 1") {
+			t.Errorf("the content after one move: %q %v", content, err)
+		}
+		if moves != 1 && (!errors.Is(err, ErrEvsReadStale) || len(content) != 0) {
+			t.Errorf("the content as the epoch moves at each round: %q %v", content, err)
+		}
+		if count := evsTestAlarmCount(t, reader, SidecarEvsAlarmMissingSegment); count != 0 {
+			t.Errorf("%d missing_segment alarms after %d moves", count, moves)
+		}
+	}
+}
+
 // A path overwritten each time its content is fetched: ReadHead rereads ReadReplacedRestartCount times, then answers
 // ErrEvsReplacedMidRead with no alarm; with one overwrite fewer it reads the last version.
 func TestEvsReadHeadBoundsItsRestarts(t *testing.T) {

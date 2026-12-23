@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
 
 // An import's git-lfs objects while the device does not know its network's format2 gate, as when its network has just
 // come back: the import waits for the gate and uploads them, or ends with the reason and no push, and never finishes

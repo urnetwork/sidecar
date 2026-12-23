@@ -570,8 +570,9 @@ func TestEvsReaderTakesAHeadBelowItsPinOnlyUnderTheServedReseed(t *testing.T) {
 	}
 }
 
-// The head an export and a mirror sync start from (pinnedHead) names no pin in its read, so a head below the pin
-// brings a second read that does: refused as a fork with no statement, taken under the admin's.
+// The head an export, a mirror sync and a record log's reader start from (pinnedHead) is read from the pin, so evs sends
+// none of the statements below it. A head below the pin is refused as a fork with no statement, and taken under the
+// admin's, which the same read carries.
 func TestEvsPinnedHeadTakesAHeadBelowItsPinUnderTheServedReseed(t *testing.T) {
 	world := newEvsTestWorld(t)
 	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
@@ -598,8 +599,7 @@ func TestEvsPinnedHeadTakesAHeadBelowItsPinUnderTheServedReseed(t *testing.T) {
 	if _, err := repo.pinnedHead(ctx, world.refId); !errors.Is(err, ErrEvsHeadForked) {
 		t.Fatalf("a head below the pin with no statement: %v", err)
 	}
-	// once naming no pin, and again from the pin for the statement
-	if asked := site.asked(); len(asked) != 2 || asked[0] != 0 || asked[1] != 2 {
+	if asked := site.asked(); len(asked) != 1 || asked[0] != 2 {
 		t.Fatalf("with no statement it asked from %v", asked)
 	}
 	statement, err := SignEvsReseed(world.signer.sign, world.repoId, world.refId, 1, lowChain, []byte("incident"))
@@ -615,7 +615,8 @@ func TestEvsPinnedHeadTakesAHeadBelowItsPinUnderTheServedReseed(t *testing.T) {
 	if err != nil || !pinned || pin.Version != 1 || pin.Loss == nil || pin.Loss.FromVersion != 2 {
 		t.Fatalf("the pin under the admin's EvsReseed: %+v, %v", pin, err)
 	}
-	if asked := site.asked(); len(asked) != 3 || asked[0] != 0 || asked[1] != 2 || asked[2] != 0 {
+	// again from the pin as the statement lowered it
+	if asked := site.asked(); len(asked) != 2 || asked[0] != 2 || asked[1] != 1 {
 		t.Fatalf("the accepted read asked from %v", asked)
 	}
 }

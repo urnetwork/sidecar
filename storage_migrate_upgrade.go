@@ -71,6 +71,11 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 		return nil, nil
 	}
 	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)
+	var refused *SidecarApiError
+	if errors.As(err, &refused) && refused.localStore() {
+		// a log that a device's store keeps since before the plan: api holds none until this move brings it
+		held, err = &ConfigProjection{}, nil
+	}
 	if err != nil {
 		// api did not say: the next answer asks again
 		return nil, nil
