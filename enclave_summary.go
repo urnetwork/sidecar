@@ -55,6 +55,8 @@ type EnclaveSummary struct {
 	Egress      string `json:"egress"`
 	Keeper      *Id    `json:"keeper,omitempty"`
 	Disclosure  string `json:"disclosure,omitempty"`
+	// What a lost incarnation leaves waiting, each in the wait's own words (K-45, K-47).
+	Waits []string `json:"waits,omitempty"`
 }
 
 // Who holds the enclave's machine, as its card says beside the label (§4.3.1): Cathedral, the cloud a person's own
@@ -88,7 +90,32 @@ func (self *Sidecar) EnclaveSummaries(ctx context.Context, name string, locale s
 	if registry, err := self.ComputeDisclosureRegistry(); err == nil {
 		line = registry.Line
 	}
-	return store.summaries(ctx, name, locale, inspector, line)
+	cards, err := store.summaries(ctx, name, locale, inspector, line)
+	if err != nil {
+		return nil, err
+	}
+	if lifecycle, err := self.EnclaveLifecycle(); err == nil {
+		for _, card := range cards {
+			card.holdLost(ctx, lifecycle.Keeper)
+		}
+	}
+	return cards, ctx.Err()
+}
+
+// Fills Waits from the keeper's card of the same incarnation. Only a failed enclave can have lost it, so no other is
+// read again, and a card this device cannot read leaves the summary as it is.
+func (self *EnclaveSummary) holdLost(ctx context.Context, keeper *EnclaveKeeper) {
+	if self.State != "failed" || ctx.Err() != nil {
+		return
+	}
+	card, err := keeper.Card(ctx, self.EnclaveId)
+	if err != nil || card.Target.Incarnation != self.Incarnation {
+		return
+	}
+	self.Waits = nil
+	for _, held := range card.Waits {
+		self.Waits = append(self.Waits, held.On)
+	}
 }
 
 // Inspect only after checking all names. Ambiguous names cannot select an
