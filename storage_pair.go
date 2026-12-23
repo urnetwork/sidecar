@@ -1772,7 +1772,14 @@ func (self *Sidecar) islandPairings() *islandPairingEngine {
 		hold:         self.holdIslandPairingAdmit,
 		signRevoke:   self.signIslandPairingRevoke,
 		verifyRevoke: self.verifyIslandPairingRevoke,
-		reach:        self.pairReach,
+		reach: func(ctx context.Context, peerId Id) (*PairReach, error) {
+			reach, err := self.pairReach(ctx, peerId)
+			if err != nil {
+				// the asker is told no more than that it was refused
+				self.log.Infof("[sockets]the paired device %s was given no reach: %s\n", peerId, err)
+			}
+			return reach, err
+		},
 		keepUnpair: func(prefix string, peerId Id, record []byte) error {
 			return keepUnpairRecord(self.islandPairingSecrets(networkId), prefix, peerId, record)
 		},
