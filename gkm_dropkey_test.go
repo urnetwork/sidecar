@@ -162,6 +162,30 @@ func TestADepositorsPinNeverFalls(t *testing.T) {
 	}
 }
 
+// A depositor's pin at a store that holds the repo in part, a move's source or destination: it alarms nothing and
+// goes on sealing to the generation it holds, as while gkm is stopped, and is not stopped once a store holds the repo
+// whole.
+func TestADepositorCallsNoForkWhileTheRepoIsHeldInPart(t *testing.T) {
+	world, depositor := newGkmDropWorld(t)
+	if _, err := depositor.client.DropKey(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	generations := world.store.groupGenerations[world.groupId]
+	world.store.inPart = true
+	world.store.groupGenerations[world.groupId] = nil
+	if dropKey, err := depositor.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != 2 {
+		t.Errorf("a store that holds the repo in part: %v", err)
+	}
+	if len(depositor.alarms) != 0 || len(depositor.forks) != 0 || world.store.callCount("PinnedDropKeys") != 1 {
+		t.Errorf("alarms %+v, forks %+v, %d pinned reads", depositor.alarms, depositor.forks, world.store.callCount("PinnedDropKeys"))
+	}
+	world.store.inPart = false
+	world.store.groupGenerations[world.groupId] = generations
+	if dropKey, err := depositor.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != 2 {
+		t.Errorf("a deposit once the repo is whole: %v", err)
+	}
+}
+
 // A GenRotate the depositor cannot verify is never sealed to: one signed by a device that is no writer is held as
 // poisoned and alarmed, and a general repo's GenRotate carries no drop key at all.
 func TestADepositorSealsToNothingItCannotVerify(t *testing.T) {

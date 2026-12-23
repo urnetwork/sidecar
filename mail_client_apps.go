@@ -180,6 +180,9 @@ func (self *MailClient) AdminInbox(ctx context.Context) (*MailAdminInbox, error)
 // confirmed by a person; its statements are filed by fileStatement, as EnableFiledBy's are, nil for the binding's own.
 // *ApprovalPendingError while the record waits for a decision, and the same call again finishes it.
 func (self *MailClient) CreateAdminInbox(ctx context.Context, args *MailCreateAdminInboxArgs, fileStatement EvsFileStatementFunction) (*MailAddressLookup, error) {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -212,6 +215,9 @@ func (self *MailClient) RemoveGroupMemberForRepo(ctx context.Context, group stri
 // Runs removal with the member's mail configuration and optional selected repo, its revocation filed by fileStatement,
 // nil for the binding's own.
 func (self *MailClient) removeGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id, fileStatement EvsFileStatementFunction) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return err

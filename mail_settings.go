@@ -79,6 +79,10 @@ type MailSettings struct {
 	// How long turning mail on waits for the first binding on a device that was just enrolled, and a send for the detail
 	// of the policy that names its From (awaitPolicyDetail). Nonpositive asks once.
 	EnableBindTimeout time.Duration
+	// How long an act a person asks for on a device enrolled a moment ago waits in all for the first binding and for the
+	// first keys of mailcfg and the mailbox (mail_seat.go), before it answers that mail is not ready here.
+	// Nonpositive asks once.
+	SeatTimeout time.Duration
 	// The most group repos whose hints the component watches at once (mail_component_group.go). Each watch is a
 	// subscription to its repo's refs, and evs lets a device subscribe to 500 repos (§20.4's evs_repos_per_client), so
 	// groups take at most 64 of them and leave the rest to the config repo, the mailbox and what else the device
@@ -125,6 +129,7 @@ func DefaultMailSettings() *MailSettings {
 		Guided:                      DefaultMailGuidedSettings(),
 		UnboundCheckInterval:        30 * time.Second,
 		EnableBindTimeout:           20 * time.Second,
+		SeatTimeout:                 20 * time.Second,
 		GroupWatchMaxCount:          64,
 		IndexerKeyTimeout:           10 * time.Second,
 	}

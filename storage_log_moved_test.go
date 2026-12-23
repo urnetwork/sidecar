@@ -128,8 +128,8 @@ func TestConfigLogHandedToApiIsTakenBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// a reader that holds the whole log reads that it does, and one that holds more than api reads no tip
-	for after, want := range map[uint64]*bridge.AuthPin{later.GetVersion(): later, later.GetVersion() + 1: nil} {
+	// a reader that holds the whole log reads that it does, and one that holds more than api reads where api's log ends
+	for after, want := range map[uint64]*bridge.AuthPin{later.GetVersion(): later, later.GetVersion() + 1: later} {
 		if held, err := api.Read(ctx, id, after); err != nil || len(held.Entries) != 0 || held.More || !proto.Equal(held.Tip, want) {
 			t.Fatalf("the page past %d ends at %v: %v", after, held, err)
 		}
