@@ -282,6 +282,7 @@ keys_root.go
 keys_unlock.go
 log.go
 log_connect.go
+mail_vault_gate.go
 mls_ciphersuite.go
 mls_codec.go
 mls_commit.go
