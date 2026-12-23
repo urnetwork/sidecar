@@ -10,6 +10,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +25,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+
+	"golang.org/x/net/bpf"
 )
 
 // Runs an enclave's commands on this host.
@@ -181,11 +184,12 @@ var harnessTestRoomRoutes = sync.OnceValue(func() error {
 //	macOS             its sandbox: no network at all, and of the template's work directory the room and the pinned
 //	                  tools alone, under this user's own id
 //	a test container  the room's own user id, which no route takes anywhere, no capability, and of the files the
-//	                  system's, the pinned tools and the room alone
+//	                  system's, the pinned tools and the room alone. Tests that aren't its root keep their own user id,
+//	                  and a filter refuses the room every socket but a local one
 func (self *HarnessProcessContainerForTest) roomCommand(argv []string) ([]string, *programTemplateRoom) {
 	at := slices.Index(argv, templateRoomScript)
 	switch {
-	case runtime.GOOS == "darwin" && argv[0] == "chown":
+	case (runtime.GOOS == "darwin" || os.Getuid() != 0) && argv[0] == "chown":
 		return []string{"true"}, nil
 	case argv[0] != "unshare" || at < 0 || len(argv) < at+7 || runtime.GOOS != "darwin" && harnessTestRooms():
 		return argv, nil
@@ -200,17 +204,26 @@ func (self *HarnessProcessContainerForTest) roomCommand(argv []string) ([]string
 		command = []string{"printf", "%s", room.sealed()}
 	}
 	if runtime.GOOS != "darwin" {
-		if err := harnessTestRoomRoutes(); err != nil || userId < 52000 || 59999 < userId {
-			return argv, nil
-		}
-		// its user passes through the folders above it, and Landlock keeps it from all they hold
-		for dir := room.root; dir != "/" && dir != "."; dir = filepath.Dir(dir) {
-			if info, err := os.Stat(dir); err != nil || info.Mode().Perm()&0o001 == 0 && os.Chmod(dir, info.Mode().Perm()|0o001) != nil {
+		var standing []string
+		if os.Getuid() != 0 {
+			filter, err := self.roomFilter()
+			if err != nil {
 				return argv, nil
 			}
+			standing = []string{"setpriv", "--inh-caps=-all", "--no-new-privs", "--seccomp-filter", filter, "--landlock-access", "fs"}
+		} else {
+			if err := harnessTestRoomRoutes(); err != nil || userId < 52000 || 59999 < userId {
+				return argv, nil
+			}
+			// its user passes through the folders above it, and Landlock keeps it from all they hold
+			for dir := room.root; dir != "/" && dir != "."; dir = filepath.Dir(dir) {
+				if info, err := os.Stat(dir); err != nil || info.Mode().Perm()&0o001 == 0 && os.Chmod(dir, info.Mode().Perm()|0o001) != nil {
+					return argv, nil
+				}
+			}
+			user := strconv.Itoa(userId)
+			standing = []string{"setpriv", "--reuid", user, "--regid", user, "--clear-groups", "--inh-caps=-all", "--bounding-set=-all", "--no-new-privs", "--landlock-access", "fs"}
 		}
-		user := strconv.Itoa(userId)
-		standing := []string{"setpriv", "--reuid", user, "--regid", user, "--clear-groups", "--inh-caps=-all", "--bounding-set=-all", "--no-new-privs", "--landlock-access", "fs"}
 		for _, rule := range []struct{ may, dir string }{
 			{may: "execute,read-file,read-dir", dir: "/usr"}, {may: "execute,read-file,read-dir", dir: "/etc"},
 			{may: "read-file,write-file,read-dir", dir: "/dev"}, {may: "read-file,read-dir", dir: "/proc"},
@@ -231,6 +244,40 @@ func (self *HarnessProcessContainerForTest) roomCommand(argv []string) ([]string
 		"(allow file-read* (subpath " + within(filepath.Join(room.root, "bin")) + ") (subpath " + within(filepath.Join(room.root, "tools")) + "))" +
 		"(allow file-read* file-write* (subpath " + within(filepath.Join(room.root, room.name)) + "))"
 	return append([]string{"sandbox-exec", "-p", profile}, command...), room
+}
+
+// The file of the seccomp filter that refuses a room's commands every socket but a local one, in setpriv's form.
+func (self *HarnessProcessContainerForTest) roomFilter() (string, error) {
+	calls, ok := map[string]struct{ arch, socket uint32 }{"amd64": {arch: 0xc000003e, socket: 41}, "arm64": {arch: 0xc00000b7, socket: 198}}[runtime.GOARCH]
+	if !ok {
+		return "", ErrEnclaveContainerRefused
+	}
+	const allow, unreachable = 0x7fff0000, 0x00050000 | uint32(syscall.ENETUNREACH)
+	program, err := bpf.Assemble([]bpf.Instruction{
+		bpf.LoadAbsolute{Off: 4, Size: 4},
+		bpf.JumpIf{Val: calls.arch, SkipFalse: 5},
+		bpf.LoadAbsolute{Off: 0, Size: 4},
+		bpf.JumpIf{Val: calls.socket, SkipFalse: 2},
+		bpf.LoadAbsolute{Off: 16, Size: 4},
+		bpf.JumpIf{Val: syscall.AF_UNIX, SkipFalse: 1},
+		bpf.RetConstant{Val: allow},
+		bpf.RetConstant{Val: unreachable},
+	})
+	if err != nil {
+		return "", err
+	}
+	filter := []byte{}
+	for _, instruction := range program {
+		filter = binary.NativeEndian.AppendUint16(filter, instruction.Op)
+		filter = binary.NativeEndian.AppendUint32(append(filter, instruction.Jt, instruction.Jf), instruction.K)
+	}
+	// each command has its own, since a room's commands may start together
+	file, err := os.CreateTemp(self.root, "room-*.bpf")
+	if err != nil {
+		return "", err
+	}
+	_, err = file.Write(filter)
+	return file.Name(), errors.Join(err, file.Close())
 }
 
 // This host's search path in place of the container's own, after any directory the command puts before that one: a
