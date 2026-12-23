@@ -4279,6 +4279,7 @@ document.querySelectorAll(".cn-choices").forEach(function(group) {
 .examples .ex-view .ex-ops{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 6px}
 .examples .ex-ops span,.examples .ex-ops a{display:flex;align-items:center;justify-content:center;min-height:44px;background:var(--card-3);border-radius:24px;padding:10px 16px;font-weight:600;font-size:14px;color:var(--ink)}
 .examples .ex-ops .ex-main{background:var(--pink);color:#140d17;flex:1 1 auto}
+.examples .ex-ops .ex-line{background:transparent;box-shadow:inset 0 0 0 1.5px var(--rule-2)}
 .examples .ex-ops .ex-link{color:var(--pink);background:none}
 .examples .ex-ops .ex-delete{background:#3c1b17;color:#ffa197}
 .examples .ex-ops .ex-off{background:#282828;color:#a8a8a8}
@@ -5495,7 +5496,7 @@ Private
 <h4>Edit docs/guide/intro.md?</h4>
 <code>− Installation
 + Install and verify</code>
-<div class="ex-ops"><span>Deny</span><span>Allow once</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Allow once</span></div>
 </div>
 <p>This run waits here until you answer or stop it.</p>
 <div class="ex-ops"><span class="ex-link">Stop run</span></div>
@@ -5613,7 +5614,7 @@ Private
 <code>acme/docs · main
 32fe04a → 46aa83e
 1 commit · Edit installation guide</code>
-<div class="ex-ops"><span>Deny</span><span>Approve once</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Approve once</span></div>
 </div>
 <p>Reviewing the other examples while this waits.</p>
 </div>
@@ -5636,7 +5637,7 @@ Private
 <code>acme/docs · main
 5431bbb → 291fdb4
 1 commit · Edit installation guide</code>
-<div class="ex-ops"><span>Deny</span><span>Approve once</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Approve once</span></div>
 </div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
@@ -9291,7 +9292,7 @@ DISABLE_TELEMETRY=1</code>
 <h3>gstack · Claude Code</h3>
 <p>Request from the import you’re talking to.</p>
 <code>Edit docs/release.md?</code>
-<div class="ex-ops"><span>Deny</span><span>Allow once</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Allow once</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
@@ -11205,7 +11206,7 @@ Choose a network to offer a session.</pre>
 <div class="ex-row"><span>Claude Code<small>sidecar · dana-laptop · 14</small></span></div>
 <code>Allow reading the release notes?</code>
 <p>Waiting here for your answer. Other devices have a notification.</p>
-<div class="ex-ops"><span>Deny</span><span>Allow</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Allow</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
@@ -11824,7 +11825,7 @@ Choose a network to offer a session.</pre>
 <h4>Release update</h4>
 <p>The release is ready for review.</p>
 <p>Approving sends these exact words once, from this address to this recipient.</p>
-<div class="ex-ops"><span>Deny</span><span class="ex-main">Approve and send</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-main">Approve and send</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
@@ -14468,7 +14469,7 @@ scan → brief · message</code>
 <div class="ex-row"><span>Claude Code<small>sidecar on dana-laptop</small></span></div>
 <p>This permission applies to this prompt only.</p>
 <code>Allow reading docs/release-notes.md?</code>
-<div class="ex-ops"><span>Deny</span><span>Allow</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Allow</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
