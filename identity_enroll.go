@@ -296,6 +296,10 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	}
 	var join *SidecarInviteJoin
 	if invite != nil {
+		if result.Close != "" {
+			// the key's mark: api gives an ephemeral key's client alone a close capability (§7.7), and no invite admits one
+			return abandon(ErrMemberInviteJoinEphemeral)
+		}
 		join, err = invite.joinOf(result.ByClientJwt, networkId, sidecarId, keys.identityPublicKey())
 		if err != nil {
 			return abandon(err)

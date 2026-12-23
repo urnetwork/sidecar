@@ -1616,7 +1616,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v97; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v98; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2038,6 +2038,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # they are booked under.
 # v97, updated 2026-12-22 for a beacon's evidence and a model short of instances (DESIGN-COMPUTE §4.3, §5.6), adds no row:
 # compute-1 names whose nonce a TEE call's evidence answers, and compute-7 the mark on such a model.
+# v98, updated 2026-12-22 for a Team invitation accepted twice (§7.5). api-3 keeps, with a member, the opaque id of the invitation they accepted
+# or showed last, so a lost answer is given again and a device joins by its own member's invitation alone.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2127,7 +2129,7 @@ api-2:
 api-3:
   service: api
   store: network_member, network_invite, network_idp, network_domain, network_scim_change, team_seat_wait; Redis {address_<hash>} attempt histories (existing; the ones every Public route's limit uses, under POST /auth/sso-discover's own key prefix)
-  sees: members (member_id, user, email, role, the role the invitation named until the config repo signs one, reauth_deadline, pending JIT state); invitations (hashed token, email, role, expiry, who invited); joins that wait for a bought seat (member, who invited, whether an admin admitted the person, since when; §20.9); IdP configuration (issuer, client, vault-encrypted secret); verified domains (domain, TXT challenge, verification and daily check times), with each domain's acme_token, public in the customer's CNAME (§13.8's delegated DNS-01), its mail delegation's state (none, copied or through Domain Connect) and time, its DNS host's Domain Connect provider id, read from the public _domainconnect record, and its DMARC management under Manage for me (off, managed or leaving), with the policy it started from, its step and since when (§15.9.1); SCIM changes awaiting an admin (Team v1); discovery attempts per caller address hash, for 10 minutes (POST /auth/sso-discover's per-address limit, 30 in 10 minutes, keyed by the address's peppered hash; no domain or address held); IdP sign-in flows in progress (state, nonce, PKCE verifier, IdP, network, the signed-in user that began one; 10 min, taken once)
+  sees: members (member_id, user, email, role, the invitation accepted or shown last by its id, the role it named until the config repo signs one, reauth_deadline, pending JIT state); invitations (hashed token, email, role, expiry, who invited); joins that wait for a bought seat (member, who invited, whether an admin admitted the person, since when; §20.9); IdP configuration (issuer, client, vault-encrypted secret); verified domains (domain, TXT challenge, verification and daily check times), with each domain's acme_token, public in the customer's CNAME (§13.8's delegated DNS-01), its mail delegation's state (none, copied or through Domain Connect) and time, its DNS host's Domain Connect provider id, read from the public _domainconnect record, and its DMARC management under Manage for me (off, managed or leaving), with the policy it started from, its step and since when (§15.9.1); SCIM changes awaiting an admin (Team v1); discovery attempts per caller address hash, for 10 minutes (POST /auth/sso-discover's per-address limit, 30 in 10 minutes, keyed by the address's peppered hash; no domain or address held); IdP sign-in flows in progress (state, nonce, PKCE verifier, IdP, network, the signed-in user that began one; 10 min, taken once)
   why: sign-in, roles and SSO (§7.5, §7.6); groups, tags, device names and admissions live only in the config repo (owner decision 46); discovery's limit bounds the IdP fetches a Public route makes api do
   ttl: members until removed; a waiting join until a seat lets it in or its member is removed; invitations until accepted or expired, at most 30 d; IdP rows until removed; domains, with their acme_token, while verified, dropped after 7 failed days; SCIM changes at most 7 d; discovery attempt histories 10 min, a family that exists today and so also sits in ops-3's bundles
   owner: §7.6
@@ -6836,7 +6838,8 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             sidecar_id || identity key's hash || member_id), over the joining device's request; a join that is
             ephemeral or read_only is refused; the admitting device sets SIDECAR_CAPABILITY_INVITED on the
             admission only after this MAC verifies (7.9's record bytes; §8.5)
-  redact    redaction treats the whole string as an auth key's bundle (7.8)
+  redact    redaction treats the whole string as an auth key's bundle (7.8): the redactor and the scrub have a rule for
+            it, always applied, and ur's own log and errors cover it
   issue     an Owner's or Admin's approval-capable device makes the fragment for the bearer api answered, and keeps
             the join secret and the invite's role under member-invite/<invite_id> in its keychain until it admits a
             device by the invite, or 30 days past the invite's end; no other device can make the link. ur admin
@@ -6845,7 +6848,8 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             alone, which joins in an app, and ur says why
   accept    ur login --invite, or ur setup --invite, refuses a link with no fragment and opens the browser sign-in at
             <the authorization address>#invite=<bearer>: the bearer alone, after the #, so no request line, server
-            log or Referer holds it. The page offers it only beside ur-cli's own sign-in command and only after a
+            log or Referer holds it; a person who signs in there by a full-page redirect comes back to it, the tab
+            keeping it with the pending sign-in meanwhile. The page offers it only beside ur-cli's own sign-in command and only after a
             sign-in as fresh as that command needs, and on the person's yes posts it to
             /network/member-invite-accept with the person's own sign-in, never an admin token, takes it out of the
             address, and switches to the Team for this one consent; the browser stays signed in where it was. A no
@@ -6853,15 +6857,21 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             after which the person signs the device in with ur login, from the Team, and an admin lets it in
   join      the daemon takes its anchor from the fragment (5.6), so another genesis is refused, and posts the
             invite's id and the join MAC beside its first binding (5.15). A sign-in that is no Team member's, a
-            device already enrolled, an ephemeral one and any credential but an auth key are refused
+            device already enrolled, an ephemeral one, an ephemeral key's client and any credential but an auth key
+            are refused. api takes a join only from a lasting, untagged client of the member who accepted that invite,
+            or showed it last, so one person's invite, and the role it names, joins no other's device
   admit     api names the device to the Team's Owners and Admins (5.15). Only the inviting device holds the join
             secret, so it alone verifies the MAC and asks its person, with the new device's safety number, whatever
             self_admit says; the approval signs a MemberAdmit for a member the log does not hold, then the
-            SidecarAdmit with SIDECAR_CAPABILITY_INVITED, and erases the join secret. A MAC that does not verify
-            asks nobody. The MemberAdmit carries billing_admin, auditor or member as invited, and member for an
-            AdminSet role, which the Owners sign apart (7.9)
-  again     an accepted invite is spent at api: a person whose sign-in broke off after it asks for another, and its
-            page goes on for one who is a member already
+            SidecarAdmit with SIDECAR_CAPABILITY_INVITED, and erases the join secret. The item names the role the
+            approval signs. The device and its member are read from api again before anything is signed, so a person
+            removed since is not admitted; the invite is kept as that one device's before the signature, so after a
+            lost answer or a crash no other device joins by it, and the secret goes once the log shows the device. A
+            MAC that does not verify asks nobody. The MemberAdmit carries billing_admin, auditor or member as
+            invited, and member for an AdminSet role, which the Owners sign apart (7.9)
+  again     an accepted invite is spent at api, which keeps its id with the membership (api-3) and gives the person who
+            accepted it the same answer again while they are a member, changing nothing: a sign-in that broke off after
+            it is run again with the same link. A new invite's page goes on for one who is a member already
 ```
 
 ### 7.6 SSO, domains, JIT, SCIM
@@ -20739,7 +20749,7 @@ Sources (2026-11-03; edit payloads and `session_title` re-read 2026-11-05): http
 
 - **How.** `ur hook` passes its stdin to the daemon (hello mode `hook`) and exits 0 within 300 ms, with two exceptions: a PreToolUse waits until the daemon holds the paths it names (else their before is unknown, below), and, on a host holding M's presence key, a PermissionRequest (Grok Build: `beforeMCPExecution`) for an O tool waits until the presence prompt ends, at most `Ingest.PresencePromptTimeout` (60 s): the key signed, allow (`decision.behavior: allow`; Grok Build `permission: allow`); the person refused, deny; the bound reached or no prompt available, no decision (Claude Code and Codex exit 0 with no output, the normal flow; Grok Build `permission: ask`), the O call then returning pending for `ur approve`; nothing is signed on a refusal or a timeout. `ur install` writes `timeout: 75` on those hook entries, since Claude Code and Codex default to 600 s and Cursor's hooks, the format Grok Build reads, state only a platform default, and EXT-1 checks that an allow suppresses the harness's own prompt under `permissions.ask`, which Claude Code still evaluates: should a prompt still show, the person sees two and the key alone counts. Events bind to a run by (harness, `session_id`), and an MCP session joins it through the peer pids' ancestry.
 - **Spool.** Capture spools locally, encrypted (1 GiB cap); a locked daemon seals to a spool public key (`crypto/hpke`, rotated at each unlock), so capture continues while locked. On Community the pushes built from it wait in the write queue while the store's holder is unreachable, never evicted (§11.11; [owner decision 816](#od-816)).
-- **Redact before seal.** The `urn_`, `ur-authkey-` (with any `#` bundle) and `ur_sk_` formats and PEM private keys become `[REDACTED:<rule>:<8 hex of HMAC(K_r, value)>]`, K_r the member's redaction key, always and with no ask; any other match of the secret rules, a vendored gitleaks rule subset (MIT), JWTs, high-entropy assignments and DESIGN-COMPUTE.md §37.5's additions, each matched in its decoded forms too, becomes that marker once the member chooses to redact it, and until they answer is sealed as written and asked about once, the member's decision kept on their redaction list by the value's keyed hash, never the value, and a value redacted later rewritten in every entry that holds it (16.8; DESIGN-COMPUTE.md §37.5 to §37.9, CO-74, CO-75); a tagged sidecar, which holds no redaction key, redacts every match, as before; under the harness config's `record.redact.pii`, `hash` by default from M3, email addresses and E.164 phone numbers become that marker with rule `pii-email` or `pii-phone`, each a redaction in the run's Coverage, but not in RECORD.md's kinds 54 and 55, the session entries, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write, and disclosure packets carry them as sealed, their confirmations counting them ([owner decision 757](#od-757), which amends [owner decision 452](#od-452)'s PII hashing; DESIGN-COMPUTE.md §24.9); shared writes refuse on a match the member hasn't kept (DESIGN-COMPUTE.md §37.7).
+- **Redact before seal.** The `urn_`, `ur-authkey-` (with any `#` bundle), `ur-invite-` (with any `#` fragment; §7.5) and `ur_sk_` formats and PEM private keys become `[REDACTED:<rule>:<8 hex of HMAC(K_r, value)>]`, K_r the member's redaction key, always and with no ask; any other match of the secret rules, a vendored gitleaks rule subset (MIT), JWTs, high-entropy assignments and DESIGN-COMPUTE.md §37.5's additions, each matched in its decoded forms too, becomes that marker once the member chooses to redact it, and until they answer is sealed as written and asked about once, the member's decision kept on their redaction list by the value's keyed hash, never the value, and a value redacted later rewritten in every entry that holds it (16.8; DESIGN-COMPUTE.md §37.5 to §37.9, CO-74, CO-75); a tagged sidecar, which holds no redaction key, redacts every match, as before; under the harness config's `record.redact.pii`, `hash` by default from M3, email addresses and E.164 phone numbers become that marker with rule `pii-email` or `pii-phone`, each a redaction in the run's Coverage, but not in RECORD.md's kinds 54 and 55, the session entries, which keep them as written, the secret rules applying still; `ur harness export` and `ur record export --bodies` hash them in what they write, and disclosure packets carry them as sealed, their confirmations counting them ([owner decision 757](#od-757), which amends [owner decision 452](#od-452)'s PII hashing; DESIGN-COMPUTE.md §24.9); shared writes refuse on a match the member hasn't kept (DESIGN-COMPUTE.md §37.7).
 - **Private redaction list.** RECORD.md sections 6.3 and 6.4 give kind 62 to decisions by full HMAC and epoch, kind 63 to the rewritten view, and kind 44 to each holder's confirmation. Keep all three in the owner's sealed vault, outside audit and team readers. Every consented device takes the others' verified decisions, by strength (DESIGN-COMPUTE 37.6). Show device-only scope until the shared key record holds the list's epochs (QD-1937, QD-2021).
 - **Limits** (settings): 1 MiB per hook payload or tool body; a control line at most `LocalSettings.RequestByteCount` (4 MiB, a 1 MiB body at up to 4x escaping), a longer one closing its session; files over 8 MiB by hash and size; 256 MiB per run-hour; vault bytes count toward storage (§20), on Community toward its holder's cap where one is set ([owner decision 816](#od-816)). For Harness and gateway runs every item a model read or wrote is kept, parts whole up to 64 MiB in 8 MiB blobs, under the same 256 MiB a run-hour, the gateway's session entries beside hooks, telemetry and transcripts, and web search results the MCP tool served stubbed in the gateway's entries and in ingested transcripts ([owner decision 757](#od-757); DESIGN-COMPUTE.md §24.5, §24.8, §24.9). Every cut, missed event, changed config or event lost with a closed session is a coverage gap.
 
@@ -27968,6 +27978,7 @@ team_seat_wait(member_id PK, network_id, admitted, inviter_user_id,      until l
   create_time)
 network_member.invited_role varchar(32) NULL;                            with its row
   network_invite.inviter_user_id NULL
+network_member.invite_id uuid NULL (7.5)                                 with its row
 Redis {sq_<network_id>}: rates, and each erasing sidecar's closure       48 h
   uploads a minute and closure bytes a UTC day; the closure pacing's
   seats: each asking eraser's seat, the tail, the second's count and
