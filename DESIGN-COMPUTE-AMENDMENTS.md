@@ -23,7 +23,7 @@ DESIGN-COMPUTE.md §52 and §53 on 2026-12-23.
 
 **Checked again 2026-12-23.** No decided answer waits here. QD-1260 stays as the record of a refused answer, and the
 notes under "What the fold did not write" still hold. The third pass's questions are taken as recommended
-under the owner's words of 2026-12-23 (CO-185), and Appendix G.2 of DESIGN-COMPUTE.md holds the one that is left.
+under the owner's words of 2026-12-23 (CO-188), and Appendix G.2 of DESIGN-COMPUTE.md holds the one that is left.
 
 ## Not folded
 

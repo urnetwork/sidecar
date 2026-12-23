@@ -2335,8 +2335,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-181 | `ur git` keeps a repo's history once on a device, for every worktree | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12) |
 | CO-182 | The bundled tools do shared work once, and wait at a limit | [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12) |
 | CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-14](#many-14) |
-| CO-184 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
-| CO-185 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
+| CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
+| CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -22871,7 +22871,7 @@ model that caches by itself.
 
 ##### LONG-1. A slow view loses no text
 
-*P0 · third pass, on M11 · package tests · from CO-184; §7.6*
+*P0 · third pass, on M11 · package tests · from CO-187; §7.6*
 
 **It holds when** — A view that stands still while an answer is written finds the whole text, in order, as a few events. Past its bound it is told it fell behind, and goes on from where it stopped.
 
@@ -22881,7 +22881,7 @@ model that caches by itself.
 
 ##### LONG-2. Text costs its own size
 
-*P1 · third pass, on M11 · package tests · from CO-184; §7.6*
+*P1 · third pass, on M11 · package tests · from CO-187; §7.6*
 
 **It holds when** — Adding a piece of text to an answer costs that piece, whatever stands before it, and a page of a session costs the page, whatever the run's length.
 
@@ -22891,7 +22891,7 @@ model that caches by itself.
 
 ##### LONG-3. Older text comes a page at a time
 
-*P0 · third pass, on M11 · package tests · from CO-184; §24.5, §24.6*
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §24.6*
 
 **It holds when** — A device pages back through its own run with no request, fetches another device's run a page alone, and checks each node as a whole read does. A large part is read by range. Only the person's own app may ask.
 
@@ -22901,7 +22901,7 @@ model that caches by itself.
 
 ##### LONG-4. Erased text leaves every copy
 
-*P0 · third pass, on M11 · package tests · from CO-184; §24.5, §37.9*
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §37.9*
 
 **It holds when** — An erased entry keeps its place in the page with no text, and the device's own copy of it goes. The copy stays within its bound, the runs used longest ago going first.
 
