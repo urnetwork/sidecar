@@ -81,6 +81,8 @@ type SidecarSettings struct {
 	Ingest *SidecarIngestSettings
 	// §16.8's record defaults.
 	Record *SidecarRecordSettings
+	// The index files pushed beside each record log (record_index.go), at Record's CardInterval.
+	RecordIndex *RecordIndexSettings
 	// §16.10's limits, 5.9's index cache and §11.14's remote search.
 	Search *SidecarSearchSettings
 	// §16.11's team directory.
@@ -1347,9 +1349,10 @@ func DefaultSidecarSettings() *SidecarSettings {
 			PresenceActCount:       16,
 			ClockSkewThreshold:     5 * time.Minute,
 		},
-		Mcp:    defaultSidecarMcpSettings(),
-		Ingest: defaultSidecarIngestSettings(),
-		Record: defaultSidecarRecordSettings(),
+		Mcp:         defaultSidecarMcpSettings(),
+		Ingest:      defaultSidecarIngestSettings(),
+		Record:      defaultSidecarRecordSettings(),
+		RecordIndex: DefaultRecordIndexSettings(),
 		Search: &SidecarSearchSettings{
 			CacheByteCount:         4 * 1024 * 1024 * 1024,
 			MemoryByteCount:        64 * 1024 * 1024,

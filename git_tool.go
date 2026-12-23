@@ -344,6 +344,27 @@ func (self *GitTool) networkEvs(ctx context.Context, call *HarnessCall, remote *
 	return client, nil
 }
 
+// How a call's worktree reaches its remote: the network's evs client, the repo's listing checked first, and the run
+// tainted, then the worktree marked, before what an untrusted push brought lands.
+func (self *GitTool) connection(call *HarnessCall, fileSystem GitFileSystem) func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+	run := call.Run()
+	return func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+		if expected, ok := ctx.Value(harnessBranchRemote{}).(string); ok && expected != remote.String() {
+			return nil, errGitToolRepoUnlisted
+		}
+		client, err := self.evsOf(ctx, call, remote)
+		if err != nil {
+			return nil, err
+		}
+		return &GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error {
+			if err := run.Taint(ctx, RunTaintUntrustedData); err != nil {
+				return err
+			}
+			return gitMarkUntrusted(fileSystem)
+		}}, nil
+	}
+}
+
 // Runs one call: see the file header.
 func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	call, ok := HarnessCallFromContext(ctx)
@@ -396,21 +417,7 @@ func (self *GitTool) Execute(ctx context.Context, callId string, args []byte, up
 			return nil, fmt.Errorf("%w: %w", errHarnessDesignTaint, err)
 		}
 	}
-	connect := func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
-		if expected, ok := ctx.Value(harnessBranchRemote{}).(string); ok && expected != remote.String() {
-			return nil, errGitToolRepoUnlisted
-		}
-		client, err := self.evsOf(ctx, call, remote)
-		if err != nil {
-			return nil, err
-		}
-		return &GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error {
-			if err := run.Taint(ctx, RunTaintUntrustedData); err != nil {
-				return err
-			}
-			return gitMarkUntrusted(fileSystem)
-		}}, nil
-	}
+	connect := self.connection(call, fileSystem)
 	var committer *GitCommitter
 	if clientId := self.clientOf(); clientId != nil {
 		name := call.AgentName()

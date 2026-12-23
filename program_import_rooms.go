@@ -771,7 +771,8 @@ func (self *ProgramImportRooms) bindImportRuntime(ctx context.Context, binding p
 		return errors.Join(ErrProgramImportUnavailable, err)
 	}
 	link := newProgramImportRoomLink(conn, self.settings.Wire)
-	raw, err := json.Marshal(&programImportRuntimeArgs{Name: record.Name, EntryId: scope.entryId, ProgramId: scope.programId, NetworkId: scope.networkId})
+	raw, err := json.Marshal(&programImportRuntimeArgs{Name: record.Name, EntryId: scope.entryId, ProgramId: scope.programId, NetworkId: scope.networkId,
+		BillingAgentId: record.BillingAgentId})
 	if err == nil {
 		err = link.sendJson(programImportFrameCall, &programImportRoomCall{Op: programImportOpRuntime, EnclaveId: target.EnclaveId, Incarnation: target.Incarnation, Args: raw})
 	}

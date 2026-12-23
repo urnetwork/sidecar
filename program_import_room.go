@@ -123,6 +123,9 @@ type ProgramImportRoomArgs struct {
 	Writes *ProgramImportWritesHolder
 	// The egress in force at the enclave's daemon, empty where it cannot be read.
 	Egress func() EnclaveEgressMode
+	// Has every model call of this enclave spend agentId's budget, whichever of its agents makes it. A second agent is
+	// refused.
+	Billing func(agentId Id) error
 	// What this enclave's own ledger still holds of paid calls, by call. Nil answers unknown.
 	Holds func() map[Id]uint64
 	Clock Clock
@@ -172,7 +175,7 @@ const (
 // A room that serves no call yet.
 func NewProgramImportRoom(ctx context.Context, args *ProgramImportRoomArgs) (*ProgramImportRoom, error) {
 	if args == nil || args.Settings == nil || args.EnclaveId == (Id{}) || args.Incarnation == 0 || args.Authorize == nil || args.Exits == nil ||
-		args.StartSetup == nil || args.StartAgents == nil || args.ReadVault == nil || args.Writes == nil || args.Egress == nil || args.Holds == nil || args.Clock == nil ||
+		args.StartSetup == nil || args.StartAgents == nil || args.ReadVault == nil || args.Writes == nil || args.Egress == nil || args.Holds == nil || args.Billing == nil || args.Clock == nil ||
 		args.LayerPath == "" || args.ScratchPath == "" {
 		return nil, ErrProgramImportUnavailable
 	}

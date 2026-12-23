@@ -27,7 +27,7 @@ func recordFileBodyKind(kind RecordKind) bool {
 // signed wrapper. Check the committed original and the exact field source.
 // A body unavailable for inspection cannot be streamed as a raw opening.
 func recordFileBodyAllowed(auth RecordAuthView, entry *RecordReadEntry, record *SidecarRecord) bool {
-	if !recordFileBodyKind(entry.Kind()) || entry.State == RecordEntryErased {
+	if !recordFileBodyKind(entry.Kind()) || entry.State.KeyGone() {
 		return true
 	}
 	if entry.BodyInvalid || entry.BodyGeneric || entry.BodyBlob != nil || entry.CommittedBlob != nil {
