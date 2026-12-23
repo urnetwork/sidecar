@@ -196,6 +196,15 @@ func TestEvsReadOfflineServesTheCacheWhileTheHolderIsAway(t *testing.T) {
 	if read, info, err := evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{Path: "docs/a.txt"}); err != nil || info.Version != 2 || info.CommitVersion != version || string(read) != "second" {
 		t.Fatalf("a.txt away: %q %+v %v", read, info, err)
 	}
+	// a device that knows it is out shows nothing of it, waiting or not
+	out := true
+	reader.client.args.Out = func() bool { return out }
+	for _, noWait := range []bool{true, false} {
+		if read, _, err := evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{Path: "docs/a.txt", NoWait: noWait}); !errors.Is(err, ErrSidecarServiceTokenNoClient) || len(read) != 0 {
+			t.Fatalf("a removed device reads %q, no wait %t: %v", read, noWait, err)
+		}
+	}
+	out = false
 	// what the cache lacks, and the holder's head, answer at once to a caller that will not wait
 	_, _, err = evsReadOfflineTestRead(ctx, reader, world.repoId, &EvsReadArgs{Path: "docs/unread.txt", NoWait: true})
 	evsReadOfflineTestRequireOffline(t, "a path never read", err, holder)

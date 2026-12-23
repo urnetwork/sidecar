@@ -49,6 +49,8 @@ import (
 type mailConfigVersion struct {
 	Version         uint64
 	SignerSidecarId Id
+	// The log entry the version's push pins, at which its signer is judged.
+	AuthPosition uint64
 	// The removal that ended the path at this version.
 	Removed bool
 	// A creation, which starts a life of the path: its first version, or one made again after a removal.
@@ -127,6 +129,7 @@ func (self *mailConfigEvsStore) Versions(ctx context.Context, path string, maxCo
 			versions = append(versions, &mailConfigVersion{
 				Version:         version.Version,
 				SignerSidecarId: version.SignerSidecarId,
+				AuthPosition:    version.AuthPosition,
 				Removed:         version.Removed,
 				Created:         version.Created,
 				Versioning:      version.Versioning,
@@ -396,8 +399,8 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 	alarm := func(version *mailConfigVersion, reason MailConfigAlarmReason) {
 		self.alarm(name.path, &MailConfigAlarm{Reason: reason, SidecarId: version.SignerSidecarId, Version: version.Version, Burner: name.burner})
 	}
-	mayChange := func(signerSidecarId Id, record *mailConfigRecord) bool {
-		return self.authority != nil && self.authority.MayChangeRecord(signerSidecarId, record.mailboxRepoId)
+	mayChange := func(version *mailConfigVersion, record *mailConfigRecord) bool {
+		return self.authority != nil && self.authority.ChangedRecord(version.SignerSidecarId, record.mailboxRepoId, version.AuthPosition)
 	}
 	read := func(version *mailConfigVersion) (*mailConfigRecord, []byte, error) {
 		content, err := self.store.ReadVersion(ctx, name.path, version.Version, max(self.settings.RecordMaxByteCount, 1))
@@ -443,7 +446,7 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 			lifeHonored = false
 			switch {
 			case !honored || record == nil:
-			case !mayChange(version.SignerSidecarId, record):
+			case !mayChange(version, record):
 				alarm(version, MailConfigAlarmSigner)
 			case record.burner != nil:
 				// an owner's removal of a label: burned for good, never reissued (§15.9)
@@ -488,7 +491,7 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 				// a life over a record the lives before it left standing, or one this reader holds from a life evs
 				// no longer shows: only a device that may change that record replaces it, with what a later version
 				// of it could hold, and a label kept forever or burned is never made again
-				replaces := !record.removedForever && mayChange(version.SignerSidecarId, record) &&
+				replaces := !record.removedForever && mayChange(version, record) &&
 					record.mailboxRepoId == next.mailboxRepoId && (record.address != nil) == (next.address != nil)
 				if replaces && record.burner != nil {
 					replaces = record.burner.GetState() != protocol.MailBurnerState_MAIL_BURNER_BURNED
@@ -508,7 +511,7 @@ func (self *MailConfig) replay(ctx context.Context, name *mailConfigName, held *
 			// a change to a life no reader honors
 			continue
 		}
-		if !mayChange(version.SignerSidecarId, record) {
+		if !mayChange(version, record) {
 			alarm(version, MailConfigAlarmSigner)
 			continue
 		}

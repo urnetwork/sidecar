@@ -372,6 +372,8 @@ type harnessAgent struct {
 	lastDisclosureStop string
 	// The model call's refusal the last stop came from, nil for any other stop.
 	lastFailure *InferError
+	// What the last run's error said, for this device alone.
+	lastError string
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -644,7 +646,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent,
-		fileStatement: spec.fileStatement}
+		scheduled: scheduled != nil && program != nil, fileStatement: spec.fileStatement}
 	var name string
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)

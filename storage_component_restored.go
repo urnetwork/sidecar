@@ -138,9 +138,6 @@ func (self *storageComponent) openRestoredInLock(networkId Id, record *StorageSt
 	if err != nil {
 		return err
 	}
-	if self.appHost {
-		service.SetAppOpen(true)
-	}
 	var imported *storageStateRestored
 	if record.StoreRestored.Merge {
 		imported = record.StoreRestored.clone()
@@ -154,6 +151,7 @@ func (self *storageComponent) openRestoredInLock(networkId Id, record *StorageSt
 	if !kept {
 		return closeRestoredService(service, recovery)
 	}
+	self.followApp()
 	self.sidecar.storageJoin().signal(false)
 	return nil
 }

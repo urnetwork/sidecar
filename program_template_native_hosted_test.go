@@ -316,9 +316,38 @@ func (self *testTemplateInstallHost) Covered(ctx context.Context, args *template
 }
 
 // See templateInstallPublishHost.
+func (self *testTemplateInstallHost) Standing(ctx context.Context, args *templateDeliverArgs) (string, error) {
+	return "", ctx.Err()
+}
+
+// See templateInstallPublishHost.
 func (self *testTemplateInstallHost) CoveredReady(ctx context.Context, delivery *ProgramTemplateRunDelivery) error {
 	self.marked++
 	return ctx.Err()
+}
+
+// No file of an install's takes a secret to the host, however far into it the secret stands. One the approved commit
+// already has in that file is there already.
+func TestProgramTemplateInstallKeepsSecrets(t *testing.T) {
+	secrets := testServiceSecrets{[]byte("synthetic-credential")}
+	long := strings.Repeat("a line nobody reads to the end\n", 1000)
+	before := map[string]string{"old.go": long + "synthetic-credential\n", "main.go": "package main\n"}
+	for name, one := range map[string]struct {
+		files map[string]string
+		holds string
+	}{
+		"clean":     {files: map[string]string{"main.go": long, "new.go": "package new\n"}},
+		"new file":  {files: map[string]string{"main.go": long, "new.go": long + "synthetic-credential\n"}, holds: "new.go"},
+		"old file":  {files: map[string]string{"main.go": long + "synthetic-credential\n"}, holds: "main.go"},
+		"committed": {files: map[string]string{"old.go": "first\n" + before["old.go"]}},
+	} {
+		if holds := templateSecretFile(before, one.files, secrets); holds != one.holds {
+			t.Errorf("%s: %q holds a secret, not %q", name, holds, one.holds)
+		}
+	}
+	if holds := templateSecretFile(before, map[string]string{"main.go": "package main\n"}, nil); holds != "main.go" {
+		t.Errorf("with nothing to compare with, %q was held back", holds)
+	}
 }
 
 // What is left of an install once its checkout is closed: a covered one is never asked about, a parked one always is,

@@ -1248,6 +1248,51 @@ func TestMailIngestOwnerBoundRepoKeepsItsShareReaderAReceiptDepositor(t *testing
 	}
 }
 
+// A mail receiver that its member lets read the mailbox too, as the network's indexer enclave (ENC-4, DESIGN-COMPUTE
+// §11.10), goes on depositing mail the owner's device ingests, and its read receipts beside it are left for the record.
+func TestMailIngestTakesTheMailOfAReceiverThatReads(t *testing.T) {
+	fixture := newAclTestFixture()
+	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	other := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	tag := fixture.tag(other)
+	laptop, reader := fixture.invitedDevice(owner), fixture.agent(other, tag)
+	mailboxId, mailbox := fixture.repo(protocol.RepoKind_REPO_KIND_MAILBOX, owner)
+	mailbox.ConsentedSidecarIds = [][]byte{laptop.Bytes()}
+	fixture.rule([]Id{tag}, []*protocol.AclTarget{aclRepoTarget(mailboxId)}, protocol.AclAction_ACL_ACTION_DEPOSIT)
+	if class := mailIngestTestAclAuthority(t, laptop, fixture.state(t)).DepositorClass(mailboxId, reader, nil); class != MailDepositorMail {
+		t.Fatalf("before the share its subject is depositor class %d", class)
+	}
+	mailbox.Shares = []*protocol.AclRepoShareRow{{Subject: reader.Bytes(), Signer: laptop.Bytes(), At: fixture.next()}}
+	state := fixture.state(t)
+	authority := mailIngestTestAclAuthority(t, laptop, state)
+	pin := state.Pin()
+	if class := authority.DepositorClass(mailboxId, reader, pin); class != MailDepositorMailAndReceipts {
+		t.Fatalf("the share's subject is depositor class %d", class)
+	}
+	if outcome := mailSendMayDeposit(state, reader, mailboxId, aclTestNow); outcome != MailSendDelivered {
+		t.Fatalf("the receiver's deposit answers %s", outcome)
+	}
+
+	world := newMailIngestTestWorld(t)
+	world.repoId = mailboxId
+	world.depositAt(reader, []byte("a read receipt batch, which is the record's"), pin)
+	message := testMailIngestMessage("Hello", "body")
+	received := world.depositAt(reader, testMailIngestPlaintext(t, message, testMailIngestTrailer(reader, message)), pin)
+	pass := world.ingest(world.ingestor(func(args *MailIngestArgs) {
+		args.SidecarId = laptop
+		args.Authority = authority
+	}))
+	if pass.Ingested != 1 || pass.Consumed != 1 || pass.Refused != 0 {
+		t.Fatalf("pass %+v", pass)
+	}
+	if world.store.file(MailMessagePath(MailYearMonthOf(testMailIngestReceiveMillis), received.id)) == nil {
+		t.Errorf("no m/ file for the reader's mail among %v", world.store.paths())
+	}
+	if world.repo.standingCount(reader) != 1 || len(world.alarms) != 0 {
+		t.Errorf("standing receipts %d, alarms %v", world.repo.standingCount(reader), world.alarmKinds())
+	}
+}
+
 // On a Team network a group's deposit grant names tag:mail alone (§15.8; QD-102), and QD-1181 leaves its mail indexer,
 // which deposits and does not read, a mail depositor whose deposit the group's writer ingests. The member's other
 // device reads the group and holds no deposit right there: no longer a receipt depositor whose ref ingest skipped, its

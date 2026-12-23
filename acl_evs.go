@@ -114,6 +114,9 @@ const (
 // One EvsAccess answer: the rights, and what gave the strongest of them or why there are none.
 type AclEvsAccess struct {
 	Rights AclEvsRights
+	// The deposit among Rights is §16.8's receipt deposit alone, which a reader of an owner-bound repo has by reading it.
+	// Not so for a mail receiver there, which a rule on the repo or tag:mail's kind default gives a deposit too.
+	ReceiptsOnly bool
 	AclDecision
 }
 
@@ -273,6 +276,8 @@ func aclRepoKindTakesGrants(kind protocol.RepoKind) bool {
 type aclEvsAccumulator struct {
 	rights   AclEvsRights
 	decision AclDecision
+	// A rule on the repo or tag:mail's kind default gives a deposit there, as they do to a mail receiver.
+	receives bool
 }
 
 // The rank of a right set: the strongest right it holds.
@@ -506,7 +511,9 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 	}
 	// the kinds §16.8's receipts go to; a Team scope's own mailcfg, owner-bound by its row, takes no deposit (QD-1107)
 	receiptKind := aclRepoKindOwnerBound(repo.kind)
+	receiptsOnly := false
 	if receiptKind && rights.Has(AclEvsRead) && !rights.Has(AclEvsWrite) {
+		receiptsOnly = !accumulator.receives
 		rights |= AclEvsDeposit
 	}
 	if sidecar.readOnly {
@@ -515,7 +522,7 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 			rights = 0
 		case receiptKind:
 			// r with the receipt deposit, in a repo it reads and never writes
-			rights = AclEvsRead | AclEvsDeposit
+			rights, receiptsOnly = AclEvsRead|AclEvsDeposit, true
 		default:
 			// r alone: no receipt goes here, and no other deposit is its (QD-1183)
 			rights = AclEvsRead
@@ -525,7 +532,7 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoGrant)}
 	}
 	accumulator.decision.Allowed = true
-	return AclEvsAccess{Rights: rights, AclDecision: accumulator.decision}
+	return AclEvsAccess{Rights: rights, ReceiptsOnly: receiptsOnly, AclDecision: accumulator.decision}
 }
 
 // EvsAccess on the network's listeners repo (DESIGN-COMPUTE §26.6), the caller having found the sidecar admitted and not
@@ -707,7 +714,9 @@ func (self *AclState) addRuleRights(accumulator *aclEvsAccumulator, sidecar *acl
 			word &= word - 1
 			rule := &self.rules[w*64+bit]
 			if rule.activeAt(nowMs) {
-				accumulator.add(aclRuleEvsRights(rule)&allowed, aclAllowRule(rule))
+				rights := aclRuleEvsRights(rule) & allowed
+				accumulator.add(rights, aclAllowRule(rule))
+				accumulator.receives = accumulator.receives || rights.Has(AclEvsDeposit)
 			}
 		}
 	}
@@ -724,6 +733,7 @@ func (self *AclState) addMailIndexerRights(accumulator *aclEvsAccumulator, sidec
 	}
 	if kindDefault, known := aclKindDefault(repo.kind); known {
 		accumulator.add(kindDefault.MailIndexers, AclDecision{Reason: AclReasonKindDefault})
+		accumulator.receives = accumulator.receives || kindDefault.MailIndexers.Has(AclEvsDeposit)
 	}
 }
 

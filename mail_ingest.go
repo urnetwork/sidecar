@@ -9,11 +9,11 @@
 //	          CONSUME at the end of its read, and one left standing holds nothing back
 //	class     the depositor is judged at the deposit push's own pin (MailIngestAuthority). Only an owner-bound repo,
 //	          a mailbox, takes read receipts (§11.12; QD-1181): there a reader that does not write deposits §16.8's
-//	          read receipts, which are the record's and are left alone. In a group repo, a general one, deposit or
-//	          write makes a mail depositor even while it reads, so the member's other devices deposit a personal
-//	          network's group mail; a read_only sidecar's deposit is the receipt deposit alone (§7.8's exchange), so
-//	          none of its deposits there is mail. One with no right to deposit there is consumed unrecorded; a pin
-//	          this device does not hold yet leaves the deposit for a later pass, which Run makes after RetryInterval
+//	          read receipts, which are the record's and are left alone, beside the mail of one that receives there. In
+//	          a group repo, a general one, deposit or write makes a mail depositor even while it reads, so the member's
+//	          other devices deposit a personal network's group mail; a read_only sidecar's deposit is the receipt
+//	          deposit alone (§7.8's exchange), so none of its deposits there is mail. One with no right to deposit
+//	          there is consumed unrecorded; a pin this device does not hold yet leaves the deposit for a later pass, which Run makes after RetryInterval
 //	          rather than its hourly resync, since no change of the mailbox comes when this device's state catches up.
 //	          A pin before what this device retains, a lagging depositor's once two bases landed since it read, is
 //	          not judged and counts against no one (QD-1196, as QD-1178 has it for evs statements): the depositor is
@@ -125,6 +125,10 @@ const (
 	// depositor no right there: the deposit stands, counting against no one, and no pass waits for it, since no later
 	// state of this device judges that pin (QD-1196).
 	MailDepositorUnjudged
+	// In an owner-bound repo, such a reader that is a mail receiver there too, as the network's indexer enclave is in a
+	// mailbox its member let it read (DESIGN-COMPUTE §11.10): its deposits are the mail it takes and its read receipts,
+	// so what is no mail is a receipt, left alone.
+	MailDepositorMailAndReceipts
 )
 
 // What ingest asks of §8's verified state. Implementations are safe for concurrent use.
@@ -179,7 +183,8 @@ func (self *MailIngestAclAuthority) Ingests(repoId Id, sidecarId Id) bool {
 }
 
 // The depositor's rights at the pin. In an owner-bound repo read without write is a receipt depositor (§11.12), the
-// one kind the read-receipt gate deposits into (evs_receipt_gate.go); in any other, a group repo among them, deposit
+// one kind the read-receipt gate deposits into (evs_receipt_gate.go), and a mail depositor too where it is a mail
+// receiver (AclEvsAccess.ReceiptsOnly); in any other, a group repo among them, deposit
 // or write is a mail depositor even while it reads (QD-1181), but a read_only sidecar, whose deposit is §16.8's
 // receipt deposit alone (§7.8's exchange), deposits no mail there.
 //
@@ -216,12 +221,15 @@ func (self *MailIngestAclAuthority) DepositorClass(repoId Id, depositorId Id, pi
 	if state == nil {
 		return MailDepositorUnknown
 	}
-	rights := state.EvsAccess(AclSidecarSubject(depositorId), repoId, AclTokenAudienceEvs, clockOrReal(self.Clock).Now()).Rights
+	access := state.EvsAccess(AclSidecarSubject(depositorId), repoId, AclTokenAudienceEvs, clockOrReal(self.Clock).Now())
+	rights := access.Rights
 	ownerBound := aclRepoKindOwnerBound(state.Repo(repoId).GetKind())
 	depositor := state.sidecarState(depositorId)
 	switch {
-	case ownerBound && rights.Has(AclEvsRead) && !rights.Has(AclEvsWrite):
+	case access.ReceiptsOnly:
 		return MailDepositorReceipts
+	case ownerBound && rights.Has(AclEvsRead) && !rights.Has(AclEvsWrite):
+		return MailDepositorMailAndReceipts
 	case !ownerBound && depositor != nil && depositor.readOnly:
 		// its deposit right is for receipts, which no repo but an owner-bound one takes: its row's, whatever the pin
 		return MailDepositorNone
@@ -941,8 +949,9 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 		pass.Refused += 1
 		return nil, mailDepositSettled, nil
 	}
-	switch self.authority.DepositorClass(self.repoId, depositorId, deposit.AuthPin) {
-	case MailDepositorMail:
+	class := self.authority.DepositorClass(self.repoId, depositorId, deposit.AuthPin)
+	switch class {
+	case MailDepositorMail, MailDepositorMailAndReceipts:
 	case MailDepositorNone:
 		alarm.raise(MailIngestAlarmDepositor, depositorId, messageId)
 		pass.Refused += 1
@@ -965,6 +974,10 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	}
 	if err != nil && !errors.Is(err, ErrMailDepositInvalid) {
 		return nil, mailDepositStands, err
+	}
+	if err != nil && class == MailDepositorMailAndReceipts {
+		// a read receipt of its own, which is the record's
+		return nil, mailDepositStands, nil
 	}
 	if err != nil {
 		alarm.raise(MailIngestAlarmBadDeposit, depositorId, messageId)
