@@ -3117,7 +3117,8 @@ A Harness run is a run in the sidecar product's record, recorded natively rather
 **Holding a session (QD-1759).** One harness at a time runs the agent. Others may join to watch and add prompts. A claim is a sealed record in the session’s own repo. The harness renews its lease while it holds the session. The lease ends shortly after renewals stop. On Community the run goes on while the device that holds the store can’t be reached, and ends once that device answers only if another harness has taken the session meanwhile. The harness settings contain the lease duration and set its default. Any device with access can see who holds it. A competing claim is refused and the refusal names the holder. Add `claimed_by` only after the lease is implemented. A claim changes no existing rule about which device may resume the original run.
 
 ```text
-transport  the bundled SSH (§12) to the enclave's overlay address, exec "ur harness rpc --session <id>|--new";
+transport  the bundled SSH (§12) to the enclave's overlay address, exec "ur harness rpc --session <id>" for one open
+           session, or "ur harness rpc --manage", over which the person also starts a new agent (QD-2088);
            the remote side speaks Pi 1.5.0's RPC protocol on the channel: JSON lines,
            commands on stdin with an id, responses with that id, and events, on stdout
 commands   prompt, steer, follow_up, abort, get_state, set_model, compact, get_messages, get_tree, switch_session,
@@ -5871,8 +5872,8 @@ By inference, this is about one person's full time from M12 and one and a half f
 
 | Command | Does |
 |---|---|
-| `ur harness [--agent <name>] [--model <name>] [--task <type>] [--enclave <name>] [--json]` | a Harness in the terminal, or attached to an enclave's (§7.11); `--model` takes a model or a combination id, a worker with its mentor or fallback (§40.7), and `--task` the run's task type, else the console's For row, which starts on the type last chosen on this device (§40.6) |
-| `ur harness rpc [--session <id>\|--new]` | Pi's RPC on stdio for one session, an open one by its id or, with `--new` or neither, a new one; on this device only for what its person types at the terminal; what attach runs over SSH (§7.10) |
+| `ur harness [--agent <name>] [--model <name>] [--task <type>] [--enclave <name>] [--json]` | a Harness in the terminal, or attached to an enclave's (§7.11), where `--agent` names the open agent, or the one to start on `--model` where none is open by that name; `--model` takes a model or a combination id, a worker with its mentor or fallback (§40.7), and `--task` the run's task type, else the console's For row, which starts on the type last chosen on this device (§40.6) |
+| `ur harness rpc [--session <id>\|--new]` | Pi's RPC on stdio for one session, an open one by its id or, with `--new` or neither, a new one; on this device only for what its person types at the terminal; `--session` is also what attach runs over SSH for one session (§7.10) |
 | `ur harness rpc --manage` | the whole Harness on stdio: Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, and `ur_list_agents`, `ur_launch_agent`, `ur_subscribe`, `ui_response`, `ur_deadline`, `ur_questions`, `ur_answer_question` and `ur_continue`; what management runs over SSH, which the enclave's SSH server joins to the Harness outside the agents' container (§7.10) |
 | `ur harness ls [--enclave <name>] [--live] [--json]` | the person's Harnesses, this device's and each enclave's, with each agent's model, state and newest summary (`harness_list`, §7.10); summaries printed as `ur agents` prints prose (DESIGN §16.11) |
 | `ur harness request --device=<device> [--for=<duration> \| --status]` | asks another member to let this person manage the agents on that device, or says where the request stands and, once granted, lists its agents by id and state (§7.10); read from /dev/tty and refused to a caller with a harness process among its ancestors; exits 1 until it is granted |
