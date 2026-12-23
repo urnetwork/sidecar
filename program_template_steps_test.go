@@ -631,6 +631,8 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 	} {
 		run, work := newTemplateTestSteps("dead-code", "Go", base, "deadcode")
 		run.commit = commit
+		run.checks = append(run.checks, ProgramTemplateCheck{Language: "Go", Tool: "Go", Version: "1", Seconds: 3, Command: []string{"go", "test"}, Reader: "test2json", Whole: true})
+		run.pins["Go@1"], run.suites = sha256.Sum256([]byte("Go")), map[string]bool{"Go/Go": true}
 		if row.objects {
 			run.objects = repository.history().read
 		}
@@ -639,7 +641,12 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 			digest := sha256.Sum256([]byte("func " + name + "() {}"))
 			run.answers = append(run.answers, templateAnsweredFinding{templateAskedFinding: templateAskedFinding{Rule: "deadcode", File: "cart/cart.go", Line: 1, Digest: digest[:]}, Thread: NewId(), Owner: item.question("deadcode")})
 		}
-		work.check = func(tree map[string]string, check ProgramTemplateCheck) string { return finder(tree) }
+		work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
+			if check.Whole {
+				return templateSuiteOutput("TestCart")
+			}
+			return finder(tree)
+		}
 		work.fix = func(request ProgramTemplateFixRequest) map[string]string {
 			tree := maps.Clone(base)
 			tree["cart/cart.go"] = drop(tree["cart/cart.go"], row.drops...)
@@ -747,7 +754,7 @@ func TestProgramTemplateScoreRatchet(t *testing.T) {
 			}
 			items = append(items, fmt.Sprintf(`{"line":%d,"column":1,"type":"ARITHMETIC_BASE","status":"%s"}`, i+1, status))
 		}
-		return `{"files":[{"file_name":"queue.go","mutations":[` + strings.Join(items, ",") + `]}]}`
+		return fmt.Sprintf(`{"files":[{"file_name":"queue.go","mutations":[%s]}],"mutants_total":%d}`, strings.Join(items, ","), len(items))
 	}
 	proof := ProgramTemplateMutantTest{Test: "a/TestLimit", Built: true, Passes: [5]bool{true, true, true, true, true}, FailedOnMutant: true, Asserts: true}
 	for _, row := range []struct {
