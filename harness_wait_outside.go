@@ -93,14 +93,15 @@ func waitForWork[T any](ctx context.Context, clock Clock, w *HarnessWait, work f
 	case !returned:
 		return answer, fmt.Errorf("%w: its work never returned", ErrHarnessWaitInvalid)
 	case workErr != nil && errors.Is(err, ErrHarnessWaitDeadline):
-		return answer, &harnessCutWork{work: workErr}
+		return answer, &harnessCutWork{work: workErr, wait: err}
 	}
 	return answer, workErr
 }
 
-// The error of work its wait's deadline ended: said as work says it, and ErrHarnessWaitDeadline besides.
+// The error of work its wait's deadline or its run's limit ended: said as work says it, and the wait's own besides.
 type harnessCutWork struct {
 	work error
+	wait error
 }
 
 // What work said.
@@ -110,7 +111,13 @@ func (self *harnessCutWork) Error() string {
 
 // Both errors.
 func (self *harnessCutWork) Unwrap() []error {
-	return []error{self.work, ErrHarnessWaitDeadline}
+	return []error{self.work, self.wait}
+}
+
+// Whether err is of a wait that ran to its own deadline, so what it waited on never answered in its time. The run's limit
+// can end a wait far sooner, which is no failing of what it waited on.
+func harnessWaitUnanswered(err error) bool {
+	return errors.Is(err, ErrHarnessWaitDeadline) && !errors.Is(err, errHarnessWaitRunLimit)
 }
 
 // HoldWait answers the record of a wait nothing sits in, begun at started and checked against its row as Wait checks

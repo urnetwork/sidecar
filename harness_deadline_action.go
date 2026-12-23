@@ -343,7 +343,7 @@ func (self *harnessAgent) waitLimit(ctx context.Context, wait *HarnessWait, inte
 	first := reading.FirstReady.IsZero() && (self.spec == nil || !self.spec.laterStep)
 	fired := make(chan struct{})
 	return fired, self.watchRunLimit(first, func() {
-		interrupt(ErrHarnessWaitDeadline)
+		interrupt(errHarnessWaitRunLimit)
 		close(fired)
 	})
 }

@@ -859,13 +859,14 @@ func (self *ServiceEgressSession) resolve(ctx context.Context, dial ServiceEgres
 		return dial.Resolve(ctx, host)
 	})
 	if err != nil {
-		unanswered := func() bool { return errors.Is(err, ErrHarnessWaitDeadline) }
+		cut := func() bool { return errors.Is(err, ErrHarnessWaitDeadline) }
 		if self.mode == AclComputeEgressAuto {
 			if errors.Is(err, ErrServiceEgressExitGone) {
 				clientId, _ := dial.Exit()
 				return nil, &serviceEgressFailure{clientId: clientId, reason: ServiceExitReasonGone}
 			}
-			if unanswered() && ctx.Err() == nil {
+			// a run at its limit gave the exit no time, so its next call keeps it
+			if harnessWaitUnanswered(err) && ctx.Err() == nil {
 				clientId, _ := dial.Exit()
 				return nil, &serviceEgressFailure{clientId: clientId, reason: ServiceExitReasonUnanswered}
 			}
@@ -873,7 +874,7 @@ func (self *ServiceEgressSession) resolve(ctx context.Context, dial ServiceEgres
 		if errors.Is(err, ErrServiceEgressAddressRefused) {
 			return nil, serviceRefusal(ServiceCodeAddressRefused, err, "the egress refused the service's address")
 		}
-		if unanswered() && ctx.Err() == nil {
+		if cut() && ctx.Err() == nil {
 			return nil, serviceRefusal(ServiceCodeTimeout, err, "the egress did not answer")
 		}
 		return nil, serviceRefusal(ServiceCodeUnreachable, err, "the service's name did not resolve through the egress")
@@ -972,19 +973,19 @@ func (self *ServiceEgressSession) open(ctx context.Context, args *ServiceEgressD
 	if err == nil {
 		return dial, nil
 	}
-	unanswered := func() bool { return errors.Is(err, ErrHarnessWaitDeadline) }
+	cut := func() bool { return errors.Is(err, ErrHarnessWaitDeadline) }
 	if self.mode == AclComputeEgressAuto && args.ClientId != nil {
 		if errors.Is(err, ErrServiceEgressExitGone) {
 			return nil, &serviceEgressFailure{clientId: *args.ClientId, reason: ServiceExitReasonGone}
 		}
-		if unanswered() && ctx.Err() == nil {
+		if harnessWaitUnanswered(err) && ctx.Err() == nil {
 			return nil, &serviceEgressFailure{clientId: *args.ClientId, reason: ServiceExitReasonUnanswered}
 		}
 	}
 	if errors.Is(err, ErrServiceEgressUnavailable) {
 		return nil, serviceRefusal(ServiceCodeUnreachable, err, "no egress on this device for %s", args.Egress)
 	}
-	if unanswered() && ctx.Err() == nil {
+	if cut() && ctx.Err() == nil {
 		return nil, serviceRefusal(ServiceCodeTimeout, err, "the egress did not answer")
 	}
 	return nil, serviceRefusal(ServiceCodeUnreachable, err, "the egress opened no window")
