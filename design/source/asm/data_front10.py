@@ -191,8 +191,8 @@ INDEX = list(_P9['INDEX']) + [
      "room under a 30 MiB ceiling, about 4,300 devices; a larger network keeps its last verified state there and "
      "alarms, and no wait for a compile makes it pending."),
     (217, "Key origin storage",
-     "The key origin keeps one IndexedDB database per network, `urnetwork-sidecar-v1-<network_id>`, each its own "
-     "instance and root key, so the per-network Web Lock covers everything a Worker writes."),
+     "The key origin keeps one IndexedDB database per person of a network (per network until 2026-12-23), each its "
+     "own instance and root key, so that person's Web Lock covers everything a Worker writes."),
     (218, "Bridge approvals",
      "`BridgeApproval.template_action` carries a multi-use decision's template beside each use's action, so readers "
      "check the use against it and one decision files up to its uses bridge rules."),
@@ -1425,7 +1425,7 @@ DECISIONS_INTRO = DECISIONS_INTRO.replace(
     "path (207), the sealed abuse mailboxes (208), head readers' read records (209), the primary's physical "
     "copies (210), the key origin served direct (211), the compromise rebind's procedure (212), no apt or yum "
     "repository in v1 (213), the witness call outside the planes (214), forwarding's iOS executable budget and "
-    "compile cap (215, 216), the key origin's per-network databases (217), multi-use bridge approvals (218), the key "
+    "compile cap (215, 216), the key origin's databases (217), multi-use bridge approvals (218), the key "
     "origin's sign-in hand-off (219), requested grants' sealed detail (220), promoted key-origin builds (221), "
     "wintun.dll left unbundled (222), the ur.io/recurd page (223), C16's latch (224), the store's DELETE that "
     "names its object (225) and its whole LIST (226), a fold's source deletes (227), a map's source below the "
