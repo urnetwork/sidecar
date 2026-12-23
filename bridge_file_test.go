@@ -1337,6 +1337,36 @@ func TestBridgeSetEgressFilesUnderTheGate(t *testing.T) {
 	}
 }
 
+// A change's use speaks for the same change asked again only while its egress stands: none asked after auto took its
+// place, or an exit asked after another, is a new change, or the gate would answer done from the first one's outcome
+// and leave the subject as open as it is.
+func TestBridgeEgressUseEndsWithItsMode(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	ctx := context.Background()
+	exits := func(require bool, exitIds ...Id) *BridgeEgressRequest {
+		return &BridgeEgressRequest{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: exitIds, RequireDefaultEgress: require}
+	}
+	requests := []*BridgeEgressRequest{
+		{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
+		{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO},
+		exits(false, world.laptop.sidecarId),
+		exits(true, world.laptop.sidecarId),
+		exits(false, world.net.owner.sidecarId),
+		{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: testConfigId("exit tag")},
+	}
+	for i, request := range requests {
+		if _, err := world.filer.SetEgress(ctx, world.confirmed(), request); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		for j, other := range requests {
+			effect := &bridgeEgressEffect{filer: world.filer, origin: world.confirmed(), request: other}
+			if ended := effect.Ended(ctx, nil, time.Time{}); ended != (i != j) {
+				t.Errorf("with request %d in force, request %d has ended: %t", i, j, ended)
+			}
+		}
+	}
+}
+
 // An egress change runs once per effect key. An answer lost after its statement applied reads uncertain, the retry
 // finds the statement by the bytes its marker keeps and posts nothing, and Lookup answers done; a post that never
 // applied leaves Lookup uncertain, and the retry posts the same bytes, which land once; bytes refused at that retry,

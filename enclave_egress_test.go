@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -389,6 +390,10 @@ func TestEnclaveEgressDirectKind20(t *testing.T) {
 	if outcome, err := lookup(context.Background(), action.Canonical, keyBytes[:]); err != nil || outcome.State != ApprovalOutcomeDone {
 		t.Errorf("the lookup of the key: %+v, %v", outcome, err)
 	}
+	standing := action.Effect.(SidecarEndedEffect)
+	if standing.Ended(context.Background(), []byte(hex.EncodeToString(keyBytes[:])), time.Time{}) {
+		t.Error("the direct in force has ended")
+	}
 	otherKey := sha256.Sum256([]byte("another use"))
 	if outcome, err := lookup(context.Background(), action.Canonical, otherKey[:]); err != nil || outcome.State != ApprovalOutcomeUncertain {
 		t.Errorf("the lookup of another key: %+v, %v", outcome, err)
@@ -410,6 +415,10 @@ func TestEnclaveEgressDirectKind20(t *testing.T) {
 	}
 	if world.file.Egress != string(EnclaveEgressNone) || world.file.EgressOffEffectKey != "" {
 		t.Errorf("the file after a move off direct: %+v", world.file)
+	}
+	// direct asked again is a new act, so the first one's approval does not answer for it
+	if !standing.Ended(context.Background(), []byte(hex.EncodeToString(keyBytes[:])), time.Time{}) {
+		t.Error("a direct its sponsor moved off still stands")
 	}
 	if len(world.filed) != 1 || world.filed[0].Subject != EnclaveIdTagAtom(enclaveId) || world.filed[0].Mode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE {
 		t.Errorf("the filing: %+v", world.filed)
