@@ -286,6 +286,18 @@ func (self *FakeAws) Calls() []*FakeAwsCall {
 	return calls
 }
 
+// The secret key and the token of every session the fake issued, for a check that none reached a place it must not.
+func (self *FakeAws) IssuedSecrets() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	secrets := []string{}
+	for _, session := range self.sessions {
+		secrets = append(secrets, session.secretAccessKey, session.sessionToken)
+	}
+	slices.Sort(secrets)
+	return secrets
+}
+
 // A fresh id of byteCount random bytes in hex.
 func fakeAwsHex(byteCount int) string {
 	random := make([]byte, byteCount)
