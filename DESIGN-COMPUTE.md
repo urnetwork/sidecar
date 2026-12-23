@@ -18865,7 +18865,7 @@ The page previews repositories on evs alone, since it holds no connection's toke
 
 **What a first run says.** Its end holds one line in the schedule's record, as any run's does: what it installed, or the reason it stopped in the product's own words, "Biome 2.6.10: checksum doesn't match the lockfile". An install at a terminal or in the app ends with that line.
 
-**A run.** The scheduler's claim is the authority; the provider opens the checkout at the default branch's head, runs the checks and keeps the finished tree on the runner by its schedule. Where evidence can't be collected here, the run says so and delivers nothing: a finished CI run on the repository's host, a mutant's replay, and a property's counterexample. So the fixes of Guardrails, of the dead-code sweep and of a fuzz crash that reproduces finish here, and the eval suite has its own way (41.19). The fixes of the mutation tests, the properties and the CI gate stop with "This template's fixes need evidence that the agents' enclave can't collect yet, so nothing was finished."; what their checks find is recorded and shown all the same.
+**A run.** The scheduler's claim is the authority; the provider opens the checkout at the default branch's head, runs the checks and keeps the finished tree on the runner by its schedule. Where evidence can't be collected here, the run says so and delivers nothing: a finished CI run on the repository's host, a mutant's replay, and a property's counterexample. So the fixes of Guardrails, of the dead-code sweep and of a fuzz crash that reproduces finish here, and the eval suite has its own way (41.19). The fixes of the mutation tests, the properties and the CI gate stop with "This template's fixes need evidence that the agents' enclave can't collect yet, so nothing was finished."; what their checks find is recorded and shown all the same. The tools' own fixes (41.8, `fix`) aren't a step of the run yet: the run's agent gets each finding with the tool's message and may run the tool's fix command itself, under the same guard and checks.
 
 **Limits.** Each is a field of `ProgramSettings` whose name starts with `Template`: a tool's time, expanded size and entries, the store's size, a tree's files and bytes, the history read back, an answer of a git host's and its objects, the branches kept for one, the time to stop, an install's time and tries.
 
@@ -19951,10 +19951,10 @@ later      the request, in the person's approvals, is all that a proposal is mad
            the host doesn't have yet, the push and the draft each read at the host first. So a yes given while the
            device was off, a crash or a lost connection between the two delivers once. Where the host or the store is
            out of reach the pause between two looks at that one doubles, up to `PullRetryMaxWait` (1 h)
-proof      the device proves the import, still that version and installed, right before each thing it does: the yes
-           it spends, the push, the draft, and the row it files. Each proof looks at one state of the person's
-           record and reads each of its logs from the store once. Between them, as while it reads the host, it asks
-           only what it holds itself, so a delivery over a slow line takes a handful of reads of the store
+proof      the device proves the import, still that version and installed, as it takes the approved work up and right
+           before each thing it does: the yes it spends, the push, the draft, and the row it files. Each proof looks
+           at one state of the person's record and reads each of its logs from the store once. Between them, as while
+           it reads the host, it asks only what it holds itself, so a delivery over a slow line stays quick
 push       one ref, created only where the host has none of that name; no force, no delete; sent once. A lost answer
            is read back from the host, never sent again
 draft      through a host whose API has GitHub's form, the one with a draft flag this version reads; another host

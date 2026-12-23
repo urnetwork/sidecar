@@ -345,19 +345,21 @@ func TestProgramImportPullDelivers(t *testing.T) {
 	}
 }
 
-// A delivery proves its import by the person's record, which it reads from the store, so it looks once right before each
-// thing it does and never else: the yes it spends, the push, the draft and the branch's row. Each look reads each log
-// once, and none reads through another's. An import that moves under a delivery stops it at its next act.
+// A delivery proves its import by the person's record, which it reads from the store, so it looks once as it takes the
+// approved work up and once right before each thing it does: the yes it spends, the push, the draft and the branch's row.
+// Each look reads each log once, and none reads through another's. An import that moves under a delivery stops it at its
+// next act.
 func TestProgramImportPullLooksBeforeEachAct(t *testing.T) {
-	whole := []string{"look", "read", "look", "push", "read", "look", "draft", "read", "look"}
+	whole := []string{"look", "read", "look", "read", "look", "push", "read", "look", "draft", "read", "look"}
 	for name, each := range map[string]struct {
 		moves  int
 		pushes int
 		sends  int
 	}{
-		"delivered":            {pushes: 1, sends: 1},
-		"moved before a push":  {moves: 2},
-		"moved before a draft": {moves: 5, pushes: 1},
+		"delivered":                     {pushes: 1, sends: 1},
+		"moved before the yes is spent": {moves: 2},
+		"moved before the push":         {moves: 4},
+		"moved before the draft":        {moves: 7, pushes: 1},
 	} {
 		func() {
 			defer nameTestCase(t, name)()
