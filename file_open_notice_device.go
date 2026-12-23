@@ -155,6 +155,13 @@ func fileDeviceNotice(read *protocol.FileLink, saves []*fileDeviceSave, versions
 	return nil, nil
 }
 
+// The vault that says what the person saved, on their own device and in
+// their agents' enclave alike. An enclave reads it and saves nothing there
+// as the person: fileRecorder refuses it.
+func (self *SidecarRecord) fileSavesVault() (Id, bool) {
+	return recordThreadVault(self.writer.auth(), self.writer.sidecarId)
+}
+
 // Files a notice for each repo file this agent has read that the person
 // saved elsewhere since. An agent that has read none asks nothing of the
 // vault. A vault out of reach answers with what this device holds of it.
@@ -166,11 +173,19 @@ func (self *harnessAgent) takeDeviceSaves(ctx context.Context, settings *FileEdi
 	}
 	owner := network.sidecar
 	identity := owner.Identity()
-	record, redactor, vault, err := owner.fileRecorder()
+	record, err := owner.Record()
 	if err != nil || identity == nil {
 		return
 	}
-	reader := record.Reader()
+	vault, ok := record.fileSavesVault()
+	if !ok {
+		return
+	}
+	spool, err := owner.Spool()
+	if err != nil || spool.Redactor() == nil {
+		return
+	}
+	reader, redactor := record.Reader(), spool.Redactor()
 	from, waiting := func() (int, []*fileDeviceSave) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
