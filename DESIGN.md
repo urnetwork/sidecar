@@ -4778,8 +4778,10 @@ type SidecarEvent struct { // AddEventCallback, `ur status`, the sdk listener (�
 	VerifiedSince time.Time      // evs_gap: the time of the newest re-pin past §11.9's budget, which the pin
 	                             // record holds; EvsRepo.VerifiedSince(refId) answers it later, zero when
 	                             // nothing was skipped
-	RecordAlarm SidecarRecordAlarm // record_alarm, a closed set of 14: chain_gap, chain_fork, bad_entry (RECORD.md
+	RecordAlarm SidecarRecordAlarm // record_alarm, a closed set of 15: chain_gap, chain_fork, bad_entry (RECORD.md
 	                             // section 5.4's steps 1-4, section 5.5's steps 1-3, 5 and 6), depositor_kind,
+	                             // deposit_unjudged (a depositor's deposits stand, nothing lost, their pin before
+	                             // what this device retains; RECORD.md section 5.4's step 3),
 	                             // early_removal (a BASE or ERASE taking an entry before keep_days, or a class 7
 	                             // entry), path_rule, parked_writer, over_cap, over_limit (§16.11's limits row),
 	                             // id_reuse, bad_erasure (an ERASE, CUT or CLOSURE from another signer, or an

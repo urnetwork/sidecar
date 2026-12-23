@@ -204,23 +204,26 @@ func (self *fakeRecordAuthView) AtPosition(version uint64) (sidecar.RecordAuthVi
 }
 
 // The first position after after, up to this one, at which the sidecar neither writes nor deposits repo while it did
-// at after.
-func (self *fakeRecordAuthView) RightEnded(repoId sidecar.Id, sidecarId sidecar.Id, after uint64) (int64, bool) {
+// at after. No answer where a position after after is not retained.
+func (self *fakeRecordAuthView) RightEnded(repoId sidecar.Id, sidecarId sidecar.Id, after uint64) (int64, bool, error) {
 	self.auth.stateLock.Lock()
 	defer self.auth.stateLock.Unlock()
 	holds := func(view *fakeRecordAuthView) bool {
 		return view.Writes(repoId, sidecarId) || view.Deposits(repoId, sidecarId)
 	}
+	if after < self.pin.GetVersion() && after+1 < self.auth.retainedFrom {
+		return 0, false, sidecar.ErrRecordAuthNotRetained
+	}
 	if after == 0 || self.pin.GetVersion() < after || !holds(self.auth.views[after-1]) {
-		return 0, false
+		return 0, false, nil
 	}
 	for version := after + 1; version <= self.pin.GetVersion(); version += 1 {
 		view := self.auth.views[version-1]
 		if !holds(view) {
-			return view.fixture.TimeMillis, true
+			return view.fixture.TimeMillis, true, nil
 		}
 	}
-	return 0, false
+	return 0, false, nil
 }
 
 func (self *fakeRecordAuthView) IdentityKey(sidecarId sidecar.Id) []byte {
