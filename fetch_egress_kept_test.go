@@ -147,7 +147,14 @@ func TestEgressKeptWindowOpensOnce(t *testing.T) {
 	close(world.links.held)
 	other := testKeptSession(t, egress, sidecar.NewId())
 	defer other.Close()
-	if opened := world.links.openedLinks(); len(opened) != 1 {
+	// a window that opened as they left closed before the next took its place
+	opened := world.links.openedLinks()
+	for index, link := range opened {
+		if last := index == len(opened)-1; link.isClosed() == last {
+			t.Errorf("window %d of %d: closed %t", index, len(opened), link.isClosed())
+		}
+	}
+	if len(opened) == 0 || 2 < len(opened) {
 		t.Errorf("%d windows opened", len(opened))
 	}
 }
@@ -385,6 +392,51 @@ func TestEgressWindowWaits(t *testing.T) {
 	first.Close()
 	if err := <-answered; err != nil {
 		t.Fatalf("once a window closed: %v", err)
+	}
+}
+
+// A model call shares no kept window and closes none (§53.7): with every window of its kind in use it waits for a model
+// call to end, while a run's unused window stays kept, and past half its time it is refused.
+func TestEgressModelCallLeavesKeptWindows(t *testing.T) {
+	world := newTestEgressWorld(t)
+	egress := world.egress(func(settings *sidecar.FetchSettings) {
+		settings.EgressWindowMaxCount, settings.EgressModelWindowMaxCount = 1, 1
+	}, nil)
+	run := sidecar.NewId()
+	testKeptSession(t, egress, run).Close()
+	modelArgs := &sidecar.SidecarEgressSessionArgs{Keep: &run, Model: true}
+	model, err := egress.Session(t.Context(), modelArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ask := func() chan error {
+		answered := make(chan error, 1)
+		go func() {
+			session, err := egress.Session(t.Context(), modelArgs)
+			if err == nil {
+				session.Close()
+			}
+			answered <- err
+		}()
+		sidecar.AwaitEgressModelWindowsForTest(t, egress, 1)
+		return answered
+	}
+	answered := ask()
+	world.clock.Advance(egress.Settings().EgressWindowOpenTimeout / 2)
+	if err := <-answered; sidecar.SidecarEgressCodeOf(err) != sidecar.SidecarEgressCodeBusy {
+		t.Fatalf("a model call past its time to wait: %v", err)
+	}
+	answered = ask()
+	if opened := world.links.openedLinks(); len(opened) != 2 || opened[0].isClosed() || opened[1].isClosed() {
+		t.Fatalf("%d windows opened, the run's kept beside the model call's", len(opened))
+	}
+	model.Close()
+	if err := <-answered; err != nil {
+		t.Fatalf("a model call once another ended: %v", err)
+	}
+	testKeptSession(t, egress, run).Close()
+	if opened := world.links.openedLinks(); len(opened) != 3 || opened[0].isClosed() || !opened[1].isClosed() || !opened[2].isClosed() {
+		t.Fatalf("%d windows opened: the run's is kept through every model call, and a model call's ends with it", len(opened))
 	}
 }
 

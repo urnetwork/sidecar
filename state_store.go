@@ -98,6 +98,15 @@ func (self *sealedStore) openKeychain() (*keychain, error) {
 	return self.instance.keychainFor(*self.networkId)
 }
 
+// Why the store's files cannot be read now, without reading one: ErrSidecarStoreLocked while the keychain is locked.
+func (self *sealedStore) requireOpen() error {
+	keychain, err := self.openKeychain()
+	if err != nil {
+		return err
+	}
+	return keychain.requireOpen()
+}
+
 // The keychain and path a file call works on.
 func (self *sealedStore) resolve(name string) (*keychain, string, error) {
 	if self.class == "" {

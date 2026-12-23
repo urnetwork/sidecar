@@ -217,8 +217,11 @@ func TestRefreshOnceForManyRefused(t *testing.T) {
 	desktop := connect.world.Device(nil)
 	ctx := testConnectContext(t)
 	args := &sidecar.ConnectionTokenArgs{RepoId: connect.connectGoogle(desktop, "personal").Entry.RepoId}
+	// minted for a call that is done with it, and held for the ten
+	if _, err := desktop.Client.Token(ctx, args); err != nil {
+		t.Fatal(err)
+	}
 	refused := []*sidecar.ConnectionAccess{}
-	// the first call's token is fresh, minted for it, and the others hold it
 	for range 10 {
 		access, err := desktop.Client.Token(ctx, args)
 		if err != nil {
@@ -226,8 +229,10 @@ func TestRefreshOnceForManyRefused(t *testing.T) {
 		}
 		refused = append(refused, access)
 	}
-	if !refused[0].Fresh || refused[9].Fresh || !bytes.Equal(refused[0].AccessToken(), refused[9].AccessToken()) {
-		t.Fatal("the ten calls do not hold the first one's token")
+	for _, access := range refused {
+		if access.Fresh || !bytes.Equal(access.AccessToken(), refused[0].AccessToken()) {
+			t.Fatal("the ten calls do not share the held token")
+		}
 	}
 	refreshes := testConnectRefreshCount(connect.google)
 	type unauthorizedCall struct {

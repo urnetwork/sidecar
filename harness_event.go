@@ -653,11 +653,29 @@ func NewHarnessAutoRetryEndEvent(success bool, attempt int, finalError string) *
 type harnessEventStamper struct {
 	stateLock sync.Mutex
 	agentSeqs map[Id]uint64
+	// each held across one emission of its agent, and no other lock with it: no agent waits for another's (§53.3)
+	agentEmitLocks map[Id]*sync.Mutex
 }
 
 // A stamper with every agent at seq 0.
 func newHarnessEventStamper() *harnessEventStamper {
-	return &harnessEventStamper{agentSeqs: map[Id]uint64{}}
+	return &harnessEventStamper{agentSeqs: map[Id]uint64{}, agentEmitLocks: map[Id]*sync.Mutex{}}
+}
+
+// Holds the agent's emissions, so its events are told in the order they are stamped, until unlock.
+func (self *harnessEventStamper) lockAgent(agentId Id) (unlock func()) {
+	emitLock := func() *sync.Mutex {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		emitLock, ok := self.agentEmitLocks[agentId]
+		if !ok {
+			emitLock = &sync.Mutex{}
+			self.agentEmitLocks[agentId] = emitLock
+		}
+		return emitLock
+	}()
+	emitLock.Lock()
+	return emitLock.Unlock
 }
 
 // Stamps event as agentId's next, refusing a malformed event and a type no file registered (the event is then left

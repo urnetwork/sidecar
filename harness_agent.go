@@ -232,6 +232,7 @@ type harnessAgent struct {
 	running          bool
 	closed           bool
 	closeWorkDone    chan struct{}
+	runForgotten     bool // the closed run's memory was freed (harness_run_forget.go)
 	idle             chan struct{}
 	cancelRun        context.CancelFunc
 	steering         []*harnessQueued
@@ -527,6 +528,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	published := false
 	defer func() {
 		if !published {
+			self.forgetRun(runId)
 			lease.release()
 		}
 	}()
@@ -895,7 +897,7 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 			node.scheduleId = &schedule.schedule
 		}
 	}
-	if err := self.harness.journal.Journal(ctx, node); err != nil {
+	if err := self.appendNode(ctx, node); err != nil {
 		return fmt.Errorf("the context did not journal, so nothing is sent: %w", err)
 	}
 	return nil
@@ -1374,6 +1376,8 @@ func (self *harnessAgent) closeAgent() bool {
 	if self.lease.live() {
 		self.harness.openRunClosed(self)
 	}
+	// before the lease, so a reopen elsewhere in this process never meets it half freed
+	self.forgetRun()
 	self.lease.release()
 	return true
 }
