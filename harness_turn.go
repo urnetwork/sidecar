@@ -622,7 +622,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			if end := self.deadlineBoundary(ctx); end != nil {
 				return end
 			}
-			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion)
+			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion, self.programQuestionTimeout)
 			var meter *HarnessTurnMeter
 			response := harnessResponseUsageOf(message)
 			self.lastResponse, self.lastTurn = response, turnCount

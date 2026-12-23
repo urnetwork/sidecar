@@ -11256,6 +11256,7 @@ type Program struct {
 	Steps       []ProgramStep  // the plan's graph, so a re-run fans out the same way (§34.8)
 	Deadline    time.Duration  // each run's, from its start; zero: its schedule's window, else none of its own (§35.12)
 	ItemDeadline time.Duration // an open-ended program's: each item's, from its arrival (§35.12)
+	QuestionTimeout time.Duration // how long a question of its attended runs waits before the recommended choice stands (§33.5); zero: until answered
 	Trusted     bool           // false for an import, and for a derived program a tainted run wrote, until the person trusts it
 	Favorite    bool
 	Goal        string           // what it is for, at most 1,000 characters; its agents read it first (§41.9)
@@ -11377,7 +11378,7 @@ Import the manifest’s agents and instructions. Keep history in the file. Requi
 <name>.agentx            gzip (RFC 1952) of a POSIX tar (pax, IEEE Std 1003.1-2017); media type
                          application/vnd.urnetwork.agentx
   agentx.json            {"format": 1, "id", "kind", "name", "description", "created", "parent",
-                          "source", "entry", "inputs", "deadline", "item_deadline", "goal", "why", "done",
+                          "source", "entry", "inputs", "deadline", "item_deadline", "question_timeout", "goal", "why", "done",
                           "task", "repos", "checks", "template", "import", "files": {path: sha256 hex}}
   agents/<agent>.json    {"model", "profile", "tools", "budget", "role"}: the spec without instructions
   agents/<agent>.md      the agent's instructions, with the entry's recorded starting prompt where present
@@ -11502,6 +11503,7 @@ message ProgramBody {
   uint64 deadline_seconds = 19;  // QD-2046, from a program run's start
   uint64 item_deadline_seconds = 20;  // QD-2046, per item of an open-ended program
   bytes template_health_json = 21;  // QD-2093, sealed check history for kind 4 alone
+  uint64 question_timeout_seconds = 22;  // K-95, how long an attended run's question waits before its recommended choice stands
 }
 
 message ProgramAgentBody {

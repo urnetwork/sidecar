@@ -171,7 +171,8 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 			return nil, ErrProgramConfirmationRequired
 		}
 	case RecordSourceObserved:
-		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil || program.Deadline != 0 || program.ItemDeadline != 0 || program.hasReviewerChoice() {
+		if program.Kind != ProgramKindPrompt || args.Replaces != nil || program.Favorite || program.DeclaredWork != nil || program.Deadline != 0 || program.ItemDeadline != 0 ||
+			program.QuestionTimeout != 0 || program.hasReviewerChoice() {
 			return nil, ErrProgramConfirmationRequired
 		}
 		if program.Name == "" {
@@ -1111,8 +1112,9 @@ func programBodyOf(program *Program, replaces *Id, settings *ProgramSettings) (*
 		ProgramId: program.Id.Bytes(), Kind: programKindNumber(program.Kind), Name: program.Name,
 		Description: program.Description, Source: program.Source, Entry: program.Entry, Trusted: program.Trusted,
 		Favorite: program.Favorite, ManifestSha256: hash[:], WorkJson: work, StartingPrompt: program.startingPrompt,
-		DeadlineSeconds:     uint64(program.Deadline / time.Second),
-		ItemDeadlineSeconds: uint64(program.ItemDeadline / time.Second),
+		DeadlineSeconds:        uint64(program.Deadline / time.Second),
+		ItemDeadlineSeconds:    uint64(program.ItemDeadline / time.Second),
+		QuestionTimeoutSeconds: uint64(program.QuestionTimeout / time.Second),
 	}
 	body.ImportJson, err = program.importBytes()
 	if err != nil {
@@ -1155,6 +1157,7 @@ const (
 	programImportField         = 17
 	programStartingPromptField = 18
 	programHealthField         = 21
+	programQuestionField       = 22
 )
 
 // Checks presence, type and cardinality on the stored bytes before protobuf can merge a known field: a repeated
@@ -1163,7 +1166,7 @@ func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, e
 	present, prompt := false, false
 	hasTemplate, hasHealth := false, false
 	hasImport := false
-	hasDeadline := false
+	hasDeadline, hasQuestion := false, false
 	for len(stored) != 0 {
 		number, wireType, size := protowire.ConsumeField(stored)
 		if size < 0 {
@@ -1213,8 +1216,13 @@ func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, e
 			}
 			hasTemplate = true
 		}
-		if number == 19 || number == 20 {
-			if hasDeadline || wireType != protowire.VarintType {
+		if number == 19 || number == 20 || number == programQuestionField {
+			// one window a program, and its questions' wait beside it
+			held := &hasDeadline
+			if number == programQuestionField {
+				held = &hasQuestion
+			}
+			if *held || wireType != protowire.VarintType {
 				return false, ErrProgramInvalid
 			}
 			_, _, tagSize := protowire.ConsumeTag(stored)
@@ -1222,7 +1230,7 @@ func programStoredWorkPresent(stored []byte, settings *ProgramSettings) (bool, e
 			if seconds == 0 || tagSize != protowire.SizeTag(number) || n != protowire.SizeVarint(seconds) {
 				return false, ErrProgramInvalid
 			}
-			hasDeadline = true
+			*held = true
 		}
 		if number == programWorkField {
 			if present || wireType != protowire.BytesType {
@@ -1262,7 +1270,7 @@ func programVersionOf(entry *RecordReadEntry, settings *ProgramSettings) (*Progr
 				return nil, ErrProgramInvalid
 			}
 		} else if slices.ContainsFunc(body.GetAgents(), func(agent *protocol.ProgramAgentBody) bool { return agent.GetPlanModelPicked() }) || body.GetKind() != programKindNumber(ProgramKindPrompt) || len(body.GetReplaces()) != 0 || body.GetFavorite() ||
-			hasWork || body.GetDeadlineSeconds() != 0 || body.GetItemDeadlineSeconds() != 0 {
+			hasWork || body.GetDeadlineSeconds() != 0 || body.GetItemDeadlineSeconds() != 0 || body.GetQuestionTimeoutSeconds() != 0 {
 			return nil, ErrProgramInvalid
 		}
 	case RecordSourceApprover:
@@ -1415,7 +1423,7 @@ func programDefinitionOf(body *protocol.ProgramBody, settings *ProgramSettings) 
 		}
 		program.DeclaredWork = plan
 	}
-	if err := program.setDeadlineSeconds(body.GetDeadlineSeconds(), body.GetItemDeadlineSeconds()); err != nil {
+	if err := program.setDeadlineSeconds(body.GetDeadlineSeconds(), body.GetItemDeadlineSeconds(), body.GetQuestionTimeoutSeconds()); err != nil {
 		return nil, err
 	}
 	if err := program.validateDefinition(settings); err != nil {
