@@ -89,9 +89,9 @@ type ProgramImportWrites struct {
 }
 
 // Attach only to an enrolled runtime whose active version was read from
-// the same member vault. A later replacement must provision a fresh host.
-func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *ProgramImportReference, networkId Id, host ProgramImportWriteHost, clock Clock) (*ProgramSettings, error) {
-	if self == nil || self.importStore == nil || host == nil || clock == nil || networkId == (Id{}) || self.importWrites != nil {
+// the same member vault. A later replacement must provision a fresh host. The host answers on ownerId, the member's device.
+func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *ProgramImportReference, networkId Id, ownerId Id, host ProgramImportWriteHost, clock Clock) (*ProgramSettings, error) {
+	if self == nil || self.importStore == nil || host == nil || clock == nil || networkId == (Id{}) || ownerId == (Id{}) || self.importWrites != nil {
 		return nil, ErrProgramImportUnavailable
 	}
 	version, err := self.importVersion(ctx, ref)
@@ -103,7 +103,8 @@ func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *Pro
 		return nil, ErrProgramImportChanged
 	}
 	settings := *self
-	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, clock: clock, host: host}
+	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, clock: clock, host: host,
+		owner: func(deviceId Id) bool { return deviceId == ownerId }}
 	settings.importWrites = func() *ProgramImportWrites { return scope }
 	// A running import cannot install other programs or use the person's
 	// release registry, even when its sponsor can.
