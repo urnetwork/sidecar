@@ -6,10 +6,13 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -104,6 +107,38 @@ func TestAskOnePromptAUser(t *testing.T) {
 }
 
 // What a prompt shows of a login: one line, cut, and nothing in it that is unseen, turns the text or is markup.
+// A polkit that answers nothing does not hold an ask past its end, or its user's turn with it.
+func TestAskEndsWithAPolkitThatHangs(t *testing.T) {
+	own, polkit := net.Pipe()
+	defer polkit.Close()
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		io.Copy(io.Discard, polkit)
+	}()
+	conn, err := dbus.NewConn(own)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	returned := make(chan error, 1)
+	go func() {
+		_, err := polkitCheck(conn, time.Millisecond)(ctx, ":1.7", actions["password"], nil, polkitAsk)
+		returned <- err
+	}()
+	select {
+	case err := <-returned:
+		if err == nil {
+			t.Error("no answer read as one")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the ask still waits")
+	}
+	conn.Close()
+	<-sent
+}
+
 func TestLoginIsCleaned(t *testing.T) {
 	long := strings.Repeat("a", textMaxCount)
 	for _, named := range []struct{ site, account, login string }{

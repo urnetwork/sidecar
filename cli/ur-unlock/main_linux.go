@@ -40,6 +40,9 @@ const (
 	askTimeout  = 3 * time.Minute
 	idleTimeout = 20 * time.Second
 
+	// How long polkit gets to answer that it took a prompt back. One that hangs holds nobody's turn longer.
+	cancelTimeout = 5 * time.Second
+
 	// The most characters of a site or an account that a prompt shows.
 	textMaxCount = 80
 
@@ -81,7 +84,8 @@ type polkitResult struct {
 
 // The object on the bus.
 type unlocker struct {
-	// CheckAuthorization for the caller of that bus name, with flags; the prompt goes when ctx ends.
+	// CheckAuthorization for the caller of that bus name, with flags; the prompt goes when ctx ends, and the call
+	// returns soon after it.
 	check func(ctx context.Context, caller string, action string, details map[string]string, flags uint32) (*polkitResult, error)
 	// The user of a bus name, as the bus says.
 	user func(caller string) (uint32, error)
@@ -194,8 +198,8 @@ func clean(text string) string {
 	return strings.TrimSpace(out.String())
 }
 
-// polkit's CheckAuthorization over conn.
-func polkitCheck(conn *dbus.Conn) func(ctx context.Context, caller string, action string, details map[string]string, flags uint32) (*polkitResult, error) {
+// polkit's CheckAuthorization over conn, and its CancelCheckAuthorization, waited for as long as cancelTimeout.
+func polkitCheck(conn *dbus.Conn, cancelTimeout time.Duration) func(ctx context.Context, caller string, action string, details map[string]string, flags uint32) (*polkitResult, error) {
 	type subject struct {
 		Kind    string
 		Details map[string]dbus.Variant
@@ -216,7 +220,9 @@ func polkitCheck(conn *dbus.Conn) func(ctx context.Context, caller string, actio
 			subject{Kind: "system-bus-name", Details: map[string]dbus.Variant{"name": dbus.MakeVariant(caller)}},
 			action, details, flags, id).Store(result)
 		if ctx.Err() != nil {
-			polkit.Call(polkitInterface+".CancelCheckAuthorization", 0, id)
+			cancelCtx, cancel := context.WithTimeout(context.Background(), cancelTimeout)
+			defer cancel()
+			polkit.CallWithContext(cancelCtx, polkitInterface+".CancelCheckAuthorization", 0, id)
 		}
 		return result, err
 	}
@@ -230,7 +236,7 @@ func run() error {
 	}
 	defer conn.Close()
 	self := &unlocker{
-		check: polkitCheck(conn),
+		check: polkitCheck(conn, cancelTimeout),
 		user: func(caller string) (uint32, error) {
 			var user uint32
 			err := conn.BusObject().Call("org.freedesktop.DBus.GetConnectionUnixUser", 0, caller).Store(&user)
@@ -258,16 +264,11 @@ func run() error {
 		case <-time.After(idleTimeout):
 		}
 		if self.idle() {
-			break
+			// The connection closes and the name goes with it. An ask that comes at this very moment ends in the bus's
+			// error, which ur shows as a prompt that failed, never as a yes. The next one starts the program again.
+			return nil
 		}
 	}
-	// an ask that came before the name was given up is answered still
-	if _, err := conn.ReleaseName(unlockName); err != nil {
-		return err
-	}
-	for time.Sleep(time.Second); !self.idle(); time.Sleep(time.Second) {
-	}
-	return nil
 }
 
 func main() {
