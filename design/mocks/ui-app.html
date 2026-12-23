@@ -1033,7 +1033,7 @@ mark{background:rgba(237,143,255,.28);color:var(--ink);border-radius:3px;padding
   </div>
   <nav class="tabs" data-on="burner"></nav><i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">B20</span>Spam</b>Each message says why it's here: the model and how sure it was, a failed sender check, or the person's own filter. Every message offers Not spam, which also teaches the filter, except where the person's own verdict put it here; whether one was reported shows once the sdk can report (D-UI-23).<span class="src">UI-12 · DESIGN §15.9 (sealed SPF, DKIM and DMARC results, a per-mailbox filter, user verdicts) · see Q-UI-42, Q-UI-43</span></figcaption>
+<figcaption><b><span class="id">B20</span>Spam</b>Each message says why it's here: the model and how sure it was, a failed sender check, or the person's own filter. Every message offers Not spam, which also teaches the filter, and one the person marked as spam themselves offers Move to Inbox instead; whether one was reported shows once the sdk can report (D-UI-23).<span class="src">UI-12 · DESIGN §15.9 (sealed SPF, DKIM and DMARC results, a per-mailbox filter, user verdicts) · see Q-UI-42, Q-UI-43</span></figcaption>
 </figure>
 
 </div>
@@ -3714,12 +3714,12 @@ document.querySelectorAll(".cn-choices").forEach(function(group) {
     {"id": "B3", "title": "messages across inboxes", "by": "day", "search": "subject or sender", "examples": ["Train tickets", "Quarterly update", "Design review"], "note": "Keep the original inbox beside every subject.", "groups": ["Today", "Yesterday", "Earlier"], "name": "All inboxes"},
     {"id": "B4", "title": "messages", "by": "day", "search": "subject or sender", "examples": ["Trip details", "Invoice ready", "Walking route"], "note": "Keep unread state and the reply address visible.", "groups": ["Today", "Yesterday", "Earlier"], "name": "One inbox"},
     {"id": "B5", "title": "search hits", "by": "inbox", "search": "matched words", "examples": ["Workshop receipt", "Ticket confirmation", "Travel request"], "note": "Keep snippets and filters with the current query.", "groups": ["Work", "Personal", "Shopping"], "name": "Search"},
-    {"id": "B6", "title": "sites in this category", "by": "last change", "search": "site name", "examples": ["shop.example", "library.example", "news.example"], "note": "Keep this address and its earlier rotations. Hide passwords until revealed.", "groups": ["This month", "This year", "Earlier"], "name": "A category"},
+    {"id": "B6", "title": "sites in this category", "by": "day of last change", "search": "site name", "examples": ["shop.example", "library.example", "news.example"], "note": "Keep this address and its earlier rotations. Hide passwords until revealed.", "groups": ["Today", "This week", "November"], "name": "A category"},
     {"id": "B8", "title": "matching credentials", "by": "site", "search": "site or account", "examples": ["Workspace", "Reading list", "Design library"], "note": "Offer the new category first. No secret appears in a row.", "groups": ["shop.example", "work.example", "news.example"], "name": "Password manager"},
     {"id": "B10", "title": "eligible indexers", "by": "host type", "search": "host or region", "examples": ["Home NAS", "Office desktop", "Mail enclave"], "note": "Keep machine cost and reserve with the selected option.", "groups": ["This device", "Your cloud", "Provider"], "name": "Indexer setup"},
     {"id": "B11", "title": "covered inboxes", "by": "domain", "search": "inbox", "examples": ["Help", "Accounts", "Travel"], "note": "Keep the keeper and current sync state above the list.", "groups": ["shop.example", "work.example", "news.example"], "name": "Indexer status"},
     {"id": "B12", "title": "message attachments", "by": "file type", "search": "file name", "examples": ["travel.pdf", "notes.txt", "agenda.ics"], "note": "Keep the receiver label and sender checks with the message.", "groups": ["Documents", "Images", "Other"], "name": "A message"},
-    {"id": "B14", "title": "messages after rotations", "by": "day", "search": "sender or subject", "examples": ["Booking change", "New departure time", "Ticket receipt"], "note": "Head each address only once the category has rotated.", "groups": ["Today", "Yesterday", "Earlier"], "name": "A category's inbox"},
+    {"id": "B14", "title": "messages after rotations", "by": "day", "search": "sender or subject", "examples": ["Booking change", "New departure time", "Ticket receipt"], "note": "Chips choose an address, only once the category has rotated.", "groups": ["Today", "Yesterday", "Earlier"], "name": "A category's inbox"},
     {"id": "B15", "title": "eligible members", "by": "role", "search": "member", "examples": ["Sam Rivera", "Jo Wells", "Maya Ali"], "note": "A personal network shows only its owner and Create a team.", "groups": ["Owner", "Editor", "Member"], "name": "New group"},
     {"id": "B16", "title": "group members and messages", "by": "sender", "search": "member or subject", "examples": ["Jo Wells", "Sam Rivera", "Maya Ali"], "note": "Keep management controls separate from message selection.", "groups": ["Sam Rivera", "Maya Ali", "Jo Wells"], "name": "A group"},
     {"id": "B17", "title": "people to add", "by": "role", "search": "member", "examples": ["Maya Ali", "Jo Wells", "Sam Rivera"], "note": "An invitation must join the team before selection.", "groups": ["Owner", "Editor", "Member"], "name": "Add people"},
@@ -9470,7 +9470,7 @@ Write these changes to 3 harnesses’ files and import 2 featured skills? [y/N]<
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>B20 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-spam-title">Start from Spam</strong>Review only senders from Spam here. Keep Not spam available separately on an unsure result.</figcaption>
+<figcaption><small>B20 · UI-53 · CO-110 · DESIGN §15.9.2</small><strong id="block-wizard-spam-title">Start from Spam</strong>Review only senders from Spam here. Not spam stays on each message (D-UI-23).</figcaption>
 </figure>
 <figure class="ex-sheet" id="block-wizard-list" aria-labelledby="block-wizard-list-title">
 <div class="ex-art">
