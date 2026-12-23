@@ -14286,7 +14286,10 @@ vault      the member's one vault: every entry from both, in time order, each so
            only for the merge, which the ingester files in a stream of its own that the merge's EvsMoved closes
            (11.13.1's boundary row), so a reader can tell a merged entry: it keeps the source's log_id, bytes,
            signature and writer's chain under a new key slot, its right judged with no pin check, and its stream ends
-           at the EvsMoved; an entry the source erased stays erased (§16.8; RECORD.md section 4.1)
+           at the EvsMoved; an entry the source erased stays erased (§16.8; RECORD.md section 4.1). One device
+           deposits, ingests and closes, so it keeps that ref in its own sealed store and evs holds none. The stream
+           is its owned ref ur/<sidecar_id>/merge/<migration_id>, whose last push files the EvsMoved as its one body
+           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream
 agents     the member's one agents repo: the union of both repos' paths, an agent whose name the destination holds
            for another agent_id taking DESIGN-COMPUTE.md §20.5's next free suffix, its card, status and summary
            moving to that name and its agent/<name> repo's label with them, its threads keeping their paths
@@ -15333,8 +15336,14 @@ clash     the two logs each name their own of what a network or a member holds o
           the mail may merge: the merge writes them again as this device, committed at the holder and never queued,
           by its own keys of the destination's repo, and waits while it has none. The source is cut first, and freed
           only once the destination's log still names that repo and every ref of it answers fresh from what this
-          device wrote and pinned. A vault and an agents repo offer skip alone, since what they hold is bound to the
-          log it was made under, and stay readable where they are, the bar counting them. A vault the source lists
+          device wrote and pinned. A vault may merge too (11.12's vault row), each entry as its writer signed it, so
+          the destination's log must name every writer the source's vault has: with one it does not, the merge writes
+          nothing and the vault offers skip alone; a later move, that device admitted there, offers it again. The
+          merging device closes the merge as a repo admin of the destination's vault. Where another of the member's devices made that vault,
+          it files its own RepoAdmin{add} first, which that log takes from a consented device of the vault's owner
+          alone (§8.8), as part of the merge the person chose, as an erasure does (RECORD.md section 8). An agents
+          repo offers skip alone, since what it holds is bound to the log it was made under. What is skipped stays
+          readable where it is, the bar counting it. A vault the source lists
           no object of, as the one an app makes for its member before anything is put in it, holds nothing to move or
           to ask about: a joining island's merge leaves it out, and an island that holds no more has no merge
 names     a repo meets another of its kind by the display names the two logs' configs give them (11.12), where merge
