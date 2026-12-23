@@ -469,12 +469,6 @@ type EvsMountInfo struct {
 // Imports a git repository's history as descending pushes, each under its own signed EvsImport (DESIGN-DETAILS
 // 8.2.6), through the mount registry's local tier: a client with none, head mode's among them, refuses.
 func (self *EvsRepo) Import(ctx context.Context, args *EvsImportArgs) (*EvsImportResult, error) {
-	switch mailbox, err := self.isMailbox(); {
-	case err != nil:
-		return nil, err
-	case mailbox:
-		return nil, ErrEvsMailboxImport
-	}
 	importer := func() evsLocalImporter {
 		self.client.stateLock.Lock()
 		defer self.client.stateLock.Unlock()
@@ -483,6 +477,12 @@ func (self *EvsRepo) Import(ctx context.Context, args *EvsImportArgs) (*EvsImpor
 	}()
 	if importer == nil {
 		return nil, fmt.Errorf("%w: this client has no mount registry to import through", ErrEvsNotBuilt)
+	}
+	switch mailbox, err := self.isMailbox(); {
+	case err != nil:
+		return nil, err
+	case mailbox:
+		return nil, ErrEvsMailboxImport
 	}
 	return importer.importRepo(ctx, self, args)
 }
