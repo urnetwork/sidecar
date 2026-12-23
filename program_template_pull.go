@@ -84,6 +84,11 @@ func (self *templatePullHost) State(ctx context.Context) (*templateHostState, er
 	if err != nil {
 		return nil, err
 	}
+	return self.open(ctx, component)
+}
+
+// State over the person's connected services.
+func (self *templatePullHost) open(ctx context.Context, component *ServiceComponent) (*templateHostState, error) {
 	store, err := component.store()
 	if err != nil {
 		return nil, err
@@ -642,6 +647,12 @@ func (self *templatePullHost) Ready(ctx context.Context, delivery *ProgramTempla
 		proposal.Pull != "" && proposal.Pull != delivery.Pull || self.args.current(ctx) != nil {
 		return errTemplateNoHost
 	}
+	action := ApprovalActionId(id, request.Action.Bytes)
+	return self.mark(ctx, delivery, ApprovalEffectKey(id, action))
+}
+
+// Marks a delivery's draft ready once, under the key of the request that delivered its head.
+func (self *templatePullHost) mark(ctx context.Context, delivery *ProgramTemplateRunDelivery, used ProgramSha256) error {
 	page, err := self.page(ctx, delivery.Pull)
 	if err != nil {
 		return err
@@ -659,8 +670,6 @@ func (self *templatePullHost) Ready(ctx context.Context, delivery *ProgramTempla
 	if err != nil {
 		return err
 	}
-	action := ApprovalActionId(id, request.Action.Bytes)
-	used := ApprovalEffectKey(id, action)
 	key := sha256.Sum256(slices.Concat([]byte("ur template ready\x00"), used[:], []byte(delivery.Head)))
 	if _, err := effect.Run(ctx, key[:]); err != nil {
 		return err
