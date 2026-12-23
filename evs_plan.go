@@ -1453,7 +1453,7 @@ func (self *EvsRepo) readBaseKeys(ctx context.Context, result *evsReadResult, ve
 		}
 		state.LastRecordId = header.RecordId
 	}
-	content, fields, _, err := self.reconstructContent(ctx, result, verified, onRecord)
+	content, fields, _, err := self.reconstructContent(withMailVaultReader(ctx, mailVaultReaderRewrite), result, verified, onRecord)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}

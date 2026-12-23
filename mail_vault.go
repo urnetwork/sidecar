@@ -200,6 +200,7 @@ func NewMailVault(args *MailVaultArgs) (*MailVault, error) {
 		settings = DefaultMailVaultSettings()
 	}
 	store := &mailVaultEvsStore{mailEvsStore: newMailEvsStore(args.Repo, nil, nil)}
+	store.vaultReader = mailVaultReaderVault
 	return newMailVault(store, args.OwnerMemberId, args.SidecarId, args.Authority, args.Clock, args.Log, settings), nil
 }
 

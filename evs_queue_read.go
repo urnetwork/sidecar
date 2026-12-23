@@ -94,7 +94,7 @@ func (self *EvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.W
 		return self.ReadHead(ctx, args, out)
 	}
 	swapped := self.client.http.endpointSwapped()
-	info, blob, err := self.queuedContent(args)
+	info, blob, err := self.queuedContent(ctx, args)
 	if err != nil {
 		return nil, err
 	}
@@ -114,10 +114,13 @@ func (self *EvsRepo) ReadQueued(ctx context.Context, args *EvsReadArgs, out io.W
 }
 
 // Takes a verified snapshot of queued content while delivery cannot remove its chunks.
-func (self *EvsRepo) queuedContent(args *EvsReadArgs) (*EvsFileInfo, *Blob, error) {
+func (self *EvsRepo) queuedContent(ctx context.Context, args *EvsReadArgs) (*EvsFileInfo, *Blob, error) {
 	queue := self.client.queueWhereHeld()
 	if queue == nil {
 		return nil, nil, nil
+	}
+	if err := self.checkMailVaultPath(ctx, args.Path); err != nil {
+		return nil, nil, err
 	}
 	queue.lock.Lock()
 	defer queue.lock.Unlock()
