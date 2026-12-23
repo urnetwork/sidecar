@@ -10,6 +10,10 @@ package sidecar
 
 import (
 	"context"
+	cryptorand "crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"regexp"
 	"slices"
@@ -17,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -492,6 +498,45 @@ func TestMailBurnerALabelShadowingAPublishedHostIsSkipped(t *testing.T) {
 	}}
 	if published := mailBurnerPublishedLabels(zone); !slices.Equal(published, []string{"www", "b"}) {
 		t.Fatalf("the published labels %v", published)
+	}
+}
+
+// No label a burner is given is longer than the default settings' bound, though most of the list's words are: a
+// replying burner's selector, under the longest of them at a network of ur.network, still answers within 512 bytes
+// without EDNS (§15.9.1).
+func TestMailBurnerLabelsLeaveRoomForASelector(t *testing.T) {
+	settings := DefaultMailBurnerSettings()
+	labels, err := NewMailBurnerLabels(&MailBurnerLabelsArgs{
+		CandidateCount: 256, DrawsPerCandidate: settings.DrawsPerCandidate, LabelMaxByteCount: settings.LabelMaxByteCount,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	drawn := labels.Draw([]byte("key one"))
+	if len(drawn) != 256 {
+		t.Fatalf("%d candidates", len(drawn))
+	}
+	longest := slices.MaxFunc(drawn, func(a string, b string) int { return len(a) - len(b) })
+	if len(longest) != settings.LabelMaxByteCount {
+		t.Errorf("the longest label is %q, not of %d bytes", longest, settings.LabelMaxByteCount)
+	}
+	key, err := rsa.GenerateKey(cryptorand.Reader, SmtpDkimRsaKeyBitCount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := strings.Repeat("a", SmtpDkimSelectorLength) + "._domainkey." + longest + ".k7q2m9abcd.ur.network."
+	value := "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(public)
+	answer := new(dns.Msg).SetReply(new(dns.Msg).SetQuestion(owner, dns.TypeTXT))
+	answer.Compress = true
+	answer.Answer = []dns.RR{&dns.TXT{
+		Hdr: dns.RR_Header{Name: owner, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 3600}, Txt: []string{value[:255], value[255:]},
+	}}
+	if wire, err := answer.Pack(); err != nil || dns.MinMsgSize < len(wire) {
+		t.Errorf("the selector at %s is answered in %d bytes: %v", owner, len(wire), err)
 	}
 }
 

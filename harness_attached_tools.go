@@ -292,6 +292,7 @@ func (self *AgentsTools) taskWrite(ctx context.Context, caller *AgentsToolCaller
 		return nil, nil, err
 	}
 	if len(matches) > 0 {
+		self.args.attached.noteHeldWait(&HarnessWait{Row: "K-41", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "the asker's pick of a session"})
 		for _, choice := range matches {
 			choice.Disclosure = nil
 		}

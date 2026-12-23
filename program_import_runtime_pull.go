@@ -48,12 +48,12 @@ var _ programImportPullHost = (*programImportDraft)(nil)
 // See ProgramImportBranchHost. A push has already committed locally. Absent a request, connection or
 // signed endpoint, return only the independently reconstructed fetch line.
 func (self *programImportRuntime) ImportBranchPushed(ctx context.Context, execution ProgramImportExecution, repoId Id, name string, tip EvsGitOid) string {
-	current, err := self.CurrentImportRun(ctx)
-	if err != nil || *current != execution || !strings.HasPrefix(name, "ur/"+self.ref.Name+"/") {
+	state, err := self.verified(ctx)
+	if err != nil {
 		return ""
 	}
-	state, err := self.verified(ctx)
-	if err != nil || state.runId != execution.RunId {
+	current, err := state.execution(self.owner.networkId, true)
+	if err != nil || *current != execution || !strings.HasPrefix(name, "ur/"+self.ref.Name+"/") {
 		return ""
 	}
 	repo, err := self.repository(ctx, repoId)
@@ -124,16 +124,41 @@ func (self *programImportRuntime) ImportBranchPushed(ctx context.Context, execut
 	if self.owner.stageImportPull(ctx, state.binding, host.review, host) != nil {
 		return fetch
 	}
+	// the push ends here; the request outlasts it, and the device's end alone cuts it short
+	go host.awaitTap(self.owner.member.ctx, self.owner.deliverImportPull)
 	return ""
 }
 
-// Reject an old run or newly protected destination before every effect.
+// Delivers this proposal once its person approved its card, on whichever device they did: that is the one tap of
+// §43.12, with nothing left to press on the import's page. A proposal refused, left past its not_after or not delivered
+// gives its place to the import's next one, and its branch stays open work (fileBranch).
+func (self *programImportDraft) awaitTap(ctx context.Context, deliver func(ctx context.Context, draft *programImportDraft) error) {
+	owner := self.runtime.owner
+	defer owner.live.dropPull(self.execution.ProgramId, self)
+	gate, err := owner.member.ApprovalGate()
+	if err != nil {
+		return
+	}
+	if _, err := self.runtime.approved(ctx, gate, self.request, true); err != nil {
+		return
+	}
+	if err := deliver(ctx, self); err != nil && ctx.Err() == nil && self.completed.Load() == nil {
+		owner.member.log.Warningf("[programs]an import's approved pull request was not opened; its branch stays in the store")
+	}
+}
+
+// Reject an old run or newly protected destination before every effect. The run may be at rest: its person decides when
+// they come to the card.
 func (self *programImportDraft) current(ctx context.Context) error {
 	protection, err := self.repo.protection(ctx, self.branch)
 	if err != nil || protection.blocked(self.execution.NetworkId, self.repoId, self.branch) {
 		return errProgramPullParked
 	}
-	active, err := self.runtime.CurrentImportRun(ctx)
+	state, err := self.runtime.verified(ctx)
+	if err != nil {
+		return errProgramPullParked
+	}
+	active, err := state.execution(self.runtime.owner.networkId, false)
 	if err != nil || *active != self.execution {
 		return errProgramPullParked
 	}
@@ -257,7 +282,7 @@ func (self *programImportOwner) authorizeImportPull(ctx context.Context, binding
 	}
 	current := func(ctx context.Context) error {
 		state, err := self.importState(ctx, binding.EntryId)
-		if err != nil || state == nil || state.binding != binding || draft.current(ctx) != nil {
+		if err != nil || state == nil || !state.binding.sameStart(binding) || state.service != host || draft.current(ctx) != nil {
 			return errProgramPullParked
 		}
 		return ctx.Err()

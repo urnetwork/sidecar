@@ -8,6 +8,8 @@
 //	            it lands
 //	promo       the unexpired promotional credit left, which pays no search (§9.11)
 //	state       §9.9's, as compute_suspend last set it; a network with no account reads active, version 0
+//	state_time  when the account entered that state, nil where no change set it: what a member's device sets an
+//	            enclave's stop against (§11.11), since its own reads may be days apart
 //	storage_delete_time  while the account is suspended, the earliest its hosted store, where it holds one, may be
 //	            deleted (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22; ComputeStorageDeleteTime), from which a device counts
 //	            the days left and asks an Owner or Billing admin to add credit or move the data to local islands; the
@@ -49,6 +51,8 @@ type ComputeBalanceState struct {
 	State            model.ComputeAccountState
 	// The account's version, which orders two reads; 0 before the network's first booking or credit.
 	Version int64
+	// When the account entered State; nil where no change of a state set it.
+	StateTime *time.Time
 	// The account's update_time: the settlement the figures are exact to; zero before any.
 	UpdateTime time.Time
 	// From low on: the enclaves a suspension would stop, and whole days the indexer enclave's reserve and grace leave,
@@ -137,6 +141,9 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 			state.Version = account.Version
 			state.UpdateTime = account.UpdateTime
 			state.CreditExpireTime = settings.CreditExpireTimeOf(account.CreditExpireTime)
+			if state.StateTime, err = model.ComputeAccountStateTimeInTx(env, ctx, tx, networkId); err != nil {
+				return err
+			}
 		}
 		if state.MonthsDue, err = computeMonthsDueInTx(env, ctx, tx, settings, networkId, state.AvailableNanoUsd, renewal, now); err != nil {
 			return err

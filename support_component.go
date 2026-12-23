@@ -51,6 +51,8 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 			Network:     &computeNetworkSupportSource{sidecar: sidecar},
 			// the person's switches, one key for all of their devices (support_sources_person.go)
 			Person: &memberSupportPersonSource{sidecar: sidecar},
+			// their grants of automatic reports, beside them (support_sources_auto.go)
+			Auto: &memberSupportAutoSource{sidecar: sidecar},
 			// the feedback audience's token from this Sidecar's exchange, for the line's host (SUP-M13-08)
 			Tokens: newSidecarSupportTokenSource(sidecar, policy),
 		},

@@ -489,25 +489,14 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 func daemonConnectionRedirect(ctx context.Context, call *DaemonCall, connector *Connector, flow *ConnectFlow) (*url.URL, error) {
 	resume := daemonPersonWait(ctx)
 	defer resume()
-	remaining := flow.request.expiresAt.Sub(connector.clock.Now())
-	if remaining <= 0 {
+	if !connector.clock.Now().Before(flow.request.expiresAt) {
 		return nil, ErrConnectFlowExpired
 	}
-	expired := make(chan struct{})
-	stop := connector.clock.AfterFunc(remaining, func() { close(expired) })
-	defer stop()
-	select {
-	case redirect := <-flow.loopback.Taken():
-		return redirect, nil
-	case <-flow.ended:
-		return nil, ErrConnectFlowSpent
-	case <-expired:
-		return nil, ErrConnectFlowExpired
-	case <-call.SessionDone:
+	redirect, err := flow.awaitRedirect(ctx, connector.clock, call.SessionDone)
+	if err == errConnectFlowLeft {
 		return nil, errDaemonConnectionCallerLeft
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
+	return redirect, err
 }
 
 // Every feature definition names, in its order.

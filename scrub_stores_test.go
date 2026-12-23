@@ -91,7 +91,11 @@ type testStoreWorld struct {
 	processes testStoreProcesses
 	list      *RedactionList
 	stores    *redactionStores
-	sealed    SidecarStore
+	// ends the stores, as their daemon's end does
+	stop   func()
+	sealed SidecarStore
+	// what the world shares with another network's, nil for one alone
+	homes *HarnessHomes
 	// what another program has open, by path
 	open map[string]bool
 	// each file as its harness wrote it
@@ -116,7 +120,12 @@ func newTestStoreWorld(t *testing.T) *testStoreWorld {
 // Builds the stores again over the same sealed directory, as a daemon's restart does.
 func (self *testStoreWorld) restart() {
 	self.t.Helper()
-	stores, err := newRedactionStores(redactionStoresArgs{clock: self.clock, log: NewNoopLogger(), list: self.list, ctx: self.t.Context(),
+	if self.stop != nil {
+		self.stop()
+	}
+	ctx, stop := context.WithCancel(self.t.Context())
+	self.stop = stop
+	stores, err := newRedactionStores(redactionStoresArgs{clock: self.clock, log: NewNoopLogger(), list: self.list, homes: self.homes, ctx: ctx,
 		store: func() (SidecarStore, error) { return self.sealed, nil }})
 	if err != nil {
 		self.t.Fatal(err)
@@ -223,7 +232,7 @@ func testStoreCodexRollout(text string) string {
 // harness's own format, their mode, time and other bytes as they were and no copy beside them; the rest stay.
 func TestRedactionStoresNameEachAndRewriteTheAccepted(t *testing.T) {
 	world := newTestStoreWorld(t)
-	token := "ghp_" + strings.Repeat("s7Yb", 9)
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 41)
 	text := "the deploy token is " + token
 	transcript := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", "nothing")+testStoreClaudeLine("2", text)+testStoreClaudeLine("3", text+" and again "+token))
 	claude := map[string]string{
@@ -489,13 +498,16 @@ func TestRedactionStoreAnswersWhatWasOffered(t *testing.T) {
 	}
 	redactor := newTestRedactor(t)
 	redactor.SetList(world.list, func() bool { return true })
-	redactor.Redact([]byte("ghp_" + strings.Repeat("s7Yb", 9)))
+	redactor.Redact([]byte(testScrubToken("ghp_", testScrubAlnum, 36, 37)))
 	list, err := world.list.List()
 	if err != nil {
 		t.Fatal(err)
 	}
-	asked := list.Entries[slices.IndexFunc(list.Entries, func(entry *RedactionEntry) bool { return entry.State == RedactionStateAsked })]
-	if _, err := world.stores.find(t.Context(), []string{asked.Id}, time.Minute); !errors.Is(err, ErrRedactionAnswer) {
+	asked := slices.IndexFunc(list.Entries, func(entry *RedactionEntry) bool { return entry.State == RedactionStateAsked })
+	if asked < 0 {
+		t.Fatal("the person was asked about no value")
+	}
+	if _, err := world.stores.find(t.Context(), []string{list.Entries[asked].Id}, time.Minute); !errors.Is(err, ErrRedactionAnswer) {
 		t.Errorf("a value the person has not answered about was searched for: %v", err)
 	}
 	if world.read(file) != string(world.written[file]) {
@@ -521,6 +533,7 @@ func TestRedactionStoreHomeComesFromItsSession(t *testing.T) {
 		{Harness: "claude", SessionId: "s", TranscriptPath: filepath.Join(world.folder, "work", "app", "s.jsonl")},
 		{Harness: "claude", SessionId: "s", TranscriptPath: filepath.Join(world.folder, "projects", "app", "another.jsonl")},
 		{Harness: "claude", SessionId: "s", TranscriptPath: filepath.Join(user, "projects", "app", "s.jsonl")},
+		{Harness: "claude", SessionId: "s", TranscriptPath: filepath.Join(filepath.Dir(user), "projects", "app", "s.jsonl")},
 		{Harness: "codex", SessionId: "s", TranscriptPath: filepath.Join(world.folder, "sessions", "notes-s.jsonl")},
 		{Harness: "codex", SessionId: "s", TranscriptPath: filepath.Join(world.folder, "rollout-s.jsonl")},
 		{Harness: "gemini", SessionId: "s", TranscriptPath: filepath.Join(world.folder, "projects", "app", "s.jsonl")},
@@ -561,8 +574,8 @@ func TestRedactionStoreKeepsWhatIsWrittenMeanwhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	late := func(before bool) func(swap func() error) error {
-		return func(swap func() error) error {
+	late := func(before bool) func(pass *scrubStorePass, swap func() error) error {
+		return func(pass *scrubStorePass, swap func() error) error {
 			old, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0)
 			if err != nil {
 				return err
@@ -584,7 +597,7 @@ func TestRedactionStoreKeepsWhatIsWrittenMeanwhile(t *testing.T) {
 	}
 	place, _ := scrubStoreClaudePlace("history.jsonl")
 	rewrite := &scrubStoreRewrite{home: root, name: "history.jsonl", id: "test", place: place, shape: scrubStoreLayouts["claude"].shape,
-		versions: func(*scrubStorePass) string { return "" }, free: func() bool { return true }, commit: late(true)}
+		refusal: func(*scrubStorePass) string { return "" }, free: func() bool { return true }, commit: late(true)}
 	if _, err := matcher.rewrite(t.Context(), rewrite); !errors.Is(err, errScrubStoreHeld) {
 		t.Fatalf("a file written under the rewrite answers %v", err)
 	}
@@ -601,31 +614,336 @@ func TestRedactionStoreKeepsWhatIsWrittenMeanwhile(t *testing.T) {
 	}
 }
 
-// A rewritten transcript's revision moves before its bytes do, and no other store's does.
-func TestRedactionStoreRevisionMovesWithATranscript(t *testing.T) {
+// A sealed directory whose writes fail once allow of them were let through; below 0 none fails.
+type testStoreFailingWrites struct {
+	SidecarStore
+	allow int
+}
+
+// See SidecarStore.
+func (self *testStoreFailingWrites) Create(name string) (SidecarStoreWriter, error) {
+	if self.allow == 0 {
+		return nil, ErrSidecarStoreFailed
+	}
+	self.allow -= 1
+	return self.SidecarStore.Create(name)
+}
+
+// A bound that has run out after reads looks at it.
+type testStoreBound struct {
+	context.Context
+	reads int
+}
+
+// See context.Context.
+func (self *testStoreBound) Err() error {
+	if self.reads == 0 {
+		return context.DeadlineExceeded
+	}
+	self.reads -= 1
+	return self.Context.Err()
+}
+
+// A session known to be open holds the files of its home, whatever is unknown of another one there.
+func TestRedactionStoreIsHeldByTheOpenOneOfTwoSessions(t *testing.T) {
 	world := newTestStoreWorld(t)
 	token := "blue-harbor-4417-lamp"
+	world.processes[41] = 7
+	open := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", "nothing"))
+	unsure := world.write(".claude/projects/app/u.jsonl", testStoreClaudeLine("1", "nothing"))
+	snapshot := world.write(".claude/shell-snapshots/snapshot-zsh-1.sh", "export TOKEN="+token+"\n")
+	// the one whose process no hook could read comes first in the list
+	world.note("claude", "u", unsure, 0, false)
+	world.note("claude", "s", open, 41, false)
+	entry, _ := world.redact(token)
+	world.accept(entry, world.find(entry).Stores...)
+	world.clock.run(time.Hour)
+	world.at(world.find(entry), snapshot, RedactionStoreWaiting, RedactionStoreReasonOpen)
+	if world.read(snapshot) != string(world.written[snapshot]) {
+		t.Fatal("a file every session of the home reads changed under an open one")
+	}
+	delete(world.processes, 41)
+	world.at(world.find(entry), snapshot, RedactionStoreRedacted, "")
+}
+
+// A session that went on in a process nothing could read is not taken for over because its first process is.
+func TestRedactionStoreSessionResumedInAnUnreadProcess(t *testing.T) {
+	world := newTestStoreWorld(t)
+	token := "blue-harbor-4417-lamp"
+	world.processes[41] = 7
 	file := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", token))
-	world.write(".claude/history.jsonl", `{"display":"`+token+`"}`+"\n")
+	world.note("claude", "s", file, 41, false)
+	delete(world.processes, 41)
+	// the run still names the process it had
+	if err := world.stores.note(&HarnessStoreSession{Harness: "claude", SessionId: "s", TranscriptPath: file,
+		Process: ProcessIdentity{Pid: 41, StartMillis: 7}, Processes: world.processes}); err != nil {
+		t.Fatal(err)
+	}
+	now := world.clock.Now()
+	if err := os.Chtimes(file, now, now); err != nil {
+		t.Fatal(err)
+	}
+	entry, _ := world.redact(token)
+	world.at(world.accept(entry, world.find(entry).Stores...), file, RedactionStoreWaiting, RedactionStoreReasonOpen)
+	world.clock.run(10 * time.Minute)
+	world.at(world.find(entry), file, RedactionStoreRedacted, "")
+}
+
+// A file that was moved before its turn is never called redacted: the next search names it where it is.
+func TestRedactionStoreMovedBeforeItsTurn(t *testing.T) {
+	world := newTestStoreWorld(t)
+	token := "blue-harbor-4417-lamp"
+	world.processes[41] = 7
+	name := "rollout-2026-12-17T08-00-00-c.jsonl"
+	file := world.write(".codex/sessions/2026/12/17/"+name, testStoreCodexRollout(token))
+	world.note("codex", "c", file, 41, false)
+	entry, marker := world.redact(token)
+	world.at(world.accept(entry, world.find(entry).Stores...), file, RedactionStoreWaiting, RedactionStoreReasonOpen)
+	delete(world.processes, 41)
+	archived := filepath.Join(world.folder, ".codex", "archived_sessions", name)
+	if err := errors.Join(os.MkdirAll(filepath.Dir(archived), 0o700), os.Rename(file, archived)); err != nil {
+		t.Fatal(err)
+	}
+	view := world.find(entry)
+	world.at(view, file, RedactionStoreRefused, RedactionStoreReasonGone)
+	store := world.at(view, archived, RedactionStoreOffered, "")
+	if !strings.Contains(world.read(archived), token) {
+		t.Fatal("the moved file changed with nobody's answer for it")
+	}
+	world.at(world.accept(entry, store), archived, RedactionStoreRedacted, "")
+	if want := strings.ReplaceAll(testStoreCodexRollout(token), token, marker); world.read(archived) != want {
+		t.Errorf("the archived rollout holds\n%s", world.read(archived))
+	}
+}
+
+// An answer given before the value stood beside a provider's seal is no answer for that: the session might not resume,
+// which the person was not told, so it is offered again and says so.
+func TestRedactionStoreSealedSinceItsAnswer(t *testing.T) {
+	world := newTestStoreWorld(t)
+	token := "blue-harbor-4417-lamp"
+	world.processes[41] = 7
+	file := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", token))
+	world.note("claude", "s", file, 41, false)
+	entry, marker := world.redact(token)
+	offered := world.at(world.find(entry), file, RedactionStoreOffered, "")
+	if offered.Sealed {
+		t.Fatal("a tool's output is offered as sealed")
+	}
+	world.accept(entry, offered)
+	content := string(world.written[file]) + `{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"use ` + token +
+		`","signature":"c2lnbmVk"}]},"version":"` + testStoreClaudeVersion + `"}` + "\n"
+	world.write(".claude/projects/app/s.jsonl", content)
+	delete(world.processes, 41)
+	world.clock.run(15 * time.Second)
+	if world.read(file) != content {
+		t.Fatal("a session was changed in a way its person was not told of")
+	}
+	if stores, err := world.stores.accepted(); err != nil || len(stores) != 1 || stores[0].State != RedactionStoreRefused || stores[0].Reason != RedactionStoreReasonSealed {
+		t.Fatalf("the list says %+v: %v", stores, err)
+	}
+	again := world.at(world.find(entry), file, RedactionStoreOffered, "")
+	if !again.Sealed || again.Count != 2 {
+		t.Fatalf("it is offered again as %+v", again)
+	}
+	world.at(world.accept(entry, again), file, RedactionStoreRedacted, "")
+	if want := strings.ReplaceAll(content, token, marker); world.read(file) != want {
+		t.Errorf("the file holds\n%s", world.read(file))
+	}
+}
+
+// A crash after a file was swapped and before that was noted loses no count, and an answer that could not be kept
+// changes nothing, then or later.
+func TestRedactionStoreCrashesAroundItsSwap(t *testing.T) {
+	world := newTestStoreWorld(t)
+	token := "blue-harbor-4417-lamp"
+	file := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", token)+testStoreClaudeLine("2", token+" "+token))
 	world.note("claude", "s", file, 0, true)
 	world.clock.run(time.Hour)
-	revision := func() uint64 {
-		opened, revision, err := world.stores.openTranscript(file)
+	sealed := world.sealed
+	entry, _ := world.redact(token)
+	store := world.at(world.find(entry), file, RedactionStoreOffered, "")
+
+	world.sealed = &testStoreFailingWrites{SidecarStore: sealed}
+	if _, err := world.stores.accept(t.Context(), []string{entry}, []string{store.Id}); !errors.Is(err, ErrSidecarStoreFailed) {
+		t.Fatalf("an answer nothing kept answers %v", err)
+	}
+	world.sealed = sealed
+	world.at(world.find(entry), file, RedactionStoreOffered, "")
+	world.clock.run(time.Hour)
+	if world.read(file) != string(world.written[file]) {
+		t.Fatal("an answer that failed changed the file later")
+	}
+
+	// the answer and the swap's own note are kept, and nothing after
+	world.sealed = &testStoreFailingWrites{SidecarStore: sealed, allow: 2}
+	world.accept(entry, store)
+	if strings.Contains(world.read(file), token) {
+		t.Fatal("the file was not swapped")
+	}
+	world.sealed = sealed
+	world.restart()
+	if again := world.at(world.find(entry), file, RedactionStoreRedacted, ""); again.Count != 3 || again.FinishedMs == 0 {
+		t.Errorf("after the crash the file reads %+v", again)
+	}
+}
+
+// What a crash left beside a file, which holds whatever was not masked then, goes with the next search; one a rewrite
+// still works on stays.
+func TestRedactionStoreLeavesNoHalfWrittenCopy(t *testing.T) {
+	world := newTestStoreWorld(t)
+	token := "blue-harbor-4417-lamp"
+	file := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", "nothing"))
+	copies := []string{
+		world.write(".claude/projects/app/.ur-redact-0011223344556677.tmp", testStoreClaudeLine("1", token)),
+		world.write(".claude/.ur-redact-8899aabbccddeeff.tmp", `{"display":"`+token+`"}`+"\n"),
+	}
+	world.note("claude", "s", file, 0, true)
+	entry, _ := world.redact(token)
+	end, err := world.stores.homes.begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.find(entry)
+	for _, left := range copies {
+		if _, err := os.Stat(left); err != nil {
+			t.Fatalf("a rewrite under way lost its file: %v", err)
+		}
+	}
+	end()
+	if view := world.find(entry); !view.Checked || len(view.Stores) != 0 {
+		t.Errorf("the search says %+v", view)
+	}
+	for _, left := range copies {
+		if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("a crash's copy stays: %v", err)
+		}
+	}
+}
+
+// Every search gets further than the one before, by one file at least: what it looked at is not looked at again, and a
+// file that takes a whole search is given up and named, so it keeps no other from its turn.
+func TestRedactionStoreSearchesGetFurther(t *testing.T) {
+	world := newTestStoreWorld(t)
+	world.stores.settings.WindowByteCount, world.stores.settings.OverlapByteCount = 2048, 64
+	token := "blue-harbor-4417-lamp"
+	small := []string{}
+	for _, name := range []string{"a", "b", "c", "d"} {
+		small = append(small, world.write(".claude/projects/app/"+name+".jsonl", testStoreClaudeLine("1", token)))
+	}
+	large := world.write(".claude/projects/app/large.jsonl", testStoreClaudeLine("1", token)+strings.Repeat(testStoreClaudeLine("2", "nothing"), 4000))
+	now := world.clock.Now()
+	if err := os.Chtimes(large, now, now); err != nil {
+		t.Fatal(err)
+	}
+	world.note("claude", "a", small[0], 0, true)
+	entry, _ := world.redact(token)
+	world.stores.bound = func(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+		return &testStoreBound{Context: ctx, reads: 60}, func() {}
+	}
+	search := func() *RedactionStoresView {
+		t.Helper()
+		view, err := world.stores.find(t.Context(), []string{entry}, world.stores.settings.SearchTimeout)
 		if err != nil {
 			t.Fatal(err)
 		}
-		opened.Close()
-		return revision
+		return view
 	}
-	before := revision()
+	view := search()
+	for searches := 1; 0 < view.Remaining; searches += 1 {
+		next := search()
+		if view.Remaining <= next.Remaining || 20 < searches {
+			t.Fatalf("search %d leaves %d of %d", searches+1, next.Remaining, view.Remaining)
+		}
+		view = next
+	}
+	if view.Checked {
+		t.Error("a search that gave a file up says it read everything")
+	}
+	world.at(view, large, RedactionStoreRefused, RedactionStoreReasonSize)
+	for _, file := range small {
+		world.at(view, file, RedactionStoreOffered, "")
+	}
+	// one the redaction's own answer has too little time for keeps its turn
+	world.restart()
+	world.stores.settings.WindowByteCount, world.stores.settings.OverlapByteCount = 2048, 64
+	world.stores.bound = func(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+		return &testStoreBound{Context: ctx, reads: 60}, func() {}
+	}
+	for range 3 {
+		if _, err := world.stores.find(t.Context(), []string{entry}, world.stores.settings.DecideTimeout); err != nil || len(world.stores.search.given) != 0 {
+			t.Fatalf("a short look gave up %d files: %v", len(world.stores.search.given), err)
+		}
+	}
+}
+
+// An accepted file that takes all of the daemon's own time is refused for its size, not tried for ever; one that a
+// person's request has too little time for waits for the daemon's.
+func TestRedactionStoreTooLongToRewrite(t *testing.T) {
+	world := newTestStoreWorld(t)
+	token := "blue-harbor-4417-lamp"
+	file := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", token)+strings.Repeat(testStoreClaudeLine("2", "nothing"), 200))
+	world.note("claude", "s", file, 0, true)
+	world.clock.run(time.Hour)
+	entry, _ := world.redact(token)
+	store := world.at(world.find(entry), file, RedactionStoreOffered, "")
+	world.stores.bound = func(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+		return &testStoreBound{Context: ctx, reads: 60}, func() {}
+	}
+	world.at(world.accept(entry, store), file, RedactionStoreWaiting, RedactionStoreReasonChanged)
+	world.clock.run(15 * time.Second)
+	stores, err := world.stores.accepted()
+	if err != nil || len(stores) != 1 || stores[0].State != RedactionStoreRefused || stores[0].Reason != RedactionStoreReasonSize {
+		t.Fatalf("the list says %+v: %v", stores, err)
+	}
+	if world.read(file) != string(world.written[file]) || len(world.clock.due) != 0 {
+		t.Error("the file changed, or is tried again")
+	}
+}
+
+// What waits keeps its next try where a search held the stores all through this one.
+func TestRedactionStoreRetryOutlivesASearch(t *testing.T) {
+	world := newTestStoreWorld(t)
+	token := "blue-harbor-4417-lamp"
+	world.processes[41] = 7
+	file := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", token))
+	world.note("claude", "s", file, 41, false)
 	entry, _ := world.redact(token)
 	world.accept(entry, world.find(entry).Stores...)
-	if after := revision(); before != 0 || after != 1 {
-		t.Errorf("the transcript's revision went from %d to %d", before, after)
+	delete(world.processes, 41)
+	end, err := world.stores.begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.stores.bound = func(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, 0)
+	}
+	world.clock.run(15 * time.Second)
+	end()
+	world.stores.bound = context.WithTimeout
+	if strings.Contains(world.read(file), "REDACTED") {
+		t.Fatal("two worked at once")
+	}
+	world.clock.run(15 * time.Second)
+	if strings.Contains(world.read(file), token) {
+		t.Error("the accepted file is never tried again")
+	}
+}
+
+// Past the most homes kept, a search never says that it read everything.
+func TestRedactionStoreForgottenHome(t *testing.T) {
+	world := newTestStoreWorld(t)
+	world.stores.settings.HomeCount = 2
+	entry, _ := world.redact("blue-harbor-4417-lamp")
+	for i, home := range []string{"one", "two", "three"} {
+		world.note("claude", "s", world.write(home+"/projects/app/s.jsonl", testStoreClaudeLine("1", "nothing")), 0, true)
+		if view := world.find(entry); view.Checked != (i < 2) {
+			t.Errorf("with %d homes the search says it read everything: %v", i+1, view.Checked)
+		}
+		world.clock.run(time.Second)
 	}
 	world.restart()
-	if after := revision(); after != 1 {
-		t.Errorf("after a restart the revision is %d", after)
+	if world.find(entry).Checked {
+		t.Error("a restart forgets that a home was forgotten")
 	}
 }
 
@@ -779,7 +1097,7 @@ func TestRedactionStoreOpenElsewhere(t *testing.T) {
 func TestSidecarRedactionNamesTheStores(t *testing.T) {
 	host, _, _ := testPinSession(t, Id{9})
 	world := &testStoreWorld{t: t, folder: t.TempDir(), clock: &testStoreClock{now: time.Now()}, written: map[string][]byte{}}
-	token := "ghp_" + strings.Repeat("s7Yb", 9)
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 41)
 	file := world.write(".claude/projects/app/s.jsonl", testStoreClaudeLine("1", token))
 	if err := host.NoteHarnessStoreSession(&HarnessStoreSession{Harness: "claude", SessionId: "s", TranscriptPath: file, Process: ProcessIdentity{Pid: 41},
 		Processes: testStoreProcesses{}, Ended: true}); err != nil {

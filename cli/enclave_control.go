@@ -10,7 +10,8 @@
 //	          withdraws a rule of this enclave's own and widens nothing: a route, an exit, a forward, another target and
 //	          every other method are refused
 //	approval  every map waits for the sponsor on a device of theirs (I-8): no call is ever taken as confirmed, whatever
-//	          it says, since nothing on an enclave can show who typed it
+//	          it says, since nothing on an enclave can show who typed it, and no standing rule of the network's that
+//	          covers the enclave's ports stands in for the sponsor
 //	client    ur in the enclave's image dials this socket where it stands and the container's where it does not
 //
 // Safe for concurrent use.
@@ -116,7 +117,7 @@ func startUrEnclaveControl(ctx context.Context, args *urEnclaveControlArgs) (*ur
 // bridge.expose and bridge.close as the control route takes them (the file's what and approval rows).
 func urEnclaveControlMethods(bridges *sidecar.DaemonBridges, container netip.Addr) []*sidecar.DaemonMethod {
 	origin := func() *sidecar.BridgeFileOrigin {
-		return &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActUnconfirmed}
+		return &sidecar.BridgeFileOrigin{Act: sidecar.SidecarActUnconfirmed, AsksPerson: true}
 	}
 	control := func(call *sidecar.DaemonCall) bool {
 		return call.Hello != nil && call.Hello.Mode == sidecar.DaemonModeControl

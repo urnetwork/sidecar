@@ -1466,6 +1466,28 @@ func (self *tlsFrontFixture) nextUpdate() *TlsFrontUpdate {
 	}
 }
 
+// The front lists the endpoint's name under each alias from its start, beside its custom names and never the network's own
+// name: tlsedge's Find reaches an alias's name only where a registration lists it (TLS-M6-03).
+func TestTlsFrontListsItsNameUnderEachAlias(t *testing.T) {
+	const aliasName = "app.ravenwood.ur.example"
+	fixture := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		fixture.target.ServerNames = []string{tlsFrontTestServerName, aliasName}
+	})
+	if update, _ := fixture.front.update(fixture.clock.Now()); !slices.Equal(update.CertifiedNames, []string{aliasName}) || len(update.AcmeNames) != 0 {
+		t.Fatalf("with no custom name: %+v", update)
+	}
+	both := newTlsFrontFixture(t, func(fixture *tlsFrontFixture) {
+		fixture.target.ServerNames = []string{tlsFrontTestServerName, aliasName}
+		custom := tlsFrontTestCustomCertificate(t, fixture.clock, tlsFrontTestCustomName)
+		fixture.custom = newTestTlsFrontCustomSource(&TlsFrontCustomCertificate{
+			Name: tlsFrontTestCustomName, Certificate: custom, NotAfter: fixture.clock.Now().Add(3 * time.Hour),
+		})
+	})
+	if update := both.nextUpdate(); !slices.Equal(update.CertifiedNames, []string{tlsFrontTestCustomName, aliasName}) {
+		t.Fatalf("with a custom name: %+v", update)
+	}
+}
+
 // 17.2.10: a custom name with an installed certificate is served on it; one with none, or past its not_after, fails the
 // handshake with unrecognized_name and never shows the self-signed leaf or the network's certificate.
 func TestTlsFrontServesACustomNameOnlyOnItsOwnCertificate(t *testing.T) {

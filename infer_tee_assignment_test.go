@@ -8,6 +8,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"net/http"
@@ -58,7 +59,7 @@ func newTestTeeAssignmentWorld(t *testing.T, change func(world *testTeePathWorld
 		}
 		if off {
 			return nil, &ComputeServiceError{Route: "POST /v1/infer/prepare", Status: http.StatusServiceUnavailable,
-				Code: InferErrorCapacity, Reason: inferTeeBrokerNoBeacon, RetryAfter: time.Second}
+				Code: string(InferErrorCapacity), Reason: inferTeeBrokerNoBeacon, RetryAfter: time.Second}
 		}
 		return self.relay(request, answer)
 	}
@@ -158,6 +159,34 @@ func TestTeePathGoesOnWithBeaconEvidencePastTheEndpointsRate(t *testing.T) {
 	world.requireNoOtherPath(t)
 }
 
+// Hardware makers' records whose read a run's limit cuts.
+type testCutRecords struct{}
+
+func (self testCutRecords) Get(ctx context.Context, ref *AttestCollateralRef, policy *ComputePolicy) (*AttestCollateralItem, error) {
+	return nil, attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "the cache gave none: %w", errHarnessWaitRunLimit)
+}
+
+// A run whose limit cuts the read of the hardware makers' records leaves the instances the device's own read assigned: the
+// next call past the endpoint's rate still goes on with the broker's evidence for them.
+func TestTeePathKeepsItsAssignmentPastARunsLimit(t *testing.T) {
+	world := newTestTeeAssignmentWorld(t, nil)
+	if _, err := world.infer(t, "teeone"); err != nil {
+		t.Fatal(err)
+	}
+	world.set(true, true)
+	records := world.verifier.collateral
+	world.verifier.collateral = testCutRecords{}
+	if _, err := world.infer(t, "teeone"); InferErrorCodeOf(err) != InferErrorCanceled {
+		t.Fatalf("a call its run's limit cut answered %v", err)
+	}
+	world.verifier.collateral = records
+	if _, err := world.infer(t, "teeone"); err != nil {
+		t.Fatalf("the call after it: %v", err)
+	}
+	world.requireNoPromptOutside(t)
+	world.requireNoOtherPath(t)
+}
+
 // A device with no verified read of its own takes no evidence on the broker's word: past the rate its call fails
 // capacity with the time to ask again, the broker never asked, as it does once the kept instances are past their age.
 func TestTeePathTakesNoBeaconEvidenceWithoutItsOwnRead(t *testing.T) {
@@ -173,7 +202,7 @@ func TestTeePathTakesNoBeaconEvidenceWithoutItsOwnRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.set(true, true)
-	world.chutes.tdx.clock.Advance(time.Minute)
+	world.chutes.tdx.clock.Set(world.chutes.tdx.clock.Now().Add(time.Minute))
 	world.requireRate(t, "a device whose read is past AssignmentMaxAge")
 	world.requirePrepares(t, inferTeeNonceAuthorityDevice)
 }

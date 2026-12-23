@@ -369,6 +369,9 @@ func runUrApprove(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			fmt.Fprintf(tty, "  it takes %d admins: this signs the proposal and suspends the device at once\n", revokePlan.Signatures)
 		}
 	}
+	if item.JoinsAs != "" && decision == sidecar.SidecarDecisionApprove {
+		fmt.Fprintf(tty, "It is the first device of a person you invited: approving it also signs them in to the Team as %s.\n", sidecar.HarnessSanitizeLine(item.JoinsAs))
+	}
 	if item.SafetyNumber != "" && decision == sidecar.SidecarDecisionApprove {
 		fmt.Fprintf(tty, "Compare this safety number with the one the device shows. Approve only if every digit matches:\n%s\n", sidecar.FormatSafetyNumber(item.SafetyNumber))
 	}

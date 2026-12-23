@@ -39,6 +39,8 @@ type ProgramImportDriven interface {
 	Agent() HarnessManageAgent
 	// The pack's commands, each with its one line.
 	Commands() map[string]string
+	// Whether one of its person's devices has its session open now, which keeps it from an idle stop (§43.7).
+	Attached() bool
 	// Closes when the harness is gone for good.
 	Done() <-chan struct{}
 	Close()

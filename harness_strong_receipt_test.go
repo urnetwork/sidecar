@@ -109,6 +109,12 @@ func testHarnessStrongRows(t *testing.T, store SidecarStore, world *testRecordBo
 	return rows
 }
 
+// The answer of the redacted output scenario: a synthetic key behind words the record keeps.
+const (
+	testHarnessStrongKeyText = "a synthetic key "
+	testHarnessStrongKey     = "AKIAZ3MSJV4WWNKWW5FG"
+)
+
 // A non-native router still invokes the same Infer path but does not attach a native receipt.
 type testHarnessStrongLegacyRouter struct{ InferRouter }
 
@@ -357,7 +363,7 @@ func testHarnessStrongPrompt(t *testing.T, scenario string) {
 	infer.direct.script = func(ctx context.Context, _ *InferCall, emit InferEmit) error {
 		answer := "an ordinary Strong response"
 		if scenario == "redacted output" {
-			answer = "a synthetic key AKIAZ3MSJV4WWNKWW5FG"
+			answer = testHarnessStrongKeyText + testHarnessStrongKey
 		}
 		emit(&InferEvent{Kind: InferEventStart})
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{InputTokens: 12, OutputTokens: 7, CachedTokens: 3, ChargeNanoUsd: 4250}})
@@ -521,7 +527,7 @@ func testHarnessStrongPrompt(t *testing.T, scenario string) {
 		t.Fatalf("unexpected ordinary completion: %d assistant ends, %q", ended, stop)
 	}
 	wantReceipt := scenario == "admit the replacement" || scenario == "keep the admitted selection" || scenario == "replaced public messages" ||
-		scenario == "measured effort"
+		scenario == "measured effort" || scenario == "redacted output"
 	wantCall := wantReceipt || scenario == "legacy"
 	wantCatalogReads, wantAttempts := 0, wantEnd
 	if scenario == "legacy" {
@@ -536,7 +542,7 @@ func testHarnessStrongPrompt(t *testing.T, scenario string) {
 		t.Fatal("the receipt used a different writer")
 	}
 	if wantCall {
-		validateHarnessStrongCall(t, calls[0].Request, laterRequest, system, input, output, call, runId, agentId, budgetId)
+		validateHarnessStrongCall(t, calls[0].Request, laterRequest, system, input, output, call, runId, agentId, budgetId, scenario == "redacted output")
 	}
 	if wantReceipt {
 		admitted := calls[0]
@@ -586,7 +592,7 @@ func testHarnessStrongAttempt(sent, framed *InferRequest, sendsFramed, legacy bo
 
 // Compares the signed native call to the original typed logical request and exact output occurrence.
 func validateHarnessStrongCall(t *testing.T, original *InferRequest, later *InferRequest, system, input, output, call testHarnessStrongRow,
-	runId Id, agentId Id, budgetId Id) {
+	runId Id, agentId Id, budgetId Id, redacted bool) {
 	t.Helper()
 	originalHash, err := SessionRequestSha256Of(original)
 	if err != nil {
@@ -618,9 +624,18 @@ func validateHarnessStrongCall(t *testing.T, original *InferRequest, later *Infe
 		t.Fatalf("the output does not extend its signed input: %v", err)
 	}
 	pi := &HarnessPiEntry{}
-	if err := json.Unmarshal(written.GetItem(), pi); err != nil || pi.Message() == nil ||
-		pi.Message().Text() != "an ordinary Strong response" {
-		t.Fatalf("the signed output lost the actual assistant response: %v", err)
+	err = json.Unmarshal(written.GetItem(), pi)
+	if err != nil || pi.Message() == nil {
+		t.Fatalf("the signed output is not a message: %v", err)
+	}
+	if redacted {
+		// the call is signed over the answer as the record holds it, with a marker where the key stood (§24.6, D-SCRUB-7)
+		text := pi.Message().Text()
+		if !strings.HasPrefix(text, testHarnessStrongKeyText) || text == testHarnessStrongKeyText || bytes.Contains(written.GetItem(), []byte(testHarnessStrongKey)) {
+			t.Fatal("the signed output does not hold a marker in place of the key")
+		}
+	} else if pi.Message().Text() != "an ordinary Strong response" {
+		t.Fatal("the signed output lost the actual assistant response")
 	}
 	if usage := harnessResponseUsageOf(pi.Message()); usage == nil || usage.Call == nil || usage.Call.ChargeNanoUsd != 4250 {
 		t.Fatal("the signed assistant did not retain the original stream usage")

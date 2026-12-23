@@ -762,6 +762,12 @@ type EnclaveContainerSystem interface {
 	NamespacePid(pid int, leaderPid int) (int, bool)
 }
 
+// A container system that can say whether a command begun by Exec still runs, everything it started counted.
+type enclaveContainerExecCounter interface {
+	// Whether none does. An error is no answer.
+	ExecIdle(plan *EnclaveContainerPlan) (bool, error)
+}
+
 // What a system adds to serve a setup container's resolver to programs that ask over UDP alone. One without it serves
 // the resolver over TCP.
 type EnclaveContainerPacketSystem interface {
@@ -790,6 +796,8 @@ type EnclaveContainerArgs struct {
 	System EnclaveContainerSystem
 	// Nil refuses to start (ErrEnclaveContainerNoFirewall), the closed side until ENC-M14-11 lands.
 	Firewall EnclaveContainerFirewall
+	// The incarnation's watch of its offline input, which every command here marks (Exec); nil marks nothing.
+	Input *EnclaveInputWatch
 	// Nil is real time.
 	Clock Clock
 	// Nil is no logging.
@@ -828,6 +836,7 @@ type EnclaveContainer struct {
 	runtime  EnclaveContainerRuntime
 	system   EnclaveContainerSystem
 	firewall EnclaveContainerFirewall
+	input    *EnclaveInputWatch
 	clock    Clock
 	log      Logger
 
@@ -866,15 +875,18 @@ func NewEnclaveContainer(args *EnclaveContainerArgs) (*EnclaveContainer, error) 
 	if log == nil {
 		log = NewNoopLogger()
 	}
-	return &EnclaveContainer{
+	container := &EnclaveContainer{
 		settings: settings,
 		plan:     plan,
 		runtime:  runtime,
 		system:   system,
 		firewall: args.Firewall,
+		input:    args.Input,
 		clock:    clockOrReal(args.Clock),
 		log:      log,
-	}, nil
+	}
+	args.Input.watchContainer(container)
+	return container, nil
 }
 
 // The container's plan, as data.
@@ -1145,7 +1157,24 @@ func (self *EnclaveContainer) Exec(ctx context.Context, spec *EnclaveContainerEx
 	if err != nil {
 		return nil, err
 	}
+	self.input.Mark()
+	// and again once it runs, which may be after the egress moved to none
+	defer self.input.Mark()
 	return self.system.Run(ctx, command)
+}
+
+// Whether no command begun by Exec, nor anything one started, runs in the container now. A container that does not run
+// holds none; one whose system cannot say is not idle.
+func (self *EnclaveContainer) ExecIdle() bool {
+	if _, err := self.runningLeader(); err != nil {
+		return true
+	}
+	counter, ok := self.system.(enclaveContainerExecCounter)
+	if !ok {
+		return false
+	}
+	idle, err := counter.ExecIdle(self.plan)
+	return err == nil && idle
 }
 
 // Opens a listener on the running container's own loopback, in its network namespace, for the gateway (GW C§8.7):

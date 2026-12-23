@@ -76,7 +76,7 @@ func (self *AttachedHarnessHost) updateCodex(ctx context.Context, candidate *att
 		return errAttachedStale
 	}
 	for _, held := range candidate.tasks {
-		if held.started {
+		if held.inSession() {
 			return errAttachedStale
 		}
 	}
@@ -188,6 +188,7 @@ func (self *AttachedHarnessHost) pollCodex(ctx context.Context, candidate *attac
 	}
 	if route.Path == "queue" {
 		if route.Active != (AgentThreadId{}) {
+			self.Next(ctx, relay, name, route.Path, false)
 			self.Control(ctx, relay, name, route.Path, false)
 			return
 		}
@@ -214,6 +215,8 @@ func (self *AttachedHarnessHost) pollCodex(ctx context.Context, candidate *attac
 			self.retireCodex(ctx, candidate, route.Active)
 			return
 		}
+		// what arrives behind the running task still queues, or starts beside it
+		self.Next(ctx, relay, name, route.Path, false)
 		event, err := peer.Poll(ctx)
 		if err != nil {
 			self.retireCodex(ctx, candidate, route.Active)

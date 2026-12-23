@@ -1,7 +1,7 @@
 // §5.9's storage.state: the person's storage choices for one network, sealed at net/<network_id>/storage/storage.state
 // under the class "storage", which no file class takes (sidecar_component.go's reserved names). It holds the person's
-// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, and the last mode and holder api's limits
-// gave, which an offline start reads (StorageMode). The confirmed store in use is kept separately so a tier change
+// cap (storage.cap), cache choice (storage.cache), the phone's backup switch, whether the store this device holds takes
+// format 2 (storage.format2), and the last mode and holder api's limits gave, which an offline start reads (StorageMode). The confirmed store in use is kept separately so a tier change
 // cannot change the store after a restart.
 //
 // A file that is not there reads as no choice made. A file that fails to open or to decode reads Failed, never Absent:
@@ -16,6 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
+	"time"
 )
 
 // The directory, its class, and the file.
@@ -52,6 +54,12 @@ type StorageStateRecord struct {
 	CacheByteCount int64  `json:"cache_byte_count,omitempty"`
 	// The phone's backup switch: nil keeps the settings' OsBackup.
 	Backup *bool `json:"backup,omitempty"`
+	// What the person chose for storage format 2 in the store this device holds: nil keeps the settings' Format2, Purge
+	// and Drop. It is this holder's alone and never moves with the store to another one.
+	Format2 *StorageFormat2 `json:"format2,omitempty"`
+	// Whether that choice was made for the network's store, else for this device's island. The other one, whose content
+	// the question never spoke of, starts as the settings have it.
+	Format2Network bool `json:"format2_network,omitempty"`
 	// The mode and holder the newest limits gave, for an offline start.
 	LastMode     string `json:"last_mode,omitempty"`
 	LastHolderId *Id    `json:"last_holder_id,omitempty"`
@@ -60,6 +68,73 @@ type StorageStateRecord struct {
 	StoreInUse *storageStateStoreRef `json:"store_in_use,omitempty"`
 	// Named switches are blocked while this device's durable migration is open or paused.
 	StoreMoveOpen bool `json:"store_move_open,omitempty"`
+	// The store of this device's own that an open move down is bringing the network's store into, from the move's claim
+	// until its clients switch: it stays open whatever the tier names meanwhile (storage_migrate_whole_down.go).
+	StoreArriving *storageStateStoreRef `json:"store_arriving,omitempty"`
+	// The store an export brought back to this device, from before its first object: beside the store in use until its
+	// log admits this device, and the one in use from then on, at a directory of its own (storage_restore.go).
+	StoreRestored *storageStateRestored `json:"store_restored,omitempty"`
+	// The Genesis digest of each store that arrived here whole from another device, whose directory is its own for good,
+	// beside the island this device founded (storage_migrate_whole_across.go).
+	StoresBeside [][]byte `json:"stores_beside,omitempty"`
+	// The network store this device held went whole to the device its log names: it stays open to give what is left of
+	// it and to say where it went, and it is no store in use (storage_migrate_whole_across.go).
+	StoreLeft bool `json:"store_left,omitempty"`
+	// The hosted log this device's clients still use was seen to stop with the plan, so a plan that comes back needs an
+	// Owner's device to hand it back to api (storage_log_handback.go).
+	HostedLogStopped bool `json:"hosted_log_stopped,omitempty"`
+}
+
+// The store an export brought back, as storage.state keeps it, from before its first object for as long as the store
+// stands: its Genesis names its directory (storage_component_restored.go).
+type storageStateRestored struct {
+	// The recovery's id, the same at every run of the restore.
+	RecoveryId Id `json:"recovery_id"`
+	ExportId   Id `json:"export_id"`
+	// When the export was taken, by its manifest.
+	ExportTimeMs  int64  `json:"export_time_ms"`
+	GenesisSha256 []byte `json:"genesis_sha256"`
+	// Every object of the export stands, so the store opens.
+	Restored bool `json:"restored,omitempty"`
+	// The person's words filed this device's admission in the store's log.
+	Filed bool `json:"filed,omitempty"`
+	// That log admits this device, so the words typed again open the store (storage_restore_merge.go). Only a store
+	// that merges keeps it: one that takes the island's place is in use from then on.
+	Admitted bool `json:"admitted,omitempty"`
+	// Its repos move into the store in use, the network's, rather than the store taking that one's place
+	// (storage_restore_merge.go).
+	Merge bool `json:"merge,omitempty"`
+}
+
+// Whether the record is one.
+func (self *storageStateRestored) valid() bool {
+	return self.RecoveryId != (Id{}) && self.ExportId != (Id{}) && len(self.GenesisSha256) == sha256.Size
+}
+
+// What the restored store waits for and when its export was taken; "" for none, and for the store in use.
+func (self *StorageStateRecord) restoredStatus() (string, time.Time) {
+	restored := self.StoreRestored
+	if restored == nil || self.StoreInUse != nil && bytes.Equal(self.StoreInUse.GenesisSha256, restored.GenesisSha256) {
+		return "", time.Time{}
+	}
+	at := time.UnixMilli(restored.ExportTimeMs)
+	switch {
+	case !restored.Restored:
+		return StorageRestoredUnfinished, at
+	case !restored.Filed || restored.Admitted:
+		return StorageRestoredWords, at
+	}
+	return StorageRestoredWindow, at
+}
+
+// A copy, nil for none.
+func (self *storageStateRestored) clone() *storageStateRestored {
+	if self == nil {
+		return nil
+	}
+	restored := *self
+	restored.GenesisSha256 = bytes.Clone(self.GenesisSha256)
+	return &restored
 }
 
 // The sealed representation of one selected store, shared with the leg that compiles without store handles.
@@ -96,16 +171,32 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 		backup := *self.Backup
 		record.Backup = &backup
 	}
-	if self.StoreInUse != nil {
-		inUse := *self.StoreInUse
-		if inUse.HolderId != nil {
-			holderId := *inUse.HolderId
-			inUse.HolderId = &holderId
-		}
-		inUse.GenesisSha256 = bytes.Clone(inUse.GenesisSha256)
-		record.StoreInUse = &inUse
+	record.StoreInUse = self.StoreInUse.clone()
+	record.StoreArriving = self.StoreArriving.clone()
+	record.StoreRestored = self.StoreRestored.clone()
+	record.StoresBeside = nil
+	for _, genesisSha256 := range self.StoresBeside {
+		record.StoresBeside = append(record.StoresBeside, bytes.Clone(genesisSha256))
+	}
+	if self.Format2 != nil {
+		format2 := *self.Format2
+		record.Format2 = &format2
 	}
 	return &record
+}
+
+// A copy, nil for none.
+func (self *storageStateStoreRef) clone() *storageStateStoreRef {
+	if self == nil {
+		return nil
+	}
+	ref := *self
+	if ref.HolderId != nil {
+		holderId := *ref.HolderId
+		ref.HolderId = &holderId
+	}
+	ref.GenesisSha256 = bytes.Clone(ref.GenesisSha256)
+	return &ref
 }
 
 // The cap in force: the person's, else settings'. 0 is none.
@@ -126,6 +217,15 @@ func (self *StorageStateRecord) cacheByteCount(settings *SidecarStorageSettings)
 	default:
 		return settings.CacheByteCount
 	}
+}
+
+// Storage format 2 in the store this device holds, the network's or its island: the person's choice for that one, else
+// settings'.
+func (self *StorageStateRecord) format2(settings *SidecarStorageSettings, network bool) StorageFormat2 {
+	if self.Format2 != nil && self.Format2Network == network {
+		return self.Format2.normalized()
+	}
+	return StorageFormat2{On: settings.Format2, Purge: settings.Format2Purge, Drop: settings.Format2Drop}.normalized()
 }
 
 // The cache of the record, by network.
@@ -155,7 +255,8 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 	}
 	record := &StorageStateRecord{}
 	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
-		(record.StoreInUse != nil && !record.StoreInUse.valid()) {
+		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) ||
+		slices.ContainsFunc(record.StoresBeside, func(genesisSha256 []byte) bool { return len(genesisSha256) != sha256.Size }) {
 		return nil, fmt.Errorf("%w: storage.state does not decode", ErrSidecarStoreFailed)
 	}
 	return record, nil

@@ -157,9 +157,14 @@ func (self *threadWorkHost) refreshDrop(ctx context.Context, decision *threadDec
 	if version.Forked || thread.What == ThreadWhatWorkspace {
 		return false
 	}
-	if self.container != nil && self.container(ctx, threadHolder(version)) != nil {
-		// its path is one of the enclave's container, whose own end check reads it again
-		return false
+	if held := self.containerOf(ctx, version); held != nil {
+		// its path is one of the enclave's container, which reads it itself
+		again := self.lookAgain(ctx, store, held, version)
+		if again == nil {
+			return false
+		}
+		decision.renew(again)
+		return true
 	}
 	settings := store.Settings()
 	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: thread.Where.Repository, Settings: settings, Reader: self.reader})
@@ -178,11 +183,35 @@ func (self *threadWorkHost) refreshDrop(ctx context.Context, decision *threadDec
 		if err != nil || changed.EntryId == version.EntryId {
 			return false
 		}
-		decision.version = changed
-		decision.preview.Revision = threadReviewId(changed.EntryId)
+		decision.renew(changed)
 		return true
 	}
 	return false
+}
+
+// Goes on with version, as the sheet of a decision that found it first would: the person confirms the same words.
+func (self *threadDecision) renew(version *ThreadVersion) {
+	self.version = version
+	self.preview.Title, self.preview.Revision = version.Thread.Title, threadReviewId(version.EntryId)
+	self.preview.Untrusted = self.preview.Untrusted || version.Flagged
+}
+
+// Has the enclave read version's repository again, where the work there is no longer what the thread says and no run is
+// there whose end would say so, and answers how the thread stands since. nil where it names nothing there any more, or the
+// enclave could not look: the review then shows what does.
+func (self *threadWorkHost) lookAgain(ctx context.Context, store *ThreadStore, held *threadContainerFiles, version *ThreadVersion) *ThreadVersion {
+	if version.Forked || held.look(ctx, version.Thread) != nil {
+		return nil
+	}
+	newest, syncErr, err := store.newest(ctx)
+	if err != nil || syncErr != nil {
+		return nil
+	}
+	again := newest[version.Thread.Id]
+	if again == nil || again.Forked || !again.Thread.State.Counted() || again.EntryId == version.EntryId {
+		return nil
+	}
+	return again
 }
 
 // Leaves the thread open with why its drop did not happen. The person's own later act wins.

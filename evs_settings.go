@@ -110,6 +110,9 @@ type EvsSettings struct {
 	ImportHelperCount int
 	// How deep one helper ref may nest inside another: 8 (QD-604).
 	ImportHelperDepth int
+	// How long an import waits to know whether the network stores git-lfs objects, which a device does not while it comes
+	// back online: 1 min.
+	ImportGateWaitTimeout time.Duration
 	// The most of a segment a read fetches whole: 256 KiB (§11.9's rounds row); a larger one is read by
 	// 64 KiB-aligned ranges.
 	SegmentWholeByteCount int64
@@ -209,6 +212,9 @@ type EvsSettings struct {
 	NamePushCount int
 	// The paths those pushes change, at most, in one reading: 4,096.
 	NameChangeCount int
+	// The names a client keeps decoded in memory, over all its refs, so that a find reads a ref's partition again only
+	// once the ref or its index moved: 250,000, a phone's or a browser's 20,000. A ref of more is read at every find.
+	NamesHeldCount int
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration
 	// And raises it again for the same ref and due generation at most this often: 24 h (DESIGN-DETAILS 9.2.8).
@@ -387,6 +393,28 @@ type EvsSettings struct {
 	// command gives up on it.
 	DropPreviewPollInterval time.Duration
 	DropPreviewPollCount    int
+	// The latest a DROP's deletions start after its window's end: 26 h 12 min (§11.7's action row; owner decisions 204,
+	// 397), which a file erasure by history shows as its finish (evs_file_erase.go).
+	DropDeleteStartAfter time.Duration
+	// The erasure previews a client keeps for EraseFile to name: 16, the oldest out first.
+	FileErasePreviewKeepCount int
+	// The most a file's indexed text outgrows its stored bytes by, 4, and the most search documents one file erasure
+	// cuts, 256, both as mail's erasures read them (MailEraseSettings).
+	FileEraseTextGrowthFactor int
+	FileEraseDocumentMaxCount int
+	// Between tries of a file erasure this device has not finished (evs_file_erase_journal.go), a CUT's that a ref's full
+	// erasure set made wait among them: 10 min, doubling after each that fails to 6 h, so one that keeps failing files
+	// at most four of a day's dry runs. 0 runs none by itself.
+	FileEraseRetryInterval time.Duration
+	FileEraseRetryMaxWait  time.Duration
+	// Who may still hold a copy of what an erasure destroyed (evs_erase_holders.go): the newest statements of a ref
+	// read for what each device has synced past, 512, and 128 on a phone or a browser Worker. A device whose newest
+	// one is older than these stays listed.
+	HolderStatementCount int
+	// What peers say they hold, kept from HeadCheck (evs_peer_refs.go): 4,096 of (device, ref), the oldest out first,
+	// each written again only as its version rises or once it is an hour old.
+	PeerRefNoteCount    int
+	PeerRefNoteInterval time.Duration
 	// Drops names at most this many paths a drop covers: 1,024 (I-13).
 	DropNamesCount int
 	// The completed dry runs a client keeps for DropHistory to name by preview id, 16, the oldest out first
@@ -475,6 +503,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportStepPartCount:      960,
 		ImportStepPostTime:       20 * time.Minute,
 		ImportStepUploadTime:     18 * time.Hour,
+		ImportGateWaitTimeout:    1 * time.Minute,
 		ImportHelperCount:        64,
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
@@ -510,6 +539,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ListingCacheCount:        256,
 		NamePushCount:            256,
 		NameChangeCount:          4096,
+		NamesHeldCount:           250_000,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
@@ -575,6 +605,15 @@ func DefaultEvsSettings() *EvsSettings {
 		HeadDropFetchByteCount:         4 * 1024 * 1024,
 		DropPreviewPollInterval:        2 * time.Second,
 		DropPreviewPollCount:           300,
+		DropDeleteStartAfter:           26*time.Hour + 12*time.Minute,
+		FileErasePreviewKeepCount:      16,
+		FileEraseTextGrowthFactor:      4,
+		FileEraseDocumentMaxCount:      256,
+		FileEraseRetryInterval:         10 * time.Minute,
+		FileEraseRetryMaxWait:          6 * time.Hour,
+		HolderStatementCount:           512,
+		PeerRefNoteCount:               4096,
+		PeerRefNoteInterval:            time.Hour,
 		DropNamesCount:                 1024,
 		DropPreviewKeepCount:           16,
 		DropCancelMargin:               60 * time.Second,
@@ -610,6 +649,7 @@ func ApplyWorkerEvsSettings(settings *EvsSettings) {
 	settings.UploadConcurrency = 1
 	settings.PartConcurrency = 1
 	settings.MapUploadCount = 1
+	settings.HolderStatementCount = 128
 	ApplyNamesCacheEvsSettings(settings, "in this browser")
 }
 
@@ -626,6 +666,7 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.MapPartFillByteCount = 1024 * 1024
 	settings.MapUploadCount = 2
 	settings.MapperMobile = true
+	settings.HolderStatementCount = 128
 	settings.SubscribeBackground = false
 	ApplyNamesCacheEvsSettings(settings, "on this phone")
 }
@@ -635,4 +676,5 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 func ApplyNamesCacheEvsSettings(settings *EvsSettings, where string) {
 	settings.NamesCacheByteCount = 32 * 1024 * 1024
 	settings.NamesCacheWhere = where
+	settings.NamesHeldCount = 20_000
 }

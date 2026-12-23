@@ -78,10 +78,12 @@ message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kin
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
 // §7.7's names file: the resolution names it a deterministically encoded protobuf and gives no fields, so these
 // are TEAM-M2-08's reading, open until §7.9's records freeze.
-message ConfigNameTable { repeated ConfigName names = 1; repeated ConfigAuthKeyName auth_keys = 2; }
+message ConfigNameTable { repeated ConfigName names = 1; repeated ConfigAuthKeyName auth_keys = 2; repeated ConfigRepoName repos = 3; }
 message ConfigName { bytes sidecar_id = 1; string name = 2; }
 // QD-1763's names, which §7.5 keeps under each auth key's id in the encrypted config and gives no fields.
 message ConfigAuthKeyName { bytes auth_key_id = 1; string name = 2; }
+// The repos' display names (§11.12), kept beside them and given no fields there.
+message ConfigRepoName { bytes repo_id = 1; string name = 2; }
 // plan-TEAM-config-head-format #1's tags, groups, rules, labels and resolve files, which the answers name as
 // deterministically encoded protobufs: the tables plan-ACL-atom-and-rule-ids #1 and #3 and
 // plan-ACL-selector-resolution describe, ACL-M2-04's reading of their fields, open until §7.9's records freeze.
@@ -182,6 +184,8 @@ message BridgeRules {
   // QD-2105. Only a matching private SSH consumer reads these optional witnesses.
   repeated BridgeRuleEntry harness_targets = 13;
   repeated BridgeRuleSubject harness_callers = 14;
+  // §17.4: a paired Community device's unclaimed address, where device SSH alone is answered.
+  fixed32 paired_ssh_address = 15;
 }
 message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {
@@ -725,10 +729,14 @@ message EnclaveSetupStatement {
   bytes enclave_id = 1; uint64 incarnation = 2; bytes bootstrap_sha256 = 3; bytes payload_root_sha256 = 4;
   bytes keys_sha256 = 5; bytes evidence_sha256 = 6; bytes ssh_keys_sha256 = 7;
 }
-message EnclaveEvidenceRequest { bytes nonce = 1; }
+message EnclaveEvidenceRequest { bytes nonce = 1; bool offline_input = 2; }
+// An agents' incarnation's word on the untrusted input it took while its egress was none (§11.8, QD-1991).
+enum EnclaveOfflineInput {
+  ENCLAVE_OFFLINE_INPUT_UNSPECIFIED = 0; ENCLAVE_OFFLINE_INPUT_NONE = 1; ENCLAVE_OFFLINE_INPUT_TAKEN = 2;
+}
 message EnclaveEvidenceResult {
   EnclaveEvidenceAnswer answer = 1; bytes bootstrap = 2; bool mail_receiver_up = 3; bool search_up = 4;
-  bool harness_serving = 5; bool cards_taken_over = 6;
+  bool harness_serving = 5; bool cards_taken_over = 6; EnclaveOfflineInput offline_input = 7;
 }
 // The settings sealed to P that the device that made B sends an admitted incarnation in the person's own cloud over the
 // overlay, ENCLAVE_SETTINGS (0x1408) and ENCLAVE_SETTINGS_RESULT (0x1409), storage-plan-cloud-settings-rpc's answer
@@ -1072,8 +1080,10 @@ message MailProverRecord {
 // §15.7's s/model row and plan-MAIL-format-bytes#5's two fields, counts MAIL-M7-12's.
 message MailSpamModel { uint32 version = 1; repeated uint32 counts = 2; }
 // QD-1727's s/inboxes file in the member's sealed mailbox. Its four fields are numbered in their documented order.
-message MailInboxPreferences { repeated MailInboxPreferenceEntry entries = 1; }
+message MailInboxPreferences { repeated MailInboxPreferenceEntry entries = 1; MailReportPreferences reports = 2; }
 message MailInboxPreferenceEntry { string address = 1; string display_name = 2; bool exclude_from_all = 3; bool mute_notifications = 4; }
+// The member's spam report switches and the notice read (§15.9's Mail tools item 3, QD-1768).
+message MailReportPreferences { bool network_off = 1; bool provider_on = 2; uint64 notice_time_ms = 3; }
 
 // sidecar/protocol/record.proto
 // record-m2-01-canonical-action-detail's answer (QD-740): what CanonicalAction.sealed_detail opens to, a dial or
@@ -1195,6 +1205,8 @@ var testFenceAdditions = []struct {
 	{message: "AclComputeRows", field: testFenceField{name: "direct_stopped", number: 9, typeName: "string", repeated: true}, question: "overrun-second-pass-provider-state"},
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
+	// what a template's last run came to, which its runner writes with the run's end
+	{message: "ProgramScheduleBody", field: testFenceField{name: "last_result_json", number: 17, typeName: "bytes"}, question: "DESIGN-COMPUTE.md §41.8 (TMPL-3, TMPL-4)"},
 	// who the person let see a share's graph and file, copied from its approval
 	{message: "ProgramShareBody", field: testFenceField{name: "audience", number: 13, typeName: "uint32"}, question: "prog-m13-16-kind60-share-audience (QD-1876)"},
 	// a review's rating and a fix check's answer, which the card shows the person (DESIGN-MCP.md §51.24)

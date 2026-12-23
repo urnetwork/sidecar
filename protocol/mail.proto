@@ -444,6 +444,7 @@ message MailSpamModel {            // s/model (§15.9), a mailbox's naive Bayes 
 // s/inboxes (QD-1727), a member's own preferences even for a shared inbox.
 message MailInboxPreferences {
   repeated MailInboxPreferenceEntry entries = 1; // strictly ordered by address, one entry per address
+  MailReportPreferences reports = 2;             // the member's spam reports (§15.9's Mail tools item 3)
 }
 
 message MailInboxPreferenceEntry {
@@ -451,4 +452,12 @@ message MailInboxPreferenceEntry {
   string display_name = 2;         // empty to show the address as-is
   bool exclude_from_all = 3;       // false keeps the old inclusion rule
   bool mute_notifications = 4;     // false keeps notifications enabled
+}
+
+// Where a member's spam reports go. The zero message is a member who changed nothing and has not read the notice:
+// reports to URnetwork on, those to the sender's provider off.
+message MailReportPreferences {
+  bool network_off = 1;
+  bool provider_on = 2;
+  uint64 notice_time_ms = 3; // when the member read the notice, ms since the epoch; 0 for never
 }

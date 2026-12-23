@@ -143,6 +143,10 @@ func (self *harnessAgent) reserveForChecks(chain []*ComputeBudget) bool {
 // that spends with no enforced run budget keeps strong's cap, so lifting the cap never leaves what it spends unbounded.
 // Non-positive is no cap.
 func (self *harnessAgent) turnCap() int {
+	if self.template != nil {
+		// what the run's meter had left as the attempt began, at either strength
+		return int(self.template.turns.Load())
+	}
 	if !self.weakHarness() || self.spendsCredit() && (self.harness.runBudgets == nil || len(self.runBudgetChain()) == 0) {
 		return self.maxTurns
 	}

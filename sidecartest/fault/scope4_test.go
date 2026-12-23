@@ -13,3 +13,11 @@ func TestScope4OwnCloudNeedsPolicyNotTicket(t *testing.T) {
 		fsCloudRun(t, "SCOPE-4", func(net *Net) *Schedule { return Scope4OwnCloudPolicy(net, restartAt) })
 	}
 }
+
+// Each of the person's own enclaves restarts as its next incarnation under the policy, with her daemon restarted in the
+// middle of one of the restarts and without (INTEGRATION.md SCOPE-4).
+func TestScope4OwnCloudRestartIsTheNextIncarnation(t *testing.T) {
+	for _, dropAt := range []int{-1, 0, 1, 2} {
+		fsCloudRun(t, "SCOPE-4", func(net *Net) *Schedule { return Scope4OwnCloudRestart(net, dropAt) })
+	}
+}

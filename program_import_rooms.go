@@ -123,7 +123,7 @@ func NewProgramImportRooms(args *ProgramImportRoomsArgs) (*ProgramImportRooms, e
 		self.args.open = self.openRoom
 	}
 	if self.args.vault == nil {
-		self.args.vault = &programImportMemberVault{device: args.Device}
+		self.args.vault = &programImportMemberVault{client: args.Device.EvsClient}
 	}
 	if self.args.card == nil {
 		self.args.card = self.keeperCard
@@ -145,19 +145,30 @@ func (self *ProgramImportRooms) wrappedProvisionSource() EnclaveProvisionSource 
 	return self.EnclaveProvisionSource
 }
 
-// Opens a stream to the import's daemon, for this person's device and enclave alone.
+// Opens a stream to the import's daemon, for this person's device and enclave alone. The source answers the client the
+// incarnation enrolled as, which is not its Sidecar's id: the client's Hello says whose it is.
 func (self *ProgramImportRooms) openRoom(ctx context.Context, target EnclaveLifecycleTarget) (net.Conn, error) {
-	dispatcher, peerId, err := self.RoomPeer(ctx, target)
+	dispatcher, clientId, err := self.RoomPeer(ctx, target)
 	if err != nil {
 		return nil, err
 	}
 	identity := self.args.Device.Identity()
 	state, stateErr := self.args.Device.verifiedConfigState()
-	if dispatcher == nil || peerId != target.SidecarId || identity == nil || stateErr != nil ||
-		!modelEnclavePair(state, identity.SidecarId, peerId, self.args.clock.Now()) {
+	if dispatcher == nil || identity == nil || stateErr != nil || !modelEnclavePair(state, identity.SidecarId, target.SidecarId, self.args.clock.Now()) {
 		return nil, ErrProgramImportUnavailable
 	}
-	return dispatcher.OpenStream(ctx, peerId, &StreamOpenRequest{Target: programImportRoomTarget, EndsWithSession: true})
+	peer, err := (&subprotocolSocketOpener{subprotocol: dispatcher}).verify(ctx, clientId)
+	if err != nil {
+		return nil, err
+	}
+	if peer == nil || peer.Restricted || peer.Admission == nil || peer.SidecarId != target.SidecarId {
+		return nil, ErrProgramImportUnavailable
+	}
+	stream, err := dispatcher.OpenStream(ctx, clientId, &StreamOpenRequest{Target: programImportRoomTarget, EndsWithSession: true})
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
 }
 
 func (self *ProgramImportRooms) keeperCard(ctx context.Context, enclaveId Id) (*EnclaveKeeperCard, error) {
@@ -223,6 +234,9 @@ func (self *ProgramImportRooms) reach(ctx context.Context, target EnclaveLifecyc
 	}
 }
 
+// The local folder of the records, one file by enclave.
+const programImportRoomsDirectory = "program-import-rooms"
+
 // What this device keeps of one import's enclave.
 type programImportRoomRecord struct {
 	NetworkId      Id     `json:"network_id"`
@@ -249,7 +263,7 @@ func (self *ProgramImportRooms) records() (SidecarStore, error) {
 	if local == nil {
 		return nil, ErrProgramImportUnavailable
 	}
-	return local.Directory("program-import-rooms", "program-import-rooms")
+	return local.Directory(programImportRoomsDirectory, programImportRoomsDirectory)
 }
 
 // The record of an import's enclave, which must be this person's, on this device.
@@ -472,7 +486,7 @@ func (self *programImportRoomClient) setup(ctx context.Context, request *Program
 
 // See ProgramImportEnclave.
 func (self *programImportRoomClient) Install(ctx context.Context, request *ProgramImportInstall) error {
-	if self.pack == nil || self.start != nil || len(request.Command) != 4 {
+	if self.pack == nil || self.start != nil || len(request.Command) < 4 || !slices.Equal(request.Command, importInstallCommand(request.Command[2])) {
 		return ErrProgramImportChanged
 	}
 	if request.Egress == "hosts" {
@@ -582,7 +596,7 @@ func (self *ProgramImportRooms) installed(target EnclaveLifecycleTarget) (*progr
 }
 
 // See programImportLiveProvider. A stopped import is read from this device's record alone; a running one must say so
-// itself, and one that does not answer has no observation.
+// itself, and of one that does not answer only its silence is known.
 func (self *ProgramImportRooms) importObservation(ctx context.Context, target EnclaveLifecycleTarget, period string) (*programImportObservation, error) {
 	record, err := self.installed(target)
 	if err != nil {
@@ -607,11 +621,35 @@ func (self *ProgramImportRooms) importObservation(ctx context.Context, target En
 	if !card.Running {
 		return observation, nil
 	}
+	if card.Unreachable {
+		// the broker has not heard from it for minutes, so nobody waits for it here
+		observation.silent = true
+		return observation, nil
+	}
 	observed := &programImportRoomObservation{}
 	if err := self.call(ctx, target, programImportOpObserve, struct{}{}, nil, nil, 0, observed); err != nil {
-		return nil, err
+		if self.paymentsAt(target) {
+			if ctx.Err() != nil || errors.As(err, new(*programImportRoomRefusal)) {
+				return nil, err
+			}
+			observation.silent = true
+			return observation, nil
+		}
+		// started, and its daemon not up yet
+		observation.waking = true
+		return observation, nil
 	}
 	observation.revision, observation.egress, observation.commands, observation.agent = observed.Revision, observed.Egress, observed.Commands, observed.Agent
+	observation.fresh = observed.Phase == programImportRoomNew
+	observation.waking = observation.fresh || observed.Phase == programImportRoomInstalled
+	observation.bound = observed.Bound && self.linked(target.EnclaveId, target.Incarnation)
+	if observed.Phase == programImportRoomFailed {
+		observation.failure = "run"
+	}
+	if observed.IdleMillis != nil {
+		idle := time.Duration(*observed.IdleMillis) * time.Millisecond
+		observation.idle = &idle
+	}
 	// Every call through an import's container is a tainted run's, and `ur install --gateway` gives its harness no
 	// other way to a model, so both hold of a room whose files are its seal's.
 	observation.restored = observed.Restored && observed.Phase == programImportRoomReady && observed.Snapshot == snapshot && observed.Seal == seal
@@ -649,7 +687,9 @@ func (self *ProgramImportRooms) importGuest(ctx context.Context, target EnclaveL
 	return self.client(ctx, target, record)
 }
 
-// See programImportLiveProvider.
+// See programImportLiveProvider. The message that woke the import waits for this (Appendix K's K-123), at most as long as
+// the room may take to answer and a step may last. A run whose send woke it can be at its limit meanwhile: the enclave
+// already runs on the person's word, so the restore still finishes.
 func (self *ProgramImportRooms) importRestore(ctx context.Context, target EnclaveLifecycleTarget, snapshot ProgramSha256) (ProgramSha256, error) {
 	record, err := self.installed(target)
 	if err != nil {
@@ -659,13 +699,24 @@ func (self *ProgramImportRooms) importRestore(ctx context.Context, target Enclav
 	if !ok || record.Snapshot != snapshot.String() {
 		return ProgramSha256{}, ErrProgramImportChanged
 	}
+	clock := clockOrReal(self.args.clock)
+	wait := &HarnessWait{Row: "K-123", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the import's enclave to start with its files",
+		Deadline: clock.Now().Add(self.settings.ReachTimeout + self.settings.StepTimeout)}
+	return waitForWork(context.WithValue(ctx, harnessPastRunLimitKey{}, true), clock, wait, func(ctx context.Context) (ProgramSha256, error) {
+		return self.restore(ctx, target, record, snapshot, seal)
+	})
+}
+
+// Has the room of target unpack and check the snapshot of record.
+func (self *ProgramImportRooms) restore(ctx context.Context, target EnclaveLifecycleTarget, record *programImportRoomRecord, snapshot ProgramSha256,
+	seal ProgramSha256) (ProgramSha256, error) {
 	if _, err := self.reach(ctx, target); err != nil {
 		return ProgramSha256{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, self.settings.StepTimeout)
 	defer cancel()
 	result := &programImportSnapshotResult{}
-	err = self.call(ctx, target, programImportOpRestore, &programImportRestoreArgs{
+	err := self.call(ctx, target, programImportOpRestore, &programImportRestoreArgs{
 		VaultId: record.VaultId, Path: programImportSnapshotPath(record.EnclaveId), Snapshot: snapshot, Seal: seal, Start: record.Start,
 	}, nil, nil, 0, result)
 	return result.Snapshot, err
@@ -713,6 +764,12 @@ func (self *ProgramImportRooms) bindImportPayments(ctx context.Context, binding 
 	return ctx.Err()
 }
 
+// Whether this process bound the hooks of exactly this incarnation, so its room has answered before.
+func (self *ProgramImportRooms) paymentsAt(target EnclaveLifecycleTarget) bool {
+	bound := self.paymentsOf(target.EnclaveId)
+	return bound != nil && bound.binding.Incarnation == target.Incarnation
+}
+
 // The hooks bound for an import's enclave, nil for none.
 func (self *ProgramImportRooms) paymentsOf(enclaveId Id) *programImportRoomsPayments {
 	self.stateLock.Lock()
@@ -747,7 +804,8 @@ func (self *ProgramImportRooms) bindImportRuntime(ctx context.Context, binding p
 		return errors.Join(ErrProgramImportUnavailable, err)
 	}
 	link := newProgramImportRoomLink(conn, self.settings.Wire)
-	raw, err := json.Marshal(&programImportRuntimeArgs{Name: record.Name, EntryId: scope.entryId, ProgramId: scope.programId, NetworkId: scope.networkId})
+	raw, err := json.Marshal(&programImportRuntimeArgs{Name: record.Name, EntryId: scope.entryId, ProgramId: scope.programId, NetworkId: scope.networkId,
+		BillingAgentId: record.BillingAgentId})
 	if err == nil {
 		err = link.sendJson(programImportFrameCall, &programImportRoomCall{Op: programImportOpRuntime, EnclaveId: target.EnclaveId, Incarnation: target.Incarnation, Args: raw})
 	}

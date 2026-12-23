@@ -461,13 +461,31 @@ type SmtpFixtureDmarcRecord struct {
 	OverrideReason string
 }
 
-// An RFC 9990 aggregate report's XML.
+// The policy a report says its reporter read at the domain it is about. An empty Aspf writes no element, as for a
+// record that names none.
+type SmtpFixtureDmarcPolicy struct {
+	Domain string
+	Adkim  string
+	Aspf   string
+	Level  string
+}
+
+// An RFC 9990 aggregate report's XML, about root.example, whose policy rejects.
 func BuildSmtpDmarcXml(orgName string, reportId string, begin time.Time, records []*SmtpFixtureDmarcRecord) []byte {
+	return BuildSmtpDmarcPolicyXml(orgName, reportId, begin, &SmtpFixtureDmarcPolicy{Domain: "root.example", Adkim: "s", Aspf: "s", Level: "reject"}, records)
+}
+
+// An RFC 9990 aggregate report's XML, about the domain policy names.
+func BuildSmtpDmarcPolicyXml(orgName string, reportId string, begin time.Time, policy *SmtpFixtureDmarcPolicy, records []*SmtpFixtureDmarcRecord) []byte {
 	var builder strings.Builder
 	builder.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feedback xmlns=\"urn:ietf:params:xml:ns:dmarc-2.0\">\n")
 	fmt.Fprintf(&builder, "  <report_metadata>\n    <org_name>%s</org_name>\n    <email>noreply@%s</email>\n    <report_id>%s</report_id>\n", orgName, orgName, reportId)
 	fmt.Fprintf(&builder, "    <date_range>\n      <begin>%d</begin>\n      <end>%d</end>\n    </date_range>\n  </report_metadata>\n", begin.Unix(), begin.Add(24*time.Hour).Unix())
-	builder.WriteString("  <policy_published>\n    <domain>root.example</domain>\n    <adkim>s</adkim>\n    <aspf>s</aspf>\n    <p>reject</p>\n  </policy_published>\n")
+	fmt.Fprintf(&builder, "  <policy_published>\n    <domain>%s</domain>\n    <adkim>%s</adkim>\n", policy.Domain, policy.Adkim)
+	if policy.Aspf != "" {
+		fmt.Fprintf(&builder, "    <aspf>%s</aspf>\n", policy.Aspf)
+	}
+	fmt.Fprintf(&builder, "    <p>%s</p>\n  </policy_published>\n", policy.Level)
 	for _, record := range records {
 		fmt.Fprintf(&builder, "  <record>\n    <row>\n      <source_ip>%s</source_ip>\n      <count>%d</count>\n", record.SourceIp, record.Count)
 		fmt.Fprintf(&builder, "      <policy_evaluated>\n        <disposition>%s</disposition>\n        <dkim>%s</dkim>\n        <spf>%s</spf>\n", record.Disposition, record.DkimAligned, record.SpfAligned)

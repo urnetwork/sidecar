@@ -266,8 +266,9 @@ func (self *CloudGcpAdapter) currentCatalog(now time.Time) *cloudGcpCatalog {
 }
 
 // A current catalog for a plan: the one in memory, read anew through the person's sign-in where it is not current or was
-// read for another project than the one they are signed in to. Nil where there is none and it could not be read; a failed
-// read is not tried again for PriceRetryInterval. ctx's own end is the only error.
+// read for another project than the one they are signed in to, whose catalog never prices this one's plan. Nil where there
+// is none and it could not be read; a failed read is not tried again for PriceRetryInterval. ctx's own end is the only
+// error.
 func (self *CloudGcpAdapter) planCatalog(ctx context.Context) (*cloudGcpCatalog, error) {
 	select {
 	case self.catalogRead <- struct{}{}:
@@ -278,12 +279,15 @@ func (self *CloudGcpAdapter) planCatalog(ctx context.Context) (*cloudGcpCatalog,
 	now := self.api.clock.Now()
 	kept := self.currentCatalog(now)
 	setup := self.priceSetup(now)
-	if setup == nil || kept != nil && kept.project == setup.project || now.Before(self.catalogRetry) {
+	if setup != nil && kept != nil && kept.project != setup.project {
+		kept = nil
+	}
+	if setup == nil || kept != nil || now.Before(self.catalogRetry) {
 		return kept, nil
 	}
 	token, err := self.setupToken(setup)
 	if err != nil {
-		return kept, nil
+		return nil, nil
 	}
 	defer clear(token)
 	readCtx, cancel := context.WithCancel(ctx)
@@ -303,7 +307,7 @@ func (self *CloudGcpAdapter) planCatalog(ctx context.Context) (*cloudGcpCatalog,
 	if err != nil {
 		// no price is a plan's to have (QD-2027), so the read's failure is not the plan's
 		self.catalogRetry = self.api.clock.Now().Add(self.settings.PriceRetryInterval)
-		return kept, nil
+		return nil, nil
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

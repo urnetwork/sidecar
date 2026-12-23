@@ -58,6 +58,8 @@ type ProgramTemplateResult struct {
 	Parked   bool `json:"parked"`
 	Draft    bool `json:"draft"`
 	Findings int  `json:"findings"`
+	// The number of the install's own pull request on the repository's host, "" for none.
+	Pull string `json:"pull,omitempty"`
 }
 
 // The install's own choices form part of the comparison, including later changes to scope.
@@ -117,14 +119,30 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	}
 	selected := &ProgramTemplateSelection{
 		DraftModel: request.DraftModel, Repository: preview.Repository, Base: preview.Base, Zone: preview.Zone, Schedule: preview.Trigger, Model: preview.Model,
-		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update,
+		PreviewSha256: preview.PreviewSha256, ScheduleId: NewId(), Update: request.Update, CodeOwner: preview.CodeOwner,
 	}
 	selected.Files = preview.installPaths()
+	versions, err := store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	saved, again, err := self.templateSaved(ctx, versions, request, preview, previous)
+	if err != nil {
+		return nil, err
+	}
+	if previous != nil {
+		selected.From = &previous.EntryId
+	}
 	program.Id = NewId()
 	program.Trusted = true
 	program.Template.Selection = selected
 	var replaces *Id
-	if previous != nil {
+	if again != nil {
+		program.Id = again.version.Program.Id
+		replaces = &again.version.EntryId
+		selected.ScheduleId, selected.After = again.version.Program.Template.Selection.ScheduleId, again.after
+		program.Favorite = again.version.Program.Favorite
+	} else if previous != nil {
 		program.Id = previous.Program.Id
 		replaces = &previous.EntryId
 		selected.ScheduleId = previous.Program.Template.Selection.ScheduleId
@@ -140,22 +158,6 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	// Refuse an unsupported model before saving even the draft.
 	if _, err := self.models.StandingModel(selected.Model); err != nil {
 		return nil, err
-	}
-	versions, err := store.List(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var saved *ProgramVersion
-	for _, version := range versions {
-		installed := version.Program.Template
-		if installed == nil || installed.Id != program.Template.Id || installed.Selection == nil || installed.Selection.Repository != preview.Repository {
-			continue
-		}
-		if installed.Selection.PreviewSha256 == selected.PreviewSha256 && version.Program.Trusted && version.Program.matchesTemplateOrigin() {
-			saved = version
-		} else if previous == nil || previous.EntryId != version.EntryId {
-			return nil, ErrProgramVersionConflict
-		}
 	}
 	if saved == nil {
 		ref, err := store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: replaces, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
@@ -238,7 +240,7 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		return err
 	}
 	var baseline templateBaseline
-	for _, check := range preview.Checks {
+	for _, check := range templateReadChecks(preview.Checks) {
 		environment := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1"}
 		checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second)
 		output, exit, err := workspace.Check(checkCtx, check, verified[check.Tool+"@"+check.Version], environment)

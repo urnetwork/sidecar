@@ -242,10 +242,11 @@ func (self *inferTeePins) waitAhead(ctx context.Context, key inferTeePinKey) err
 	}
 	self.stateLock.Unlock()
 	if ticket != nil {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticket:
+		wait := &HarnessWait{Row: "K-4", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+			On: "proof that the model runs in a TEE", Deadline: RealClock{}.Now().Add(self.settings.AheadTimeout)}
+		// past the fetch's own bound the call makes its own
+		if err := WaitRegistered(ctx, nil, wait, ticket, func() error { return nil }); err != nil {
+			return err
 		}
 	}
 	return ctx.Err()

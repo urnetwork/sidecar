@@ -292,7 +292,7 @@ func (self *SshDeviceEndpoint) serveRequests(ctx context.Context, link *sshDevic
 		}
 	} else if request.Type == sshHostsRequest || request.Type == sshLaunchRequest {
 		hosts := request.Type == sshHostsRequest
-		if len(grant.requested) != 0 || !request.WantReply || hosts && !sshVerifyHostsProof(request.Payload, grant.identity, expect, header) ||
+		if len(grant.requested) != 0 || grant.paired() || !request.WantReply || hosts && !sshVerifyHostsProof(request.Payload, grant.identity, expect, header) ||
 			!hosts && !sshVerifyLaunchProof(request.Payload, grant.identity, expect, header) ||
 			self.checkFlow(ctx, link.conn, grant) != nil {
 			request.Reply(false, nil)

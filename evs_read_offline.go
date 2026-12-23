@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Reads away from the store's holder (§11.11's offline row; D-EVS-76, D-SDK-37, D-MCP-36; FS-130's cache cases,
 // FI-32's read clause): on Community a device whose store another device holds reads over evs/store
@@ -20,9 +20,9 @@
 //	         the storage status's holder and reachability): it asks again at the holder link's next change of state,
 //	         at an endpoint swap, or every EvsSettings.OfflineReadRetryInterval, until it is answered or its ctx ends
 //
-// These registrations share storage_current_remote.go's build constraints. The sidecar_http, sidecar_page and
-// ios_extension builds leave the hooks nil and pass holder errors through unchanged. Lists and histories
-// always answer EVS_HOLDER_OFFLINE when the holder is away.
+// These registrations share storage_current_remote.go's build constraints. The sidecar_http and ios_extension builds
+// leave the hooks nil and pass holder errors through unchanged. Lists and histories always answer EVS_HOLDER_OFFLINE
+// when the holder is away.
 
 package sidecar
 

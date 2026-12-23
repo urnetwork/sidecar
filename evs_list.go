@@ -125,7 +125,7 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 		return nil, ErrEvsOverlayBase
 	case args.Path == "" && verified.Absent:
 		// a ref no top-level name was written to: an empty root
-		return &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version}, nil
+		return &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version, headChain: result.head.Chain}, nil
 	case verified.Removal != nil, verified.Absent:
 		if keep != nil && verified.Removal == nil {
 			keep(ctx, result, verified, nil)
@@ -141,7 +141,7 @@ func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 	if err != nil {
 		return nil, err
 	}
-	listing := &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version}
+	listing := &EvsListing{RefId: refId, Path: args.Path, HeadVersion: result.head.Version, headChain: result.head.Chain}
 	cached := &evsListedDirectory{headVersion: result.head.Version, rows: map[string]*evsListedRow{}}
 	for token, row := range opened {
 		cached.rows[string(row.name)] = &evsListedRow{kind: row.kind, epoch: row.epoch, token: token}

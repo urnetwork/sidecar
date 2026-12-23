@@ -15,6 +15,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -123,47 +124,142 @@ type mailBlockBook struct {
 	decisions map[string]*mailBlockDecision
 }
 
-// The current choices, accessible only while the device has owner consent.
+// The decisions a device keeps between two reads of them, as they stood at mark. A mailbox may hold thousands, and each
+// is a file of its own: without them every message that lands would have a receiver read all of them again. In memory
+// alone, by shard and then by path; none is ever changed.
+type mailBlockHeld struct {
+	mark   *evsHeadMark
+	shards map[string]map[string]*mailBlockDecision
+}
+
+// The current choices, accessible only while the device has owner consent. Those this device holds that no push has
+// touched since are not read again.
 func (self *MailVault) blockBook(ctx context.Context) (*mailBlockBook, error) {
-	if err := self.consented(); err != nil {
+	held := func() *mailBlockHeld {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.heldBlocks
+	}()
+	read, err := self.readBlocks(ctx, held)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		switch {
+		case errors.Is(err, ErrMailVaultNotConsented):
+			self.heldBlocks = nil
+		case err == nil && self.heldBlocks == held:
+			// where another read of this device ended first, the next one asks from its mark
+			self.heldBlocks = read
+		}
+	}()
+	if err != nil {
 		return nil, err
 	}
 	book := &mailBlockBook{vault: self, decisions: map[string]*mailBlockDecision{}}
-	shards, err := self.store.List(ctx, mailBlockFamily)
+	for _, shard := range read.shards {
+		for _, decision := range shard {
+			// the book's own, which a job may change before it saves it
+			record := *decision
+			book.decisions[record.Card.Key] = &record
+		}
+	}
+	return book, nil
+}
+
+// Every decision that stands, those of held that did not move taken as they are.
+func (self *MailVault) readBlocks(ctx context.Context, held *mailBlockHeld) (*mailBlockHeld, error) {
+	if err := self.consented(); err != nil {
+		return nil, err
+	}
+	if held == nil {
+		held = &mailBlockHeld{}
+	}
+	read := &mailBlockHeld{shards: map[string]map[string]*mailBlockDecision{}}
+	shards, moved, mark, err := mailStoreListMoves(ctx, self.store, mailBlockFamily, held.mark)
 	if errors.Is(err, ErrEvsPathAbsent) {
-		return book, nil
+		return read, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	for _, shard := range shards {
-		if len(shard) != len(MailShard("")) || !isDnsLowerBytes(shard, "") {
-			continue
+	read.mark = mark
+	shards = slices.DeleteFunc(shards, func(shard string) bool {
+		return len(shard) != len(MailShard("")) || !isDnsLowerBytes(shard, "")
+	})
+	decisions := make([]map[string]*mailBlockDecision, len(shards))
+	if err := mailBlockEach(ctx, len(shards), self.settings.blockSettings().DecisionReadCount, func(ctx context.Context, index int) error {
+		shard, parent := shards[index], mailBlockFamily+"/"+shards[index]
+		if kept := held.shards[shard]; kept != nil && !moved(parent) {
+			decisions[index] = kept
+			return nil
 		}
-		parent := mailBlockFamily + "/" + shard
 		names, err := self.store.List(ctx, parent)
-		if err != nil {
-			return nil, err
+		if err != nil && !errors.Is(err, ErrEvsPathAbsent) {
+			return err
 		}
+		decisions[index] = map[string]*mailBlockDecision{}
 		for _, name := range names {
 			if len(name) != evsTokenEncoding.EncodedLen(sha256.Size) || !isDnsLowerBytes(name, "") || MailShard(name) != shard {
 				continue
 			}
 			path := parent + "/" + name
-			content, version, err := self.store.Read(ctx, path, self.settings.blockSettings().DecisionMaxByteCount)
-			if err != nil {
-				return nil, err
+			decision := held.shards[shard][path]
+			if decision == nil || moved(path) {
+				if decision, err = self.readBlock(ctx, path); err != nil {
+					return err
+				}
 			}
-			var record mailBlockDecision
-			if json.Unmarshal(content, &record) != nil || record.Sender.path() != path || record.Card.Key != record.Sender.key() || record.Batch == (Id{}) || record.Device == (Id{}) {
-				return nil, errMailBlockInvalid
-			}
-			record.settings = self.settings.blockSettings()
-			record.version = version
-			book.decisions[record.Card.Key] = &record
+			decisions[index][path] = decision
 		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	return book, nil
+	for index, shard := range shards {
+		read.shards[shard] = decisions[index]
+	}
+	return read, nil
+}
+
+// One decision as it stands, checked to be its path's.
+func (self *MailVault) readBlock(ctx context.Context, path string) (*mailBlockDecision, error) {
+	content, version, err := self.store.Read(ctx, path, self.settings.blockSettings().DecisionMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	record := &mailBlockDecision{}
+	if json.Unmarshal(content, record) != nil || record.Sender.path() != path || record.Card.Key != record.Sender.key() || record.Batch == (Id{}) || record.Device == (Id{}) {
+		return nil, errMailBlockInvalid
+	}
+	record.settings = self.settings.blockSettings()
+	record.version = version
+	return record, nil
+}
+
+// Runs work for each index below count, at most concurrentCount at once: the first failure ends the rest.
+func mailBlockEach(ctx context.Context, count int, concurrentCount int, work func(ctx context.Context, index int) error) error {
+	workCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	indexes := make(chan int)
+	var waitGroup sync.WaitGroup
+	for range min(max(1, concurrentCount), count) {
+		waitGroup.Go(func() {
+			for index := range indexes {
+				if workCtx.Err() != nil {
+					continue
+				}
+				if err := work(workCtx, index); err != nil {
+					cancel(err)
+				}
+			}
+		})
+	}
+	for index := range count {
+		indexes <- index
+	}
+	close(indexes)
+	waitGroup.Wait()
+	return context.Cause(workCtx)
 }
 
 // Writes only against the versions the caller read, updating its snapshot after success.

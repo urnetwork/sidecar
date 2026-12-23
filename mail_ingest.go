@@ -756,6 +756,8 @@ func (self *MailIngestor) ingestRef(ctx context.Context, depositorId Id, pass *M
 		}
 	}
 	afterVersion := uint64(0)
+	// the deposit read a second time, zero for none
+	rereadId := Id{}
 	var readErr error
 	for {
 		readErr = self.repo.ReadDeposits(ctx, depositorId, afterVersion, func(deposit *EvsDeposit, body BlobSource) error {
@@ -770,6 +772,14 @@ func (self *MailIngestor) ingestRef(ctx context.Context, depositorId Id, pass *M
 		var openError *EvsDepositOpenError
 		if !errors.As(readErr, &openError) || openError.Deposit == nil || openError.Deposit.Version <= afterVersion || ctx.Err() != nil {
 			break
+		}
+		if messageId := Id(openError.Deposit.EntryId); messageId != rereadId && mailDepositGone(openError) {
+			// Another of the member's devices, which reads this mailbox too, may have ingested and consumed it between
+			// this read's list and its open, and a CONSUME takes the slot. The second read lists what stands by then, so
+			// only a deposit that still stands is judged: the person has an alarm of a lost message, never of a race.
+			rereadId = messageId
+			readErr = nil
+			continue
 		}
 		settled, passable := self.unopened(depositorId, openError, pass)
 		if !passable {
@@ -801,11 +811,16 @@ func (self *MailIngestor) unopened(depositorId Id, openError *EvsDepositOpenErro
 		pass.Erased += 1
 		return true, true
 	}
-	if errors.Is(openError.Err, ErrEvsSealInvalid) || errors.Is(openError.Err, ErrEvsObjectMissing) || errors.Is(openError.Err, ErrEvsEntryRefused) {
+	if mailDepositGone(openError) {
 		self.alarm(MailIngestAlarmUnopened, depositorId, messageId)
 		return false, true
 	}
 	return false, false
+}
+
+// Whether a deposit did not open because its slot or key is gone, not because a read failed.
+func mailDepositGone(openError *EvsDepositOpenError) bool {
+	return errors.Is(openError.Err, ErrEvsSealInvalid) || errors.Is(openError.Err, ErrEvsObjectMissing) || errors.Is(openError.Err, ErrEvsEntryRefused)
 }
 
 // One alarm to the caller's sink.

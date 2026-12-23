@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// A template's first run, which its approval starts by itself (DESIGN-COMPUTE §41.7, §41.23). The approved enclave sees
+// A template's first run, which its approval starts by itself (DESIGN-COMPUTE §41.7, §41.29). The approved enclave sees
 // the new schedule entry, claims it once in the schedule's own signed history and does the install, with no model. Its
 // end stands there as any other run's does, and is the install's receipt on every device of the member:
 //
@@ -17,6 +17,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,19 +32,47 @@ var (
 	ErrProgramTemplateInstallStopped = errors.New("the template's first run stopped before it finished; nothing was installed")
 )
 
-// The context's key for a claimed install, which only the scheduler sets, to the schedule entry it claimed.
+// The context's key for a claimed install, which only the scheduler sets.
 type programTemplateInstallKey struct{}
+
+// One install as its runner's scheduler claimed it.
+type programTemplateInstallClaim struct {
+	// The schedule entry, the approval it names, the program and the claim's own run.
+	entry    Id
+	approval Id
+	program  Id
+	run      Id
+	// The claim's own time, its commit's on a git host: the same install made again after a restart is the same commit.
+	due time.Time
+	// How long the person has to answer for what the approval doesn't cover (K-86).
+	pauseLimit time.Duration
+	// Whether the claim still stands and its approval still asks for it.
+	current func(ctx context.Context) error
+	// What is left to do for a repository on a git host once the checkout is closed, nil for one on evs.
+	delivered *programTemplateHostedInstall
+}
 
 // What one approved entry's install came to.
 type programTemplateInstallEnd struct {
-	entry      Id
-	program    Id
+	entry   Id
+	program Id
+	// What the person chose, which no later change of the program's words or reviewer moves: the preview, and the ended
+	// install this one comes after.
+	preview string
+	after   Id
+	// The later approvals that only changed the installed program.
+	changes []Id
+	// The program's name, as its record's words begin.
+	name       string
 	schedule   Id
 	repository string
 	release    string
 	branch     string
 	// "" before the claim, else the schedule's own word for the run.
 	outcome string
+	// What the run says it came to, "" for nothing, and what it installed on a git host, nil for one on evs.
+	words  string
+	record *ProgramTemplateInstallRecord
 }
 
 // What the provider reads of the member's signed history.
@@ -76,6 +105,12 @@ func (self *programScheduleHistory) templateInstalls(head *programScheduleVersio
 		v := chain[i]
 		if previous == nil || !bytes.Equal(previous.GetApprovalId(), v.body.GetApprovalId()) {
 			current = templateInstallOf(v, versions)
+			if index := slices.IndexFunc(installs, func(installed *programTemplateInstallEnd) bool {
+				return installed.delivered() && current.asks(installed)
+			}); 0 <= index {
+				installs[index].changes = append(installs[index].changes, v.entryId)
+				current = nil
+			}
 			if current != nil {
 				installs = append(installs, current)
 			}
@@ -91,9 +126,27 @@ func (self *programScheduleHistory) templateInstalls(head *programScheduleVersio
 		switch outcome := v.body.GetLastOutcome(); outcome {
 		case ProgramScheduleRunning, ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
 			current.outcome = outcome
+			if raw := v.body.GetLastResultJson(); len(raw) != 0 {
+				if result := programTemplateRunResult(raw, nil); result != nil {
+					current.words = result.Words
+					if result.Install != nil && result.Install.Entry == current.entry && result.Install.Branch == current.branch {
+						current.record = result.Install
+					}
+				}
+			}
 		}
 	}
 	return installs
+}
+
+// Whether both ask for the same install.
+func (self *programTemplateInstallEnd) asks(other *programTemplateInstallEnd) bool {
+	return self != nil && self.program == other.program && self.release == other.release && self.preview == other.preview && self.after == other.after
+}
+
+// Whether the install ended with its branch. One that the person didn't approve on a git host has none.
+func (self *programTemplateInstallEnd) delivered() bool {
+	return self.outcome == ProgramScheduleCompleted && (self.record == nil || self.record.Pull != "")
 }
 
 // The install an activation asks for, nil where it is no template's or only changes an installed one's drafts.
@@ -112,8 +165,8 @@ func templateInstallOf(activation *programScheduleVersion, versions map[Id]*Prog
 		if selected.DraftChange || selected.ScheduleId != recordIdOf(activation.body.GetScheduleId()) {
 			return nil
 		}
-		install := &programTemplateInstallEnd{entry: activation.entryId, program: program.Id, schedule: selected.ScheduleId, repository: selected.Repository,
-			release: program.Template.Sha256, branch: program.Template.Prefix + "install"}
+		install := &programTemplateInstallEnd{entry: activation.entryId, program: program.Id, name: program.Name, schedule: selected.ScheduleId, repository: selected.Repository,
+			release: program.Template.Sha256, branch: program.Template.Prefix + "install", preview: selected.PreviewSha256, after: selected.after()}
 		if selected.Update {
 			install.branch = program.Template.Prefix + "update"
 		}
@@ -165,7 +218,7 @@ func (self *ProgramStanding) templateInstallState(ctx context.Context, schedule,
 		return nil, err
 	}
 	for _, install := range installs {
-		if install.entry == entry {
+		if install.entry == entry || slices.Contains(install.changes, entry) {
 			return install, nil
 		}
 	}
@@ -325,7 +378,11 @@ func (self *ProgramScheduler) installTemplate(ctx context.Context, scheduleId Id
 	if result == nil {
 		return nil, nil
 	}
-	err = self.runInstall(ctx, scheduleId, activation.entryId)
+	claim, err := self.installClaim(scheduleId, activation, result)
+	if err != nil {
+		return nil, err
+	}
+	record, err := self.runInstall(ctx, scheduleId, claim)
 	if ctx.Err() != nil {
 		// the daemon stops: its claim stands, and its next start takes the install up again
 		return nil, ctx.Err()
@@ -338,27 +395,88 @@ func (self *ProgramScheduler) installTemplate(ctx context.Context, scheduleId Id
 	default:
 		result.Outcome = ProgramScheduleStopped
 	}
+	result.Template = templateInstallOutcome(installs[len(installs)-1].name, record, err)
 	return result, errors.Join(err, self.finish(ctx, scheduleId, result))
 }
 
-// The install within its time, tried again where only the way to something failed.
-func (self *ProgramScheduler) runInstall(parent context.Context, scheduleId, entryId Id) error {
+// The claim as the provider and the host get it.
+func (self *ProgramScheduler) installClaim(scheduleId Id, activation *programScheduleVersion, result *ProgramScheduleResult) (*programTemplateInstallClaim, error) {
+	approval, err := IdFromBytes(activation.body.GetApprovalId())
+	if err != nil {
+		return nil, err
+	}
+	claim := &programTemplateInstallClaim{entry: activation.entryId, approval: approval, program: recordIdOf(activation.body.GetProgramId()), run: result.RunId,
+		due: result.Due, pauseLimit: time.Duration(activation.body.GetPauseLimitMinutes()) * time.Minute}
+	claim.current = func(ctx context.Context) error {
+		record, store, err := self.openRunner()
+		if err != nil {
+			return err
+		}
+		view, err := self.read(ctx, record, store)
+		if err != nil {
+			return err
+		}
+		head := view.history.heads[scheduleId]
+		if head == nil || head.body.GetState() != programScheduleStateActive || !view.history.running(head, self.RunnerId, claim.run) {
+			return ErrProgramScheduleRefused
+		}
+		standing, err := view.history.activation(head)
+		if err != nil {
+			return err
+		}
+		if standing.entryId != claim.entry {
+			return ErrProgramStandingNotCovered
+		}
+		return ctx.Err()
+	}
+	return claim, nil
+}
+
+// What the first run's record says of it: the Harness's own counts, or the reason it stopped where the product has
+// words for it. Any other error stays out of it.
+func templateInstallOutcome(name string, record *ProgramTemplateInstallRecord, err error) *ProgramTemplateRunResult {
+	result := templateRunOutcome(name, nil, err)
+	var refusal *programTemplateRefusal
+	switch {
+	case err == nil && record == nil:
+		result.State, result.Words = ProgramTemplateRunPassed, name+": installed"
+	case err == nil && record.Pull == "":
+		result.State, result.Words, result.Install = ProgramTemplateRunHeld, name+": its pull request wasn't approved; nothing was pushed", record
+	case err == nil:
+		result.State, result.Words, result.Install = ProgramTemplateRunPassed, fmt.Sprintf("%s: installed in pull request #%s, %d findings recorded", name, record.Pull, record.Findings), record
+	case errors.As(err, &refusal):
+		result.Words = name + ": " + refusal.reason
+	case errors.Is(err, context.DeadlineExceeded):
+		result.Words = name + ": its first run took too long"
+	}
+	return result
+}
+
+// The install within its time, tried again where only the way to something failed. What a repository on a git host still
+// needs then, the person's answer or its CI, has a time of its own and holds no checkout (§41.12).
+func (self *ProgramScheduler) runInstall(parent context.Context, scheduleId Id, claim *programTemplateInstallClaim) (*ProgramTemplateInstallRecord, error) {
 	settings := &self.Standing.program
-	ctx, cancel := context.WithTimeout(context.WithValue(parent, programTemplateInstallKey{}, entryId), settings.TemplateInstallTimeout)
-	defer cancel()
-	for try := 1; ; try++ {
-		_, err := self.Standing.ResumeTemplate(ctx, scheduleId, entryId)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		var refusal *programTemplateRefusal
-		if err == nil || try >= settings.TemplateInstallTryCount || !errors.As(err, &refusal) || !refusal.passing {
-			return err
-		}
-		if err := self.waitAgain(ctx); err != nil {
-			return err
+	install := func() error {
+		ctx, cancel := context.WithTimeout(context.WithValue(parent, programTemplateInstallKey{}, claim), settings.TemplateInstallTimeout)
+		defer cancel()
+		for try := 1; ; try++ {
+			_, err := self.Standing.ResumeTemplate(ctx, scheduleId, claim.entry)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			var refusal *programTemplateRefusal
+			if err == nil || try >= settings.TemplateInstallTryCount || !errors.As(err, &refusal) || !refusal.passing {
+				return err
+			}
+			if err := self.waitAgain(ctx); err != nil {
+				return err
+			}
 		}
 	}
+	if err := install(); err != nil {
+		return nil, err
+	}
+	return claim.delivered.finish(parent, self.Clock)
 }
 
 // Waits the interval after which a failed read is tried again.
@@ -367,10 +485,11 @@ func (self *ProgramScheduler) waitAgain(ctx context.Context) error {
 	if interval <= 0 {
 		return ErrProgramScheduleRefused
 	}
+	clock := clockOrReal(self.Clock)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-clockOrReal(self.Clock).After(interval):
+	case <-ClockAfterAt(clock, clock.Now().Add(interval)):
 		return nil
 	}
 }

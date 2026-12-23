@@ -15,6 +15,8 @@ type testHumanBashHost struct {
 	SidecarHost
 	input    *HumanInput
 	requests []HumanInputRequest
+	// how many commands reached the enclave
+	ran int
 }
 
 func (self *testHumanBashHost) HumanInputFor(*Sidecar) *HumanInput { return self.input }
@@ -29,6 +31,7 @@ func (self *testHumanBashHost) Destination() HumanDestination {
 }
 
 func (self *testHumanBashHost) Run(ctx context.Context, command string, descriptors []io.Reader) ([]byte, []byte, int, error) {
+	self.ran += 1
 	return []byte("ran"), nil, 0, nil
 }
 
@@ -51,8 +54,8 @@ func TestHumanBashCaller(t *testing.T) {
 	table.add(30, 20, 300, "sh")
 	table.add(20, 1, 200, "test harness")
 	var bound *Id
-	label := ""
-	server := &humanBashDaemon{agent: func(pid int) string { return label }, sshRunDaemon: &sshRunDaemon{hosted: func() []DaemonNetwork { return []DaemonNetwork{{Sidecar: core, NetworkId: network}} }, table: table, depth: 5,
+	label, relay := "", false
+	server := &humanBashDaemon{agent: func(pid int) (string, bool) { return label, relay }, sshRunDaemon: &sshRunDaemon{hosted: func() []DaemonNetwork { return []DaemonNetwork{{Sidecar: core, NetworkId: network}} }, table: table, depth: 5,
 		bound: func(ctx context.Context, s *Sidecar, pid int) (*Id, error) { return bound, nil }}}
 	call := func(params string, confirmed bool) *DaemonCall {
 		return &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40, Pid: 80}, NetworkId: network, Sidecar: core, SessionDone: make(chan struct{}),
@@ -72,9 +75,21 @@ func TestHumanBashCaller(t *testing.T) {
 			t.Fatalf("the person's command %d: %+v, %v", i, reply, err)
 		}
 	}
-	for _, params := range []string{`{}`, `{"command":"echo ⟦secret:Demo⟧"}`, `{"command":"echo","run_id":"x"}`, `{"command":"echo","agent":"x"}`, `{"command":null}`, `{"command":"echo","network":"other"}`} {
+	for _, params := range []string{`{}`, `{"command":"echo","run_id":"x"}`, `{"command":"echo","agent":"x"}`, `{"command":null}`, `{"command":"echo","network":"other"}`} {
 		if reply, err := server.humanBash(ctx, call(params, true)); err == nil || reply != nil || len(host.requests) != 2 {
 			t.Errorf("%s ran: %+v, %v", params, reply, err)
+		}
+	}
+	// a saved secret this device doesn't have is known only once the enclave is, and still nothing runs
+	if reply, err := server.humanBash(ctx, call(`{"command":"echo ⟦secret:Demo⟧"}`, true)); !errors.Is(err, ErrHumanInputUnavailable) || reply != nil || host.ran != 2 {
+		t.Errorf("a secret nobody saved: %+v, %v, %d ran", reply, err, host.ran)
+	}
+	host.requests = host.requests[:2]
+	// a harness whose relay is open and whose run nothing recorded: the command can be its agent's, so it is nobody's
+	relay = true
+	for _, sent := range []*DaemonCall{call(plain, false), call(plain, true), call(asking, false)} {
+		if reply, err := server.humanBash(ctx, sent); !errors.Is(err, errHumanBashCaller) || reply != nil || len(host.requests) != 2 {
+			t.Fatalf("a command from under an unrecorded harness: %+v, %v", reply, err)
 		}
 	}
 

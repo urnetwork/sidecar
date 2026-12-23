@@ -18,7 +18,7 @@ func TestTee10MilanNeedsNamedCustodian(t *testing.T) {
 // Her own Google Cloud's SEV-SNP machine is held to the policy, the release and its evidence, and never to a freshness
 // ticket (INTEGRATION.md SCOPE-4).
 func TestScope4GoogleSnpNeedsPolicyNotTicket(t *testing.T) {
-	for _, restartAt := range []int{-1, 0, 1, 2} {
+	for _, restartAt := range []int{-1, 0, 1, 2, 3} {
 		fsCloudRun(t, "SCOPE-4", func(net *Net) *Schedule { return Scope4GoogleSnpPolicy(net, restartAt) })
 	}
 }

@@ -759,3 +759,75 @@ func TestAnIndexersMemberIsNamed(t *testing.T) {
 		t.Fatalf("the phone lists %d indexers", count)
 	}
 }
+
+// An indexer counts every page, and one past RemoteRequesterRate costs the whole indexer for RemoteSkipTimeout. So a
+// later page counts like a first one and waits for the rate, and a new search past the rate goes on without the indexer
+// and says it is busy (DESIGN-DETAILS 7.2.3).
+func TestALaterPageWaitsForTheRequesterRate(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	docs := []*testSearchRemoteDoc{}
+	for i := range 50 {
+		docs = append(docs, &testSearchRemoteDoc{label: string(rune(0x3b00 + i)), timeMs: int64(9000 - i), version: 1, matches: true, textHeld: true})
+	}
+	server := fixture.serve(t, team.danaNas)
+	server.corpus.serveText(team.danaVault, 5, docs...)
+	rate := fixture.settings.RemoteRequesterRate
+	perRequest := rate.Interval / time.Duration(rate.Count)
+	var last *SearchStream
+	for range rate.Burst {
+		last = fixture.search(t, team.danaVault)
+		testSearchRemoteNext(t, last)
+	}
+	page := testSearchRemoteNextLater(last)
+	// each page's deadline stays pending beside the wait
+	fixture.clock.awaitPending(t, rate.Burst+1)
+	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst {
+		t.Fatalf("%d calls inside a burst of %d", len(calls), rate.Burst)
+	}
+	// the indexer counts by a clock of its own, and refuses a page that comes sooner
+	server.clock.advance(perRequest)
+	fixture.clock.advance(perRequest)
+	if got := <-page; got.err != nil || len(got.hits) == 0 || got.progress.Remote != SearchRemoteStateAnswered {
+		t.Errorf("the page that waited has %d hits: %+v, %v", len(got.hits), got.progress, got.err)
+	}
+	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst+1 || calls[rate.Burst].request.GetPage() != 1 {
+		t.Errorf("%d calls once the rate allows one more", len(calls))
+	}
+	got := testSearchRemoteNext(t, fixture.search(t, team.danaVault))
+	if got.progress.Remote != SearchRemoteStateFallback || got.progress.FallbackReason != SearchFallbackBusy {
+		t.Errorf("a new search past the rate shows %+v", got.progress)
+	}
+	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst+1 {
+		t.Errorf("a new search past the rate made it %d calls", len(calls))
+	}
+}
+
+// The indexer counts a request when it arrives, which this device knows only to be before the answer: the time a request
+// was on its way brings back none of the rate, or the next request could come too soon for the indexer.
+func TestTheRequesterRateRefillsFromTheAnswer(t *testing.T) {
+	team := newTestConfigSearchTeam(t)
+	fixture := newTestSearchRemoteAsker(t, team, team.danaPhone)
+	fixture.serve(t, team.danaNas).corpus.serveText(team.danaVault, 5,
+		&testSearchRemoteDoc{label: "plan", timeMs: 9000, version: 1, matches: true, textHeld: true})
+	rate := fixture.settings.RemoteRequesterRate
+	perRequest := rate.Interval / time.Duration(rate.Count)
+	for range rate.Burst - 1 {
+		testSearchRemoteNext(t, fixture.search(t, team.danaVault))
+	}
+	release := fixture.transport.hold(team.danaNas.sidecarId)
+	defer release()
+	page := testSearchRemoteNextLater(fixture.search(t, team.danaVault))
+	fixture.transport.awaitCalls(t, rate.Burst)
+	fixture.clock.advance(perRequest)
+	release()
+	if got := <-page; got.err != nil {
+		t.Fatal(got.err)
+	}
+	if got := testSearchRemoteNext(t, fixture.search(t, team.danaVault)); got.progress.FallbackReason != SearchFallbackBusy {
+		t.Errorf("a search right after a slow answer shows %+v", got.progress)
+	}
+	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst {
+		t.Errorf("%d calls inside a burst of %d", len(calls), rate.Burst)
+	}
+}

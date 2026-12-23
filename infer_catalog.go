@@ -337,6 +337,7 @@ type inferCatalogPolicyModel struct {
 	frontier        bool
 	amplifiers      InferAmplifiers
 	benchCache      []InferBenchCache
+	probe           *HarnessProbe
 }
 
 // One entry of §6.3's catalog: a model, or a search endpoint.
@@ -382,6 +383,8 @@ type InferCatalogEntry struct {
 	Amplifiers InferAmplifiers `json:"amplifiers,omitzero"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
+	// The Harness probe's newest result here (§31.4), nil where nobody probed it. A failure holds Harness runs back.
+	Probe *HarnessProbe `json:"probe,omitempty"`
 	// Whether it gives structured output.
 	StructuredOutput bool `json:"structured_output"`
 	// What it takes in.
@@ -406,6 +409,7 @@ type InferCatalogEntry struct {
 func (self *InferCatalogEntry) clone() *InferCatalogEntry {
 	clone := *self
 	clone.BenchCache = slices.Clone(self.BenchCache)
+	clone.Probe = self.Probe.clone()
 	clone.Efforts = slices.Clone(self.Efforts)
 	clone.HarnessSettings = self.HarnessSettings.clone()
 	clone.Modalities = slices.Clone(self.Modalities)
@@ -428,7 +432,8 @@ func (self *InferCatalogEntry) matchesPolicyModel() bool {
 	return signed != nil && self.Remote != nil && self.Provider == signed.provider && self.Model == signed.model &&
 		self.Kind == signed.kind && self.Label == signed.label && self.Remote.ProviderModelId == signed.providerModelId &&
 		self.Remote.Weights == signed.weights && self.Family == signed.family && self.HarnessStrength == signed.harnessStrength && self.Measured == signed.measured &&
-		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort && self.Amplifiers == signed.amplifiers && slices.Equal(self.BenchCache, signed.benchCache)
+		self.MeasuredOn == signed.measuredOn && self.Frontier == signed.frontier && self.HarnessSettings.same(signed.harnessSettings) && self.DefaultEffort == signed.defaultEffort && self.Amplifiers == signed.amplifiers && slices.Equal(self.BenchCache, signed.benchCache) &&
+		self.Probe.same(signed.probe)
 }
 
 // Discard every unverified claim, including the source of the strength.
@@ -444,6 +449,7 @@ func (self *InferCatalogEntry) clearHarnessStrength() {
 	self.Amplifiers = InferAmplifiers{}
 	self.HarnessSettings = nil
 	self.BenchCache = nil
+	self.Probe = nil
 	self.policyModel = nil
 }
 
@@ -516,7 +522,7 @@ func (self *InferCatalogEntry) DisclosureId() string {
 // the grammar.
 func (self *InferCatalogEntry) fault(settings *InferSettings) string {
 	if self.Kind == InferCatalogKindSearch {
-		if self.Amplifiers != (InferAmplifiers{}) || self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.Family != "" || self.HarnessSettings != nil || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
+		if self.Amplifiers != (InferAmplifiers{}) || self.Probe != nil || self.Search == nil || self.Local != nil || self.Remote != nil || self.Model != "" || self.Family != "" || self.HarnessSettings != nil || self.HarnessStrength != "" || self.Measured || self.MeasuredOn != "" || self.Frontier {
 			return "a search entry with other than a search's fields"
 		}
 		id := self.SearchId()

@@ -579,9 +579,21 @@ func (self *AclState) standingRepoAdmin(sidecar *aclSidecarState, repo *aclRepoS
 	case repo.ownerBound():
 		return repo.admins[sidecar.id] && sidecar.memberId == repo.ownerId && repo.consents[sidecar.id] && self.sidecarConsented(sidecar)
 	case aclRepoKindTakesGrants(repo.kind):
-		return repo.admins[sidecar.id]
+		return repo.administeredBy(sidecar)
 	}
 	return false
+}
+
+// Whether the sidecar's standing RepoAdmin row in the repo counts. It does in every repo but the network's admin inbox,
+// whose mail is its Owners' and Admins' alone (§8.5, §15.8, Q-UI-5): there it counts only while the sidecar is an
+// untagged device of one, so a member's change of role ends the way in of the device that made the inbox at that
+// position, as it ends autogroup:admin's reader grant, and waits for no RepoAdmin{remove}.
+func (self *aclRepoState) administeredBy(sidecar *aclSidecarState) bool {
+	if !self.admins[sidecar.id] {
+		return false
+	}
+	return self.row.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN ||
+		sidecar.autogroups&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
 }
 
 // The position of the sidecar's standing RepoAdmin row in the repo's access log, zero when it holds none, as a
@@ -654,7 +666,9 @@ func (self *AclState) sidecarMarkedMailSend(sidecar *aclSidecarState, nowMs int6
 // adding a deposit alone (QD-1433).
 func (self *AclState) addRuleRights(accumulator *aclEvsAccumulator, sidecar *aclSidecarState, repoId Id, repo *aclRepoState, nowMs int64) {
 	explicit := self.repoRules[repoId]
-	wildcard := aclRepoKindGeneral(repo.kind)
+	// evs:* names every general and record repo but the network's admin inbox, which its Owners and Admins read alone
+	// unless a rule names it outright (§8.5, §15.8)
+	wildcard := aclRepoKindGeneral(repo.kind) && repo.row.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN
 	// only an agent repo takes the rules over its kind
 	var byKind aclBits
 	allowed := AclEvsRights(0)
@@ -804,7 +818,7 @@ func (self *AclState) namesSidecar(sidecar *aclSidecarState, subject Id, withinC
 // The rights the repo's folded access log gives: its admins, and its RepoGrants in force that no config
 // writer's standing RepoRevoke overrides (§8.8).
 func (self *AclState) addAccessLogRights(accumulator *aclEvsAccumulator, sidecar *aclSidecarState, repo *aclRepoState, nowMs int64) {
-	if repo.admins[sidecar.id] {
+	if repo.administeredBy(sidecar) {
 		accumulator.add(AclEvsAdmin, AclDecision{Reason: AclReasonRepoAdmin, At: aclStandingAdminAt(repo, sidecar.id)})
 	}
 	if repo.revoked[sidecar.id] {

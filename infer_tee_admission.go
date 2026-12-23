@@ -189,9 +189,17 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, sharedVerifier
 	}
 	target := url.URL{Scheme: "https", Host: scope.evidence.Host, Path: scope.evidence.Path}
 	target.RawQuery = url.Values{"nonce": []string{hex.EncodeToString(nonce)}}.Encode()
-	document, err := attestTunnelGet(ctx, verifier.dialer, target.String(), verifier.settings.ChutesEvidenceTimeout, verifier.settings.ChutesEvidenceMaxByteCount)
+	wait := &HarnessWait{Row: "K-4", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "proof that the model runs in a TEE", Deadline: verifier.clock.Now().Add(verifier.settings.ChutesEvidenceTimeout)}
+	document, err := waitForWork(ctx, verifier.clock, wait, func(ctx context.Context) ([]byte, error) {
+		return attestTunnelGet(ctx, verifier.dialer, target.String(), verifier.settings.ChutesEvidenceTimeout, verifier.settings.ChutesEvidenceMaxByteCount)
+	})
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
+	}
+	if errors.Is(err, errHarnessWaitRunLimit) {
+		// the run ended first: nothing was learned of the instances, and nothing is reported of them
+		return nil, inferErrorOf(errHarnessWaitRunLimit)
 	}
 	if err != nil {
 		return nil, inferTeeRefuse(SupportLogTeeRefusalEvidenceUnreachable, inferTeeEvidenceError(call, err, verifier.clock.Now()))
@@ -354,6 +362,8 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 	if !noncesExpire.IsZero() {
 		scopeExpires = attestEarlier(scopeExpires, noncesExpire)
 	}
+	// The run's limit cut a read of the hardware makers' records, so what is missing says nothing of the instances.
+	runEnded := false
 	var failedChecks []string
 	addFailedChecks := func(checks ...string) {
 		for _, check := range checks {
@@ -367,6 +377,7 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 			Provider: scope.provider, InstanceId: candidate.InstanceId, Chutes: document,
 		}, scope.binding, expected)
 		if err != nil {
+			runEnded = runEnded || errors.Is(err, errHarnessWaitRunLimit)
 			addFailedChecks(AttestChecksOf(err)...)
 			return nil, time.Time{}
 		}
@@ -430,6 +441,9 @@ func (self *inferTeeAdmission) takeScopedInvocation(ctx context.Context, prepare
 	required := len(listed)/2 + len(listed)%2
 	passing = inferTeeCurrentCandidates(passing, state.verifier.clock.Now())
 	if len(passing) < required {
+		if runEnded {
+			return nil, inferErrorOf(errHarnessWaitRunLimit)
+		}
 		if relayed && len(failedChecks) == 0 {
 			return nil, errInferTeeRelayShort
 		}

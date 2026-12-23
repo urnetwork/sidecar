@@ -67,6 +67,8 @@ type harnessRunEnd struct {
 	stopReason   string
 	aborted      bool
 	errorMessage string
+	// The model call's refusal that ended it, nil for any other end.
+	failure *InferError
 }
 
 // Runs one prompt to its end, on its own goroutine, and marks the agent idle. It works only while it holds one of the
@@ -76,6 +78,10 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
 	// a run can end before its prompt is journaled
 	defer self.leaveInbox(ctx, []*harnessQueued{{origin: input.origin, text: input.text, wake: true, inbox: input.inbox}})
+	if self.driver != nil {
+		self.driver.prompt(ctx, self, input)
+		return
+	}
 	if !input.wake {
 		// the items of the prompt before end with it, on its own clock
 		if err := self.leaveLaterItems(ctx); err != nil {
@@ -105,7 +111,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 		return
 	}
-	defer self.closeDeliveryReview()
+	defer self.leaveDeliveryReview()
 	started := NewHarnessAgentStartEvent()
 	if !self.pickWarningShown && self.spec.pickWarning != "" {
 		started.fields.set("pick_warning", self.spec.pickWarning)
@@ -255,7 +261,7 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 			self.settle(runCtx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 			return
 		}
-		defer self.closeDeliveryReview()
+		defer self.leaveDeliveryReview()
 		self.emit(NewHarnessAgentStartEvent())
 		newMessages := []*HarnessPiMessage{}
 		self.settle(runCtx, newMessages, self.turns(runCtx, &newMessages, paused))
@@ -299,7 +305,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
-		self.lastStopReason, self.lastDisclosureStop = end.stopReason, ""
+		self.lastStopReason, self.lastDisclosureStop, self.lastFailure = end.stopReason, "", end.failure
 		if end.stopReason == HarnessStopDisclosureRequired {
 			self.lastDisclosureStop = end.errorMessage
 		}
@@ -516,6 +522,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 	defer func() { reviews.close() }()
 	defer self.closePlanCard()
+	defer self.endIdleHelp(ctx)
 	first := paused == nil
 	if first {
 		self.progress = harnessProgress{}
@@ -583,6 +590,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				err := self.settleLaterItems(ctx)
 				if err == nil {
 					err = self.startReadySteps(ctx)
+				}
+				if err == nil {
+					err = self.helpWhileIdle(ctx, newMessages)
 				}
 				if err != nil {
 					if ctx.Err() != nil {
@@ -1088,6 +1098,10 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	// lists more (harness_cache_affinity.go). The effort stays in the model's name, measured or not: a field the render
 	// did not hash would part the request from its receipt, and the record would lose the call (§24.6)
 	self.bindRequest(request)
+	deferred := self.deferLoadedTools(request, resolution)
+	self.stateLock.Lock()
+	self.toolsLoad.deferred = deferred
+	self.stateLock.Unlock()
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 

@@ -4,7 +4,10 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The pass that shares a list, over a record no Sidecar holds, for the vault world of sidecar_test.
@@ -25,7 +28,8 @@ func NewScrubShareForTest(record *SidecarRecord, list *RedactionList, keys func(
 			self.KeyLooks += 1
 			return true, keys()
 		},
-		wake: make(chan struct{}, 1), hints: make(chan struct{}, 1), syncDue: true,
+		holders: scrubHolders,
+		wake:    make(chan struct{}, 1), hints: make(chan struct{}, 1), syncDue: true,
 	}
 	return self
 }
@@ -39,6 +43,24 @@ func (self *ScrubShareForTest) Step(ctx context.Context) (time.Duration, error) 
 // One pass, as after a change of the list alone.
 func (self *ScrubShareForTest) StepLocal(ctx context.Context) (time.Duration, error) {
 	return self.share.step(ctx)
+}
+
+// The scan of the vault that follows a rule update (scrub_review.go), over the bodies this device holds, with encoded
+// text opened depth times from now on: what a new release may read that the last one could not.
+func (self *ScrubShareForTest) Rescan(ctx context.Context, vault Id, depth int) error {
+	self.list.stateLock.Lock()
+	settings := *self.list.settings
+	settings.DecodeDepth = depth
+	self.list.settings = &settings
+	self.list.stateLock.Unlock()
+	review := &scrubRuleReview{record: self.share.record, list: self.list}
+	review.rescan(ctx, vault, func(Id) bool { return true })
+	if review.vault.from != 0 {
+		return ErrRedactionListUnavailable
+	}
+	// a release starts with the device: what the last one read here is read again
+	self.share.rewrite, self.share.check = nil, nil
+	return nil
 }
 
 // Has redacted called after each value turns to redact on this device.
@@ -78,4 +100,56 @@ func (self *RedactionList) ThreadQuestionCountForTest() (int, error) {
 		}
 	}
 	return open, err
+}
+
+// A view in which some of the vault's writers are enclaves of the person's agents, which consent to nothing and hold its
+// history as its devices do.
+type scrubEnclaveAuth struct {
+	RecordAuthView
+	member   Id
+	vault    Id
+	enclaves []Id
+}
+
+// view with enclaves of member's agents, which read and write member's vault.
+func ScrubEnclaveAuthForTest(view RecordAuthView, member Id, vault Id, enclaves ...Id) RecordAuthView {
+	return &scrubEnclaveAuth{RecordAuthView: view, member: member, vault: vault, enclaves: enclaves}
+}
+
+// See RecordAuthView.
+func (self *scrubEnclaveAuth) At(pin *bridge.AuthPin) (RecordAuthView, error) {
+	view, err := self.RecordAuthView.At(pin)
+	if err != nil {
+		return nil, err
+	}
+	return ScrubEnclaveAuthForTest(view, self.member, self.vault, self.enclaves...), nil
+}
+
+// See RecordAuthView.
+func (self *scrubEnclaveAuth) AtPosition(version uint64) (RecordAuthView, error) {
+	view, err := self.RecordAuthView.AtPosition(version)
+	if err != nil {
+		return nil, err
+	}
+	return ScrubEnclaveAuthForTest(view, self.member, self.vault, self.enclaves...), nil
+}
+
+// See RecordAuthView.
+func (self *scrubEnclaveAuth) Consented(repoId Id, sidecarId Id) bool {
+	return !self.Enclave(sidecarId) && self.RecordAuthView.Consented(repoId, sidecarId)
+}
+
+// Whether sidecarId is one of the enclaves.
+func (self *scrubEnclaveAuth) Enclave(sidecarId Id) bool {
+	return slices.Contains(self.enclaves, sidecarId)
+}
+
+// See RecordHistoryHolders.
+func (self *scrubEnclaveAuth) HistoryHolders(repoId Id) []Id {
+	return self.RecordAuthView.(RecordHistoryHolders).HistoryHolders(repoId)
+}
+
+// The member and vault an enclave's runs are recorded for.
+func (self *scrubEnclaveAuth) programRunnerVault(runner Id) (Id, Id, bool) {
+	return self.member, self.vault, self.Enclave(runner)
 }

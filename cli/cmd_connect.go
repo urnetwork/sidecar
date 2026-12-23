@@ -1,9 +1,9 @@
 // ur connect --token (§5.6, R-CORE-9): enrolls the instance's sidecar from a §7 auth key, which the daemon spends in
 // D-CORE-7's order (Sidecar.Enroll). The key is single use: once the enrollment spends it, it admits nothing, so the
-// argv that carried it holds no live credential (S1). --ephemeral needs an ephemeral daemon, which a connect that
-// finds none spawns, and --replace takes restored state as this machine's (plan-CORE-cli-ui-missing #4). --token-file
-// names a file holding the key instead, read once and removed, and no key in ur's environment enrolls anything
-// (cmd_connect_cloud.go; QD-041).
+// argv that carried it holds no live credential (S1). A pre-approved key's #<bundle> outlives that use, so it is taken
+// from --token-file alone. --ephemeral needs an ephemeral daemon, which a connect that finds none spawns, and --replace
+// takes restored state as this machine's (plan-CORE-cli-ui-missing #4). --token-file names a file holding the key
+// instead, read once and removed, and no key in ur's environment enrolls anything (cmd_connect_cloud.go; QD-041).
 //
 // The same registration carries DESIGN-COMPUTE §15.1's connected-services forms (compute-plan-ur-connect-collision,
 // QD-1381's option 1): one ur connect, its usages told apart by their arguments, the enrollment's unchanged. A

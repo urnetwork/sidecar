@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// The artifacts a release pins, on the runner (DESIGN-COMPUTE §41.21, §41.23). One is fetched by the enclave's own way
+// The artifacts a release pins, on the runner (DESIGN-COMPUTE §41.21, §41.29). One is fetched by the enclave's own way
 // out, only from the https address the signed release names, and kept only once every byte matches the release's
 // SHA-256. Nothing is read from it, unpacked or run before that, and a tool the release pins nowhere is never fetched.
 // A verified artifact stays in the device's sealed store by its digest, so the next run fetches nothing.
@@ -119,7 +119,7 @@ func (self *programTemplateTools) keep(ctx context.Context, store SidecarStore, 
 // The refusal of an artifact whose bytes are not the release's, which no other try can change.
 func (self *programTemplateTools) mismatch(tool *ProgramTemplateTool) error {
 	err := templateToolMismatch(ProgramTemplateCheck{Tool: tool.Tool, Version: tool.Version})
-	return templateRefusal(err, "%s %s: checksum doesn't match the release", tool.Tool, tool.Version)
+	return templateRefusal(err, "%s %s: checksum doesn't match the lockfile", tool.Tool, tool.Version)
 }
 
 // Drops artifacts past the settings' bound, those this release no longer pins first and never the one just kept.
@@ -239,7 +239,8 @@ func (self *programTemplateTools) hop(ctx context.Context, session FetchSession,
 	return nil, err
 }
 
-// Lays the artifacts out in a sandbox: each unpacked under tools, each command a link in bin. The daemon reads the
+// Lays the artifacts out in a sandbox: each unpacked once under tools, each command a link in bin. Several checks may
+// name one artifact, as a linter's own rules do; two artifacts with one command prove neither. The daemon reads the
 // archives, so the container gets only plain files and links that stay inside their own tool.
 func (self *programTemplateTools) lay(ctx context.Context, sandbox *programTemplateSandbox, tools []*ProgramTemplateTool) error {
 	for _, name := range []string{"bin", "tools"} {
@@ -249,26 +250,44 @@ func (self *programTemplateTools) lay(ctx context.Context, sandbox *programTempl
 	}
 	return sandbox.unpack(ctx, "", func(archive *tar.Writer) error {
 		made := map[string]bool{}
-		linked := map[string]bool{}
-		for i, tool := range tools {
-			root := fmt.Sprintf("tools/%d", i)
-			files, err := self.unpack(ctx, archive, tool, root, made)
-			if err != nil {
-				return err
+		type laid struct {
+			root  string
+			files map[string]bool
+		}
+		artifacts := map[string]*laid{}
+		linked := map[string]string{}
+		for _, tool := range tools {
+			// one file's name is its command's, so another command makes another artifact of the same bytes
+			key := tool.Sha256 + " " + tool.Format
+			if tool.Format == ProgramTemplateToolFile {
+				key += " " + strings.Join(slices.Sorted(maps.Keys(tool.Commands)), " ")
+			}
+			artifact := artifacts[key]
+			if artifact == nil {
+				artifact = &laid{root: fmt.Sprintf("tools/%d", len(artifacts))}
+				var err error
+				if artifact.files, err = self.unpack(ctx, archive, tool, artifact.root, made); err != nil {
+					return err
+				}
+				artifacts[key] = artifact
 			}
 			for _, command := range slices.Sorted(maps.Keys(tool.Commands)) {
 				file := tool.Commands[command]
 				if file == "" {
 					file = command
 				}
-				if !files[file] || linked[command] {
+				target := "../" + artifact.root + "/" + file
+				if linked[command] == target {
+					continue
+				}
+				if !artifact.files[file] || linked[command] != "" {
 					return fmt.Errorf("%w: %s %s has no command %s of its own", ErrProgramInvalid, tool.Tool, tool.Version, command)
 				}
-				linked[command] = true
+				linked[command] = target
 				if err := templateArchiveParents(archive, "bin/"+command, made); err != nil {
 					return err
 				}
-				if err := archive.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: "bin/" + command, Linkname: "../" + root + "/" + file, Mode: 0o777, ModTime: time.Unix(0, 0)}); err != nil {
+				if err := archive.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: "bin/" + command, Linkname: target, Mode: 0o777, ModTime: time.Unix(0, 0)}); err != nil {
 					return err
 				}
 			}

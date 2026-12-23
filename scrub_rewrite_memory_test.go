@@ -1,0 +1,332 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The person's memory in the history rewrite (DESIGN-COMPUTE §37.9's places and versions rows; INTEGRATION.md SCRUB-4),
+// over a vault that gives each version the key its chain has. Every value is made up.
+package sidecar
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const testScrubMemoryValue = "violet-lantern"
+
+// The memory file's vault with keys: a write goes on in its path's chain, so it shares the key of the version before, a
+// CLOSURE seals the file under a key of its own, and an ERASE ends keys.
+type testScrubMemoryVault struct {
+	*harnessMemoryVault
+	slotIds      map[uint64]Id
+	erased       map[Id]bool
+	closureCount int
+	eraseCount   int
+	eraseErr     error
+	// the version a read of which fails, 0 for none
+	unread uint64
+	// versions name no key, as in a repo that keeps them beside the content
+	keyless bool
+}
+
+// The versions at or below the one asked for, each with its key's slot.
+func (self *testScrubMemoryVault) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	whole := *args
+	whole.VersionCount = 0
+	history, err := self.harnessMemoryVault.History(ctx, &whole)
+	if err != nil {
+		return nil, err
+	}
+	history.Versions = slices.DeleteFunc(history.Versions, func(version *EvsHistoryVersion) bool { return args.Version != 0 && args.Version < version.Version })
+	if 0 < args.VersionCount && args.VersionCount < len(history.Versions) {
+		history.Versions, history.Whole = history.Versions[:args.VersionCount], false
+	}
+	for _, version := range history.Versions {
+		if !self.keyless && !version.Removed {
+			version.SlotIds = []Id{self.slotIds[version.Version]}
+		}
+	}
+	return history, nil
+}
+
+// One version's content, which goes with its key.
+func (self *testScrubMemoryVault) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	if self.erased[self.slotIds[args.Version]] {
+		return nil, ErrEvsErased
+	}
+	if self.unread != 0 && self.unread == args.Version {
+		return nil, ErrGkmUnavailable
+	}
+	return self.harnessMemoryVault.ReadHead(ctx, args, out)
+}
+
+// A write in the chain of the version before it.
+func (self *testScrubMemoryVault) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
+	before := self.data.newest()
+	written, err := self.harnessMemoryVault.WritePaths(ctx, args)
+	if err == nil {
+		slotId, chained := self.slotIds[before]
+		if !chained || self.erased[slotId] {
+			slotId = NewId()
+		}
+		self.slotIds[written.PathVersions[0]] = slotId
+	}
+	return written, err
+}
+
+// The same content under a key of its own. The chain it replaces is named.
+func (self *testScrubMemoryVault) Closure(ctx context.Context, args *EvsClosureArgs) (*EvsWritePathsResult, error) {
+	before := self.slotIds[self.data.newest()]
+	if args.ErasureId == (Id{}) || len(args.Erased) != 1 || args.Erased[0].SlotId != before {
+		return nil, errors.New("a CLOSURE names the chain it replaces")
+	}
+	written, err := self.harnessMemoryVault.WritePaths(ctx, &EvsWritePathsArgs{Writes: args.Writes})
+	if err != nil {
+		return nil, err
+	}
+	self.closureCount += 1
+	self.slotIds[written.PathVersions[0]] = NewId()
+	return written, nil
+}
+
+// Ends each key named.
+func (self *testScrubMemoryVault) Erase(ctx context.Context, args *EvsEraseArgs) (*EvsEraseResult, error) {
+	if self.eraseErr != nil {
+		return nil, self.eraseErr
+	}
+	if args.ErasureId == (Id{}) || len(args.Keys) == 0 {
+		return nil, errors.New("an ERASE of nothing")
+	}
+	self.eraseCount += 1
+	for _, key := range args.Keys {
+		self.erased[key.SlotId] = true
+	}
+	return &EvsEraseResult{Version: uint64(self.eraseCount)}, nil
+}
+
+// One member's memory, their list, and the rewrite of the one by the other.
+type testScrubMemoryWorld struct {
+	t       *testing.T
+	vault   *testScrubMemoryVault
+	storage *harnessMemoryStore
+	list    *RedactionList
+	memory  *scrubMemory
+	maskErr error
+}
+
+func newTestScrubMemoryWorld(t *testing.T) *testScrubMemoryWorld {
+	t.Helper()
+	config := newTestMemberConfigWorld(t)
+	place, _, err := config.store.place()
+	if err != nil || place == nil {
+		t.Fatal(err)
+	}
+	world := &testScrubMemoryWorld{t: t, list: newTestRedactionList(t, nil, 9), vault: &testScrubMemoryVault{
+		harnessMemoryVault: &harnessMemoryVault{data: config.vault}, slotIds: map[uint64]Id{}, erased: map[Id]bool{},
+	}}
+	place.vault = world.vault
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.storage = &harnessMemoryStore{
+		store: config.store, place: place, redactor: redactor,
+		project: func(text []byte) ([]byte, int, error) {
+			return scrubHistory{RedactionList: world.list, keptOnly: true}.projectHistory(text)
+		},
+		write: func(ctx context.Context, store *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+			return store.store.updateFileAt(ctx, store.place, harnessMemoryPath, change, nil)
+		},
+	}
+	world.memory = &scrubMemory{open: func() (*scrubMemoryFile, error) {
+		return &scrubMemoryFile{vaultId: place.vaultId, vault: world.vault, maxByteCount: config.settings.ConfigMaxByteCount, mask: func(ctx context.Context) error {
+			if world.maskErr != nil {
+				return world.maskErr
+			}
+			_, err := world.storage.update(ctx, func(*HarnessMemory) error { return nil })
+			return err
+		}}, nil
+	}}
+	return world
+}
+
+// Remembers text.
+func (self *testScrubMemoryWorld) note(text string) Id {
+	self.t.Helper()
+	note := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "cafefeed", Kind: harnessMemoryPreference, Text: text, Why: "asked", How: "each time"}
+	if err := self.storage.append(self.t.Context(), self.storage.place.vaultId, []HarnessMemoryEntry{note}, DefaultHarnessSettings()); err != nil {
+		self.t.Fatal(err)
+	}
+	return note.Id
+}
+
+// The person redacts value. Answers its entry's id.
+func (self *testScrubMemoryWorld) redact(value string) string {
+	self.t.Helper()
+	decided, err := self.list.Redact([]byte(value))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return decided.EntryIds[0]
+}
+
+// One pass over what the list redacts.
+func (self *testScrubMemoryWorld) pass() (*scrubMemoryRewritten, error) {
+	self.t.Helper()
+	values, err := self.list.historyValues()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return self.memory.rewrite(self.t.Context(), self.list, values, func() (Id, error) { return NewId(), nil })
+}
+
+// What still opens, by version.
+func (self *testScrubMemoryWorld) opens() map[uint64]string {
+	self.t.Helper()
+	texts := map[uint64]string{}
+	for version := range self.vault.slotIds {
+		text := &strings.Builder{}
+		_, err := self.vault.ReadHead(self.t.Context(), &EvsReadArgs{Path: harnessMemoryPath, Version: version}, text)
+		if errors.Is(err, ErrEvsErased) {
+			continue
+		}
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		texts[version] = text.String()
+	}
+	return texts
+}
+
+// SCRUB-9: the question before a redaction counts each note that holds the string once, over every version that still
+// opens, writes nothing, and finds none once the rewrite is through.
+func TestRedactionPreviewCountsTheMemorysNotes(t *testing.T) {
+	world := newTestScrubMemoryWorld(t)
+	world.note("the back door takes " + testScrubMemoryValue)
+	world.note("answer in one line")
+	world.note(testScrubMemoryValue + " is for deliveries")
+	newest := world.vault.data.newest()
+	count := func(want int) {
+		t.Helper()
+		memory := &scrubMemory{open: world.memory.open}
+		if held, err := memory.count(t.Context(), []byte(testScrubMemoryValue), DefaultScrubSettings()); err != nil || held != want {
+			t.Fatalf("%d notes hold the string, not %d: %v", held, want, err)
+		}
+	}
+	count(2)
+	if world.vault.data.newest() != newest || world.vault.closureCount != 0 || world.vault.eraseCount != 0 {
+		t.Error("counting wrote to the memory")
+	}
+	world.redact(testScrubMemoryValue)
+	if _, err := world.pass(); err != nil {
+		t.Fatal(err)
+	}
+	count(0)
+}
+
+// SCRUB-4: a redacted value leaves the person's memory and every older version of it, the notes stay with the marker in
+// its place, and a pass with nothing new writes and opens nothing, and still names the note the value was in: the first
+// pass on the device that decided comes before it may say anything.
+func TestRedactionRewriteOfTheMemory(t *testing.T) {
+	world := newTestScrubMemoryWorld(t)
+	held := world.note("the back door takes " + testScrubMemoryValue)
+	kept := world.note("answer in one line")
+	id := world.redact(testScrubMemoryValue)
+	result, err := world.pass()
+	if err != nil || len(result.places) != 1 || len(result.places[id]) != 1 || !result.places[id][held] || len(result.left) != 0 {
+		t.Fatalf("the pass came to %+v, %v", result, err)
+	}
+	texts := world.opens()
+	newest := world.vault.data.newest()
+	if len(texts) != 1 || strings.Contains(texts[newest], testScrubMemoryValue) || !strings.Contains(texts[newest], "[REDACTED:redact:"+id[:8]+"]") ||
+		!strings.Contains(texts[newest], held.String()) || !strings.Contains(texts[newest], kept.String()) || !strings.Contains(texts[newest], "answer in one line") {
+		t.Fatalf("%d versions still open: %+v", len(texts), texts)
+	}
+	if world.vault.closureCount != 1 || world.vault.eraseCount != 1 {
+		t.Fatalf("%d CLOSUREs and %d ERASEs", world.vault.closureCount, world.vault.eraseCount)
+	}
+	reads := world.vault.data.contentReads.Load()
+	if result, err := world.pass(); err != nil || len(result.places[id]) != 1 || !result.places[id][held] || world.vault.data.newest() != newest || world.vault.data.contentReads.Load() != reads {
+		t.Fatalf("a pass with nothing new came to %+v, %v", result, err)
+	}
+
+	// a device that had not heard of the redaction yet writes the value once more
+	late := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "cafefeed", Kind: harnessMemoryPreference, Text: "still " + testScrubMemoryValue}
+	project := world.storage.project
+	world.storage.project = func(text []byte) ([]byte, int, error) { return text, 0, nil }
+	if err := world.storage.append(t.Context(), world.storage.place.vaultId, []HarnessMemoryEntry{late}, DefaultHarnessSettings()); err != nil {
+		t.Fatal(err)
+	}
+	world.storage.project = project
+	if result, err = world.pass(); err != nil || len(result.places[id]) != 2 || !result.places[id][late.Id] || world.vault.closureCount != 2 || world.vault.eraseCount != 2 {
+		t.Fatalf("the later note's pass came to %+v, %v", result, err)
+	}
+	for version, text := range world.opens() {
+		if strings.Contains(text, testScrubMemoryValue) {
+			t.Errorf("version %d holds the value", version)
+		}
+	}
+
+	// another value starts over, and one the memory never held changes nothing
+	newest = world.vault.data.newest()
+	other := world.redact("amber-anchor")
+	if result, err := world.pass(); err != nil || len(result.places[other]) != 0 || world.vault.data.newest() != newest || world.vault.eraseCount != 2 {
+		t.Fatalf("a value not in the memory came to %+v, %v", result, err)
+	}
+}
+
+// A pass that stops goes on where it stood: the memory already sealed again is not sealed twice, and nothing counts as
+// gone until its key is.
+func TestRedactionRewriteOfTheMemoryGoesOn(t *testing.T) {
+	world := newTestScrubMemoryWorld(t)
+	held := world.note("the back door takes " + testScrubMemoryValue)
+	id := world.redact(testScrubMemoryValue)
+	world.vault.eraseErr = errors.New("the store is away")
+	if _, err := world.pass(); !errors.Is(err, world.vault.eraseErr) {
+		t.Fatalf("with no ERASE: %v", err)
+	}
+	newest := world.vault.data.newest()
+	if texts := world.opens(); len(texts) < 2 || strings.Contains(texts[newest], testScrubMemoryValue) {
+		t.Fatalf("before the ERASE: %+v", texts)
+	}
+	world.vault.eraseErr, world.vault.unread = nil, 1
+	if _, err := world.pass(); !errors.Is(err, errScrubMemoryUnread) || world.vault.eraseCount != 0 {
+		t.Fatalf("a version that does not read now was passed over: %v", err)
+	}
+	world.vault.unread = 0
+	result, err := world.pass()
+	if err != nil || !result.places[id][held] || world.vault.closureCount != 1 || world.vault.eraseCount != 1 || world.vault.data.newest() != newest {
+		t.Fatalf("the next pass came to %+v, %v", result, err)
+	}
+	if texts := world.opens(); len(texts) != 1 || strings.Contains(texts[newest], testScrubMemoryValue) {
+		t.Fatalf("after the ERASE: %+v", texts)
+	}
+}
+
+// What cannot go is counted, so the redaction stays open: a memory nothing here can write again, and versions with no key
+// to end.
+func TestRedactionRewriteOfTheMemoryNamesWhatItLeaves(t *testing.T) {
+	world := newTestScrubMemoryWorld(t)
+	held := world.note("the back door takes " + testScrubMemoryValue)
+	id := world.redact(testScrubMemoryValue)
+	world.maskErr = errHarnessMemoryInvalid
+	if result, err := world.pass(); err != nil || !result.left[id][held] || world.vault.eraseCount != 0 {
+		t.Fatalf("a memory that cannot be masked came to %+v, %v", result, err)
+	}
+	world.maskErr, world.vault.keyless = nil, true
+	result, err := world.pass()
+	if err != nil || !result.left[id][held] || world.vault.eraseCount != 0 {
+		t.Fatalf("versions with no key came to %+v, %v", result, err)
+	}
+	world.vault.keyless = false
+	if result, err := world.pass(); err != nil || len(result.left) != 0 || world.vault.eraseCount != 1 {
+		t.Fatalf("once the key can go: %+v, %v", result, err)
+	}
+	empty := newTestScrubMemoryWorld(t)
+	empty.redact(testScrubMemoryValue)
+	if result, err := empty.pass(); err != nil || len(result.places)+len(result.left) != 0 {
+		t.Fatalf("a member with no memory came to %+v, %v", result, err)
+	}
+}

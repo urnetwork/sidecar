@@ -984,6 +984,21 @@ func caseSocketPickMatchesSchedulerAtItsEdges(env *socketSuiteEnv) error {
 			return fmt.Errorf("clamped round %d: one dialer's tickets filled the listener", round)
 		}
 	}
+	// nor do many dialers' tickets, whose est passes what the listener serves: it alone says that it is full (§9.7)
+	for round := range clampCount + 5 {
+		pick, err := env.pickAgainstScheduler(&socketsservice.SocketStorePickRequest{
+			NetworkId:       networkId,
+			NameKey:         clampedNameKey,
+			DialerClientId:  socketSuiteId(),
+			DialerNetworkId: networkId,
+		})
+		if err != nil {
+			return fmt.Errorf("crowded round %d: %w", round, err)
+		}
+		if pick.Outcome != socketsservice.SocketPickFound {
+			return fmt.Errorf("crowded round %d: the dialers' tickets filled the listener", round)
+		}
+	}
 	return nil
 }
 

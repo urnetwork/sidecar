@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The storage service (D-CORE-21's engine half, D-REPO-10; §5.4's storage component, §11.13.1's runs row; owner
 // decision 816): one store's service on one directory. It fills the local backend's ServiceHost, hands it to the
@@ -61,6 +61,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -192,6 +194,11 @@ type StorageServiceArgs struct {
 	verifyPairedJoin func(context.Context, *StoragePeer) bool
 	// Resumes migrate/'s records (§11.12), after the store opens and before it serves; nil resumes nothing.
 	ResumeMigrations func(ctx context.Context, service *StorageService) error
+	// Hears each entry the store's log took, after its hints; nil for none.
+	landed func()
+	// Hears that the store's log stopped for the device it names the store indexer (ConfigLogRoutes.PostConfigRelease);
+	// nil for none.
+	released func()
 	// Where the tasks log a failed run; nil is the leg's default.
 	Log Logger
 	// The process's support log, SidecarSettings.SupportLog (DESIGN-COMPUTE §28.7, QD-1693), which the store's backend
@@ -291,12 +298,15 @@ type StorageService struct {
 	routesLock sync.RWMutex
 	routes     []*storageRoute
 
-	stateLock  sync.Mutex
-	closed     bool
-	streams    sync.WaitGroup
-	migrations map[Id]*storageServiceMigration
-	closeOnce  sync.Once
-	closeErr   error
+	stateLock sync.Mutex
+	closed    bool
+	streams   sync.WaitGroup
+	// the purge turned on and the pass that deletes what observing kept is not queued yet
+	purgeTurnOnOwed bool
+	migrations      map[Id]*storageServiceMigration
+	landed          func()
+	closeOnce       sync.Once
+	closeErr        error
 }
 
 // Opens the store and its service. See the file header.
@@ -353,6 +363,7 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 		cancel:     cancel,
 		states:     &storageServiceStates{},
 		migrations: map[Id]*storageServiceMigration{},
+		landed:     args.landed,
 	}
 	if err := self.open(args, storageFs); err != nil {
 		self.closeParts()
@@ -505,6 +516,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	self.logRoutes = NewConfigLogRoutes(self.sequencer, self.networkId, tuning.LogRoutes)
 	self.logRoutes.verifyPairedJoin = args.verifyPairedJoin
+	self.logRoutes.released = args.released
 	evsHandler := evs.Handler()
 	self.routes = []*storageRoute{
 		{pattern: "/evs/v1/", access: StorageRouteScoped, handler: evsHandler, engine: evs},
@@ -545,6 +557,9 @@ func (self *StorageService) logLanded(ctx context.Context, networkId Id, pin *br
 		self.logTicks.landed(ctx, state, pin.GetVersion())
 	}
 	self.hints.LogLanded(ctx, networkId, pin, state, entry)
+	if self.landed != nil {
+		self.landed()
+	}
 }
 
 // The store's directory name under <state>/store/.
@@ -580,6 +595,40 @@ func (self *StorageService) SetCap(capByteCount int64) error {
 	}
 	self.cap.SetCap(capByteCount)
 	return nil
+}
+
+// Turns storage format 2 and its deletions on or off in the open store (storage.format2; storage_format2.go), for every
+// request and job from now on, and queues the purge's turn-on pass where this turned the purge on. A pass that was not
+// queued is owed while the purge is on, so the same act again queues it.
+func (self *StorageService) SetFormat2(ctx context.Context, format2 StorageFormat2) error {
+	turnedOn := self.gates.SetFormat2(format2)
+	owed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.purgeTurnOnOwed = format2.normalized().Purge && (self.purgeTurnOnOwed || turnedOn)
+		return self.purgeTurnOnOwed
+	}()
+	engine, ok := self.evs.(StorageFormat2Engine)
+	if !owed || !ok {
+		return nil
+	}
+	if err := engine.PurgeTurnedOn(ctx); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.purgeTurnOnOwed = false
+	return nil
+}
+
+// Storage format 2 as the store takes it now.
+func (self *StorageService) Format2() StorageFormat2 {
+	gate := self.gates.Format2()
+	return StorageFormat2{
+		On:    gate.Admits(connect.Id(self.networkId)),
+		Purge: gate.Purge() == Format2On,
+		Drop:  gate.Drop() == Format2On,
+	}.normalized()
 }
 
 // Starts and pauses the jobs of an app host's store as its app opens and closes; a daemon's store ignores nothing,
@@ -675,6 +724,10 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 	}
 	if !peer.InProcess {
 		request = request.WithContext(WithStoragePeer(request.Context(), classified))
+		if classified.Class == StoragePeerAdmitted {
+			// how the network's devices learn whether to write format 2 here (storage_format2.go)
+			w.Header().Set(StorageFormat2Header, self.Format2().headerValue())
+		}
 	}
 	route.handler.ServeHTTP(w, request)
 }

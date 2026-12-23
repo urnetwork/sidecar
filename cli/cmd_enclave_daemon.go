@@ -111,14 +111,23 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 
 	// The mode in force follows the config's rows and, for the agents' role, the sponsor's settings, from the join on.
 	var readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error)
+	// what the agents' role took in while its egress was none, which its sponsor asks before it moves off none
+	var input *sidecar.EnclaveInputWatch
 	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS {
+		input = sidecar.NewEnclaveInputWatch(func() (sidecar.EnclaveEgressMode, error) {
+			firewall, err := boot.Firewall.Installed()
+			if err != nil {
+				return "", err
+			}
+			return firewall.Mode, nil
+		})
 		if readSettings, err = running.EnclaveDaemonSponsorReader(enclaveId, joined.SidecarId); err != nil {
 			return err
 		}
 	}
 	follow := &urEnclaveEgressFollow{
 		ctx: ctx, running: running, follower: follower, egress: egress, settings: boot.Settings,
-		enclaveId: enclaveId, incarnationId: joined.SidecarId, readSettings: readSettings,
+		enclaveId: enclaveId, incarnationId: joined.SidecarId, readSettings: readSettings, input: input,
 	}
 
 	bridgeArgs := urBridgeDaemonArgsOf(cli.instance, boot.Settings.Log)
@@ -193,8 +202,8 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 		AttachEvidence: func(evidence *sidecar.EnclaveEvidenceServer) (func(), error) {
 			return running.AddComponent(evidence)
 		},
+		Input: input, SponsorPeer: running.EnclaveSponsorPeer,
 	}
-	var daemon *sidecar.EnclaveDaemon
 	var imported atomic.Bool
 	if bootstrap.GetRole() == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && sshBinding != nil {
 		args.Agents = &sidecar.EnclaveDaemonAgents{
@@ -212,18 +221,13 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 					return nil, err
 				}
 				start := func(ctx context.Context) (*sidecar.EnclaveContainer, *sidecar.EnclaveDaemonService, error) {
-					return startUrEnclaveHarness(ctx, boot, sshBinding, bridges, cli.instance, runtime, address, readSettings, func() {
-						firewall, err := boot.Firewall.Installed()
-						if err != nil || firewall.Mode == sidecar.EnclaveEgressNone {
-							daemon.MarkTaintedInput(sidecar.EnclaveEgressNone)
-						}
-					})
+					return startUrEnclaveHarness(ctx, boot, sshBinding, bridges, cli.instance, runtime, address, readSettings, input)
 				}
 				// An import's enclave holds that import alone: its owner's device sets it up, and its container starts
 				// no sooner (DESIGN-COMPUTE 43.7).
 				if sidecar.ProgramImportEnclaveSettings(read.Enclave) {
 					imported.Store(true)
-					return startUrEnclaveImport(ctx, boot, sshBinding, enclaveId, bootstrap.GetIncarnation(), start)
+					return startUrEnclaveImport(ctx, boot, sshBinding, enclaveId, bootstrap.GetIncarnation(), input, start)
 				}
 				boot.ImportWrites.Release()
 				_, service, err := start(ctx)
@@ -259,15 +263,14 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 			},
 			TakeOverCards: func(ctx context.Context) error {
 				if imported.Load() {
-					// its one agent is the import's, which no device hands over
-					return ctx.Err()
+					return sshBinding.TakeOverImportCards(ctx)
 				}
 				return sshBinding.TakeOverCards(ctx)
 			},
 		}
 	}
 	bindUrEnclaveIndexer(args, running)
-	daemon, err = sidecar.NewEnclaveDaemon(args)
+	daemon, err := sidecar.NewEnclaveDaemon(args)
 	if err != nil {
 		return err
 	}
@@ -285,6 +288,8 @@ type urEnclaveEgressFollow struct {
 	incarnationId sidecar.Id
 	// the sponsor's settings, nil for the indexer's role, which reads none
 	readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error)
+	// nil for the indexer's role
+	input *sidecar.EnclaveInputWatch
 
 	stateLock sync.Mutex
 	started   *sidecar.EnclaveEgressFollower
@@ -301,7 +306,7 @@ func (self *urEnclaveEgressFollow) start(filer *sidecar.BridgeFiler) error {
 	}
 	args := &sidecar.EnclaveEgressFollowerArgs{
 		Settings: self.settings.Enclave.Egress, EnclaveId: self.enclaveId, IncarnationId: self.incarnationId,
-		Specs: filer.EgressSpecs, Plan: self.egress, Clock: self.settings.Clock, Log: self.settings.Log,
+		Specs: filer.EgressSpecs, Plan: self.egress, Input: self.input, Clock: self.settings.Clock, Log: self.settings.Log,
 	}
 	if self.readSettings != nil {
 		args.File = func(ctx context.Context) (*sidecar.EnclaveSettingsFile, error) {
@@ -474,8 +479,10 @@ func newUrEnclaveBridgeNetwork(wire *urBridgeWire, running *sidecar.Sidecar, fol
 		wire.close()
 		return nil, sidecar.ErrSidecarNoIdentity
 	}
+	filerSettings := sidecar.DefaultBridgeFilerSettings()
+	filerSettings.DeviceSshPort = wire.deviceSshPort
 	filer, err := sidecar.NewBridgeFiler(&sidecar.BridgeFilerArgs{
-		Sidecar: running, Config: client, Heads: follower.Heads(), AclLocal: follower.AclLocal,
+		Sidecar: running, Config: client, Heads: follower.Heads(), AclLocal: follower.AclLocal, Settings: filerSettings,
 	})
 	if err != nil {
 		wire.close()
@@ -527,7 +534,7 @@ func startUrEnclaveListeners(ctx context.Context, boot *urEnclaveBootState, brid
 }
 
 // startUrEnclaveHarness mounts just the established container socket before starting the agents' container.
-func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, binding *sidecar.EnclaveSshBinding, bridges *urBridgeDaemon, instance string, runtime string, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), markTaintedInput func()) (*sidecar.EnclaveContainer, *sidecar.EnclaveDaemonService, error) {
+func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, binding *sidecar.EnclaveSshBinding, bridges *urBridgeDaemon, instance string, runtime string, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), input *sidecar.EnclaveInputWatch) (*sidecar.EnclaveContainer, *sidecar.EnclaveDaemonService, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -536,13 +543,13 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 	socketSettings.Path = filepath.Join(runtime, "container", "ur.sock")
 	containerSettings.Socket = &socketSettings
 	container, err := sidecar.NewEnclaveContainer(&sidecar.EnclaveContainerArgs{
-		Settings: &containerSettings, Role: sidecar.EnclaveContainerRoleAgents, Firewall: boot.Firewall,
+		Settings: &containerSettings, Role: sidecar.EnclaveContainerRoleAgents, Firewall: boot.Firewall, Input: input,
 		Clock: boot.Settings.Clock, Log: boot.Settings.Log,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	harness, err := buildUrEnclaveHarness(ctx, boot, binding, container, readSettings, markTaintedInput)
+	harness, err := buildUrEnclaveHarness(ctx, boot, binding, container, readSettings, input.Mark)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -617,7 +624,7 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		stop()
 		return nil, nil, err
 	}
-	if err := binding.InstallCommands(container, markTaintedInput); err != nil {
+	if err := binding.InstallCommands(container, input.Mark); err != nil {
 		stop()
 		return nil, nil, err
 	}

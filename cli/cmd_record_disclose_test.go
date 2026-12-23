@@ -264,3 +264,24 @@ func TestRecordVerifyExitCodes(t *testing.T) {
 		t.Errorf("a file that is not there: exit %d", code)
 	}
 }
+
+// The report names a mail receipt's relay, quoted, and says of a receipt that names none that no relay is known.
+func TestRecordVerifyReportSaysWhichRelayIsKnown(t *testing.T) {
+	cli, stdout, _ := newTestUrCli(filepath.Join(t.TempDir(), "no-daemon.sock"))
+	entry := func(relays []string) *sidecar.RecordVerifyEntry {
+		return &sidecar.RecordVerifyEntry{Kind: sidecar.RecordKindReach, Opened: true, Relays: relays, NoRelayKnown: len(relays) == 0}
+	}
+	printUrRecordVerifyReport(cli, &sidecar.RecordVerifyReport{Ok: true, Entries: []*sidecar.RecordVerifyEntry{
+		entry([]string{"mx.example - -"}), entry(nil), {Kind: sidecar.RecordKindChange, Opened: true},
+	}})
+	lines := []string{}
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		if strings.HasPrefix(line, "entry ") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 3 || !strings.HasSuffix(lines[0], `; relays: "mx.example - -"`) || !strings.HasSuffix(lines[1], "; no relay is known") ||
+		strings.Contains(lines[2], "relay") {
+		t.Errorf("the report: %q", lines)
+	}
+}

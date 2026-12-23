@@ -174,9 +174,9 @@ func TestOutcomes(t *testing.T) {
 	}{
 		{name: "no listeners", candidates: nil, outcome: SocketPickNoListener},
 		{name: "none live and matching", candidates: []*SocketCandidate{notServing, draining}, outcome: SocketPickNoListener},
-		{name: "only est excludes", candidates: []*SocketCandidate{full, otherFull}, outcome: SocketPickBusy},
-		{name: "est excludes the only match", candidates: []*SocketCandidate{notServing, full, draining}, outcome: SocketPickBusy},
-		{name: "ignoring ejections leaves est", candidates: []*SocketCandidate{ejected}, outcome: SocketPickBusy},
+		{name: "only their reports exclude", candidates: []*SocketCandidate{full, otherFull}, outcome: SocketPickBusy},
+		{name: "its report excludes the only match", candidates: []*SocketCandidate{notServing, full, draining}, outcome: SocketPickBusy},
+		{name: "ignoring ejections leaves its report", candidates: []*SocketCandidate{ejected}, outcome: SocketPickBusy},
 	}
 	for _, c := range cases {
 		testWantPick(t, c.name, PickSocketListeners(c.candidates, testRequest(), settings), c.outcome, -1, -1)
@@ -598,14 +598,14 @@ func TestADialerThatRedeemsNothingMovesEstByAtMostTheClamp(t *testing.T) {
 	}
 }
 
-// What does hold a dialer: est reaching max_streams, by step 1. Ten dialers at c and six tickets of an
-// eleventh's fill a 256-stream listener's est, and the next Find is busy, with no count of anything
-// capped along the way.
-func TestOnlyEstAtMaxStreamsHoldsADialer(t *testing.T) {
+// What does hold a dialer: the listener's own report of max_streams, by step 1. Eleven dialers at c take a
+// 256-stream listener's est past what it serves, since their streams may be short and over, and the next Find
+// still reaches it. The report that says it is full is what answers busy.
+func TestOnlyTheReportAtMaxStreamsHoldsADialer(t *testing.T) {
 	settings := DefaultSocketSchedulerSettings()
 	listener := testCandidate(1)
 	clampCount := SocketClampCount(listener.MaxStreams, settings)
-	for dialerIndex := range 10 {
+	for dialerIndex := range 11 {
 		for range clampCount {
 			result := PickSocketListeners([]*SocketCandidate{listener}, testRequest(), settings)
 			if result.Outcome != SocketPickFound {
@@ -614,15 +614,13 @@ func TestOnlyEstAtMaxStreamsHoldsADialer(t *testing.T) {
 			testIssue(listener, testId(0x200+dialerIndex), testNowMillis)
 		}
 	}
-	for range 6 {
-		if result := PickSocketListeners([]*SocketCandidate{listener}, testRequest(), settings); result.Outcome != SocketPickFound {
-			t.Fatalf("est %d: outcome %d", SocketEstimate(listener, testNowMillis, settings), result.Outcome)
-		}
-		testIssue(listener, testId(0x300), testNowMillis)
-	}
-	if est := SocketEstimate(listener, testNowMillis, settings); est != 256 {
+	if est := SocketEstimate(listener, testNowMillis, settings); est != 275 {
 		t.Fatalf("est %d", est)
 	}
+	testWantPick(t, "past max_streams by tickets", PickSocketListeners([]*SocketCandidate{listener}, testRequest(), settings), SocketPickFound, 1, -1)
+	testLoad(listener, listener.MaxStreams-1)
+	testWantPick(t, "room for one", PickSocketListeners([]*SocketCandidate{listener}, testRequest(), settings), SocketPickFound, 1, -1)
+	testLoad(listener, listener.MaxStreams)
 	testWantPick(t, "full", PickSocketListeners([]*SocketCandidate{listener}, testRequest(), settings), SocketPickBusy, -1, -1)
 }
 

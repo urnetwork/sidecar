@@ -14,8 +14,8 @@
 //	    names each file by its absolute path and the daemon reads it, so no file rides the request
 //	ur support report <code> [--network=<net>]
 //	    FB section 10.3's enumerated report of one of the support log's codes, unchanged: at a terminal no run binds,
-//	    the person's, confirmed on /dev/tty; from a harness's process, an agent's, which needs FB's feedback.auto grant
-//	    that nothing builds yet, so it is refused grant_required
+//	    the person's, confirmed on /dev/tty; from a harness's process, an agent's, which needs the person's grant (ur
+//	    support auto) and is refused grant_required without one
 //	ur support watch [<id>] [--notes] [--network=<net>]
 //	    FB's feedback.watch: a line for each event of the member's conversation, or of one item, its enumerated fields
 //	    alone; --notes adds each reply's text, after tainting each run the caller's process ancestry binds (§28.9)
@@ -24,6 +24,8 @@
 //	ur support settings [--network=<net>]
 //	ur support set [--agents=<on|off>] [--agent-logs=<on|off>] [--network=<net>]
 //	    the person's support key, set only on /dev/tty, refused to a caller under a harness (§28.6)
+//	ur support auto ...
+//	    the person's grants of automatic failure reports (cmd_support_auto.go)
 //
 // support.resend and support.discard are the apps' (AN-41), Confirm methods and the person's alone, never a form of
 // ur's: a message not sent, by its client_ref, sent again under that client_ref or removed from this device, its
@@ -113,6 +115,8 @@ func runUrSupportConversation(ctx context.Context, cli *urCli, options docopt.Op
 	params := &urSupportParams{Network: urOptionString(options, "--network")}
 	jsonOutput, _ := options.Bool("--json")
 	switch {
+	case options["auto"] == true:
+		return runUrSupportAuto(ctx, cli, options, params)
 	case options["show"] == true:
 		params.Entry = urOptionString(options, "<id>")
 		tty, err := cli.openTty()

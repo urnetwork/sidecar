@@ -364,7 +364,7 @@ func (self *Forwarder) compile() (forwarderCompileOutcome, bool) {
 	if self.args.PublishedNames != nil {
 		local.PublishedNames = self.args.PublishedNames()
 	}
-	pairedDigest, err := self.args.Community.compileLocal(local)
+	pairedDigest, err := self.args.Community.compileLocal(local, state)
 	if err != nil {
 		return self.compileFailed(through, err), 0 < opened
 	}

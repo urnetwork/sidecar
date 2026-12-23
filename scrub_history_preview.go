@@ -7,7 +7,9 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -122,13 +124,16 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 	}
 	var hits []scrubHistoryHit
 	var exports []scrubHistoryDisclosure
-	runs := map[string]bool{}
+	runs, threads := map[string]bool{}, map[string]bool{}
+	places := []RedactionPlace{}
 	complete := true
 	scan := func(entry *RecordReadEntry) {
 		if entry.Kind().privateRedaction() {
 			return
 		}
-		if entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
+		// what a redaction wrote may still hold another value
+		body := entry.wordedBody()
+		if body == nil || entry.BodyInvalid || entry.BodyGeneric {
 			complete = false
 			return
 		}
@@ -146,7 +151,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 				}
 			}
 		}
-		_, count, err := projection.projectHistoryFields(entry.Kind(), entry.Body)
+		_, count, err := projection.projectHistoryFields(entry.Kind(), body)
 		if err != nil {
 			complete = false
 			return
@@ -157,11 +162,18 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 		}
 		runId := header.GetRunId()
 		hits = append(hits, scrubHistoryHit{entryId: entry.EntryId, timeMs: when, runId: bytes.Clone(runId), kind: entry.Kind()})
-		if len(runId) > 0 {
+		thread := &protocol.ThreadBody{}
+		switch {
+		case entry.Kind() == RecordKindThread && proto.Unmarshal(body, thread) == nil:
+			// a thread's versions are one place
+			threads[string(thread.GetThreadId())] = true
+		case 0 < len(runId):
 			runs[string(runId)] = true
+		default:
+			self.OtherCount++
 		}
-		if self.Sample && len(self.Places) < settings.SamplePlaceCount {
-			self.Places = append(self.Places, RedactionPlace{EntryId: entry.EntryId, Kind: entry.Kind().String(), AtMs: when})
+		if len(places) < settings.SamplePlaceCount {
+			places = append(places, RedactionPlace{EntryId: entry.EntryId, Kind: entry.Kind().String(), AtMs: when})
 		}
 	}
 	deferred := map[Id]bool{}
@@ -182,7 +194,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if entry.State.KeyGone() {
+			if entry.State.KeyGone() && entry.Redacted == nil {
 				continue
 			}
 			if apart != nil && entry.State == RecordEntryDeferred {
@@ -199,7 +211,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 				return err
 			}
 			delete(deferred, entry.EntryId)
-			if !entry.State.KeyGone() {
+			if !entry.State.KeyGone() || entry.Redacted != nil {
 				scan(entry)
 			}
 			return nil
@@ -225,7 +237,42 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 	}
 	self.PlacesCounted = complete
 	self.PlaceCount = len(hits)
-	self.RunCount = len(runs)
+	self.RunCount, self.ThreadCount = len(runs), len(threads)
+	// one found in more places than a sample holds may be part of other text, as a short one may
+	if self.Sample = self.Sample || settings.SamplePlaceCount < len(hits); self.Sample && 0 < len(places) {
+		self.Places = places
+	}
 	self.NeverLeft = complete && len(hits) != 0 && len(self.Exports) == 0 && len(self.Caveats) == 0 && !reads.unsettled()
 	return nil
+}
+
+// Where the string stands, in the words of the question about it (§37.12's count row): "Found in 6 places: 4 runs, 1
+// memory entry, 1 thread."
+func (self *RedactionPreview) Found() string {
+	total, parts := 0, []string{}
+	for _, part := range []struct {
+		count     int
+		one, many string
+	}{
+		{count: self.RunCount, one: "run", many: "runs"},
+		{count: self.MemoryCount, one: "memory entry", many: "memory entries"},
+		{count: self.ThreadCount, one: "thread", many: "threads"},
+		{count: self.OtherCount, one: "other record", many: "other records"},
+		{count: len(self.Exports), one: "export", many: "exports"},
+	} {
+		switch total += part.count; part.count {
+		case 0:
+		case 1:
+			parts = append(parts, "1 "+part.one)
+		default:
+			parts = append(parts, fmt.Sprintf("%d %s", part.count, part.many))
+		}
+	}
+	switch total {
+	case 0:
+		return "Found in 0 places."
+	case 1:
+		return "Found in 1 place: " + parts[0] + "."
+	}
+	return fmt.Sprintf("Found in %d places: %s.", total, strings.Join(parts, ", "))
 }

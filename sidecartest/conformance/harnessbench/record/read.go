@@ -80,6 +80,8 @@ type ToolAttempt struct {
 	ToolUseId          string
 	ToolName           string
 	ArgumentsAvailable bool
+	// A read journaled before its response ended, which the response's own attempt repeats beside it.
+	Early bool `json:"Early,omitempty"`
 }
 
 // What the native result item recorded. A nil IsError leaves the outcome unknown. MailReference marks the
@@ -125,6 +127,8 @@ type Observation struct {
 	ToolResults    []ToolResult
 	ToolActions    []ToolAction
 	ModelCalls     []ModelCall
+	// The counts a bench report is made of (calls.go).
+	Calls CallCounts
 
 	// At least this many adjacent blocks in one original native assistant item have the same tool and exact
 	// canonical argument object. A changed call, a non-call block, missing evidence and a new item break adjacency.
@@ -397,6 +401,9 @@ type observedPrefix struct {
 	nodes       map[sidecar.Id]*checkedNode
 	blobs       map[sidecar.Id]*checkedBlob
 	signedItems map[sidecar.Id]checkedItem
+	// the calls whose arguments parsed, by their use id, and the tools whose capped results nobody read back yet
+	parsed map[string]bool
+	capped []string
 }
 
 // A verified node and the identity a signed tool result can bind.
@@ -404,6 +411,13 @@ type checkedNode struct {
 	body   *protocol.SessionEntryBody
 	fact   Node
 	result *ToolResult
+	streak callStreak
+	// a node the counts leave out: a copy on a branch the harness made, or a read journaled before its response ended
+	aside bool
+	// the entry that ends the copies after this node
+	copyTail string
+	// a read's own entry, journaled before its response ended (§34.6): the response's entry names the call again
+	early bool
 }
 
 // A verified blob in the earlier native prefix.
@@ -451,7 +465,7 @@ func (self *prefixChain) entry(reader *sidecar.RecordReader, logId, writerId sid
 func observePrefix(ctx context.Context, reader *sidecar.RecordReader, checkpoint Checkpoint, prefix []prefixLeaf) (*Observation, error) {
 	state := &observedPrefix{
 		result: &Observation{Checkpoint: checkpoint}, nodes: map[sidecar.Id]*checkedNode{},
-		blobs: map[sidecar.Id]*checkedBlob{}, signedItems: map[sidecar.Id]checkedItem{},
+		blobs: map[sidecar.Id]*checkedBlob{}, signedItems: map[sidecar.Id]checkedItem{}, parsed: map[string]bool{},
 	}
 	chain := prefixChain{}
 	for _, position := range prefix {
@@ -639,6 +653,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 	}
 	redactedOrStubbed := node.fact.Redactions != 0 || node.fact.Stubs != 0
 	self.result.Incomplete = self.result.Incomplete || redactedOrStubbed || node.fact.OmittedParts
+	self.markAside(node, pi)
 	message := pi.Message()
 	if message == nil {
 		self.result.Incomplete = self.result.Incomplete || pi.Type() == sidecar.HarnessPiEntryMessage
@@ -652,6 +667,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 		var blocks []*sidecar.HarnessPiBlock
 		if json.Unmarshal(message.Field("content"), &blocks) != nil || blocks == nil {
 			self.result.Incomplete = true
+			self.result.Calls.Unread++
 			return nil
 		}
 		for index, block := range blocks {
@@ -678,9 +694,10 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 			}
 			self.result.Incomplete = self.result.Incomplete || !available
 			self.result.ToolAttempts = append(self.result.ToolAttempts, ToolAttempt{
-				NodeId: node.fact.NodeId, ToolUseId: call.Id, ToolName: call.Name, ArgumentsAvailable: available,
+				NodeId: node.fact.NodeId, ToolUseId: call.Id, ToolName: call.Name, ArgumentsAvailable: available, Early: node.early,
 			})
 		}
+		self.countAssistant(node, message, blocks, !redactedOrStubbed && !node.fact.OmittedParts)
 		if len(blocks) >= 2 && message.StopReason() == sidecar.HarnessPiStopToolUse && !redactedOrStubbed && len(body.GetParts()) == 0 {
 			self.observeIdenticalToolCallStreak(item, blocks)
 		}
@@ -700,6 +717,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 		}
 		self.result.Incomplete = self.result.Incomplete || isError == nil || result.ToolUseId == "" || result.ToolName == "" || result.MailReference
 		node.result = &result
+		self.countResult(node, message, &result, !redactedOrStubbed && !node.fact.OmittedParts)
 		self.result.ToolResults = append(self.result.ToolResults, result)
 	case sidecar.HarnessPiRoleSystem, sidecar.HarnessPiRoleUser, sidecar.HarnessPiRoleBashExecution,
 		sidecar.HarnessPiRoleCustom, sidecar.HarnessPiRoleBranchSummary, sidecar.HarnessPiRoleCompactionSummary:

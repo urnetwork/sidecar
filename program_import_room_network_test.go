@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The setup container's way out (§43.9, Q-IMP-13) over a loopback in memory: what its resolver answers, where a
 // connection goes, what the log says, and that nothing is left once setup ends.
@@ -188,7 +188,7 @@ func newImportGateTest(t *testing.T) (*programImportGate, *importGateTestWorld, 
 // The product's own check of a public answer, which takes the documentation addresses these tests use.
 func importGateTestCheck(t *testing.T) *EgressAddressCheck {
 	t.Helper()
-	return (&importRunnerFixture{t: t}).AddressCheck()
+	return (&importRunnerFixture{}).AddressCheck()
 }
 
 // An approved host is reached on TCP 443 at the address its answer gave, its bytes counted, and nothing else is.
@@ -342,7 +342,7 @@ func TestEnclaveContainerSetupPlan(t *testing.T) {
 	if err := container.Stop(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if noted := system.noted(); !slices.Equal(noted, []string{"kernel", "root", "start", "leader", "cgroup", "open root", "terminate", "release"}) {
+	if noted := system.noted(); !slices.Equal(noted, []string{"kernel", "root", "start", "leader", "cgroup", "open root", "terminate", "kill", "release"}) {
 		t.Fatal(noted)
 	}
 }

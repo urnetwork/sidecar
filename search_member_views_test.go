@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // The member search's views of a signed log: the record scan, the record index rows, the directory's age and the
 // requester's record rows. Each opens only on a log read whole. It then reads on while a sync that changes nothing

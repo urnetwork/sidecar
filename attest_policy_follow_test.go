@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -18,6 +19,16 @@ type testFollowSource struct {
 	tickets  map[string][]byte
 	asked    []string
 	failing  error
+	// called at each question, before its answer; nil does nothing
+	asking func(name string)
+}
+
+// Keeps a question.
+func (self *testFollowSource) ask(name string) {
+	self.asked = append(self.asked, name)
+	if self.asking != nil {
+		self.asking(name)
+	}
 }
 
 func newTestFollowSource() *testFollowSource {
@@ -26,7 +37,7 @@ func newTestFollowSource() *testFollowSource {
 
 // See ComputePolicySource.
 func (self *testFollowSource) Policy(_ context.Context, version uint64) ([]byte, []byte, error) {
-	self.asked = append(self.asked, ComputePolicyFileName(version))
+	self.ask(ComputePolicyFileName(version))
 	if self.failing != nil {
 		return nil, nil, self.failing
 	}
@@ -40,7 +51,7 @@ func (self *testFollowSource) Policy(_ context.Context, version uint64) ([]byte,
 // See ComputePolicySource.
 func (self *testFollowSource) Ticket(_ context.Context, day time.Time) ([]byte, error) {
 	name := ComputePolicyTicketFileName(day)
-	self.asked = append(self.asked, name)
+	self.ask(name)
 	if self.failing != nil {
 		return nil, self.failing
 	}
@@ -167,6 +178,33 @@ func TestComputePolicyFollowerOnlyMovesForward(t *testing.T) {
 	wantFollowed(t, "version 4 held", follower, 4, nil)
 }
 
+// The older version is answered no longer than a ticket takes to name the newer one, whatever the pass still fetches.
+func TestComputePolicyFollowerClosesTheOlderVersionMidPass(t *testing.T) {
+	world, source, today := newTestAttestGateWorld(t, false), newTestFollowSource(), time.Date(2026, time.December, 3, 0, 0, 0, 0, time.UTC)
+	world.clock.Set(today.Add(time.Hour))
+	source.publish(t, world, 3)
+	source.release(t, world.batch(t, testAttestSitting, 3, false), today)
+	follower := newTestFollower(t, world, source, nil)
+	if err := follower.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	revokedAt := today.Add(15 * time.Hour)
+	source.tickets[ComputePolicyTicketFileName(today)] = world.batch(t, revokedAt, 4, true)[0].file
+	source.publish(t, world, 4)
+	world.clock.Set(revokedAt.Add(time.Minute))
+	fetching := 0
+	source.asking = func(name string) {
+		if name == ComputePolicyFileName(4) {
+			fetching += 1
+			wantFollowed(t, "while version 4 is fetched", follower, 0, ErrComputePolicyUnconfirmed)
+		}
+	}
+	if err := follower.Pass(context.Background()); err != nil || fetching != 1 {
+		t.Fatalf("the pass: %v, version 4 asked for %d times", err, fetching)
+	}
+	wantFollowed(t, "version 4 held", follower, 4, nil)
+}
+
 // A lapse of tickets after the confirmation leaves the policy, and its own not_after ends it.
 func TestComputePolicyFollowerEndsAtNotAfter(t *testing.T) {
 	world, source, today := newTestAttestGateWorld(t, false), newTestFollowSource(), time.Date(2026, time.December, 3, 0, 0, 0, 0, time.UTC)
@@ -210,6 +248,27 @@ func TestComputePolicyFollowerIsSilentWhileClosed(t *testing.T) {
 		t.Fatalf("closed again: %v, asked %v", err, source.asked[askedCount:])
 	}
 	wantFollowed(t, "closed again", follower, 0, ErrComputePolicyUnconfirmed)
+}
+
+// A service that closes between two passes answers nothing from then on, and opening it again is not enough.
+func TestComputePolicyFollowerAnswersNothingOnceClosed(t *testing.T) {
+	world, source, today := newTestAttestGateWorld(t, false), newTestFollowSource(), time.Date(2026, time.December, 3, 0, 0, 0, 0, time.UTC)
+	world.clock.Set(today.Add(time.Hour))
+	source.publish(t, world, 3)
+	source.release(t, world.batch(t, testAttestSitting, 3, false), today)
+	open := true
+	follower := newTestFollower(t, world, source, func(context.Context) bool { return open })
+	if err := follower.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	open = false
+	wantFollowed(t, "closed with no pass since", follower, 0, ErrComputePolicyUnconfirmed)
+	open = true
+	wantFollowed(t, "opened with no pass since", follower, 0, ErrComputePolicyUnconfirmed)
+	if err := follower.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	wantFollowed(t, "confirmed again", follower, 3, nil)
 }
 
 // A clock whose waits a test reads and ends one at a time.
@@ -260,6 +319,69 @@ func TestComputePolicyFollowerRunKeepsItsSchedule(t *testing.T) {
 		}
 	}
 	wantFollowed(t, "followed", follower, 3, nil)
+	cancel()
+	<-done
+}
+
+// A pass that panics ends neither the schedule nor what was held, and an answer that finds the service closed is
+// followed by a pass at once, then one each FetchMinInterval.
+func TestComputePolicyFollowerRunGoesOn(t *testing.T) {
+	world, source, today := newTestAttestGateWorld(t, false), newTestFollowSource(), time.Date(2026, time.December, 3, 0, 0, 0, 0, time.UTC)
+	world.clock.Set(today.Add(time.Hour))
+	source.publish(t, world, 3)
+	source.release(t, world.batch(t, testAttestSitting, 3, false), today)
+	clock := &testFollowClock{testAttestClock: world.clock, waits: make(chan time.Duration), ticks: make(chan time.Time)}
+	settings, open := DefaultAttestSettings(), &atomic.Bool{}
+	open.Store(true)
+	follower, err := newComputePolicyFollower(&ComputePolicyFollowerArgs{Settings: settings, Sources: []ComputePolicySource{source}, Clock: clock,
+		Open: func(context.Context) bool { return open.Load() }}, func(args *ComputePolicyStoreArgs) {
+		args.Verifier, args.releaseGiven = world.verifier, true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	panicking := true
+	source.asking = func(string) {
+		if panicking {
+			panic("planted: an answer no code foresaw")
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		follower.Run(ctx)
+	}()
+	wantWait := func(phase string, want time.Duration) {
+		t.Helper()
+		select {
+		case wait := <-clock.waits:
+			if wait != want {
+				t.Fatalf("%s: the next pass waits %v, want %v", phase, wait, want)
+			}
+		case <-done:
+			t.Fatalf("%s: the schedule ended", phase)
+		}
+	}
+	wantWait("a panicking pass", settings.FetchMinInterval)
+	panicking = false
+	clock.ticks <- time.Time{}
+	wantWait("confirmed", settings.FetchInterval)
+	panicking = true
+	clock.ticks <- time.Time{}
+	wantWait("a panicking pass over a confirmed policy", settings.FetchInterval)
+	wantFollowed(t, "what was held", follower, 3, nil)
+	panicking = false
+
+	// the wait of FetchInterval ends once an answer finds the service closed
+	open.Store(false)
+	wantFollowed(t, "closed", follower, 0, ErrComputePolicyUnconfirmed)
+	wantWait("found closed", settings.FetchMinInterval)
+	open.Store(true)
+	clock.ticks <- time.Time{}
+	wantWait("open again", settings.FetchInterval)
+	wantFollowed(t, "open again", follower, 3, nil)
 	cancel()
 	<-done
 }

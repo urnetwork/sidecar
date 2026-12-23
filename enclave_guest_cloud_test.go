@@ -807,7 +807,7 @@ func TestEnclaveGuestCloudBootsToJoin(t *testing.T) {
 		if asked := world.quoter.asked(); len(asked) != 1 || asked[0] != want || !bytes.HasSuffix(answer.GetEvidence(), want[:]) {
 			t.Errorf("%s: the quote's report data is not ur-enclave-v1's over the metadata's nonce, B and H", cloud)
 		}
-		// A subsequent challenge must never extend a second time.
+		// a later challenge leaves the vTPM alone
 		laterNonce := bytes.Repeat([]byte{0x9a}, len(world.nonce))
 		later, err := world.guest.Evidence(context.Background(), laterNonce)
 		if err != nil {
@@ -817,9 +817,12 @@ func TestEnclaveGuestCloudBootsToJoin(t *testing.T) {
 			if extends := world.vtpm.Extends(); len(extends) != 1 || extends[0] != (shieldedvtpm.Extend{Pcr: 15, Digest: sha256.Sum256(keysSha256[:])}) {
 				t.Fatalf("Google SEV-SNP binding after two quotes: %+v", extends)
 			}
-			// each quote is what the device's own check takes, under its own nonce alone
+			// the console's quote is what the device's own check takes; its certificate names the person's project and VM,
+			// so no later answer, which any member may ask for, holds one
 			world.google.requireQuote(t, answer.GetVtpmQuote(), world.nonce, keysSha256)
-			world.google.requireQuote(t, later.GetVtpmQuote(), laterNonce, keysSha256)
+			if later.GetVtpmQuote() != nil {
+				t.Fatal("a later challenge was answered with the vTPM's quote")
+			}
 			if world.vtpm.Loaded() {
 				t.Fatal("the attestation key stays loaded in the vTPM")
 			}

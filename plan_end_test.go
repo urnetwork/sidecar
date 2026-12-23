@@ -122,6 +122,23 @@ func TestPlanLeaveRefusesALoginNotShown(t *testing.T) {
 	}
 }
 
+// A login made while the act was ending others stands, and is named as one the person was not shown.
+func TestPlanLeaveEndsNoLoginMadeMeanwhile(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	shown := fixture.connect().Entry.RepoId
+	made, err := fixture.code("approve").Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, err := fixture.end.Leave(t.Context(), sidecar.SidecarActConfirmed, []sidecar.Id{shown}, false)
+	if !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) || len(ended) != 1 || ended[0].RepoId != shown {
+		t.Fatalf("ended %+v, %v", ended, err)
+	}
+	if other := made.Entry.RepoId; !fixture.world.Deleted(shown) || fixture.world.Deleted(other) || fixture.world.Connection(other).State != sidecar.ConnectionStateActive {
+		t.Error("a login the person was not shown was ended")
+	}
+}
+
 // A device without a copy of a login ends none of it, whatever the person answers, and says which login another of their
 // devices has to end.
 func TestPlanLeaveNamesALoginWithNoCopy(t *testing.T) {

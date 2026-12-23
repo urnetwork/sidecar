@@ -30,14 +30,9 @@ import (
 // No hosted network has a mount that names a directory, so git's http listener stays closed.
 var ErrDaemonGitHttpNoMount = errors.New("git http: no repo is mounted for a directory")
 
-// One hosted network's mounts, with the Sidecar whose device certificate serves them off loopback.
-type daemonGitHttpNetwork struct {
-	running *Sidecar
-	mounts  *EvsMounts
-}
-
 // The daemon's git http front and its listener: see the file header.
 type DaemonGitHttp struct {
+	daemonGitNetworks
 	daemon *Daemon
 	ctx    context.Context
 	// held across a whole Serve, which binds a port, so two never open two listeners; a lock of its own, never
@@ -46,7 +41,6 @@ type DaemonGitHttp struct {
 
 	stateLock sync.Mutex
 	listener  *DaemonLocalListener
-	networks  []*daemonGitHttpNetwork
 }
 
 // The daemon's git http front, made on first use, listening once Serve is given a mount.
@@ -160,57 +154,10 @@ func daemonGitHttpOwnAddress(address netip.Addr) bool {
 	return false
 }
 
-// Keeps running's mounts, in place of an earlier registry of the same Sidecar.
-func (self *DaemonGitHttp) keep(running *Sidecar, mounts *EvsMounts) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	for _, network := range self.networks {
-		if network.running == running {
-			network.mounts = mounts
-			return
-		}
-	}
-	self.networks = append(self.networks, &daemonGitHttpNetwork{running: running, mounts: mounts})
-}
-
-// The networks whose evs clients stand, the closed ones forgotten.
-func (self *DaemonGitHttp) standing() []daemonGitHttpNetwork {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	kept := self.networks[:0]
-	standing := []daemonGitHttpNetwork{}
-	for _, network := range self.networks {
-		if network.mounts.workerCtx.Err() != nil {
-			continue
-		}
-		kept = append(kept, network)
-		standing = append(standing, *network)
-	}
-	clear(self.networks[len(kept):])
-	self.networks = kept
-	return standing
-}
-
-// Whether any network's mount names a directory.
-func (self *DaemonGitHttp) anyMount() bool {
-	for _, network := range self.standing() {
-		for _, mount := range network.mounts.List() {
-			if mount.Dir != "" {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // The mount of repoId that names a directory: an implicit one has no listener (§11.11).
 func (self *DaemonGitHttp) find(repoId Id) (*EvsMounts, *EvsLocalRepo, bool) {
-	for _, network := range self.standing() {
-		if mount, ok := network.mounts.Get(repoId); ok && mount.Dir != "" {
-			return network.mounts, mount, true
-		}
-	}
-	return nil, nil, false
+	network, mount, ok := self.mountOf(repoId)
+	return network.mounts, mount, ok
 }
 
 // The certificate off loopback, for the local address the client reached.

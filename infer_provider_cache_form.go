@@ -441,7 +441,16 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 	// summary or tool call closes this span for the rest of the conversation.
 	opening := request.cacheProgramId != (Id{})
 	changes := request.cacheEfforts
+	// The words of the Harness's own loads. A result that refers to tools holds nothing else, the shape Anthropic gives a
+	// tool search of one's own, and a turn's results come before any text, so the words follow the last of them.
+	words := []map[string]any{}
 	for index := start; index <= len(request.Messages); index += 1 {
+		if index == len(request.Messages) || request.Messages[index].Role != InferRoleTool {
+			for _, value := range words {
+				add("user", value, "", false)
+			}
+			words = nil
+		}
 		for len(changes) > 0 && changes[0].afterMessages <= index {
 			update, ok := self.Efforts[changes[0].next]
 			if !ok {
@@ -471,6 +480,7 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 			// Responses output is one item, so the last of its inner markers is the item's, unless it has its own.
 			marker := message.cacheMarker
 			references := message.cacheToolReferences
+			apart := !responses && request.gatewayForm == "" && len(references) > 0
 			for index := 0; index <= len(message.Parts); index += 1 {
 				for !responses && len(references) > 0 && references[0].afterParts == index {
 					content = append(content, map[string]any{"type": "tool_reference", "tool_name": references[0].name})
@@ -483,6 +493,10 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 				value, err := inferCachePart(part, InferRoleUser, responses)
 				if err != nil {
 					return nil, 0, 0, 0, err
+				}
+				if apart {
+					words = append(words, value)
+					continue
 				}
 				content = append(content, value)
 				if part.cacheMarker != "" && part.cacheMarker != "null" {

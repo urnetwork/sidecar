@@ -338,7 +338,7 @@ func TestMailFormatLabelTableIsTheCodes(t *testing.T) {
 		}
 		tabled = append(tabled, strings.Trim(name, "`"))
 	}
-	coded := []string{MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive}
+	coded := []string{MailLabelSent, MailLabelSpam, MailLabelNotSpam, MailLabelArchive, MailLabelReported, MailLabelReportedProvider}
 	if !slices.Equal(tabled, coded) {
 		t.Errorf("MAIL-FORMAT.md's label table names %v, and the code %v", tabled, coded)
 	}
@@ -494,6 +494,31 @@ func TestMailViewObservesTheClock(t *testing.T) {
 	}
 	if hlc.Tick() <= ahead {
 		t.Error("the view did not raise the clock")
+	}
+}
+
+// A mail app's folder comes as one page (MailImapStore.listAll): every entry of full segments, each decoded from its own
+// record, newest first and once.
+func TestMailViewListsFullSegmentsAsOnePage(t *testing.T) {
+	const month = MailYearMonth(202601)
+	const segmentCount = 3
+	store := newMailTestStore()
+	want := []uint64{}
+	for segmentNumber := range uint64(segmentCount) {
+		segment := []byte{}
+		for index := range uint64(MailIndexSegmentMaxEntryCount) {
+			number := segmentNumber*MailIndexSegmentMaxEntryCount + index
+			segment = mailSegmentAppend(segment, testMailRecord(t, testMailIndexEntry(number, testMailDayMillis(month, 1)+number)))
+			want = append(want, number)
+		}
+		store.put(MailIndexPath(month, segmentNumber), segment)
+	}
+	slices.Reverse(want)
+	start := time.Now()
+	entries, unreadable := testMailListAll(t, testMailView(store, nil, nil), MailFolderAll, "", 2*len(want))
+	t.Logf("%d entries listed in %s", len(entries), time.Since(start))
+	if numbers := testMailEntryNumbers(entries); unreadable != 0 || !slices.Equal(numbers, want) {
+		t.Fatalf("%d entries listed and %d passed over, not each of the %d newest first", len(numbers), unreadable, len(want))
 	}
 }
 

@@ -103,8 +103,9 @@ func parseEvsSegmentId(text string) ([32]byte, bool) {
 	return segmentId, true
 }
 
-// §20.7's QuotaRefusal as evs answers it: 429 RESOURCE_EXHAUSTED for a rate or a local holder's cap or disk,
-// 402 QUOTA_PAYMENT where a purchase lifts it, else QUOTA_LIMIT. A local cap and reserve have no retry window.
+// §20.7's QuotaRefusal as evs answers it: 429 RESOURCE_EXHAUSTED for a rate, 402 QUOTA_PAYMENT where a purchase lifts
+// it, else 403 QUOTA_LIMIT, a held store at its cap or its disk's reserve included, never a 429, which refuses nothing
+// (§11.13.1's refusal row, QD-1534).
 // This reply mapper does not assign the fate of a signed push's refusal record.
 func evsQuotaRefusalReply(refusal *sidecar.QuotaRefusal) *protocol.EvsRefusalReply {
 	code := protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT
@@ -113,8 +114,6 @@ func evsQuotaRefusalReply(refusal *sidecar.QuotaRefusal) *protocol.EvsRefusalRep
 		code = protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED
 	case refusal.Upgrade:
 		code = protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT
-	case refusal.LimitKey == "store_cap" || refusal.LimitKey == "store_disk":
-		code = protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED
 	}
 	return &protocol.EvsRefusalReply{
 		Code:         code,
@@ -311,7 +310,7 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 			return
 		}
-		headerTail, refusal := self.readUploadKind5Header(request.Http.Body, header, byteCount, request.RepoId, pushId, sidecar.Id(networkId))
+		headerTail, refusal := self.readUploadKind5Header(request, header, byteCount, pushId, sidecar.Id(networkId))
 		if refusal != nil {
 			request.Refuse(refusal)
 			return

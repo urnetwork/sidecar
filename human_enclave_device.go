@@ -25,6 +25,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -38,6 +39,7 @@ var (
 	errHumanEnclaveCommand  = &humanEnclaveRefusal{reason: "the command is empty, too long or not text"}
 	errHumanEnclaveValues   = &humanEnclaveRefusal{reason: "the private input is too long for one command"}
 	errHumanEnclaveApproval = &humanEnclaveRefusal{reason: "the command was not approved"}
+	errHumanEnclaveUnknown  = &humanEnclaveRefusal{reason: "this device could not check your enclave yet; try again in a moment"}
 	errHumanEnclaveAway     = &humanEnclaveRefusal{reason: "the enclave can't be reached now, or it did not confirm the command"}
 )
 
@@ -48,10 +50,18 @@ func init() {
 	}
 }
 
-// One caller's host: the person's own command, or an attached run's.
+// One caller's host: the person's own command, an attached run's, or one call of this device's own Harness.
 type humanEnclaveDevice struct {
 	core   *Sidecar
 	person bool
+	// The Harness call's own authority, which ends with the call's run. Nil for the other two.
+	harness *EnclaveTools
+}
+
+// Whether the Harness call's authority is this very request's: its device, run and agent, for a command its person is
+// asked about. One that asks nothing goes by ssh_exec's own path.
+func (self *humanEnclaveDevice) harnessCall(request *HumanInputRequest, asks int) bool {
+	return !self.person && self.harness.core == self.core && self.harness.run == request.RunId && self.harness.agent == request.AgentId && asks != 0
 }
 
 // The person's agents' enclave the command goes to. A name is only ever one of their own signed settings'.
@@ -87,6 +97,18 @@ func humanEnclaveDefault(ctx context.Context, store *EnclaveSettingsStore) (stri
 		return "", errHumanEnclaveSeveral
 	}
 	return running[0], nil
+}
+
+// Why no route to the enclave called name stands: the ordinary refusal unless the person's own signed settings hold an
+// enclave of that name, which this device then could not check.
+func humanEnclaveUnresolved(ctx context.Context, store *EnclaveSettingsStore, name string) error {
+	if store == nil {
+		return ErrHumanInputEnclave
+	}
+	if id, err := store.ResolveName(ctx, name); err != nil || id == (Id{}) {
+		return ErrHumanInputEnclave
+	}
+	return errHumanEnclaveUnknown
 }
 
 // The incarnation's newest ReaderKey, held to the identity key its provisioning evidence names. gkm serves it and is
@@ -144,7 +166,13 @@ func (self *humanEnclaveDevice) Begin(ctx context.Context, request HumanInputReq
 		return nil, errHumanEnclaveSecret
 	}
 	command := &humanEnclaveCommand{core: core, asks: len(found)}
-	if !self.person {
+	switch {
+	case self.harness != nil:
+		if !self.harnessCall(&request, command.asks) {
+			return nil, ErrHumanInputEnclave
+		}
+		command.tools = self.harness
+	case !self.person:
 		if request.AgentId == (Id{}) {
 			return nil, ErrHumanInputEnclave
 		}
@@ -157,6 +185,8 @@ func (self *humanEnclaveDevice) Begin(ctx context.Context, request HumanInputReq
 		if err != nil {
 			return nil, ErrHumanInputEnclave
 		}
+	}
+	if command.tools != nil {
 		// what comes back is the enclave's, so the run is tainted before anything is asked or sent (§7.8)
 		if err := command.tools.taint(ctx, RunTaintUntrustedData); err != nil {
 			return nil, ErrHumanInputEnclave
@@ -164,14 +194,15 @@ func (self *humanEnclaveDevice) Begin(ctx context.Context, request HumanInputReq
 	}
 	command.route, err = core.resolveSshCommand(ctx, name, "agent")
 	if err != nil {
-		return nil, ErrHumanInputEnclave
+		store, _ := core.EnclaveSettingsStore()
+		return nil, humanEnclaveUnresolved(ctx, store, name)
 	}
 	if command.route.grant.enclave.result == nil {
 		return nil, errHumanEnclaveUnproved
 	}
 	command.view, err = command.route.reach(ctx)
 	if err != nil {
-		return nil, ErrHumanInputEnclave
+		return nil, errHumanEnclaveMoved
 	}
 	command.disclosure, err = (&EnclaveTools{core: core}).disclosure(ctx, command.view.enclave.GetProvider())
 	if err != nil {
@@ -193,7 +224,7 @@ func (self *humanEnclaveDevice) Begin(ctx context.Context, request HumanInputReq
 	command.ctx, command.cancel = context.WithCancel(ctx)
 	if !command.current(command.ctx) {
 		command.cancel()
-		return nil, ErrHumanInputEnclave
+		return nil, errHumanEnclaveMoved
 	}
 	return command, nil
 }
@@ -275,13 +306,15 @@ func (self *humanEnclaveCommand) seal(op *sshOperation, origin *HarnessOrigin, v
 	return nil
 }
 
-// Reads each value whole, one byte past the settings' most at the most, so a longer one is refused and never cut.
+// Reads each value whole, one byte past the settings' most at the most, so a longer one is refused and never cut. Each
+// has one buffer of that size, since a buffer that grew would leave the start of a value behind uncleared.
 func (self *humanEnclaveCommand) values(descriptors []io.Reader) ([][]byte, error) {
 	values := [][]byte{}
 	for _, descriptor := range descriptors {
-		value, err := io.ReadAll(io.LimitReader(descriptor, int64(self.core.settings.Ssh.ExecPrivateMaxByteCount)+1))
-		values = append(values, value)
-		if err != nil || len(value) == 0 {
+		buffer := make([]byte, max(0, self.core.settings.Ssh.ExecPrivateMaxByteCount)+1)
+		count, err := io.ReadFull(descriptor, buffer)
+		values = append(values, buffer[:count])
+		if count == 0 || err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 			clearHumanPrivate(values)
 			return nil, ErrHumanInputEnclave
 		}
@@ -291,8 +324,11 @@ func (self *humanEnclaveCommand) values(descriptors []io.Reader) ([][]byte, erro
 
 // See HumanEnclaveSession. The command text names descriptors where the call had stand-ins.
 func (self *humanEnclaveCommand) Run(ctx context.Context, command string, descriptors []io.Reader) ([]byte, []byte, int, error) {
-	if len(descriptors) != self.asks || !sshCommandTextValid(self.core.settings.Ssh, command) || !self.current(ctx) {
+	if len(descriptors) != self.asks || !sshCommandTextValid(self.core.settings.Ssh, command) {
 		return nil, nil, 0, ErrHumanInputEnclave
+	}
+	if !self.current(ctx) {
+		return nil, nil, 0, errHumanEnclaveMoved
 	}
 	values, err := self.values(descriptors)
 	if err != nil {
@@ -305,9 +341,9 @@ func (self *humanEnclaveCommand) Run(ctx context.Context, command string, descri
 	if self.tools == nil {
 		run = self.runPerson
 	}
-	result, err := run(ctx, &op, values)
+	result, begun, err := run(ctx, &op, values)
 	if err != nil {
-		return nil, nil, 0, humanEnclaveFailure(err)
+		return nil, nil, 0, humanEnclaveFailure(err, begun)
 	}
 	self.lock.Lock()
 	self.truncated, self.timedOut = result.Truncated, result.TimedOut
@@ -315,8 +351,12 @@ func (self *humanEnclaveCommand) Run(ctx context.Context, command string, descri
 	return []byte(result.Stdout), []byte(result.Stderr), int(result.ExitCode), nil
 }
 
-// What the caller hears of a command that gave no result: whether the enclave can have run it, and nothing more.
-func humanEnclaveFailure(err error) error {
+// What the caller hears of a command that gave no result: whether the enclave can have run it, and nothing more. begun
+// says that the enclave confirmed its start, after which no other reason is the one to read.
+func humanEnclaveFailure(err error, begun bool) error {
+	if begun {
+		return ErrHumanBashLost
+	}
 	var refusal *humanEnclaveRefusal
 	if errors.As(err, &refusal) {
 		return refusal
@@ -327,37 +367,39 @@ func humanEnclaveFailure(err error) error {
 	return fmt.Errorf("%w: %w", ErrHumanInputEnclave, err)
 }
 
-// The person's own command, which no run stands behind.
-func (self *humanEnclaveCommand) runPerson(ctx context.Context, op *sshOperation, values [][]byte) (*SshExecResult, error) {
+// The person's own command, which no run stands behind. begun says whether the enclave confirmed its start.
+func (self *humanEnclaveCommand) runPerson(ctx context.Context, op *sshOperation, values [][]byte) (result *SshExecResult, begun bool, err error) {
 	origin := HarnessPersonOrigin()
 	if err := self.seal(op, origin, values); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	call := &sshCommandCall{core: self.core, route: self.route, op: *op, origin: origin, current: self.current}
-	return call.do(ctx)
+	started := &atomic.Bool{}
+	call := &sshCommandCall{core: self.core, route: self.route, op: *op, origin: origin, current: self.current, begun: started}
+	result, err = call.do(ctx)
+	return result, started.Load(), err
 }
 
 // An attached run's command: approved by its dialog's Submit, or by kind 24 where it can reach out and asked no dialog.
-func (self *humanEnclaveCommand) runAttached(ctx context.Context, op *sshOperation, values [][]byte) (*SshExecResult, error) {
+func (self *humanEnclaveCommand) runAttached(ctx context.Context, op *sshOperation, values [][]byte) (result *SshExecResult, begun bool, err error) {
 	tools := self.tools
 	file := tools.current(ctx)
 	if file == nil || !file.Tainted || !slices.Contains(file.TaintReasons, RunTaintUntrustedData) {
-		return nil, ErrSshCommandRefused
+		return nil, false, ErrSshCommandRefused
 	}
 	if err := self.seal(op, HarnessRunOrigin(tools.run, tools.agent, file.Tainted), values); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	tool := &SshExecTool{tools: tools, tool: "enclave_exec", route: self.route, reach: self.view, run: file, op: *op, disclosure: self.disclosure,
 		submitted: len(values) != 0}
 	var outcome *SidecarOutcome
 	if !tool.submitted && sshExecOutward(file, self.view) {
-		var err error
 		if tool.request, err = tool.action(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if outcome, err = sshRunApproval(ctx, self.core, tool.Approval(), tool.tool, tools.run, tools.agent); err != nil {
-			return nil, errHumanEnclaveApproval
+			return nil, tool.begun.Load(), errHumanEnclaveApproval
 		}
 	}
-	return tool.Finish(ctx, outcome)
+	result, err = tool.Finish(ctx, outcome)
+	return result, tool.begun.Load(), err
 }

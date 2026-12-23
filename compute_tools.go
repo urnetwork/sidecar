@@ -681,13 +681,13 @@ func (self *computeHarnessHost) BudgetRaise(ctx context.Context, raise *HarnessB
 	if err != nil {
 		return nil, err
 	}
-	multiple := client.settings.BudgetRaiseCapMultiple
-	if current == 0 || multiple < 2 || uint64(1<<62)/uint64(multiple) < current {
-		return nil, fmt.Errorf("%w: the agent's cap for the %s is not held on this device", ErrComputeBudgetRaiseInvalid, raise.Period)
+	amount, err := raise.amount(current, client.settings.BudgetRaiseCapMultiple)
+	if err != nil {
+		return nil, err
 	}
 	agentId := raise.budgetAgentId()
 	stored, effect, err := client.BudgetRaiseAction(ctx, &ComputeBudgetRaiseArgs{
-		AgentId: &agentId, Period: raise.Period, AmountNanoUsd: int64(current) * multiple, CurrentNanoUsd: int64(current),
+		AgentId: &agentId, Period: raise.Period, AmountNanoUsd: amount, CurrentNanoUsd: int64(current),
 	})
 	if err != nil {
 		return nil, err
@@ -696,6 +696,20 @@ func (self *computeHarnessHost) BudgetRaise(ctx context.Context, raise *HarnessB
 		Kind: SidecarActionComputeBudgetRaise, Action: stored, PolicyRisk: SidecarRiskNormal, AgentAskedRisk: SidecarRiskNormal,
 		Effect: effect,
 	}, nil
+}
+
+// What to ask for over the cap that ran out: the raise's own amount, else multiple of the cap.
+func (self *HarnessBudgetRaise) amount(current uint64, multiple int64) (int64, error) {
+	if current == 0 || multiple < 2 || uint64(1<<62)/uint64(multiple) < current {
+		return 0, fmt.Errorf("%w: the agent's cap for the %s is not held on this device", ErrComputeBudgetRaiseInvalid, self.Period)
+	}
+	if self.amountNanoUsd == 0 {
+		return int64(current) * multiple, nil
+	}
+	if self.amountNanoUsd <= current || uint64(1<<62) < self.amountNanoUsd {
+		return 0, fmt.Errorf("%w: the amount asked for is no raise of the cap", ErrComputeBudgetRaiseInvalid)
+	}
+	return int64(self.amountNanoUsd), nil
 }
 
 // The compute tools' host a Harness was built with: BAL's sources, nil on a host without them.

@@ -219,6 +219,8 @@ type AgentsToolCaller struct {
 	TaintReasons func() []RunTaintReason
 	// The tool or ur command that sends, field 45's; "" names the tool itself.
 	Tool string
+	// A person started the run, so what an agent elsewhere reports of its prompt goes to them (agent_prompt).
+	forPerson bool
 }
 
 // Whether the caller's run reads tainted.
@@ -473,6 +475,9 @@ func (self *AgentsTools) Register(ctx context.Context, caller *AgentsToolCaller,
 	if session.Agent != caller.Agent && caller.Registered != nil {
 		caller.Registered(name)
 	}
+	if err := client.resumeEnclaveRepo(ctx, name); err != nil {
+		return nil, err
+	}
 	view, err := client.Card(ctx, name)
 	if err != nil {
 		return nil, err
@@ -628,6 +633,10 @@ func (self *AgentsTools) Find(ctx context.Context, caller *AgentsToolCaller, arg
 	if err != nil {
 		return nil, err
 	}
+	if found.Confirm && len(found.Matches) != 0 {
+		// several could be meant, or one that a writer nobody trusts describes: a message to it waits for the person
+		noteHeldWaitOf(ctx, &HarnessWait{Row: "K-64", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your pick of an agent"})
+	}
 	return &AgentsToolAnswer{Text: found.ModelText(fence), Data: found, Untrusted: found.Untrusted}, nil
 }
 
@@ -658,6 +667,9 @@ type AgentSendToolResult struct {
 	To string `json:"to"`
 	// The recipient's state from its status (§20.7), offline among them; empty for a message to every agent.
 	RecipientState string `json:"recipient_state,omitempty"`
+	// What the message waits for, in words, where the recipient's harness reads it only at a turn of its own: for the
+	// result's text alone.
+	Waits string `json:"-"`
 	// A retry found the message already written.
 	Duplicate bool `json:"duplicate,omitempty"`
 }
@@ -667,7 +679,7 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 	message := sent.Message
 	result := &AgentSendToolResult{
 		Id: message.Id.String(), Thread: message.Thread.String(), Repo: agentCardIdText(sent.RepoId), Seq: message.Seq,
-		Kind: string(message.Kind), To: agentMessageToAll, RecipientState: string(sent.RecipientState), Duplicate: sent.Duplicate,
+		Kind: string(message.Kind), To: agentMessageToAll, RecipientState: string(sent.RecipientState), Waits: sent.Waits, Duplicate: sent.Duplicate,
 	}
 	if message.To != nil {
 		result.To = string(message.To.Name)
@@ -680,6 +692,9 @@ func (self *AgentSendToolResult) text() string {
 	text := fmt.Sprintf("Sent, %s %d of thread %s, to %s.", self.Kind, self.Seq, self.Thread, self.To)
 	if self.RecipientState != "" {
 		text += fmt.Sprintf(" %s is %s.", self.To, self.RecipientState)
+	}
+	if self.Waits != "" {
+		text += fmt.Sprintf(" The message waits for %s.", self.Waits)
 	}
 	return text
 }
@@ -1601,6 +1616,12 @@ func (self *AgentsTools) Call(ctx context.Context, name string, caller *AgentsTo
 			return nil, err
 		}
 		return self.Send(ctx, caller, in)
+	case HarnessToolAgentPrompt:
+		in := &harnessAgentPromptIn{}
+		if err := decode(in); err != nil {
+			return nil, err
+		}
+		return self.promptElsewhere(ctx, caller, in)
 	case AgentToolBroadcast:
 		in := &AgentBroadcastToolArgs{}
 		if err := decode(in); err != nil {
@@ -1678,6 +1699,10 @@ type harnessAgentsTool struct {
 	tools   *AgentsTools
 	skill   *AgentsHarnessSkill
 	network harnessDesignNetwork
+	// starts the import a send of this Harness's would reach, where its enclave is stopped
+	wakes *harnessImportWakes
+	// whether a person started a call's run; nil where the tool has no use for it
+	forPerson func(call *HarnessCall) bool
 
 	stateLock sync.Mutex
 	// each O call's kind-24 send, from its before-hook to its Execute
@@ -1697,7 +1722,8 @@ func newHarnessAgentsTool(harness *Harness, spec *AgentToolSpec) (HarnessTool, e
 	if !ok || skill == nil || skill.tools == nil {
 		return nil, ErrHarnessToolOff
 	}
-	return &harnessAgentsTool{spec: spec, tools: skill.tools, skill: skill, network: harness.network, callSends: map[*HarnessCall]*AgentTaintedSend{}}, nil
+	return &harnessAgentsTool{spec: spec, tools: skill.tools, skill: skill, network: harness.network, wakes: newHarnessImportWakes(harness),
+		callSends: map[*HarnessCall]*AgentTaintedSend{}}, nil
 }
 
 // The tool's name (§20.10).
@@ -1735,8 +1761,8 @@ func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsT
 	caller := &AgentsToolCaller{
 		Agent: call.AgentName(), NameFixed: !run.terminalCommand() || run.Id() != (Id{}), Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
 		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.scheduledRequestReasons, scheduled: run.scheduleRestricted, readerValues: run.readerValues,
-		LimitedUse: run.LimitedUse,
-		Taint:      func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
+		LimitedUse: run.LimitedUse, forPerson: self.forPerson != nil && self.forPerson(call),
+		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
 	}
 	if self.enclaveRequest(call) {
 		caller.Tainted = func() bool { return true }
@@ -1781,6 +1807,12 @@ func (self *harnessAgentsTool) resolve(ctx context.Context, call *HarnessCall, a
 			return nil, err
 		}
 		return self.tools.resolveSend(ctx, caller, in)
+	case HarnessToolAgentPrompt:
+		in := &harnessAgentPromptIn{}
+		if err := decode(in); err != nil {
+			return nil, err
+		}
+		return self.tools.resolvePrompt(ctx, caller, in)
 	case AgentToolBroadcast:
 		in := &AgentBroadcastToolArgs{}
 		if err := decode(in); err != nil {
@@ -1800,6 +1832,9 @@ func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
 	}
 	run := call.Run()
 	if run == nil || !run.scheduleRestricted && !run.Tainted() && !run.readerTargets.any() {
+		if self.stoppedImport(context.Background(), call, args) != "" {
+			return HarnessToolTierOutward
+		}
 		return self.spec.Tier
 	}
 	if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
@@ -1819,8 +1854,23 @@ func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
 	return HarnessToolTierOutward
 }
 
+// The name of the stopped import that an untainted run's agent_send or agent_prompt goes to (§43.7), empty for every other call. A
+// tainted run's message asks for itself alone, kind 24, and then waits in its thread.
+func (self *harnessAgentsTool) stoppedImport(ctx context.Context, call *HarnessCall, args []byte) string {
+	run := call.Run()
+	if !agentSendsOne(self.spec.Name) || self.wakes == nil || run == nil || run.Id() == (Id{}) || run.scheduleRestricted || run.Tainted() || run.readerTargets.any() || !self.wakes.any() {
+		return ""
+	}
+	resolved, err := self.resolve(ctx, call, args)
+	if err != nil || resolved == nil || resolved.outward || resolved.all {
+		return ""
+	}
+	return self.wakes.importOf(ctx, resolved.enclave)
+}
+
 // Kind 24's use for an O call (HarnessOutwardTool): the send resolved again, its action built by the daemon, the send
-// itself the effect, kept for the call's Execute.
+// itself the effect, kept for the call's Execute. A message to a stopped import asks for the import's start instead, kind
+// 19, and is sent once that is approved.
 func (self *harnessAgentsTool) Outward(ctx context.Context, call *HarnessCall, args []byte) (*HarnessAuthorizeRequest, error) {
 	if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
 		action, choices, err := self.tools.attachedWrite(ctx, self.caller(call, call.ToolCallId()), self.spec.Name, args)
@@ -1843,6 +1893,9 @@ func (self *harnessAgentsTool) Outward(ctx context.Context, call *HarnessCall, a
 		defer self.stateLock.Unlock()
 		self.callSends[call] = gated
 		return gated.Request(), nil
+	}
+	if name := self.stoppedImport(ctx, call, args); name != "" {
+		return self.wakes.request(ctx, call, name)
 	}
 	resolved, err := self.resolve(ctx, call, args)
 	if err != nil {
@@ -1877,7 +1930,14 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		return tainted
 	}()
 	var answer *AgentsToolAnswer
-	if call.Outcome() != nil {
+	if woken, err := self.wakes.woken(call); err != nil {
+		return nil, err
+	} else if woken {
+		if answer, err = self.tools.Call(ctx, self.spec.Name, self.caller(call, callId), args, HarnessUntrustedText); err != nil {
+			return nil, err
+		}
+		answer.Text += " Its import is starting and reads it once it is ready."
+	} else if call.Outcome() != nil {
 		if tainted == nil {
 			return nil, fmt.Errorf("%w: %s", ErrHarnessToolUngated, self.spec.Name)
 		}
@@ -1887,6 +1947,8 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		}
 		if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
 			answer = attachedSent(sent)
+		} else if self.spec.Name == HarnessToolAgentPrompt {
+			answer = agentPromptAnswer(sent)
 		} else {
 			result := agentSendToolResultOf(sent)
 			answer = &AgentsToolAnswer{Text: result.text(), Data: result}

@@ -119,6 +119,8 @@ type ProgramRunArgs struct {
 	// hosted enrollment until dispatch. In-process UI calls have none.
 	enclaveCaller func(context.Context) bool
 	enclaveHost   *Sidecar
+	// The one runner an installed template has, which the link's far end must be.
+	enclaveRunner Id
 	// The daemon's: called with the entry agent once it has started, before its first prompt, to open its view so ur
 	// harness follows the run from its start (Harness.OpenView, which only the daemon's leg builds). Nil opens nothing.
 	started func(harness *Harness, agent Id)
@@ -150,6 +152,11 @@ type ProgramRunResult struct {
 	Model string `json:"model"`
 	// The run started tainted: the program is not trusted.
 	Tainted bool `json:"tainted"`
+	// An installed template's run, which its enclave claimed under this schedule. Its checks come first and an agent
+	// only where they ask for one, so none of the agent's fields is set.
+	Schedule *Id `json:"schedule,omitempty"`
+	// The enclave a template's run was claimed in.
+	Enclave string `json:"enclave,omitempty"`
 }
 
 // The person's ceilings on an agent's own budget on this device: the tightest caps an agent's calls spend under, in
@@ -162,6 +169,8 @@ type ProgramRunCeilings struct {
 // Only the verified native transport can open a named remote entry.
 type programEnclaveLauncher interface {
 	runProgramInEnclave(context.Context, *ProgramVersion, *ProgramRunArgs) (*ProgramRunResult, error)
+	// A person's Run of a template they installed, in the enclave its schedule names.
+	runTemplateInEnclave(context.Context, *ProgramVersion, *ProgramRunArgs) (*ProgramRunResult, error)
 }
 
 // What a ProgramRun reads and starts on.
@@ -244,7 +253,13 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	if program.Kind == ProgramKindTemplate || program.Template != nil {
 		// A template uses the checked worktree and a fresh signed runner
 		// claim. Never send its instructions through an ordinary prompt.
-		return nil, ErrProgramTemplateUnavailable
+		// Only a person's own Run reaches that runner (QD-2149), and only
+		// from a device: no schedule, receiving host or input selects it.
+		origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+		if self.sources.enclave == nil || origin != nil || args.recheck != nil || len(args.Inputs) != 0 || !args.Deadline.IsZero() {
+			return nil, ErrProgramTemplateUnavailable
+		}
+		return self.sources.enclave.runTemplateInEnclave(ctx, version, args)
 	}
 	if err := checkProgramPlans(program); err != nil {
 		return nil, err

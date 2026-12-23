@@ -1,21 +1,27 @@
 //go:build !ios_extension && !sidecar_http
 
 // The first run's checkout in the approved enclave, and the same install as the member's other devices see it (§41.7,
-// §41.23). The enclave writes one branch of the template's own in the member's repository, ur/<template>/install or
+// §41.29). The enclave writes one branch of the template's own in the member's repository, ur/<template>/install or
 // update, and nothing else: main stays as it is until the person takes the branch.
 package sidecar
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"maps"
+	"slices"
 )
 
 // The work itself. The scheduler's claim opened it.
 type programTemplateNativeInstall struct {
 	programTemplateNativeGuest
+	claim   *programTemplateInstallClaim
 	planned map[string]string
-	result  *ProgramTemplateResult
+	// The files the approval listed as the checkout got them, and the paths that hold something else since.
+	listed   map[string]string
+	unlisted []string
+	result   *ProgramTemplateResult
 }
 
 // This install's end: what this checkout just delivered, or what an earlier one's record says.
@@ -41,7 +47,7 @@ func (self *programTemplateNativeInstall) Prepare(ctx context.Context, files map
 	if err := self.sandbox.writeTree(ctx, "tree", tree, self.tree); err != nil {
 		return err
 	}
-	self.planned = tree
+	self.planned, self.listed = tree, maps.Clone(files)
 	return nil
 }
 
@@ -73,20 +79,29 @@ func (self *programTemplateNativeInstall) Changes(ctx context.Context) (map[stri
 			return nil, templateRefusal(nil, "A file of the repository's was removed during the first run.")
 		}
 	}
+	self.unlisted = nil
+	for _, name := range slices.Sorted(maps.Keys(changed)) {
+		if text, ok := self.listed[name]; !ok || text != changed[name] {
+			self.unlisted = append(self.unlisted, name)
+		}
+	}
 	return changed, nil
 }
 
-// Commits the delivery on the template's branch. The scheduler then signs the end; until it does, a repeat makes the same
+// Commits the delivery on the template's branch, on a git host with its pull request. The scheduler then signs the end; until it does, a repeat makes the same
 // commit, which changes nothing.
 func (self *programTemplateNativeInstall) Commit(ctx context.Context, checkout ProgramTemplateCheckout, delivery *ProgramTemplateDelivery) error {
 	if self.closed || checkout != self.checkout || delivery == nil || self.planned == nil || !templateBranchOf(checkout.Template, delivery.Branch) {
 		return ErrProgramStandingNotCovered
 	}
+	if self.place.host != nil {
+		return self.commitHosted(ctx, delivery)
+	}
 	if delivery.Draft {
-		return templateRefusal(nil, "A pull request needs a repository on a git host.")
+		return ErrProgramStandingNotCovered
 	}
 	receipt := &programTemplateReceipt{entry: checkout.InstallEntryId, release: checkout.ReleaseSha256, parked: delivery.Parked, findings: delivery.Result.Findings}
-	if _, err := self.native.repositories.publish(ctx, &programTemplatePublish{Repository: self.repoId, Branch: delivery.Branch, Base: checkout.Scope.Base,
+	if _, err := self.native.repositories.publish(ctx, &programTemplatePublish{Place: self.place, Branch: delivery.Branch, Base: checkout.Scope.Base,
 		Files: delivery.Files, Message: receipt.message(delivery.Title, delivery.Body)}); err != nil {
 		return err
 	}
@@ -119,6 +134,9 @@ func (self *programTemplateNativeView) Receipt(ctx context.Context) (*ProgramTem
 		case ProgramScheduleCompleted:
 			return self.native.result(ctx, end)
 		case ProgramScheduleStopped, ProgramSchedulePausedTimeout:
+			if end.words != "" {
+				return nil, fmt.Errorf("%w: %s", ErrProgramTemplateInstallStopped, end.words)
+			}
 			return nil, ErrProgramTemplateInstallStopped
 		}
 		select {

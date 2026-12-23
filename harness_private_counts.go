@@ -8,7 +8,7 @@
 //	logs        the last look at a call that was given a private value, before its result reaches the model, a view or
 //	            the record: the tool itself takes the value out, so a value found here is a fault, taken out and counted
 //	an answer   a value the person decides once the run is idle has its coverage written again, since no later idle
-//	            may come
+//	            may come; so does a held call that ends after its attached session did
 //
 // The look is only at calls that were given a value, whose tools take the same values out of the same text already. An
 // agent that guesses at a value learns nothing more from it, and no agent is shown the counts.
@@ -20,6 +20,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // A run store that counts what a run met of the person's secrets: the network's own. A test's may count nothing.
@@ -36,31 +37,76 @@ func (self *Sidecar) RunPrivateCounts(runId Id) *RunPrivateCounts {
 	if err != nil {
 		return nil
 	}
-	run, err := runs.Get(runId)
+	run, err := runs.counted(runId)
 	if err != nil {
 		return nil
 	}
 	return newRunPrivateCounts(run, self.activeRedactions())
 }
 
-// Counts something in the run's tally. A run with no file here, as another device's, counts nothing.
+// Counts something of a held call in the run's tally, then tells who follows its counts. A run with no file here, as
+// another device's, counts nothing.
 func (self *Sidecar) countPrivate(ctx context.Context, runId Id, count func(tally *RunPrivateTally)) {
 	runs, err := self.Runs()
 	if err == nil {
 		err = runs.CountPrivate(ctx, runId, count)
+	}
+	if err == nil {
+		runs.tellCounted(runId)
 	}
 	if err != nil && !errors.Is(err, ErrRunUnknown) {
 		self.log.Warningf("[human]a run's private count was not kept: %v", err)
 	}
 }
 
-// Has answered called with the runs that met a value each time the person decides one, on the list that follow last
-// found, until end is called. follow is cheap to call again, since an unlock or another network can change the list.
-func (self *Sidecar) WatchRedactionAnswers(answered func(runIds []Id)) (follow func(), end func()) {
-	watch := &harnessShownWatch{}
-	return func() {
+// Has answered called with the runs whose counts a run's end does not have, until end is called: the runs that met a
+// value the person decides, and the run of a held call as it ends, which can be after its session did. Both are of the
+// list and the store that follow last found. follow is cheap to call again, since an unlock or another network can
+// change them.
+func (self *Sidecar) WatchPrivateCounts(answered func(runIds []Id)) (follow func(), end func()) {
+	watch, held := &harnessShownWatch{}, &runCountedWatch{}
+	follow = func() {
 		watch.follow(self.activeRedactions(), func(list *RedactionList) func() { return list.onAnswered(answered) })
-	}, watch.close
+		if runs, err := self.Runs(); err == nil {
+			held.follow(runs, func(runId Id) { answered([]Id{runId}) })
+		}
+	}
+	end = func() {
+		watch.close()
+		held.close()
+	}
+	return follow, end
+}
+
+// The run store whose held calls a watch follows. Safe for concurrent use.
+type runCountedWatch struct {
+	stateLock sync.Mutex
+	runs      *RunStore
+	stop      func()
+	closed    bool
+}
+
+// Follows runs in place of the store before.
+func (self *runCountedWatch) follow(runs *RunStore, counted func(runId Id)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.runs == runs {
+		return
+	}
+	if self.stop != nil {
+		self.stop()
+	}
+	self.runs, self.stop = runs, runs.onCounted(counted)
+}
+
+// Follows nothing more.
+func (self *runCountedWatch) close() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.stop != nil {
+		self.stop()
+	}
+	self.runs, self.stop, self.closed = nil, nil, true
 }
 
 // The run's counts as its card shows them now, nil for none.
@@ -115,26 +161,50 @@ func (self *HarnessCall) withoutPrivate(ctx context.Context, ran *harnessToolCal
 	if values == nil {
 		return ran, err
 	}
-	found := false
-	if parked := (*harnessParkedError)(nil); err != nil && !errors.As(err, &parked) && values.held([]byte(err.Error())) {
-		found = true
-		err = errors.New("the call failed, and what it answered held a private value")
-	}
+	results := []*HarnessToolResult{}
 	if ran != nil && ran.result != nil {
-		result := ran.result
-		if values.held([]byte(result.Text)) {
-			found = true
-			result.Text = string(values.mask([]byte(result.Text)))
-		}
-		if values.held(result.Details) {
-			found = true
-			result.Details = values.maskBody(result.Details)
-		}
+		results = append(results, ran.result)
 	}
+	err, found := values.takenOut(err, results...)
 	if found {
 		self.run.countPrivate(ctx, func(tally *RunPrivateTally) { tally.ValuesInLogs++ })
 	}
 	return ran, err
+}
+
+// The same last look for a call no HarnessCall makes, an attached harness's, whose answer reaches its model, its own log
+// and the record as results and the answered error have it from here.
+func (self *HumanInput) withoutPrivate(ctx context.Context, request *HumanInputRequest, values *humanValues, err error, results ...*HarnessToolResult) error {
+	if self == nil || values == nil || values.echoes == nil {
+		return err
+	}
+	testHookBarrier("human_input.look.before", request.RunId.String())
+	err, found := values.takenOut(err, results...)
+	if found && self.settings.Count != nil && !request.Own {
+		// a caller that left has its answer on record all the same
+		self.settings.Count(context.WithoutCancel(ctx), request.RunId, func(tally *RunPrivateTally) { tally.ValuesInLogs++ })
+	}
+	return err
+}
+
+// Takes each private value still in err or results out of them, and answers the error to say and whether there was one.
+func (self *humanValues) takenOut(err error, results ...*HarnessToolResult) (error, bool) {
+	found := false
+	if parked := (*harnessParkedError)(nil); err != nil && !errors.As(err, &parked) && self.held([]byte(err.Error())) {
+		found = true
+		err = errors.New("the call failed, and what it answered held a private value")
+	}
+	for _, result := range results {
+		if self.held([]byte(result.Text)) {
+			found = true
+			result.Text = string(self.mask([]byte(result.Text)))
+		}
+		if self.held(result.Details) {
+			found = true
+			result.Details = self.maskBody(result.Details)
+		}
+	}
+	return err, found
 }
 
 // Whether text holds a value still. The markers of the values themselves are no values, though their digits can match a

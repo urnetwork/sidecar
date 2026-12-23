@@ -31,6 +31,11 @@ type testEnrollLog struct {
 	through    uint64
 	genesis    []byte
 	refusal    *testApiRefusal
+	// the next reads' answers, "lost" or "away", api's 503, its own when they run out; how many reads came; and told as
+	// each comes
+	readAnswers []string
+	readCount   int
+	onRead      func()
 	// told as each statement comes, before it is judged
 	onAppend func()
 	// the statements it holds, each with its entry's position
@@ -56,6 +61,18 @@ func newTestConfigNetId(t *testing.T, networkId Id, startMs int64) *testConfigNe
 func (self *testEnrollLog) projection(afterText string) (*http.Response, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.readCount += 1
+	if self.onRead != nil {
+		self.onRead()
+	}
+	if 0 < len(self.readAnswers) {
+		answer := self.readAnswers[0]
+		self.readAnswers = self.readAnswers[1:]
+		if answer == "lost" {
+			return nil, errors.New("the answer was lost")
+		}
+		return testApiAnswer(http.StatusServiceUnavailable, map[string]string{"error": "synthetic away", "code": "unavailable"})
+	}
 	if self.refusal != nil {
 		return testApiAnswer(self.refusal.status, map[string]string{"error": "synthetic refusal", "code": self.refusal.code})
 	}
@@ -120,7 +137,8 @@ func (self *testEnrollLog) preApproved(t *testing.T, label string, maxAdmits uin
 	ci := testConfigId("tag ci")
 	statement, delegation := net.delegationStatement(label, []Id{ci}, maxAdmits, net.timeMs+30*24*60*60*1000)
 	statement.ReaderXwingPublicKey = readerKey.PublicKey().Bytes()
-	delegation.id = bytes.Clone(net.mustPost(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement).StatementId[:])
+	posted := net.mustPost(net.owner, bridge.SignedType_SIGNED_DELEGATION, statement)
+	delegation.id = bytes.Clone(posted.StatementId[:])
 	genesisSha256 := bridge.GenesisChain(net.signedGenesis)
 	return delegation, &AuthKeyBundle{
 		GenesisSha256:         genesisSha256[:],
@@ -148,7 +166,8 @@ func newTestBundleWorld(t *testing.T) *testEnrollWorld {
 	t.Helper()
 	world := newTestEnrollWorld(t)
 	world.api.log = newTestEnrollLog(t, world.api.networkId)
-	world.sidecar.settings.Bundle.PostRetryInterval = time.Millisecond
+	world.sidecar.settings.Bundle.RetryInterval = time.Millisecond
+	world.sidecar.settings.Bundle.RetryMaxInterval = time.Millisecond
 	return world
 }
 
@@ -231,12 +250,14 @@ func TestAPreApprovedKeyAdmitsItsDevice(t *testing.T) {
 }
 
 // A reusable key's second device admits itself while the Delegation has admissions left; one more use signs nothing.
-// An --ephemeral device's row carries its mark and the Delegation's not_after, no other.
+// An ephemeral key's device's row carries its mark and the Delegation's not_after, no other; the mark is the key's, so a
+// device that keeps no state on a key that is not ephemeral is admitted without it.
 func TestAPreApprovedKeyAdmitsAsManyAsItsDelegation(t *testing.T) {
 	first := newTestBundleWorld(t)
 	log := first.api.log
 	delegation, bundle := log.preApproved(t, "ci", 2)
 	key := testBundleKey(t, bundle)
+	first.api.closeCapability = "synthetic-close-capability"
 	if err := first.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key, Ephemeral: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -247,8 +268,11 @@ func TestAPreApprovedKeyAdmitsAsManyAsItsDelegation(t *testing.T) {
 	for i, want := range []error{nil, ErrSidecarDelegationAdmit} {
 		world := newTestEnrollWorld(t)
 		world.api.networkId, world.api.log = first.api.networkId, log
-		if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key}); !errors.Is(err, want) {
+		if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key, Ephemeral: true}); !errors.Is(err, want) {
 			t.Fatalf("use %d: %v, want %v", i+2, err, want)
+		}
+		if want == nil && log.net.log.State().SidecarRow(testEnrolledSidecarId(t, world)).GetEphemeral() {
+			t.Error("a key that is not ephemeral admitted an ephemeral device")
 		}
 	}
 	if admissions := log.net.log.State().Delegation(delegation.id).GetAdmissions(); admissions != 2 {
@@ -338,13 +362,30 @@ func TestAPreApprovedKeysRefusalsKeepNothing(t *testing.T) {
 	}
 }
 
+// Waits for the first generation to run and for its own repost of what was pending at its start to end.
+func awaitTestBundleRepost(t *testing.T, world *testEnrollWorld) {
+	t.Helper()
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	for {
+		// the status names the generation before it is published
+		number, changed := world.sidecar.runningGenerationNumber.Get()
+		if number == 1 {
+			break
+		}
+		<-changed
+	}
+	<-world.sidecar.runningGeneration().pendingDone
+}
+
 // A crash or a lost answer between the enrollment and its admission: the signed bytes stay with the enrollment, and
 // the device's next start posts the same ones, once on the log, though the signing seed is long gone.
 func TestAPreApprovedKeysAdmissionSurvivesACrash(t *testing.T) {
 	backend := NewSidecarMemoryBackend()
 	world := newTestEnrollWorldOn(t, backend)
 	world.api.log = newTestEnrollLog(t, world.api.networkId)
-	world.sidecar.settings.Bundle.PostTimeout = time.Nanosecond
+	// one post by the enrollment, one as its generation starts, and none after
+	world.sidecar.settings.Bundle.RetryInterval = time.Hour
+	world.sidecar.settings.Bundle.RetryMaxInterval = time.Hour
 	log := world.api.log
 	delegation, bundle := log.preApproved(t, "ci", 1)
 	// the enrollment's own post and its generation's first one go unanswered
@@ -352,8 +393,7 @@ func TestAPreApprovedKeysAdmissionSurvivesACrash(t *testing.T) {
 	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err != nil {
 		t.Fatal(err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
-	<-world.sidecar.runningGeneration().pendingDone
+	awaitTestBundleRepost(t, world)
 	if admissions := log.net.log.State().Delegation(delegation.id).GetAdmissions(); admissions != 0 {
 		t.Fatalf("%d admissions before the restart", admissions)
 	}
@@ -377,6 +417,208 @@ func TestAPreApprovedKeysAdmissionSurvivesACrash(t *testing.T) {
 	}
 }
 
+// An api away for longer than the enrollment waits: the enrollment succeeds, and the running device posts the same
+// admission until the log takes it, with no restart. A log that is being restored refuses nothing.
+func TestAPreApprovedKeysAdmissionLandsOnceApiAnswers(t *testing.T) {
+	world := newTestBundleWorld(t)
+	world.sidecar.settings.Bundle.PostTimeout = 20 * time.Millisecond
+	log := world.api.log
+	delegation, bundle := log.preApproved(t, "ci", 1)
+	// more than the enrollment's own tries, 20 at the most, and its generation's one
+	for range 20 {
+		world.api.deltaAnswers = append(world.api.deltaAnswers, "restoring", "lost")
+	}
+	unanswered := len(world.api.deltaAnswers)
+	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestBundleRepost(t, world)
+	select {
+	case <-world.sidecar.runningGeneration().admissionDone:
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the admission is still posted")
+	}
+	if len(world.api.deltaPosts) != unanswered+1 {
+		t.Errorf("%d posts for %d unanswered", len(world.api.deltaPosts), unanswered)
+	}
+	for i, post := range world.api.deltaPosts {
+		if !bytes.Equal(post, world.api.deltaPosts[0]) {
+			t.Errorf("post %d is another statement", i)
+		}
+	}
+	state := log.net.log.State()
+	if state.Delegation(delegation.id).GetAdmissions() != 1 || state.SidecarRow(world.sidecar.currentIdentity().SidecarId) == nil {
+		t.Error("the device is not admitted once")
+	}
+	if pendings, err := world.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
+		t.Errorf("%d pending: %v", len(pendings), err)
+	}
+}
+
+// A read of the log that api did not answer is asked again, since the key's use is spent: the device is admitted by its
+// one client. A log no read reaches in LogTimeout, and one api refuses, once asked, end the enrollment, its client
+// removed.
+func TestAPreApprovedKeyOutlivesALostRead(t *testing.T) {
+	world := newTestBundleWorld(t)
+	log := world.api.log
+	delegation, bundle := log.preApproved(t, "ci", 1)
+	log.pageLength = 1
+	log.readAnswers = []string{"lost", "away", "lost"}
+	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(world.api.clients) != 1 || len(world.api.removed) != 0 || log.net.log.State().Delegation(delegation.id).GetAdmissions() != 1 {
+		t.Errorf("%d clients, %d removed, the admissions %d", len(world.api.clients), len(world.api.removed), log.net.log.State().Delegation(delegation.id).GetAdmissions())
+	}
+
+	world = newTestBundleWorld(t)
+	log = world.api.log
+	world.sidecar.settings.Bundle.LogTimeout = 20 * time.Millisecond
+	_, bundle = log.preApproved(t, "ci", 1)
+	for range 1000 {
+		log.readAnswers = append(log.readAnswers, "away")
+	}
+	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err == nil {
+		t.Error("a log nothing answered for admitted a device")
+	}
+	if len(world.api.removed) != 1 || len(world.instance.Networks()) != 0 {
+		t.Errorf("api away: %d removed, %d networks", len(world.api.removed), len(world.instance.Networks()))
+	}
+
+	world = newTestBundleWorld(t)
+	log = world.api.log
+	_, bundle = log.preApproved(t, "ci", 1)
+	log.refusal = &testApiRefusal{status: http.StatusForbidden, code: "forbidden"}
+	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err == nil {
+		t.Error("a refused log admitted a device")
+	}
+	if log.readCount != 1 || len(world.api.removed) != 1 {
+		t.Errorf("a refused read: %d reads, %d removed", log.readCount, len(world.api.removed))
+	}
+}
+
+// A real transport's answer to a request whose context has ended: none.
+type testEndedContextTransport struct {
+	http.RoundTripper
+}
+
+func (self testEndedContextTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if err := request.Context().Err(); err != nil {
+		return nil, err
+	}
+	return self.RoundTripper.RoundTrip(request)
+}
+
+// A caller that is gone while the log is read, as a local request past its bound: nothing is kept and the client the key
+// minted is removed all the same. The default bounds end an enrollment within a local request's.
+func TestAPreApprovedKeysGoneCallerLeavesNoClient(t *testing.T) {
+	world := newTestBundleWorld(t)
+	world.sidecar.sidecarApi.setTransport(testEndedContextTransport{world.api})
+	log := world.api.log
+	delegation, bundle := log.preApproved(t, "ci", 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	log.readAnswers = []string{"lost"}
+	log.onRead = cancel
+	if err := world.sidecar.Enroll(ctx, &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err == nil {
+		t.Fatal("a gone caller enrolled")
+	}
+	if len(world.api.clients) != 1 || len(world.api.removed) != 1 || world.api.removed[0] != world.api.clients[0] {
+		t.Errorf("%d clients enrolled and %d removed", len(world.api.clients), len(world.api.removed))
+	}
+	if len(world.instance.Networks()) != 0 || len(world.api.deltaPosts) != 0 || log.net.log.State().Delegation(delegation.id).GetAdmissions() != 0 {
+		t.Error("something was kept or posted")
+	}
+	bounds := DefaultSidecarBundleSettings()
+	if bound := DefaultSidecarSettings().LocalSettings.RequestTimeout; bound <= bounds.LogTimeout+bounds.PostTimeout {
+		t.Errorf("an enrollment's %s and %s are not within a local request's %s", bounds.LogTimeout, bounds.PostTimeout, bound)
+	}
+}
+
+// A medium that refuses the next commit of sidecar.json, as a kill just before it.
+type testCommitFaultBackend struct {
+	SidecarStoreBackend
+	stateLock sync.Mutex
+	armed     bool
+}
+
+func (self *testCommitFaultBackend) arm() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.armed = true
+}
+
+func (self *testCommitFaultBackend) CreateTemp() (SidecarStoreBackendFile, error) {
+	file, err := self.SidecarStoreBackend.CreateTemp()
+	if err != nil {
+		return nil, err
+	}
+	return &testCommitFaultFile{SidecarStoreBackendFile: file, backend: self}, nil
+}
+
+type testCommitFaultFile struct {
+	SidecarStoreBackendFile
+	backend *testCommitFaultBackend
+}
+
+func (self *testCommitFaultFile) Rename(path string) error {
+	self.backend.stateLock.Lock()
+	refused := self.backend.armed && path == stateJsonPath
+	if refused {
+		self.backend.armed = false
+	}
+	self.backend.stateLock.Unlock()
+	if refused {
+		return errors.New("a synthetic kill before the commit")
+	}
+	return self.SidecarStoreBackendFile.Rename(path)
+}
+
+// An enrollment that ended after its keychain writes and before its commit leaves an anchor, a reader seed and a signed
+// admission of a sidecar that never was. The next key's enrollment stands on its own: another head is no mismatch, a
+// plain key brings no anchor, and the old admission is never posted, so it spends no use and admits no ghost.
+func TestAKilledEnrollmentLeavesTheNextKeyNothing(t *testing.T) {
+	for _, plain := range []bool{false, true} {
+		backend := &testCommitFaultBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
+		world := newTestEnrollWorldOn(t, backend)
+		world.api.log = newTestEnrollLog(t, world.api.networkId)
+		log := world.api.log
+		killed, bundle := log.preApproved(t, "killed", 1)
+		backend.arm()
+		if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err == nil {
+			t.Fatal("an enrollment that was not committed succeeded")
+		}
+		secrets := world.instance.secrets(world.api.networkId, sidecarCoreSecretsNamespace)
+		if names, err := secrets.List(sidecarPendingStatementPrefix); err != nil || len(names) != 1 || len(world.api.deltaPosts) != 0 {
+			t.Fatalf("the killed enrollment kept %v and posted %d: %v", names, len(world.api.deltaPosts), err)
+		}
+
+		next, nextBundle := log.preApproved(t, "next", 1)
+		key, admitted := testBundleKey(t, nextBundle), uint32(1)
+		if plain {
+			key, admitted = testAuthKeyBearer(), 0
+		}
+		if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key}); err != nil {
+			t.Fatalf("plain %t: %v", plain, err)
+		}
+		awaitTestBundleRepost(t, world)
+		state := log.net.log.State()
+		if state.Delegation(killed.id).GetAdmissions() != 0 || state.Delegation(next.id).GetAdmissions() != admitted || len(world.api.deltaPosts) != int(admitted) {
+			t.Errorf("plain %t: %d killed and %d next admissions of %d posts", plain, state.Delegation(killed.id).GetAdmissions(),
+				state.Delegation(next.id).GetAdmissions(), len(world.api.deltaPosts))
+		}
+		anchor, err := world.sidecar.Anchor()
+		_, keyErr := world.sidecar.delegationPrivateKey()
+		if plain {
+			if !errors.Is(err, ErrSidecarStoreAbsent) || !errors.Is(keyErr, ErrGkmKeyMissing) {
+				t.Errorf("a plain key's device holds the anchor %+v, %v, and a reader key, %v", anchor, err, keyErr)
+			}
+		} else if err != nil || anchor.Head.GetVersion() != nextBundle.HeadVersion || keyErr != nil {
+			t.Errorf("the next key's anchor %+v: %v, %v", anchor, err, keyErr)
+		}
+	}
+}
+
 // A log that refuses the posted admission, as when its Delegation ends in between, leaves the device enrolled and not
 // admitted, which Enroll says; nothing is posted again.
 func TestAPreApprovedKeysRefusedAdmissionIsNotRetried(t *testing.T) {
@@ -394,8 +636,7 @@ func TestAPreApprovedKeysRefusedAdmissionIsNotRetried(t *testing.T) {
 	if !errors.Is(err, ErrSidecarBundleRefused) {
 		t.Fatalf("%v", err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
-	<-world.sidecar.runningGeneration().pendingDone
+	awaitTestBundleRepost(t, world)
 	if pendings, err := world.sidecar.pendingStatements(); err != nil || len(pendings) != 0 {
 		t.Errorf("%d pending: %v", len(pendings), err)
 	}
@@ -414,7 +655,7 @@ func TestAReenrollmentSignsNothingByItsBundle(t *testing.T) {
 	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key}); err != nil {
 		t.Fatal(err)
 	}
-	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	awaitTestBundleRepost(t, world)
 	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
 	genesis := sha256.Sum256([]byte("another network's genesis"))
@@ -432,5 +673,32 @@ func TestAReenrollmentSignsNothingByItsBundle(t *testing.T) {
 	}
 	if admissions := log.net.log.State().Delegation(delegation.id).GetAdmissions(); admissions != 1 {
 		t.Errorf("%d admissions", admissions)
+	}
+}
+
+// A device that recorded no anchor, enrolled by a plain key, takes the one its next key names, though the bundle signs
+// nothing: another network's genesis is refused from then on.
+func TestAReenrollmentRecordsItsKeysAnchor(t *testing.T) {
+	world := newTestBundleWorld(t)
+	log := world.api.log
+	delegation, bundle := log.preApproved(t, "ci", 5)
+	if err := world.enroll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	awaitTestBundleRepost(t, world)
+	if _, err := world.sidecar.Anchor(); !errors.Is(err, ErrSidecarStoreAbsent) {
+		t.Fatalf("a plain key brought an anchor: %v", err)
+	}
+	world.sidecar.runningGeneration().tokenManager.Load().end(SidecarReasonRefused)
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateUnenrolled, 1))
+	if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err != nil {
+		t.Fatal(err)
+	}
+	anchor, err := world.sidecar.Anchor()
+	if err != nil || anchor.Source != SidecarAnchorAuthKey || !bytes.Equal(anchor.GenesisSha256, bundle.GenesisSha256) || anchor.Head.GetVersion() != bundle.HeadVersion {
+		t.Errorf("the anchor %+v: %v", anchor, err)
+	}
+	if admissions := log.net.log.State().Delegation(delegation.id).GetAdmissions(); admissions != 0 || len(world.api.deltaPosts) != 0 {
+		t.Errorf("%d admissions, %d posts", admissions, len(world.api.deltaPosts))
 	}
 }

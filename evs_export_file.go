@@ -105,7 +105,8 @@ func (self *evsGitObjectWriter) writeFrom(kind string, content io.Reader, size i
 	}
 	defer os.Remove(temp.Name())
 	defer temp.Close()
-	compressor := zlib.NewWriter(temp)
+	compressor, release := evsGitCompressors.writer(temp)
+	defer release()
 	digest := sha1.New()
 	header := fmt.Appendf(nil, "%s %d\x00", kind, size)
 	digest.Write(header)

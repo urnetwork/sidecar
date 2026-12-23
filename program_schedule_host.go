@@ -3,6 +3,8 @@
 // A desktop daemon owns one local schedule monitor for each enrolled
 // network. The verified host supplies current model eligibility and
 // personal notices. A page, tool or remote control request cannot start it.
+// The one run a control can ask for is a person's Run of a template that its
+// own signed history already approves for this runner (QD-2149).
 package sidecar
 
 import (
@@ -69,6 +71,9 @@ type programScheduleGeneration struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	count  atomic.Int64
+	// This generation's own runner, nil until it first reads the vault, and what it reports to.
+	runner *ProgramScheduler
+	report func(ProgramScheduleNotice)
 }
 
 // This component stores no independent schedule history.
@@ -116,6 +121,29 @@ func (self *programScheduleComponent) replace(ctx context.Context) (*programSche
 		old.cancel()
 	}
 	return generation, nil
+}
+
+// Keep the runner a person's Run is claimed by. A generation already replaced keeps none.
+func (self *programScheduleComponent) serve(generation *programScheduleGeneration, runner *ProgramScheduler, report func(ProgramScheduleNotice)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.current == generation && !self.closed {
+		generation.runner, generation.report = runner, report
+	}
+}
+
+// Starts a person's Run of an installed template on the current generation (§41.7). control proves the live request
+// again right before the claim, and the run then goes on for as long as this generation does.
+func (self *programScheduleComponent) startPersonal(ctx context.Context, program Id, control func(context.Context) error) (*programPersonalStart, error) {
+	self.stateLock.Lock()
+	generation := self.current
+	if self.closed || generation == nil || generation.runner == nil || generation.ctx.Err() != nil {
+		self.stateLock.Unlock()
+		return nil, ErrProgramScheduleRefused
+	}
+	runner, report := generation.runner, generation.report
+	self.stateLock.Unlock()
+	return runner.startPersonal(ctx, generation.ctx, program, control, report)
 }
 
 // Withdraw authority before canceling any callbacks.
@@ -204,7 +232,12 @@ func (self *programScheduleComponent) watch(generation *programScheduleGeneratio
 	clock := self.local.settings.programScheduleClock()
 	for first := true; ; first = false {
 		began := clock.Now()
-		err = self.local.watchProgramSchedules(generation.ctx, run, report, current, func(delta int64) { generation.count.Add(delta) })
+		var scheduler *ProgramScheduler
+		scheduler, err = self.local.programScheduler(run, current, func(delta int64) { generation.count.Add(delta) })
+		if err == nil {
+			self.serve(generation, scheduler, report)
+			err = scheduler.Watch(generation.ctx, report)
+		}
 		if err == nil || !current() {
 			return
 		}

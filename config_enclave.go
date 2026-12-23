@@ -70,6 +70,12 @@ func EnclaveIdTagAtom(enclaveId Id) Id {
 // Capability bit 3 (§11.4).
 const configCapabilityEnclave = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
 
+// Whether the row's capabilities are an agents' enclave's: bit 3, and beside it bit 4 alone, persistent_disk, which
+// every enclave in a person's own cloud has (D-ENC-19).
+func configRowAgentsShape(row *bridge.SidecarRow) bool {
+	return row.GetCapabilities()&^configCapabilityPersistentDisk == configCapabilityEnclave
+}
+
 // The create rule for a document-free network (DESIGN-COMPUTE §16.5,
 // QD-2124). The compiler requires both enclaves and compute_policy.
 // SSH access and tag claims require independent sponsor checks.

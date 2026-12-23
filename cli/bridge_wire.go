@@ -23,7 +23,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -174,7 +176,7 @@ type urBridgeWireArgs struct {
 	ServedRoutes func(servedRoutes *sidecar.AclServedRoutes)
 	// Narrows the same advertiser projections while paired reach is being reverified.
 	AclReachRefusals func(version uint64, sidecars []sidecar.Id, pending bool)
-	// The instance's state directory: the posture's store is bridge/<network_id> under it.
+	// The instance's state directory: the posture's store is under its bridge/ (urBridgePostureDirectory).
 	StateDirectory  string
 	DaemonListeners func() []string
 	// The connect settings a link's generator dials with.
@@ -206,7 +208,25 @@ type urBridgeWire struct {
 	removeExitDialer func()
 	// what the enclave's daemon opens its egress by, nil on every other host (enclave_egress_tun.go)
 	enclave *urEnclaveBridge
-	cancel  context.CancelFunc
+	// the port of this host's address its bridge keeps for device attach, 0 for none
+	deviceSshPort uint32
+	cancel        context.CancelFunc
+}
+
+// The folder of a network's posture: bridge/<network_id>, and for a store a device holds its own per genesis, as the
+// follower keeps that store's log. A posture refuses every state off the chain it is anchored to, so the bridge of a
+// device that joined its network's own store, whose log is another chain than the island's it left, starts a posture
+// of that store's, and a daemon that starts again finds it. Hosted has one folder whatever genesis is served, so a
+// posture there still refuses another chain. A log no store names yet reads as hosted's.
+func urBridgePostureDirectory(stateDirectory string, networkId sidecar.Id, genesisSha256 []byte, stores ...sidecar.StorageStoreRef) string {
+	name := networkId.String()
+	for _, store := range stores {
+		if store.Mode != sidecar.StorageModeHosted && store.Mode != "" && len(genesisSha256) == sha256.Size && bytes.Equal(store.GenesisSha256, genesisSha256) {
+			name = fmt.Sprintf("%s-%s-%x", name, store.Mode, genesisSha256[:8])
+			break
+		}
+	}
+	return filepath.Join(stateDirectory, "bridge", name)
 }
 
 // Builds a network's bridge and adds its component to the Sidecar: the posture restored first, so the device role is
@@ -220,7 +240,12 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	if self.componentSettings == nil {
 		self.componentSettings = sidecar.DefaultBridgeComponentSettings()
 	}
-	store, err := device.NewFilePostureStore(filepath.Join(args.StateDirectory, "bridge", args.NetworkId.String()))
+	var genesisSha256 []byte
+	if log := args.Config.Log(); log != nil {
+		genesisSha256 = log.State().GenesisSha256()
+	}
+	current, inUse := args.Sidecar.StorageStoreRefs()
+	store, err := device.NewFilePostureStore(urBridgePostureDirectory(args.StateDirectory, args.NetworkId, genesisSha256, current, inUse))
 	if err != nil {
 		cancel()
 		return nil, err
@@ -230,9 +255,14 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	settings.LinkTargetKey = self.targetKey
 	settings.EnclaveEgressNone = args.EnclaveEgressNone
 	if !args.EnclaveEgressNone {
-		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.Sidecar.DeviceSshBinding(cancelCtx, args.NetworkId)}
+		settings.DeviceSsh = &device.BridgeDeviceSsh{
+			Endpoint: args.Sidecar.DeviceSshBinding(cancelCtx, args.NetworkId), Refused: args.Sidecar.DeviceSshRefusals(),
+		}
 	} else if args.EnclaveSsh != nil {
 		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.EnclaveSsh, Agents: true}
+	}
+	if settings.DeviceSsh != nil {
+		self.deviceSshPort = uint32(device.BridgeDeviceSshPort)
 	}
 	if !args.EnclaveEgressNone && urBridgeResolverUpstream != nil {
 		settings.ResolverUpstream = urBridgeResolverUpstream(self.routed)
@@ -877,6 +907,13 @@ func (self *urBridgeDaemon) tunDown() bool {
 	}
 	tun.close()
 	return true
+}
+
+// Whether ur tun is up, or comes back over a bridge still to be built.
+func (self *urBridgeDaemon) holdsTun() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.tun != nil || self.owedTun != nil
 }
 
 // The tun's status, nil while it is down.

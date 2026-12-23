@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -22,6 +23,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A process of a test's container that already ended.
@@ -34,6 +37,25 @@ func (self *importRoomTestProcess) Wait() (int, error)     { return self.code, n
 func (self *importRoomTestProcess) Signal(os.Signal) error { return nil }
 func (self *importRoomTestProcess) Terminate() error       { return nil }
 func (self *importRoomTestProcess) Kill() error            { return nil }
+
+// The enclave's clock, which stands until a test moves it.
+type importRoomTestClock struct {
+	RealClock
+	stateLock sync.Mutex
+	now       time.Time
+}
+
+func (self *importRoomTestClock) Now() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.now
+}
+
+func (self *importRoomTestClock) set(now time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.now = now
+}
 
 // A container whose root is a folder and whose programs are run.
 type importRoomTestContainer struct {
@@ -82,6 +104,7 @@ type importRoomTestDriver struct {
 	starts    []*ProgramImportDriverStart
 	agent     HarnessManageAgent
 	done      chan struct{}
+	attached  bool
 	closed    bool
 }
 
@@ -89,7 +112,7 @@ func (self *importRoomTestDriver) StartImport(ctx context.Context, start *Progra
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.starts = append(self.starts, start)
-	self.agent = HarnessManageAgent{Name: start.Name, Id: NewId(), Model: start.Model, Run: NewId()}
+	self.agent = HarnessManageAgent{Name: start.Name, Id: NewId(), Model: start.Model, Run: NewId(), Status: AgentStateIdle}
 	self.done = make(chan struct{})
 	return self, nil
 }
@@ -98,6 +121,7 @@ func (self *importRoomTestDriver) Agent() HarnessManageAgent { return self.agent
 func (self *importRoomTestDriver) Commands() map[string]string {
 	return map[string]string{"draw": "Draws a diagram"}
 }
+func (self *importRoomTestDriver) Attached() bool        { return self.attached }
 func (self *importRoomTestDriver) Done() <-chan struct{} { return self.done }
 func (self *importRoomTestDriver) Close()                { self.closed = true }
 
@@ -172,6 +196,8 @@ func (self *importRoomTestHost) ImportBranchPushed(ctx context.Context, run Prog
 
 // One import between its two ends.
 type importRoomsTestWorld struct {
+	// The enclave's.
+	clock   importRoomTestClock
 	t       *testing.T
 	ctx     context.Context
 	rooms   *ProgramImportRooms
@@ -189,9 +215,91 @@ type importRoomsTestWorld struct {
 	programs map[string]func(root string, spec *EnclaveContainerExec) int
 	ran      []string
 	setups   []*importRoomTestContainer
+	// The gateway grants a room asked for again, and what refuses them.
+	grants     []string
+	grantError error
 	// Whether the calling device is the import's person's.
 	mine bool
+	// The agents the enclave's calls were to be charged to, and what binding one answers.
+	billed  []Id
+	billing error
 }
+
+func (self *importRoomsTestWorld) bill(agentId Id) error {
+	self.billed = append(self.billed, agentId)
+	return self.billing
+}
+
+// A launching source that says which client an incarnation enrolled as.
+type importRoomsTestPeerSource struct {
+	EnclaveProvisionSource
+	dispatcher *Subprotocol
+	clientId   Id
+}
+
+func (self *importRoomsTestPeerSource) RoomPeer(context.Context, EnclaveLifecycleTarget) (*Subprotocol, Id, error) {
+	return self.dispatcher, self.clientId, nil
+}
+
+// The owner's device reaches an import's room at the client its enclave enrolled as, whose Hello names that enclave. A
+// client that is another Sidecar's gets no stream, nor does a device that is not the sponsor's.
+func TestProgramImportRoomsOpenTheEnclavesClient(t *testing.T) {
+	network := newTestEnclaveNet(t)
+	incarnation := network.incarnation("import agents")
+	network.mustPost(network.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, network.enclaveAdmission(incarnation, network.member, testConfigId("import")))
+	state := network.log.State()
+
+	pair := newTestRpcPair(t)
+	pair.authority = newTestAdmissionAuthority()
+	add := func(sidecarId Id) *testRpcSide {
+		identity := newTestRpcIdentity()
+		identity.sidecarId = sidecarId
+		pair.authority.admit(identity.sidecarId, identity.identitySeed, nil)
+		return pair.add(identity, nil)
+	}
+	owner, room, stranger := add(network.sponsorDevice.sidecarId), add(incarnation.sidecarId), add(NewId())
+	opened, misdirected := testStreamAccepting(t, room, programImportRoomTarget), testStreamAccepting(t, stranger, programImportRoomTarget)
+
+	open := func(deviceId Id, client *testRpcSide) (net.Conn, error) {
+		instance, _, _ := enrolledInstance(t)
+		device := &Sidecar{identity: &SidecarIdentity{NetworkId: testNetworkId, SidecarId: deviceId}}
+		device.authorities.authority = &testEnclaveAdmitAuthority{testActAuthority: newTestActAuthority(), state: state}
+		rooms, err := NewProgramImportRooms(&ProgramImportRoomsArgs{
+			Settings: DefaultProgramImportRoomsSettings(), Device: device, Source: &importRoomsTestPeerSource{dispatcher: owner.subprotocol, clientId: Id(client.clientId)},
+			Image: func() *ProgramImportRoomsImage { return nil },
+			vault: &importRoomTestVault{files: map[string][]byte{}}, store: instance.Store(&testNetworkId), clock: &importRoomsTestTime{now: time.UnixMilli(state.TimeMs())},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rooms.args.open(t.Context(), EnclaveLifecycleTarget{EnclaveId: testConfigId("import"), SidecarId: incarnation.sidecarId, Incarnation: 1})
+	}
+	conn, err := open(network.sponsorDevice.sidecarId, room)
+	if err != nil {
+		t.Fatalf("the sponsor's device: %v", err)
+	}
+	defer conn.Close()
+	if incoming := testAwait(t, opened, "the room's stream"); incoming.Target != programImportRoomTarget || incoming.Peer == nil || incoming.Peer.SidecarId != network.sponsorDevice.sidecarId {
+		t.Fatalf("the room was opened as %+v", incoming)
+	}
+	if _, err := open(network.sponsorDevice.sidecarId, stranger); !errors.Is(err, ErrProgramImportUnavailable) {
+		t.Errorf("another Sidecar's client: %v", err)
+	}
+	if _, err := open(network.owner.sidecarId, room); !errors.Is(err, ErrProgramImportUnavailable) {
+		t.Errorf("a device that is not the sponsor's: %v", err)
+	}
+	if len(opened)+len(misdirected) != 0 {
+		t.Error("a refused call opened a stream")
+	}
+}
+
+// A clock that stands.
+type importRoomsTestTime struct {
+	RealClock
+	now time.Time
+}
+
+func (self *importRoomsTestTime) Now() time.Time { return self.now }
 
 func newImportRoomsTestWorld(t *testing.T) *importRoomsTestWorld {
 	t.Helper()
@@ -239,6 +347,7 @@ func newImportRoomsTestWorld(t *testing.T) *importRoomsTestWorld {
 func (self *importRoomsTestWorld) start(incarnation uint64) {
 	self.t.Helper()
 	self.target.Incarnation = incarnation
+	self.clock.set(time.Unix(1_800_000_000, 0))
 	self.layer = filepath.Join(self.t.TempDir(), "layer")
 	if err := os.Mkdir(self.layer, 0o755); err != nil {
 		self.t.Fatal(err)
@@ -282,7 +391,13 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 			}
 			return container(), &EnclaveDaemonService{Done: make(chan struct{}), Close: func() {}}, nil
 		},
-		Driver: self.driver, Writes: self.writes, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
+		Refused: func(op string, err error) { self.t.Logf("the room refused %s: %v", op, err) },
+		Driver:  self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
+		Billing: func(agentId Id) error { return self.bill(agentId) },
+		Grant: func(ctx context.Context, harness string) error {
+			self.grants = append(self.grants, fmt.Sprintf("%s of incarnation %d after %d starts", harness, incarnation, len(self.driver.starts)))
+			return self.grantError
+		},
 		ReadVault: func(ctx context.Context, vaultId Id, path string, out io.Writer) error {
 			return self.vault.read(ctx, vaultId, path, 0, out)
 		},
@@ -504,6 +619,10 @@ func TestProgramImportRoomsRestore(t *testing.T) {
 	if next, err := world.rooms.importRestore(world.ctx, world.target, snapshot); err != nil || next != snapshot {
 		t.Fatal(next, err)
 	}
+	// setup's own install makes its incarnation's grant, and a later incarnation has none until its room asks
+	if !slices.Equal(world.grants, []string{"claude of incarnation 2 after 1 starts"}) {
+		t.Fatal("the gateway grants", world.grants)
+	}
 	if world.text("home/agent/tool") != "built" || !strings.Contains(world.text("work/pack/skills/draw/SKILL.md"), "Draw.\n") || len(world.driver.starts) != 2 {
 		t.Fatal("the restored files", len(world.driver.starts))
 	}
@@ -521,6 +640,45 @@ func TestProgramImportRoomsRestore(t *testing.T) {
 	}
 	if _, err := world.rooms.importReserve(world.ctx, world.claim); !errors.Is(err, ErrProgramImportChanged) {
 		t.Fatal("a removed import's enclave was taken up again", err)
+	}
+}
+
+// An import whose harness gets no gateway grant is not started, since not one of its turns would reach a model.
+func TestProgramImportRoomsRestoreWithoutGrant(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	snapshot, _ := world.get()
+	world.room.Close()
+	world.start(2)
+	world.grantError = ErrHarnessConfigUnavailable
+	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); err == nil || len(world.driver.starts) != 1 || len(world.grants) != 1 {
+		t.Fatal(err, len(world.driver.starts), world.grants)
+	}
+}
+
+// A room that never answers holds the message that woke its import no longer than the room and a step may take (K-123).
+func TestProgramImportRoomsRestoreEnds(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	snapshot, _ := world.get()
+	world.room.Close()
+	world.start(2)
+	clock := newHarnessTestClock()
+	world.rooms.args.clock = clock
+	entered := make(chan struct{})
+	world.rooms.args.open = func(ctx context.Context, target EnclaveLifecycleTarget) (net.Conn, error) {
+		close(entered)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	answers := make(chan error, 1)
+	go func() {
+		_, err := world.rooms.importRestore(world.ctx, world.target, snapshot)
+		answers <- err
+	}()
+	<-entered
+	settings := DefaultProgramImportRoomsSettings()
+	clock.Advance(settings.ReachTimeout + settings.StepTimeout)
+	if err := <-answers; !errors.Is(err, ErrHarnessWaitDeadline) || !errors.Is(err, ErrProgramImportUnavailable) {
+		t.Fatalf("a restore its room never answered: %v", err)
 	}
 }
 
@@ -605,6 +763,10 @@ func TestProgramImportRoomsStrangers(t *testing.T) {
 		if err := world.rooms.call(world.ctx, target, programImportOpObserve, struct{}{}, nil, nil, 0, observed); !errors.Is(err, ErrProgramImportChanged) {
 			t.Fatal(err)
 		}
+		// a refusal reaches a caller that is still sending
+		if err := world.rooms.call(world.ctx, target, programImportOpSetup, struct{}{}, bytes.NewReader(make([]byte, 1<<20)), nil, 0, nil); !errors.Is(err, ErrProgramImportChanged) {
+			t.Fatal("with a body", err)
+		}
 	}
 	for _, incoming := range []*StreamIncoming{
 		nil, {Target: programImportRoomTarget}, {Target: "ur/other", Peer: &SubprotocolPeerIdentity{SidecarId: NewId()}},
@@ -644,10 +806,19 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	if err := world.rooms.bindImportPayments(world.ctx, binding, payments); err != nil {
 		t.Fatal(err)
 	}
+	// no link stands, and so no turn starts, where the enclave's calls cannot be charged to the import's own agent
+	world.billing = ErrProgramImportBilling
+	if err := world.rooms.bindImportRuntime(world.ctx, binding, settings); err == nil {
+		t.Fatal("a runtime was bound without the import's billing agent")
+	}
+	world.billing = nil
 	for range 2 {
 		if err := world.rooms.bindImportRuntime(world.ctx, binding, settings); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if !slices.Equal(world.billed, []Id{world.claim.agentId, world.claim.agentId}) {
+		t.Fatal("the enclave's calls were charged to", world.billed)
 	}
 	bound := member.ProgramImportWrites()
 	if bound == nil || bound.host == nil || bound.name != "sketch" || bound.entryId != entryId || bound.programId != programId || bound.enclaveId != world.target.EnclaveId {

@@ -13,8 +13,11 @@
 //	          whose age each thread carries, as on a device without a connection (§36.8's pushed)
 //	place     a thread names its repository by its path in the container, as the agent's thread_file does, so the
 //	          finding and the filing of one thing are one thread
-//	nothing   an agent that ran nothing in the container left nothing there, and is not scanned. A container whose worker
-//	          never came up is logged, as a search that finds no folder is
+//	nothing   an agent that ran nothing in the container left nothing there, and is not scanned. Nor is a container that
+//	          ended, or that has no measured ur to scan it, which is logged
+//	time      a scan has its own share of the end check's time, since what an agent put in its way can hold it for good.
+//	          One that starts no worker or runs out of that time leaves the folder filed unverified, until a later
+//	          search of it reads
 
 package sidecar
 
@@ -33,7 +36,7 @@ import (
 )
 
 var (
-	// The container's worker could not be started, or never said that it was: nothing was read.
+	// There is no container to scan, or none with a measured ur to scan it.
 	errThreadContainerWorker = errors.New("the agents' container ran no thread scan")
 	// What the worker answered is no scan's.
 	errThreadContainerAnswer = errors.New("the agents' container answered no valid thread scan")
@@ -231,18 +234,20 @@ func threadContainerScans(ctx context.Context, container threadContainerWorker, 
 		return nil, err
 	}
 	limit := settings.Scan.ContainerAnswerByteCount
-	output, err := container.threadContainerRun(ctx, content, limit)
+	life, cancel := context.WithTimeout(ctx, settings.Scan.ContainerScanTimeout)
+	defer cancel()
+	output, err := container.threadContainerRun(life, content, limit)
 	answered, ready := bytes.CutPrefix(output, []byte(threadContainerReady))
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if !ready {
-		return nil, errThreadContainerWorker
+	if errors.Is(err, errThreadContainerWorker) {
+		return nil, err
 	}
 	unverified := func(repository string, cause error) *ThreadScanResult {
 		return threadScanUnreadable(repository, repository, cause, settings)
 	}
-	if err != nil {
+	if err != nil || !ready {
 		return []*ThreadScanResult{unverified(folder, errThreadContainerScan)}, nil
 	}
 	answer := &threadContainerAnswer{}
@@ -285,7 +290,7 @@ func (self *threadContainerRepository) result(tips []EvsGitOid, settings *Thread
 		2*len(self.Worktrees)+len(self.Branches)+len(self.Stashes) < len(self.Findings) {
 		return nil, errThreadContainerAnswer
 	}
-	result := &ThreadScanResult{Repository: self.Repository, DefaultBranch: self.DefaultBranch, Branches: map[string]EvsGitOid{},
+	result := &ThreadScanResult{Repository: self.Repository, Container: true, DefaultBranch: self.DefaultBranch, Branches: map[string]EvsGitOid{},
 		Merged: map[string]*ThreadClose{}, ClosedPulls: map[string]*ThreadClose{}, closedHeads: map[string]*threadClosedHead{},
 		Stashes: map[EvsGitOid]bool{}, Worktrees: map[string]bool{}, Tips: map[EvsGitOid]ThreadTipState{}}
 	merged := func(held *threadContainerMerged) (*ThreadClose, error) {
@@ -417,6 +422,22 @@ func threadContainerFolder(directory string) string {
 	return harnessAttemptSource
 }
 
+// The commits of the counted threads device's container holds, those of one repository and all of them.
+func threadContainerTips(known []*ThreadVersion, device Id) (tips func(repository string) []EvsGitOid, all []EvsGitOid) {
+	held := map[string][]EvsGitOid{}
+	for _, version := range known {
+		thread := version.Thread
+		if thread.State.Counted() && thread.Where.Oid != nil && path.IsAbs(thread.Where.Repository) && !threadElsewhere(version, device) {
+			key := threadRepositoryKey(thread.Where.Repository)
+			held[key] = append(held[key], *thread.Where.Oid)
+			if !slices.Contains(all, *thread.Where.Oid) {
+				all = append(all, *thread.Where.Oid)
+			}
+		}
+	}
+	return func(repository string) []EvsGitOid { return held[threadRepositoryKey(repository)] }, all
+}
+
 // The repositories the agent's commands could have left work in, scanned in the container.
 func (self *harnessAgent) threadsScanContainer(ctx context.Context) []*ThreadScanResult {
 	container, ok := self.harness.container.(threadContainerWorker)
@@ -430,21 +451,10 @@ func (self *harnessAgent) threadsScanContainer(ctx context.Context) []*ThreadSca
 		return threadContainerFolder(self.enclaveDir)
 	}()
 	store := self.harness.threads.store
-	known, _ := store.List(ctx)
 	device := threadDeviceOf(store)
-	held := map[string][]EvsGitOid{}
-	all := []EvsGitOid{}
-	for _, version := range known {
-		thread := version.Thread
-		if thread.State.Counted() && thread.Where.Oid != nil && path.IsAbs(thread.Where.Repository) && !threadElsewhere(version, device) {
-			key := threadRepositoryKey(thread.Where.Repository)
-			held[key] = append(held[key], *thread.Where.Oid)
-			if !slices.Contains(all, *thread.Where.Oid) {
-				all = append(all, *thread.Where.Oid)
-			}
-		}
-	}
-	scans, err := threadContainerScans(ctx, container, folder, func(repository string) []EvsGitOid { return held[threadRepositoryKey(repository)] }, all, store.Settings(), store.Now().UnixMilli())
+	known, _ := store.List(ctx)
+	tips, all := threadContainerTips(known, device)
+	scans, err := threadContainerScans(ctx, container, folder, tips, all, store.Settings(), store.Now().UnixMilli())
 	if err != nil {
 		self.harness.log.Warningf("[harness]the end check read no repository in the container: %v", err)
 		return nil
@@ -454,5 +464,45 @@ func (self *harnessAgent) threadsScanContainer(ctx context.Context) []*ThreadSca
 			self.harness.log.Warningf("[harness]the end check could not read a repository in the container: %v", scan.Unverified)
 		}
 	}
-	return scans
+	return append(scans, threadContainerCleared(folder, scans, known, device)...)
+}
+
+// What the search of folder says of the places an earlier one could not read and this one found no repository at: the
+// folder itself, or a repository removed since. Nothing where this search failed too, or stopped at its bound.
+func threadContainerCleared(folder string, scans []*ThreadScanResult, known []*ThreadVersion, device Id) []*ThreadScanResult {
+	read := map[string]bool{}
+	for _, scan := range scans {
+		if scan.Unverified != nil && scan.Repository == folder {
+			return nil
+		}
+		read[scan.Repository] = true
+	}
+	cleared := []*ThreadScanResult{}
+	for _, version := range known {
+		thread := version.Thread
+		place := thread.Where.Repository
+		if !thread.State.Counted() || thread.What != ThreadWhatUnreadable || threadElsewhere(version, device) || read[place] ||
+			place != folder && !strings.HasPrefix(place, strings.TrimSuffix(folder, "/")+"/") {
+			continue
+		}
+		read[place] = true
+		cleared = append(cleared, &ThreadScanResult{Repository: place, Container: true, Folder: true})
+	}
+	return cleared
+}
+
+// The scan of one repository an agent's work in the container named, nil where the container answers none.
+func (self *harnessAgent) threadsScanContained(ctx context.Context, repository string, known []*ThreadVersion) *ThreadScanResult {
+	container, ok := self.harness.container.(threadContainerWorker)
+	store := self.harness.threads.store
+	if !ok || !threadContainerPath(repository, store.Settings()) {
+		return nil
+	}
+	tips, all := threadContainerTips(known, threadDeviceOf(store))
+	scans, err := threadContainerScans(ctx, container, repository, tips, all, store.Settings(), store.Now().UnixMilli())
+	at := slices.IndexFunc(scans, func(scan *ThreadScanResult) bool { return scan.Repository == repository })
+	if err != nil || at < 0 || scans[at].Unverified != nil {
+		return nil
+	}
+	return scans[at]
 }

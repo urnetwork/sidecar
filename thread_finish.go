@@ -24,6 +24,12 @@ type ThreadFinishRunner interface {
 	Publish(ctx context.Context, step ThreadFinishStep, permit *ThreadFinishPermit) (*ThreadFinishEvidence, error)
 }
 
+// A runner whose work lies on another machine of the person's, which hears of the merge once the vault says that the
+// thread is finished: before that, what it then files of the same work would stand beside the person's close.
+type threadFinishSettler interface {
+	settle(ctx context.Context, version *ThreadVersion)
+}
+
 // A verified host write. An open pull waits, and a merged one carries its merge commit.
 type ThreadFinishEvidence struct {
 	Commit      *EvsGitOid
@@ -178,6 +184,16 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			return nil
 		}
 		step, err := runner.Inspect(ctx, v.clone(), practice)
+		if held != nil && errors.Is(err, ErrThreadReviewChanged) {
+			if again := host.lookAgain(ctx, d.store, held, v); again != nil {
+				v, t = again, again.Thread
+				d.preview.Untrusted = d.preview.Untrusted || v.Flagged
+				if !choice.All {
+					d.renew(v)
+				}
+				step, err = runner.Inspect(ctx, v.clone(), practice)
+			}
+		}
 		if held != nil {
 			if blocked := held.finishBlocked(err); blocked != "" {
 				d.preview.Blocked = blocked
@@ -473,6 +489,18 @@ func threadFinishPublish(ctx context.Context, runner ThreadFinishRunner, step Th
 	return runner.Publish(ctx, step, permit)
 }
 
+// What the row of a Finish that left its work open says: why, where checks failed, by how many did.
+const (
+	threadFinishStopped = "Finish stopped. Review this work again."
+	threadTestsFail     = "tests fail: "
+)
+
+// Whether the thread's next step says why a Finish left it open.
+func (self *Thread) finishStopped() bool {
+	return self.Kind == ThreadKindWork && self.State == ThreadStateOpen &&
+		(self.Next == threadFinishStopped || strings.HasPrefix(self.Next, threadTestsFail))
+}
+
 // An incomplete check or any failed case keeps the thread counted.
 func threadFinishChecks(ctx context.Context, runner ThreadFinishRunner, step ThreadFinishStep) error {
 	failed, err := runner.Check(ctx, step)
@@ -480,7 +508,7 @@ func threadFinishChecks(ctx context.Context, runner ThreadFinishRunner, step Thr
 		return err
 	}
 	if failed != 0 {
-		return fmt.Errorf("tests fail: %d", failed)
+		return fmt.Errorf("%s%d", threadTestsFail, failed)
 	}
 	return nil
 }
@@ -547,8 +575,8 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 	fail := func(cause error) error {
 		_, err := self.store.changeReviewed(context.WithoutCancel(ctx), v.Thread.Id, &claimed.EntryId, RecordSourceApprover, func(t *Thread) error {
 			t.State = ThreadStateOpen
-			t.Next = "Finish stopped. Review this work again."
-			if strings.HasPrefix(cause.Error(), "tests fail: ") {
+			t.Next = threadFinishStopped
+			if strings.HasPrefix(cause.Error(), threadTestsFail) {
 				t.Next = threadTextCut(cause.Error(), self.store.Settings().NextMaxCharCount)
 			}
 			return nil
@@ -634,6 +662,11 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 	finished, err := local.mark(ctx, ThreadStateFinished, proof, "Merged "+commit.String())
 	if err != nil {
 		return err
+	}
+	if settler, ok := runner.(threadFinishSettler); ok {
+		if landed, err := self.store.land(ctx, finished.Thread.Id, finished.EntryId); err == nil {
+			settler.settle(ctx, landed)
+		}
 	}
 	if err := threadFinishChecks(ctx, runner, step); err != nil {
 		return err

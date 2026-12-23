@@ -451,6 +451,9 @@ type RecordQueryRow struct {
 	Tainted    bool
 	Trust      RecordTrust
 	State      RecordEntryState
+	// Who redacted the entry and when, its Body left out; nil in every state but redacted, whose Fields are the
+	// replacement's.
+	Redacted *RecordRedactedView
 	// The body by proto field name; nil for a stub, and for a body this build cannot parse.
 	Fields map[string]any
 	Stub   bool
@@ -610,6 +613,15 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 			id := recordIdOf(runId)
 			row.RunId = &id
 			row.AgentLabel = labels[id]
+		}
+		if redacted := entry.Redacted; redacted != nil {
+			row.Redacted = &RecordRedactedView{
+				EntryId: redacted.EntryId, WriterSidecarId: redacted.WriterSidecarId, TimeMillis: redacted.TimeMillis, Source: redacted.Source,
+			}
+			if entry.Body == nil && redacted.Body != nil {
+				// this page's own copy of the entry: a view of it alone
+				entry.Body, row.BodyByteCount = redacted.Body, len(redacted.Body)
+			}
 		}
 		switch {
 		case entry.Body == nil || entry.BodyInvalid || entry.State == RecordEntryErased:

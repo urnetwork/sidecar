@@ -419,7 +419,13 @@ func (self *mailConfigTestGate) Authorize(ctx context.Context, action *SidecarAc
 		case self.lookups[action.Kind] == nil:
 			return nil, errors.New("a kind with no registered lookup is refused before its reserve")
 		}
-		if outcome := self.outcomes[string(action.Canonical)]; outcome != nil && outcome.State != ApprovalOutcomeUncertain {
+		outcome := self.outcomes[string(action.Canonical)]
+		if ended, ok := action.Effect.(SidecarEndedEffect); ok && outcome != nil && outcome.State == ApprovalOutcomeDone &&
+			ended.Ended(ctx, bytes.Clone(outcome.EffectRef), time.UnixMilli(1793923200000)) {
+			// what the use did has ended since, so it speaks for no call made now (ApprovalGate.candidate)
+			outcome = nil
+		}
+		if outcome != nil && outcome.State != ApprovalOutcomeUncertain {
 			return &SidecarOutcome{State: outcome.State, EffectRef: bytes.Clone(outcome.EffectRef)}, nil
 		}
 		self.runCount += 1
@@ -1843,7 +1849,8 @@ func TestMailConfigOverEvsKeepsAliasesFromTheServer(t *testing.T) {
 
 // MailConfigAclAuthority over the installed engine: a record is honored while policy grants its creator the alias's
 // listen, as the device's own alias detail says; a mailbox's records change only from a consented device of its
-// owner and a group repo's only from its admins; no engine, no state and any other repo allow nothing.
+// owner, a group repo's only from its admins, and the admin inbox's only from those whose member is an Owner or Admin; no
+// engine, no state and any other repo allow nothing.
 func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 	world := newAclCompileWorld("mailcfg authority")
 	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
@@ -1879,6 +1886,15 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 	vaultId, _ := fixture.repo(protocol.RepoKind_REPO_KIND_VAULT, ownerId)
 	groupId, group := fixture.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
 	group.Admins = []*protocol.AclRepoAdminRow{{SidecarId: otherLaptop.Bytes(), Signer: otherLaptop.Bytes(), At: fixture.next()}}
+	// the admin inbox, whose rows name a device of the Owner's, one of a member who is an admin no longer, and one of the
+	// Owner's that left since, whose records stand
+	adminInboxId, adminInbox := fixture.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
+	adminInbox.Inbox = protocol.RepoInbox_REPO_INBOX_ADMIN
+	leftLaptop := fixture.invitedDevice(ownerId)
+	fixture.admission(leftLaptop).Row.RevokedAt = fixture.next()
+	for _, adminId := range []Id{laptop, otherLaptop, leftLaptop} {
+		adminInbox.Admins = append(adminInbox.Admins, &protocol.AclRepoAdminRow{SidecarId: adminId.Bytes(), Signer: laptop.Bytes(), At: fixture.next()})
+	}
 	engine = NewAclEngine(laptop, nil, nil, nil)
 	if err := engine.Install(fixture.state(t), nil); err != nil {
 		t.Fatal(err)
@@ -1893,6 +1909,9 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 		{signerId: otherLaptop, repoId: mailboxId, want: false},
 		{signerId: otherLaptop, repoId: groupId, want: true},
 		{signerId: laptop, repoId: groupId, want: false},
+		{signerId: laptop, repoId: adminInboxId, want: true},
+		{signerId: otherLaptop, repoId: adminInboxId, want: false},
+		{signerId: leftLaptop, repoId: adminInboxId, want: true},
 		{signerId: laptop, repoId: vaultId, want: false},
 		{signerId: laptop, repoId: evsTestId("a repo the state does not hold"), want: false},
 		{signerId: evsTestId("no sidecar"), repoId: mailboxId, want: false},

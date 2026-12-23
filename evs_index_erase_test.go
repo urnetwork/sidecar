@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -1458,7 +1459,7 @@ func testIndexRewriteOnAFullCluster(t *testing.T, noWait bool) {
 	}
 	// the CUT's, the pair's, and the wait's, the last the rewrite's own state
 	if states := testIndexErasureStates(events); !slices.Equal(states, []string{SidecarErasureFenced, SidecarErasureRewriting, SidecarErasureWaiting}) ||
-		*events[len(events)-1] != *waiting {
+		!reflect.DeepEqual(events[len(events)-1], waiting) {
 		t.Fatalf("the events %v", states)
 	}
 	// the pair's upload refused, and no push sent

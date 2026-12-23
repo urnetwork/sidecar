@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Lists away from the store's holder (§11.11's offline row; D-EVS-76; QD-1886): on Community a device whose store
 // another device holds lists over evs/store (storage_current_remote.go), and while the holder cannot be reached a List

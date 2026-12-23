@@ -157,6 +157,13 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 	if count := instance.holdCount.Load(); count != 0 {
 		t.Errorf("an island holds the instance: %d", count)
 	}
+	// a store still open here is not the holder's once another device holds the one in use
+	nasId := NewId()
+	setTestStorageMode(t, sidecar, StorageModeNetwork, nasId)
+	if given := sidecar.StorageStatus(); component.Service() != service || given.HolderThis || given.CapBytes != 0 || given.DiskBytes != 0 || given.HolderReachable {
+		t.Errorf("the nas's store, never dialed, reads as %+v", given)
+	}
+	setTestStorageMode(t, sidecar, StorageModeIsland, thisId)
 
 	component.Locked()
 	if component.Service() != nil {
@@ -241,6 +248,64 @@ func TestStorageComponentTellsTheListenersItsStoreOpened(t *testing.T) {
 	}
 }
 
+// A paired island is listed for its peers again as soon as its log stands after a start. Its store opens before that,
+// with no pairing read yet, and the next limits answer is a refresh interval away, in which a peer that unpaired this
+// device could not tell it (HOME-9).
+func TestStorageComponentListsAPairedIslandOnceItsLogStands(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	component := newTestStorageComponent(t, sidecar, true)
+	leg := &sidecarConnectLeg{sidecar: sidecar}
+	if err := leg.addComponent(component); err != nil {
+		t.Fatal(err)
+	}
+	sidecar.leg = leg
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	peers := make(chan []PairedPeer, 1)
+	peers <- nil
+	listed := make(chan bool, 16)
+	func() {
+		sidecar.storage.pairingLock.Lock()
+		defer sidecar.storage.pairingLock.Unlock()
+		sidecar.storage.pairing = newIslandPairingEngine(islandPairingDeps{
+			clock:       sidecar.clock,
+			settings:    func() *SidecarStoragePairingSettings { return sidecar.storageSettings().Pairing },
+			networkId:   testNetworkId,
+			journalLock: &sidecar.storage.pairingJournal,
+			allowed:     func() error { return nil },
+			admitted: func() []PairedPeer {
+				admitted := <-peers
+				peers <- admitted
+				return admitted
+			},
+			listen: func(ctx context.Context, wanted bool) error {
+				listed <- wanted
+				return nil
+			},
+		})
+	}()
+
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	defer component.Close()
+	if component.Service() == nil {
+		t.Fatal("the island did not open")
+	}
+	if <-listed {
+		t.Fatal("an island whose log is not read yet is listed for a peer")
+	}
+	<-peers
+	peers <- []PairedPeer{{SidecarId: NewId()}}
+	storageJoinFollowerStanding(sidecar)
+	select {
+	case wanted := <-listed:
+		if !wanted {
+			t.Fatal("a paired island whose log stands is not listed for its peer")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("nothing lists a paired island once its log stands")
+	}
+}
+
 // The network store: a daemon host holding it holds the instance; an app host refuses it; another holder's network
 // and Pro open nothing.
 func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {
@@ -275,10 +340,21 @@ func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {
 		t.Fatalf("the hold outlived the store: %d", count)
 	}
 
-	// another device holds the network store: nothing opens here
+	// its log names another device: it holds the store until that one takes it over
 	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &otherId, "indexer", true })
 	daemon.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
-	if daemon.Service() != nil {
+	if daemon.Service() == nil {
+		t.Fatal("the store's holder closed it before its move")
+	}
+	daemon.Locked()
+	// another device holds the network store: nothing opens here
+	otherInstance, _, _ := enrolledInstance(t)
+	other := newTestStorageSidecar(t, otherInstance, thisId)
+	other.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	other.setStorageHolderSource(func() (*Id, string, bool) { return &otherId, "indexer", true })
+	otherDaemon := newTestStorageComponent(t, other, false)
+	otherDaemon.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
+	if otherDaemon.Service() != nil {
 		t.Fatal("a device that does not hold the network store opened it")
 	}
 	// a network hosted from its start: nothing opens
@@ -330,9 +406,20 @@ func TestStorageComponentKeepsItsStoreFromAnUpgradeUntilItsMove(t *testing.T) {
 			restarted := newTestStorageSidecar(t, instance, thisId)
 			again := newTestStorageComponent(t, restarted, false)
 			restarted.leg = &sidecarConnectLeg{sidecar: restarted, components: []SidecarComponent{again}}
+			// the limits answered first: the pass they woke found no store to listen for
+			wake := restarted.storageJoin().wake
+			select {
+			case <-wake:
+			default:
+			}
 			again.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: restarted.log})
 			if again.Service() == nil {
 				t.Fatalf("%s: the store did not open again after a restart", mode)
+			}
+			select {
+			case <-wake:
+			default:
+				t.Fatalf("%s: nothing listens for the other devices of a store that opened after the limits' answer", mode)
 			}
 			if inUse := restarted.CompleteStoreMove(); !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
 				t.Fatalf("%s: after the move: InUse %+v", mode, inUse)

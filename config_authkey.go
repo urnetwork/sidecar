@@ -52,6 +52,8 @@ const (
 	authKeySeedByteCount = 32
 	// A keyed tag id's bytes (§7.9).
 	authKeyTagIdByteCount = 16
+	// A holder's sidecar_id (§5.6).
+	authKeyHolderIdByteCount = 16
 	// What RedactAuthKey shows in place of what it covers.
 	authKeyRedacted = "[redacted]"
 	// The separator as JSON may escape it, lowercase.
@@ -143,6 +145,9 @@ type AuthKeyBundle struct {
 	DelegationReaderSeed []byte
 	// The Delegation's keyed tag ids, 16 bytes each, never names (§7.9).
 	TagIds [][]byte
+	// On Community the sidecar_id of the holder of the store the Genesis names, 16 bytes; empty on Pro and Team (owner
+	// decision 816).
+	HolderSidecarId []byte
 }
 
 // A copy whose seeds are its own, for a holder that outlives the credential the bundle came in.
@@ -154,6 +159,7 @@ func (self *AuthKeyBundle) clone() *AuthKeyBundle {
 		DelegationId:          bytes.Clone(self.DelegationId),
 		DelegationSigningSeed: bytes.Clone(self.DelegationSigningSeed),
 		DelegationReaderSeed:  bytes.Clone(self.DelegationReaderSeed),
+		HolderSidecarId:       bytes.Clone(self.HolderSidecarId),
 	}
 	for _, tagId := range self.TagIds {
 		cloned.TagIds = append(cloned.TagIds, bytes.Clone(tagId))
@@ -255,7 +261,8 @@ func decodeAuthKeyBundle(text string) (*AuthKeyBundle, error) {
 		len(message.GetDelegationId()) != authKeyDelegationIdByteCount ||
 		bytes.Equal(message.GetDelegationId(), make([]byte, authKeyDelegationIdByteCount)) ||
 		len(message.GetDelegationSigningSeed()) != authKeySeedByteCount ||
-		len(message.GetDelegationReaderSeed()) != authKeySeedByteCount {
+		len(message.GetDelegationReaderSeed()) != authKeySeedByteCount ||
+		(len(message.GetHolderSidecarId()) != 0 && len(message.GetHolderSidecarId()) != authKeyHolderIdByteCount) {
 		return nil, ErrAuthKeyMalformed
 	}
 	tagIds := make([][]byte, 0, len(message.GetTagIds()))
@@ -278,6 +285,7 @@ func decodeAuthKeyBundle(text string) (*AuthKeyBundle, error) {
 		DelegationSigningSeed: bytes.Clone(message.GetDelegationSigningSeed()),
 		DelegationReaderSeed:  bytes.Clone(message.GetDelegationReaderSeed()),
 		TagIds:                tagIds,
+		HolderSidecarId:       bytes.Clone(message.GetHolderSidecarId()),
 	}
 	testHookSecret("delegation_signing_seed", bundle.DelegationSigningSeed)
 	testHookSecret("delegation_reader_seed", bundle.DelegationReaderSeed)
@@ -302,6 +310,7 @@ func formatAuthKey(bearer string, bundle *AuthKeyBundle) (string, error) {
 		DelegationSigningSeed: bundle.DelegationSigningSeed,
 		DelegationReaderSeed:  bundle.DelegationReaderSeed,
 		TagIds:                bundle.TagIds,
+		HolderSidecarId:       bundle.HolderSidecarId,
 	}
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(message)
 	if err != nil {

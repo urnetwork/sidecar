@@ -37,6 +37,8 @@ type programImportRuntimeArgs struct {
 	EntryId   Id     `json:"entry_id"`
 	ProgramId Id     `json:"program_id"`
 	NetworkId Id     `json:"network_id"`
+	// The agent whose budget every model call of the enclave spends (§43.7).
+	BillingAgentId Id `json:"billing_agent_id"`
 }
 
 type programImportAsk struct {
@@ -222,7 +224,14 @@ func (self *ProgramImportRoom) checkPayment(ctx context.Context) error {
 	if host == nil {
 		return ErrProgramImportUnavailable
 	}
-	return host.ask(ctx, programImportAskCheck, struct{}{}, nil)
+	if err := host.ask(ctx, programImportAskCheck, struct{}{}, nil); err != nil {
+		return err
+	}
+	// a turn begins, however short: the idle time starts anew once it is over
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.busy = true
+	return nil
 }
 
 // Binds the write scope to the owner's link for as long as the link stands.
@@ -231,8 +240,12 @@ func (self *ProgramImportRoom) serveRuntime(ctx context.Context, link *programIm
 	if err := programImportRoomDecode(raw, args); err != nil {
 		return err
 	}
-	if args.EntryId == (Id{}) || args.ProgramId == (Id{}) || args.NetworkId == (Id{}) {
+	if args.EntryId == (Id{}) || args.ProgramId == (Id{}) || args.NetworkId == (Id{}) || args.BillingAgentId == (Id{}) || !authorized() {
 		return ErrProgramImportChanged
+	}
+	// before the link stands, since no turn starts without one
+	if err := self.args.Billing(args.BillingAgentId); err != nil {
+		return err
 	}
 	host := &programImportRoomHost{link: link, asks: map[uint64]chan *programImportReply{}}
 	previous, err := func() (*programImportRoomHost, error) {

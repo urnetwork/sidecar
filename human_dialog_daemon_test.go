@@ -322,6 +322,40 @@ func TestDaemonHumanInputCancelled(t *testing.T) {
 	}
 }
 
+// Once presence verified, the call has its answer. A Cancel or a second answer that comes before the call has left the
+// dialog changes nothing, and the list no longer shows it.
+func TestDaemonHumanInputEndsAsItIsVerified(t *testing.T) {
+	world := newTestDaemonHumanWorld(t, nil)
+	prompt := world.inputs.open(t.Context(), world.request)
+	defer world.inputs.close(prompt)
+	waiting, _ := world.waiting("")
+	outcomes := make(chan string, 1)
+	go func() {
+		outcome, err := world.submit(waiting.Shown(), "synthetic-verified", nil)
+		if err != nil {
+			outcome = err.Error()
+		}
+		outcomes <- outcome
+	}()
+	attempt := world.inputs.await(prompt)
+	if attempt == nil || world.inputs.settle(prompt, attempt, false, nil) != HumanInputSubmitted {
+		t.Fatal("a verified answer did not end its request")
+	}
+	if outcome := <-outcomes; outcome != HumanInputSubmitted {
+		t.Fatalf("the verified submit ended %q", outcome)
+	}
+	declined := &DaemonHumanDeclined{}
+	if err := world.call(HumanInputsMethodDecline, &DaemonHumanDeclineParams{RequestId: world.request.RequestId}, declined, nil); err != nil || declined.Declined {
+		t.Fatalf("a Cancel after the answer said %+v, %v", declined, err)
+	}
+	if outcome, err := world.submit(waiting.Shown(), "synthetic-again", nil); err != nil || outcome != HumanInputClosed {
+		t.Fatalf("a second answer ended %q, %v", outcome, err)
+	}
+	if view := world.pending(""); len(view.Requests) != 0 {
+		t.Fatalf("the answered request still shows: %+v", view.Requests[0])
+	}
+}
+
 // Only the request the person read can be answered, and only as its dialog lets them.
 func TestDaemonHumanInputTakesOnlyWhatWasShown(t *testing.T) {
 	world := newTestDaemonHumanWorld(t, nil)

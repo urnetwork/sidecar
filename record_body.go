@@ -958,13 +958,15 @@ func recordRedactionValidate(settings *RecordBodySettings, body *protocol.Redact
 }
 
 // One replacement's shape: a whole reference, one layer of body bytes that its first entry's kind takes, and the
-// erasure that follows. A kind whose stored body is a Signed, or that is private itself, is never replaced.
+// erasure that follows. A kind recordRedactedKind does not name is never replaced.
 func recordRedactedValidate(body *protocol.RedactedBody) error {
 	kind := RecordKind(body.GetOriginalKind())
-	_, _, signed := kind.NewSignedBody()
+	replaced, _ := recordRedactedKind(kind)
 	if err := errors.Join(
 		recordBodyRule(recordContentRefWhole(body.GetOriginal()), "an original that is no whole reference"),
-		recordBodyRule(kind.Writable() && !signed && !kind.privateRedaction(), "a replacement of kind %s", kind),
+		recordBodyRule(body.GetFirst() == nil || recordContentRefWhole(body.GetFirst()) && !proto.Equal(body.GetFirst(), body.GetOriginal()),
+			"a first entry that is no whole reference, or the original itself"),
+		recordBodyRule(replaced, "a replacement of kind %s", kind),
 		recordBodyRule(len(body.GetErasureId()) == recordIdByteCount, "erasure_id of %d bytes", len(body.GetErasureId())),
 		recordBodyRule(0 < len(body.GetBody()), "a replacement of no bytes"),
 	); err != nil {

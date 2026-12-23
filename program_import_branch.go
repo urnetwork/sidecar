@@ -71,14 +71,11 @@ func (self *programImportBranch) fetch() (string, error) {
 		GitCheckRefName(GitBranchPrefix+self.Branch) != nil || GitCheckRefName(GitBranchPrefix+self.Target) != nil {
 		return "", errProgramPullParked
 	}
-	for _, part := range []string{self.Repository, self.Branch} {
-		for _, r := range part {
-			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/.-_:", r)) {
-				return "", errProgramPullParked
-			}
-		}
+	command := gitFetchCommand(gitRemoteScheme+self.Repository, self.Branch)
+	if command == "" {
+		return "", errProgramPullParked
 	}
-	return "git fetch ur://" + self.Repository + " " + GitBranchPrefix + self.Branch, nil
+	return command, nil
 }
 
 // A mail address is never sufficient by itself to classify a human name

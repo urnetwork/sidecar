@@ -308,6 +308,59 @@ func TestRecordReaderRefusesAForgedWriter(t *testing.T) {
 	}
 }
 
+// A phone's log restarts at its newest base (§7.9's retain row), which its own vault is older than: the record it opens
+// then still shows what a device that writes there today filed before that base, and raises nothing. What a device
+// without that right filed is not judged: it stays hidden and counts against no one, while a forged entry still alarms.
+func TestSidecarRecordReadsEntriesFromBeforeItsLogsBase(t *testing.T) {
+	world := newTestRecordWorld(t)
+	kept, gone, forged, reader := world.device(true), world.device(true), world.device(true), world.device(true)
+	first := kept.handChain().seal("first")
+	kept.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{first}, nil)
+	lost := gone.handChain().seal("lost")
+	gone.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{lost}, nil)
+	_, otherKey, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forger := forged.handChain()
+	forger.env.Sign = func(purpose string, signedType bridge.SignedType, body []byte, agentId *sidecar.Id) (*bridge.Signed, error) {
+		return &bridge.Signed{
+			Body:      bytes.Clone(body),
+			SignerId:  forged.sidecarId.Bytes(),
+			Signature: sidecartest.SigningKeyOf(otherKey).Sign(purpose, signedType, body),
+			Type:      uint32(signedType),
+		}, nil
+	}
+	forged.pushHand([]uint64{1}, []*sidecar.RecordSealedEntry{forger.seal("forged")}, nil)
+	repo := world.fixture.Repos[world.vaultId]
+	repo.Writers = slices.DeleteFunc(repo.Writers, func(id sidecar.Id) bool { return id == gone.sidecarId })
+	repo.Consented = slices.DeleteFunc(repo.Consented, func(id sidecar.Id) bool { return id == gone.sidecarId })
+	world.publish()
+	world.auth.RetainFrom(world.auth.Tip().Pin().GetVersion())
+
+	record := reader.open()
+	if err := record.Reader().Sync(t.Context(), world.vaultId); err != nil {
+		t.Fatal(err)
+	}
+	texts := func() []string {
+		texts := []string{}
+		for _, entry := range record.Reader().Entries(world.vaultId) {
+			body := &protocol.CoordinationBody{}
+			if err := proto.Unmarshal(entry.Body, body); err != nil {
+				t.Fatal(err)
+			}
+			texts = append(texts, body.GetText())
+		}
+		return texts
+	}
+	if shown := texts(); !slices.Equal(shown, []string{"first"}) {
+		t.Errorf("a record opened after its log's base shows %q", shown)
+	}
+	if reasons := reader.alarmReasons(); !slices.Equal(reasons, []sidecar.SidecarRecordAlarm{sidecar.SidecarRecordAlarmBadEntry}) {
+		t.Errorf("the forged entry alone alarms: %v", reasons)
+	}
+}
+
 // A body whose commitment fails shows invalid, its header and chain standing, and alarms.
 func TestRecordReaderShowsAnInvalidBodyWithItsHeader(t *testing.T) {
 	world := newTestRecordWorld(t)

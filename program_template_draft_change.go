@@ -186,7 +186,7 @@ func (self *ProgramStanding) draftScope(ctx context.Context, change *programTemp
 func (self *ProgramStanding) reviewTemplateDrafts(ctx context.Context, request *ProgramTemplateRequest) (*programTemplateDraftChange, error) {
 	if request.Template != "evals" || !request.DraftChange || request.Update || request.ProgramId == nil || *request.ProgramId == (Id{}) ||
 		request.EntryId == nil || *request.EntryId == (Id{}) || request.ReviewerModel != "" || request.ReviewerQuote != "" ||
-		request.Trigger != "" || request.Zone != "" || request.Repository != "" {
+		request.Trigger != "" || request.Zone != "" || request.Repository != "" || request.CodeOwner != "" {
 		return nil, ErrProgramInvalid
 	}
 	if self.program.TemplateHost == nil {

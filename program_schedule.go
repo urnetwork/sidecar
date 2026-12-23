@@ -191,12 +191,14 @@ func programScheduleChainsComplete(log *recordReadLog, writer Id, journal *progr
 }
 
 // The program history check syncs the vault again. Hold a new write if that sync discovered
-// anything, or if the device no longer reads this vault. A retry takes both views again.
+// anything (errProgramScheduleMoved), or if the device no longer reads this vault. A retry takes
+// both views again.
 func (self *programScheduleCatalog) admit(ctx context.Context, store *ProgramStore, vaultId Id,
 	schedule *ProgramStandingSchedule) (*programScheduleVersion, error) {
-	current := false
+	complete, current := false, false
 	err := store.record.Reader().viewSynced(ctx, vaultId, nil, func(log *recordReadLog) {
-		current = log != nil && log.complete && log.searchRevision == self.revision
+		complete = log != nil && log.complete && self.complete
+		current = complete && log.searchRevision == self.revision
 	})
 	if err != nil {
 		return nil, err
@@ -204,8 +206,11 @@ func (self *programScheduleCatalog) admit(ctx context.Context, store *ProgramSto
 	if id, err := store.readableVault(); err != nil || id != vaultId {
 		return nil, ErrProgramVaultUnavailable
 	}
-	if !current || !self.complete {
+	switch {
+	case !complete:
 		return nil, ErrProgramStandingHistoryUnproved
+	case !current:
+		return nil, errProgramScheduleMoved
 	}
 	heads, err := self.heads()
 	if err != nil {

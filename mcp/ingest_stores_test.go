@@ -17,10 +17,9 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// Records what the capture tells, and opens a transcript at the revision a test set.
+// Records what the capture tells.
 type testIngestStores struct {
 	sessions []*sidecar.HarnessStoreSession
-	revision uint64
 	noteErr  error
 }
 
@@ -28,12 +27,6 @@ type testIngestStores struct {
 func (self *testIngestStores) NoteHarnessStoreSession(session *sidecar.HarnessStoreSession) error {
 	self.sessions = append(self.sessions, session)
 	return self.noteErr
-}
-
-// See ingestStoreNetwork.
-func (self *testIngestStores) OpenHarnessTranscript(name string) (*os.File, uint64, error) {
-	file, err := os.Open(name)
-	return file, self.revision, err
 }
 
 // Each hook tells the network of its session, the transcript it names, the harness's own process and its end; a network
@@ -62,11 +55,10 @@ func TestIngestNotesASessionsOwnFiles(t *testing.T) {
 }
 
 // A transcript the person had rewritten keeps its lines and moves its bytes: the capture reads on from the line it had
-// reached, neither twice nor past one, and counts no gap, after a restart too.
+// reached, neither twice nor past one, and counts no gap, after a restart too. Nothing tells it: another network of the
+// computer may have asked for the rewrite.
 func TestIngestReadsOnAfterARewrite(t *testing.T) {
 	env := newIngestTestEnv(t)
-	stores := &testIngestStores{}
-	env.network.stores = stores
 	path := env.writeTranscript("s1", "{\"text\":\"a long value\"}\n{\"text\":\"a long value\"}\n")
 	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
 	harness.SessionStart("s1", "startup")
@@ -77,7 +69,6 @@ func TestIngestReadsOnAfterARewrite(t *testing.T) {
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		stores.revision += 1
 	}
 	captured := func(count int, firstLine uint64, lines string) {
 		t.Helper()
@@ -114,6 +105,46 @@ func TestIngestReadsOnAfterARewrite(t *testing.T) {
 	captured(4, 1, "{\"n\":9}\n")
 	if !env.hasGap(runId, sidecar.RecordCoverageGapMissedEvent) {
 		t.Error("a transcript that lost lines left no gap")
+	}
+}
+
+// A line past the cap that is still being written waits for its newline, so it is one line, and every line after it is
+// found again by its number.
+func TestIngestLongLineWaitsForItsEnd(t *testing.T) {
+	env := newIngestTestEnv(t)
+	env.server.settings.Ingest.PayloadByteCount = 1024
+	long := "{\"long\":\"" + strings.Repeat("y", 3000)
+	path := env.writeTranscript("s1", "{\"n\":1}\n"+long)
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	harness.SessionStart("s1", "startup")
+	harness.Hook(harness.Payload("s1", "Stop", nil))
+	if transcripts := env.writer.of(sidecar.RecordKindTranscript); len(transcripts) != 1 {
+		t.Fatalf("half a line was captured: %d entries", len(transcripts))
+	}
+	for _, more := range []string{"\"}\n{\"n\":3}\n", "{\"n\":4}\n"} {
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = file.WriteString(more)
+		if err := errors.Join(err, file.Close()); err != nil {
+			t.Fatal(err)
+		}
+		harness.Hook(harness.Payload("s1", "Stop", nil))
+		// the next tail finds its place by line
+		env.restartIngest()
+		harness = env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	}
+	firsts := []uint64{}
+	for _, entry := range env.writer.of(sidecar.RecordKindTranscript) {
+		body := entry.Body.(*protocol.TranscriptBody)
+		firsts = append(firsts, body.FirstLine)
+		if body.Truncated != (body.FirstLine == 2) {
+			t.Errorf("line %d is cut: %v", body.FirstLine, body.Truncated)
+		}
+	}
+	if !slices.Equal(firsts, []uint64{1, 2, 3, 4}) {
+		t.Errorf("the captured lines are %v", firsts)
 	}
 }
 

@@ -31,6 +31,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The mailbox, its outbox for signer and the outbox's store over writer's repo, whose o/ and or/ paths of effectKey
@@ -214,6 +218,46 @@ func TestMailOutboxRecordWaitsOutARoundHoldingItsEntry(t *testing.T) {
 	waiting, err := client.QueueWaiting(false)
 	if err != nil || len(waiting) != 1 || !slices.Equal(waiting[0].Paths, []string{outboxPath, outcomePath}) {
 		t.Fatalf("the waiting changes %+v: %v", waiting, err)
+	}
+}
+
+// The record approving a recipient stays with the device that wrote it while the holder is away, so its next message to
+// them asks nobody; one it never read is no record, answered without waiting for the holder (HOME-9).
+func TestMailApprovedRecipientStandsWhileTheHolderIsAway(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	ctx := context.Background()
+	writer.commit(t, "notes/seed.txt", []byte("seed"))
+	store := newMailEvsStore(writer.repo, nil, nil)
+	alias, approved, other := "sam@acme.root.example", "orders@outside.example", "other@outside.example"
+	settings := DefaultMailOutboxSettings()
+	for _, recipient := range []string{approved, other} {
+		writer.server.know(MailRecipientApprovalPath(alias, recipient))
+		record := &protocol.MailRecipientApproval{Alias: alias, Recipient: recipient}
+		content, err := proto.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if recipient == other {
+			// another device's: this one never read it
+			if _, err := store.Write(ctx, []*mailStoreWrite{{Path: MailRecipientApprovalPath(alias, recipient), Content: content}}); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := mailRecipientApprovalWrite(ctx, store, alias, recipient, content, 0, settings); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writer.holder.goAway()
+	away := mailOutboxStore(store)
+	if record, _, err := mailRecipientApprovalRead(ctx, away, alias, approved, settings); err != nil || record.GetRecipient() != approved {
+		t.Errorf("the record this device wrote, away from the holder: %+v, %v", record, err)
+	}
+	if _, _, err := mailRecipientApprovalRead(ctx, away, alias, other, settings); err == nil {
+		t.Error("a record this device never read stands away from the holder")
+	} else if _, away := EvsHolderOfflineOf(err); !away {
+		t.Errorf("a record this device never read, away from the holder: %v", err)
 	}
 }
 

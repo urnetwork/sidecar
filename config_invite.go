@@ -417,6 +417,13 @@ func RedactMemberInvite(text string) string {
 	return redacted
 }
 
+// text with every credential a person hands ur covered, auth keys and member invites alike: what ur's own log and
+// errors pass through.
+func RedactCredentials(text string) string {
+	// an auth key's pass covers a text with a # whole, so no invite's client-only part is left to the second
+	return RedactMemberInvite(RedactAuthKey(text))
+}
+
 // Refuses a request body that holds the fragment's prefix, #, written as itself, as JSON's # or as a form's
 // %23, before anything is sent, as CheckAuthKeyBody does for a bundle. Every accept body passes through here, and
 // nothing of the body is in the error.

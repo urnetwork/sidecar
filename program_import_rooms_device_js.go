@@ -6,3 +6,6 @@ package sidecar
 func programImportRoomsAround(device *Sidecar, source EnclaveProvisionSource) (EnclaveProvisionSource, error) {
 	return source, nil
 }
+
+// Nor does a message of a page's own start one.
+func newHarnessImportWakes(harness *Harness) *harnessImportWakes { return nil }

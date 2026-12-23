@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The ticks of a log its store's holder sequences (§7.9's tick row; D-TEAM-34; owner decision 816). api sees no
 // Community log, so nobody but the holder can end a recovery window there: a person who lost every device and

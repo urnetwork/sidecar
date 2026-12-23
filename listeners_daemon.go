@@ -874,20 +874,24 @@ func DaemonListenersStatusOf(status *ListenersPublishStatus) *DaemonListenersSta
 	if !status.LandedAt.IsZero() {
 		reply.LandedMs = status.LandedAt.UnixMilli()
 	}
+	// each act a person makes before the list is published
+	act := func(on string) string {
+		return heldWaitOn(&HarnessWait{Row: "K-79", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: on}, status.LandedAt)
+	}
 	switch {
 	case !status.Bound:
 		reply.Waits, reply.Fix = "its bridge, which lists this device once the network's config follower stands", "ur daemon starts it"
 	case status.Withheld == protocol.ListenersWithheld_LISTENERS_WITHHELD_DISCLOSURE && status.Network:
-		reply.Waits = "an Owner's or Admin's acknowledgment of listeners:publish for the network"
+		reply.Waits = act("an Owner's or Admin's acknowledgment of listeners:publish for the network")
 		reply.Fix = "ur disclosures ack listeners:publish --network, on an Owner's or Admin's device"
 	case status.Withheld == protocol.ListenersWithheld_LISTENERS_WITHHELD_DISCLOSURE:
-		reply.Waits = "its person's acknowledgment of listeners:publish"
+		reply.Waits = act("its person's acknowledgment of listeners:publish")
 		reply.Fix = "ur listeners, or ur disclosures ack listeners:publish, at a terminal; or the app's Listeners section"
 	case status.Withheld == protocol.ListenersWithheld_LISTENERS_WITHHELD_NETWORK_ACK:
-		reply.Waits = "an Owner's or Admin's acknowledgment of listeners:publish for the network"
+		reply.Waits = act("an Owner's or Admin's acknowledgment of listeners:publish for the network")
 		reply.Fix = "ur disclosures ack listeners:publish --network, on an Owner's or Admin's device"
 	case status.Withheld == protocol.ListenersWithheld_LISTENERS_WITHHELD_DEVICE:
-		reply.Waits = "its person's confirmation of this device's own first list"
+		reply.Waits = act("its person's confirmation of this device's own first list")
 		reply.Fix = "ur listeners at this device's terminal, or the desktop app's Listeners section"
 	case status.Withheld == protocol.ListenersWithheld_LISTENERS_WITHHELD_HIDDEN:
 		reply.Waits, reply.Fix = "nothing: its person hid this device", "ur listeners unhide device"

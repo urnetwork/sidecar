@@ -26,6 +26,24 @@ type templateMachineReport struct {
 	tests    map[string]bool
 	// The tests the runner reported once, and only as skipped.
 	skips map[string]bool
+	// A mutation tool's score, nil for any other and where it covered nothing.
+	score *ProgramTemplateMutationScore
+	// The id each test has in the CI gate's job, which reads the same reports in the repository's CI (§41.15), and the
+	// tests this one report shows both failed and passed.
+	ids   map[string]string
+	flaky map[string]bool
+}
+
+// Notes the gate's id of a test, and whether the report shows it failed and passed. Called before test adds it.
+func (self *templateMachineReport) known(name, id string, passed, skipped, flaky bool) {
+	if self.ids == nil {
+		self.ids, self.flaky = map[string]string{}, map[string]bool{}
+	}
+	self.ids[name] = id
+	if before, again := self.tests[name]; again && !skipped && !self.skips[name] && before != passed {
+		flaky = true
+	}
+	self.flaky[name] = self.flaky[name] || flaky
 }
 
 // Duplicate ids in a final suite mean the evidence includes a retry. A failed
@@ -55,8 +73,9 @@ func (self *templateMachineReport) stillSkips(base *templateMachineReport, name 
 
 // The report without the tests that are still skipped.
 func (self *templateMachineReport) withoutStillSkipped(base *templateMachineReport) *templateMachineReport {
-	return &templateMachineReport{tests: self.tests, skips: self.skips,
-		findings: slices.DeleteFunc(slices.Clone(self.findings), func(finding string) bool { return self.stillSkips(base, finding) })}
+	report := *self
+	report.findings = slices.DeleteFunc(slices.Clone(self.findings), func(finding string) bool { return self.stillSkips(base, finding) })
+	return &report
 }
 
 // The tests a Go subtest is in. Go fails each of them, and the package, for the
@@ -188,6 +207,7 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 						echoes[event.Package+"/"+above] = true
 					}
 				}
+				self.known(key, event.Package+"."+event.Test, event.Action == "pass", event.Action == "skip", false)
 				if err := self.test(key, event.Action == "pass", event.Action == "skip"); err != nil {
 					return err
 				}
@@ -225,6 +245,7 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 				return errTemplateReport
 			}
 			ran := test.Failure == nil && test.Flaky == nil && test.Rerun == nil && test.Error == nil
+			self.known(test.Class+"/"+test.Name, test.Class+"."+test.Name, ran && test.Skipped == nil, ran && test.Skipped != nil, test.Flaky != nil)
 			if err := self.test(test.Class+"/"+test.Name, ran && test.Skipped == nil, ran && test.Skipped != nil); err != nil {
 				return err
 			}
@@ -268,12 +289,19 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 
 // Missing evidence is a broken check even if the process exited successfully.
 func templateRunnerReport(reader string, data []byte, exit int) (*templateMachineReport, error) {
+	if reader == templateApiReader {
+		return templateReadApi(data, exit)
+	}
 	for _, read := range []func(string, []byte, int) ([]string, bool, error){templateLintFindings, templateToolFindings} {
 		if findings, known, err := read(reader, data, exit); known {
 			if err != nil {
 				return nil, err
 			}
-			return &templateMachineReport{findings: findings}, nil
+			report := &templateMachineReport{findings: findings}
+			if mutants, err := templateReadMutants(reader, data); err == nil {
+				report.score = templateMutantScore(mutants)
+			}
+			return report, nil
 		}
 	}
 	reader, exit = templateNextest(reader, exit)

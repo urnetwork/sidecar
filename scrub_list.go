@@ -95,6 +95,8 @@ var (
 	ErrRedactionListUnavailable = errors.New("redaction list unavailable")
 	// No entry or ask has the id given.
 	ErrRedactionUnknown = errors.New("redaction: no such entry or question")
+	// Some entry of earlier history still holds a redacted value: not read whole yet, or of a kind no replacement takes.
+	ErrRedactionHistoryLeft = errors.New("redaction: earlier history still holds a redacted value")
 	// An answer that is neither redact nor keep.
 	ErrRedactionAnswer = errors.New("redaction: an answer is redact or keep")
 )
@@ -165,6 +167,11 @@ type RedactionEntry struct {
 	Surroundings string `json:"surroundings,omitempty"`
 	// where it went as written
 	SentTo []RedactionSentTo `json:"sent_to,omitempty"`
+	// a scan of earlier history met it there as written, so a rule that redacted it at first sight redacts more than
+	// what comes
+	InHistory bool `json:"in_history,omitempty"`
+	// when a scan last met a redacted value there, until a version of this device's says so to the others
+	HistoryMs int64 `json:"history_ms,omitempty"`
 }
 
 // Whether the entry's card recommends Redact: a vendor format's, and ur's own (§37.7's choices row).
@@ -225,8 +232,8 @@ type RedactionDecided struct {
 	EntryIds []string `json:"entry_ids"`
 	// the asks the decisions closed
 	ClosedAskIds []string `json:"closed_ask_ids,omitempty"`
-	// true where a value turned to redact: earlier history that holds it as written is rewritten only once the
-	// history rewrite (§37.9, scrub-history-rewrite) is built; until then it is redacted from now on
+	// true where a value turned to redact: it is redacted from now on, and earlier history that holds it as written is
+	// rewritten behind the answer, device by device (§37.9, scrub_rewrite.go; RedactionListView.Progress)
 	HistoryRewritePending bool `json:"history_rewrite_pending,omitempty"`
 	// The affected files keep their actual names. Only the repo is shown.
 	FileRepositories []string `json:"file_repositories,omitempty"`
@@ -252,8 +259,14 @@ type RedactionPreview struct {
 	Listed RedactionState `json:"listed,omitempty"`
 	// true when every local body in the current vault could be checked
 	PlacesCounted bool `json:"places_counted"`
-	PlaceCount    int  `json:"place_count,omitempty"`
-	RunCount      int  `json:"run_count,omitempty"`
+	// the record's entries that hold it
+	PlaceCount int `json:"place_count,omitempty"`
+	// Where it stands, as the question counts it (Found): each run that holds it, however often, each of the person's
+	// memory's notes and each thread, then each entry that is of neither.
+	RunCount    int `json:"run_count,omitempty"`
+	MemoryCount int `json:"memory_count,omitempty"`
+	ThreadCount int `json:"thread_count,omitempty"`
+	OtherCount  int `json:"other_count,omitempty"`
 	// A sample of matching places, never the matched text.
 	Places []RedactionPlace `json:"places,omitempty"`
 	// Prior disclosures whose export filters include a matching entry, or whose packet names one.
@@ -275,12 +288,15 @@ type RedactionListView struct {
 	// whether some of the list holds only on this device: an epoch it has entries under is not in the shared key record
 	// yet, so no other device of the person's could match them (scrub_key.go)
 	DeviceOnly bool `json:"device_only"`
-	// Reloading a list never implies other holders have purged their copies.
+	// Whether some redacted value is not yet known gone from every device's history. Reloading a list never implies
+	// other holders have purged their copies: only their own confirmations do (Progress).
 	HistoryRewritePending bool `json:"history_rewrite_pending,omitempty"`
 	// The current detector applies even while older private history awaits a complete scan.
 	RescanPending bool `json:"rescan_pending,omitempty"`
 	// No recipients, private fields or member ids cross with this notice.
 	TeamDeliveryPending bool `json:"team_delivery_pending,omitempty"`
+	// How far the redaction of each value came, by its entry's id; none for a value no device has answered for yet.
+	Progress map[string]*RedactionProgress `json:"progress,omitempty"`
 	// The name of the agent that ran each run the questions and entries name, by the run's id: none for a run this
 	// device no longer keeps, or whose name is a value the list redacts.
 	RunNames map[string]string `json:"run_names,omitempty"`
@@ -422,6 +438,8 @@ type RedactionList struct {
 	// A successful change wakes the local monitor. No vault call under stateLock.
 	askChanged chan<- struct{}
 	asksDirty  bool
+	// how far each value's redaction came across the devices that hold its history, by entry id (scrub_confirm.go)
+	progress map[string]*RedactionProgress
 	// told of each value the person redacts, by registration; called with no lock held
 	redactedCallbacks map[int]func()
 	redactedNext      int
@@ -975,7 +993,16 @@ func (self *RedactionList) List() (*RedactionListView, error) {
 	}
 	view := &RedactionListView{RulesVersion: ScrubRulesVersion, Entries: []*RedactionEntry{}, Asks: []*RedactionAsk{},
 		DeviceOnly: (self.store == nil || self.store.DeviceOnly()) && !self.sharedWithLock(), RescanPending: self.file.RulesVersion < ScrubRulesVersion,
-		HistoryRewritePending: self.historyRedacted, TeamDeliveryPending: self.teamDeliveryPending}
+		HistoryRewritePending: self.historyPendingWithLock(), TeamDeliveryPending: self.teamDeliveryPending}
+	for id, progress := range self.progress {
+		if self.entries[id] == nil {
+			continue
+		}
+		if view.Progress == nil {
+			view.Progress = map[string]*RedactionProgress{}
+		}
+		view.Progress[id] = progress.clone()
+	}
 	for _, entry := range self.entries {
 		copied := *entry
 		copied.Fingerprint = ""

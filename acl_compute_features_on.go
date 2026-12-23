@@ -243,7 +243,11 @@ func (self *Sidecar) CheckAuthFeature(feature AuthFeature) error {
 	if err != nil {
 		return ErrSidecarActNoAuthority
 	}
-	return authFeatureRequired(state, self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented(), feature)
+	err = authFeatureRequired(state, self.authFeatureCore(), self.authFeatureSidecarId(), AuthFeaturesImplemented(), feature)
+	if err != nil {
+		self.noteHeldWait(&HarnessWait{Row: "K-52", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "an Owner or Admin to turn the feature on"})
+	}
+	return err
 }
 
 // What turning a feature on asks (§16.6's turn on row).

@@ -57,30 +57,25 @@ func computeBudgetTopupHandler(request *ComputeRequest) {
 		request.Refuse(refusal)
 		return
 	}
-	policyNamesBudgets := false
-	if !caller.Community {
-		if caller.Snapshot == nil || caller.Snapshot.Acl == nil {
-			request.Unavailable()
-			return
-		}
-		policyNamesBudgets = len(caller.Snapshot.Acl.ComputeRows().GetBudgets()) > 0
-	}
-	// as on a search, refuse an unread policy and count calls on the same lines
-	budgets := computeCountedBudgets(ledger, policyNamesBudgets)
-	ctx := request.Ctx
-	lines, err := model.ComputeDefaultBudgetLines(ledger, &model.ComputeBudgetCaller{
-		SidecarId: ask.SidecarId, AgentId: &ask.AgentId, Tagged: caller.Tagged(), PolicyNamesBudgets: policyNamesBudgets,
-	})
-	if errors.Is(err, model.ErrComputeBudgetsUnread) {
-		request.Refuse(&ComputeRefusal{Code: ComputeRefusalInsufficientQuota, Reason: "budget"})
+	if !caller.Community && (caller.Snapshot == nil || caller.Snapshot.Acl == nil) {
+		request.Unavailable()
 		return
 	}
+	// as on a search: the policy's budgets with the defaults, and every line a call counts to
+	budgets := computeCountedBudgets(ledger)
+	ctx := request.Ctx
+	env := engine.Env()
+	lines, err := (&computeCallBudgets{
+		networkId: ask.NetworkId,
+		caller:    &model.ComputeBudgetCaller{SidecarId: ask.SidecarId, AgentId: &ask.AgentId, Tagged: caller.Tagged()},
+		memberId:  ask.MemberId,
+		policy:    computePolicyBudgets(caller, engine.clock.Now()),
+	}).lines(ledger)
 	if err != nil {
 		request.Unavailable()
 		return
 	}
 	ask.Lines = lines
-	env := engine.Env()
 	if _, err := controller.ComputeRebuild(env, ctx, ledger, ask.NetworkId, budgets); err != nil {
 		request.Unavailable()
 		return

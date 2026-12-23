@@ -83,3 +83,34 @@ func TestThreadReviewSaysHowOldItsRefsAreAndWhatIsAtRisk(t *testing.T) {
 		}
 	}
 }
+
+// IMP-9. Work on a branch of the person's store says what brings the branch to their own clone, until it is closed. A
+// repository of a folder or a host has no such line, nor has a branch whose name a shell would read as more than a name.
+func TestThreadReviewGetsTheBranch(t *testing.T) {
+	now, runId, agentId := time.Unix(1_800_000_000, 0), NewId(), NewId()
+	const branch = "ur/stackpack/limits"
+	for _, one := range []struct {
+		name  string
+		what  ThreadWhat
+		where ThreadWhere
+		state ThreadState
+		want  string
+	}{
+		{"a pushed branch", ThreadWhatChildBranch, ThreadWhere{Repository: "ur://acme/api", Branch: branch}, ThreadStateOpen, "git fetch ur://acme/api refs/heads/" + branch},
+		{"its pull request", ThreadWhatPullRequest, ThreadWhere{Repository: "ur://acme/api", Branch: branch}, ThreadStateOpen, "git fetch ur://acme/api refs/heads/" + branch},
+		{"a finished one", ThreadWhatChildBranch, ThreadWhere{Repository: "ur://acme/api", Branch: branch}, ThreadStateFinished, ""},
+		{"a worktree's", ThreadWhatWorktree, ThreadWhere{Repository: "ur://acme/api", Branch: branch}, ThreadStateOpen, ""},
+		{"a folder's", ThreadWhatChildBranch, ThreadWhere{Repository: "/src/api", Branch: branch}, ThreadStateOpen, ""},
+		{"a shell's words", ThreadWhatChildBranch, ThreadWhere{Repository: "ur://acme/api", Branch: "ur/stackpack/$(id)"}, ThreadStateOpen, ""},
+	} {
+		thread := &Thread{Id: NewId(), Kind: ThreadKindWork, What: one.what, State: one.state, Title: "Import stackpack", Where: one.where,
+			Source: ThreadSource{Kind: ThreadSourceRun, RunId: &runId, AgentId: &agentId}, WaitsOn: ThreadWaitsOnPerson}
+		if !one.state.Counted() {
+			thread.Close = &ThreadClose{By: ThreadCloserEvidence, AtMillis: now.UnixMilli(), Evidence: ThreadEvidenceReachable}
+		}
+		row := threadReviewOf(&ThreadVersion{EntryId: NewId(), Thread: thread}, now, DefaultThreadSettings())
+		if row == nil || row.Fetch != one.want || slices.Contains(row.Marks(), "get the branch: "+one.want) != (one.want != "") {
+			t.Errorf("%s reads %+v", one.name, row)
+		}
+	}
+}

@@ -47,6 +47,29 @@ type ProgramTemplateCheck struct {
 	Whole    bool     `json:"whole"`
 	Seconds  int      `json:"seconds"`
 	Holds    bool     `json:"holds"`
+	// What has to run first in the same copy of the repository, in order, each command ending with 0: a session a tool
+	// opens and fills before it can report. What they print is dropped.
+	Setup [][]string `json:"setup,omitempty"`
+	// The file in that copy the command writes its report to, for a tool that prints none.
+	Report string `json:"report,omitempty"`
+}
+
+// The readers whose rows the runner starts itself, between a run's other checks: a fuzz row once for each target it
+// finds, with a budget (§41.17), and an API row once on work that removes something public (§41.18). Neither has
+// findings of its own on the repository as it stands, so an install's first run and its baseline leave them out.
+const (
+	templateFuzzReader = "fuzz"
+	templateApiReader  = "semver-checks"
+)
+
+// Whether the runner starts the row itself.
+func (self ProgramTemplateCheck) step() bool {
+	return self.Reader == templateFuzzReader || self.Reader == templateApiReader
+}
+
+// The rows every read of a tree runs, in their order.
+func templateReadChecks(checks []ProgramTemplateCheck) []ProgramTemplateCheck {
+	return slices.DeleteFunc(slices.Clone(checks), ProgramTemplateCheck.step)
 }
 
 // A file supplied by the release. The archive carries its contents separately under install/.
@@ -76,9 +99,14 @@ type ProgramTemplateSelection struct {
 	Zone          string   `json:"zone"`
 	Schedule      string   `json:"schedule"`
 	Model         string   `json:"model"`
+	CodeOwner     string   `json:"code_owner,omitempty"`
 	Files         []string `json:"files"`
 	PreviewSha256 string   `json:"preview_sha256"`
 	Update        bool     `json:"update"`
+	// The program's version that an update is measured against.
+	From *Id `json:"from,omitempty"`
+	// The schedule entry of the first run that ended without its branch, which the person installs again after.
+	After *Id `json:"after,omitempty"`
 }
 
 // Rejects archive traversal and aliases into a checkout's own control files.
@@ -140,6 +168,10 @@ func (self *Program) templateBytes(settings *ProgramSettings) ([]byte, error) {
 				return nil, ErrProgramInvalid
 			}
 		}
+		if check.Report != "" && !templatePath(check.Report) || check.step() && check.Whole ||
+			slices.ContainsFunc(check.Setup, func(command []string) bool { return len(command) == 0 || command[0] == "" }) {
+			return nil, ErrProgramInvalid
+		}
 	}
 	seen := map[string]bool{}
 	for _, file := range template.Install {
@@ -158,6 +190,9 @@ func (self *Program) templateBytes(settings *ProgramSettings) ([]byte, error) {
 			return nil, ErrProgramInvalid
 		}
 		if choice.DraftModel != "" && (template.Id != "evals" || !programTemplateDraftChoice(choice.DraftModel, DefaultProgramActionSettings())) {
+			return nil, ErrProgramInvalid
+		}
+		if choice.CodeOwner != "" && (template.Id != "ci-gate" || !templateCodeOwnerName().MatchString(choice.CodeOwner)) {
 			return nil, ErrProgramInvalid
 		}
 		if choice.ScheduleId == (Id{}) || !templatePath(choice.Repository) || template.Sha256 == "" || choice.Base == "" || !programPlainText(choice.Base, false) || choice.Model == "" || !programPlainText(choice.Model, false) ||
@@ -183,6 +218,15 @@ func (self *Program) templateBytes(settings *ProgramSettings) ([]byte, error) {
 	return raw, nil
 }
 
+// Own each command of a check's setup.
+func cloneTemplateSetup(setup [][]string) [][]string {
+	copied := slices.Clone(setup)
+	for i, command := range setup {
+		copied[i] = slices.Clone(command)
+	}
+	return copied
+}
+
 // A template's slices and selected scope belong to one program version.
 func (self *ProgramTemplate) clone() *ProgramTemplate {
 	if self == nil {
@@ -193,6 +237,7 @@ func (self *ProgramTemplate) clone() *ProgramTemplate {
 	for i, check := range self.Checks {
 		copyTemplate.Checks[i].Config = slices.Clone(check.Config)
 		copyTemplate.Checks[i].Command = slices.Clone(check.Command)
+		copyTemplate.Checks[i].Setup = cloneTemplateSetup(check.Setup)
 	}
 	copyTemplate.Evals = slices.Clone(self.Evals)
 	copyTemplate.Install = slices.Clone(self.Install)

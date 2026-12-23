@@ -155,10 +155,10 @@ func (self *InferDirectPath) authorize(ctx context.Context, call *InferCall, pla
 				0 < refusal.RetryAfter && waited+refusal.RetryAfter <= self.settings.DirectRetryAfterMaxDuration:
 				// the earlier nonce's window is still open: the broker signs again once its lookup reads unknown
 				waited += refusal.RetryAfter
-				select {
-				case <-ctx.Done():
-					return nil, nil, inferErrorOf(ctx.Err())
-				case <-self.clock.After(refusal.RetryAfter):
+				wait := &HarnessWait{Row: "K-9", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+					On: "what became of the model call whose answer was lost", Deadline: self.clock.Now().Add(refusal.RetryAfter)}
+				if err := WaitRegistered(ctx, self.clock, wait, nil, func() error { return nil }); err != nil {
+					return nil, nil, inferErrorOf(err)
 				}
 				continue
 			}

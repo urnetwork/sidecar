@@ -114,7 +114,7 @@ func TestMailBlockClaimLapsesOnlyAtHolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.decisions[key].due(now.Add(10*time.Minute - time.Millisecond)) {
+	if next.decisions[key].due(second.vault.sidecarId, now.Add(10*time.Minute-time.Millisecond)) {
 		t.Fatal("claim expired early")
 	}
 	takeover, err := next.claim(ctx, next.decisions[key], now.Add(10*time.Minute))
@@ -183,7 +183,7 @@ func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
 		t.Fatalf("retry job %v", err)
 	}
 	for _, job := range book.decisions {
-		if job.blocked() || len(job.ApprovedHash) != 32 || job.FirstAttempt != now.UnixMilli() || job.due(now) {
+		if job.blocked() || len(job.ApprovedHash) != 32 || job.FirstAttempt != now.UnixMilli() || job.due(world.client.sidecarId, now) {
 			t.Fatalf("incorrect standalone job %+v", job)
 		}
 		list.answer(200)
@@ -194,6 +194,34 @@ func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
 		if len(list.taken()) != 2 || book.decisions[job.Card.Key].State != "unsubscribed" {
 			t.Fatalf("retry %+v", book.decisions[job.Card.Key])
 		}
+	}
+}
+
+// The next job's wake-up counts from the pass's start, though the pass may take as long as a slow server does. One that
+// asked the person for her yes and ended a minute later slept a second minute on it.
+func TestMailBlockWaitTakesOffWhatThePassTook(t *testing.T) {
+	began := time.Unix(1700000000, 0)
+	for _, c := range []struct{ wait, took, want time.Duration }{
+		{0, time.Minute, 0},
+		{time.Minute, 0, time.Minute},
+		{time.Minute, 20 * time.Second, 40 * time.Second},
+		{time.Minute, time.Minute, time.Millisecond},
+		{time.Minute, time.Hour, time.Millisecond},
+	} {
+		if wait := mailBlockWait(c.wait, began, began.Add(c.took)); wait != c.want {
+			t.Errorf("a pass of %s that asked for %s waits %s, not %s", c.took, c.wait, wait, c.want)
+		}
+	}
+}
+
+// A job is due from the person's Done and no sooner, by the clock of the device that looks: a laptop an hour behind the
+// phone took it up at once, the phone took it back as the claim read as lapsed there, and each asked for a yes.
+func TestMailBlockJobIsDueFromDone(t *testing.T) {
+	done := time.Unix(1700000000, 0)
+	job := &mailBlockDecision{Card: MailBlockCard{Decision: "unsubscribe_block", Unsubscribe: "post"}, Finished: done.UnixMilli(), State: "pending"}
+	device := NewId()
+	if job.due(device, done.Add(-time.Hour)) || job.due(device, done.Add(-time.Millisecond)) || !job.due(device, done) {
+		t.Errorf("a job done at %s is due from %d", done, job.freeOn(device))
 	}
 }
 
@@ -345,8 +373,16 @@ func TestMailBlockApprovalWaitsWithoutDelayingTheBlock(t *testing.T) {
 		}
 		return book.decisions[key]
 	}
-	if job := advance(); job.State != "approval" || job.FirstAttempt != 0 || len(list.taken()) != 0 {
-		t.Fatalf("waiting %+v", job)
+	asked := advance()
+	if asked.State != "approval" || asked.FirstAttempt != 0 || len(list.taken()) != 0 {
+		t.Fatalf("waiting %+v", asked)
+	}
+	// Her yes will be to this device's request, so her other device leaves the job to it, and asks her itself only once
+	// this one has been gone for a claim's time.
+	settings, other := client.settings.Vault.blockSettings(), NewId()
+	retry, lapse := clock.Now().Add(settings.RetryInterval), clock.Now().Add(settings.ClaimTimeout)
+	if !asked.due(client.sidecarId, retry) || asked.due(other, retry) || asked.due(other, lapse.Add(-time.Millisecond)) || !asked.due(other, lapse) {
+		t.Fatalf("the job that waits for her yes is not its own device's: %+v", asked)
 	}
 	world.gate.pending = false
 	clock.now = clock.now.Add(time.Minute)
@@ -428,7 +464,7 @@ func TestMailBlockDeniedApprovalIsFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := book.decisions[key]
-	if job.State != "failed" || book.history().Entries[0].Failure != "approval" || !job.blocked() || job.FirstAttempt != 0 || job.due(now.Add(time.Hour)) || len(list.taken()) != 0 {
+	if job.State != "failed" || book.history().Entries[0].Failure != "approval" || !job.blocked() || job.FirstAttempt != 0 || job.due(client.sidecarId, now.Add(time.Hour)) || len(list.taken()) != 0 {
 		t.Fatalf("denied job %+v", job)
 	}
 }

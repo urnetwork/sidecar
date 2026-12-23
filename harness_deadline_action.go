@@ -113,11 +113,20 @@ func (self *harnessTimedAction) armWithLock(clock HarnessDeadline) {
 	}
 }
 
-// A callback for an older deadline may arrive after a later timer is armed.
+// A callback for an older deadline may arrive after a later timer is armed, and one for this deadline before the clock
+// reads it: a timer counts elapsed time, and a wall clock is set back now and then. Either way the wait starts again.
 func (self *harnessTimedAction) expire() {
 	state := &self.agent.deadline
 	state.lock.Lock()
-	if self.finished || self.due.IsZero() || self.agent.harness.clock.Now().Before(self.due) {
+	if self.finished || self.due.IsZero() {
+		state.lock.Unlock()
+		return
+	}
+	if self.agent.harness.clock.Now().Before(self.due) {
+		if self.stop != nil {
+			self.stop()
+		}
+		self.stop = ClockAfterFuncAtAsync(self.agent.harness.clock, self.due, self.expire)
 		state.lock.Unlock()
 		return
 	}
@@ -312,7 +321,8 @@ func (self *harnessParkedCalls) withdrawLater(entry *harnessParkedCall) {
 // also has its withdrawal timer, which covers rechecking keys and jobs.
 type harnessParkedDeadlineKey struct{}
 
-// Marks the wait for a stopped command to end, which begins as the run's limit is reached and has a bound of its own.
+// Marks a wait with a bound of its own that the run's limit leaves be: for a stopped command to end, which begins as the
+// limit is reached, and for a started enclave to have its import's files back.
 type harnessPastRunLimitKey struct{}
 
 // Apply the run limit to cancellable waits. A parked approval can extend
@@ -334,7 +344,7 @@ func (self *harnessAgent) waitLimit(ctx context.Context, wait *HarnessWait, inte
 	first := reading.FirstReady.IsZero() && (self.spec == nil || !self.spec.laterStep)
 	fired := make(chan struct{})
 	return fired, self.watchRunLimit(first, func() {
-		interrupt(ErrHarnessWaitDeadline)
+		interrupt(errHarnessWaitRunLimit)
 		close(fired)
 	})
 }

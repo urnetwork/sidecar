@@ -249,9 +249,55 @@ type modelEnclaveLocalSession struct {
 // This is the incarnation's route, independent of the person's automatic pin.
 func (self *modelEnclaveLocalSession) Exit() (Id, string) { return Id{}, "" }
 
+// The context key of a modelEnclaveConfigCheck.
+type modelEnclaveConfigCheckKey struct{}
+
+// The sponsor's Harness file as one check on their enclave reads it. A listing of models asks for it at every model and
+// rule, and each read walks the vault's files again.
+type modelEnclaveConfigCheck struct {
+	device    *Sidecar
+	stateLock sync.Mutex
+	read      *MemberHarnessConfigRead
+}
+
+// ctx for one bounded check, whose steps share the read that the first of them makes of the sponsor's Harness file. The
+// next check reads it again, so what the person changed holds from there.
+func (self *Sidecar) withModelEnclaveConfigCheck(ctx context.Context) context.Context {
+	return context.WithValue(ctx, modelEnclaveConfigCheckKey{}, &modelEnclaveConfigCheck{device: self})
+}
+
+// The check's read, by read where no step has made it. A failed read is no answer for the next step.
+func (self *modelEnclaveConfigCheck) config(read func() (*MemberHarnessConfigRead, error)) (*MemberHarnessConfigRead, error) {
+	kept := func() *MemberHarnessConfigRead {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.read
+	}()
+	if kept != nil {
+		return kept, nil
+	}
+	config, err := read()
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.read = config
+	return config, nil
+}
+
 // On the daemon the sponsor's authenticated Harness file is the read source.
 // The ordinary member writer continues to reject the enclave's identity.
 func (self *Sidecar) modelEnclaveConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	check, _ := ctx.Value(modelEnclaveConfigCheckKey{}).(*modelEnclaveConfigCheck)
+	if check == nil || check.device != self {
+		return self.readModelEnclaveConfig(ctx)
+	}
+	return check.config(func() (*MemberHarnessConfigRead, error) { return self.readModelEnclaveConfig(ctx) })
+}
+
+// See modelEnclaveConfig: one read from the sponsor's vault.
+func (self *Sidecar) readModelEnclaveConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
 	state, err := self.enclaveDaemonState()
 	if err != nil {
 		return nil, err

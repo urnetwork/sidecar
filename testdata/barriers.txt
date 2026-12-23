@@ -173,8 +173,13 @@ barrier cloud.enclave.admit.after cloud_enclave.go
 barrier cloud.enclave.admit.before cloud_enclave.go
 barrier cloud.enclave.delete.after cloud_enclave.go
 barrier cloud.enclave.delete.before cloud_enclave.go
+barrier cloud.enclave.retire.after cloud_enclave_restart.go
+barrier cloud.enclave.retire.before cloud_enclave_restart.go
+barrier cloud.restart.vm cloud_wizard.go
 barrier cloud.stack.write.after cloud_stack.go
 barrier cloud.stack.write.before cloud_stack.go
+barrier cloud.update.disk cloud_enclave_update.go
+barrier cloud.update.vm cloud_wizard.go
 barrier compute.abuse_hold.fill.after computeservice/abuse_hold.go
 barrier compute.abuse_hold.fill.before computeservice/abuse_hold.go
 barrier compute.catalog.publish.after computeservice/broker_catalog.go
@@ -856,6 +861,10 @@ barrier mail.send.watch.after mail_send_result.go
 barrier mail.send.watch.before mail_send_result.go
 barrier mail.spam.teach.after mail_spam.go
 barrier mail.spam.teach.before mail_spam.go
+barrier mail.spam_report.network.after mail_spam_report.go
+barrier mail.spam_report.network.before mail_spam_report.go
+barrier mail.spam_report.provider.after mail_spam_report.go
+barrier mail.spam_report.provider.before mail_spam_report.go
 barrier mail.unsubscribe.effect.after mail_unsubscribe.go
 barrier mail.unsubscribe.effect.before mail_unsubscribe.go
 barrier mail.unsubscribe.gate.after mail_unsubscribe.go
@@ -1147,6 +1156,8 @@ barrier smtpedge.halt_apply.after smtpedgeservice/halt.go
 barrier smtpedge.halt_apply.before smtpedgeservice/halt.go
 barrier smtpedge.join.after smtpedgeservice/attribution.go
 barrier smtpedge.join.before smtpedgeservice/attribution.go
+barrier smtpedge.join_signed.after smtpedgeservice/attribution.go
+barrier smtpedge.join_signed.before smtpedgeservice/attribution.go
 barrier smtpedge.probe.after smtpedgeservice/service.go
 barrier smtpedge.probe.before smtpedgeservice/service.go
 barrier smtpedge.report_accept.after smtpedgeservice/report_intake.go

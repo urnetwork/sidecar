@@ -1,12 +1,12 @@
 //go:build !ios_extension && !sidecar_http
 
-// A template's reads and writes of the member's own EVS repositories (DESIGN-COMPUTE §41.6, §41.23). A repository is
-// named by its id. Each is one scratch git repository of this process, its history fetched from where the last read
-// stopped and its blobs left on evs until one is asked for:
+// A template's reads and writes of the member's repositories (DESIGN-COMPUTE §41.6, §41.29), on evs or on a git host
+// (program_template_native_place.go). Each is one scratch git repository of this process, its history fetched from where
+// the last read stopped and its blobs left where they are until one is asked for:
 //
-//	read      the tip of main, or an approved commit that main's history still holds
+//	read      the tip of the default branch, or an approved commit that its history still holds
 //	texts     a file's bytes are fetched only where the caller names it
-//	publish   one commit whose tree is the base's with the named files written over it, on a branch under the
+//	publish   on evs alone, one commit whose tree is the base's with the named files written over it, on a branch under the
 //	          template's own prefix; never main, and never moved except forward
 //
 // Nothing here runs, checks out or executes anything of the repository's, and what a run commits is marked tainted,
@@ -100,7 +100,8 @@ func (self *programTemplateTree) names() []string {
 
 // What a program's own branch gets: the base's tree with files written over it.
 type programTemplatePublish struct {
-	Repository Id
+	// On evs.
+	Place programTemplatePlace
 	// Under the template's prefix, ur/<template>/.
 	Branch string
 	Base   string
@@ -114,18 +115,21 @@ type programTemplateRepositories struct {
 	// The enrolled member's client now, nil where there is none.
 	evs      func() *EvsClient
 	settings *ProgramSettings
+	// Where a hosted repository's unanswered branches are kept, sealed. nil keeps none.
+	kept func() (SidecarStore, error)
 
 	stateLock sync.Mutex
 	closed    bool
-	opened    map[Id]*programTemplateRepository
+	opened    map[programTemplatePlaceKey]*programTemplateRepository
 }
 
 // One scratch repository. Its lock covers a whole read or write, which git's own state needs.
 type programTemplateRepository struct {
 	settings *ProgramSettings
-	repoId   Id
 
 	stateLock sync.Mutex
+	place     programTemplatePlace
+	kept      SidecarStore
 	dir       string
 	client    *EvsClient
 	closeFs   func() error
@@ -136,7 +140,7 @@ type programTemplateRepository struct {
 
 // A reader over the client the function answers at each use.
 func newProgramTemplateRepositories(evs func() *EvsClient, settings *ProgramSettings) *programTemplateRepositories {
-	return &programTemplateRepositories{evs: evs, settings: settings, opened: map[Id]*programTemplateRepository{}}
+	return &programTemplateRepositories{evs: evs, settings: settings, opened: map[programTemplatePlaceKey]*programTemplateRepository{}}
 }
 
 // Removes every scratch repository. A read in progress ends first.
@@ -144,7 +148,7 @@ func (self *programTemplateRepositories) Close() error {
 	self.stateLock.Lock()
 	self.closed = true
 	opened := self.opened
-	self.opened = map[Id]*programTemplateRepository{}
+	self.opened = map[programTemplatePlaceKey]*programTemplateRepository{}
 	self.stateLock.Unlock()
 	var err error
 	for _, repository := range opened {
@@ -156,9 +160,9 @@ func (self *programTemplateRepositories) Close() error {
 }
 
 // The repository's scratch, with its lock held until release. A client of another enrollment starts a new one.
-func (self *programTemplateRepositories) open(ctx context.Context, repoId Id) (*programTemplateRepository, func(), error) {
+func (self *programTemplateRepositories) open(ctx context.Context, place programTemplatePlace) (*programTemplateRepository, func(), error) {
 	client := self.evs()
-	if client == nil {
+	if client == nil && place.host == nil {
 		return nil, nil, templateRefusal(nil, "This device is not connected to its repositories.")
 	}
 	self.stateLock.Lock()
@@ -166,14 +170,16 @@ func (self *programTemplateRepositories) open(ctx context.Context, repoId Id) (*
 		self.stateLock.Unlock()
 		return nil, nil, ErrProgramTemplateUnavailable
 	}
-	repository := self.opened[repoId]
+	repository := self.opened[place.key()]
 	if repository == nil {
-		repository = &programTemplateRepository{settings: self.settings, repoId: repoId}
-		self.opened[repoId] = repository
+		repository = &programTemplateRepository{settings: self.settings}
+		self.opened[place.key()] = repository
 	}
 	self.stateLock.Unlock()
 	repository.stateLock.Lock()
 	release := repository.stateLock.Unlock
+	// a hosted one is read as its connection stands now
+	repository.place = place
 	if repository.git != nil && repository.client != client {
 		if err := repository.drop(); err != nil {
 			release()
@@ -181,6 +187,14 @@ func (self *programTemplateRepositories) open(ctx context.Context, repoId Id) (*
 		}
 	}
 	if repository.git == nil {
+		if place.host != nil && self.kept != nil {
+			kept, err := self.kept()
+			if err != nil {
+				release()
+				return nil, nil, err
+			}
+			repository.kept = kept
+		}
 		if err := repository.init(ctx, client); err != nil {
 			release()
 			return nil, nil, err
@@ -209,7 +223,19 @@ func (self *programTemplateRepository) init(ctx context.Context, client *EvsClie
 		return errors.Join(err, os.RemoveAll(dir))
 	}
 	self.dir, self.closeFs, self.client = dir, closeFs, client
-	url := (&GitRemoteUrl{Network: client.args.NetworkId.String(), RepoId: self.repoId}).String()
+	if self.place.host != nil {
+		repository, err := InitGitRepository(ctx, &GitInitArgs{FileSystem: fileSystem, Branch: string(EvsMainRefName)})
+		if err != nil {
+			return errors.Join(err, self.drop())
+		}
+		repository.objects.promisor = &programTemplateHostPromisor{repository: self}
+		self.git = repository
+		if err := self.restoreKept(); err != nil {
+			return errors.Join(err, self.drop())
+		}
+		return nil
+	}
+	url := (&GitRemoteUrl{Network: client.args.NetworkId.String(), RepoId: self.place.repoId}).String()
 	repository, err := InitGitRepository(ctx, &GitInitArgs{FileSystem: fileSystem, Remote: url, Branch: string(EvsMainRefName)})
 	if err == nil {
 		repository.state.Lazy = true
@@ -234,8 +260,28 @@ func (self *programTemplateRepository) drop() error {
 	if self.dir != "" {
 		err = errors.Join(err, os.RemoveAll(self.dir))
 	}
-	self.git, self.client, self.closeFs, self.dir, self.trees = nil, nil, nil, "", nil
+	self.git, self.client, self.kept, self.closeFs, self.dir, self.trees = nil, nil, nil, nil, "", nil
 	return err
+}
+
+// The default branch's tip now, nil for a repository without a commit. The caller holds the lock.
+func (self *programTemplateRepository) tip(ctx context.Context) (*EvsGitOid, error) {
+	if self.place.host == nil {
+		return self.fetch(ctx, string(EvsMainRefName))
+	}
+	tip, err := self.place.host.tip(ctx)
+	if err != nil || tip == nil {
+		return nil, err
+	}
+	return tip, self.fetchHosted(ctx, []EvsGitOid{*tip}, false, 1)
+}
+
+// Whether the default branch, whose tip was just read, holds the commit. The caller holds the lock.
+func (self *programTemplateRepository) published(ctx context.Context, tip, commit EvsGitOid) (bool, error) {
+	if self.place.host == nil || tip == commit {
+		return self.holds(ctx, tip, commit)
+	}
+	return self.place.host.published(ctx, commit)
 }
 
 // The branch's tip as evs holds it now, nil for none. The caller holds the lock.
@@ -331,14 +377,14 @@ func (self *programTemplateRepository) read(ctx context.Context, commit EvsGitOi
 	return tree, nil
 }
 
-// The files at an approved commit, which main must still hold, or at main's tip where at is "".
-func (self *programTemplateRepositories) tree(ctx context.Context, repoId Id, at string) (*programTemplateTree, error) {
-	repository, release, err := self.open(ctx, repoId)
+// The files at an approved commit, which the default branch must still hold, or at its tip where at is "".
+func (self *programTemplateRepositories) tree(ctx context.Context, place programTemplatePlace, at string) (*programTemplateTree, error) {
+	repository, release, err := self.open(ctx, place)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	tip, err := repository.fetch(ctx, string(EvsMainRefName))
+	tip, err := repository.tip(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +396,7 @@ func (self *programTemplateRepositories) tree(ctx context.Context, repoId Id, at
 		if commit, err = evsGitOidDecodeHex([]byte(at)); err != nil {
 			return nil, err
 		}
-		held, err := repository.holds(ctx, *tip, commit)
+		held, err := repository.published(ctx, *tip, commit)
 		if err != nil {
 			return nil, err
 		}
@@ -362,8 +408,8 @@ func (self *programTemplateRepositories) tree(ctx context.Context, repoId Id, at
 }
 
 // The bytes of the named files of a tree, together within the settings' bound.
-func (self *programTemplateRepositories) texts(ctx context.Context, repoId Id, tree *programTemplateTree, names []string) (map[string]string, error) {
-	repository, release, err := self.open(ctx, repoId)
+func (self *programTemplateRepositories) texts(ctx context.Context, place programTemplatePlace, tree *programTemplateTree, names []string) (map[string]string, error) {
+	repository, release, err := self.open(ctx, place)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +422,16 @@ func (self *programTemplateRepositories) texts(ctx context.Context, repoId Id, t
 		}
 		oids = append(oids, entry.Oid)
 	}
-	if err := repository.git.objects.FetchPromised(ctx, oids); err != nil {
+	if place.host != nil {
+		err = repository.fetchHosted(ctx, oids, true, 1)
+	} else {
+		err = repository.git.objects.FetchPromised(ctx, oids)
+	}
+	var refusal *programTemplateRefusal
+	if errors.As(err, &refusal) {
+		return nil, err
+	}
+	if err != nil {
 		return nil, templatePassing(err, "The repository's files could not be read.")
 	}
 	texts := map[string]string{}
@@ -397,22 +452,31 @@ func (self *programTemplateRepositories) texts(ctx context.Context, repoId Id, t
 }
 
 // One object of the repository by its id, for a caller that holds the bytes to it.
-func (self *programTemplateRepositories) object(ctx context.Context, repoId Id, oid string) (string, []byte, error) {
+func (self *programTemplateRepositories) object(ctx context.Context, place programTemplatePlace, oid string) (string, []byte, error) {
 	id, err := evsGitOidDecodeHex([]byte(oid))
 	if err != nil {
 		return "", nil, err
 	}
-	repository, release, err := self.open(ctx, repoId)
+	repository, release, err := self.open(ctx, place)
 	if err != nil {
 		return "", nil, err
 	}
 	defer release()
+	if place.host != nil {
+		// a run reads its history commit by commit, so one request brings the next ones too
+		if err := repository.fetchHosted(ctx, []EvsGitOid{id}, false, self.settings.TemplateFetchCommitCount); err != nil {
+			return "", nil, err
+		}
+	}
 	return repository.git.objects.ReadGitObject(ctx, id)
 }
 
 // A branch's tip and its commit, nil where evs holds no such branch.
-func (self *programTemplateRepositories) branch(ctx context.Context, repoId Id, name string) (*GitCommitView, error) {
-	repository, release, err := self.open(ctx, repoId)
+func (self *programTemplateRepositories) branch(ctx context.Context, place programTemplatePlace, name string) (*GitCommitView, error) {
+	if place.host != nil {
+		return nil, ErrProgramTemplateUnavailable
+	}
+	repository, release, err := self.open(ctx, place)
 	if err != nil {
 		return nil, err
 	}
@@ -443,10 +507,10 @@ func templateBranchOf(template, name string) bool {
 // commit has the old tip and the base as parents, and the base's tree with the files over it, so nothing a former
 // install left stays in the files. The same publication again changes nothing and answers the standing commit.
 func (self *programTemplateRepositories) publish(ctx context.Context, args *programTemplatePublish) (EvsGitOid, error) {
-	if !templateOwnBranch(args.Branch) || args.Message == "" || !templateGuestPaths(args.Files) {
+	if args.Place.host != nil || !templateOwnBranch(args.Branch) || args.Message == "" || !templateGuestPaths(args.Files) {
 		return EvsGitOid{}, ErrProgramInvalid
 	}
-	repository, release, err := self.open(ctx, args.Repository)
+	repository, release, err := self.open(ctx, args.Place)
 	if err != nil {
 		return EvsGitOid{}, err
 	}

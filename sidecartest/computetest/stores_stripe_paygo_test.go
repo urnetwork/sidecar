@@ -182,14 +182,15 @@ func TestFakeStripePaygoBillsATeamsSeatsWithItsBlocks(t *testing.T) {
 	settings := DefaultFakeStripePaygoSettings()
 	lines := testPaygoLines(t, renew(9, "first"))
 	connect.AssertEqual(t, lines[settings.TeamBasePriceId], [2]int64{1, 1000})
-	connect.AssertEqual(t, lines[settings.TeamSeatPriceId], [2]int64{5, 2000})
+	// three seats are the base's own, so two are bought
+	connect.AssertEqual(t, lines[settings.TeamSeatPriceId], [2]int64{2, 2000})
 	connect.AssertEqual(t, lines[settings.TeamPriceId], [2]int64{9, 4500})
 	if err := account.SetSeats(6); err != nil {
 		t.Fatal(err)
 	}
 	next := renew(3, "second")
 	lines = testPaygoLines(t, next)
-	connect.AssertEqual(t, lines[settings.TeamSeatPriceId], [2]int64{6, 3000})
+	connect.AssertEqual(t, lines[settings.TeamSeatPriceId], [2]int64{3, 3000})
 	connect.AssertEqual(t, lines[settings.TeamPriceId], [2]int64{3, 1500})
 	connect.AssertEqual(t, next["amount_paid"], any(float64(5500)))
 	connect.AssertEqual(t, next["parent"].(map[string]any)["subscription_details"].(map[string]any)["metadata"].(map[string]any)["network_id"], any("team-net"))

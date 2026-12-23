@@ -14,80 +14,13 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
-
-// A SKU's row: its name and category, the regions it sells in, and one flat price for a usage unit.
-type testCloudGcpSku struct {
-	id          string
-	description string
-	family      string
-	usage       string
-	unit        string
-	currency    string
-	regions     []string
-	units       int64
-	nanos       int64
-	// a second tier's start, 0 for none
-	tier int64
-	// a version that begins later at a price of its own, "" for none
-	later string
-}
-
-// The row as services.skus.list writes it.
-func (self testCloudGcpSku) row() string {
-	price := func(units int64, nanos int64) string {
-		return fmt.Sprintf(`"unitPrice":{"currencyCode":%q,"units":"%d","nanos":%d}`, self.currency, units, nanos)
-	}
-	version := func(effective string, units int64, nanos int64) string {
-		tiers := `{"startUsageAmount":0,` + price(units, nanos) + `}`
-		if self.tier != 0 {
-			tiers += fmt.Sprintf(`,{"startUsageAmount":%d,`, self.tier) + price(units, nanos/2) + `}`
-		}
-		return fmt.Sprintf(`{"effectiveTime":%q,"currencyConversionRate":1,"pricingExpression":{"usageUnit":%q,"displayQuantity":1,"tieredRates":[%s]}}`,
-			effective, self.unit, tiers)
-	}
-	versions := version("2026-01-01T00:00:00Z", self.units, self.nanos)
-	if self.later != "" {
-		versions += "," + version(self.later, self.units+7, self.nanos)
-	}
-	return fmt.Sprintf(`{"name":"services/6F81-5844-456A/skus/%s","skuId":%q,"description":%q,`+
-		`"category":{"serviceDisplayName":"Compute Engine","resourceFamily":%q,"resourceGroup":"any","usageType":%q},`+
-		`"serviceRegions":["%s"],"pricingInfo":[%s]}`,
-		self.id, self.id, self.description, self.family, self.usage, strings.Join(self.regions, `","`), versions)
-}
 
 // The catalog of an n2d machine and its disk in the world's region: a vCPU at 0.02, a GiB of memory at 0.003, the
 // confidential fees 0.004 and 0.0005 an hour, and a GiB of disk 0.146 a month, 0.0002 an hour.
-func testCloudGcpSkus() []testCloudGcpSku {
-	regions := []string{testCloudGcpRegion, "us-east1"}
-	sku := func(id string, description string, family string, unit string, nanos int64) testCloudGcpSku {
-		return testCloudGcpSku{id: id, description: description, family: family, usage: "OnDemand", unit: unit, currency: "USD", regions: regions, nanos: nanos}
-	}
-	return []testCloudGcpSku{
-		sku("CORE", "N2D AMD Instance Core running in Americas", "Compute", "h", 20_000_000),
-		sku("RAM", "N2D AMD Instance Ram running in Americas", "Compute", "GiBy.h", 3_000_000),
-		sku("SNP-CORE", "Confidential Computing SEV-SNP N2D AMD Instance Core running in Americas", "Compute", "h", 4_000_000),
-		sku("SNP-RAM", "Confidential Computing SEV-SNP N2D AMD Instance Ram running in Americas", "Compute", "GiBy.h", 500_000),
-		sku("DISK", "Balanced PD Capacity", "Storage", "GiBy.mo", 146_000_000),
-	}
-}
-
-// Pages of two rows each.
-func testCloudGcpPages(skus []testCloudGcpSku) []string {
-	pages := []string{}
-	chunks := slices.Collect(slices.Chunk(skus, 2))
-	for i, chunk := range chunks {
-		rows := []string{}
-		for _, sku := range chunk {
-			rows = append(rows, sku.row())
-		}
-		page := `{"skus":[` + strings.Join(rows, ",") + `]`
-		if i+1 < len(chunks) {
-			page += fmt.Sprintf(`,"nextPageToken":"page-%d"`, i+1)
-		}
-		pages = append(pages, page+"}")
-	}
-	return pages
+func testCloudGcpSkus() []sidecartest.FakeGcpSku {
+	return sidecartest.FakeGcpEnclaveSkus("n2d", testCloudGcpRegion, "us-east1")
 }
 
 // The whole reads of a catalog of three pages the fake was asked for.
@@ -107,7 +40,7 @@ func testCloudGcpCatalogReads(world *testCloudGcpWorld) int {
 func TestCloudGcpPlanPrice(t *testing.T) {
 	world := newTestCloudGcpWorld(t)
 	device := world.adapterDevice(t, nil)
-	world.fake.SetCatalogPages(testCloudGcpPages(testCloudGcpSkus()))
+	world.fake.SetCatalogPages(sidecartest.FakeGcpCatalogPages(testCloudGcpSkus()))
 	if plan := device.plan(t, sidecar.CloudKindIndexer, "cpu-2"); plan.Price != nil || len(world.fake.Calls()) != 0 {
 		t.Fatalf("with no sign-in: %+v, %d calls", plan.Price, len(world.fake.Calls()))
 	}
@@ -132,7 +65,7 @@ func TestCloudGcpPlanPrice(t *testing.T) {
 		t.Fatalf("%d reads of the catalog", reads)
 	}
 	machine, disk, confidential, ok := sidecar.CloudGcpConnectedPriceForTest(device.adapter, testCloudGcpProject, testCloudGcpRegion)
-	if !ok || machine != "CORE+RAM" || disk != "DISK" || confidential != "SNP-CORE+SNP-RAM" {
+	if !ok || machine != "N2D-CORE+N2D-RAM" || disk != "DISK" || confidential != "N2D-FEE-CORE+N2D-FEE-RAM" {
 		t.Fatalf("the connected rate's SKUs: %q, %q, %q, %t", machine, disk, confidential, ok)
 	}
 	if _, _, _, ok := sidecar.CloudGcpConnectedPriceForTest(device.adapter, "another-project", testCloudGcpRegion); ok {
@@ -159,41 +92,47 @@ func TestCloudGcpPlanPrice(t *testing.T) {
 func TestCloudGcpPriceNeedsEachSku(t *testing.T) {
 	for _, change := range []struct {
 		name   string
-		edit   func(skus []testCloudGcpSku) []testCloudGcpSku
+		edit   func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku
 		priced bool
 	}{
-		{name: "every SKU", priced: true, edit: func(skus []testCloudGcpSku) []testCloudGcpSku { return skus }},
-		{name: "a later price announced", priced: true, edit: func(skus []testCloudGcpSku) []testCloudGcpSku {
-			skus[0].later = "2099-01-01T00:00:00Z"
+		{name: "every SKU", priced: true, edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku { return skus }},
+		{name: "a later price announced", priced: true, edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku {
+			skus[0].Later = "2099-01-01T00:00:00Z"
 			return skus
 		}},
-		{name: "SKUs of other machines and disks beside them", priced: true, edit: func(skus []testCloudGcpSku) []testCloudGcpSku {
+		{name: "SKUs of other machines and disks beside them", priced: true, edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku {
 			for i, description := range []string{"N2D AMD Custom Instance Core running in Americas", "Spot Preemptible N2D AMD Instance Core running in Americas", "Regional Balanced PD Capacity"} {
 				other := skus[0]
-				other.id, other.description = fmt.Sprintf("OTHER-%d", i), description
+				other.Id, other.Description = fmt.Sprintf("OTHER-%d", i), description
 				skus = append(skus, other)
 			}
 			return skus
 		}},
-		{name: "no vCPU", edit: func(skus []testCloudGcpSku) []testCloudGcpSku { return skus[1:] }},
-		{name: "no confidential memory fee", edit: func(skus []testCloudGcpSku) []testCloudGcpSku { return slices.Delete(skus, 3, 4) }},
-		{name: "no disk", edit: func(skus []testCloudGcpSku) []testCloudGcpSku { return skus[:4] }},
-		{name: "two SKUs for one resource", edit: func(skus []testCloudGcpSku) []testCloudGcpSku {
+		{name: "no vCPU", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku { return skus[1:] }},
+		{name: "no confidential memory fee", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku { return slices.Delete(skus, 3, 4) }},
+		{name: "no disk", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku { return skus[:4] }},
+		{name: "two SKUs for one resource", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku {
 			second := skus[4]
-			second.id = "DISK-2"
+			second.Id = "DISK-2"
 			return append(skus, second)
 		}},
-		{name: "a commitment's price", edit: func(skus []testCloudGcpSku) []testCloudGcpSku { skus[0].usage = "Commit1Yr"; return skus }},
-		{name: "another unit", edit: func(skus []testCloudGcpSku) []testCloudGcpSku { skus[4].unit = "GiBy.h"; return skus }},
-		{name: "another currency", edit: func(skus []testCloudGcpSku) []testCloudGcpSku { skus[1].currency = "EUR"; return skus }},
-		{name: "another region", edit: func(skus []testCloudGcpSku) []testCloudGcpSku { skus[2].regions = []string{"us-east1"}; return skus }},
-		{name: "two tiers", edit: func(skus []testCloudGcpSku) []testCloudGcpSku { skus[4].tier = 100; return skus }},
-		{name: "a free resource", edit: func(skus []testCloudGcpSku) []testCloudGcpSku { skus[3].nanos = 0; return skus }},
-		{name: "a price past an int64", edit: func(skus []testCloudGcpSku) []testCloudGcpSku { skus[0].units = 9_000_000_000; return skus }},
+		{name: "a commitment's price", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku { skus[0].Usage = "Commit1Yr"; return skus }},
+		{name: "another unit", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku { skus[4].Unit = "GiBy.h"; return skus }},
+		{name: "another currency", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku { skus[1].Currency = "EUR"; return skus }},
+		{name: "another region", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku {
+			skus[2].Regions = []string{"us-east1"}
+			return skus
+		}},
+		{name: "two tiers", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku { skus[4].Tier = 100; return skus }},
+		{name: "a free resource", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku { skus[3].Nanos = 0; return skus }},
+		{name: "a price past an int64", edit: func(skus []sidecartest.FakeGcpSku) []sidecartest.FakeGcpSku {
+			skus[0].Units = 9_000_000_000
+			return skus
+		}},
 	} {
 		world := newTestCloudGcpWorld(t)
 		device := world.adapterDevice(t, nil)
-		world.fake.SetCatalogPages(testCloudGcpPages(change.edit(testCloudGcpSkus())))
+		world.fake.SetCatalogPages(sidecartest.FakeGcpCatalogPages(change.edit(testCloudGcpSkus())))
 		device.signIn(t, sidecar.Id{})
 		plan := device.plan(t, sidecar.CloudKindAgentsEnclave, "cpu-2")
 		if (plan.Price != nil) != change.priced {
@@ -210,7 +149,7 @@ func TestCloudGcpPriceNeedsEachSku(t *testing.T) {
 func TestCloudGcpPriceAfterAFailedRead(t *testing.T) {
 	world := newTestCloudGcpWorld(t)
 	device := world.adapterDevice(t, nil)
-	pages := testCloudGcpPages(testCloudGcpSkus())
+	pages := sidecartest.FakeGcpCatalogPages(testCloudGcpSkus())
 	world.fake.SetCatalogPages(pages[:2])
 	device.signIn(t, sidecar.Id{})
 	for range 2 {
@@ -225,5 +164,30 @@ func TestCloudGcpPriceAfterAFailedRead(t *testing.T) {
 	world.clock.Advance(2 * time.Minute)
 	if plan := device.plan(t, sidecar.CloudKindIndexer, "cpu-2"); plan.Price == nil {
 		t.Fatal("no price once the catalog answers")
+	}
+}
+
+// A catalog read for one project prices no plan of a person signed in to another, neither while theirs cannot be read nor
+// before it is asked for again.
+func TestCloudGcpPriceIsItsProjects(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	pages := sidecartest.FakeGcpCatalogPages(testCloudGcpSkus())
+	world.fake.SetCatalogPages(pages)
+	device.signIn(t, sidecar.Id{})
+	if plan := device.plan(t, sidecar.CloudKindIndexer, "cpu-2"); plan.Price == nil {
+		t.Fatal("no price from the project's own catalog")
+	}
+	sidecar.CloudGcpCatalogOfProjectForTest(device.adapter, "another-project")
+	world.fake.SetCatalogPages(pages[:2])
+	for range 2 {
+		if plan := device.plan(t, sidecar.CloudKindIndexer, "cpu-2"); plan.Price != nil {
+			t.Fatalf("another project's catalog priced the plan: %+v", plan.Price)
+		}
+	}
+	world.fake.SetCatalogPages(pages)
+	world.clock.Advance(2 * time.Minute)
+	if plan := device.plan(t, sidecar.CloudKindIndexer, "cpu-2"); plan.Price == nil {
+		t.Fatal("no price once the project's catalog answers")
 	}
 }

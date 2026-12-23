@@ -276,6 +276,10 @@ type ConfigClientArgs struct {
 	// whether the keychain holds a generation of the config repo the genesis names, and handed each state of the
 	// rows-only pass while it does not. Nil runs the full pass alone, as a device whose keys are held does.
 	Joiner GkmConfigJoiner
+	// The key of a generation of the config repo as this device's keychain holds it, nil for one it lacks, never waiting
+	// on a key client: what judges the approval of each sealed bridge rule where its entry lands (DESIGN-DETAILS
+	// 12.2.3), and again once a key it lacked arrives. Nil judges none, and a rule a person approved then stays pending.
+	HeldRepoKey func(repoId Id, generation uint64) *EvsRepoKey
 	// Raises head_alarm. Nil drops it.
 	Emit SidecarEventFunction
 	// HeadStopState.ReportFork, which stops sealing in shared groups (§6.4). Nil for none.
@@ -463,6 +467,11 @@ func NewConfigClient(ctx context.Context, args *ConfigClientArgs) (*ConfigClient
 			}
 			return nil
 		}, api)
+		self.logSettings = &copied
+	}
+	if args.HeldRepoKey != nil && self.logSettings.BridgeBodyJudge == nil {
+		copied := *self.logSettings
+		copied.BridgeBodyJudge = &BridgeBodyJudge{RepoKeyAt: self.heldConfigKey}
 		self.logSettings = &copied
 	}
 	if err := self.restoreFromStore(); err != nil {
@@ -831,6 +840,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		if !more {
 			self.checkWithheld(last)
 			self.cover(last)
+			self.rejudgeBridgeBodies()
 			return nil
 		}
 	}
@@ -933,6 +943,36 @@ func (self *ConfigClient) configRepoId() (Id, bool) {
 	}
 	configRepoId, err := IdFromBytes(genesis.GetConfigRepoId())
 	return configRepoId, err == nil
+}
+
+// The config repo's key of generation as the keychain holds it (HeldRepoKey).
+func (self *ConfigClient) heldConfigKey(generation uint64) *EvsRepoKey {
+	configRepoId, ok := self.configRepoId()
+	if !ok {
+		return nil
+	}
+	return self.args.HeldRepoKey(configRepoId, generation)
+}
+
+// Judges again each bridge rule whose body this device could not open where its entry landed, with the keys it holds
+// now, under followLock. While one still waits, the keychain's next generation of the config repo is armed for the
+// follower's next wait, before the look, so a key taken meanwhile wakes it.
+func (self *ConfigClient) rejudgeBridgeBodies() {
+	log := self.configLog.Load()
+	if self.args.HeldRepoKey == nil || log == nil || !log.State().Bridge().unopened() {
+		return
+	}
+	if configRepoId, ok := self.configRepoId(); ok && self.args.Joiner != nil {
+		_, taken := self.args.Joiner.RepoKeyHeld(configRepoId)
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.configKeyWait = taken
+		}()
+	}
+	if _, err := log.RejudgeBridgeBodies(); err != nil {
+		self.log.Warningf("[config]%s a bridge rule that waited for its key was not judged again: %v", self.args.NetworkId, err)
+	}
 }
 
 // Whether the keychain holds a generation of the config repo; while it does not, the channel that closes once it takes

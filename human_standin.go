@@ -137,7 +137,7 @@ func CheckHumanInput(tool string, arguments []byte) error {
 					fieldAllowed := allowed
 					if depth == 0 {
 						switch tool {
-						case "bash", "enclave_exec":
+						case "bash", "enclave_exec", "ssh_exec":
 							fieldAllowed = key == "command"
 						case "service_call":
 							fieldAllowed = key == "body"

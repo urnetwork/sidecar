@@ -11,13 +11,15 @@ import (
 )
 
 // QD-1767's loss: the repos whose only copy this device holds. A store here holds every repo of the network but its own
-// bookkeeping. A hosted network's device holds none, save what an earlier store here has not moved out: a repo the
+// bookkeeping and a vault it holds nothing of. A hosted network's device holds none, save what an earlier store here has not moved out: a repo the
 // destination verified is safe, one skipped is not until a later move takes it, and another device's store is not ours.
 func TestLogoutReviewNamesTheOnlyCopies(t *testing.T) {
 	thisId, otherId := testConfigId("logout review device"), testConfigId("logout review peer")
 	notes, photos, bot := testConfigId("logout review notes"), testConfigId("logout review photos"), testConfigId("logout review bot")
+	unused, passwords := testConfigId("logout review unused vault"), testConfigId("logout review vault")
 	kinds := map[Id]protocol.RepoKind{
 		notes: protocol.RepoKind_REPO_KIND_GENERAL, photos: protocol.RepoKind_REPO_KIND_GENERAL, bot: protocol.RepoKind_REPO_KIND_AGENT,
+		unused: protocol.RepoKind_REPO_KIND_VAULT, passwords: protocol.RepoKind_REPO_KIND_VAULT,
 		testConfigId("logout review config"):    protocol.RepoKind_REPO_KIND_CONFIG,
 		testConfigId("logout review directory"): protocol.RepoKind_REPO_KIND_DIRECTORY,
 		testConfigId("logout review listeners"): protocol.RepoKind_REPO_KIND_LISTENERS,
@@ -36,7 +38,9 @@ func TestLogoutReviewNamesTheOnlyCopies(t *testing.T) {
 		want       []Id
 	}{
 		{name: "a hosted network"},
-		{name: "the store is here", held: true, want: []Id{notes, photos, bot}},
+		{name: "the store is here", held: true, want: []Id{notes, photos, bot, passwords}},
+		{name: "an earlier store has not moved a vault out", held: true, want: []Id{notes, photos, bot, passwords, unused}, migrations: []*SidecarMigration{
+			move(StorageModeIsland, &thisId, map[Id]SidecarMigrationStep{unused: SidecarMigrationStepSkipped})}},
 		{name: "an island waits to move", want: []Id{notes, photos}, migrations: []*SidecarMigration{nil,
 			move(StorageModeIsland, &thisId, map[Id]SidecarMigrationStep{notes: SidecarMigrationStepNone, photos: SidecarMigrationStepCopied})}},
 		{name: "the destination verified one", want: []Id{photos}, migrations: []*SidecarMigration{
@@ -49,7 +53,7 @@ func TestLogoutReviewNamesTheOnlyCopies(t *testing.T) {
 		{name: "a hosted store moving down", migrations: []*SidecarMigration{
 			move(StorageModeHosted, nil, map[Id]SidecarMigrationStep{notes: SidecarMigrationStepNone})}},
 	} {
-		got := logoutOnlyCopies(thisId, &SidecarStorageState{HolderThis: c.held}, kinds, c.migrations)
+		got := logoutOnlyCopies(thisId, &SidecarStorageState{HolderThis: c.held}, kinds, c.migrations, func(vaultId Id) bool { return vaultId == unused })
 		slices.SortFunc(c.want, Id.Cmp)
 		same := slices.EqualFunc(got, c.want, func(repo SidecarLogoutRepo, want Id) bool { return repo.RepoId == want && repo.Kind == kinds[want] })
 		if got == nil || !same {

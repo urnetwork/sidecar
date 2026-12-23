@@ -25,6 +25,10 @@ type memberSearchHost struct {
 	syncer    *SearchSync
 	// Ends what ties the engine to its client's hints and to this device's own pushes; set with engine.
 	stopWrites func()
+
+	mailSyncLock sync.Mutex
+	// Ends with the read of the mail table that searches started (syncMail); nil where none runs.
+	mailSynced chan struct{}
 }
 
 // Binds the hosted network's existing clients. The cache and queries open on first use, after enrollment.
@@ -135,7 +139,7 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 	}
 	local := running.searchOf().local
 	engine, err := NewSearchEngine(&SearchEngineArgs{Settings: settings, Cache: cache, Sync: syncer, Policy: policy, Format: format, Scope: source, Gkm: memberSearchKeys{running: running},
-		Scan: source.scan, Members: source.memberSidecars, Join: source, Display: source.display, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer,
+		Scan: source.scan, Text: source.text, Tail: source.tail, Members: source.memberSidecars, Join: source, Display: source.display, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer,
 		Dropped: local.drop, Events: running.searchEvents(), Clock: running.clock, Log: running.log})
 	if err != nil {
 		syncer.Close()
@@ -170,6 +174,9 @@ type memberSearchSource struct {
 	lease  func(repoId Id, ref *SearchScopeRef) *memberSearchLease
 	leases map[[2]Id]*memberSearchLease
 	record *SidecarRecord
+	// the flags of the mailbox a share opens to a quick burner (search_member_mail.go), under sharedLock
+	sharedLock sync.Mutex
+	sharedJoin *MailSearchJoin
 }
 
 // Refuses pending, closed, locked, replaced or freshly revoked identities.
@@ -379,6 +386,11 @@ func memberSearchIndexRow(repo *SearchScopeRepo, row *indexRow) bool {
 		return row.docKind == IndexDocFile
 	case protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_TEAM_RECORD, protocol.RepoKind_REPO_KIND_RECORD:
 		if row.docKind == IndexDocDerived && indexRunCardLog(repo.Kind) {
+			if repo.Kind == protocol.RepoKind_REPO_KIND_VAULT && row.fields[indexFieldFirstRegistered] == "turn" {
+				run, node, ok := strings.Cut(strings.TrimPrefix(row.locator, "turn/"), "/")
+				return ok && strings.HasPrefix(row.locator, "turn/") && len(run) == 2*len(Id{}) && len(node) == 2*len(Id{}) &&
+					strings.Trim(run+node, "0123456789abcdef") == "" && row.fields[indexFieldFirstRegistered+4] == run
+			}
 			id, ok := strings.CutPrefix(row.locator, indexRunCardPrefix)
 			if !ok || len(id) != 2*len(Id{}) || strings.Trim(id, "0123456789abcdef") != "" ||
 				row.fields[indexFieldFirstRegistered] != RecordKindRun.String() || row.fields[indexFieldFirstRegistered+4] != id {
@@ -692,7 +704,34 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 			ref.Unbuilt = false
 		}
 	}
+	if ref.Companion {
+		// one index serves every stream: what it holds of another says nothing of this one
+		ref.indexedThrough = memberStreamIndexedThrough(snapshot.manifest, ref)
+		ref.Unbuilt = ref.indexedThrough == 0
+		ref.heldWhole = !repo.ReceiptRequired
+	}
 	return nil
+}
+
+// The version of a record stream its log's index covers: a horizon's, or the row of the stream's one writer, who
+// alone knows what it left out.
+func memberStreamIndexedThrough(manifest *SearchManifest, ref *SearchScopeRef) uint64 {
+	through := uint64(0)
+	for _, file := range manifest.Files {
+		if file.State != SearchManifestHeld {
+			continue
+		}
+		parsed, ok := indexParsePath(file.Path, true)
+		if !ok {
+			continue
+		}
+		for _, row := range file.Coverage {
+			if row.RefId == ref.RefId && (row.Horizon || string(RecordStreamRefName(Id(parsed.writerSidecarId))) == ref.Name) {
+				through = max(through, row.Version)
+			}
+		}
+	}
+	return through
 }
 
 // How many versions of a file-mode ref past heldVersion, the version its searched index is whole at, this device knows

@@ -36,19 +36,32 @@ func TestEnclaveEgressDirectNeedsCurrentInput(t *testing.T) {
 // decision must leave the policy and sponsor's settings untouched.
 func TestEnclaveEgressDirectChecksPolicyAtEffect(t *testing.T) {
 	id, guest := NewEnclaveId(), NewId()
-	world := &testEnclaveEgressWorld{
-		file:    &EnclaveSettingsFile{Version: 1, EnclaveId: id, Role: "agents", Egress: "auto"},
-		pending: true,
-	}
-	egress := newTestEnclaveEgress(t, world)
-	var pending *ApprovalPendingError
-	if err := egress.Direct(t.Context(), &EnclaveEgressDirectRequest{EnclaveId: id, IncarnationId: guest, Incarnation: 1}); !errors.As(err, &pending) || len(world.actions) != 1 {
-		t.Fatal("approval", err)
-	}
-	world.specs = []*BridgeLedgerEgress{{Subject: guest, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, RequireDefaultEgress: true}}
-	key := sha256.Sum256([]byte("synthetic gate effect"))
-	_, err := world.actions[0].Effect.Run(context.Background(), key[:])
-	if !errors.Is(err, ErrSidecarEffectNotDone) || world.version != 0 || world.file.Egress != "auto" {
-		t.Fatal("stale policy changed settings", world.version, err)
+	exits, none := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	for name, came := range map[string][]*BridgeLedgerEgress{
+		"a requirement on its device":    {{Subject: guest, Mode: exits, ExitSidecarIds: []Id{NewId()}, RequireDefaultEgress: true}},
+		"none on its device":             {{Subject: guest, Mode: none}},
+		"none for every enclave":         {{Subject: EnclaveTagAtom(), Mode: none}},
+		"none behind its device's exits": {{Subject: EnclaveTagAtom(), Mode: none}, {Subject: guest, Mode: exits, ExitSidecarIds: []Id{NewId()}}},
+	} {
+		world := &testEnclaveEgressWorld{
+			file:    &EnclaveSettingsFile{Version: 1, EnclaveId: id, Role: "agents", Egress: "auto"},
+			pending: true,
+		}
+		egress := newTestEnclaveEgress(t, world)
+		request := &EnclaveEgressDirectRequest{EnclaveId: id, IncarnationId: guest, Incarnation: 1}
+		var pending *ApprovalPendingError
+		if err := egress.Direct(t.Context(), request); !errors.As(err, &pending) || len(world.actions) != 1 {
+			t.Fatal(name, "approval", err)
+		}
+		world.specs = came
+		key := sha256.Sum256([]byte("synthetic gate effect"))
+		_, err := world.actions[0].Effect.Run(context.Background(), key[:])
+		if !errors.Is(err, ErrSidecarEffectNotDone) || !errors.Is(err, ErrEnclaveEgressRefused) || world.version != 0 || world.file.Egress != "auto" {
+			t.Fatal(name, "stale policy changed settings", world.version, err)
+		}
+		// and nothing is asked of the person while the rule stands
+		if err := egress.Direct(t.Context(), request); !errors.Is(err, ErrEnclaveEgressRefused) || len(world.actions) != 1 {
+			t.Fatal(name, "asked under the rule", err)
+		}
 	}
 }

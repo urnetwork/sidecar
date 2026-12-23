@@ -288,6 +288,10 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 	// current device's own permissions and carry their trust markers.
 	names := self.labeler(ctx)
 	for _, p := range result.Providers {
+		if device, ok := self.host.(*Sidecar); ok && p.Open {
+			// the person's answer, or that of anyone else who may write the policy, is what its calls wait for once paused
+			device.noteHeldWait(&HarnessWait{Row: "K-129", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "an answer about " + p.Provider})
+		}
 		p.AnsweredByName = nil
 		if p.AnsweredBy != nil {
 			p.AnsweredByName = names.Sidecar(*p.AnsweredBy)

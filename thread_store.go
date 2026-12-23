@@ -73,8 +73,8 @@ type ThreadFiling struct {
 	Opened bool
 	// a dropped thread standing as it was, which is not filed again (§36.9's again): Version is the dropped one
 	KeptDropped bool
-	// the work of a branch the person's Finish merged, standing as it was in a repository that has yet to fetch the
-	// merge, which is not filed again: Version is the finished one
+	// the work of a container's branch that the person's Finish merged, standing as it was there, which is not filed
+	// again: Version is the finished one
 	KeptFinished bool
 	// a thread open before the agent's work began, which its filing met and left as it was: Version is that thread
 	KeptOpen bool
@@ -98,6 +98,9 @@ type ThreadFileArgs struct {
 	// when the agent's run or session began, Unix milliseconds: another's thread that was open before then stands as it
 	// is (§36.14); 0 where that is not known
 	StartedMillis int64
+	// found in an enclave's container, whose refs may not hold the merge a Finish on the person's device published
+	// (thread_finish_container.go): what they finished at this very state is not filed again
+	Container bool
 }
 
 // Where a store's versions are kept: the member's vault (threadRecordLog), or a test's.
@@ -371,6 +374,14 @@ func threadNewestVersions(versions map[Id]*ThreadVersion) map[Id]*ThreadVersion 
 			newest[version.Thread.Id] = version
 			continue
 		}
+		// Two devices that filed the same thing under one id each wrote a first version. That is one filing, whatever
+		// followed either, and no fork.
+		if held.Replaces == nil || version.Replaces == nil {
+			if held.Replaces == nil && (version.Replaces != nil || held.TimeMillis < version.TimeMillis || held.TimeMillis == version.TimeMillis && held.EntryId.Cmp(version.EntryId) < 0) {
+				newest[version.Thread.Id] = version
+			}
+			continue
+		}
 		later := version
 		if version.TimeMillis < held.TimeMillis || (version.TimeMillis == held.TimeMillis && version.EntryId.Cmp(held.EntryId) < 0) {
 			later = held
@@ -622,7 +633,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	if dropped != nil && dropped.Thread.sameStateAs(filing) && !threadNewPull(dropped.Thread, filing) && (filing.Kind != ThreadKindProblem || filing.Source.RunId != nil && slices.Contains(dropped.ProblemRunIds, *filing.Source.RunId)) {
 		return &ThreadFiling{Version: dropped, KeptDropped: true}, nil
 	}
-	if finished != nil && !args.Agent {
+	if finished != nil && args.Container {
 		return &ThreadFiling{Version: finished, KeptFinished: true}, nil
 	}
 	if filing.Id == (Id{}) {
@@ -685,9 +696,9 @@ func threadNewPull(dropped *Thread, filing *Thread) bool {
 
 // What a filing adds to the counted thread it meets, and whether that is a change worth a version: the agent's words
 // over a finding's; a finding's state (its tip, count, paths and what it is) over an earlier one's, with the title and
-// next step the scan gives it where no agent wrote them; a found mark cleared once the agent files it; seen refreshed
-// once a day. A pull request and its branch being one thread, a finding of the branch alone leaves the pull request and
-// whom it waits on as the host last said.
+// next step the scan gives it where no agent wrote them, though what a Finish that stopped says stands until the work
+// moves (§36.14); a found mark cleared once the agent files it; seen refreshed once a day. A pull request and its branch
+// being one thread, a finding of the branch alone leaves the pull request and whom it waits on as the host last said.
 func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64, settings *ThreadSettings) (*Thread, bool) {
 	merged := held.Clone()
 	changed := false
@@ -716,7 +727,7 @@ func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64
 		if merged.Title == "" || own {
 			set(&merged.Title, filing.Title)
 		}
-		if merged.Next == "" || own {
+		if merged.Next == "" || own && !(merged.finishStopped() && merged.sameStateAs(filing)) {
 			set(&merged.Next, filing.Next)
 		}
 	}
@@ -874,7 +885,8 @@ func (self *threadRecordLog) readForReport(ctx context.Context, settings *Thread
 	versions := map[Id]*ThreadVersion{}
 	for _, entry := range entries {
 		required := reportRun != nil && (entry.Header == nil || bytes.Equal(entry.Header.Header.GetRunId(), reportRun[:]))
-		if entry.Header == nil || entry.Body == nil || entry.BodyInvalid || entry.State.KeyGone() {
+		// a version a redaction rewrote stands, with its markers (record_redacted.go)
+		if entry.Header == nil || entry.Body == nil || entry.BodyInvalid || entry.State.KeyGone() && entry.State != RecordEntryRedacted {
 			if required {
 				return nil, nil, ErrThreadVaultUnavailable
 			}

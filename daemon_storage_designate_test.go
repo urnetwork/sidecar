@@ -7,14 +7,18 @@ package sidecar
 // unconfirmed and from a hook or mcp session before any handler; and every store designation the readers would refuse,
 // or the signer must, refused before anything is signed, answered {refusal: {code: STORAGE_REFUSED, message}}: Pro and
 // Team, a tier not known, an app's own role, no verified state, a signer that is no Owner's device, member scope, a
-// subject that is no admitted standing persistent daemon, an indexer enclave without bit 4 or one incarnation, and a
-// store indexer already standing. Synthetic values only.
+// subject that is no admitted standing persistent daemon, an indexer enclave without bit 4 or one incarnation, and,
+// while a store indexer stands, any subject but an Owner's own consented device. Synthetic values only.
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -210,5 +214,110 @@ func TestDaemonStorageDesignateEnclaveSubjects(t *testing.T) {
 	if _, err := CheckStoreDesignation(net.log.State(), net.owner.sidecarId, &IndexerDesignation{EnclaveId: &diskId, Scope: network, Store: true}, net.timeMs); !errors.Is(err, ErrIndexerStoreRefused) ||
 		!strings.HasSuffix(err.Error(), indexerStoreRefusedEnclave) {
 		t.Errorf("two incarnations: %v", err)
+	}
+}
+
+// While a device is the store indexer another may be named, only an Owner's own consented device: it takes the store
+// over by its own hand. Never a member's, an unconsented one of the Owner's, or a paired one.
+func TestStoreDesignationMovesToAnOwnersOwnDeviceAlone(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, memberDevice := net.consentedMember("a member")
+	holder, next := net.device("holder", net.ownerMemberId), net.device("next holder", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	net.admitDevice(net.owner, next, 0)
+	otherOwner := testConfigId("another owner")
+	net.admitMember(net.owner, otherOwner, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes(), otherOwner.Bytes()},
+	})
+	unconsented := net.device("another owner's unconsented device", otherOwner)
+	net.admitDevice(net.owner, unconsented, 0)
+	paired := net.admitPaired("paired daemon")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	designate := func(subject testConfigDevice) error {
+		subjectId, err := CheckStoreDesignation(net.log.State(), net.owner.sidecarId, &IndexerDesignation{
+			SidecarId: subject.sidecarId, Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Store: true,
+		}, net.timeMs)
+		if err == nil && subjectId != subject.sidecarId {
+			t.Errorf("the subject %v, not %v", subjectId, subject.sidecarId)
+		}
+		return err
+	}
+	if err := designate(next); err != nil {
+		t.Errorf("an Owner's own device: %v", err)
+	}
+	if err := designate(holder); err != nil {
+		t.Errorf("the holder again: %v", err)
+	}
+	for name, refused := range map[string]struct {
+		subject testConfigDevice
+		reason  string
+	}{
+		"a member's device":     {subject: memberDevice, reason: indexerStoreRefusedMover},
+		"an unconsented device": {subject: unconsented, reason: indexerStoreRefusedMover},
+		"a paired device":       {subject: paired, reason: indexerStoreRefusedMove},
+	} {
+		if err := designate(refused.subject); !errors.Is(err, ErrIndexerStoreRefused) || !strings.HasSuffix(err.Error(), refused.reason) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Naming the next store indexer ends the standing one's store in the same confirmed act, after the new one is named:
+// a holder that ran services keeps them, sealed anew, and one that ran none is retired.
+func TestStoreDesignationEndsTheOldHoldersStore(t *testing.T) {
+	network, mail := protocol.IndexerScope_INDEXER_SCOPE_NETWORK, protocol.IndexerService_INDEXER_SERVICE_MAIL
+	for name, services := range map[string][]protocol.IndexerService{"a store alone": nil, "a store and mail": {mail}} {
+		t.Run(name, func(t *testing.T) {
+			sidecar, actAuthority, deltaApi := newActTestSidecar(t)
+			key := testConfigSealKey(1)
+			t.Cleanup(sidecar.InstallConfigKeys(&testConfigKeys{key: key}))
+			// the store in use stays api's, which hears the statements here
+			sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			sidecar.RefreshCurrentStore()
+			sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+			net := newTestConfigNet(t)
+			signer := net.device("the person's desktop", net.ownerMemberId)
+			signer.sidecarId = sidecar.currentIdentity().SidecarId
+			holder, next := net.device("holder", net.ownerMemberId), net.device("next holder", net.ownerMemberId)
+			for _, device := range []testConfigDevice{signer, holder, next} {
+				net.admitDevice(net.owner, device, 0)
+			}
+			held := net.storeIndexerSet(holder)
+			if 0 < len(services) {
+				held = net.sealedIndexerSet(holder, network, key, services...)
+				held.Store = true
+			}
+			net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, held)
+			t.Cleanup(sidecar.InstallAuthority(&storageJoinTestAuthority{testActAuthority: actAuthority, state: net.log.State()}))
+			if err := sidecar.DesignateIndexerSidecar(t.Context(), &IndexerDesignation{SidecarId: next.sidecarId, Scope: network, Store: true}, SidecarActConfirmed, nil); err != nil {
+				t.Fatal(err)
+			}
+			filed := []*protocol.IndexerSet{}
+			for _, post := range deltaApi.postsSoFar() {
+				signed, indexerSet := &bridge.Signed{}, &protocol.IndexerSet{}
+				if err := proto.Unmarshal(post, signed); err != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_INDEXER_SET ||
+					proto.Unmarshal(signed.GetBody(), indexerSet) != nil {
+					t.Fatalf("a statement that is no designation: %v", err)
+				}
+				filed = append(filed, indexerSet)
+			}
+			if len(filed) != 2 || filed[0].GetScope() != network || filed[1].GetScope() != network {
+				t.Fatalf("filed %+v", filed)
+			}
+			if !bytes.Equal(filed[0].GetSidecarId(), next.sidecarId.Bytes()) || !filed[0].GetStore() || filed[0].GetRetire() || len(filed[0].GetSealedServices()) != 0 {
+				t.Errorf("the new store indexer's: %+v", filed[0])
+			}
+			if !bytes.Equal(filed[1].GetSidecarId(), holder.sidecarId.Bytes()) || filed[1].GetStore() || filed[1].GetRetire() != (len(services) == 0) {
+				t.Errorf("the old one's: %+v", filed[1])
+			}
+			if 0 < len(services) {
+				kept := ConfigIndexer{SidecarId: holder.sidecarId, Scope: network, SealedServices: filed[1].GetSealedServices(), Nonce: filed[1].GetHeader().GetNonce()}
+				kept.NetworkId, _ = IdFromBytes(filed[1].GetHeader().GetNetworkId())
+				if opened, err := kept.OpenServices(testConfigSealKeyAt(key)); err != nil || !slices.Equal(opened, services) {
+					t.Errorf("the old holder's services: %v, %v", opened, err)
+				}
+			}
+		})
 	}
 }

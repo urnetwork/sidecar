@@ -39,6 +39,8 @@ type evsTestConfig struct {
 	stateLock sync.Mutex
 	// what At answers, nil for this one state
 	atErr error
+	// the least auth version At answers off the chain, as another store's log's pins are, 0 for none
+	offChainFrom uint64
 	// the states At answers at other auth versions than this one's, as a retained history does
 	states       map[uint64]GkmAuthView
 	identityKeys map[Id][]byte
@@ -68,6 +70,9 @@ func (self *evsTestConfig) At(pin *bridge.AuthPin) (GkmAuthView, error) {
 	defer self.stateLock.Unlock()
 	if self.atErr != nil {
 		return nil, self.atErr
+	}
+	if self.offChainFrom != 0 && self.offChainFrom <= pin.GetVersion() {
+		return nil, fmt.Errorf("a pin off this chain: %w", ErrConfigPinOffChain)
 	}
 	if state, ok := self.states[pin.GetVersion()]; ok {
 		return state, nil

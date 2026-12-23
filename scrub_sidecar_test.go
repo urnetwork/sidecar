@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"crypto/rand"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -64,6 +65,16 @@ func TestScanSharedWriteTakesOnlyAKeptValue(t *testing.T) {
 	}
 	if len(after.Entries) != len(view.Entries) {
 		t.Errorf("the scan grew the list from %d entries to %d", len(view.Entries), len(after.Entries))
+	}
+}
+
+// A list that cannot be asked refuses the shared write: without it a value only the person named would pass, since no rule
+// finds one (DESIGN-COMPUTE §37.21's shared row).
+func TestScanSharedWriteRefusesWithoutTheList(t *testing.T) {
+	host, _, _ := testPinSession(t, Id{7})
+	host.networkId = nil
+	if matches, err := host.ScanSharedWrite([]byte("plain words")); !errors.Is(err, ErrSidecarStoreLocked) || matches != nil {
+		t.Fatalf("a shared write with no list to ask answered %d matches and %v", len(matches), err)
 	}
 }
 

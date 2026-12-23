@@ -222,3 +222,109 @@ func TestFakeCloudDeletesAnEnclavesVmAlone(t *testing.T) {
 		t.Fatalf("a deleted stack: %+v, %v", found, err)
 	}
 }
+
+// Google Cloud's stack takes a second VM beside its first under the person's sign-in alone. The one data disk is on one
+// of the two at a time: its move stops the VM that had it and spends the sign-in. Each act names its VM, a deleted VM's
+// name serves again, and AWS's adapter moves none.
+func TestFakeCloudMovesAStackToASecondVm(t *testing.T) {
+	ctx := context.Background()
+	net := NewNet(ctx, nil)
+	defer net.Close()
+	credentials := sidecar.NewCloudCredentialStore(&fakeCloudTestSecrets{values: map[string][]byte{}})
+	if _, ok := net.AddCloud(sidecar.CloudAws).Adapter(credentials).(sidecar.CloudVmMover); ok {
+		t.Fatal("AWS's fake moves an enclave")
+	}
+	cloud := net.AddCloud(sidecar.CloudGcp)
+	mover, ok := cloud.Adapter(credentials).(interface {
+		sidecar.CloudAdapter
+		sidecar.CloudVmMover
+		sidecar.CloudVmDeleter
+	})
+	if !ok {
+		t.Fatal("Google Cloud's fake moves no enclave")
+	}
+	stackId := sidecar.NewId()
+	cloud.Grant(&FakeCloudGrant{Account: "synthetic-project-a", StackIds: []sidecar.Id{stackId}})
+	if err := credentials.Put(&sidecar.CloudCredential{Cloud: sidecar.CloudGcp, StackId: stackId, Account: "synthetic-project-a"}); err != nil {
+		t.Fatal(err)
+	}
+	plan := &sidecar.CloudPlan{Cloud: sidecar.CloudGcp, Kind: sidecar.CloudKindAgentsEnclave, Shape: "cpu-4", Region: "us-central1", MachineType: "fake-cpu-4", DataDiskGiB: 10}
+	first, err := mover.CreateStack(ctx, &sidecar.CloudCreateArgs{
+		StackId: stackId, Plan: plan, Invite: "first invite", Bootstrap: []byte("first B"), Nonce: make([]byte, 32),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := mover.NextVm(first, 2)
+	if err != nil || next.Names["instance"] != first.Names["instance"]+"-2" || next.Names["disk"] != first.Names["disk"] {
+		t.Fatalf("the next VM %+v, %v", next, err)
+	}
+	args := &sidecar.CloudNextVmArgs{
+		Next: next, Kind: plan.Kind, MachineType: plan.MachineType,
+		Boot: &sidecar.CloudVmBoot{Bootstrap: []byte("second B"), Nonce: make([]byte, 32), Invite: "second invite"},
+	}
+	stands := func(want ...FakeStackVm) {
+		t.Helper()
+		vms := []FakeStackVm{}
+		for _, vm := range cloud.Stacks()[0].Vms {
+			vms = append(vms, *vm)
+		}
+		if !slices.Equal(vms, want) {
+			t.Fatalf("the cloud runs %+v, not %+v", vms, want)
+		}
+	}
+	firstName, nextName := first.Names["instance"], next.Names["instance"]
+	alone := FakeStackVm{Name: firstName, State: FakeCloudRunning, HasDisk: true}
+
+	if err := mover.MoveReady(first); fakeCloudCode(err) != sidecar.CloudCodeSignIn {
+		t.Fatalf("ready with no sign-in: %v", err)
+	}
+	if err := mover.MakeNextVm(ctx, args); fakeCloudCode(err) != sidecar.CloudCodeSignIn {
+		t.Fatalf("a VM made with no sign-in: %v", err)
+	}
+	stands(alone)
+
+	cloud.SignInFor(stackId)
+	// made twice, once deleted in between: one VM each time, under the same name
+	for round := range 2 {
+		for range 2 {
+			if err := errors.Join(mover.MoveReady(first), mover.MakeNextVm(ctx, args)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		stands(alone, FakeStackVm{Name: nextName, State: FakeCloudRunning})
+		if round == 0 {
+			if err := mover.DeleteVm(ctx, next); err != nil {
+				t.Fatal(err)
+			}
+			stands(alone)
+		}
+	}
+	if held, _, ok := cloud.EnclaveMetadata(stackId); !ok || string(held) != "second B" || cloud.NewestVm(stackId) != nextName || cloud.DiskVm(stackId) != firstName {
+		t.Fatalf("the VM to boot holds %q, %t, and %s has the disk", held, ok, cloud.DiskVm(stackId))
+	}
+
+	for range 2 {
+		if err := mover.MoveDataDisk(ctx, first, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stands(FakeStackVm{Name: firstName, State: FakeCloudStopped}, FakeStackVm{Name: nextName, State: FakeCloudRunning, HasDisk: true})
+	if err := mover.MoveDataDisk(ctx, next, first); fakeCloudCode(err) != sidecar.CloudCodeSignIn {
+		t.Fatalf("a second move under the same sign-in: %v", err)
+	}
+	if err := mover.DeleteVm(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	stands(FakeStackVm{Name: nextName, State: FakeCloudRunning, HasDisk: true})
+	if status, err := mover.Status(ctx, first); err != nil || status.State != FakeCloudGone {
+		t.Fatalf("the first VM: %+v, %v", status, err)
+	}
+	if found, err := mover.FindStack(ctx, stackId); err != nil || found == nil || found.Names["instance"] != nextName {
+		t.Fatalf("the stack: %+v, %v", found, err)
+	}
+	if err := mover.Delete(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+	stands()
+}

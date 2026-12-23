@@ -5,7 +5,6 @@ package sidecar
 import (
 	"context"
 	"os"
-	"strconv"
 	"strings"
 )
 
@@ -71,23 +70,5 @@ func runGitContainerWorker(args []string) error {
 	if err := gitContainerWorkerAdmitted(args[2], args[3]); err != nil {
 		return err
 	}
-	dir, err := gitContainerDir(args[0], &GitParsedArgs{})
-	if err != nil {
-		return errGitPipe
-	}
-	create, err := strconv.ParseBool(args[1])
-	if err != nil {
-		return errGitPipe
-	}
-	if create {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return errGitPipe
-		}
-	}
-	files, closeFiles, err := NewGitOsFileSystem(dir, nil)
-	if err != nil {
-		return errGitPipe
-	}
-	defer closeFiles()
-	return serveGitPipe(files, os.Stdin, os.Stdout)
+	return serveGitContainerWorker(args[:2])
 }

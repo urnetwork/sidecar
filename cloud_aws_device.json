@@ -1,0 +1,41 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "URnetwork cloud setup: lets one more of your own devices manage the VM another of your devices set up in this account. It trusts that device's own key for that one stack's role, and makes nothing else.",
+  "Parameters": {
+    "Stack": {
+      "Type": "String",
+      "AllowedPattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "Description": "The id of the stack the device will manage, what follows ur- in that stack's name."
+    },
+    "DeviceCa": {
+      "Type": "String",
+      "AllowedPattern": "^[A-Za-z0-9+/]{1,4000}={0,2}$",
+      "Description": "This device's own CA certificate, base64 DER, which the trust anchor trusts."
+    },
+    "Profile": {
+      "Type": "String",
+      "AllowedPattern": "^arn:aws:rolesanywhere:[a-z0-9-]+:[0-9]{12}:profile/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "Description": "The Roles Anywhere profile that stack already has."
+    }
+  },
+  "Resources": {
+    "Anchor": {
+      "Type": "AWS::RolesAnywhere::TrustAnchor",
+      "Properties": {
+        "Name": {"Ref": "AWS::StackName"},
+        "Enabled": true,
+        "Source": {
+          "SourceType": "CERTIFICATE_BUNDLE",
+          "SourceData": {"X509CertificateData": {"Fn::Join": ["", ["-----BEGIN CERTIFICATE-----\n", {"Ref": "DeviceCa"}, "\n-----END CERTIFICATE-----\n"]]}}
+        },
+        "Tags": [{"Key": "ur:stack", "Value": {"Ref": "Stack"}}]
+      }
+    }
+  },
+  "Outputs": {
+    "ReturnToApp": {
+      "Description": "Return to the app: open this link on the device you are signing in from.",
+      "Value": {"Fn::Sub": "ur://cloud/aws#account=${AWS::AccountId}&region=${AWS::Region}&stack=ur-${Stack}&anchor=${Anchor.TrustAnchorArn}&profile=${Profile}&role=arn:aws:iam::${AWS::AccountId}:role/ur-${Stack}-devices"}
+    }
+  }
+}

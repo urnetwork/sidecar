@@ -55,15 +55,21 @@ func storageMigrationInventoried(migration *SidecarMigration) bool {
 func (self *storageMigrationRun) inventory(ctx context.Context) error {
 	migration := self.migration
 	migration.ByteCount = 0
+	kept := make([]*SidecarMigrationRepo, 0, len(migration.Repos))
 	for _, repo := range migration.Repos {
 		if repo.Step != SidecarMigrationStepNone {
 			migration.ByteCount += repo.ByteCount
+			kept = append(kept, repo)
 			continue
 		}
 		objectCount, byteCount, err := storageMigrateCountObjects(ctx, self.source, repo.RepoId)
+		if !migration.Whole && storageMigrateUnkeyed(err) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
+		kept = append(kept, repo)
 		repo.ObjectCount, repo.ByteCount = objectCount, byteCount
 		repo.Step = SidecarMigrationStepInventoried
 		migration.ByteCount += byteCount
@@ -71,6 +77,7 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 			migration.NeedsReview = true
 		}
 	}
+	migration.Repos = kept
 	migration.RoomByteCount = -1
 	if room := self.engine.args.Room; room != nil {
 		roomByteCount, err := room(ctx, *migration.Destination)
@@ -90,6 +97,13 @@ func (self *storageMigrationRun) inventory(ctx context.Context) error {
 	return nil
 }
 
+// Whether err is the source's word that a repo of a merge holds nothing there: it was created and never got its first
+// key, and never will, since its device joined the destination meanwhile and makes it again there; or it is still
+// arriving from the store that has all of it. Nothing of it can move, and the other repos do not wait for it.
+func storageMigrateUnkeyed(err error) bool {
+	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING)
+}
+
 // The objects a store holds of repoId, and their bytes.
 func storageMigrateCountObjects(ctx context.Context, client *EvsClient, repoId Id) (int64, int64, error) {
 	objectCount, byteCount := int64(0), int64(0)
@@ -102,8 +116,9 @@ func storageMigrateCountObjects(ctx context.Context, client *EvsClient, repoId I
 }
 
 // Copies of repos with what source holds of each, for a proposal's record. A repo the source refuses to list, one
-// deleted there among them, stays at 0; a source that does not answer in time is an error.
-func (self *StorageMigrationEngine) countRepos(ctx context.Context, source StorageStoreRef, repos []*SidecarMigrationRepo) ([]*SidecarMigrationRepo, error) {
+// deleted there among them, stays at 0; a source that does not answer in time is an error. With leaveEmptyVaults a
+// vault the source says holds nothing, or that has no key yet, is left out (StorageMigrationProposal.LeaveEmptyVaults).
+func (self *StorageMigrationEngine) countRepos(ctx context.Context, source StorageStoreRef, repos []*SidecarMigrationRepo, leaveEmptyVaults bool) ([]*SidecarMigrationRepo, error) {
 	timeout := self.settings.ProposalCountTimeout
 	if timeout <= 0 {
 		timeout = DefaultSidecarStorageSettings().Migrate.ProposalCountTimeout
@@ -118,6 +133,9 @@ func (self *StorageMigrationEngine) countRepos(ctx context.Context, source Stora
 	for _, repo := range repos {
 		copied := repo.clone()
 		objectCount, byteCount, err := storageMigrateCountObjects(countCtx, client, repo.RepoId)
+		if leaveEmptyVaults && repo.Vault && (err == nil && objectCount == 0 || storageMigrateUnkeyed(err)) {
+			continue
+		}
 		if err != nil {
 			if _, refused := EvsErrorOf(err); !refused {
 				return nil, err

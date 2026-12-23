@@ -62,6 +62,7 @@ type ComputeEnclaveAuthority struct {
 
 var _ EnclaveBrokerAuthority = (*ComputeEnclaveAuthority)(nil)
 var _ EnclaveVerificationRefusal = (*ComputeEnclaveAuthority)(nil)
+var _ EnclaveAgentOffers = (*ComputeEnclaveAuthority)(nil)
 
 // An authority for one installation. Nil settings take DefaultComputeEnclaveAuthoritySettings.
 func NewComputeEnclaveAuthority(tier ComputeEnclaveTierSource, settings *ComputeEnclaveAuthoritySettings) (*ComputeEnclaveAuthority, error) {
@@ -152,32 +153,44 @@ func (self *ComputeEnclaveAuthority) RefusedEnclaveEvidence(ctx context.Context,
 
 // See EnclaveBrokerAuthority.
 func (self *ComputeEnclaveAuthority) EnclaveOffer(ctx context.Context, caller *ComputeCaller, check EnclaveBrokerCheck) (*EnclaveBrokerOffer, error) {
-	if self.installation == nil || caller == nil || caller.MemberId == (sidecar.Id{}) || check.Launch == nil {
+	if caller == nil || caller.MemberId == (sidecar.Id{}) || check.Launch == nil {
 		return nil, ErrEnclaveInvalid
-	}
-	seller, err := self.installation.sellerOffer(ctx, check.Launch.GetShape())
-	if err != nil {
-		return nil, err
 	}
 	egress, err := enclaveLaunchEgress(check)
 	if err != nil {
 		return nil, err
 	}
-	tier, err := self.tier(ctx, caller.NetworkId)
+	offer, err := self.AgentEnclaveOffer(ctx, caller.NetworkId, check.Launch.GetShape())
+	if err != nil {
+		return nil, err
+	}
+	offer.Egress, offer.Charge.MemberId = egress, caller.MemberId
+	return offer, nil
+}
+
+// See EnclaveAgentOffers.
+func (self *ComputeEnclaveAuthority) AgentEnclaveOffer(ctx context.Context, networkId sidecar.Id, shapeId string) (*EnclaveBrokerOffer, error) {
+	if self.installation == nil {
+		return nil, ErrEnclaveInvalid
+	}
+	seller, err := self.installation.sellerOffer(ctx, shapeId)
+	if err != nil {
+		return nil, err
+	}
+	tier, err := self.tier(ctx, networkId)
 	if err != nil {
 		return nil, err
 	}
 	if tier == "" {
 		return nil, errors.New("enclave offer: the network's tier is unnamed")
 	}
-	accountMax, err := self.accountMaxCount(ctx, caller.NetworkId)
+	accountMax, err := self.accountMaxCount(ctx, networkId)
 	if err != nil {
 		return nil, err
 	}
-	seller.charge.MemberId = caller.MemberId
 	return &EnclaveBrokerOffer{
 		Shape: seller.shape, PricePerHourNanoUsd: seller.pricePerHourNanoUsd, Tier: tier, AccountCpuMaxCount: accountMax,
-		Egress: egress, Charge: seller.charge,
+		Charge: seller.charge,
 	}, ctx.Err()
 }
 

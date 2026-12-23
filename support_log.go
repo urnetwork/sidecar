@@ -220,6 +220,14 @@ func (self *supportLogRegistryTable) code(code SupportLogCode) (string, string, 
 	return self.components[row.component], row.name, row.severity, true
 }
 
+// Whether an automatic report may name the code of sidecar's own accord (support_auto.go): a failure, and not one of
+// support's or the support log's own, so a report that fails causes no report.
+func (self *supportLogRegistryTable) automatic(code SupportLogCode) bool {
+	row, ok := self.codes[code]
+	return ok && row.severity == SupportLogSeverityFailed &&
+		row.component != SupportLogComponentSupport && row.component != SupportLogComponentSupportLog
+}
+
 // The registry's codes in number order, which String names: what ur support report, the sdk's analyzer and a test read.
 func SupportLogCodes() []SupportLogCode {
 	codes := make([]SupportLogCode, 0, len(supportLogRegistry.codes))
@@ -362,6 +370,8 @@ type SupportLog struct {
 	refusedCount     int64
 	writeFailedCount int64
 	closed           bool
+	// the failures an automatic report may name that Event took, in this process (support_auto.go)
+	failureCount uint64
 	// The exact keychain permitted by the verified page channel, guarded by stateLock.
 	memberPageAttachKeychain *keychain
 }
@@ -616,6 +626,9 @@ func (self *SupportLog) Event(code SupportLogCode, fields ...SupportLogField) {
 	self.refusedCount += refusedCount
 	if record == nil {
 		return
+	}
+	if self.registry.automatic(code) {
+		self.failureCount += 1
 	}
 	if self.settings.PendingMaxByteCount < len(self.pending)+len(record) {
 		self.droppedCount += 1
@@ -1139,6 +1152,49 @@ func (self *SupportLog) Occurrences(code SupportLogCode) (int, int64) {
 		}
 	}
 	return count, first
+}
+
+// One code's failures in the ring, their count and the first and last one's time in unix seconds.
+type supportLogFailure struct {
+	code  SupportLogCode
+	count int
+	first int64
+	last  int64
+}
+
+// How many failures an automatic report may name Event took in this process: a caller that read the ring at one count
+// reads it again only once the count moved. 0 for a nil log.
+func (self *SupportLog) automaticFailureCount() uint64 {
+	if self == nil {
+		return 0
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.failureCount
+}
+
+// The failures the ring holds since from, in unix seconds, that an automatic report may name, each code once, in the
+// registry's order. A nil log holds none.
+func (self *SupportLog) automaticFailures(from int64) []*supportLogFailure {
+	if self == nil {
+		return nil
+	}
+	codeFailures := map[SupportLogCode]*supportLogFailure{}
+	for _, record := range self.read(from, self.clock.Now().Unix()) {
+		if !self.registry.automatic(record.code) {
+			continue
+		}
+		failure := codeFailures[record.code]
+		if failure == nil {
+			failure = &supportLogFailure{code: record.code, first: record.t, last: record.t}
+			codeFailures[record.code] = failure
+		}
+		failure.count += 1
+		failure.first, failure.last = min(failure.first, record.t), max(failure.last, record.t)
+	}
+	failures := slices.Collect(maps.Values(codeFailures))
+	slices.SortFunc(failures, func(a *supportLogFailure, b *supportLogFailure) int { return cmp.Compare(a.code, b.code) })
+	return failures
 }
 
 // Flushes what Event holds, stops the writer and closes the ring. Later events are dropped, and a bundle read once it

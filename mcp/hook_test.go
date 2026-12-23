@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -867,25 +868,25 @@ func TestAgentForPidIsItsHarnessRelays(t *testing.T) {
 		return key
 	}
 	command, typed := claude.ShellChild("ur"), env.table.Spawn(env.terminal.Identity.Pid, "ur")
-	check := func(when string, want string) {
+	check := func(when string, want string, under bool) {
 		t.Helper()
-		if label := env.server.Binder().AgentForPid(command.Identity.Pid); label != want {
-			t.Errorf("%s: %q, want %q", when, label, want)
+		if label, open := env.server.Binder().AgentForPid(command.Identity.Pid); label != want || open != under {
+			t.Errorf("%s: %q, %t, want %q, %t", when, label, open, want, under)
 		}
-		if label := env.server.Binder().AgentForPid(typed.Identity.Pid); label != "" {
-			t.Errorf("%s: a typed command is %q's", when, label)
+		if label, open := env.server.Binder().AgentForPid(typed.Identity.Pid); label != "" || open {
+			t.Errorf("%s: a typed command is %q's, %t", when, label, open)
 		}
 	}
-	check("no relay", "")
+	check("no relay", "", false)
 	open(codex, "codex-laptop")
-	check("another harness's relay", "")
+	check("another harness's relay", "", false)
 	open(claude, "")
-	check("a relay with no agent", "")
+	check("a relay with no agent", "", true)
 	open(claude, "claude-laptop")
 	open(claude, "claude-laptop")
-	check("its relays", "claude-laptop")
+	check("its relays", "claude-laptop", true)
 	open(claude, "reviewer")
-	check("relays of two agents", "")
+	check("relays of two agents", "", true)
 }
 
 // A harness started inside another's shell: its session's lapse before its hooks bind stays its own, and its

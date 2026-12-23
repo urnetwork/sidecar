@@ -3,7 +3,9 @@
 // 2's parsers (EvsCheckStoredPayload, EvsCheckStoredPart, EvsCheckStoredSeal), with format 2's rules beside the mode's
 // own (reseed.go). A format-1 instance answers it 409 FORMAT_UNSUPPORTED {needs_format: 2}, recording nothing.
 //
-//	gate      §19.11's format2 gate admits the repo's network, else 409 VERSIONING, refusing nothing
+//	gate      §19.11's format2 gate admits the repo's network, else 409 VERSIONING, refusing nothing. A held store takes
+//	          the history of a migration or a recovery with its format 2 off too (sidecar.Format2HistoryGates;
+//	          §11.13.1), its kind-5 uploads with it
 //	refs      format 2's 5c as the push route runs it (check_versioning.go, check_cut.go, check_drop.go), at the
 //	          statement's own auth pin, and a DROP's consent and a cancel's window at the statement's time less 5b's
 //	          bound, the earliest evs could have judged it, so no DROP or cancel that committed is refused when
@@ -69,7 +71,7 @@ func (self *pushAttempt) checkReseedFormat2(view *PushView) *EvsCheckRefusal {
 		refusal.NeedsFormat = sidecar.EvsRepoFormat2
 		return refusal
 	}
-	if !self.engine.format2.Admits(self.networkId) {
+	if !self.engine.format2.Admits(self.networkId) && !self.engine.takesFormat2History() {
 		return newEvsCheckRefusal(EvsCheckReasonFormat2Gate, "a format-2 re-seed from a network outside the format2 gate")
 	}
 	judged := *view
@@ -83,6 +85,25 @@ func (self *pushAttempt) checkReseedFormat2(view *PushView) *EvsCheckRefusal {
 		}
 	}
 	return nil
+}
+
+// Whether this store takes format-2 history whatever the format2 gate says: a store a device holds, never the hosted one.
+func (self *EvsEngine) takesFormat2History() bool {
+	gates, ok := self.host.GatesOrClosed().(sidecar.Format2HistoryGates)
+	return ok && gates.TakesFormat2History()
+}
+
+// Whether request uploads a segment of such history: by an admin, into a repo a migration is bringing or a store in its
+// recovery. Every other kind-5 upload is of a new push, which the gate judges.
+func (self *EvsEngine) uploadsFormat2History(request *EvsRequest) bool {
+	if !self.takesFormat2History() || !request.Rights.Has(sidecar.AclEvsAdmin) {
+		return false
+	}
+	if self.host.GatesOrClosed().Reseed() {
+		return true
+	}
+	read, err := self.repos.Read(request.Ctx, request.Cluster, request.RepoId)
+	return err == nil && sidecar.EvsRepoOpenArrival(read.Object)
 }
 
 // The format-2 rules of the reseed mode's 5h, after checkReseedObjects: the citation rule over the push's own new

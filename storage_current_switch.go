@@ -249,7 +249,7 @@ func (self *Sidecar) verifiedMovedStoreGenesis(source StorageStoreRef, destinati
 }
 
 // Completes a verified migration to the mode, holder and Genesis in its durable handoff. The tier or designation
-// must still name that destination. A failed check or durable write leaves the current selection in use.
+// must still name that destination, but for a store that moved down whole into this device (StoreArriving). A failed check or durable write leaves the current selection in use.
 func (self *Sidecar) CompleteStoreMoveTo(expected StorageStoreRef) (StorageStoreRef, error) {
 	tracker := self.storeTracker()
 	tracker.notifyLock.Lock()
@@ -258,6 +258,11 @@ func (self *Sidecar) CompleteStoreMoveTo(expected StorageStoreRef) (StorageStore
 	known := self.storageModeKnown()
 	current := self.currentStoreRef()
 	target := storageStateStoreRef(expected)
+	if record, err := self.storageStateRecord(); err == nil && record.StoreMoveOpen && record.StoreArriving != nil &&
+		storageSameStore(StorageStoreRef(*record.StoreArriving), expected) {
+		// the store arrived here whole, its hosted copies freed, whatever the tier names since
+		current, known = StorageStoreRef(*record.StoreArriving).clone(), true
+	}
 	if !known || !target.valid() || len(expected.GenesisSha256) != sha256.Size || current.Mode != expected.Mode ||
 		!storageSameStore(current, expected) {
 		tracker.stateLock.Lock()

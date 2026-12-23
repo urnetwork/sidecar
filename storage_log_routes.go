@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -69,6 +69,8 @@ type ConfigLogRoutes struct {
 	networkId        Id
 	settings         ConfigLogRouteSettings
 	verifyPairedJoin func(context.Context, *StoragePeer) bool
+	// Hears a release this log took (PostConfigRelease); nil for none.
+	released func()
 
 	uploadLock sync.Mutex
 	uploads    map[Id]configLogRouteUpload
@@ -136,6 +138,34 @@ func (self *ConfigLogRoutes) ReadConfigProjection(ctx context.Context, caller Co
 		_, err := self.admitted(state, caller)
 		return err
 	})
+}
+
+// Stops the log at tip, its newest entry, for the caller, which has read it that far and continues it (§7.9's handoff
+// row). The caller is the device the log itself names the store indexer, an Owner's consented one, over its own
+// stream; the same call again answers the same tip. 409 config_tip_moved for a log past tip, which goes on.
+func (self *ConfigLogRoutes) PostConfigRelease(ctx context.Context, caller ConfigLogCaller, tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+	if !validConfigAdoptionPin(tip) {
+		return nil, configLogBadRequest(errors.New("a release names the tip it read to"))
+	}
+	if caller.InProcess || caller.joinAt != nil {
+		return nil, configLogUnadmitted()
+	}
+	stopped, err := self.sequencer.ReleaseMoved(ctx, self.networkId, caller.SidecarId, tip, func(state *ConfigState) error {
+		admitted, err := self.admitted(state, caller)
+		if err != nil {
+			return err
+		}
+		indexer, designated := state.StoreIndexer()
+		if !admitted || !designated || indexer.SidecarId != caller.SidecarId ||
+			!storageMigrateDriverStanding(state, caller.SidecarId, caller.IdentityPublicKey, self.sequencer.settings.Clock.Now()) {
+			return configLogUnadmitted()
+		}
+		return nil
+	})
+	if err == nil && self.released != nil {
+		self.released()
+	}
+	return stopped, err
 }
 
 // §7.9's statement row for a caller. An admitted caller posts any statement;
@@ -563,6 +593,13 @@ func (self *ConfigLogRoutes) ServeHTTP(w http.ResponseWriter, req *http.Request)
 			pin, err = self.PostConfigProjection(ctx, caller, &ConfigBasePublish{
 				SignedHeader: args.SignedHeader, Rows: args.Rows, Genesis: args.Genesis, ConfigPushes: args.ConfigPushes,
 			})
+			result = configLogPinReply(pin)
+		}
+	case req.Method == http.MethodPost && req.URL.Path == "/network/config/release":
+		var args sidecarConfigPinReply
+		if err = self.decode(w, req, &args); err == nil {
+			var pin *bridge.AuthPin
+			pin, err = self.PostConfigRelease(ctx, caller, &bridge.AuthPin{Version: args.N, Chain: args.Chain})
 			result = configLogPinReply(pin)
 		}
 	case req.Method == http.MethodPost && req.URL.Path == "/network/config/reseed":

@@ -550,7 +550,7 @@ func (self *EvsRepo) dropStatement(ctx context.Context, head *EvsVerifiedHead, s
 		if len(sent) == 0 {
 			return nil, fmt.Errorf("%w: evs's log serves no statement at the drop's version %d", ErrEvsDropNotPending, version)
 		}
-		verified, err := self.client.verifier.VerifyStatement(ctx, sent, self.repoId, head.RefId)
+		verified, err := self.client.verifier.verifyAlone(ctx, sent, self.repoId, head.RefId, version)
 		if err != nil {
 			return nil, err
 		}

@@ -70,6 +70,12 @@ var redactRules = []*redactRule{
 		keywords: []string{"ur-authkey-"},
 		pattern:  "ur-authkey-[A-Za-z0-9_#-]+",
 	},
+	// A Team invite's link with its client-only part, or its bearer alone (§7.5): ur-invite-<id>-<secret>[#<fragment>]
+	{
+		id:       "ur-invite",
+		keywords: []string{"ur-invite-"},
+		pattern:  "ur-invite-[a-z2-7]{26}-[A-Za-z0-9_#-]+",
+	},
 	// URnetwork's API key (§7.8)
 	{
 		id:       "urn-api-key",

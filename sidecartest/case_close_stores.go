@@ -23,6 +23,9 @@ type CasePrivacySettings struct {
 	// The canary kinds no device can show, each with why. Every other must be in something a device Showed: a canary
 	// that never reached a device was planted and not used.
 	UnshownKindReasons map[string]string
+	// Why the case plants no canary, where nobody in it writes anything of their own. The scan then looks for its keys
+	// and its unsealed frames alone, and a canary it plants all the same is a finding.
+	NoCanaryReason string
 	// Whether the case's keys come through a test hook, so that a scan which knows no key shows the hook is broken and
 	// not that no key leaked.
 	KeysHooked bool
@@ -72,7 +75,14 @@ func (self *CaseClose) ScanPrivacy(name string, capture *PrivacyCapture, setting
 				}
 			}
 		}()
-		reading.Looked("canaries planted", len(kindBodies))
+		switch {
+		case settings.NoCanaryReason == "":
+			reading.Looked("canaries planted", len(kindBodies))
+		case len(kindBodies) == 0:
+			reading.Note("no canary", settings.NoCanaryReason)
+		default:
+			reading.Findf("the case says that it plants no canary, and planted %d kinds", len(kindBodies))
+		}
 		for _, kind := range slices.Sorted(maps.Keys(kindBodies)) {
 			if reason, unshown := settings.UnshownKindReasons[kind]; unshown {
 				reading.Note("no device shows the "+kind, reason)

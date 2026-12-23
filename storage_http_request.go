@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Private opt-in observation of requests on the holder's HTTP/1.1 server.
 // Start after both reads of StoreOpen. The parser authorizes each observed

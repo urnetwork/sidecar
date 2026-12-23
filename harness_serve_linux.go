@@ -131,6 +131,21 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 	}, nil
 }
 
+// TakeOverImportCards is TakeOverCards for an import's enclave (§43.7): the import's agent keeps its name and its threads
+// from one start to the next, which a new incarnation would else register beside its own old card. No former run of it
+// opens again, since a start brings back what the person approved and no conversation.
+func (self *EnclaveSshBinding) TakeOverImportCards(ctx context.Context) error {
+	if self == nil || self.bridge == nil || self.bridge.owner == nil || ctx.Err() != nil {
+		return ErrEnclaveDaemonUnavailable
+	}
+	agents, err := self.bridge.owner.AgentsClient()
+	if err != nil {
+		return err
+	}
+	_, err = agents.TakeOverEnclaveCards(ctx)
+	return err
+}
+
 // Step 8 transfers cards immediately. Waiting for old lease terms must
 // neither hold up readiness nor outlive this exact measured service.
 // The join calls this again while a key is missing.

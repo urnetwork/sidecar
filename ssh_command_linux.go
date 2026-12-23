@@ -113,6 +113,8 @@ func (self *sshGuestCommands) run(ctx context.Context, op *sshOperation, streams
 		return 0, ErrSshCommandRefused
 	}
 	process, err := self.start(ctx, op, spec)
+	// again once it runs, which may be after the egress moved to none (EnclaveInputWatch)
+	self.mark()
 	if err != nil || process == nil {
 		return 0, ErrSshCommandRefused
 	}

@@ -209,6 +209,8 @@ type ProgramListSchedule struct {
 	// Zero where the schedule has no next run.
 	NextRun     time.Time `json:"next_run"`
 	LastOutcome string    `json:"last_outcome,omitempty"`
+	// What a template's last finished run came to (§41.8), nil for any other program.
+	LastResult *ProgramTemplateRunResult `json:"last_result,omitempty"`
 	// A run waits on WaitsOn, an approval or a raise, and lists first.
 	Paused  bool   `json:"paused"`
 	WaitsOn string `json:"waits_on,omitempty"`

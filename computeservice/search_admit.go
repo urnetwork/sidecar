@@ -367,38 +367,37 @@ func (self *ComputeSearchAdmission) checkOffer(request *ComputeRequest, body *pr
 	return nil
 }
 
-// What the caller's state allows (step 5): search_off naming the switch that is off, or the day cap and whether the
-// policy names budgets of its own.
+// What the caller's state allows (step 5): search_off naming the switch that is off, or the day cap.
 //
 // A Community caller has no projection to read (D-CACL-9): §16.5's defaults leave search on for every caller, with no
 // day cap of the policy's (DefaultDayMaxCount) and no budgets of its own, and only the clause, BAL's record of the
 // network's terms and no policy, is read.
-func (self *ComputeSearchAdmission) checkCaller(ctx context.Context, caller *ComputeCaller, now time.Time) (dayMax uint32, policyBudgets bool, refusal *ComputeRefusal) {
+func (self *ComputeSearchAdmission) checkCaller(ctx context.Context, caller *ComputeCaller, now time.Time) (dayMax uint32, refusal *ComputeRefusal) {
 	var rows *protocol.AclComputeRows
 	if !caller.Community {
 		acl := self.acl(caller)
 		if acl == nil {
-			return 0, false, NewComputeRefusal(ComputeRefusalUnavailable)
+			return 0, NewComputeRefusal(ComputeRefusalUnavailable)
 		}
 		rows = acl.ComputeRows()
 		if rows != nil && !rows.GetSearchEnabled() {
-			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicy}
+			return 0, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonPolicy}
 		}
 		decision := acl.ComputeAllows(sidecar.AclSidecarSubject(caller.SidecarId),
 			sidecar.AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_SEARCH},
 			protocol.AclAction_ACL_ACTION_QUERY, now)
 		if !decision.Allowed {
-			return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonQuery}
+			return 0, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonQuery}
 		}
 	}
 	accepted, err := self.ledger().ClauseAccepted(ctx, caller.NetworkId)
 	if err != nil {
-		return 0, false, NewComputeRefusal(ComputeRefusalUnavailable)
+		return 0, NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	if !accepted {
-		return 0, false, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonClause}
+		return 0, &ComputeRefusal{Code: ComputeRefusalSearchOff, Reason: ComputeSearchOffReasonClause}
 	}
-	return rows.GetSearchDayMax(), 0 < len(rows.GetBudgets()), nil
+	return rows.GetSearchDayMax(), nil
 }
 
 // A capacity refusal of the broker's own, with its retry.
@@ -506,7 +505,7 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 		return nil, refusal
 	}
 	now := self.engine.clock.Now()
-	dayMax, policyBudgets, refusal := self.checkCaller(ctx, caller, now)
+	dayMax, refusal := self.checkCaller(ctx, caller, now)
 	if refusal != nil {
 		return nil, refusal
 	}
@@ -579,19 +578,19 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 		return nil, refusal
 	}
 	hold, err := self.ledger().Hold(ctx, &ComputeSearchHoldRequest{
-		NetworkId:          caller.NetworkId,
-		RequestId:          parsed.requestId,
-		Attempt:            int16(parsed.attempt),
-		OpKey:              opKey,
-		Minute:             minute,
-		SidecarId:          caller.SidecarId,
-		AgentId:            parsed.agentId,
-		MemberId:           caller.ChargedMemberId(),
-		Tagged:             caller.Tagged(),
-		IncarnationIds:     incarnationIds,
-		PolicyNamesBudgets: policyBudgets,
-		CatalogVersion:     int64(parsed.catalogVersion),
-		HoldNanoUsd:        retail,
+		NetworkId:      caller.NetworkId,
+		RequestId:      parsed.requestId,
+		Attempt:        int16(parsed.attempt),
+		OpKey:          opKey,
+		Minute:         minute,
+		SidecarId:      caller.SidecarId,
+		AgentId:        parsed.agentId,
+		MemberId:       caller.ChargedMemberId(),
+		Tagged:         caller.Tagged(),
+		IncarnationIds: incarnationIds,
+		PolicyBudgets:  computePolicyBudgets(caller, clock.now),
+		CatalogVersion: int64(parsed.catalogVersion),
+		HoldNanoUsd:    retail,
 	})
 	testHookBarrier(BarrierComputeSearchHoldAfter, sidecar.EvsKeyId(opKey))
 	switch {

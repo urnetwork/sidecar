@@ -2,7 +2,6 @@
 package computeservice
 
 import (
-	"errors"
 	"testing"
 
 	"google.golang.org/protobuf/types/known/structpb"
@@ -12,8 +11,7 @@ import (
 	"github.com/urnetwork/sidecar/model"
 )
 
-// A caller cannot select a different network, remove its daily line or borrow
-// a sidecar's default when the network's policy cannot be read.
+// A caller cannot select a different network or remove its daily line.
 func TestComputeBudgetTopupUsesTheCallersNetworkAndBudget(t *testing.T) {
 	ledger := model.DefaultComputeLedgerSettings()
 	caller := &ComputeCaller{NetworkId: sidecar.Id{1}, SidecarId: sidecar.Id{2}, MemberId: sidecar.Id{3}, ClientId: sidecar.Id{4}}
@@ -28,10 +26,7 @@ func TestComputeBudgetTopupUsesTheCallersNetworkAndBudget(t *testing.T) {
 		t.Fatalf("wrong payer %+v or refusal %+v", ask, refusal)
 	}
 	subjects := &controller.ComputeBudgetSubjects{SidecarId: ask.SidecarId, AgentId: &ask.AgentId, MemberId: ask.MemberId}
-	if _, err := computeCountedBudgets(ledger, true)(t.Context(), subjects); !errors.Is(err, model.ErrComputeBudgetsUnread) {
-		t.Fatalf("unread policy gave %v", err)
-	}
-	lines, err := computeCountedBudgets(ledger, false)(t.Context(), subjects)
+	lines, err := computeCountedBudgets(ledger)(t.Context(), subjects)
 	if err != nil || len(lines) == 0 || lines[0].SubjectId != agentId || lines[0].Period != model.ComputeBudgetPeriodDay {
 		t.Fatalf("agent's day missing from %v, %v", lines, err)
 	}

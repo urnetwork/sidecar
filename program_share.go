@@ -69,6 +69,9 @@ var (
 	ErrProgramShareNotFound = errors.New("share not found")
 	// A share the daemon cannot build or read: an id, host or action that is not one it made.
 	ErrProgramShareInvalid = errors.New("program share invalid")
+
+	// A description for a program that has its own, or beside a piece or history, which no import's share has.
+	errProgramShareDescription = fmt.Errorf("%w: only an import, shared whole, takes a description on its share; any other program has its own", ErrProgramInvalid)
 )
 
 // The shares' settings (QD-702). The component reads its Sidecar's program and record body settings beside these.
@@ -101,8 +104,28 @@ type ProgramShareArgs struct {
 	Proposal  string   `json:"proposal,omitempty"`
 	Citations []string `json:"citations,omitempty"`
 	Binary    []string `json:"binary,omitempty"`
+	// What the sharer says of an import, which has no description of its own (§43.5): the page shows it to anyone with
+	// the link. Refused for any other program, whose definition has its own.
+	Description string `json:"description,omitempty"`
 	// ur daemon's methods set it: this device runs ur daemon, so it serves its member's shares.
 	daemon bool
+}
+
+// The definition a share is made of: program, or an import with what its sharer says of it, which the scans then read as
+// they read every description. The stored program keeps none.
+func (self *ProgramShareArgs) described(program *Program, settings *ProgramSettings) (*Program, error) {
+	if self.Description == "" {
+		return program, nil
+	}
+	if program == nil || program.Kind != ProgramKindImport {
+		return nil, errProgramShareDescription
+	}
+	described := *program
+	described.Description = self.Description
+	if err := described.Validate(settings); err != nil {
+		return nil, err
+	}
+	return &described, nil
 }
 
 // What a share is made of, as the component reads it at review: the Sidecar's own (Sidecar.programShareSource), or a
@@ -388,7 +411,11 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 	if err != nil {
 		return nil, err
 	}
-	review, sheet, err := self.reviewProgramExportDefinition(ctx, read.scope, read.program, read.created, defaultProgramExportSettings())
+	shared, err := args.described(read.program, self.settings.Program)
+	if err != nil {
+		return nil, err
+	}
+	review, sheet, err := self.reviewProgramExportDefinition(ctx, read.scope, shared, read.created, defaultProgramExportSettings())
 	if err != nil {
 		return nil, err
 	}
@@ -584,6 +611,9 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 	if advanced && self.reviewed == nil {
 		return nil, ErrProgramExportHistoryUnbuilt
 	}
+	if args.Description != "" && (advanced || self.reviewed == nil) {
+		return nil, errProgramShareDescription
+	}
 	if self.tagged() {
 		return nil, ErrProgramTaggedSidecar
 	}
@@ -592,7 +622,7 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 		return nil, err
 	}
 	var source *ProgramShareSource
-	if advanced {
+	if advanced || args.Description != "" {
 		source, err = self.reviewed(ctx, args)
 	} else {
 		source, err = self.source(ctx, args.ProgramId, args.daemon)

@@ -36,8 +36,9 @@ func (self *testEnclaveRemovalGate) Authorize(ctx context.Context, action *Sidec
 	return nil
 }
 
-// The first attempt loses card retirement after the real settings removal.
-// A retry from the decision bytes completes only that outstanding effect.
+// The first attempt loses card retirement before the real settings removal,
+// which is what the removal is asked for again by. A retry from the decision
+// bytes completes only the outstanding effects.
 func TestEnclaveRemoveFourEffects(t *testing.T) {
 	world := newTestEnclaveStoreWorld()
 	store := world.storeOf(t, world.phone)
@@ -85,8 +86,8 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 		},
 		Retire: func(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
 			read, err := store.Read(ctx, target.EnclaveId)
-			if err != nil || read.Version != 2 || read.File != nil || !status.VmGone || target != want || !bytes.Equal(effectKey, key[:]) {
-				t.Fatal("retired before the settings were gone")
+			if err != nil || read.Version != 1 || read.File == nil || !status.VmGone || target != want || !bytes.Equal(effectKey, key[:]) {
+				t.Fatal("retired before the machine was gone or after the settings were")
 			}
 			calls = append(calls, "retire")
 			if len(calls) == 3 {
@@ -120,10 +121,16 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 		t.Fatal("card retirement failure lost", err)
 	}
 	if result, err := lookup(ctx, plan.Bytes, key[:]); err != nil || result.State != ApprovalOutcomeUncertain {
-		t.Fatal("three effects counted as four", result, err)
+		t.Fatal("two effects counted as four", result, err)
+	}
+	if again, err := lifecycle.RemovalPlan(ctx, file.EnclaveId); err != nil || !bytes.Equal(again.Bytes, plan.Bytes) {
+		t.Fatal("a removal cut off cannot be asked for again", again, err)
 	}
 	if err := lifecycle.Remove(ctx, plan.Bytes, SidecarActConfirmed, nil); err != nil {
 		t.Fatal(err)
+	}
+	if read, err := store.Read(ctx, file.EnclaveId); err != nil || read.Version != 2 || read.File != nil {
+		t.Fatal("the settings are still there", read, err)
 	}
 	if result, err := lookup(ctx, plan.Bytes, key[:]); err != nil || result.State != ApprovalOutcomeDone ||
 		!bytes.Equal(result.EffectRef, file.EnclaveId.Bytes()) || !slices.Equal(calls, []string{"revoke", "destroy", "retire", "retire"}) {

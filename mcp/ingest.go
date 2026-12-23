@@ -314,6 +314,10 @@ type ingestRun struct {
 	// The last assistant answer, only after sealing the redacted transcript.
 	threadAssistant string
 
+	// the hash of what stands in the transcript before the tail's place, nil before this process's first tail
+	// (ingest_stores.go)
+	transcriptPlace []byte
+
 	// ur's own calls in the record, oldest first, whose hooks have not reported them (ingest_tools.go).
 	observedCalls []*ingestObservedCall
 
@@ -338,9 +342,6 @@ type ingestRunState struct {
 	TranscriptPath string `json:"transcript_path"`
 	TranscriptAt   int64  `json:"transcript_at"`
 	TranscriptLine uint64 `json:"transcript_line"`
-	// the transcript's revision the offset is of: another says that its bytes moved and its lines did not
-	// (ingest_stores.go)
-	TranscriptRevision uint64 `json:"transcript_revision,omitempty"`
 	// the harness's vendor keeps a copy of the session as it goes (ingest_sent.go)
 	Synced bool `json:"synced,omitempty"`
 	// the run-hour budget: the hour's start and what was captured in it

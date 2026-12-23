@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/docopt/docopt-go"
 
@@ -203,6 +204,8 @@ type urDaemonNetwork struct {
 	stop func(running *sidecar.Sidecar)
 	// the networks' bridges and the instance's ur tun (bridge_wire.go), nil for a target with none
 	bridges *urBridgeDaemon
+	// between an indexer's launch and the process its Owner or Admin signed in to (cmd_enclave_key.go)
+	enclaveKeys *sidecar.EnclaveKeyRelay
 
 	// one enrollment at a time, since the further network's Sidecar joins the registry when it lands
 	enrollLock sync.Mutex
@@ -384,8 +387,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			return 0, err
 		}
 	}
-	if err := target.Enroll(ctx, credential); err != nil {
-		return 0, err
+	enrollErr := target.Enroll(ctx, credential)
+	// a pre-approved key whose admission the log refused still enrolled the device, which waits for a person to admit it:
+	// it is hosted as any other, and the refusal is answered
+	if enrollErr != nil && !errors.Is(enrollErr, sidecar.ErrSidecarBundleRefused) {
+		return 0, enrollErr
 	}
 	if further {
 		networkId := target.NetworkId()
@@ -404,6 +410,9 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		self.stateLock.Lock()
 		self.enrolled = *networkId
 		self.stateLock.Unlock()
+	}
+	if enrollErr != nil {
+		return 0, enrollErr
 	}
 	// the keychain's, which the enrollment wrote: Status names it only once the run loop has moved to it
 	return target.BoundGeneration(), nil
@@ -669,6 +678,8 @@ type urSidecarHost struct {
 	// The private dialogs its runs ask through, which ur harness shows (harness_console_human.go). Nil on a device with
 	// no person at it, an enclave's, and where ur has no console to show one: calls are then refused.
 	humanInputs *sidecar.DaemonHumanInputs
+	// the attached harnesses' homes, one for every network of the daemon; nil where it hosts one alone
+	harnessHomes *sidecar.HarnessHomes
 }
 
 func (self *urSidecarHost) Store() sidecar.SidecarStore {
@@ -686,6 +697,11 @@ func (self *urSidecarHost) TokenSource() sidecar.SidecarTokenSource {
 // See sidecar.HumanInputProvider.
 func (self *urSidecarHost) HumanInputFor(owner *sidecar.Sidecar) *sidecar.HumanInput {
 	return self.humanInputs.HumanInputFor(owner)
+}
+
+// See sidecar.HarnessHomesHost.
+func (self *urSidecarHost) HarnessHomes() *sidecar.HarnessHomes {
+	return self.harnessHomes
 }
 
 // See sidecar.DaemonHumanInputHost.
@@ -734,6 +750,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	autoSpawned, _ := options.Bool("--auto-spawned")
 	ephemeral, _ := options.Bool("--ephemeral")
 	log := newUrStderrLogger(cli.stderr)
+	defer sidecar.SetProcessLogger(log)()
 	// a cloud VM's first start, its options checked before anything starts (cloud_boot.go)
 	cloudBoot, err := urCloudBootProvider(options, os.Geteuid(), cloudBootSerialWrite)
 	if err != nil {
@@ -752,6 +769,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	settings.Connect.StorageEngines = urStorageEngines
 	// every network's fetches send the host's locale as their Accept-Language (cmd_fetch.go)
 	urFetchSetHostLanguage(settings, cli.getenv)
+	// a person's rooms on Cathedral, once the signed policy pins one; no_enclave_provider until then (DESIGN-COMPUTE
+	// §11.7's "The device's source")
+	settings.Enclave.Client.Provision = sidecar.EnclaveBrokerProvision
+	// an indexer's key is the signed-in person's to make, in their own ur or app (cmd_enclave_key.go)
+	enclaveKeys := sidecar.NewEnclaveKeyRelay(settings.Clock, nil)
+	settings.Enclave.Client.IndexerKeys = enclaveKeys
 	urlsErr := cli.serviceUrls(settings)
 	if urlsErr == nil {
 		// a proxy ur cannot use runs no Sidecar, rather than a direct one
@@ -817,6 +840,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
+	// set once the bridges stand
+	bridged := atomic.Pointer[urDaemonNetwork]{}
 	hosted := newUrDaemonHosted(ctx)
 	defer hosted.stop()
 	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
@@ -830,7 +855,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		// settings name, which each network's label refresh files its label under too (daemon_labels.go)
 		LabelRoot: settings.UserRoot,
 		Busy: func() bool {
-			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
+			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy()) || bridged.Load().carriesOverBridge()
 		},
 		BeforeUnlock: func() {
 			localInference.closePulls()
@@ -940,10 +965,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
 		}
-		// a mount an earlier daemon served over http is served again, with no ur mount add
+		// a mount an earlier daemon served over http and ssh is served again, with no ur mount add
 		urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) {
 			if _, err := daemon.GitHttp().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitHttpNoMount) {
 				log.Warningf("[ur]git's http did not start: %s", err)
+			}
+			if _, err := daemon.GitSsh().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitSshNoMount) &&
+				!errors.Is(err, sidecar.ErrDaemonGitSshNoKey) {
+				log.Warningf("[ur]git's ssh did not start: %s", err)
 			}
 		}
 	}
@@ -954,7 +983,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		defer localInference.close()
 	}
 	network := &urDaemonNetwork{supportLog: settings.SupportLog, log: log, instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
-		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference}
+		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference, enclaveKeys: enclaveKeys}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)
 		if err != nil {
@@ -991,6 +1020,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	network.bridges = newUrBridgeDaemon(ctx, bridgeArgs)
 	defer network.bridges.close()
+	bridged.Store(network)
 	// each hosted Sidecar's own wall-clock ends, its socket listeners' streams' grant ends among them, and ur share's
 	// expiries read the clock again beside the bridges' at each resume and at the desktop's cap (resume.go; sidecar's
 	// core_clock_check.go)
@@ -1007,10 +1037,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		network.noSidecar = urlsErr.Error()
 		log.Warningf("[ur]%s", urlsErr)
 	} else {
+		// a file two networks' people redact in is one file, and a session one knows of holds it for all (§37.13)
+		harnessHomes := sidecar.NewHarnessHomes()
 		network.start = func(networkId *sidecar.Id) (*sidecar.Sidecar, error) {
 			// each network's own queue, over the one authenticator of this computer
 			humanInputs := newUrHumanInputs(daemon, settings.Clock)
-			running, err := sidecar.NewSidecar(hosted.ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore, humanInputs: humanInputs}, nil, settings)
+			running, err := sidecar.NewSidecar(hosted.ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore, humanInputs: humanInputs, harnessHomes: harnessHomes}, nil, settings)
 			if err != nil {
 				return nil, err
 			}
@@ -1042,8 +1074,18 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			follow := func(follower *sidecar.SidecarConfigFollower) { network.bridges.follow(running, follower) }
-			if follower := startUrConfigFollowerJoining(running, follow, log); follower != nil {
-				startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
+			// its TLS service, nil until it runs
+			var desktopTls atomic.Pointer[urDesktopTls]
+			joined := func(follower *sidecar.SidecarConfigFollower) {
+				desktopTls.Load().follow(follower)
+				follow(follower)
+			}
+			if follower := startUrConfigFollowerJoining(running, joined, log); follower != nil {
+				desktopTls.Store(startUrDesktopTls(ctx, running, follower, stateDirectory, network, log))
+				if current := running.ConfigFollower(); current != nil {
+					// one that replaced it before the service stood
+					desktopTls.Load().follow(current)
+				}
 				// the member's active shares on their share hosts, once the TLS component it publishes through stands
 				// (§29.11; daemon_program_shares.go)
 				startUrProgramShares(ctx, running, log)

@@ -1,3 +1,5 @@
+//go:build !ios_extension
+
 // Inference's wire with the compute broker (DESIGN-COMPUTE §6.3, §6.6; INFER-M12-01): every compute/v1 body is
 // deterministic protobuf (compute-plan-infer-wire-format, QD-1246). The remote catalog is public: models, limits and
 // prices, no user data, kept per published version (compute_catalog_version, compute-7; compute-plan-catalog-versions,

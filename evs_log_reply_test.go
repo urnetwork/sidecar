@@ -6,9 +6,11 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"testing"
+	"testing/iotest"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -275,5 +277,25 @@ func TestEvsLogReplySkipsLargeStatementExtension(t *testing.T) {
 	got, gap, err := readEvsLogPage(bytes.NewReader(wire), int64(len(wire)), evsLogPageLimits{remaining: &remaining})
 	if err != nil || gap || remaining != 0 || len(got.GetStatements()) != 1 || string(got.Statements[0].GetStatement()) != "push" {
 		t.Fatalf("large extension, gap %t, error %v, credit %d", gap, err, remaining)
+	}
+}
+
+// A log page whose answer ends before its length says what ended it, and is a lost answer beside a malformed one: a
+// caller tells a cut connection from a store that answers wrong.
+func TestEvsLogReplyCutShortKeepsItsCause(t *testing.T) {
+	wire, err := proto.Marshal(&protocol.EvsLogReply{Statements: []*protocol.EvsReadStatement{{Version: 1, Statement: []byte("push")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	client.http.transport = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		// as net/http reads a connection that closed before the length its answer stated
+		body := io.MultiReader(bytes.NewReader(wire[:len(wire)-2]), iotest.ErrReader(io.ErrUnexpectedEOF))
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: int64(len(wire)), Body: io.NopCloser(body), Request: request}, nil
+	})
+	page, gap, err := client.http.logPage(t.Context(), NewId(), NewId(), 1, evsLogPageLimits{})
+	failure := storeTransportFailure{}
+	if page != nil || gap || !errors.Is(err, ErrEvsReplyInvalid) || !errors.As(err, &failure) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("a cut page answered %v, %t, %v", page, gap, err)
 	}
 }

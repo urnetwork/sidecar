@@ -332,7 +332,7 @@ func programImportClaudeSealed(state []byte) ([]byte, error) {
 			sealed["project "+folder] = kept
 		}
 	}
-	return programCanonicalJson(sealed)
+	return programImportCanonicalJson(sealed)
 }
 
 // The digest, in hex, of a file, a link or a whole folder, nil where nothing is there.

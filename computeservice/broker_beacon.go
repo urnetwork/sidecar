@@ -4,9 +4,10 @@
 // the window's beacon nonce, SHA-256("urnetwork-sidecar-v1/beacon" ‖ round ‖ signature) of a drand quicknet round, and
 // serves that one fetch to every device.
 //
-//	round     one per window: the newest round drand's relays answer (BeaconDrandUrls, each in turn), verified here
-//	          under the root's pinned chain and age as a device verifies it (sidecar.AttestBeacon), so no relay can pass
-//	          the broker a round a device would refuse
+//	round     one per window: the newest round drand's relays answer (BeaconDrandUrls, each in turn until one's
+//	          verifies), verified here under the root's pinned chain and age as a device verifies it
+//	          (sidecar.AttestBeacon), so no relay can pass the broker a round a device would refuse, and one that
+//	          answers such a round leaves the next to be asked
 //	evidence  one per instance and window, through the provider adapter's Evidence with the window's nonce, or one per
 //	          model and window where the adapter reads every instance's at once (computeModelEvidenceProvider), as
 //	          Chutes' endpoint answers them, so a model of many instances costs its provider one read; the cache is
@@ -145,13 +146,16 @@ func newComputeBeaconEvidence(args *computeBeaconEvidenceArgs) (*computeBeaconEv
 	if err != nil {
 		return nil, err
 	}
-	source := args.Source
-	if source == nil {
-		source = &computeBeaconHttpSource{settings: settings, client: &http.Client{}}
-	}
 	clock := args.Clock
 	if clock == nil {
 		clock = sidecar.RealClock{}
+	}
+	source := args.Source
+	if source == nil {
+		source = newComputeBeaconHttpSource(settings, &http.Client{}, func(round *sidecar.AttestBeaconRound) error {
+			_, err := beacon.Verify(round, clock.Now())
+			return err
+		})
 	}
 	return &computeBeaconEvidence{
 		settings: settings,
@@ -426,10 +430,20 @@ func (self *computeBeaconEvidence) check(evidence *ComputeEvidence) error {
 	return nil
 }
 
-// drand's relays over HTTP: GET <url>/<chain hash>/public/latest, each relay in turn until one answers.
+// drand's relays over HTTP: GET <url>/<chain hash>/public/latest, each relay in turn until one answers a round verify
+// takes. No redirect is followed.
 type computeBeaconHttpSource struct {
 	settings *ComputeBrokerSettings
 	client   *http.Client
+	verify   func(round *sidecar.AttestBeaconRound) error
+}
+
+func newComputeBeaconHttpSource(settings *ComputeBrokerSettings, client *http.Client, verify func(round *sidecar.AttestBeaconRound) error) *computeBeaconHttpSource {
+	direct := *client
+	direct.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &computeBeaconHttpSource{settings: settings, client: &direct, verify: verify}
 }
 
 // A relay's round, as drand's HTTP API writes one.
@@ -438,7 +452,7 @@ type computeBeaconRoundJson struct {
 	Signature string `json:"signature"`
 }
 
-// See ComputeBeaconRoundSource. The first relay that answers a round that parses is taken; the caller verifies it.
+// See ComputeBeaconRoundSource. The first relay's round that verifies is taken; the caller verifies it again.
 func (self *computeBeaconHttpSource) Latest(ctx context.Context) (*sidecar.AttestBeaconRound, error) {
 	chainHash := self.settings.attest().BeaconChainHash
 	if _, err := hex.DecodeString(chainHash); err != nil || chainHash == "" {
@@ -448,7 +462,10 @@ func (self *computeBeaconHttpSource) Latest(ctx context.Context) (*sidecar.Attes
 	for _, base := range self.settings.BeaconDrandUrls {
 		round, err := self.latestFrom(ctx, base, chainHash)
 		if err == nil {
-			return round, nil
+			if err = self.verify(round); err == nil {
+				return round, nil
+			}
+			err = fmt.Errorf("a relay's round %d: %w", round.Round, err)
 		}
 		failures = append(failures, err.Error())
 		if ctx.Err() != nil {

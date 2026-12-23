@@ -434,6 +434,9 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 	renderer.kindChecks(request, args.Disclosures)
 	render.Compute.Auto = SafetyAskCardOf(request, args.AutoReason, args.RunningDevice)
 	render.Meaning = renderer.meaning(args)
+	if request.Request.GetVersion() == approvalRequestVersion3 {
+		render.Meaning = "Approving sends this request. " + render.Meaning
+	}
 	if approvalScheduledScope(action) {
 		render.Meaning = "This action needs your approval under the program’s schedule. " + render.Meaning
 	}
@@ -493,7 +496,8 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 		self.withhold(approvalComputeCalendarCardsWithheld)
 	case SidecarActionSupportSend:
 		if 0 < len(action.GetSupport().GetFiles()) {
-			self.withhold("a message's files are shown whole only by the support conversation's card")
+			// the file cards (approval_compute_support_files.go) replace this where the device holds the files
+			self.withhold(approvalComputeSupportFilesWithheld)
 		}
 	case SidecarActionDeliveryReview:
 		if _, err := parseDeliveryReviewAction(action.GetDeviceAction()); err != nil {

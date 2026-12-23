@@ -12,7 +12,9 @@ import (
 
 // Search under the terminal's current directory. A nil result without
 // an error asks the terminal to forward the argv to the selected daemon.
-func RgLocal(ctx context.Context, in *RgArgs) (*RgResult, error) {
+// A sparse clone of ur git's asks the daemon for the files it left
+// unfetched, and for nothing else (rg_sparse.go).
+func RgLocal(ctx context.Context, in *RgArgs, ask RgSparseAsk) (*RgResult, error) {
 	if in == nil {
 		return nil, ErrSearchRequest
 	}
@@ -29,8 +31,12 @@ func RgLocal(ctx context.Context, in *RgArgs) (*RgResult, error) {
 		return nil, err
 	}
 	defer root.Close()
+	dir, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
 	settings := DefaultHarnessSettings()
 	workspace := &harnessWorkspace{root: root, capByteCount: settings.WorkspaceDesktopByteCount}
-	tool := &harnessRgTool{local: workspace, settings: settings, search: defaultHarnessRgSettings()}
+	tool := &harnessRgTool{local: workspace, host: &rgSparseTerminalHost{dir: dir, ask: ask}, settings: settings, search: defaultHarnessRgSettings()}
 	return tool.searchArgs(ctx, in)
 }

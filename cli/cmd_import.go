@@ -169,6 +169,9 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 					if notice.Update != "" {
 						text += "  A later release features " + notice.Update + ", which ur import update " + ref.Name + " shows."
 					}
+					if notice.Waits != "" {
+						text += "  The warning waits for " + notice.Waits + "."
+					}
 					cli.printf("%s\n", sidecar.HarnessSanitizeLine(text))
 				}
 			}
@@ -182,6 +185,10 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			}
 			if request.Input != "" {
 				cli.printf("%s", urImportText(&sidecar.ProgramPackReview{Reference: ref, Items: urImportChoices(ref)}))
+				// how its setup went, or how far one that runs or failed came (§43.9)
+				for _, line := range row.SetupLog {
+					cli.printf("%s\n", sidecar.HarnessSanitizeLine(line.Phase+": "+line.Text))
+				}
 			}
 		}
 		return nil

@@ -49,7 +49,7 @@ func (self *harnessThreads) installWorkHost() {
 		self.work.policy.writer = host.practiceWriter
 		self.work.drops = &threadDrops{store: host.opened, resolve: host.archivePlace, local: host, clock: self.harness.clock, settings: host.settings,
 			files: &threadDropLocal{local: host, settings: host.settings, member: self.dropMemberAccess}, wake: make(chan struct{}, 1)}
-		self.work.drops.name, self.work.drops.asker = host.deviceName, host.dropAsker
+		self.work.drops.name, self.work.drops.asker, self.work.drops.admin = host.deviceName, host.dropAsker, host.joinArchiveAdmins
 		self.work.drops.waiting = self.work.carryDrops
 		self.work.container, self.work.drops.container = self.containerFiles, self.containerFiles
 		self.work.branch = func(files *threadContainerFiles) ThreadFinishRunner {

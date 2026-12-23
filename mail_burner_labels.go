@@ -10,7 +10,10 @@
 //	         every label is equally likely and a retry or a restart's Lookup draws the same candidates in the same
 //	         order, and takes the burner its first run made, never a second label. A standing grant's use has no key,
 //	         so its seed is random: nothing reconciles it
-//	skip     a candidate the network publishes a host at is passed over, and so is one drawn twice; a burned or
+//	skip     a candidate over LabelMaxByteCount is passed over: a replying burner's selector is a DNS name under its
+//	         label, and at <selector>._domainkey.<blabel>.<net>.ur.network a label of 10 bytes is the longest whose
+//	         2,048-bit key a receiver without EDNS still gets in one answer of 512 bytes (§15.9.1). So is a candidate
+//	         the network publishes a host at, and one drawn twice; a burned or
 //	         removed label is passed over by mailcfg itself, which creates a burner only where its path never stood
 //	         (MailConfig.CreateBurnerRecord), so a label is never reissued
 //
@@ -79,6 +82,8 @@ type MailBurnerSettings struct {
 	// The draws a label drawer makes for each candidate it answers before it stops, so a network publishing hosts
 	// at nearly every label still ends (mail_burner_labels.go).
 	DrawsPerCandidate int
+	// The longest label drawn, over which a word is passed over (mail_burner_labels.go).
+	LabelMaxByteCount int
 	// How long a rotated address keeps receiving into its category's inbox before it burns, unless the person
 	// stops it now (§15.9's Rotation; owner decision 912, Q-UI-33): 30 days.
 	RotationKeep time.Duration
@@ -90,13 +95,15 @@ func DefaultMailBurnerSettings() *MailBurnerSettings {
 		CreatesWindow:     24 * time.Hour,
 		SiteMaxByteCount:  2048,
 		DrawsPerCandidate: 64,
+		LabelMaxByteCount: 10,
 		RotationKeep:      30 * 24 * time.Hour,
 	}
 }
 
 // Whether every value is in range.
 func (self *MailBurnerSettings) valid() bool {
-	return self != nil && 0 < self.CreatesWindow && 0 < self.SiteMaxByteCount && 0 < self.DrawsPerCandidate && 0 < self.RotationKeep
+	return self != nil && 0 < self.CreatesWindow && 0 < self.SiteMaxByteCount && 0 < self.DrawsPerCandidate && 0 < self.LabelMaxByteCount &&
+		0 < self.RotationKeep
 }
 
 // The burner settings, the defaults where none were set.
@@ -113,6 +120,8 @@ type MailBurnerLabelsArgs struct {
 	CandidateCount int
 	// The draws made for each candidate before a draw stops short (MailBurnerSettings.DrawsPerCandidate).
 	DrawsPerCandidate int
+	// The longest label drawn (MailBurnerSettings.LabelMaxByteCount). Zero: any.
+	LabelMaxByteCount int
 	// The labels directly under the network's apex that it publishes a host at, read at each draw; nil for none.
 	PublishedHosts func() []string
 	// The words, nil for the embedded list. A test's own list.
@@ -124,13 +133,15 @@ type MailBurnerLabels struct {
 	words          []string
 	candidateCount int
 	// the draws made before a draw stops short
-	drawCount      int
-	publishedHosts func() []string
+	drawCount int
+	// zero for any
+	labelMaxByteCount int
+	publishedHosts    func() []string
 }
 
 // A drawer over args.
 func NewMailBurnerLabels(args *MailBurnerLabelsArgs) (*MailBurnerLabels, error) {
-	if args == nil || args.CandidateCount <= 0 || args.DrawsPerCandidate <= 0 {
+	if args == nil || args.CandidateCount <= 0 || args.DrawsPerCandidate <= 0 || args.LabelMaxByteCount < 0 {
 		return nil, fmt.Errorf("%w: no candidate or draw count", ErrMailBurnerLabelsInvalid)
 	}
 	words := args.Words
@@ -147,7 +158,7 @@ func NewMailBurnerLabels(args *MailBurnerLabelsArgs) (*MailBurnerLabels, error) 
 	}
 	return &MailBurnerLabels{
 		words: slices.Clone(words), candidateCount: args.CandidateCount, drawCount: args.CandidateCount * args.DrawsPerCandidate,
-		publishedHosts: args.PublishedHosts,
+		labelMaxByteCount: args.LabelMaxByteCount, publishedHosts: args.PublishedHosts,
 	}, nil
 }
 
@@ -205,7 +216,7 @@ func (self *MailBurnerLabels) Draw(effectKey []byte) []string {
 	for draw := 0; len(labels) < self.candidateCount && draw < self.drawCount; draw += 1 {
 		word := self.words[drbg.below(len(self.words))]
 		label := fmt.Sprintf("%s-%04d", word, drbg.below(mailBurnerLabelNumberCount))
-		if shadowed[label] || slices.Contains(labels, label) {
+		if shadowed[label] || slices.Contains(labels, label) || 0 < self.labelMaxByteCount && self.labelMaxByteCount < len(label) {
 			continue
 		}
 		labels = append(labels, label)
@@ -252,6 +263,7 @@ func (self *MailClient) burnerLabels() MailBurnerLabelsFunction {
 	labels, err := NewMailBurnerLabels(&MailBurnerLabelsArgs{
 		CandidateCount:    max(self.settings.Config.BurnerCandidateMaxCount, 1),
 		DrawsPerCandidate: self.burnerSettings().DrawsPerCandidate,
+		LabelMaxByteCount: self.burnerSettings().LabelMaxByteCount,
 		PublishedHosts:    self.publishedHosts,
 	})
 	if err != nil {

@@ -64,7 +64,18 @@ type harnessInstructionsReadBinding struct {
 // belong to the same active owner and authority when it returns. The network's
 // config moves on with every statement any of its devices posts, this one's own
 // included, so a read it moved under starts over, whole, under the new one.
+// An agents' enclave, a tagged sidecar with no member store, goes by its
+// sponsor's config as its daemon verified it (DESIGN-COMPUTE §11.4), as its
+// models key does: without it no agent there had the person's instructions,
+// deadline defaults or mentor.
 func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
+	if source := self.enclaveInferenceSponsor(); source != nil {
+		config, err := source.sponsorConfig(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return harnessInstructionsFromConfig(config, harnessInstructionsMaxByteCount(self.settings.ModelsKey))
+	}
 	store, err := self.MemberHarnessConfig()
 	if err != nil {
 		return nil, err

@@ -100,6 +100,10 @@ type EvsRoute struct {
 	// then takes a marked request only through the exception and refuses it 403 SCOPE otherwise, as the guard would
 	// have. Every other route honors its rights only whole.
 	ReseedException bool
+	// The route also takes the write right of the agents' enclave whose RepoCreate made the repo, an agent repo
+	// (DESIGN-COMPUTE §16.6): PUT and activate alone, which finish that creation. The enclave administers nothing, so
+	// the request passes holding write and read, and the route takes such a request only for a new repo that is keying.
+	EnclaveCreator bool
 	// Answers the request through its methods. Runs on the request's goroutine.
 	Serve func(request *EvsRequest)
 }
@@ -531,7 +535,11 @@ func (self *EvsEngine) guard(route *EvsRoute) http.HandlerFunc {
 				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 				return
 			}
-			if !request.authorizeRepo(repoId, route.Rights, route.ReseedException) {
+			if route.EnclaveCreator && request.presentsWriteAlone(repoId) {
+				if !request.authorizeEnclaveCreator(repoId) {
+					return
+				}
+			} else if !request.authorizeRepo(repoId, route.Rights, route.ReseedException) {
 				return
 			}
 			if !route.Write && !request.checkRead() {
@@ -749,6 +757,33 @@ func (self *EvsRequest) authorizeRepo(repoId sidecar.Id, rights sidecar.AclEvsRi
 	self.Rights = honored
 	self.reseedAdmitted = reseedAdmitted
 	return true
+}
+
+// Whether the token's strongest right on repoId is write, as an enclave's is on every repo it uses.
+func (self *EvsRequest) presentsWriteAlone(repoId sidecar.Id) bool {
+	return strongestRight(TokenRepoRights(self.Principal, repoId)) == sidecar.AclEvsWrite
+}
+
+// Guard step 5 on a route that takes an agent repo's enclave creator (EvsRoute.EnclaveCreator): the state must honor
+// the token's write there and name the token's own sidecar as the enclave whose RepoCreate made the repo. Every other
+// writer is refused as before, 403 SCOPE; a state that does not hold the RepoCreate yet answers 409
+// STATEMENT_MISSING, which the client waits out. false once it has answered the refusal.
+func (self *EvsRequest) authorizeEnclaveCreator(repoId sidecar.Id) bool {
+	facts, answer := self.engine.deps.AuthState.Repo(self.Principal, repoId)
+	switch answer {
+	case EvsAuthAllowed:
+	case EvsAuthDenied:
+		self.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+		return false
+	default:
+		self.Unavailable(nil)
+		return false
+	}
+	if facts.Kind != protocol.RepoKind_REPO_KIND_AGENT || facts.EnclaveCreatorId == (sidecar.Id{}) || facts.EnclaveCreatorId != self.SidecarId {
+		self.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		return false
+	}
+	return self.authorizeRepo(repoId, sidecar.AclEvsWrite, false)
 }
 
 // For a stronger right than the guard honored, as a closure upload's admin (§11.20): the token must hold it and

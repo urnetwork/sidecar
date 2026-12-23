@@ -16,6 +16,9 @@ type ScrubStoreSettings struct {
 	// How long one search the person waits for goes on: 20 s, inside the same request bound. The next goes on from
 	// where it stopped.
 	SearchTimeout time.Duration
+	// How long one try of the daemon's own at the accepted files goes on, with nobody waiting for it: 10 min, past a
+	// session of some gigabytes. A file that takes all of it alone is refused for its size.
+	RewriteTimeout time.Duration
 	// The longest line of a transcript rewritten whole: 16 MiB, past a turn with several images. A file with a longer
 	// one is named and stays.
 	LineByteCount int
@@ -33,6 +36,8 @@ type ScrubStoreSettings struct {
 	SessionCount int
 	// The most accepted stores kept after they finished, for the person's list: 64.
 	FinishedCount int
+	// The most files of one harness a terminal asks about one by one: 12, past which one question names them all.
+	QuestionCount int
 	// The largest state file read whole: 4 MiB.
 	StateByteCount int64
 	// How long after a session's end hook its files may still be written while its process lives: 10 s.
@@ -48,6 +53,7 @@ func DefaultScrubStoreSettings() *ScrubStoreSettings {
 	return &ScrubStoreSettings{
 		DecideTimeout:    5 * time.Second,
 		SearchTimeout:    20 * time.Second,
+		RewriteTimeout:   10 * time.Minute,
 		LineByteCount:    16 * 1024 * 1024,
 		TextByteCount:    64 * 1024 * 1024,
 		WindowByteCount:  1024 * 1024,
@@ -56,6 +62,7 @@ func DefaultScrubStoreSettings() *ScrubStoreSettings {
 		HomeCount:        16,
 		SessionCount:     1024,
 		FinishedCount:    64,
+		QuestionCount:    12,
 		StateByteCount:   4 * 1024 * 1024,
 		SettleInterval:   10 * time.Second,
 		QuietInterval:    10 * time.Minute,
@@ -65,13 +72,13 @@ func DefaultScrubStoreSettings() *ScrubStoreSettings {
 
 // Refuses settings a search or a rewrite cannot work with.
 func (self *ScrubStoreSettings) validate() error {
-	if self.DecideTimeout <= 0 || self.SearchTimeout <= 0 || self.RetryInterval <= 0 || self.SettleInterval < 0 || self.QuietInterval < 0 {
+	if self.DecideTimeout <= 0 || self.SearchTimeout <= 0 || self.RewriteTimeout <= 0 || self.RetryInterval <= 0 || self.SettleInterval < 0 || self.QuietInterval < 0 {
 		return fmt.Errorf("%w: a search of a harness's files needs time", errInvalidSettings)
 	}
 	if self.LineByteCount <= 0 || self.TextByteCount <= 0 || self.StateByteCount <= 0 || self.OverlapByteCount <= 0 || self.WindowByteCount <= 2*self.OverlapByteCount {
 		return fmt.Errorf("%w: a search of a harness's files needs room for a line and its windows", errInvalidSettings)
 	}
-	if self.FileCount <= 0 || self.HomeCount <= 0 || self.SessionCount <= 0 || self.FinishedCount <= 0 {
+	if self.FileCount <= 0 || self.HomeCount <= 0 || self.SessionCount <= 0 || self.FinishedCount <= 0 || self.QuestionCount < 0 {
 		return fmt.Errorf("%w: a search of a harness's files needs room for one", errInvalidSettings)
 	}
 	return nil

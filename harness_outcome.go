@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"regexp"
 	"slices"
@@ -83,6 +84,11 @@ func (self *harnessAgent) testOutcome(ctx context.Context, command string) harne
 	if err != nil {
 		return harnessOutcome{status: "failed", detail: err.Error()}
 	}
+	return harnessTestOutcome(command, output)
+}
+
+// What a configured test's output says of the files it ran on.
+func harnessTestOutcome(command string, output *harnessBashResult) harnessOutcome {
 	test := harnessReviewTest(command, output)
 	if output.TimedOut || output.ExitCode == nil || *output.ExitCode != 0 {
 		failed := harnessOutcome{status: "failed", detail: "tests failed\n" + output.Stderr + "\n" + output.Stdout, test: test}
@@ -231,9 +237,13 @@ func (self *harnessAgent) touchedText(names []string) string {
 	return "\n" + HarnessUntrustedText("files touched", harnessEvidence(self.harness.settings, strings.Join(names, "\n")))
 }
 
-// Reads one file the run wrote as it stands and parses it where this build knows its type.
+// Reads one file the run wrote as it stands and parses it where this build knows its type. A file the run has since moved
+// or deleted has nothing to parse, and the report's check answers for one the report still names.
 func harnessFileFinding(workspace *harnessWorkspace, name string) harnessCheckFinding {
 	data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
+	if errors.Is(err, fs.ErrNotExist) {
+		return harnessCheckFinding{}
+	}
 	known := false
 	if err == nil {
 		known, err = harnessParseFile(name, data)
@@ -335,6 +345,12 @@ func (self *harnessAgent) withoutReview(checks harnessOutcome, err error) harnes
 // the prompt's journal point, retaining evidence but no failed conversation.
 func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStepReviews, message *HarnessPiMessage, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	guard := &self.amplifier
+	if self.template != nil {
+		// the runner reads the template's checks on the finished work and sends a failure back itself (§41.8), and only
+		// work that passed them goes to the run's reviewer (§49.6, program_template_judge.go)
+		guard.checks = harnessOutcome{status: "none", detail: "the template's checks decide"}
+		return false, nil
+	}
 	guard.checks = self.outcome(ctx, message.Text())
 	refused := ""
 	if self.delivery.checkout != nil && guard.checks.status != "failed" && !self.checkoutUntouched(ctx) {

@@ -170,6 +170,7 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 // Takes a document id out of an answer that no proof vouches for, one hit of outside mail being enough for that, where the
 // whole-response check reads the id as a secret: it refused the whole answer for it. A hit opens by its hit id or its open
 // action, never by this one. An answer the check passes stays as it is, and all that is left is screened as before.
+// The Harness's search, which takes no proof, passes every answer through here.
 func searchMcpUnproven(secret func([]byte) bool, hits []*SearchToolHit, groups []*SearchToolGroup) error {
 	if secret == nil {
 		return nil

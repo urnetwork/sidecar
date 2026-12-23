@@ -383,6 +383,62 @@ func TestDaemonStorageMigrateClashAnswers(t *testing.T) {
 	}
 }
 
+// ST9's review through the daemon: a merged config's items listed, an item not of the review and an approval with a
+// choice refused, none approved as good an answer as any, and the approval running the move on.
+func TestDaemonStorageMigrateApprovesSettings(t *testing.T) {
+	test := newStorageClashTest(t)
+	seam, sourceId, destinationId := storageConfigTestSeam()
+	test.config = seam
+	test.merges = StorageMerges()
+	test.repos = append(test.repos, &SidecarMigrationRepo{RepoId: sourceId, Kind: protocol.RepoKind_REPO_KIND_CONFIG, Admin: true})
+	test.held = append(test.held, &SidecarMigrationRepo{RepoId: destinationId, Kind: protocol.RepoKind_REPO_KIND_CONFIG})
+	engine := test.engine()
+	test.propose(engine)
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	installDaemonStorageMigrateEngine(t, sidecar, engine)
+	daemon := newDispatchTestDaemon(t)
+	jobs, methods := daemonStorageJobsOf(daemon), daemonStorageMigrateMethodsByName(daemon)
+	migrate := methods[DaemonMethodStorageMigrate]
+	callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{Migration: test.migrationId.String()})
+	jobs.wait()
+	clash := listDaemonStorageMigration(t, methods, sidecar).Clashes[0]
+	if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{Clash: clash.Clash, Approve: true}); reply.Refusal == nil {
+		t.Fatalf("an approval before the merge was chosen: %+v", reply)
+	}
+	callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{Clash: clash.Clash, Choice: string(SidecarMigrationMerge)})
+	jobs.wait()
+	waiting := listDaemonStorageMigration(t, methods, sidecar)
+	clash = waiting.Clashes[0]
+	if waiting.State != string(SidecarMigrationClashed) || !clash.Review || !clash.Open || len(clash.ReviewItems) != 5 {
+		t.Fatalf("the review: %s %+v", waiting.State, clash)
+	}
+	for _, params := range []*DaemonStorageMigrateParams{
+		{Clash: clash.Clash, Approve: true, Choice: string(SidecarMigrationMerge)},
+		{Clash: clash.Clash, Approved: []string{clash.ReviewItems[0].Id}},
+		{Migration: test.migrationId.String(), Approve: true},
+	} {
+		if _, err := callDaemonStorageMigrate(t, migrate, sidecar, params, true); !errors.Is(err, errDaemonStorageParams) {
+			t.Fatalf("%+v: %v", params, err)
+		}
+	}
+	if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{Clash: clash.Clash, Approve: true, Approved: []string{"other"}}); reply.Refusal == nil || len(seam.signed) != 0 {
+		t.Fatalf("an item the review does not hold: %+v", reply)
+	}
+	approved := storageConfigTestItems(t, clash.ReviewItems)["name phone"]
+	if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{Clash: clash.Clash, Approve: true, Approved: []string{approved}}); reply.Refusal != nil || !reply.Migration.Running {
+		t.Fatalf("the approval: %+v", reply)
+	}
+	jobs.wait()
+	done := listDaemonStorageMigration(t, methods, sidecar)
+	if done.State != string(SidecarMigrationDone) || done.JobError != "" || !slices.Equal(done.Clashes[0].Approved, []string{approved}) {
+		t.Fatalf("the run after the approval: %+v", done)
+	}
+	if len(seam.signed) != 1 || len(seam.signed[0].Names) != 1 || seam.signed[0].Names[0].Name != "phone" {
+		t.Fatalf("signed %+v", seam.signed)
+	}
+}
+
 // An act authority that also answers the designations a test sets (daemon_idle_test.go's testIndexerAuthority, which
 // is off the windows leg).
 type testStoreIndexerAuthority struct {

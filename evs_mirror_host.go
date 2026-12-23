@@ -13,9 +13,10 @@
 //	check     after the first whole sync, then every CheckInterval, everything held is read again and hashed
 //	failure   a sync or check that fails is tried again after RetryMinWait, doubling to RetryMaxWait; what was held stays
 //	leaving   a mirror whose repo leaves the plan is judged by its fate (EvsMirrorFate): paused, it stays as it is;
-//	          ended, its designation retired, it goes once evs answers a head at or above each it holds, so the last
-//	          copy of what evs lost is never deleted; gone, the device reads the repo no longer or its restore window
-//	          passed, it goes at once (§5.9's delete row). A repo mounted here keeps its objects, which the mount reads
+//	          ended, its designation retired, it goes once evs answers a head above each it holds, or the same one, so
+//	          the last copy of what evs lost is never deleted; gone, the device reads the repo no longer or its restore
+//	          window passed, it goes at once (§5.9's delete row). A repo mounted here keeps its objects, which the mount
+//	          reads, and is judged again every SyncInterval, so they go once no mount stands
 //
 // The repos mirrored are kept in the evs component's sealed store under mirrored-repos, written before a repo's first
 // sync and after its files are gone, so a restart still knows a mirror whose designation ended while it was off.
@@ -26,6 +27,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,40 +38,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The host's record in the evs component's store.
 const evsMirrorHostRecordName = "mirrored-repos"
-
-// What a mirror host holds itself to.
-type EvsMirrorHostSettings struct {
-	// Each mirror's own bounds.
-	Mirror *EvsMirrorSettings
-	// How often the plan is read again. 1 min. Positive.
-	PlanInterval time.Duration
-	// The longest a mirror goes without a sync, under §11.13's hour. 20 min. Positive.
-	SyncInterval time.Duration
-	// How long a change waits for those that follow it. 5 s. Positive.
-	HintWait time.Duration
-	// How often everything held is hashed again, under §11.13's 7 days. 5 days. Positive.
-	CheckInterval time.Duration
-	// The waits after a failed sync or check, doubling from the first to the second. 1 min and 15 min. Positive.
-	RetryMinWait time.Duration
-	RetryMaxWait time.Duration
-}
-
-// A fresh value each call.
-func DefaultEvsMirrorHostSettings() *EvsMirrorHostSettings {
-	return &EvsMirrorHostSettings{
-		Mirror:        DefaultEvsMirrorSettings(),
-		PlanInterval:  1 * time.Minute,
-		SyncInterval:  20 * time.Minute,
-		HintWait:      5 * time.Second,
-		CheckInterval: 5 * 24 * time.Hour,
-		RetryMinWait:  1 * time.Minute,
-		RetryMaxWait:  15 * time.Minute,
-	}
-}
 
 // What becomes of a mirror this device keeps of a repo its plan no longer names.
 type EvsMirrorFate int
@@ -83,6 +57,44 @@ const (
 	// The device reads the repo no longer, or its deletion can no longer be undone.
 	EvsMirrorGone
 )
+
+// The fate at state of the mirror sidecarId keeps of repoId, which its designations cover no longer (sidecar_mirrors.go's
+// table). now is what a deletion's window is measured to.
+func evsMirrorFateAt(state *ConfigState, sidecarId Id, repoId Id, services EvsMirrorServicesFunction, holdsStore bool, now time.Time) EvsMirrorFate {
+	acl, err := state.Acl()
+	row := state.SidecarRow(sidecarId)
+	if err != nil || row == nil || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 || acl.Suspended(sidecarId) {
+		return EvsMirrorPaused
+	}
+	repo := acl.Repo(repoId)
+	if repo == nil {
+		return EvsMirrorPaused
+	}
+	if !aclRepoRowStands(repo) {
+		deletion := repo.GetDeletion()
+		if deletion.GetNow() || DefaultAclAccessLogSettings().RepoRestoreWindow < now.Sub(time.UnixMilli(deletion.GetDeletedTimeMs())) {
+			return EvsMirrorGone
+		}
+		return EvsMirrorPaused
+	}
+	if !slices.Contains(state.RepoReaders(repoId), sidecarId) {
+		return EvsMirrorGone
+	}
+	unreadable := slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
+		if indexer.SidecarId != sidecarId {
+			return false
+		}
+		if services == nil {
+			return true
+		}
+		_, opened := services(indexer)
+		return !opened
+	})
+	if unreadable && !holdsStore {
+		return EvsMirrorPaused
+	}
+	return EvsMirrorEnded
+}
 
 // What the newest verified state asks of this device's mirrors.
 type EvsMirrorHostPlan struct {
@@ -138,7 +150,7 @@ type EvsMirrorHost struct {
 	// The client the mirrors below are of; the network's store moving gives another.
 	client        *EvsClient
 	repoIdMirrors map[Id]*evsHostedMirror
-	// When this device last read a verified change each sidecar signed, for ur status's newest sign.
+	// The newest time each sidecar signed a change this device read and verified, for ur status's newest sign.
 	sidecarIdSeenAt map[Id]time.Time
 }
 
@@ -193,7 +205,8 @@ func (self *EvsMirrorHost) Mirror(repoId Id) *EvsMirror {
 	return nil
 }
 
-// When this device last read a verified change sidecarId signed, since this process started; false for none.
+// The newest time at which sidecarId signed a change this device has read and verified since this process started, never
+// later than now; false for none.
 func (self *EvsMirrorHost) SeenAt(sidecarId Id) (time.Time, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -452,7 +465,15 @@ func (self *EvsMirrorHost) changed(hosted *evsHostedMirror, change *EvsRepoChang
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if change.SignerSidecarId != (Id{}) {
-			self.sidecarIdSeenAt[change.SignerSidecarId] = self.args.Clock.Now()
+			// when it signed, not when this device read it: a start reads pushes weeks old. A clock ahead of this
+			// device's shows it no later than now
+			at := change.SignedAt
+			if now := self.args.Clock.Now(); now.Before(at) {
+				at = now
+			}
+			if self.sidecarIdSeenAt[change.SignerSidecarId].Before(at) {
+				self.sidecarIdSeenAt[change.SignerSidecarId] = at
+			}
 		}
 		if change.Version <= hosted.refIdHeads[change.RefId] {
 			// the mirror's own sync raised the pin this change comes from
@@ -572,24 +593,21 @@ func (self *EvsMirrorHost) leave(hosted *evsHostedMirror, plan *EvsMirrorHostPla
 	if plan.Fate != nil {
 		fate = plan.Fate(hosted.repoId)
 	}
+	if fate != EvsMirrorEnded && fate != EvsMirrorGone {
+		return false, nil
+	}
 	client := hosted.mirror.client
-	switch fate {
-	case EvsMirrorEnded:
+	// the mount reads the same objects, so they stay while it stands, and the mirror stays known, to go after it
+	if mounted, err := client.repoMounted(hosted.repoId); err != nil || mounted {
+		return false, err
+	}
+	if fate == EvsMirrorEnded {
 		if superseded, err := hosted.mirror.superseded(self.ctx); err != nil || !superseded {
 			return false, err
 		}
-	case EvsMirrorGone:
-	default:
-		return false, nil
 	}
-	mounted, err := client.repoMounted(hosted.repoId)
-	if err != nil {
+	if err := hosted.mirror.forget(); err != nil {
 		return false, err
-	}
-	if !mounted {
-		if err := hosted.mirror.forget(); err != nil {
-			return false, err
-		}
 	}
 	if err := self.store(client, nil, hosted); err != nil {
 		return false, err
@@ -612,22 +630,26 @@ func (self *EvsClient) repoMounted(repoId Id) (bool, error) {
 	return true, reader.Close()
 }
 
-// Whether evs answers a head at or above each ref the mirror holds, so nothing the mirror holds is lost with it.
+// Whether evs answers each ref the mirror holds at a later version, or at the mirror's own with the same chain, so
+// nothing the mirror holds is lost with it. A head lost, put back or replaced by another history keeps the mirror.
 func (self *EvsMirror) superseded(ctx context.Context) (bool, error) {
 	heads, err := self.listHeads(ctx)
 	if err != nil {
 		return false, err
 	}
-	refIdVersions := map[Id]uint64{}
+	refIdHeads := map[Id]*protocol.EvsHeadSummary{}
 	for _, head := range heads {
 		refId, _ := IdFromBytes(head.GetRefId())
-		refIdVersions[refId] = head.GetVersion()
+		refIdHeads[refId] = head
 	}
 	refs, err := self.store.Refs()
 	if err != nil {
 		return false, err
 	}
-	return !slices.ContainsFunc(refs, func(ref *EvsMirrorRef) bool { return refIdVersions[ref.RefId] < ref.Version }), nil
+	return !slices.ContainsFunc(refs, func(ref *EvsMirrorRef) bool {
+		head := refIdHeads[ref.RefId]
+		return head.GetVersion() < ref.Version || head.GetVersion() == ref.Version && !bytes.Equal(head.GetChain(), ref.Chain[:])
+	}), nil
 }
 
 // Takes the full mirror away, its refs first, so a kill part way leaves objects a later sync finds and never a ref

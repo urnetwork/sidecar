@@ -162,6 +162,9 @@ func TestGitContainerWorkerAndCaller(t *testing.T) {
 			t.Fatalf("accepted %q", target)
 		}
 	}
+	if method := (&Sidecar{}).gitContainerMethod(); method.Name != DaemonMethodGitRun || !method.Long || method.Confirm {
+		t.Fatalf("the pipe's method: %+v", method)
+	}
 	call := &DaemonCall{Hello: &DaemonHello{}}
 	if err := json.Unmarshal([]byte(`{"mode":"control","pid":10,"fromContainer":true,"PeerPid":10}`), call.Hello); err != nil {
 		t.Fatal(err)

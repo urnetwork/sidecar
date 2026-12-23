@@ -47,6 +47,7 @@ func TestApproveShowsSafetyNumber(t *testing.T) {
 		Kind:         sidecar.SidecarApprovalAdmissionAlarm,
 		SidecarId:    &subject,
 		SafetyNumber: number,
+		JoinsAs:      "billing_admin",
 		Decisions:    []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionRevoke, sidecar.SidecarDecisionDeny},
 	}}}
 	daemon := startTestControlDaemon(t, target, nil)
@@ -62,6 +63,9 @@ func TestApproveShowsSafetyNumber(t *testing.T) {
 	}
 	if !strings.Contains(tty.written.String(), sidecar.FormatSafetyNumber(number)) {
 		t.Errorf("the terminal showed no safety number: %q", tty.written.String())
+	}
+	if !strings.Contains(tty.written.String(), "signs them in to the Team as billing_admin") {
+		t.Errorf("the terminal says nothing of the role the approval signs: %q", tty.written.String())
 	}
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "approve", approvalId.String()}); code != urExitOk || len(target.decisions) != 1 || target.decisions[0] != approvalId.String()+" approve" {

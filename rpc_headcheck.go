@@ -296,6 +296,14 @@ func (self *headCheckTransport) noteExchanged(peerSidecarId Id) {
 	self.peerExchangeTimes[peerSidecarId] = now
 }
 
+// Hands the heads the peer named to a ref source that keeps them, never on a dispatcher's handler. A peer that showed a
+// fork is not taken at its word.
+func (self *headCheckTransport) notePeerRefs(peerSidecarId Id, refs []*protocol.RefHead, forked bool) {
+	if noter, ok := self.sources.Refs.(headCheckPeerRefNoter); ok && !forked {
+		noter.NotePeerRefs(peerSidecarId, refs)
+	}
+}
+
 // The responder's half: reconciles the peer's HeadCheck and answers HeadCheckResult with this side's
 // pins, then runs the acts reconcile asked for and asks whether the exchange counts, off the handler,
 // since a fetch may wait out HeadCheckFetchTimeout. A message reconcile refuses changes nothing and is
@@ -345,6 +353,7 @@ func (self *headCheckTransport) handleHeadCheck(ctx context.Context, request *Su
 			forked = true
 		}
 		self.stop.witness(peerSidecarId, message, forked)
+		self.notePeerRefs(peerSidecarId, message.GetRefs(), forked)
 	})
 	if !started {
 		ended()
@@ -458,6 +467,7 @@ func (self *headCheckTransport) exchange(ctx context.Context, clientId connect.I
 	if self.runActs(ctx, step.acts) {
 		forked = true
 	}
+	self.notePeerRefs(peerSidecarId, result.GetRefs(), forked)
 	return self.stop.witness(peerSidecarId, result, forked), nil
 }
 

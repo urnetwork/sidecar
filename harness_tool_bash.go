@@ -169,7 +169,8 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 	if err := taint(); err != nil {
 		return nil, fmt.Errorf("the run's taint did not persist, so the command did not start: %w", err)
 	}
-	if strings.ContainsAny(*in.Command, humanOpen+humanClose) {
+	// nobody types into a measured agent's room, where the marks are the command's own text
+	if call.measuredRoom() == nil && strings.ContainsAny(*in.Command, humanOpen+humanClose) {
 		secure, ok := self.container.(interface {
 			HumanEnclaveHost
 			HumanInput() *HumanInput
@@ -226,11 +227,19 @@ func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, 
 		return nil, errHarnessBashCall
 	}
 	directory := call.enclaveDir
-	env, release, err := call.buildEnvironment(ctx, self.container)
-	if err != nil {
-		return nil, err
+	room := call.measuredRoom()
+	var env []string
+	if room != nil {
+		// a measured agent's command enters its room, with the room's own homes and no cache of another run's
+		directory, argv, env = room.root, room.argv(argv), room.env
+	} else {
+		shared, release, err := call.buildEnvironment(ctx, self.container)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		env = shared
 	}
-	defer release()
 	capture := newHarnessEnclaveProcess(self.settings)
 	if call.job != nil {
 		call.job.watch(capture.snapshot)
@@ -247,8 +256,10 @@ func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, 
 		return nil, err
 	}
 	go capture.own(process, self.clock)
-	finish := call.prefetchBuild(ctx, self.container, argv)
-	defer finish()
+	if room == nil {
+		finish := call.prefetchBuild(ctx, self.container, argv)
+		defer finish()
+	}
 	outcome, err := capture.wait(ctx, self.clock, timeout, self.settings.BashStopTimeout)
 	if err != nil {
 		return nil, err

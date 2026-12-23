@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The extra challenge is bound to one exchange, member, target and
@@ -280,5 +282,38 @@ func TestSshDeviceHostsRejectRequestedPurpose(t *testing.T) {
 		if sshDeviceRunHosts(link, origin) || sshDeviceRunLaunch(link, origin) || sshAgentManagement(link) {
 			t.Fatal("mixed management grant authorized a run")
 		}
+	}
+}
+
+// No scheduler places a child on a paired device or samples it, in either direction: its Harness keeps the child's
+// records in its own island, where the parent reads nothing (D-ACL-29). The same call to an own device goes through.
+func TestSshDeviceHostsRefusedBetweenPairedDevices(t *testing.T) {
+	paired := newTestSshPaired(t)
+	own := paired.net.device("own desktop", paired.net.ownerMemberId)
+	paired.net.admitDevice(paired.net.owner, own, 0)
+	paired.net.registerRemoteHarnessKey(own, "own desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	_, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	for _, c := range []struct {
+		what    string
+		caller  testConfigDevice
+		key     string
+		host    testConfigDevice
+		hostKey string
+		allowed bool
+	}{
+		{what: "to the paired laptop", caller: paired.net.owner, key: "own ssh", host: paired.laptop, hostKey: "laptop ssh"},
+		{what: "from the paired laptop", caller: paired.laptop, key: "laptop ssh", host: paired.net.owner, hostKey: "own ssh"},
+		{what: "to an own device", caller: paired.net.owner, key: "own ssh", host: own, hostKey: "own desktop ssh", allowed: true},
+	} {
+		local, ctx, conn, done := paired.connect(t, c.caller, c.key, c.host, c.hostKey)
+		ctx = context.WithValue(ctx, harnessSchedulerAgent{}, agent)
+		ctx = context.WithValue(ctx, sshSchedulerTarget{}, c.host.sidecarId)
+		_, err := local.openDeviceChannel(ctx, conn, c.host.sidecarId, Id{}, testSshPairedSign(c.caller), sshSchedulerOrigin(ctx, c.host.sidecarId), false)
+		if c.allowed != (err == nil) {
+			t.Errorf("a scheduler's link %s: %v", c.what, err)
+		}
+		conn.Close()
+		<-done
 	}
 }

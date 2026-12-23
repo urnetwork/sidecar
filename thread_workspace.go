@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -311,7 +312,11 @@ func (self *harnessThreads) memberAccess(ctx context.Context, v *ThreadVersion) 
 	if err != nil || !host.practiceWriter(place, v.WriterSidecarId) {
 		return refused()
 	}
-	return self.memberRemote(ctx, place, v.Thread.Where.Repository)
+	remote, err := ParseGitRemoteUrl(v.Thread.Where.Repository)
+	if err != nil {
+		return refused()
+	}
+	return self.memberRemote(ctx, place, remote, func(listed string) bool { return listed == v.Thread.Where.Repository })
 }
 
 // The origin a container names, for work the enclave holder holds. It is that container's word, so it is taken only
@@ -330,10 +335,16 @@ func (self *harnessThreads) containerAccess(ctx context.Context, holder Id, addr
 	if err != nil {
 		return nil, Id{}, err
 	}
-	if rights := NewRecordAuthView(host.sidecar.ConfigFollower().Client().State()); !rights.Reads(remote.RepoId, holder) || !rights.Writes(remote.RepoId, holder) {
+	if !threadContainerHolderReaches(host.sidecar.ConfigFollower().Client().State(), holder, remote.RepoId, self.harness.clock.Now()) {
 		return nil, Id{}, ErrSidecarApprovalAuthority
 	}
-	args, client, err := self.memberRemote(ctx, place, address)
+	identity := self.harness.network.Identity()
+	if identity == nil {
+		return nil, Id{}, ErrSidecarApprovalAuthority
+	}
+	args, client, err := self.memberRemote(ctx, place, remote, func(listed string) bool {
+		return threadContainerOriginListed(remote, listed, identity.NetworkId)
+	})
 	if err != nil {
 		return nil, Id{}, err
 	}
@@ -341,13 +352,30 @@ func (self *harnessThreads) containerAccess(ctx context.Context, holder Id, addr
 	return args, client, nil
 }
 
-// This member device's verified writer for the listed general repository at address, which it may read and write now.
-func (self *harnessThreads) memberRemote(ctx context.Context, place threadArchivePlace, address string) (*GitEvsArgs, Id, error) {
-	refused := func() (*GitEvsArgs, Id, error) { return nil, Id{}, ErrSidecarApprovalAuthority }
-	remote, err := ParseGitRemoteUrl(address)
-	if err != nil {
-		return refused()
+// Whether the enclave holder may read and write the general repository repoId at now, by the rules EVS itself holds it to:
+// what its sponsor is granted there, inside its own admission (DESIGN-COMPUTE §11.4). The record's view of the rules
+// (NewRecordAuthView) answers for logs alone and gives nobody a right to such a repository.
+func threadContainerHolderReaches(state *ConfigState, holder Id, repoId Id, now time.Time) bool {
+	if state == nil {
+		return false
 	}
+	acl, err := state.Acl()
+	return err == nil && acl != nil &&
+		acl.EvsAccess(AclSidecarSubject(holder), repoId, AclTokenAudienceEvs, now).Rights.Has(AclEvsRead|AclEvsWrite)
+}
+
+// Whether remote, the origin a container names, is the repository this device lists at the address listed. A container's
+// Git takes the network by its id alone (gitContainerTool.remote), and a device lists it by its label where it has one.
+func threadContainerOriginListed(remote *GitRemoteUrl, listed string, networkId Id) bool {
+	held, err := ParseGitRemoteUrl(listed)
+	return err == nil && networkId != (Id{}) && held.RepoId == remote.RepoId &&
+		(remote.Network == held.Network || remote.Network == networkId.String())
+}
+
+// This member device's verified writer for the general repository remote names, which it may read and write now. named says
+// whether the address the device lists it at is the one asked for.
+func (self *harnessThreads) memberRemote(ctx context.Context, place threadArchivePlace, remote *GitRemoteUrl, named func(listed string) bool) (*GitEvsArgs, Id, error) {
+	refused := func() (*GitEvsArgs, Id, error) { return nil, Id{}, ErrSidecarApprovalAuthority }
 	network := self.harness.network
 	id := remote.RepoId
 	kind := network.RepoKind(id)
@@ -360,7 +388,7 @@ func (self *harnessThreads) memberRemote(ctx context.Context, place threadArchiv
 		}
 	}
 	info, ok := network.EvsRepoRemotes(map[Id]protocol.RepoKind{id: kind})[id]
-	if !ok || info.Url != address {
+	if !ok || !named(info.Url) {
 		return refused()
 	}
 	registered, _, ok := self.harness.tools.Tool(HarnessToolGit, HarnessProfileLocal)

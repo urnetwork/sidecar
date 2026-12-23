@@ -446,6 +446,9 @@ type EvsWritePlan struct {
 	// evsGitPushExtras)
 	blobs     EvsGitBlobSource
 	gitExtras *evsGitPushExtras
+	// The ref's name for the head to seal where this push makes the ref (payload section 15), nil for a stream every
+	// reader derives the name of.
+	sealedRefName []byte
 	// an overlay's base, the creating push's or the head's, and the entries of other refs the push cites
 	overlayBase *protocol.EvsOverlay
 	// a git-mode plan's effective base version: its own base plus each version its overlay chain names (DESIGN-DETAILS
@@ -479,17 +482,6 @@ type EvsWritePlan struct {
 type evsPushDrop interface {
 	fill(push *EvsPushPlan) error
 	check(statement *EvsStatement, push *EvsPushPlan) error
-}
-
-// Whether the plan's writes may be of format 2: the client's gate as the plan first asked, for every write of it. The
-// gate closes for the moment between a notice of core's and the answer it asks for, so a plan that asked it once a
-// write could take the index's files into the push and then write them versioned, which every reader ignores.
-func (self *EvsWritePlan) admitsFormat2(client *EvsClient) bool {
-	if self.format2 == nil {
-		admitted := client.Format2Admitted()
-		self.format2 = &admitted
-	}
-	return *self.format2
 }
 
 // Adds an index writer's writes to the plan the hook was given, which PlanWrite plans in the same push once the hook

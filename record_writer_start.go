@@ -30,23 +30,7 @@ func OpenSidecarRecord(ctx context.Context, args *SidecarRecordArgs) (*SidecarRe
 // Replays pending direct writes and reconciles verified heads before fresh signatures. A depositor reads no log.
 func (self *SidecarRecord) PrepareDirectWrites(ctx context.Context) error {
 	writer := self.writer
-	auth := writer.auth()
-	logIds := []Id{}
-	if vault, err := recordVaultRoute(auth, writer.sidecarId); err == nil && !vault.deposit {
-		logIds = append(logIds, vault.logId)
-	}
-	if _, vault, ok := recordProgramRunnerVault(auth, writer.sidecarId); ok {
-		// the claim of its first due time is signed here, and must not wait for a stream nothing else reads
-		logIds = append(logIds, vault)
-	}
-	if logs := auth.Logs(); logs != nil {
-		for _, id := range []*Id{logs.TeamRecordId, logs.DirectoryId} {
-			if id != nil {
-				logIds = append(logIds, *id)
-			}
-		}
-		logIds = append(logIds, logs.LedgerIds...)
-	}
+	logIds := recordDirectLogs(writer.auth(), writer.sidecarId)
 	func() {
 		writer.stateLock.Lock()
 		defer writer.stateLock.Unlock()
@@ -64,6 +48,28 @@ func (self *SidecarRecord) PrepareDirectWrites(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// The logs a sidecar may write a stream of its own in: its vault, unless it deposits there, the vault of a program it
+// runs, and each log of its network. recordLogMode says which of them it writes.
+func recordDirectLogs(auth RecordAuthView, sidecarId Id) []Id {
+	logIds := []Id{}
+	if vault, err := recordVaultRoute(auth, sidecarId); err == nil && !vault.deposit {
+		logIds = append(logIds, vault.logId)
+	}
+	if _, vault, ok := recordProgramRunnerVault(auth, sidecarId); ok {
+		// the claim of its first due time is signed here, and must not wait for a stream nothing else reads
+		logIds = append(logIds, vault)
+	}
+	if logs := auth.Logs(); logs != nil {
+		for _, id := range []*Id{logs.TeamRecordId, logs.DirectoryId} {
+			if id != nil {
+				logIds = append(logIds, *id)
+			}
+		}
+		logIds = append(logIds, logs.LedgerIds...)
+	}
+	return logIds
 }
 
 // Prepares one log while serialized with its push loop. Only a sidecar with a direct write right may read the stream.
@@ -222,6 +228,8 @@ func newSidecarRecord(args *SidecarRecordArgs, newReader recordReaderFactory) (*
 		Settings:     args.Settings,
 		Log:          args.Log,
 		AgentSubkeys: args.AgentSubkeys,
+		// a restarted phone or a new device holds no state from before its log's base (HOME-10)
+		UnretainedAtHead: true,
 	})
 	if err != nil {
 		return nil, err

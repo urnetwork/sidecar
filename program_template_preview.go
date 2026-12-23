@@ -35,8 +35,12 @@ type ProgramTemplateRequest struct {
 	Repository    string `json:"repository,omitempty"`
 	Trigger       string `json:"trigger,omitempty"`
 	Zone          string `json:"zone,omitempty"`
+	// Whom the CI gate's CODEOWNERS lines name, such as @acme/build. Empty adds none, or keeps an update's.
+	CodeOwner     string `json:"code_owner,omitempty"`
 	Update        bool   `json:"update,omitempty"`
 	PreviewSha256 string `json:"preview_sha256,omitempty"`
+	// Installs again what stopped before its branch, under an approval of its own (program_template_again.go).
+	Again bool `json:"again,omitempty"`
 }
 
 // The trusted base and runner at the time of preview. Only the text of known configuration
@@ -110,6 +114,7 @@ type ProgramTemplatePreview struct {
 	Sha256          string                             `json:"sha256"`
 	Repository      string                             `json:"repository"`
 	Base            string                             `json:"base"`
+	CodeOwner       string                             `json:"code_owner,omitempty"`
 	Languages       []string                           `json:"languages"`
 	Unsupported     []string                           `json:"unsupported"`
 	Checks          []ProgramTemplateCheck             `json:"checks"`
@@ -467,9 +472,13 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 	var previous *ProgramVersion
 	var installed *Program
 	if request.Update {
-		_, store, err := self.open()
+		record, store, err := self.open()
 		if err != nil {
 			return nil, nil, nil, err
+		}
+		if start != nil {
+			// the approved enclave reads the same history as in templateActivation, which it is no member's device for
+			store.scheduleReader = record.writer.sidecarId
 		}
 		versions, err := store.List(ctx)
 		if err != nil {
@@ -490,19 +499,8 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 		}
 		// An approval can survive a restart. Rebuild its diff against the same
 		// predecessor after the selected draft has already reached the vault.
-		choice := previous.Program.Template.Selection
-		if choice.Update && request.PreviewSha256 != "" && request.PreviewSha256 == choice.PreviewSha256 {
-			view, err := store.standingView(ctx, previous.Program.Id)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			if previous.Replaces == nil || !view.complete || view.current == nil || view.current.EntryId != previous.EntryId {
-				return nil, nil, nil, ErrProgramVersionConflict
-			}
-			previous = view.versions[*previous.Replaces]
-			if previous == nil || previous.Program.Template == nil || previous.Program.Template.Selection == nil || previous.Program.Template.Id != request.Template || previous.Program.Template.Selection.Repository != repository {
-				return nil, nil, nil, ErrProgramVersionConflict
-			}
+		if previous, err = self.templateUpdated(ctx, store, previous, request); err != nil {
+			return nil, nil, nil, err
 		}
 		if !previous.Program.matchesTemplateOrigin() {
 			view, err := store.standingView(ctx, previous.Program.Id)
@@ -531,6 +529,10 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 	preview, err := self.detectTemplate(request, program, snapshot, repository, previous)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if preview.Model == "" {
+		// no model is chosen for a person, and the program's own refusal of a nameless one is no words for them
+		return nil, nil, nil, templateRefusal(ErrInferPickRequired, "Pick a model first. This template's agent works with it.")
 	}
 	if preview.Proposal && !previous.Program.matchesTemplateOrigin() {
 		kept := slices.DeleteFunc(preview.Changes, func(change ProgramTemplateChange) bool { return change.Action == "update" })
@@ -631,11 +633,14 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 		Template: template.Id, Name: program.Name, Version: template.Version, Sha256: template.Sha256, Task: template.Task, Repository: repository, Base: snapshot.Base,
 		Trigger: cmp.Or(request.Trigger, template.Trigger), Zone: cmp.Or(request.Zone, snapshot.Zone), Model: snapshot.Model, RunnerId: snapshot.RunnerId, Runner: snapshot.Runner,
 		RunNanoUsd: min(template.RunNanoUsd, ceilings.RunNanoUsd), MonthNanoUsd: min(template.MonthNanoUsd, ceilings.MonthNanoUsd),
-		CreatePriceNanoUsd: snapshot.CreatePriceNanoUsd, Hosted: snapshot.Hosted, Actions: snapshot.Hosted && snapshot.Actions, Prefix: template.Prefix,
+		CodeOwner: request.CodeOwner, CreatePriceNanoUsd: snapshot.CreatePriceNanoUsd, Hosted: snapshot.Hosted, Actions: snapshot.Hosted && snapshot.Actions, Prefix: template.Prefix,
 		Instructions: "Goal\n" + template.Goal + "\nWhy\n" + template.Why + "\nDone\n" + template.Done + "\n", Baseline: ".ur/" + template.Id + "/baseline.json",
 	}
+	codeOwner := ""
 	if previous != nil {
 		prior := previous.Program.Template
+		codeOwner = prior.Selection.CodeOwner
+		preview.CodeOwner = cmp.Or(request.CodeOwner, codeOwner)
 		preview.Previous = prior.Version
 		preview.PreviousEntryId = &previous.EntryId
 		preview.Trigger = cmp.Or(request.Trigger, prior.Selection.Schedule)
@@ -671,7 +676,8 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 		written := map[string]string{}
 		if previous != nil {
 			prior := &ProgramTemplatePreview{Template: template.Id, Name: previous.Program.Name, Actions: preview.Actions, Baseline: preview.Baseline}
-			priorOptions := prior.detectChecks(previous.Program.Template, snapshot)
+			// its own pins are in its signed definition, where this release no longer carries the tools it moved
+			priorOptions := prior.detectChecks(previous.Program.Template, snapshot.withInstalledPins(previous.Program.Template, self.program.TemplateToolPlatform))
 			prior.addFinders(snapshot)
 			priorFiles, err := prior.writtenFiles(previous.Program.Template, snapshot.Files, priorOptions)
 			if err != nil {
@@ -724,6 +730,9 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 				}
 			}
 			preview.Files = append(preview.Files, change)
+		}
+		if err := preview.addOwner(snapshot.Files, codeOwner, self.program.TemplateMaxByteCount); err != nil {
+			return nil, err
 		}
 		if measured != nil {
 			if change := templateLineChange(snapshot.Files, measured.Line); change != nil && measured.LineAllowed() {

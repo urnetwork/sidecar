@@ -43,7 +43,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"fmt"
 	"maps"
 	"net/netip"
@@ -62,6 +64,11 @@ type BridgePairedPeer struct {
 	Derivation int
 	// The subnet routes the answer names, each an IPv4 prefix as text.
 	Routes []string
+	// The forwarding Delegation in force in that device's own island and its key's hash, as it signed them, under which
+	// this host takes its VPN component's links; both empty for none. A VPN component's compile is handed none, since no
+	// paired device's link ends at one.
+	ForwardDelegationId []byte
+	ForwardKeySha256    []byte
 }
 
 // Why a prefix of a paired device's answer is not routed.
@@ -270,6 +277,33 @@ func bridgePairedAddress(networkId Id, peer *BridgePairedPeer) (uint32, error) {
 	return ipv4, nil
 }
 
+// The host bits a Community device with no claim of its own states to the devices it is paired with, and their i: the
+// first derivation its ledger leaves free, which a claim would file now (§17.4); a nil ledger holds nothing.
+// ErrBridgeAddressNotDerived where the ledger holds the device's address, or a claim of it that waits for its body.
+func bridgePairedUnclaimed(networkId Id, sidecarId Id, ledger *BridgeLedger) (uint32, int, error) {
+	if ledger != nil {
+		if ledger.Address(sidecarId) != nil {
+			return 0, 0, fmt.Errorf("%w: the ledger holds the device's address", ErrBridgeAddressNotDerived)
+		}
+		for _, entry := range ledger.Entries() {
+			if entry.Disposition == BridgeDispositionPending && entry.Statement.SignedType == bridge.SignedType_SIGNED_BRIDGE_ADDRESS &&
+				entry.Statement.Subject == sidecarId {
+				return 0, 0, fmt.Errorf("%w: the device's claim waits for its body", ErrBridgeAddressNotDerived)
+			}
+		}
+	}
+	for i := range CommunityBridgeDerivationCount {
+		hostBits, err := CommunityBridgeAddress(networkId, sidecarId, i)
+		if err != nil {
+			return 0, 0, err
+		}
+		if ledger == nil || !ledger.HostBitsTaken(hostBits) {
+			return hostBits, i, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("%w: every derivation of the device is taken", ErrBridgeAddressNotDerived)
+}
+
 // A paired route as text, as a prefix: canonical IPv4 alone.
 func bridgePairedPrefix(text string) (netip.Prefix, bridgePrefix, bool) {
 	prefix, err := netip.ParsePrefix(text)
@@ -286,7 +320,8 @@ func bridgePairedValue(prefix netip.Prefix) bridgePrefix {
 
 // Whether two reach answers would give the compiler the same input.
 func sameBridgePairedPeer(a, b *BridgePairedPeer) bool {
-	return a.SidecarId == b.SidecarId && a.Address == b.Address && a.Derivation == b.Derivation && slices.Equal(a.Routes, b.Routes)
+	return a.SidecarId == b.SidecarId && a.Address == b.Address && a.Derivation == b.Derivation && slices.Equal(a.Routes, b.Routes) &&
+		bytes.Equal(a.ForwardDelegationId, b.ForwardDelegationId) && bytes.Equal(a.ForwardKeySha256, b.ForwardKeySha256)
 }
 
 // The answers a host handed, each once, in sidecar order: an id handed twice with two answers is ambiguous, so its
@@ -444,6 +479,9 @@ func (self *BridgeLedger) withPairedAddresses(claims []Id, addresses []*BridgeLe
 // where it is routed, the compile's ledger holds.
 type bridgeCompilePaired struct {
 	routes []bridgePrefix
+	// the forwarding key its links' delegations may be signed by, both empty for none (pairedForwardingKey)
+	forwardDelegationId []byte
+	forwardKeySha256    []byte
 }
 
 // The alarms of one paired answer, by reason, each naming the device and no prefix or address (I-13).
@@ -472,6 +510,7 @@ func (self *bridgeCompiler) pairedPass() {
 			claims = append(claims, reach.sidecarId)
 		}
 	}
+	self.pairedSshAddress = self.pairedUnclaimedAddress()
 	var addresses []*BridgeLedgerAddress
 	if self.local.Community && len(self.local.PairedPeers) != 0 && !self.selfDenied {
 		addresses = self.checkPairedReach()
@@ -479,6 +518,22 @@ func (self *bridgeCompiler) pairedPass() {
 	if len(claims) != 0 || len(addresses) != 0 {
 		self.ledger = self.ledger.withPairedAddresses(claims, addresses)
 	}
+}
+
+// The address this device states to the devices it is paired with while it has claimed none, where its hook answers
+// device SSH alone (BridgeRules.paired_ssh_address): 0 with an address of its own, with no paired device standing, and
+// outside the network's derived block, whose addresses are the only ones an answer states.
+func (self *bridgeCompiler) pairedUnclaimedAddress() uint32 {
+	derived, _ := bridgePrefixOf(CommunityBridgeBlock(self.state.NetworkId()))
+	if !self.local.Community || self.selfDenied || len(self.blocks) == 0 || self.blocks[0] != derived ||
+		!slices.ContainsFunc(self.reach, func(reach *bridgeCompileReach) bool { return configRowPaired(reach.row) }) {
+		return 0
+	}
+	hostBits, _, err := bridgePairedUnclaimed(self.state.NetworkId(), self.self, self.ledger)
+	if err != nil {
+		return 0
+	}
+	return bridgeCompileInBlock(derived, hostBits)
 }
 
 // Whether this device must take a bit-5 peer's link information from island reach.
@@ -517,9 +572,35 @@ func (self *bridgeCompiler) checkPairedReach() []*BridgeLedgerAddress {
 		self.reachOf(route.SidecarId).paired = paired
 		if route.Address.IsValid() {
 			held = append(held, &BridgeLedgerAddress{SidecarId: route.SidecarId, HostBits: bridgePairedBits(route.Address) & 0xffff})
+			paired.forwardDelegationId, paired.forwardKeySha256 = self.pairedForwardingKey(route.SidecarId, candidates)
 		}
 	}
 	return held
+}
+
+// The forwarding key a routed paired device states, nil for none: one this island's own Delegations name, live or ended,
+// by its id or its key, is never taken from a statement, and one that two paired devices state is neither's.
+func (self *bridgeCompiler) pairedForwardingKey(sidecarId Id, candidates []bridgePairedCandidate) (delegationId []byte, keySha256 []byte) {
+	for _, candidate := range candidates {
+		if candidate.peer.SidecarId == sidecarId {
+			delegationId, keySha256 = candidate.peer.ForwardDelegationId, candidate.peer.ForwardKeySha256
+		}
+	}
+	if len(delegationId) != sha256.Size || len(keySha256) != bridge.SigningKeyHashSize {
+		return nil, nil
+	}
+	for _, candidate := range candidates {
+		if candidate.peer.SidecarId != sidecarId &&
+			(bytes.Equal(candidate.peer.ForwardDelegationId, delegationId) || bytes.Equal(candidate.peer.ForwardKeySha256, keySha256)) {
+			return nil, nil
+		}
+	}
+	for _, row := range self.state.delegations {
+		if bytes.Equal(row.GetDelegationId(), delegationId) || bytes.Equal(row.GetPubkeySha256(), keySha256) {
+			return nil, nil
+		}
+	}
+	return bytes.Clone(delegationId), bytes.Clone(keySha256)
 }
 
 // The alarms of one paired answer: its refusal, its meeting, and its dropped prefixes by reason, with their count.

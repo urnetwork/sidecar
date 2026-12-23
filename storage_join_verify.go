@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -144,7 +144,8 @@ func (self *storageJoinVerifier) verifyPage(ctx context.Context, page *ConfigPro
 		return nil, storageJoinRefused("the store's log does not reach its reported tip")
 	}
 	indexer, ok := state.StoreIndexer()
-	if !ok || indexer.SidecarId != self.entry.SidecarId {
+	// marked island: the store an export brought back to this device, the one island a join's reader is ever given
+	if self.entry.AppMode != SocketStoreAppModeIsland && (!ok || indexer.SidecarId != self.entry.SidecarId) {
 		return nil, storageJoinRefused("the store's log designates another store indexer, or none")
 	}
 	if len(self.entry.IdentityPublicKey) != 0 && !state.IdentityKeyMatches(self.entry.SidecarId, self.entry.IdentityPublicKey) {

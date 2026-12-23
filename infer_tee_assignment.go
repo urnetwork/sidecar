@@ -276,7 +276,8 @@ func (self *inferTeePath) verifiedRelayed(ctx context.Context, call *InferCall, 
 		return nil, nil
 	}
 	if err != nil {
-		if ctx.Err() == nil {
+		// a call its caller or its run's limit ended says nothing of the instances
+		if ctx.Err() == nil && InferErrorCodeOf(err) != InferErrorCanceled {
 			self.assignments.forget(scope)
 		}
 		return nil, err

@@ -129,7 +129,13 @@ func storageMigrateSingletonKey(repo *SidecarMigrationRepo) (string, bool, error
 		return "group/" + repo.GroupAddress, true, nil
 	}
 	switch repo.Kind {
-	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_LISTENERS:
+	case protocol.RepoKind_REPO_KIND_MAILCFG:
+		// a member's own beside the network's (acl_statement_repo.go's checkRepoCreate)
+		if repo.OwnerId != nil {
+			return repo.Kind.String() + "/" + repo.OwnerId.String(), true, nil
+		}
+		return repo.Kind.String(), true, nil
+	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_LISTENERS:
 		return repo.Kind.String(), true, nil
 	case protocol.RepoKind_REPO_KIND_MAILBOX:
 		if repo.Address != "" {
@@ -350,9 +356,17 @@ func (self *storageMigrationRun) classifyRepo(ctx context.Context, ref StorageSt
 		repo.Kind = protocol.RepoKind_REPO_KIND_LISTENERS
 		return nil
 	}
-	if !storageMigrateGroupInboxRow(row, repo.RepoId) {
+	if self.mergeAccess != nil && storageMigrateSingletonRow(repo, row) {
 		return nil
 	}
+	if !storageMigrateGroupInboxRow(row, repo.RepoId) {
+		if self.mergeAccess != nil && repo.Name != "" && repo.Kind == protocol.RepoKind_REPO_KIND_UNSPECIFIED && row != nil && aclRepoRowStands(row) {
+			// a name meets another of its kind alone
+			repo.Kind = row.GetKind()
+		}
+		return nil
+	}
+	repo.Name = ""
 	if self.engine.args.MailConfig == nil {
 		return fmt.Errorf("%w: group inbox %s needs a verified mailcfg address", ErrStorageMigrationIncomplete, repo.RepoId)
 	}
@@ -373,6 +387,26 @@ func (self *storageMigrationRun) classifyRepo(ctx context.Context, ref StorageSt
 	repo.Kind = protocol.RepoKind_REPO_KIND_GENERAL
 	repo.GroupAddress = address
 	return nil
+}
+
+// Fills in what a standing row of a kind a network or a member holds one of says of repo, false for any other row: the
+// two logs of a merge name different ones, which meet as a clash rather than leave the destination with two, of which
+// its readers take the first alone.
+func storageMigrateSingletonRow(repo *SidecarMigrationRepo, row *protocol.AclRepo) bool {
+	switch row.GetKind() {
+	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_MAILBOX,
+		protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_AGENTS:
+	default:
+		return false
+	}
+	if !aclRepoRowStands(row) {
+		return false
+	}
+	repo.Kind, repo.OwnerId = row.GetKind(), nil
+	if ownerId, err := IdFromBytes(row.GetOwnerMemberId()); err == nil && ownerId != (Id{}) {
+		repo.OwnerId = &ownerId
+	}
+	return true
 }
 
 // A catalog address names a lookup. Without one, discover an unambiguous binding one mailcfg shard at a time.
@@ -544,15 +578,20 @@ func storageMigrateNameKey(repo *SidecarMigrationRepo) string {
 func storageMigrateSourceLabel(migration *SidecarMigration) string {
 	switch {
 	case migration.Reason == SidecarMigrationImport:
-		if migration.SourceExportMillis <= 0 {
-			return ""
-		}
-		at := time.UnixMilli(migration.SourceExportMillis).UTC()
-		return fmt.Sprintf("export %d %s", at.Day(), at.Format("Jan"))
+		return storageMigrateExportLabel(migration.SourceExportMillis)
 	case migration.Source.Mode == StorageModeHosted:
 		return "hosted"
 	}
 	return strings.TrimSpace(migration.Source.Name)
+}
+
+// An export as a copy of its repos is named, by the day it was made: "export 20 Nov", "" for no export.
+func storageMigrateExportLabel(exportMillis int64) string {
+	if exportMillis <= 0 {
+		return ""
+	}
+	at := time.UnixMilli(exportMillis).UTC()
+	return fmt.Sprintf("export %d %s", at.Day(), at.Format("Jan"))
 }
 
 // Keep both's display name: the repo's, the source's name in parentheses after it (§11.12): "notes (Pixel)".
@@ -649,7 +688,7 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 			return err
 		}
 	}
-	label := storageMigrateSourceLabel(migration)
+	label := self.sourceLabel()
 	clashes := []*SidecarMigrationClash{}
 	for _, repo := range storageMigrateClashOrder(migration.Repos) {
 		if !repo.needsClashDetection() {
@@ -715,10 +754,18 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 			case !singleton && repo.Name != "" && held.named[storageMigrateNameKey(repo)] != nil:
 				with = held.named[storageMigrateNameKey(repo)]
 				clash.Reason = SidecarMigrationClashName
-				keepBoth := self.engine.args.Rename != nil && label != ""
+				keepBoth := label != "" && (self.engine.args.Rename != nil || self.mergeAccess != nil && self.mergeAccess.Rename != nil)
+				if hasMerge && self.mergeAccess != nil {
+					if hasMerge, err = self.mergesFilesAlone(ctx, repo.RepoId); err != nil {
+						return errors.Join(errStorageMigrateRetryPending, err)
+					}
+				}
 				clash.Choices = storageMigrateChoices(keepBoth, hasMerge)
 				if keepBoth {
-					clash.KeepBothName = StorageMigrateKeepBothName(repo.Name, label)
+					clash.KeepBothName = storageMigrateKeptName(repo.Name, label)
+					if exported := storageMigrateExportLabel(migration.DestinationExportMillis); exported != "" && self.mergeAccess != nil {
+						clash.KeepBothName, clash.KeepBothHeld = storageMigrateKeptName(with.Name, exported), true
+					}
 				}
 			default:
 				continue
@@ -740,14 +787,50 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 	return nil
 }
 
-// Whether a clash of kind offers merge: a registered merge, and for the config a config writer's seam to sign through
+// The merge of kind, nil for none: a vault's between two logs the one bound to the clients this migration opened, since
+// a merge a host registered is bound to one log's; any other the engine's.
+func (self *storageMigrationRun) mergeOf(kind protocol.RepoKind) StorageMergeFunc {
+	if kind == protocol.RepoKind_REPO_KIND_VAULT && self.mergeAccess != nil {
+		return self.mergeAccess.MergeVault
+	}
+	return self.engine.merges().Lookup(kind)
+}
+
+// Whether a clash of kind offers merge: a registered merge, for a store of another log that log's own repos, which the
+// source is freed by (checkMerged), and for the config a config writer's seam to sign through
 // (storage_migrate_merge_config.go), so an engine with none never offers a merge it would refuse.
 func (self *storageMigrationRun) mergeOffered(kind protocol.RepoKind) bool {
-	// Releasing a source on a different log needs a destination receipt. A logical merge has no arrival receipt.
-	if self.mergeAccess != nil || self.engine.merges().Lookup(kind) == nil {
+	if self.mergeOf(kind) == nil {
 		return false
 	}
-	return kind != protocol.RepoKind_REPO_KIND_CONFIG || self.engine.args.Config != nil
+	if self.mergeAccess != nil && (self.mergeAccess.Repos == nil || !storageMigrateMergesAcross(kind)) {
+		return false
+	}
+	return kind != protocol.RepoKind_REPO_KIND_CONFIG || self.configSeam() != nil
+}
+
+// The kinds whose merge writes everything it carries again, as this device, into a store of another log: what a reader
+// there takes it by is that log's alone, so the source goes once the destination answers with it (checkMerged).
+func storageMigrateMergesAcross(kind protocol.RepoKind) bool {
+	switch kind {
+	case protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_GENERAL,
+		protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_VAULT:
+		return true
+	}
+	return false
+}
+
+// Whether every ref of a source's repo holds files, whose merge a store of another log takes from this device. A git
+// ref's runs through the device's own mounts of the store it uses, which a migration's clients have none of, so a
+// repo with one keeps both or stays.
+func (self *storageMigrationRun) mergesFilesAlone(ctx context.Context, repoId Id) (bool, error) {
+	listing, err := self.source.Repo(repoId).ListRefs(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	return !slices.ContainsFunc(listing.Refs, func(head *protocol.EvsHeadSummary) bool {
+		return !head.GetDeleted() && head.GetVersion() != 0 && head.GetRefMode() != protocol.EvsRefMode_EVS_REF_FILE
+	}), nil
 }
 
 // A clash's choices in §18's order: keep-both, merge, skip.

@@ -23,7 +23,7 @@ func (self *fakeMcpNetwork) RunPrivateCounts(runId sidecar.Id) *sidecar.RunPriva
 }
 
 // See ingestPrivateNetwork.
-func (self *fakeMcpNetwork) WatchRedactionAnswers(answered func(runIds []sidecar.Id)) (func(), func()) {
+func (self *fakeMcpNetwork) WatchPrivateCounts(answered func(runIds []sidecar.Id)) (func(), func()) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.answeredWatches == nil {

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -157,15 +158,21 @@ func (self *ModelEgressDialer) open(ctx context.Context, request *modelEgressReq
 	if !request.choice.valid() || request.provider == computeLocalProvider {
 		return nil, unavailable
 	}
-	wait := self.settings.EgressWaitMax
-	interval := self.settings.EgressRetryInterval
-	end := self.clock.Now().Add(wait)
-	openCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if wait > 0 {
-		stop := self.clock.AfterFunc(wait, cancel)
-		defer stop()
+	end := self.clock.Now().Add(self.settings.EgressWaitMax)
+	if self.settings.EgressWaitMax <= 0 {
+		// one attempt, by its dialer's own bounds
+		return self.openUntil(ctx, ctx, request, end)
 	}
+	wait := &HarnessWait{Row: "K-88", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "the exit chosen for this model", Deadline: end}
+	return waitForWork(ctx, self.clock, wait, func(openCtx context.Context) (ServiceEgressDialSession, error) {
+		return self.openUntil(ctx, openCtx, request, end)
+	})
+}
+
+// Attempts until end within openCtx, which ends then or with ctx, the caller's.
+func (self *ModelEgressDialer) openUntil(ctx context.Context, openCtx context.Context, request *modelEgressRequest, end time.Time) (ServiceEgressDialSession, error) {
+	unavailable := &ModelEgressUnavailable{Choice: request.choice}
+	interval := self.settings.EgressRetryInterval
 	var heldSelector string
 	for {
 		if err := ctx.Err(); err != nil {

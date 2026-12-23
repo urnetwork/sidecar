@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"testing"
@@ -413,6 +414,45 @@ func TestSshDeviceGrantFollowsConfig(t *testing.T) {
 			}
 			if took := time.Since(begun); change.post == nil && took != host.settings.ConfigWaitTimeout || change.post != nil && took != 0 {
 				t.Fatalf("%s: the check took %s", change.name, took)
+			}
+		}
+	})
+}
+
+// A log that calls told with each line.
+type testToldLog struct {
+	Logger
+	told func(line string)
+}
+
+func (self *testToldLog) Infof(format string, args ...any) { self.told(fmt.Sprintf(format, args...)) }
+
+// The run's own agent makes a configuration at its start, which can arrive while its first command looks for the way to
+// an enclave. The route is looked for again under each such configuration, and refused under one that stands.
+func TestSshCommandRouteFollowsConfig(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestSshDevices(t)
+		net, client := world.net, world.server.local.registry.client
+		client.position = NewMonitorValue(net.n)
+		client.stopped = NewMonitorValue[*ConfigForkError](nil)
+		core := &Sidecar{settings: DefaultSidecarSettings()}
+		core.authorities.authority = &ConfigAuthority{client: client}
+		moves, looks := 0, 0
+		core.log = &testToldLog{told: func(line string) {
+			if !strings.Contains(line, "[ssh]no route for a command: ") {
+				t.Errorf("the log says %q", line)
+			}
+			looks += 1
+			if looks <= moves {
+				client.noteHint(net.n + 1)
+				net.admitRemoteHarnessDevice(fmt.Sprintf("tablet%d", net.n))
+				client.position.Set(net.n)
+			}
+		}}
+		for _, moves = range []int{0, 1, 3} {
+			looks = 0
+			if route, err := core.resolveSshCommand(t.Context(), "build1", "agent"); route != nil || !errors.Is(err, ErrSshCommandRefused) || looks != moves+1 {
+				t.Errorf("%d configurations arrived: %d looks, %v", moves, looks, err)
 			}
 		}
 	})

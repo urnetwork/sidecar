@@ -137,6 +137,9 @@ type SidecarRequestItem struct {
 	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
 	// every other kind and a request shown refused.
 	Calendar *CalendarActionCards
+	// The files a message to support names, as this device can show them (approval_compute_support_files.go); nil for a
+	// message that names none, every other kind and a request shown refused.
+	Files *SupportFileCards
 }
 
 // What a person decided on a request.
@@ -152,6 +155,10 @@ type SidecarRequestDecision struct {
 	// approves every event as shown, every switch on; a list approves those alone, and an empty one, which approves
 	// none, is refused. Any other kind, and a denial, take none (ErrApprovalSelected).
 	Selected []uint32
+	// The files of a message to support that the person's surface showed them whole, each by its hex SHA-256, in the
+	// message's order: an approval of a message that names files names every one, and any other decision none
+	// (ErrApprovalFilesUnshown).
+	FilesShown []string
 	// The verified request entry an open page showed, when the caller is the page.
 	pageEntry *pageApprovalEntryRef
 }
@@ -200,7 +207,11 @@ type ApprovalApprover struct {
 	calendars ApprovalCalendarTargets
 	// and of their mail, which the cards read a cited message from
 	sources ApprovalCalendarSources
-	host    ApprovalHost
+	// this device's outbox, which kind 27's cards read a waiting message's files from, and whether a card's own text
+	// holds its text files (approval_compute_support_files.go)
+	supportFiles ApprovalSupportFiles
+	fileText     bool
+	host         ApprovalHost
 	// the reason this device's check journaled for a request it sent to the person (safety_history.go), where its leg
 	// runs the check
 	asks ApprovalAutoAskReasons
@@ -233,7 +244,7 @@ type ApprovalImportNames interface {
 // and Sidecar.OpenActionDetail5 at version 5), rendering kind 19's disclosure line from the registry CTRUST registers,
 // reading a listen's application name with its K_sock ring where its leg runs sockets (Sidecar.SocketKeyRing), and a
 // calendar write's link from its own copy of the member's links, and the messages it cites from their mail, where its
-// leg keeps them (Sidecar.CalendarLinkStore, Sidecar.Mail).
+// leg keeps them (Sidecar.CalendarLinkStore, Sidecar.Mail), and a waiting support message's files from its own outbox.
 func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 	approver := &ApprovalApprover{sidecar: sidecar, log: log}
 	if sidecar != nil {
@@ -242,6 +253,7 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		approver.disclosures = sidecar.approvalComputeDisclosureLines()
 		approver.calendars = sidecar.approvalCalendarTargets()
 		approver.sources = sidecar.approvalCalendarSources()
+		approver.supportFiles = sidecar.approvalSupportFiles()
 		if sockets, ok := any(sidecar).(ApprovalSocketKeys); ok {
 			approver.sockets = sockets
 		}
@@ -434,6 +446,7 @@ func (self *ApprovalApprover) standing() (SidecarAuthority, *SidecarIdentity, *A
 	}
 	// a reader held at a feature its release lacks approves nothing until it is updated (DESIGN-COMPUTE §16.6's hold)
 	if hold := sidecarAuthorityHold(authority); hold != nil {
+		self.sidecar.noteUpgradeWait()
 		return nil, nil, nil, hold
 	}
 	identity := self.sidecar.currentIdentity()
@@ -502,6 +515,7 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 		nameErr := self.readListenName(waiting.Request)
 		item.Render = render
 		item.Calendar = calendar
+		item.Files = self.supportFileCards(ctx, waiting.Request, render)
 		item.Render.Flagged = waiting.Flagged
 		item.Render.NameUnread = nameErr != nil
 		item.Channel, item.Decisions = approverChannel(self.host, waiting.Request, identity, own)
@@ -610,6 +624,9 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	verdict := protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE
 	uses := uint32(0)
 	if decision.Decision == SidecarDecisionDeny {
+		if err := checkApprovalFilesShown(nil, decision); err != nil {
+			return err
+		}
 		verdict = protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY
 	} else if uses, err = approvalDecisionUses(request, decision.Uses); err != nil {
 		return err
@@ -619,6 +636,9 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	} else if calendar != nil && calendar.Changed != "" {
 		// and only a calendar write whose link this device read as the action names it
 		return fmt.Errorf("%w: %s", ErrApprovalCalendarLinkChanged, calendar.Changed)
+	} else if err := checkApprovalFilesShown(self.supportFileCards(ctx, request, render), decision); err != nil {
+		// and only a message whose every file this device holds as the action names it and its person was shown
+		return err
 	} else if !render.Whole() || (render.Compute == nil && !approvalRenderShowsWhole(request.Action.Action)) {
 		// an approval signs only what this device showed whole
 		return ErrApprovalUnshown

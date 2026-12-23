@@ -29,6 +29,7 @@ func TestUrHarnessConsoleQuestionListsTheRecommendedChoiceFirst(t *testing.T) {
 		view.questions.request = request
 		view.renderer = sidecar.NewHarnessTerminalRenderer(&sidecar.HarnessTerminalRendererArgs{Out: &strings.Builder{}})
 		screen := &urHarnessLiveScreen{view: view, settings: defaultUrHarnessConsoleSettings(), shortGuide: true, transcript: &urHarnessConsoleTranscript{}}
+		screen.input.pills = []urHarnessConsoleChoice{urHarnessLiveChoice(pill.subject, pill.choice, pill.choice)}
 		screen.open(t.Context(), pill)
 		screen.input.focus = urHarnessFocusTakeover
 		shown := strings.Join(screen.layout(urHarnessConsoleSize{rows: 24, columns: 100}).rows, "\n")
