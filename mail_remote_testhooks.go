@@ -22,7 +22,7 @@ import (
 // its pairing engine refuses at once, as Sidecar.PairedPeers does, and peerRefused the refused ones, as
 // Sidecar.IslandPairingPeerRefused does.
 func MailRemoteTestHandler(client *MailClient, pairedPeers func() []PairedPeer, peerRefused func(peerId Id) bool) http.Handler {
-	return client.remoteHandler(mailRemotePairedJudge(pairedPeers, peerRefused))
+	return client.remoteHandler(mailRemotePairedJudge(pairedPeers, peerRefused), nil)
 }
 
 // The reply response carries, as the paired device's caller reads it: a refusal's code as its sentinel, else the

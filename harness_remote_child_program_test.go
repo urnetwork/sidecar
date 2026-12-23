@@ -12,11 +12,11 @@ import (
 // An agent that belongs to its person's program starts another in their enclave, which reads the program by its
 // admission: it is no device of theirs, so the personal view of the programs answers it nothing (DESIGN-COMPUTE 7.9).
 func TestEnclaveReadsAParentsProgramByItsAdmission(t *testing.T) {
-	world := newTestSessionJournalWorld(t, nil, nil)
-	pair := newTestSessionEnclave(t, world.world)
-	program := testVaultProgram()
-	testPutVaultProgram(t, testOpenProgramStore(t, pair.sender.record), program, nil, sidecar.RecordSourceObserved)
-	if err := pair.sender.record.Flush(t.Context()); err != nil {
+	world := newTestRecordWorld(t)
+	pair, laptop := newTestSessionEnclave(t, world), world.device(true)
+	record, program := laptop.open(), testVaultProgram()
+	testPutVaultProgram(t, testOpenProgramStore(t, record), program, nil, sidecar.RecordSourceObserved)
+	if err := record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -25,7 +25,7 @@ func TestEnclaveReadsAParentsProgramByItsAdmission(t *testing.T) {
 		t.Errorf("the enclave's personal view of the programs: %v", err)
 	}
 	version, err := sidecar.ProgramStoreAdmittedReadsForTest(store).Get(t.Context(), program.Id)
-	if err != nil || version.Program.Id != program.Id || version.WriterSidecarId != pair.sender.device.sidecarId {
+	if err != nil || version.Program.Id != program.Id || version.WriterSidecarId != laptop.sidecarId {
 		t.Fatalf("the program as the enclave reads it: %+v, %v", version, err)
 	}
 

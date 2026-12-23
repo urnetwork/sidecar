@@ -154,7 +154,7 @@ func newMailRemoteProverTestPair(t *testing.T, receiverProves bool, proves bool)
 		IdentityPublicKey: []byte("the paired device's identity key"),
 		Class:             StoragePeerPaired,
 	}
-	pair.handler = receiver.client.remoteHandler(pair.judge)
+	pair.handler = receiver.client.remoteHandler(pair.judge, nil)
 	binding, _, err := pair.paired.client.bound()
 	if err != nil {
 		t.Fatal(err)
@@ -464,7 +464,7 @@ func TestMailRemoteProverFilingBelongsToThePeerAndDraft(t *testing.T) {
 		}
 		return ErrMailRemoteRefused
 	}
-	handler := pair.receiver.client.remoteHandler(judge)
+	handler := pair.receiver.client.remoteHandler(judge, nil)
 	post := func(peer *StoragePeer, call string, value any, out any) error {
 		t.Helper()
 		data, err := mailRemoteJson(value)
@@ -486,7 +486,7 @@ func TestMailRemoteProverFilingBelongsToThePeerAndDraft(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := reopenMailSendClient(t, pair.receiver, pair.parts, binding)
-	handler = reopened.remoteHandler(judge)
+	handler = reopened.remoteHandler(judge, nil)
 	again := &mailRemoteSendResult{}
 	if err := post(pair.peer, MailRemoteCallFileSent, draft, again); err != nil || again.Filed || first.SendId != again.SendId {
 		t.Fatalf("replayed filing %+v: %v", again, err)

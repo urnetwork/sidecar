@@ -10,11 +10,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -144,6 +146,7 @@ type testUrAdminMembersTarget struct {
 	testUrDaemonTarget
 	plan    *sidecar.MemberRevokePlan
 	signs   []sidecar.Id
+	loses   []bool
 	pending bool
 	// the invites it made the links of, and what making one answers
 	issues   []*sidecar.MemberInviteIssue
@@ -158,14 +161,15 @@ func (self *testUrAdminMembersTarget) issueMemberInvite(issue *sidecar.MemberInv
 	return issue.Bearer + "#synthetic-fragment", nil
 }
 
-func (self *testUrAdminMembersTarget) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
+func (self *testUrAdminMembersTarget) planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
 	plan := *self.plan
 	plan.MemberId = memberId
 	return &plan, nil
 }
 
-func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevocation, error) {
+func (self *testUrAdminMembersTarget) signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
 	self.signs = append(self.signs, memberId)
+	self.loses = append(self.loses, loseInboxes)
 	if self.pending {
 		return &sidecar.MemberRevocation{Pending: true}, sidecar.ErrSidecarActPending
 	}
@@ -239,6 +243,50 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 	tty = &testTty{lines: []string{"yes"}}
 	if code := cli.main(context.Background(), []string{"ur", "admin", "members", "remove", memberId.String()}); code != urExitOk || !strings.Contains(stdout.String(), "its post goes again") {
 		t.Fatalf("a pending MemberRevoke: exit %d: %s", code, stdout.String())
+	}
+}
+
+// A removal that would take a shared inbox's keys along: ur names the inbox and what to do first, and asks the server and
+// the daemon for nothing; --lose-inboxes asks again, naming the loss, and the act carries that yes. An inbox only other
+// people read is named and holds nothing.
+func TestAdminMembersRemoveIsHeldForAnInboxsKeys(t *testing.T) {
+	inboxId, othersId := sidecar.NewId(), sidecar.NewId()
+	waiting := &sidecar.InboxKeys{RepoId: inboxId, Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN, Keys: sidecar.InboxKeysWaiting}
+	others := &sidecar.InboxKeys{RepoId: othersId, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP, Keys: sidecar.InboxKeysOthers}
+	target := &testUrAdminMembersTarget{plan: &sidecar.MemberRevokePlan{
+		Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, Signatures: 1, Inboxes: []*sidecar.InboxKeys{waiting, others},
+	}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+	runs := installTestUrAdminRun(t, func(command *sidecar.AdminCommand) string {
+		return `{"member_id":"x","signature_owed":true,"deactivated_client_count":1}`
+	})
+	remove := []string{"ur", "admin", "members", "remove", sidecar.NewId().String()}
+
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), remove); code == urExitOk || len(*runs) != 0 || len(target.signs) != 0 {
+		t.Fatalf("a held removal: exit %d, %d runs, signs %v", code, len(*runs), target.signs)
+	}
+	if shown := tty.written.String(); !strings.Contains(shown, waiting.Notice()) || !strings.Contains(shown, others.Notice()) {
+		t.Errorf("the plan does not name the inboxes and what to do first:\n%s", shown)
+	}
+	if !strings.Contains(stderr.String(), "--lose-inboxes") {
+		t.Errorf("the refusal: %s", stderr.String())
+	}
+
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), append(slices.Clone(remove), "--lose-inboxes")); code != urExitOk || len(*runs) != 1 || !slices.Equal(target.loses, []bool{true}) {
+		t.Fatalf("a removal all the same: exit %d, %d runs, signed with %v: %s", code, len(*runs), target.loses, stdout.String())
+	}
+	if !strings.Contains(tty.written.String(), "lose") {
+		t.Errorf("the question does not name the loss: %s", tty.written.String())
+	}
+
+	target.plan.Inboxes = []*sidecar.InboxKeys{others}
+	tty = &testTty{lines: []string{"yes"}}
+	if code := cli.main(context.Background(), remove); code != urExitOk || !slices.Equal(target.loses, []bool{true, false}) {
+		t.Fatalf("a removal with nothing to hold it: exit %d, signed with %v", code, target.loses)
 	}
 }
 

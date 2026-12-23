@@ -69,21 +69,21 @@ func defaultCurveUses() map[string]curveUse {
 			row: "ssh-host",
 			why: "an enclave incarnation's ssh-ed25519 host key, registered from the daemon: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
+		"cli/cmd_signup.go ed25519": {
+			question: "CO-148",
+			why:      "an agent signs up and signs in with its own wallet key, as the chain signs (DESIGN-MCP D-AG-2): §2.6's row for chains is of payments, and this signature alone opens the agent's network",
+		},
+		"cli/cmd_signup_wallet.go ed25519": {
+			question: "CO-148",
+			why:      "the agent's wallet key made and read back on its device, as the chain has it (DESIGN-MCP D-AG-2): what cmd_signup.go signs in with",
+		},
 		"cli/presence_fido.go p-256": {
 			row: "presence",
 			why: "a FIDO authenticator's presence key, a P-256 point",
 		},
-		"cli/cmd_signup.go ed25519": {
-			question: "CO-148",
-			why:      "an agent's own wallet key, which signs api's sign-in message and so rests on Ed25519 alone: §2.6's chains row names URnetwork's wallets and no agent's",
-		},
-		"cli/cmd_signup_wallet.go ed25519": {
-			question: "CO-148",
-			why:      "an agent's own wallet key, made and kept here, the only credential of the network it signed up: §2.6's chains row names URnetwork's wallets and no agent's",
-		},
 		"client_key_listing.go ed25519": {
 			row: "session",
-			why: "the client's ClientKey, whose listing at the platform it waits for: connect's own ClientKey proof, on which nothing rests alone",
+			why: "this device's own ClientKey, compared with the platform's listing of it and published again: connect's own ClientKey proof, on which nothing rests alone",
 		},
 		"cloud_aws_link.go p-256": {
 			row: "stack-device",
@@ -107,7 +107,7 @@ func defaultCurveUses() map[string]curveUse {
 		},
 		"computeservice/provider_form_testhooks.go ed25519": {
 			row: "vendors",
-			why: "a stand-in provider's receipt key, in a file only the test hooks' tag builds",
+			why: "a stand-in provider's receipt key, the provider's own, in a build with sidecar_testhooks alone",
 		},
 		"config_admin_command.go ed25519": {
 			row: "tokens",
@@ -143,7 +143,7 @@ func defaultCurveUses() map[string]curveUse {
 		},
 		"enclave_broker_source.go ed25519": {
 			row: "ssh-host",
-			why: "the ssh-ed25519 host key an enclave's SSH server proves in a handshake that opens no session: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
+			why: "an enclave incarnation's ssh-ed25519 host key, read from its server's handshake to be registered: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"enclave_daemon.go ed25519": {
 			row: "ssh-host",
@@ -203,7 +203,7 @@ func defaultCurveUses() map[string]curveUse {
 		},
 		"infer_provider_form_testhooks.go ed25519": {
 			row: "vendors",
-			why: "a stand-in provider's receipt key, in a file only the test hooks' tag builds",
+			why: "a stand-in provider's receipt signature, the provider's own, in a build with sidecar_testhooks alone",
 		},
 		"infer_tee_seller.go ed25519": {
 			row: curveUseRestsOnNothing,

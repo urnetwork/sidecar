@@ -30,7 +30,7 @@ type TlsKey struct {
 }
 
 // A new P-384 key from random (nil is crypto/rand's), made in this process: a published name's certificate rests on no
-// 256-bit curve (DESIGN §2.6).
+// 256-bit curve (DESIGN §2.6's Algorithms, owner decision 821).
 func NewTlsKey(random io.Reader) (*TlsKey, error) {
 	if random == nil {
 		random = cryptorand.Reader

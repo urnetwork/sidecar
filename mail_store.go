@@ -148,6 +148,10 @@ type MailStoreSettings struct {
 	// time, and two keep a page that crosses a month's end from reading either again. Non-positive keeps the one
 	// being read.
 	CachedMonthCount int
+	// The months a list reads beside the one it is at, once a whole month did not fill the page: a sparse folder spans
+	// years, and each month waits on the store several times. Each holds what a cached month does until the list comes
+	// to it. Non-positive reads one month after another.
+	MonthAheadCount int
 	// The i/ segments a view keeps decoded between pages, each at most 1 MiB. Non-positive keeps none, and each
 	// page reads its segments again.
 	CachedSegmentCount int
@@ -163,6 +167,7 @@ func DefaultMailStoreSettings() *MailStoreSettings {
 		DirectoryRetryCount: 8,
 		PageEntryCount:      50,
 		CachedMonthCount:    2,
+		MonthAheadCount:     3,
 		CachedSegmentCount:  2,
 		SpamScoreThreshold:  DefaultMailSpamSettings().ScoreThreshold,
 	}

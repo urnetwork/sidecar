@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -30,6 +32,14 @@ func (self *harnessCrossingView) valid() bool {
 	return self != nil && self.owner != nil && self.guest != (Id{}) && self.sponsor != (Id{}) &&
 		self.pin != nil && self.enclave != nil && len(self.enclave.EnclaveId) == recordIdByteCount &&
 		Id(self.enclave.EnclaveId) != (Id{}) && self.enclave.Incarnation != 0 && slices.Contains(EnclaveEgressModes, self.mode)
+}
+
+// Whether two views read the same settings of one enclave and reach the
+// same. The configuration they were read under may differ.
+func (self *harnessCrossingView) sameReach(other *harnessCrossingView) bool {
+	return self.read != nil && other.read != nil && self.read.Version == other.read.Version &&
+		self.read.WriterSidecarId == other.read.WriterSidecarId && self.mode == other.mode && self.dials == other.dials &&
+		proto.Equal(self.enclave, other.enclave)
 }
 
 // No reach is an exemption from this crossing only.

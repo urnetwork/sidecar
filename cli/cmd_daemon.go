@@ -50,6 +50,7 @@ const (
 	urMethodLock           = "lock"
 	urMethodEnroll         = "enroll"
 	urMethodLogout         = "logout"
+	urMethodLogoutReview   = "logout.review"
 	urMethodKeychainPass   = "keychain.pass"
 	urMethodKeychainRotate = "keychain.rotate"
 )
@@ -155,6 +156,16 @@ type urEnrollParams struct {
 // A network-scoped call's params: the network argument, empty for .ur's or the only one (§5.8).
 type urNetworkParams struct {
 	Network string `json:"network,omitempty"`
+}
+
+// What logout.review answers: each shared inbox whose keys may go with this device, in words for the person.
+type urLogoutReviewReply struct {
+	Inboxes []string `json:"inboxes,omitempty"`
+}
+
+// A daemon target that says what a sign-out would lose.
+type urLogoutReviewTarget interface {
+	reviewLogout(networkId sidecar.Id) (*sidecar.SidecarLogoutReview, error)
 }
 
 // An enrollment's reply.
@@ -453,6 +464,15 @@ func (self *urDaemonNetwork) PairChild(ctx context.Context, childJwt string) (*s
 	return &sidecar.DaemonPairReply{NetworkId: networkId, Generation: target.BoundGeneration()}, nil
 }
 
+// What logging networkId out would lose, its shared inboxes' keys handed on first.
+func (self *urDaemonNetwork) reviewLogout(networkId sidecar.Id) (*sidecar.SidecarLogoutReview, error) {
+	running, ok := self.daemon.SidecarForNetwork(networkId)
+	if !ok {
+		return nil, fmt.Errorf("no sidecar runs for network %s", networkId)
+	}
+	return running.ReviewLogout()
+}
+
 // Logs networkId out (CORE-M2-07) and stops hosting it; the other networks run on.
 func (self *urDaemonNetwork) logout(ctx context.Context, networkId sidecar.Id) error {
 	running, ok := self.daemon.SidecarForNetwork(networkId)
@@ -630,6 +650,24 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 					return nil, err
 				}
 				return &urEnrollReply{Generation: generation}, nil
+			},
+		},
+		{
+			Name:    urMethodLogoutReview,
+			Network: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				reply := &urLogoutReviewReply{}
+				reviewer, ok := target.(urLogoutReviewTarget)
+				if !ok {
+					return reply, nil
+				}
+				// a device that never verified its network, or is locked, has nothing to name here, and signs out as it can
+				if review, err := reviewer.reviewLogout(call.NetworkId); err == nil {
+					for _, inbox := range review.Inboxes {
+						reply.Inboxes = append(reply.Inboxes, inbox.Notice())
+					}
+				}
+				return reply, nil
 			},
 		},
 		{

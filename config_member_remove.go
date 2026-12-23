@@ -75,6 +75,9 @@ type MemberRevokePlan struct {
 	// The repos whose key holders the removal shrinks, the config among them: from its position a push or deposit
 	// there needs a generation covering it, and receivers answer 451 until one is claimed (§7.10's gate). In id order.
 	ReposRotating []Id
+	// The shared inboxes whose keys may go with the devices, as PlanMemberRemoval finds them; nil in a plan read from
+	// the log alone, which can't tell. In id order.
+	Inboxes []*InboxKeys
 }
 
 // The plan of a MemberRevoke of memberId at this state.
@@ -176,6 +179,30 @@ func (self *Sidecar) PlanMemberRevoke(memberId Id) (*MemberRevokePlan, error) {
 	return state.MemberRevokePlan(memberId)
 }
 
+// PlanMemberRevoke's plan with the shared inboxes whose keys may go with the member's devices, having waited a moment
+// for those on their way to this device: what a person reads before anything is asked of the server. Held names the ones
+// that hold the removal.
+func (self *Sidecar) PlanMemberRemoval(ctx context.Context, memberId Id) (*MemberRevokePlan, error) {
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil, err
+	}
+	plan, err := state.MemberRevokePlan(memberId)
+	if err != nil {
+		return nil, err
+	}
+	plan.Inboxes, err = self.inboxKeysAfter(ctx, state, plan.DeviceIds, &memberId, self.inboxKeyWait())
+	if err != nil {
+		return nil, err
+	}
+	return plan, nil
+}
+
+// The *InboxKeysError that holds the removal, nil when it goes on.
+func (self *MemberRevokePlan) Held() error {
+	return inboxKeysHold(self.Inboxes)
+}
+
 // The verified state a member's removal reads: the installed ConfigAuthority's, or that of an installed authority
 // that holds one itself. ErrMemberPlanNoState with none.
 func (self *Sidecar) memberRevokeState() (*ConfigState, error) {
@@ -194,12 +221,37 @@ func (self *Sidecar) memberRevokeState() (*ConfigState, error) {
 // state; at k > 1 its AuthorityProposal, whose cosigns other admin devices give. Refused through MCP, a hook or an
 // unconfirmed call (D-CORE-13), and with the presence check the log asks run by check, nil for none: a covered act with
 // none is ErrSidecarActPresence, nothing signed. ErrSidecarActPending means the statements are signed and their post
-// goes again; ErrSidecarActRefused that api or a verifier refused them at the tip.
+// goes again; ErrSidecarActRefused that api or a verifier refused them at the tip. A removal that would lose a shared
+// inbox's keys is an *InboxKeysError, nothing signed: RemoveMember signs it all the same.
 func (self *Sidecar) SignMemberRevoke(ctx context.Context, memberId Id, origin SidecarActOrigin, check SidecarPresenceCheck) (*MemberRevocation, error) {
-	if origin != SidecarActConfirmed {
+	return self.RemoveMember(ctx, &MemberRemoveArgs{MemberId: memberId, Origin: origin, Check: check})
+}
+
+// One member's removal as a person confirmed it.
+type MemberRemoveArgs struct {
+	MemberId Id
+	Origin   SidecarActOrigin
+	// Runs the presence check the log asks for, nil for none.
+	Check SidecarPresenceCheck
+	// The person read which shared inboxes lose their keys and removes the member all the same.
+	LoseInboxes bool
+}
+
+// SignMemberRevoke's act on args.
+func (self *Sidecar) RemoveMember(ctx context.Context, args *MemberRemoveArgs) (*MemberRevocation, error) {
+	if args == nil || args.Origin != SidecarActConfirmed {
 		return nil, ErrSidecarActMode
 	}
-	return self.signMemberRevoke(ctx, memberId, check)
+	if !args.LoseInboxes {
+		plan, err := self.PlanMemberRemoval(ctx, args.MemberId)
+		if err != nil {
+			return nil, err
+		}
+		if err := plan.Held(); err != nil {
+			return nil, err
+		}
+	}
+	return self.signMemberRevoke(ctx, args.MemberId, args.Check)
 }
 
 // The MemberRevoke's act at the newest state, on a confirmation the caller has established: a person's, or for the
