@@ -69,6 +69,11 @@ func (self *testUrProviderKeyStand) answer(call *sidecar.DaemonCall, name string
 			return &sidecar.ProviderKeyConnected{Unanswered: self.unanswered}, nil
 		}
 		return &sidecar.ProviderKeyConnected{Key: testUrProviderKeyView()}, nil
+	case sidecar.DaemonMethodProviderKeyUsage:
+		return &sidecar.ProviderKeyUsages{Month: "2026-12", Rows: []*sidecar.ProviderKeyUsage{
+			{Slug: "anthropickey", Model: "anthropickey-claude-opus-5-5", Month: sidecar.ProviderKeyUsageCount{Calls: 2, InputTokens: 10, OutputTokens: 4, CostNanoUsd: 1_500_000_000, NotReported: 1}},
+			{Slug: "workkey", Model: "workkey-one", AllTime: sidecar.ProviderKeyUsageCount{Calls: 1, InputTokens: 7}},
+		}}, nil
 	case sidecar.DaemonMethodProviderKeyRecheck:
 		return &sidecar.ProviderKeyCheckView{Check: sidecar.ProviderKeyCheckPassed, Models: []*sidecar.ProviderKeyListed{
 			{Id: "claude-opus-5-5", Fit: sidecar.ProviderKeyFitYes}, {Id: "claude-other", Fit: sidecar.ProviderKeyFitUnknown}, {Id: "claude-speech", Fit: sidecar.ProviderKeyFitNo},
@@ -104,7 +109,7 @@ func (self *testUrProviderKeyStand) run(t *testing.T, answers []string, args ...
 	t.Helper()
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		confirms := map[string]bool{
-			sidecar.DaemonMethodProviderKeyList: false, sidecar.DaemonMethodProviderKeyText: false, sidecar.DaemonMethodProviderKeyRecheck: false,
+			sidecar.DaemonMethodProviderKeyList: false, sidecar.DaemonMethodProviderKeyUsage: false, sidecar.DaemonMethodProviderKeyText: false, sidecar.DaemonMethodProviderKeyRecheck: false,
 			sidecar.DaemonMethodProviderKeyConnect: true, sidecar.DaemonMethodProviderKeyChoose: true, sidecar.DaemonMethodProviderKeyAnswer: true,
 			sidecar.DaemonMethodProviderKeyRemove: true, sidecar.DaemonMethodProviderKeyKeep: true, sidecar.DaemonMethodComputeDisclosureAckShown: true,
 		}
@@ -332,9 +337,23 @@ func TestUrProviderKeyModels(t *testing.T) {
 	}
 }
 
+// By model, a price nobody said left out rather than shown as nothing, and one key's alone where it is named.
+func TestUrProviderKeyUsage(t *testing.T) {
+	stand := &testUrProviderKeyStand{}
+	code, out, _ := stand.run(t, nil, "usage")
+	if code != urExitOk || !strings.Contains(out, "  2026-12: 2 calls, 10 tokens in, 4 out, about $1.50, 1 not reported\n") || !strings.Contains(out, "  all time: 1 call, 7 tokens in, 0 out\n") {
+		t.Errorf("exit %d: %s", code, out)
+	}
+	code, out, _ = stand.run(t, nil, "usage", "workkey", "--json")
+	usages := &sidecar.ProviderKeyUsages{}
+	if code != urExitOk || json.Unmarshal([]byte(out), usages) != nil || len(usages.Rows) != 1 || usages.Rows[0].Slug != "workkey" {
+		t.Errorf("exit %d: %s", code, out)
+	}
+}
+
 // Every method is there for a daemon that hosts networks, and for no other.
 func TestUrProviderKeyMethodsHosted(t *testing.T) {
-	if methods := urProviderKeyMethods(&urDaemonNetwork{}); len(methods) != 9 {
+	if methods := urProviderKeyMethods(&urDaemonNetwork{}); len(methods) != 10 {
 		t.Errorf("%d methods", len(methods))
 	}
 	if methods := urProviderKeyMethods(nil); methods != nil {

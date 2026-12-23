@@ -5,6 +5,7 @@
 // never the key, its limit or how to change either.
 //
 //	provider_key.list    every key, as ProviderKeyViews gives them
+//	provider_key.usage   what they were used for, by model
 //	provider_key.text    the text the person says yes to, in their locale. The yes itself is compute.disclosure.ack_shown
 //	provider_key.check   whether the provider takes a typed key, and its models. Nothing is kept
 //	provider_key.connect the same, and saves it. Where the provider gave no word, the reply says why and nothing is kept
@@ -32,6 +33,7 @@ import (
 // The methods.
 const (
 	DaemonMethodProviderKeyList    = "provider_key.list"
+	DaemonMethodProviderKeyUsage   = "provider_key.usage"
 	DaemonMethodProviderKeyText    = "provider_key.text"
 	DaemonMethodProviderKeyCheck   = "provider_key.check"
 	DaemonMethodProviderKeyConnect = "provider_key.connect"
@@ -49,7 +51,7 @@ var ErrProviderKeyPersonOnly = errors.New("only the person can see or change the
 // A key's params that don't decode. The text names nothing they held.
 var errProviderKeyDaemonParams = errors.New("the provider key's params do not decode")
 
-// provider_key.list's params.
+// provider_key.list's and provider_key.usage's params.
 type DaemonProviderKeyListParams struct {
 	Network string `json:"network,omitempty"`
 }
@@ -163,6 +165,9 @@ func (self *ProviderKeyDaemonArgs) Methods() []*DaemonMethod {
 	return []*DaemonMethod{
 		method(DaemonMethodProviderKeyList, false, func() any { return &DaemonProviderKeyListParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
 			return sidecar.ProviderKeyViews(ctx)
+		}),
+		method(DaemonMethodProviderKeyUsage, false, func() any { return &DaemonProviderKeyListParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
+			return sidecar.ProviderKeyUsage(ctx)
 		}),
 		method(DaemonMethodProviderKeyText, false, func() any { return &DaemonProviderKeyTextParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
 			given := params.(*DaemonProviderKeyTextParams)

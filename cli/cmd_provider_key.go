@@ -2,6 +2,7 @@
 // §56.6, §56.11).
 //
 //	ur provider-key                          every key: its state, its limit, what it cost this month
+//	ur provider-key usage [<key>]            what they were used for, by model: this month and all time
 //	ur provider-key add <provider>           reads a key from the terminal with the echo off, checks it and saves it, or
 //	                                         replaces the one that stands; custom is an address of the person's own
 //	ur provider-key models <key>             the models its provider lists, those chosen marked
@@ -20,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +34,7 @@ import (
 
 // No form takes a key.
 const urProviderKeyUsage = "  ur provider-key [ls] [--json] [--network=<net>]\n" +
+	"  ur provider-key usage [<key>] [--json] [--network=<net>]\n" +
 	"  ur provider-key add <provider> [--name=<name> --address=<url>] [--workspace=<id>] [--limit=<usd> | --no-limit] [--json] [--network=<net>]\n" +
 	"  ur provider-key models <key> [--json] [--network=<net>]\n" +
 	"  ur provider-key choose <key> [<model>...] [--json] [--network=<net>]\n" +
@@ -78,6 +81,8 @@ func runUrProviderKey(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return keys.add(ctx, options)
 	case urOptionBool(options, "models"):
 		return keys.models(ctx, slug)
+	case urOptionBool(options, "usage"):
+		return keys.usage(ctx, slug)
 	case urOptionBool(options, "choose"):
 		choice := &sidecar.ProviderKeyChoice{Models: []*sidecar.ProviderKeyModelChoice{}}
 		names := []string{}
@@ -128,6 +133,43 @@ func (self *urProviderKeys) list(ctx context.Context) ([]*sidecar.ProviderKeyVie
 	return views, err
 }
 
+// What the keys were used for, or only slug's.
+func (self *urProviderKeys) usage(ctx context.Context, slug string) error {
+	usages := &sidecar.ProviderKeyUsages{}
+	if err := self.cli.callDaemon(ctx, sidecar.DaemonMethodProviderKeyUsage, &sidecar.DaemonProviderKeyListParams{Network: self.network}, false, usages); err != nil {
+		return err
+	}
+	if slug != "" {
+		usages.Rows = slices.DeleteFunc(usages.Rows, func(usage *sidecar.ProviderKeyUsage) bool { return usage.Slug != slug })
+	}
+	if self.json {
+		return printUrComputeJson(self.cli, usages)
+	}
+	if len(usages.Rows) == 0 {
+		self.cli.printf("No calls on a provider key.\n")
+	}
+	for _, usage := range usages.Rows {
+		self.cli.printf("%s\n  %s: %s\n  all time: %s\n", sidecar.HarnessSanitizeLine(usage.Model), usages.Month, urProviderKeyUsageWords(&usage.Month), urProviderKeyUsageWords(&usage.AllTime))
+	}
+	return nil
+}
+
+// One span's use in words. Tokens without a cost are a model whose price nobody said, or one that costs nothing.
+func urProviderKeyUsageWords(count *sidecar.ProviderKeyUsageCount) string {
+	calls := "1 call"
+	if count.Calls != 1 {
+		calls = strconv.FormatUint(count.Calls, 10) + " calls"
+	}
+	words := fmt.Sprintf("%s, %d tokens in, %d out", calls, count.InputTokens, count.OutputTokens)
+	if 0 < count.CostNanoUsd {
+		words += ", about " + urProgramUsd(int64(min(count.CostNanoUsd, math.MaxInt64)))
+	}
+	if 0 < count.NotReported {
+		words += fmt.Sprintf(", %d not reported", count.NotReported)
+	}
+	return words
+}
+
 // The key a command names.
 func (self *urProviderKeys) find(ctx context.Context, slug string) (*sidecar.ProviderKeyView, error) {
 	views, err := self.list(ctx)
@@ -176,7 +218,11 @@ func (self *urProviderKeys) print(view *sidecar.ProviderKeyView) {
 	if view.SpentNanoUsd != nil {
 		used = "about " + urProgramUsd(*view.SpentNanoUsd) + " used"
 	}
-	self.cli.printf("%s  %s  %s in %s, %s  %d models\n", sidecar.HarnessSanitizeLine(view.Slug), urProviderKeyReader(view), used, view.Month, urProviderKeyLimitWords(view.ProviderKeyLimitView), len(view.Models))
+	models := "1 model"
+	if len(view.Models) != 1 {
+		models = strconv.Itoa(len(view.Models)) + " models"
+	}
+	self.cli.printf("%s  %s  %s in %s, %s  %s\n", sidecar.HarnessSanitizeLine(view.Slug), urProviderKeyReader(view), used, view.Month, urProviderKeyLimitWords(view.ProviderKeyLimitView), models)
 	again := "ur provider-key add " + view.Provider
 	if view.Label != "" {
 		again += " --name=" + view.Label + " --address=" + view.Address
