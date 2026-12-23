@@ -1,0 +1,180 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// The first migration of an upgrade (§7.9's upgrade row; §11.13.1's upgrade and bar rows; D-EVS-80; D-TEAM-36), which
+// moves the store this device holds up to the hosted store whole, its log included.
+//
+//	propose   at each limits answer: the tier names the hosted store, this device still uses a store it holds, an
+//	          island or the network's, it founded that store's log, as api adopts a log from its founder alone, and api
+//	          holds no log of the network yet. The move is recorded pending once, so the bar shows it, and nothing
+//	          moves until the person starts it
+//	repos     every repo the store's verified config names, the config repo first, listed again at the start and once
+//	          the log stopped, so none made meanwhile is left behind. One this device does not administer stops the
+//	          move before its log leaves, as a clash naming a device that does
+//	follow    another device of a store that moved up takes the hosted store once the holder it used no longer answers
+//	          and api serves the log of the same Genesis; the holder's own moved answer switches it sooner
+//	withdraw  a tier that falls again before the log was handed over takes the pending proposal back: the store is
+//	          where the network's content belongs
+//
+// Incomplete: a further local store after the first, which joins the hosted log by a merge once its device is admitted
+// there, a join api has no route for yet; and a store another device founded, whose founder must hand it over.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// Records the upgrade's whole move where one is due and withdraws one no longer due (the file header). Nil with no
+// error for neither.
+func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMigrationEngine, identity *SidecarIdentity, inUse StorageStoreRef, initialized bool, state *ConfigState) (*SidecarMigration, error) {
+	if !self.storageModeKnown() {
+		return nil, nil
+	}
+	if !storageRefHosted(self.currentStoreRef()) {
+		return nil, engine.withdrawUpgrades()
+	}
+	proposal := storageMoveUpgradeProposal(identity.SidecarId, inUse, initialized, state)
+	if proposal == nil {
+		return nil, nil
+	}
+	recorded, err := engine.List()
+	if err != nil {
+		return nil, err
+	}
+	for _, migration := range recorded {
+		if storageMoveSameProposal(migration, proposal, true) {
+			return migration, nil
+		}
+	}
+	if self.sidecarApi == nil {
+		return nil, nil
+	}
+	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)
+	if err != nil {
+		// api did not say: the next answer asks again
+		return nil, nil
+	}
+	if held.Tip != nil || len(held.SignedGenesis) != 0 {
+		// the network's hosted log is another store's: this one joins it by a merge
+		return nil, nil
+	}
+	repos, err := storageMigrationWholeReposFrom(state, identity.SidecarId, self.clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
+	return storageMoveProposeOnce(ctx, engine, proposal, true)
+}
+
+// The upgrade's proposal: the store thisId holds and uses, whose log it founded, whole into the hosted store. Nil where
+// it does not hold.
+func storageMoveUpgradeProposal(thisId Id, inUse StorageStoreRef, initialized bool, state *ConfigState) *StorageMigrationProposal {
+	if state == nil || !initialized || (inUse.Mode != StorageModeIsland && inUse.Mode != StorageModeNetwork) ||
+		inUse.HolderId == nil || *inUse.HolderId != thisId || !storageJoinStateOf(state, inUse) ||
+		!bytes.Equal(state.Genesis().GetOwnerSidecarId(), thisId.Bytes()) {
+		return nil
+	}
+	source := inUse.clone()
+	source.GenesisSha256 = bytes.Clone(state.genesisChain[:])
+	return &StorageMigrationProposal{
+		Reason:       SidecarMigrationUpgrade,
+		Source:       source,
+		Destinations: []StorageStoreRef{{Mode: StorageModeHosted, GenesisSha256: bytes.Clone(state.genesisChain[:])}},
+	}
+}
+
+// A whole move's repos: the config repo, then every other repo state names, each this device's to move where it may
+// read and administer it at that state.
+func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.Time) ([]*SidecarMigrationRepo, error) {
+	repos, err := storageMigrationReposFrom(state, sidecarId, now)
+	if err != nil {
+		return nil, err
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, err
+	}
+	if configRepoId, ok := acl.ConfigRepoId(); ok {
+		repos = append([]*SidecarMigrationRepo{{RepoId: configRepoId, Kind: protocol.RepoKind_REPO_KIND_CONFIG}}, repos...)
+	}
+	for _, repo := range repos {
+		access := acl.EvsAccess(AclSidecarSubject(sidecarId), repo.RepoId, AclTokenAudienceEvs, now)
+		repo.Admin = access.Rights.Has(AclEvsAdmin | AclEvsRead)
+		if repo.Admin {
+			repo.AdminDeviceId = nil
+		}
+	}
+	return repos, nil
+}
+
+// Has this device follow a store another device held up to the hosted store (the file header's follow row): the tier
+// names the hosted store, the holder does not answer, and api serves the log this device's store was in use under.
+func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
+	if !self.storageModeKnown() || !storageRefHosted(self.currentStoreRef()) || self.sidecarApi == nil {
+		return nil
+	}
+	inUse, initialized := self.storageJoinInUse()
+	identity := self.currentIdentity()
+	if !initialized || identity == nil || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
+		*inUse.HolderId == identity.SidecarId || len(inUse.GenesisSha256) != sha256.Size {
+		return nil
+	}
+	if remote := self.storageRemoteInUse(); remote == nil || remote.reachable() {
+		return nil
+	}
+	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)
+	if err != nil {
+		return err
+	}
+	genesis := sha256.Sum256(held.SignedGenesis)
+	if held.Tip == nil || len(held.SignedGenesis) == 0 || !bytes.Equal(genesis[:], inUse.GenesisSha256) {
+		return nil
+	}
+	_, err = self.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted})
+	return err
+}
+
+// Takes back each upgrade no one started, its tier having fallen again.
+func (self *StorageMigrationEngine) withdrawUpgrades() error {
+	migrations, err := self.List()
+	if err != nil {
+		return err
+	}
+	for _, migration := range migrations {
+		if migration.Reason != SidecarMigrationUpgrade || migration.State != SidecarMigrationPending || migration.LogHandedOver {
+			continue
+		}
+		if err := self.withdraw(migration.MigrationId); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Removes a pending migration's record, one a run has claimed since excepted.
+func (self *StorageMigrationEngine) withdraw(migrationId Id) error {
+	release, err := self.claimRun(migrationId)
+	if err != nil {
+		return nil
+	}
+	defer release()
+	migration, err := self.Get(migrationId)
+	if err != nil || migration.State != SidecarMigrationPending {
+		return nil
+	}
+	if err := self.args.Store.Remove(storageMigrateRecordName(migrationId)); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	delete(self.byId, migrationId)
+	self.stateLock.Unlock()
+	if changed := self.args.Changed; changed != nil {
+		changed()
+	}
+	return nil
+}

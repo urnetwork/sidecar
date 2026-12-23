@@ -125,6 +125,8 @@ type Observation struct {
 	ToolResults    []ToolResult
 	ToolActions    []ToolAction
 	ModelCalls     []ModelCall
+	// The counts a bench report is made of (calls.go).
+	Calls CallCounts
 
 	// At least this many adjacent blocks in one original native assistant item have the same tool and exact
 	// canonical argument object. A changed call, a non-call block, missing evidence and a new item break adjacency.
@@ -397,6 +399,9 @@ type observedPrefix struct {
 	nodes       map[sidecar.Id]*checkedNode
 	blobs       map[sidecar.Id]*checkedBlob
 	signedItems map[sidecar.Id]checkedItem
+	// the calls whose arguments parsed, by their use id, and the tools whose capped results nobody read back yet
+	parsed map[string]bool
+	capped []string
 }
 
 // A verified node and the identity a signed tool result can bind.
@@ -404,6 +409,7 @@ type checkedNode struct {
 	body   *protocol.SessionEntryBody
 	fact   Node
 	result *ToolResult
+	streak callStreak
 }
 
 // A verified blob in the earlier native prefix.
@@ -451,7 +457,7 @@ func (self *prefixChain) entry(reader *sidecar.RecordReader, logId, writerId sid
 func observePrefix(ctx context.Context, reader *sidecar.RecordReader, checkpoint Checkpoint, prefix []prefixLeaf) (*Observation, error) {
 	state := &observedPrefix{
 		result: &Observation{Checkpoint: checkpoint}, nodes: map[sidecar.Id]*checkedNode{},
-		blobs: map[sidecar.Id]*checkedBlob{}, signedItems: map[sidecar.Id]checkedItem{},
+		blobs: map[sidecar.Id]*checkedBlob{}, signedItems: map[sidecar.Id]checkedItem{}, parsed: map[string]bool{},
 	}
 	chain := prefixChain{}
 	for _, position := range prefix {
@@ -652,6 +658,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 		var blocks []*sidecar.HarnessPiBlock
 		if json.Unmarshal(message.Field("content"), &blocks) != nil || blocks == nil {
 			self.result.Incomplete = true
+			self.result.Calls.Unread++
 			return nil
 		}
 		for index, block := range blocks {
@@ -681,6 +688,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 				NodeId: node.fact.NodeId, ToolUseId: call.Id, ToolName: call.Name, ArgumentsAvailable: available,
 			})
 		}
+		self.countAssistant(node, message, blocks, !redactedOrStubbed && !node.fact.OmittedParts)
 		if len(blocks) >= 2 && message.StopReason() == sidecar.HarnessPiStopToolUse && !redactedOrStubbed && len(body.GetParts()) == 0 {
 			self.observeIdenticalToolCallStreak(item, blocks)
 		}
@@ -700,6 +708,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 		}
 		self.result.Incomplete = self.result.Incomplete || isError == nil || result.ToolUseId == "" || result.ToolName == "" || result.MailReference
 		node.result = &result
+		self.countResult(node, message, &result, !redactedOrStubbed && !node.fact.OmittedParts)
 		self.result.ToolResults = append(self.result.ToolResults, result)
 	case sidecar.HarnessPiRoleSystem, sidecar.HarnessPiRoleUser, sidecar.HarnessPiRoleBashExecution,
 		sidecar.HarnessPiRoleCustom, sidecar.HarnessPiRoleBranchSummary, sidecar.HarnessPiRoleCompactionSummary:

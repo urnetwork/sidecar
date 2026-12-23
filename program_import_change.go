@@ -531,30 +531,42 @@ func (self *ProgramSettings) UpdatePack(ctx context.Context, name string, keep [
 	if update.NeedsLicenceReview && !licenceReviewed {
 		return nil, ErrProgramImportLicence
 	}
-	ctx, release, err := self.reserveImport(ctx, update.Before)
+	return self.replacePack(ctx, host, update.Before, update.After, update.EntryId)
+}
+
+// Runs the approval and the four phases of after, and puts what they made in the place of before, the installed version
+// entryId names where the person's store holds it.
+func (self *ProgramSettings) replacePack(ctx context.Context, host ProgramImportUpdateHost, before *ProgramImportReference, after *ProgramPackReview, entryId string) (result *ProgramImportProgress, resultErr error) {
+	ctx, release, err := self.reserveImport(ctx, before)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
+	if follower, ok := self.ImportHost.(programImportSetupHost); ok && after.Offer != nil {
+		track := &programImportSetupTrack{}
+		ended := follower.followImportSetup(after.Reference, *after.Offer, track, true)
+		defer func() { ended(ctx, result, resultErr) }()
+		ctx = context.WithValue(ctx, programImportTrackKey{}, track)
+	}
 	var state *ProgramImportProgress
 	called := false
-	err = host.ReplaceImport(ctx, update.Before, func() (*ProgramImportProgress, error) {
+	err = host.ReplaceImport(ctx, before, func() (*ProgramImportProgress, error) {
 		if called {
 			return nil, ErrProgramImportChanged
 		}
 		called = true
-		version, lookupErr := self.importVersion(ctx, update.Before)
+		version, lookupErr := self.importVersion(ctx, before)
 		if lookupErr != nil {
 			return nil, lookupErr
 		}
-		if version != nil && version.EntryId.String() != update.EntryId {
+		if version != nil && version.EntryId.String() != entryId {
 			return nil, ErrProgramImportChanged
 		}
-		if update.After.Offer == nil {
+		if after.Offer == nil {
 			return nil, ErrProgramImportChanged
 		}
-		gate := &reviewedImportGate{ProgramImportGate: host, shown: *update.After.Offer}
-		fresh, createErr := self.getProgramImport(ctx, gate, host, update.After.Reference, update.Before)
+		gate := &reviewedImportGate{ProgramImportGate: host, shown: *after.Offer}
+		fresh, createErr := self.getProgramImport(ctx, gate, host, after.Reference, before)
 		if createErr != nil {
 			return nil, createErr
 		}
@@ -570,7 +582,7 @@ func (self *ProgramSettings) UpdatePack(ctx context.Context, name string, keep [
 		return nil, err
 	}
 	if state == nil || state.Phase != "ready" || state.Reference == nil ||
-		state.Reference.Enclave == update.Before.Enclave || !proto.Equal(state.Reference.detail(), update.After.Reference.detail()) {
+		state.Reference.Enclave == before.Enclave || !proto.Equal(state.Reference.detail(), after.Reference.detail()) {
 		return nil, ErrProgramImportChanged
 	}
 	return state, nil
