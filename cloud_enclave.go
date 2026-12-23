@@ -104,6 +104,10 @@ type CloudEnclaveSettings struct {
 	// How long the device waits for the answer before it deletes the VM. 15 minutes, the invite's own life, past
 	// which the VM could not have enrolled either.
 	EvidenceWaitTimeout time.Duration
+	// How often the sealed settings go again to an admitted incarnation that has not taken them. 2 s.
+	SettingsSendInterval time.Duration
+	// How long they go again before the create fails. 5 minutes, half the wizard's own time for the step.
+	SettingsSendTimeout time.Duration
 	// Where a release's signed files for its cloud images are read (cloud_enclave_release.go). Nil, the default and
 	// every build's: the evidence is checked against the policy alone, and Google Cloud's SEV-SNP machines hold no
 	// enclave.
@@ -122,6 +126,8 @@ func DefaultCloudEnclaveSettings() *CloudEnclaveSettings {
 		AwsEvidence:          defaultAwsCloudEnclaveEvidenceSettings(),
 		EvidencePollInterval: 5 * time.Second,
 		EvidenceWaitTimeout:  15 * time.Minute,
+		SettingsSendInterval: 2 * time.Second,
+		SettingsSendTimeout:  5 * time.Minute,
 		GcpRegionPlaces: map[string]CloudRegionPlace{
 			"us-central1": {Country: "US"}, "europe-west3": {Country: "DE", Eea: true},
 			"europe-west4": {Country: "NL", Eea: true}, "asia-southeast1": {Country: "SG"},
