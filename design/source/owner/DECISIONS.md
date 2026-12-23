@@ -4535,6 +4535,7 @@ A fifth design-records track that ran after the fourth late fold numbered these 
     - Cost: a settings field, a setting of the receiver's and a flag, with their tests.
     - Not taken: (2) a `tls/` or `smtp/` listen always asking its rule's `maxExpiry`, with no interface change, so every approval of a listen grants the longest the rule allows, which an approver may not expect, and a short test listen asks a week; (3) keeping the design as written, 1 h by default, a network that runs receivers writing their listen as a document rule or raising its document's `expiresDefault`, so the implicit document's receivers re-ask hourly.
     - Raised by the build (the listen-approval-effect track; the build's ledger, QD-1172), and built by fix track listen-expires. It follows owner decision 74: a requested grant lasts the expiry its request asks.
+    - Amended by owner decision 1152 (2026-12-23): the mail receiver's permission lasts until mail is turned off, in place of 7 days.
 
 688. **Write implies deposit in every repo that takes deposits, beside admin implying write and write implying read, so a mailbox's consented devices, its receivers among them, deposit the mail they take without a send grant (option 1, the recommendation, 2026-11-21).**
     - Question: a receiver deposits each message into its recipient's repo through `Deposit` (§15.5, §11.12), which asks the exchange for `repo:<id>:deposit`. The exchange granted that scope only where §8 gave deposit, or to an owner-bound repo's reader that does not write (§16.8's receipts). §8.5's mailbox row gives the member's consented devices read and write, and gives deposit to readers that do not write, the member's other untagged subjects, the tagged subjects it sponsors, `tag:mail` mail indexers and, since owner decision 333, every subject the projection marks `mail_send`. In a member scope (owner decision 58), and usually in a personal network, a receiver is one of the member's consented devices, so it got deposit only where a send grant on `mail:` marked it: a document granting a receiver `listen` on `sock:smtp/25/mx` and on `mail:*` without `send` left every deposit refused, and the receiver answers each message `451 4.3.0`. §8.5's group-inbox sentence pointed the other way, an untagged receiver reaching its deposit ref through the implicit document's `autogroup:member` write on `evs:*`, while §8.4's readings had admin imply write and write imply read, and nothing imply deposit.
@@ -7436,4 +7437,35 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: While its page is open, it receives. While it is closed and none of the network's other devices receives, senders are told to try again later, and the page says so. The key that receives the mail stays in the browser, kept apart from the page as its other keys are.
     - It amends D-SOCK-18, by which a page dials one socket and listens for nothing.
     - Cost: mail waits until somebody opens the page. How long a sender's server keeps trying is its own choice, from 14 hours to 5 days where we know it (§15.3), and then the sender is told that the mail wasn't delivered.
-    - Not built (2026-12-23). Sending from a browser to other people's addresses is not part of the answer: only a computer does that today (§14).
+    - Not built (2026-12-23). Sending from a browser to other people's addresses is not part of the answer (owner decision 1153).
+
+1151. **May a person approve, on their computer, what an agent on that same computer asks for?**
+    - Statement: asked whether on Windows, Linux and Mac somebody may approve such a request with the computer's own unlock (Windows Hello, Touch ID or their password), the owner chose “Yes, one request at a time” (2026-12-23).
+    - Answer: Yes, in the desktop apps and in `ur`. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission. A person makes a recovery code the same way. A Team's admins can turn it off.
+    - Reading (the lead's, not the owner's words): the proof is a kind of its own, called `unlock` and not `presence`, so that a policy and the record can tell the two apart.
+    - It amends D-SDK-9, by which a computer approved only what another device asked.
+    - Reason: somebody who has only a computer couldn't approve what their own agent asks for, such as sending a mail or pushing code.
+    - Not built (2026-12-23).
+
+1152. **How long does the permission to receive mail last?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Until mail is turned off, the device is removed or an admin takes it back.
+    - It amends owner decision 687, by which the receiver asked for 7 days and a person had to approve it again each week.
+    - Not built (2026-12-23).
+
+1153. **How does somebody with only a phone or a browser send mail to other people's addresses?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: They can't yet, and the apps say so plainly. A computer proves and sends such mail (D-SMTP-18). A prover for people without a computer comes later.
+    - Cost: a mail to an outside address stays in the outbox until a computer of the network sends it. Mail between the network's own addresses isn't affected.
+    - The words in the apps are not built (2026-12-23).
+
+1154. **What approves on an Android phone whose app didn't come from Google Play?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: A key in the phone's own key store, the Android Keystore, in place of a passkey. A phone without a screen lock gets no weaker key. Where the phone is the person's only device, the page warns them about turning the screen lock off.
+    - It amends §16.6, by which every Android build used a passkey.
+    - Not built (2026-12-23).
+
+1155. **When can a person press Approve on a long request?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: Once the end of the request has been on the screen. Until then Approve stays dimmed.
+    - It is a rule of the apps alone, in DESIGN-UI.md. Not built (2026-12-23).

@@ -1,4 +1,4 @@
-# metadata_list.yml v90; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v91; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -408,6 +408,8 @@
 # The admin event rules and the separate 90-day duties for departed domains stay in force.
 # v90, updated 2026-12-23 for the spend view's window, 30 days in place of 7 (DESIGN-COMPUTE.md §9.13). What compute-3
 # holds, and for how long, is unchanged.
+# v91, updated 2026-12-23 for mail in the browser (owner decision 1150). ext-3's resolvers also learn that ur.io's page
+# asks. Not built yet.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -1065,7 +1067,7 @@ ext-2:
 ext-3:
   service: DoH resolvers
   store: external
-  sees: domains, MX, TLSA, DKIM selectors and MTA-STS names sidecars look up; under mail.strict, the MX, TLSA, DS and DNSKEY lookups, asked with EDNS0's DO bit, by which a receiver validates its custom MX hosts' chain to the root (§15.5; owner decision 269); receivers' reception-time lookups for each message, at most 64 (SPF, DKIM and ARC keys, DMARC, the sender's forward-confirmed PTR; D-MAIL-14, §15.5), and any re-check a reader shows apart; the device IP
+  sees: domains, MX, TLSA, DKIM selectors and MTA-STS names sidecars look up; under mail.strict, the MX, TLSA, DS and DNSKEY lookups, asked with EDNS0's DO bit, by which a receiver validates its custom MX hosts' chain to the root (§15.5; owner decision 269); receivers' reception-time lookups for each message, at most 64 (SPF, DKIM and ARC keys, DMARC, the sender's forward-confirmed PTR; D-MAIL-14, §15.5), and any re-check a reader shows apart; the device IP; from ur.io's page, which asks the same resolvers as the apps, by name, also that ur.io's page asks (owner decision 1150; not built, 2026-12-23)
   why: reception-time evidence for §15.5's labels (D-MAIL-14), independent MX checks (TL3), the zone watch (§14.4, D-TRUST-9), every 6 h and only of the network's own mail names, never a burner label, and a sender's check of a custom domain's selectors (§14.6, §15.9.1)
   ttl: the provider's
   owner: §14.4

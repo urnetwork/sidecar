@@ -3752,7 +3752,7 @@ STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with ow
 
 
 # Preserve the designer's allocation through 934 and the reserved interval above 822.
-INDEX_INTRO += ' Decisions 935 to 1150 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
+INDEX_INTRO += ' Decisions 935 to 1155 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
         INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
@@ -3955,6 +3955,11 @@ INDEX += [
     (1148, 'What does a person need to start and to use the product?', 'Any one app: Android, iOS, ur.io in the browser, Windows, Linux or `ur`. Each can start a network. The free plan\'s own storage on phones and in the browser is part of the same release. Not built.'),
     (1149, 'Where do `ur`\'s releases and updates live?', 'On the sidecar repository, signed, published by factury/release from the full build. `ur update` looks there. The keys that sign the apps\' releases sign them. Not built.'),
     (1150, 'May ur.io/app receive a person\'s mail?', 'Yes, while its page is open. While it is closed senders are told to try again later, and the page says so. The key that receives the mail stays in the browser, apart from the page. Not built.'),
+    (1151, 'May a person approve, on their computer, what an agent on that same computer asks for?', "Yes, with the computer's own unlock, one request at a time and never lastingly. A Team's admins can turn it off. Not built."),
+    (1152, 'How long does the permission to receive mail last?', 'Until mail is turned off, the device is removed or an admin takes it back. Taken as recommended; not built.'),
+    (1153, "How does somebody with only a phone or a browser send mail to other people's addresses?", "They can't yet, and the apps say so. A prover for them comes later. Taken as recommended; not built."),
+    (1154, "What approves on an Android phone whose app didn't come from Google Play?", "A key in the phone's own key store, in place of a passkey, and only with a screen lock. Taken as recommended; not built."),
+    (1155, 'When can a person press Approve on a long request?', 'Once its end has been on the screen. A rule of the apps alone. Taken as recommended.'),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
@@ -4004,7 +4009,7 @@ DATES.update({
     1100: '2026-12-23',
     1101: '2026-12-23',
     1102: '2026-12-23',
-    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23', 1147: '2026-12-23', 1148: '2026-12-23', 1149: '2026-12-23', 1150: '2026-12-23',
+    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23', 1142: '2026-12-23', 1143: '2026-12-23', 1144: '2026-12-23', 1145: '2026-12-23', 1146: '2026-12-23', 1147: '2026-12-23', 1148: '2026-12-23', 1149: '2026-12-23', 1150: '2026-12-23', 1151: '2026-12-23', 1152: '2026-12-23', 1153: '2026-12-23', 1154: '2026-12-23', 1155: '2026-12-23',
 })
 DECISION_SOURCES = {
     **{_n: 'DESIGN-COMPUTE.md' for _n in range(935, 1024)},

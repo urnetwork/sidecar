@@ -283,6 +283,8 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
 | `harness` | the harness's prompt for the call, or `ur`'s `/dev/tty` confirmation of a typed command; the requesting sidecar, under `harness_ok` |
 | `auto` (owner decision 772) | channel 4, for DESIGN-COMPUTE.md's kinds 23 and 24 and the tainted cases of 25 and 26, whose action says basis taint and names no rule: the requesting device's own safety classifier, in the person's auto mode, the default, under `auto_ok` (DESIGN-COMPUTE.md §27.9); the decision's signer is its spender, its action version 5 with basis taint and no rule, its request tainted, spendable only by its signer and never at a server gate or for a grant, TS1 taking it as a decision on a tainted request; recorded with its `auto_verdict` entry and never presented as a person's approval; `evidenceDefault`, every channel, admits `auto`, and a document or rule that lists channels without it forces ask |
 
+**The computer's own unlock (owner decision 1151; not built, 2026-12-23).** On Windows, Linux and the Mac a person may approve what an agent on that same computer asks for with the computer's own unlock: Windows Hello, Touch ID or their password. The desktop apps and `ur` both offer it. The prompt names what is asked, the agent and a short code. It approves that one request and never gives a lasting permission. The evidence is a kind of its own, `unlock`, not `presence`. A Team's admins can turn it off. Until this is built, another device of the person's approves, a registered presence key does, or the harness's prompt where `harness_ok` allows it. In every app Approve is to stay dimmed until the end of the request has been on the screen (owner decision 1155; DESIGN-UI.md; not built, 2026-12-23).
+
 ```text
 approval_capable(d, M) = consented(d, M) (§8.5), untagged, not ephemeral, not read_only (§7.9), and d's host
                          renders and signs decisions: an app in local mode (SidecarApprovals), from M13a
@@ -385,6 +387,8 @@ countersign               (§7.9's presence row; owner decisions 185, 187) a key
                           passcode; signCount is not compared, each statement carrying its own nonce (§7.9's
                           replay); api, evs, gkm and every member device run it alike from the key's KeyRow
 ```
+
+**Android outside Google Play (owner decision 1154; not built, 2026-12-23).** An app that didn't come from Google Play is to approve with a key in the Android Keystore, which the phone uses only after its screen lock, in place of a passkey. A phone without a screen lock gets no weaker key. Where the phone is the person's only device, the page warns them about turning the lock off. Builds from Google Play keep the passkey above.
 
 **Spend check (D-MCP-12)**, run before any effect: by the executing daemon (spend step 1, below) and, for a Pro or Team network, by every server gate after its stored-result lookup, a Community network's gates checking no decision (above; owner decision 816):
 
