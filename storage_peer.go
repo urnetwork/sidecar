@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Who calls a held store (§11.13.1's caller row, D-EVS-74; §6.4's local stores rule, D-PROTO-25): the peer the stream
 // server put in a request's context, and the store's word on it. A device reaches a holder's service over its

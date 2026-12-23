@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.Quota (§11.13.1's memory and reading rows, D-QUOTA-16, D-QUOTA-15; §20.7's local stores
 // row): the holder's storage service judges its own store, so nothing here reaches api but the limits api already
