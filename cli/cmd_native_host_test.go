@@ -530,6 +530,13 @@ func TestInstallDaemonWritesTheManifests(t *testing.T) {
 			t.Errorf("%s has mode %v", file.path, info.Mode().Perm())
 		}
 	}
+	// the launcher lies in <state>, where nothing is open to others
+	launcher := plan.files[slices.IndexFunc(plan.files, func(file nativeHostFile) bool { return file.browser == "" })]
+	for _, path := range []string{launcher.path, filepath.Dir(launcher.path), stateDirectory} {
+		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o700 {
+			t.Errorf("%s is not the person's alone: %v, %v", path, info, err)
+		}
+	}
 	if err := uninstallNativeHostPlan(context.Background(), runner, plan); err != nil {
 		t.Fatal(err)
 	}
