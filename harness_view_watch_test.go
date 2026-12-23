@@ -154,8 +154,14 @@ func TestHarnessThreadStartsWithParkedCallsAndWaits(t *testing.T) {
 	view := harness.threadLog()
 	agentId := NewId()
 	mustEmit(t, harness, agentId, harnessTestTurnStart(""))
+	// the harness alone emits these
+	publish := func(event *HarnessEvent) {
+		if _, err := harness.publishEvent(agentId, event, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 	parked := func(name string, eventType HarnessEventType, id Id, outcome HarnessParkedOutcome) {
-		mustEmit(t, harness, agentId, newHarnessParkedEvent(eventType, &HarnessParkedCall{Id: id, CallId: name, ToolName: "send_mail", ApprovalId: NewId(), Outcome: outcome}))
+		publish(newHarnessParkedEvent(eventType, &HarnessParkedCall{Id: id, CallId: name, ToolName: "send_mail", ApprovalId: NewId(), Outcome: outcome}))
 	}
 	still, changed, ran := NewId(), NewId(), NewId()
 	parked("still", HarnessEventCallParked, still, "")
@@ -165,7 +171,7 @@ func TestHarnessThreadStartsWithParkedCallsAndWaits(t *testing.T) {
 	parked("ran", HarnessEventCallResumed, ran, HarnessParkedRan)
 	for id, phases := range map[uint64][]string{7: {HarnessWaitPhaseStart}, 8: {HarnessWaitPhaseStart, HarnessWaitPhaseEnd}} {
 		for _, phase := range phases {
-			mustEmit(t, harness, agentId, NewHarnessWaitEvent(&HarnessWaitRecord{Id: id, Phase: phase, Row: "K-1", On: "a model"}))
+			publish(NewHarnessWaitEvent(&HarnessWaitRecord{Id: id, Phase: phase, Row: "K-1", On: "a model"}))
 		}
 	}
 	mustEmit(t, harness, agentId, harnessTestTurnStart("node 2"))
