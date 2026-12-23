@@ -162,11 +162,14 @@ func (self *gitOsFileSystem) Create(name string, perm fs.FileMode, exclusive boo
 	return &gitBudgetFile{file: file, budget: self.budget}, nil
 }
 
-// Moves a file beneath the root, the size of the file it replaces released.
+// Moves a file beneath the root, the size of the file it replaces released: nothing where both names are one file, as
+// two spellings of a name are where the host folds them.
 func (self *gitOsFileSystem) Rename(oldName string, newName string) error {
 	freed := int64(0)
 	if info, err := self.root.Lstat(gitOsName(newName)); err == nil && info.Mode().IsRegular() {
-		freed = info.Size()
+		if moved, err := self.root.Lstat(gitOsName(oldName)); err != nil || !os.SameFile(info, moved) {
+			freed = info.Size()
+		}
 	}
 	if err := self.root.Rename(gitOsName(oldName), gitOsName(newName)); err != nil {
 		return err
