@@ -383,3 +383,48 @@ func TestProjectKeyAndLabel(t *testing.T) {
 		t.Fatalf("a config past its bound: %+v", found)
 	}
 }
+
+// A vault that does not answer may hold the member's off, so a session starts under off and never under the team's auto,
+// and the next one under what the vault then says.
+func TestClaimsUnreadConfigAnnouncesNothing(t *testing.T) {
+	world := newTestClaimsWorld(t, true)
+	config := &testClaimsConfig{err: errors.New("a synthetic vault that does not answer")}
+	world.daemon.settings.Claims = config
+	ctx := context.Background()
+	if resolution := world.daemon.ResolveClaims(ctx, world.hello(DaemonModeMcp), world.networkId); resolution.Claims != SidecarClaimsOff {
+		t.Fatalf("with the vault away: %+v", resolution)
+	}
+	config.err = nil
+	if resolution := world.daemon.ResolveClaims(ctx, world.hello(DaemonModeMcp), world.networkId); resolution.Claims != SidecarClaimsAuto ||
+		resolution.Source != SidecarClaimsSourceTeam {
+		t.Fatalf("with the vault back and no value in it: %+v", resolution)
+	}
+}
+
+// A choice wider than .ur stands once the harness config holds it too: it is made again over the value kept, since the
+// first was made over the one before it.
+func TestClaimsChoiceStandsOverTheKeptValue(t *testing.T) {
+	world := newTestClaimsWorld(t, true)
+	config := &testClaimsConfig{}
+	world.daemon.settings.Claims = config
+	world.teamDefault(protocol.DirectoryRunsMode_DIRECTORY_RUNS_MODE_OFF)
+	world.commit("prompt")
+	ctx := context.Background()
+	choose := func() {
+		t.Helper()
+		chosen, err := world.daemon.ChooseClaims(ctx, world.hello(DaemonModeControl), world.networkId, SidecarClaimsAuto, true)
+		if err != nil || chosen.Claims != SidecarClaimsAuto {
+			t.Fatalf("the person's auto: %+v %v", chosen, err)
+		}
+	}
+	choose()
+	config.member = &SidecarMemberClaims{Projects: map[string]SidecarClaims{testClaimsProjectKey: SidecarClaimsAuto}}
+	if resolution := world.daemon.ResolveClaims(ctx, world.hello(DaemonModeMcp), world.networkId); resolution.Claims != SidecarClaimsPrompt {
+		t.Fatalf("a choice made over another value: %+v", resolution)
+	}
+	choose()
+	if resolution := world.daemon.ResolveClaims(ctx, world.hello(DaemonModeMcp), world.networkId); resolution.Claims != SidecarClaimsAuto ||
+		resolution.Source != SidecarClaimsSourceConfirmed {
+		t.Fatalf("the choice made again: %+v", resolution)
+	}
+}

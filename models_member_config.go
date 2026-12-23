@@ -3,8 +3,8 @@
 // The member's harness config store (CACL-M11-01; DESIGN §16.7, plan-MCP-harness-config-schema #1 and #2, QD-529,
 // QD-104; DESIGN-COMPUTE §16.4, §16.6, IC-23): the one door to harness/config.json on the main file-mode ref of the
 // member's vault in this network, where the compute keys live beside DESIGN's own: `models` (CACL), `compute.disclosures`
-// (CTRUST), `approvals` (SAFE) and `compute.indexer_grant` (ENC). DESIGN's `claims` and `record.redact.pii` may later
-// read it through SidecarClaimsConfig and DirectoryRunsConfig, which this file leaves unwired.
+// (CTRUST), `approvals` (SAFE) and `compute.indexer_grant` (ENC). DESIGN's `claims`
+// is directory_runs_config.go's.
 //
 //	format      UTF-8 JSON, one object, "version": 1, at most ModelsKeySettings.ConfigMaxByteCount (64 KiB)
 //	missing     no vault, no file, or the newest version taken a removal: defaults
