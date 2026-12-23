@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,6 +68,14 @@ func (self *testConfigJoiner) hold() {
 		return
 	}
 	self.held = true
+	close(self.changed)
+	self.changed = make(chan struct{})
+}
+
+// The keychain takes one more generation of the config key, as a late delivery's sync keeps it.
+func (self *testConfigJoiner) takeNewer() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	close(self.changed)
 	self.changed = make(chan struct{})
 }
@@ -408,5 +417,65 @@ func TestConfigClientWithTheConfigKeyChecksEveryHeadFromBaseOne(t *testing.T) {
 	}
 	if states, _ := joiner.handedStates(); len(states) != len(handedBefore) {
 		t.Errorf("the restart with the key handed %d states over unconfirmed", len(states)-len(handedBefore))
+	}
+}
+
+// Heads of which those from one version on are sealed under a config key this device does not hold yet.
+type testConfigNewerKeyHeads struct {
+	next ConfigHeadReader
+	// the first version under the newer key, 0 for none
+	newerFrom atomic.Uint64
+}
+
+func (self *testConfigNewerKeyHeads) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	if from := self.newerFrom.Load(); from != 0 && from <= configVersion {
+		return nil, fmt.Errorf("%w: %w: generation 2 is held without its key", ErrConfigHeadUnavailable, ErrGkmKeyMissing)
+	}
+	return self.next.ReadConfigHead(ctx, configVersion, configHeadSha256)
+}
+
+// A device that stands and lacks the config key of a later base's head: its key client is handed the state past the
+// one it stands on, which a late delivery of that key is judged at, and nothing else moves, neither its log, its store
+// nor AuthAdvanced. Once the keychain has the key the device goes on from where it stood, the head judged in full.
+func TestAStandingDeviceGoesOnWithAConfigKeyMadeWhileItWasAway(t *testing.T) {
+	world := newTestConfigClientWorld(t)
+	net := world.net
+	world.joinedNetwork()
+	joiner := newTestConfigJoiner(true)
+	heads := &testConfigNewerKeyHeads{next: world.heads}
+	client := world.joiningClient(heads, joiner, nil)
+	world.caughtUp(client)
+	stood := client.Pin()
+	if states, _ := joiner.handedStates(); len(states) != 0 {
+		t.Fatalf("a device with its keys was handed %d unconfirmed states", len(states))
+	}
+
+	heads.newerFrom.Store(3)
+	net.fold(net.owner, net.n, 3)
+	world.publish()
+	client.ReceiveNotice(PushNotice{Topic: PushTopicTeam, Version: net.n})
+	joiner.waitHanded(t, net.n)
+	states, configRepoIds := joiner.handedStates()
+	if last := states[len(states)-1]; !proto.Equal(last.Pin(), net.log.Pin()) || configRepoIds[len(configRepoIds)-1] != testConfigId("config repo") {
+		t.Fatalf("the key client was handed %v", last.Pin())
+	}
+	if pin := client.Pin(); !proto.Equal(pin, stood) || client.UnconfirmedPin() != nil {
+		t.Errorf("the device stands at %v, rows-only at %v, before it read the head", pin, client.UnconfirmedPin())
+	}
+	if positions := world.gkm.advancedPositions(); positions[len(positions)-1] != stood.GetVersion() {
+		t.Errorf("AuthAdvanced saw %v", positions)
+	}
+	if _, pin := world.store.keptEntries(t); pin != stood.GetVersion() {
+		t.Errorf("authlog/ keeps pin %d, not %d", pin, stood.GetVersion())
+	}
+
+	heads.newerFrom.Store(0)
+	joiner.takeNewer()
+	testConfigStatesEqual(t, world.caughtUp(client), net.log.State())
+	if after, _ := joiner.handedStates(); len(after) != len(states) {
+		t.Errorf("%d unconfirmed states were handed over once the key was held", len(after)-len(states))
+	}
+	if world.headAlarms(SidecarHeadAlarmFork) != 0 || world.headAlarms(SidecarHeadAlarmWithheld) != 0 {
+		t.Error("the device raised a head_alarm for a key it waited for")
 	}
 }
