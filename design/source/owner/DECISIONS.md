@@ -7228,3 +7228,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Cost: the daemon holds the text of a waiting message in memory until it is decided, the app closes or it expires. A person who closes the app before the approval presses Send again.
     - Not taken: keeping a waiting send after its app closed, which would send mail whose result nobody sees, and twice if the person had pressed Send again.
     - Raised by: the desktop apps' daemon calls, 2026-12-23.
+1100. **Can a desktop app compare cloud regions and enclave offers?**
+    - Statement: asked with owner decision 1099’s question, the owner answered “Yes, all three (Recommended)”. This entry is the second of the three.
+    - Answer: Yes. `ur daemon` runs on the person's own device, so its round trips are that device's, and it holds the cloud credentials the wizard uses. It makes CL5's region comparison and T67's own-cloud offers with the checks a phone makes (QD-2178, QD-2195), and only when the person asks in the app: never at startup, on a list, in the background or for an agent. A missing or stale proof still answers no rows. Amends QD-2178's and QD-2195's limit to an app that runs the sidecar in its own process.
+    - Cost: none. The cloud sees one connection to each region from this device, as it does for a phone, once the person asked.
+    - Not taken: kept measurements, which would age, and measuring before the person asks.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.

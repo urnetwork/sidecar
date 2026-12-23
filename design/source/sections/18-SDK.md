@@ -570,14 +570,16 @@ func (self *SidecarCloudSetup) EnclaveOffers(spec *SidecarCloudSpec, callback Si
 	// T3 (QD-2195). The enrolled device compares only kind, exact shape and disk against its current connected
 	// accounts. A row gives cloud, claimed region, shape, label, holder, disclosure and verified hourly price.
 	// No account or stack identifier, provider request, timing or plan. Missing proof gives no row.
-	// Order these with the current brokered offers by price. Selecting a cloud opens CL1 only.
+	// Order these with the current brokered offers by price. Selecting a cloud opens CL1 only. A desktop app's
+	// daemon matches them for it (owner decision 1100, §5.8's cloud.enclave_offers).
 func (self *SidecarCloudSetup) Regions(spec *SidecarCloudSpec, callback SidecarBytesCallback)
-	// CL5 (QD-2178). An explicit read on the enrolled local device after the person chooses the cloud, enclave
+	// CL5 (QD-2178). An explicit read on the enrolled device after the person chooses the cloud, enclave
 	// kind, size and disk, and sees that the cloud will see a connection. No plan or account ID. Each regional
 	// row gives the checked hourly list price, local TCP round trip, holder, label and disclosure. Suggest the
 	// cheapest within 50 ms. AWS can compare its published table before sign-in. GCP also needs a live Billing
-	// Catalog match for the exact SKU and a regional endpoint. CLOUD_NOT_OFFERED for missing or stale proof or
-	// a remote backend. No change to Clouds, Plan, Create, the personal approvals or the release checks.
+	// Catalog match for the exact SKU and a regional endpoint. CLOUD_NOT_OFFERED for missing or stale proof. A
+	// desktop app's daemon measures on this device for it (owner decision 1100, §5.8's cloud.regions), and one older
+	// than that answers unsupported. No change to Clouds, Plan, Create, the personal approvals or the release checks.
 func (self *SidecarCloudSetup) Plan(spec *SidecarCloudSpec, callback SidecarCloudPlanCallback) // what Create would
 	// make and the cloud's list-price estimate for its shape, disk and egress; CLOUD_NOT_OFFERED for a kind, size,
 	// region or confidential type the tier or the cloud lacks, CLOUD_SIGN_IN on gcp with no live sign-in
