@@ -100,7 +100,14 @@ func directoryReadyPrivateRepo(ctx context.Context, client *EvsClient, kind prot
 			return client.CreateRepo(ctx, &filed)
 		},
 	}
-	if _, err := FileTeamDirectory(ctx, file); err != nil {
+	// never beside this device's own filing of it
+	unlock, err := client.lockTeamRepos(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: filing it: %w", ErrDirectoryPrivateNeedsDirectory, err)
+	}
+	_, err = FileTeamDirectory(ctx, file)
+	unlock()
+	if err != nil {
 		return fmt.Errorf("%w: filing it: %w", ErrDirectoryPrivateNeedsDirectory, err)
 	}
 	if args.catchUp != nil {

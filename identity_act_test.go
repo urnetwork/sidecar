@@ -624,6 +624,44 @@ func TestOwnResourceFilingFromAnyMode(t *testing.T) {
 	}
 }
 
+// The device's own filing of its Team's directory and team record signs with nobody asked (§7.5; owner decision 303), and
+// nothing else: no other kind, no inbox and no other statement. An act a tool, a hook or an unconfirmed control call begins
+// signs neither.
+func TestTeamRepoCreateFromTheDevicesOwnFiling(t *testing.T) {
+	sidecar, _, _ := newActTestSidecar(t)
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		for kindNumber := range protocol.RepoKind_name {
+			kind := protocol.RepoKind(kindNumber)
+			team := kind == protocol.RepoKind_REPO_KIND_DIRECTORY || kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD
+			if kind == protocol.RepoKind_REPO_KIND_AGENTS || kind == protocol.RepoKind_REPO_KIND_AGENT {
+				// a registration's, which any mode signs
+				continue
+			}
+			for _, own := range []bool{true, false} {
+				for _, inbox := range []protocol.RepoInbox{protocol.RepoInbox_REPO_INBOX_NONE, protocol.RepoInbox_REPO_INBOX_TEAM} {
+					act, err := sidecar.newAct(origin)
+					if err != nil {
+						t.Fatal(err)
+					}
+					act.teamRepo = own
+					err = act.Add(bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: kind, Inbox: inbox})
+					if signs := own && team && inbox == protocol.RepoInbox_REPO_INBOX_NONE; signs && err != nil || !signs && !errors.Is(err, ErrSidecarActMode) {
+						t.Errorf("origin %d, own %t, kind %s, inbox %s: %v", origin, own, kind, inbox, err)
+					}
+				}
+			}
+		}
+		act, err := sidecar.newAct(origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		act.teamRepo = true
+		if err := act.Add(bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: NewId().Bytes()}); !errors.Is(err, ErrSidecarActMode) {
+			t.Errorf("origin %d deletes: %v", origin, err)
+		}
+	}
+}
+
 // The RepoCreate of the member's agents repo and of an agent's own sign from any mode, as registering an agent makes them
 // (DESIGN-COMPUTE §20.4, §20.5). A repo of another kind, an inbox and any other statement on a repo do not, whatever
 // type the caller says it is.

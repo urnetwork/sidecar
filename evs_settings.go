@@ -309,6 +309,15 @@ type EvsSettings struct {
 	// ResumeRepoId waits on again. A non-positive count asks once.
 	GroupFormWait      time.Duration
 	GroupFormWaitCount int
+	// A Team's directory and team record (team_repos.go): the network's first Owner device files them at once, and any
+	// other device that may waits TeamRepoOtherWait, 1 min, first, so that two do not file at once. A filing that fails
+	// goes again after TeamRepoRetryWait, 10 s, doubled to at most TeamRepoMaxRetryWait, 10 min. Where the log shows
+	// members and api's last word is no Team, this device asks api again as the log moves, TeamRepoTierWait, 1 min,
+	// apart.
+	TeamRepoOtherWait    time.Duration
+	TeamRepoRetryWait    time.Duration
+	TeamRepoMaxRetryWait time.Duration
+	TeamRepoTierWait     time.Duration
 	// How many times CreateRepo files and places again under another id after evs answers 409 REPO_PLACED, another
 	// creator having placed its id first (§11.8's place row; QD-927): 2. Each files a RepoCreate of its own.
 	RepoPlacedRetryCount int
@@ -612,6 +621,10 @@ func DefaultEvsSettings() *EvsSettings {
 		DropKeyWaitCount:               20,
 		GroupFormWait:                  10 * time.Second,
 		GroupFormWaitCount:             12,
+		TeamRepoOtherWait:              time.Minute,
+		TeamRepoRetryWait:              10 * time.Second,
+		TeamRepoMaxRetryWait:           10 * time.Minute,
+		TeamRepoTierWait:               time.Minute,
 		RepoPlacedRetryCount:           2,
 		ReseedDeleteWait:               time.Second,
 		ReseedDeleteWaitCount:          30,

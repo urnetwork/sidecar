@@ -8,15 +8,21 @@
 //	          same way. Only a config writer files it; api and readers refuse a second in a network, deleted or not,
 //	          and api one outside the team tier, which readers cannot see, so of two filers exactly one directory
 //	          lands and the other finds it and files nothing
-//	resume    a directory this device filed whose placement, group or activation a kill cut short goes on where it
-//	          stopped: evs answers a retried create and activation as the first, and gkm resumes the group's KF1
+//	record    right after the directory's, the same device files RepoCreate{repo_id, kind team_record} the same way
+//	          (owner decision 303), and an admin device that finds a team whose access log holds none files it. A
+//	          RepoDelete of it stands: a row of one, deleted or not, ends the filing, so a Team that deleted it has
+//	          declined it. Readers refuse a second live one
+//	resume    a directory or team record this device filed whose placement, group or activation a kill cut short goes
+//	          on where it stopped: evs answers a retried create and activation as the first, and gkm resumes the
+//	          group's KF1
 //	settings  ServiceSettings.directory {runs: auto | prompt | off (auto), workers: on | off (on)}, signed by an
 //	          Owner or Admin (the head check's signer row), rides the config head alone and is honored from M6; a
 //	          value this build does not know reads as off, announcing nothing, so a writer ahead of this reader never
 //	          widens what it announces. A reader that cannot open the head, a rows-only one, knows none
 //
 // The directory's token scopes are ACL's AclExchangeScopes (§8.10's directory row). Which networks are teams is api's
-// to say (the tier), never the log's, so a caller files only in a network it knows is a team.
+// to say (the tier), never the log's, so a caller files only in a network it knows is a team. What files both unasked
+// is team_repos.go's.
 //
 // Nothing here creates, derives or unwraps a key.
 
@@ -86,30 +92,65 @@ func configDirectorySettingsOf(directory *protocol.ServiceDirectorySettings) *Co
 
 // The directory's row in the state, live, deleted or shredded, nil for none: any one blocks a second RepoCreate.
 func (self *ConfigState) teamDirectoryRepo() *protocol.AclRepo {
+	return self.teamRepo(protocol.RepoKind_REPO_KIND_DIRECTORY)
+}
+
+// The row of the directory or the team record in the state, nil for none: the live one, else one that is deleted or
+// shredded. A Team that deleted its team record and filed another holds both rows.
+func (self *ConfigState) teamRepo(kind protocol.RepoKind) *protocol.AclRepo {
 	acl, err := self.Acl()
 	if err != nil {
 		return nil
 	}
 	var found *protocol.AclRepo
 	for _, repo := range acl.Rows().GetRepos() {
-		if repo.GetKind() != protocol.RepoKind_REPO_KIND_DIRECTORY {
+		if repo.GetKind() != kind {
 			continue
 		}
-		// readers refuse a second, so rows hold one; the lowest id names it alike everywhere if a writer lied
-		if found == nil || bytes.Compare(repo.GetRepoId(), found.GetRepoId()) < 0 {
+		if found == nil {
+			found = repo
+			continue
+		}
+		// readers refuse a second live one; the lowest id names it alike everywhere if a writer lied
+		if deleted := teamRepoDeleted(repo); deleted != teamRepoDeleted(found) {
+			if !deleted {
+				found = repo
+			}
+		} else if bytes.Compare(repo.GetRepoId(), found.GetRepoId()) < 0 {
 			found = repo
 		}
 	}
 	return found
 }
 
+// Whether the row's repo is deleted and not restored.
+func teamRepoDeleted(repo *protocol.AclRepo) bool {
+	deletion := repo.GetDeletion()
+	return deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0
+}
+
 // Whether the sidecar, in a network its caller knows is a team, should file the directory now: the state is past
 // base 1, holds no directory row, and the sidecar writes config heads (§8.8's RepoCreate row).
 func TeamDirectoryDue(state *ConfigState, sidecarId Id) bool {
-	return state != nil && state.Base() != nil && state.teamDirectoryRepo() == nil && state.IsConfigWriter(sidecarId)
+	return teamRepoDue(state, sidecarId, protocol.RepoKind_REPO_KIND_DIRECTORY)
 }
 
-// What FileTeamDirectory reads and files with: on a daemon, its ConfigClient and EvsClient.
+// Whether the sidecar, in a network its caller knows is a team, should file the team record now: as TeamDirectoryDue,
+// with no team_record row of any standing, so one a Team deleted is never filed again unasked (owner decision 303).
+func TeamRecordDue(state *ConfigState, sidecarId Id) bool {
+	return teamRepoDue(state, sidecarId, protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+}
+
+func teamRepoDue(state *ConfigState, sidecarId Id, kind protocol.RepoKind) bool {
+	if state == nil || state.Base() == nil || !state.IsConfigWriter(sidecarId) {
+		return false
+	}
+	// rows that do not read say nothing of what was filed
+	_, err := state.Acl()
+	return err == nil && state.teamRepo(kind) == nil
+}
+
+// What FileTeamDirectory and FileTeamRecord read and file with: on a daemon, its ConfigClient and EvsClient.
 type TeamDirectoryArgs struct {
 	// This device's sidecar.
 	SidecarId Id
@@ -124,9 +165,9 @@ type TeamDirectoryArgs struct {
 	CreateRepo func(ctx context.Context, args *EvsCreateRepoArgs) (*EvsRepo, error)
 }
 
-// What FileTeamDirectory did.
+// What FileTeamDirectory or FileTeamRecord did.
 type TeamDirectoryResult struct {
-	// The network's directory.
+	// The network's directory, or its team record.
 	RepoId Id
 	// This call filed its RepoCreate; false when the state already held one, this device's or another's.
 	Filed bool
@@ -137,66 +178,87 @@ type TeamDirectoryResult struct {
 // creator. Only a config writer past base 1 files; a RepoCreate the log refuses is answered by the directory that
 // then stands, the race's winner, or by its refusal when none does.
 func FileTeamDirectory(ctx context.Context, args *TeamDirectoryArgs) (*TeamDirectoryResult, error) {
+	return fileTeamRepo(ctx, args, protocol.RepoKind_REPO_KIND_DIRECTORY)
+}
+
+// Files the team network's team record from this device, or finds the one its log holds, as FileTeamDirectory does. One
+// the Team deleted is answered as it is and files nothing: its RepoDelete stands (owner decision 303).
+func FileTeamRecord(ctx context.Context, args *TeamDirectoryArgs) (*TeamDirectoryResult, error) {
+	return fileTeamRepo(ctx, args, protocol.RepoKind_REPO_KIND_TEAM_RECORD)
+}
+
+// What the errors and the barriers of a filing call its repo.
+func teamRepoName(kind protocol.RepoKind) (text string, barrier string) {
+	if kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD {
+		return "team record", "team_record"
+	}
+	return "team directory", "team_directory"
+}
+
+func fileTeamRepo(ctx context.Context, args *TeamDirectoryArgs, kind protocol.RepoKind) (*TeamDirectoryResult, error) {
 	if args == nil || args.State == nil || args.FileStatement == nil || args.CreateRepo == nil {
 		return nil, ErrTeamDirectoryUnwired
 	}
+	name, barrier := teamRepoName(kind)
 	state := args.State()
 	if state == nil || state.Base() == nil {
 		return nil, ErrTeamDirectoryNoState
 	}
-	if existing := state.teamDirectoryRepo(); existing != nil {
-		return resumeTeamDirectory(ctx, args, existing)
+	if _, err := state.Acl(); err != nil {
+		return nil, fmt.Errorf("%s: %w: %w", name, ErrTeamDirectoryNoState, err)
+	}
+	if existing := state.teamRepo(kind); existing != nil {
+		return resumeTeamRepo(ctx, args, existing)
 	}
 	if !state.IsConfigWriter(args.SidecarId) {
-		return nil, fmt.Errorf("%w: %s at %d", ErrTeamDirectoryNotWriter, args.SidecarId, state.Pin().GetVersion())
+		return nil, fmt.Errorf("%s: %w: %s at %d", name, ErrTeamDirectoryNotWriter, args.SidecarId, state.Pin().GetVersion())
 	}
 
 	repoId := NewEvsRepoId()
-	create := &protocol.RepoCreate{RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY}
-	testHookBarrier("team_directory.file.before", args.SidecarId.String())
+	create := &protocol.RepoCreate{RepoId: repoId.Bytes(), Kind: kind}
+	testHookBarrier(barrier+".file.before", args.SidecarId.String())
 	if err := args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
-		// another filer's may have landed first: the log refuses a second, and its directory answers this one
+		// another filer's may have landed first: the log refuses a second, and its repo answers this one
 		if args.CatchUp != nil {
 			if catchUpErr := args.CatchUp(ctx); catchUpErr != nil {
-				return nil, errors.Join(fmt.Errorf("team directory: RepoCreate: %w", err), catchUpErr)
+				return nil, errors.Join(fmt.Errorf("%s: RepoCreate: %w", name, err), catchUpErr)
 			}
 		}
 		if after := args.State(); after != nil {
-			if existing := after.teamDirectoryRepo(); existing != nil {
-				return resumeTeamDirectory(ctx, args, existing)
+			if existing := after.teamRepo(kind); existing != nil {
+				return resumeTeamRepo(ctx, args, existing)
 			}
 		}
-		return nil, fmt.Errorf("team directory: RepoCreate: %w", err)
+		return nil, fmt.Errorf("%s: RepoCreate: %w", name, err)
 	}
-	testHookBarrier("team_directory.file.after", args.SidecarId.String())
-	if _, err := args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_DIRECTORY, ResumeRepoId: &repoId}); err != nil {
-		return &TeamDirectoryResult{RepoId: repoId, Filed: true}, fmt.Errorf("team directory: the repo: %w", err)
+	testHookBarrier(barrier+".file.after", args.SidecarId.String())
+	if _, err := args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: kind, ResumeRepoId: &repoId}); err != nil {
+		return &TeamDirectoryResult{RepoId: repoId, Filed: true}, fmt.Errorf("%s: the repo: %w", name, err)
 	}
 	return &TeamDirectoryResult{RepoId: repoId, Filed: true}, nil
 }
 
-// The directory that stands: resumed through CreateRepo where this device filed it and it is not deleted, else left
-// as it is.
-func resumeTeamDirectory(ctx context.Context, args *TeamDirectoryArgs, repo *protocol.AclRepo) (*TeamDirectoryResult, error) {
+// The directory or team record that stands: resumed through CreateRepo where this device filed it and it is not
+// deleted, else left as it is.
+func resumeTeamRepo(ctx context.Context, args *TeamDirectoryArgs, repo *protocol.AclRepo) (*TeamDirectoryResult, error) {
+	name, _ := teamRepoName(repo.GetKind())
 	repoId, err := IdFromBytes(repo.GetRepoId())
 	if err != nil {
-		return nil, fmt.Errorf("team directory: a row of %d bytes: %w", len(repo.GetRepoId()), err)
+		return nil, fmt.Errorf("%s: a row of %d bytes: %w", name, len(repo.GetRepoId()), err)
 	}
 	result := &TeamDirectoryResult{RepoId: repoId}
-	deletion := repo.GetDeletion()
-	deleted := deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0
-	if deleted || !teamDirectoryCreatedBy(repo, args.SidecarId) {
+	if teamRepoDeleted(repo) || !teamRepoCreatedBy(repo, args.SidecarId) {
 		return result, nil
 	}
-	if _, err := args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_DIRECTORY, ResumeRepoId: &repoId}); err != nil {
-		return result, fmt.Errorf("team directory: resuming the repo: %w", err)
+	if _, err := args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: repo.GetKind(), ResumeRepoId: &repoId}); err != nil {
+		return result, fmt.Errorf("%s: resuming the repo: %w", name, err)
 	}
 	return result, nil
 }
 
-// Whether the sidecar filed the directory's RepoCreate: the admin row its creation wrote, which names the signer, while
+// Whether the sidecar filed the repo's RepoCreate: the admin row its creation wrote, which names the signer, while
 // it stands; a removed creator resumes nothing, as when a removal took its row out (QD-743).
-func teamDirectoryCreatedBy(repo *protocol.AclRepo, sidecarId Id) bool {
+func teamRepoCreatedBy(repo *protocol.AclRepo, sidecarId Id) bool {
 	for _, admin := range repo.GetAdmins() {
 		if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) && bytes.Equal(admin.GetSigner(), sidecarId.Bytes()) {
 			return true
