@@ -96,7 +96,7 @@ func (self *Sidecar) resolveSshCommand(ctx context.Context, name, user string) (
 	}
 	key, err := local.registry.HostKey(id, target.writer, instance.keys.GetSshHostPublicKey())
 	if err != nil {
-		return nil, fmt.Errorf("%w: enclave %s: its host key is not the one registered for it", ErrSshCommandRefused, name)
+		return nil, sshEnclaveRefusal(name, errSshEnclaveHostKey)
 	}
 	grant := &sshDeviceGrant{login: user, local: local, enclave: instance, source: AclSidecarSubject(local.device), target: target.writer,
 		sourceKey: local.signer.PublicKey(), targetKey: key}
@@ -153,7 +153,7 @@ func (self *sshCommandRoute) invoke(ctx context.Context, client *sshCommandClien
 	ctx = client.dial(ctx, self.target.writer)
 	args, err := self.core.openSshEnclaveHarness(ctx, self.target, Id{}, client.origin, false, self.host.enclaveDial)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %w", ErrSshCommandRefused, self.target.Name, err)
+		return sshEnclaveRefusalOf(sshEnclaveRefusal(self.target.Name, err), fmt.Errorf("%w: %s: %w", ErrSshCommandRefused, self.target.Name, err))
 	}
 	if args != nil || !client.current() || !self.current(ctx) {
 		return ErrSshCommandRefused
