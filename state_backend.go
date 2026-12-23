@@ -66,6 +66,18 @@ type SidecarStoreDirectFileWalker interface {
 // Directory entries held at once by the bounded walkers.
 const sidecarStoreDirectFileBatch = 64
 
+// Optional on a SidecarStoreBackend: what a network's log of durable writes needs of its medium (DESIGN-COMPUTE §53.2,
+// state_network_log.go). A backend without it keeps no such log, and every file of a batch is written and synced on its
+// own. A backend with it has appenders that take a Write while a Sync runs, that Sync covering at least what was
+// written before it began.
+type SidecarStoreLogBackend interface {
+	// Swaps content in at path whole, as CreateTemp to Rename do, making path's directories as needed and syncing
+	// nothing: a power cut may leave the old file, this one, or a name with other bytes behind it.
+	WriteUnsynced(path string, content []byte) error
+	// Makes each of paths survive a power cut as it now stands, a file there or none, with every directory down to it.
+	SyncFiles(paths []string) error
+}
+
 // A backend that can durably remove a subtree without listing its files.
 type sidecarStoreDirectoryRemover interface {
 	RemoveDirectory(path string) error

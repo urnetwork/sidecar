@@ -9,7 +9,11 @@ package sidecar
 
 import (
 	"bytes"
+	"fmt"
 )
+
+// A lock was held, so nothing of the owner was read. It is an ErrConnectionRefused.
+var errConnectionStatusBusy = fmt.Errorf("%w: it was busy", ErrConnectionRefused)
 
 // The local enrollment and the owner of its verified reads. The transport is relevant only without a member
 // replica. The identity's public fields are immutable.
@@ -25,6 +29,19 @@ func (self connectionStatusOwner) matches(other connectionStatusOwner) bool {
 		connectionStatusIdentityMatches(self.identity, other.identity)
 }
 
+// Closes when the owner's member replica retires, never for an owner with none.
+func (self connectionStatusOwner) done() <-chan struct{} {
+	if self.replica == nil {
+		return nil
+	}
+	return self.replica.ctx.Done()
+}
+
+// Whether the owner's member replica retired.
+func (self connectionStatusOwner) ended() bool {
+	return self.replica != nil && self.replica.ctx.Err() != nil
+}
+
 // Compares the actual committed binding, including both public keys.
 func connectionStatusIdentityMatches(a, b *SidecarIdentity) bool {
 	return a != nil && b != nil && a.NetworkId == b.NetworkId && a.SidecarId == b.SidecarId &&
@@ -36,11 +53,11 @@ func connectionStatusIdentityMatches(a, b *SidecarIdentity) bool {
 // memberReplicaLock before stateLock, including when it installs a fresh replica.
 func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 	if !self.memberReplicaLock.TryLock() {
-		return connectionStatusOwner{}, ErrConnectionRefused
+		return connectionStatusOwner{}, errConnectionStatusBusy
 	}
 	defer self.memberReplicaLock.Unlock()
 	if !self.stateLock.TryLock() {
-		return connectionStatusOwner{}, ErrConnectionRefused
+		return connectionStatusOwner{}, errConnectionStatusBusy
 	}
 	defer self.stateLock.Unlock()
 	if self.closed || (self.ctx != nil && self.ctx.Err() != nil) {
@@ -54,7 +71,10 @@ func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 		return connectionStatusOwner{}, ErrConnectionRefused
 	}
 
-	replica, _ := self.memberReplica.(*MemberReplica)
+	replica, known := self.registeredMemberReplicaWithLock()
+	if !known {
+		return connectionStatusOwner{}, ErrConnectionRefused
+	}
 	owner := connectionStatusOwner{identity: identity, replica: replica}
 	if replica != nil {
 		if replica.ctx.Err() != nil {
@@ -68,4 +88,14 @@ func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 		owner.generation = generation
 	}
 	return owner, nil
+}
+
+// The registered member replica, nil where there is none. A registered value that is no replica is not known, so a
+// caller never takes it for none. The caller holds memberReplicaLock.
+func (self *Sidecar) registeredMemberReplicaWithLock() (*MemberReplica, bool) {
+	if self.memberReplica == nil {
+		return nil, true
+	}
+	replica, _ := self.memberReplica.(*MemberReplica)
+	return replica, replica != nil
 }

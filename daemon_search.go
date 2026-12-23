@@ -11,6 +11,8 @@
 //	sessions  each control session is a search session of its own, its cursors, limits and hit ids its own; once
 //	          the session ends each engine it searched in ends what it held there, as an MCP session's close does
 //	          (D-MCP-25)
+//	device    search.status with device answers what this device holds of one repo, or of every repo, in one summary:
+//	          Sidecar.GetSearchStatus, which an app's search settings show, on the wire the sdk reads it from
 //	sign-in   a hit that shows sign-in mail is withheld unless the call's network reads the person's sign_in_mail as
 //	          allow (Sidecar.SignInMail; search_tools.go's sign-in row; QD-1617), on one network and on every
 //	          network the daemon hosts (daemon_search_all.go), each network's hits by its own switch, since an agent's
@@ -132,6 +134,42 @@ type daemonSearchStatusParams struct {
 	SearchStatusToolArgs
 	Network string `json:"network,omitempty"`
 	Scope   string `json:"scope,omitempty"`
+	// This device's summary in place of the tool's list, of RepoId or of every repo.
+	Device bool `json:"device,omitempty"`
+	RepoId *Id  `json:"repo_id,omitempty"`
+}
+
+// search.status' reply with device: SearchStatus as an app shows it. Times are unix milliseconds, 0 for none.
+type DaemonSearchDeviceStatus struct {
+	IndexOn         bool `json:"index_on"`
+	FormatSupported bool `json:"format_supported"`
+	// The policy in force, and this network's remote mode.
+	Policy                 string `json:"policy"`
+	Remote                 string `json:"remote"`
+	LatestFromMillis       int64  `json:"latest_from_millis,omitempty"`
+	AllCachedThroughMillis int64  `json:"all_cached_through_millis,omitempty"`
+	AllCachedByteCount     int64  `json:"all_cached_byte_count,omitempty"`
+	AllMissingByteCount    int64  `json:"all_missing_byte_count,omitempty"`
+	Uncovered              int    `json:"uncovered,omitempty"`
+}
+
+// What the device holds of repoId, or of every repo.
+func daemonSearchDeviceStatus(sidecar *Sidecar, repoId *Id) (*DaemonSearchDeviceStatus, error) {
+	status, err := sidecar.GetSearchStatus(repoId)
+	if err != nil {
+		return nil, err
+	}
+	reply := &DaemonSearchDeviceStatus{
+		IndexOn: status.IndexOn, FormatSupported: status.FormatSupported, Policy: status.Policy, Remote: status.Remote,
+		AllCachedByteCount: status.AllCachedByteCount, AllMissingByteCount: status.AllMissingByteCount, Uncovered: status.Uncovered,
+	}
+	if !status.LatestFrom.IsZero() {
+		reply.LatestFromMillis = status.LatestFrom.UnixMilli()
+	}
+	if !status.AllCachedThrough.IsZero() {
+		reply.AllCachedThroughMillis = status.AllCachedThrough.UnixMilli()
+	}
+	return reply, nil
 }
 
 // The daemon's control-mode search methods over backends: search, search.agents and search.status, each on its call's
@@ -278,6 +316,19 @@ func DaemonSearchMethods(backends *DaemonSearchBackends) []*DaemonMethod {
 				params := &daemonSearchStatusParams{}
 				if err := decode(call, params); err != nil {
 					return nil, err
+				}
+				if params.Device {
+					if params.Scope != "" || len(params.Repos) > 0 {
+						return nil, ErrSearchToolArguments
+					}
+					if call.Sidecar == nil {
+						return nil, ErrSidecarSearchUnavailable
+					}
+					return daemonSearchDeviceStatus(call.Sidecar, params.RepoId)
+				}
+				if params.RepoId != nil {
+					// the tool's list names its repos in repos
+					return nil, ErrSearchToolArguments
 				}
 				if params.Scope == "all" {
 					if params.Network != "" || len(params.Repos) > 0 {

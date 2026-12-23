@@ -489,7 +489,7 @@ One helper joins identical work in flight, by key. The first caller does it, the
 
 | Work | Key | Rule |
 |---|---|---|
-| EVS head read | repo, ref | A caller joins only a read that began after its own last push, so it never sees an older head. §32.4's freshness rule holds: a head is still read for each call |
+| EVS head read | repo, ref, the paths asked | A fresh read never joins another: §32.4 promises it everything pushed before the call, and a read already in flight may have been answered before another device's push. A read that need not be fresh joins only one that began after this device's own last push, so it never misses that push. No head is kept after the read |
 | EVS file | repo, ref, path, version | Kept in the device's read cache once verified, and served where the head still names that version. An erased version is never served |
 | Listing | repo, ref, path, head | The cached listing is served at the same head, its settings kept with it |
 | Push record | repo, push | The opened record is kept. The signer's checks run on every use |
@@ -598,6 +598,11 @@ Written against the text as it stands on 2026-12-22, and checked again at the fo
 5. **§34.8, limits row; §35.15, backstops row; Q-PAR-9; Appendix K's K-33.** The backstop of 32 agents a run, or half the logical cores if more, becomes 200 on a desktop (Q-MANY-8). Phones and enclaves keep it. The limits row also gains "an agent waiting for a person holds no place (§53.3)". The run limits in §21.6 (50 searches), §22.4 (60 fetches), §23.4 (200 mail reads) and §25.8 (300 calls) gain "for up to 8 agents, growing with them (§53.7)".
 6. **DESIGN §5.9.** The `net/<network_id>/` tree gains `log/`: "durable writes not yet in their files (DESIGN-COMPUTE §53.2)".
 7. **DESIGN §16.7, "How".** After "exits 0 within 300 ms", add Q-MANY-5's answer.
+8. **Appendix K, the waits register.** One row, for a call's wait at a limit of its device (53.6). harness_wait_register.go is generated from it:
+
+| ID | Wait | Where | What it holds | What goes on meanwhile | Deadline | At the deadline | Cause | Status |
+|---|---|---|---|---|---|---|---|---|
+| K-143 | A network call's turn past a limit of its device: a rate of fetches, searches, service calls or calendar calls, or the 16 windows | §53.6 | the call | the run's other work | half the call's own timeout | refused, with a time to try again that differs for each caller; the refused call uses nothing | host | new: D-MANY-3 |
 
 ### Tests
 

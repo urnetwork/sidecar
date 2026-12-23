@@ -18,9 +18,9 @@
 //	            reverse-path filtering (a source outside its prefix is dropped), forwarding and no IPv6; the
 //	            container end its address and default route, set on a thread of the daemon's own moved into the
 //	            container's network namespace and moved back, as ListenInNamespace's listener is made
-//	cgroups     each Exec starts in a leaf of its own beneath the scope's ur-exec cgroup (CLONE_INTO_CGROUP), and a
-//	            kill writes cgroup.kill, so a program that forked away inside the container ends with it; the
-//	            supervisor's kill ends the whole scope
+//	cgroups     each Exec starts in a leaf of its own beneath the scope's ur-exec cgroup (CLONE_INTO_CGROUP), under
+//	            limits of its own (enclave_container_limits.go), and a kill writes cgroup.kill, so a program that
+//	            forked away inside the container ends with it; the supervisor's kill ends the whole scope
 //	peers       the container socket's caller by SO_PEERCRED, its pid and ids as the daemon's namespaces see them,
 //	            and whether it runs in the container's PID namespace, read from /proc/<pid>/ns/pid
 //
@@ -380,6 +380,12 @@ func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *Encla
 		if err := os.Mkdir(leaf, 0o755); err != nil {
 			return nil, err
 		}
+		if command.Limits != nil {
+			if err := command.Limits.apply(filepath.Dir(command.CgroupPath), leaf, enclaveVmMemory); err != nil {
+				os.Remove(leaf)
+				return nil, err
+			}
+		}
 		cgroup, err := unix.Open(leaf, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 		if err != nil {
 			os.Remove(leaf)
@@ -454,12 +460,15 @@ func (self *enclaveContainerLinuxSystem) Leader(plan *EnclaveContainerPlan) (int
 	return leaderPid, nil
 }
 
-// Makes the scope's ur-exec cgroup, which may stand from an earlier start.
+// Makes the scope's ur-exec cgroup, which may stand from an earlier start, and turns its commands' controllers on.
 func (self *enclaveContainerLinuxSystem) PrepareExecCgroup(plan *EnclaveContainerPlan) error {
 	if err := os.Mkdir(plan.ExecCgroupPath, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	return nil
+	if plan.ExecLimits == nil {
+		return nil
+	}
+	return plan.ExecLimits.prepare(plan.ScopeCgroupPath, plan.ExecCgroupPath)
 }
 
 // Writes one kernel setting of the calling thread's network namespace.

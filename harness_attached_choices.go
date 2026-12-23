@@ -46,6 +46,7 @@ type AttachedModelChoice struct {
 	Closed     bool            `json:"closed"`
 	UpdatedMs  int64           `json:"updated_ms"`
 	Disclosure *attachedNotice `json:"disclosure,omitempty"`
+	DeviceId   string          `json:"device_id"`
 	offer      *attachedOffer
 	model      *attachedModel
 }
@@ -85,7 +86,7 @@ func attachedChoicesWithDefault(vault *attachedVault, networkId Id, generation i
 					Model: model.Name, Name: "harness/" + session.Harness + "/" + model.Id, Binary: session.Harness, Harness: attachedDisplayName(session.Harness),
 					Device: offer.device, Session: session.Session, Project: session.Label, Permission: permission, Path: session.Path,
 					Effort: effort, WhenBusy: string(busy), Busy: !session.Idle || session.Queued > 0, Closed: offer.stale, UpdatedMs: offer.updated.UnixMilli(),
-					Disclosure: notice, offer: offer, model: model,
+					Disclosure: notice, DeviceId: agentCardIdText(offer.hostId), offer: offer, model: model,
 				}
 				var shown ComputeDisclosureShown
 				if notice != nil {

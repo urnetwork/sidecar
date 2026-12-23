@@ -78,6 +78,20 @@ func renderHarnessReview(event *HarnessEvent) ([]string, error) {
 	return append(lines, "reviewer 1 check, "+harnessMeterMoney(cost)), nil
 }
 
+// The question to an attended run whose delivery didn't pass: its card, and the
+// same in words for a view that knows no card. Without a card the words hold
+// the verdict and the actions as they were encoded, so nothing is left out.
+func harnessReviewQuestion(review *HarnessReview, previews []string) (string, *DeliveryReviewCard, error) {
+	if card := newDeliveryReviewCard(review, previews); card != nil {
+		return "Didn't pass review (" + card.Severity + ")\n" + strings.Join(card.lines(), "\n"), card, nil
+	}
+	verdict, err := json.Marshal(review.Verdict)
+	if err != nil {
+		return "", nil, err
+	}
+	return "Didn't pass review. " + ApprovalPrintable(string(verdict)) + "\n" + strings.Join(previews, "\n"), nil, nil
+}
+
 // Mark a review dialog and its response without inspecting the person's
 // answer or the text that the reviewer supplied.
 const harnessReviewPromptPrefix = "delivery_review/"

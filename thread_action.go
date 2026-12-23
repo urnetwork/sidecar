@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -51,6 +50,7 @@ type ThreadPreview struct {
 	Digest             string                  `json:"digest,omitempty"`
 	Title              string                  `json:"title"`
 	Lines              []string                `json:"lines"`
+	Notes              []ThreadNote            `json:"notes,omitempty"`
 	Revision           string                  `json:"revision,omitempty"`
 	Question           *HarnessQuestionRequest `json:"question,omitempty"`
 	Answers            []HarnessQuestionAnswer `json:"answers,omitempty"`
@@ -58,6 +58,7 @@ type ThreadPreview struct {
 	Loss               *ThreadDropPreview      `json:"loss,omitempty"`
 	Need               string                  `json:"need,omitempty"`
 	Blocked            string                  `json:"blocked,omitempty"`
+	BlockedBy          *ThreadBlock            `json:"blockedBy,omitempty"`
 	Untrusted          bool                    `json:"untrusted,omitempty"`
 }
 
@@ -107,7 +108,7 @@ func (self *threadDecision) liveQuestion(request *HarnessQuestionRequest, choice
 	}
 	if len(answers) == 0 {
 		self.preview.Need = "answers"
-		self.preview.Blocked = "Choose an answer"
+		self.preview.block(ThreadBlockedAnswer, "", "Choose an answer")
 		return nil
 	}
 	checked, err := checkHarnessQuestionAnswers(request.Questions, answers)
@@ -162,7 +163,7 @@ func (self *threadDecision) stoppedQuestion(h *Harness, choice *ThreadChoice) er
 	default:
 		if strings.TrimSpace(choice.Answer) == "" {
 			self.preview.Need = "answer"
-			self.preview.Blocked = "Enter an answer"
+			self.preview.block(ThreadBlockedAnswer, "", "Enter an answer")
 			return nil
 		}
 		if !threadTextValid(choice.Answer, self.store.Settings().WhereMaxCharCount) {
@@ -171,14 +172,14 @@ func (self *threadDecision) stoppedQuestion(h *Harness, choice *ThreadChoice) er
 		self.message = choice.Answer
 		self.origin = HarnessPersonOrigin()
 	}
-	self.preview.Lines = append(self.preview.Lines, "Continue the original run with", self.message)
+	self.preview.note(ThreadNote{Id: ThreadNoteContinue, Text: self.message}, "Continue the original run with", self.message)
 	if t.Source.AgentId == nil || t.Source.RunId == nil {
-		self.preview.Blocked = ErrThreadNoSession.Error()
+		self.preview.block(ThreadBlockedNoSession, "", ErrThreadNoSession.Error())
 		return nil
 	}
 	agent, ok := h.Agent(*t.Source.AgentId)
 	if !ok || agent.Run() == nil || agent.Run().Id() != *t.Source.RunId || agent.Running() {
-		self.preview.Blocked = "Open the original run when it is idle"
+		self.preview.block(ThreadBlockedRunBusy, "", "Open the original run when it is idle")
 		return nil
 	}
 	self.agent = agent
@@ -267,10 +268,11 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 			return nil, ErrThreadNeedsOwner
 		}
 		if choice.Verb == ThreadRestore {
-			decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread without changing the pull request on its host.")
+			decision.preview.note(ThreadNote{Id: ThreadNoteReopenedPull}, "Reopen this thread without changing the pull request on its host.")
 			return decision, nil
 		}
-		decision.preview.Lines = append(decision.preview.Lines, "Drop only this thread. Keep all branches and files. Restore the thread within 30 days.")
+		decision.preview.note(ThreadNote{Id: ThreadNotePullDropped, Count: threadKeptDays(store.Settings().DroppedKept)},
+			"Drop only this thread. Keep all branches and files. Restore the thread within 30 days.")
 		host := &self.threads.work
 		var place threadArchivePlace
 		if host.drops != nil {
@@ -279,6 +281,21 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 			}
 		}
 		return decision, host.previewPullClose(ctx, decision, choice, place)
+	}
+	if t.Kind == ThreadKindWork && t.What == ThreadWhatChange {
+		// jj alone moves or abandons a change, so the review only puts its thread away
+		if choice.Practice != "" || choice.Always {
+			return nil, ErrThreadInvalid
+		}
+		switch choice.Verb {
+		case ThreadDrop:
+			decision.preview.Lines = append(decision.preview.Lines, "Drop only this thread. The work stays in jj. Restore the thread within 30 days.")
+		case ThreadRestore:
+			decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread")
+		default:
+			return nil, ErrThreadNeedsOwner
+		}
+		return decision, nil
 	}
 	if t.Kind == ThreadKindWork {
 		return decision, self.threadPreviewWork(ctx, choice, decision, []*ThreadVersion{v})
@@ -291,14 +308,15 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		if t.Kind == ThreadKindQuestion {
 			return decision, decision.stoppedQuestion(self, choice)
 		}
-		decision.preview.Lines = append(decision.preview.Lines, fmt.Sprintf("Mark fixed for %d reporting runs", len(v.ProblemRunIds)))
+		decision.preview.noteFixed(len(v.ProblemRunIds))
 	case ThreadDrop:
-		decision.preview.Lines = append(decision.preview.Lines, "Drop without continuing the run. Restore within 30 days.")
+		decision.preview.note(ThreadNote{Id: ThreadNoteQuestionDropped, Count: threadKeptDays(store.Settings().DroppedKept)},
+			"Drop without continuing the run. Restore within 30 days.")
 		if t.DefaultChoice != "" {
-			decision.preview.Lines = append(decision.preview.Lines, "Default already in effect", t.DefaultChoice)
+			decision.preview.note(ThreadNote{Id: ThreadNoteDefaultStands, Text: t.DefaultChoice}, "Default already in effect", t.DefaultChoice)
 		}
 	case ThreadRestore:
-		decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread")
+		decision.preview.note(ThreadNote{Id: ThreadNoteReopened}, "Reopen this thread")
 	}
 	return decision, nil
 }

@@ -6,6 +6,7 @@
 package sidecar_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -60,37 +61,47 @@ func TestFetchRunCache(t *testing.T) {
 	}
 }
 
-// At most RunCacheMaxCount pages and RunCacheMaxByteCount bytes, the page fetched longest ago going first; a page past
-// the bytes is not kept.
+// RunCacheMaxByteCount bytes govern, not a count of pages: small pages past 64 all stay, and past the bytes the page
+// fetched longest ago goes first. A page past the bytes is not kept, and what a page is counted as grows with its parts.
 func TestFetchRunCacheBounds(t *testing.T) {
 	settings := sidecar.DefaultFetchSettings()
-	settings.RunCacheMaxCount = 2
-	settings.RunCacheMaxByteCount = 1000
+	settings.RunCacheMaxByteCount = 1_000_000
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	cache := sidecar.NewFetchRunCache(settings, clock)
 	runId := sidecar.NewId()
-	for _, path := range []string{"/1", "/2", "/3"} {
-		cache.Put(runId, "https://site.example"+path, &sidecar.FetchedPage{Text: "page " + path})
-		clock.Advance(time.Second)
+	url := func(i int) string { return fmt.Sprintf("https://site.example/%d", i) }
+	for i := range 1000 {
+		cache.Put(runId, url(i), &sidecar.FetchedPage{Text: strings.Repeat("x", 100)})
 	}
-	if _, ok := cache.Get(runId, "https://site.example/1"); ok {
-		t.Error("the oldest page stayed past the count")
+	if pages, byteCount := cache.Kept(); pages != 1000 || byteCount < 100*1000 || settings.RunCacheMaxByteCount < byteCount {
+		t.Fatalf("kept %d small pages, %d bytes", pages, byteCount)
 	}
-	for _, path := range []string{"/2", "/3"} {
-		if _, ok := cache.Get(runId, "https://site.example"+path); !ok {
-			t.Errorf("%s went", path)
-		}
-	}
-	cache.Put(runId, "https://site.example/big", &sidecar.FetchedPage{Text: strings.Repeat("x", 1001)})
-	if _, ok := cache.Get(runId, "https://site.example/big"); ok {
+	cache.Put(runId, "https://site.example/too-big", &sidecar.FetchedPage{Text: strings.Repeat("x", 1_000_000)})
+	if _, ok := cache.Get(runId, "https://site.example/too-big"); ok {
 		t.Error("a page past the bytes was kept")
 	}
-	cache.Put(runId, "https://site.example/half", &sidecar.FetchedPage{Text: strings.Repeat("x", 600)})
-	cache.Put(runId, "https://site.example/other-half", &sidecar.FetchedPage{Text: strings.Repeat("x", 600)})
-	if _, ok := cache.Get(runId, "https://site.example/half"); ok {
-		t.Error("the bytes' bound was passed")
-	}
-	if pages, byteCount := cache.Kept(); pages != 1 || byteCount != 600 {
+	// kept again, a page is the last to go
+	cache.Put(runId, url(0), &sidecar.FetchedPage{Text: strings.Repeat("x", 100)})
+	cache.Put(runId, "https://site.example/big", &sidecar.FetchedPage{Text: strings.Repeat("x", 900_000)})
+	pages, byteCount := cache.Kept()
+	if settings.RunCacheMaxByteCount < byteCount || pages < 100 || 1000 <= pages {
 		t.Errorf("kept %d pages, %d bytes", pages, byteCount)
+	}
+	if _, ok := cache.Get(runId, url(1)); ok {
+		t.Error("the page fetched longest ago stayed past the bytes")
+	}
+	for _, kept := range []string{url(0), url(999), "https://site.example/big"} {
+		if _, ok := cache.Get(runId, kept); !ok {
+			t.Errorf("%s went", kept)
+		}
+	}
+	cache.EndRun(runId)
+	links := make([]*sidecar.FetchLink, 1000)
+	for i := range links {
+		links[i] = &sidecar.FetchLink{}
+	}
+	cache.Put(runId, url(0), &sidecar.FetchedPage{Links: links})
+	if _, byteCount := cache.Kept(); byteCount < 48*1000 {
+		t.Errorf("a page of a thousand links counts %d bytes", byteCount)
 	}
 }

@@ -120,7 +120,7 @@ No Q- item is open for peer review. The items whose decider was peer review were
 
 ### Owner decisions by number
 
-Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1097 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
+Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from the interview of 2026-11-03; 112-125 from the follow-up of 2026-11-04, 126-135 from its second round, 136-140 on the storage tier and 141-145 answering the peer review's owner questions, all of 2026-11-04; row 140 follows the record as corrected on 2026-11-04. "Settles" names the X and Q- items the entry decides, as the sections cite it. The decision is one line, faithful to the record; where owner/APPLY.md §2 or a later entry supersedes, amends or confirms an entry, the line says so. "Implemented in" lists the sections whose text cites the entry as "owner decision N"; a summary range such as `owner decisions 1-145` does not count as citing each entry. Decisions 935 to 1098 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.
 
 | # | Date | Settles | Decision | Implemented in |
 |---|---|---|---|---|
@@ -1143,6 +1143,7 @@ Every entry of the owner's record (owner/DECISIONS.md), by number: 1-111 from th
 | <a id="od-1095"></a>1095 | 2026-12-02 | CO-145 · Which launch notices and account rules govern? | Apply the final launch disclosures, team-account and Android mail answers. | DESIGN-COMPUTE.md |
 | <a id="od-1096"></a>1096 | 2026-12-22 | Where do the view controllers of ur.io's sidecar screens run? | In ur.io's page Worker, beside the core: its `sidecar_page` leg links package sdk for them. The gate, the key origin and what a page may receive stay. | §5, §18 |
 | <a id="od-1097"></a>1097 | 2026-12-22 | Does a phone's sidecar close the moment the person leaves the app? | No. It is paused for 5 minutes with its keys in memory, takes on no work, and is as it was on the way back. It closes at once when memory is short, the person signs out, or the gate closes. This refines [owner decision 197](#od-197). | §18 |
+| <a id="od-1098"></a>1098 | 2026-12-23 | Does a desktop computer's sidecar run while the URnetwork app is closed? | Only while it has work, unless the person turns on "Keep running in the background" in Settings, which is off at first: then the app's `ur daemon` starts at their sign-in and stays. A unit of their own `ur` is left alone. | §18 |
 
 **Programs (CA-108, 30 November).** These answers retain their identifiers in DESIGN-COMPUTE.md, whose section numbers the table uses.
 
@@ -2817,10 +2818,10 @@ compute-5:
   owner: DESIGN-COMPUTE §14.6 (§5.7, §11.7)
 compute-6:
   service: compute (the broker) and api (the pay as you go, budget raise and provider decision routes); taskworker (compute_auto_renew)
-  store: compute_auto_renew, compute_budget_raise, compute_tier, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id and per-provider pauses) and {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month)
-  sees: "auto-renew settings; the network's compute tier, its market and period, and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
+  store: compute_auto_renew, compute_budget_raise, compute_tier, compute_other_plan, compute_paygo, compute_paygo_setup, compute_paygo_usage and compute_overrun_question (MG-C1); Redis {cmp_<network_id>} (the projection's budget amounts by subject id and per-provider pauses) and {cmp_<network_id>}:b:<subject_id> (the budget counters, per day and month)
+  sees: "auto-renew settings; the network's compute tier, its market and period, the plans it holds in other stores beside it, each one's store reference, tier, paid period, whether it was refunded, and renewal, and how far the network's plan is moved past its paid days (§48.6), and pay as you go's settings, state and this period's blocks (§48.9); setup and meter references, paying member, keyed payer hash and the invoice and outcome for each block (QD-1948); budget amounts by subject id (from the projection), and each raise kind 21 approved, with its approval id and use (DESIGN-COMPUTE §16.3); what each subject's budgets have spent this UTC day and month (§16.4); per network and direct provider, overrun times, window, counts and total excess, pause, decision, revision, when and which sidecar answered (§44.7)"
   why: the budgets the broker holds every call to, whatever a device says, and the raises a person approved (DESIGN-COMPUTE §16.4); top-ups (§9.8); the compute tiers and pay as you go (§48.5, §48.9); pause a direct provider until answered (§44.7)
-  ttl: "while set; a raise until its expiry; a day's counters a day, a month's a month; provider questions for the network's life, deleted with the network"
+  ttl: "while set; a raise until its expiry; a day's counters a day, a month's a month; provider questions and the plans in other stores for the network's life, deleted with the network"
   owner: DESIGN-COMPUTE §14.6 (§16.4)
 compute-7:
   service: compute (K_P's signer and the catalog route) and taskworker (compute_provider_balance, compute_provider_prices, compute_reconcile)
@@ -5495,8 +5496,10 @@ unpair  ur login -> top-level client as the next generation -> remove C
     approvals/ runs/ restore/ <component>/   §16's approval ledger, run taint and restore points, and
                     each component's state, under keys derived from R_n, evs's with §11.9's pins and a
                     head reader's read records: one per path read (ref_id, path, entry version, pin at
-                    last read), at most HeadReadRecordCount = 16,384 a network, least recently used out
-                    (owner decision 209)
+                    last read), at most HeadReadRecordCount = 65,536 a network, least recently used out
+                    (owner decision 209; DESIGN-COMPUTE §53.7)
+    log/            durable writes not yet in their files (DESIGN-COMPUTE §53.2): sealed segments, replayed over
+                    the files at a start and cut at a checkpoint, an erase and an orderly close
     search/<repo_id>/<ref_id>/  file class search: the index files this device keeps, as the sealed evs
                     records it fetched, and their derived data (below); never a query, hit or cursor
     search.state    file class search: the search state that is not derived (below)
@@ -13356,7 +13359,7 @@ reader    checks each returned statement's signature against its config's writer
           removal of it or of a prefix after it refutes absent; a refuted reply raises the tamper alarm, and a
           creation on an absent reply takes max(b, m) + 1 with no m, b being past any collected removal (11.8;
           owner decision 566); then it pins (ref, v, C_v) durably, and keeps, sealed under §5's AEAD, one record
-          per path read (ref_id, path, entry version, pin at last read), at most HeadReadRecordCount = 16,384 a
+          per path read (ref_id, path, entry version, pin at last read), at most HeadReadRecordCount = 65,536 a
           network, least recently used out (§5.9), each also keeping the commit version of the entry it read,
           which a verified EvsReseed reads (11.13's re-seed row; owner decision 403); a read of a recorded path
           sets pin_version to the record's pin, not the ref's (a request of several paths takes the oldest of
@@ -23483,6 +23486,16 @@ iOS suspends backgrounded apps (https://developer.apple.com/documentation/backgr
 - at once when the OS says that memory is short, when the person signs out or the sign-in is replaced, when the app's sidecar gate closes, and when the phone's credential storage is closed again. The lock screen alone ends nothing: §5.9 and 18.7 ask for the first unlock since the phone started.
 
 A paused role runs a fill or a wake (18.7, 18.15) under that window's own grant and pauses again. A background search closes it and opens its own, without sockets and tls. After a close the instance opens again as soon as the close has answered, with no fixed wait. `SidecarAppHost` in package sdk is this lifecycle, one for Android and iOS: the app reports its shell, device, foreground, first unlock, OS windows, clock changes and low memory, and draws the host's snapshot.
+
+**The desktop apps' daemon (owner decisions [493](#od-493), [1098](#od-1098)).** Each desktop package puts a `ur` of its own release where only the package changes it, `/usr/lib/urnetwork/ur` on Linux, beside `URnetwork.exe`, or in the Mac app's bundle, and the app attaches to nothing but a daemon of that release, the hello's rule (§5.8). `SidecarDaemon` in package sdk is the app's hold on it, which the app only draws. It names by id why no daemon is attached and the one thing that helps, starts one as the person where none answers, first their own installed unit and never a second daemon, takes the app's presence key, and keeps one `Sidecar` while the daemon restarts. A daemon that the app started ends once idle, as any `ur` started does (§5.8). An older `ur` never runs an instance that a newer one ran, except from the same path, which the person's own rollback uses.
+
+"Keep running in the background", in Settings and off at first, has that daemon start at the person's sign-in to the computer and stay ([owner decision 1098](#od-1098)):
+
+- *What it writes.* What `ur install-daemon` writes, for the app's own `ur`: the systemd user unit, without linger, or the LaunchAgent. On Windows it is a Run value of the person's that starts `URnetwork.exe`, which starts `ur` and ends with no window. The daemon writes it, asked over the control socket (`daemon.background`, and `daemon.background.set`, a confirmed call), since the sandboxed Mac app may not.
+- *Turning it on or off* neither starts nor ends a daemon, so no work is cut. Once on, the daemon that the app started hands over to the unit when it ends by itself. Once off, the unit's daemon ends when idle.
+- *An update of the app* keeps it, and the daemon restarts on the new release at an idle minute, as any does. *When the app is removed* the entry goes with it: its daemon takes the entry away, a unit whose program is gone starts nothing, and Windows' uninstall deletes the value.
+- *A unit of the person's own `ur`* is shown as such, and neither replaced nor removed. A computer that is an indexer keeps its entry until the designation is retired (§5.8).
+- *Not offered* by the App Store's app, a Flatpak or an AppImage, which carry no `ur` that stays in place, nor on a Linux with no systemd of the person's.
 
 **Search (R-SDK-13, R-SDK-14; D-SDK-21, D-SDK-25 to D-SDK-28).** §11.14's read path, and on app hosts its remote search, run on each host by this policy:
 

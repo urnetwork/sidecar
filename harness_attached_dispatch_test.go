@@ -96,7 +96,8 @@ func TestAttachedQueuedDispatch(t *testing.T) {
 			t.Fatal("busy task started")
 		}
 		queued := d.card(t)
-		if queued.Position != 1 || !queued.Acknowledged || queued.SwitchTo != "new_session" {
+		if queued.Position != 1 || !queued.Acknowledged || queued.SwitchTo != "new_session" ||
+			queued.ReasonId != attachedReasonSessionTurn || queued.Model == "" || queued.Effort == "" || queued.Task == "" {
 			t.Fatal(queued)
 		}
 		if withdraw {

@@ -7,7 +7,8 @@
 //	fetch    a path read carries its version's statement and entry, never the push's sealed metadata, so the push's
 //	         record is read by its push id and version (evs_push_record.go) and checked against the statement the
 //	         read verified: one more round for a one-part push. Within one read each push is read once
-//	         (evsProvenanceReads), so a History whose versions share a push reads it once. Nothing evs stores or is
+//	         (evsProvenanceReads), so a History whose versions share a push reads it once, and reads of one client
+//	         share it, sealed (evs_read_shared.go), each opening and checking it again. Nothing evs stores or is
 //	         asked changes: the request is the one export and replay send (I-18)
 //	open     the sealed metadata under manifest_g of the push's generation; one that does not open is tampering,
 //	         alarmed, and fails the read
@@ -27,6 +28,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 
@@ -79,8 +81,7 @@ func (self *evsProvenanceReads) of(ctx context.Context, statement *EvsVerifiedSt
 
 // One push's record read, opened and checked.
 func (self *evsProvenanceReads) read(ctx context.Context, statement *EvsVerifiedStatement) (*EvsPushProvenance, error) {
-	// its sealed metadata alone: a push in parts' changes stay on disk, never walked (owner decision 815)
-	content, err := self.repo.pushContentWalked(ctx, self.head, statement)
+	sealed, err := self.sealedMetadata(ctx, statement)
 	if errors.Is(err, ErrEvsObjectMissing) {
 		// evs keeps no record of the push to serve: unknown
 		return nil, nil
@@ -88,18 +89,34 @@ func (self *evsProvenanceReads) read(ctx context.Context, statement *EvsVerified
 	if err != nil {
 		return nil, err
 	}
-	defer content.Close()
-	payload := content.Payload
 	manifest, err := self.keys.manifest(ctx, statement.Statement.Push.GetGeneration())
 	if err != nil {
 		return nil, err
 	}
-	metadata, err := EvsOpenMetadata(manifest, payload.SealedMetadata)
+	metadata, err := EvsOpenMetadata(manifest, sealed)
 	if err != nil {
 		self.repo.client.alarm(self.repo.repoId, self.refId, SidecarEvsAlarmTamper, "", evsSignerOf(statement.Statement.Bytes))
 		return nil, err
 	}
 	return self.repo.client.versionProvenance(self.repo.repoId, self.refId, statement.Statement, metadata)
+}
+
+// The sealed metadata of a push's checked record, read once for every caller and use where reads share their work
+// (evsReadSharing). It stays sealed, so each use opens it with its own keys and checks its signer again.
+func (self *evsProvenanceReads) sealedMetadata(ctx context.Context, statement *EvsVerifiedStatement) ([]byte, error) {
+	read := func(ctx context.Context) ([]byte, error) {
+		// its sealed metadata alone: a push in parts' changes stay on disk, never walked (owner decision 815)
+		content, err := self.repo.pushContentWalked(ctx, self.head, statement)
+		if err != nil {
+			return nil, err
+		}
+		defer content.Close()
+		return bytes.Clone(content.Payload.SealedMetadata), nil
+	}
+	if sharing := self.repo.client.sharing; sharing != nil {
+		return sharing.pushMetadata(ctx, self.repo, self.refId, statement, read)
+	}
+	return read(ctx)
 }
 
 // A version's provenance from its push's opened sealed metadata: nil where the push sealed none, else

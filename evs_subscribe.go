@@ -356,8 +356,8 @@ func (self *EvsClient) StartSubscriptions() error {
 	return self.subscriber.start()
 }
 
-// Ends and joins the mount workers, the subscription rounds and their pin waiter. Their durable records stay for the
-// next start.
+// Ends and joins the mount workers, the subscription rounds and their pin waiter, and drops what reads keep in memory.
+// Their durable records stay for the next start.
 func (self *EvsClient) Close() {
 	self.stateLock.Lock()
 	mounts, _ := self.localTier.(interface{ closeMounts() })
@@ -374,6 +374,9 @@ func (self *EvsClient) Close() {
 		<-done
 	}
 	self.subscriber.endPinWaits()
+	if self.sharing != nil {
+		self.sharing.close()
+	}
 }
 
 // See StartSubscriptions.

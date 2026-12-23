@@ -295,8 +295,12 @@ type harnessAgent struct {
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
 	workSlotHeld bool
-	runSlotsOnce sync.Once
-	runSlots     chan struct{}
+	// a root agent's: how many agents of its run are at work, and the most there were at once (harness_run_allowance.go),
+	// under the harness's lock
+	atWorkCount    int
+	atWorkMaxCount int
+	runSlotsOnce   sync.Once
+	runSlots       chan struct{}
 	// the last run's final assistant message and its stop reason, which agent_wait answers
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView

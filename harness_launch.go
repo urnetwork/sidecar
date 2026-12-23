@@ -179,6 +179,7 @@ func (self *harnessAgent) releaseWorkSlot() {
 		self.harness.stateLock.Lock()
 		defer self.harness.stateLock.Unlock()
 		<-slots
+		self.countAtWorkWithLock(-1)
 		if self.harness.workSlotChanged != nil {
 			close(self.harness.workSlotChanged)
 			self.harness.workSlotChanged = nil

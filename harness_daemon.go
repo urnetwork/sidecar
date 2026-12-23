@@ -30,6 +30,8 @@
 //	                    (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-29), which a person's switch shows before it
 //	                    applies; with confirm the model is taken at the next call, as harness.agent's model is, the
 //	                    person's alone
+//	harness.agents, harness.compact, harness.work.state, harness.work.items  the bot tab's list of agents, a compaction
+//	                    and a run's work, the person's alone (harness_daemon_work.go)
 //
 // Nothing here carries a secret, so every reply passes the reply walk. Safe for concurrent use.
 
@@ -906,6 +908,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			},
 		},
 	}
+	methods = append(methods, HarnessWorkDaemonMethods(&HarnessWorkDaemonArgs{Harness: source.harness, Person: person})...)
 	return append(methods, threadDaemonMethods(source)...)
 }
 

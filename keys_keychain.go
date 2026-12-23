@@ -25,6 +25,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/cipher"
 	"encoding/binary"
 	"errors"
@@ -147,6 +148,8 @@ type keychain struct {
 	commitLock  sync.RWMutex
 	// append-only logs' per-path locks and tails (state_log.go), each path's lock taken before commitLock
 	logs storeLogPaths
+	// the network's own log of durable writes (state_network_log.go)
+	log *networkLog
 
 	stateLock sync.Mutex
 	closed    bool
@@ -166,7 +169,7 @@ type keychain struct {
 
 // Open over generationRoots, which it takes, with its records still to load.
 func newKeychain(instance *SidecarInstance, networkId Id, generationRoots map[uint64][]byte, currentGeneration uint64) *keychain {
-	return &keychain{
+	opened := &keychain{
 		instance:          instance,
 		networkId:         networkId,
 		hookKey:           networkId.String(),
@@ -177,11 +180,14 @@ func newKeychain(instance *SidecarInstance, networkId Id, generationRoots map[ui
 		records:           map[string][]byte{},
 		generationStreams: map[uint64]int{},
 	}
+	opened.log = newNetworkLog(opened)
+	return opened
 }
 
-// Zeroes everything it holds, as far as Go lets a program, once a swap in flight has landed. Every later
-// call answers ErrSidecarStoreLocked, a stream's next chunk and a later commit included.
+// Zeroes everything it holds, as far as Go lets a program, once the network's log has ended and a swap in flight has
+// landed. Every later call answers ErrSidecarStoreLocked, a stream's next chunk and a later commit included.
 func (self *keychain) close() {
+	self.log.close()
 	if !self.commitLock.TryLock() {
 		// marks that this close, under the instance's operationLock, waits on a swap in flight
 		testHookBarrier("keys.keychain_close.wait", self.hookKey)
@@ -305,6 +311,26 @@ func (self *keychain) adoptRoots(generationRoots map[uint64][]byte, currentGener
 	return nil
 }
 
+// Every root generation held, newest first.
+func (self *keychain) heldGenerations() []uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.SortedFunc(maps.Keys(self.generationRoots), func(a uint64, b uint64) int { return cmp.Compare(b, a) })
+}
+
+// Counts a file that went in under generation where that root is no longer current, for the rotation's next pass. The
+// caller holds commitLock, so a rotation that drops the root has not looked yet.
+func (self *keychain) noteStaleCommit(generation uint64) {
+	stale := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return generation != self.currentGeneration
+	}
+	if stale() {
+		self.staleCommitCount.Add(1)
+	}
+}
+
 // Ends what holdGeneration began.
 func (self *keychain) releaseGeneration(generation uint64) {
 	self.stateLock.Lock()
@@ -325,6 +351,9 @@ func (self *keychain) releaseGeneration(generation uint64) {
 // the new one. A root still gone then is a file naming a root this network never had.
 func (self *keychain) openSealed(class string, path string) (io.ReadCloser, error) {
 	self.instance.touch()
+	if err := self.log.settle(networkLogScope{path: path}); err != nil {
+		return nil, err
+	}
 	open := func() (io.ReadCloser, error) {
 		in, err := self.instance.backend.Open(networkFilePath(self.networkId, path))
 		if err != nil {
@@ -481,6 +510,11 @@ func (self *sealedFileWriter) commitFile() error {
 	if err := self.seal.finish(); err != nil {
 		return err
 	}
+	if !self.scratch {
+		if err := self.keychain.log.release(networkLogScope{path: self.path}); err != nil {
+			return err
+		}
+	}
 	self.keychain.commitLock.RLock()
 	defer self.keychain.commitLock.RUnlock()
 	if err := self.keychain.requireOpen(); err != nil {
@@ -493,14 +527,7 @@ func (self *sealedFileWriter) commitFile() error {
 	} else {
 		self.renamed, err = swapBackendFile(self.keychain.instance.backend, self.file, backendPath)
 	}
-	stale := func() bool {
-		self.keychain.stateLock.Lock()
-		defer self.keychain.stateLock.Unlock()
-		return self.generation != self.keychain.currentGeneration
-	}
-	if stale() {
-		self.keychain.staleCommitCount.Add(1)
-	}
+	self.keychain.noteStaleCommit(self.generation)
 	return err
 }
 
@@ -536,6 +563,11 @@ func (self *keychain) removeFile(path string, scratch bool) error {
 	// a removal not yet holding the commit lock, which a close may get ahead of
 	testHookBarrier("state.remove.before", self.hookKey)
 	err := func() error {
+		if !scratch {
+			if err := self.log.release(networkLogScope{path: path}); err != nil {
+				return err
+			}
+		}
 		self.commitLock.RLock()
 		defer self.commitLock.RUnlock()
 		if err := self.requireOpen(); err != nil {
@@ -564,11 +596,14 @@ func (self *keychain) requireOpen() error {
 }
 
 // The files under base, a directory inside the network ending in /, or empty, whose names start with
-// prefix, named relative to base. The keychain's own two files are not a store's to see, nor, but from a
-// base inside it, the scratch directory's (networkScratchName).
+// prefix, named relative to base. The keychain's own two files are not a store's to see, nor the network's log, nor,
+// but from a base inside it, the scratch directory's (networkScratchName).
 func (self *keychain) listSealed(base string, prefix string) ([]SidecarStoreEntry, error) {
 	self.instance.touch()
 	if err := self.requireOpen(); err != nil {
+		return nil, err
+	}
+	if err := self.log.settle(networkLogScope{path: base + prefix, isPrefix: true}); err != nil {
 		return nil, err
 	}
 	directory := networkDirectoryPath(self.networkId) + "/"
@@ -579,7 +614,7 @@ func (self *keychain) listSealed(base string, prefix string) ([]SidecarStoreEntr
 	entries := make([]SidecarStoreEntry, 0, len(backendEntries))
 	for _, entry := range backendEntries {
 		name := strings.TrimPrefix(entry.Name, directory)
-		if name == keychainWrapName || name == keychainRecordsName {
+		if name == keychainWrapName || name == keychainRecordsName || isNetworkLogPath(name) {
 			continue
 		}
 		if base == "" && strings.HasPrefix(name, networkScratchName+"/") {

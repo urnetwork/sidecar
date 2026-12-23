@@ -222,7 +222,7 @@ func TestUpdateDaemonJobBySystem(t *testing.T) {
 	if job := newUrDaemonUpdate(cli, args); job == nil || job.daily || job.stablePath != "" {
 		t.Fatalf("a macOS script install's job: %+v", job)
 	}
-	bundled := filepath.Join(world.root, "URnetwork.app", "Contents", "Helpers", "ur.app", "Contents", "MacOS", "ur")
+	bundled := filepath.Join(world.root, "Applications/URnetwork.app"+world.settings.AppBundleSuffix)
 	if err := os.MkdirAll(filepath.Dir(bundled), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -336,14 +336,20 @@ func TestUpdateDaemonEndsWithTheApp(t *testing.T) {
 	}
 }
 
-// The job beside a real auto-spawned daemon: once the link names another release and no session is open, the job ends
-// the daemon, which exits with no error, for the next ur to spawn the new release.
-func TestUpdateDaemonJobEndsAnAutoSpawnedDaemon(t *testing.T) {
-	world := newTestUpdateWorld(t, testUpdateOld)
+// A real auto-spawned daemon of testUpdateOld in its own folder, with its job.
+type testUpdateRunningDaemon struct {
+	socketPath string
+	daemon     *sidecar.Daemon
+	updater    *urUpdater
+	job        *urDaemonUpdateRun
+	// what its Run answers
+	ran chan error
+}
+
+func startTestUpdateDaemon(t *testing.T, world *testUpdateWorld) *testUpdateRunningDaemon {
+	t.Helper()
 	world.installScript(testUpdateOld)
 	world.host.now = time.Now
-	world.settings.WatchInterval = 10 * time.Millisecond
-	world.settings.RestartIdleTimeout = 0
 	directory := shortTestDirectory(t)
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance:       "test",
@@ -360,19 +366,69 @@ func TestUpdateDaemonJobEndsAnAutoSpawnedDaemon(t *testing.T) {
 		ran <- daemon.Run()
 	}()
 	cli, _, _ := newTestUrCli("")
+	cli.instance = "test"
 	cli.settings.Update = world.settings
 	cli.updateHost = world.host
-	update := startUrDaemonUpdate(context.Background(), cli, daemon, nil, false, true, false, "", sidecar.NewNoopLogger())
-	defer update.stop()
-	world.installScript(testUpdateNew)
+	cli.getenv = func(name string) string { return world.environment[name] }
+	job := startUrDaemonUpdate(context.Background(), cli, daemon, nil, nil, false, true, false, "", sidecar.NewNoopLogger())
+	t.Cleanup(job.stop)
+	return &testUpdateRunningDaemon{socketPath: filepath.Join(directory, "s"), daemon: daemon, updater: cli.updater(), job: job, ran: ran}
+}
+
+// Waits for the daemon's end, which is one without an error.
+func (self *testUpdateRunningDaemon) wantEnd(t *testing.T, why string) {
+	t.Helper()
 	select {
-	case err := <-ran:
-		if err != nil || update.exitErr() != nil {
-			t.Fatalf("the daemon ended with %v, its job with %v", err, update.exitErr())
+	case err := <-self.ran:
+		if err != nil || self.job.exitErr() != nil {
+			t.Fatalf("the daemon ended with %v, its job with %v", err, self.job.exitErr())
 		}
 	case <-time.After(10 * time.Second):
-		daemon.Close()
-		<-ran
-		t.Fatal("the job did not end the daemon")
+		self.daemon.Close()
+		<-self.ran
+		t.Fatal(why)
 	}
+}
+
+// A restart the person pressed in the app ends the daemon at that ur's next call, not at the daemon's next look, an hour
+// away here.
+func TestUpdateDaemonReadsAPressedRestartAtTheNextCall(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.settings.WatchInterval = time.Hour
+	running := startTestUpdateDaemon(t, world)
+	call := func(version string) error {
+		client, err := sidecar.DialDaemon(t.Context(), running.socketPath, &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl, Version: version})
+		if err == nil {
+			client.Close()
+		}
+		return err
+	}
+	if err := call(testUpdateNew); err == nil {
+		t.Fatal("another release was let in")
+	}
+	// nothing was asked: it serves on
+	if err := call(testUpdateOld); err != nil {
+		t.Fatal(err)
+	}
+	if err := running.updater.changeState(func(state *urUpdateState) error {
+		state.InstanceRestartAt = map[string]time.Time{"test": time.Now()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := call(testUpdateNew); err == nil {
+		t.Fatal("another release was let in")
+	}
+	running.wantEnd(t, "the pressed restart waited for the daemon's next look")
+}
+
+// The job beside a real auto-spawned daemon: once the link names another release and no session is open, the job ends
+// the daemon, which exits with no error, for the next ur to spawn the new release.
+func TestUpdateDaemonJobEndsAnAutoSpawnedDaemon(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.settings.WatchInterval = 10 * time.Millisecond
+	world.settings.RestartIdleTimeout = 0
+	running := startTestUpdateDaemon(t, world)
+	world.installScript(testUpdateNew)
+	running.wantEnd(t, "the job did not end the daemon")
 }
