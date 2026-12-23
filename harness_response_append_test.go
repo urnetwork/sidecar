@@ -593,7 +593,7 @@ func TestHarnessCollectedAssistantAppendsOnlyItsCheckedResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	inputCId, _, ok := world.sessions.Node(callA.runId, newInput.Id())
-	contextC := world.journal.callContext(callA.runId, "")
+	contextC := world.journal.callContext(callA.runId)
 	if !ok || inputCId == callA.input.nodeId || shaC == callA.requestSha || contextC == nil || !contextC.GetExact() ||
 		!bytes.Equal(contextC.GetInputNodeId(), inputCId.Bytes()) || !bytes.Equal(contextC.GetRequestSha256(), shaC[:]) ||
 		len(requestC.Messages) == 0 || requestC.Messages[len(requestC.Messages)-1].Text() != promptC {
@@ -645,7 +645,7 @@ func TestHarnessCollectedAssistantAppendsOnlyItsCheckedResponse(t *testing.T) {
 	wantContext := proto.Clone(callA.context).(*protocol.CallContext)
 	wantContext.OutputNodeIds = [][]byte{output.body.GetNodeId()}
 	if !proto.Equal(association.context, wantContext) || len(callA.context.GetOutputNodeIds()) != 0 ||
-		!proto.Equal(world.journal.callContext(callA.runId, ""), contextC) {
+		!proto.Equal(world.journal.callContext(callA.runId), contextC) {
 		t.Fatal("the response lost the original context or changed the later render cache")
 	}
 	world.agent.stateLock.Lock()

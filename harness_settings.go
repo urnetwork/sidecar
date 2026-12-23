@@ -325,6 +325,10 @@ type HarnessSettings struct {
 	ManageLinkReconnectBase time.Duration
 	ManageLinkReconnectMax  time.Duration
 
+	// The entries of one run that may wait for the disk (§53.3): 64, past a turn's largest batch of tool results. Its
+	// next entry then waits, and no other run's does. Below 1 takes one at a time.
+	RecordQueueEntryCount int
+
 	// §7.11's terminal renderer (HARN-M11-09). The last lines of a tool's output its card shows: 6. Non-positive
 	// shows none.
 	TerminalToolOutputLineCount int
@@ -524,6 +528,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		RpcReplayByteCount:      64 * 1024 * 1024,
 		ManageLinkReconnectBase: 1 * time.Second,
 		ManageLinkReconnectMax:  60 * time.Second,
+
+		RecordQueueEntryCount: 64,
 
 		TerminalToolOutputLineCount: 6,
 		TerminalThinkingLineCount:   3,

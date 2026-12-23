@@ -943,7 +943,7 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if runtime.GOARCH != "wasm" && nativeRouter && router != nil && nativeJournal && journal.recorder != nil &&
 		journal.recorder.harness.Load() == self.harness && self.harness.observer != nil {
 		receipt = &harnessTurnReceipt{journal: journal, runId: runId, agentId: agentId}
-		request, err = journal.renderTurn(args, receipt)
+		request, err = journal.renderTurn(ctx, args, receipt)
 	} else {
 		request, err = self.harness.journal.Render(ctx, args)
 	}

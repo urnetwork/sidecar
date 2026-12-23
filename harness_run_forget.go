@@ -16,7 +16,6 @@ import (
 	"context"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -127,11 +126,24 @@ func (self *harnessSessionJournal) releaseAdopted(path []*sessionContinueNode) {
 	self.releaseState(freed...)
 }
 
-// Frees a closed run's recorder state.
+// Frees a closed run's recorder state once its queue is recorded.
 func (self *harnessRecorder) forget(runId Id) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	delete(self.runs, runId)
+	for {
+		self.wait(context.Background(), runId)
+		freed := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			run, ok := self.runs[runId]
+			if ok && !run.queue.idle() {
+				return false
+			}
+			delete(self.runs, runId)
+			return true
+		}()
+		if freed {
+			return
+		}
+	}
 }
 
 // Frees the memory of a run whose agent closed or never opened. A run an open agent holds is kept.
@@ -247,7 +259,8 @@ func (self *harnessSessionJournal) resumed(runId Id, agentId Id, model string, n
 	if self.recorder == nil || recorded == nil {
 		return
 	}
-	run := &harnessRecordRun{agentId: agentId, model: model, toolStarted: map[string]time.Time{}, cost: &RecordRunCost{}}
+	run := newHarnessRecordRun(agentId, self.recorder.queueEntryCount())
+	run.model = model
 	run.firstSeq, run.lastSeq = recorded.firstSeq, recorded.lastSeq
 	for _, node := range nodes {
 		if node == nil || node.Entry == nil {

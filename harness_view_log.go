@@ -5,7 +5,7 @@
 // to a run that stayed open after its terminal closed reads what it missed, and a long poll waits for the next.
 //
 // The log exists only once a view first asks for it (Harness.viewLog), so an app's Harness keeps none. From then on
-// Emit feeds it on the emitting goroutine, under the Harness's emit lock and so in each agent's seq order, with an
+// Emit feeds it on the emitting goroutine, under the agent's emit lock and so in its seq order, with an
 // append and a wake and nothing that blocks. An agent whose events began before the log did starts at the seq it had
 // reached, so a view asking for older ones is told of the gap. A closed agent's events stay until
 // DaemonViewClosedAgentCount newer ones closed, so a view sees a closed run's last events and then that it closed.

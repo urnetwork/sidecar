@@ -973,16 +973,16 @@ func (self *harnessSessionJournal) continuationRecorder() *harnessRecorder {
 // (RECORD.md section 4.3 as Appendix D amends it), at its start, so an erasure of that run finds it.
 func (self *harnessRecorder) continued(ctx context.Context, runId Id, agentId Id, model string, continuesRunId Id, continuesEntryId Id) {
 	label, _ := self.agentOf(agentId)
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	run := self.runWithLock(runId, agentId)
-	if run.model == "" {
-		run.model = model
-	}
-	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: &protocol.ContextBody{
-		Stage: 2, Harness: harnessRecordHarness, HarnessVersion: self.args.Version, AgentLabel: label, Model: run.model,
-		ContinuesRunId: continuesRunId.Bytes(), ContinuesEntryId: continuesEntryId.Bytes(),
-	}})
+	self.enqueue(runId, agentId, func(run *harnessRecordRun) {
+		if run.model == "" {
+			run.model = model
+		}
+		self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: &protocol.ContextBody{
+			Stage: 2, Harness: harnessRecordHarness, HarnessVersion: self.args.Version, AgentLabel: label, Model: run.model,
+			ContinuesRunId: continuesRunId.Bytes(), ContinuesEntryId: continuesEntryId.Bytes(),
+		}})
+	})
+	self.wait(ctx, runId)
 }
 
 // What a host that builds its own Harness over a session journal wires (an app's test host, a test): the Harness's
