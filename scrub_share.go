@@ -23,8 +23,9 @@
 // say what the redaction still waits for.
 //
 // The pass runs beside the record's push loop, in its own goroutine, since it reads the key's repo: woken by a change
-// of the list, a push to the vault or a sync that read something new, and every ScrubSettings.ShareInterval. An
-// agents' enclave takes decisions and writes none: a person's device alone writes them. Safe for concurrent use.
+// of the list, a push to the vault or a sync that read something new, and every ScrubSettings.ShareInterval, which
+// reads the vault again, since a device may miss the word of a push. An agents' enclave takes decisions and writes
+// none: a person's device alone writes them. Safe for concurrent use.
 
 package sidecar
 
@@ -394,9 +395,11 @@ type scrubShare struct {
 	confirmed map[Id]bool
 	// this device's rewrite of the vault's history, and the places it found that no replacement takes, by value
 	rewrite *scrubRewrite
+	memory  *scrubMemory
 	left    map[string]int
-	// the vault is read again before the next pass's fold
+	// the vault is read again before the next pass's fold, and when it is with nothing to say that it moved
 	syncDue bool
+	syncAt  time.Time
 	// when the key is looked at next with nothing to say so, and whether the last look left what this device needs
 	keysAt    time.Time
 	keysAsked bool
@@ -426,6 +429,7 @@ func newScrubShare(owner *Sidecar, record *SidecarRecord) *scrubShare {
 			return held.sync(ctx, confirmed)
 		},
 		holders: scrubHolders,
+		memory:  newScrubMemory(owner),
 		wake:    make(chan struct{}, 1), hints: make(chan struct{}, 1), syncDue: true,
 	}
 }
@@ -464,7 +468,7 @@ func (self *scrubShare) step(ctx context.Context) (time.Duration, error) {
 	list := self.list()
 	if list == nil {
 		settings := DefaultScrubSettings()
-		if err := self.stepEnclave(ctx); err != nil {
+		if held, err := self.stepEnclave(ctx); err != nil || !held {
 			return settings.ShareRetryTimeout, err
 		}
 		return settings.ShareInterval, nil
@@ -486,7 +490,8 @@ func (self *scrubShare) step(ctx context.Context) (time.Duration, error) {
 	auth := writer.auth()
 	vault, ok := recordThreadVault(auth, writer.sidecarId)
 	if !ok || !auth.Reads(vault, writer.sidecarId) {
-		return settings.ShareInterval, nil
+		// admitted a moment ago, or the vault is still to be made: nothing says when it is there
+		return settings.ShareRetryTimeout, nil
 	}
 	err := self.stepVault(ctx, list, vault)
 	if err != nil {
@@ -500,13 +505,9 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 	settings, writer := list.Settings(), self.record.writer
 	var failed error
 	fresh := true
-	if self.syncDue || !self.synced(vault) {
-		self.syncDue = false
-		if err := self.record.reader.Sync(ctx, vault); err != nil {
-			// what this device read before stands
-			self.syncDue, fresh = true, false
-			failed = err
-		}
+	if err := self.sync(ctx, vault, settings.ShareInterval); err != nil {
+		// what this device read before stands
+		fresh, failed = false, err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -559,6 +560,20 @@ func (self *scrubShare) stepVault(ctx context.Context, list *RedactionList, vaul
 		return ErrRedactionKeyUnavailable
 	}
 	return failed
+}
+
+// Reads the vault where something said that it moved, or it was last read an interval ago.
+func (self *scrubShare) sync(ctx context.Context, vault Id, interval time.Duration) error {
+	now := self.record.writer.clock.Now()
+	if !self.syncDue && self.synced(vault) && now.Before(self.syncAt) {
+		return nil
+	}
+	self.syncDue = true
+	if err := self.record.reader.Sync(ctx, vault); err != nil {
+		return err
+	}
+	self.syncDue, self.syncAt = false, now.Add(interval)
+	return nil
 }
 
 // Whether this process has read the vault whole since it started.
@@ -688,27 +703,24 @@ func (self *scrubShare) confirm(ctx context.Context, vault Id, applied []*scrubS
 	})
 }
 
-// One pass of an enclave of the person's agents, which holds their history and no list: it confirms the erasures.
-func (self *scrubShare) stepEnclave(ctx context.Context) error {
+// One pass of an enclave of the person's agents, which holds their history and no list: it confirms the erasures. False
+// where this device is no such enclave, or not yet.
+func (self *scrubShare) stepEnclave(ctx context.Context) (bool, error) {
 	writer := self.record.writer
 	_, vault, ok := recordProgramRunnerVault(writer.auth(), writer.sidecarId)
 	if !ok {
-		return nil
+		return false, nil
 	}
 	select {
 	case <-self.hints:
 		self.syncDue = true
 	default:
 	}
-	if self.syncDue || !self.synced(vault) {
-		self.syncDue = false
-		if err := self.record.reader.Sync(ctx, vault); err != nil {
-			self.syncDue = true
-			return err
-		}
+	if err := self.sync(ctx, vault, DefaultScrubSettings().ShareInterval); err != nil {
+		return true, err
 	}
 	self.read(vault)
-	return self.confirm(ctx, vault, nil)
+	return true, self.confirm(ctx, vault, nil)
 }
 
 // What a value redacted on one device still needs on the others (scrub_confirm.go): this device's confirmation of what
@@ -799,7 +811,7 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		return nil
 	}
 	if self.rewrite == nil {
-		self.rewrite = &scrubRewrite{record: self.record, vault: vault}
+		self.rewrite = &scrubRewrite{record: self.record, vault: vault, memory: self.memory}
 	}
 	made, err := self.rewrite.finish(ctx, now, settings)
 	if err != nil {
