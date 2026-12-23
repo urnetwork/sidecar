@@ -13,7 +13,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"slices"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -103,10 +102,7 @@ func (self *cloudCreateRun) enclaveSettings(ctx context.Context, record *CloudSt
 	if file.Egress == "" {
 		file.Egress = string(EnclaveEgressAuto)
 	}
-	file.Incarnations = append(file.Incarnations, incarnation)
-	if over := len(file.Incarnations) - max(store.settings.SettingsIncarnationMaxCount, 1); 0 < over {
-		file.Incarnations = slices.Clone(file.Incarnations[over:])
-	}
+	file.addIncarnation(incarnation, store.settings)
 	file.AddChipId(chipId, store.settings)
 	data, err := MarshalEnclaveSettingsFile(file, store.settings)
 	if err != nil {
