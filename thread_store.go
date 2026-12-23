@@ -73,6 +73,9 @@ type ThreadFiling struct {
 	Opened bool
 	// a dropped thread standing as it was, which is not filed again (§36.9's again): Version is the dropped one
 	KeptDropped bool
+	// the work of a container's branch that the person's Finish merged, standing as it was there, which is not filed
+	// again: Version is the finished one
+	KeptFinished bool
 	// a thread open before the agent's work began, which its filing met and left as it was: Version is that thread
 	KeptOpen bool
 }
@@ -95,6 +98,9 @@ type ThreadFileArgs struct {
 	// when the agent's run or session began, Unix milliseconds: another's thread that was open before then stands as it
 	// is (§36.14); 0 where that is not known
 	StartedMillis int64
+	// found in an enclave's container, whose refs may not hold the merge a Finish on the person's device published
+	// (thread_finish_container.go): what they finished at this very state is not filed again
+	Container bool
 }
 
 // Where a store's versions are kept: the member's vault (threadRecordLog), or a test's.
@@ -368,6 +374,14 @@ func threadNewestVersions(versions map[Id]*ThreadVersion) map[Id]*ThreadVersion 
 			newest[version.Thread.Id] = version
 			continue
 		}
+		// Two devices that filed the same thing under one id each wrote a first version. That is one filing, whatever
+		// followed either, and no fork.
+		if held.Replaces == nil || version.Replaces == nil {
+			if held.Replaces == nil && (version.Replaces != nil || held.TimeMillis < version.TimeMillis || held.TimeMillis == version.TimeMillis && held.EntryId.Cmp(version.EntryId) < 0) {
+				newest[version.Thread.Id] = version
+			}
+			continue
+		}
 		later := version
 		if version.TimeMillis < held.TimeMillis || (version.TimeMillis == held.TimeMillis && version.EntryId.Cmp(held.EntryId) < 0) {
 			later = held
@@ -579,7 +593,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		return nil, fmt.Errorf("%w: a draft id belongs only to that draft", ErrThreadInvalid)
 	}
 	key, device := filing.Key(), self.threadDevice()
-	var counted, dropped *ThreadVersion
+	var counted, dropped, finished *ThreadVersion
 	for _, version := range newest {
 		if version == nil || version.Thread.Key() != key || threadElsewhere(version, device) {
 			continue
@@ -593,6 +607,8 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 			if dropped == nil || dropped.TimeMillis < version.TimeMillis {
 				dropped = version
 			}
+		case version.Thread.mergedByPerson() && version.Thread.sameStateAs(filing):
+			finished = version
 		}
 	}
 	if counted != nil {
@@ -616,6 +632,9 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	}
 	if dropped != nil && dropped.Thread.sameStateAs(filing) && !threadNewPull(dropped.Thread, filing) && (filing.Kind != ThreadKindProblem || filing.Source.RunId != nil && slices.Contains(dropped.ProblemRunIds, *filing.Source.RunId)) {
 		return &ThreadFiling{Version: dropped, KeptDropped: true}, nil
+	}
+	if finished != nil && args.Container {
+		return &ThreadFiling{Version: finished, KeptFinished: true}, nil
 	}
 	if filing.Id == (Id{}) {
 		filing.Id = NewId()
@@ -646,6 +665,13 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		return nil, err
 	}
 	return &ThreadFiling{Version: version, Opened: true}, nil
+}
+
+// Whether the person's own Finish published this work's merge, which the enclave that holds the branch may not read
+// (thread_finish_container.go).
+func (self *Thread) mergedByPerson() bool {
+	return self.Kind == ThreadKindWork && self.State == ThreadStateFinished && self.Close != nil &&
+		self.Close.By == ThreadCloserPerson && self.Close.Evidence == ThreadEvidenceReachable
 }
 
 // Whether held was open before the work began whose agent files filing, and is not that agent's or its session's own. No
@@ -859,7 +885,8 @@ func (self *threadRecordLog) readForReport(ctx context.Context, settings *Thread
 	versions := map[Id]*ThreadVersion{}
 	for _, entry := range entries {
 		required := reportRun != nil && (entry.Header == nil || bytes.Equal(entry.Header.Header.GetRunId(), reportRun[:]))
-		if entry.Header == nil || entry.Body == nil || entry.BodyInvalid || entry.State.KeyGone() {
+		// a version a redaction rewrote stands, with its markers (record_redacted.go)
+		if entry.Header == nil || entry.Body == nil || entry.BodyInvalid || entry.State.KeyGone() && entry.State != RecordEntryRedacted {
 			if required {
 				return nil, nil, ErrThreadVaultUnavailable
 			}

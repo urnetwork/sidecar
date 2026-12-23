@@ -67,14 +67,14 @@ func TestUrComputePlanPricesAndExpiry(t *testing.T) {
 func TestUrComputePlanPreservesMarket(t *testing.T) {
 	stand := newTestUrComputeStand()
 	tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
-	tiers.Period = &sidecar.ComputePeriod{Tier: "mini", Market: "google_play"}
+	tiers.Period = &sidecar.ComputePeriod{Tier: "mini", Market: "google_play", StoreDevice: "Dana's phone"}
 	cli, out := testUrComputeCli(t, stand)
 	for _, args := range [][]string{{"ur", "compute", "plan", "pro"}, {"ur", "compute", "buy", "--tier=ultra"}} {
 		if code := cli.main(t.Context(), args); code != urExitOk {
 			t.Fatalf("%v: %d %s", args, code, out.stderr.String())
 		}
 	}
-	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeTiers}) || len(out.opened) != 0 || strings.Count(out.stdout.String(), "Google Play") != 2 {
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeTiers}) || len(out.opened) != 0 || strings.Count(out.stdout.String(), "Change Compute Mini in Google Play on Dana's phone.\n") != 2 {
 		t.Fatalf("calls %v: %q", calls, out.stdout.String())
 	}
 }

@@ -13,7 +13,6 @@ import (
 // for this incarnation and never starts a turn or grants a lease.
 type programImportRuntimeProvider interface {
 	bindImportRuntime(ctx context.Context, binding programImportBinding, settings *ProgramSettings) error
-	importRepository(ctx context.Context, binding programImportBinding, repoId Id) (programImportRepository, error)
 }
 
 // Each read proves the named repository, ref and active signed policy.
@@ -26,13 +25,15 @@ type programImportProtection struct {
 	Protected bool
 }
 
-// The local reader returns verified branch ownership and objects from the
-// signed history. Staging has no right to publish. External writes require
-// compare-and-swap of the reviewed head under the signed git endpoint rule.
+// The person's own device answers for the repository (programImportStoreRepository),
+// never the room or its provider. The local reader returns verified branch
+// ownership and objects from the signed history. Staging has no right to
+// publish. External writes require compare-and-swap of the reviewed head
+// under the signed git endpoint rule.
 type programImportRepository interface {
 	protection(ctx context.Context, ref string) (*programImportProtection, error)
 	branch(ctx context.Context, run ProgramImportExecution, ref string, tip EvsGitOid) (*programImportBranch, Id, []string, error)
-	stage(ctx context.Context, oldTip EvsGitOid, proposal programPullProposal, commits [][]byte) error
+	stage(ctx context.Context, run ProgramImportExecution, oldTip EvsGitOid, proposal programPullProposal, commits [][]byte) error
 	read(ctx context.Context, proposal programPullProposal) (*programPullView, error)
 	push(ctx context.Context, proposal programPullProposal, permit programPullPermit) error
 }
@@ -46,6 +47,7 @@ type programImportRuntime struct {
 }
 
 var _ ProgramImportWriteHost = (*programImportRuntime)(nil)
+var _ ProgramImportBranchHost = (*programImportRuntime)(nil)
 
 // Read the signed program before exposing any runtime capability. A saved
 // version may be reactivated only on a freshly measured matching instance.
@@ -159,12 +161,11 @@ func (self *programImportProtection) blocked(networkId, repoId Id, ref string) b
 
 // A local branch exception can never override default or protected refs.
 func (self *programImportRuntime) ImportBranchProtected(ctx context.Context, repoId Id, branch string) (bool, error) {
-	state, err := self.verified(ctx)
-	if err != nil || repoId == (Id{}) || branch == "" {
+	if _, err := self.verified(ctx); err != nil || repoId == (Id{}) || branch == "" {
 		return true, ErrProgramImportHeld
 	}
-	repo, err := self.owner.provider.importRepository(ctx, state.binding, repoId)
-	if err != nil || repo == nil {
+	repo, err := self.repository(ctx, repoId)
+	if err != nil {
 		return true, ErrProgramImportHeld
 	}
 	protection, err := repo.protection(ctx, branch)

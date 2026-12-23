@@ -107,7 +107,7 @@ func TestComputeGuardRefusesInOrder(t *testing.T) {
 			status: http.StatusServiceUnavailable, code: ComputeRefusalUpgradeRequired,
 		},
 		{
-			name: "an agents' enclave's incarnation",
+			name: "an agents' enclave's incarnation no sponsor pays for",
 			set: func(fixture *computeFixture) string {
 				fixture.authState.load(fixture.networkId, ComputeFeaturesImplemented)
 				incarnationId := testComputeId("incarnation-a")

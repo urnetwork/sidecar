@@ -184,6 +184,10 @@ type BridgeFilerSettings struct {
 	// so nothing filed under a marker's id can land once it is dropped. Non-positive keeps a marker until the view
 	// holds its rule withdrawn or void.
 	StandingMarkerKeepTimeout time.Duration
+	// The shortest prefix a subnet route of this host's may have: 8, the widest private range. A wider one takes in
+	// public addresses by the million, so it is an exit in parts, which only 0.0.0.0/0 asks for by its name. Refused
+	// before anybody is asked; a reader holds no route to it. Non-positive takes any.
+	SubnetPrefixMinLength int
 	// The ledger the filer opens, nil its defaults.
 	Ledger *BridgeLedgerSettings
 	// The compile's settings PairedRoutes reads paired devices' answers by, as the bridge component's compile does;
@@ -201,6 +205,7 @@ func DefaultBridgeFilerSettings() *BridgeFilerSettings {
 		RouteOwedKeepTimeout:      8 * 24 * time.Hour,
 		EgressMarkerKeepTimeout:   32 * 24 * time.Hour,
 		StandingMarkerKeepTimeout: 8 * 24 * time.Hour,
+		SubnetPrefixMinLength:     8,
 	}
 }
 
@@ -624,6 +629,10 @@ func (self *BridgeFiler) Expose(ctx context.Context, origin *BridgeFileOrigin, r
 		if err != nil {
 			return nil, err
 		}
+		// /0 keeps its own refusal below: it is an exit's
+		if 0 < prefix.Bits() && prefix.Bits() < self.settings.SubnetPrefixMinLength {
+			return nil, fmt.Errorf("%w: %s is too wide for a subnet, which is a /%d at most; 0.0.0.0/0 alone advertises this host as an exit", ErrBridgeFileRefused, prefix, self.settings.SubnetPrefixMinLength)
+		}
 		route.Prefixes = append(route.Prefixes, wirePrefix)
 	}
 	if request.Remap {
@@ -661,8 +670,8 @@ func (self *BridgeFiler) Expose(ctx context.Context, origin *BridgeFileOrigin, r
 	}
 	ruleId, err := self.authorize(ctx, origin, action)
 	if errors.Is(err, ErrAclRequestNoMatch) {
-		// no request was filed, so the refusal itself says which ranges are too wide for the policy
-		return nil, fmt.Errorf("the network's policy lets nobody ask to route %s through this device: %w", strings.Join(stored.Action.GetCidrs(), ", "), err)
+		// no request was filed, so the refusal itself names the ranges
+		return nil, fmt.Errorf("nobody in the network may approve routing %s through this device: %w", strings.Join(stored.Action.GetCidrs(), ", "), err)
 	}
 	if err != nil {
 		return nil, err
@@ -2216,7 +2225,10 @@ func BridgePairedPeerOf(peerId Id, reach *PairReach) *BridgePairedPeer {
 	if reach == nil {
 		return nil
 	}
-	return &BridgePairedPeer{SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes)}
+	return &BridgePairedPeer{
+		SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes),
+		ForwardDelegationId: bytes.Clone(reach.ForwardDelegationId), ForwardKeySha256: bytes.Clone(reach.ForwardKeySha256),
+	}
 }
 
 // The compile's settings for paired devices' answers (BridgeFilerSettings.Compile).

@@ -28,8 +28,8 @@
 //	ComputeProjectionRebuild  the whole projection written from a snapshot, the mark cleared
 //	ComputeProjectionRead     available for admission alone, and the balance the states and auto-renew read
 //
-// Budgets (§16.4): each hold names its ComputeBudgetLines, a subject, a budget, a period and a cap, from CACL's
-// resolver (C§16.4) once it lands; until then ComputeDefaultBudgetLines gives §16.5's defaults by sidecar and agent
+// Budgets (§16.4): each hold names its ComputeBudgetLines, a subject, a budget, a period and a cap. The broker resolves
+// them (computeservice's budget_lines.go): ComputeDefaultBudgetLines gives §16.5's defaults by sidecar and agent
 // from settings, and a network whose policy names budgets the ledger cannot read is refused budget.
 //
 // Each function takes the Env first (owner decision 594) and reaches Redis only through it. Safe for concurrent use:
@@ -58,9 +58,8 @@ var (
 	ErrComputeProjectionArgs = errors.New("compute projection: arguments refused")
 	// A hold path with no script or no explicit enclave interval mode.
 	ErrComputeHoldPathUnbuilt = errors.New("compute projection: this hold path is not built")
-	// The network's policy names budgets the ledger cannot read until CACL's resolver lands (C§16.4): the broker
-	// answers budget.
-	ErrComputeBudgetsUnread = errors.New("compute projection: the network's budgets cannot be read yet")
+	// A top-up came without its agent's budget for the day, which it is checked against.
+	ErrComputeBudgetsUnread = errors.New("compute projection: no budget of the agent's day to check against")
 	// A script's reply this package does not know: the Redis it reached runs other code.
 	ErrComputeProjectionReply = errors.New("compute projection: an unknown reply")
 )
@@ -126,6 +125,21 @@ const (
 	ComputeBudgetCeiling = "ceiling"
 )
 
+// The names of the budgets only a policy caps (§16.4), the device's own (sidecar's ComputeBudgetName*).
+const (
+	// An untagged device's across all its calls: a policy's per subject, which stands in for the device's own budget
+	// and its ceiling in its period.
+	ComputeBudgetSubject = "subject"
+	// A member's across their devices and their agents' enclaves.
+	ComputeBudgetMember = "member"
+	// The network's.
+	ComputeBudgetNetwork = "network"
+)
+
+// The cap of a line that only counts, which no policy caps: the most a script's number holds exactly, some nine
+// million dollars.
+const ComputeBudgetUncappedNanoUsd = int64(computeLuaMaxExactInteger)
+
 // Who a call is for, as the broker read it from the signed projection, for §16.5's default budgets.
 type ComputeBudgetCaller struct {
 	SidecarId operator.Id
@@ -133,18 +147,12 @@ type ComputeBudgetCaller struct {
 	AgentId *operator.Id
 	// A tagged sidecar, an enclave among them.
 	Tagged bool
-	// The network's policy names budgets of its own, which only CACL's resolver reads.
-	PolicyNamesBudgets bool
 }
 
-// §16.5's budgets for caller, from settings, until CACL's resolver gives the policy's (C§16.4): a call naming an agent
-// counts to the agent's budget; an untagged device's call naming none to the device's own; every untagged device's
-// call to its ceiling; a tagged sidecar's call to its own as a tagged subject. A caller whose policy names budgets is
-// refused with ErrComputeBudgetsUnread, so no call passes a budget the ledger has not read.
+// §16.5's budgets for caller, from settings, before the network's policy changes any: a call naming an agent counts to
+// the agent's budget; an untagged device's call naming none to the device's own; every untagged device's call to its
+// ceiling; a tagged sidecar's call to its own as a tagged subject.
 func ComputeDefaultBudgetLines(settings *ComputeLedgerSettings, caller *ComputeBudgetCaller) ([]*ComputeBudgetLine, error) {
-	if caller.PolicyNamesBudgets {
-		return nil, ErrComputeBudgetsUnread
-	}
 	lines := []*ComputeBudgetLine{}
 	add := func(subjectId operator.Id, budget string, dayNanoUsd int64, monthNanoUsd int64) {
 		lines = append(lines, &ComputeBudgetLine{SubjectId: subjectId, Budget: budget, Period: ComputeBudgetPeriodDay, CapNanoUsd: dayNanoUsd})
@@ -165,6 +173,53 @@ func ComputeDefaultBudgetLines(settings *ComputeLedgerSettings, caller *ComputeB
 	// a day's ceiling, no month's
 	add(caller.SidecarId, ComputeBudgetCeiling, settings.DefaultDeviceCeilingDayNanoUsd, -1)
 	return lines, nil
+}
+
+// The budgets an operation may have counted to, where its row does not say whether its caller was tagged: a rebuild's
+// and a late settlement's, never a hold's. An untagged device's operation always names its member, so one that names
+// none was a tagged sidecar's. One that does name a member may also be an agents' enclave's, which counts to its
+// sponsor (§9.4), so it counts to both classes' budgets: a counter under a name its sidecar's holds never ask for binds
+// nothing, and leaving one out would hand its sidecar a fresh budget. Caps are not read here.
+func ComputeDefaultCountedLines(settings *ComputeLedgerSettings, caller *ComputeBudgetCaller, memberId *operator.Id) ([]*ComputeBudgetLine, error) {
+	counted := *caller
+	counted.Tagged = true
+	lines, err := ComputeDefaultBudgetLines(settings, &counted)
+	if err != nil || memberId == nil {
+		return lines, err
+	}
+	counted.Tagged = false
+	untagged, err := ComputeDefaultBudgetLines(settings, &counted)
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range untagged {
+		if line.Budget != ComputeBudgetAgent {
+			// the agent's own lines are the same for both classes, and are there already
+			lines = append(lines, line)
+		}
+	}
+	return lines, nil
+}
+
+// The lines only a policy caps, a day's and a month's each and uncapped here: the sidecar's own across its calls, nil
+// for a tagged one, whose own is ComputeBudgetTagged's; the member's, nil where the call counts to none; and the
+// network's. Every hold carries them, capped or not, so a budget a policy names in the middle of a month binds what was
+// charged before it.
+func ComputePolicyCountedLines(networkId operator.Id, sidecarId *operator.Id, memberId *operator.Id) []*ComputeBudgetLine {
+	lines := []*ComputeBudgetLine{}
+	add := func(subjectId operator.Id, budget string) {
+		for _, period := range []ComputeBudgetPeriod{ComputeBudgetPeriodDay, ComputeBudgetPeriodMonth} {
+			lines = append(lines, &ComputeBudgetLine{SubjectId: subjectId, Budget: budget, Period: period, CapNanoUsd: ComputeBudgetUncappedNanoUsd})
+		}
+	}
+	if sidecarId != nil {
+		add(*sidecarId, ComputeBudgetSubject)
+	}
+	if memberId != nil {
+		add(*memberId, ComputeBudgetMember)
+	}
+	add(networkId, ComputeBudgetNetwork)
+	return lines
 }
 
 // A budget's name's letters: lowercase letters, digits and _, so it sits in a counter's field between colons.
@@ -1011,4 +1066,67 @@ func ComputeProjectionRead(env operator.Env, ctx context.Context, networkId oper
 		projection.State = ComputeAccountState(state)
 	}
 	return projection, nil
+}
+
+// What several subjects' budgets of one name count in the UTC day and month at falls in, together: their charges and
+// their open calls' reservations.
+type ComputeBudgetCounted struct {
+	DayNanoUsd   int64
+	MonthNanoUsd int64
+}
+
+// Reads what subjectIds' budgets named budget count together at now, in one step with whether the projection stands:
+// found is false where it is absent or marked, whose counters say nothing until a rebuild. What an agents' enclave's own
+// budget counts beside the incarnation that calls (§9.4).
+func ComputeProjectionBudgetCounted(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId operator.Id, subjectIds []operator.Id, budget string, now time.Time) (counted *ComputeBudgetCounted, found bool, err error) {
+	if !computeBudgetNameValid(settings, budget) {
+		return nil, false, fmt.Errorf("%w: the budget name %q", ErrComputeProjectionArgs, budget)
+	}
+	day, err := ComputeBudgetPeriodField(ComputeBudgetPeriodDay, now)
+	if err != nil {
+		return nil, false, err
+	}
+	month, err := ComputeBudgetPeriodField(ComputeBudgetPeriodMonth, now)
+	if err != nil {
+		return nil, false, err
+	}
+	redis, err := computeProjectionRedis(env)
+	if err != nil {
+		return nil, false, err
+	}
+	projectionKey := ComputeProjectionKey(networkId)
+	keys := []string{projectionKey}
+	for _, subjectId := range computeSubjectsOnce(subjectIds) {
+		keys = append(keys, computeBudgetKeyOf(projectionKey, subjectId))
+	}
+	reply, err := redis.RunScript(ctx, computeProjectionBudgetReadScript, keys, []string{budget, day, month})
+	if err != nil {
+		return nil, false, err
+	}
+	values, err := computeReplyStrings(reply)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(values) != 2+4*(len(keys)-1) {
+		return nil, false, fmt.Errorf("%w: a budget read answers 4 values a subject", ErrComputeProjectionReply)
+	}
+	if values[0] == "" || values[1] != "" {
+		return nil, false, nil
+	}
+	counted = &ComputeBudgetCounted{}
+	for i, value := range values[2:] {
+		if value == "" {
+			continue
+		}
+		amount, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return nil, false, fmt.Errorf("%w: %q", ErrComputeProjectionReply, value)
+		}
+		if i%4 < 2 {
+			counted.DayNanoUsd += amount
+		} else {
+			counted.MonthNanoUsd += amount
+		}
+	}
+	return counted, true, nil
 }

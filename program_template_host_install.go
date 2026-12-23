@@ -14,9 +14,11 @@ import (
 // The approved plan, detached from any mutable workspace supplied by the guest.
 type programTemplateInstall struct {
 	programTemplateGuest
-	private   ProgramTemplateInstaller
-	preview   *ProgramTemplatePreview
-	base      map[string]string
+	private ProgramTemplateInstaller
+	preview *ProgramTemplatePreview
+	base    map[string]string
+	// The checks a first run reads, in their order.
+	reads     []ProgramTemplateCheck
 	prepared  bool
 	checked   int
 	baseline  templateBaseline
@@ -59,7 +61,8 @@ func (self *programTemplateHost) TemplateWorkspace(ctx context.Context, runner I
 	if err != nil || grant.Template == nil || preview.RunnerId != runner || preview.Repository != repository || preview.Base != base {
 		return nil, ErrProgramStandingNotCovered
 	}
-	offer, err := s.offer(ctx, repository, preview.Task)
+	approved := &programTemplateApproved{Base: base, Model: preview.Model, RunnerId: runner, Runner: preview.Runner}
+	offer, err := s.offer(approved.bind(ctx), repository, preview.Task)
 	if err != nil {
 		return nil, err
 	}
@@ -94,9 +97,9 @@ func (self *programTemplateHost) TemplateWorkspace(ctx context.Context, runner I
 		if private != nil {
 			_ = private.Close()
 		}
-		return nil, ErrProgramTemplateUnavailable
+		return nil, templateRefused(err)
 	}
-	work := &programTemplateInstall{private: private, preview: preview, base: snap.Files, programTemplateGuest: programTemplateGuest{
+	work := &programTemplateInstall{private: private, preview: preview, base: snap.Files, reads: templateReadChecks(preview.Checks), programTemplateGuest: programTemplateGuest{
 		target: target, guest: private, settings: &self.standing.program, checks: preview.Checks, pins: maps.Clone(preview.ToolPins), recheck: recheck}}
 	if err := work.current(ctx, Id{}); err != nil {
 		_ = work.Close()
@@ -169,7 +172,7 @@ func (self *programTemplateInstall) Prepare(ctx context.Context, files map[strin
 
 // Record every parsed result independently for the eventual baseline.
 func (self *programTemplateInstall) Check(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
-	if self.delivered || !self.prepared || self.checked >= len(self.checks) || !reflect.DeepEqual(self.checks[self.checked], check) {
+	if self.delivered || !self.prepared || self.checked >= len(self.reads) || !reflect.DeepEqual(self.reads[self.checked], check) {
 		return nil, 0, ErrProgramStandingNotCovered
 	}
 	if err := self.command(ctx, check, pin, env); err != nil {
@@ -195,14 +198,17 @@ func (self *programTemplateInstall) Check(ctx context.Context, check ProgramTemp
 // The checkout returns a complete changed path set, not a patch supplied
 // by a model or a list filtered to the approved locations.
 func (self *programTemplateInstall) Changes(ctx context.Context) (map[string]string, error) {
-	if self.delivered || !self.prepared || self.checked != len(self.checks) || self.files != nil {
+	if self.delivered || !self.prepared || self.checked != len(self.reads) || self.files != nil {
 		return nil, ErrProgramStandingNotCovered
 	}
 	if err := self.current(ctx, Id{}); err != nil {
 		return nil, err
 	}
 	files, err := self.private.Changes(ctx)
-	if err != nil || files == nil || !self.paths(files) {
+	if err != nil {
+		return nil, templateRefused(err)
+	}
+	if files == nil || !self.paths(files) {
 		return nil, ErrProgramTemplateUnavailable
 	}
 	if err := self.current(ctx, Id{}); err != nil {
@@ -215,7 +221,7 @@ func (self *programTemplateInstall) Changes(ctx context.Context) (map[string]str
 // A lockfile expansion must preserve every existing dependency. Extra
 // writes can only remain private. Compare the exact host-produced baseline.
 func (self *programTemplateInstall) validate(delivery *ProgramTemplateDelivery) error {
-	if delivery == nil || self.delivered || self.files == nil || self.checked != len(self.checks) {
+	if delivery == nil || self.delivered || self.files == nil || self.checked != len(self.reads) {
 		return ErrProgramStandingNotCovered
 	}
 	preview := self.preview

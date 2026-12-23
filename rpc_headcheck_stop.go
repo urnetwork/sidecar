@@ -185,11 +185,15 @@ type HeadStopState struct {
 	// zero until the first consistent witness
 	witnessedAt time.Time
 	witnessPin  *bridge.AuthPin
+	// when each peer last answered an exchange, since this process started
+	peerIdSeenAt map[Id]time.Time
 	// when the unwitnessed clock started on a device never witnessed: this state's first start
 	unwitnessedSince   time.Time
 	unwitnessedAlarmed bool
-	forks              []*headStopFork
-	revocations        []*headStopRevocation
+	// the alarm's deadline after an absence it came due in, zero for none (witnessTickWithLock)
+	unwitnessedWake time.Time
+	forks           []*headStopFork
+	revocations     []*headStopRevocation
 	// bumped at each change, so a slower write of an older one never lands over a newer
 	version uint64
 
@@ -212,6 +216,8 @@ func NewHeadStopState(ctx context.Context, env *HeadStopStateEnv) (*HeadStopStat
 		done:     make(chan struct{}),
 		changed:  NewMonitorValue[uint64](0),
 		loopMark: NewMonitorValue(headStopLoopMark{}),
+
+		peerIdSeenAt: map[Id]time.Time{},
 	}
 	fresh, err := self.load()
 	if err != nil {

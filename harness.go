@@ -482,6 +482,8 @@ type Harness struct {
 	hostsLock sync.Mutex
 	hosts     *HarnessHostPool
 	openHosts func(current *HarnessHostPool) *HarnessHostPool
+	// The enclaves its agents' commands may run in.
+	commandHosts harnessCommandHosts
 	// Writes of this device's status to the vault, joined at Close.
 	hostSaves sync.WaitGroup
 	// Writers' copies on their way out (freeCopy), joined at Close.
@@ -543,6 +545,8 @@ type Harness struct {
 	liveCheck *ScrubLiveCheck
 	// the list whose redactions the views follow (harness_shown.go)
 	shown harnessShownWatch
+	// the list whose answers write an idle run's coverage again (harness_private_counts.go)
+	answers harnessShownWatch
 	// the events a view reads after the fact, nil until a view first asks (harness_view_log.go)
 	view atomic.Pointer[harnessViewLog]
 	// held across one emission: never stateLock
@@ -879,4 +883,5 @@ func (self *Harness) Close() {
 	self.tokens.close()
 	self.subscribers.close()
 	self.shown.close()
+	self.answers.close()
 }

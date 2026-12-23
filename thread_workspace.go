@@ -311,11 +311,58 @@ func (self *harnessThreads) memberAccess(ctx context.Context, v *ThreadVersion) 
 	if err != nil || !host.practiceWriter(place, v.WriterSidecarId) {
 		return refused()
 	}
-	t := v.Thread
-	remote, err := ParseGitRemoteUrl(t.Where.Repository)
+	remote, err := ParseGitRemoteUrl(v.Thread.Where.Repository)
 	if err != nil {
 		return refused()
 	}
+	return self.memberRemote(ctx, place, remote, func(listed string) bool { return listed == v.Thread.Where.Repository })
+}
+
+// The origin a container names, for work the enclave holder holds. It is that container's word, so it is taken only
+// where the enclave itself may read and write that repository now, and this device's own guards still decide. What its
+// agents pushed is untrusted, which the merge carries on, so the reader refuses none of it.
+func (self *harnessThreads) containerAccess(ctx context.Context, holder Id, address string) (*GitEvsArgs, Id, error) {
+	host, ok := self.store.(*harnessSidecarThreads)
+	if !ok || self.harness.network == nil {
+		return nil, Id{}, ErrSidecarApprovalAuthority
+	}
+	place, _, err := host.archivePlace()
+	if err != nil {
+		return nil, Id{}, err
+	}
+	remote, err := ParseGitRemoteUrl(address)
+	if err != nil {
+		return nil, Id{}, err
+	}
+	if rights := NewRecordAuthView(host.sidecar.ConfigFollower().Client().State()); !rights.Reads(remote.RepoId, holder) || !rights.Writes(remote.RepoId, holder) {
+		return nil, Id{}, ErrSidecarApprovalAuthority
+	}
+	identity := self.harness.network.Identity()
+	if identity == nil {
+		return nil, Id{}, ErrSidecarApprovalAuthority
+	}
+	args, client, err := self.memberRemote(ctx, place, remote, func(listed string) bool {
+		return threadContainerOriginListed(remote, listed, identity.NetworkId)
+	})
+	if err != nil {
+		return nil, Id{}, err
+	}
+	args.Taint = func(context.Context) error { return nil }
+	return args, client, nil
+}
+
+// Whether remote, the origin a container names, is the repository this device lists at the address listed. A container's
+// Git takes the network by its id alone (gitContainerTool.remote), and a device lists it by its label where it has one.
+func threadContainerOriginListed(remote *GitRemoteUrl, listed string, networkId Id) bool {
+	held, err := ParseGitRemoteUrl(listed)
+	return err == nil && networkId != (Id{}) && held.RepoId == remote.RepoId &&
+		(remote.Network == held.Network || remote.Network == networkId.String())
+}
+
+// This member device's verified writer for the general repository remote names, which it may read and write now. named says
+// whether the address the device lists it at is the one asked for.
+func (self *harnessThreads) memberRemote(ctx context.Context, place threadArchivePlace, remote *GitRemoteUrl, named func(listed string) bool) (*GitEvsArgs, Id, error) {
+	refused := func() (*GitEvsArgs, Id, error) { return nil, Id{}, ErrSidecarApprovalAuthority }
 	network := self.harness.network
 	id := remote.RepoId
 	kind := network.RepoKind(id)
@@ -328,7 +375,7 @@ func (self *harnessThreads) memberAccess(ctx context.Context, v *ThreadVersion) 
 		}
 	}
 	info, ok := network.EvsRepoRemotes(map[Id]protocol.RepoKind{id: kind})[id]
-	if !ok || info.Url != t.Where.Repository {
+	if !ok || !named(info.Url) {
 		return refused()
 	}
 	registered, _, ok := self.harness.tools.Tool(HarnessToolGit, HarnessProfileLocal)

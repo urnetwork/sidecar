@@ -145,7 +145,7 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 		if inspector == nil || card.Incarnation == 0 {
 			continue
 		}
-		observation, err := inspector.InspectEnclave(ctx, card.EnclaveId, card.Incarnation)
+		observation, err := enclaveInspect(ctx, inspector, card.EnclaveId, card.Incarnation)
 		if errors.Is(err, ErrEnclaveSettingsUnavailable) {
 			continue
 		}

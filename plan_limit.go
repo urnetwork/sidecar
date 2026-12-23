@@ -141,10 +141,12 @@ func (self *harnessAgent) planLimitChoice(ctx context.Context, failure *InferErr
 		}
 		wait := self.beginWorkOperation(failure.Message, true)
 		defer wait.finish()
-		select {
-		case <-ClockAfterAt(self.harness.clock, time.UnixMilli(limit.ResetAtMs)):
+		reset := &HarnessWait{Row: "K-90", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsAgent, On: limit.Plan + " to reset",
+			RunId: self.run.Id(), AgentId: self.id, Deadline: time.UnixMilli(limit.ResetAtMs)}
+		switch err := self.harness.Wait(ctx, reset, nil, func() error { return nil }); {
+		case err == nil:
 			return true, nil
-		case <-ctx.Done():
+		case ctx.Err() != nil:
 			return false, self.aborted()
 		}
 	case PlanLimitLocal:

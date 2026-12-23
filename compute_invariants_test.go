@@ -1306,7 +1306,7 @@ var computeInvariantMatrix = []*computeInvariant{
 				area:      "CACL",
 				point:     "evs_member and mailbox_seat; the gkm form's signers refuse bit 3",
 				pkg:       ".",
-				tests:     []string{"TestEvsMemberMatrix", "TestMailboxSeatOneMemberOnly", "TestGkmFormSignerRefusesEnclaveAdmission"},
+				tests:     []string{"TestEvsMemberMatrix", "TestMailboxSeatOneMemberOnly", "TestGkmFormSignerRefusesEnclaveAdmission", "TestAgentsEnclaveCreatesItsAgentRepo"},
 				milestone: computeMilestoneM14,
 				task:      "CACL-M14-01",
 			},

@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 )
@@ -26,6 +27,8 @@ type HarnessProcessContainerForTest struct {
 	root string
 	into *strings.Replacer
 	out  *strings.Replacer
+	// Whether the daemon reads and changes its repositories (ScanThreads).
+	scans atomic.Bool
 }
 
 // A container whose /workspace is a folder under root. The search path is this
@@ -41,12 +44,12 @@ func NewHarnessProcessContainerForTest(t testing.TB, root string) *HarnessProces
 			t.Fatal(err)
 		}
 	}
-	later := "/tmp/ur-later-"
-	return &HarnessProcessContainerForTest{
-		root: root,
-		into: strings.NewReplacer(harnessAttemptSource, filepath.Join(root, "workspace"), later, root+later),
-		out:  strings.NewReplacer(filepath.Join(root, "workspace"), harnessAttemptSource, root+later, later),
+	into, out := []string{harnessAttemptSource, filepath.Join(root, "workspace")}, []string{filepath.Join(root, "workspace"), harnessAttemptSource}
+	// the clones a harness makes beside the workspace
+	for _, copied := range []string{"/tmp/ur-later-", "/tmp/ur-idle-", "/tmp/ur-attempt-"} {
+		into, out = append(into, copied, root+copied), append(out, root+copied, copied)
 	}
+	return &HarnessProcessContainerForTest{root: root, into: strings.NewReplacer(into...), out: strings.NewReplacer(out...)}
 }
 
 // Gives a Harness this container, and with it the enclave's profile, before its device opens.
@@ -68,6 +71,49 @@ func (self *HarnessProcessContainerForTest) Plan() *EnclaveContainerPlan {
 	return &EnclaveContainerPlan{Role: EnclaveContainerRoleAgents}
 }
 
+// From now on each run's end check scans the container's repositories, and the person's Finish, Drop and Restore reach
+// them, as a measured one's workers do. Off, the container has no worker: a run's own thread_file is all that files
+// what it left, and its work can only be asked about.
+func (self *HarnessProcessContainerForTest) ScanThreads() { self.scans.Store(true) }
+
+// The worker's own code over the container's root, in this process and not one of the container's.
+func (self *HarnessProcessContainerForTest) threadContainerRun(ctx context.Context, request []byte, limit int64) ([]byte, error) {
+	if !self.scans.Load() {
+		return nil, errThreadContainerWorker
+	}
+	output := &bytes.Buffer{}
+	if err := serveThreadContainer(ctx, self.root, bytes.NewReader(request), output); err != nil {
+		return output.Bytes(), errThreadContainerScan
+	}
+	return output.Bytes(), nil
+}
+
+// The bundled Git over the container's root, its remote reached by harness's own client.
+func (self *HarnessProcessContainerForTest) threadContainerGit(ctx context.Context, harness *Harness, directory string, args []string) (*GitResult, error) {
+	if !self.scans.Load() || harness == nil {
+		return nil, errThreadContainerWorker
+	}
+	tool := NewGitTool(harness, nil)
+	clientId := tool.clientOf()
+	if clientId == nil {
+		return nil, errThreadContainerWorker
+	}
+	files, closeFiles, err := NewGitOsFileSystem(filepath.Join(self.root, directory), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer closeFiles()
+	return GitRun(ctx, &GitRunArgs{FileSystem: files, Dir: directory, Settings: tool.settings, Args: args, RunTainted: true,
+		Committer: &GitCommitter{ClientId: *clientId, Name: "agent"},
+		Connect: func(ctx context.Context, remote *GitRemoteUrl) (*GitEvsArgs, error) {
+			client, err := tool.networkEvs(ctx, nil, remote)
+			if err != nil {
+				return nil, err
+			}
+			return &GitEvsArgs{Evs: client, Taint: func(context.Context) error { return nil }}, nil
+		}}), nil
+}
+
 // Runs one command in a process group of its own. Its output is written once
 // it has ended, with the container's own paths back in place.
 func (self *HarnessProcessContainerForTest) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
@@ -81,12 +127,14 @@ func (self *HarnessProcessContainerForTest) Exec(ctx context.Context, spec *Encl
 	for _, argument := range spec.Argv {
 		argv = append(argv, self.into.Replace(argument))
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := exec.Command(self.program(argv[0], spec.Env), argv[1:]...)
+	cmd.Args[0] = argv[0]
 	cmd.Dir = "/"
 	if spec.Dir != "" {
 		cmd.Dir = self.into.Replace(spec.Dir)
 	}
-	cmd.Env = append(slices.Clone(spec.Env), "HOME="+filepath.Join(self.root, "home"), "TMPDIR="+filepath.Join(self.root, "tmp"), "PATH="+os.Getenv("PATH"))
+	// macOS's tar would otherwise add a file of its own beside each it packs
+	cmd.Env = append(slices.Clone(spec.Env), "HOME="+filepath.Join(self.root, "home"), "TMPDIR="+filepath.Join(self.root, "tmp"), "PATH="+self.searchPath(spec.Env), "COPYFILE_DISABLE=1")
 	cmd.Stdin = spec.Stdin
 	process := &harnessTestProcess{cmd: cmd, container: self, spec: spec}
 	cmd.Stdout, cmd.Stderr = &process.stdout, &process.stderr
@@ -95,6 +143,39 @@ func (self *HarnessProcessContainerForTest) Exec(ctx context.Context, spec *Encl
 		return nil, err
 	}
 	return process, nil
+}
+
+// This host's search path in place of the container's own, after any directory the command puts before that one: a
+// template's pinned tools stand there.
+func (self *HarnessProcessContainerForTest) searchPath(env []string) string {
+	container := strings.Split(DefaultEnclaveContainerSettings().ExecSearchPath, ":")
+	first := []string{}
+	for _, variable := range env {
+		if value, ok := strings.CutPrefix(variable, "PATH="); ok {
+			first = first[:0]
+			for _, dir := range strings.Split(value, ":") {
+				if !slices.Contains(container, dir) {
+					first = append(first, self.into.Replace(dir))
+				}
+			}
+		}
+	}
+	return strings.Join(append(first, os.Getenv("PATH")), ":")
+}
+
+// The file a command's name stands for: the first on its own search path, as the container's runtime finds it. Go would
+// look on this process's path instead, and so start the host's git where a template pins one.
+func (self *HarnessProcessContainerForTest) program(name string, env []string) string {
+	if strings.ContainsRune(name, filepath.Separator) {
+		return name
+	}
+	for _, dir := range filepath.SplitList(self.searchPath(env)) {
+		file := filepath.Join(dir, name)
+		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return file
+		}
+	}
+	return name
 }
 
 // One command, ended as the container's cgroup ends one: with everything it started.

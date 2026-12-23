@@ -407,6 +407,8 @@
         {"number":0,"name":"SIGNED_TYPE_NONE"},
         {"number":4097,"name":"SIGNED_SOCKET_REGISTRATION"},
         {"number":4098,"name":"SIGNED_SOCKET_TICKET"},
+        {"number":4099,"name":"SIGNED_PAIRED_REACH"},
+        {"number":4100,"name":"SIGNED_PAIRED_SSH_KEY"},
         {"number":4353,"name":"SIGNED_GRANT_ACTIVATE"},
         {"number":4354,"name":"SIGNED_GRANT_REVOKE"},
         {"number":4355,"name":"SIGNED_SUSPEND"},

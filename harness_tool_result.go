@@ -44,6 +44,17 @@ const HarnessToolResultRead = "result_read"
 // The member of a tool result message naming where the turn's view cuts its text.
 const harnessResultCapMember = "resultCap"
 
+// The result's member that says why a call never reached its tool. The model reads the refusal's words, and the bench
+// counts the reasons (§31.4).
+const harnessRefusedCallMember = "refusedCall"
+
+const (
+	// The turn did not offer the tool.
+	HarnessRefusedCallTool = "tool"
+	// The arguments do not fit the tool's declaration.
+	HarnessRefusedCallArguments = "arguments"
+)
+
 // The model's instructions for result_read, fixed by the build.
 const harnessResultReadDescription = "Returns text from this run’s tool result or a message the person wrote, by the id its notice " +
 	"names: from a line (1 is the first, the default) and up to lines lines (as many as fit, the default). The text keeps " +
@@ -161,6 +172,16 @@ func harnessCutAtRune(text string, byteCount int) int {
 		end -= 1
 	}
 	return end
+}
+
+// Why the result's call never reached its tool, empty where it did, and for a result written before the harness said.
+func (self *HarnessPiMessage) RefusedCall() string {
+	return self.object.str(harnessRefusedCallMember)
+}
+
+// Whether the model reads the result cut to its cap.
+func (self *HarnessPiMessage) ResultCapped() bool {
+	return harnessResultCapRead(self) != nil
 }
 
 // The cut message's member names, nil where it has none or none that fits its text.

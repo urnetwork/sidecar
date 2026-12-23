@@ -19,7 +19,8 @@
 // whitespace, ids in lowercase hex, header, salt and body in standard base64, times in RFC 3339 UTC with
 // milliseconds. header, salt and body verify a line given its writer's public key, which no line carries. salt, body,
 // fields and agent_label appear only with bodies, so a plain line holds what the header holds. fields is the body by
-// proto field name, a convenience: body is what verifies. A line with bodies whose entry is above version 1 carries
+// proto field name, a convenience: body is what verifies; a reach receipt's adds relays_known, false where no relay is
+// known (RecordReachRelays). A line with bodies whose entry is above version 1 carries
 // entry_version, which is Opening.version for jsonl (QD-864): body is then what that version seals, the
 // AgentSignedBody holding the kind's message at 2 and 3, and a line without the key is version 1. An erased entry is a
 // stub: its state and its header's fields while the header is held, and nothing of its body. Slot rows are never
@@ -270,7 +271,7 @@ func (self *RecordExportArgs) check() error {
 
 // Whether the request takes entry.
 func (self *RecordExportArgs) takes(entry *RecordReadEntry) bool {
-	if entry.Kind().reservedRedaction() {
+	if entry.Kind().privateRedaction() {
 		return false
 	}
 	header := entry.Header.Header
@@ -374,11 +375,19 @@ func recordExportBodyFields(kind RecordKind, body []byte) map[string]any {
 		typed.Links = nil
 	case *protocol.ToolCallBody:
 		typed.Links = nil
+	case *protocol.Coverage:
+		// the person's alone (DESIGN-COMPUTE §37.22): their run's card and Coverage show it, no query or export does
+		typed.Private = nil
 	case *protocol.DisclosureBody:
 		typed.File = nil
 		typed.Target = ""
 	}
-	return recordExportFields(message.ProtoReflect())
+	fields := recordExportFields(message.ProtoReflect())
+	if receipt, ok := message.(*protocol.ReachReceipt); ok {
+		// false says that no relay is known, which an absent list would leave to be read as none crossed
+		fields["relays_known"] = len(RecordReachRelays(receipt)) != 0
+	}
+	return fields
 }
 
 // One entry's canonical line as a map, and the fields of its body when it is held, which the ocsf and otel maps read
@@ -421,6 +430,17 @@ func recordExportLine(entry *RecordReadEntry, bodies bool, agentLabel string) (m
 	}
 	if entry.BodySource() == nil || entry.State == RecordEntryErased {
 		return line, nil
+	}
+	if entry.State == RecordEntryRedacted {
+		// its replacement's words, with no salt or body: nothing here opens its header's commitment
+		fields := recordExportBodyFields(kind, entry.BodyBytes())
+		if bodies && fields != nil {
+			line["fields"] = fields
+		}
+		if bodies && agentLabel != "" {
+			line["agent_label"] = agentLabel
+		}
+		return line, fields
 	}
 	var fields map[string]any
 	if entry.Body != nil {

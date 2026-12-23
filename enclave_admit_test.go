@@ -487,8 +487,9 @@ type testEnclaveAdmitClock struct {
 	Clock
 	now     time.Time
 	poll    time.Duration
+	limit   time.Duration
 	polled  func() bool
-	timeout chan time.Time
+	expired func()
 }
 
 func (self *testEnclaveAdmitClock) Now() time.Time {
@@ -497,15 +498,28 @@ func (self *testEnclaveAdmitClock) Now() time.Time {
 
 func (self *testEnclaveAdmitClock) After(timeout time.Duration) <-chan time.Time {
 	if timeout != self.poll {
-		return self.timeout
+		return self.Clock.After(timeout)
 	}
 	fired := make(chan time.Time, 1)
 	if self.polled() {
-		self.timeout <- self.now
+		self.expired()
 	} else {
 		fired <- self.now
 	}
 	return fired
+}
+
+// The wait sets its deadline before its work begins, so the work's polls find it here.
+func (self *testEnclaveAdmitClock) AfterFunc(timeout time.Duration, function func()) (stop func() bool) {
+	if timeout != self.limit {
+		return self.Clock.AfterFunc(timeout, function)
+	}
+	called := false
+	self.expired = func() {
+		called = true
+		function()
+	}
+	return func() bool { return !called }
 }
 
 // The device's authority with the state its follower last verified.
@@ -543,7 +557,7 @@ func TestEnclaveProvisionWaitsForItsAdmission(t *testing.T) {
 		settings := DefaultEnclaveSettings()
 		polls := 0
 		device.clock = &testEnclaveAdmitClock{Clock: device.clock, now: time.UnixMilli(net.timeMs), poll: settings.ReadinessPollInterval,
-			timeout: make(chan time.Time, 1), polled: func() bool {
+			limit: settings.AttestingTimeout, polled: func() bool {
 				polls += 1
 				if polls == 2 && !row.lost {
 					net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))

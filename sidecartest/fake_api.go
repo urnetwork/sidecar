@@ -114,8 +114,9 @@ type fakeApiClient struct {
 	networkId sidecar.Id
 	clientId  sidecar.Id
 	// the sidecar the client is bound to, zero for none: an unadmitted client may read the log and post a
-	// recovery-signed statement only (§7.9's Recovery `before admission` row). Api's binding, which every token of the
-	// client maps to once it binds, and which the exchange names as a service token's ur_sidecar_id.
+	// recovery-signed statement (§7.9's Recovery `before admission` row) or its own pre-approved admission only. Api's
+	// binding, which every token of the client maps to once it binds, and which the exchange names as a service token's
+	// ur_sidecar_id.
 	sidecarId sidecar.Id
 	// the token's exp, on the api's clock
 	expireTime time.Time

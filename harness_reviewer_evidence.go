@@ -211,11 +211,28 @@ func (self *harnessAgent) reviewGit(ctx context.Context, command string) (string
 	return out.Stdout, nil
 }
 
-// A run that has read something private runs no further command in its enclave (harness_tool_bash.go), so its checkout
-// can't be read for it either. The evidence then says the changes are not shown.
-func (self *harnessAgent) commandsOver() bool {
+// A run that has read something private runs no further command of the Harness's own in an enclave that reaches out
+// (harness_tool_bash.go): the person approves a crossing for the agent's own call alone (§7.8). So its checkout can't be
+// read for it either. The evidence then says the changes are not shown.
+func (self *harnessAgent) commandsOver(ctx context.Context) bool {
 	marks, err := self.run.Marks()
-	return err != nil || marks&HarnessMarkPrivate != 0 && self.run.crossingRole() == nil
+	if err != nil {
+		return true
+	}
+	if marks&HarnessMarkPrivate == 0 {
+		return false
+	}
+	role := self.run.crossingRole()
+	if role == nil {
+		return true
+	}
+	view, err := role.crossingView(ctx)
+	return err != nil || !view.valid() || view.reaches()
+}
+
+// Whether the run read something private and never used the container: it changed no file there, and no command may say so.
+func (self *harnessAgent) checkoutUntouched(ctx context.Context) bool {
+	return !slices.Contains(self.run.TaintReasons(), harnessContainerTaint) && self.commandsOver(ctx)
 }
 
 // What a git command prints, whole or not at all, up to limit bytes. A command's own output is bounded and is text
@@ -258,7 +275,8 @@ func (self *harnessAgent) reviewDirectory() string {
 // before it, as when the person turned the review on since, the tree that the first pass's gate pinned stands in.
 func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harnessDeliveryReviewer) {
 	reviewer := self.reviewer
-	if reviewer == nil {
+	if reviewer == nil || self.template != nil {
+		// a template's runner has both trees whole
 		return
 	}
 	if self.delivery.laterActive != 0 {
@@ -273,7 +291,7 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harness
 	if self.profile != HarnessProfileEnclave || !harnessHoldsRepository(self.harness.container) {
 		return
 	}
-	raw, err := self.reviewGit(ctx, harnessReviewSnapshot+`printf '%s\n' "$tree"`)
+	raw, err := self.reviewGit(context.WithValue(ctx, harnessOpeningKey{}, true), harnessReviewSnapshot+`printf '%s\n' "$tree"`)
 	if err != nil {
 		return
 	}
@@ -325,7 +343,7 @@ func (self *harnessAgent) holdsReviewTree(ctx context.Context, tree string) bool
 
 // What the run changed in its checkout, or nil where it has none.
 func (self *harnessDeliveryReviewer) checkoutChanges(ctx context.Context) (*harnessReviewChanges, error) {
-	if self.checkout == nil || self.agent.commandsOver() {
+	if self.checkout == nil || self.agent.commandsOver(ctx) {
 		return nil, nil
 	}
 	base := self.baseTree()
