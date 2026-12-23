@@ -199,7 +199,10 @@ func TestCalendarListNamesALinkNotHere(t *testing.T) {
 	stand := newTestCalendarStand(t)
 	tools, links := stand.tools(nil)
 	for refused, want := range map[error]sidecar.CalendarErrorCode{
-		sidecar.ErrDeviceSealNoEntry: sidecar.CalendarCodeLinkNotHere, sidecar.ErrCalendarLinkNotFound: sidecar.CalendarCodeNoLink,
+		sidecar.ErrDeviceSealNoEntry:    sidecar.CalendarCodeLinkNotHere,
+		sidecar.ErrDeviceSealRefused:    sidecar.CalendarCodeLinkNotHere,
+		sidecar.ErrDeviceSealPlatform:   sidecar.CalendarCodeLinkNotHere,
+		sidecar.ErrCalendarLinkNotFound: sidecar.CalendarCodeNoLink,
 	} {
 		links.refused = refused
 		result, err := tools.List(context.Background(), stand.env(&testCalendarRun{}, false), testCalendarListArgs(stand, ""))
