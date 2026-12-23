@@ -7,8 +7,9 @@
 // daemon_git.go) and hands the session to EvsClient.ServeGit, which runs the system git-upload-pack or
 // git-receive-pack on the repo's bare repository behind the same hooks as the http and ssh fronts.
 //
-//	<repo>     id:<repo_id>, the id dashed or as 32 hex digits; a display name from the config repo, which waits on the
-//	           config repo's repo names and is refused meanwhile, naming the id form
+//	<repo>     id:<repo_id>, the id dashed or as 32 hex digits, or the display name the network's config gives a repo
+//	           (config_repo_names.go), as it is or percent-encoded as in a URL. A name two repos have is refused, the
+//	           message naming both ids: a name decides nothing, so git is never given one of them by a guess
 //	mount      the first use creates an implicit mount under <state>, with no working directory and no listener, and
 //	           replays the repo's followed refs, and the refs the store lists that it does not follow yet, before
 //	           the service starts, so a clone needs no prior mount and a fetch shows another device's new branch
@@ -32,6 +33,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,12 +49,12 @@ var ErrEvsGitRepoName = errors.New("evs: a git repo name that names no repo")
 // The id form of <repo>.
 const evsGitRepoIdPrefix = "id:"
 
-// The repo a git session's <repo> names: id:<repo_id>, dashed or as 32 hex digits. A display name is refused until
-// the config repo carries repos' names, the message naming the id form.
+// The repo a git session's <repo> names by its id: id:<repo_id>, dashed or as 32 hex digits. A display name is refused,
+// the message naming the id form: EvsGitRepoNamed resolves one.
 func EvsGitRepoOf(repo string) (Id, error) {
 	idText, found := strings.CutPrefix(repo, evsGitRepoIdPrefix)
 	if !found {
-		return Id{}, fmt.Errorf("%w: repos are named id:<repo_id> until the config repo carries their names", ErrEvsGitRepoName)
+		return Id{}, fmt.Errorf("%w: repos are named id:<repo_id>, or by the name the network's config gives one (ur evs name)", ErrEvsGitRepoName)
 	}
 	if repoId, err := ParseId(idText); err == nil {
 		return repoId, nil
@@ -62,6 +64,38 @@ func EvsGitRepoOf(repo string) (Id, error) {
 		return Id{}, fmt.Errorf("%w: id:<repo_id> takes a repo id", ErrEvsGitRepoName)
 	}
 	return Id(decoded), nil
+}
+
+// The repo a git session's <repo> names: EvsGitRepoOf's id form, or the one repo names gives that display name, names
+// being the config's names of the repos that stand. A repo named "id:..." is reached by its id alone.
+func EvsGitRepoNamed(repo string, names map[Id]string) (Id, error) {
+	if strings.HasPrefix(repo, evsGitRepoIdPrefix) {
+		return EvsGitRepoOf(repo)
+	}
+	spellings := []string{repo}
+	if decoded, err := url.PathUnescape(repo); err == nil && decoded != repo {
+		spellings = append(spellings, decoded)
+	}
+	for _, name := range spellings {
+		repoIds := []Id{}
+		for repoId, held := range names {
+			if held == name {
+				repoIds = append(repoIds, repoId)
+			}
+		}
+		if len(repoIds) == 1 {
+			return repoIds[0], nil
+		}
+		if 1 < len(repoIds) {
+			forms := []string{}
+			for _, repoId := range repoIds {
+				forms = append(forms, evsGitRepoIdPrefix+repoId.String())
+			}
+			slices.Sort(forms)
+			return Id{}, fmt.Errorf("%w: %d repos have this name, use one's id: %s", ErrEvsGitRepoName, len(forms), strings.Join(forms, ", "))
+		}
+	}
+	return EvsGitRepoOf(repo)
 }
 
 // The client's mount registry, nil in head mode or before a host builds one.
@@ -108,7 +142,11 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	if mounts == nil {
 		return refuseDaemonGit(session.Stream, "ur: this daemon runs no local git tier for the network")
 	}
-	repoId, err := EvsGitRepoOf(session.Repo)
+	names := map[Id]string{}
+	if session.Sidecar != nil {
+		names = session.Sidecar.StandingRepoNames()
+	}
+	repoId, err := EvsGitRepoNamed(session.Repo, names)
 	if err != nil {
 		return refuseDaemonGit(session.Stream, "ur: "+err.Error())
 	}
