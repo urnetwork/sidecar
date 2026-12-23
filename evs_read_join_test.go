@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"runtime"
 	"sync"
@@ -47,6 +48,17 @@ func evsTestJoinedCount[V any](join *WorkJoin[evsSharedKey, V]) int {
 		count += work.callerCount
 	}
 	return count
+}
+
+// The callers waiting for what kind of request answers.
+func (self *evsReadShares) testCallerCount(kind evsTestReadKind) int {
+	switch kind {
+	case evsTestReadsContent:
+		return evsTestJoinedCount(self.files)
+	case evsTestReadsPush:
+		return evsTestJoinedCount(self.pushes)
+	}
+	return evsTestJoinedCount(self.replies)
 }
 
 // Holds the first answer of kind, made already, until release is called or its request ends: entered closes once it
@@ -102,6 +114,100 @@ func newEvsTestSharedWorld(t *testing.T, content []byte) (*evsTestWorld, *evsTes
 	}
 	counts.take()
 	return world, reader, counts
+}
+
+// MANY-6: ten reads of one file at once make one request for its path and head, one for its content, which is opened
+// once, since the work's objects start empty and each opening asks for them, and one for its push's record. Each
+// caller's bytes are its own. With nothing shared, as before §53.4, they make ten of each.
+func TestEvsTenReadsAtOnceMakeOneDownload(t *testing.T) {
+	const callerCount = 10
+	content := evsTestContent("ten readers", 200*1024)
+	for _, shared := range []bool{false, true} {
+		world, reader, counts := newEvsTestSharedWorld(t, content)
+		want := map[evsTestReadKind]int{evsTestReadsPath: 1, evsTestReadsContent: 1, evsTestReadsPush: 1}
+		if shared {
+			shares := reader.shares()
+			counts.hold(func(kind evsTestReadKind, request *http.Request) {
+				evsTestAwait(t, fmt.Sprintf("%d callers of one %s read", callerCount, kind), func() bool {
+					return shares.testCallerCount(kind) == callerCount
+				})
+			})
+		} else {
+			reader.client.sharing = nil
+			want = map[evsTestReadKind]int{evsTestReadsPath: callerCount, evsTestReadsContent: callerCount, evsTestReadsPush: callerCount}
+		}
+		repo := reader.client.Repo(world.repoId)
+		answers := []chan *evsTestReadAnswer{}
+		for range callerCount {
+			answers = append(answers, evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md", Provenance: true}))
+		}
+		for _, answer := range answers {
+			read := <-answer
+			if read.err != nil || !bytes.Equal(read.content, content) || !read.info.Provenance.Tainted {
+				t.Fatalf("shared %t: %d bytes, %+v, %v", shared, len(read.content), read.info, read.err)
+			}
+			// what one caller does to its bytes reaches no other
+			clear(read.content)
+		}
+		evsTestRequireReads(t, fmt.Sprintf("ten reads, shared %t", shared), counts.take(), want)
+		if alarms := reader.alarms(); len(alarms) != 0 {
+			t.Errorf("shared %t: alarms %v", shared, alarms)
+		}
+	}
+}
+
+// MANY-5: a read whose answer evs made before this device's push is still on its way when the device reads again. The
+// later read does not join it and returns the push. Without a push between them it joins.
+func TestEvsAReadAfterAnOwnPushNeverJoinsAnEarlierOne(t *testing.T) {
+	first, second := evsTestContent("before the push", 100*1024), evsTestContent("the device's own push", 100*1024)
+	for _, pushed := range []bool{false, true} {
+		world, reader, counts := newEvsTestSharedWorld(t, first)
+		repo := reader.client.Repo(world.repoId)
+		entered, _, release := counts.holdFirst(t, evsTestReadsPath)
+		earlier := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"})
+		<-entered
+		if !pushed {
+			later := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"})
+			evsTestAwait(t, "the later read joining", func() bool { return evsTestJoinedCount(reader.shares().replies) == 2 })
+			release()
+			for _, answer := range []chan *evsTestReadAnswer{earlier, later} {
+				if read := <-answer; read.err != nil || !bytes.Equal(read.content, first) {
+					t.Fatalf("no push: %d bytes, %v", len(read.content), read.err)
+				}
+			}
+			evsTestRequireReads(t, "two reads with no push between them", counts.take(), map[evsTestReadKind]int{evsTestReadsPath: 1, evsTestReadsContent: 1})
+			continue
+		}
+		version := world.push(&evsTestChange{path: "docs/plan.md", content: second, segment: true})
+		reader.client.epochs.noteCommitted(world.repoId, world.refId, version)
+		content, info, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"})
+		if err != nil || !bytes.Equal(content, second) || info.HeadVersion != version {
+			t.Fatalf("after the push: %d bytes, %+v, %v", len(content), info, err)
+		}
+		release()
+		// the earlier one's reply is below what the device now holds its reads to, so it asks again too
+		if read := <-earlier; read.err != nil || !bytes.Equal(read.content, second) {
+			t.Fatalf("the earlier read: %d bytes, %v", len(read.content), read.err)
+		}
+	}
+}
+
+// §32.4: a read that asks for what evs holds from now on joins nothing begun before it, so it sees a push another
+// device made meanwhile.
+func TestEvsAFreshReadJoinsNothing(t *testing.T) {
+	first, second := evsTestContent("before", 100*1024), evsTestContent("another device's push", 100*1024)
+	world, reader, counts := newEvsTestSharedWorld(t, first)
+	repo := reader.client.Repo(world.repoId)
+	entered, _, release := counts.holdFirst(t, evsTestReadsPath)
+	earlier := evsTestBeginRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md"})
+	<-entered
+	world.push(&evsTestChange{path: "docs/plan.md", content: second, segment: true})
+	content, _, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "docs/plan.md", Fresh: true})
+	if err != nil || !bytes.Equal(content, second) {
+		t.Fatalf("a fresh read: %d bytes, %v", len(content), err)
+	}
+	release()
+	<-earlier
 }
 
 // MANY-4 at the read: two runs ask for one file at once and the receipt gate refuses one. The refused run is answered
@@ -407,5 +513,62 @@ func TestEvsKeptFilesStayWithinTheirBounds(t *testing.T) {
 	before := reader.shares().kept.heldByteCount()
 	if read("large.bin") != 1 || read("large.bin") != 1 || reader.shares().kept.heldByteCount() != before {
 		t.Error("a file past the bound was kept")
+	}
+}
+
+// Many callers of a few files, with pushes, cancellation and drops of what is kept between them: each answer is a
+// version the ref held, never below the device's own last push before the read began.
+func TestEvsSharedReadsUnderChurn(t *testing.T) {
+	world, reader, _ := newEvsTestSharedWorld(t, []byte("0"))
+	repo := reader.client.Repo(world.repoId)
+	var stateLock sync.Mutex
+	committed := 0
+	callers := sync.WaitGroup{}
+	callers.Add(1)
+	go func() {
+		defer callers.Done()
+		for i := 1; i <= 20; i += 1 {
+			version := world.pushTainted(t, &evsTestChange{path: "docs/plan.md", content: []byte(fmt.Sprint(i)), segment: true})
+			reader.client.epochs.noteCommitted(world.repoId, world.refId, version)
+			stateLock.Lock()
+			committed = i
+			stateLock.Unlock()
+		}
+	}()
+	for caller := range 8 {
+		callers.Add(1)
+		go func() {
+			defer callers.Done()
+			for i := range 25 {
+				stateLock.Lock()
+				floor := committed
+				stateLock.Unlock()
+				ctx, cancel := context.WithCancel(t.Context())
+				if (caller+i)%7 == 0 {
+					go cancel()
+				}
+				content, _, err := evsTestSharedRead(ctx, repo, &EvsReadArgs{Path: "docs/plan.md", Provenance: i%2 == 0})
+				cancel()
+				if (caller+i)%11 == 0 {
+					reader.shares().kept.drop()
+				}
+				if err != nil {
+					if !errors.Is(err, context.Canceled) {
+						t.Errorf("caller %d: %v", caller, err)
+					}
+					continue
+				}
+				got := 0
+				if _, err := fmt.Sscan(string(content), &got); err != nil || got < floor {
+					t.Errorf("caller %d read %q after the device's push %d", caller, content, floor)
+				}
+			}
+		}()
+	}
+	callers.Wait()
+	for _, count := range []int{evsTestJoinedCount(reader.shares().replies), evsTestJoinedCount(reader.shares().files), evsTestJoinedCount(reader.shares().pushes)} {
+		if count != 0 {
+			t.Errorf("%d callers left in flight", count)
+		}
 	}
 }

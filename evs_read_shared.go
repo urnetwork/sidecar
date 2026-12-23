@@ -4,6 +4,10 @@
 // R-MANY-2, R-MANY-3): identical work in flight is joined (WorkJoin), and a verified file and a push's sealed metadata
 // are kept in memory after it.
 //
+//	head     a request for a ref's head and paths that is not fresh is joined by an identical one: the same pin, paths
+//	         and held drops, and the same version this device's own pushes hold reads to (evsClientEpochs.ownFloor), so
+//	         a read begun before an own push is never joined after it. Nothing of it is kept: every call still reads a
+//	         head. A fresh request is never joined, since it asks for what evs holds from that moment on
 //	file     a version's content, by repo, ref, path, version, commit and its entry's bytes. A caller comes here only
 //	         with the version the head it just verified names, so a version no head names is never served. A version
 //	         with a slot is read alone: an ERASE destroys a slot's key and moves no ref head, so nothing a caller has
@@ -29,6 +33,8 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"sync"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -64,6 +70,13 @@ type evsSharedObjects struct {
 	byteCount int64
 }
 
+// A request's reply, which no caller changes. objects is nil where they are past the bound, and each caller then asks
+// alone.
+type evsSharedReply struct {
+	reply   *evsReadReply
+	objects *evsSharedObjects
+}
+
 // A version's checked content, with its sealed ranges where the callers keep them on disk.
 type evsSharedFile struct {
 	content []byte
@@ -75,9 +88,10 @@ type evsSharedFile struct {
 type evsReadShares struct {
 	client *EvsClient
 	// the checked contents and sealed metadata, by name
-	kept   *searchDecodedCache
-	files  *WorkJoin[evsSharedKey, *evsSharedFile]
-	pushes *WorkJoin[evsSharedKey, []byte]
+	kept    *searchDecodedCache
+	replies *WorkJoin[evsSharedKey, *evsSharedReply]
+	files   *WorkJoin[evsSharedKey, *evsSharedFile]
+	pushes  *WorkJoin[evsSharedKey, []byte]
 
 	stateLock sync.Mutex
 	closed    bool
@@ -88,10 +102,11 @@ type evsReadShares struct {
 // A client's shared reads, nothing in flight or kept.
 func newEvsReadShares(client *EvsClient) *evsReadShares {
 	return &evsReadShares{
-		client: client,
-		kept:   newSearchDecodedCache(client.settings.ReadShareByteCount),
-		files:  NewWorkJoin[evsSharedKey, *evsSharedFile](),
-		pushes: NewWorkJoin[evsSharedKey, []byte](),
+		client:  client,
+		kept:    newSearchDecodedCache(client.settings.ReadShareByteCount),
+		replies: NewWorkJoin[evsSharedKey, *evsSharedReply](),
+		files:   NewWorkJoin[evsSharedKey, *evsSharedFile](),
+		pushes:  NewWorkJoin[evsSharedKey, []byte](),
 	}
 }
 
@@ -178,6 +193,40 @@ func evsShareWork[V any](ctx context.Context, shares *evsReadShares, join *WorkJ
 		return value.(V), nil
 	})
 	return value, err
+}
+
+// evsReadSharing's.
+func (self *evsReadShares) reply(ctx context.Context, repo *EvsRepo, refId Id, request *protocol.EvsReadRequest, ownFloor uint64, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
+	client := self.client
+	requestBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	key := self.key(ctx, self.name("head", repo.repoId, refId, fmt.Sprintf("%d/%x", ownFloor, sha256.Sum256(requestBytes))))
+	// the work may outlive the caller that began it, which goes on to change its request
+	asked := proto.Clone(request).(*protocol.EvsReadRequest)
+	shared, _, err := self.replies.Do(ctx, key, func(ctx context.Context) (*evsSharedReply, error) {
+		reply, objects, err := client.postReadWithin(ctx, repo.repoId, asked, nil)
+		if err != nil {
+			return nil, err
+		}
+		defer objects.close()
+		shared := &evsSharedReply{reply: reply}
+		if shared.objects, err = evsShareObjects(objects, client.settings.ReadShareValueByteCount); err != nil {
+			return nil, err
+		}
+		return shared, nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	if shared.objects == nil {
+		return client.postReadWithin(ctx, repo.repoId, request, budget)
+	}
+	reply := *shared.reply
+	objects := newEvsReadObjectsWithin(client, budget)
+	shared.objects.addTo(objects)
+	return &reply, objects, nil
 }
 
 // evsReadSharing's.

@@ -215,6 +215,10 @@ var evsProvenanceRead evsProvenanceReadFunction
 // What one client's reads do once and share (evs_read_shared.go; DESIGN-THIRD-PASS §53.4). Every method answers a caller
 // that has passed its own gates, and holds what it answers to none of them.
 type evsReadSharing interface {
+	// A request's reply that is not fresh, joined by an identical one whose caller's own pushes hold it to the same
+	// ownFloor. The reply is the caller's to change, and what its parts point at is not. Its objects are in budget, nil
+	// for one of their own.
+	reply(ctx context.Context, repo *EvsRepo, refId Id, request *protocol.EvsReadRequest, ownFloor uint64, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error)
 	// The checked content of the version verified answers, whose fields and file id the caller opened, and its oid;
 	// false for one that is read alone. The caller closes the content.
 	content(ctx context.Context, repo *EvsRepo, result *evsReadResult, verified *EvsVerifiedPath, fields *protocol.EvsSealedFields, fileId Id) (*Blob, EvsGitOid, bool, error)
@@ -678,7 +682,12 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	epochs := self.client.epochs
 	committed := epochs.committedVersion(self.repoId, refId)
-	reply, objects, err := self.client.postReadWithin(ctx, self.repoId, request, budget)
+	reply, objects, err := func() (*evsReadReply, *evsReadObjects, error) {
+		if sharing := self.client.sharing; sharing != nil && !request.Fresh {
+			return sharing.reply(ctx, self, refId, request, epochs.ownFloor(self.repoId, refId), budget)
+		}
+		return self.client.postReadWithin(ctx, self.repoId, request, budget)
+	}()
 	if err != nil {
 		return nil, nil, err
 	}
