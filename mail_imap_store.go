@@ -531,23 +531,33 @@ func (self *MailImapStore) readsTogether() bool {
 	return ok
 }
 
-// Body for each of messages, those of the mailbox itself in as few reads as its store takes.
-func (self *MailImapStore) bodies(ctx context.Context, messages []*MailImapMessage) ([]*Blob, []error) {
+// Bodies read together, those of the mailbox itself in as few reads as its store takes, one call after another.
+type mailImapTogether struct {
+	store    *MailImapStore
+	together mailTogether
+}
+
+// A reader of bodies together, which the caller closes: for a store that readsTogether.
+func (self *MailImapStore) together() *mailImapTogether {
+	return &mailImapTogether{store: self, together: self.mailbox.(mailStoreTogether).together()}
+}
+
+// Body for each of messages.
+func (self *mailImapTogether) bodies(ctx context.Context, messages []*MailImapMessage) ([]*Blob, []error) {
+	store := self.store
 	raws, errs := make([]*Blob, len(messages)), make([]error, len(messages))
-	if together, ok := self.mailbox.(mailStoreTogether); ok && 1 < len(messages) {
-		indexes, paths := []int{}, []string{}
-		for index, message := range messages {
-			if tombstoned, err := self.uids.Tombstoned(message.Key); err == nil && !tombstoned && message.Key.RepoId == self.mailboxId {
-				indexes, paths = append(indexes, index), append(paths, MailMessagePath(message.Key.Month, message.Key.Id))
-			}
+	indexes, paths := []int{}, []string{}
+	for index, message := range messages {
+		if tombstoned, err := store.uids.Tombstoned(message.Key); err == nil && !tombstoned && message.Key.RepoId == store.mailboxId {
+			indexes, paths = append(indexes, index), append(paths, MailMessagePath(message.Key.Month, message.Key.Id))
 		}
-		for at, raw := range together.readTogether(ctx, paths, int64(self.settings.BodyMaxByteCount)) {
-			raws[indexes[at]] = raw
-		}
+	}
+	for at, raw := range self.together.read(ctx, paths, int64(store.settings.BodyMaxByteCount)) {
+		raws[indexes[at]] = raw
 	}
 	for index, message := range messages {
 		if raws[index] == nil {
-			raws[index], errs[index] = self.Body(ctx, message)
+			raws[index], errs[index] = store.Body(ctx, message)
 		}
 	}
 	return raws, errs

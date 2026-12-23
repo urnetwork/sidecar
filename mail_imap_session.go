@@ -700,6 +700,9 @@ type mailImapBodies struct {
 	pending      []*mailImapBodyRead
 	pendingCount int
 	pendingBytes int64
+	// what reads the small ones, from the first such read on, and the last such read begun, which the next one follows
+	together *mailImapTogether
+	last     *mailImapBodyRead
 }
 
 // One read, and what it leaves for each of its messages not taken yet.
@@ -718,7 +721,7 @@ func newMailImapBodies(server *MailImapServer, store *MailImapStore, messages []
 // The body of the message at index, which the caller closes: index rises by one at each call.
 func (self *mailImapBodies) Take(index int) (*Blob, error) {
 	for next := index + self.pendingCount; next < len(self.messages); next = index + self.pendingCount {
-		messages, byteCount := self.together(next)
+		messages, byteCount := self.next(next)
 		if index < next && (self.server.settings.FetchAheadCount <= len(self.pending) || self.server.settings.FetchAheadByteCount-self.pendingBytes < byteCount) {
 			break
 		}
@@ -738,7 +741,7 @@ func (self *mailImapBodies) Take(index int) (*Blob, error) {
 
 // The messages from index on that one read takes, and their bytes: the first, and where it is small the small ones
 // right after it.
-func (self *mailImapBodies) together(index int) ([]*MailImapMessage, int64) {
+func (self *mailImapBodies) next(index int) ([]*MailImapMessage, int64) {
 	settings := self.server.settings
 	count, byteCount := 1, mailImapBodyByteCount(self.messages[index])
 	if byteCount <= settings.FetchTogetherByteCount && self.store.readsTogether() {
@@ -762,11 +765,26 @@ func (self *mailImapBodies) begin(messages []*MailImapMessage, byteCount int64) 
 	self.pending = append(self.pending, read)
 	self.pendingCount += len(messages)
 	self.pendingBytes += byteCount
+	var before *mailImapBodyRead
+	if 1 < len(messages) {
+		if self.together == nil {
+			self.together = self.store.together()
+		}
+		before, self.last = self.last, read
+	}
 	self.reads.Go(func() {
 		defer close(read.done)
+		if before != nil {
+			<-before.done
+		}
 		ctx, done := self.server.commandContextOf(self.ctx)
 		defer done()
-		read.raws, read.errs = self.store.bodies(ctx, messages)
+		if len(messages) == 1 {
+			raw, err := self.store.Body(ctx, messages[0])
+			read.raws, read.errs = []*Blob{raw}, []error{err}
+			return
+		}
+		read.raws, read.errs = self.together.bodies(ctx, messages)
 	})
 }
 
@@ -782,6 +800,9 @@ func (self *mailImapBodies) Close() {
 		}
 	}
 	self.pending, self.pendingCount, self.pendingBytes = nil, 0, 0
+	if self.together != nil {
+		self.together.together.close()
+	}
 }
 
 // One message's FETCH response: its bytes, where the items ask for them, read from raw at offsets, never held whole

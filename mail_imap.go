@@ -71,7 +71,7 @@ type MailImapServerSettings struct {
 	FetchAheadCount     int
 	FetchAheadByteCount int64
 	// The most messages one read takes together, and the most bytes of a message that is read with others: 32 and 8 KiB,
-	// which one evs request fetches with their keys.
+	// which an evs read of several takes (evs_read_together.go).
 	FetchTogetherCount     int
 	FetchTogetherByteCount int64
 }
