@@ -305,7 +305,8 @@ func TestRedactionShareWaitsForItsKey(t *testing.T) {
 }
 
 // What a device takes is a decision in this build's own words from one of the person's devices: a label that could carry
-// text is refused, with what follows it, and another reader of the vault holds the header alone, with no alarm.
+// text is refused, and another reader of the vault holds the header alone. An agent's word is refused by every reader,
+// header and all.
 func TestRedactionShareRefusesOtherWords(t *testing.T) {
 	world := newTestRecordWorld(t)
 	laptop, desktop := world.shareDevice(1, nil), world.shareDevice(2, nil)
@@ -339,7 +340,7 @@ func TestRedactionShareRefusesOtherWords(t *testing.T) {
 	}
 	agents := draft(func(row *protocol.RedactionBody) {})
 	agents.Source = sidecar.RecordSourceAgent
-	refused[testRecordAppend(t, laptop.record, agents).EntryId] = "an agent's word"
+	agentsId := testRecordAppend(t, laptop.record, agents).EntryId
 	if err := laptop.record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -352,6 +353,9 @@ func TestRedactionShareRefusesOtherWords(t *testing.T) {
 	desktop.entry(sidecar.RedactionStateRedact)
 	decisions := 0
 	for _, entry := range world.newReader(nil, nil).sync(t, world) {
+		if entry.EntryId == agentsId {
+			t.Error("an auditor takes the header of an agent's word")
+		}
 		if entry.Kind() == sidecar.RecordKindRedaction {
 			if refused[entry.EntryId] == "" {
 				decisions += 1
