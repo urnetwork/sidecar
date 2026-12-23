@@ -456,7 +456,8 @@ verify      per entry, in stream order, on every reader:
   4 chain   per writer, across every stream of the log once this sync has read them all, since two ingesters can
             split one writer's entries: seq is the pinned head's + 1 and prev_sha256 its leaf, then pin (I-16); a
             leaf already held is a copy, shown once with every copy's location kept (section 5.4); a seq at or below
-            the head with another leaf is a fork: keep both, alarm (§16.8), showing a fork's later branch as forked;
+            the head with another leaf is a fork, and so is an entry its successor, read before it, does not name:
+            keep both, alarm (§16.8), showing a fork's later branch as forked;
             a higher seq is a gap, kept and alarmed at once from a writer with no deposit ref on this log, whose
             stream lands in seq order, and from a writer that deposits held open and alarmed only past
             ChainGapTimeout (1 h), since one ingester's push can land before another's; an entry whose own
