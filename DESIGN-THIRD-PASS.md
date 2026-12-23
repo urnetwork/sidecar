@@ -8,7 +8,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 **Entry 4 is new and not folded.** §55 is reserved for it in DESIGN-COMPUTE.md. Its core is being built beside it on the recommended answers, and its open questions are in 55.13. How a result that someone sends in is checked (55.8) is a proposal too.
 
-**Entry 5 is new and not folded.** It reverses Q-GW-4: a person may connect their own provider API keys (owner decision 1136). §56 is reserved for it in DESIGN-COMPUTE.md, and §55 for entry 4. Its core is built beside it, on the recommended answers to its questions, and nothing shows it to a person until the lead has read the storage, the address rule, the router's part and the disclosures.
+**Entry 5 is new and not folded.** It reverses Q-GW-4: a person may connect their own provider API keys (owner decision 1136). §56 is reserved for it in DESIGN-COMPUTE.md, and §55 for entry 4. Its core is built beside it, on the answers to its questions, and nothing shows it to a person until it has been reviewed.
 
 **Where a number went.** §52.1 to §52.9 and §53.1 to §53.11 kept their numbers in DESIGN-COMPUTE.md, so a code comment that names this file and a section, such as "DESIGN-THIRD-PASS §53.4", means DESIGN-COMPUTE.md's section of that number. Two numbers moved: the orders of work (once 52.10 and 53.12) are done or are in the lists of what waits, and the wait first numbered K-141 is K-143, since DESIGN-MCP.md on the main branch had already taken K-141 and K-142. Two owner statements moved as well, since entry 3's were published first: CO-187 (long sessions) was CO-184, and CO-188 (the standing answer) was CO-185, so a commit from before 2026-12-23's merge may name them by the old number.
 
@@ -827,7 +827,9 @@ Owner decision 1136, 2026-12-23. Asked: "For tuning in the app, may people conne
 
 The choice was explained to the owner as: "People could also run their everyday agents on their own keys. This reverses the earlier rule completely, and those runs would no longer go through your compute balance, so you'd earn nothing on them."
 
-**What the owner wasn't asked,** and is this design's reading or proposal: that Google, xAI, OpenRouter and an address of the person's own count too (the question's list was "for example"), that another harness may use a key through the gateway (Q-OWN-5), and everything about limits, Teams and enclaves.
+Asked the same day whether other agent programs, such as Claude Code or Codex, may use a person's own key through the app, as they may use a ChatGPT or Grok plan, the owner chose **"Yes, off at first"**. It is part of decision 1136 (Q-OWN-5).
+
+**What the owner wasn't asked,** and is this design's reading or proposal: that Google, xAI, OpenRouter and an address of the person's own count too (the question's list was "for example"), and everything about limits, Teams and enclaves. That a program's switch needs a limit on the key is this design's rule, not the owner's words.
 
 **Status.** Not folded. This is the design. What of it is in the core, and what only waits for a screen, is in `plan/OWN-KEYS.md` of the workspace that builds it, and moves here at the fold.
 
@@ -835,7 +837,7 @@ The choice was explained to the owner as: "People could also run their everyday 
 
 A person types a key from Anthropic, OpenAI, Google, xAI or OpenRouter, or from any OpenAI-compatible service at an address they enter. The models they choose from it then work in sidecar's Harness, in tuning runs, and, if they turn it on, in other harnesses through the gateway. The provider bills them. URnetwork's servers see neither the key nor the calls, and nothing is charged to the compute balance.
 
-It works like a plan (§30) wherever nothing speaks against it: one screen, one kind of record, the same sealing to the person's own devices, the same choice of exit, the same rules for programs and for other harnesses. Five things differ:
+It works like a plan (§30) wherever nothing speaks against it: one screen, the same sealing to the person's own devices, the same choice of exit, the same rules for programs and for other harnesses. Five things differ:
 
 | | A plan | A key |
 |---|---|---|
@@ -874,18 +876,20 @@ Read in the providers' own pages on 2026-12-23 (sources below).
 
 | Provider | Slug | Calls | The free check, and the list | What its list leaves out |
 |---|---|---|---|---|
-| Anthropic | `anthropickey` | Messages, `POST https://api.anthropic.com/v1/messages`, `x-api-key`, `anthropic-version: 2026-10-21` | `GET /v1/models` | prices |
+| Anthropic | `anthropickey` | Messages, `POST https://api.anthropic.com/v1/messages`, bearer, `anthropic-version: 2026-10-21` | `GET /v1/models` | prices |
 | OpenAI | `openaikey` | Responses, `POST https://api.openai.com/v1/responses`, bearer, `store` false | `GET /v1/models` | everything but the id: window, efforts and prices |
 | Google | `geminikey` | Chat Completions, `POST https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`, bearer | `GET /v1beta/models`, `x-goog-api-key` | prices, and which efforts |
 | xAI | `xaikey` | Responses, `POST https://api.grok.com/v1/responses`, bearer, `store` false | `GET /v1/models` | nothing we need |
 | OpenRouter | `openrouterkey` | Chat Completions, `POST https://openrouter.ai/api/v1/chat/completions`, bearer | the key at `GET /api/v1/key`, the list at `GET /api/v1/models`, which answers without a key | which efforts |
 | An address | the person's label and `key`, such as `workkey` | Chat Completions, `POST <address>/chat/completions`, bearer | `GET <address>/models` | everything but the id |
 
-- **Definitions ship in the core,** as a plan's come in the policy: hosts, paths, header, error codes and disclosure id. A key works in a build that holds no compute policy. A policy the device has verified may turn a provider off or carry a newer disclosure, and never adds a host.
+- **Definitions ship in the core,** as a plan's come in the policy: hosts, paths, header, error codes and disclosure id. A key works in a build that holds no compute policy (Q-OWN-3). A policy the device has verified may turn a provider off or carry a newer disclosure, and never adds a host. **What a policy took away stays away.** The device remembers it with the newest policy it verified, past that policy's own end, so blocking our policy turns nothing back on. A device that knows it has verified a policy and can't read it uses no key.
 - **What a list leaves out** comes from a table shipped with the release, with the page and the day each figure was read. A model in neither has "price unknown" and a window of 32,768 tokens marked "assumed", and the person can enter both.
 - **xAI's host.** Its reference now gives `api.grok.com`. Older pages, and §30.3, give `api.x.ai`. The release check (§18) settles it with a real key of ours before this ships, and only one of the two is ever in the definition.
 - **Google's own API** isn't used at first. The compatible one is in beta, but it is the form we already read, and it carries the thought signature that Gemini 3 and later refuse to go on without.
 - **OpenRouter** passes the call to a host it picks. Every request carries `provider.data_collection: "deny"`, which keeps it off hosts that may train on what they get. The model never changes. Its lists of replacement models (`models`, `openrouter/auto`) are never sent. The host that answered is in the record.
+- **Anthropic's key** goes as `Authorization: Bearer`, which its overview now gives first, with `x-api-key` as the older form. A key that belongs to the whole organization needs its workspace named (`anthropic-workspace-id`), so connecting asks for it when Anthropic says so.
+- **A key in the wrong field.** Anthropic's and OpenRouter's keys say whose they are by how they begin (`sk-ant-`, `sk-or-`). One pasted in another provider's field, or beside an address, is refused before it is sent, since sending it would show one company the key of another. The other providers' pages don't promise a beginning, so theirs isn't checked.
 - **No provider's hosted tools** (search, code, files) are ever asked for, as with plans.
 
 #### 56.3 An address of the person's own
@@ -898,40 +902,60 @@ For a company's internal service, another aggregator, or a server they rent. It 
 | A DNS name with a dot, never an IP address in any spelling (`127.1`, `0x7f.1`, `[::1]`) | an address can't hold a certificate people know, and most mean the local network |
 | Never `localhost`, or a name under `.local`, `.internal`, `.lan`, `.home`, `.home.arpa`, `.corp`, `.intranet`, `.private`, `.test`, `.example`, `.invalid`, `.onion` or `.alt` | names of the local network, or of nobody |
 | Never a name under the network's own domains, `ur.io`, `ur.network` or `bringyour.com` | a prompt must not reach URnetwork's servers or go round the network's own access rules |
-| Never a listed provider's host | its own row has the right form and the right disclosure |
+| Never a listed provider's host, or a name under it | its own row has the right form and the right disclosure |
 | Port 443, or a port from 1024 that a public exit passes | §22.4's rule, less 80 |
-| **At each connection:** the name is looked up through the exit of the call, every address in the answer must be public, one private address refuses the whole answer, and the call dials an address that was checked | a name can be public today and `192.168.1.1` tomorrow |
-| No redirect is followed, no proxy setting of the device is used, and the certificate is checked against the device's public roots | the key goes to one place |
+| **At each connection:** the name is looked up through the exit of the call, every address in the answer must be public, one private address refuses the whole answer, and the call dials an address that was checked. The list of what is public is the egress's one list (§22.4), without its exceptions | a name can be public today and `192.168.1.1` tomorrow |
+| **Hidden spellings count as what they hide:** carrier-grade NAT (`100.64.0.0/10`), link-local (`169.254.0.0/16`, where clouds keep their metadata), `192.0.0.0/24`, multicast, the unspecified address, IPv4 inside IPv6 (mapped or compatible). Every NAT64 (`64:ff9b::/96` and the local prefix), 6to4 and Teredo address is refused, whatever is inside it | an IPv6 answer can lead to the router |
+| No redirect is followed, no proxy setting of the device is used, and the certificate is checked against the platform's own public roots, over TLS 1.2 or later, and never one that a person or a company added to the device | the key goes to one place, and nobody in between reads it |
 | The key belongs to that address. A new address needs the key typed again | nobody can point a stored key elsewhere |
 
 **What the person is told,** before the key's field appears: "Whoever runs {host} can read everything your agents send there: your prompts, files and what tools return. URnetwork can't check who that is, or what they keep. Your key goes only to this address."
+
+**Added certificate authorities.** Android keeps its own authorities apart from added ones, so there only its own count. On the other systems the core sees one list, and can't tell. There the address's disclosure says so: "If this device trusts a certificate your company or a program added, whoever runs that can read these calls too." The listed providers' disclosures say the same, for the same reason.
 
 A model on the person's own network, such as a server at home, is refused by these rules. It is a good thing to want, and needs its own design: the person's own machine is a better place than any company's, and has another disclosure (Q-OWN-7).
 
 #### 56.4 The key
 
 ```text
-enter      in the app's or ur.io's own field, or `ur provider-key add <provider>`, which reads it from /dev/tty with
+enter      in the app's or ur.io's own field, or `ur provider-key add <provider>`, which reads it from the terminal with
            the echo off. Never an argument, an environment variable, stdin that is not a terminal, a file, a chat
-           message or a tool's input. White space around it is removed; a line break, a quote or a space in it is refused
+           message or a tool's input. A terminal alone proves nothing, since an agent can have one: the daemon holds the
+           caller to the check `ur unlock` has, and refuses one under an agent program with the same sentence. White
+           space around the key is removed. A line break, a quote or a space in it is refused, and so is one of fewer
+           than 8 characters
 disclosure the provider's full text first, and the person's yes (56.9), as for a plan
 check      the free call of 56.2, by the exit its calls will use. Refused: nothing is saved. Unreachable: the person may
            save it unchecked, and it says so until a check passes. A list that answers without looking at the key, as some
            addresses do, is told apart by asking once without it: "This address answers without a key, so we couldn't
            check yours"
-save       one record per provider or address, a Connection of kind `key`, in an owner-bound secret repo of the person's,
-           the key sealed to each of their consented devices (§25.6, §30.6). Eight addresses at most
+save       one owner-bound secret repo of the person's per provider or address, the key sealed to each of their consented
+           devices (§25.6, §30.6). Eight addresses at most. An address with no list is saved unchecked, and its models
+           are typed by hand
 use        opened for one call, held by the daemon's secret matcher while open, and cleared after
 replace    a new key for the same provider or address, checked first. The old one is overwritten in the same write
-remove     one press removes it from every device: the record is marked removed, its sealed copies are deleted, and the
-           repo goes once every device has seen it. The app then says what it can't do: "Removed from your devices. It
+remove     one press removes it from every device: the record is marked removed and its sealed copies go in the same write,
+           then the repo is deleted. The app then says what it can't do: "Removed from your devices. It
            still works until you delete it at Anthropic", with a link to the provider's page for keys
 ```
 
+**What is kept** is a record of its own, not a `Connection`: three small files, none with a history, because each has another kind of writer.
+
+| File | Holds | Written by |
+|---|---|---|
+| `provider-key.json` | the sealed key, and whether it is active, refused or removed | any of the person's devices, as it seals a copy for another |
+| `provider-key-source.json` | the provider, or the address and its name; and a digest that ties them to this key | the device a key is typed on, only then |
+| `provider-key-choices.json` | the limit and the chosen models | the device the person changes them on, only then |
+
+evs proves to each reader which device signed the push that wrote a file. So the last two say on which device the person acted, which one file, or a `Connection`, could not. The digest is of the key and 32 random bytes sealed with it, so nobody can test a guess.
+
+- **What a removed device wrote** falls under owner decision 1135. A key or an address typed on it never counts: the key has to be typed again. Its limit and its models count at their strictest, so no higher limit than the $20 a new key starts with, no model beyond the ones ticked for everybody, and none of its prices, until the person answers. An unattended run waits for that answer.
 - **We can't end a key at its provider.** Ending one takes an administrator's key, which we won't ask for. This is the largest difference from a plan, so the last line of the removal says it.
 - **A lost or removed device** may still hold an opened copy. Removing a device from the network stops new copies and removes its seal, and every key it held then reads "A device you removed had this key. Make a new one at Anthropic, and replace it here", until it is replaced or the person says it is fine.
 - **A device that has no copy yet** says "Waiting for another of your devices", as for a plan. It never asks for the key again.
-- **An agents' enclave** gets a copy only where the person turns it on for that enclave, off at first, with Cathedral's warning (§30.12). A network's indexer enclave, a tagged sidecar and another member's device never do.
+- **An agents' enclave** gets a copy only where the person turns it on for that enclave, off at first, with Cathedral's warning (§30.12). Until that switch is built, no enclave gets one, and one that asks is refused by the devices that hold it. A network's indexer enclave, a tagged sidecar and another member's device never do.
+- **Two for one provider,** as when two devices connect it at once: every device takes the same one (the later typed), and one press removes both.
+- **A provider's own words may repeat the key.** OpenAI's answer to a wrong key shows its beginning and end. So before an error of a provider is logged, kept or shown, every word is taken out that shares six characters in a row with the key, begins or ends as it does, or was shortened with stars or dots. Of an error only its message and its code are read. The rest is dropped, because OpenRouter's quotes the prompt.
 - **In a chat by mistake.** A key pasted to an agent is caught as any token is (§37.7). The answer never offers to connect it, because that would make a chat message a way in.
 
 #### 56.5 Its models, and their names
@@ -957,7 +981,7 @@ workkey-qwen3-8-27b                   models.example sees it · On your "work" k
 - **The limit is one amount a calendar month (UTC)** for each key. Connecting asks for it, with $20 filled in, and "No limit" is a choice the person has to make.
 - **Before a call** the device holds its worst case: the request's bytes as input tokens, at the dearest input price, and the output it asks for. If that doesn't fit, the call isn't sent. **After it**, the provider's reported cost where it gives one (OpenRouter), else its token counts at the price. A call that ends with no counts settles at its worst case and is shown as "not reported".
 - **A model with an unknown price can't be held to a limit.** With a limit set, it is refused until the person enters its price. With no limit it runs, and only its tokens are counted.
-- **Several devices.** Each counts its own calls durably, and shares its total with the person's others through the key's record, at least each minute while it spends. Devices that work at the same moment can pass the limit by what they spend in between, and the screen says so beside the field: "Set a limit at {provider} too. That one is exact."
+- **Several devices.** Each counts its own calls durably, and shares its total with the person's others in a small file of its own beside the key, about once a minute while it spends and rolled up by month. It is never in the key's record: a write a minute would rewrite the sealed key each time. Devices that work at the same moment can pass the limit by what they spend in between, and the screen says so beside the field: "Set a limit at {provider} too. That one is exact."
 - **The run's own cap** (§7.4) counts a key's calls, since the person set it in money. The agent, device and network budgets of the compute balance don't.
 - **What was used** is under the key: this month, all time, by model, in tokens and "about $x". It is read from the person's own record. It is never in the compute balance's spend, never on a statement and never sent to URnetwork.
 
@@ -966,7 +990,8 @@ workkey-qwen3-8-27b                   models.example sees it · On your "work" k
 | What happened | How it is told | What the agent does |
 |---|---|---|
 | The person's limit is reached | `key_limit`, reason `limit`, the month's end | stops and asks: raise the limit and go on, a local model, or a paid model with its price |
-| The provider's own limit or an empty account (402; 429 with a spending code; Anthropic's 400 for a limit set in its console) | `key_limit`, reason `provider`, the time if it gave one | the same, but "raise it at {provider}" |
+| The provider's own limit or an empty account (402, or 429 with a spending code) | `key_limit`, reason `provider`, the time if it gave one | the same, but "raise it at {provider}" |
+| Anthropic's 400 for a limit the person set in its console, which has no code of its own | `request_refused`, with Anthropic's own words | stops and shows them |
 | The key is wrong, expired or deleted (401, or a 400 that says so) | the free check is asked once. If it fails too, `key_refused`, and the key stops on every device | stops and asks: replace the key and go on, a local model, or a paid model with its price |
 | Too many requests (429 with a short wait) | nothing to the person | waits as long as the provider says, up to a minute, and tries the same call again |
 | The model isn't open to this key (403, 404) | `model_unavailable`, naming it | asks for another model |
@@ -999,6 +1024,7 @@ Could be exposed
 - Anyone who can use one of your devices unlocked can spend from your key, and so can an agent you run on it.
 - Removing the key here doesn't end it. Only you can, in Anthropic's console.
 - Anthropic sees the address your calls leave from, which you choose: this device's unless you change it.
+- If this device trusts a certificate your company or a program added, whoever runs that can read these calls too.
 - If you use ur.io, the key is kept in that browser too, encrypted.
 
 Private
@@ -1006,7 +1032,7 @@ Private
 - Your key is encrypted to your own devices. No other member of your network can open it.
 ```
 
-The others are the same but for the company's name and the first item's last sentence:
+The certificate's line is left out on Android, where only the system's own authorities count. The others are the same but for the company's name and the first item's last sentence:
 
 | Id | That sentence |
 |---|---|
@@ -1024,7 +1050,7 @@ The others are the same but for the company's name and the first item's last sen
 #### 56.10 Programs, other harnesses, tuning
 
 - **A program or schedule** uses a key only where the person picked that model for that program, as for a plan. An imported one that names a key's model asks. The schedule's card adds: "Nobody is watching these runs. They spend from your Anthropic key." **An unattended run needs a limit on the key and a known price,** which is stricter than a plan, because this costs money.
-- **Other harnesses, through the gateway:** off at first, one switch for each key, harness and computer, as for a plan. The words are different, because no provider forbids it: "Claude Code on this computer can then spend from your Anthropic key, up to its limit. URnetwork keeps a full, encrypted copy of these calls in your own vault." Two things speak for care, and neither for refusing: the harness spends money without showing it, so the switch needs a limit on the key; and any program running as the person on that computer can use the harness's token, so the limit is what bounds the loss. A harness that has its own setting for a key can keep using that, and then sidecar sees none of it.
+- **Other harnesses, through the gateway** (the owner: "Yes, off at first"): one switch for each key, harness and computer, as for a plan. The words are different, because no provider forbids it: "Claude Code on this computer can then spend from your Anthropic key, up to its limit. URnetwork keeps a full, encrypted copy of these calls in your own vault." Two things speak for care, and neither for refusing: the harness spends money without showing it, so the switch needs a limit on the key; and any program running as the person on that computer can use the harness's token, so the limit is what bounds the loss. A harness that has its own setting for a key can keep using that, and then sidecar sees none of it.
 - **Tuning** (§55) uses a key's models as catalog rows, with their prices and limit. The tuning's own spending cap and the key's limit both hold, and the lower one wins.
 
 #### 56.11 Each surface
@@ -1056,6 +1082,7 @@ The others are the same but for the company's name and the first item's last sen
 | Option | For | Against | Verdict |
 |---|---|---|---|
 | Tuning runs only | the smallest change | the owner chose agents too | rejected (CO-190) |
+| A `Connection` of kind `key`, as plans have | one kind of record | any device rewrites it as it seals a copy, so nobody could tell which device a key, an address or a limit came from; and a connection's account, scopes and tokens would all be empty | a record of its own, kept by the same keeper |
 | A key kept on one device only | nothing to share | typed again on each device, and a phone could never use it | rejected, as for plans |
 | The definitions in the signed policy, as for plans | one place; a provider can be corrected in a day | a key then waits for a policy that has nothing to say about it, and a source build could run none | the core, with a policy able to take away |
 | Chat Completions for all | one form | Anthropic's compatible API refuses adaptive thinking, and OpenAI names only Responses for its new models | the provider's own form where we have one |
@@ -1069,9 +1096,9 @@ The others are the same but for the company's name and the first item's last sen
 
 | Id | Decision |
 |---|---|
-| D-OWN-1 | A person may connect their own API key for Anthropic, OpenAI, Google, xAI and OpenRouter, and for any OpenAI-compatible address, and use it for agents, tuning and, by a switch, other harnesses. Replaces Q-GW-4's answer |
-| D-OWN-2 | A key is a `Connection` of kind `key`, sealed to the person's own devices like a plan's login, and entered only by a person |
-| D-OWN-3 | The providers' hosts, error codes and disclosures ship in the core. No compute policy is needed, and a verified one can only take away |
+| D-OWN-1 | A person may connect their own API key for Anthropic, OpenAI, Google, xAI and OpenRouter, and for any OpenAI-compatible address, and use it for agents, tuning and, by a switch that is off at first, other harnesses (owner decision 1136). Replaces Q-GW-4's answer |
+| D-OWN-2 | A key is a record of its own, sealed to the person's own devices like a plan's login, and entered only by a person. What a removed device wrote of it doesn't count (owner decision 1135) |
+| D-OWN-3 | The providers' hosts, error codes and disclosures ship in the core. No compute policy is needed. A verified one can only take away, and what it took away stays away |
 | D-OWN-4 | An address must be `https` with a public DNS name. Every connection checks every address of the answer and dials one it checked. URnetwork's and the network's own names are refused |
 | D-OWN-5 | A key's models carry a slug ending in `key`, have a group of their own in the picker, and are never a default, a recommendation or a fallback |
 | D-OWN-6 | Each key has a monthly limit the person sets, counted on their devices from prices that may be unknown, never as 0 |
@@ -1079,16 +1106,17 @@ The others are the same but for the company's name and the first item's last sen
 | D-OWN-8 | A Team's admin can forbid own keys with `compute.providers` |
 | D-OWN-9 | An unattended run and a gateway switch need a limit on the key and a known price |
 | D-OWN-10 | Calls leave by "this device" at first, as a plan's do |
+| D-OWN-11 | No text of a provider's error is logged, kept or shown before the key and any shortened form of it are out |
 
 #### 56.15 Questions
 
-- **Q-OWN-1. What does the limit field hold when a person connects a key?** *Options:* (a) $20 a month, with "No limit" as a choice; (b) empty, and the person must choose; (c) no limit. *Recommended:* (a). An agent can spend $20 in an afternoon, so a first surprise stays small. *Decider:* owner.
-- **Q-OWN-2. How does a Team's admin forbid own keys?** *Options:* (a) with the list of allowed providers they have; a Team with no list allows keys, as it allows plans; (b) a new switch, "Members' own keys", in the network's signed rules; (c) keys are off in every Team until an admin allows them. *Recommended:* (a) now, shown as one switch on the Team's page that writes the list. It needs no new signed rule that older versions wouldn't know. *Decider:* owner.
-- **Q-OWN-3. May a key work in a build with no compute policy?** *Options:* (a) yes; (b) no, as a plan. *Recommended:* (a). The policy guards what URnetwork pays for and vouches for, and a key is neither. It also lets a tuning run happen before the release key exists. *Decider:* lead, since the lead reads this part.
-- **Q-OWN-4. Which aggregator of open models comes first?** *Options:* OpenRouter; Together; Fireworks. *Recommended:* OpenRouter. Its list has prices, windows and features, its key check is free and tells the key's own limit, and it can be told to keep off hosts that collect data. The others work today through an address. *Decider:* owner.
-- **Q-OWN-5. Do other harnesses get a key's models through the gateway in the first version?** *Options:* (a) yes, off at first, a switch each; (b) later. *Recommended:* (a), as for plans. *Decider:* owner.
-- **Q-OWN-6. Do the phone apps take keys from their first version with it?** *Options:* (a) yes, after reading both stores' rules on content bought elsewhere; (b) computers and ur.io first. *Recommended:* (a). *Decider:* owner, with counsel for Google's terms, which allow only paid use in the EEA, Switzerland and the UK.
-- **Q-OWN-7. A model on the person's own network?** *Options:* (a) not now, a design of its own; (b) allow private addresses behind a warning. *Recommended:* (a). *Decider:* owner.
+- **Q-OWN-1. What does the limit field hold when a person connects a key?** *Options:* (a) $20 a month, with "No limit" as a choice; (b) empty, and the person must choose; (c) no limit. *Recommended:* (a). An agent can spend $20 in an afternoon, so a first surprise stays small. *Decider:* owner. **Answered as recommended (2026-12-23, taken under CO-188).**
+- **Q-OWN-2. How does a Team's admin forbid own keys?** *Options:* (a) with the list of allowed providers they have; a Team with no list allows keys, as it allows plans; (b) a new switch, "Members' own keys", in the network's signed rules; (c) keys are off in every Team until an admin allows them. *Recommended:* (a) now, shown as one switch on the Team's page that writes the list. It needs no new signed rule that older versions wouldn't know. *Decider:* owner. **Answered as recommended (as Q-OWN-1).**
+- **Q-OWN-3. May a key work in a build with no compute policy?** *Options:* (a) yes; (b) no, as a plan. *Recommended:* (a). The policy guards what URnetwork pays for and vouches for, and a key is neither. It also lets a tuning run happen before the release key exists. **Answered: (a) (2026-12-23),** and what a verified policy has taken away stays away (56.2).
+- **Q-OWN-4. Which aggregator of open models comes first?** *Options:* OpenRouter; Together; Fireworks. *Recommended:* OpenRouter. Its list has prices, windows and features, its key check is free and tells the key's own limit, and it can be told to keep off hosts that collect data. The others work through an address. *Decider:* owner. **Answered as recommended (as Q-OWN-1).**
+- **Q-OWN-5. Do other harnesses get a key's models through the gateway in the first version?** *Options:* (a) yes, off at first, a switch each; (b) later. *Recommended:* (a), as for plans. **Answered by the owner, 2026-12-23: "Yes, off at first"** (part of decision 1136). The switch needs a limit on the key, which is this design's rule.
+- **Q-OWN-6. Do the phone apps take keys from their first version with it?** *Options:* (a) yes, after reading both stores' rules on content bought elsewhere; (b) computers and ur.io first. *Recommended:* (a). *Decider:* owner, with counsel for Google's terms, which allow only paid use in the EEA, Switzerland and the UK. **Answered as recommended (as Q-OWN-1): after the stores' rules are read.**
+- **Q-OWN-7. A model on the person's own network?** *Options:* (a) not now, a design of its own; (b) allow private addresses behind a warning. *Recommended:* (a). *Decider:* owner. **Answered as recommended (as Q-OWN-1).**
 
 #### 56.16 Risks
 
@@ -1100,6 +1128,8 @@ The others are the same but for the company's name and the first item's last sen
 | A key without billing at Google trains Google's models | the disclosure says so, and the connect sheet asks for a project with billing on |
 | A provider changes its API | the release check reads each one against a key of ours, and a policy can turn a provider off |
 | People confuse these keys with URnetwork's own API keys (Account › API keys) | they are called "provider keys" everywhere, and sit with Plans |
+| Somebody blocks our policy to turn a provider back on | the device remembers what the last one took away |
+| A company's own certificate authority reads the calls | said in the disclosure where the system doesn't tell it apart; refused on Android |
 | Less is spent from the compute balance | the owner knew it when choosing |
 
 #### 56.17 Order
@@ -1117,9 +1147,9 @@ Read on 2026-12-23 at 6aa487da5 (this repo), and in the other repos as the works
 
 **In this repo:**
 
-1. **DESIGN-COMPUTE.md:377**, non-goals: stays true until Q-OWN-5 is answered. If yes, "A person's own API keys for OpenAI, Anthropic or Google stay out of the gateway (Q-GW-4)" becomes "reach the gateway only where the person turns that on for a harness (§56.10)".
-2. **DESIGN-COMPUTE.md:3985**, Q-GW-4, its row in Appendix B (**:23355**) and the table of superseded answers: amended for owner decision 1136 in c092d7034, on the branch for round 6. When §56 is folded, "not built yet" goes, and its last sentence ("Whether the gateway may offer such a key to another harness was not asked") becomes Q-OWN-5's answer. Appendix H's **:25017** ("API keys still are not") follows that answer too.
-3. **DESIGN-COMPUTE.md:11567** and **:11660** (§30.10, D-PLAN-6): "the gateway still forwards no API key of the person's" goes if Q-OWN-5 is answered yes, and stays if not.
+1. **DESIGN-COMPUTE.md:377**, non-goals: written for round 6 (494f1b992). "A person's own API keys … stay out of the gateway" now says that they reach it only where the person turns that on for a program (§56.10).
+2. **DESIGN-COMPUTE.md:3985**, Q-GW-4, its row in Appendix B (**:23355**), the table of superseded answers and Appendix H's **:25017**: amended for owner decision 1136, with Q-OWN-5's answer.
+3. **DESIGN-COMPUTE.md:11567** and **:11660** (§30.10, D-PLAN-6), "the gateway still forwards no API key of the person's": amended the same way. Each of 1 to 3 says "not built yet", which goes when it is.
 4. **DESIGN-COMPUTE.md:9025** and **:23468** (Q-CTXH-14): its answer stays, since it is about a harness's own calls. Its reason "(b) reverses Q-GW-4" no longer holds. What is left is that keys would sit with the harness unasked.
 5. **DESIGN-COMPUTE.md:20102, :20127, :20157, :20345, :20385** and Appendix G's **:24963** (§46, Google AI plans): the person's own Gemini key was a route not taken "since Q-GW-4 keeps it out". Each gains "open since CO-190 (§56)". The choice of Antigravity for the plan stands. That a Gemini key counts is this design's reading of the owner's "for example".
 6. **§2.8**: the row `key:<provider>` in the table of ids, and one sentence: own keys add nothing to what URnetwork's servers see. The rule that a text comes from the policy alone gains its one exception, the `key:` texts that ship in the core.
@@ -1142,11 +1172,11 @@ The gate is "third pass". P0 rows also gate the first build that shows the featu
 
 | Test | Priority | It holds when |
 |---|---|---|
-| **OWN-1. Only a person** | P0 | A key is refused from an argument, a pipe, an MCP call, a tool, a gateway caller, a program and an unconfirmed daemon call. It is taken from a terminal and from the app's field |
-| **OWN-2. Seen by nobody** | P0 | A canary key is in no log, record, error, listing, support bundle, tool result, child process environment or server-side capture, after a connect, a call, a refusal, a panic and a removal |
-| **OWN-3. One key, all devices** | P0 | Connected on one device it works on the person's second, never on another member's, a tagged sidecar or an enclave without its switch |
+| **OWN-1. Only a person** | P0 | A key is refused from an argument, a pipe, an MCP call, a tool, a gateway caller, a program, an unconfirmed daemon call, and a terminal that an agent program holds. It is taken from the person's own terminal and from the app's field |
+| **OWN-2. Seen by nobody** | P0 | A canary key is in no log, record, error, listing, support bundle, tool result, child process environment or server-side capture, after a connect, a call, a refusal, a panic and a removal. A provider's error that repeats it, whole or shortened, leaves nothing of it in any of them |
+| **OWN-3. One key, all devices** | P0 | Connected on one device it works on the person's second, never on another member's, a tagged sidecar or an enclave without its switch, even where one of these asks for a copy |
 | **OWN-4. Removed everywhere** | P0 | After one press no device calls with it, no sealed copy is left, and the page to end it is shown |
-| **OWN-5. The address rule** | P0 | Every row of 56.3's table is refused in every spelling tried. A name that answers a private address, or one public and one private, is never dialed. A name that turns private between two calls stops at the second |
+| **OWN-5. The address rule** | P0 | Every row of 56.3's table is refused in every spelling tried, the hidden ones of IPv4 inside IPv6 among them. A name that answers a private address, or one public and one private, is never dialed. A name that turns private between two calls stops at the second |
 | **OWN-6. The key goes to one place** | P0 | A redirect to another host gets no request. No other provider's fake ever sees the key |
 | **OWN-7. The three forms** | P0 | Text, tools, several calls at once, reasoning sent back, an error in mid-stream, a cut stream and a missing usage each end as they should, on fakes that speak each provider's documented form |
 | **OWN-8. Never by itself** | P0 | With a key connected, no default, recommendation, alternate, hedge, failure choice or child agent reaches it without the person's pick |
@@ -1157,14 +1187,17 @@ The gate is "third pass". P0 rows also gate the first build that shows the featu
 | **OWN-13. The disclosure** | P0 | Nothing is sent before the person's own acknowledgment of the current version. A network's doesn't count. A policy may raise the version and turn a provider off, and can't lower one or add a host |
 | **OWN-14. Unattended** | P1 | A schedule runs on a key only where the person picked it, with a limit and a known price |
 | **OWN-15. Nothing of ours is asked** | P0 | A whole run on a key makes no broker call, no hold and no charge, and works with no compute policy |
+| **OWN-16. A removed device** | P0 | A key or address typed on a device that was removed since is never used, nor one it put into the record. Its limit, models and prices count at their strictest until the person answers, and the answer must be to what was shown |
+| **OWN-17. A policy only takes away** | P0 | A provider that a verified policy turned off stays off with no policy to be had, with an expired one, and after a restart. With no policy ever seen, keys work |
+| **OWN-18. Certificates** | P0 | A certificate for another name, or from an authority the platform doesn't ship, ends the connection before the key is sent. Where the platform can't tell, the disclosure says so |
 
 ### Research
 
 Read on 2026-12-23. No provider was called and no key was used.
 
-- **Anthropic:** [list models](https://platform.claude.com/docs/en/api/models/list) (window, output, efforts and thinking types per model; no prices), [errors](https://platform.claude.com/docs/en/api/errors), [versions](https://platform.claude.com/docs/en/api/versioning) (`2026-10-21` removes `temperature`, `top_p` and `top_k`), [streaming](https://platform.claude.com/docs/en/build-with-claude/streaming), [thinking with tools](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use), [effort](https://platform.claude.com/docs/en/build-with-claude/effort), [caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), [prices](https://platform.claude.com/docs/en/about-claude/pricing), [spend caps](https://platform.claude.com/docs/en/api/rate-limits), [retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention).
+- **Anthropic:** [overview](https://platform.claude.com/docs/en/api/overview) (`Authorization: Bearer` first), [keys](https://platform.claude.com/docs/en/manage-claude/api-keys) (how they begin; a key for the whole organization), [list models](https://platform.claude.com/docs/en/api/models/list) (window, output, efforts and thinking types per model; no prices), [errors](https://platform.claude.com/docs/en/api/errors), [versions](https://platform.claude.com/docs/en/api/versioning) (`2026-10-21` removes `temperature`, `top_p` and `top_k`), [streaming](https://platform.claude.com/docs/en/build-with-claude/streaming), [thinking with tools](https://platform.claude.com/docs/en/build-with-claude/thinking/reference/tool-use), [effort](https://platform.claude.com/docs/en/build-with-claude/effort), [caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), [prices](https://platform.claude.com/docs/en/about-claude/pricing), [spend caps](https://platform.claude.com/docs/en/api/rate-limits), [retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention).
 - **OpenAI:** [list models](https://developers.openai.com/api/reference/resources/models/methods/list) (ids only), [models](https://developers.openai.com/api/docs/models), [prices](https://developers.openai.com/api/docs/pricing), [error codes](https://developers.openai.com/api/docs/guides/error-codes), [caching](https://developers.openai.com/api/docs/guides/prompt-caching), [your data](https://developers.openai.com/api/docs/guides/your-data), [spend limits](https://developers.openai.com/api/docs/guides/production-best-practices).
-- **Google:** [the OpenAI-compatible API](https://aistudio.google.com/docs/openai) ("still in beta"), [models](https://aistudio.google.com/api-reference/models), [prices](https://aistudio.google.com/docs/pricing), [terms](https://aistudio.google.com/docs/terms), [errors](https://ai.google.dev/gemini-api/docs/api-errors), [thought signatures](https://aistudio.google.com/docs/thought-signatures?generate-content=true), and where the compatible form carries them, on [Google Cloud's page](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures).
+- **Google:** [the OpenAI-compatible API](https://aistudio.google.com/docs/openai) ("still in beta"), [models](https://aistudio.google.com/api-reference/models), [prices](https://aistudio.google.com/docs/pricing), [terms](https://aistudio.google.com/docs/terms), [errors](https://aistudio.google.com/docs/api-errors), [thought signatures](https://aistudio.google.com/docs/thought-signatures?generate-content=true), and where the compatible form carries them, on [Google Cloud's page](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/thinking/thought-signatures).
 - **xAI:** [models](https://docs.grok.com/developers/rest-api-reference/inference/models) (window, efforts and prices, in cents for 100 million tokens), [Responses](https://docs.grok.com/docs/api-reference), [errors](https://docs.grok.com/developers/debugging.md), [security](https://docs.grok.com/developers/faq/security.md). docs.x.ai sends readers to docs.grok.com. No page says when `api.x.ai` ends.
 - **OpenRouter:** [calls](https://openrouter.ai/docs/api-reference/overview), [the current key](https://openrouter.ai/docs/api-reference/api-keys/get-current-api-key), [models](https://openrouter.ai/docs/guides/overview/models), [choice of host](https://openrouter.ai/docs/guides/routing/provider-selection), [reasoning](https://openrouter.ai/docs/use-cases/reasoning-tokens), [errors](https://openrouter.ai/docs/api-reference/errors), [what it keeps](https://openrouter.ai/docs/guides/privacy/data-collection).
-- **Not found in any page:** the exact body of a wrong key's answer at xAI, whether a restricted OpenAI key may list models, and a way to tell from outside whether a Google key's project has billing. The release check looks at the first two.
+- **Not found in any page:** the exact body of a wrong key's answer at xAI, whether a restricted OpenAI key may list models, how Google's, xAI's and OpenAI's keys begin, and a way to tell from outside whether a Google key's project has billing. The release check looks at the first two.
