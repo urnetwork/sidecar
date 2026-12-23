@@ -50,7 +50,8 @@ func storageRestoreTestObject(t *testing.T, service *StorageService, key string)
 	return content, true
 }
 
-func newStorageRestoreTestLoss(t *testing.T) *storageRestoreTestLoss {
+// labels name the owner's other devices the lost log admits.
+func newStorageRestoreTestLoss(t *testing.T, labels ...string) *storageRestoreTestLoss {
 	t.Helper()
 	net := newStorageJoinTestNet(t, "restored network", "lost phone")
 	words := recoverTestWords(t, 0x40)
@@ -60,6 +61,9 @@ func newStorageRestoreTestLoss(t *testing.T) *storageRestoreTestLoss {
 		SealedBody: []byte("sealed body: opened only by a reader holding RK_g"),
 	})
 	keys.Erase()
+	for _, label := range labels {
+		net.admitDevice(net.owner, net.device(label, net.ownerMemberId), 0)
+	}
 
 	lost := newStorageJoinTestDevice(t, net.networkId, net.owner)
 	lost.sidecar.clock = &identityTestClock{current: time.UnixMilli(net.timeMs)}

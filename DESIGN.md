@@ -15588,7 +15588,9 @@ import    as above, into a directory of its own. Refused while another move of t
           takes no store of another log, whose repos' release api has no route to verify
 words     typed while the imported store waits for them, they go to its log alone: the statement, the 72 h window and
           the ticks are those above, and the recovery's record is the imported store's own, beside its keys. The store
-          in use, its log and this device's standing there never change, and no act there waits
+          in use, its log and this device's standing there never change, and no act there waits. A device the
+          imported log admits already, as one that used that store before, files nothing: the words are held to the
+          member's binding there, and the store opens with the keys the device's own keychain still has
 open      once the imported log admits this device, the storage status says words again. Typed again, they take that
           log's config key from the member's recovery wrap, check its Genesis against the words' genesis_sig before any
           key is kept (the anchor row), and then take each repo's key by its wrap. A failure stops this import for good
