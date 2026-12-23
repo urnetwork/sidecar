@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -37,9 +38,15 @@ func (self *HarnessRun) prepareCrossing(ctx context.Context, call *HarnessCall, 
 	if err != nil || reader.harness != self.harness {
 		return refuse("its record has no reader")
 	}
+	// A turn's entries leave this device when it ends, and the plan reads what left: they are sent now, or the plan
+	// would end before the call that asks.
+	record, sent := view.owner.Record()
+	if sent == nil {
+		sent = record.Flush(ctx)
+	}
 	work, err := reader.plan(ctx, &SessionContinueSpec{RunId: self.runId})
 	if err != nil {
-		return nil, fmt.Errorf("%w: its run could not be planned: %w", ErrConnectionPrivateContainer, err)
+		return nil, fmt.Errorf("%w: its run could not be planned: %w", ErrConnectionPrivateContainer, errors.Join(err, sent))
 	}
 	fields, digest, err := harnessCrossingContext(work)
 	if err != nil {
@@ -52,7 +59,7 @@ func (self *HarnessRun) prepareCrossing(ctx context.Context, call *HarnessCall, 
 	same := current.running && !current.closed && current.leafNodeId != "" && current.leafNodeId == work.tip.entry.Id()
 	current.stateLock.Unlock()
 	if !same {
-		return refuse("its agent moved on from the entry")
+		return refuse(fmt.Sprintf("its agent is not at the entry its record ends with, which was sent with %v", sent))
 	}
 	return self.crossingCard(call, view, private, fields, digest)
 }
