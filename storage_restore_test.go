@@ -439,6 +439,12 @@ func TestTheWordsTakeTheRestoredStoreIntoUse(t *testing.T) {
 		t.Fatalf("once admitted InUse is %+v, the join %+v", inUse, phone.sidecar.StoreJoinStatus())
 	}
 	phone.expectRestored("in use", "")
+	// the words again are for this store's own log now, which admitted the phone: on to the anchor, for which this
+	// fixture has no groups, and no longer an answer that the statement waits
+	defer phone.sidecar.setAuthority(&storageJoinRecoveryStore{sidecar: phone.sidecar, log: verified.log})()
+	if again, err := phone.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, loss.words), SidecarActConfirmed); !errors.Is(err, ErrSidecarRecoveryUnavailable) {
+		t.Fatalf("the words in the store in use: %+v, %v", again, err)
+	}
 	directory := StorageStoreDirectoryName(phone.networkId, lostGenesis)
 	current := phone.component.Service()
 	if beside, _ := phone.component.restoredService(); beside != nil || current == nil || current.Directory() != directory {

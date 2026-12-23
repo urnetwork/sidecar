@@ -624,8 +624,9 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 		if store != nil {
 			return self.recoverIntoStore(ctx, identity, secrets, keys, record, store)
 		}
-		if island && record != nil && len(record.StoreSigned) != 0 {
-			// filed at a store this device does not reach now: its own island's log says nothing of it
+		if own := self.authority(); island && record != nil && len(record.StoreSigned) != 0 && (own == nil || own.CurrentBinding(record.MemberId) == nil) {
+			// filed at a store this device does not reach now: its own island's log says nothing of it, unless that
+			// island is the store itself, which an export brought back here
 			return self.recoveryResult(record, nil), nil
 		}
 	}
