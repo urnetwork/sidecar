@@ -1019,6 +1019,7 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 		return err
 	}
 	record := read.Record
+	holds := false
 	for _, sidecarId := range record.sidecarIds() {
 		// its device is revoked before the VM goes, so a revoked holder's delete asks too
 		keeps, err := self.network.cloudKeepsStore(sidecarId)
@@ -1028,9 +1029,16 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 		if keeps && !deleteStore {
 			return cloudRefusal(CloudCodeHoldsStore, "the VM's sidecar holds the network's store: move it first, or confirm deleting it")
 		}
+		holds = holds || keeps
 	}
 	if stands, err := self.stillStands(record); err != nil {
 		return err
+	} else if stands && holds && self.enclaveSteps(record) {
+		// Stop keeps a store's holder running and no screen of devices lists an enclave, so the person's word that the
+		// store goes too is what ends it
+		if err := self.end(ctx, record); err != nil {
+			return err
+		}
 	} else if stands {
 		return cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
 	}
