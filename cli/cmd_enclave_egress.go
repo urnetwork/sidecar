@@ -47,10 +47,16 @@ func urEnclaveEgressMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
-	return urEnclaveChoiceMethods(urEnclaveEgressPlanMethod, urEnclaveEgressMethod, host.enclaveEgress,
+	methods := urEnclaveChoiceMethods(urEnclaveEgressPlanMethod, urEnclaveEgressMethod, host.enclaveEgress,
 		func(review *sidecar.EnclaveEgressReview, id sidecar.Id, choice string) bool {
 			return review.Target.EnclaveId == id && review.Choice == choice
 		})
+	for _, method := range methods {
+		// the change waits for the person's own approval, which takes as long as they take, and one approved runs on
+		// whatever its caller does
+		method.Finishes = method.Name == urEnclaveEgressMethod
+	}
+	return methods
 }
 
 // The approval card will also carry the warning on a move out of none.
@@ -84,7 +90,7 @@ func runUrEnclaveEgress(ctx context.Context, cli *urCli, options docopt.Opts) er
 		cli.printf("egress unchanged\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urEnclaveEgressMethod, params, true, &struct{}{}); err != nil {
+	if err := cli.awaitDaemon(ctx, urEnclaveEgressMethod, params, true, &struct{}{}); err != nil {
 		return err
 	}
 	cli.printf("egress change filed for enclave %s\n", params.EnclaveId)
