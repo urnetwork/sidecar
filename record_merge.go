@@ -768,6 +768,10 @@ func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordM
 			if errors.Is(err, ErrRecordAuthAhead) {
 				return self.refuse("a source deposit whose pin the source's state has not reached")
 			}
+			if err != nil && !errors.Is(err, ErrRecordAuthNotRetained) {
+				// the state did not read, which another run may
+				return fmt.Errorf("record: a vault's merge: device %s's source deposit: %w", ref.SidecarId, err)
+			}
 			if err != nil && (sourceAuth.Deposits(args.SourceLogId, ref.SidecarId) || sourceAuth.Writes(args.SourceLogId, ref.SidecarId)) {
 				// it stands in the source, which this merge closes: carried by none, it would go with it
 				return self.refuse("device %s has a source deposit this device cannot judge: %s", ref.SidecarId, err)

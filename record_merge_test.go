@@ -39,6 +39,8 @@ type testRecordMerge struct {
 	driver      *testRecordDevice
 	migrationId sidecar.Id
 	genesis     []byte
+	// the source's rights, nil for the source world's
+	sourceAuth func() sidecar.RecordAuthView
 	// the merge's scratch, kept across runs as the mover's sealed store is
 	store sidecar.SidecarStore
 
@@ -104,12 +106,16 @@ func (self *testRecordMerge) run(destination sidecar.RecordStreams) (*sidecar.Re
 	if destination == nil {
 		destination = self.destination.streams.For(self.driver.sidecarId)
 	}
+	sourceAuth := self.sourceAuth
+	if sourceAuth == nil {
+		sourceAuth = func() sidecar.RecordAuthView { return self.source.auth.Tip() }
+	}
 	return sidecar.RecordMergeVault(self.t.Context(), &sidecar.RecordVaultMergeArgs{
 		MigrationId:         self.migrationId,
 		SidecarId:           self.driver.sidecarId,
 		SourceLogId:         self.source.vaultId,
 		Source:              self.source.streams.For(self.driver.sidecarId),
-		SourceAuth:          func() sidecar.RecordAuthView { return self.source.auth.Tip() },
+		SourceAuth:          sourceAuth,
 		DestinationLogId:    self.destination.vaultId,
 		Destination:         destination,
 		DestinationAuth:     func() sidecar.RecordAuthView { return self.destination.auth.Tip() },

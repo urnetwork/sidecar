@@ -407,8 +407,9 @@ order       per deposit ref, in version order (§11.12); per entry, no outcome h
             whose pin this state has not reached waits, and one whose pin or a later position the ingester no longer
             retains, or whose state did not read, stands with record_alarm deposit_unjudged, once a depositor, since
             its CONSUME would lose it for good. It is judged before it opens, so a standing deposit is not fetched.
-            A vault's merge, which closes its source, refuses while the source holds one, naming its device, and once
-            that device holds no right there goes on, each device's standing deposits counted and alarmed
+            A vault's merge, which closes its source, ends on a state that did not read, to run again; it refuses
+            while the source holds a deposit at a pin or position no longer retained, naming its device, and once that
+            device holds no right there goes on, each device's standing deposits counted and alarmed
   4 body    open with the deposit's key, recompute body_commitment; a body that does not open or a mismatch: consume
             unrecorded, alarm
   5 class   a receipt-only depositor: only kind read with source observed, else consume unrecorded, alarm (§11.12)

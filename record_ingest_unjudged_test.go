@@ -318,6 +318,42 @@ func TestRecordVaultMergeNamesADeviceWhoseDepositItCannotJudge(t *testing.T) {
 	}
 }
 
+// A state that merely failed to read is no answer about a deposit, whatever right its device still has: the merge ends
+// with that failure and closes nothing, and another run, which reads it, brings the deposit.
+func TestRecordVaultMergeEndsOnAStateThatDidNotRead(t *testing.T) {
+	merge := newTestRecordMerge(t)
+	source := merge.source
+	depositor := source.device(false)
+	merge.know(depositor)
+	source.depositAt(depositor, depositor.handChain().seal("deposited"), source.auth.Tip().Pin())
+	repo := source.fixture.Repos[source.vaultId]
+	repo.Depositors = slices.DeleteFunc(repo.Depositors, func(sidecarId sidecar.Id) bool { return sidecarId == depositor.sidecarId })
+	source.publish()
+	errRead := errors.New("the state's file did not read")
+	before := source.auth.Tip().Pin().GetVersion()
+	for _, failed := range []testRecordPastAuth{{before: before, atErr: errRead}, {before: before, endedErr: errRead}} {
+		merge.sourceAuth = func() sidecar.RecordAuthView {
+			failed.RecordAuthView = source.auth.Tip()
+			return &failed
+		}
+		result, err := merge.run(nil)
+		if !errors.Is(err, errRead) || errors.Is(err, sidecar.ErrStorageMergeRefused) {
+			t.Fatalf("the merge did %+v, %v", result, err)
+		}
+		if merge.standing() != 0 || merge.head() != nil || len(merge.reasons()) != 0 {
+			t.Fatalf("a merge that could not read its source's state wrote, or raised %v", merge.reasons())
+		}
+	}
+	merge.sourceAuth = nil
+	if result, err := merge.run(nil); err != nil || len(result.Unjudged) != 0 {
+		t.Fatalf("the merge run again did %+v, %v", result, err)
+	}
+	entries := merge.destination.newReader(nil, nil).sync(t, merge.destination)
+	if len(entries) != 1 || testRecordMergeText(t, entries[0]) != "deposited" {
+		t.Fatalf("the merge run again brought %d entries", len(entries))
+	}
+}
+
 // A deposit left standing costs evs no read: a pass that opens none asks for the ref's head and nothing else, however
 // many stand, and one that opens some asks for those alone.
 func TestRecordEvsStreamsFetchesNoDepositLeftStanding(t *testing.T) {
