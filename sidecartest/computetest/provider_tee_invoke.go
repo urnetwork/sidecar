@@ -305,6 +305,11 @@ func (self *FakeTeeService) admit(modelId string, instanceId string, nonce strin
 	defer self.stateLock.Unlock()
 	instance := self.instanceWithLock(instanceId)
 	if instance == nil || instance.withdrawn || instance.modelId != modelId {
+		if given := self.nonces[nonce]; given != nil && given.instance == instance && !given.spent {
+			// taken down since it gave the nonce
+			given.spent = true
+			self.records.unserved(nonce)
+		}
 		return nil, http.StatusNotFound, fmt.Errorf("%w: instance %q of model %q", ErrFakeTeeUnserved, instanceId, modelId)
 	}
 	given := self.nonces[nonce]
