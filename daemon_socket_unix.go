@@ -117,8 +117,28 @@ func listenDaemon(socketPath string) (net.Listener, error) {
 	return listener, nil
 }
 
-// Dials the daemon's socket.
-func dialDaemon(ctx context.Context, socketPath string) (net.Conn, error) {
+// Dials the daemon's socket, which the caller's own user must own: under /tmp's fallback another user could stand a
+// listener of theirs at the path, and a caller hands the daemon credentials. A container's socket has an owner the
+// container does not map, and its bind is what vouches for it.
+func dialDaemon(ctx context.Context, socketPath string, container bool) (net.Conn, error) {
+	if !container {
+		if err := checkDaemonSocketOwner(socketPath, daemonCallerUid()); err != nil {
+			return nil, err
+		}
+	}
 	dialer := &net.Dialer{}
 	return dialer.DialContext(ctx, "unix", socketPath)
+}
+
+// The caller's own user, a var for tests.
+var daemonCallerUid = os.Getuid
+
+// ErrDaemonSocketOwner where socketPath is another user's than uid. One that is not there is the dial's to say.
+func checkDaemonSocketOwner(socketPath string, uid int) error {
+	if info, err := os.Lstat(socketPath); err == nil {
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) != uid {
+			return ErrDaemonSocketOwner
+		}
+	}
+	return nil
 }
