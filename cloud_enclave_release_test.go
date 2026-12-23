@@ -286,6 +286,15 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 	}
 }
 
+// own's image as the policy pins it on Google Cloud's SEV-SNP machines: Google's endorsement, and vTPM PCRs with the
+// binding one among them.
+func testShieldedProfile(own *ComputePolicyProfile) *ComputePolicyProfile {
+	shielded := *own
+	shielded.Id, shielded.Cpu, shielded.Endorsement = own.Id+"-amd", ComputePolicyCpuSnp, ComputePolicyEndorsementGce
+	shielded.Replayed = []*ComputePolicyReplayed{{Register: "pcr15", Events: []string{strings.Repeat("31", 32)}}}
+	return &shielded
+}
+
 // B is made for an image the policy pins on Google Cloud's SEV-SNP machines alone only where this device reads signed
 // releases: without one it is refused before any VM, and an image the policy also pins on TDX is not.
 func TestCloudEnclaveShieldedImageNeedsRelease(t *testing.T) {
@@ -453,7 +462,7 @@ func TestAttestCollateralFetchesGceEndorsement(t *testing.T) {
 	world.settings.GceEndorsementUrl = "https://" + testCollateralVendorHost + "/gce_tcb_integrity"
 	world.settings.GceEndorsementMaxByteCount = 64
 	measurement := bytes.Repeat([]byte{0xab}, attestRtmrByteCount)
-	path := "/gce_tcb_integrity/ovmf_x64_csm/sevsnp/" + hex.EncodeToString(measurement) + ".binarypb"
+	path := "/gce_tcb_integrity/ovmf_x64_csm/sevsnp/" + hex.EncodeToString(measurement) + ".binarypb?"
 	want := bytes.Repeat([]byte{0x0e}, 64)
 	world.vendor.answer(path, &testCollateralAnswer{status: http.StatusOK, body: want})
 	got, err := world.client.gceEndorsement(context.Background(), ComputePolicyCpuSnp, measurement)
