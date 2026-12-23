@@ -56,8 +56,14 @@ func (self *Ingest) idleTick(run *ingestRun) {
 	self.coverWithLock(ctx, run, redactor)
 }
 
-// Seals the run's coverage entry and ends the run. The run's lock is held.
+// Seals the run's coverage entry and ends the run. While a capture of the run is still to come after its hook's answer
+// there is none, and idling tries again: an entry that reads complete would hide that event's loss. From here to the
+// run's next open state its hooks wait for their entries (hook_follow.go). The run's lock is held.
 func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor) {
+	if !self.server.hooks.followers.noteCovered(restorePointKey{networkId: run.networkId, runId: run.runId}, run.isFollowing) {
+		self.armIdleWithLock(run)
+		return
+	}
 	state := run.state
 	if run.idleStop != nil {
 		run.idleStop()
@@ -155,6 +161,12 @@ func (self *Ingest) detach() {
 // the next start's downtime gap.
 func (self *Ingest) Close(ctx context.Context) {
 	self.stopFileWatches()
+	// the captures that follow their hooks' answers come before the coverage that counts them. A run with one that did
+	// not end in time is left open, for its next start to count the downtime
+	followers := &self.server.hooks.followers
+	if err := followers.waitAll(ctx); err != nil {
+		self.log.Warningf("[ingest]a hook's capture had not ended at the close: %s", err)
+	}
 	runs := func() []*ingestRun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -165,6 +177,9 @@ func (self *Ingest) Close(ctx context.Context) {
 		return runs
 	}()
 	for _, run := range runs {
+		if followers.isFollowing(restorePointKey{networkId: run.networkId, runId: run.runId}) {
+			continue
+		}
 		func() {
 			run.runLock.Lock()
 			defer run.runLock.Unlock()

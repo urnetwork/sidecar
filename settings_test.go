@@ -128,6 +128,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				SpoolCursorRecordCount: 64,
 				TranscriptTailInterval: 30 * time.Second,
 				HookExitTimeout:        300 * time.Millisecond,
+				// §53.10's Q-MANY-5: its recommended answer, and a reading of its bound
+				HookAnswersFirst: true,
+				HookFollowCount:  256,
 				// plan-MCP-presence-hook-timing: the presence prompt's bound
 				PresencePromptTimeout: 60 * time.Second,
 				// MCP.md's MCP-M3-15 readings: a PreToolUse's wait for its paths, and the ancestry walk's bound

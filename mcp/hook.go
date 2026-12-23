@@ -15,7 +15,8 @@
 // echoes a payload's text in an error or a log (I-7, I-13): an error names a field, never a value.
 //
 // The ack waits for what the event needs first: a web tool's taint, fsynced (§16.6's write-ahead row), and, for a
-// PreToolUse naming paths, the restore point's holds of their bytes (MCP-M3-20's, through SetHookHolds). While the
+// PreToolUse naming paths, the restore point's holds of their bytes (MCP-M3-20's, through SetHookHolds). The event's
+// entry follows the ack unless something needs it first, a Team's record_required among them (hook_follow.go). While the
 // network is Locked a taint goes to the spool, fsynced, as the ack's precondition, and the binder applies it at unlock
 // before any session's next call. A forged event is the disclosed residual for harness evidence, never for taint: an
 // event can only add taint, bind a session to the taint its harness process already holds, or open a run that
@@ -97,7 +98,11 @@ type HookEvent struct {
 	fileCaller sidecar.ProcessIdentity
 	fileReply  *HookFileReply
 	// Only the local ingest can produce this binding, after a verified hook.
-	attached       *attachedRecordTarget
+	attached *attachedRecordTarget
+	// The hook's own reply takes something of the capture's, so it waits for it (hook_follow.go).
+	answerNeedsCapture bool
+	// Notes the event for the harness's attached session, once it is captured.
+	noteAttached   func(ctx context.Context)
 	Harness        string
 	AdapterVersion int
 	// The harness's own name for the event.
@@ -319,7 +324,8 @@ func hookObjectRaw(object json.RawMessage, name string) []byte {
 	return fields[name]
 }
 
-// What a PreToolUse's paths are held by before its tool runs: MCP-M3-20's restore point. Nil holds nothing, so a
+// What a PreToolUse's paths are held by before its tool runs, and what notes the call under way: MCP-M3-20's restore
+// point, called for every PreToolUse. Nil holds nothing, so a
 // path's before stays unknown, the closed direction for restore.
 type HookHolds func(ctx context.Context, network McpNetwork, networkId sidecar.Id, runId sidecar.Id, event *HookEvent) error
 
@@ -341,6 +347,8 @@ type mcpHooks struct {
 	stateLock sync.Mutex
 	holds     HookHolds
 	capture   HookCapture
+	// the captures that follow their hooks' answers (hook_follow.go)
+	followers hookFollowers
 	// the network's status writer, nil for hookStatusWriterOf
 	statusWriterOf func(network McpNetwork) (HookStatusWriter, bool)
 }
@@ -446,13 +454,17 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 	if HookAcceptsFileSaves(event) {
 		event.fileReply = reply
 	}
+	takesTask := params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar
+	event.answerNeedsCapture = takesTask
+	event.noteAttached = func(ctx context.Context) {
+		self.noteAttached(ctx, networkId, hello, caller, event, params.Payload)
+	}
 	// the caller's hello rides with the event: the directory lifecycle reads the session's claims from it
 	if err := self.binder.ingestEvent(withHookHello(ctx, hello), network, networkId, adapter, caller, event, params.Payload); err != nil {
 		return err
 	}
 	self.noteHookStatus(network, hello, adapter, event)
-	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload)
-	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
+	if takesTask {
 		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)
 	}
 	return nil
