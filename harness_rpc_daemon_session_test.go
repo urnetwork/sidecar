@@ -475,7 +475,8 @@ func TestHarnessRpcDaemonSessionSaysWhatItCannotDo(t *testing.T) {
 	}
 }
 
-// Every command the session mode's grammar takes is one a session answers itself: none falls through as unknown.
+// Every command the session mode's grammar takes is one a session answers itself: none falls through as unknown, and the
+// file commands are refused by name.
 func TestHarnessRpcDaemonSessionServesTheWholeGrammar(t *testing.T) {
 	sessions := newTestHarnessRpcSessions(t)
 	agent := sessions.world.agent(t, nil)
@@ -488,6 +489,9 @@ func TestHarnessRpcDaemonSessionServesTheWholeGrammar(t *testing.T) {
 		response := caller.ask(kind, members...)
 		if strings.Contains(response.Error, "Unknown command") {
 			t.Errorf("%s is not served", kind)
+		}
+		if strings.HasPrefix(kind, "ur_file_") && (response.Success || response.Error != errHarnessRpcSessionFiles.Error()) {
+			t.Errorf("%s answers %s, %q", kind, response.Data, response.Error)
 		}
 	}
 	if slices.Contains(harnessRpcSessionCommands, HarnessRpcListAgents) {

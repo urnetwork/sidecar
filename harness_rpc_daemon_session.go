@@ -20,7 +20,9 @@
 //	fork {entryId}, clone          a new session from this one's recorded run, which the link then moves to
 //	subscribe {from_seq?}, ui_response
 //
-// A command the session cannot carry out is answered failed with the reason, and the session goes on.
+// The grammar's file commands, ur_file_card, ur_file_read and ur_file_save, are an attached device's view of the workspace.
+// They are refused here, as is any command the session cannot carry out: answered failed with the reason, and the session
+// goes on.
 
 package sidecar
 
@@ -51,6 +53,8 @@ var (
 	errHarnessRpcSessionEnded = errors.New("this session has ended; switch_session reaches another")
 	// This daemon reads no recorded runs for the session's network.
 	errHarnessRpcSessionRuns = errors.New("this device's recorded runs cannot be read now")
+	// A file of the session's workspace, which this link never opens.
+	errHarnessRpcSessionFiles = errors.New("this link opens no files; `ur open` does")
 	// An answer past the link's line bound.
 	errHarnessRpcSessionLong = errors.New("the answer is too long for one line of this link")
 )
@@ -297,6 +301,8 @@ func (self *harnessRpcDaemonSession) command(ctx context.Context, command *Harne
 		return &harnessRpcSessionTree{Tree: tree}, nil
 	case HarnessRpcFork, HarnessRpcClone:
 		return self.branch(ctx, command)
+	case HarnessRpcFileCard, HarnessRpcFileRead, HarnessRpcFileSave:
+		return nil, errHarnessRpcSessionFiles
 	}
 	return nil, fmt.Errorf("Unknown command: %s", command.Type)
 }
