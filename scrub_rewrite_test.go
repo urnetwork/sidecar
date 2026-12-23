@@ -593,8 +593,10 @@ func TestRedactionRewriteOfASession(t *testing.T) {
 	testShareAlarms(t, reading, session.device)
 }
 
-// An enclave of the person's agents holds their history and no list. It confirms the erasures and no decision, the
-// redaction waits for it until it has, and it never passes over the vault as a device does.
+// An enclave of the person's agents holds their history and follows their list (DESIGN-COMPUTE §37.6). What a device
+// decided holds in what it seals from then on: a value no rule finds is its marker, and one the person kept goes as
+// written, while it asks nothing and decides nothing. The redaction waits until it confirmed that it took the decision
+// and dropped the bodies, and it writes nothing else of a redaction.
 func TestRedactionWaitsForAnEnclave(t *testing.T) {
 	const value = "violet-lantern"
 	world := newTestRecordWorld(t)
@@ -608,38 +610,64 @@ func TestRedactionWaitsForAnEnclave(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	enclave.share = sidecar.NewScrubShareForTest(enclave.record, nil, func() error { return nil })
+	enclave.list.FollowForTest()
+	runId, kept, met := sidecar.NewId(), testShareToken(3), testShareToken(4)
 	note := laptop.write(testRecordNote(nil, "the door takes "+value))[0]
 	if text := testShareNote(t, enclave.shown(note.EntryId)); !strings.Contains(text, value) {
 		t.Fatalf("the enclave holds %q", text)
 	}
+	laptop.seal("take "+kept, runId)
+	laptop.decide(sidecar.RedactionAnswerKeep)
 	laptop.redact(value)
-	if err := laptop.list.JoinKeysForTest(laptop.list); err != nil {
+	redactedId := ""
+	for _, entry := range laptop.view().Entries {
+		if entry.State == sidecar.RedactionStateRedact {
+			redactedId = entry.Id
+		}
+	}
+	reached := func() *sidecar.RedactionProgress { return laptop.view().Progress[redactedId] }
+	if err := enclave.list.JoinKeysForTest(laptop.list); err != nil {
 		t.Fatal(err)
 	}
 	testShareSettle(4, laptop)
-	progress := laptop.progress()
+	progress := reached()
 	if progress == nil || progress.Done || progress.DeviceCount != 2 || len(progress.WaitingFor) != 1 || progress.WaitingFor[0].SidecarId != enclave.sidecarId {
 		t.Fatalf("before the enclave's word: %+v", progress)
 	}
-	testShareSettle(2, enclave, laptop)
-	if progress := laptop.progress(); !progress.Done || progress.Text() != "Redacted from 1 place on 2 devices" {
+	if sealed := enclave.seal("take "+kept, runId); strings.Contains(sealed, kept) {
+		t.Fatalf("before the enclave took any decision it sealed %q", sealed)
+	}
+	testShareSettle(3, enclave, laptop)
+	if progress := reached(); !progress.Done || progress.Text() != "Redacted from 1 place on 2 devices" {
 		t.Fatalf("after the enclave's word: %+v", progress)
 	}
-	confirms := 0
+	if sealed := enclave.seal(value+", "+kept+", "+met, runId); strings.Contains(sealed, value) || !strings.Contains(sealed, "[REDACTED:redact:") ||
+		!strings.Contains(sealed, kept) || strings.Contains(sealed, met) {
+		t.Fatalf("the enclave seals %q", sealed)
+	}
+	if view := enclave.view(); len(view.Entries) != 2 || len(view.Asks) != 0 {
+		t.Fatalf("the enclave holds %d entries and %d questions", len(view.Entries), len(view.Asks))
+	}
+	if _, err := enclave.list.Decide([]*sidecar.RedactionDecision{{EntryId: redactedId, Answer: sidecar.RedactionAnswerKeep}}); !errors.Is(err, sidecar.ErrRedactionsTagged) {
+		t.Fatalf("the enclave decides: %v", err)
+	}
+	if _, err := enclave.list.Redact([]byte("another lantern")); !errors.Is(err, sidecar.ErrRedactionsTagged) {
+		t.Fatalf("the enclave redacts: %v", err)
+	}
+	decisionIds, erasureIds := 0, 0
 	for _, stored := range world.storedEntries(enclave.sidecarId) {
 		if sidecar.RecordKind(stored.header.GetKind()) != sidecar.RecordKindRedactionConfirm {
 			t.Errorf("the enclave wrote a %s", sidecar.RecordKind(stored.header.GetKind()))
 			continue
 		}
 		body := &protocol.RedactionConfirmBody{}
-		if err := proto.Unmarshal(stored.body, body); err != nil || len(body.GetDecisionIds()) != 0 || len(body.GetSweeps()) != 0 || len(body.GetErasureIds()) == 0 {
+		if err := proto.Unmarshal(stored.body, body); err != nil || len(body.GetSweeps()) != 0 {
 			t.Errorf("the enclave confirms %+v, %v", body, err)
 		}
-		confirms += 1
+		decisionIds, erasureIds = decisionIds+len(body.GetDecisionIds()), erasureIds+len(body.GetErasureIds())
 	}
-	if confirms != 1 {
-		t.Errorf("the enclave confirmed in %d entries", confirms)
+	if decisionIds != 1 || erasureIds != 1 {
+		t.Errorf("the enclave confirmed %d decisions and %d erasures", decisionIds, erasureIds)
 	}
 	if entry := enclave.shown(note.EntryId); entry.State != sidecar.RecordEntryRedacted && entry.State != sidecar.RecordEntryErased || bytes.Contains(entry.BodyBytes(), []byte(value)) {
 		t.Errorf("the enclave still reads the entry as %v", entry.State)

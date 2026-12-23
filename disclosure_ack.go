@@ -404,7 +404,8 @@ func (self *ComputeDisclosureAcks) Await(ctx context.Context, id string, version
 // One id's mark state on this device.
 type computeDisclosureMark struct {
 	Id string `json:"id"`
-	// The version this device first listed it at: new to the person then, not changed.
+	// The version this device first listed it at: new to the person then, not changed. The one they had acknowledged
+	// elsewhere where that was older.
 	First uint32 `json:"first"`
 	// The newest version the person opened, 0 for none.
 	Opened uint32 `json:"opened"`
@@ -486,7 +487,7 @@ func (self *computeDisclosureMarks) writeWithLock(store SidecarStore, file *comp
 }
 
 // Whether each disclosure's lines are marked changed, by id, given the versions the person acknowledged; an id first
-// listed here is recorded at its current version, so it is new, not changed.
+// listed here is new, not changed, unless they acknowledged an older version on another device.
 func (self *computeDisclosureMarks) changed(disclosures []*ComputeDisclosure, acknowledged map[string]uint32) map[string]bool {
 	self.fileLock.Lock()
 	defer self.fileLock.Unlock()
@@ -517,10 +518,14 @@ func (self *computeDisclosureMarksFile) changed(disclosures []*ComputeDisclosure
 		keepIds = append(keepIds, id)
 		index := slices.IndexFunc(self.Marks, func(mark *computeDisclosureMark) bool { return mark.Id == id })
 		if index < 0 {
-			self.Marks = append(self.Marks, &computeDisclosureMark{Id: id, First: disclosure.Version()})
+			first := disclosure.Version()
+			if acked := acknowledged[id]; 0 < acked && acked < first {
+				// another device showed the person that version, so this one is no text new to them
+				first = acked
+			}
+			self.Marks = append(self.Marks, &computeDisclosureMark{Id: id, First: first})
 			added = true
-			acked := acknowledged[id]
-			idChanged[id] = 0 < acked && acked < disclosure.Version()
+			idChanged[id] = first < disclosure.Version()
 			continue
 		}
 		mark := self.Marks[index]

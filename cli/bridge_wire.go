@@ -331,6 +331,15 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	return self, nil
 }
 
+// The strategy a generation's links dial by. It outlives ctx, the generation's own, by CloseReportTimeout at most: the
+// links' window clients close once ctx has ended, and report by it the contracts they close, which bill what they sent.
+func newUrBridgeStrategy(ctx context.Context, settings *sidecar.SidecarSettings) *connect.ClientStrategy {
+	strategyCtx, strategyCancel := sidecar.CloseReportContext(ctx, settings.Connect.CloseReportTimeout)
+	context.AfterFunc(strategyCtx, strategyCancel)
+	return connect.NewClientStrategy(strategyCtx, sidecar.ServicePlatformClientStrategySettings(
+		settings.Connect.ClientStrategySettings, settings.ServiceKeyExchange))
+}
+
 // Takes a client generation for the links the next builds mint under.
 func (self *urBridgeWire) attach(env *sidecar.SidecarEnv) {
 	if env.Identity == nil || env.SidecarApi == nil || env.Api == nil || self.args.SidecarSettings == nil {
@@ -338,12 +347,11 @@ func (self *urBridgeWire) attach(env *sidecar.SidecarEnv) {
 		return
 	}
 	self.host.setGeneration(&urBridgeGeneration{
-		api:            env.SidecarApi,
-		credentials:    &urBridgeCredentials{api: env.SidecarApi},
-		byJwt:          env.Api.ByJwt(),
-		sourceClientId: connect.Id(env.Identity.ClientId),
-		strategy: connect.NewClientStrategy(env.Ctx, sidecar.ServicePlatformClientStrategySettings(
-			self.args.SidecarSettings.Connect.ClientStrategySettings, self.args.SidecarSettings.ServiceKeyExchange)),
+		api:                env.SidecarApi,
+		credentials:        &urBridgeCredentials{api: env.SidecarApi},
+		byJwt:              env.Api.ByJwt(),
+		sourceClientId:     connect.Id(env.Identity.ClientId),
+		strategy:           newUrBridgeStrategy(env.Ctx, self.args.SidecarSettings),
 		apiUrl:             self.args.SidecarSettings.ApiUrl,
 		platformUrl:        self.args.SidecarSettings.PlatformUrl,
 		serviceKeyExchange: self.args.SidecarSettings.ServiceKeyExchange,

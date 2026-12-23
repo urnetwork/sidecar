@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"math"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -25,7 +26,8 @@ func harnessCrossingCount(field *uint32, n int) bool {
 // Recover counts only from the recorded tool result. An errored call
 // with no result contributes nothing. No attempt is made to infer a
 // number from a natural language summary or a truncated body.
-func harnessCrossingResult(fields *protocol.ContextFields, node *sessionContinueNode, message *HarnessPiMessage) bool {
+// asked holds each call the context's assistant messages made, by its id.
+func harnessCrossingResult(fields *protocol.ContextFields, node *sessionContinueNode, message *HarnessPiMessage, asked map[string]*HarnessPiToolCall) bool {
 	name := message.ToolName()
 	if name == "" {
 		return false
@@ -47,6 +49,19 @@ func harnessCrossingResult(fields *protocol.ContextFields, node *sessionContinue
 		}
 		return harnessCrossingCount(&fields.MailMessages, len(ref.MessageIds))
 	case CalendarToolList, CalendarToolAdd, CalendarToolUpdate, CalendarToolDelete:
+		if call := asked[message.ToolCallId()]; name != CalendarToolList && harnessCrossingParked(message, call) {
+			// the write waited for its person: the events it named, whichever way they decided
+			var named struct {
+				Events  []json.RawMessage `json:"events"`
+				Changes []json.RawMessage `json:"changes"`
+				Items   []json.RawMessage `json:"items"`
+			}
+			if json.Unmarshal(call.Arguments, &named) != nil {
+				return false
+			}
+			count := len(named.Events) + len(named.Changes) + len(named.Items)
+			return count != 0 && harnessCrossingCount(&fields.CalendarEvents, count)
+		}
 		var detail struct {
 			Kind   string            `json:"kind"`
 			Tool   string            `json:"tool"`
@@ -79,6 +94,20 @@ func harnessCrossingResult(fields *protocol.ContextFields, node *sessionContinue
 	return known && spec != nil && spec.BuiltIn
 }
 
+// Whether message is what call was answered as it parked (harnessParkedCalls.park), by its recorded details alone.
+func harnessCrossingParked(message *HarnessPiMessage, call *HarnessPiToolCall) bool {
+	parked := &HarnessParkedCall{}
+	return call != nil && call.Name == message.ToolName() && json.Unmarshal(message.Details(), parked) == nil &&
+		parked.Id != (Id{}) && parked.CallId == call.Id && parked.ToolName == call.Name
+}
+
+// Whether entry is the run's opening or a note the Harness wrote of its own, which holds no result a tool answered: it
+// counts as a node alone. A compaction's summary, the problems of a program and what a check of the workspace found do.
+func harnessCrossingNote(entry *HarnessPiEntry) bool {
+	return slices.ContainsFunc([]string{harnessOpeningCustomType, harnessSituationCustomType, harnessGraphReminderCustomType, harnessBatchReminderCustomType,
+		harnessDeadlineCustomType, harnessGuardCustomType}, func(customType string) bool { return harnessIsCustomMessageOf(entry, customType) })
+}
+
 // The hash is the concatenation of 16-byte node ids. The tip's entry id
 // (a record id) and the run id are bound separately in the same action.
 func harnessCrossingContext(work *sessionContinueWork) (*protocol.ContextFields, []byte, error) {
@@ -107,7 +136,7 @@ func harnessContextFields(work *sessionContinueWork, act uint32) (*protocol.Cont
 	}
 	fields := &protocol.ContextFields{RunId: plan.RunId.Bytes(), EntryId: plan.EntryId.Bytes(), Act: act}
 	hash := sha256.New()
-	seen := map[Id]bool{}
+	seen, asked := map[Id]bool{}, map[string]*HarnessPiToolCall{}
 	for _, node := range work.context {
 		if node == nil || node.read == nil || node.itemNode == nil || node.itemNode.Body == nil ||
 			node.entry == nil || node.read.Invalid != nil || node.itemNode.Invalid != nil ||
@@ -135,16 +164,23 @@ func harnessContextFields(work *sessionContinueWork, act uint32) (*protocol.Cont
 		if node.read.Untrusted || node.untrusted {
 			fields.Untrusted++
 		}
+		if harnessCrossingNote(node.entry) {
+			continue
+		}
 		msg := node.entry.Message()
 		if msg == nil {
 			return nil, nil, ErrConnectionPrivateContainer
 		}
 		switch msg.Role() {
 		case HarnessPiRoleToolResult:
-			if !harnessCrossingResult(fields, node, msg) {
+			if !harnessCrossingResult(fields, node, msg, asked) {
 				return nil, nil, ErrConnectionPrivateContainer
 			}
-		case HarnessPiRoleSystem, HarnessPiRoleUser, HarnessPiRoleAssistant:
+		case HarnessPiRoleAssistant:
+			for _, call := range msg.ToolCalls() {
+				asked[call.Id] = call
+			}
+		case HarnessPiRoleSystem, HarnessPiRoleUser:
 		default:
 			// Compactions and custom nodes may conceal prior results.
 			return nil, nil, ErrConnectionPrivateContainer

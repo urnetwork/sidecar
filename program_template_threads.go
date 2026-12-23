@@ -15,6 +15,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -40,6 +41,8 @@ type templateThreadRuns struct {
 	changes  *ProgramTemplateRunDelivery
 	// The pull requests its runs found merged or closed.
 	ended []ProgramTemplateEndedPull
+	// The kept branches the program goes on with no more, by their names in EVS, with what the person does about each.
+	left map[string]string
 }
 
 // Every template schedule's runs that ended with a result, by the schedules' own signed versions.
@@ -51,7 +54,7 @@ func (self *programScheduleHistory) templateRuns(settings *ProgramSettings) []*t
 			continue
 		}
 		runs := &templateThreadRuns{schedule: schedule, program: recordIdOf(head.body.GetProgramId()), runner: recordIdOf(head.body.GetRunnerSidecarId()),
-			runs: map[Id]bool{}, result: result, delivery: self.templateDelivered(head, settings)}
+			runs: map[Id]bool{}, result: result, left: map[string]string{}, delivery: self.templateDelivered(head, settings)}
 		runs.changes, _ = self.templateProposed(head, settings)
 		for version := head; version != nil; version = self.entries[recordIdOf(version.body.GetReplaces())] {
 			run := recordIdOf(version.body.GetLastRunId())
@@ -72,10 +75,14 @@ func (self *programScheduleHistory) templateRuns(settings *ProgramSettings) []*t
 						runs.ended = append(runs.ended, *ended)
 					}
 				}
-				for _, delivery := range []*ProgramTemplateRunDelivery{held.Delivery, held.Changes} {
-					if delivery != nil && runs.repository == "" {
+				for i, delivery := range []*ProgramTemplateRunDelivery{held.Delivery, held.Changes} {
+					if delivery == nil {
+						continue
+					}
+					if runs.repository == "" {
 						runs.repository = delivery.Repository
 					}
+					runs.leave(delivery, []*ProgramTemplateRunDelivery{runs.delivery, runs.changes}[i])
 				}
 			}
 		}
@@ -85,6 +92,21 @@ func (self *programScheduleHistory) templateRuns(settings *ProgramSettings) []*t
 	}
 	slices.SortFunc(all, func(a, b *templateThreadRuns) int { return a.schedule.Cmp(b.schedule) })
 	return all
+}
+
+// Notes a branch that was never on the host and that the program is through with: declined, or given up for a new one.
+// current is where the program's branch of that kind stands now.
+func (self *templateThreadRuns) leave(delivery, current *ProgramTemplateRunDelivery) {
+	name := cmp.Or(delivery.Kept, delivery.Branch)
+	if _, known := self.left[name]; known || delivery.Pull != "" {
+		return
+	}
+	switch {
+	case delivery.Reason == ProgramTemplateDeliveryDeclined:
+		self.left[name] = "You declined it: merge the kept branch yourself, or drop it"
+	case current != nil && current.Branch != delivery.Branch:
+		self.left[name] = "The program started over: merge the kept branch yourself, or drop it"
+	}
 }
 
 // The id of the thread about parts, the same on every device and in every run of the schedule.
@@ -203,6 +225,8 @@ func (self *ProgramTemplateRunDelivery) thread() *Thread {
 			thread.Next = "Connect its host, or merge the kept branch yourself"
 		case ProgramTemplateDeliveryUnanswered:
 			thread.Next = "The next run asks for your tap again"
+		case ProgramTemplateDeliverySecret:
+			thread.Next = "Its words hold a secret: the next run writes them anew"
 		default:
 			thread.Next = "The next run takes the kept branch up"
 		}
@@ -283,6 +307,11 @@ func (self *templateThreadRuns) closing(held *Thread, atMillis int64) *Thread {
 		return closed
 	case ThreadWhatChildBranch, ThreadWhatPullRequest:
 		index := slices.IndexFunc(self.ended, func(pull ProgramTemplateEndedPull) bool { return pull.Branch == held.Where.Branch })
+		if next, left := self.left[held.Where.Branch]; index < 0 && left && held.What == ThreadWhatChildBranch && held.Next != next {
+			// it stays the person's to end, and no longer says that a run takes it up
+			closed.Next = next
+			return closed
+		}
 		if index < 0 || held.State == ThreadStateGoneUnmerged {
 			return nil
 		}

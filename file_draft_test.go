@@ -4,9 +4,12 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"testing"
 	"time"
@@ -36,13 +39,20 @@ func (self *testFileDraftVault) load(ctx context.Context, id Id) ([]byte, uint64
 }
 
 // Apply a checkpoint only to its base.
-func (self *testFileDraftVault) replace(ctx context.Context, id Id, version uint64, data []byte) (uint64, error) {
+func (self *testFileDraftVault) replace(ctx context.Context, id Id, version uint64, data BlobSource) (uint64, error) {
 	if version != self.version || self.id != (Id{}) && self.id != id {
 		return 0, ErrFileDraftChanged
 	}
+	var whole []byte
+	if data != nil {
+		var err error
+		if whole, err = RecordStreamBytes(data); err != nil {
+			return 0, err
+		}
+	}
 	self.id = id
 	self.version++
-	self.data = slices.Clone(data)
+	self.data = whole
 	return self.version, nil
 }
 
@@ -62,6 +72,54 @@ func (self *testFileDraftVault) close(ctx context.Context, id Id, dropped bool) 
 	}
 	self.filed = false
 	return nil
+}
+
+// The object is the one encoding/json writes, from any place and in pieces of any size, and holds no copy of its texts.
+func TestFileDraftBodyIsEncodedAsItIsRead(t *testing.T) {
+	link := &protocol.FileLink{Where: 1, Who: 1, Kind: 7, Path: "notes/a <b> & \u2028c.md", Version: 3}
+	for _, body := range []*fileDraftBody{
+		{Format: 1, Id: "0f3c", File: link, Path: link.Path, Base: []byte("old\r\n"), Edited: []byte{}},
+		{Format: 1, Id: "0f3c", File: link, Path: "ur://net/repo/\"quoted\"\\.md", Base: []byte{}, Edited: []byte("\x00\xff <new>"), Waiting: true},
+		{Format: 1, Id: "0f3c", Base: []byte("four"), Edited: []byte("fifth"), DroppedMillis: 1700000000123},
+		// An absent text stays absent, which a reader refuses.
+		{Format: 1},
+	} {
+		wanted, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, err := body.source()
+		if err != nil || source.Size() != int64(len(wanted)) {
+			t.Fatalf("%d bytes, want %d: %v", source.Size(), len(wanted), err)
+		}
+		for off := range wanted {
+			for size := 1; size <= len(wanted)-off; size++ {
+				piece := make([]byte, size)
+				if n, err := source.ReadAt(piece, int64(off)); n != size || err != nil && err != io.EOF || !bytes.Equal(piece, wanted[off:off+size]) {
+					t.Fatalf("%d bytes at %d read as %q, %d and %v, want %q", size, off, piece, n, err, wanted[off:off+size])
+				}
+			}
+		}
+		if n, err := source.ReadAt(make([]byte, 1), source.Size()); n != 0 || err != io.EOF {
+			t.Fatalf("past its end it reads %d bytes, %v", n, err)
+		}
+	}
+	text := bytes.Repeat([]byte("a line\n"), 200000)
+	result := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for range b.N {
+			source, err := (&fileDraftBody{Format: 1, Base: text, Edited: text}).source()
+			if err != nil {
+				b.Fatal(err)
+			}
+			if n, err := io.Copy(io.Discard, NewBlobReader(source)); err != nil || n != source.Size() {
+				b.Fatalf("%d bytes, %v", n, err)
+			}
+		}
+	})
+	if took := result.AllocedBytesPerOp(); int64(len(text)/4) < took {
+		t.Errorf("writing two texts of %d bytes took %d", len(text), took)
+	}
 }
 
 // An empty edit recovers from a new checkpoint object. Device B cannot

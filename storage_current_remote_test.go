@@ -575,12 +575,17 @@ func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 	})
 	kept := make(chan struct{})
 	close(kept)
+	client := &ConfigClient{wake: make(chan struct{}, 1)}
 	projection := &sidecarConfigFollowerProjection{
-		follower: &SidecarConfigFollower{sidecar: device}, source: device.RefreshCurrentStore(),
+		follower: &SidecarConfigFollower{sidecar: device, client: client}, source: device.RefreshCurrentStore(),
 		genesisChain: genesis, kept: kept, scratch: storageTestAuthlogStore(t, device),
+		directory: sidecarAuthlogDirectoryFor(StorageModeHosted, genesis),
 	}
 	if _, err := projection.ReadConfigProjection(t.Context(), 0); err != nil {
 		t.Fatal(err)
+	}
+	if client.nextStore != nil {
+		t.Fatal("the log's kept copy moved with no change of store")
 	}
 	storageCurrentTestDesignate(device, continuation.holderId, "next desk")
 	if _, err := device.completeStoreJoin(continuation.genesis, &continuation.holderId); err != nil {
@@ -590,6 +595,10 @@ func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 		!continuation.sawRoute(http.MethodGet, "/network/config/projection") {
 		t.Fatalf("the continuing holder did not serve the follower: %v", err)
 	}
+	if client.nextStore == nil || projection.directory != sidecarAuthlogDirectoryFor(StorageModeNetwork, genesis) {
+		t.Fatalf("the log's kept copy stayed in %q", projection.directory)
+	}
+	client.nextStore = nil
 	storageCurrentTestDesignate(device, other.holderId, "other desk")
 	if _, err := device.completeStoreJoin(other.genesis, &other.holderId); err != nil {
 		t.Fatal(err)

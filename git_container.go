@@ -86,7 +86,7 @@ func (self *gitContainerTool) remote(ctx context.Context, call *HarnessCall, own
 		}
 		return ctx.Err()
 	}
-	guard := &gitContainerGuard{repo: client.Repo(remote.RepoId), hold: hold, authorize: authorize}
+	guard := &gitContainerGuard{repo: client.Repo(remote.RepoId), hold: hold, authorize: authorize, log: owner.log}
 	if scope := owner.ProgramImportWrites(); scope != nil {
 		execution, ok := ctx.Value(gitImportExecutionKey{}).(ProgramImportExecution)
 		if !ok || execution.NetworkId != identity.NetworkId {

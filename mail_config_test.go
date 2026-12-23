@@ -365,6 +365,11 @@ func (self *mailConfigTestAuthority) MayChangeRecord(signerSidecarId Id, mailbox
 	return slices.Contains(self.mailboxChangers[mailboxRepoId], signerSidecarId)
 }
 
+// The test's authority keeps no history: a version counts while its signer may change the record.
+func (self *mailConfigTestAuthority) ChangedRecord(signerSidecarId Id, mailboxRepoId Id, authPosition uint64) bool {
+	return self.MayChangeRecord(signerSidecarId, mailboxRepoId)
+}
+
 func (self *mailConfigTestAuthority) grant(sidecarId Id, aliases ...string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -387,8 +392,23 @@ type mailConfigTestGate struct {
 	actions   []*SidecarAction
 	runCount  int
 	pending   bool
-	refusal   error
-	standing  bool
+	// Whether the person has answered yes in the request's log, which the gate reads as its status is asked alone.
+	answered bool
+	refusal  error
+	standing bool
+}
+
+// Where a held action's request stands, its log asked first.
+func (self *mailConfigTestGate) ApprovalStatus(ctx context.Context, approvalId Id) (*ApprovalStatus, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.answered {
+		self.pending = false
+	}
+	if self.pending {
+		return &ApprovalStatus{ApprovalId: approvalId, State: ApprovalStatusPending}, nil
+	}
+	return &ApprovalStatus{ApprovalId: approvalId, State: ApprovalStatusApproved}, nil
 }
 
 func newMailConfigTestGate() *mailConfigTestGate {
@@ -1923,6 +1943,77 @@ func TestMailConfigAclAuthorityReadsTheInstalledState(t *testing.T) {
 	for _, empty := range []*MailConfigAclAuthority{nil, {}, {Engine: NewAclEngine(laptop, nil, nil, nil)}} {
 		if empty.HonorsRecord(laptop, "ops-pager", aclTestNow) || empty.MayChangeRecord(laptop, mailboxId) {
 			t.Error("an authority with nothing installed allowed something")
+		}
+	}
+}
+
+// A removed device's addresses go on taking mail by its member's grant and end with the grant or the member (§15.8);
+// what it signed while it stood still counts, so a label a lost phone burned stays burned, and nothing it signs after
+// its removal does, nor may it change a record now.
+func TestMailConfigAclAuthorityKeepsARemovedDevicesRecords(t *testing.T) {
+	world := newAclCompileWorld("mailcfg removed device")
+	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
+	reader, lost := world.device("reader", owner), world.device("lost", owner)
+	world.setPolicy(t, `{
+  "grants": [
+    { "src": ["autogroup:member"], "dst": ["mail:ops-*"], "allow": ["listen"] },
+  ],
+}`)
+	for _, row := range world.sidecars {
+		if bytes.Equal(row.GetSidecarId(), lost.Bytes()) {
+			world.position += 1
+			row.RevokedAt = world.position
+		}
+	}
+	local, err := CompileAclLocal(world.input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(reader, nil, nil, nil)
+	if err := engine.Install(world.state(t), local); err != nil {
+		t.Fatal(err)
+	}
+	authority := &MailConfigAclAuthority{Engine: engine}
+	if !authority.HonorsRecord(lost, "ops-pager", aclTestNow) {
+		t.Error("a removed device's address no longer takes mail")
+	}
+	if authority.HonorsRecord(lost, "sales", aclTestNow) || authority.HonorsRecord(evsTestId("no sidecar"), "ops-pager", aclTestNow) {
+		t.Error("an address outside its creator's grant is honored")
+	}
+	if decision := engine.AllowAlias(AclSidecarSubject(lost), protocol.AclAction_ACL_ACTION_LISTEN, "ops-pager", aclTestNow); decision.Allowed {
+		t.Error("the removed device itself may still listen")
+	}
+
+	fixture := newAclTestFixture()
+	ownerId, otherId := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER), fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	phone, laptop := fixture.invitedDevice(ownerId), fixture.invitedDevice(otherId)
+	mailboxId, _ := fixture.repo(protocol.RepoKind_REPO_KIND_MAILBOX, ownerId)
+	othersId, _ := fixture.repo(protocol.RepoKind_REPO_KIND_MAILBOX, otherId)
+	admittedAt, stood, removedAt := fixture.admission(phone).Row.GetAdmittedAt(), fixture.next(), fixture.next()
+	fixture.admission(phone).Row.RevokedAt = removedAt
+	fixture.admission(phone).Row.RevokeReason = bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST
+	engine = NewAclEngine(laptop, nil, nil, nil)
+	if err := engine.Install(fixture.state(t), nil); err != nil {
+		t.Fatal(err)
+	}
+	authority = &MailConfigAclAuthority{Engine: engine}
+	if authority.MayChangeRecord(phone, mailboxId) {
+		t.Error("a removed device may change a record now")
+	}
+	for _, c := range []struct {
+		what         string
+		repoId       Id
+		authPosition uint64
+		want         bool
+	}{
+		{what: "while it stood", repoId: mailboxId, authPosition: stood, want: true},
+		{what: "at its removal", repoId: mailboxId, authPosition: removedAt},
+		{what: "after its removal", repoId: mailboxId, authPosition: removedAt + 1},
+		{what: "before its admission", repoId: mailboxId, authPosition: admittedAt - 1},
+		{what: "another member's mailbox", repoId: othersId, authPosition: stood},
+	} {
+		if got := authority.ChangedRecord(phone, c.repoId, c.authPosition); got != c.want {
+			t.Errorf("a version the removed device signed %s: counts %t", c.what, got)
 		}
 	}
 }

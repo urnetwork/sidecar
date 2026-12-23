@@ -192,22 +192,6 @@ func (self *DaemonHumanInputs) HumanInputFor(owner *Sidecar) *HumanInput {
 	return self.broker
 }
 
-// Ends every run the broker holds a value or a wait for.
-func (self *HumanInput) endRuns() {
-	if self == nil {
-		return
-	}
-	self.stateLock.Lock()
-	runIds := []Id{}
-	for runId := range self.runs {
-		runIds = append(runIds, runId)
-	}
-	self.stateLock.Unlock()
-	for _, runId := range runIds {
-		self.EndRun(runId)
-	}
-}
-
 // Moves the cursor on and wakes the waiting reads.
 func (self *DaemonHumanInputs) changeWithLock() {
 	self.sequence += 1

@@ -354,7 +354,7 @@ func (self *harnessAgent) deliverGraphReminder(ctx context.Context, messages *[]
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
 	now := self.harness.clock.Now()
-	const kind = "ur-work-ready"
+	const kind = harnessGraphReminderCustomType
 	entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), leaf, now, kind, text, false)
 	if err := self.journalWith(ctx, entry, nil, self.run.Tainted(), "work plan"); err != nil {
 		self.harness.log.Warningf("[harness]a graph reminder was not journaled: %v", err)

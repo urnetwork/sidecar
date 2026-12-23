@@ -435,7 +435,10 @@ type DaemonBridgeCloseParams struct {
 // bridge.egress's params: auto, none, exits by sidecar, or an exit tag as tag:<id>; and under exits whether the
 // subject's devices must keep default egress on (QD-1053).
 type DaemonBridgeEgressParams struct {
-	Network              string   `json:"network,omitempty"`
+	Network string `json:"network,omitempty"`
+	// The device whose egress this sets, by its name or id: an admin's word on another of the network's devices, or a
+	// person's on another of their own. Empty is this device.
+	Device               string   `json:"device,omitempty"`
 	Mode                 string   `json:"mode,omitempty"`
 	Exits                []string `json:"exits,omitempty"`
 	RequireDefaultEgress bool     `json:"require_default_egress,omitempty"`
@@ -664,7 +667,8 @@ func (self *DaemonBridges) Expose(ctx context.Context, networkId Id, running *Si
 	return daemonBridgeFilingReply(backend.Expose(ctx, origin, request))
 }
 
-// Files this subject's egress spec. The daemon runs it only for a person's confirmed control call.
+// Files the egress spec of the device params names, or this one's. The daemon runs it only for a person's confirmed
+// control call, and the filer refuses a device this one's member neither owns, sponsors nor administers.
 func (self *DaemonBridges) Egress(ctx context.Context, networkId Id, running *Sidecar, origin *BridgeFileOrigin, params *DaemonBridgeEgressParams) (*DaemonBridgeFilingReply, error) {
 	if origin == nil || origin.Act != SidecarActConfirmed {
 		return nil, fmt.Errorf("%w: an egress change takes a person's confirmation", ErrBridgeFileRefused)
@@ -674,6 +678,11 @@ func (self *DaemonBridges) Egress(ctx context.Context, networkId Id, running *Si
 		return nil, err
 	}
 	request := &BridgeEgressRequest{Subject: backend.SidecarId()}
+	if params.Device != "" {
+		if request.Subject, err = backend.ResolveSidecar(ctx, params.Device); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case params.Mode == daemonBridgeEgressAuto && len(params.Exits) == 0:
 		request.Mode = bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO

@@ -372,3 +372,31 @@ func TestTemplateOwnersYesIsTheirWordToRemove(t *testing.T) {
 		}
 	}
 }
+
+// A branch the program goes on with no more says so, and stays the person's to end.
+func TestTemplateThreadsSayWhatBecameOfAKeptBranch(t *testing.T) {
+	clock := newTemplateTestDelivery(t).clock
+	head := strings.Repeat("ab", 20)
+	kept := func(branch, title, reason string) *ProgramTemplateRunResult {
+		return &ProgramTemplateRunResult{State: ProgramTemplateRunPassed, Words: "w", Delivery: &ProgramTemplateRunDelivery{State: ProgramTemplateDeliveryKept, Reason: reason,
+			Repository: "acme/api", Branch: branch, Head: head, Unpushed: []string{head}, Title: title}}
+	}
+	for name, c := range map[string]struct {
+		next *ProgramTemplateRunResult
+		want string
+	}{
+		"declined": {next: kept("ur/guardrails/20261214", "Guardrails: 2 fixes", ProgramTemplateDeliveryDeclined), want: "You declined it: merge the kept branch yourself, or drop it"},
+		"given up": {next: kept("ur/guardrails/20261221", "Guardrails: 3 fixes", ProgramTemplateDeliveryUnanswered), want: "The program started over: merge the kept branch yourself, or drop it"},
+	} {
+		store, _ := newThreadTestStore(clock)
+		world := newTemplateTestHistory()
+		world.run(t, kept("ur/guardrails/20261214", "Guardrails: 2 fixes", ProgramTemplateDeliveryUnanswered))
+		if thread := world.threads(t, store)["Guardrails: 2 fixes"]; thread.Thread.Next != "The next run asks for your tap again" {
+			t.Fatalf("%s: at first it says %q", name, thread.Thread.Next)
+		}
+		world.run(t, c.next)
+		if thread := world.threads(t, store)["Guardrails: 2 fixes"]; thread.Thread.Next != c.want || !thread.Thread.State.Counted() || thread.Thread.Where.Branch != "ur/guardrails/20261214" {
+			t.Fatalf("%s: then it is %+v", name, thread.Thread)
+		}
+	}
+}

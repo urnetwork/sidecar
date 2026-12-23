@@ -24,11 +24,14 @@ type testPageHumanWorld struct {
 	page    *PageHumanInput
 	input   *HumanInput
 	views   []*PageHumanInputView
+	// what the run's record says of each request, in order
+	records chan *HarnessHumanInput
 }
 
 func newTestPageHumanWorld(t *testing.T, enroll bool) *testPageHumanWorld {
 	t.Helper()
-	world := &testPageHumanWorld{testApproverWorld: newTestApproverWorld(t), browser: newTestPageBrowser(t), port: newHarnessTestPagePort()}
+	world := &testPageHumanWorld{testApproverWorld: newTestApproverWorld(t), browser: newTestPageBrowser(t), port: newHarnessTestPagePort(),
+		records: make(chan *HarnessHumanInput, 16)}
 	world.channel = newTestPresencePageChannel(t, world.testApproverWorld)
 	if enroll {
 		enrollTestPageKey(t, world.testApproverWorld, world.channel, world.browser)
@@ -43,6 +46,10 @@ func newTestPageHumanWorld(t *testing.T, enroll bool) *testPageHumanWorld {
 	page.newInput = func(owner *Sidecar, host HumanInputHost) (*HumanInput, error) {
 		settings := DefaultHumanInputSettings()
 		settings.Host, settings.DeviceId, settings.Clock = host, owner.currentIdentity().SidecarId, owner.clock
+		settings.Record = func(_ context.Context, _ Id, input *HarnessHumanInput) error {
+			world.records <- input
+			return nil
+		}
 		return NewHumanInput(settings)
 	}
 	world.page = page
@@ -225,8 +232,8 @@ func TestPageHumanInputKeepsAValueForAnUntaintedRun(t *testing.T) {
 	}
 }
 
-// A decline and a refused ceremony each fail their own call and supply nothing; a second call waits its turn behind the
-// first, and its dialog is then its own.
+// A decline fails its own call and supplies nothing; a second call waits its turn behind the first, and its dialog is then
+// its own.
 func TestPageHumanInputDeclinesOneCall(t *testing.T) {
 	world := newTestPageHumanWorld(t, true)
 	field := HumanInputField{Kind: "password", Label: "Site password"}
@@ -249,16 +256,145 @@ func TestPageHumanInputDeclinesOneCall(t *testing.T) {
 	if reply := world.call(t, map[string]any{"op": PageHumanInputOpDecline, "request": shown.Dialog.Request}); reply.Ok || reply.Code != pageHumanInputCodeChanged {
 		t.Fatalf("the closed dialog declined the next: %+v", reply)
 	}
-	submitted := world.call(t, map[string]any{"op": PageHumanInputOpAnswer, "request": next.Dialog.Request,
-		"answers": []map[string]any{{"value": []byte("synthetic-page-secret")}}})
-	if !submitted.Ok || submitted.PresenceStep == nil {
-		t.Fatalf("submit: %+v", submitted)
-	}
-	if err := world.channel.CancelPresence(t.Context(), submitted.PresenceStep.SessionId); err != nil {
-		t.Fatal(err)
+	if reply := world.call(t, map[string]any{"op": PageHumanInputOpDecline, "request": next.Dialog.Request}); !reply.Ok {
+		t.Fatalf("decline the second: %+v", reply)
 	}
 	if result := <-second; !errors.Is(result.err, ErrHumanInputDeclined) || result.values != nil {
-		t.Fatalf("a refused ceremony: %+v", result)
+		t.Fatalf("the second declined call: %+v", result)
+	}
+}
+
+// A ceremony that fails sends nothing and declines nothing (§37.15): the dialog asks again, however often, and takes the
+// next answer. Cancel alone declines, and wins over a ceremony still under way, whose answer then signs nothing.
+func TestPageHumanInputAsksAgainAfterAFailedCeremony(t *testing.T) {
+	world := newTestPageHumanWorld(t, true)
+	field := HumanInputField{Kind: "password", Label: "Site password"}
+	runId := NewId()
+	submit := func(request string, value string) *PagePresenceStep {
+		t.Helper()
+		reply := world.call(t, map[string]any{"op": PageHumanInputOpAnswer, "request": request,
+			"answers": []map[string]any{{"value": []byte(value)}}})
+		if !reply.Ok || reply.PresenceStep == nil || reply.PresenceStep.Ceremony == nil {
+			t.Fatalf("submit: %+v", reply)
+		}
+		return reply.PresenceStep
+	}
+	results := world.resolve(t, t.Context(), runId, true, field)
+	dialog := world.await(t, testPageHumanAsking).Dialog
+	if dialog.Unconfirmed {
+		t.Fatal("a new dialog says an answer was not confirmed")
+	}
+	// past the declines after which a run stops asking
+	for try := range DefaultHumanInputSettings().DeclineCount + 1 {
+		step := submit(dialog.Request, "synthetic-first-secret")
+		if err := world.channel.CancelPresence(t.Context(), step.SessionId); err != nil {
+			t.Fatal(err)
+		}
+		again := world.await(t, func(view *PageHumanInputView) bool { return testPageHumanAsking(view) && view.Dialog.Unconfirmed })
+		if again.Dialog.Request != dialog.Request || again.Waiting != 1 {
+			t.Fatalf("after failed ceremony %d the frame shows %+v", try, again)
+		}
+	}
+	select {
+	case result := <-results:
+		t.Fatalf("a failed ceremony ended the call: %v", result.err)
+	default:
+	}
+	if step, err := world.browser.complete(world.channel, submit(dialog.Request, "synthetic-second-secret")); err != nil || !step.Done {
+		t.Fatalf("the ceremony: %+v %v", step, err)
+	}
+	result := <-results
+	if result.err != nil || string(result.values.byField[field]) != "synthetic-second-secret" {
+		t.Fatalf("the confirmed answer did not reach its call: %v", result.err)
+	}
+	result.values.close()
+
+	results = world.resolve(t, t.Context(), runId, true, field)
+	dialog = world.await(t, func(view *PageHumanInputView) bool {
+		return testPageHumanAsking(view) && view.Dialog.Request != dialog.Request
+	}).Dialog
+	step := submit(dialog.Request, "synthetic-third-secret")
+	decline := map[string]any{"op": PageHumanInputOpDecline, "request": dialog.Request}
+	if reply := world.call(t, decline); !reply.Ok {
+		t.Fatalf("Cancel over a ceremony: %+v", reply)
+	}
+	if result := <-results; !errors.Is(result.err, ErrHumanInputDeclined) || result.values != nil {
+		t.Fatalf("a call cancelled over its ceremony: %+v", result)
+	}
+	// one record a call: the ceremony that failed left none, and Cancel is the person's own decline
+	answered, declined := <-world.records, <-world.records
+	if answered.State != HarnessHumanInputAnswered || declined.State != HarnessHumanInputDeclined || declined.Why != harnessHumanWhyDeclined || len(world.records) != 0 {
+		t.Fatalf("the record says %+v, then %+v, and %d more", answered, declined, len(world.records))
+	}
+	if _, err := world.browser.complete(world.channel, step); err == nil {
+		t.Fatal("the ceremony of a cancelled call went on")
+	}
+	if reply := world.call(t, decline); reply.Ok || reply.Code != pageHumanInputCodeChanged {
+		t.Fatalf("a second Cancel: %+v", reply)
+	}
+}
+
+// What ends without the person is no decline of theirs (§37.17): the page's end, and the end of this device's own
+// standing, each with a dialog open. The values its runs held go with the enrollment.
+func TestPageHumanInputEndsWithItsDevice(t *testing.T) {
+	field := HumanInputField{Kind: "password", Label: "Site password"}
+	for name, end := range map[string]func(world *testPageHumanWorld){
+		"the page closed": func(world *testPageHumanWorld) { world.page.Close() },
+		"the device was revoked": func(world *testPageHumanWorld) {
+			world.sidecar.emitEvent(SidecarEvent{Kind: SidecarEventState, State: SidecarStateRevoked})
+		},
+	} {
+		world := newTestPageHumanWorld(t, true)
+		runId := NewId()
+		results := world.resolve(t, t.Context(), runId, true, field)
+		world.await(t, testPageHumanAsking)
+		// what the person sees of a device that only went offline does not change
+		world.sidecar.emitEvent(SidecarEvent{Kind: SidecarEventState, State: SidecarStateOffline})
+		if view := world.call(t, map[string]any{"op": PageHumanInputOpView}); view.HumanInput.Dialog == nil {
+			t.Fatalf("%s: an offline page closed the dialog", name)
+		}
+		end(world)
+		if result := <-results; result.err == nil || result.values != nil {
+			t.Fatalf("%s: %+v", name, result)
+		}
+		if record := <-world.records; record.State != HarnessHumanInputDeclined || record.Why != harnessHumanWhyEnded {
+			t.Fatalf("%s: the record says %s, %q", name, record.State, record.Why)
+		}
+		world.await(t, func(view *PageHumanInputView) bool { return view.Dialog == nil && view.Waiting == 0 })
+	}
+
+	world := newTestPageHumanWorld(t, true)
+	runId := NewId()
+	results := world.resolve(t, t.Context(), runId, false, field)
+	dialog := world.await(t, testPageHumanAsking).Dialog
+	submitted := world.call(t, map[string]any{"op": PageHumanInputOpAnswer, "request": dialog.Request,
+		"answers": []map[string]any{{"value": []byte("synthetic-page-secret"), "use": HumanInputUseRun}}})
+	if step, err := world.browser.complete(world.channel, submitted.PresenceStep); err != nil || !step.Done {
+		t.Fatalf("the ceremony: %+v %v", step, err)
+	}
+	result := <-results
+	if result.err != nil {
+		t.Fatal(result.err)
+	}
+	result.values.close()
+	held := func() []*humanInputHeld {
+		world.input.stateLock.Lock()
+		defer world.input.stateLock.Unlock()
+		kept := []*humanInputHeld{}
+		for _, run := range world.input.runs {
+			for _, value := range run.held {
+				kept = append(kept, value)
+			}
+		}
+		return kept
+	}
+	kept := held()
+	if len(kept) != 1 {
+		t.Fatalf("the run holds %d values", len(kept))
+	}
+	world.page.Close()
+	if len(held()) != 0 || slices.ContainsFunc(kept[0].sealed, func(value byte) bool { return value != 0 }) {
+		t.Fatal("a closed page still holds the run's value")
 	}
 }
 

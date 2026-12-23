@@ -66,8 +66,9 @@ func (self *EvsRepo) headMark(listing *EvsListing) *evsHeadMark {
 	return mark
 }
 
-// What the pushes after since touched, up to head. nil where this device cannot tell.
-func (self *EvsRepo) touchedSince(ctx context.Context, since *evsHeadMark, head *evsHeadMark) *evsTouched {
+// What the pushes after since touched, up to head, those own names by their version aside: the caller made them and
+// kept what they wrote. nil where this device cannot tell.
+func (self *EvsRepo) touchedSince(ctx context.Context, since *evsHeadMark, head *evsHeadMark, own func(version uint64) bool) *evsTouched {
 	if since == nil || head == nil || since.refId != head.refId || since.erasureVersion != head.erasureVersion || head.version < since.version {
 		return nil
 	}
@@ -88,6 +89,9 @@ func (self *EvsRepo) touchedSince(ctx context.Context, since *evsHeadMark, head 
 		push := verified.Statement.Push
 		if push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_PATH_EPOCH) != 0 {
 			return nil
+		}
+		if own != nil && own(verified.Version) {
+			continue
 		}
 		number := max(1, push.GetPathEpoch())
 		epoch := touched.epochs[number]

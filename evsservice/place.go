@@ -327,7 +327,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		case migration.whole && held.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && !bytes.Equal(held.GetMigrationId(), object.GetMigrationId()):
 			// a store that moved away comes back whole into its own tombstone (QD-1559), once nothing of the earlier
 			// copy is left for its frees to take
-			freed, err := self.movedRepoFreed(request.Ctx, cluster, repoId)
+			freed, err := movedRepoFreed(request.Ctx, self.blobs, cluster, repoId)
 			if err != nil {
 				return false, true, err
 			}
@@ -417,8 +417,8 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 }
 
 // Whether nothing of a moved repo but its tombstone is left, by one listing of each family its frees delete.
-func (self *EvsEngine) movedRepoFreed(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) (bool, error) {
-	segmentCluster, err := self.blobs.SegmentCluster()
+func movedRepoFreed(ctx context.Context, blobs sidecar.BlobStore, cluster sidecar.BlobCluster, repoId sidecar.Id) (bool, error) {
+	segmentCluster, err := blobs.SegmentCluster()
 	if err != nil {
 		return false, err
 	}

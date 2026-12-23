@@ -15,6 +15,14 @@ func TestTee10MilanNeedsNamedCustodian(t *testing.T) {
 	}
 }
 
+// A custodian in a country of concern is refused by the rule while the same machine elsewhere is admitted, with her daemon
+// restarted before either refusal and without (INTEGRATION.md TEE-12).
+func TestTee12CustodianInCountryOfConcernRefused(t *testing.T) {
+	for _, restartAt := range []int{-1, 0, 1} {
+		fsCloudRun(t, "TEE-12", func(net *Net) *Schedule { return Tee12CustodianPlace(net, restartAt) })
+	}
+}
+
 // Her own Google Cloud's SEV-SNP machine is held to the policy, the release and its evidence, and never to a freshness
 // ticket (INTEGRATION.md SCOPE-4).
 func TestScope4GoogleSnpNeedsPolicyNotTicket(t *testing.T) {

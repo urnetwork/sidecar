@@ -15,7 +15,6 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/evsservice"
-	"github.com/urnetwork/sidecar/gkmservice"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -282,15 +281,9 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	home, away := world.source, world.destination
 	world.clock.Advance(time.Minute)
 	outcome, err := evsservice.RunShred(world.ctx, home.host.ServiceHost(), &evsservice.EvsShredDeps{
+		// the world's one gkm keeps its groups on this cluster for both stores
 		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
-			// the world's gkm keeps no real group, so its objects go here, the forms staying as in gkm's first pass
-			infos, _, err := cluster.List(ctx, "gkm/", "", 1000)
-			for _, info := range infos {
-				if err == nil && info.Key != gkmservice.GkmFormKey(repoId, 1) {
-					err = home.cluster.Delete(ctx, info.Key)
-				}
-			}
-			return err
+			return nil
 		},
 	}, evsservice.EvsShredArgs(world.repoId, world.migrationId, false))
 	if err != nil || outcome != evsservice.EvsShredFirstPassDone {

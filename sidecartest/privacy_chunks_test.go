@@ -118,3 +118,23 @@ func TestPrivacyChunksFindInEachItemOfARepeatedBody(t *testing.T) {
 		t.Errorf("chunked bodies: found in %v, want %v", got, want)
 	}
 }
+
+// What a server answered is counted by the route a request asked for, whether the capture holds bodies whole or by
+// their chunks.
+func TestPrivacyCaptureCountsWhatAServerAnswered(t *testing.T) {
+	whole, chunked := NewPrivacyCapture(), NewPrivacyCapture()
+	chunked.HoldChunks()
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(make([]byte, 100*len(r.URL.Path))) })
+	for _, target := range []string{"/repos/a/read", "/repos/a/log?since=1", "/repos/ab/read"} {
+		request := httptest.NewRequest(http.MethodGet, target, nil)
+		whole.WrapHandler("evs", chunked.WrapHandler("evs", handler)).ServeHTTP(httptest.NewRecorder(), request)
+	}
+	for _, capture := range []*PrivacyCapture{whole, chunked} {
+		if count := capture.AnsweredByteCount("evs", "/repos/a/"); count != 100*(len("/repos/a/read")+len("/repos/a/log")) {
+			t.Errorf("the server answered %d bytes of repo a", count)
+		}
+		if count := capture.AnsweredByteCount("lfs", "/repos/a/"); count != 0 {
+			t.Errorf("a server nobody asked answered %d bytes", count)
+		}
+	}
+}

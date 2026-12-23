@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/go-tpm/tpm2/transport"
 
@@ -177,6 +178,49 @@ func Tee10MilanCustodian(net *Net, restartAt int) *Schedule {
 		fs145Teardown(world),
 	)
 	return &Schedule{Id: "TEE-10", Steps: steps, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
+}
+
+// The Google Cloud region TEE-12's custodian stands in, in Hong Kong, which the Data Security Program counts with China
+// (DESIGN-COMPUTE §4.3.1).
+const tee12ConcernRegion = "asia-east2"
+
+// INTEGRATION.md TEE-12, step 3: a custodian whose evidence places it in a country of concern is refused. The one
+// custodian a device reads evidence of is Google Cloud in the person's own project, so this wizard also offers a region
+// in Hong Kong, which no build's does. In the plan's own region her enclave is admitted under Google Cloud. In Hong Kong
+// the same machine, whose evidence is as sound, is refused by the rule, which names no place, and its VM deleted, each
+// time she asks. One more is then admitted in the plan's own region. Her daemon restarts before the checkpoint restartAt
+// counts from 0, and never for one past them.
+func Tee12CustodianPlace(net *Net, restartAt int) *Schedule {
+	world := &fs145World{fsCloudWorld: newFsCloudWorld(), refused: map[sidecar.Id]bool{}}
+	world.offer = func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings) {
+		fs145OfferGoogleSnp(world, policy, settings)
+		offer := settings.Cloud.Clouds[sidecar.CloudGcp]
+		for kind, regions := range offer.KindRegions {
+			offer.KindRegions[kind] = append(slices.Clone(regions), tee12ConcernRegion)
+		}
+		settings.Cloud.Enclave.GcpRegionPlaces[tee12ConcernRegion] = sidecar.CloudRegionPlace{Country: "HK"}
+	}
+	restart := func(checkpoint int) *Step {
+		return fsCloudDo("person", world.fsCloudWorld, func(context.Context) error {
+			if checkpoint == restartAt {
+				world.world.DropWizard()
+			}
+			return nil
+		})
+	}
+	concern := fs145Fault{region: tee12ConcernRegion, check: sidecar.AttestTeeCheckPolicy, reason: "a paid host is excluded by the country-of-concern rule"}
+	return &Schedule{Id: "TEE-12", Steps: []*Step{
+		fs145Setup(world),
+		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindAgentsEnclave, "allowed"),
+		fs145GoogleCard(world, "allowed"),
+		restart(0),
+		fs145Refused(world, sidecar.CloudGcp, "concern", concern),
+		restart(1),
+		fs145Refused(world, sidecar.CloudGcp, "again", concern),
+		fs145Admitted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer"),
+		fs145GoogleCard(world, "allowed"),
+		fs145Teardown(world),
+	}, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
 }
 
 // INTEGRATION.md SCOPE-4, step 1, on Google Cloud's SEV-SNP machine (scope4.go has its TDX one and AWS's): her device

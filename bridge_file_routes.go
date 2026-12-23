@@ -12,13 +12,19 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The advertised routes and maps in the verified ledger.
+// The advertised routes and maps in the verified ledger of the sidecars that stand: a revoked one's rule stays in the
+// log, and no compile takes it.
 func (self *BridgeFiler) ListRules(ctx context.Context) ([]*BridgeLedgerRule, error) {
 	view, err := self.view(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return slices.Concat(view.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE), view.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_MAP)), nil
+	rules := slices.Concat(view.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE), view.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_MAP))
+	now := self.clock.Now().UnixMilli()
+	return slices.DeleteFunc(rules, func(rule *BridgeLedgerRule) bool {
+		_, standing := view.state.standingSidecar(rule.Owner, now)
+		return !standing
+	}), nil
 }
 
 // Resolves the target and the grant that authorized the listener. A different grant cannot keep a withdrawn

@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -211,5 +212,42 @@ func TestBridgeSinkCarriesAReachEventToTheRoot(t *testing.T) {
 	deviceEvent.Kind = 1
 	if _, err := sidecar.BridgeReachNote(urBridgeReachEvent(deviceEvent)); !errors.Is(err, sidecar.ErrBridgeReachEventInvalid) {
 		t.Fatalf("a kind that is no forward or route: %v", err)
+	}
+}
+
+// A link's window clients close after the generation they were minted in has ended, and still reach api: the reports of
+// the contracts they close bill the bytes they sent. Past CloseReportTimeout nothing leaves by the strategy.
+func TestUrBridgeStrategyLetsClosingClientsReport(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		writer.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	report := func(timeout time.Duration, wait func(ctx context.Context)) error {
+		settings := sidecar.DefaultSidecarSettings()
+		settings.Connect.CloseReportTimeout = timeout
+		settings.Connect.ClientStrategySettings.ConnectSettings.DialContextSettings = &connect.DialContextSettings{
+			DialContext: func(ctx context.Context, network string, addr string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, "tcp", server.Listener.Addr().String())
+			},
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		strategy := newUrBridgeStrategy(ctx, settings)
+		defer strategy.Close()
+		cancel()
+		wait(t.Context())
+		_, err := connect.HttpPostWithStrategyRaw(t.Context(), strategy, "http://api.example/connect/control", []byte("{}"), "")
+		return err
+	}
+	if err := report(30*time.Second, func(context.Context) {}); err != nil {
+		t.Errorf("a report after the generation ended: %v", err)
+	}
+	if err := report(time.Millisecond, func(ctx context.Context) {
+		select {
+		case <-time.After(250 * time.Millisecond):
+		case <-ctx.Done():
+		}
+	}); err == nil {
+		t.Error("a report left past the time a close may take")
 	}
 }

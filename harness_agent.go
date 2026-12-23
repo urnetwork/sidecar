@@ -372,6 +372,8 @@ type harnessAgent struct {
 	lastDisclosureStop string
 	// The model call's refusal the last stop came from, nil for any other stop.
 	lastFailure *InferError
+	// What the last run's error said, for this device alone.
+	lastError string
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -601,6 +603,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
 	controls := self.selectedSettings(resolution)
+	if start.template.isMeasured() {
+		// how busy the host is decides which command becomes a job, and it must change nothing an arm reads (§41.19)
+		controls.Jobs = HarnessSwitchOff
+	}
 	skillText = self.withThreadGuidance(strength, controls, skillText)
 	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
@@ -644,7 +650,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent,
-		fileStatement: spec.fileStatement}
+		scheduled: scheduled != nil && program != nil, fileStatement: spec.fileStatement}
 	var name string
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)

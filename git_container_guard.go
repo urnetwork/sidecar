@@ -8,6 +8,8 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -21,6 +23,8 @@ type gitContainerGuard struct {
 	view         *HarnessHoldView
 	authorize    func(ctx context.Context, write bool) error
 	refs         map[Id]*gitContainerRef
+	// The device's own log, nil for none.
+	log Logger
 }
 
 // The exact head and set of verified statements approved for this call.
@@ -28,6 +32,16 @@ type gitContainerRef struct {
 	version    uint64
 	chain      [sha256.Size]byte
 	statements map[[sha256.Size]byte]bool
+	// The chain at each version up to it.
+	chains map[uint64][sha256.Size]byte
+}
+
+// The container hears one answer. What did not hold goes to this device's own log, which names no branch.
+func (self *gitContainerGuard) refuse(why string) error {
+	if self.log != nil {
+		self.log.Infof("[harness]a container's git was refused: %s", why)
+	}
+	return ErrHarnessHoldUnavailable
 }
 
 // Read every push first. Never let an early accepted object reach the
@@ -39,7 +53,7 @@ func (self *gitContainerGuard) prepare(ctx context.Context) error {
 	}
 	view, err := self.hold.view(ctx)
 	if err != nil {
-		return ErrHarnessHoldUnavailable
+		return self.refuse(err.Error())
 	}
 	self.view = view
 	if err := self.current(ctx, false); err != nil {
@@ -47,7 +61,7 @@ func (self *gitContainerGuard) prepare(ctx context.Context) error {
 	}
 	listing, err := self.repo.ListRefs(ctx, nil)
 	if err != nil || listing == nil || !listing.All {
-		return ErrHarnessHoldUnavailable
+		return self.refuse("its branches could not be listed")
 	}
 	self.refs = map[Id]*gitContainerRef{}
 	for _, hint := range listing.Refs {
@@ -69,23 +83,26 @@ func (self *gitContainerGuard) history(ctx context.Context, id Id) error {
 	defer done()
 	head, err := repo.pinnedHead(ctx, id)
 	if err != nil || head == nil || head.Version == 0 || protocol.EvsRefMode(head.Head.GetRefMode()) != protocol.EvsRefMode_EVS_REF_GIT {
-		return ErrHarnessHoldUnavailable
+		return self.refuse("a branch has no head to read as Git")
 	}
 	verified, err := repo.verifiedHistory(ctx, head)
 	if err != nil || verified == nil || uint64(len(verified.Statements)) != head.Version {
-		return ErrHarnessHoldUnavailable
+		return self.refuse("a branch's history could not be verified")
 	}
-	ref := &gitContainerRef{version: verified.Version, chain: verified.Chain, statements: map[[sha256.Size]byte]bool{}}
+	ref := &gitContainerRef{version: verified.Version, chain: verified.Chain, statements: map[[sha256.Size]byte]bool{}, chains: map[uint64][sha256.Size]byte{}}
 	reads := newEvsProvenanceReads(repo, id, verified, newEvsReadKeys(repo))
 	for _, entry := range verified.Statements {
 		if entry == nil || entry.Statement == nil || entry.Statement.Push == nil {
 			return ErrHarnessHoldUnavailable
 		}
 		provenance, err := reads.of(ctx, entry)
-		if err != nil || !self.permits(provenance) {
-			return ErrHarnessHoldUnavailable
+		if err != nil {
+			return self.refuse("who made a push could not be read")
 		}
-		ref.statements[entry.Statement.Sha256] = true
+		if !self.permits(provenance) && !self.ownImport(entry.Statement, provenance) {
+			return self.refuse(fmt.Sprintf("push %d of a branch is held", entry.Version))
+		}
+		ref.statements[entry.Statement.Sha256], ref.chains[entry.Version] = true, entry.Chain
 	}
 	self.refs[id] = ref
 	return nil
@@ -103,6 +120,19 @@ func (self *gitContainerGuard) permits(provenance *EvsPushProvenance) bool {
 		return !self.view.reaches() || !provenance.Tainted
 	}
 	return false
+}
+
+// Whether the push is this import's own work, which left its container and so was all there already: §7.8's exception, read
+// as narrowly as it serves an import (§43.12). Its agent pushed it, or its person's device did, with only the messages
+// and the committer changed for their pull request. Anyone else's tainted push stays held, another enclave's of the same
+// member included.
+func (self *gitContainerGuard) ownImport(statement *EvsStatement, provenance *EvsPushProvenance) bool {
+	if self.importWrites == nil || self.view == nil || self.view.Settings == nil || self.view.Settings.File == nil ||
+		provenance == nil || provenance.LimitedUse {
+		return false
+	}
+	signer, ok := programImportPusher(statement, provenance, self.execution.AgentId)
+	return ok && (slices.Contains(enclaveIncarnationDevices(self.view.Settings.File), signer) || self.importWrites.owner != nil && self.importWrites.owner(signer))
 }
 
 // A revoked grant or changed reach invalidates the complete call.
@@ -154,12 +184,12 @@ func (self *gitContainerGuard) checkPush(ctx context.Context, id Id, states map[
 	}
 	for key, state := range states {
 		ref := self.refs[key]
-		if ref == nil || state == nil || state.RefId != key || state.Passed != ref.version || state.Chain != ref.chain || state.StoppedAt != 0 {
-			return ErrHarnessHoldUnavailable
+		if ref == nil || state == nil || state.RefId != key || state.StoppedAt != 0 || !self.replayed(ref, state, key == id) {
+			return self.refuse("a branch moved since the clone fetched it")
 		}
 	}
 	if self.refs[id] != nil && states[id] == nil {
-		return ErrHarnessHoldUnavailable
+		return self.refuse("the clone never fetched the branch it pushes to")
 	}
 	if err := self.current(ctx, true); err != nil {
 		return err
@@ -169,6 +199,17 @@ func (self *gitContainerGuard) checkPush(ctx context.Context, id Id, states map[
 		return ErrHarnessHoldUnavailable
 	}
 	return self.checkHead(ctx, latest)
+}
+
+// Whether a clone's state of a branch is the verified one. An import may push past a branch that moved since, its own that
+// its person's device cleaned for a pull request, where the clone holds an earlier state of the same history (§43.12):
+// never the branch it pushes to.
+func (self *gitContainerGuard) replayed(ref *gitContainerRef, state *EvsGitReplayState, pushed bool) bool {
+	if state.Passed == ref.version {
+		return state.Chain == ref.chain
+	}
+	chain, ok := ref.chains[state.Passed]
+	return ok && chain == state.Chain && !pushed && self.importWrites != nil
 }
 
 // Decide before a segment leaves the device. Both the branch and tag

@@ -910,6 +910,10 @@ func (self *ProgramImportRoom) restore(ctx context.Context, raw json.RawMessage)
 		return nil, err
 	}
 	if err := self.sealed(ctx, args.Seal); err != nil {
+		if errors.Is(err, ErrProgramImportChanged) {
+			// the snapshot's own files are not those that were installed
+			err = fmt.Errorf("%w: %w", ErrProgramImportSnapshot, err)
+		}
 		return nil, err
 	}
 	func() {

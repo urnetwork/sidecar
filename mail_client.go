@@ -288,14 +288,16 @@ type MailClientArgs struct {
 
 // The mail on one device for one network. See the file header.
 type MailClient struct {
-	blocks    mailBlockCache
-	networkId Id
-	sidecarId Id
-	store     SidecarStore
-	secrets   SidecarSecrets
-	settings  *MailSettings
-	clock     Clock
-	log       Logger
+	blocks mailBlockCache
+	// holds one value while this device publishes its mailbox's block set (publishMailBlocksInTurn)
+	blockPublishTurn chan struct{}
+	networkId        Id
+	sidecarId        Id
+	store            SidecarStore
+	secrets          SidecarSecrets
+	settings         *MailSettings
+	clock            Clock
+	log              Logger
 	// the Sidecar the component binds from, nil for a client a host binds itself
 	sidecar *Sidecar
 	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)
@@ -406,6 +408,7 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		log:                log,
 		imapHints:          NewMonitorValue(uint64(0)),
 		credentialInstalls: NewMonitorValue(uint64(0)),
+		blockPublishTurn:   make(chan struct{}, 1),
 		views:              map[Id]*MailView{},
 		imapStores:         map[Id]*MailImapStore{},
 		vaults:             map[Id]*MailVault{},

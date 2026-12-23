@@ -7,10 +7,12 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -361,7 +363,19 @@ func (self *HarnessRelease) Release(ctx context.Context, list *HarnessReleaseLis
 		return ErrSidecarGateDenied
 	}
 	action.Effect = &harnessReleaseEffect{owner: self, prepared: prepared}
-	return self.authorize(ctx, action, decision)
+	if err := self.authorize(ctx, action, decision); err != nil {
+		return err
+	}
+	// the gate answers nil for a use it recorded, whatever became of it: a release that did not happen says so
+	if outcome := action.Outcome; outcome == nil {
+		return ErrSidecarEffectNotDone
+	} else if outcome.State == ApprovalOutcomeNotDone {
+		return fmt.Errorf("%w: what you approved changed before it was released, so it is still held; read it again and release it: %w",
+			ErrEnclaveSettingsConflict, cmp.Or(outcome.Err, ErrSidecarEffectNotDone))
+	} else if outcome.State != ApprovalOutcomeDone {
+		return cmp.Or(outcome.Err, ErrSidecarEffectNotDone)
+	}
+	return nil
 }
 
 // One conditional sponsor write under the matching gate spend.
@@ -381,11 +395,18 @@ func (self *harnessReleaseEffect) Run(ctx context.Context, effectKey []byte) ([]
 	}
 	id := previous.current.list.EnclaveId
 	fresh, err := self.owner.prepare(ctx, id, previous.refs)
-	if err != nil || !bytes.Equal(fresh.action.Bytes, previous.action.Bytes) || fresh.current.device != previous.current.device ||
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSidecarEffectNotDone, err)
+	}
+	if !proto.Equal(fresh.current.pin, previous.current.pin) {
+		return nil, fmt.Errorf("%w: the network's configuration went from version %d to %d", ErrSidecarEffectNotDone,
+			previous.current.pin.GetVersion(), fresh.current.pin.GetVersion())
+	}
+	if !bytes.Equal(fresh.action.Bytes, previous.action.Bytes) || fresh.current.device != previous.current.device ||
 		fresh.current.sponsor != previous.current.sponsor || fresh.current.read.Version != previous.current.read.Version ||
 		fresh.current.list.DialsServices != previous.current.list.DialsServices || fresh.current.read.vaultId != previous.current.read.vaultId ||
 		fresh.current.read.WriterSidecarId != previous.current.read.WriterSidecarId ||
-		fresh.current.read.base != previous.current.read.base || !proto.Equal(fresh.current.pin, previous.current.pin) ||
+		fresh.current.read.base != previous.current.read.base ||
 		!slices.EqualFunc(fresh.versions, previous.versions, func(a, b *approvalReleaseVersion) bool { return *a == *b }) {
 		return nil, ErrSidecarEffectNotDone
 	}

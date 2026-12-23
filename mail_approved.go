@@ -110,10 +110,12 @@ func (self *MailApprovedRecipients) ApprovedAll(ctx context.Context, alias strin
 	}
 	state, err := binding.SpendState()
 	if err != nil || state == nil {
+		self.client.log.Infof("[mail]no approval record is read for this send, which asks: this device holds no verified policy: %v", err)
 		return false
 	}
 	store, err := self.store(ctx, alias)
 	if err != nil {
+		self.client.log.Infof("[mail]no approval record is read for this send, which asks: %v", err)
 		return false
 	}
 	store = mailOutboxStore(store)
@@ -124,10 +126,8 @@ func (self *MailApprovedRecipients) ApprovedAll(ctx context.Context, alias strin
 			err = mailRecipientApprovalVerify(record, alias, recipient, state, self.client.sidecarId, now)
 		}
 		if err != nil {
-			if !errors.Is(err, ErrEvsPathAbsent) {
-				// a record stands and does not answer, which a person who approved the recipient sees as a second question
-				self.client.log.Infof("[mail]an approval record does not stand for this send, which asks: %v", err)
-			}
+			// a person who approved the recipient before sees this as a second question
+			self.client.log.Infof("[mail]no approval record stands for this send, which asks: %v", err)
 			return false
 		}
 	}
@@ -142,6 +142,7 @@ func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, re
 	stored, err := ParseStoredCanonicalAction(action)
 	if err != nil || stored.Action.GetKind() != uint32(SidecarActionMail) || stored.Action.GetScope() || stored.Action.GetAlias() != alias || len(recipients) == 0 {
 		// A template spends a bounded number of uses in its run. Only a decision on a full message can stand for a pair.
+		self.client.log.Infof("[mail]a send's action approves no recipient from now on: %v", err)
 		return
 	}
 	payload := stored.PayloadSha256()
@@ -160,6 +161,7 @@ func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, re
 		}
 	}
 	if chosen == nil {
+		self.client.log.Infof("[mail]none of the %d decisions of a send approves its recipients from now on", len(decisions))
 		return
 	}
 	store, err := self.store(ctx, alias)

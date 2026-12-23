@@ -888,8 +888,10 @@ func agentsSetRecipient(place *agentsPlace, send *AgentSendArgs, target *agentsR
 // enclave's reach where its card names an incarnation of the member's own enclave, and the receiving sidecar field 29
 // names, zero for the person's me.
 type agentsSendReach struct {
-	target   *HarnessSendTarget
-	enclave  *AgentsEnclaveReach
+	target  *HarnessSendTarget
+	enclave *AgentsEnclaveReach
+	// the member's own enclave by its card alone, which names a stopped one too, whose reach no settings give
+	own      *AgentsEnclave
 	receiver Id
 }
 
@@ -907,7 +909,7 @@ func (self *AgentsTools) sendReach(ctx context.Context, place *agentsPlace, card
 	case place.authority.UntaggedConsented(card.SidecarId, place.memberId):
 		reach.target = &HarnessSendTarget{Kind: HarnessSendLocalAgent}
 	case found && enclave.SponsorId == place.memberId:
-		reach.enclave = &AgentsEnclaveReach{}
+		reach.own, reach.enclave = enclave, &AgentsEnclaveReach{}
 		if self.args.EnclaveReach != nil {
 			if enclaveReach, err := self.args.EnclaveReach(ctx, enclave); err == nil && enclaveReach != nil {
 				reach.enclave = enclaveReach
@@ -967,7 +969,9 @@ type agentsToolSend struct {
 	receiver Id
 	// the enclave the recipient runs in, where it is one of the member's own
 	enclave *AgentsEnclaveReach
-	tool    string
+	// that enclave as its card names it, running or stopped
+	own  *AgentsEnclave
+	tool string
 	// AgentsToolsArgs.Secrets
 	secrets func() (SafetySecretMatcher, error)
 }
@@ -979,7 +983,7 @@ func (self *agentsToolSend) reach(reach *agentsSendReach, tainted bool) {
 	if self.receiver == (Id{}) {
 		self.receiver = reach.receiver
 	}
-	self.enclave = reach.enclave
+	self.enclave, self.own = reach.enclave, reach.own
 }
 
 // agent_send's arguments resolved (see agent_send).
@@ -1865,7 +1869,7 @@ func (self *harnessAgentsTool) stoppedImport(ctx context.Context, call *HarnessC
 	if err != nil || resolved == nil || resolved.outward || resolved.all {
 		return ""
 	}
-	return self.wakes.importOf(ctx, resolved.enclave)
+	return self.wakes.importOf(ctx, resolved.own)
 }
 
 // Kind 24's use for an O call (HarnessOutwardTool): the send resolved again, its action built by the daemon, the send
@@ -2170,7 +2174,7 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 	}
 	got, err := client.Register(ctx, &AgentRegisterArgs{
 		Name: registration.Name, Harness: AgentCardFieldText(self.harness, client.settings), Model: model, Parent: parent,
-		ChildOfHarness: registration.Parent != nil, Program: program, FileStatement: registration.fileStatement,
+		ChildOfHarness: registration.Parent != nil, Program: program, Scheduled: registration.scheduled, FileStatement: registration.fileStatement,
 	})
 	if err != nil {
 		return "", err

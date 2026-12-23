@@ -134,7 +134,7 @@ type EdgeClientPool struct {
 	clients         []*edgePoolClient
 	clientIdClients map[Id]*edgePoolClient
 
-	// ends the strategy the clients share, and the context it lives by (closeReportContext)
+	// ends the strategy the clients share, and the context it lives by (CloseReportContext)
 	closeStrategy func()
 
 	loopGroup sync.WaitGroup
@@ -203,7 +203,7 @@ func NewEdgeClientPool(ctx context.Context, args *EdgeClientPoolArgs) (*EdgeClie
 	}
 	// the platform transports' TLS under ServiceKeyExchange (service_tls_connect.go)
 	// It outlives the pool's own end by CloseReportTimeout at most, for the reports of the contracts the clients close.
-	strategyCtx, strategyCancel := closeReportContext(cancelCtx, settings.CloseReportTimeout)
+	strategyCtx, strategyCancel := CloseReportContext(cancelCtx, settings.CloseReportTimeout)
 	strategy := connect.NewClientStrategy(strategyCtx, ServicePlatformClientStrategySettings(settings.ClientStrategySettings, settings.ServiceKeyExchange))
 	self.closeStrategy = func() {
 		strategy.Close()

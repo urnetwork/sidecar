@@ -19,7 +19,13 @@ import (
 // flow to the laptop's SSH port is taken by the daemon's endpoint, and not as another device's client, to another
 // address, or once the laptop refuses the pairing.
 func TestPairedDevicesWindowReachesTheHostsSshEndpoint(t *testing.T) {
-	fixture := sidecar.CompilePairedHost(t)
+	for name, claimed := range map[string]bool{"an address of its own": true, "only the address it states": false} {
+		t.Run(name, func(t *testing.T) { holdPairedHostsSsh(t, sidecar.CompilePairedHost(t, claimed), claimed) })
+	}
+}
+
+// See TestPairedDevicesWindowReachesTheHostsSshEndpoint. A host that claimed no address takes nothing but the session.
+func holdPairedHostsSsh(t *testing.T, fixture *sidecar.PairedHostFixture, claimed bool) {
 	endpoint := connect.NewEgressTcpEndpoint(func(context.Context, connect.BridgePrincipal) (net.Conn, error) {
 		return nil, net.ErrClosed
 	})
@@ -58,6 +64,11 @@ func TestPairedDevicesWindowReachesTheHostsSshEndpoint(t *testing.T) {
 	if decision := policy.ResolveEgress(flow()); decision.Verdict != connect.EgressVerdictLocalTcp || decision.LocalTcp != endpoint || reason != "" {
 		t.Fatalf("the paired phone's session: %+v, %q", decision, reason)
 	}
+	service := flow()
+	service.To = netip.AddrPortFrom(fixture.Address, 8080)
+	if decision := policy.ResolveEgress(service); claimed != (decision.Verdict == connect.EgressVerdictMap) || !claimed && decision.Verdict != connect.EgressVerdictDeny {
+		t.Errorf("another port of the host, claimed %t: %+v", claimed, decision)
+	}
 	for want, change := range map[string]func(flow *connect.EgressFlow){
 		"the contract names another device than the delegation": func(flow *connect.EgressFlow) { flow.SourceSubject = connect.Id(fixture.OtherClientId) },
 		"the contract names no enrolled device":                 func(flow *connect.EgressFlow) { flow.SourceSubjectSidecarHeld = false },
@@ -73,8 +84,13 @@ func TestPairedDevicesWindowReachesTheHostsSshEndpoint(t *testing.T) {
 		}
 	}
 	publish(false)
+	// with its one paired device refused, a host that claimed no address answers nowhere
+	want := "the address is not this device's own"
+	if claimed {
+		want = "the contract's client is no device's current one"
+	}
 	if decision := policy.ResolveEgress(flow()); decision.Verdict != connect.EgressVerdictDeny ||
-		refusedFor != (connect.Id{}) || reason != "the contract's client is no device's current one" {
+		refusedFor != (connect.Id{}) || reason != want {
 		t.Errorf("a refused pairing's session: %+v, told %q of %s", decision, reason, refusedFor)
 	}
 }
