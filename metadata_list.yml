@@ -408,8 +408,8 @@
 # The admin event rules and the separate 90-day duties for departed domains stay in force.
 # v90, updated 2026-12-23 for the spend view's window, 30 days in place of 7 (DESIGN-COMPUTE.md §9.13). What compute-3
 # holds, and for how long, is unchanged.
-# v91, updated 2026-12-23 for owner decision 1149. `ur`'s releases are on the sidecar repository, so ext-17, GitHub,
-# also sees `ur update`'s daily read, and ext-11, Cloudflare in front of ur.io, no longer does.
+# v91, updated 2026-12-23 for releases of `ur` on GitHub (owner decision 1149). ext-17, GitHub, also sees `ur update`'s
+# daily read, and ext-11, Cloudflare in front of ur.io, no longer does.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
