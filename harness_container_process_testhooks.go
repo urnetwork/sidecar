@@ -132,7 +132,8 @@ func (self *HarnessProcessContainerForTest) Exec(ctx context.Context, spec *Encl
 	for _, argument := range asked {
 		argv = append(argv, self.into.Replace(argument))
 	}
-	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd := exec.Command(self.program(argv[0], spec.Env), argv[1:]...)
+	cmd.Args[0] = argv[0]
 	cmd.Dir = "/"
 	if spec.Dir != "" {
 		cmd.Dir = self.into.Replace(spec.Dir)
@@ -248,6 +249,21 @@ func (self *HarnessProcessContainerForTest) searchPath(env []string) string {
 		}
 	}
 	return strings.Join(append(first, os.Getenv("PATH")), ":")
+}
+
+// The file a command's name stands for: the first on its own search path, as the container's runtime finds it. Go would
+// look on this process's path instead, and so start the host's git where a template pins one.
+func (self *HarnessProcessContainerForTest) program(name string, env []string) string {
+	if strings.ContainsRune(name, filepath.Separator) {
+		return name
+	}
+	for _, dir := range filepath.SplitList(self.searchPath(env)) {
+		file := filepath.Join(dir, name)
+		if info, err := os.Stat(file); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return file
+		}
+	}
+	return name
 }
 
 // One command, ended as the container's cgroup ends one: with everything it started.

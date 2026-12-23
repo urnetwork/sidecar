@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"testing"
 	"time"
 
@@ -34,10 +35,15 @@ func storageRestoreTestObject(t *testing.T, service *StorageService, key string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	content, _, err := cluster.Get(t.Context(), key)
+	object, err := cluster.Get(t.Context(), key)
 	if errors.Is(err, ErrBlobNotFound) {
 		return nil, false
 	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer object.Body.Close()
+	content, err := io.ReadAll(object.Body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +104,7 @@ func newStorageRestoreTestLoss(t *testing.T) *storageRestoreTestLoss {
 		t.Fatal(err)
 	}
 	for key, content := range loss.objects {
-		if err := cluster.Put(t.Context(), key, bytes.NewReader(content), &BlobPutOptions{ByteCount: int64(len(content))}); err != nil {
+		if _, err := cluster.PutIfNoneMatch(t.Context(), key, content, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

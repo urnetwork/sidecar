@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The move down of a network whose plan no longer keeps a hosted store (§7.9's downgrade row; §11.13.1's downgrade
 // row; D-EVS-80), proposed so the bar shows it on the device that can run it:
