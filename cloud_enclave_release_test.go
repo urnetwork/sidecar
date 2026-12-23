@@ -369,6 +369,9 @@ func TestCloudEnclaveImageIsItsMachines(t *testing.T) {
 		if parsed, err := ParseEnclaveBootstrap(record.Bootstrap, DefaultEnclaveFormatSettings()); err != nil || parsed.GetImageVersion() != c.version {
 			t.Errorf("%s: B %v, %v", c.machineType, parsed, err)
 		}
+		if newest, err := world.provider.onNewestImage(record); err != nil || !newest {
+			t.Errorf("%s: an update is offered from the newest image it can boot: %v", c.machineType, err)
+		}
 	}
 	world.verify.provider.Profiles = []*ComputePolicyProfile{&intel}
 	if record, err := made("n2d-standard-2"); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "pins no enclave image") || record.Bootstrap != nil {

@@ -100,7 +100,7 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 		return nil, err
 	}
 	if !record.updating() {
-		newest, err := self.args.Enclaves.onNewestImage(record.Bootstrap)
+		newest, err := self.args.Enclaves.onNewestImage(record)
 		if err != nil {
 			return nil, cloudBootstrapRefusal(err)
 		}
@@ -128,25 +128,17 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 	return self.writeNext(ctx, read, next)
 }
 
-// Whether B names the newest image the policy pins for its cloud.
-func (self *CloudEnclaveProvider) onNewestImage(bootstrapBytes []byte) (bool, error) {
-	bootstrap, err := ParseEnclaveBootstrap(bootstrapBytes, self.settings.Formats)
+// Whether record's B names the newest image an enclave may boot on its machine (CloudEnclaveProvider.image).
+func (self *CloudEnclaveProvider) onNewestImage(record *CloudStackRecord) (bool, error) {
+	bootstrap, err := ParseEnclaveBootstrap(record.Bootstrap, self.settings.Formats)
 	if err != nil {
 		return false, fmt.Errorf("%w: B: %w", ErrCloudEnclaveInvalid, err)
 	}
-	policy, err := self.args.Policy()
+	newest, err := self.image(bootstrap.GetCloud(), cloudEnclaveCpu(record), nil)
 	if err != nil {
-		return false, fmt.Errorf("%w: the policy: %w", ErrCloudEnclaveEvidence, err)
+		return false, err
 	}
-	rules, err := NewEnclaveProviderRules(policy, bootstrap.GetCloud(), self.clock.Now())
-	if err != nil {
-		return false, fmt.Errorf("%w: %w", ErrCloudEnclaveEvidence, err)
-	}
-	if len(rules.Images) == 0 {
-		return false, fmt.Errorf("%w: the policy pins no ur-enclave image for %s", ErrCloudEnclaveEvidence, bootstrap.GetCloud())
-	}
-	newest := rules.Images[0]
-	return newest.Version == bootstrap.GetImageVersion() && bytes.Equal(newest.PayloadRootSha256, bootstrap.GetPayloadRootSha256()), nil
+	return newest.namedBy(bootstrap), nil
 }
 
 // Whether this device may offer the person the move of record's enclave: one it made and finished, on a cloud whose
@@ -163,7 +155,7 @@ func (self *CloudWizard) updateOffered(record *CloudStackRecord, adapter CloudAd
 	if err != nil || selfId != record.CreatorSidecarId {
 		return false
 	}
-	newest, err := self.args.Enclaves.onNewestImage(record.Bootstrap)
+	newest, err := self.args.Enclaves.onNewestImage(record)
 	return err == nil && !newest
 }
 
