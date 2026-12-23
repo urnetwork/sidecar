@@ -735,6 +735,12 @@ type EnclaveContainerSystem interface {
 	NamespacePid(pid int, leaderPid int) (int, bool)
 }
 
+// A container system that can say whether a command begun by Exec still runs, everything it started counted.
+type enclaveContainerExecCounter interface {
+	// Whether none does. An error is no answer.
+	ExecIdle(plan *EnclaveContainerPlan) (bool, error)
+}
+
 // What admits a container's veth (§11.10, IC-8): ENC-M14-11's EnclaveHostFirewall. Safe for concurrent use.
 type EnclaveContainerFirewall interface {
 	// Installs the veth's rules, read back before it returns: the veth's packets taken only from its container's
@@ -1105,6 +1111,20 @@ func (self *EnclaveContainer) Exec(ctx context.Context, spec *EnclaveContainerEx
 		return nil, err
 	}
 	return self.system.Run(ctx, command)
+}
+
+// Whether no command begun by Exec, nor anything one started, runs in the container now. A container that does not run
+// holds none; one whose system cannot say is not idle.
+func (self *EnclaveContainer) ExecIdle() bool {
+	if _, err := self.runningLeader(); err != nil {
+		return true
+	}
+	counter, ok := self.system.(enclaveContainerExecCounter)
+	if !ok {
+		return false
+	}
+	idle, err := counter.ExecIdle(self.plan)
+	return err == nil && idle
 }
 
 // Opens a listener on the running container's own loopback, in its network namespace, for the gateway (GW C§8.7):

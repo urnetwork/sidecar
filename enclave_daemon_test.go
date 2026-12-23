@@ -810,15 +810,6 @@ func TestEnclaveDaemonSignsNothingButItsOwn(t *testing.T) {
 	if daemon.Readiness() != (EnclaveReadiness{}) {
 		t.Fatal("the absent agents' role became ready")
 	}
-	daemon.MarkTaintedInput(EnclaveEgressExits)
-	if daemon.TaintedInput() {
-		t.Fatal("the flag was set outside egress none")
-	}
-	daemon.MarkTaintedInput(EnclaveEgressNone)
-	daemon.MarkTaintedInput(EnclaveEgressAuto)
-	if !daemon.TaintedInput() {
-		t.Fatal("a tainted input taken at egress none was forgotten")
-	}
 }
 
 // TestEnclaveDaemonReadsSponsorSettingsOnly holds both vault paths to ordinary sponsor devices.
