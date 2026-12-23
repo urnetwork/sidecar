@@ -7,7 +7,8 @@
 //	          is run where the tier names that store alone: a plan that came back leaves the hosted store as it is
 //	claim     the config repo's cut under the migration's id comes first. evs takes one migration's cut, so of two
 //	          devices moving one store down only one goes on, and no log is ever continued twice
-//	log       api appended nothing since the plan ended, so its log is read whole, held to the tip this device had
+//	log       api appended nothing since the network fell to Community, and on Pro goes on up to the stop below, which it
+//	          refuses at any tip but its last: the log is then read again. It is read whole, held to the tip this device had
 //	          verified before, verified from its Genesis with the config repo's pushes, and written to this device's
 //	          store, which continues it. Before that api stops its log at that tip for good (POST
 //	          /network/config/release): it appends nothing until the log is handed back, whatever the network pays. A
@@ -103,7 +104,7 @@ func (self *storageWholeDown) handOver(ctx context.Context, migrationId Id, chec
 		return err
 	}
 	if err := self.arriving(ctx); err != nil {
-		if !errors.Is(err, ErrStorageMoveUnnamed) && !errors.Is(err, errStorageWholeLogTaken) {
+		if !errors.Is(err, ErrStorageMoveUnnamed) {
 			return errors.Join(errStorageMigrateRetryPending, err)
 		}
 		if backErr := self.giveBack(ctx, migrationId, configRepoId); backErr != nil {
@@ -186,34 +187,51 @@ func (self *Sidecar) storageArriving(destination StorageStoreRef) (bool, error) 
 	return record.StoreMoveOpen && record.StoreArriving != nil && storageSameStore(StorageStoreRef(*record.StoreArriving), destination), nil
 }
 
-// Refuses a move down the plan does not call for: ErrStorageMoveUnnamed where it keeps the store hosted, and
-// errStorageWholeLogTaken on a paid plan whose store is local, since api takes that network's entries still.
+// Refuses a move down the plan does not call for: ErrStorageMoveUnnamed where it keeps the store hosted, which the tier
+// alone does not say, since a Pro network's store is its own devices' unless a compute plan hosts it (QD-1933).
 func (self *Sidecar) storageMovesDownTo(destination StorageStoreRef) error {
 	if !self.storageModeKnown() || !storageSameStore(self.currentStoreRef(), destination) {
 		return fmt.Errorf("%w: the plan keeps the store hosted", ErrStorageMoveUnnamed)
 	}
-	if limits, ok := self.StorageLimits(); !ok || limits.Tier != storageTierCommunity {
-		return errStorageWholeLogTaken
-	}
 	return nil
+}
+
+// Has api stop the hosted log at the tip read answers, and answers that run; nil where this device's store sequences the
+// log already. A Pro network's log goes on up to its stop, so it is read again where it moved past a refused tip.
+func storageWholeStop(ctx context.Context, log storageLogReleaser, read func() (*ConfigAdoptedRun, error)) (*ConfigAdoptedRun, error) {
+	var last *bridge.AuthPin
+	var refused error
+	for {
+		run, err := read()
+		if err != nil || run == nil {
+			return nil, err
+		}
+		tip := run.Tip()
+		if refused != nil && equalConfigAdoptionPin(tip, last) {
+			return nil, errors.Join(errStorageWholeNotReleased, refused)
+		}
+		released, err := log.PostConfigRelease(ctx, tip)
+		switch {
+		case configAdoptRefused(err):
+			last, refused = tip, err
+		case err != nil:
+			// the stop may stand: the next run finds it
+			return nil, err
+		case !equalConfigAdoptionPin(released, tip):
+			return nil, errors.Join(errStorageWholeNotReleased, ErrConfigAdoptDisagrees)
+		default:
+			return run, nil
+		}
+	}
 }
 
 // Reads and verifies the hosted log, has api stop it at the tip read, and writes it here.
 func (self *storageWholeDown) takeLog(ctx context.Context, migrationId Id, configRepoId Id) error {
-	run, err := self.readRun(ctx, migrationId, configRepoId)
+	run, err := storageWholeStop(ctx, self.log, func() (*ConfigAdoptedRun, error) {
+		return self.readRun(ctx, migrationId, configRepoId)
+	})
 	if err != nil || run == nil {
 		return err
-	}
-	released, err := self.log.PostConfigRelease(ctx, run.Tip())
-	if err != nil {
-		if configAdoptRefused(err) {
-			return errors.Join(errStorageWholeNotReleased, err)
-		}
-		// the stop may stand: the next run finds it
-		return err
-	}
-	if !equalConfigAdoptionPin(released, run.Tip()) {
-		return errors.Join(errStorageWholeNotReleased, ErrConfigAdoptDisagrees)
 	}
 	return self.service.ConfigSequencer().TakeRunBack(ctx, self.service.networkId, run, storageMigrateHolder(self.source))
 }

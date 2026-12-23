@@ -238,3 +238,70 @@ func TestStorageMoveDowngradeProposal(t *testing.T) {
 		t.Error("a move down to no named holder has a run")
 	}
 }
+
+// A hosted log api stops at one tip alone.
+type testLogReleaser struct {
+	ConfigProjectionReader
+	release func(tip *bridge.AuthPin) (*bridge.AuthPin, error)
+}
+
+func (self *testLogReleaser) PostConfigRelease(ctx context.Context, tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+	return self.release(tip)
+}
+
+// On Pro api goes on with the log up to its stop (QD-1933): a log that moved on under the move is read again and
+// stopped at its new tip, one refused at the tip it still ends at is not taken, and an answer that did not say leaves
+// the next run to ask again.
+func TestStorageWholeStopsALogThatWentOnUnderTheMove(t *testing.T) {
+	net := newStorageJoinTestNet(t, "hosted network", "owner")
+	first := &ConfigAdoptedRun{state: net.log.State()}
+	net.createRepo("made meanwhile")
+	second := &ConfigAdoptedRun{state: net.log.State()}
+	if proto.Equal(first.Tip(), second.Tip()) {
+		t.Fatal("the log did not go on")
+	}
+	refusal := &SidecarApiError{Status: http.StatusForbidden, Code: "config_refused"}
+	unclear := &SidecarApiError{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+	for name, test := range map[string]struct {
+		reads    []*ConfigAdoptedRun
+		stop     func(tip *bridge.AuthPin) (*bridge.AuthPin, error)
+		taken    *ConfigAdoptedRun
+		wantErr  error
+		askCount int
+	}{
+		"went on": {
+			reads: []*ConfigAdoptedRun{first, second}, taken: second, askCount: 2,
+			stop: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+				if !proto.Equal(tip, second.Tip()) {
+					return nil, refusal
+				}
+				return tip, nil
+			},
+		},
+		"refused where it ends": {
+			reads: []*ConfigAdoptedRun{first, first}, wantErr: errStorageWholeNotReleased, askCount: 1,
+			stop: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) { return nil, refusal },
+		},
+		"no answer": {
+			reads: []*ConfigAdoptedRun{first}, wantErr: unclear, askCount: 1,
+			stop: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) { return nil, unclear },
+		},
+		"another tip answered": {
+			reads: []*ConfigAdoptedRun{first}, wantErr: errStorageWholeNotReleased, askCount: 1,
+			stop: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) { return second.Tip(), nil },
+		},
+		"held here already": {reads: []*ConfigAdoptedRun{nil}},
+	} {
+		readCount, askCount := 0, 0
+		run, err := storageWholeStop(t.Context(), &testLogReleaser{release: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+			askCount += 1
+			return test.stop(tip)
+		}}, func() (*ConfigAdoptedRun, error) {
+			readCount += 1
+			return test.reads[readCount-1], nil
+		})
+		if run != test.taken || !errors.Is(err, test.wantErr) || readCount != len(test.reads) || askCount != test.askCount {
+			t.Errorf("%s: %v, %v after %d reads and %d stops asked", name, run, err, readCount, askCount)
+		}
+	}
+}
