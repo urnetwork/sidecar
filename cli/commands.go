@@ -284,11 +284,17 @@ func newUrCli() *urCli {
 	if urContainerSocketPath != "" {
 		cli.container = true
 		cli.socketPath = func(string) (string, error) { return urContainerSocketPath, nil }
+		cli.dialDaemon = dialContainerDaemon
 		cli.spawnDaemon = func([]string) error { return sidecar.ErrEnclaveContainerCaller }
 	}
 	cli.openSocketSession = cli.socketSession
 	cli.stdoutIsTerminal = func() bool { return isTerminal(os.Stdout) }
 	return cli
+}
+
+// Dials the socket the enclave's daemon binds into its agents' container.
+func dialContainerDaemon(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+	return sidecar.DialDaemonWithSettings(ctx, socketPath, hello, sidecar.DefaultContainerDaemonClientSettings())
 }
 
 // The ur-cli login TEAM-M1-08 registers (urcli_login.go). Nil, `ur login` refuses (C-14).
