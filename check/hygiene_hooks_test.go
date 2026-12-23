@@ -34,7 +34,7 @@ import (
 )
 
 // Tags no shipped build may carry.
-var unshippableTags = []string{sidecarTestHooksTag, sidecarLeakTestTag}
+var unshippableTags = []string{sidecarTestHooksTag, sidecarLeakTestTag, sidecarAppWorldTag}
 
 // The hook pair's names, each with the signature §22.4 gives it.
 var hookSignatures = map[string][2]string{

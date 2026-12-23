@@ -84,7 +84,13 @@ func newTestUrFollowWorldComposed(t *testing.T, networkCount int, settings func(
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	t.Cleanup(cancel)
-	net := sidecartest.NewNet(ctx, nil)
+	return newTestUrFollowWorldOn(t, ctx, nil, networkCount, settings, following)
+}
+
+// newTestUrFollowWorldComposed's world under ctx, on a Net of netSettings, nil for the defaults.
+func newTestUrFollowWorldOn(t *testing.T, ctx context.Context, netSettings *sidecartest.NetSettings, networkCount int, settings func() *sidecar.SidecarSettings, following bool) *testUrFollowWorld {
+	t.Helper()
+	net := sidecartest.NewNet(ctx, netSettings)
 	t.Cleanup(net.Close)
 	world := &testUrFollowWorld{t: t, ctx: ctx, net: net, system: newTestTunSystem(), followBuilt: make(chan testUrFollowBuilt, 16)}
 	tier, err := net.AdmissionTier()

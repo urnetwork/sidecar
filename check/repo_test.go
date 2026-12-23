@@ -60,9 +60,11 @@ const (
 const (
 	sidecarTestHooksTag = "sidecar_testhooks"
 	sidecarLeakTestTag  = "sidecar_leaktest"
-	sidecarHttpTag      = "sidecar_http"
-	mobileBindTag       = "sdk_mobile_bind"
-	iosExtensionTag     = "ios_extension"
+	// the filled ur of the apps' tests (cli/app_world_test.go)
+	sidecarAppWorldTag = "ur_app_world"
+	sidecarHttpTag     = "sidecar_http"
+	mobileBindTag      = "sdk_mobile_bind"
+	iosExtensionTag    = "ios_extension"
 )
 
 // Names the walks do not enter: git's objects, documents that hold no Go, fixtures another test owns,
