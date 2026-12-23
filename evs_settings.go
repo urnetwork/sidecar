@@ -62,6 +62,12 @@ type EvsSettings struct {
 	// The per-path read records a head reader keeps for one network, least recently used out
 	// (g0-recheck-0-head-reader-read-paths#1): 16,384.
 	HeadReadRecordCount int
+	// How many records past the excess an eviction takes, at most a sixteenth of HeadReadRecordCount, so a reader of
+	// more paths than that count evicts once in as many reads: 1,024. Non-positive takes the excess alone.
+	HeadReadEvictCount int
+	// How many of a repo's read records raised since its whole file was written are kept in the file beside it
+	// before all are written again: 256. Non-positive writes all at every read.
+	HeadReadChangeCount int
 	// The in-memory bytes the blobs of one operation share, a read's, a plan's, a push's or an export's (BlobBudget;
 	// owner decision 814), a delta base's among them: 1 MiB (§11.7). Past it a blob goes to the sealed local store, so
 	// a whole path streams within R-EVS-14's 4 MiB on phones.
@@ -486,6 +492,8 @@ func DefaultEvsSettings() *EvsSettings {
 		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
 		HeadReadRecordCount:      16384,
+		HeadReadEvictCount:       1024,
+		HeadReadChangeCount:      256,
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,
