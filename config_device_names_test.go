@@ -129,7 +129,7 @@ func TestConfigDeviceNameActs(t *testing.T) {
 		}
 	}
 	agent := world.net.device("an agent", Id{})
-	world.net.mustPost(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, world.net.admission(agent, []Id{testConfigId("tag:ci")}, false, 0, 0))
+	world.net.mustPost(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, world.net.admission(agent, []Id{testConfigId("tag:ci")}, false, world.net.timeMs+24*testConfigHourMs, 0))
 	world.publish()
 	if _, err := testImplicitTagPreviewSidecar(world, agent).SetDeviceName(t.Context(), agent.sidecarId, "agent-one", SidecarActConfirmed); !errors.Is(err, ErrServiceSettingsSigner) {
 		t.Errorf("an agent named itself: %v", err)
