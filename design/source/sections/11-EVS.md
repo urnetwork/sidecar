@@ -3146,14 +3146,13 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
 - **Checked before the version commits.**
   1. The DROP meets the rules of every re-seeded DROP: its signature at its own auth pin, an admin's right, and the owner's consent in an owner-bound repo. Where that pin is older than the state evs keeps, only the signature is checked, as for the rest of such a history.
   2. The body hashes to the statement's `drop_sha256`, is a drop and not a cancel, is on the same repo and ref, comes after this version, and its window has passed.
-  3. The DROP lists every entry of the push that names the absent segment; for one it doesn't list, evs answers 409 SEGMENT_GONE.
+  3. The DROP lists every entry of the push that names the absent segment. For versioned content (kind 1) that it doesn't list, evs answers 409 SEGMENT_GONE; for versionless content the rule on losses below holds.
   4. A later version that cites a segment marked absent brings its own DROP that lists it. Otherwise the ref stops there and says why.
 - **Provisional.** A signature doesn't show whether the owner cancelled the drop later. The absent content reads as provisional until the same DROP commits at its place in the re-seeded history, where its `base_chain` shows that it was signed over exactly the history before it. If a cancel follows, or the ref ends before the DROP, evs reports the content as lost, never as dropped.
+- **A loss is never quiet.** Absent content is accepted without a word only where a signed DROP names it or a later version replaces it. Everything else that is absent is a loss, a re-seeded version's versionless content (kind 5) included: evs reports it as lost, and the person and the audit record hear of it. evs can tell only at the end of the ref's re-seed, because the version that replaces it comes later in the same history, and until then the content is provisional. Today such a version commits without a word. A test comes with the rule: a re-seeded version whose versionless content is absent, with no later version of its path and no DROP, is reported as lost to the person and in the audit record.
 - **Rollout.** An evs that doesn't know the field refuses the call and never ignores the field, and a device asks first whether evs knows it. Only then does a full mirror send the DROPs and delete the content of the drops it held back.
 - **Known limit.** evs can't catch a mirror that ends after the DROP and leaves out a later cancel. A device whose pin lies past that point sees the history end too early, as with any shortened re-seed today.
-- **Open.**
-  - Whether the drop job and the storage bill count an absent segment as nothing. This has not been checked in the code, and needs a test when the rules are built.
-  - What evs says of a version that is still its path's newest at the end of the re-seed, while its versionless content is absent and no DROP explains it. Today it commits without a word, since evs can't know while it takes a version whether a later one replaces it. Whether evs then reports that content as lost, as it does for a provisional drop that is never confirmed, is to be decided when this is built. The third check covers versioned content (kind 1) alone, and versionless content stays as it is today.
+- **Open.** Whether the drop job and the storage bill count an absent segment as nothing. This has not been checked in the code, and needs a test when the rules are built.
 
 #### 11.13.1 Local stores (owner decision 816)
 

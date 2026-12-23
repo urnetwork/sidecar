@@ -7291,3 +7291,26 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Not built (2026-12-23). Until then the code refuses such an entry in a stream, with an alarm, and does not show it. A deposit at such a pin is refused and also consumed, so it is lost once its depositor prunes it. The deposit's part is built first.
     - Not taken: refusing them, as the code does today, which hides a person's own older entries from their new device; and keeping every state back to the oldest pin in use, which no fold bounds (entry 706).
     - Raised by the build (the tp-log track), 2026-12-23.
+
+1126. **Who lets a Team member's first device in?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-185), and they can change it.
+    - Answer: Only the device that wrote the invite, because only it can check the invite's proof (§7.5's join MAC). If that device is lost, the person is invited again. Someone who comes through an identity provider gets an invite to their verified address from the admin who admits them. A person with no confirmed device and no recovery key left can't have a new device confirmed: they are removed and invited again, and their old vault and mailbox can't be opened any more.
+    - Reason: a first device admitted without the proof never counts as the person's own (§8.5), so they would have no vault or mailbox of their own; and a server that names a stranger's device as the newcomer's would be believed.
+    - Cost: the inviting device has to be at hand. The server needs a new route that hands the proof over.
+    - Not built (2026-12-23). Until then nothing signs a new member in, and an admin's device could still admit a first device without the proof.
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1127. **How many changes of a Team's admins can wait at once?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-185), and they can change it.
+    - Answer: One in our apps and `ur`. It can be withdrawn, ends by itself after 3 days, and a newer one replaces it; our core signs only the newest. The apps never ask for the approval of more admins than all but one.
+    - Reason: two open changes can contradict each other, and a threshold of all admins locks the Team out as soon as one is lost.
+    - Cost: another build can still sign an older change until it ends. A withdrawal that every reader honors needs a format change. With two admins one signature is enough, so a thief with one admin's device can act first; a third admin or a recovery key is the remedy.
+    - Not built (2026-12-23). Nothing outside tests signs a change of the admins yet.
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
+
+1128. **Who confirms a public name's routes and invited accounts?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-185), and they can change it.
+    - Answer: Whoever may change the access policy, an Owner, an Admin or a Network admin. An IT admin no longer can. It changes QD-1508 and QD-1711, which let any device that writes the network's config do it.
+    - Reason: routes and invites open a service to people outside the network, which is a change of who may reach what (§7.5's roles table).
+    - Built in the core on 2026-12-23, as the device's own check: other devices don't check the signer's role yet (§8.8).
+    - Raised by: the Team screens' plan (the team-access track), 2026-12-23.
