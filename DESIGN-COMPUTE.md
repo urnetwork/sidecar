@@ -5740,7 +5740,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | Command | Does |
 |---|---|
 | `ur harness [--agent <name>] [--model <name>] [--task <type>] [--enclave <name>] [--json]` | a Harness in the terminal, or attached to an enclave's (§7.11); `--model` takes a model or a combination id, a worker with its mentor or fallback (§40.7), and `--task` the run's task type, else the console's For row, which starts on the type last chosen on this device (§40.6) |
-| `ur harness rpc [--session <id>\|--new]` | Pi's RPC on stdio; what attach runs over SSH (§7.10) |
+| `ur harness rpc [--session <id>\|--new]` | Pi's RPC on stdio; what attach runs over SSH (§7.10). Run by itself on a device it takes `--manage` alone so far: its session mode is not built yet (2026-12-23) |
 | `ur harness rpc --manage` | the whole Harness on stdio: Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, and `ur_list_agents`, `ur_launch_agent`, `ur_subscribe`, `ui_response` and `ur_continue`; what management runs over SSH, which the enclave's SSH server joins to the Harness outside the agents' container (§7.10) |
 | `ur harness ls [--enclave <name>] [--live] [--json]` | the person's Harnesses, this device's and each enclave's, with each agent's model, state and newest summary (`harness_list`, §7.10); summaries printed as `ur agents` prints prose (DESIGN §16.11) |
 | `ur harness export <run>` | the run as Pi JSONL v3, every node and part: `ur record export --run <id> --bodies` under RECORD.md section 9's rules, confirmed on /dev/tty or in an app and recorded as a `disclosure` entry first (§24.6) |
@@ -5773,10 +5773,10 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur gateway status`, `token --harness <h>`, `grants`, `config <h>`, `run <h> -- <command>` | §8; `run` for a harness with no credential command (Q-GW-6) |
 | `ur install <h> --gateway` | writes §8.8's settings beside DESIGN §16.7's entries |
 | `ur install [<binary>…] [--all] [--yes] [--dry-run] [--diff]`, `ur uninstall [<binary>…] [--all] [--yes] [--dry-run]` | DESIGN §16.7's entries and, beside them, the integration skills the release has and the network's tier allows (§20.9), as plain files outside their seal; `ur uninstall` removes exactly its own files; `ur status` names each harness's installed skills and any that changed; with no name, the harnesses found or the installs sealed as a checklist on /dev/tty, `ur install`'s with a section of featured skills under the harnesses (§43.17), then one preview and one approval; without a terminal nothing changes unless `--yes` says so, refused with a harness process among its ancestors (§38.6 to §38.13) |
-| `ur setup [--invite <link>]` | `ur login`, then `ur install` with no name, each step named as it runs, and nothing of its own (§38.12) |
+| `ur setup [--invite <link>]` | `ur login`, then `ur install` with no name, each step named as it runs, and nothing of its own (§38.12). `--invite` is not built yet (2026-12-23) |
 | `ur doctor [--yes] [--dry-run]` | the computer's install of `ur` and each instance's setup checked, pass or fail with each failure's fix, the fixes applied after one preview and one approval, never data (§38.16) |
 | `ur compute status`, `plan [mini\|pro\|ultra]`, `buy <usd> [--crypto <coin>]`, `paygo`, `redeem <code>`, `charges`, `statement --month`, `refund <lot>`, `budget …` | §9, §48.18: the six plans in order, a tier through Stripe Checkout or where its store bought it, credits in $5 steps, pay as you go's state and ur.io's page to set it (plan, buy and redeem on devices of an Owner, a Billing admin or a member granted `compute:buy`, `redeem` refused with a harness process among its ancestors, as `terms accept` is (§9.11); refund for Owner and Billing admin) |
-| `ur compute budget [ls]`, `ur compute budget raise <agent\|grant> --day <usd>\|--month <usd>\|--run <usd>` | budgets and what is left of them (§16.4); `raise` files `compute_budget_raise` (kind 21, §16.3) and waits for its approval |
+| `ur compute budget [ls]`, `ur compute budget raise <agent\|grant> --day <usd>\|--month <usd>\|--run <usd>` | budgets and what is left of them (§16.4); `raise` files `compute_budget_raise` (kind 21, §16.3) and waits for its approval. Not built yet (2026-12-23): both answer so |
 | `ur compute providers [--json]`, `ur compute providers keep\|stop\|resume <provider>` | §44.8: the network's direct providers, each in use, kept, paused or stopped, with who answered and when and its overruns in the last 30 days, an open question first; `keep`, `stop` and `resume` on an Owner's, Admin's or Network admin's device, printing what each does and reading the answer on /dev/tty, refused without a terminal or with a harness process among its ancestors (DESIGN §5.8) |
 | `ur compute spend [--by <dim>] [--json]` | where credits went (§9.13): each service's total and last 30 UTC days, net of refunds, `<dim>` one of provider, model (a shape for enclaves; a model's row with its cached share of input and its cache writes, §50.5, §50.11), enclave, member, or agent for the last 30 days only, within the caller's role |
 | `ur compute terms [--json]`, `ur compute terms accept` | the compute terms' version and the clauses the network accepted; `accept` prints the web search clause and takes an Owner's or Admin's answer on /dev/tty, refused with a harness process among its ancestors (§21.9) |
@@ -15669,7 +15669,7 @@ waiting   a device that waits for a Team's admin to approve it says so at the en
 none      no harness found: step 2 says so after the sign-in, with the line naming the harnesses the gateway
           serves, and `ur setup` exits 0
 options   `--instance`, which every command takes, goes to both steps; `--invite <link>` goes to `ur login`,
-          its one option for a new person; `ur install`'s options aren't taken: run `ur install` with them
+          its one option for a new person, not built yet (2026-12-23); `ur install`'s options aren't taken: run `ur install` with them
           afterward (Q-INST-13)
 terminal  without one, each step fails as it would alone: `ur login` as it does, and `ur install` with no name
           writing nothing and listing what it found (38.9); `ur setup` takes no `--yes`, which is
@@ -22085,7 +22085,7 @@ redact     a redaction (§37) leaves it alone too: it never rewrites git history
            say so (§37.10)
 ```
 
-**Being changed (2026-12-23).** The first build erased a dropped content from the store by its bytes. That code is being removed. And outside the tests nothing gave the evs client its drop applier, so on a real device an executed drop removed nothing from the mirror or the read cache, which is older than the store; the change that wires it is being built (52.10).
+**Being changed (2026-12-23).** The first build erased a dropped content from the store by its bytes. That code is being removed. Nor does an executed drop delete anything yet from a device's mirror or read cache, which is older than the store (52.10).
 
 **What the store does not hold back.** A program with a shell on the device, as the same OS user, can open the store with stock git and read any object by its oid with no taint. Before the store it could read another worktree's `.git` the same way. The Harness's own agents have no shell and a container has its own store, so this is an attached agent's reach. A mount's git server answers any object of its bare repository by oid, which now takes in what `ur git` worktrees fetched. Appendix I lists both.
 
@@ -22224,7 +22224,8 @@ The owner decided Q-JJ-1 and Q-JJ-2. The rest are taken with the answer recommen
 
 Parts A and B were built on 2026-12-22 and 2026-12-23. These are not done:
 
-- An executed drop's applier in the running daemon, over the mirror, the read cache and the restore points of the same file, and never the store. A version known only from a mirror also carries no content hash to match a copy by.
+- An executed drop on the person's own devices. No program hands a mirror's drops to its device yet, so today a drop deletes nothing on any of them. The change that does it, for the mirror and the read cache, is being built.
+- Restore points under a drop. A drop takes none, since no restore point records which evs file it is a copy of. It needs the evs repo, the ref and the directory its worktree is a copy of. The drop needs the path and the content hash of each version it lists, which a mirror doesn't know. A copy then goes only if its repo, ref, path and content all match and no version still kept has the same content.
 - `ur mount add --jj` clones that borrow the store (Q-JJ-6), the mirror's measurement (Q-JJ-9), and a store in the page Worker (GIT-M13-08).
 - The enclave image with jj in it: the pin is in the repository, and no image has been built with it. The release pipeline has to supply the archive.
 - The bench, and `ur jj` or not (52.4).
