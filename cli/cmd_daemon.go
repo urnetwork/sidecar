@@ -440,11 +440,6 @@ func registerUrDaemonMethods(daemon *sidecar.Daemon, instance string, target urD
 			return err
 		}
 	}
-	for _, name := range urMailClosedMethods {
-		if err := daemon.CloseMethod(name, urMailClosedSentence); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 

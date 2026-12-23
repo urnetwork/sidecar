@@ -164,7 +164,7 @@ func TestE2eUserSite4(t *testing.T) {
 	status(first, "laptop", sidecar.SidecarStateOnline, "")
 	status(second, "laptop", sidecar.SidecarStateOnline, "")
 	entryId := sidecar.NewId()
-	second.send(t, "vault", "mail.vault.get", map[string]any{"entry_id": entryId})
+	second.send(t, "vault", urMethodMailVaultGet, &urMailAppParams{EntryId: &entryId})
 	if refused := second.reply(t, "vault"); refused.Error == nil || refused.Error.Code != -32601 || len(refused.Result) != 0 {
 		t.Fatal("the extension's status session offered a vault read")
 	}
@@ -232,7 +232,7 @@ func TestE2eUserSite4(t *testing.T) {
 		t.Fatal("the extension did not receive the laptop's signed revocation state")
 	}
 	status(second, "revoked-laptop", sidecar.SidecarStateRevoked, sidecar.SidecarReasonSigned)
-	second.send(t, "code", "mail.codes", nil)
+	second.send(t, "code", urMethodMailCodes, nil)
 	if refused := second.reply(t, "code"); refused.Error == nil || refused.Error.Code != -32601 || len(refused.Result) != 0 {
 		t.Fatal("the extension's revoked laptop offered a vault code")
 	}

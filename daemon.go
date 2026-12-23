@@ -99,8 +99,6 @@ type Daemon struct {
 	// the peer check, a seam a test replaces to stand for another uid
 	peerAllowed func(conn net.Conn) error
 	methods     map[string]*DaemonMethod
-	// the names CloseMethod took, each with the sentence its caller gets
-	closedNames map[string]string
 	modes       map[string]DaemonModeHandler
 	sessions    map[net.Conn]bool
 	// the last time a session opened or a request arrived, for the idle exit
@@ -171,7 +169,6 @@ func newDaemonOn(ctx context.Context, settings *DaemonSettings, lock io.Closer, 
 		ctx:          cancelCtx,
 		cancel:       cancel,
 		methods:      map[string]*DaemonMethod{},
-		closedNames:  map[string]string{},
 		modes:        map[string]DaemonModeHandler{},
 		sessions:     map[net.Conn]bool{},
 		lastActivity: clock.Now(),
@@ -189,27 +186,8 @@ func (self *Daemon) RegisterMethod(method *DaemonMethod) error {
 	if _, ok := self.methods[method.Name]; ok {
 		return fmt.Errorf("%w: method %s is registered", ErrDaemonRegistration, method.Name)
 	}
-	if _, ok := self.closedNames[method.Name]; ok {
-		return fmt.Errorf("%w: method %s is closed", ErrDaemonRegistration, method.Name)
-	}
 	copied := *method
 	self.methods[method.Name] = &copied
-	return nil
-}
-
-// Answers every call of name, a method this daemon does not have, with sentence in place of "method not found", in
-// every mode and before a confirmation is asked, so an app that knows the method can say why it has no answer. A name
-// is closed or registered, never both.
-func (self *Daemon) CloseMethod(name string, sentence string) error {
-	if name == "" || sentence == "" {
-		return fmt.Errorf("%w: a closed method needs a name and a sentence", ErrDaemonRegistration)
-	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if _, ok := self.methods[name]; ok {
-		return fmt.Errorf("%w: method %s is registered", ErrDaemonRegistration, name)
-	}
-	self.closedNames[name] = sentence
 	return nil
 }
 
@@ -250,13 +228,6 @@ func (self *Daemon) method(name string) (*DaemonMethod, bool) {
 	defer self.stateLock.Unlock()
 	method, ok := self.methods[name]
 	return method, ok
-}
-
-// The sentence a closed method's caller gets, "" where name is not closed.
-func (self *Daemon) closedMethod(name string) string {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.closedNames[name]
 }
 
 // The handler registered for mode.
