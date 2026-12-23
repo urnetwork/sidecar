@@ -369,15 +369,15 @@ func TestFollowedDropTakesNothingUnproved(t *testing.T) {
 	config.stateLock.Lock()
 	admins := config.repo.GetAdmins()
 	config.stateLock.Unlock()
-	set(admins, ErrGkmAuthNotRetained)
+	set(nil, ErrGkmAuthNotRetained)
 	device.nextRead(t, 24*time.Hour)
 	device.caches(t, "a signer this device cannot judge", 4, 3)
 	if states := device.states(); len(states) != 0 {
 		t.Errorf("history_drop raised %v", states)
 	}
-	set(admins, nil)
+	set(admins, ErrGkmAuthNotRetained)
 	device.nextRead(t, 24*time.Hour)
-	device.caches(t, "a signer judged at last", 0, 3)
+	device.caches(t, "a signer who may drop now", 0, 3)
 
 	device = newEvsTestFollowDevice(t, true)
 	config = device.writer.world.config

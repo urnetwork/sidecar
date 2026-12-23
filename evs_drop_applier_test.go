@@ -325,30 +325,34 @@ func TestDropByAnotherThanAnAdminTakesNothing(t *testing.T) {
 	}
 }
 
-// A drop whose signer this device can no longer judge, the state it signed at not kept, takes nothing: a read takes it as
-// evs did, a deletion does not. One judged as the mirror took it applies whatever is kept later.
+// A drop whose signer this device can no longer judge, the state it signed at not kept, takes nothing where the signer
+// may not drop now: a read takes it as evs did, a deletion does not. One whose signer may drop now applies, and one
+// judged as the mirror took it, whatever is kept later.
 func TestDropWaitsWhileItsSignerCannotBeJudged(t *testing.T) {
-	judge := func(device *evsTestDropDevice, err error) {
+	judge := func(device *evsTestDropDevice, admin bool, err error) {
 		config := device.writer.world.config
 		config.stateLock.Lock()
 		defer config.stateLock.Unlock()
-		config.atErr = err
+		config.atErr, config.repo.Admins = err, nil
+		if admin {
+			config.repo.Admins = []*protocol.AclRepoAdminRow{{SidecarId: device.writer.world.signer.sidecarId.Bytes()}}
+		}
 	}
 	device := newEvsTestDropDevice(t, true, nil)
-	judge(device, ErrGkmAuthNotRetained)
+	judge(device, false, ErrGkmAuthNotRetained)
 	device.sync(t, "a signer never judged", 0)
 	device.holds(t, "a signer never judged", 4)
 	if states := device.states(); len(states) != 0 {
 		t.Errorf("history_drop raised %v", states)
 	}
-	judge(device, nil)
-	device.sync(t, "a signer judged at last", 1)
-	device.holds(t, "a signer judged at last", 0)
+	judge(device, true, ErrGkmAuthNotRetained)
+	device.sync(t, "a signer who may drop now", 1)
+	device.holds(t, "a signer who may drop now", 0)
 
 	device = newEvsTestDropDevice(t, false, nil)
 	device.sync(t, "a signer judged in the window", 0)
 	device.host.clock.advance(8 * 24 * time.Hour)
-	judge(device, ErrGkmAuthNotRetained)
+	judge(device, false, ErrGkmAuthNotRetained)
 	device.open(t)
 	device.sync(t, "after the window", 1)
 	device.holds(t, "after the window", 0)
