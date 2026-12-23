@@ -57,6 +57,8 @@ type ProgramTemplateDeliverySettings struct {
 	FindingMaxCount int
 	// Lines one pull request adds and removes together.
 	LineMaxCount int
+	// Attempts one run gives its agent, the one after a failed review among them (§41.8, §49.8).
+	AttemptMaxCount int
 	// Characters of the agent's own summary in the description.
 	SummaryMaxCharCount int
 	// Bytes of one object read from the checkout, and of the pack a branch adds.
@@ -81,6 +83,7 @@ func DefaultProgramTemplateDeliverySettings() *ProgramTemplateDeliverySettings {
 	return &ProgramTemplateDeliverySettings{
 		FindingMaxCount:        20,
 		LineMaxCount:           400,
+		AttemptMaxCount:        3,
 		SummaryMaxCharCount:    500,
 		ObjectMaxByteCount:     32 * 1024 * 1024,
 		PackMaxByteCount:       32 * 1024 * 1024,

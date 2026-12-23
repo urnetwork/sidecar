@@ -323,12 +323,8 @@ func templateEditedLines(before, after string, limit int) int {
 	return limit + 1
 }
 
-// The limit applies to the entire candidate, including the fixer's extra edits.
-func templateEditLimit(base, tree map[string]string) error {
-	return templateEditRoom(base, tree, 400)
-}
-
-// templateEditLimit for a pull request that already holds some of its lines.
+// The limit applies to the entire candidate, including the fixer's extra edits. A pull request that already holds some
+// lines leaves the rest of them.
 func templateEditRoom(base, tree map[string]string, limit int) error {
 	files := maps.Clone(base)
 	maps.Copy(files, tree)
@@ -345,7 +341,7 @@ func templateEditRoom(base, tree map[string]string, limit int) error {
 	return nil
 }
 
-// At most three attempts and at most one retry after a refusal. A broken
+// At most the settings' attempts and at most one retry after a refusal. A broken
 // environment ends the run immediately. Only final machine results count.
 func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	if err := self.verify(ctx); err != nil {
@@ -455,7 +451,8 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		evidence.Cell.Model == self.template.Selection.Model && evidence.InstructionsAllowed() {
 		request.Instructions = self.instructions
 	}
-	for attempt := 1; attempt <= 3; attempt++ {
+	attempts := self.settings.templateDelivery().AttemptMaxCount
+	for attempt := 1; attempt <= attempts; attempt++ {
 		tree := maps.Clone(self.guard.base)
 		if len(open) != 0 || proposal != "" {
 			result.attempts = attempt
@@ -660,7 +657,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			return result, err
 		}
 		counts := templateRunChecks(self.checks, found, counted, paused)
-		again := result.review == nil && attempt < 3 && (len(open) != 0 || proposal != "")
+		again := result.review == nil && attempt < attempts && (len(open) != 0 || proposal != "")
 		given := request
 		if given.Failure == "" {
 			// every finding had its person's yes, and no agent was asked
@@ -670,7 +667,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			return result, err
 		}
 		if result.review.failed() && again {
-			// one more attempt, with the reasons, among the run's three (§49.8)
+			// one more attempt, with the reasons, among the run's own (§49.8)
 			request.Failure, request.Reviewer = result.review.reasons(), result.review.Model
 			result.failures = append(result.failures, templateReviewFailed)
 			result.failed, result.checks = "", counts

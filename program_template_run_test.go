@@ -199,11 +199,11 @@ func TestProgramTemplateEditLimit(t *testing.T) {
 	base := map[string]string{"api.go": ""}
 	tree := maps.Clone(base)
 	tree["api.go"] = strings.Repeat("new\n", 400)
-	if templateEditLimit(base, tree) != nil {
+	if templateEditRoom(base, tree, DefaultProgramTemplateDeliverySettings().LineMaxCount) != nil {
 		t.Fatal("boundary refused")
 	}
 	tree["api.go"] += "one more\n"
-	if templateEditLimit(base, tree) == nil {
+	if templateEditRoom(base, tree, DefaultProgramTemplateDeliverySettings().LineMaxCount) == nil {
 		t.Fatal("oversized diff accepted")
 	}
 	before, after := "", ""
@@ -285,5 +285,21 @@ func TestProgramTemplateOwnSuiteSkips(t *testing.T) {
 		if row.attempts == 3 && !strings.HasPrefix(err.Error(), "Check failed: suite 1\n") {
 			t.Errorf("%s: the run ends with %v", row.mode, err)
 		}
+	}
+}
+
+// The attempts and the changed lines of a run are its settings', not the code's.
+func TestProgramTemplateRunHoldsItsSettings(t *testing.T) {
+	run, work := testTemplateRepair("newly skipped")
+	run.settings.TemplateDelivery = DefaultProgramTemplateDeliverySettings()
+	run.settings.TemplateDelivery.AttemptMaxCount = 1
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if _, err := run.run(ctx); err == nil || len(work.requests) != 1 {
+		t.Fatalf("one attempt allowed: %d made, %v", len(work.requests), err)
+	}
+	run.settings.TemplateDelivery.LineMaxCount = 7
+	if room := run.limits(); room.lines != 7 {
+		t.Fatalf("the run may change %d lines", room.lines)
 	}
 }

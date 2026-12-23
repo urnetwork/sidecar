@@ -814,3 +814,21 @@ func TestProgramTemplateScoreRatchet(t *testing.T) {
 		}
 	}
 }
+
+// A linker directive enters a name wherever it stands and however it is written: alone, before another's name, or from
+// another package.
+func TestProgramTemplateSweepReadsEveryLinkerDirective(t *testing.T) {
+	for text, linked := range map[string]bool{
+		"//go:linkname runtimeHook\n":                                    true,
+		"//go:linkname runtimeHook runtime.hook\n":                       true,
+		"//go:linkname\tlocalHook acme.example/api/cart.runtimeHook\n":   true,
+		"//go:linkname runtimeHooks\n":                                   false,
+		"// see //go:linkname runtimeHook for the form of a directive\n": false,
+	} {
+		files := map[string]string{"cart/cart.go": "package cart\n\nfunc runtimeHook() {}\n", "cart/link.go": "package cart\n\n" + text}
+		item := &templateSweepItem{symbol: "runtimeHook", file: "cart/cart.go", line: 3}
+		if entry := templateEntry(item, templateDeclarationOf(item, files), files); (entry != "") != linked {
+			t.Errorf("%q: %q", text, entry)
+		}
+	}
+}
