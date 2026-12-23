@@ -282,7 +282,9 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	world.clock.Advance(time.Minute)
 	outcome, err := evsservice.RunShred(world.ctx, home.host.ServiceHost(), &evsservice.EvsShredDeps{
 		// the world's one gkm keeps its groups on this cluster for both stores
-		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error { return nil },
+		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+			return nil
+		},
 	}, evsservice.EvsShredArgs(world.repoId, world.migrationId, false))
 	if err != nil || outcome != evsservice.EvsShredFirstPassDone {
 		t.Fatalf("the moved repo's frees: %v, %v", outcome, err)
