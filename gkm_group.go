@@ -302,8 +302,10 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 		return
 	}
 	self.state = state
-	// A verified state supersedes every unconfirmed one.
-	self.unconfirmedState, self.unconfirmedConfigRepoId = nil, Id{}
+	// A verified state supersedes the unconfirmed one it reaches.
+	if self.unconfirmedState != nil && self.unconfirmedState.Pin().GetVersion() <= state.Pin().GetVersion() {
+		self.unconfirmedState, self.unconfirmedConfigRepoId = nil, Id{}
+	}
 	ctx := self.hintsCtx
 	self.stateLock.Unlock()
 	select {
@@ -397,14 +399,16 @@ func (self *GkmGroupClient) formNewAgentRepos(ctx context.Context) {
 	}
 }
 
-// The config follower's state before it stands (GkmConfigJoiner; QD-817), kept for the config group's join alone:
-// nothing once a verified state is held, or for a state at or below the newest unconfirmed one. Never blocks.
+// The config follower's state before it stands (GkmConfigJoiner; QD-817), kept for the config group's join alone, or one
+// past where it stands, kept for a newer config key alone (ConfigClient's followAhead): nothing for a state at or below
+// the newest verified or unconfirmed one. Never blocks.
 func (self *GkmGroupClient) AuthUnconfirmed(state GkmAuthView, configRepoId Id) {
 	if state == nil || configRepoId == (Id{}) {
 		return
 	}
 	self.stateLock.Lock()
-	if self.state != nil || self.unconfirmedState != nil && state.Pin().GetVersion() <= self.unconfirmedState.Pin().GetVersion() {
+	if self.state != nil && state.Pin().GetVersion() <= self.state.Pin().GetVersion() ||
+		self.unconfirmedState != nil && state.Pin().GetVersion() <= self.unconfirmedState.Pin().GetVersion() {
 		self.stateLock.Unlock()
 		return
 	}
@@ -494,9 +498,9 @@ func (self *GkmGroupClient) joiningState() (state GkmAuthView, configRepoId Id, 
 	return nil, Id{}, false, fmt.Errorf("%w: no verified state yet", ErrGkmUnavailable)
 }
 
-// The state a read of the repo's keys runs at: the newest verified state, else, for the config repo alone, the newest
-// unconfirmed one (QD-817), whose first wrap and ladder open the config repo's generation keys. ErrGkmUnavailable for
-// any other repo while no verified state is held.
+// The state a read of the repo's keys runs at: the newest verified state, but for the config repo alone the newest
+// unconfirmed one, while none is verified (QD-817) or while it is ahead (AuthUnconfirmed), whose wraps and ladder open
+// the config repo's generation keys. ErrGkmUnavailable for any other repo while no verified state is held.
 func (self *GkmGroupClient) keyState(repoId Id) (GkmAuthView, error) {
 	state, configRepoId, confirmed, err := self.joiningState()
 	if err != nil {
@@ -507,6 +511,11 @@ func (self *GkmGroupClient) keyState(repoId Id) (GkmAuthView, error) {
 	}
 	if !confirmed && repoId != configRepoId {
 		return nil, fmt.Errorf("%w: no verified state yet, and an unconfirmed one opens the config repo's keys alone", ErrGkmUnavailable)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.unconfirmedState != nil && self.unconfirmedConfigRepoId == repoId {
+		return self.unconfirmedState, nil
 	}
 	return state, nil
 }
