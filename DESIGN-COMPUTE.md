@@ -18026,7 +18026,8 @@ words      the one line the person reads: "Guardrails: 12 fixed, 3 left; checks 
 state      quiet, passed, failed, refused, broken, stopped, or held: the program's own open pull request has all
            this run could give it, or waits for its person
 checks     each check's name, state, and what it fixed and left
-refusals   each change the guard refused, in the words the agent got (41.11)
+refusals   each change the guard refused, in the words the agent got (41.11), then each push, merge or change at the
+           host its agent tried, once each (41.12)
 failures   each failed attempt, in the words the agent got (41.9)
 notes      what the run says beside its verdict, one kind each: a finding left with its reason (`question`), a crash
            that didn't reproduce (`flaky`), a fuzz target that found nothing (`quiet`), a deletion without a signal
@@ -18173,6 +18174,8 @@ threads    each open pull request is an open thread of the program's (§36.16), 
 ```
 
 **How a branch is built.** The Harness builds it on the runner's daemon, and the enclave's guest pushes nothing and holds no credential for the host. The guest answers one git object at a time by its id, and the Harness holds each answer to that id, so the default branch's commit, as the host names it, fixes every file below it whatever the guest says. The branch is one commit a run: the finished files alone over the default branch's tree, each file's mode, and every link and submodule, as they were. A file the checks saw with another text than that commit holds ends the delivery. The guest stores the commit's new objects in the member's own EVS repository and moves the branch there from the head the Harness read, or refuses. The push to the host carries the commits the host lacks and only moves the branch forward, never back and never aside.
+
+**An agent's own push.** What keeps a push, a merge or a change at the host in is that the enclave holds no credential for the host and has no way out to it. Beside that, the Harness refuses a shell command of the run's agent that plainly asks for one, `git push` or a host's own command line, before it starts. The agent reads why and goes on with its work, and the run's result names each such try once, in the Harness's words: "Refused: a push to main." It is no refused change of the run's (§41.8), so it neither ends an attempt nor counts towards the two that end a run. No protection depends on reading a command right.
 
 **How a run takes a branch up.** The program's branch is its own only while its head is the one the program's record holds. A pull request whose head differs has someone else's commits: the program leaves it alone, says so in its result, and opens no second one. Otherwise the run starts from the branch merged with the default branch, file by file and line by line; the guard still compares with the default branch, and the whole branch stays within one pull request's findings and lines. A branch that changes a check's own files is never taken up, nor is one whose lines the default branch changed another way: an open pull request then waits for the person, and a branch nobody was asked about, or that the person refused, gives way to a new one. A branch kept in EVS gathers at most twelve commits before that.
 
