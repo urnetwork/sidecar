@@ -15436,7 +15436,10 @@ order     a repo's history is read to the mover's mirror while the store still t
           writes wait in each device's queue from the cut until that device uses the hosted store
 switch    the mover's clients take the hosted store once every repo is freed or left behind. Another device takes it
           at the held store's moved answer, or once its holder no longer answers and api serves the log of the
-          Genesis that device already trusts, never on the holder's silence alone
+          Genesis that device already trusts, never on the holder's silence alone: api's log reaches what that
+          device verified, and evs serves it the config repo. After a renewal api and evs still have the start of a
+          log a device's store keeps, the config repo there a tombstone. It asks when the holder falls silent, and
+          then at the waits of a redial
 ```
 
 **The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
