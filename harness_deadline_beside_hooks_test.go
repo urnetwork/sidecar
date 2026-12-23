@@ -39,11 +39,12 @@ func (self *testLaterItemsRouter) Infer(ctx context.Context, request *InferReque
 	return router.Infer(ctx, request)
 }
 
-// Waits for ready, or for the call to be given up.
+// Waits for ready, but no longer than a test's guard, or for the call to be given up.
 func testLaterItemWait(ctx context.Context, ready <-chan struct{}) {
 	select {
 	case <-ready:
 	case <-ctx.Done():
+	case <-time.After(60 * time.Second):
 	}
 }
 
@@ -74,7 +75,15 @@ func testLaterItemsPlan(t *testing.T, done bool, items ...testLaterItem) [3]stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	return [3]string{"plan", AgentToolWorkPlan, string(plan)}
+	return [3]string{"plan-" + state, AgentToolWorkPlan, string(plan)}
+}
+
+// Declares a run's tools in one system message. The test journal takes the last one for the whole head, so where agent_launch
+// makes the head two, a run would be offered only the tools of the second.
+func testWholeHeadSettings() *HarnessSettings {
+	settings := DefaultHarnessSettings()
+	settings.SystemToolByteCount = 0
+	return settings
 }
 
 // A run whose first pass fixes the login, and the scripts of its items' children.
@@ -82,7 +91,14 @@ func newTestLaterItemsRun(t *testing.T, items ...testLaterItem) (*testGateRun, *
 	t.Helper()
 	router := &testLaterItemsRouter{harnessScriptedRouter: newHarnessScriptedRouter(t), items: map[string]*harnessScriptedRouter{}, before: func(context.Context, string, int) {}}
 	run := newTestGateRunWith(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests}, router.harnessScriptedRouter,
-		&HarnessArgs{Router: router}, &HarnessAgentSpec{Test: testGateTest}, HarnessToolAgentLaunch)
+		&HarnessArgs{Router: router, Settings: testWholeHeadSettings()}, &HarnessAgentSpec{Test: testGateTest}, HarnessToolAgentLaunch)
+	run.showRefusals(t)
+	// A child's last work report waits out its interval on the fake clock, and closing the child waits for it.
+	t.Cleanup(run.agent.Subscribe(func(event *HarnessEvent) {
+		if event.Type == HarnessEventAgentSettled && event.Agent != run.agent.id.String() {
+			go run.world.clock.Advance(time.Second)
+		}
+	}))
 	for _, item := range items {
 		router.items[item.name] = newHarnessScriptedRouter(t)
 	}
@@ -93,6 +109,20 @@ func newTestLaterItemsRun(t *testing.T, items ...testLaterItem) (*testGateRun, *
 		harnessTextCall("The login is fixed."),
 	)
 	return run, router
+}
+
+// A child's turn that makes one file: it says what it does before it writes, as each run that may write must.
+func testLaterItemWork(t *testing.T, item, makes string, write [3]string) *harnessScriptedCall {
+	t.Helper()
+	report := func(state AgentWorkState) [3]string {
+		plan, err := json.Marshal(map[string]any{"goal": "Add " + item, "done": makes + " stands", "first_pass": []string{item}, "estimate": 1, "deadline": "10 minutes",
+			"steps": []map[string]any{{"id": item, "title": "Add " + item, "state": state, "makes": []string{makes}, "estimate": 1}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return [3]string{item + "-" + string(state), AgentToolWorkPlan, string(plan)}
+	}
+	return harnessToolsCall(report(AgentWorkDoing), write, report(AgentWorkDone))
 }
 
 // The next result of a later item.
@@ -140,9 +170,9 @@ func TestHarnessDeadlineLaterItemsAtOnce(t *testing.T) {
 		}
 	}
 	guard := "import os\nimport unittest\n\n\nclass TestGuard(unittest.TestCase):\n    def test_answer(self):\n        self.assertFalse(os.path.exists(\"flags.py\"))\n"
-	router.items["flags"].script(harnessToolsCall(testGateWrite(t, "flags", [2]string{"flags.py", "STRICT = True\n"})), harnessTextCall("The flags stand."))
-	router.items["guard"].script(harnessToolsCall(testGateWrite(t, "guard", [2]string{"test_guard.py", guard})), harnessTextCall("The guard stands."))
-	router.items["docs"].script(harnessToolsCall([3]string{"docs", harnessToolBash, `{"command":"cp flags.py docs.md"}`}), harnessTextCall("The docs stand."))
+	router.items["flags"].script(testLaterItemWork(t, "flags", "flags.py", testGateWrite(t, "flags", [2]string{"flags.py", "STRICT = True\n"})), harnessTextCall("The flags stand."))
+	router.items["guard"].script(testLaterItemWork(t, "guard", "test_guard.py", testGateWrite(t, "guard", [2]string{"test_guard.py", guard})), harnessTextCall("The guard stands."))
+	router.items["docs"].script(testLaterItemWork(t, "docs", "docs.md", [3]string{"docs", harnessToolBash, `{"command":"cp flags.py docs.md"}`}), harnessTextCall("The docs stand."))
 	router.script(harnessTextCall("Noted."), harnessTextCall("Noted."), harnessTextCall("Noted."))
 
 	harnessPromptIdle(t, run.agent, "Make the login tests pass")
@@ -198,7 +228,7 @@ func TestHarnessDeadlineLaterItemBesideOwn(t *testing.T) {
 			}
 		}
 		name := map[bool]string{false: "notes.md", true: "guide.md"}[conflict]
-		router.items["guide"].script(harnessToolsCall(testGateWrite(t, "guide", [2]string{"guide.md", "The guide\n"})), harnessTextCall("The guide stands."))
+		router.items["guide"].script(testLaterItemWork(t, "guide", "guide.md", testGateWrite(t, "guide", [2]string{"guide.md", "The guide\n"})), harnessTextCall("The guide stands."))
 		router.script(harnessToolsCall(testGateWrite(t, "notes", [2]string{name, "The notes\n"})), harnessTextCall("The notes stand."))
 
 		harnessPromptIdle(t, run.agent, "Make the login tests pass")
@@ -233,7 +263,7 @@ func TestHarnessDeadlineLaterItemPutAside(t *testing.T) {
 			<-ctx.Done()
 		}
 	}
-	router.items["guide"].script(harnessToolsCall(testGateWrite(t, "guide", [2]string{"guide.md", "Half a guide\n"})))
+	router.items["guide"].script(testLaterItemWork(t, "guide", "guide.md", testGateWrite(t, "guide", [2]string{"guide.md", "Half a guide\n"})))
 	router.script(harnessTextCall("Noted."), harnessTextCall("Noted."), harnessTextCall("Noted."))
 	harnessPromptIdle(t, run.agent, "Make the login tests pass")
 	select {

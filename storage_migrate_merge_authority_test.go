@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -74,7 +75,7 @@ func TestStorageMergeRefusesARepoTheDestinationHoldsAsAnother(t *testing.T) {
 	destination.mustPost(stranger, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: destination.header(), RepoId: notAdmin.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
 	})
-	source.mustPost(source.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: source.header(), RepoId: deleted.Bytes()})
+	source.mustPost(source.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: source.header(), RepoId: deleted.Bytes(), DeletionId: testConfigId("its deletion").Bytes()})
 	memberId, memberDevice := source.consentedMember("another member")
 	vaultId := testConfigId("another member's vault")
 	source.mustPost(memberDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
@@ -123,5 +124,43 @@ func TestStorageMergeRefilesOnlyAdmittedGrants(t *testing.T) {
 	statements := storageMergeGrants(source.log.State(), destination.log.State(), repoId, nowMs)
 	if len(statements) != 1 || !proto.Equal(statements[0], grant(admitted, protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER, nowMs+60*1000)) {
 		t.Fatalf("the grants filed again: %v", statements)
+	}
+}
+
+// A vault another of the member's devices made takes this one's admin row before a merge into it, once; a device that
+// is no consented writer of it, another member's or a repo that is no vault, files none.
+func TestStorageMergeAdministersTheVaultItMergesInto(t *testing.T) {
+	_, destination := newTestStorageMergeNets(t)
+	at := time.UnixMilli(destination.timeMs)
+	memberId, first := destination.consentedMember("the person")
+	second := destination.device("the person's second", memberId)
+	destination.admitDevice(first, second, 0)
+	vaultId := testConfigId("the person's vault")
+	destination.mustPost(first, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: destination.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+	})
+	notesId := destination.createRepo("notes")
+	admins := func(sidecarId Id) bool {
+		return newConfigRecordAuth(destination.log.State(), at).Admins(vaultId, sidecarId)
+	}
+	if !admins(first.sidecarId) || admins(second.sidecarId) {
+		t.Fatal("the vault's maker alone administers it at first")
+	}
+	for name, ask := range map[string]struct{ repoId, sidecarId Id }{
+		"its maker": {vaultId, first.sidecarId}, "another member's device": {vaultId, destination.owner.sidecarId}, "a repo of files": {notesId, second.sidecarId},
+	} {
+		if admin := storageMergeVaultAdmin(destination.log.State(), ask.repoId, ask.sidecarId, at); admin != nil {
+			t.Errorf("%s files %v", name, admin)
+		}
+	}
+	admin := storageMergeVaultAdmin(destination.log.State(), vaultId, second.sidecarId, at)
+	want := &protocol.RepoAdmin{RepoId: vaultId.Bytes(), SidecarId: second.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
+	if !proto.Equal(admin, want) {
+		t.Fatalf("the second device files %v", admin)
+	}
+	admin.Header = destination.header()
+	destination.mustPost(second, bridge.SignedType_SIGNED_REPO_ADMIN, admin)
+	if again := storageMergeVaultAdmin(destination.log.State(), vaultId, second.sidecarId, at); again != nil || !admins(second.sidecarId) {
+		t.Fatalf("the second device, an admin %v, files %v again", admins(second.sidecarId), again)
 	}
 }

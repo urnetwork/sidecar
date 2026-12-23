@@ -85,7 +85,7 @@ func oracleChooseLeastLoaded(candidates []*SocketCandidate, request *SocketPickR
 	lowestLoad := int64(0)
 	for _, candidate := range candidates {
 		est := SocketEstimate(candidate, request.NowMillis, settings)
-		if candidate.MaxStreams <= est {
+		if candidate.MaxStreams <= candidate.ReportedInflight {
 			continue
 		}
 		load := int64(est + 1)
@@ -329,21 +329,18 @@ func TestInflightShareFollowsWeight(t *testing.T) {
 	}
 }
 
-// §9.7 as written, and what question sock-pure-est-reach asks about. est gives no credit for a stream
-// that ended, so between reports it counts every ticket up to c per dialer, and step 1 turns a listener
-// away once those reach max_streams. Ten dialers at c add 250, which at this load stays under a
-// 256-stream listener's line. An eleventh crosses it, and the listener is busy for most of each report
-// interval with about 5 streams really in flight, since short streams never move in-flight enough for
-// an eager report to help.
-func TestEnoughShortDialersFillEstWithAListenerNearlyIdle(t *testing.T) {
+// §9.7: Find's own busy means the listener said it is full, and step 1 never filters on est. est gives no credit
+// for a stream that ended, so between reports it counts every ticket up to c per dialer: eleven dialers at c pass
+// what a 256-stream listener serves, with about 5 streams really in flight, and short streams never move in-flight
+// enough for an eager report to help. No Find is turned away for that.
+func TestShortDialersNeverFillAListenerNearlyIdle(t *testing.T) {
 	cases := []struct {
 		dialerCount int
-		held        bool
 	}{
-		{dialerCount: 1, held: false},
-		{dialerCount: 10, held: false},
-		{dialerCount: 11, held: true},
-		{dialerCount: 20, held: true},
+		{dialerCount: 1},
+		{dialerCount: 10},
+		{dialerCount: 11},
+		{dialerCount: 20},
 	}
 	for _, c := range cases {
 		run := &oracleRun{
@@ -358,11 +355,8 @@ func TestEnoughShortDialersFillEstWithAListenerNearlyIdle(t *testing.T) {
 			runMillis:        60_000,
 		}
 		outcome := run.simulate(oracleChooseP2c, 1)
-		if held := outcome.busyCount != 0; held != c.held {
+		if outcome.findCount == 0 || outcome.busyCount != 0 {
 			t.Errorf("%d dialers: %d of %d Finds busy", c.dialerCount, outcome.busyCount, outcome.findCount)
-		}
-		if c.held && outcome.busyCount*2 < outcome.findCount {
-			t.Errorf("%d dialers: only %d of %d Finds busy", c.dialerCount, outcome.busyCount, outcome.findCount)
 		}
 	}
 }

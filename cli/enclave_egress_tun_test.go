@@ -159,7 +159,8 @@ func TestEnclaveEgressTunOpensAndClosesEachMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	status = world.bridges.tunStatus()
-	if !status.DefaultRoute || status.Destination || status.RouteLocal || !world.tun.EgressModeStands(sidecar.EnclaveEgressExits) {
+	// its destination is the network's exit now, and auto's window has closed
+	if !status.DefaultRoute || !status.Destination || status.RouteLocal || !world.tun.EgressModeStands(sidecar.EnclaveEgressExits) {
 		t.Fatalf("under exits the tun reads %+v", status)
 	}
 	select {

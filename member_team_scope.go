@@ -340,10 +340,13 @@ func (self *MemberTeamScope) withCurrent(use func() error) error {
 	if self == nil || self.host == nil {
 		return ErrMemberTeamScopeRefused
 	}
-	if !self.host.enrollLock.TryLock() {
-		return memberTeamScopeHeld(&self.host.enrollLock)
+	// Every link to another device asks this, so it counts as a short check. A run that reads its instructions
+	// meanwhile waits for it and is not refused.
+	unlock, held := self.host.tryEnrollCheck()
+	if held != nil {
+		return memberTeamScopeHeld(held)
 	}
-	defer self.host.enrollLock.Unlock()
+	defer unlock()
 	if use != nil {
 		// The native client publishes configuration states under followLock, including the log's atomic state swap.
 		if !self.client.followLock.TryLock() {

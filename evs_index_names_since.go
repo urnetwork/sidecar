@@ -19,6 +19,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"slices"
 	"strings"
@@ -181,14 +182,20 @@ func (self *EvsRepo) namesPushes(ctx context.Context, refId Id, held map[uint64]
 	complete := true
 	changeCount := 0
 	unread := []*EvsVerifiedStatement{}
+	// a merged ref's statements at or below its EvsMoved are proven together, before any payload is read
+	boundary := self.client.MovedBoundary(self.repoId, refId)
+	movedSha256s := map[uint64][sha256.Size]byte{}
 	for _, sent := range slices.Backward(logged) {
 		version := sent.GetVersion()
 		if version < first || through < version {
 			continue
 		}
-		statement, err := self.client.verifier.VerifyStatement(ctx, sent.GetStatement(), self.repoId, refId)
+		statement, err := self.client.verifier.verifyWalked(ctx, sent.GetStatement(), self.repoId, refId, version, boundary)
 		if err != nil {
 			return nil, false, err
+		}
+		if statement.movedUnjudged {
+			movedSha256s[version] = statement.Sha256
 		}
 		signer, err := IdFromBytes(statement.Push.GetSignerSidecarId())
 		if err != nil {
@@ -206,6 +213,9 @@ func (self *EvsRepo) namesPushes(ctx context.Context, refId Id, held map[uint64]
 		} else {
 			unread = append(unread, &EvsVerifiedStatement{Version: version, Statement: statement})
 		}
+	}
+	if err := self.client.verifier.vouchMovedStatements(ctx, boundary, movedSha256s); err != nil {
+		return nil, false, err
 	}
 	head := &EvsVerifiedHead{RepoId: self.repoId, RefId: refId, Version: through}
 	for batch := range slices.Chunk(unread, DefaultEvsFormatSettings().ReadMaxPathCount) {

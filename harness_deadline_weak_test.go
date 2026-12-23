@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -208,7 +209,7 @@ func TestHarnessDeadlineWeakLaterWaitsForIdleCapacity(t *testing.T) {
 		wait := func() *HarnessWaitRecord {
 			for {
 				events := log.until(t, HarnessEventWait)
-				if record := events[len(events)-1].Wait(); record.CallId == "start" {
+				if record := events[len(events)-1].Wait(); record.CallId == "start" && record.Cause == HarnessWaitHost {
 					return record
 				}
 			}
@@ -247,5 +248,56 @@ func TestHarnessDeadlineWeakLaterWaitsForIdleCapacity(t *testing.T) {
 		if told := testHarnessAskToolText(t, calls[2], "start"); strings.Contains(told, "the first pass is due: deliver it before later work") != late {
 			t.Fatalf("the model was told %q", told)
 		}
+	}
+}
+
+// DUE-3. A later step's wait for room can be given up by the clock that also wakes it. The wait's end says so, and does
+// not say that there was room.
+func TestHarnessHostWaitGivenUpAsItWakes(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	id := NewId()
+	var woken atomic.Bool
+	source := HarnessHostSource{Local: true, SidecarId: id, Enclave: true, Allowed: func(context.Context) bool {
+		if woken.Load() {
+			cancel()
+		}
+		return true
+	}, Sample: func(context.Context) (*HarnessHostSample, error) {
+		sample := testHarnessHostSample(world.clock, id)
+		sample.Physical, sample.Logical = 1, 1
+		return &sample, nil
+	}}
+	pool, err := NewHarnessHostPool(world.harness.settings.Hosts, world.clock, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.refresh(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	world.harness.hosts = pool
+	first, err := agent.localLease(t.Context(), harnessHostWork{kind: "build", threads: 1, bounded: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.close()
+	done := make(chan error, 1)
+	go func() {
+		lease, err := agent.localLease(ctx, harnessHostWork{kind: "later step", rank: harnessHostLater, threads: 1, bounded: true, on: HarnessWait{CallId: "start"}})
+		lease.close()
+		done <- err
+	}()
+	log.until(t, HarnessEventWait)
+	woken.Store(true)
+	first.close()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the later step's lease answered %v", err)
+	}
+	events := log.until(t, HarnessEventWait)
+	if end := events[len(events)-1].Wait(); end.Row != "K-97" || end.Phase != HarnessWaitPhaseEnd || end.Ended != HarnessWaitCanceled {
+		t.Fatalf("the wait ended as %+v", end)
 	}
 }

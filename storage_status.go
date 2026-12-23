@@ -100,7 +100,21 @@ type SidecarStorageState struct {
 	Paired int
 	// A pairing waits for the person to compare its safety number on both devices.
 	PairingPending bool
+	// The store an export brought back beside the one in use, one of the StorageRestored values below, and when its
+	// export was taken; "" and the zero time for none, and once it is the store in use (storage_restore.go).
+	Restored       string
+	RestoredExport time.Time
 }
+
+// What the store an export brought back waits for, on every leg.
+const (
+	// Its restore stopped part way: importing the same export again goes on.
+	StorageRestoredUnfinished = "unfinished"
+	// The person's 12 words.
+	StorageRestoredWords = "words"
+	// Its log's admission of this device, which the words asked for: Recovery's window in a personal network.
+	StorageRestoredWindow = "window"
+)
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
 const (
@@ -229,9 +243,19 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	return state
 }
 
-// The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps.
+// The other device whose network store this device's clients use, nil where they use none or this device's own, whose
+// holding storageJoinHolder judges (storage_join.go). Nil in a build that joins no store.
+var storageStatusHolderInUse func(sidecar *Sidecar) *Id
+
+// The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps. A device the store's
+// log names next holds the store once a person moved it there: until then the holder told is the one in use.
 func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	mode, holderId, holderName := self.storageModeAndHolder()
+	if mode == StorageModeNetwork && holderId != nil && storageStatusHolderInUse != nil {
+		if inUseId := storageStatusHolderInUse(self); inUseId != nil && *inUseId != *holderId {
+			holderId, holderName = inUseId, ""
+		}
+	}
 	state := &SidecarStorageState{Mode: string(mode)}
 	if mode == StorageModeHosted {
 		return state
@@ -251,6 +275,7 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	}
 	if record, err := self.storageStateRecord(); err == nil {
 		state.CacheCapBytes = record.cacheByteCount(self.storageSettings())
+		state.Restored, state.RestoredExport = record.restoredStatus()
 	}
 	if mode == StorageModeIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()

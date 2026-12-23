@@ -45,7 +45,7 @@
 // report covers Google's firmware alone and the Shielded VM's vTPM quotes the image.
 //
 // Held, each failing closed: that source, which no build has until a release publishes its enclave measurements and both
-// release keys are pinned, so in production no enclave is made on those machines (checkMachine); and cmd_enclave.go's
+// release keys are pinned, so in production no enclave is made on those machines (image); and cmd_enclave.go's
 // resize and remove through the kept credential. The restart, the next incarnation on the same VM and data disk, is
 // cloud_enclave_restart.go.
 //
@@ -106,6 +106,10 @@ type CloudEnclaveSettings struct {
 	// How long the device waits for the answer before it deletes the VM. 15 minutes, the invite's own life, past
 	// which the VM could not have enrolled either.
 	EvidenceWaitTimeout time.Duration
+	// How often the sealed settings go again to an admitted incarnation that has not taken them. 2 s.
+	SettingsSendInterval time.Duration
+	// How long they go again before the create fails. 5 minutes, half the wizard's own time for the step.
+	SettingsSendTimeout time.Duration
 	// Where a release's signed files for its cloud images are read (cloud_enclave_release.go). Nil, the default and
 	// every build's: the evidence is checked against the policy alone, and Google Cloud's SEV-SNP machines hold no
 	// enclave.
@@ -124,6 +128,8 @@ func DefaultCloudEnclaveSettings() *CloudEnclaveSettings {
 		AwsEvidence:          defaultAwsCloudEnclaveEvidenceSettings(),
 		EvidencePollInterval: 5 * time.Second,
 		EvidenceWaitTimeout:  15 * time.Minute,
+		SettingsSendInterval: 2 * time.Second,
+		SettingsSendTimeout:  5 * time.Minute,
 		GcpRegionPlaces: map[string]CloudRegionPlace{
 			"us-central1": {Country: "US"}, "europe-west3": {Country: "DE", Eea: true},
 			"europe-west4": {Country: "NL", Eea: true}, "asia-southeast1": {Country: "SG"},
@@ -611,7 +617,10 @@ func (self *CloudEnclaveProvider) retireEndedIndexer(ctx context.Context, enclav
 type CloudEnclaveBootstrapArgs struct {
 	// EnclaveProviderGcp or EnclaveProviderAws.
 	Cloud string
-	Role  protocol.EnclaveRole
+	// The CPU type of the VM's machine, tdx or snp (cloudEnclaveCpu); empty, for a machine type this build does not know,
+	// takes an image of any.
+	Cpu  string
+	Role protocol.EnclaveRole
 	// The enclave's id (NewEnclaveId), drawn once per enclave.
 	EnclaveId Id
 	// The incarnation's number; 0 is the first.
@@ -622,12 +631,8 @@ type CloudEnclaveBootstrapArgs struct {
 }
 
 // B for an incarnation in the person's own cloud and the nonce its evidence binds (§11.7's step 2 there): B names
-// this device's network and sidecar, the cloud and no broker url, and the ur-enclave release the newest verified
-// policy's current first-form profiles for that cloud pin, the first it lists, with that release's one payload root
-// hash; the nonce is the verifier's own draw. A policy that lists no such profile for the cloud, as the production one
-// does until cloud-attest's profiles are in it, refuses here, before any VM is made. A VM that starts again boots the
-// image it has, so its B names that release while the policy still pins it, and is refused (ErrCloudEnclaveImage) once
-// it does not.
+// this device's network and sidecar, the cloud and no broker url, and the image's ur-enclave release with its one
+// payload root hash; the nonce is the verifier's own draw.
 func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) ([]byte, []byte, error) {
 	if args == nil || !EnclaveCloudKnown(args.Cloud) || args.EnclaveId == (Id{}) {
 		return nil, nil, fmt.Errorf("%w: no cloud or enclave id", ErrCloudEnclaveInvalid)
@@ -636,30 +641,9 @@ func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) 
 	if identity == nil {
 		return nil, nil, ErrSidecarNoIdentity
 	}
-	policy, err := self.args.Policy()
+	image, err := self.image(args.Cloud, args.Cpu, args.Current)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: the policy: %w", ErrCloudEnclaveEvidence, err)
-	}
-	rules, err := NewEnclaveProviderRules(policy, args.Cloud, self.clock.Now())
-	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", ErrCloudEnclaveEvidence, err)
-	}
-	if len(rules.Images) == 0 {
-		return nil, nil, fmt.Errorf("%w: the policy pins no ur-enclave image for %s", ErrCloudEnclaveEvidence, args.Cloud)
-	}
-	image := rules.Images[0]
-	if args.Current != nil {
-		current, err := ParseEnclaveBootstrap(args.Current, self.settings.Formats)
-		if err != nil {
-			return nil, nil, fmt.Errorf("%w: the VM's B: %w", ErrCloudEnclaveInvalid, err)
-		}
-		index := slices.IndexFunc(rules.Images, func(image *EnclaveImage) bool {
-			return image.Version == current.GetImageVersion() && bytes.Equal(image.PayloadRootSha256, current.GetPayloadRootSha256())
-		})
-		if index < 0 {
-			return nil, nil, fmt.Errorf("%w: %s", ErrCloudEnclaveImage, current.GetImageVersion())
-		}
-		image = rules.Images[index]
+		return nil, nil, err
 	}
 	bootstrap, err := NewEnclaveBootstrap(&EnclaveBootstrapArgs{
 		EnclaveId: args.EnclaveId, Incarnation: max(args.Incarnation, 1), NetworkId: identity.NetworkId, Role: args.Role, ImageVersion: image.Version,
@@ -668,14 +652,50 @@ func (self *CloudEnclaveProvider) NewBootstrap(args *CloudEnclaveBootstrapArgs) 
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrCloudEnclaveInvalid, err)
 	}
-	if image.ShieldedVm && self.settings.Release == nil {
-		return nil, nil, cloudReleaseSourceRefusal()
-	}
 	nonce, err := self.args.Verifier.Nonce()
 	if err != nil {
 		return nil, nil, err
 	}
 	return bootstrap, nonce, nil
+}
+
+// The image an incarnation boots on a machine of cpu in cloud: the first the newest verified policy's current
+// first-form profiles for that cloud list for that CPU type, or the one current names while they still pin it there
+// (ErrCloudEnclaveImage once they do not). It refuses before any VM is made what the VM's evidence could not pass by: a
+// policy that pins nothing for that machine, as the production one does until cloud-attest's profiles are in it, and
+// Google Cloud's SEV-SNP machines on a device that reads no release.
+func (self *CloudEnclaveProvider) image(cloud string, cpu string, current []byte) (*EnclaveImage, error) {
+	policy, err := self.args.Policy()
+	if err != nil {
+		return nil, fmt.Errorf("%w: the policy: %w", ErrCloudEnclaveEvidence, err)
+	}
+	rules, err := NewEnclaveProviderRules(policy, cloud, self.clock.Now())
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCloudEnclaveEvidence, err)
+	}
+	images := rules.ImagesFor(cpu)
+	if current != nil {
+		booted, err := ParseEnclaveBootstrap(current, self.settings.Formats)
+		if err != nil {
+			return nil, fmt.Errorf("%w: the VM's B: %w", ErrCloudEnclaveInvalid, err)
+		}
+		images = slices.DeleteFunc(images, func(image *EnclaveImage) bool { return !image.namedBy(booted) })
+		if len(images) == 0 {
+			return nil, fmt.Errorf("%w: %s", ErrCloudEnclaveImage, booted.GetImageVersion())
+		}
+	}
+	if len(images) == 0 {
+		return nil, fmt.Errorf("%w: the policy pins no ur-enclave image for %s's %s machines", ErrCloudEnclaveEvidence, cloud, cpu)
+	}
+	if self.settings.Release == nil && (images[0].ShieldedVm || cloud == EnclaveProviderGcp && cpu == ComputePolicyCpuSnp) {
+		return nil, cloudReleaseSourceRefusal()
+	}
+	return images[0], nil
+}
+
+// Whether bootstrap names this image: its version and its payload root hash.
+func (self *EnclaveImage) namedBy(bootstrap *protocol.EnclaveBootstrap) bool {
+	return self.Version == bootstrap.GetImageVersion() && bytes.Equal(self.PayloadRootSha256, bootstrap.GetPayloadRootSha256())
 }
 
 // Whether the newest verified state the admitter reads admits sidecarId: the admission of a verified incarnation has

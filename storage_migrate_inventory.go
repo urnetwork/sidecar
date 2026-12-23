@@ -102,8 +102,9 @@ func storageMigrateCountObjects(ctx context.Context, client *EvsClient, repoId I
 }
 
 // Copies of repos with what source holds of each, for a proposal's record. A repo the source refuses to list, one
-// deleted there among them, stays at 0; a source that does not answer in time is an error.
-func (self *StorageMigrationEngine) countRepos(ctx context.Context, source StorageStoreRef, repos []*SidecarMigrationRepo) ([]*SidecarMigrationRepo, error) {
+// deleted there among them, stays at 0; a source that does not answer in time is an error. With leaveEmptyVaults a
+// vault the source says holds nothing is left out (StorageMigrationProposal.LeaveEmptyVaults).
+func (self *StorageMigrationEngine) countRepos(ctx context.Context, source StorageStoreRef, repos []*SidecarMigrationRepo, leaveEmptyVaults bool) ([]*SidecarMigrationRepo, error) {
 	timeout := self.settings.ProposalCountTimeout
 	if timeout <= 0 {
 		timeout = DefaultSidecarStorageSettings().Migrate.ProposalCountTimeout
@@ -123,6 +124,8 @@ func (self *StorageMigrationEngine) countRepos(ctx context.Context, source Stora
 				return nil, err
 			}
 			objectCount, byteCount = 0, 0
+		} else if leaveEmptyVaults && repo.Vault && objectCount == 0 {
+			continue
 		}
 		copied.ObjectCount, copied.ByteCount = objectCount, byteCount
 		counted = append(counted, copied)

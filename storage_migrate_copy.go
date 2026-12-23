@@ -39,6 +39,14 @@ func (self *storageMigrationRun) rename(ctx context.Context, repo *SidecarMigrat
 		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: a group inbox is a singleton", ErrStorageMergeRefused))
 	}
 	rename := self.engine.args.Rename
+	if self.mergeAccess != nil {
+		rename = nil
+		if names := self.mergeAccess.Rename; names != nil {
+			rename = func(ctx context.Context, migrationId Id, destination StorageStoreRef, repoId Id, name string) error {
+				return names(ctx, clash.keptNames())
+			}
+		}
+	}
 	if rename == nil {
 		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: no rename on this engine", ErrStorageMergeRefused))
 	}
@@ -184,13 +192,18 @@ func (self *storageMigrationRun) move(ctx context.Context, client *EvsClient, re
 		}
 		return err
 	}
+	return storageMigrateMove(ctx, client, self.migration.MigrationId, repoId, to, movedTo)
+}
+
+// POST .../move on client's store under migrationId, for a move that keeps its source's log.
+func storageMigrateMove(ctx context.Context, client *EvsClient, migrationId Id, repoId Id, to protocol.EvsRepoState, movedTo protocol.EvsStoreMode) error {
 	call := &evsCall{
 		route:  "POST /evs/v1/repos/{repo_id}/move",
 		method: http.MethodPost,
 		path:   "/evs/v1/repos/" + evsUrlId(repoId) + "/move",
 		repoId: repoId,
 		role:   evsScopeAdmin,
-		body:   &protocol.EvsMoveRequest{MigrationId: self.migration.MigrationId.Bytes(), To: to, MovedTo: movedTo},
+		body:   &protocol.EvsMoveRequest{MigrationId: migrationId.Bytes(), To: to, MovedTo: movedTo},
 	}
 	return client.Repo(repoId).callLifecycle(ctx, call)
 }

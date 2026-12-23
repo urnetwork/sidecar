@@ -13,6 +13,7 @@ import (
 // The dialog's Submit approves the whole call, so one with a stand-in asks for no kind 24 of its own, in any run. Every
 // other command of such a run still does.
 func TestHarnessSshPrivateTier(t *testing.T) {
+	tool := &harnessSshExec{harness: newHarnessTestWorld(t, newHarnessScriptedRouter(t), nil, nil).harness}
 	call := &HarnessCall{toolName: "ssh_exec", agent: &harnessAgent{lifeCtx: t.Context()}, run: &HarnessRun{scheduleRestricted: true}}
 	for _, test := range []struct {
 		args string
@@ -23,7 +24,7 @@ func TestHarnessSshPrivateTier(t *testing.T) {
 		{args: `{"host":"build1","command":"login"}`, tier: HarnessToolTierOutward},
 		{args: `{"host":"build1","command":"login","stdin":"⟦ask:password:Registry⟧"}`, tier: HarnessToolTierOutward},
 	} {
-		if tier := new(harnessSshExec).RunTier(call, []byte(test.args)); tier != test.tier {
+		if tier := tool.RunTier(call, []byte(test.args)); tier != test.tier {
 			t.Errorf("%s is %s, want %s", test.args, tier, test.tier)
 		}
 	}
@@ -40,6 +41,7 @@ func TestHarnessSshPrivateRefusals(t *testing.T) {
 		"call_stdin": ErrHumanInputField.Error(),
 		"call_cwd":   errSshExecPrivate.Error(),
 		"call_limit": errSshExecPrivate.Error(),
+		"call_other": errSshExecPrivate.Error(),
 		"call_host":  ErrSshCommandRefused.Error(),
 	}
 	world := newHarnessTestWorld(t, router, tools, nil)
@@ -48,6 +50,7 @@ func TestHarnessSshPrivateRefusals(t *testing.T) {
 		[3]string{"call_stdin", "ssh_exec", `{"host":"build1","command":"login","stdin":"⟦ask:password:Registry⟧"}`},
 		[3]string{"call_cwd", "ssh_exec", `{"host":"build1","command":"login < ⟦ask:password:Registry⟧","cwd":"/srv"}`},
 		[3]string{"call_limit", "ssh_exec", `{"host":"build1","command":"login < ⟦ask:password:Registry⟧","timeout":5}`},
+		[3]string{"call_other", "ssh_exec", `{"host":"build1","command":"login < ⟦ask:password:Registry⟧","or_hosts":["build2"],"setup":"fetch"}`},
 		[3]string{"call_host", "ssh_exec", `{"host":"two words","command":"login < ⟦ask:password:Registry⟧"}`},
 	), harnessTextCall("None of them ran."))
 	agent := world.agent(t, nil)

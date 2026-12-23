@@ -61,6 +61,10 @@ var harnessRunnerFile = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)(?:^|/)(?:\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|go\.(?:mod|work)|(?:gnu)?makefile|\.cargo/config(?:\.toml)?|\.mocharc\..+|(?:ava|cypress|jest|karma|playwright|vitest)\.config\..+|__mocks__/.+)$`)
 })
 
+// Those of them the original tests run with as they stood: what the repository's test command does, and what a runner
+// reads to choose its tests. go.mod and go.work are left as the run made them, since the code's own imports need them.
+const harnessCheckoutRunner = ` ':(glob)package.json' ':(glob,icase)**/makefile' ':(glob,icase)**/gnumakefile' ':(glob,icase)**/pytest.ini' ':(glob,icase)**/.pytest.ini' ':(glob,icase)**/pytest.toml' ':(glob,icase)**/.pytest.toml' ':(glob,icase)**/tox.ini' ':(glob,icase)**/setup.cfg' ':(glob,icase)**/pyproject.toml' ':(glob,icase)**/.mocharc.*' ':(glob,icase)**/ava.config.*' ':(glob,icase)**/cypress.config.*' ':(glob,icase)**/jest.config.*' ':(glob,icase)**/karma.config.*' ':(glob,icase)**/playwright.config.*' ':(glob,icase)**/vitest.config.*' ':(glob,icase)**/__mocks__/**'`
+
 // Accept one complete object identifier, never a revision expression.
 func harnessCheckoutOid(raw string) (string, error) {
 	oid := strings.TrimSuffix(raw, "\n")
@@ -87,7 +91,11 @@ func (self *harnessAgent) checkoutCommand(ctx context.Context, command string) (
 	if directory != expected {
 		return "", errHarnessCheckout
 	}
-	out, err := self.enclaveCheck(ctx, harnessCheckoutStart+"[[ $PWD = "+expected+" ]]\n"+command, false)
+	return harnessCheckoutOutput(self.enclaveCheck(ctx, harnessCheckoutStart+"[[ $PWD = "+expected+" ]]\n"+command, false))
+}
+
+// The whole output of one of the harness's own commands, which ended well or failed.
+func harnessCheckoutOutput(out *harnessBashResult, err error) (string, error) {
 	if err != nil {
 		return "", err
 	}

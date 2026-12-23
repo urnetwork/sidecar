@@ -21,8 +21,11 @@ type testMovedChild struct {
 	held     chan func()
 	canceled chan struct{}
 	cancel   sync.Once
-	check    func(context.Context, *harnessAgent, string) (string, error)
-	parent   *harnessAgent
+	// Open while a move waits for this launch to end.
+	ending chan struct{}
+	ended  chan struct{}
+	check  func(context.Context, *harnessAgent, string) (string, error)
+	parent *harnessAgent
 }
 
 // Its answer passes the declared check.
@@ -31,8 +34,20 @@ func (self *testMovedChild) Checked() bool { return true }
 // The scheduler stops it, as may the end of its room.
 func (self *testMovedChild) Cancel() { self.cancel.Do(func() { close(self.canceled) }) }
 
+// A move waits here until the test ends the child.
+func (self *testMovedChild) end() {
+	self.Cancel()
+	close(self.ending)
+	<-self.ended
+}
+
 // The test ends the child when it wants.
-func (self *testMovedChild) onDone(settled func()) { self.settled <- settled }
+func (self *testMovedChild) onDone(settled func()) {
+	self.settled <- sync.OnceFunc(func() {
+		settled()
+		close(self.ended)
+	})
+}
 
 // The test reports the host as full when it wants.
 func (self *testMovedChild) onHeld(held func()) { self.held <- held }
@@ -86,7 +101,7 @@ func newTestMoveWorld(t *testing.T, loads ...int64) *testMoveWorld {
 				return nil, err
 			}
 			child := &testMovedChild{host: id, name: spec.Name, settled: make(chan func(), 1), held: make(chan func(), 1),
-				canceled: make(chan struct{}), check: check, parent: parent}
+				canceled: make(chan struct{}), ending: make(chan struct{}), ended: make(chan struct{}), check: check, parent: parent}
 			self.launched <- child
 			return child, nil
 		}
@@ -283,12 +298,16 @@ func TestHarnessHostsStepWaitsForRoomElsewhere(t *testing.T) {
 	}
 	world.clock.Advance(world.pool.settings.SampleInterval)
 	held()
-	testMoveNext(t, first.canceled, "the step did not leave its host")
+	// The next start waits until the first launch's link is closed.
+	testMoveNext(t, first.ending, "the step did not leave its host")
+	if len(world.launched) != 0 {
+		t.Fatal("the step ran on two hosts at once")
+	}
+	testMoveNext(t, first.settled, "nobody waits for the first launch")()
 	second := testMoveNext(t, world.launched, "the step did not start again")
 	if second.host != (Id{3}) {
 		t.Fatalf("the step moved to %v", second.host)
 	}
-	testMoveNext(t, first.settled, "nobody waits for the first launch")()
 	world.loads[1].Store(25)
 	world.clock.Advance(world.pool.settings.SampleInterval)
 	testMoveNext(t, second.held, "nobody hears the second host")()
@@ -334,7 +353,8 @@ func TestHarnessHostsTaintedStepMovesOnlyHome(t *testing.T) {
 	world.report(t)
 	world.router.script(harnessTextCall("true"))
 	held()
-	testMoveNext(t, first.canceled, "the step did not leave its host")
+	testMoveNext(t, first.ending, "the step did not leave its host")
+	testMoveNext(t, first.settled, "nobody waits for the first launch")()
 	harnessLaunchRequest(t, world.router)
 	reports := world.reports(t)
 	if len(world.launched) != 0 || len(reports) != 1 || reports[0].step.State != AgentWorkDone {
@@ -342,6 +362,42 @@ func TestHarnessHostsTaintedStepMovesOnlyHome(t *testing.T) {
 	}
 	if targets := world.agent.placeTargets(t.Context(), world.place.after(Id{1})); len(targets) != 0 {
 		t.Fatalf("a step of a tainted run may leave this device for %v", targets)
+	}
+}
+
+// DUE-22. A person who stops the run while one of its steps is on the way to
+// another host stops the step too, and it starts nowhere again. A step of a run
+// that was stopped looks for no host.
+func TestHarnessHostsStopEndsAMove(t *testing.T) {
+	for _, before := range []bool{false, true} {
+		world := newTestMoveWorld(t, 100, 25, 25)
+		if placed, err := world.agent.placeStep(world.ctx, world.place); err != nil || !placed {
+			t.Fatalf("placed=%t %v", placed, err)
+		}
+		first := testMoveNext(t, world.launched, "the step did not start")
+		held := testMoveNext(t, first.held, "nobody hears the host")
+		settle := testMoveNext(t, first.settled, "nobody waits for the first launch")
+		if before {
+			world.agent.Abort()
+			held()
+			world.searched(t)
+			select {
+			case <-first.canceled:
+				t.Fatal("a step of a stopped run left for another host")
+			default:
+			}
+			settle()
+			continue
+		}
+		held()
+		testMoveNext(t, first.ending, "the step did not leave its host")
+		world.agent.Abort()
+		settle()
+		world.searched(t)
+		if reports := world.reports(t); len(world.launched) != 0 || len(reports) != 1 || reports[0].step.State != AgentWorkFailed ||
+			!strings.Contains(reports[0].text, "the run was stopped") {
+			t.Fatalf("%d launches after the stop, and the step's reports: %+v", len(world.launched), reports)
+		}
 	}
 }
 

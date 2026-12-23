@@ -12,7 +12,7 @@ import (
 )
 
 // A command with a stand-in is one text that the enclave runs under the Harness's default limit (§37.16).
-var errSshExecPrivate = errors.New("a command with a stand-in takes no stdin, cwd or timeout of its own; write what it needs into the command")
+var errSshExecPrivate = errors.New("a command with a stand-in runs on the enclave it names and takes no stdin, cwd, timeout, or_hosts or setup; write what it needs into the command")
 
 // Whether args name a command with a stand-in, which the enclave's private runner alone takes.
 func sshExecAsksPerson(args []byte) bool {
@@ -27,11 +27,11 @@ func (self *harnessSshExec) private(ctx context.Context, call *HarnessCall, args
 	if call.outcome != nil {
 		return nil, ErrHarnessToolUngated
 	}
-	var in SshExecInput
-	if !sshControlFields(args, &in, "host", "command", "stdin", "cwd", "timeout") || !enclaveLaunchWord(in.Host) {
+	var in harnessSshCommand
+	if !sshControlFields(args, &in, "host", "command", "stdin", "cwd", "timeout", "or_hosts", "setup") || !enclaveLaunchWord(in.Host) {
 		return nil, ErrSshCommandRefused
 	}
-	if in.Stdin != "" || in.Cwd != "" || in.Timeout != nil {
+	if in.Stdin != "" || in.Cwd != "" || in.Timeout != nil || len(in.OrHosts) != 0 || in.Setup != "" {
 		return nil, errSshExecPrivate
 	}
 	tools, err := self.harness.enclaveCall(ctx, call)

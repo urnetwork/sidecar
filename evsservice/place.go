@@ -1,6 +1,8 @@
 // PUT /evs/v1/repos/<id> (§11.8's placement row, §11.12's naming row, owner decision 145): places a repo, then
 // writes its repo/ there. A sidecar files §8.8's RepoCreate first, becoming the repo's admin, so the route takes
-// admin, and the projection gives repo/ its kind and owner.
+// admin, and the projection gives repo/ its kind and owner. The one creator with no admin right is an agents' enclave,
+// which places the agent repo its own RepoCreate made with its write right, its sponsor's devices administering the
+// repo (EvsRoute.EnclaveCreator; DESIGN-COMPUTE §16.6).
 //
 //  1. place/<repo_id> on the first metadata cluster, If-None-Match, naming the cluster that takes new repos
 //     (BlobStore.NewRepoClusterId, sidecar.yml's place_new) and this sidecar as creator. A place_new this process
@@ -40,10 +42,12 @@ package evsservice
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -60,7 +64,9 @@ func (self *EvsEngine) placeRoutes() []*EvsRoute {
 			Rights:  sidecar.AclEvsAdmin,
 			Write:   true,
 			Placed:  false,
-			Serve:   self.servePutRepo,
+			// an agents' enclave places the agent repo it created, which its sponsor's devices administer
+			EnclaveCreator: true,
+			Serve:          self.servePutRepo,
 		},
 	}
 }
@@ -92,6 +98,10 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 	}
 	migration, ok := placeMigration(request)
 	if !ok {
+		return
+	}
+	if migration.id != (sidecar.Id{}) && !request.RequireRights(sidecar.AclEvsAdmin) {
+		// an arrival is an admin's: an enclave creator places its new repo and nothing else
 		return
 	}
 	var deletion *EvsRepoDeletionFacts
@@ -309,6 +319,22 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		switch {
 		case !same:
 			return false, true, nil
+		case migration.whole && held.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && !bytes.Equal(held.GetMigrationId(), object.GetMigrationId()):
+			// a store that moved away comes back whole into its own tombstone (QD-1559), once nothing of the earlier
+			// copy is left for its frees to take
+			freed, err := self.movedRepoFreed(request.Ctx, cluster, repoId)
+			if err != nil {
+				return false, true, err
+			}
+			if !freed {
+				return false, true, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_BUSY, "the moved repo's objects are still being freed")
+			}
+			arrived, err := transitionRepo(request.Ctx, cluster, self.repos, repoId, self.settings.RepoTransitionRetryCount,
+				self.p0Class(cluster, sidecar.WriteP0KindLifecycle), decideWholeArriveAgain(migration.id, request.Now()))
+			if err != nil {
+				return false, true, err
+			}
+			return sidecar.EvsRepoWholeArrival(arrived.Object.GetState()), true, nil
 		case migration.whole:
 			// Protected whole moves start in a new repo. A retry may find its own arrival already sealed.
 			return sidecar.EvsRepoWholeArrival(held.GetState()) && bytes.Equal(held.GetMigrationId(), object.GetMigrationId()), true, nil
@@ -383,6 +409,31 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		request.Unavailable(nil)
 		return nil, false
 	}
+}
+
+// Whether nothing of a moved repo but its tombstone is left, by one listing of each family its frees delete.
+func (self *EvsEngine) movedRepoFreed(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) (bool, error) {
+	segmentCluster, err := self.blobs.SegmentCluster()
+	if err != nil {
+		return false, err
+	}
+	repoKey := sidecar.EvsKeyId(repoId) + "/"
+	families := map[sidecar.BlobCluster][]string{
+		cluster:        slices.Concat([]string{slotKeyPrefix}, evsShredMetadataFamilies),
+		segmentCluster: evsShredSegmentFamilies,
+	}
+	for at, prefixes := range families {
+		for _, prefix := range prefixes {
+			infos, _, err := at.List(ctx, prefix+repoKey, "", 1)
+			if err != nil {
+				return false, err
+			}
+			if len(infos) != 0 {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
 }
 
 // The P1 admission for one small create on clusterId, for the token's network. false once it has answered the

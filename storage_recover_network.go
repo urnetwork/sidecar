@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A member device's whole part in a hosted network's site loss (§7.9's site loss row, §19.10's authority, groups and
 // repos rows), as one step its person confirms and runs again until the network is back:

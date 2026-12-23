@@ -49,7 +49,8 @@ func init() {
 			"  ur storage format2 off [--network=<name>]",
 			"  ur storage cache <size> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
-			"  ur storage import <dir> [--network=<name>]",
+			"  ur storage import <dir> [--network=<name>]\n" +
+				"  ur storage import --give-up [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
 		}, "\n"),
 		summary: "show where the network's content lives, join its store, cap or export the store this device holds or turn its format 2 on, set this device's cache, or move the store",
@@ -102,6 +103,9 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "export"):
 		return runUrStorageExport(ctx, cli, network, urOptionString(options, "<dir>"))
 	case urOptionBool(options, "import"):
+		if urOptionBool(options, "--give-up") {
+			return runUrStorageGiveUp(ctx, cli, network)
+		}
 		return runUrStorageImport(ctx, cli, network, urOptionString(options, "<dir>"))
 	default:
 		return runUrStorageMigrate(ctx, cli, network, urOptionString(options, "--resolve"), urOptionString(options, "<choice>"))
@@ -173,7 +177,7 @@ func urStorageFormat2Question(params *sidecar.DaemonStorageFormat2Params) string
 	if params.Format2 != sidecar.DaemonStorageFormat2On {
 		return "Turn off storage format 2 for the store this device holds? What is written stays readable, what needs format 2 is refused from now on, and nothing more is deleted under it."
 	}
-	question := "Turn on storage format 2 for the store this device holds? A repo changes to it at the first write that needs it and never changes back, and a device with an older ur then can't read that repo until it is updated."
+	question := "Turn on storage format 2 for the store this device holds? A repo changes to it at the first write that needs it and never changes back, a device with an older ur then can't read that repo until it is updated, and it can move to URnetwork's hosted storage only once that takes format 2 for your network."
 	if params.Purge {
 		question += " Content replaced on a path whose versioning is off is deleted for good about a minute later."
 	}
@@ -361,6 +365,20 @@ func urStorageWhereLines(state *sidecar.DaemonStorageState) []string {
 	}
 }
 
+// The window after which a network's hosted copies are deleted, whatever store it writes to meanwhile (§20.7); none
+// where none runs.
+func urStorageGraceLines(state *sidecar.DaemonStorageState) []string {
+	if state.GraceKind == "" || state.GraceEndMs == 0 {
+		return nil
+	}
+	grace := state.GraceKind
+	if state.GraceReason == sidecar.StorageGraceReasonPaymentFailed {
+		grace += ", the payment didn't go through"
+	}
+	return []string{fmt.Sprintf("grace:      %s, the hosted copies deleted at %s", grace,
+		time.UnixMilli(state.GraceEndMs).UTC().Format(time.RFC3339))}
+}
+
 // What ur storage status prints.
 func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state == nil {
@@ -368,7 +386,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	}
 	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
 	if state.Mode == "hosted" {
-		return lines
+		return append(lines, urStorageGraceLines(state)...)
 	}
 	holder := urStorageHolderText(state)
 	if state.HolderId != nil {
@@ -415,14 +433,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state.Clearable {
 		lines = append(lines, "note:       this browser may clear this island with its site data")
 	}
-	if state.GraceKind != "" && state.GraceEndMs != 0 {
-		grace := state.GraceKind
-		if state.GraceReason == sidecar.StorageGraceReasonPaymentFailed {
-			grace += ", the payment didn't go through"
-		}
-		lines = append(lines, fmt.Sprintf("grace:      %s, the hosted copies deleted at %s", grace,
-			time.UnixMilli(state.GraceEndMs).UTC().Format(time.RFC3339)))
-	}
+	lines = append(lines, urStorageGraceLines(state)...)
 	if 0 < state.Migrations || 0 < state.MigrationBytes {
 		// the bar's state: what waits and how much (FS-141), never the queue
 		migrations := fmt.Sprintf("migrations: %d", state.Migrations)
@@ -433,6 +444,9 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 			migrations += fmt.Sprintf("; %s of local content waits to move", urStorageSizeText(state.MigrationBytes))
 		}
 		lines = append(lines, migrations)
+	}
+	if text := urStorageRestoredText(state.Restored); text != "" {
+		lines = append(lines, fmt.Sprintf("import:     the store of the export of %s: %s", time.UnixMilli(state.RestoredMs).UTC().Format(time.DateOnly), text))
 	}
 	return lines
 }

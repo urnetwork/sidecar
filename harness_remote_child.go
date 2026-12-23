@@ -45,6 +45,13 @@ func (self *HarnessRemoteChild) Cancel() {
 	self.cancel()
 }
 
+// Cancel, and return once the link is closed, with which its host stops the
+// child. No later start of the same work overlaps with this one's.
+func (self *HarnessRemoteChild) end() {
+	self.Cancel()
+	<-self.done
+}
+
 // Closed once the parent's check and the terminal result are final.
 func (self *HarnessRemoteChild) Done() <-chan struct{} { return self.done }
 
@@ -271,7 +278,7 @@ func childTools(parent, asked []string) ([]string, error) {
 func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec *HarnessLaunchSpec) (*harnessChildOffer, error) {
 	if parent == nil || parent.harness != self || parent.run == nil || parent.run.schedule != nil || parent.run.scheduleRestricted || parent.spec == nil ||
 		spec == nil || spec.Intent != nil || spec.Paths != nil || spec.Workspace != "" || spec.Hedge != "" ||
-		spec.attemptDir != "" || spec.attemptTest != "" || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
+		spec.attemptDir != "" || spec.attemptTest != "" || spec.helps || spec.itemDir != "" || spec.itemFiles != nil || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
 		!parent.childWindow(self.clock.Now(), spec.Deadline) {
 		return nil, ErrHarnessRpcRefused
 	}

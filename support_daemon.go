@@ -228,9 +228,10 @@ func DaemonSupportConversationMethods() []*DaemonMethod {
 		client, err := daemonSupportClient(call)
 		return params, client, err
 	}
-	// decode's, for the person's own call alone
+	// decode's, for the person's own call alone: a control session's, as a harness that no run binds yet has no process
+	// underHarness finds
 	personOf := func(ctx context.Context, call *DaemonCall) (*DaemonSupportParams, *SupportClient, error) {
-		if underHarness(ctx, call) {
+		if call.Hello == nil || call.Hello.Mode != DaemonModeControl || underHarness(ctx, call) {
 			return nil, nil, ErrDaemonSupportPersonOnly
 		}
 		return decode(call)

@@ -104,6 +104,21 @@ func (self *urDaemonNetwork) sharedDaemonBridges() *sidecar.DaemonBridges {
 	return self.daemonBridges
 }
 
+// Whether the daemon carries something over a bridge at this computer's word, ur tun or a forward, which keeps it busy
+// (§5.8). What this device serves others, each network's bridge component tells. False for a target with no bridges.
+func (self *urDaemonNetwork) carriesOverBridge() bool {
+	if self == nil || self.bridges == nil {
+		return false
+	}
+	if self.bridges.holdsTun() {
+		return true
+	}
+	self.stateLock.Lock()
+	daemonBridges := self.daemonBridges
+	self.stateLock.Unlock()
+	return daemonBridges != nil && daemonBridges.Active()
+}
+
 // The root's bridge methods over the daemon's bridges, ending with them.
 func newUrDaemonBridges(bridges *urBridgeDaemon, listen func(args *sidecar.DaemonLocalListenArgs) (*sidecar.DaemonLocalListener, error)) (*sidecar.DaemonBridges, error) {
 	backends := &urBridgeBackends{bridges: bridges, networkIdBackends: map[sidecar.Id]*urBridgeBackend{}}

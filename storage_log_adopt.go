@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -51,11 +51,6 @@ func (self ConfigSequencerCheckpoint) restoring() bool {
 // The control file that holds a network's checkpoint.
 func configSequencerControlName(id Id) string {
 	return "migrate/config-log-" + id.String()
-}
-
-// Whether a pin is set and carries a whole chain digest.
-func validConfigAdoptionPin(pin *bridge.AuthPin) bool {
-	return pin != nil && len(pin.GetChain()) == sha256.Size
 }
 
 // Loads the network's checkpoint from the control files: empty when there is
@@ -156,6 +151,32 @@ func (self *ConfigSequencer) requireRestore(ctx context.Context, network *config
 		return nil
 	}
 	checkpoint.Floor = proto.Clone(floor).(*bridge.AuthPin)
+	return self.checkpointWrite(ctx, network, checkpoint)
+}
+
+// Ends the restore that waits at copy, the tip of the export this store was restored from, by the store's own log,
+// which the export brought whole. A floor a device raised past the copy, a run half written and a log that does not
+// hold the copy all keep waiting.
+func (self *ConfigSequencer) restoreFromCopy(ctx context.Context, id Id, copy *bridge.AuthPin) error {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer self.release(network, true)
+	if err := self.checkpointRead(ctx, network); err != nil {
+		return err
+	}
+	checkpoint := network.checkpoint
+	if checkpoint.Writing != nil || !equalConfigAdoptionPin(checkpoint.Floor, copy) {
+		return nil
+	}
+	if err := self.catchUp(ctx, network); err != nil {
+		return err
+	}
+	if network.log == nil || !network.log.State().OnChain(copy) {
+		return nil
+	}
+	checkpoint.Floor = nil
 	return self.checkpointWrite(ctx, network, checkpoint)
 }
 
@@ -821,14 +842,21 @@ func adoptConfigUploadsUnder(settings *ConfigLogSettings, floor *bridge.AuthPin,
 // counting as done, so a retry after a lost answer is safe. Refused while a
 // restore is due.
 func (self *ConfigSequencer) WriteRun(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
-	return self.writeRun(ctx, id, run, false)
+	return self.writeRun(ctx, id, run, false, nil)
+}
+
+// Writes a verified run as WriteRun does into a store that holds none of the log, or that handed the log to from, the
+// zero id for api, and takes it back: the run then continues what this store stopped at, and the stop ends in the write
+// that commits the run. A log stopped for another holder stays that one's.
+func (self *ConfigSequencer) TakeRunBack(ctx context.Context, id Id, run *ConfigAdoptedRun, from Id) error {
+	return self.writeRun(ctx, id, run, false, &from)
 }
 
 // Writes a witnessed run to end a restore (D-TEAM-39). A holder's alone,
 // since it needs the control files, and the run must hold the checkpoint's
 // floor.
 func (self *ConfigSequencer) Restore(ctx context.Context, id Id, run *ConfigAdoptedRun) error {
-	return self.writeRun(ctx, id, run, true)
+	return self.writeRun(ctx, id, run, true, nil)
 }
 
 // The adoption write. It refuses a run of another network, of other rules or
@@ -839,7 +867,7 @@ func (self *ConfigSequencer) Restore(ctx context.Context, id Id, run *ConfigAdop
 // reach the run's tip, and commits the checkpoint. A restore with no descent
 // proof must keep the store's config head. A retry of the same run after a
 // kill at any step finishes it.
-func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, restore bool) error {
+func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdoptedRun, restore bool, back *Id) error {
 	if run == nil || run.state == nil || run.state.NetworkId() != id || sha256.Sum256(run.genesis) != run.genesisSum {
 		return ErrConfigAdoptNoRun
 	}
@@ -864,7 +892,7 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 		return err
 	}
 	checkpoint := network.checkpoint
-	if err := checkpoint.movedRefusal(); err != nil {
+	if err := checkpoint.movedRefusal(); err != nil && (back == nil || checkpoint.Moved.Holder != *back) {
 		return err
 	}
 	if checkpoint.Floor != nil && !restore {

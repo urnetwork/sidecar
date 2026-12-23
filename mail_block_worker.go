@@ -34,16 +34,27 @@ func (self *mailBlockDecision) deadline() time.Time {
 }
 
 // Whether a device can claim this job now, including an abandoned claim.
-func (self *mailBlockDecision) due(now time.Time) bool {
+func (self *mailBlockDecision) due(device Id, now time.Time) bool {
 	if self.Finished == 0 || self.Unblocked != 0 || (self.Card.Decision != "unsubscribe_block" && self.Card.Decision != "unsubscribe") || (self.State != "pending" && self.State != "queued" && self.State != "approval") {
 		return false
 	}
-	return self.ClaimUntil <= now.UnixMilli() && self.NextTry <= now.UnixMilli()
+	return self.freeOn(device) <= now.UnixMilli()
+}
+
+// When device may take the job up, in unix milliseconds. While the person has not answered, the job stays with the device
+// that asked her: her yes is to that device's request, so another that took the job up would ask her once more, and
+// nothing would leave on the yes she gave. None takes it up before her Done, by its own clock: one whose clock is far
+// behind the deciding device's would lose the claim to it again at once, and she would be asked twice.
+func (self *mailBlockDecision) freeOn(device Id) int64 {
+	if self.State == "approval" && self.Claim == device {
+		return self.NextTry
+	}
+	return max(self.NextTry, self.ClaimUntil, self.Finished)
 }
 
 // Reserves the job at the authoritative holder for ten minutes.
 func (self *mailBlockBook) claim(ctx context.Context, record *mailBlockDecision, now time.Time) (*mailBlockDecision, error) {
-	if !record.due(now) {
+	if !record.due(self.vault.sidecarId, now) {
 		return nil, ErrMailBlockChoice
 	}
 	next := *record
@@ -213,6 +224,11 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 		case errors.As(err, &pending):
 			current.State = "approval"
 			current.next(now, self.settings.Vault.blockSettings().RetryInterval)
+			if current.State == "approval" {
+				// this device keeps the job for as long as it goes on asking, and another takes it up once this one is gone
+				current.ClaimUntil = now.Add(self.settings.Vault.blockSettings().ClaimTimeout).UnixMilli()
+				return book.save(ctx, []*mailBlockDecision{current}, true)
+			}
 		case errors.Is(err, ErrApprovalDenied), errors.Is(err, ErrApprovalExpired), errors.Is(err, ErrApprovalCancelled),
 			errors.Is(err, ErrApprovalRefused), errors.Is(err, ErrSidecarActionPolicy):
 			current.fail("approval")
@@ -320,12 +336,12 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 		if err := self.trainBlock(run.ctx, book, record, now); err != nil {
 			continue
 		}
-		if record.due(now) {
+		if record.due(self.sidecarId, now) {
 			_ = self.blockWork(run.ctx, book, record, now)
 		}
 		next := book.decisions[key]
 		if next.State == "pending" || next.State == "queued" || next.State == "approval" {
-			remaining := time.UnixMilli(max(next.NextTry, next.ClaimUntil)).Sub(now)
+			remaining := time.UnixMilli(next.freeOn(self.sidecarId)).Sub(now)
 			if remaining <= 0 {
 				remaining = self.settings.Vault.blockSettings().RetryInterval
 			}
@@ -334,7 +350,16 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 			}
 		}
 	}
-	return wait
+	return mailBlockWait(wait, now, self.clock.Now())
+}
+
+// The wait a pass asks for once it ends at ended, of the wait it worked out from its start at began, zero for none: a
+// server that kept a request waiting, or a phone asleep in the middle of one, puts no due job off.
+func mailBlockWait(wait time.Duration, began time.Time, ended time.Time) time.Duration {
+	if wait <= 0 {
+		return 0
+	}
+	return max(time.Millisecond, wait-ended.Sub(began))
 }
 
 // B19 and the wizard apply the same score-independent proof. Show the

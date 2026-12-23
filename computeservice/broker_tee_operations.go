@@ -13,6 +13,7 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The immutable admission that a second replica can reconstruct without the device's request.
@@ -113,6 +114,8 @@ type computeTeePostgresOperations struct {
 	// The caller's enclave's other incarnations this month, whose spend its own budget counts too. Only a hold reads
 	// them, so a recovery has none.
 	incarnationIds []sidecar.Id
+	// The policy's budget rows that bind the caller (computePolicyBudgets). Only a hold reads them.
+	policyBudgets []*protocol.AclComputeBudgetRow
 }
 
 // The same primary and ledger settings for hold, recovery and settlement.
@@ -141,9 +144,9 @@ func (self *computeTeePostgresOperations) issue(ctx context.Context, grants []co
 	return model.ComputeTeeIssue(ctx, self.db, rows)
 }
 
-// Count budgets exactly as the direct path does. A named budget the ledger cannot read refuses.
-func (self *computeTeePostgresOperations) budgets(terms computeTeeTerms) controller.ComputeBudgetLines {
-	return computeCountedBudgets(self.settings, terms.policyNamesBudgets)
+// Count budgets exactly as the direct path does.
+func (self *computeTeePostgresOperations) budgets() controller.ComputeBudgetLines {
+	return computeCountedBudgets(self.settings)
 }
 
 // First spend the one-use grant and request. Only that transaction's confirmed winner can ask
@@ -175,15 +178,16 @@ func (self *computeTeePostgresOperations) consumeAndHold(ctx context.Context, pi
 	if terms.memberId != (sidecar.Id{}) {
 		memberId = &terms.memberId
 	}
-	budgets := self.budgets(terms)
+	budgets := self.budgets()
 	lines, err := (&computeCallBudgets{
 		networkId: r.networkId,
 		caller: &model.ComputeBudgetCaller{
-			SidecarId: r.sidecarId, AgentId: agentId, Tagged: terms.tagged, PolicyNamesBudgets: terms.policyNamesBudgets,
+			SidecarId: r.sidecarId, AgentId: agentId, Tagged: terms.tagged,
 		},
+		memberId:       memberId,
+		policy:         self.policyBudgets,
 		incarnationIds: self.incarnationIds,
-		counted:        budgets,
-	}).lines(self.env, ctx, self.settings)
+	}).lines(self.settings)
 	if err != nil {
 		return empty, err
 	}
@@ -285,7 +289,7 @@ func (self *computeTeePostgresOperations) finish(ctx context.Context, op compute
 			Units: model.ComputeUnits{InputTokens: int64(usage.InputTokens), OutputTokens: int64(usage.OutputTokens),
 				CachedTokens: int64(usage.CachedInputTokens), CacheWriteTokens: int64(usage.CacheWriteTokens), CacheWriteLongTokens: int64(usage.CacheWriteLongTokens)}}
 		answer, err := controller.ComputeSettle(self.env, ctx, self.settings, &controller.ComputeSettleRequest{
-			NetworkId: networkId, OpKey: op.opKey, Path: model.ComputeHoldPathTee, Outcome: actual, Budgets: self.budgets(terms),
+			NetworkId: networkId, OpKey: op.opKey, Path: model.ComputeHoldPathTee, Outcome: actual, Budgets: self.budgets(),
 		})
 		if err != nil || answer == nil || (answer.State != controller.ComputeSettleSettled && answer.State != controller.ComputeSettleRepeat) ||
 			answer.Outcome == nil || answer.Outcome.Units != actual.Units || answer.Outcome.AmountNanoUsd != actual.AmountNanoUsd ||

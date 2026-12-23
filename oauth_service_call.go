@@ -74,6 +74,8 @@ type serviceCallArguments struct {
 	env   *ServiceToolEnv
 	input *HumanInput
 	human bool
+	// the run's private values once the call was given one, by which its answer is looked at again
+	given *humanValues
 	// what the rates counted for this call, once they did
 	taken      *serviceRateTaken
 	connection string
@@ -741,6 +743,14 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 		return nil, ErrHumanInputUnavailable
 	}
 	result, label, err := self.call(ctx, env, arguments)
+	if _, native := HarnessCallFromContext(ctx); !native {
+		// the Harness looks at its own calls (§37.22)
+		answered := []*HarnessToolResult{}
+		if result != nil {
+			answered = append(answered, result)
+		}
+		err = arguments.input.withoutPrivate(ctx, &HumanInputRequest{RunId: env.RunId}, arguments.given, err, answered...)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

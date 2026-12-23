@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // ServiceHost.Redis: the Redis Cluster behind engines, with go-redis kept in server (§4.5). The
 // interface and its value types are operator-core's (owner decision 251); the key-tag rule's helpers

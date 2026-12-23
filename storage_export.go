@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // `ur storage export` (D-EVS-79; §11.13.1's export; §11.12's export row; owner decision 816): a store's objects as they
 // are, sealed by their writers, under <dir>/ur-store-<network_id>-<export_id>/, then the object list, then the
@@ -724,6 +724,8 @@ type StorageExportSnapshot struct {
 	networkId Id
 	genesis   []byte
 	tip       *bridge.AuthPin
+	// the verified state at the tip
+	state *ConfigState
 }
 
 // The snapshot a hold on networkId's store froze: its Genesis's SHA-256 from the log's entry 0, which holds the Signed
@@ -738,11 +740,11 @@ func NewStorageExportSnapshot(ctx context.Context, networkId Id, hold StorageExp
 	if genesis == nil {
 		return nil, fmt.Errorf("%w: a store whose log has no Genesis", ErrStorageExportInvalid)
 	}
-	tip, _, err := storageExportLog(ctx, networkId, newStorageExportCluster(hold, settings, hold.Time()))
+	tip, state, err := storageExportLog(ctx, networkId, newStorageExportCluster(hold, settings, hold.Time()))
 	if err != nil {
 		return nil, err
 	}
-	return &StorageExportSnapshot{StorageExportFrozen: hold, networkId: networkId, genesis: genesis.Sha256, tip: tip}, nil
+	return &StorageExportSnapshot{StorageExportFrozen: hold, networkId: networkId, genesis: genesis.Sha256, tip: tip, state: state}, nil
 }
 
 // The log a set of objects holds for networkId, replayed by the log's own reader under this build's keyless rules:

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A member's new device waits for one of their others to let it in (DESIGN §5.6; START-2). Api names the devices bound
 // under the member in its core answer, and this device checks each against the log it follows: one that log does not
@@ -62,6 +62,9 @@ func (self *Sidecar) openWaitingDevices() {
 // Looks at each device api named, and opens an item for one the log does not admit and this device may.
 func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 	if err := self.closeAdmittedItems(); err != nil {
+		return err
+	}
+	if err := self.dropUsedMemberInvites(); err != nil {
 		return err
 	}
 	devices := self.waitingDevices.get()

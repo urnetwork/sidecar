@@ -12,8 +12,9 @@
 // builds a tls/ or smtp/ listen's grant and its effect on that engine, and waits for a grant the listen's approval
 // activates in its host's config client, the one whose follower installs that engine's states, before the listen
 // registers (socket_listen.go), registers the listen kind's Lookup on its host while it lives, and resolves labels
-// through the authenticated network APIs. Each prerequisite is required by its consumer. Connect legs only. Safe for
-// concurrent use.
+// through the authenticated network APIs. Each prerequisite is required by its consumer. ur.io's page Worker's
+// (SocketComponentArgs.StoreDialOnly) dials evs/store, a Community network's store another device holds, and answers
+// every other dial and every listen ErrSocketUnavailable (D-SOCK-18). Connect legs only. Safe for concurrent use.
 
 package sidecar
 
@@ -23,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -43,6 +45,8 @@ type SocketComponentArgs struct {
 	// listen's default weight and max_streams and the most ALPN ids and protocol bytes it registers. Nil takes
 	// DefaultSocketFormatSettings.
 	Format *SocketFormatSettings
+	// Only evs/store is dialed, and nothing is listened on: the page Worker's (D-SOCK-18).
+	StoreDialOnly bool
 	// Sidecar.Sign, which claims each registration (§9.5).
 	Sign func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error)
 	// nil is real time.
@@ -70,8 +74,9 @@ type SocketPolicy interface {
 	MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision
 }
 
-// SocketPolicy over an AclEngine. It holds no follower, so WaitPosition answers at once from the installed state: a
-// listener behind a ticket's position answers retry (§9.6's step 6) until the engine's host installs a newer state.
+// SocketPolicy over an AclEngine. It holds no follower: WaitPosition waits for the state that the engine's host installs
+// from its own, which a listener behind a ticket's position gives ListenPositionWait before it answers retry (§9.6's
+// step 6). A device is behind for a moment after each change of its network's config.
 type socketEnginePolicy struct {
 	engine *AclEngine
 }
@@ -86,9 +91,9 @@ func (self *socketEnginePolicy) Position() uint64 {
 	return self.engine.Pin().GetVersion()
 }
 
-// See SocketPolicy. At once, from the installed state.
+// See SocketPolicy.
 func (self *socketEnginePolicy) WaitPosition(ctx context.Context, position uint64) bool {
-	return position <= self.Position()
+	return self.engine.WaitPosition(ctx, position)
 }
 
 // See SocketPolicy.
@@ -189,16 +194,20 @@ type SocketComponent struct {
 	// The production host, which supplies authenticated network labels and verified config.
 	host *Sidecar
 	// whether this device judges its own application names (judgesOwnPolicy), which a test sets; nil asks the host
-	ownPolicy     func() bool
-	configLock    sync.Mutex
-	configDone    chan struct{}
-	configInstall *aclEngineInstall
-	registrar     *socketRegistrar
-	networkId     Id
-	settings      *SidecarSocketSettings
-	format        *SocketFormatSettings
-	clock         Clock
-	log           Logger
+	ownPolicy func() bool
+	// this device judges none of its own names, as a modified client: sidecar_testhooks' IgnoreOwnPolicyForTest alone
+	// sets it
+	ownPolicyIgnored atomic.Bool
+	configLock       sync.Mutex
+	configDone       chan struct{}
+	configInstall    *aclEngineInstall
+	registrar        *socketRegistrar
+	networkId        Id
+	settings         *SidecarSocketSettings
+	format           *SocketFormatSettings
+	storeDialOnly    bool
+	clock            Clock
+	log              Logger
 	// removes the listen kind's Lookup the host's gate reconciles a reserved use by; nil without a host
 	removeListenLookup func()
 	// each tls/ or smtp/ listen's action as its request was filed, kept until its expiry or until the grant its
@@ -234,11 +243,12 @@ func (self *Sidecar) SocketComponentArgs() (*SocketComponentArgs, error) {
 		return nil, fmt.Errorf("%w: sockets needs an enrolled network", errInvalidSettings)
 	}
 	return &SocketComponentArgs{
-		NetworkId: *networkId,
-		Settings:  self.settings.Sockets,
-		Sign:      self.Sign,
-		Clock:     self.clock,
-		Log:       self.log,
+		NetworkId:     *networkId,
+		Settings:      self.settings.Sockets,
+		StoreDialOnly: sidecarEnrolledPageLeg,
+		Sign:          self.Sign,
+		Clock:         self.clock,
+		Log:           self.log,
 	}, nil
 }
 
@@ -299,11 +309,20 @@ func NewSocketComponent(ctx context.Context, args *SocketComponentArgs) (*Socket
 		format:        format,
 		clock:         registrar.clock,
 		log:           registrar.log,
+		storeDialOnly: args.StoreDialOnly,
 		listeners:     map[*SocketListener]bool{},
 		listenActions: NewGrantActionKeeper[socketListenActionKey](),
 	}
 	component.listenAction = component.socketListenAction
 	return component, nil
+}
+
+// Refuses a dial of another socket than evs/store, and a listen, on a page Worker's component.
+func (self *SocketComponent) checkNotStoreDialOnly() error {
+	if self.storeDialOnly {
+		return &SocketCodeError{Err: ErrSocketUnavailable}
+	}
+	return nil
 }
 
 // "sockets".

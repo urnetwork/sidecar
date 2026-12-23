@@ -268,7 +268,10 @@ type SidecarAction struct {
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool
-	Kind         SidecarActionKind
+	// The action takes a person's own decision though a standing grant or rule covers it (BridgeFileOrigin.AsksPerson).
+	// Only ever refuses.
+	asksPerson bool
+	Kind       SidecarActionKind
 	// Built by the daemon, never by an agent. payload_sha256 is SHA-256 of these bytes as stored.
 	Canonical []byte
 	// max(policy, daemon classifier), which an agent may only raise.
@@ -357,8 +360,8 @@ type SidecarEffectHolder interface {
 
 // An effect whose result a person may end, as bridge_close withdraws an exposure's rule. A use answers a call of the
 // same action again with its outcome (AU4) only while what it filed stands: a call after its end is a new act, which
-// takes a decision of its own. An exposure is one; a forward's action, sealed afresh once its grant is withdrawn, is
-// another act by its bytes.
+// takes a decision of its own. An exposure is one, and a mail address, whose record may be removed and asked for again;
+// a forward's action, sealed afresh once its grant is withdrawn, is another act by its bytes.
 type SidecarEndedEffect interface {
 	SidecarEffect
 	// Whether what a use filed by doneAt, by the reference it answered, has ended since. False where it cannot say.
@@ -841,14 +844,16 @@ type SidecarErasure struct {
 	ObjectsLeft int64
 	// Their closure bytes.
 	BytesLeft int64
-	// The last 429's retry_after_ms. Zero when none waits.
+	// The last 429's retry_after_ms, or this device's next try of a file erasure it has not finished. Zero when none
+	// waits.
 	NextTry time.Time
 	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit. A file erasure by history's is
 	// the latest its deletions start.
 	Finish time.Time
 	// The file it erased as this device names it, empty for an erasure of anything else. Never logged (I-13).
 	Path string
-	// When its newest ERASE, or its DROP, was signed, and by which sidecar. Zero in an event.
+	// When its newest ERASE, or its DROP, was signed, and by which sidecar. Zero in an event; the time is zero too for a
+	// file erasure of this device's that has destroyed nothing yet, whose holders are not derived.
 	ErasedAt        time.Time
 	EraserSidecarId Id
 	// Whether Holders was derived: false in an event, and where evs did not serve what it rests on, which says nothing

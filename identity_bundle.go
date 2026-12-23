@@ -11,12 +11,14 @@
 //	           verified log then judges by its own rules (ConfigLog.Check). The signing seed is erased whatever happens
 //	keep       the anchor, the Delegation's reader seed, the one seed a device keeps, and the signed admission, as a
 //	           pending statement, are written with the enrollment, before sidecar.json commits it
-//	post       only then does the admission go to POST /network/config/delta on the new client's token
+//	post       only then does the admission go to POST /network/config/delta on the new client's token; while the log has
+//	           not answered, the running device posts the same bytes again (repostBundleAdmission)
 //
-// So a refusal before the commit keeps nothing and removes the client; a crash before the commit leaves no admission on
-// the log; and one after it leaves the signed bytes, which the next generation posts again (identity_pending.go). A
-// definite refusal of the posted admission leaves an enrolled device that is not admitted, which a person may still
-// admit (ErrSidecarBundleRefused).
+// So a refusal before the commit keeps nothing and removes the client, although its caller is gone; a crash before the
+// commit leaves no admission on the log, and what it left in the keychain goes with the next enrollment
+// (clearKilledEnrollment); and one after it leaves the signed bytes, which the next generation posts again
+// (identity_pending.go). A definite refusal of the posted admission leaves an enrolled device that is not admitted, which
+// a person may still admit (ErrSidecarBundleRefused).
 //
 // On Community api holds no log: the admission is signed on the log of the store the device joins, by its join
 // (storage_join_bundle.go), and until then, for SidecarBundleSettings.StoreTimeout at most, the signing seed is held in memory
@@ -45,6 +47,10 @@ import (
 // a person may still admit it.
 var ErrSidecarBundleRefused = errors.New("the network refused the auth key's admission: this device is enrolled, and waits for a person to admit it")
 
+func init() {
+	repostBundleAdmission = (*Sidecar).repostAdmission
+}
+
 // The bundle's settings, each value the default's where it is not positive.
 func (self *Sidecar) bundleSettings() *SidecarBundleSettings {
 	settings := DefaultSidecarBundleSettings()
@@ -61,8 +67,14 @@ func (self *Sidecar) bundleSettings() *SidecarBundleSettings {
 	if 0 < given.PostTimeout {
 		settings.PostTimeout = given.PostTimeout
 	}
-	if 0 < given.PostRetryInterval {
-		settings.PostRetryInterval = given.PostRetryInterval
+	if 0 < given.RetryInterval {
+		settings.RetryInterval = given.RetryInterval
+	}
+	if 0 < given.RetryMaxInterval {
+		settings.RetryMaxInterval = given.RetryMaxInterval
+	}
+	if 0 < given.AbandonTimeout {
+		settings.AbandonTimeout = given.AbandonTimeout
 	}
 	if 0 < given.StoreTimeout {
 		settings.StoreTimeout = given.StoreTimeout
@@ -277,7 +289,8 @@ func (self *Sidecar) signEnrollingAdmission(ctx context.Context, enrollApi *Side
 	settings := self.bundleSettings()
 	ctx, cancel := context.WithTimeout(ctx, settings.LogTimeout)
 	defer cancel()
-	log, err := readBundleLog(ctx, enrollApi, self.bundleLogSettings(enrollApi), admission.networkId, admission.anchor, settings.LogPageCount)
+	reader := &bundleLogReader{sidecar: self, api: enrollApi, settings: settings}
+	log, err := readBundleLog(ctx, reader, self.bundleLogSettings(enrollApi), admission.networkId, admission.anchor, settings.LogPageCount)
 	if sidecarLogIsLocal(err) {
 		return nil, nil
 	}
@@ -285,6 +298,42 @@ func (self *Sidecar) signEnrollingAdmission(ctx context.Context, enrollApi *Side
 		return nil, err
 	}
 	return self.signBundleAdmission(admission, log)
+}
+
+// Reads the log for an enrollment, asking again for a page api did not answer: the key's use is spent by now, so one
+// dropped connection must not end the enrollment.
+type bundleLogReader struct {
+	sidecar  *Sidecar
+	api      *SidecarApi
+	settings *SidecarBundleSettings
+}
+
+func (self *bundleLogReader) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
+	for wait := self.settings.RetryInterval; ; wait = min(2*wait, self.settings.RetryMaxInterval) {
+		page, err := self.api.ReadConfigProjection(ctx, after)
+		if err == nil || !bundleReadUnanswered(err) {
+			return page, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-self.sidecar.ctx.Done():
+			return nil, err
+		case <-self.sidecar.clock.After(wait):
+		}
+		if ctx.Err() != nil {
+			return nil, err
+		}
+	}
+}
+
+// Whether err is a read api did not answer, and may the next time: no reply, a limiter's 429 or a 5xx.
+func bundleReadUnanswered(err error) bool {
+	apiErr := &SidecarApiError{}
+	if errors.As(err, &apiErr) {
+		return apiErr.Status == http.StatusTooManyRequests || http.StatusInternalServerError <= apiErr.Status
+	}
+	return !errors.Is(err, ErrSidecarApiReply) && !errors.Is(err, ErrSidecarApiArgs) && !errors.Is(err, ErrSidecarApiNoToken)
 }
 
 // The settings the log is verified under: this device's follower's, else the defaults, with the keys its rows name by
@@ -320,24 +369,25 @@ func keepBundleAdmission(secrets SidecarSecrets, bundle *AuthKeyBundle, pending 
 
 // Posts an admission the enrollment has kept, on the new client's token, and drops its record once the log holds it.
 // ErrSidecarBundleRefused, the record dropped, where the log refuses it. A lost answer or an api away is tried again for
-// PostTimeout, and then left for the next generation's start, which posts the same bytes: no error.
+// PostTimeout, and then left to the running generation, which posts the same bytes (repostBundleAdmission): no error.
 func (self *Sidecar) postEnrolledAdmission(ctx context.Context, enrollApi *SidecarApi, secrets SidecarSecrets, pending *sidecarPendingStatement) error {
 	settings := self.bundleSettings()
 	id, err := pending.id()
 	if err != nil {
 		return err
 	}
+	// real time, so a post that hangs ends too
+	ctx, cancel := context.WithTimeout(ctx, settings.PostTimeout)
+	defer cancel()
 	deadline := self.clock.Now().Add(settings.PostTimeout)
-	for wait := settings.PostRetryInterval; ; wait *= 2 {
+	for wait := settings.RetryInterval; ; wait = min(2*wait, settings.RetryMaxInterval) {
 		testHookBarrier("identity.post.before", id)
 		_, err := enrollApi.PostConfigDelta(ctx, pending.signed)
 		testHookBarrier("identity.post.after", id)
 		if err == nil {
 			return secrets.Delete(sidecarPendingStatementPrefix + id)
 		}
-		apiErr := &SidecarApiError{}
-		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() && !sidecarLogIsLocal(err) &&
-			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
+		if bundleAdmissionRefused(err) {
 			if dropErr := secrets.Delete(sidecarPendingStatementPrefix + id); dropErr != nil {
 				return dropErr
 			}
@@ -355,6 +405,53 @@ func (self *Sidecar) postEnrolledAdmission(ctx context.Context, enrollApi *Sidec
 		case <-self.clock.After(wait):
 		}
 	}
+}
+
+// Posts the admission this device's bundle signed until its log answers it, on a generation's token and for as long as the
+// generation runs: api may be away for longer than the enrollment waits and than the generation's one repost at its start,
+// and nobody else would post it before a restart. It ends once the record is gone, landed, refused or past its not_after,
+// and does nothing about one that waits for the device's store, which the join posts there (storage_join_bundle.go).
+func (self *Sidecar) repostAdmission(ctx context.Context) {
+	settings := self.bundleSettings()
+	for wait := settings.RetryInterval; ; wait = min(2*wait, settings.RetryMaxInterval) {
+		pending := self.pendingBundleAdmission()
+		if pending == nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-self.clock.After(wait):
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		standing, err := self.pendingStands(pending)
+		if err == nil && standing {
+			_, err = self.postPendingInOrder(ctx, pending)
+		}
+		if err != nil && ctx.Err() == nil && self.log.V(1).Enabled() {
+			self.log.Infof("[identity]the auth key's admission stays pending: %s", err)
+		}
+	}
+}
+
+// The kept admission this device signed by its auth key and has not landed, nil for none.
+func (self *Sidecar) pendingBundleAdmission() *sidecarPendingStatement {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return nil
+	}
+	pendings, err := self.pendingStatements()
+	if err != nil {
+		return nil
+	}
+	for _, pending := range pendings {
+		if ownBundleAdmission(pending, identity) {
+			return pending
+		}
+	}
+	return nil
 }
 
 // The reader key of the Delegation that admitted this device, from the seed its bundle left in the keychain (§10.5's d

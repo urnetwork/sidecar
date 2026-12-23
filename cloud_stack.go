@@ -13,7 +13,10 @@
 //	format   UTF-8 JSON, one object, "version": 1, at most CloudSettings.StackRecordMaxByteCount; a field this build does
 //	         not know makes it unreadable, so no write drops what a newer release wrote
 //	readers  the newest version a consented, untagged device of the member wrote (MemberHarnessConfigAuthority's
-//	         ConfigWriter); a version another writer pushed is passed over and alarmed, as enclaves/<id>.json is read
+//	         ConfigWriter), or one since removed or lost wrote while it was one (FormerConfigWriter): the record says
+//	         what runs in the person's cloud and which devices it trusts, which must outlast the device that wrote it
+//	         last, or no other device could end that device's access or delete the VM. A compromised device's version,
+//	         as any other writer's, is passed over and alarmed, as enclaves/<id>.json is read
 //	writes   one base-versioned write of the whole file on the version its read saw, a compare-and-set: of two devices
 //	         writing at once one lands and the other is refused CLOUD_CONFLICT and reads again
 
@@ -339,7 +342,9 @@ func (self *cloudVaultStackStore) read(ctx context.Context, stackId Id, fresh bo
 		if version == nil {
 			return nil, ErrCloudStackUnreadable
 		}
-		if version.Ignored || !place.authority.ConfigWriter(version.SignerSidecarId, place.memberId) {
+		standing := place.authority.ConfigWriter(version.SignerSidecarId, place.memberId)
+		former := !standing && place.authority.FormerConfigWriter(version.SignerSidecarId, place.memberId, version.AuthPosition)
+		if version.Ignored || !standing && !former {
 			if !version.Ignored {
 				self.alarm(place.vaultId, version)
 			}
@@ -365,6 +370,10 @@ func (self *cloudVaultStackStore) read(ctx context.Context, stackId Id, fresh bo
 		record, err := parseCloudStackRecord(buffer.data, stackId, self.settings)
 		if err != nil {
 			return nil, fmt.Errorf("version %d: %w", version.Version, err)
+		}
+		if fresh && former && !slices.ContainsFunc(record.Devices, func(device CloudStackDevice) bool { return device.SidecarId == version.SignerSidecarId }) {
+			// a removed device that left itself out: its access could stay open with nobody told
+			return nil, ErrCloudStackUnreadable
 		}
 		read.Record = record
 		return read, nil

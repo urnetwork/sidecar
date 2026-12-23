@@ -14,15 +14,16 @@
 //	the guest        found through its verified admission and a Hello that proves its identity; its SSH host key from
 //	                 a handshake it signs, over the private route SSH itself takes, never from its own word
 //	its key          an untagged, single-use key of the person's own membership, minted by this device's credential
-//	                 (QD-2030), only within a launch the person approved
+//	                 (QD-2030), only within a launch the person approved. The network's indexer enclave's is a tagged one,
+//	                 made by the sign-in of an Owner or Admin beside the device (enclave_broker_indexer.go)
 //	its config       the member's models, compute.disclosures and approvals keys, and no other
 //	its egress       changed through this device's own gate and signed rows, an exit named by the verified config alone and
 //	                 a move off none by the running incarnation's own word on what it took in (enclave_egress_device.go)
 //	a removal        this device's signed revocation, then the broker's delete, then the enclave's cards retired
 //
-// It gives nothing it cannot prove, so these stay closed, each refused with its reason: the network's indexer enclave,
-// whose tagged key takes an Owner's or Admin's admin credential, which no device's sidecar holds, and whose store takes
-// a volume the policy line cannot pin; a restart without an approval, whether a person's or the keeper's, which needs an
+// It gives nothing it cannot prove, so these stay closed, each refused with its reason: an indexer enclave that holds
+// the network's store, whose volume the policy line cannot pin, so a Community network has none; one where nobody is
+// signed in to make its key; a restart without an approval, whether a person's or the keeper's, which needs an
 // independent proof this client has none of (EnclaveStartAuthority); and any judgment that the provider lost a room,
 // which the broker's view does not say. An approved start (kind 19) of a stopped enclave works.
 //
@@ -77,6 +78,12 @@ type enclaveBrokerSource struct {
 	mint func(ctx context.Context, lifetime time.Duration) (*AuthKey, error)
 	// The member's harness config.
 	harness func(ctx context.Context) (*MemberHarnessConfigRead, error)
+	// What makes the indexer's key, nil where this host has no way to, and what its quote is made of beside the
+	// machines: the tier of the network's store, its group inboxes, and what its balance has free, in nano-USD.
+	indexerKeys  EnclaveAdminCommandRunner
+	tier         func(ctx context.Context) (string, error)
+	groupInboxes func(ctx context.Context) (map[Id]bool, error)
+	available    func(ctx context.Context) (int64, error)
 	// Whether every card of the incarnation's enclave is retired, and their retirement.
 	cardsRetired func(ctx context.Context, sidecarId Id) (bool, error)
 	retireCards  func(ctx context.Context, sidecarId Id) error
@@ -142,6 +149,10 @@ func newEnclaveBrokerSource(device *Sidecar) (*enclaveBrokerSource, error) {
 	if err != nil {
 		return nil, err
 	}
+	compute, err := device.ComputeClient()
+	if err != nil {
+		return nil, err
+	}
 	minter := &cloudDeviceInviteMinter{sidecar: device}
 	source := &enclaveBrokerSource{
 		device:       device,
@@ -153,12 +164,32 @@ func newEnclaveBrokerSource(device *Sidecar) (*enclaveBrokerSource, error) {
 		settings:     store.Read,
 		mint:         minter.MintCloudInvite,
 		harness:      config.Read,
+		indexerKeys:  client.settings.IndexerKeys,
+		groupInboxes: device.MailGroupInboxes,
 		cardsRetired: agents.EnclaveCardsRetired,
 		retireCards:  agents.RetireEnclaveCards,
 	}
 	source.reach = func(ctx context.Context) error {
 		_, err := source.hostKeyRoute(ctx)
 		return err
+	}
+	source.tier = func(ctx context.Context) (string, error) {
+		limits, known := device.StorageLimits()
+		if !known {
+			// no storage component of this host has asked yet
+			if err := device.refreshStorageLimits(ctx, device.sidecarApi); err != nil {
+				return "", err
+			}
+			limits, _ = device.StorageLimits()
+		}
+		return storageLimitsStoreTier(limits), nil
+	}
+	source.available = func(ctx context.Context) (int64, error) {
+		balance, err := compute.Balance(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return balance.AvailableNanoUsd, nil
 	}
 	// a device that follows no config yet has no source either, and is asked again at the next use
 	if source.EnclaveDeviceEgress, err = NewEnclaveDeviceEgress(&EnclaveDeviceEgressArgs{
@@ -241,17 +272,14 @@ func (self *enclaveBrokerSource) EnclaveShapes(ctx context.Context) ([]*EnclaveS
 	return self.offers(ctx, true)
 }
 
-// See EnclaveIndexerQuoteHost and the file header: this client cannot mint the indexer's tagged key.
-func (self *enclaveBrokerSource) QuoteIndexer(ctx context.Context, networkId Id, reserveMonth bool) (EnclaveIndexerQuote, error) {
-	return EnclaveIndexerQuote{}, ErrEnclaveIndexerUnavailable
-}
-
 // The current terms of review's seller and shape, and for a start the stopped incarnation it follows, as the broker
-// shows it. Refused where this device could not check the room at step 9, before anyone is asked and anything is
-// charged: a room whose host key it never reads runs out joining's time and is destroyed.
+// shows it. Refused where this device could not finish the room, before anyone is asked and anything is charged: an
+// agents' whose host key it never reads at step 9 runs out joining's time and is destroyed, and an indexer nobody can
+// make the key of never enrolls.
 func (self *enclaveBrokerSource) Quote(ctx context.Context, review EnclaveLaunchReview) (EnclaveLaunchQuote, error) {
 	none := EnclaveLaunchQuote{}
-	if review.Role != "agents" || review.Store {
+	indexer := review.Role == "indexer"
+	if !indexer && (review.Role != "agents" || review.Store) {
 		return none, ErrEnclaveIndexerUnavailable
 	}
 	shapes, err := self.EnclaveShapes(ctx)
@@ -267,12 +295,17 @@ func (self *enclaveBrokerSource) Quote(ctx context.Context, review EnclaveLaunch
 	if index < 0 {
 		return none, fmt.Errorf("%w: %s", ErrEnclaveShapeUnoffered, review.Shape)
 	}
-	if err := self.reach(ctx); err != nil {
+	if indexer {
+		if err := self.indexerReady(review.Store); err != nil {
+			return none, err
+		}
+	} else if err := self.reach(ctx); err != nil {
 		return none, fmt.Errorf("this device cannot check a new room yet: %w", err)
 	}
 	shape := shapes[index]
 	quote := EnclaveLaunchQuote{
 		Provider: shape.Provider, Label: shape.Label, RegionClaim: shape.RegionClaim, HourNanoUsd: shape.HourNanoUsd,
+		NeedsKey: indexer,
 	}
 	if review.Incarnation == 1 {
 		return quote, nil
@@ -282,7 +315,8 @@ func (self *enclaveBrokerSource) Quote(ctx context.Context, review EnclaveLaunch
 		return none, err
 	}
 	stopped := view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_STOPPED || view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_FAILED
-	if !stopped || view.GetProvider() != shape.Provider || view.GetIncarnation() != review.Incarnation-1 {
+	// a later one than the settings name was made by a launch cut off before it was saved
+	if !stopped || view.GetProvider() != shape.Provider || view.GetIncarnation() < review.Incarnation-1 {
 		return none, ErrEnclaveLaunchChanged
 	}
 	quote.StoppedIncarnation = view.GetIncarnation()
@@ -294,9 +328,9 @@ func (self *enclaveBrokerSource) Decide(ctx context.Context, canonical []byte) (
 	return self.device.enclaveDeviceDecision(ctx, canonical, nil, nil)
 }
 
-// See EnclaveProvisionSource.
+// See EnclaveProvisionSource. One image serves both roles, which B names and the guest runs by.
 func (self *enclaveBrokerSource) RoomImage(ctx context.Context, review EnclaveLaunchReview) (EnclaveRoomImage, error) {
-	if review.Role != "agents" || review.Provider != EnclaveProviderCathedral {
+	if _, known := enclaveSettingsRole(review.Role); !known || review.Store || review.Provider != EnclaveProviderCathedral {
 		return EnclaveRoomImage{}, ErrEnclaveNoProvider
 	}
 	image, err := self.roomImage()
@@ -343,6 +377,9 @@ type enclaveHostKeyRoute struct {
 func (self *enclaveBrokerSource) hostKeyRoute(ctx context.Context) (*enclaveHostKeyRoute, error) {
 	self.device.followSshConfig(ctx)
 	local, err := self.device.sshAttachIdentity()
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, fmt.Errorf("%w: this device has made none", ErrSshDeviceKeyRefused)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -480,15 +517,18 @@ func enclaveRoomHarnessConfig(read *MemberHarnessConfigRead) ([]byte, error) {
 	return config.Bytes(), nil
 }
 
-// See EnclaveAdminCommandRunner: the one command this runs is the agents' enclave's auth key, which the device mints on
-// its own membership (QD-2030) in place of an admin token's. Every other command, the indexer's tagged key among them,
-// needs an Owner's or Admin's admin credential, and is refused.
+// See EnclaveAdminCommandRunner: the one command a launch runs is its incarnation's auth key. An agents' enclave's the
+// device mints on its own membership (QD-2030) in place of an admin's; the indexer's tagged one the person signed in
+// beside the device makes (runIndexerKey). Every other command is refused.
 func (self *enclaveBrokerSource) RunAdminCommand(ctx context.Context, command *AdminCommand) ([]byte, error) {
-	lifetime, err := enclaveDeviceKeyLifetime(command)
+	request, err := enclaveAuthKeyRequestOf(command)
 	if err != nil {
 		return nil, err
 	}
-	key, err := self.mint(ctx, lifetime)
+	if len(request.Tags) != 0 {
+		return self.runIndexerKey(ctx, command, request)
+	}
+	key, err := self.mint(ctx, request.lifetime())
 	if err != nil {
 		return nil, err
 	}
@@ -499,39 +539,21 @@ func (self *enclaveBrokerSource) RunAdminCommand(ctx context.Context, command *A
 	return jsonv2.Marshal(&enclaveAuthKeyResult{AuthKey: key.Bearer()})
 }
 
-// The lifetime command asks of an untagged single-use auth key; an error for any other command.
-func enclaveDeviceKeyLifetime(command *AdminCommand) (time.Duration, error) {
-	if command == nil || command.Method != enclaveAuthKeyMethod || command.Path != enclaveAuthKeyPath {
-		return 0, fmt.Errorf("%w: this device runs no admin command", ErrSidecarGateDenied)
-	}
-	body := struct {
-		DurationSeconds int64    `json:"duration_seconds"`
-		MaxUses         int      `json:"max_uses"`
-		Tags            []string `json:"tags"`
-	}{}
-	if err := jsonv2.Unmarshal(command.Body, &body, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return 0, ErrEnclaveAuthKey
-	}
-	if len(body.Tags) != 0 {
-		return 0, fmt.Errorf("%w: a tagged key takes an Owner's or Admin's admin credential", ErrEnclaveIndexerUnavailable)
-	}
-	lifetime := time.Duration(body.DurationSeconds) * time.Second
-	if body.MaxUses != 1 || body.DurationSeconds <= 0 || lifetime/time.Second != time.Duration(body.DurationSeconds) {
-		return 0, ErrEnclaveAuthKey
-	}
-	return lifetime, nil
-}
-
 // What this device can say of the incarnation, for the keeper and the card: the broker's row, its admission in the
 // verified config, whether the current policy still pins where Cathedral's rooms run, and whether the kept catalog
-// still offers its shape. The view gives no reason for a failure, so a loss is never claimed here (ProviderLost), nor
-// is a stop's cause or a balance known, and nothing restarts unattended.
+// still offers its shape. The view gives no reason for a failure, so a loss is never claimed here (ProviderLost).
+// A balance is never reported ready either: it has the keeper restart a room, which takes the proof this client has none
+// of (EnclaveStartAuthority), so nothing restarts unattended. The installer adds the cause of a stop.
 func (self *enclaveBrokerSource) observe(ctx context.Context, target EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error) {
 	state, row, _, err := self.targetRow(target)
 	if err != nil {
 		return nil, err
 	}
 	view, err := self.view(ctx, target.EnclaveId)
+	if enclaveBrokerHasNone(err) {
+		// deleted, as a removal's status has it, so one cut off past the delete can be asked for again
+		view, err = self.deletedView(ctx, target)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -555,12 +577,94 @@ func (self *enclaveBrokerSource) observe(ctx context.Context, target EnclaveLife
 	return observation, ctx.Err()
 }
 
-// How far a removal has come: revoked in the verified config, deleted at the broker, and its cards retired. Not known,
-// so nothing is undone, for an enclave whose settings name another provider or a person's own cloud, which this
-// broker's silence says nothing about. A stopped room is not gone: the delete ends the broker's record of it too.
+// Whether err is the broker's word that it holds no such enclave.
+func enclaveBrokerHasNone(err error) bool {
+	var refusal *ComputeServiceError
+	return errors.As(err, &refusal) && refusal.Status == http.StatusNotFound
+}
+
+// The incarnation of the settings where it is target's and a room of this broker's, nil otherwise.
+func (self *enclaveBrokerSource) savedRoom(file *EnclaveSettingsFile, target EnclaveLifecycleTarget) (*EnclaveProvisionState, *protocol.EnclaveBootstrap) {
+	current := file.Incarnation(target.Incarnation)
+	if file.Provider != EnclaveProviderCathedral || file.Label != "" || current == nil {
+		return nil, nil
+	}
+	bootstrap, err := ParseEnclaveBootstrap(current.Bootstrap, enclaveBrokerFormats(self.device))
+	if err != nil || bootstrap.GetCloud() != "" {
+		return nil, nil
+	}
+	return current, bootstrap
+}
+
+// The view of an incarnation the broker no longer holds, as the settings have it.
+func (self *enclaveBrokerSource) deletedView(ctx context.Context, target EnclaveLifecycleTarget) (*protocol.EnclaveView, error) {
+	read, err := self.settings(ctx, target.EnclaveId)
+	if err != nil {
+		return nil, err
+	}
+	if read.File == nil {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	current, bootstrap := self.savedRoom(read.File, target)
+	if current == nil {
+		return nil, ErrEnclaveSettingsConflict
+	}
+	hash := EnclaveBootstrapSha256(current.Bootstrap)
+	return &protocol.EnclaveView{EnclaveId: target.EnclaveId.Bytes(), Incarnation: target.Incarnation, Role: bootstrap.GetRole(),
+		State: protocol.EnclaveState_ENCLAVE_STATE_DELETED, Provider: read.File.Provider, Shape: read.File.Shape, BootstrapSha256: hash[:]}, nil
+}
+
+// What the verified config holds of a removal's enclave.
+type enclaveRemovalRows struct {
+	// The admission the removal answers for: target's own, or the enclave's newest where target was never admitted. A
+	// zero sidecar and a nil admission where no incarnation ever was.
+	sidecarId Id
+	admission *ConfigEnclaveAdmission
+	// The incarnations still admitted.
+	standing []Id
+}
+
+// target's rows, each an incarnation of target's enclave this member manages, else ErrEnclaveSettingsConflict.
+func (self *enclaveBrokerSource) removalRows(target EnclaveLifecycleTarget) (*enclaveRemovalRows, error) {
+	state, err := self.state()
+	if err != nil {
+		return nil, err
+	}
+	if state.SidecarRow(target.SidecarId) != nil {
+		if _, _, _, err := self.targetRow(target); err != nil {
+			return nil, err
+		}
+	}
+	if target.EnclaveId == (Id{}) {
+		return nil, ErrEnclaveSettingsConflict
+	}
+	rows, identity, newest := &enclaveRemovalRows{}, self.device.currentIdentity(), uint64(0)
+	for _, sidecarId := range state.SidecarIds() {
+		row := state.SidecarRow(sidecarId)
+		if admission, ok := ConfigRowEnclaveAdmission(row); !ok || admission.EnclaveTagId != EnclaveIdTagAtom(target.EnclaveId) {
+			continue
+		}
+		admission := enclaveManagedAdmission(state, identity, sidecarId)
+		if admission == nil {
+			return nil, ErrEnclaveSettingsConflict
+		}
+		if row.GetRevokedAt() == 0 {
+			rows.standing = append(rows.standing, sidecarId)
+		}
+		if rows.admission == nil || rows.sidecarId != target.SidecarId && (sidecarId == target.SidecarId || newest < row.GetAdmittedAt()) {
+			rows.sidecarId, rows.admission, newest = sidecarId, admission, row.GetAdmittedAt()
+		}
+	}
+	return rows, nil
+}
+
+// How far a removal has come: every incarnation revoked in the verified config, deleted at the broker, and its cards
+// retired. Not known, so nothing is undone, for an enclave whose settings name another provider or a person's own cloud,
+// which this broker's silence says nothing about. A stopped room is not gone: the delete ends the broker's record of it
+// too.
 func (self *enclaveBrokerSource) status(ctx context.Context, target EnclaveLifecycleTarget) (EnclaveRemovalStatus, error) {
 	none := EnclaveRemovalStatus{}
-	_, row, admission, err := self.targetRow(target)
+	rows, err := self.removalRows(target)
 	if err != nil {
 		return none, err
 	}
@@ -570,32 +674,41 @@ func (self *enclaveBrokerSource) status(ctx context.Context, target EnclaveLifec
 	}
 	if read.File != nil {
 		// the settings are erased only once the room was seen gone, so an erased file was this provider's
-		current := read.File.Incarnation(target.Incarnation)
-		if read.File.Provider != EnclaveProviderCathedral || read.File.Label != "" || current == nil {
+		current, _ := self.savedRoom(read.File, target)
+		if current == nil {
 			return none, nil
 		}
-		bootstrap, err := ParseEnclaveBootstrap(current.Bootstrap, enclaveBrokerFormats(self.device))
-		if err != nil || bootstrap.GetCloud() != "" {
-			return none, nil
+		if current.Step >= EnclaveStepAdmitted && rows.sidecarId != target.SidecarId {
+			// the settings name an admission this device has not followed yet
+			return none, ErrEnclaveSettingsConflict
 		}
+	} else if rows.admission == nil && read.Version == 0 {
+		// neither the config nor the settings ever knew it
+		return none, ErrEnclaveSettingsConflict
 	}
-	status := EnclaveRemovalStatus{Known: true, Revoked: row.GetRevokedAt() != 0}
+	status := EnclaveRemovalStatus{Known: true, Revoked: len(rows.standing) == 0}
 	view, err := self.view(ctx, target.EnclaveId)
-	var refusal *ComputeServiceError
 	switch {
-	case errors.As(err, &refusal) && refusal.Status == http.StatusNotFound:
+	case enclaveBrokerHasNone(err):
 		status.VmGone = true
 	case err != nil:
 		return none, err
 	default:
-		status.VmGone = view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_DELETED
+		switch view.GetState() {
+		case protocol.EnclaveState_ENCLAVE_STATE_DELETED:
+			status.VmGone = true
+		case protocol.EnclaveState_ENCLAVE_STATE_RUNNING, protocol.EnclaveState_ENCLAVE_STATE_STOPPING,
+			protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED:
+		default:
+			status.Starting = true
+		}
 	}
-	if !admission.Agents {
+	if rows.admission == nil || !rows.admission.Agents {
 		status.CardsRetired = true
 		return status, ctx.Err()
 	}
 	// cards that do not read hold back neither the revocation nor the room's end; retiring them says why
-	status.CardsRetired, _ = self.cardsRetired(ctx, target.SidecarId)
+	status.CardsRetired, _ = self.cardsRetired(ctx, rows.sidecarId)
 	return status, ctx.Err()
 }
 
@@ -607,16 +720,23 @@ func enclaveBrokerFormats(device *Sidecar) *EnclaveFormatSettings {
 	return DefaultEnclaveFormatSettings()
 }
 
-// Revokes the incarnation's sidecar by this device's own signed act, and waits until this device has followed it.
+// Revokes every incarnation of target's enclave still admitted, each by this device's own signed act, and waits until
+// this device has followed it.
 func (self *enclaveBrokerSource) revoke(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
-	_, row, _, err := self.targetRow(target)
+	rows, err := self.removalRows(target)
 	if err != nil {
 		return err
 	}
-	if row.GetRevokedAt() != 0 {
-		return nil
+	for _, sidecarId := range rows.standing {
+		if err := self.revokeOne(ctx, sidecarId); err != nil {
+			return err
+		}
 	}
-	_, pins, err := self.device.SignAgentAct(ctx, target.SidecarId, AgentActRevoke, false, 0, SidecarActConfirmed, nil)
+	return nil
+}
+
+func (self *enclaveBrokerSource) revokeOne(ctx context.Context, sidecarId Id) error {
+	_, pins, err := self.device.SignAgentAct(ctx, sidecarId, AgentActRevoke, false, 0, SidecarActConfirmed, nil)
 	if err != nil {
 		return err
 	}
@@ -634,15 +754,15 @@ func (self *enclaveBrokerSource) revoke(ctx context.Context, target EnclaveLifec
 
 // Retires the removed enclave's cards (§20.5), never those of one that still stands.
 func (self *enclaveBrokerSource) retire(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
-	_, row, admission, err := self.targetRow(target)
+	rows, err := self.removalRows(target)
 	if err != nil {
 		return err
 	}
-	if row.GetRevokedAt() == 0 {
+	if len(rows.standing) != 0 {
 		return ErrEnclaveRemovalPending
 	}
-	if !admission.Agents {
+	if rows.admission == nil || !rows.admission.Agents {
 		return nil
 	}
-	return self.retireCards(ctx, target.SidecarId)
+	return self.retireCards(ctx, rows.sidecarId)
 }

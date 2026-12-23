@@ -550,6 +550,44 @@ func TestSocketAdmissionPositionWaitIsBounded(t *testing.T) {
 	}
 }
 
+// A listener that a ticket finds behind the network's newest config waits for the state its device installs a moment
+// later, and answers that it did not come once its wait ends.
+func TestSocketEnginePolicyWaitsForItsPosition(t *testing.T) {
+	world := newAclCompileWorld("position wait")
+	owner := world.member("owner@acme.example", bridge.MemberRole_MEMBER_ROLE_OWNER)
+	engineWorld := &aclEngineWorld{world: world, laptop: world.device("laptop", owner), phone: world.device("phone", owner)}
+	engineWorld.agent = world.agent("agent", owner, "worker")
+	engine := NewAclEngine(engineWorld.laptop, nil, nil, nil)
+	policy := NewSocketEnginePolicy(engine)
+	install := func(version uint64) {
+		t.Helper()
+		state, local := engineWorld.install(t, aclTestEnginePin(version, "a"))
+		if err := engine.Install(state, local); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install(1)
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if !policy.WaitPosition(ended, 1) || policy.WaitPosition(ended, 2) {
+		t.Fatal("a wait that has ended answers other than the installed position")
+	}
+	reached := make(chan bool, 1)
+	go func() {
+		reached <- policy.WaitPosition(t.Context(), 3)
+	}()
+	install(2)
+	select {
+	case <-reached:
+		t.Fatal("the wait for position 3 ended at 2")
+	case <-time.After(20 * time.Millisecond):
+	}
+	install(3)
+	if !testSocketAwait(t, reached, "the wait for position 3") {
+		t.Fatal("the wait for position 3 did not reach it")
+	}
+}
+
 // A listener whose clock is 10 min off the service's admits a ticket inside its window once the registration answer's
 // offset is applied, and refuses it past the window.
 func TestSocketAdmissionHoldsTheServiceOffset(t *testing.T) {

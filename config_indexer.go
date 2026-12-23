@@ -297,8 +297,9 @@ func configRowStorePaired(row *bridge.SidecarRow) bool {
 }
 
 // Whether the sidecar is an Owner's consented device at now (§11.12's store row): admitted and standing, suspended by
-// nobody, its member an Owner of the network and its consent that member's (§8.5). A holder asks it of the store's own
-// log before it hands the store out whole (evsservice/store_objects.go).
+// nobody, its member an Owner of the network and its signature that member's (§16.6's config_signer). So a read_only
+// device, a paired one and an agents' enclave are none, as for the device a storage wizard runs on (§11.13.1's driver).
+// A holder asks it of the store's own log before it hands the store out whole (evsservice/store_objects.go).
 func (self *ConfigState) OwnersConsentedDevice(sidecarId Id, now time.Time) bool {
 	acl, err := self.Acl()
 	if err != nil || acl.Suspended(sidecarId) {
@@ -309,7 +310,7 @@ func (self *ConfigState) OwnersConsentedDevice(sidecarId Id, now time.Time) bool
 		return false
 	}
 	memberId, untagged := configRowMember(row)
-	return untagged && self.members[memberId].GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConsentedFor(sidecarId, memberId)
+	return untagged && self.members[memberId].GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConfigSigner(sidecarId, memberId)
 }
 
 // The store indexer at this state (Indexers; owner decision 816): of the store designations that hold and serve, the
@@ -659,7 +660,8 @@ const (
 	indexerStoreRefusedDisk     = "an indexer enclave holds the store only on a persistent disk (bit 4)"
 	indexerStoreRefusedEnclave  = "the indexer enclave has no one standing incarnation"
 	indexerStoreRefusedBoth     = "a designation names a sidecar or the indexer enclave, not both"
-	indexerStoreRefusedMove     = "another device is the store indexer: the store moves only by a migration (ur storage migrate)"
+	indexerStoreRefusedMove     = "another device is the store indexer: the store moves to no enclave, from none, and to no paired device"
+	indexerStoreRefusedMover    = "another device is the store indexer: the store moves only to an Owner's own device, which takes it over itself"
 	indexerStoreRefusedRetire   = "this device is the store indexer: its designation goes only with the store's move (ur storage migrate)"
 	indexerStoreRefusedServices = "the standing designation's services do not open here, so they cannot be kept"
 	indexerStoreRefusedState    = "no verified config state"
@@ -706,8 +708,9 @@ func indexerAppHostLeg() bool {
 // The signer's verdicts on a store designation at state before anything is signed (D-TEAM-35; §7.9's Indexers), the
 // readers' rules beside them so the person hears why at once and nothing refused is signed: network scope; signerId an
 // Owner's standing device; the subject admitted and standing, neither ephemeral, read_only nor an agents' enclave;
-// a paired subject admitted by signerId; and the indexer enclave's one standing incarnation with bit 4. An existing
-// store moves to another indexer only by a migration (storage-moves). Answers the subject's sidecar_id; a refusal
+// a paired subject admitted by signerId; and the indexer enclave's one standing incarnation with bit 4. While another
+// device is the store indexer the subject must be an Owner's own device, since it takes the store over by its own hand
+// (storage_migrate_whole_across.go). Answers the subject's sidecar_id; a refusal
 // wraps ErrIndexerStoreRefused. nowMs is the signer's clock. The tier and the leg are the Sidecar's to judge
 // (DesignateIndexerSidecar), since a state knows neither.
 func CheckStoreDesignation(state *ConfigState, signerId Id, designation *IndexerDesignation, nowMs int64) (Id, error) {
@@ -754,7 +757,19 @@ func CheckStoreDesignation(state *ConfigState, signerId Id, designation *Indexer
 		}
 	}
 	if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId != subjectId {
-		return Id{}, indexerStoreRefused(indexerStoreRefusedMove)
+		holder := state.SidecarRow(indexer.SidecarId)
+		_, holderEnclave := ConfigRowEnclaveAdmission(holder)
+		if isEnclave || holderEnclave || configRowPaired(subject) || configRowPaired(holder) {
+			return Id{}, indexerStoreRefused(indexerStoreRefusedMove)
+		}
+		if _, ok := state.anyMemberDevice([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: subjectId}}, max(state.timeMs, nowMs), func(_ Id, _ Id, role bridge.MemberRole) bool {
+			return role == bridge.MemberRole_MEMBER_ROLE_OWNER
+		}); !ok {
+			return Id{}, indexerStoreRefused(indexerStoreRefusedMover)
+		}
+		if acl, err := state.Acl(); err != nil || !acl.Consented(subjectId) {
+			return Id{}, indexerStoreRefused(indexerStoreRefusedMover)
+		}
 	}
 	return subjectId, nil
 }
@@ -811,8 +826,9 @@ func (self *Sidecar) indexerStandingServices(state *ConfigState, sidecarId Id, s
 // A store designation is Community's (owner decision 816) and an Owner's act: on Pro and Team, with the tier not known
 // yet, on an app's or a browser's role naming itself, and wherever CheckStoreDesignation refuses, nothing is signed
 // and the answer wraps ErrIndexerStoreRefused. A re-designation of the store indexer at network scope that drops
-// store keeps it: the store moves or goes only by a migration, which signs the new and old designations itself
-// (storage-moves).
+// store keeps it. Where another device is the store indexer the act ends that one's store after naming the new one:
+// its designation goes on for its services, or is retired where it runs none. The store itself then moves by the new
+// one's own migration (storage_migrate_whole_across.go), its old holder serving until then.
 func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *IndexerDesignation, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if designation == nil {
 		return errors.New("no designation")
@@ -830,6 +846,8 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		return ErrSidecarNoIdentity
 	}
 	statement := &protocol.IndexerSet{Scope: designation.Scope}
+	var left *protocol.IndexerSet
+	var leftServices []protocol.IndexerService
 	switch {
 	case designation.Store:
 		if appHost && designation.EnclaveId == nil && (designation.SidecarId == (Id{}) || designation.SidecarId == identity.SidecarId) {
@@ -853,6 +871,12 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 				return indexerStoreRefused(indexerStoreRefusedServices)
 			}
 		}
+		if indexer, ok := state.StoreIndexer(); ok && indexer.SidecarId != subjectId {
+			if leftServices, err = self.indexerStandingServices(state, indexer.SidecarId, designation.Scope); err != nil {
+				return indexerStoreRefused(indexerStoreRefusedServices)
+			}
+			left = &protocol.IndexerSet{SidecarId: indexer.SidecarId.Bytes(), Scope: designation.Scope, Retire: len(leftServices) == 0}
+		}
 	case len(services) == 0:
 		return errors.New("a designation names at least one service")
 	case designation.EnclaveId != nil:
@@ -873,8 +897,8 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 			}
 		}
 	}
-	var seal func(header *bridge.StatementHeader, statement proto.Message) error
-	if 0 < len(services) {
+	var repoKey *EvsRepoKey
+	if 0 < len(services)+len(leftServices) {
 		configKey := designation.ConfigKey
 		if configKey == nil {
 			if keys := self.configKeys(); keys != nil {
@@ -884,11 +908,16 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 		if configKey == nil {
 			return errConfigIndexerNoKey
 		}
-		repoKey, err := configKey(ctx)
-		if err != nil {
+		var err error
+		if repoKey, err = configKey(ctx); err != nil {
 			return fmt.Errorf("%w: %w", errConfigIndexerNoKey, err)
 		}
-		seal = func(header *bridge.StatementHeader, statement proto.Message) error {
+	}
+	seal := func(services []protocol.IndexerService) func(header *bridge.StatementHeader, statement proto.Message) error {
+		if len(services) == 0 {
+			return nil
+		}
+		return func(header *bridge.StatementHeader, statement proto.Message) error {
 			sealed, err := SealConfigBody(repoKey, NewConfigSealContext(bridge.SignedType_SIGNED_INDEXER_SET, header), &protocol.IndexerServices{Services: services}, nil)
 			if err != nil {
 				return err
@@ -901,8 +930,13 @@ func (self *Sidecar) DesignateIndexerSidecar(ctx context.Context, designation *I
 	if err != nil {
 		return err
 	}
-	if err := act.AddSealed(bridge.SignedType_SIGNED_INDEXER_SET, statement, seal); err != nil {
+	if err := act.AddSealed(bridge.SignedType_SIGNED_INDEXER_SET, statement, seal(services)); err != nil {
 		return err
+	}
+	if left != nil {
+		if err := act.AddSealed(bridge.SignedType_SIGNED_INDEXER_SET, left, seal(leftServices)); err != nil {
+			return err
+		}
 	}
 	_, err = act.Run(ctx, check)
 	return err

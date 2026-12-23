@@ -29,6 +29,9 @@ func (self *testPlacedChild) Checked() bool { return true }
 // Only the placement's cancellation callback owns this channel.
 func (self *testPlacedChild) Cancel() { close(self.canceled) }
 
+// A step that moves cancels it, and this fake has no link to close.
+func (self *testPlacedChild) end() { self.Cancel() }
+
 // The test drives completion independently from the turn.
 func (self *testPlacedChild) onDone(settled func()) { self.finish = settled }
 

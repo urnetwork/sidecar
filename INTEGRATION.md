@@ -5116,8 +5116,8 @@ exist.
 
 **Holds**
 
-- The packet verifies from its own contents and the team's published keys, says which relays carried the work, and
-  shows what was withheld.
+- The packet verifies from its own contents and the team's published keys, names the relay of each mail receipt, says
+  of any other receipt that no relay is known, and shows what was withheld.
 - A changed, missing or reordered entry fails. The disclosure is itself on the record.
 - The erased entry opens for nobody, the chain still verifies with the gap shown, and the app says which copies
   remain.
@@ -6527,9 +6527,10 @@ A person creates an enclave, checks it is what it says, works in it over SSH and
 - Running time is charged by the second, once, and a removal leaves no key, disk or charge. The repo keeps all that
   the agent pushed.
 
-**Also:** Cathedral's exec channel shows its own disclosure before it is used. The create is approved and the phone
-dies: another device finishes. A production device refuses the development provider's evidence. Two people create at
-once.
+**Also:** before a create on Cathedral, the disclosure says that URnetwork's account key and Cathedral can run commands
+inside. No command of a person's or an agent's ever runs over that access, Cathedral's exec channel: they go over the
+room's own SSH. The create is approved and the phone dies: another device finishes. A production device refuses the
+development provider's evidence. Two people create at once.
 
 *Uses* sdk: `Enclaves` (Create, List, Egress, Start, Stop), `OpenSsh`, `NewHarness` (Attach), `GetApprovals`,
 `AckDisclosure`; CLI: `ur enclave create`, `ur enclave ls`, `ur enclave ssh`, `ur enclave attach`,

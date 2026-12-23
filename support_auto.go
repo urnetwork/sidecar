@@ -10,7 +10,8 @@
 //	          holds for each of their devices, and every change of it is a signed version there. It is read anew before a
 //	          report is queued and again before it is posted, and a grant that cannot be read lets nothing go
 //	ends      at its end; as the person turns it off; an agent's as AgentRevoke ends its registration, and as the person
-//	          turns their agents' support off
+//	          turns their agents' support off. What waits then is dropped, and so is what was queued before the grant that
+//	          stands now began or waited past RetryWindow
 //	failures  the support log's codes of severity failed since the grant began, never support's or the log's own, so a
 //	          report that fails causes none. A code goes at most once each AutoRepeatInterval, what came meanwhile in its
 //	          count, and no more once support closed its item or the person removed it, until ur's version changes
@@ -20,6 +21,8 @@
 //	sender    an opaque reference (support_auto_ref.go), never the agent's name
 //	record    one kind-30 entry each as it leaves, with the hash of its exact bytes, and a line of the person's
 //	          conversation; PreviewAutomaticReports shows the bytes before anything goes
+//	crash     the outbox takes a report before the state counts it, so the state is held to the outbox before each use
+//	          (automaticState): a report a crash left uncounted neither goes twice nor past the limits
 //
 // No failure here reaches the run or the component that failed: the client's loop reads the ring, off their goroutines.
 // Safe for concurrent use.
@@ -84,6 +87,8 @@ type SupportAutoSource interface {
 	SupportAgentRefKey(ctx context.Context) (*SupportAgentRefKey, error)
 	// The agent registered on this device as name.
 	SupportAutoAgent(name string) (Id, error)
+	// Whether this device ended agentId's registration, which ends its reports. False for one it never held.
+	SupportAutoAgentRevoked(agentId Id) (bool, error)
 	// This sidecar, which names itself as the sender of its own failures.
 	SupportAutoSelf() (Id, error)
 }
@@ -129,6 +134,33 @@ type supportAutoReport struct {
 	Millis      int64 `json:"ms"`
 	// whether no sender of this device had reported the code before it: a new fingerprint, as the service counts one
 	New bool `json:"new,omitempty"`
+}
+
+// The last automatic report of code by sender, nil for none.
+func (self *supportState) automaticReport(sender string, code string) *supportAutoReport {
+	for _, report := range self.AutoReports {
+		if report.Sender == sender && report.Code == code {
+			return report
+		}
+	}
+	return nil
+}
+
+// Counts what items, the outbox's automatic reports, hold and the state does not: a report, and the item the service
+// filed the last one in. Whether it changed anything.
+func (self *supportState) countAutomatic(items []*supportOutboxItem, retention time.Duration) bool {
+	changed := false
+	for _, item := range items {
+		report := self.automaticReport(item.Auto.Sender, item.Auto.Code)
+		if report == nil || report.Millis < item.CreatedMillis {
+			self.noteAutomatic(item, retention)
+			report, changed = self.automaticReport(item.Auto.Sender, item.Auto.Code), true
+		}
+		if item.State == supportOutboxPosted && report.ClientRef == item.ClientRef && report.Entry != item.Entry {
+			report.Entry, changed = item.Entry, true
+		}
+	}
+	return changed
 }
 
 // Counts item, an automatic report, as its sender's last of its code, and drops what no rule reads: a report of another
@@ -321,11 +353,38 @@ type supportAutoArgs struct {
 	scope     string
 }
 
+// The state with every automatic report of the outbox counted. The outbox takes a report before the state counts it, and
+// keeps the service's answer before the state notes its item, so a crash or a failed write between the two would send
+// the same failure again, past the limits.
+func (self *SupportClient) automaticState(ctx context.Context, owner supportWriteOwner) (*supportState, error) {
+	state, err := self.loadStateFor(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
+	items, err := self.outboxItemsFrom(owner.store)
+	if err != nil {
+		return nil, err
+	}
+	items = slices.DeleteFunc(items, func(item *supportOutboxItem) bool {
+		return item.Auto == nil || !owner.accepts(item.supportDataAuthor)
+	})
+	if !state.countAutomatic(items, self.settings.AutoReportRetention) {
+		return state, nil
+	}
+	if err := self.changeStateFor(ctx, owner, func(state *supportState) error {
+		state.countAutomatic(items, self.settings.AutoReportRetention)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return state, nil
+}
+
 // Fills one report and puts it in the outbox under the limits, the oldest waiting one dropped past the bound.
 func (self *SupportClient) queueAutomatic(ctx context.Context, owner supportWriteOwner, args *supportAutoArgs) (*SupportSendResult, error) {
 	self.sendLock.Lock()
 	defer self.sendLock.Unlock()
-	state, err := self.loadStateFor(ctx, owner)
+	state, err := self.automaticState(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -420,6 +479,12 @@ func (self *SupportClient) reportAsAgent(ctx context.Context, owner supportWrite
 	if err != nil || supportAutoGrantOf(grants, args.Sender.AgentId, self.clock.Now(), self.settings.AutoGrantMaxPeriod) == nil {
 		return refuse(SupportRefusalGrantRequired)
 	}
+	if agentId := args.Sender.AgentId; agentId != nil {
+		// a session opened before AgentRevoke still names the registration it ended
+		if revoked, err := sources.Auto.SupportAutoAgentRevoked(*agentId); err != nil || revoked {
+			return refuse(SupportRefusalGrantRequired)
+		}
+	}
 	disclosureVersion := supportDisclosure(sources.Disclosures).approvedVersion()
 	if disclosureVersion == 0 {
 		refusal := supportRefused(SupportRefusalDisclosureRequired)
@@ -491,7 +556,7 @@ func (self *SupportClient) reportFailures(owner supportWriteOwner) {
 	if err != nil {
 		return
 	}
-	state, err := self.loadStateFor(self.ctx, owner)
+	state, err := self.automaticState(self.ctx, owner)
 	if err != nil {
 		return
 	}
@@ -519,12 +584,8 @@ func (self *SupportClient) reportFailures(owner supportWriteOwner) {
 
 // Whether sender's last report of failure's code counted all of its events already.
 func (self *supportState) automaticThrough(sender string, failure *supportLogFailure) bool {
-	for _, report := range self.AutoReports {
-		if report.Sender == sender && report.Code == failure.code.String() {
-			return failure.last <= report.ThroughSeconds
-		}
-	}
-	return false
+	report := self.automaticReport(sender, failure.code.String())
+	return report != nil && failure.last <= report.ThroughSeconds
 }
 
 // This sidecar's own opaque reference.
@@ -548,21 +609,24 @@ const (
 	supportAutoWaits supportAutoVerdict = iota
 	// It goes.
 	supportAutoGoes
-	// Its grant ended: it is dropped, never sent.
+	// Its grant or its time ended: it is dropped, never sent.
 	supportAutoEnded
 )
 
-// The checks of one pass over its waiting automatic reports: the grants read once, at the first that needs them.
+// The checks of one pass over its waiting automatic reports. The grants are read anew for each, since a post may take
+// long and the person may end them meanwhile; after a read that failed the rest of the pass's wait.
 type supportAutoGate struct {
 	client  *SupportClient
 	sources supportClientSources
-	read    bool
-	grants  []*SupportAutoGrant
 	err     error
 }
 
 // What becomes of item now, by the network's settings, the person's key and the grants as they stand now.
 func (self *supportAutoGate) verdict(item *supportOutboxItem) supportAutoVerdict {
+	if self.client.settings.RetryWindow <= self.client.clock.Now().Sub(item.windowStart()) {
+		// it waited past the time any message is tried, for its network or a stopped sender
+		return supportAutoEnded
+	}
 	agent := item.Agent != ""
 	network, err := self.sources.networkSettings()
 	if err != nil {
@@ -590,16 +654,29 @@ func (self *supportAutoGate) verdict(item *supportOutboxItem) supportAutoVerdict
 	if self.sources.Auto == nil {
 		return supportAutoEnded
 	}
-	if !self.read {
-		self.read = true
-		ctx, cancel := context.WithTimeout(self.client.ctx, self.client.settings.PersonKeyTimeout)
-		defer cancel()
-		self.grants, self.err = self.sources.Auto.SupportAutoGrants(ctx)
-	}
 	if self.err != nil {
 		return supportAutoWaits
 	}
-	if supportAutoGrantOf(self.grants, item.AgentId, self.client.clock.Now(), self.client.settings.AutoGrantMaxPeriod) == nil {
+	if item.AgentId != nil {
+		revoked, err := self.sources.Auto.SupportAutoAgentRevoked(*item.AgentId)
+		if err != nil {
+			return supportAutoWaits
+		}
+		if revoked {
+			return supportAutoEnded
+		}
+	}
+	ctx, cancel := context.WithTimeout(self.client.ctx, self.client.settings.PersonKeyTimeout)
+	defer cancel()
+	var grants []*SupportAutoGrant
+	if grants, self.err = self.sources.Auto.SupportAutoGrants(ctx); self.err != nil {
+		return supportAutoWaits
+	}
+	// a grant given since the report was queued covers what comes after it began, not what waited from before
+	grants = slices.DeleteFunc(slices.Clone(grants), func(grant *SupportAutoGrant) bool {
+		return grant != nil && item.CreatedMillis/1000 < grant.GrantedSeconds
+	})
+	if supportAutoGrantOf(grants, item.AgentId, self.client.clock.Now(), self.client.settings.AutoGrantMaxPeriod) == nil {
 		return supportAutoEnded
 	}
 	return supportAutoGoes
@@ -660,7 +737,17 @@ func (self *SupportClient) AutomaticReports(ctx context.Context) (*SupportAutoVi
 	return self.automaticViewOf(sources, grants), nil
 }
 
-// The view of grants, those past their end left out.
+// Whether grant is for an agent whose registration this device ended. An agent of another device's reads as standing,
+// since that device alone holds its registration.
+func supportAutoGrantRevoked(source SupportAutoSource, grant *SupportAutoGrant) bool {
+	if grant == nil || grant.AgentId == nil {
+		return false
+	}
+	revoked, err := source.SupportAutoAgentRevoked(*grant.AgentId)
+	return err == nil && revoked
+}
+
+// The view of grants, those past their end and those of agents revoked here left out.
 func (self *SupportClient) automaticViewOf(sources supportClientSources, grants []*SupportAutoGrant) *SupportAutoView {
 	view := &SupportAutoView{
 		V: supportAutoVersion, Agents: []*SupportAutoAgentView{},
@@ -676,7 +763,7 @@ func (self *SupportClient) automaticViewOf(sources supportClientSources, grants 
 		view.GrantedMillis, view.ExpiresMillis = grant.GrantedSeconds*1000, grant.end(self.settings.AutoGrantMaxPeriod)*1000
 	}
 	for _, grant := range grants {
-		if grant != nil && grant.AgentId != nil && grant.stands(now.Unix(), self.settings.AutoGrantMaxPeriod) {
+		if grant != nil && grant.AgentId != nil && grant.stands(now.Unix(), self.settings.AutoGrantMaxPeriod) && !supportAutoGrantRevoked(sources.Auto, grant) {
 			view.Agents = append(view.Agents, &SupportAutoAgentView{
 				Agent: grant.Agent, AgentId: *grant.AgentId, GrantedMillis: grant.GrantedSeconds * 1000,
 				ExpiresMillis: grant.end(self.settings.AutoGrantMaxPeriod) * 1000,
@@ -741,8 +828,8 @@ func (self *SupportClient) SetAutomaticReports(ctx context.Context, args *Suppor
 		held = []*SupportAutoGrant{}
 		for _, grant := range grants {
 			switch {
-			case grant == nil || grant.end(self.settings.AutoGrantMaxPeriod) <= now.Unix():
-				// past its end
+			case grant == nil || grant.end(self.settings.AutoGrantMaxPeriod) <= now.Unix() || supportAutoGrantRevoked(sources.Auto, grant):
+				// past its end, or its agent's
 			case agentId != nil && grant.AgentId != nil && (*grant.AgentId == *agentId || !args.On && grant.Agent == args.Agent),
 				agentId == nil && grant.AgentId == nil:
 				// this one's, replaced or ended
@@ -772,23 +859,34 @@ type SupportAutoPreview struct {
 	Reports []*SupportReportBody `json:"reports"`
 }
 
-// What would go of code, or with none of every failure the support log holds that automatic reporting may name, whether
-// or not it is on: the person's to read. not_found for a code the log does not hold. Nothing is written or sent.
+// What would go of code, or with none of every failure automatic reporting may name: those since the network's grant
+// began where it stands, else every one the support log holds, as an example. The person's to read. not_found for a code
+// the log does not hold. Nothing is written or sent.
 func (self *SupportClient) PreviewAutomaticReports(ctx context.Context, code string) (*SupportAutoPreview, error) {
 	sources := self.currentSources()
 	if sources.Auto == nil {
 		return nil, ErrSupportAutoUnavailable
 	}
-	failures := self.log.automaticFailures(0)
+	ctx, cancel := context.WithTimeout(ctx, self.settings.PersonKeyTimeout)
+	defer cancel()
+	var failures []*supportLogFailure
 	if code != "" {
 		failure, ok := self.reportedCode(code)
 		if !ok {
 			return nil, supportRefused(SupportRefusalNotFound)
 		}
 		failures = []*supportLogFailure{failure}
+	} else {
+		grants, err := sources.Auto.SupportAutoGrants(ctx)
+		if err != nil {
+			return nil, err
+		}
+		from := int64(0)
+		if grant := supportAutoGrantOf(grants, nil, self.clock.Now(), self.settings.AutoGrantMaxPeriod); grant != nil {
+			from = grant.GrantedSeconds
+		}
+		failures = self.log.automaticFailures(from)
 	}
-	ctx, cancel := context.WithTimeout(ctx, self.settings.PersonKeyTimeout)
-	defer cancel()
 	sender, err := self.ownAutomaticSender(ctx, sources.Auto)
 	if err != nil {
 		return nil, err
