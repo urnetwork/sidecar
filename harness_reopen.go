@@ -390,14 +390,16 @@ func (self *Harness) Reopen(ctx context.Context) ([]HarnessAgent, error) {
 
 // Takes up the registered runs, and again while a run may yet be taken up: after each term of a session claim where this
 // device's own earlier claim holds one, and sooner where a claim could not be read (the file header's claim row). That
-// is a first pass before the device has read its network's log, as a page's is as it opens, or a lost connection. The
-// error is the last pass's, or ctx's.
+// is a first pass before the device has read its network's log, as a page's is as it opens, or a lost connection, so
+// each such pass waits twice as long as the last, up to a claim's term. The error is the last pass's, or ctx's.
 func (self *Harness) reopenAsClaimsLapse(ctx context.Context) error {
+	unreadWait := self.settings.SessionClaimTimeout
 	for {
 		_, claimed, unread, err := self.reopenRegistered(ctx)
 		wait := self.settings.SessionClaimDuration
 		if unread {
-			wait = self.settings.SessionClaimTimeout
+			wait = min(unreadWait, wait)
+			unreadWait = 2 * wait
 		} else if !claimed {
 			return err
 		}
