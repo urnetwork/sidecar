@@ -227,14 +227,22 @@ func TestHarnessReleaseRequiresCurrentEvidence(t *testing.T) {
 		t.Fatal("released after service reach changed", err)
 	}
 	test.view.DialsServices = !test.view.DialsServices
-	// a repo made meanwhile moves the configuration, and the person is told so
-	test.beforeSpend = func() { test.net.secretRepo(test.net.sponsorDevice, "made while asked") }
+	// another device of the sponsor's changes who receives what is released, and the person is told so
+	test.beforeSpend = func() { test.net.admitDevice(test.net.owner, test.net.device("tablet", test.net.member), 0) }
 	if err := test.release.Release(t.Context(), list, refs, SidecarActConfirmed); !errors.Is(err, ErrSidecarEffectNotDone) ||
-		!errors.Is(err, ErrEnclaveSettingsConflict) || !strings.Contains(err.Error(), "configuration went from version") {
-		t.Fatal("released after the configuration changed", err)
+		!errors.Is(err, ErrEnclaveSettingsConflict) || !strings.Contains(err.Error(), harnessYesDevices) {
+		t.Fatal("released after the sponsor's devices changed", err)
 	}
 	read, err := test.release.store.Read(t.Context(), list.EnclaveId)
 	if err != nil || len(read.File.Released) != 0 || test.decisions != 2 {
 		t.Fatal("released without a current approval", err)
+	}
+	// a repo made meanwhile says nothing of the release, so the same decision releases
+	test.beforeSpend = func() { test.net.secretRepo(test.net.sponsorDevice, "made while asked") }
+	if err := test.release.Release(t.Context(), list, refs, SidecarActConfirmed); err != nil {
+		t.Fatal("a repo made meanwhile ended the decision", err)
+	}
+	if read, err := test.release.store.Read(t.Context(), list.EnclaveId); err != nil || len(read.File.Released) != 1 {
+		t.Fatal("the version was not released", err)
 	}
 }

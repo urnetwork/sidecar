@@ -168,6 +168,10 @@ type HarnessCall struct {
 	// The action a parked call made again asked its approval for, nil otherwise. A tool that seals part of its action
 	// presents this one where it would do the same, since no seal repeats its bytes.
 	parkedAction *StoredCanonicalAction
+	// What the person's yes to that action rests on, and what of it changed since they were asked, where the call asks
+	// again (harness_crossing_rights.go).
+	parkedFacts  []harnessYesFact
+	changedFacts []string
 	// Only this parked native call may resume its sealed machine review.
 	enclaveLaunch *EnclaveToolPending
 	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.
@@ -542,20 +546,29 @@ func harnessExecuteToolCall(ctx context.Context, call *HarnessCall, spec *Harnes
 		if !ok {
 			return nil, fmt.Errorf("%w: %s", ErrHarnessToolUngated, call.toolName)
 		}
-		request, err := outward.Outward(ctx, call, args)
-		if call.parkedDialog != nil {
-			return nil, call.parkedDialog
+		prepare := func(told []string) (*HarnessAuthorizeRequest, error) {
+			call.changedFacts = told
+			request, err := outward.Outward(ctx, call, args)
+			if call.parkedDialog != nil {
+				return nil, call.parkedDialog
+			}
+			if err != nil {
+				return nil, err
+			}
+			if call.run == nil {
+				return nil, ErrSidecarGateDenied
+			}
+			if call.commandResult != nil {
+				ctx = harnessCallContext(ctx, call)
+			}
+			if err := call.releaseDelivery(ctx, request); err != nil {
+				return nil, err
+			}
+			call.heldToCard(request)
+			return request, nil
 		}
+		request, err := prepare(nil)
 		if err != nil {
-			return nil, err
-		}
-		if call.run == nil {
-			return nil, ErrSidecarGateDenied
-		}
-		if call.commandResult != nil {
-			ctx = harnessCallContext(ctx, call)
-		}
-		if err := call.releaseDelivery(ctx, request); err != nil {
 			return nil, err
 		}
 		var outcome *SidecarOutcome
@@ -564,7 +577,13 @@ func harnessExecuteToolCall(ctx context.Context, call *HarnessCall, spec *Harnes
 			// W authority. Only the native draft tool can claim it.
 			outcome, err = draft.authorizeMail(ctx, call, request)
 		} else {
-			outcome, err = call.run.authorize(ctx, request, call)
+			outcome, err = call.run.authorizeStanding(ctx, call, nil, func(told []string) (*HarnessAuthorizeRequest, error) {
+				if first := request; first != nil {
+					request = nil
+					return first, nil
+				}
+				return prepare(told)
+			})
 		}
 		if err != nil {
 			return nil, err

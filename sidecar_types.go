@@ -375,6 +375,15 @@ type SidecarEndedEffect interface {
 	Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool
 }
 
+// An effect that is held, at its use, to all that the person's yes rested on. Where some of it changed, nothing is sent
+// and the use ends not_done, which AU4 would answer to every later call of the same action. Such a call is a new act
+// instead, which takes a card and a decision of its own (DESIGN-COMPUTE §7.8). The use itself stays spent.
+type SidecarReaskedEffect interface {
+	SidecarEffect
+	// Whether the same action may be asked for again after a use of it that ended not_done.
+	AsksAgain() bool
+}
+
 // The signed fields a run needs for the note on an immediate device
 // decision. A receipt grants no authority and never crosses a transport.
 type approvalAutoReceipt struct {

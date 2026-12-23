@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -72,22 +73,22 @@ func TestSshExecTaintedAutoEnclaveIsKind24(t *testing.T) {
 	}
 }
 
-// PAR-15. A later configuration ends an approval still being asked. It ends no command that started, and none that asks
-// nothing, since the route refuses one that changed more than the network's repos.
-func TestSshExecPinHoldsAnApproval(t *testing.T) {
+// PAR-15. A configuration that cannot be compared ends an approval still being asked, as any other change of what it
+// rests on does. It ends no command that started, and none that asks nothing, which are held to their reach alone.
+func TestSshExecRightsHoldAnApproval(t *testing.T) {
 	_, _, cmd := testSshExecRequest(t)
 	later := *cmd.reach
 	later.pin = &bridge.AuthPin{Version: 8, Chain: bytes.Repeat([]byte{8}, sha256.Size)}
-	if !cmd.samePin(cmd.reach) || cmd.samePin(&later) {
+	if len(cmd.yesChanged(cmd.reach)) != 0 || !slices.Equal(cmd.yesChanged(&later), []string{harnessYesConfig}) {
 		t.Fatal("an approval outlived the configuration it was asked for")
 	}
 	cmd.started.Store(true)
-	if !cmd.samePin(&later) {
+	if len(cmd.yesChanged(&later)) != 0 {
 		t.Fatal("a later configuration ended an approved command that started")
 	}
 	cmd.started.Store(false)
 	cmd.request = nil
-	if !cmd.samePin(&later) {
+	if len(cmd.yesChanged(&later)) != 0 {
 		t.Fatal("a later configuration ended a command that needs no approval")
 	}
 }

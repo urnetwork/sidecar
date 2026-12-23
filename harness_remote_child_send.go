@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync/atomic"
 
@@ -109,9 +110,29 @@ type harnessChildGrant struct {
 	released atomic.Bool
 }
 
-// A changed reach, settings writer or ACL pin always needs a new request.
+// Whether all that the request rests on is the same at the newest verified configuration. A changed right, reach or
+// setting always needs a new request.
 func (self *harnessChildGrant) current(ctx context.Context) bool {
-	return self.reaches(ctx, false)
+	changed, err := self.changed(ctx)
+	return err == nil && len(changed) == 0
+}
+
+// What of it changed since the request was made (harness_crossing_rights.go), or why that cannot be read.
+func (self *harnessChildGrant) changed(ctx context.Context) ([]string, error) {
+	if self.target.EnclaveId == (Id{}) {
+		if !self.stands(ctx) {
+			return nil, ErrHarnessRpcRefused
+		}
+		return nil, nil
+	}
+	if self.parent.isClosed() {
+		return nil, ErrHarnessRpcRefused
+	}
+	fresh, err := self.owner.childReachWhile(ctx, self.target, self.target.standing)
+	if err != nil {
+		return nil, err
+	}
+	return self.reach.changedTo(fresh), nil
 }
 
 // Whether the agent that was started may go on. The request was bound to one
@@ -119,24 +140,18 @@ func (self *harnessChildGrant) current(ctx context.Context) bool {
 // writes its first message makes its own repo, a statement in the network's
 // log. The enclave, its settings and what it reaches must still be the same.
 func (self *harnessChildGrant) stands(ctx context.Context) bool {
-	return self.reaches(ctx, true)
-}
-
-// See current and stands.
-func (self *harnessChildGrant) reaches(ctx context.Context, started bool) bool {
 	if !self.target.standing() || self.parent.isClosed() {
 		return false
 	}
 	if self.target.EnclaveId == (Id{}) {
 		return self.target.DeviceId != (Id{}) && self.target.DeviceId == self.target.writer
 	}
-	holds := self.target.currentScope
-	if started {
-		holds = self.target.standing
-	}
-	fresh, err := self.owner.childReachWhile(ctx, self.target, holds)
-	return err == nil && (started || proto.Equal(fresh.pin, self.reach.pin)) && fresh.sameReach(self.reach)
+	fresh, err := self.owner.childReachWhile(ctx, self.target, self.target.standing)
+	return err == nil && fresh.sameReach(self.reach)
 }
+
+// The same launch may be asked for again once its person's yes no longer held (SidecarReaskedEffect).
+func (self *harnessChildGrant) AsksAgain() bool { return true }
 
 // The launch as its approver sees it, held to this daemon's credentials as they are now.
 func (self *harnessChildGrant) sendAction(view *harnessCrossingView) (*StoredCanonicalAction, error) {
@@ -148,12 +163,24 @@ func (self *harnessChildGrant) sendAction(view *harnessCrossingView) (*StoredCan
 // Spend only against the freshly reconstructed request.
 func (self *harnessChildGrant) Run(ctx context.Context, key []byte) ([]byte, error) {
 	spend, ok := ApprovalSpendFromContext(ctx)
-	if !ok || len(key) != sha256.Size || !self.current(ctx) {
+	if !ok || len(key) != sha256.Size || spend == nil || spend.ApprovalId == (Id{}) || !bytes.Equal(spend.Action, self.action.Bytes) {
+		return nil, ErrSidecarEffectNotDone
+	}
+	changed, err := self.changed(ctx)
+	if err != nil {
 		return nil, ErrSidecarEffectNotDone
 	}
 	current, err := self.sendAction(self.reach)
-	if err != nil || !bytes.Equal(current.Bytes, self.action.Bytes) || spend == nil || spend.ApprovalId == (Id{}) ||
-		!bytes.Equal(spend.Action, current.Bytes) || ctx.Err() != nil || !self.released.CompareAndSwap(false, true) {
+	if err != nil {
+		return nil, ErrSidecarEffectNotDone
+	}
+	if len(changed) == 0 && !bytes.Equal(current.Bytes, self.action.Bytes) {
+		changed = []string{harnessYesHeld}
+	}
+	if 0 < len(changed) {
+		return nil, &harnessYesChangedError{what: changed}
+	}
+	if ctx.Err() != nil || !self.released.CompareAndSwap(false, true) {
 		return nil, ErrSidecarEffectNotDone
 	}
 	return spend.ApprovalId.Bytes(), nil
@@ -168,31 +195,66 @@ func (self *harnessChildGrant) prepare(ctx context.Context) error {
 		}
 		return nil
 	}
-	view, err := self.owner.childReach(ctx, self.target)
-	if err != nil {
-		return err
-	}
-	self.reach = view
-	self.offer.Egress = view.mode
-	self.offer.Dials = view.dials
-	if !self.parent.run.Tainted() || !view.reaches() {
+	return self.ask(ctx, self.target.currentScope, nil)
+}
+
+// Asks once more where what an approval rested on changed after its use and before the launch left. Nothing was sent
+// under it, and a launch nobody had to approve, or one whose rights stand, goes on.
+func (self *harnessChildGrant) again(ctx context.Context) error {
+	if self.action == nil {
 		return nil
 	}
-	self.action, err = self.sendAction(view)
-	if err != nil {
+	changed, err := self.changed(ctx)
+	if err != nil || len(changed) == 0 {
 		return err
 	}
-	outcome, err := self.parent.run.Authorize(ctx, &HarnessAuthorizeRequest{Kind: SidecarActionTaintedSend, Action: self.action, PolicyRisk: SidecarRiskNormal,
-		AgentAskedRisk: SidecarRiskNormal, Uses: 1, Effect: self})
+	return self.ask(ctx, self.target.standing, changed)
+}
+
+// Builds the request and asks for its one use, while the target holds: under one configuration at first, and under the
+// one that ended it when it is asked again. told is what changed since a card before.
+func (self *harnessChildGrant) ask(ctx context.Context, holds func() bool, told []string) error {
+	asks := true
+	self.released.Store(false)
+	outcome, err := self.parent.run.authorizeStanding(ctx, nil, told, func([]string) (*HarnessAuthorizeRequest, error) {
+		view, err := self.owner.childReachWhile(ctx, self.target, holds)
+		if err != nil {
+			return nil, err
+		}
+		holds = self.target.standing
+		self.reach = view
+		self.offer.Egress = view.mode
+		self.offer.Dials = view.dials
+		if !self.parent.run.Tainted() || !view.reaches() {
+			self.action, asks = nil, false
+			return nil, errHarnessChildAsksNobody
+		}
+		if self.action, err = self.sendAction(view); err != nil {
+			return nil, err
+		}
+		return &HarnessAuthorizeRequest{Kind: SidecarActionTaintedSend, Action: self.action, PolicyRisk: SidecarRiskNormal,
+			AgentAskedRisk: SidecarRiskNormal, Uses: 1, Effect: self}, nil
+	})
+	if !asks {
+		return nil
+	}
 	if err != nil || outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !self.released.Load() || !self.current(ctx) {
+		var changed *harnessYesChangedError
+		if err == nil && outcome != nil && errors.As(outcome.Err, &changed) {
+			// for this device's log
+			return fmt.Errorf("%w: %v", ErrHarnessRpcRefused, changed)
+		}
 		if ctx.Err() == nil && !self.current(ctx) {
-			// for this device's log: an approval holds for the enclave and the configuration its card was made at
-			return fmt.Errorf("%w: the enclave or the network's configuration changed while a person decided", ErrHarnessRpcRefused)
+			// for this device's log: the approval was used, and the enclave or its rights changed before the launch left
+			return fmt.Errorf("%w: the enclave or what the approval rests on changed after it was given", ErrHarnessRpcRefused)
 		}
 		return ErrHarnessRpcRefused
 	}
 	return ctx.Err()
 }
+
+// Ends the asking of a launch that needs nobody's approval.
+var errHarnessChildAsksNobody = errors.New("the launch needs no approval")
 
 // A recording of an isolated setting is not proof it has taken
 // effect. Consult the serving guest and its current sponsor settings.

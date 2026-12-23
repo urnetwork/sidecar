@@ -288,6 +288,9 @@ type HarnessSettings struct {
 	// The most calls one agent holds parked at once: 64. A call past it holds its agent on approval_pending, as with
 	// ParkCalls off, so a runaway loop of parked calls cannot grow without bound.
 	ParkedCallCount int
+	// The most cards one call puts to a person because what their yes rested on changed before it was used, the first
+	// included: 3. Past them the call is refused.
+	ChangedAskCount int
 	// The most bytes of a parked call's result its message carries to the agent: 50 KiB, the file tools' output
 	// bound. The whole result is in the record.
 	ParkedResultByteCount int
@@ -548,6 +551,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ParkCalls:               true,
 		ParkedCallTimeout:       24 * time.Hour,
 		ParkedCallCount:         64,
+		ChangedAskCount:         3,
 		ParkedResultByteCount:   50 * 1024,
 
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
