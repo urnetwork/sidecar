@@ -38,6 +38,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -225,6 +226,28 @@ func (self *urDaemonNetwork) addSidecar(networkId sidecar.Id, running *sidecar.S
 		}
 	}
 	return nil
+}
+
+// Waits, at most timeout, for each Sidecar to take up the instance as the start's unlock left it.
+func (self *urDaemonNetwork) waitSettled(ctx context.Context, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	starting := []*sidecar.Sidecar{}
+	for _, network := range self.hosted() {
+		starting = append(starting, network.Sidecar)
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.further != nil {
+			starting = append(starting, self.further)
+		}
+	}()
+	for _, running := range starting {
+		if err := running.WaitSettled(ctx); err != nil && self.log != nil {
+			self.log.Warningf("[ur]a sidecar still starts as the daemon begins to answer: %s", err)
+		}
+	}
 }
 
 // The hosted Sidecars, in network order.
@@ -1022,6 +1045,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		if err := instance.Unlock(nil); err != nil && log.V(1).Enabled() {
 			log.Infof("[ur]the keychain stays locked: %s", err)
 		}
+		// an app reads the first answer as it stands: locked or not enrolled ends its hold of this sidecar
+		network.waitSettled(ctx, cli.settings.DaemonSettleTimeout)
 	}
 	if err := daemon.RegisterMode(sidecar.DaemonModeGit, sidecar.NewDaemonGitMode(daemon, urDaemonGitService)); err != nil {
 		daemon.Close()

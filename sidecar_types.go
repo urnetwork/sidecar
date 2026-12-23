@@ -46,6 +46,8 @@ type Sidecar struct {
 	// Raised for each change the run loop must look at that the instance's state does not show: an
 	// enrollment, a generation's end, a component added or removed, a close.
 	wakes *MonitorValue[uint64]
+	// What the run loop's last pass acted on (WaitSettled).
+	passes *MonitorValue[sidecarPass]
 	// The number of the generation running, 0 when none: what a caller waits on for a generation to have
 	// ended and been joined.
 	runningGenerationNumber *MonitorValue[int64]

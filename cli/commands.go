@@ -80,11 +80,13 @@ func registerUrCommand(command *urCommand) {
 
 // Tunables of the ur process itself.
 type urSettings struct {
-	// How long a relay or a control call waits for a daemon it spawned to answer: 10 s, past a cold start's
-	// keychain and Argon2id run on a slow host.
+	// How long a relay, a control call or an app's start waits for a daemon it spawned to answer: 20 s, past a cold
+	// start's keychain and Argon2id run on a slow host and past DaemonSettleTimeout.
 	SpawnWaitTimeout time.Duration
 	// How often it dials again while it waits: 50 ms.
 	SpawnRetryInterval time.Duration
+	// How long a starting daemon waits, before it answers, for its sidecars to take up the opened keychain.
+	DaemonSettleTimeout time.Duration
 	// How long a control call may take, a person's confirmation aside: SidecarLocalSettings.RequestTimeout's 30 s
 	// and a little more, so the daemon's own bound answers first, and so past an events call's wait, which the daemon
 	// caps at EventWaitTimeout's 25 s.
@@ -157,10 +159,11 @@ type urSettings struct {
 // The defaults, a fresh value each call.
 func defaultUrSettings() *urSettings {
 	return &urSettings{
-		SpawnWaitTimeout:   10 * time.Second,
-		SpawnRetryInterval: 50 * time.Millisecond,
-		CallTimeout:        35 * time.Second,
-		HostProbeTimeout:   10 * time.Second,
+		SpawnWaitTimeout:    20 * time.Second,
+		SpawnRetryInterval:  50 * time.Millisecond,
+		DaemonSettleTimeout: 10 * time.Second,
+		CallTimeout:         35 * time.Second,
+		HostProbeTimeout:    10 * time.Second,
 		// the daemon's own request bound, so nothing the daemon would refuse is read whole
 		NativeHostRequestByteCount: sidecar.DefaultSidecarSettings().LocalSettings.RequestByteCount,
 		NativeHostChunkByteCount:   512 * 1024,
