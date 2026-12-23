@@ -199,6 +199,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ToolNameByteCount:       64,
 				ToolPathCount:           256,
 				TranscriptSkipByteCount: 64 * 1024,
+				// §37.13: what of a transcript before the tail's place is compared, so a rewritten one is noticed
+				TranscriptPlaceByteCount: 4 * 1024,
 				// RECORD.md section 6.4's ContextBody caps, ingest_context.go's constants before QD-702's move, the
 				// harness version's 64 B a reading and a truncation's file name 100 B of its 128
 				ContextTitleByteCount:               120,
