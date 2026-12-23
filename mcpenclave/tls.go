@@ -29,12 +29,13 @@ type TlsKey struct {
 	spkiSha256 [sha256.Size]byte
 }
 
-// A new P-256 key from random (nil is crypto/rand's), made in this process.
+// A new P-384 key from random (nil is crypto/rand's), made in this process: a published name's certificate rests on no
+// 256-bit curve (DESIGN §2.6's Algorithms, owner decision 821).
 func NewTlsKey(random io.Reader) (*TlsKey, error) {
 	if random == nil {
 		random = cryptorand.Reader
 	}
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), random)
+	privateKey, err := ecdsa.GenerateKey(elliptic.P384(), random)
 	if err != nil {
 		return nil, err
 	}
