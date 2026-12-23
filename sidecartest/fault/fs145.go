@@ -40,9 +40,8 @@
 //     on that path. So a measurement the policy holds and the sums do not, and a VCEK-signed AWS report, are not
 //     refused here; the provider must call it first (incomplete, STORAGE-814 T71/T70's seam).
 //   - Recorded reports from the clouds: the TEE here is synthetic; 22.9's clouds row runs the real ones (T4).
-//   - The lifecycle clauses. A restart is scope4_restart.go's schedule. An image update's planned move, make before
-//     break (cloud_enclave_update.go), needs a cloud of two VMs a stack, which CloudWorld does not model:
-//     cloud_enclave_update_test.go and cloud_gcp_update_test.go hold it. A delete of a VM that holds the store, refused
+//   - The lifecycle clauses. A restart is scope4_restart.go's schedule, and an image update's planned move, make before
+//     break (cloud_enclave_update.go), is fs145_app_update.go's. A delete of a VM that holds the store, refused
 //     until the store moved (FS-132) or the person, offered an export (FS-138), confirmed losing it, is
 //     TestCloudEnclaveDeleteKeepsStoreChoice's; it and the checks the catalog names, FI-31's local store and FI-33's
 //     migration witness, join this schedule when they land.
@@ -123,10 +122,21 @@ type fs145Tee struct {
 	google *fs145Google
 
 	stateLock sync.Mutex
-	next      *fs145Fault
-	faults    map[sidecar.Id]fs145Fault
+	// the policy the world's enclaves verify under, a new one at each release
+	policy *sidecar.ComputePolicy
+	next   *fs145Fault
+	faults map[sidecar.Id]fs145Fault
 	// the last evidence each VM gave, by its stack
 	quotes map[sidecar.Id]*sidecar.EnclaveGuestQuote
+	// the image each stack's next VM boots, where it is not the first release's
+	images map[sidecar.Id]*fs145Image
+}
+
+// One ur-enclave release as the world's machines measure it.
+type fs145Image struct {
+	version string
+	tdx     *computetest.FakeTdxMeasurements
+	snp     [48]byte
 }
 
 // The TEE, its forger, and the world's enclave settings: a policy from computetest's FakeComputePolicy pinning the
@@ -151,7 +161,7 @@ func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, 
 	context.AfterFunc(net.Context(), forged.Close)
 	self := &fs145Tee{
 		tee: tee, forged: forged, tdx: tee.TdxImage("fs145 ur-enclave"), snp: tee.SnpImage("fs145 ur-enclave"),
-		faults: map[sidecar.Id]fs145Fault{}, quotes: map[sidecar.Id]*sidecar.EnclaveGuestQuote{},
+		faults: map[sidecar.Id]fs145Fault{}, quotes: map[sidecar.Id]*sidecar.EnclaveGuestQuote{}, images: map[sidecar.Id]*fs145Image{},
 	}
 	root := sha256.Sum256([]byte("fs145 ur-enclave payload"))
 	tdxProfile := tee.TdxProfile("gcp-tdx-"+fs145ImageVersion, self.tdx, false)
@@ -180,8 +190,11 @@ func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, 
 			Roots: []*sidecar.ComputePolicyProviderRoot{}, Models: []*sidecar.ComputePolicyModel{}, Profiles: []*sidecar.ComputePolicyProfile{snpProfile},
 		},
 	)
+	self.policy = policy
 	current := func() (*sidecar.ComputePolicy, error) {
-		return policy, nil
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.policy, nil
 	}
 	attest, err := tee.Verifier(current, clock)
 	if err != nil {
@@ -202,6 +215,43 @@ func (self *fs145Tee) armStack(stackId sidecar.Id, fault fs145Fault) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.faults[stackId] = fault
+}
+
+// A newer ur-enclave release, version: the policy pins it on both clouds before the ones it pinned, for the same machines.
+func (self *fs145Tee) release(version string) *fs145Image {
+	image := &fs145Image{version: version, tdx: self.tee.TdxImage("fs145 ur-enclave " + version), snp: self.tee.SnpImage("fs145 ur-enclave " + version)}
+	root := sha256.Sum256([]byte("fs145 ur-enclave payload " + version))
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	policy := *self.policy
+	policy.Version += 1
+	policy.Providers = slices.Clone(policy.Providers)
+	for index, provider := range policy.Providers {
+		if provider.Id != sidecar.EnclaveProviderGcp && provider.Id != sidecar.EnclaveProviderAws {
+			continue
+		}
+		newer := []*sidecar.ComputePolicyProfile{}
+		for _, cpu := range provider.Cpus {
+			profile := self.tee.SnpProfile(provider.Id+"-snp-"+version, image.snp)
+			if cpu == sidecar.ComputePolicyCpuTdx {
+				profile = self.tee.TdxProfile(provider.Id+"-tdx-"+version, image.tdx, false)
+			}
+			profile.GuestVersion, profile.PayloadRootSha256 = version, hex.EncodeToString(root[:])
+			newer = append(newer, profile)
+		}
+		pinned := *provider
+		pinned.Profiles = append(newer, provider.Profiles...)
+		policy.Providers[index] = &pinned
+	}
+	self.policy = &policy
+	return image
+}
+
+// The next VM of stackId boots image; nil is the first release's.
+func (self *fs145Tee) boots(stackId sidecar.Id, image *fs145Image) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.images[stackId] = image
 }
 
 // The fault of stackId's VM: the one armed when it first quoted, kept for its later quotes.
@@ -257,19 +307,25 @@ func (self *fs145Tee) quote(cloud string, stackId sidecar.Id, fault fs145Fault, 
 	if fault.vector != "" {
 		vectors = append(vectors, fault.vector)
 	}
-	machine := "fs145 " + stackId.String()
+	machine, tdx, snp := "fs145 "+stackId.String(), self.tdx, self.snp
+	self.stateLock.Lock()
+	if image := self.images[stackId]; image != nil {
+		// an image update's VM is another machine
+		machine, tdx, snp = machine+" "+image.version, image.tdx, image.snp
+	}
+	self.stateLock.Unlock()
 	if cloud == sidecar.CloudGcp && self.google != nil {
 		return self.google.quote(tee, machine, reportData, vectors)
 	}
 	switch cloud {
 	case sidecar.CloudGcp:
-		quote, err := tee.TdxQuote(&computetest.FakeTdxQuoteArgs{Platform: machine, Measurements: self.tdx, ReportData: reportData, Faults: vectors})
+		quote, err := tee.TdxQuote(&computetest.FakeTdxQuoteArgs{Platform: machine, Measurements: tdx, ReportData: reportData, Faults: vectors})
 		if err != nil {
 			return nil, err
 		}
 		return &sidecar.EnclaveGuestQuote{Provider: fs145QuoteTdx, Evidence: quote}, nil
 	case sidecar.CloudAws:
-		measurement := self.snp
+		measurement := snp
 		family, signer := fault.family, sidecar.AttestSnpSignerVlek
 		if family == "" {
 			family = sidecar.ComputePolicyAmdGenoa
@@ -308,6 +364,26 @@ type fs145World struct {
 
 	stateLock sync.Mutex
 	refused   map[sidecar.Id]bool
+	// the VMs an image update ends, by name
+	given map[string]bool
+}
+
+// Notes that an image update ends the VM called name, which the device then deletes: the one it replaces, or its own
+// where the evidence is refused.
+func (self *fs145World) give(name string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.given == nil {
+		self.given = map[string]bool{}
+	}
+	self.given[name] = true
+}
+
+// See give.
+func (self *fs145World) wasGiven(name string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.given[name]
 }
 
 // Notes that the device deletes stackId's VM for its evidence.
@@ -324,7 +400,7 @@ func (self *fs145World) wasRefused(stackId sidecar.Id) bool {
 }
 
 // FI-2's cloud share as an enclave reads it: a stack's delete names one the person asked to delete, and a VM deleted
-// alone one whose evidence the device refused (D-ENC-19).
+// alone one whose evidence the device refused (D-ENC-19) or one an image update replaced (D-ENC-22).
 func fs145Deletes(world *fs145World) Invariant {
 	return NewInvariant("FI-2/cloud-enclave-unknown", func(ctx context.Context, oracle *Oracle) error {
 		if world.world == nil {
@@ -337,8 +413,8 @@ func fs145Deletes(world *fs145World) Invariant {
 			switch {
 			case call.Op == "delete" && !world.wasAsked(call.StackId):
 				return fmt.Errorf("%s deleted stack %s, which the person did not ask to delete", call.Cloud, call.StackId)
-			case call.Op == "delete_vm" && !world.wasRefused(call.StackId):
-				return fmt.Errorf("%s deleted the VM of stack %s, whose evidence nothing refused", call.Cloud, call.StackId)
+			case call.Op == "delete_vm" && !world.wasRefused(call.StackId) && !world.wasGiven(call.Vm):
+				return fmt.Errorf("%s deleted the VM %s of stack %s, whose evidence nothing refused", call.Cloud, call.Vm, call.StackId)
 			}
 		}
 		return nil

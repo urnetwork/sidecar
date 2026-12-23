@@ -52,7 +52,7 @@ func fs145Follow(ctx context.Context, world *fs145World, stackId sidecar.Id, met
 
 // The person restarts name's enclave, her phone approves it, and she goes on with it until it ends or stops. With drop
 // her daemon restarts once she approved it.
-func fs145Restart(ctx context.Context, world *fs145World, name string, drop bool) (*sidecar.CloudStackStatus, error) {
+func fs145RestartEnclave(ctx context.Context, world *fs145World, name string, drop bool) (*sidecar.CloudStackStatus, error) {
 	stackId, err := world.stack(name)
 	if err != nil {
 		return nil, err
@@ -96,7 +96,7 @@ func scope4Restarted(world *fs145World, cloud string, kind string, name string, 
 		before := world.world.Stacks().Record(stackId)
 		passed := fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceVerified)
 		creates := world.world.Adapter(cloud).Took("create")
-		status, err := fs145Restart(ctx, world, name, drop())
+		status, err := fs145RestartEnclave(ctx, world, name, drop())
 		if err != nil || status.Pending != "" || status.Code != "" {
 			return fmt.Errorf("%s's restart: %+v, %v", name, status, err)
 		}
@@ -129,7 +129,7 @@ func scope4RestartRefused(world *fs145World, cloud string, name string, fault fs
 		before := world.world.Stacks().Record(stackId)
 		world.tee.armStack(stackId, fault)
 		world.refuse(stackId)
-		status, err := fs145Restart(ctx, world, name, false)
+		status, err := fs145RestartEnclave(ctx, world, name, false)
 		if err != nil || status.Code != sidecar.CloudCodeEvidence || !strings.Contains(status.Message, "refused by the check "+fault.check+":") {
 			return fmt.Errorf("%s's restart on another image: %+v, %v", name, status, err)
 		}

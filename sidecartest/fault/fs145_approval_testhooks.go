@@ -100,6 +100,12 @@ func fs145ApproveCreate(ctx context.Context, world *fs145World, params *sidecar.
 // The restart of name's running enclave waits for a kind 19 request of its own, which names the next incarnation of the
 // same enclave, while the one that runs is left alone. The requester cannot decide it; the phone does.
 func fs145ApproveRestart(ctx context.Context, world *fs145World, name string, status *sidecar.CloudStackStatus) error {
+	return fs145DecideRestart(ctx, world, name, status, true)
+}
+
+// The phone's yes, or its no, to name's restart or image update, once its request is what it should be
+// (fs145ApproveRestart).
+func fs145DecideRestart(ctx context.Context, world *fs145World, name string, status *sidecar.CloudStackStatus, approve bool) error {
 	record := status.Record
 	if status.Pending != "approval" || record == nil || record.Prior == nil || record.Step != sidecar.CloudStepNone ||
 		record.SidecarId != nil || record.InviteCount != 0 || record.ApprovalId == nil || record.EnclaveId == nil || record.Resources == nil {
@@ -127,6 +133,9 @@ func fs145ApproveRestart(ctx context.Context, world *fs145World, name string, st
 	var refusal *sidecar.SpendRefusal
 	if _, err := approvals.Gate().Inbox().Receive(ctx, own); !errors.As(err, &refusal) || refusal.Code != sidecar.SpendRefusalSigner {
 		return fmt.Errorf("%s's restart needed a signer refusal, got %v", name, err)
+	}
+	if !approve {
+		return approvals.Deny(ctx, *record.ApprovalId)
 	}
 	return approvals.Approve(ctx, *record.ApprovalId, 1, until, nil)
 }
