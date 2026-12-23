@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -350,6 +351,35 @@ func TestCloudDaemonUpdateRunsInTheBackground(t *testing.T) {
 	status, err := world.currentWizard().Status(context.Background(), first.StackId)
 	if err != nil || status.Running || status.Pending != "admission" || *status.Record.SidecarId != world.enrolled.SidecarId {
 		t.Fatalf("the update in the background: %+v, %v", status, err)
+	}
+}
+
+// A refused update leaves the enclave running, and the status says both: the refusal, and the VM that runs beside the
+// offer of another try. A cloud that does not answer takes the VM's state away and never the refusal.
+func TestCloudStatusKeepsTheVmBesideARefusedUpdate(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	first := world.finished(t, CloudKindAgentsEnclave)
+	world.releaseImage()
+	world.adapter.signIn()
+	world.enrollNext(t, "second")
+	world.stateLock.Lock()
+	world.otherNonce = bytes.Repeat([]byte{0x11}, 32)
+	world.stateLock.Unlock()
+	if rpcErr := world.rpc.call(t, DaemonModeControl, DaemonMethodCloudUpdate, &DaemonCloudStackParams{StackId: first.StackId}, true, &CloudCreateResult{}); rpcErr != nil {
+		t.Fatalf("cloud.update: %+v", rpcErr)
+	}
+	world.rpc.daemon.cloudCreates.Wait()
+	status, err := world.currentWizard().Status(t.Context(), first.StackId)
+	if err != nil || status.Running || status.Code != CloudCodeEvidence || !cloudStackRecordsEqual(status.Record, first) ||
+		status.Vm == nil || status.Vm.State != "running" || !status.Update {
+		t.Fatalf("after a refused update: %+v, %v", status, err)
+	}
+	world.adapter.stateLock.Lock()
+	world.adapter.failOnce["status"] = errors.New("synthetic silence")
+	world.adapter.stateLock.Unlock()
+	status, err = world.currentWizard().Status(t.Context(), first.StackId)
+	if err != nil || status.Code != CloudCodeEvidence || status.Vm != nil {
+		t.Fatalf("while the cloud does not answer: %+v, %v", status, err)
 	}
 }
 
