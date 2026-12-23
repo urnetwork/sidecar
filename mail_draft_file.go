@@ -263,7 +263,7 @@ func mailSendFilesByteCount(files []*MailDraftFile) uint64 {
 		return 0
 	}
 	// every boundary is as long as this one
-	boundary := mailSendBoundary("")
+	boundary := mailSendMixedBoundary("")
 	byteCount := &mailSendCounter{}
 	io.WriteString(byteCount, mailSendMultipartHeader(boundary)+"--"+boundary+"--\r\n")
 	for _, file := range files {
@@ -287,7 +287,7 @@ func (self *mailSendCounter) Write(p []byte) (int, error) {
 const mailSendBase64LineByteCount = 76
 
 // The line between a message's parts. No part has it: neither quoted-printable nor base64 writes "=_".
-func mailSendBoundary(messageId string) string {
+func mailSendMixedBoundary(messageId string) string {
 	sum := sha256.Sum256([]byte(messageId))
 	return "=_" + hex.EncodeToString(sum[:20])
 }
