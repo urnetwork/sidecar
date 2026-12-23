@@ -230,6 +230,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"IndexerTeamReceptionDelay": {settings.IndexerTeamReceptionDelay, 24 * time.Hour},
 		"ReadinessPollInterval":     {settings.ReadinessPollInterval, 5 * time.Second},
 		"ReadinessPollTimeout":      {settings.ReadinessPollTimeout, 30 * time.Second},
+		"EvidencePollTimeout":       {settings.EvidencePollTimeout, 25 * time.Second},
 		"ReplacedEndTimeout":        {settings.ReplacedEndTimeout, 5 * time.Minute},
 		"AuthKeyDuration":           {settings.AuthKeyDuration, 15 * time.Minute},
 	}
@@ -243,6 +244,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"KeeperNewMachineMaxPerWeek":  {settings.KeeperNewMachineMaxPerWeek, 2},
 		"SettingsFileMaxByteCount":    {settings.SettingsFileMaxByteCount, 256 * 1024},
 		"SettingsReadVersionMaxCount": {settings.SettingsReadVersionMaxCount, 32},
+		"SettingsWalkMaxCount":        {settings.SettingsWalkMaxCount, 5},
 		"SettingsIncarnationMaxCount": {settings.SettingsIncarnationMaxCount, 16},
 		"SettingsChipIdMaxCount":      {settings.SettingsChipIdMaxCount, 64},
 		"SettingsReleasedMaxCount":    {settings.SettingsReleasedMaxCount, 1024},

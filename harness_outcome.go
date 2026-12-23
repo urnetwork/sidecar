@@ -47,6 +47,7 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 		return
 	}
 	self.amplifier.readback.add(result.readback)
+	self.summaryFacts.completed(result.writtenPath, result.executed)
 	if result.writtenPath != "" {
 		if self.amplifier.files == nil {
 			self.amplifier.files = map[string]bool{}
@@ -82,6 +83,11 @@ func (self *harnessAgent) testOutcome(ctx context.Context, command string) harne
 	if err != nil {
 		return harnessOutcome{status: "failed", detail: err.Error()}
 	}
+	return harnessTestOutcome(command, output)
+}
+
+// What a configured test's output says of the files it ran on.
+func harnessTestOutcome(command string, output *harnessBashResult) harnessOutcome {
 	test := harnessReviewTest(command, output)
 	if output.TimedOut || output.ExitCode == nil || *output.ExitCode != 0 {
 		failed := harnessOutcome{status: "failed", detail: "tests failed\n" + output.Stderr + "\n" + output.Stdout, test: test}
@@ -334,9 +340,15 @@ func (self *harnessAgent) withoutReview(checks harnessOutcome, err error) harnes
 // the prompt's journal point, retaining evidence but no failed conversation.
 func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStepReviews, message *HarnessPiMessage, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	guard := &self.amplifier
+	if self.template != nil {
+		// the runner reads the template's checks on the finished work and sends a failure back itself (§41.8), and only
+		// work that passed them goes to the run's reviewer (§49.6, program_template_judge.go)
+		guard.checks = harnessOutcome{status: "none", detail: "the template's checks decide"}
+		return false, nil
+	}
 	guard.checks = self.outcome(ctx, message.Text())
 	refused := ""
-	if self.delivery.checkout != nil && guard.checks.status != "failed" {
+	if self.delivery.checkout != nil && guard.checks.status != "failed" && !self.checkoutUntouched(ctx) {
 		// The edited copy of a test that done names passed. The run ends on
 		// the test the person's run started with.
 		checks := harnessOutcome{status: "failed", detail: "The checkout could not be read for the original tests."}
@@ -369,12 +381,12 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 			return self.reviewer.delivery(ctx, message.Text(), nil, messages)
 		}
 		if evidence := self.rubricEvidence(message.Text()); evidence != "" {
-			// one grader call for the first pass and the run's result (§42.13)
-			grade := self.gradedPass()
-			if grade == nil {
-				grade = self.grade(ctx, message.Text(), evidence, guard.checks)
+			if grade := self.gradedPass(); grade != nil {
+				// one grader call for the first pass and the run's result (§42.13)
+				guard.checks = self.withGrade(guard.checks, grade)
+			} else {
+				guard.checks = self.judge(ctx, message.Text(), evidence)
 			}
-			guard.checks = self.withGrade(guard.checks, grade)
 			if ctx.Err() != nil {
 				return false, self.aborted()
 			}

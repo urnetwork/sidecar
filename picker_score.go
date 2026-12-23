@@ -122,6 +122,9 @@ type PickerMetrics struct {
 	NanoUsd        float64 `json:"nano_usd"`
 	NanoUsdPerPass float64 `json:"nano_usd_per_pass"`
 	MinutesPerPass float64 `json:"minutes_per_pass"`
+	// What a token of the runs cost on average, whatever became of it. With Behavioral it splits a multiple into price and
+	// what was done with the tokens (§40.15). It follows from the published counts, so no file carries it.
+	nanoUsdPerToken float64
 }
 
 // Use a single common reference for every member, including a plan mentor.
@@ -158,7 +161,7 @@ func (self PickerRates) score(worker PickerPrice, mentor PickerPrice, runs []Pic
 	useful *= success
 	referenceMs *= success
 	ownMs *= success
-	score := PickerMetrics{Success: passed / float64(len(runs)), NanoUsd: charge}
+	score := PickerMetrics{Success: passed / float64(len(runs)), NanoUsd: charge, nanoUsdPerToken: charge / spent}
 	if passed > 0 {
 		score.NanoUsdPerPass = charge / passed
 		score.MinutesPerPass = wallMs / (60000 * passed)

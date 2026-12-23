@@ -851,9 +851,9 @@ func TestReplaceAsAnotherAccountRefused(t *testing.T) {
 // A replacement ends every token the record holds, the lost device having held them all (QD-1659): on a desktop after a
 // lost iPhone, the iOS token and the desktop's own are ended, the iOS entry taken out of the record, so the member's other
 // iPhone makes the connection usable again (Use on this device) rather than find its token ended, and the desktop's sign-in
-// is its entry's next generation; a device whose platform the record then holds no token of is refused before anything;
-// and on an Android phone every token is ended and taken out, then revokeAccess() and AuthorizationClient again, the
-// account's sub checked.
+// is its entry's next generation; the other iPhone, whose platform the record then holds no token of, replaces it all the
+// same, its sign-in its entry's first; and on an Android phone every token is ended and taken out, then revokeAccess() and
+// AuthorizationClient again, the account's sub checked.
 func TestReplaceRevokesEveryToken(t *testing.T) {
 	connect := newTestConnect(t, nil)
 	desktop := connect.world.Device(nil)
@@ -921,19 +921,35 @@ func TestReplaceRevokesEveryToken(t *testing.T) {
 	if _, err := phone.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectOnDevice {
 		t.Fatalf("the other iPhone after the replacement: %v", err)
 	}
-	requests := len(testRevocationRequests(connect.google))
-	if _, _, err := connect.replace(phoneLifecycle, repoId, connect.google, testConnectUser); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectOnDevice {
+	// the other iPhone, whose platform the record holds no token of now, replaces the connection without a visit to the
+	// desktop that made it (D-CONN-12): the desktop's token ends and leaves the record, and the iPhone's is its entry's first
+	replacedDesktopToken := testConnectCurrentToken(t, connect.google, 2)
+	replacing, result, err = connect.replace(phoneLifecycle, repoId, connect.google, testConnectUser)
+	if err != nil {
 		t.Fatalf("a replacement on a platform the record holds no token of: %v", err)
 	}
-	if len(testRevocationRequests(connect.google)) != requests {
-		t.Fatal("a refused replacement ended a token")
+	if len(replacing.Revoked) != 1 || replacing.Revoked[0].Platform != sidecar.DeviceSealPlatformDesktop || replacing.Revoked[0].Outcome != sidecar.ConnectionRevokeEnded ||
+		!testGrant(t, connect.google, replacedDesktopToken).Ended {
+		t.Fatalf("what the iPhone's replacement ended: %+v", replacing.Revoked)
 	}
-	newDesktopToken := testConnectCurrentToken(t, connect.google, 2)
+	tokens = result.Entry.Connection.Tokens
+	if len(tokens) != 1 || tokens[0].Platform != sidecar.DeviceSealPlatformIos || tokens[0].Generation != 1 || result.Event.Kind != sidecar.ConnectionEventReplaced {
+		t.Fatalf("the entries after the iPhone's replacement: %+v", tokens)
+	}
+	if offers := testOffers(t, ctx, phoneLifecycle); len(offers) != 0 {
+		t.Fatalf("replaced on the iPhone, and still offered: %v", offers)
+	}
+	access, err = phone.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId})
+	if err != nil {
+		t.Fatalf("the iPhone after its replacement: %v", err)
+	}
+	access.Clear()
+	phoneToken := testConnectCurrentToken(t, connect.google, 3)
 
 	// an Android phone: every token ended and taken out, and its own grant ended and asked again
 	authorizer := &testRevokingAuthorizer{testConnectAuthorizer: testConnectAuthorizer{connect: connect, user: testConnectUser}}
 	android := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformAndroid, Authorizer: authorizer})
-	connect.share(repoId, desktop, android)
+	connect.share(repoId, phone, android)
 	androidLifecycle := android.Lifecycle()
 	lostAndroid := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformAndroid})
 	connect.world.Revoke(lostAndroid, nil)
@@ -948,14 +964,14 @@ func TestReplaceRevokesEveryToken(t *testing.T) {
 			ended = append(ended, string(revocation.Platform)+" "+string(revocation.Outcome))
 		}
 	}
-	if err != nil || !replacing.Usable || replacing.Flow != nil || !slices.Equal(ended, []string{"desktop ended", "android ended"}) || len(authorizer.taken()) != 1 {
+	if err != nil || !replacing.Usable || replacing.Flow != nil || !slices.Equal(ended, []string{"ios ended", "android ended"}) || len(authorizer.taken()) != 1 {
 		t.Fatalf("the Android phone's replacement: %v %v", ended, err)
 	}
 	if offers := testOffers(t, ctx, androidLifecycle); len(offers) != 0 {
 		t.Fatalf("replaced, and still offered: %v", offers)
 	}
-	if !testGrant(t, connect.google, newDesktopToken).Ended || len(connect.world.Connection(repoId).Tokens) != 0 {
-		t.Fatal("the desktop's token stands after the Android phone's replacement")
+	if !testGrant(t, connect.google, phoneToken).Ended || len(connect.world.Connection(repoId).Tokens) != 0 {
+		t.Fatal("the iPhone's token stands after the Android phone's replacement")
 	}
 	if _, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectOnDevice {
 		t.Fatalf("the desktop after the Android phone's replacement: %v", err)

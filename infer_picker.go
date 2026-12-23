@@ -115,6 +115,9 @@ func inferPickerProvider(provider string) (name string, company string) {
 // Any other reason stays the router's own.
 func (self *InferModelsEntry) pickerRefusal(device *InferDeviceCapabilities) string {
 	switch {
+	case self.Unavailable == "" && self.Probe.Refuses():
+		// the picker chooses for the Harness, which the router keeps off the pair
+		return "Failed the Harness probe on " + self.Probe.ProbedOn
 	case self.Unavailable == "":
 		return ""
 	case self.RefusedBy == ComputeModelRuleProvider:
@@ -164,7 +167,7 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 
 // Whether the entry is a remote model the person can pick now.
 func (self *InferModelsEntry) pickerRemote() bool {
-	if self == nil || self.Unavailable != "" || self.Attached != nil {
+	if self == nil || self.Unavailable != "" || self.Attached != nil || self.Probe.Refuses() {
 		return false
 	}
 	switch self.Kind {
@@ -205,7 +208,8 @@ func inferPickerCompare(a *InferPickerRow, b *InferPickerRow) int {
 		return order
 	}
 	if a.Tag.Display == "" && b.Tag.Display == "" {
-		return cmp.Compare(a.Id, b.Id)
+		// by the name the person reads: an attached session's id is a digest
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Id, b.Id))
 	}
 	if order := cmp.Compare(a.Tag.Worker.NanoUsdPerPass, b.Tag.Worker.NanoUsdPerPass); order != 0 {
 		return order
@@ -269,6 +273,17 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 		row.Disabled, row.Connect = tag.Status, ""
 	}
 	return row
+}
+
+// The plan the row's worker or its mentor runs on, by the name the person knows, or empty for none.
+func (self *InferPickerRow) planName() string {
+	for _, member := range []*InferModelsEntry{self.Worker, self.Mentor} {
+		if member != nil && member.Kind == InferCatalogKindPlan {
+			name, _ := inferPickerProvider(member.Provider)
+			return name
+		}
+	}
+	return ""
 }
 
 // Whether the person may name the row for one run, as ur harness --model does. The picker never runs a combination that
@@ -474,7 +489,7 @@ func BuildInferPicker(listing *InferModelsListing, table *PickerTable, task Pick
 			view.Recommendations = append(view.Recommendations, tee.Id)
 		}
 		if plan != nil && plan != best {
-			plan.Why = "On your plans · " + plan.Price
+			plan.Why = "On your plans · Uses your " + plan.planName() + " plan"
 			view.Recommendations = append(view.Recommendations, plan.Id)
 		}
 	}

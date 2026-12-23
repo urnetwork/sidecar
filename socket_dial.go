@@ -771,6 +771,9 @@ func (self *SocketComponent) dialer() (*socketDialer, error) {
 
 // A Dial on this component; allowShare lets share/ through for `ur share get` (SOCK-M5-15).
 func (self *SocketComponent) dial(ctx context.Context, address *SocketAddress, settings *SocketDialSettings, allowShare bool) (*SocketConn, error) {
+	if err := self.checkNotStoreDialOnly(); err != nil {
+		return nil, err
+	}
 	_, namespace, parseErr := ParseSocketName(address.Name)
 	if parseErr != nil {
 		return nil, parseErr
@@ -800,6 +803,9 @@ func (self *SocketComponent) dial(ctx context.Context, address *SocketAddress, s
 // listenerSidecarId, the link's, refused before OPEN as a failed ticket (§9.9). A sharer on an island this one is paired
 // with is dialed by the token path its reach answer gives, with no listen grant asked, as DialPinned does.
 func (self *SocketComponent) dialShare(ctx context.Context, address *SocketAddress, listenerSidecarId Id) (*SocketConn, error) {
+	if err := self.checkNotStoreDialOnly(); err != nil {
+		return nil, err
+	}
 	if err := self.prepareSocketNetwork(ctx, address.NetworkLabel); err != nil {
 		return nil, err
 	}
@@ -877,6 +883,9 @@ func (self *SocketComponent) dialStore(ctx context.Context, holder *StorageHolde
 // Pairing's reach (storage-pair-route): a Dial of address to sidecarId's listener alone, asking no listen grant. See the
 // file header.
 func (self *SocketComponent) dialPinned(ctx context.Context, address *SocketAddress, sidecarId Id, settings *SocketDialSettings) (*SocketConn, error) {
+	if err := self.checkNotStoreDialOnly(); err != nil {
+		return nil, err
+	}
 	_, namespace, err := ParseSocketName(address.Name)
 	if err != nil {
 		return nil, err

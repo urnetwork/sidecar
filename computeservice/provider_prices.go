@@ -185,6 +185,9 @@ func computeProviderCheckCatalog(id ComputeProviderId, catalog *ComputeProviderC
 		if err := checkId(model.ModelId, modelIds); err != nil {
 			return err
 		}
+		if settings.CatalogIdMaxByteCount < len(model.Name) {
+			return refuse("a name longer than %d bytes", settings.CatalogIdMaxByteCount)
+		}
 		switch {
 		case !model.Label.Valid() || model.Label == sidecar.ComputeLabelLocal || model.Label == sidecar.ComputeLabelA2:
 			// A2 comes only from a custody registry the policy names, on the device (§4.3)

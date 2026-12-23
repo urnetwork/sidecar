@@ -27,6 +27,8 @@ type testEnclaveLifecycleStore struct {
 	monthOff      *bool
 	// Refuses every new incarnation, as the limits do; nil for none.
 	acceptErr error
+	// The network behind every record is deleted, so its account is closed.
+	accountClosed bool
 }
 
 func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *EnclaveRecord, start bool, limits enclaveLaunchLimits) (*EnclaveRecord, error) {
@@ -37,11 +39,17 @@ func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *En
 		copy := *existing
 		return &copy, nil
 	}
-	if self.record != nil && self.record.Ref.EnclaveId == requested.Ref.EnclaveId {
+	last := self.record
+	for ref, record := range self.records {
+		if ref.EnclaveId == requested.Ref.EnclaveId && (last.Ref.EnclaveId != ref.EnclaveId || last.Ref.Incarnation < ref.Incarnation) {
+			last = record
+		}
+	}
+	if last != nil && last.Ref.EnclaveId == requested.Ref.EnclaveId {
 		if !start {
 			return nil, ErrEnclaveConflict
 		}
-		if err := enclaveCheckStart(requested, self.record, limits.tryMaxCount); err != nil {
+		if err := enclaveCheckStart(requested, last, limits.tryMaxCount); err != nil {
 			return nil, err
 		}
 	} else if start {
@@ -135,9 +143,11 @@ func (self *testEnclaveLifecycleStore) reviewRooms(ctx context.Context, before e
 	for ref, record := range self.records {
 		expired, timed := before[record.State]
 		due := timed && !record.StateTime.After(expired) || record.State == enclaveRunning ||
-			record.State == enclaveDeleting && record.RemovedTime.IsZero() || record.State == enclaveFailed && !record.VmGone && record.VmId != ""
+			record.State == enclaveDeleting && record.RemovedTime.IsZero() || record.State == enclaveFailed && !record.VmGone && record.VmId != "" ||
+			self.accountClosed && record.RemovedTime.IsZero()
 		if due && 0 < bytes.Compare(ref.EnclaveId[:], from.EnclaveId[:]) {
 			copy := *record
+			copy.accountClosed = self.accountClosed
 			records = append(records, &copy)
 		}
 	}

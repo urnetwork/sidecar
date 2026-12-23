@@ -512,6 +512,10 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 	}
 	// §6.8's push: the resident's frames to the machine, its versions kept beside the pins, and core's
 	// notices to the core, every one a bare resync until a body carries more (plan-CORE-core-hint-body)
+	keyListing := newClientKeyListing(platformClient.Client.ClientKeyManager(), !clientSettings.SkipPostQuantumKeyPublication, self.sidecar.log,
+		func() (*connect.GetClientKeyResult, error) {
+			return api.GetClientKeySync(&connect.GetClientKeyArgs{ClientId: platformArgs.ClientId})
+		})
 	pushClientSettings := DefaultPushClientSettings()
 	pushClientSettings.SyncRefetchInterval = settings.ProtocolSettings.SyncRefetchInterval
 	pushClient, err := NewPushClient(generation.ctx, &PushClientEnv{
@@ -522,6 +526,8 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		Clock:       self.sidecar.clock,
 		Log:         self.sidecar.log,
 		Event:       self.sidecar.emitEvent,
+		// a resident made again may follow a loss of what the platform kept of this client
+		ResidentStarted: keyListing.residentStarted,
 	})
 	if err != nil {
 		subprotocol.Close()
@@ -545,6 +551,7 @@ func (self *sidecarConnectLeg) startGeneration(generation *sidecarGeneration) (s
 		auth:           auth,
 		subprotocol:    subprotocol,
 		pushClient:     pushClient,
+		keyListing:     keyListing,
 		closePlatform:  closePlatform,
 		watchDone:      make(chan struct{}),
 		attachments:    map[string]*sidecarComponentAttachment{},
@@ -585,7 +592,9 @@ type sidecarConnectGeneration struct {
 	api            *connect.BringYourApi
 	subprotocol    *Subprotocol
 	// §6.8's push on subprotocol, which a reconnect resyncs
-	pushClient    *PushClient
+	pushClient *PushClient
+	// the platform's listing of the client's key, looked at as each resident starts
+	keyListing    *clientKeyListing
 	closePlatform func()
 	watchStarted  atomic.Bool
 	watchDone     chan struct{}
@@ -600,6 +609,7 @@ type sidecarConnectGeneration struct {
 func (self *sidecarConnectGeneration) start() {
 	self.watchStarted.Store(true)
 	go self.watchConnection()
+	go self.keyListing.run(self.generation.ctx)
 	self.reconcileComponents()
 }
 
@@ -614,6 +624,8 @@ func (self *sidecarConnectGeneration) watchConnection() {
 			// a reconnect resyncs every topic: what was hinted while away is gone (§6.8)
 			if connected && !first {
 				self.pushClient.Resync()
+				// a platform that hosts no push sends no reset, and a reconnect has a new resident too
+				self.keyListing.residentStarted()
 			}
 			first = false
 			reported = connected
@@ -657,4 +669,8 @@ func (self *sidecarConnectGeneration) closeAndWait() {
 	self.subprotocol.Close()
 	self.closePlatform()
 	self.api.Close()
+	if self.watchStarted.Load() {
+		// its reads end with the api, and its waits with the generation and the client
+		<-self.keyListing.done
+	}
 }

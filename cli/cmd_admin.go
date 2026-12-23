@@ -8,8 +8,9 @@
 //	ur admin members [list] [--after=]          GET /network/members, a page: the first, or with --after the one past
 //	                                            that member_id, which the command's signed body names, since the
 //	                                            command covers no query, each page its own authorization (QD-1162)
-//	ur admin members invite <email>             POST /network/member-invite; the bearer is printed, and the link's
-//	                                            client-only fragment, which the inviting device appends, is not yet
+//	ur admin members invite <email>             POST /network/member-invite; then the daemon makes the bearer's link
+//	                                            (admin.members.invite_link, §7.5's invite block), which is printed
+//	                                            once; where this computer's device makes none, the bearer is, with why
 //	ur admin members remove <member_id>         the MemberRevoke's plan from the verified log, confirmed on
 //	                                            /dev/tty; then POST /network/member-remove, the server's denial at
 //	                                            once, the member's auth keys and API keys among what it ends and
@@ -24,6 +25,9 @@
 //	ur admin idp add --issuer= --client-id=     POST /network/idp, a private_key_jwt IdP; a client_secret IdP is
 //	                                            refused here, before any consent, since the authorization URL and
 //	                                            the consent page carry the command's body: the console adds it
+//	ur admin idp require|optional               POST /network/sso-required {required}: whether the team refuses every
+//	                                            sign-in but its IdP's (§7.6), which the server refuses until the
+//	                                            Owner has signed in through the IdP once
 //	ur admin domains add|verify|remove <domain> POST /network/domain-add, domain-verify, domain-remove
 //	ur admin audit-webhook [list]               POST /network/audit-webhook {}, the team's SIEM webhooks
 //	ur admin audit-webhook add <url>            POST /network/audit-webhook {url}, its signing key printed once
@@ -131,9 +135,13 @@ var (
 		run:   runUrAdminScimChanges,
 	})
 	_ = registerUrAdminPart(&urAdminPart{
-		word:  "idp",
-		usage: []string{"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]"},
-		run:   runUrAdminIdp,
+		word: "idp",
+		usage: []string{
+			"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]",
+			"  ur admin idp require [--device]",
+			"  ur admin idp optional [--device]",
+		},
+		run: runUrAdminIdp,
 	})
 	_ = registerUrAdminPart(&urAdminPart{
 		word: "domains",
@@ -160,10 +168,11 @@ var (
 	})
 )
 
-// The control methods ur admin members remove calls.
+// The control methods ur admin members calls.
 const (
-	urMethodAdminMemberPlan = "admin.members.plan"
-	urMethodAdminMemberAct  = "admin.members.act"
+	urMethodAdminMemberPlan       = "admin.members.plan"
+	urMethodAdminMemberAct        = "admin.members.act"
+	urMethodAdminMemberInviteLink = "admin.members.invite_link"
 )
 
 func init() {
@@ -292,8 +301,17 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			cli.printf("its bearer was in an answer that was lost: invite the person again; this invite expires unspent\n")
 			return nil
 		}
-		cli.printf("its bearer, for the person alone: %s\n", result.InviteBearer)
-		cli.printf("the link's fragment, which lets the person's first device be admitted from the invite, is not appended yet\n")
+		link := &urMemberInviteLinkReply{}
+		if err := cli.callDaemon(ctx, urMethodAdminMemberInviteLink, &urMemberInviteLinkParams{
+			InviteBearer: result.InviteBearer, Role: role, ExpireMillis: result.ExpireTime.UnixMilli(),
+		}, false, link); err != nil {
+			// the invite stands at api, and its bearer still joins in an app
+			cli.printf("its bearer, for the person alone: %s\n", result.InviteBearer)
+			cli.printf("this computer makes no invite link (%v), and ur login --invite needs one: the person joins with the bearer in a URnetwork app, and an admin's device then lets their first device in\n", err)
+			return nil
+		}
+		cli.printf("its link, for the person alone, shown once: %s\n", link.Link)
+		cli.printf("they join with it: ur login --invite '<the link>'. This computer then asks you about their first device\n")
 		return nil
 	case urOptionBool(options, "remove"):
 		return runUrAdminMemberRemove(ctx, cli, options)
@@ -340,10 +358,21 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 	return nil
 }
 
-// What ur admin members remove asks of a target hosting a Sidecar.
+// What ur admin members asks of a target hosting a Sidecar.
 type urAdminMembersTarget interface {
 	planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
 	signMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevocation, error)
+	issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error)
+}
+
+// The link of an invite api made, which only this computer's own device can admit by. It signs nothing: the person's
+// approval of the invited device does.
+func (self *urDaemonNetwork) issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return "", err
+	}
+	return running.IssueMemberInvite(issue)
 }
 
 func (self *urDaemonNetwork) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
@@ -385,6 +414,19 @@ type urMemberRevokeActReply struct {
 	EntryVersion uint64 `json:"entry_version,omitempty"`
 	ProposalId   string `json:"proposal_id,omitempty"`
 	Pending      bool   `json:"pending,omitempty"`
+}
+
+// admin.members.invite_link's params: what POST /network/member-invite answered, with the role it was asked for. The
+// bearer is a credential, as the link is.
+type urMemberInviteLinkParams struct {
+	InviteBearer string `json:"invite_bearer"`
+	Role         string `json:"role"`
+	ExpireMillis int64  `json:"expire_ms"`
+}
+
+// What admin.members.invite_link answers.
+type urMemberInviteLinkReply struct {
+	Link string `json:"link"`
 }
 
 // The members methods over target, when it hosts a Sidecar.
@@ -439,6 +481,26 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return reply, nil
 			},
 		},
+		{
+			Name: urMethodAdminMemberInviteLink,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMemberInviteLinkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				role, err := sidecar.MemberInviteRole(params.Role)
+				if err != nil {
+					return nil, err
+				}
+				link, err := members.issueMemberInvite(&sidecar.MemberInviteIssue{
+					Bearer: params.InviteBearer, Role: role, ExpireTime: time.UnixMilli(params.ExpireMillis),
+				})
+				if err != nil {
+					return nil, err
+				}
+				return &urMemberInviteLinkReply{Link: link}, nil
+			},
+		},
 	}
 }
 
@@ -461,6 +523,7 @@ func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 			len(plan.AgentIds), ids(plan.AgentIds)))
 	}
 	lines = append(lines, fmt.Sprintf("  %d repo(s) need a new generation before the next write: %s", len(plan.ReposRotating), ids(plan.ReposRotating)))
+	lines = append(lines, "  "+sidecar.MemberRemovalNotice)
 	lines = append(lines, "  the server denies the member at once; the signed MemberRevoke is the removal")
 	return lines
 }
@@ -651,8 +714,11 @@ const (
 	urAdminIdpClientAuthClientSecret  = "client_secret"
 )
 
-// ur admin idp add.
+// ur admin idp add|require|optional.
 func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if require := urOptionBool(options, "require"); require || urOptionBool(options, "optional") {
+		return runUrAdminIdpRequired(ctx, cli, options, require)
+	}
 	issuer, _ := options.String("--issuer")
 	clientId, _ := options.String("--client-id")
 	clientAuth, _ := options.String("--client-auth")
@@ -680,6 +746,29 @@ func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	cli.printf("IdP %s added for %s: it signs people in to this team alone\n", result.IdpId, issuer)
+	return nil
+}
+
+// ur admin idp require|optional: whether the team refuses every sign-in but its IdP's.
+func runUrAdminIdpRequired(ctx context.Context, cli *urCli, options docopt.Opts, required bool) error {
+	command, err := urAdminCommand("POST", "/network/sso-required", map[string]any{"required": required})
+	if err != nil {
+		return err
+	}
+	result := &struct {
+		SsoRequired bool `json:"sso_required"`
+	}{}
+	if err := urAdminRun(ctx, cli, options, command, result); err != nil {
+		return err
+	}
+	if result.SsoRequired != required {
+		return errors.New("the answer to POST /network/sso-required does not hold the rule it was asked for")
+	}
+	if required {
+		cli.printf("the team takes only its IdP's sign-ins from now on; people signed in already stay signed in\n")
+	} else {
+		cli.printf("the team takes its members' other sign-ins again\n")
+	}
 	return nil
 }
 

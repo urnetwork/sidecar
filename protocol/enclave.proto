@@ -131,6 +131,22 @@ message EnclaveEvidenceAnswer {
                                         // device passes it to ATTEST as AttestEvidence.CertificateTable
                                         // (ctest-m14-01-enclave-vlek-table, QD-1627)
   bytes identity_public_key = 7;        // brokered provisioning only (QD-2075), bound by keys.identity_public_key
+  EnclaveVtpmQuote vtpm_quote = 8;      // Google Cloud's SEV-SNP in the person's own project only (§11.7)
+}
+
+// Google's Shielded VM vTPM's quote of the boot chain, beside the SEV-SNP report on the same nonce (§11.7, QD-1667,
+// QD-2043): the SHA-256 bank's PCRs, PCR 15 ending with the event H. Every byte is the vTPM's as it gave it.
+message EnclaveVtpmQuote {
+  bytes ak_certificate = 1;             // the attestation key's certificate, DER, from the vTPM's NV index
+  repeated bytes ak_chain = 2;          // certificates between it and Google's root, DER, where the guest holds any
+  bytes attest = 3;                     // TPMS_ATTEST, the bytes signed
+  bytes signature = 4;                  // TPMT_SIGNATURE over them by the attestation key
+  repeated EnclaveVtpmPcr pcrs = 5;     // the PCRs quoted, ascending, each once
+}
+
+message EnclaveVtpmPcr {
+  uint32 index = 1;
+  bytes value = 2;                      // 32 bytes
 }
 
 // What step 7 seals to P (EnclaveProvisionBundle's seal, enclave_formats.go): the client's single-use auth key, the
@@ -163,6 +179,15 @@ message EnclaveSetupStatement {
 // evidence on its own nonce.
 message EnclaveEvidenceRequest {
   bytes nonce = 1;                      // 32 random bytes
+  bool offline_input = 2;               // asks for the result's offline_input, which no answer carries unasked
+}
+
+// What an agents' incarnation says of the untrusted input it took while its egress was none, since it booted (§7.10,
+// §11.8, QD-1991). It answers a device of its sponsor's alone, and no report is never a clean one.
+enum EnclaveOfflineInput {
+  ENCLAVE_OFFLINE_INPUT_UNSPECIFIED = 0;  // no report
+  ENCLAVE_OFFLINE_INPUT_NONE = 1;         // it took none
+  ENCLAVE_OFFLINE_INPUT_TAKEN = 2;        // it took some, or a command that could take it ran meanwhile
 }
 
 // EVIDENCE_RESULT (0x1407): the answer on that nonce, B as the incarnation read it, and the role's health, which the
@@ -175,6 +200,7 @@ message EnclaveEvidenceResult {
   bool search_up = 4;                   // the indexer's
   bool harness_serving = 5;             // an agents' enclave's
   bool cards_taken_over = 6;            // an agents' enclave's
+  EnclaveOfflineInput offline_input = 7;  // an agents' enclave's, to a device of its sponsor's that asked
 }
 
 // ENCLAVE_SETTINGS's request (0x1408, storage-plan-cloud-settings-rpc's answer, QD-1543): in the person's own cloud,
@@ -236,4 +262,21 @@ message EnclaveReadyReport {
   bool cards_taken_over = 4;
   bool mail_receiver_up = 5;
   bool search_up = 6;
+}
+
+// The body of the remote catalog's "enclave" section (§6.3, §11.3): the machines a broker offers for an enclave now.
+// Like the catalog it is public and unsigned: a device takes a seller, a shape and a price from it, which the broker
+// holds a launch to, and neither where a room runs nor what boots there, which the signed policy says (§5.4).
+message EnclaveCatalogSection {
+  repeated EnclaveCatalogShape shapes = 1; // by provider, then shape id
+}
+
+// One machine of one seller.
+message EnclaveCatalogShape {
+  string provider = 1;                  // the provider's code
+  string shape_id = 2;                  // cpu-2 ... (§11.5)
+  string cpu = 3;                       // the policy's word for a verified CPU; empty where the seller proves none
+  string label = 4;                     // §4.3's label; empty for a machine offered with none (Cathedral's, QD-1632)
+  int64 hour_nano_usd = 5;              // the retail price an hour, what the create signs
+  string region_claim = 6;              // the seller's own claim, never evidence; empty for none
 }

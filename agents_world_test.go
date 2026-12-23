@@ -277,6 +277,17 @@ func (self *testAgentsAuthority) MemberAgentRepoLabeled(memberId Id, repoId Id, 
 	return found && owner == memberId && len(labelMac) == AgentRepoLabelMacByteCount && bytes.Equal(self.world.agentRepoLabels[repoId], labelMac)
 }
 
+func (self *testAgentsAuthority) EnclaveAgentRepo(enclaveId Id, labelMac []byte) (Id, bool) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	for repoId, creatorId := range self.world.agentRepoCreators {
+		if creatorId == enclaveId && self.world.enclaves[enclaveId] != nil && bytes.Equal(self.world.agentRepoLabels[repoId], labelMac) {
+			return repoId, true
+		}
+	}
+	return Id{}, false
+}
+
 func (self *testAgentsAuthority) AgentReposOn() bool {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
@@ -330,7 +341,12 @@ type testAgentCardsWorld struct {
 	writeRefused    map[Id]bool
 	// why the network's log refuses a sidecar's RepoCreate, for each it refuses
 	createRefusals map[Id]error
-	writeCount     int
+	// no device is awake to form an enclave's repo's group, so its creation ends keying; who created each agent repo,
+	// and each creation's args
+	noFormer          bool
+	agentRepoCreators map[Id]Id
+	creations         []*EvsCreateRepoArgs
+	writeCount        int
 	// how many of the next writes land and lose their answers
 	loseAnswers int
 	// what each of the next writes answers in place of landing, nil for one that lands
@@ -481,6 +497,14 @@ func (self *testAgentCardsWorld) client(sidecarId Id) *AgentsClient {
 			if err := self.createRefusals[sidecarId]; err != nil {
 				return Id{}, err
 			}
+			self.creations = append(self.creations, args)
+			var keying error
+			if self.enclaves[sidecarId] != nil && self.noFormer {
+				keying = ErrEvsRepoKeying
+			}
+			if args.ResumeRepoId != nil {
+				return *args.ResumeRepoId, keying
+			}
 			repoId := NewId()
 			memberId := self.members[sidecarId]
 			self.created = append(self.created, args.Kind)
@@ -492,9 +516,13 @@ func (self *testAgentCardsWorld) client(sidecarId Id) *AgentsClient {
 			case protocol.RepoKind_REPO_KIND_AGENT:
 				self.agentRepos[repoId] = memberId
 				self.agentRepoLabels[repoId] = bytes.Clone(args.LabelMac)
+				if self.agentRepoCreators == nil {
+					self.agentRepoCreators = map[Id]Id{}
+				}
+				self.agentRepoCreators[repoId] = sidecarId
 			}
 			self.repo(repoId)
-			return repoId, nil
+			return repoId, keying
 		},
 		LabelKey: func(ctx context.Context) (*AgentRepoLabelKey, error) {
 			self.stateLock.Lock()

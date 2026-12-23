@@ -585,6 +585,26 @@ func urFidoAttestedCredential(authenticatorData []byte, settings *urFidoSettings
 	return credentialId, publicKey, nil
 }
 
+// The names of the nodes Linux lists under classDirectory whose descriptor is FIDO's. A kernel with no hidraw driver, as
+// in a container or a small virtual machine, has no such directory: that host holds no key, which is no failure to read.
+func urFidoNodeNames(classDirectory string) ([]string, error) {
+	entries, err := os.ReadDir(classDirectory)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	for _, entry := range entries {
+		descriptor, err := os.ReadFile(filepath.Join(classDirectory, entry.Name(), "device", "report_descriptor"))
+		if err == nil && urFidoReportDescriptor(descriptor) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names, nil
+}
+
 // Whether a HID report descriptor declares FIDO's usage page, 0xF1D0, as Usage Page (long) does.
 func urFidoReportDescriptor(descriptor []byte) bool {
 	return bytes.Contains(descriptor, []byte{0x06, 0xd0, 0xf1})

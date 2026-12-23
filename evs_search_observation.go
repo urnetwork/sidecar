@@ -132,6 +132,7 @@ type evsOpenedCopy struct {
 	over         bool
 }
 
+// Passes p on, and keeps a copy of what was written until that would exceed maxByteCount, when it drops the copy.
 func (self *evsOpenedCopy) Write(p []byte) (int, error) {
 	n, err := self.out.Write(p)
 	switch {

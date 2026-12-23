@@ -47,16 +47,18 @@ type ThreadReviewRow struct {
 	Source    string `json:"source"`
 	AgeMillis int64  `json:"ageMillis"`
 	// How old the remote-tracking refs were that judged the work, 0 where the host's own heads did (§36.7's fresh).
-	RefsAgeMillis      int64                   `json:"refsAgeMillis,omitempty"`
-	Amber              bool                    `json:"amber"`
-	ClosedMillis       int64                   `json:"closedMillis,omitempty"`
-	RestoreUntilMillis int64                   `json:"restoreUntilMillis,omitempty"`
-	Device             string                  `json:"device,omitempty"`
-	Question           *HarnessQuestionRequest `json:"question,omitempty"`
+	RefsAgeMillis      int64  `json:"refsAgeMillis,omitempty"`
+	Amber              bool   `json:"amber"`
+	ClosedMillis       int64  `json:"closedMillis,omitempty"`
+	RestoreUntilMillis int64  `json:"restoreUntilMillis,omitempty"`
+	Device             string `json:"device,omitempty"`
+	// "Get the branch": what brings a run's branch in the person's store to a clone of their own (§43.12).
+	Fetch    string                  `json:"fetch,omitempty"`
+	Question *HarnessQuestionRequest `json:"question,omitempty"`
 }
 
-// What a terminal's row says of the work beside where it is: that it can vanish with a temporary folder, and how old the
-// remote-tracking refs were that judged it.
+// What a terminal's row says of the work beside where it is: that it can vanish with a temporary folder, how old the
+// remote-tracking refs were that judged it, and what brings its branch to the person's own clone.
 func (self *ThreadReviewRow) Marks() []string {
 	marks := []string{}
 	if self.AtRisk {
@@ -64,6 +66,9 @@ func (self *ThreadReviewRow) Marks() []string {
 	}
 	if 0 < self.RefsAgeMillis {
 		marks = append(marks, "remote refs read "+harnessThreadAge(time.Duration(self.RefsAgeMillis)*time.Millisecond)+" ago")
+	}
+	if self.Fetch != "" {
+		marks = append(marks, "get the branch: "+self.Fetch)
 	}
 	return marks
 }
@@ -109,6 +114,9 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 		t.Source.Kind == ThreadSourceRun && t.Source.RunId != nil && *t.Source.RunId != (Id{}) && t.Source.AgentId != nil && *t.Source.AgentId != (Id{}) {
 		row.SourceRunId = t.Source.RunId.String()
 		row.SourceAgentId = t.Source.AgentId.String()
+	}
+	if t.Kind == ThreadKindWork && (t.What == ThreadWhatChildBranch || t.What == ThreadWhatPullRequest) && t.State.Counted() && !t.Unverified {
+		row.Fetch = gitFetchCommand(t.Where.Repository, t.Where.Branch)
 	}
 	if holder := threadHolder(v); holder != (Id{}) {
 		row.Device = threadReviewId(holder)

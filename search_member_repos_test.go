@@ -8,6 +8,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -111,6 +112,54 @@ func TestMemberSearchListsAParkedDevicesOwnVaultAsConsentPending(t *testing.T) {
 	}
 }
 
+// A repo the device has keys of and has never read is followed and leased, with no ref a query could scan yet.
+func TestMemberSearchFollowsARepoThisDeviceHasNotRead(t *testing.T) {
+	net := newTestConfigNet(t)
+	keys, generations := gkmTestLadder(t, newGkmTestSigner("search"))
+	repoId := keys[0].RepoId()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL,
+	})
+	source, _ := newTestMemberReposOf(t, net, net.owner, testConfigId("directory repo"))
+	held, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.host.running.instance.secrets(net.networkId, gkmUpkeepSecretsNamespace).Put(gkmGenerationRecordName(repoId, 1), held); err != nil {
+		t.Fatal(err)
+	}
+	source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	source.evs.args.NetworkId = net.networkId
+	syncWorld := newTestSyncWorld(t, false)
+	source.syncer, source.policy = syncWorld.sync, newTestEngineWorld(t, nil).policy
+	refKey, err := NewEvsRefKey(keys[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	mainRefId, err := EvsRefId(refKey, EvsMainRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leased := []Id{}
+	source.lease = func(repoId Id, ref *SearchScopeRef) *memberSearchLease {
+		leased = append(leased, repoId, ref.indexId())
+		return &memberSearchLease{cancel: func() {}}
+	}
+	for range 2 {
+		repos, err := source.Repos(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		index := slices.IndexFunc(repos, func(repo *SearchScopeRepo) bool { return repo.RepoId == repoId })
+		if index < 0 || len(repos[index].Refs) != 0 {
+			t.Fatalf("the unread repo among %d repos, at %d", len(repos), index)
+		}
+	}
+	if !slices.Equal(leased, []Id{repoId, mainRefId}) || syncWorld.sync.refs[[2]Id{repoId, mainRefId}] == nil {
+		t.Fatalf("leased %v, want the main ref %s once", leased, mainRefId)
+	}
+}
+
 // The directory as the source lists it, failing the test where it lists none.
 func testMemberReposDirectory(t *testing.T, ctx context.Context, source *memberSearchSource, directoryId Id) *SearchScopeRepo {
 	t.Helper()
@@ -165,5 +214,64 @@ func TestMemberSearchReposWaitOutASyncOfTheDirectory(t *testing.T) {
 	log.syncLock.Unlock()
 	if repo := testSyncWaitAnswer(t, listed); repo == nil || repo.SearchableAge != want || !repo.valid() {
 		t.Fatalf("the directory once its sync ended: %+v", repo)
+	}
+}
+
+// A mailbox stays in its member's searches after a message lands and after its table's age: a round of its index and a
+// search that names it each read the member's mail table again first. A search of another repo reads no mail.
+func TestMemberSearchReadsTheMailTableAgain(t *testing.T) {
+	net := newTestConfigNet(t)
+	_, laptop := net.consentedMember("dana")
+	create := func(label string, kind protocol.RepoKind) Id {
+		repoId := testConfigId(label)
+		net.mustPost(laptop, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: kind})
+		return repoId
+	}
+	mailboxId, notesId := create("dana mailbox", protocol.RepoKind_REPO_KIND_MAILBOX), create("dana notes", protocol.RepoKind_REPO_KIND_GENERAL)
+	source, _ := newTestMemberReposOf(t, net, laptop, testConfigId("directory repo"))
+	month, mailbox := MailYearMonth(202611), newMailTestStore()
+	testMailAppend(t, mailbox, testMailSearchEntry(1, testMailDayMillis(month, 1), 0, ""))
+	view := NewMailView(&MailViewArgs{MailboxId: mailboxId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := NewAclEngine(laptop.sidecarId, nil, nil, nil)
+	if err := engine.Install(acl, nil); err != nil {
+		t.Fatal(err)
+	}
+	source.host.running.mail.Store(&MailClient{
+		networkId: net.networkId, sidecarId: laptop.sidecarId, clock: source.host.running.clock, settings: DefaultMailSettings(),
+		views: map[Id]*MailView{mailboxId: view}, binding: &MailBinding{Evs: source.evs, Engine: engine},
+	})
+	join := source.mailJoin()
+	if join == nil {
+		t.Fatal("the member's mail has no search table")
+	}
+	index := &memberIndexSource{member: source, store: newIndexEvsStore(&EvsRepo{repoId: mailboxId}, nil, false), kind: protocol.RepoKind_REPO_KIND_MAILBOX}
+	if index.readable() {
+		t.Fatal("a mailbox no table names was read")
+	}
+	if err := source.syncMail(t.Context(), notesId); err != nil || join.fresh() {
+		t.Fatalf("a round of another repo read the mail table: %v", err)
+	}
+	if err := source.syncMail(t.Context(), mailboxId); err != nil || source.heldMail(mailboxId) == nil || !index.readable() {
+		t.Fatalf("the mailbox's round did not read the mail table: %v", err)
+	}
+	// a message lands: what the round answers must not refuse it
+	join.Invalidate()
+	if source.heldMail(mailboxId) != nil || !index.readable() {
+		t.Fatal("a landed message ended the round of its mailbox's index")
+	}
+
+	search := &SearchEngine{args: SearchEngineArgs{Scope: source}, clock: source.host.running.clock}
+	ctx := withSearchSyncWait(t.Context(), search.clock, DefaultSidecarSettings().Search.RecordSyncWaitTimeout)
+	search.refreshMail(ctx, []Id{notesId})
+	if join.fresh() {
+		t.Fatal("a search of another repo read the mail table")
+	}
+	search.refreshMail(ctx, []Id{notesId, mailboxId})
+	if source.heldMail(mailboxId) == nil {
+		t.Fatal("a search that names the mailbox did not wait for its table")
 	}
 }

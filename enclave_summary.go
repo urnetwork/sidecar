@@ -57,6 +57,22 @@ type EnclaveSummary struct {
 	Disclosure  string `json:"disclosure,omitempty"`
 }
 
+// Who holds the enclave's machine, as its card says beside the label (§4.3.1): Cathedral, the cloud a person's own
+// machine runs in, or an anonymous holder; empty without a label.
+func enclaveHolderBadge(file *EnclaveSettingsFile) string {
+	switch {
+	case file.Provider == EnclaveProviderCathedral:
+		return EnclaveCathedralBadge
+	case file.Label == "":
+		return ""
+	case file.Provider == EnclaveProviderGcp:
+		return "Google Cloud"
+	case file.Provider == EnclaveProviderAws:
+		return "AWS"
+	}
+	return "anonymous holder"
+}
+
 // The saved cards for this member only. A nonempty name must resolve uniquely.
 // The policy's one-line disclosure stays available without a live provider.
 func (self *Sidecar) EnclaveSummaries(ctx context.Context, name string, locale string) ([]*EnclaveSummary, error) {
@@ -93,10 +109,9 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 			Label: file.Label, Egress: file.Egress, Keeper: file.Keeper, State: "unavailable",
 		}
 		if file.Provider == EnclaveProviderCathedral {
-			card.Label, card.Badge = "", EnclaveCathedralBadge
-		} else if file.Label != "" {
-			card.Badge = "anonymous holder"
+			card.Label = ""
 		}
+		card.Badge = enclaveHolderBadge(file)
 		if len(file.Incarnations) > 0 {
 			last := file.Incarnations[len(file.Incarnations)-1]
 			card.Incarnation = last.Incarnation
@@ -130,7 +145,7 @@ func (self *EnclaveSettingsStore) summaries(ctx context.Context, name string, lo
 		if inspector == nil || card.Incarnation == 0 {
 			continue
 		}
-		observation, err := inspector.InspectEnclave(ctx, card.EnclaveId, card.Incarnation)
+		observation, err := enclaveInspect(ctx, inspector, card.EnclaveId, card.Incarnation)
 		if errors.Is(err, ErrEnclaveSettingsUnavailable) {
 			continue
 		}

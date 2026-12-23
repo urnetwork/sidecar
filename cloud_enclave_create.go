@@ -12,19 +12,22 @@
 //	           (Verify), any refusal deleting the VM alone, its data disk kept (D-ENC-19); the evidence
 //	           is checked against the very fields the person approved for the stack
 //	admit      the verified sidecar admitted with bit 4, beside bit 3 for an agents' enclave (Admit); once the newest
-//	           verified state admits it, the settings sealed to its P go over the overlay (SealSettings, SendSettings);
+//	           verified state admits it, the settings sealed to its P go over the overlay (SealSettings, SendSettings),
+//	           an agents' enclave's written to the member's vault before them (cloud_enclave_settings.go);
 //	           create answers pending "admission" while the admission waits for the log or for an Owner's or Admin's
 //	           cosign
 //	designate  the indexer enclave designated at network scope for the record's services, with store where the person
-//	           chose it (DesignateIndexer); an agents' enclave is designated nothing
+//	           chose it (DesignateIndexer); an agents' enclave is designated nothing, and marked running in the
+//	           member's settings
 //
 // The verified pass, whether the admission was filed and the sealed settings live in the wizard's memory alone, by
 // stack: a create that waited for its admission goes on from them on this device, and a retry sends the same sealed
 // bytes, the only ones the incarnation takes. A create interrupted after its evidence, on a wizard built again, does not
 // resume from the record: the verifier spends each nonce once, so that evidence cannot pass again, and the owner chose a
 // retry from the start (QD-1669). Create then refuses CLOUD_EVIDENCE before anything is admitted, and the person deletes
-// the stack and creates again. The automatic restart (the VM deleted alone, a new nonce, the next incarnation on the same
-// data disk) is not built.
+// the stack and creates again. A later start of the VM is a restart, the next incarnation on the same VM and data disk
+// (cloud_enclave_restart.go), and a newer image comes to it on another VM, which takes the data disk over
+// (cloud_enclave_update.go).
 //
 // Creating an enclave requires both a verifier and a signed decision before the first invite.
 
@@ -105,43 +108,82 @@ func cloudEnclaveSettingsRole(kind string) string {
 	return "agents"
 }
 
+// Refuses, before anything is made or started again, an enclave on a Google Cloud SEV-SNP machine that the policy pins an
+// image for on a device with no release source. What the policy pins nothing for is NewBootstrap's and the evidence's to refuse.
+func (self *CloudEnclaveProvider) checkMachine(cloud string, machineType string) error {
+	if self.settings.Release != nil || cloud != EnclaveProviderGcp || CloudEnclaveMachine(cloud, machineType) != "sev-snp" {
+		return nil
+	}
+	policy, err := self.args.Policy()
+	if err != nil {
+		return nil
+	}
+	rules, err := NewEnclaveProviderRules(policy, cloud, self.clock.Now())
+	if err != nil || !slices.ContainsFunc(rules.Images, func(image *EnclaveImage) bool { return slices.Contains(image.Cpus, ComputePolicyCpuSnp) }) {
+		return nil
+	}
+	return cloudReleaseSourceRefusal()
+}
+
 // The invite step's enclave part: the enclave's id, B and nonce made into record, once.
 func (self *cloudCreateRun) makeEnclaveBootstrap(record *CloudStackRecord) error {
 	if !cloudEnclaveKind(record.Kind) || self.wizard.args.Enclaves == nil || record.EnclaveId != nil {
 		return nil
 	}
+	if err := self.wizard.args.Enclaves.checkMachine(record.Cloud, record.MachineType); err != nil {
+		return err
+	}
 	enclaveId := NewEnclaveId()
 	bootstrap, nonce, err := self.wizard.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
 		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: enclaveId,
 	})
+	if err != nil {
+		return cloudBootstrapRefusal(err)
+	}
+	record.EnclaveId, record.Bootstrap, record.Nonce = &enclaveId, bootstrap, nonce
+	return nil
+}
+
+// NewBootstrap's error as the wizard's refusal.
+func cloudBootstrapRefusal(err error) error {
 	switch {
+	case errors.Is(err, ErrComputePolicyNotCurrent):
+		return cloudRefusal(CloudCodeEvidence, "this device holds no current policy, which an enclave's evidence is checked by")
+	case errors.Is(err, ErrCloudEnclaveImage):
+		return cloudRefusal(CloudCodeEvidence, "the verified policy no longer pins the image on this enclave's VM, so it does not start again")
 	case errors.Is(err, ErrCloudEnclaveEvidence):
 		return cloudRefusal(CloudCodeEvidence, "the verified policy pins no enclave image for this cloud")
 	case errors.Is(err, ErrCloudEnclaveInvalid):
 		return cloudRefusal(CloudCodeNotOffered, "no enclave is made on this cloud")
-	case err != nil:
-		return err
 	}
-	record.EnclaveId, record.Bootstrap, record.Nonce = &enclaveId, bootstrap, nonce
-	return nil
+	return err
 }
 
 // A stack's VM as the provider reads and deletes it, through the stack's adapter.
 type cloudEnclaveStackVm struct {
 	adapter      CloudAdapter
 	deleter      CloudVmDeleter
-	stack        *CloudStackResources
+	record       *CloudStackRecord
 	maxByteCount int64
 }
 
-// See CloudEnclaveVm.
+// See CloudEnclaveVm. A VM that booted again, for a restart or for an invite that replaced a lapsed one, answers what its
+// last boot wrote: the evidence of a boot that never enrolled is no part of this one's.
 func (self *cloudEnclaveStackVm) ReadConsole(ctx context.Context) ([]byte, error) {
-	return self.adapter.ReadConsole(ctx, self.stack, self.maxByteCount)
+	output, err := self.adapter.ReadConsole(ctx, self.record.Resources, self.maxByteCount)
+	if err != nil {
+		return nil, err
+	}
+	output = cloudRecordConsole(self.record, output)
+	if (self.record.Prior != nil && !self.record.updating()) || 1 < self.record.InviteCount {
+		output = lastCloudEnclaveEvidence(output)
+	}
+	return output, nil
 }
 
 // See CloudEnclaveVm.
 func (self *cloudEnclaveStackVm) DeleteVm(ctx context.Context) error {
-	return self.deleter.DeleteVm(ctx, self.stack)
+	return self.deleter.DeleteVm(ctx, self.record.Resources)
 }
 
 // The evidence step of an enclave kind (the file's comment).
@@ -159,18 +201,19 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 	if !ok {
 		return cloudRefusal(CloudCodeNotOffered, "the cloud's adapter cannot delete an enclave's VM alone")
 	}
-	vm := &cloudEnclaveStackVm{adapter: self.adapter, deleter: deleter, stack: record.Resources, maxByteCount: wizard.settings.ConsoleReadMaxByteCount}
+	vm := &cloudEnclaveStackVm{adapter: self.adapter, deleter: deleter, record: record, maxByteCount: wizard.settings.ConsoleReadMaxByteCount}
 	stored, err := ParseStoredCanonicalAction(record.EnclaveAction)
 	if err != nil {
 		return err
 	}
 	verified, err := wizard.args.Enclaves.Verify(ctx, &CloudEnclaveVerifyArgs{
-		Approved:  stored.Action.GetEnclave(),
-		Region:    record.Resources.Region,
-		Bootstrap: record.Bootstrap,
-		Nonce:     record.Nonce,
-		Enrolled:  CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
-		Vm:        vm,
+		Approved:    stored.Action.GetEnclave(),
+		Region:      record.Resources.Region,
+		MachineType: record.MachineType,
+		Bootstrap:   record.Bootstrap,
+		Nonce:       record.Nonce,
+		Enrolled:    CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
+		Vm:          vm,
 	})
 	switch {
 	case errors.Is(err, ErrCloudEnclaveVmStands):
@@ -192,6 +235,12 @@ func (self *CloudWizard) verifiedEnclaveRun(record *CloudStackRecord) (*cloudEnc
 	run := self.enclaveRun(record.StackId)
 	if run == nil || run.verified == nil || record.SidecarId == nil || run.verified.SidecarId != *record.SidecarId ||
 		!bytes.Equal(run.nonce, record.Nonce) {
+		if record.updating() {
+			return nil, cloudRefusal(CloudCodeEvidence, "the enclave's update was interrupted after its evidence: update it again (QD-1669)")
+		}
+		if record.Prior != nil {
+			return nil, cloudRefusal(CloudCodeEvidence, "the enclave's restart was interrupted after its evidence: restart it again (QD-1669)")
+		}
 		return nil, cloudRefusal(CloudCodeEvidence, "the enclave's provisioning was interrupted after its evidence: delete the stack and create it again (QD-1669)")
 	}
 	return run, nil
@@ -230,8 +279,14 @@ func (self *cloudCreateRun) enclaveAdmit(ctx context.Context, record *CloudStack
 			return "admission", nil
 		}
 	}
+	if record.updating() {
+		// the guest mounts its disk once, when it takes its settings
+		if err := self.takeDataDisk(ctx, record); err != nil {
+			return "", err
+		}
+	}
 	if run.sealed == nil {
-		settings, err := cloudEnclaveSettings(record, provider)
+		settings, err := self.enclaveSettings(ctx, record, run.verified)
 		if err != nil {
 			return "", err
 		}
@@ -246,21 +301,33 @@ func (self *cloudCreateRun) enclaveAdmit(ctx context.Context, record *CloudStack
 	return "", provider.SendSettings(ctx, run.sealed, call)
 }
 
-// The enclave's settings as its sealed bundle carries them: enclaves/<id>.json's object for the stack's enclave, its
-// shape, role and cloud as provider, with no incarnation's provisioning state. The indexer enclave reads no vault, so
-// this is its only copy (enclave_store.go); an agents' enclave's sponsor's harness config is not sealed beside it yet.
-func cloudEnclaveSettings(record *CloudStackRecord, provider *CloudEnclaveProvider) ([]byte, error) {
-	return MarshalEnclaveSettingsFile(&EnclaveSettingsFile{
-		Version: enclaveSettingsVersion, EnclaveId: *record.EnclaveId, Shape: record.Shape, Role: cloudEnclaveSettingsRole(record.Kind),
-		Provider: record.Cloud,
-	}, provider.args.Admitter.settings)
+// The designate step of an enclave kind: the indexer enclave at network scope for the record's services, with store
+// where the person chose it; an agents' enclave marked running in its member's settings, which is what offers it as one
+// of the member's harnesses. A designation names the enclave, not the incarnation, so a restart signs none where it
+// stands; and the incarnation the restart replaced is done with, with its VM after an image update.
+func (self *cloudCreateRun) enclaveDesignate(ctx context.Context, record *CloudStackRecord) error {
+	if err := self.designateEnclave(ctx, record); err != nil {
+		return err
+	}
+	if record.updating() {
+		if err := self.endPriorVm(ctx, record); err != nil {
+			return err
+		}
+	}
+	record.Prior = nil
+	return nil
 }
 
-// The designate step of an enclave kind: the indexer enclave at network scope for the record's services, with store
-// where the person chose it; an agents' enclave nothing.
-func (self *cloudCreateRun) enclaveDesignate(ctx context.Context, record *CloudStackRecord) error {
+// The designation itself (enclaveDesignate).
+func (self *cloudCreateRun) designateEnclave(ctx context.Context, record *CloudStackRecord) error {
 	if record.Kind != CloudKindIndexerEnclave {
-		return nil
+		return self.enclaveRunning(ctx, record)
+	}
+	if record.Prior != nil {
+		designated, err := self.wizard.args.Enclaves.Designated(*record.EnclaveId)
+		if err != nil || designated {
+			return err
+		}
 	}
 	services := []protocol.IndexerService{}
 	for _, name := range record.Services {

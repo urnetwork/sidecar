@@ -100,6 +100,10 @@ type EvsRoute struct {
 	// then takes a marked request only through the exception and refuses it 403 SCOPE otherwise, as the guard would
 	// have. Every other route honors its rights only whole.
 	ReseedException bool
+	// The route also takes the write right of the agents' enclave whose RepoCreate made the repo, an agent repo
+	// (DESIGN-COMPUTE §16.6): PUT and activate alone, which finish that creation. The enclave administers nothing, so
+	// the request passes holding write and read, and the route takes such a request only for a new repo that is keying.
+	EnclaveCreator bool
 	// Answers the request through its methods. Runs on the request's goroutine.
 	Serve func(request *EvsRequest)
 }
@@ -132,11 +136,13 @@ type EvsEngineDeps struct {
 	Drops DropSink
 	// The holds a slot takeover reads (DESIGN-DETAILS 14.2.4): nil reads hold/ through a HoldCache of the engine's own.
 	Holds *HoldCache
-	// Whether a token's sidecar is an Owner's device whose Owner consented to a store export (§11.12's store row):
-	// GET /evs/v1/store/objects and /evs/v1/store/object/<key> on a local store. The Owner and consent rows are the
-	// config log's (acl_consent.go, which cacl-m14-01 holds), so a holder supplies this once they land; nil refuses
-	// both routes 403 SCOPE, failing closed (store_objects.go).
+	// Whether a token's sidecar is an Owner's consented device (§11.12's store row): GET /evs/v1/store/objects and
+	// /evs/v1/store/object/<key> on a local store, which NewLocalEvs reads from the store's own log
+	// (NewStoreReader). nil refuses both routes 403 SCOPE, failing closed (store_objects.go).
 	StoreReader func(principal *sidecar.Principal) EvsAuthAnswer
+	// Takes the store's one snapshot for the device exporting it (store_snapshot.go), the holder's
+	// sidecar.StorageHostHoldExport. nil keeps none, and a request that names one is refused.
+	StoreHold func(ctx context.Context) (StoreSnapshotHold, error)
 	// Told each request's transfer counts by part once it ends (transfer_meter.go): a test harness's recorder of evs's
 	// transfer counts (TIER-21). nil records nothing.
 	TransferRecorder TransferMeterRecorder
@@ -154,6 +160,8 @@ type EvsEngine struct {
 	clock      sidecar.Clock
 	log        sidecar.Logger
 	serviceLog EvsServiceLog
+	// the one snapshot a held store keeps for the device exporting it (store_snapshot.go)
+	storeSnapshots evsStoreSnapshots
 	// the host's Blobs, its metadata writes held to the budget
 	blobs      sidecar.BlobStore
 	budget     sidecar.WriteBudget
@@ -487,6 +495,7 @@ requests:
 func (self *EvsEngine) Close() {
 	self.drainingOnce.Do(func() { close(self.draining) })
 	self.cancel()
+	self.storeSnapshots.close()
 }
 
 // Whether Drain or Close has begun.
@@ -526,7 +535,11 @@ func (self *EvsEngine) guard(route *EvsRoute) http.HandlerFunc {
 				request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 				return
 			}
-			if !request.authorizeRepo(repoId, route.Rights, route.ReseedException) {
+			if route.EnclaveCreator && request.presentsWriteAlone(repoId) {
+				if !request.authorizeEnclaveCreator(repoId) {
+					return
+				}
+			} else if !request.authorizeRepo(repoId, route.Rights, route.ReseedException) {
 				return
 			}
 			if !route.Write && !request.checkRead() {
@@ -744,6 +757,33 @@ func (self *EvsRequest) authorizeRepo(repoId sidecar.Id, rights sidecar.AclEvsRi
 	self.Rights = honored
 	self.reseedAdmitted = reseedAdmitted
 	return true
+}
+
+// Whether the token's strongest right on repoId is write, as an enclave's is on every repo it uses.
+func (self *EvsRequest) presentsWriteAlone(repoId sidecar.Id) bool {
+	return strongestRight(TokenRepoRights(self.Principal, repoId)) == sidecar.AclEvsWrite
+}
+
+// Guard step 5 on a route that takes an agent repo's enclave creator (EvsRoute.EnclaveCreator): the state must honor
+// the token's write there and name the token's own sidecar as the enclave whose RepoCreate made the repo. Every other
+// writer is refused as before, 403 SCOPE; a state that does not hold the RepoCreate yet answers 409
+// STATEMENT_MISSING, which the client waits out. false once it has answered the refusal.
+func (self *EvsRequest) authorizeEnclaveCreator(repoId sidecar.Id) bool {
+	facts, answer := self.engine.deps.AuthState.Repo(self.Principal, repoId)
+	switch answer {
+	case EvsAuthAllowed:
+	case EvsAuthDenied:
+		self.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_STATEMENT_MISSING)
+		return false
+	default:
+		self.Unavailable(nil)
+		return false
+	}
+	if facts.Kind != protocol.RepoKind_REPO_KIND_AGENT || facts.EnclaveCreatorId == (sidecar.Id{}) || facts.EnclaveCreatorId != self.SidecarId {
+		self.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
+		return false
+	}
+	return self.authorizeRepo(repoId, sidecar.AclEvsWrite, false)
 }
 
 // For a stronger right than the guard honored, as a closure upload's admin (§11.20): the token must hold it and

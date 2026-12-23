@@ -155,6 +155,10 @@ type CaseLedgerState struct {
 	// What each account held before the case, and holds now.
 	OpeningAmounts map[string]int64
 	Amounts        map[string]int64
+	// What a cause drew, by cause, as another part of the product than the ledger's writer counted it where it passed: a
+	// meter that counts twice, or that loses what a service held as it stopped, moves its line and its balance alike, and
+	// only this tells.
+	CauseDraws map[string]int64
 }
 
 type CaseLedgerRead func(ctx context.Context) (*CaseLedgerState, error)
@@ -180,6 +184,8 @@ type CaseLedger struct {
 	read      CaseLedgerRead
 	// what each cause must have moved, by cause: an amount of zero is a cause that moved nothing
 	causeWants map[string]*caseLedgerWant
+	// the causes the case said two different things of
+	contradictions []string
 }
 
 // cause moved amount on account, once: a credit, or a debit when negative.
@@ -224,8 +230,12 @@ func (self *CaseLedger) wantAmount(call string, cause string, want *caseLedgerWa
 	err := func() error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.causeWants[cause] != nil {
-			return &CaseUnscriptedError{Piece: self.name + " ledger", Call: call, Why: "the case already says what this cause moves"}
+		if before := self.causeWants[cause]; before != nil {
+			if *before == *want {
+				return nil
+			}
+			self.contradictions = append(self.contradictions, cause)
+			return &CaseUnscriptedError{Piece: self.name + " ledger", Call: call, Why: "the case already says otherwise of what this cause moves"}
 		}
 		self.causeWants[cause] = want
 		return nil
@@ -299,11 +309,14 @@ func (self *CaseLedger) reconcile(ctx context.Context, reading *CaseReading) err
 	if err != nil {
 		return err
 	}
-	causeWants := func() map[string]*caseLedgerWant {
+	causeWants, contradictions := func() (map[string]*caseLedgerWant, []string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return maps.Clone(self.causeWants)
+		return maps.Clone(self.causeWants), slices.Clone(self.contradictions)
 	}()
+	for _, cause := range contradictions {
+		reading.Findf("the case says two different things of %s on the %s ledger", cause, self.name)
+	}
 	reading.Looked(self.name+" causes", len(causeWants))
 	reading.Looked(self.name+" accounts", len(state.Amounts))
 	reading.Note(self.name+" lines", fmt.Sprint(len(state.Lines)))
@@ -353,6 +366,17 @@ func (self *CaseLedger) reconcile(ctx context.Context, reading *CaseReading) err
 			if line.Account != want.account || !held {
 				reading.Findf("%s moved %d %s on %s, %s%d on %s", cause, line.Amount, self.unit, line.Account, amount, want.amount, want.account)
 			}
+		}
+	}
+	for _, cause := range slices.Sorted(maps.Keys(state.CauseDraws)) {
+		drawn := int64(0)
+		for _, line := range causeLines[cause] {
+			drawn -= line.Amount
+		}
+		passed := state.CauseDraws[cause]
+		reading.Note(cause+" drew and passed", fmt.Sprintf("%d and %d %s", drawn, passed, self.unit))
+		if drawn != passed {
+			reading.Findf("%s drew %d %s on the %s ledger, and %d were counted for it where they passed", cause, drawn, self.unit, self.name, passed)
 		}
 	}
 	for _, cause := range slices.Sorted(maps.Keys(causeLines)) {
@@ -526,9 +550,11 @@ type CaseScreens struct {
 
 	stateLock sync.Mutex
 	devices   []string
-	showns    []*caseShown
-	sayings   []*caseSaying
-	readers   map[string]map[string]func(ctx context.Context) (string, error)
+	// the devices the case admitted, whether or not it says what they show
+	admitted []string
+	showns   []*caseShown
+	sayings  []*caseSaying
+	readers  map[string]map[string]func(ctx context.Context) (string, error)
 }
 
 func newCaseScreens(log *CaseLog) *CaseScreens {
@@ -546,6 +572,16 @@ func (self *CaseScreens) Device(device string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.addDeviceWithLock(device)
+}
+
+// A device the case admitted to one of its networks. The receipt names each that never has to say what happened: a
+// builder nobody looks at, or a screen the case forgot.
+func (self *CaseScreens) Admitted(device string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !slices.Contains(self.admitted, device) {
+		self.admitted = append(self.admitted, device)
+	}
 }
 
 // What device showed as the case ran: a CLI's output, a file as the app opened it, a view's rows. The privacy check
@@ -595,18 +631,23 @@ func (self *CaseScreens) showedText(text string) bool {
 }
 
 func (self *CaseScreens) read(ctx context.Context) (*CaseReading, error) {
-	devices, showns, sayings, readers := func() ([]string, []*caseShown, []*caseSaying, map[string]map[string]func(ctx context.Context) (string, error)) {
+	devices, admitted, showns, sayings, readers := func() ([]string, []string, []*caseShown, []*caseSaying, map[string]map[string]func(ctx context.Context) (string, error)) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		copied := map[string]map[string]func(ctx context.Context) (string, error){}
 		for device, whatReads := range self.readers {
 			copied[device] = maps.Clone(whatReads)
 		}
-		return slices.Clone(self.devices), slices.Clone(self.showns), slices.Clone(self.sayings), copied
+		return slices.Clone(self.devices), slices.Clone(self.admitted), slices.Clone(self.showns), slices.Clone(self.sayings), copied
 	}()
 	reading := NewCaseReading()
 	reading.Looked("devices", len(devices))
 	reading.Looked("sayings", len(sayings))
+	unasked := slices.DeleteFunc(admitted, func(device string) bool { return slices.Contains(devices, device) })
+	if 0 < len(unasked) {
+		slices.Sort(unasked)
+		reading.Note("admitted and never asked what they show", strings.Join(unasked, ", "))
+	}
 	texts := map[string][]string{}
 	for _, shown := range showns {
 		key := shown.device + "\x00" + shown.what

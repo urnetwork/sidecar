@@ -19,9 +19,9 @@
 // back typed. The list, provision, stop, start and delete routes take or answer bodies no format defines yet, so this
 // client does not speak them (ENC-M14-05 and ENC-M14-08 define them).
 //
-// The catalog's shapes. ENC's section of GET compute/v1/catalog is the broker's catalog builder's (ENC-M14-04), and no
-// build reads it yet, its format unbuilt, so a Sidecar's shape source offers none and every create answers
-// ErrEnclaveNoProvider: what §11.3 says a device answers until a Bittensor provider passes its gate.
+// The catalog's shapes. This client alone offers none, so its own create answers ErrEnclaveNoProvider: what §11.3 says a
+// device answers until a provider passes its gate. The host's provisioning source (EnclaveClientSettings.Provision)
+// reads ENC's section of GET compute/v1/catalog (enclave_catalog.go) and gives the provisioner's client its shapes.
 //
 // A refusal is taken only in the shape the broker writes it (computeservice/engine_refusal.go): one Content-Type,
 // application/json; an object of code, reason and retry_after_ms alone; a code the route answers with, at the status
@@ -158,8 +158,7 @@ type EnclaveShapeSource interface {
 	EnclaveShapes(ctx context.Context) ([]*EnclaveShape, error)
 }
 
-// The catalog's ENC section as this build reads it: not at all, its format being ENC-M14-04's, so no shape is
-// offered (the file header).
+// The shapes of a client with no provisioning source: none (the file header).
 type enclaveCatalogShapes struct{}
 
 // See EnclaveShapeSource.
@@ -169,10 +168,15 @@ func (self enclaveCatalogShapes) EnclaveShapes(ctx context.Context) ([]*EnclaveS
 
 // The client's settings (QD-702).
 type EnclaveClientSettings struct {
-	// An explicitly provisioned native host may bind verified provider,
-	// approval, overlay and lifecycle services at first use. The factory
-	// must not call the launcher. Default builds have no approved source.
+	// A native host may bind verified provider, approval, overlay and
+	// lifecycle services at first use: `ur daemon` and the sdk give
+	// EnclaveBrokerProvision (enclave_broker_source.go). The factory must
+	// not call the launcher. Nil, the default, offers no provider.
 	Provision func(*Sidecar) (EnclaveProvisionSource, *EnclaveLifecycle, error) `json:"-"`
+	// What has the signed-in Owner or Admin make the key of the network's indexer enclave, which
+	// EnclaveBrokerProvision's source needs for one: an EnclaveKeyRelay to the process they signed in to. It is asked
+	// for POST /network/auth-keys with that enclave's two tags alone. Nil, the default, launches agents' enclaves alone.
+	IndexerKeys EnclaveAdminCommandRunner `json:"-"`
 	// The largest evidence answer read, in bytes: 4 MiB, room for the evidence, its event log and certificate table at
 	// the formats' 1 MiB each, and the keys. GPU shapes (M15) raise it.
 	EvidenceAnswerMaxByteCount int
@@ -272,7 +276,7 @@ func (self *EnclaveClient) Get(ctx context.Context, enclaveId Id) (*protocol.Enc
 }
 
 // Step 5's answer of enclaveId's newest incarnation to nonce, the device's own (EnclaveVerifier.Nonce), as the broker
-// relays it: read for its form alone, verified by nothing here.
+// relays it: read for its form alone, verified by nothing here. ErrEnclaveEvidencePending while the broker has none.
 func (self *EnclaveClient) Evidence(ctx context.Context, enclaveId Id, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 	if _, err := self.computeClient(); err != nil {
 		return nil, err
@@ -284,6 +288,9 @@ func (self *EnclaveClient) Evidence(ctx context.Context, enclaveId Id, nonce []b
 	body, err := self.send(ctx, enclaveEvidenceRoute, http.MethodGet, enclaveViewPath+EvsKeyId(enclaveId)+enclaveEvidenceTail, query, "", nil, self.settings.EvidenceAnswerMaxByteCount)
 	if err != nil {
 		return nil, err
+	}
+	if len(body) == 0 {
+		return nil, ErrEnclaveEvidencePending
 	}
 	answer := &protocol.EnclaveEvidenceAnswer{}
 	if err := proto.Unmarshal(body, answer); err != nil || !enclaveNoUnknownFields(answer) {

@@ -43,8 +43,9 @@ type StoredDirectoryRequest struct {
 
 // The approval, parsed from its bytes as stored, for the approver who renders it and the requester who spends its
 // decision: ParseStoredApprovalRequest's rules, a CanonicalAction version this build's approvers know among them, and
-// kind access_request (16.11's endorse row). A reader that only lists the request never needs this, so an action
-// version it does not know refuses the approval, never the request.
+// the action an approver decides here: for a worker the grant itself, a bridge_forward's (DirectoryRequest.approval;
+// §8.8), and for either reach the access_request (16.11's endorse row). A reader that only lists the request never
+// needs this, so an action version it does not know refuses the approval, never the request.
 func (self *StoredDirectoryRequest) Approval() (*StoredApprovalRequest, error) {
 	if len(self.ApprovalBytes) == 0 {
 		return nil, directoryRefusal("a request with no approval")
@@ -53,10 +54,15 @@ func (self *StoredDirectoryRequest) Approval() (*StoredApprovalRequest, error) {
 	if err != nil {
 		return nil, err
 	}
-	if protocol.SidecarActionKind(approval.Action.Action.GetKind()) != protocol.SidecarActionKind_SIDECAR_ACTION_KIND_ACCESS_REQUEST {
-		return nil, directoryRefusal("an approval of action kind %d", approval.Action.Action.GetKind())
+	switch SidecarActionKind(approval.Action.Action.GetKind()) {
+	case SidecarActionAccessRequest:
+		return approval, nil
+	case SidecarActionForward:
+		if targetKind, err := DirectoryRequestTargetKind(self.Request.GetTarget()); err == nil && targetKind == DirectoryTargetKindWorker {
+			return approval, nil
+		}
 	}
-	return approval, nil
+	return nil, directoryRefusal("an approval of action kind %d", approval.Action.Action.GetKind())
 }
 
 // A decision entry's body as stored.

@@ -100,7 +100,7 @@ func runUrStorageImport(ctx context.Context, cli *urCli, network string, dir str
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Check the export in %s and restore it through the migration wizard? The export itself is never changed or deleted.", absolute))
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Check the export in %s and bring its store back to this device? The export itself is never changed or deleted.", absolute))
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func runUrStorageImport(ctx context.Context, cli *urCli, network string, dir str
 		return nil
 	}
 	reply := &sidecar.DaemonStorageImportReply{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageImport, &sidecar.DaemonStorageFolderParams{Network: network, Dir: absolute}, true, reply); err != nil {
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageImport, &sidecar.DaemonStorageImportParams{Network: network, Dir: absolute}, true, reply); err != nil {
 		return err
 	}
 	if check := reply.Import; check != nil {
@@ -123,7 +123,44 @@ func runUrStorageImport(ctx context.Context, cli *urCli, network string, dir str
 	if reply.Refusal != nil {
 		return urStorageRefusalError(reply.Refusal)
 	}
+	if text := urStorageRestoredText(reply.Restored); text != "" {
+		cli.printf("the export's store is on this device now: %s\n", text)
+	}
 	return nil
+}
+
+// ur storage import --give-up: the person's yes on /dev/tty, then the copy an earlier import made is deleted.
+func runUrStorageGiveUp(ctx context.Context, cli *urCli, network string) error {
+	confirmed, err := confirmOnTty(cli, "Delete the store the import brought back to this device? The export it came from stays as it is.")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	reply := &sidecar.DaemonStorageImportReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodStorageImport, &sidecar.DaemonStorageImportParams{Network: network, GiveUp: true}, true, reply); err != nil {
+		return err
+	}
+	if reply.Refusal != nil {
+		return urStorageRefusalError(reply.Refusal)
+	}
+	cli.printf("the imported store is deleted; its export is unchanged\n")
+	return nil
+}
+
+// What the store an import brought back waits for, in the person's words; "" for nothing.
+func urStorageRestoredText(restored string) string {
+	switch restored {
+	case sidecar.StorageRestoredUnfinished:
+		return "its import stopped part way: run ur storage import with the same folder again to go on"
+	case sidecar.StorageRestoredWords:
+		return "run ur login --recover and type your 12 words to open it"
+	case sidecar.StorageRestoredWindow:
+		return "the 12 words were given, and it opens once the 72-hour window has passed; then run ur login --recover again"
+	}
+	return ""
 }
 
 // dir as an absolute directory, read against ur's own working directory, since the daemon has another.
@@ -708,6 +745,8 @@ func urStorageClashLines(migration *sidecar.DaemonStorageMigration, clash *sidec
 		lines = append(lines, fmt.Sprintf("%s: %s needs a device that may move it.", heading, urStorageClashName(clash)))
 	case sidecar.SidecarMigrationClashMismatch:
 		lines = append(lines, fmt.Sprintf("%s: %s did not check out at %s, so %s keeps it untouched.", heading, urStorageClashName(clash), destination, source))
+	case sidecar.SidecarMigrationClashRefused:
+		lines = append(lines, fmt.Sprintf("%s: %s did not take %s, so %s keeps it untouched.", heading, destination, urStorageClashName(clash), source))
 	case sidecar.SidecarMigrationClashNoRoom:
 		lines = append(lines, fmt.Sprintf("%s: %s does not fit at %s.", heading, urStorageClashName(clash), destination))
 	default:

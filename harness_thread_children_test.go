@@ -102,7 +102,20 @@ func TestHarnessChildThreadsWaitForTheRoot(t *testing.T) {
 			}
 			close(release)
 		}
-		events := log.until(t, HarnessEventAgentSettled)
+		// the lead's listener hears its child too, whose end lists what it left to the lead
+		last := child.Id().String()
+		if variant.busy {
+			last = lead.Id().String()
+		}
+		events := []*HarnessEvent{}
+		for settled := false; !settled; {
+			for _, event := range log.until(t, HarnessEventAgentSettled) {
+				if event.Agent == last {
+					events = append(events, event)
+					settled = event.Type == HarnessEventAgentSettled
+				}
+			}
+		}
 		if err := lead.WaitForIdle(ctx); err != nil {
 			t.Fatal(err)
 		}

@@ -625,9 +625,10 @@ func harnessMarkedNodeHeld(journaled *SessionJournaled) bool {
 }
 
 // Retains the render only when its entire path is the run's own, by its writer in one vault, below the nodes a
-// continuation took from the same vault (§24.7), and each node's recorded item is its live item whole, so the request
+// continuation took from the same vault (§24.7), and each node's recorded item is its live item, so the request
 // sent (live, one node per path node) is the one the recorded context's request_sha256 names with each part by its
-// reference (§24.5, §24.6). A redacted or stubbed node, or mail by reference, differs from its live item by what the
+// reference (§24.5, §24.6). A part omitted past a storage cap counts where its hash and size are those of the text sent,
+// and the context says that it is not exact (§24.10). A redacted or stubbed node, or mail by reference, differs from its live item by what the
 // record keeps out, and the context that names it says that it is not exact. A node is the writer's either as this
 // native journal sealed it, or, in a reopened run (§24.7's resume), as the writer's own observed entry read back
 // verified from the same vault; the input is always one this journal sealed. A continued run's nodes may be any
@@ -687,7 +688,7 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 		}
 		// a same_as node holds its item's references without its parts, so it fails here and the call is a gap
 		item, err := CanonicalJson(liveItem)
-		if err != nil || !sessionItemWhole(item, held.journaled.Item, held.journaled.Parts) {
+		if err != nil || !sessionItemMatches(item, held.journaled.Item, held.journaled.Parts) {
 			return
 		}
 	}
@@ -722,20 +723,24 @@ func (self *harnessTurnReceipt) writes(entry *HarnessPiEntry) bool {
 
 // Accepts only the original signed append of the answer extending the submitted logical request's input: the request
 // dispatched is the one rendered, and the output is recorded whole, a large part kept in blobs (never omitted) and
-// checked against the item as the Harness wrote it.
+// checked against the item as the Harness wrote it, but where the record keeps a value of it out as a marker.
 func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store *SessionJournal, node *HarnessJournalNode, sessionNode *SessionNode, output *SessionJournaled) {
 	if self.journal != journal || self.store == nil || self.store != store || self.context == nil || !self.ended ||
 		node.RunId != self.runId || node.AgentId != self.agentId || sessionNode.ParentKey != self.inputKey ||
 		!self.dispatchedAsRendered() ||
 		output == nil || output.Key != node.Entry.Id() || output.NodeId == (Id{}) || !harnessSealedSessionEntry(output.Entry) ||
-		output.Entry.LogId != self.vault || output.Redactions != 0 || output.Stubs != 0 || output.SameAs != nil {
+		output.Entry.LogId != self.vault || output.Stubs != 0 || output.SameAs != nil {
 		return
 	}
 	if !self.writes(node.Entry) {
 		return
 	}
 	item, err := CanonicalJson(sessionNode.Item)
-	if err != nil || !sessionItemWhole(item, output.Item, output.Parts) || sessionItemSha256(output.Item) != output.ItemSha256 ||
+	whole := sessionItemWhole(item, output.Item, output.Parts)
+	if 0 < output.Redactions {
+		whole = harnessMarkedNodeHeld(output)
+	}
+	if err != nil || !whole || sessionItemSha256(output.Item) != output.ItemSha256 ||
 		sessionChainSha256(self.inputChain[:], output.ItemSha256[:]) != output.ChainSha256 {
 		return
 	}
@@ -795,6 +800,9 @@ type harnessRecorderArgs struct {
 	Cost *RecordCostSettings
 	// The catalog a model_call's entry is read from, at the call.
 	Catalog func(ctx context.Context) (*InferCatalog, error)
+	// The person's redaction list, read at use, whose values a coverage entry counts. Nil, and an answer of nil, count
+	// none.
+	List func() *RedactionList
 }
 
 // One run as the recorder follows it.
@@ -1084,6 +1092,10 @@ func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent, receipt *h
 		if file := event.File(); file != nil {
 			self.countFileWithLock(ctx, runId, run, file.Action)
 		}
+	case HarnessEventHumanInput:
+		if input := event.HumanInput(); input != nil {
+			self.countHumanInputWithLock(ctx, runId, run, input)
+		}
 	}
 }
 
@@ -1257,9 +1269,14 @@ func (self *harnessRecorder) writeIdleWithLock(ctx context.Context, runId Id, ru
 func (self *harnessRecorder) writeCoverageWithLock(ctx context.Context, runId Id, run *harnessRecordRun) []string {
 	gaps := []string{}
 	var files *protocol.FileCounts
+	var private *protocol.PrivateCounts
 	if self.args.Runs != nil {
 		if file, err := self.args.Runs.Get(runId); err == nil && file != nil {
-			files = file.Files.Coverage()
+			list := self.list()
+			if harness := self.harness.Load(); harness != nil {
+				harness.answers.follow(list, func(list *RedactionList) func() { return list.onAnswered(self.answered) })
+			}
+			files, private = file.Files.Coverage(), newRunPrivateCounts(file, list).Coverage()
 			for _, gap := range file.Gaps {
 				if _, _, ok := RecordCoverageGapParse(gap); ok {
 					gaps = append(gaps, gap)
@@ -1270,7 +1287,7 @@ func (self *harnessRecorder) writeCoverageWithLock(ctx context.Context, runId Id
 	firstSeq, lastSeq := run.firstSeq, run.lastSeq
 	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindCoverage, Body: &protocol.Coverage{
 		RunId: runId.Bytes(), Harness: harnessRecordHarness, Version: self.args.Version,
-		Sources: []string{RecordCoverageSourceHarness}, Gaps: gaps, Files: files, FirstSeq: firstSeq, LastSeq: lastSeq,
+		Sources: []string{RecordCoverageSourceHarness}, Gaps: gaps, Files: files, Private: private, FirstSeq: firstSeq, LastSeq: lastSeq,
 	}})
 	return gaps
 }
@@ -1548,6 +1565,7 @@ func installHarnessSessionSources(sidecar *Sidecar, sources *HarnessSources) err
 			}
 			return router.Catalog(ctx)
 		},
+		List: sidecar.activeRedactions,
 	}, journal)
 	sources.Journal = journal
 	return nil

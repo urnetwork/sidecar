@@ -127,6 +127,53 @@ type CloudInviteReplacer interface {
 	ReplaceInvite(ctx context.Context, stack *CloudStackResources, invite string) error
 }
 
+// What a restarted enclave's VM boots with. The invite is a secret the VM alone reads; B and the nonce are none.
+type CloudVmBoot struct {
+	Bootstrap []byte
+	Nonce     []byte
+	Invite    string
+}
+
+// Refuses boot values an enclave cannot start on.
+func (self *CloudVmBoot) check() error {
+	if self == nil || len(self.Bootstrap) == 0 || len(self.Nonce) == 0 || self.Invite == "" {
+		return cloudRefusal(CloudCodeInvalid, "an enclave boots with B, a nonce and an invite")
+	}
+	return nil
+}
+
+// An adapter that restarts a stack's VM on new boot values with the kept credential: GCP's setMetadata and AWS's user
+// data while the VM is stopped (§11.7's fresh boot). It stops the VM, replaces all three values and starts it, and is
+// safe to run again after any failure. The stack's identities, its data disk and the VM's own boot disk stay.
+type CloudVmRestarter interface {
+	RestartVm(ctx context.Context, stack *CloudStackResources, boot *CloudVmBoot) error
+}
+
+// The next VM of a stack (CloudVmMover).
+type CloudNextVmArgs struct {
+	// The VM NextVm named.
+	Next        *CloudStackResources
+	Kind        string
+	MachineType string
+	Boot        *CloudVmBoot
+}
+
+// An adapter that moves an enclave to a VM of the newest image, make before break, as an image update does
+// (cloud_enclave_update.go): Google Cloud's. The kept credential makes nothing, so MakeNextVm and MoveDataDisk run on
+// the person's sign-in for the stack and answer CLOUD_SIGN_IN without one. Each is safe to run again after any failure.
+// AWS has none: there the person's own stack update would have to make the VM.
+type CloudVmMover interface {
+	// CLOUD_SIGN_IN unless the person's sign-in for the stack is at hand.
+	MoveReady(stack *CloudStackResources) error
+	// The stack with the VM of incarnation in its VM's place. Asks the cloud nothing.
+	NextVm(stack *CloudStackResources, incarnation uint64) (*CloudStackResources, error)
+	// Makes that VM from the release's image, with its boot values and no data disk, under the stack's identities. One
+	// an earlier run made stays as it is.
+	MakeNextVm(ctx context.Context, args *CloudNextVmArgs) error
+	// Stops from's VM, takes the stack's data disk off it and attaches it to next's.
+	MoveDataDisk(ctx context.Context, from *CloudStackResources, next *CloudStackResources) error
+}
+
 // An adapter that deletes a stack's VM alone, its data disk and the stack's identities kept: what an enclave whose
 // evidence the device refused loses (D-ENC-19), so the disk the network's store lives on, and the store choice, stand
 // for the next incarnation. An adapter without it creates no enclave kind: the wizard refuses before anything is made.

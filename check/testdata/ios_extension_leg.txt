@@ -90,6 +90,7 @@ bridge_share_open.go
 bridge_share_seal.go
 bridge_statement.go
 bridge_statement_rules.go
+client_key_listing.go
 clock.go
 clock_at.go
 codec_envelope.go
@@ -167,6 +168,7 @@ evs_directory.go
 evs_drop_payload.go
 evs_epoch.go
 evs_epoch_read.go
+evs_format_admitted.go
 evs_format_settings.go
 evs_git_delta.go
 evs_git_object.go
@@ -246,6 +248,7 @@ gkm_verify_delivery.go
 gkm_verify_rotation.go
 gkm_welcome_watch.go
 gkm_yield.go
+harness_wait_outside_off.go
 id.go
 identity_act.go
 identity_act_stale.go
@@ -255,6 +258,7 @@ identity_anchor.go
 identity_approvals.go
 identity_authority.go
 identity_binding.go
+identity_bundle_settings.go
 identity_committer.go
 identity_credential.go
 identity_devices.go
@@ -278,6 +282,7 @@ keys_recovery_seal.go
 keys_recovery_words.go
 keys_root.go
 keys_unlock.go
+limit_sentence.go
 log.go
 log_connect.go
 mls_ciphersuite.go
@@ -296,6 +301,7 @@ mls_secrettree.go
 mls_treekem.go
 mls_treemath.go
 monitor.go
+pairing_statement.go
 protocol/acl.pb.go
 protocol/attest.pb.go
 protocol/config.pb.go
@@ -352,6 +358,7 @@ record_receipt.go
 record_redact.go
 record_redact_entropy.go
 record_redact_rules.go
+record_redacted.go
 record_route.go
 record_run.go
 record_seal.go
@@ -399,13 +406,18 @@ scrub_history_reads.go
 scrub_list.go
 scrub_live.go
 scrub_match.go
+scrub_progress.go
 scrub_rules.go
 scrub_settings.go
 scrub_sidecar_off.go
+scrub_store_settings.go
+scrub_store_view.go
+scrub_stores_none.go
 service_tls.go
 service_tls_connect.go
 settings.go
 settings_connect.go
+settings_evs_upkeep.go
 settings_leg_ios.go
 settings_leg_other.go
 settings_mcp.go
@@ -441,6 +453,7 @@ state_seal.go
 state_store.go
 storage_component_none.go
 storage_engines_none.go
+storage_format2.go
 storage_http_delivery_extension.go
 storage_http_framing.go
 storage_limits.go

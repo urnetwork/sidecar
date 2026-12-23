@@ -38,6 +38,8 @@ type SearchScanDocument struct {
 	Documents []*IndexDocument
 	// A phone or a browser: the names and mail's i/ fields it holds; nil where Documents is set.
 	Display *SearchScanDisplay
+	// The documents read together with this one, at its position, each with a name of its own: a run card's turns.
+	Folded []*SearchScanDocument
 }
 
 // What a host without the text holds of a document: its name is the document's, and for mail its i/ entry's fields.
@@ -154,24 +156,31 @@ func searchNoIndexScan(ctx context.Context, args *searchScanArgs) (*searchScanRe
 			return false, ErrSearchCacheArgs
 		}
 		result.position = position
-		if args.admit != nil && !args.admit(document) {
-			return true, nil
+		documents := []*SearchScanDocument{}
+		if document != nil {
+			documents = append(append(documents, document), document.Folded...)
 		}
-		hits, err := searchScanOne(ctx, confirmer, document)
-		if err != nil {
-			return false, err
-		}
-		for _, hit := range hits {
-			if args.visible != nil {
-				keep, err := args.visible(document, hit)
-				if err != nil {
-					return false, err
-				}
-				if !keep {
-					continue
-				}
+		for _, document := range documents {
+			// a position that holds no document, an erased entry's or one no search takes, is passed and gives no hit
+			if document == nil || args.admit != nil && !args.admit(document) {
+				continue
 			}
-			result.hits = append(result.hits, hit)
+			hits, err := searchScanOne(ctx, confirmer, document)
+			if err != nil {
+				return false, err
+			}
+			for _, hit := range hits {
+				if args.visible != nil {
+					keep, err := args.visible(document, hit)
+					if err != nil {
+						return false, err
+					}
+					if !keep {
+						continue
+					}
+				}
+				result.hits = append(result.hits, hit)
+			}
 		}
 		return true, nil
 	})
