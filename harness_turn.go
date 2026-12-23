@@ -109,7 +109,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 		return
 	}
-	defer self.closeDeliveryReview()
+	defer self.leaveDeliveryReview()
 	started := NewHarnessAgentStartEvent()
 	if !self.pickWarningShown && self.spec.pickWarning != "" {
 		started.fields.set("pick_warning", self.spec.pickWarning)
@@ -259,7 +259,7 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 			self.settle(runCtx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 			return
 		}
-		defer self.closeDeliveryReview()
+		defer self.leaveDeliveryReview()
 		self.emit(NewHarnessAgentStartEvent())
 		newMessages := []*HarnessPiMessage{}
 		self.settle(runCtx, newMessages, self.turns(runCtx, &newMessages, paused))

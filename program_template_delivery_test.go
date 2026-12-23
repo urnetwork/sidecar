@@ -131,6 +131,8 @@ type templateTestDelivery struct {
 	files      map[string]string
 	base       string
 	last       *ProgramTemplateRunDelivery
+	// what the next run's own review says of its work
+	review *HarnessReview
 }
 
 func newTemplateTestDelivery(t *testing.T) *templateTestDelivery {
@@ -177,6 +179,7 @@ func (self *templateTestDelivery) deliver(t *testing.T, edit map[string]string, 
 	}
 	candidate := maps.Clone(start)
 	maps.Copy(candidate, edit)
+	delivery.review = self.review
 	kept, err := delivery.keep(ctx, candidate, findings)
 	if err != nil {
 		t.Fatal(err)

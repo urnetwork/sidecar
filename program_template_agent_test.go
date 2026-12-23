@@ -93,7 +93,7 @@ func newTemplateAgentTest(t *testing.T, calls ...*harnessScriptedCall) (context.
 		Agents: []ProgramAgent{{Spec: HarnessAgentSpec{Name: "fixer", Model: harnessTestModel, Profile: HarnessProfileEnclave, Tools: []string{harnessToolBash}}}}}
 	start := &ProgramScheduledStart{RunId: NewId(), ApprovalId: NewId(), Version: &ProgramVersion{Program: program, EntryId: NewId(), WriterSidecarId: NewId()}, Approval: run.approval}
 	start.Approval.Schedule = ProgramStandingSchedule{ProgramId: program.Id, ScheduleId: NewId(), PauseLimitMinutes: 60}
-	start.Approval.Agents = []*ProgramStandingAgent{{Name: "fixer", Model: harnessTestModel, Label: string(ComputeLabelA1)}}
+	start.Approval.Agents = []*ProgramStandingAgent{{Name: "fixer", Model: harnessTestModel, Label: string(ComputeLabelA1), Reviewer: ProgramStandingReviewer{Choice: "none"}}}
 	start.Approval.Tools = []string{harnessToolBash}
 	start.Approval.RunBudget.Amount = 100 * harnessRunBudgetTestWorstCase
 	run.recheck = func(context.Context) (uint64, int, error) { return 90 * harnessRunBudgetTestWorstCase, 4, nil }

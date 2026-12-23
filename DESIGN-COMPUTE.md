@@ -18152,6 +18152,15 @@ threads    each open pull request is an open thread of the program's (§36.16), 
 
 **How a run takes a branch up.** The program's branch is its own only while its head is the one the program's record holds. A pull request whose head differs has someone else's commits: the program leaves it alone, says so in its result, and opens no second one. Otherwise the run starts from the branch merged with the default branch, file by file and line by line; the guard still compares with the default branch, and the whole branch stays within one pull request's findings and lines. A branch that changes a check's own files is never taken up, nor is one whose lines the default branch changed another way: an open pull request then waits for the person, and a branch nobody was asked about, or that the person refused, gives way to a new one. A branch kept in EVS gathers at most twelve commits before that.
 
+**The independent review.** A template's run takes the reviewer its approval names (§49.10), and the runner asks it, since the runner alone knows when the work is finished:
+
+- **When.** Once, after every check, the guard and the template's own evidence passed on the finished tree, and before its branch is kept or anything is asked (§49.6). An attempt the checks refuse is never judged, and neither is a run that found nothing to change, a merge of the default branch into the open branch, or a "Changes checks:" proposal: none of these has work of a model in it, and each still needs the person's tap.
+- **What it sees.** The whole change its pull request would have against the default branch, from the runner's own two trees, each changed file whole, the counts of the checks, the agent's last words, and the one push, draft and ready mark that would follow. An open branch is judged with all its commits, not the newest alone.
+- **On a fail.** Its reasons go to one more attempt, as untrusted text naming the reviewer, among the run's three (§49.8). Failing again, or with no attempt left, the branch is kept, the result reads "didn't pass its independent review", and on the runner's own person's device "Send anyway" (kind 31) comes before the tap of §41.12, bound to that exact push. It releases the review alone: the tap still asks. Both share the one pause limit.
+- **What stands.** The verdict stays with the branch in the program's record until it is sent, so a later run that takes the branch up without a new verdict asks "Send anyway" again. Once sent over its review it isn't asked again for the same work. A pass covers only the work it judged.
+- **No reviewer.** An enclave that can't give the review the approval has on ends the run before anything is kept or asked. Only the person's own "off" delivers unreviewed.
+- **Cost.** The two checks of §49.12 are held for the whole run, its attempts together, from the agent's first prompt. The hold is not spent money: the run's result counts what the reviewer charged.
+
 ### 41.13 Checks people act on
 
 ```text
