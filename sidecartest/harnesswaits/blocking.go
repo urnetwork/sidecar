@@ -76,6 +76,8 @@ var Exceptions = map[string]string{
 	"harness_priority.go:harnessPriorityWorker:other.Wait()":                   "Join the second disposable thread the same invocation runs on where the first one is the process's main thread.",
 	"harness_pressure.go:close:self.workers.Wait()":                            "Join the interrupted local memory monitor before releasing its operating system handles.",
 	"harness_thread.go:close:<-monitor.done":                                   "Join the folder monitor after cancellation during teardown.",
+	"harness_remote_request.go:stand:<-self.turn":                              "Give back the turn of a person's own request to manage another device's agents. Only their terminal or app asks, and no run waits.",
+	"harness_remote_request.go:stand:<-ctx.Done()":                             "The person's command ends its wait for the request before it.",
 	"harness_thread.go:close:self.openings.Wait()":                             "Join the canceled reads of starts' open threads during teardown.",
 	"harness_thread.go:close:self.kept.Wait()":                                 "Join the canceled saves of closed runs' workspaces during teardown.",
 	"agents_work_activity.go:relayInferenceWork:range events":                  "Relay the provider or summary stream until its terminal receipt.",
