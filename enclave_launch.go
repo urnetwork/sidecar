@@ -142,7 +142,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 	}
 	controls, hasEgress := host.(EnclaveEgressHost)
 	if p, ok := host.(*EnclaveProvisioner); ok {
-		controls, hasEgress = p.EnclaveProvisionSource.(EnclaveEgressHost)
+		controls, hasEgress = enclaveProvisionSourceAs[EnclaveEgressHost](p.EnclaveProvisionSource)
 	}
 	if hasEgress {
 		egress := controls.DeviceEgress()

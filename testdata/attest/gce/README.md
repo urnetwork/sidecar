@@ -37,9 +37,16 @@ Other readings:
 - **Endorsement location.** Endorsements are published in Google's `gce_tcb_integrity` Cloud Storage bucket, as
   `ovmf_x64_csm/{tdx,sevsnp}/<measurement hex>.binarypb`. The bucket's address is the default of the
   `GceEndorsementUrl` setting, and `AttestGceEndorsementUrl` builds the object path.
-- **Binding PCR.** The image extends SHA-256(B) into vTPM PCR 15, the PCR computetest's FakeEnclaveProvider uses.
-  §11.3 says only "a PCR". cloud-boot's image and enc-m14-08's measurement manifest must use the same PCR.
+- **Binding PCR.** The guest extends PCR 15 once with SHA-256(H), H the hash over the incarnation's five public fields,
+  after the image's own events (QD-2043). The image, the policy's profile and the release's measurements name the same
+  PCRs.
+- **Attestation key.** `enclave_guest_vtpm.go` reads Google's key template and certificate from the NV indexes
+  0x01c10003 and 0x01c10002 (ECDSA), then 0x01c10001 and 0x01c10000 (RSA), as go-tpm-tools documents them. No live
+  Shielded VM was asked. `sidecartest/shieldedvtpm` answers the same commands in tests.
 - **Initial PCR values.** Every replayed PCR starts at zeros, with no locality-3 start for PCR 0.
+
+computetest's `FakeGce` (`sidecartest/computetest/tee_gce.go`) writes an endorsement, a vTPM and a signed release a second
+time, with its own copy of the numbers above, for the schedules of `sidecartest/fault/fs145_google.go`.
 
 ## Before M8's exit
 

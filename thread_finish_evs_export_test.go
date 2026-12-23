@@ -43,7 +43,7 @@ func (self *ContainerThreadsForTest) File(t *testing.T, what ThreadWhat, branch 
 		if finding.What == what && finding.Where.Branch == branch {
 			run, agent := NewId(), NewId()
 			finding.Source = ThreadSource{Kind: ThreadSourceRun, RunId: &run, AgentId: &agent, SidecarId: &self.enclave}
-			filed, err := self.store.File(t.Context(), &ThreadFileArgs{Thread: finding, Source: RecordSourceObserved})
+			filed, err := self.store.File(t.Context(), &ThreadFileArgs{Thread: finding, Source: RecordSourceObserved, Container: scans[0].Container})
 			if err != nil {
 				t.Fatal(err)
 			}

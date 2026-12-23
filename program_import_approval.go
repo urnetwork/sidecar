@@ -23,7 +23,7 @@ func programImportSpec(id Id, size string, detail *protocol.CanonicalActionDetai
 	if id == (Id{}) || !slices.Contains([]string{"cpu-2", "cpu-4", "cpu-8"}, size) {
 		return EnclaveLaunchSpec{}, ErrProgramImportTree
 	}
-	spec := EnclaveLaunchSpec{Name: "pack-" + id.String(), Shape: size, Role: "agents", Provider: EnclaveProviderCathedral, Egress: "auto"}
+	spec := EnclaveLaunchSpec{Name: programImportEnclaveName(id), Shape: size, Role: "agents", Provider: EnclaveProviderCathedral, Egress: "auto"}
 	if detail != nil {
 		if detail.Import == nil || detail.Import.Size != size || CheckCanonicalActionDetail5(nil, detail) != nil {
 			return EnclaveLaunchSpec{}, ErrProgramImportTree
@@ -274,7 +274,7 @@ func (self *programImportEffect) Run(ctx context.Context, key []byte) ([]byte, e
 	}
 	claim := programImportClaim{networkId: owner.networkId, deviceId: owner.deviceId, memberId: owner.scope.memberId,
 		enclaveId: a.review.EnclaveId, agentId: a.progress.billingAgentId, effectKey: ProgramSha256(expected),
-		budget: a.detail.Import.BudgetMonth, image: provider.image.root, previousEntry: a.previousEntry}
+		budget: a.detail.Import.BudgetMonth, image: provider.image.root, previousEntry: a.previousEntry, name: a.detail.Name, vaultId: owner.scope.vaultId}
 	lease, err := provider.source.importReserve(ctx, claim)
 	if err != nil {
 		return nil, err
@@ -285,6 +285,7 @@ func (self *programImportEffect) Run(ctx context.Context, key []byte) ([]byte, e
 	self.lease = lease
 	self.effectKey = enclaveWireKey(key)
 	a.progress.rollback = lease.rollback
+	a.progress.track.enter(programImportStepStart)
 	if err = owner.current(ctx); err != nil {
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
 	}
