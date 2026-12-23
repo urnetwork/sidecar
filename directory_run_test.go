@@ -11,6 +11,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	mathrand "math/rand/v2"
 	"net"
