@@ -25,6 +25,8 @@ import (
 type wholeWorld struct {
 	*migrateWorld
 	handOver func() error
+	// the hosted store into the one this device holds
+	down bool
 	// every repo the source's log names as each list finds it, the last one again after
 	listed     [][]*sidecar.SidecarMigrationRepo
 	handed     int
@@ -182,11 +184,17 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 func (self *wholeWorld) proposeWhole(engine *sidecar.StorageMigrationEngine) {
 	self.t.Helper()
 	holderId := self.holderId
+	reason := sidecar.SidecarMigrationUpgrade
+	source := sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: fakeGkmAuthGenesisChain()}
+	destination := sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: fakeGkmAuthGenesisChain()}
+	if self.down {
+		reason, source, destination = sidecar.SidecarMigrationLapse, destination, source
+	}
 	if _, err := engine.ProposeWhole(self.ctx, &sidecar.StorageMigrationProposal{
 		MigrationId:  self.migrationId,
-		Reason:       sidecar.SidecarMigrationUpgrade,
-		Source:       sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: fakeGkmAuthGenesisChain()},
-		Destinations: []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeHosted}},
+		Reason:       reason,
+		Source:       source,
+		Destinations: []sidecar.StorageStoreRef{destination},
 		Repos:        []*sidecar.SidecarMigrationRepo{{RepoId: self.repoId, Admin: true}},
 	}); err != nil {
 		self.t.Fatal(err)
@@ -196,6 +204,15 @@ func (self *wholeWorld) proposeWhole(engine *sidecar.StorageMigrationEngine) {
 // A move killed at each step goes on from its record to the same end: every byte at the destination, the source never
 // short of a segment before its repo was verified, the log handed over before the first repo, the switch last.
 func TestStorageWholeMoveGoesOnFromEveryKill(t *testing.T) {
+	testWholeMoveGoesOnFromEveryKill(t, false)
+}
+
+// The same of a move down, the hosted store of an ended plan into the one this device holds.
+func TestStorageWholeMoveDownGoesOnFromEveryKill(t *testing.T) {
+	testWholeMoveGoesOnFromEveryKill(t, true)
+}
+
+func testWholeMoveGoesOnFromEveryKill(t *testing.T, down bool) {
 	for _, kill := range []sidecar.StorageMigrateBarrier{
 		"",
 		sidecar.StorageMigrateBarrierInventory,
@@ -209,6 +226,7 @@ func TestStorageWholeMoveGoesOnFromEveryKill(t *testing.T) {
 	} {
 		t.Run("kill at "+string(kill), func(t *testing.T) {
 			world := newWholeWorld(t)
+			world.down = down
 			killed := false
 			engine := world.wholeEngine(func(at sidecar.StorageMigrateBarrier, repoId sidecar.Id) error {
 				if at == sidecar.StorageMigrateBarrierSwitch && world.repoState(world.source) != protocol.EvsRepoState_EVS_REPO_MOVED {
@@ -221,7 +239,11 @@ func TestStorageWholeMoveGoesOnFromEveryKill(t *testing.T) {
 				return nil
 			})
 			world.proposeWhole(engine)
-			migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+			destinationId := sidecar.Id{}
+			if down {
+				destinationId = world.holderId
+			}
+			migration, err := engine.Start(world.ctx, world.migrationId, destinationId, sidecar.SidecarActConfirmed)
 			if kill != "" {
 				if err == nil || !killed {
 					t.Fatalf("the run passed the kill at %s: %v", kill, err)
@@ -307,8 +329,8 @@ func TestStorageWholeMoveListsItsReposBeforeItsLogLeaves(t *testing.T) {
 	}
 }
 
-// Any other direction is refused with its reason before a destination or a state is recorded.
-func TestStorageWholeMoveIntoAHeldStoreIsRefused(t *testing.T) {
+// A move between two stores devices hold is refused with its reason before a destination or a state is recorded.
+func TestStorageWholeMoveBetweenHeldStoresIsRefused(t *testing.T) {
 	world := newWholeWorld(t)
 	engine := world.wholeEngine(nil)
 	holderId, otherId := world.holderId, sidecar.NewId()

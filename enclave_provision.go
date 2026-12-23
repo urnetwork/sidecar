@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -420,8 +421,25 @@ func (self *enclaveAttempt) admitted() (bool, error) {
 // entry, so wait to read it there. A proposal waits for its cosign too,
 // until it expires.
 func (self *enclaveAttempt) awaitAdmitted(ctx context.Context, admission *EnclaveAdmission) error {
+	return self.awaitStep(ctx, "the enclave's admission", self.host.store.settings.AttestingTimeout, func(ctx context.Context) error {
+		return self.readAdmitted(ctx, admission)
+	})
+}
+
+// One step of the enclave's start, at most limit: past it the launch is still pending, and the person is told.
+func (self *enclaveAttempt) awaitStep(ctx context.Context, on string, limit time.Duration, step func(ctx context.Context) error) error {
+	clock := self.host.device.clock
+	wait := &HarnessWait{Row: "K-44", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: on, Deadline: clock.Now().Add(limit)}
+	_, err := waitForWork(ctx, clock, wait, func(ctx context.Context) (struct{}, error) { return struct{}{}, step(ctx) })
+	if errors.Is(err, ErrHarnessWaitDeadline) {
+		return ErrEnclaveLaunchPending
+	}
+	return err
+}
+
+// Reads until the follower holds the admission or it can no longer come.
+func (self *enclaveAttempt) readAdmitted(ctx context.Context, admission *EnclaveAdmission) error {
 	clock, settings := self.host.device.clock, self.host.store.settings
-	timeout := clock.After(settings.AttestingTimeout)
 	for {
 		ok, err := self.admitted()
 		if ok || err != nil {
@@ -433,11 +451,23 @@ func (self *enclaveAttempt) awaitAdmitted(ctx context.Context, admission *Enclav
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-timeout:
-			return ErrEnclaveLaunchPending
 		case <-clock.After(settings.ReadinessPollInterval):
 		}
 	}
+}
+
+// Turns the network's config key where a revocation asks for it, as the one of the incarnation before this does. A
+// device may and an enclave may not, and a room joins only once it is turned, so without this one started right after
+// a stop waits on a hint to some device of the network. A key service that cannot answer now leaves it to that hint.
+func (self *EnclaveProvisioner) turnConfigKey(ctx context.Context) error {
+	follower := self.device.ConfigFollower()
+	if follower == nil {
+		return ctx.Err()
+	}
+	if _, err := follower.CurrentConfigKey(ctx); err != nil {
+		self.device.log.Infof("[enclave]the config key was not looked at before an admission: %v", err)
+	}
+	return ctx.Err()
 }
 
 // The guest's sealed auth key is one-use and short-lived. No caller
@@ -447,6 +477,9 @@ func (self *enclaveAttempt) admit(ctx context.Context) error {
 		return err
 	}
 	p := self.host
+	if err := p.turnConfigKey(ctx); err != nil {
+		return err
+	}
 	self.target = EnclaveLifecycleTarget{EnclaveId: self.review.EnclaveId, Incarnation: self.review.Incarnation, SidecarId: NewId()}
 	admission, err := p.admitter.Admit(ctx, &EnclaveAdmitArgs{Bootstrap: self.state.Bootstrap, SidecarId: self.target.SidecarId,
 		IdentityPublicKey: self.identity, PersistentDisk: self.image.PersistentVolume, ProfileExpiresMs: self.image.ProfileExpiresMs, Origin: SidecarActConfirmed})
@@ -538,8 +571,12 @@ func (self *enclaveAttempt) subject(ctx context.Context) error {
 // Wait for step 8 under a bounded join interval. Every step 9 reading
 // comes from a fresh authenticated peer exchange.
 func (self *enclaveAttempt) observe(ctx context.Context) error {
+	return self.awaitStep(ctx, "the enclave to join", self.host.store.settings.JoiningTimeout, self.observeJoined)
+}
+
+// Reads the enclave until it is running.
+func (self *enclaveAttempt) observeJoined(ctx context.Context) error {
 	p := self.host
-	deadline := p.device.clock.After(p.store.settings.JoiningTimeout)
 	for {
 		if err := self.subject(ctx); err != nil {
 			return err
@@ -569,8 +606,6 @@ func (self *enclaveAttempt) observe(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-deadline:
-			return ErrEnclaveLaunchPending
 		case <-p.device.clock.After(p.store.settings.ReadinessPollInterval):
 		}
 	}

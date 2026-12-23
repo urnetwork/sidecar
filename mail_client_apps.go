@@ -12,6 +12,9 @@
 //	          (§15.7). The record goes first, then the revocation, then the group writer publishes a drop key that
 //	          covers any holder change. A repeated call finishes any remaining step. Existing copies stay with the
 //	          reader, while GKM's new generation excludes the removed devices
+//	admin     AdminInbox tells how far the network's admin@ inbox is, whether this device reads it and may make it, and
+//	          CreateAdminInbox (`ur id admin-create`) makes, finishes, moves or repairs it, a person's confirmed act
+//	          (mail_repos_admin.go)
 //	people    People lists the network's members at the verified state, each with its role, whether it is this
 //	          device's member, and the id, agent and admin addresses whose records deliver to its mailbox. Names are
 //	          not the core's: the server's member rows hold them
@@ -126,6 +129,72 @@ func (self *MailClient) Groups(ctx context.Context) ([]*MailGroup, error) {
 		})
 	}
 	return groups, nil
+}
+
+// The network's admin@ inbox (the file header's admin row): how far it is, whether this device reads its mail, and whether
+// this device may make or finish it. ErrMailNoConfig while the network has no mail. A device paired with the receiver
+// reads the record there, reads its mail as it reads the rest, and makes nothing.
+func (self *MailClient) AdminInbox(ctx context.Context) (*MailAdminInbox, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		lookups, err := remote.aliases(ctx)
+		if err != nil {
+			return nil, err
+		}
+		inbox := &MailAdminInbox{State: MailAdminInboxAbsent}
+		for _, lookup := range lookups {
+			if lookup.Kind != protocol.MailAddressKind_MAIL_ADDRESS_ADMIN {
+				continue
+			}
+			inbox.Address = lookup.Address
+			if lookup.Known {
+				inbox.State, inbox.RepoId, inbox.Reads = MailAdminInboxStanding, lookup.MailboxRepoId, true
+			}
+		}
+		return inbox, nil
+	}
+	repos, _, err := self.mailRepos()
+	if err != nil {
+		return nil, err
+	}
+	config, err := self.syncedConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inbox, err := repos.AdminInbox(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	state, err := repos.verifiedState()
+	if err != nil {
+		return nil, err
+	}
+	inbox.Reads = inbox.RepoId != (Id{}) &&
+		state.EvsAccess(AclSidecarSubject(self.sidecarId), inbox.RepoId, AclTokenAudienceEvs, self.clock.Now()).Rights.Has(AclEvsRead)
+	return inbox, nil
+}
+
+// Makes the network's admin@ inbox (`ur id admin-create`), or finishes, moves or repairs the one that stands, args
+// confirmed by a person; its statements are filed by fileStatement, as EnableFiledBy's are, nil for the binding's own.
+// *ApprovalPendingError while the record waits for a decision, and the same call again finishes it.
+func (self *MailClient) CreateAdminInbox(ctx context.Context, args *MailCreateAdminInboxArgs, fileStatement EvsFileStatementFunction) (*MailAddressLookup, error) {
+	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
+		if err != nil {
+			return nil, err
+		}
+		return nil, ErrMailRemoteAdminInbox
+	}
+	repos, _, err := self.mailRepos()
+	if err != nil {
+		return nil, err
+	}
+	config, err := self.syncedConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return repos.FiledBy(fileStatement).CreateAdminInbox(ctx, config, args)
 }
 
 // Removes a member from a group (the file header's remove row): by a device that may change the group's record and

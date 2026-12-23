@@ -100,8 +100,8 @@ func (self *testBridgeFileAuthority) Pin() *bridge.AuthPin {
 // POST /network/config/delta onto the net: each post sequenced and judged there, answered with its entry, or 403 for a
 // statement the log refused, and a statement the log holds answered with its entry again (§7.9's retry identity). A
 // scripted answer "dropped" is a post that never applied and whose answer was lost, "lost" one that applied and whose
-// answer was lost, and "refused" one api refused unsequenced. POST /network/auth-client goes to authClient, which
-// answers a status and a body; nil refuses every mint.
+// answer was lost, "refused" one api refused unsequenced, and "moved" one refused as the tip moved. POST
+// /network/auth-client goes to authClient, which answers a status and a body; nil refuses every mint.
 type testBridgeFileApi struct {
 	stateLock sync.Mutex
 	net       *testConfigNet
@@ -150,6 +150,8 @@ func (self *testBridgeFileApi) RoundTrip(request *http.Request) (*http.Response,
 	switch answer {
 	case "dropped":
 		return nil, errors.New("the post was lost")
+	case "moved":
+		return respond(http.StatusConflict, map[string]any{"error": "The tip moved past the statement's pin.", "code": "config_moved"}), nil
 	case "refused":
 		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
 	}

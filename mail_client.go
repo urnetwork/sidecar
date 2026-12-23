@@ -1219,6 +1219,10 @@ func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentA
 // repos; a group address's removal goes through the receiver as an alias's does.
 var ErrMailRemoteGroupAddress = errors.New("mail: a paired device does not create a group through the receiver")
 
+// The admin inbox's creation on a device paired with the Community receiver, for ErrMailRemoteGroupAddress's reasons: it is
+// made on the receiver itself, or on any device once a store indexer holds the mail repos.
+var ErrMailRemoteAdminInbox = errors.New("mail: a paired device does not make the admin inbox through the receiver")
+
 // Creates the signed group inbox and its address on a confirmed command.
 func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupArgs) (*EvsRepo, error) {
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {

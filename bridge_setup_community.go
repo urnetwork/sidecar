@@ -22,8 +22,11 @@
 //	          with each request's key (ForwarderCommunityExchangeKey), a frame at a time, ended by a frame that counts
 //	          them; the component reads the same head through the same reader over them, so nothing the role read is
 //	          trusted. A head past HeadMaxByteCount is not handed, which withholds the component's compile
-//	paired    an empty set. A live socket authenticates a paired answer to the role alone; a component cannot
-//	          independently verify the forwarded answer, so this part reports incomplete when the island has peers.
+//	paired    every device the island is paired with, each asked its reach over the pairing route now, within
+//	          PairedReachTimeout, and handed with the answer it signed for this device (pairing_statement.go), whole and
+//	          in one page; the answer's sockets and token paths stay here. One that did not answer goes by its id
+//	          alone, which keeps its last answer, and the part reports incomplete. A network store retires the
+//	          pairings, so an empty set goes
 //
 // A part that fails leaves the others handed and is named in the result's Incomplete; each is handed again at the next
 // run. Storage and pairing acts are the person's confirmed acts elsewhere: a run reads and hands, and changes nothing
@@ -40,6 +43,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -179,6 +183,7 @@ func (self *Sidecar) HandForwardingCommunity(ctx context.Context, networkId Id, 
 		run.incomplete("tier")
 		return result, fmt.Errorf("%w: %w", ErrForwardingCommunityIncomplete, err)
 	}
+	causes := []string{}
 	for _, part := range []struct {
 		name string
 		hand func(ctx context.Context, handle *StorageStoreHandle) error
@@ -194,10 +199,11 @@ func (self *Sidecar) HandForwardingCommunity(ctx context.Context, networkId Id, 
 		}
 		if err := part.hand(ctx, handle); err != nil {
 			run.incomplete(part.name)
+			causes = append(causes, fmt.Sprintf("%s: %v", part.name, err))
 		}
 	}
 	if 0 < len(result.Incomplete) {
-		return result, fmt.Errorf("%w: %v", ErrForwardingCommunityIncomplete, result.Incomplete)
+		return result, fmt.Errorf("%w: %v: %s", ErrForwardingCommunityIncomplete, result.Incomplete, strings.Join(causes, "; "))
 	}
 	return result, nil
 }
@@ -853,14 +859,83 @@ func forwardingCommunityEmpty(store SidecarStore) error {
 	return nil
 }
 
-// Clear any previous paired routing. A positive answer needs the paired device's
-// transferable attestation before the role can hand it across the process boundary.
+// The file's paired row: every device this island is paired with, in one page, each asked its reach now and handed with
+// the answer it signed. A device that does not answer, or whose answer is not signed, goes by its id alone, so the
+// component keeps its last answer and drops every device the page does not name.
 func (self *forwardingCommunityRun) handPaired(ctx context.Context, handle *StorageStoreHandle) error {
-	if err := self.send(ctx, &ForwarderCommunityPage{Paired: [][]byte{nil}}); err != nil {
+	var peers []PairedPeer
+	if handle.Ref().Mode == StorageModeIsland {
+		peers = self.sidecar.PairedPeers()
+	}
+	slices.SortFunc(peers, func(a PairedPeer, b PairedPeer) int { return a.SidecarId.Cmp(b.SidecarId) })
+	return forwardingCommunityHandPaired(ctx, peers, self.settings, self.componentByteCount(), self.sidecar.IslandPairReach,
+		func(ctx context.Context, page *ForwarderCommunityPage, answeredCount int) error {
+			if err := self.send(ctx, page); err != nil {
+				return err
+			}
+			self.result.PairedCount += answeredCount
+			return nil
+		})
+}
+
+// Hands peers' answers as one page, with how many of them answered: a set past the settings' count or the component's
+// bytes goes without its last devices, whose routes the component then drops. An error names what did not go whole,
+// after the page went.
+func forwardingCommunityHandPaired(ctx context.Context, peers []PairedPeer, settings *ForwardingCommunityHandSettings, maxByteCount int64,
+	reach func(ctx context.Context, peerId Id) (*PairReach, error), send func(ctx context.Context, page *ForwarderCommunityPage, answeredCount int) error,
+) error {
+	if len(peers) == 0 {
+		return send(ctx, &ForwarderCommunityPage{Paired: [][]byte{nil}}, 0)
+	}
+	leftCount := max(0, len(peers)-settings.PairedMaxCount)
+	peers = peers[:len(peers)-leftCount]
+	// asked at once, so one device that is off costs the run its own bound alone
+	signed, refusals := make([][]byte, len(peers)), make([]error, len(peers))
+	answers := sync.WaitGroup{}
+	for i, peer := range peers {
+		answers.Go(func() {
+			askCtx, cancel := context.WithTimeout(ctx, settings.PairedReachTimeout)
+			defer cancel()
+			answer, err := reach(askCtx, peer.SidecarId)
+			switch {
+			case err != nil:
+				refusals[i] = err
+			case answer == nil || len(answer.Signed) == 0:
+				refusals[i] = errors.New("its answer is not signed")
+			default:
+				signed[i] = answer.Signed
+			}
+		})
+	}
+	answers.Wait()
+	page := &ForwarderCommunityPage{}
+	answeredCount, silentCount, byteCount := 0, 0, int64(0)
+	for i, peer := range peers {
+		frame := (&ForwarderCommunityPairedFrame{SidecarId: peer.SidecarId, SignedReach: signed[i]}).Marshal()
+		if maxByteCount < byteCount+int64(len(frame)) {
+			leftCount += len(peers) - i
+			break
+		}
+		byteCount += int64(len(frame))
+		page.Paired = append(page.Paired, frame)
+		if len(signed[i]) == 0 {
+			silentCount += 1
+		} else {
+			answeredCount += 1
+		}
+	}
+	if len(page.Paired) == 0 {
+		page.Paired = [][]byte{nil}
+	}
+	if err := send(ctx, page, answeredCount); err != nil {
 		return err
 	}
-	if handle.Ref().Mode == StorageModeIsland && len(self.sidecar.PairedPeers()) != 0 {
-		return errors.New("paired reach has no transferable peer proof")
+	if silentCount != 0 {
+		first := slices.IndexFunc(refusals, func(err error) bool { return err != nil })
+		return fmt.Errorf("%d paired devices did not answer and %d did not fit, first %s: %w", silentCount, leftCount, peers[first].SidecarId, refusals[first])
+	}
+	if leftCount != 0 {
+		return fmt.Errorf("%d paired devices did not fit", leftCount)
 	}
 	return nil
 }

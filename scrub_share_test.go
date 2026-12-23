@@ -137,7 +137,12 @@ func TestRedactionShareKeptIsAskedOnce(t *testing.T) {
 	token := testShareToken(1)
 	laptop.seal("the deploy key is "+token+" for now", sidecar.NewId())
 	laptop.decide(sidecar.RedactionAnswerKeep)
-	laptop.step()
+	if wait, err := laptop.share.Step(t.Context()); !errors.Is(err, sidecar.ErrRedactionKeyUnavailable) || wait != laptop.list.Settings().ShareRetryTimeout {
+		t.Fatalf("with a key no other device has the next pass waits %s, %v", wait, err)
+	}
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if written := len(world.decisions(laptop.sidecarId)); written != 0 {
 		t.Fatalf("%d decisions left before another device could match one", written)
 	}
@@ -328,7 +333,7 @@ func TestRedactionShareRefusesOtherWords(t *testing.T) {
 	} {
 		testRecordAppend(t, laptop.record, draft(change))
 	}
-	if _, err := laptop.record.Writer().Append(draft(func(row *protocol.RedactionBody) { row.Epoch = 0 })); !errors.Is(err, sidecar.ErrRecordBodyInvalid) {
+	if _, err := laptop.record.Writer().Append(draft(func(row *protocol.RedactionBody) { row.Epoch = 0 })); !errors.Is(err, sidecar.ErrRecordDraftInvalid) {
 		t.Fatalf("a decision of no epoch: %v", err)
 	}
 	agents := draft(func(row *protocol.RedactionBody) {})
@@ -354,7 +359,51 @@ func TestRedactionShareRefusesOtherWords(t *testing.T) {
 			}
 		}
 	}
-	if read != 4 {
-		t.Fatalf("an auditor reads %d headers, want the three refused words' and the decision's", read)
+	if read != 5 {
+		t.Fatalf("an auditor reads %d headers, want the four refused versions' and the decision's", read)
+	}
+}
+
+// A device that no push was told of reads the vault again after an interval, and not before.
+func TestRedactionShareReadsTheVaultAgain(t *testing.T) {
+	world := newTestRecordWorld(t)
+	laptop, desktop := world.shareDevice(1, nil), world.shareDevice(2, nil)
+	desktop.step()
+	laptop.seal("the deploy key is "+testShareToken(6)+" for now", sidecar.NewId())
+	laptop.decide(sidecar.RedactionAnswerKeep)
+	if err := desktop.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	laptop.step()
+	for _, look := range []struct {
+		wait  time.Duration
+		count int
+	}{{wait: 0, count: 0}, {wait: desktop.list.Settings().ShareInterval, count: 1}} {
+		world.clock.Advance(look.wait)
+		if _, err := desktop.share.StepLocal(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if entries := desktop.view().Entries; len(entries) != look.count {
+			t.Errorf("%s after the last read the desktop lists %d values, want %d", look.wait, len(entries), look.count)
+		}
+	}
+}
+
+// A device that cannot read the vault yet, admitted a moment ago, looks again soon and not after a whole interval.
+func TestRedactionShareLooksForItsVault(t *testing.T) {
+	world := newTestRecordWorld(t)
+	phone := world.shareDevice(1, nil)
+	repo := world.fixture.Repos[world.vaultId]
+	readers := repo.Readers
+	repo.Readers = nil
+	world.publish()
+	settings := phone.list.Settings()
+	if wait, err := phone.share.Step(t.Context()); err != nil || wait != settings.ShareRetryTimeout {
+		t.Fatalf("with no vault to read the next look waits %s, %v", wait, err)
+	}
+	repo.Readers = readers
+	world.publish()
+	if wait, err := phone.share.Step(t.Context()); err != nil || wait != settings.ShareInterval {
+		t.Fatalf("with its vault the next look waits %s, %v", wait, err)
 	}
 }

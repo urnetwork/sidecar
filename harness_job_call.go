@@ -86,7 +86,7 @@ func (self *harnessAgent) runClaimedCall(ctx context.Context, run *HarnessRun, c
 		if release != nil {
 			release()
 		}
-		return &harnessCallResult{toolCall: call, text: errHarnessAgentArguments.Error(), isError: true, keep: true}
+		return &harnessCallResult{toolCall: call, text: errHarnessAgentArguments.Error(), isError: true, keep: true, refused: HarnessRefusedCallArguments}
 	}
 	invoke := func(ctx context.Context, job *harnessJob) *harnessCallResult {
 		if release != nil {

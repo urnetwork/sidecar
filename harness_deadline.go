@@ -46,6 +46,11 @@ type HarnessDeadlineSettings struct {
 	CheckReservePercent int
 	// How many later items may be under way at once, the agent's own among them (§35.7).
 	LaterItemCount int
+	// How long a first-pass call waits for a key before idle cores help its run, and again until a host has room; zero
+	// never helps a wait (§35.18).
+	IdleWait time.Duration `settings:"zero"`
+	// How many times idle cores may run the whole test in one first pass; zero never does.
+	IdleTestCount int `settings:"zero"`
 }
 
 // Only these sources appear in a recorded change. A parent's bound always applies.
@@ -250,7 +255,10 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 			reading.Due, reading.Source = due, HarnessDeadlineProgram
 		}
 	}
-	if self.spec.continuousProgram {
+	// an evaluation bounds each of its agents by the same time, turns and price itself, so no arm hears of a clock that
+	// an earlier one didn't (§41.19)
+	measured := self.template.isMeasured()
+	if self.spec.continuousProgram || measured {
 		reading.Due, reading.Source = time.Time{}, HarnessDeadlineNone
 	}
 	if !self.spec.programStart && reading.Source != HarnessDeadlineProgram && input.origin != nil && input.origin.Kind == HarnessOriginPerson {
@@ -259,7 +267,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 		}
 	}
 	var limit time.Time
-	if self.parent != nil {
+	if self.parent != nil && !measured {
 		self.parent.deadline.lock.Lock()
 		defer self.parent.deadline.lock.Unlock()
 		parent := self.parent.deadline.current

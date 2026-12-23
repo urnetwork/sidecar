@@ -97,6 +97,8 @@ type GkmServiceSettings struct {
 	StatementMaxByteCount int64
 	// How many keys one LIST page asks for.
 	ListPageCount int
+	// How many objects one page of GET .../migrate names, each read whole for its hash.
+	MigratePageCount int
 
 	// How long Drain waits for requests in flight before it returns. Non-positive returns at once.
 	DrainTimeout time.Duration
@@ -264,6 +266,7 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 		ObjectMaxByteCount:      4 * 1024 * 1024,
 		StatementMaxByteCount:   16 * 1024,
 		ListPageCount:           1000,
+		MigratePageCount:        100,
 
 		DrainTimeout:          30 * time.Second,
 		UnavailableRetryAfter: 1 * time.Second,
@@ -374,6 +377,7 @@ func (self *GkmServiceSettings) Validate() error {
 		{name: "ObjectMaxByteCount", value: self.ObjectMaxByteCount},
 		{name: "StatementMaxByteCount", value: self.StatementMaxByteCount},
 		{name: "ListPageCount", value: int64(self.ListPageCount)},
+		{name: "MigratePageCount", value: int64(self.MigratePageCount)},
 		{name: "StoreProbeTimeout", value: int64(self.StoreProbeTimeout)},
 		{name: "HintQueueCount", value: int64(self.HintQueueCount)},
 		{name: "HintWorkerCount", value: int64(self.HintWorkerCount)},

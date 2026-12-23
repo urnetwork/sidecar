@@ -2232,7 +2232,10 @@ func BridgePairedPeerOf(peerId Id, reach *PairReach) *BridgePairedPeer {
 	if reach == nil {
 		return nil
 	}
-	return &BridgePairedPeer{SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes)}
+	return &BridgePairedPeer{
+		SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes),
+		ForwardDelegationId: bytes.Clone(reach.ForwardDelegationId), ForwardKeySha256: bytes.Clone(reach.ForwardKeySha256),
+	}
 }
 
 // The compile's settings for paired devices' answers (BridgeFilerSettings.Compile).

@@ -48,6 +48,29 @@ func TestHeadStopAlarmsUnwitnessedAt24Hours(t *testing.T) {
 	}
 }
 
+// A device that was off or asleep as its alarm came due compares first: the alarm waits one HeadCheckInterval, a witness
+// in it raises none, and one that finds no witness alarms as it ends.
+func TestHeadStopComparesBeforeItAlarmsAfterAnAbsence(t *testing.T) {
+	interval := DefaultSidecarProtocolSettings().HeadCheckInterval
+	fixture := newTestHeadStop(t)
+	fixture.advance(30*24*time.Hour, true)
+	fixture.noAlarm()
+	if fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(10))) == nil {
+		t.Fatal("no witness")
+	}
+	fixture.advance(interval, false)
+	fixture.noAlarm()
+
+	fixture.advance(30*24*time.Hour, true)
+	fixture.noAlarm()
+	fixture.advance(interval-time.Minute, false)
+	fixture.noAlarm()
+	fixture.advance(time.Minute, true)
+	if alarm := fixture.alarm(); alarm.HeadAlarm != SidecarHeadAlarmUnwitnessed {
+		t.Fatalf("alarm %+v", alarm)
+	}
+}
+
 func TestHeadStopWitnessRefreshesOnlyWhatItCompared(t *testing.T) {
 	fixture := newTestHeadStop(t)
 	// a peer behind refreshes nothing
@@ -66,6 +89,24 @@ func TestHeadStopWitnessRefreshesOnlyWhatItCompared(t *testing.T) {
 	}
 	if want := testHeadStart.Add(time.Hour); !fixture.stop.WitnessedAt().Equal(want) {
 		t.Fatalf("witnessed_at %v, want %v", fixture.stop.WitnessedAt(), want)
+	}
+}
+
+// An exchange is a sign of its peer whatever it compared (§11.13's status row): a peer behind is seen, one this device
+// had no exchange with is not.
+func TestHeadStopKnowsWhenAPeerWasLastSeen(t *testing.T) {
+	fixture := newTestHeadStop(t)
+	if at, seen := fixture.stop.PeerSeenAt(testHeadPeer); seen {
+		t.Fatalf("a peer seen at %v before any exchange", at)
+	}
+	fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(8)))
+	fixture.advance(time.Hour, false)
+	fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(8)))
+	if at, seen := fixture.stop.PeerSeenAt(testHeadPeer); !seen || !at.Equal(testHeadStart.Add(time.Hour)) || !fixture.stop.WitnessedAt().IsZero() {
+		t.Fatalf("the peer was seen %t at %v", seen, at)
+	}
+	if _, seen := fixture.stop.PeerSeenAt(testHeadPeerB); seen {
+		t.Fatal("a peer with no exchange was seen")
 	}
 }
 

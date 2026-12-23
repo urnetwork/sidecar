@@ -72,6 +72,19 @@ type EnclaveEgressChoices struct {
 	installed func() (*EnclaveLauncher, error)
 }
 
+// Registers the lookups an egress choice's two acts need before device's gate reserves a use of either: kind 20's, and
+// kind 5's where the device's bridge registered none, as an app that hosts no bridge. The answer removes both.
+func registerEnclaveEgressLookups(device *Sidecar, egress *EnclaveEgress, filer *BridgeFiler) func() {
+	removeDirect := egress.Register()
+	removeChange := device.registerEffectLookup(SidecarActionEgressChange, filer.LookupEgress, true)
+	return func() {
+		if removeChange != nil {
+			removeChange()
+		}
+		removeDirect()
+	}
+}
+
 // Nothing is proposed when the device does not have verified host evidence.
 func (self *Sidecar) EnclaveEgressChoices() (*EnclaveEgressChoices, error) {
 	launch, err := self.EnclaveLauncher()

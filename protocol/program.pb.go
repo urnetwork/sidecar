@@ -427,8 +427,11 @@ type ProgramScheduleBody struct {
 	// shape, written by the person's device with no approval; never wider than the approval approval_id names, which
 	// a run's start refuses. Empty reads as the approval's own scope.
 	NarrowedScopeJson []byte `protobuf:"bytes,16,opt,name=narrowed_scope_json,json=narrowedScopeJson,proto3" json:"narrowed_scope_json,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// DESIGN-COMPUTE.md §41.8: what a template's last run came to, as RFC 8785 JSON, written by the runner that claimed
+	// last_run_id with its terminal outcome, cleared by the next claim and copied by every other version.
+	LastResultJson []byte `protobuf:"bytes,17,opt,name=last_result_json,json=lastResultJson,proto3" json:"last_result_json,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ProgramScheduleBody) Reset() {
@@ -569,6 +572,13 @@ func (x *ProgramScheduleBody) GetLastTimeMillis() int64 {
 func (x *ProgramScheduleBody) GetNarrowedScopeJson() []byte {
 	if x != nil {
 		return x.NarrowedScopeJson
+	}
+	return nil
+}
+
+func (x *ProgramScheduleBody) GetLastResultJson() []byte {
+	if x != nil {
+		return x.LastResultJson
 	}
 	return nil
 }
@@ -847,7 +857,7 @@ const file_protocol_program_proto_rawDesc = "" +
 	"\x10ProgramInputBody\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x16\n" +
-	"\x06prompt\x18\x03 \x01(\tR\x06prompt\"\xc1\x04\n" +
+	"\x06prompt\x18\x03 \x01(\tR\x06prompt\"\xeb\x04\n" +
 	"\x13ProgramScheduleBody\x12\x1f\n" +
 	"\vschedule_id\x18\x01 \x01(\fR\n" +
 	"scheduleId\x12\x1d\n" +
@@ -869,7 +879,8 @@ const file_protocol_program_proto_rawDesc = "" +
 	"\vlast_run_id\x18\r \x01(\fR\tlastRunId\x12!\n" +
 	"\flast_outcome\x18\x0e \x01(\tR\vlastOutcome\x12(\n" +
 	"\x10last_time_millis\x18\x0f \x01(\x03R\x0elastTimeMillis\x12.\n" +
-	"\x13narrowed_scope_json\x18\x10 \x01(\fR\x11narrowedScopeJson\"\xa4\x03\n" +
+	"\x13narrowed_scope_json\x18\x10 \x01(\fR\x11narrowedScopeJson\x12(\n" +
+	"\x10last_result_json\x18\x11 \x01(\fR\x0elastResultJson\"\xa4\x03\n" +
 	"\x10ProgramShareBody\x12\x19\n" +
 	"\bshare_id\x18\x01 \x01(\fR\ashareId\x12\x1d\n" +
 	"\n" +

@@ -202,6 +202,8 @@ type ThreadScanResult struct {
 	commitTimes map[EvsGitOid]int64
 	// The repository's folder: its main worktree's, as threads name it.
 	Repository string
+	// Whether that is a folder of an enclave's container (thread_scan_container.go).
+	Container bool
 	// The default branch, "" where none could be named.
 	DefaultBranch string
 	// Each finding as a work thread, open, with its where, title and next step; the caller sets its source.
