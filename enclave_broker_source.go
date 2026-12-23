@@ -14,15 +14,16 @@
 //	the guest        found through its verified admission and a Hello that proves its identity; its SSH host key from
 //	                 a handshake it signs, over the private route SSH itself takes, never from its own word
 //	its key          an untagged, single-use key of the person's own membership, minted by this device's credential
-//	                 (QD-2030), only within a launch the person approved
+//	                 (QD-2030), only within a launch the person approved. The network's indexer enclave's is a tagged one,
+//	                 made by the sign-in of an Owner or Admin beside the device (enclave_broker_indexer.go)
 //	its config       the member's models, compute.disclosures and approvals keys, and no other
 //	its egress       changed through this device's own gate and signed rows, an exit named by the verified config alone and
 //	                 a move off none by the running incarnation's own word on what it took in (enclave_egress_device.go)
 //	a removal        this device's signed revocation, then the broker's delete, then the enclave's cards retired
 //
-// It gives nothing it cannot prove, so these stay closed, each refused with its reason: the network's indexer enclave,
-// whose tagged key takes an Owner's or Admin's admin credential, which no device's sidecar holds, and whose store takes
-// a volume the policy line cannot pin; a restart without an approval, whether a person's or the keeper's, which needs an
+// It gives nothing it cannot prove, so these stay closed, each refused with its reason: an indexer enclave that holds
+// the network's store, whose volume the policy line cannot pin, so a Community network has none; one where nobody is
+// signed in to make its key; a restart without an approval, whether a person's or the keeper's, which needs an
 // independent proof this client has none of (EnclaveStartAuthority); and any judgment that the provider lost a room,
 // which the broker's view does not say. An approved start (kind 19) of a stopped enclave works.
 //
@@ -77,6 +78,12 @@ type enclaveBrokerSource struct {
 	mint func(ctx context.Context, lifetime time.Duration) (*AuthKey, error)
 	// The member's harness config.
 	harness func(ctx context.Context) (*MemberHarnessConfigRead, error)
+	// What makes the indexer's key, nil where this host has no way to, and what its quote is made of beside the
+	// machines: the tier of the network's store, its group inboxes, and what its balance has free, in nano-USD.
+	indexerKeys  EnclaveAdminCommandRunner
+	tier         func(ctx context.Context) (string, error)
+	groupInboxes func(ctx context.Context) (map[Id]bool, error)
+	available    func(ctx context.Context) (int64, error)
 	// Whether every card of the incarnation's enclave is retired, and their retirement.
 	cardsRetired func(ctx context.Context, sidecarId Id) (bool, error)
 	retireCards  func(ctx context.Context, sidecarId Id) error
@@ -142,6 +149,10 @@ func newEnclaveBrokerSource(device *Sidecar) (*enclaveBrokerSource, error) {
 	if err != nil {
 		return nil, err
 	}
+	compute, err := device.ComputeClient()
+	if err != nil {
+		return nil, err
+	}
 	minter := &cloudDeviceInviteMinter{sidecar: device}
 	source := &enclaveBrokerSource{
 		device:       device,
@@ -153,12 +164,32 @@ func newEnclaveBrokerSource(device *Sidecar) (*enclaveBrokerSource, error) {
 		settings:     store.Read,
 		mint:         minter.MintCloudInvite,
 		harness:      config.Read,
+		indexerKeys:  client.settings.IndexerKeys,
+		groupInboxes: device.MailGroupInboxes,
 		cardsRetired: agents.EnclaveCardsRetired,
 		retireCards:  agents.RetireEnclaveCards,
 	}
 	source.reach = func(ctx context.Context) error {
 		_, err := source.hostKeyRoute(ctx)
 		return err
+	}
+	source.tier = func(ctx context.Context) (string, error) {
+		limits, known := device.StorageLimits()
+		if !known {
+			// no storage component of this host has asked yet
+			if err := device.refreshStorageLimits(ctx, device.sidecarApi); err != nil {
+				return "", err
+			}
+			limits, _ = device.StorageLimits()
+		}
+		return storageLimitsStoreTier(limits), nil
+	}
+	source.available = func(ctx context.Context) (int64, error) {
+		balance, err := compute.Balance(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return balance.AvailableNanoUsd, nil
 	}
 	// a device that follows no config yet has no source either, and is asked again at the next use
 	if source.EnclaveDeviceEgress, err = NewEnclaveDeviceEgress(&EnclaveDeviceEgressArgs{
@@ -228,17 +259,14 @@ func (self *enclaveBrokerSource) EnclaveShapes(ctx context.Context) ([]*EnclaveS
 	return self.offers(ctx, true)
 }
 
-// See EnclaveIndexerQuoteHost and the file header: this client cannot mint the indexer's tagged key.
-func (self *enclaveBrokerSource) QuoteIndexer(ctx context.Context, networkId Id, reserveMonth bool) (EnclaveIndexerQuote, error) {
-	return EnclaveIndexerQuote{}, ErrEnclaveIndexerUnavailable
-}
-
 // The current terms of review's seller and shape, and for a start the stopped incarnation it follows, as the broker
-// shows it. Refused where this device could not check the room at step 9, before anyone is asked and anything is
-// charged: a room whose host key it never reads runs out joining's time and is destroyed.
+// shows it. Refused where this device could not finish the room, before anyone is asked and anything is charged: an
+// agents' whose host key it never reads at step 9 runs out joining's time and is destroyed, and an indexer nobody can
+// make the key of never enrolls.
 func (self *enclaveBrokerSource) Quote(ctx context.Context, review EnclaveLaunchReview) (EnclaveLaunchQuote, error) {
 	none := EnclaveLaunchQuote{}
-	if review.Role != "agents" || review.Store {
+	indexer := review.Role == "indexer"
+	if !indexer && (review.Role != "agents" || review.Store) {
 		return none, ErrEnclaveIndexerUnavailable
 	}
 	shapes, err := self.EnclaveShapes(ctx)
@@ -254,12 +282,17 @@ func (self *enclaveBrokerSource) Quote(ctx context.Context, review EnclaveLaunch
 	if index < 0 {
 		return none, fmt.Errorf("%w: %s", ErrEnclaveShapeUnoffered, review.Shape)
 	}
-	if err := self.reach(ctx); err != nil {
+	if indexer {
+		if err := self.indexerReady(review.Store); err != nil {
+			return none, err
+		}
+	} else if err := self.reach(ctx); err != nil {
 		return none, fmt.Errorf("this device cannot check a new room yet: %w", err)
 	}
 	shape := shapes[index]
 	quote := EnclaveLaunchQuote{
 		Provider: shape.Provider, Label: shape.Label, RegionClaim: shape.RegionClaim, HourNanoUsd: shape.HourNanoUsd,
+		NeedsKey: indexer,
 	}
 	if review.Incarnation == 1 {
 		return quote, nil
@@ -281,9 +314,9 @@ func (self *enclaveBrokerSource) Decide(ctx context.Context, canonical []byte) (
 	return self.device.enclaveDeviceDecision(ctx, canonical, nil, nil)
 }
 
-// See EnclaveProvisionSource.
+// See EnclaveProvisionSource. One image serves both roles, which B names and the guest runs by.
 func (self *enclaveBrokerSource) RoomImage(ctx context.Context, review EnclaveLaunchReview) (EnclaveRoomImage, error) {
-	if review.Role != "agents" || review.Provider != EnclaveProviderCathedral {
+	if _, known := enclaveSettingsRole(review.Role); !known || review.Store || review.Provider != EnclaveProviderCathedral {
 		return EnclaveRoomImage{}, ErrEnclaveNoProvider
 	}
 	image, err := self.roomImage()
@@ -467,15 +500,18 @@ func enclaveRoomHarnessConfig(read *MemberHarnessConfigRead) ([]byte, error) {
 	return config.Bytes(), nil
 }
 
-// See EnclaveAdminCommandRunner: the one command this runs is the agents' enclave's auth key, which the device mints on
-// its own membership (QD-2030) in place of an admin token's. Every other command, the indexer's tagged key among them,
-// needs an Owner's or Admin's admin credential, and is refused.
+// See EnclaveAdminCommandRunner: the one command a launch runs is its incarnation's auth key. An agents' enclave's the
+// device mints on its own membership (QD-2030) in place of an admin's; the indexer's tagged one the person signed in
+// beside the device makes (runIndexerKey). Every other command is refused.
 func (self *enclaveBrokerSource) RunAdminCommand(ctx context.Context, command *AdminCommand) ([]byte, error) {
-	lifetime, err := enclaveDeviceKeyLifetime(command)
+	request, err := enclaveAuthKeyRequestOf(command)
 	if err != nil {
 		return nil, err
 	}
-	key, err := self.mint(ctx, lifetime)
+	if len(request.Tags) != 0 {
+		return self.runIndexerKey(ctx, command, request)
+	}
+	key, err := self.mint(ctx, request.lifetime())
 	if err != nil {
 		return nil, err
 	}
@@ -486,33 +522,11 @@ func (self *enclaveBrokerSource) RunAdminCommand(ctx context.Context, command *A
 	return jsonv2.Marshal(&enclaveAuthKeyResult{AuthKey: key.Bearer()})
 }
 
-// The lifetime command asks of an untagged single-use auth key; an error for any other command.
-func enclaveDeviceKeyLifetime(command *AdminCommand) (time.Duration, error) {
-	if command == nil || command.Method != enclaveAuthKeyMethod || command.Path != enclaveAuthKeyPath {
-		return 0, fmt.Errorf("%w: this device runs no admin command", ErrSidecarGateDenied)
-	}
-	body := struct {
-		DurationSeconds int64    `json:"duration_seconds"`
-		MaxUses         int      `json:"max_uses"`
-		Tags            []string `json:"tags"`
-	}{}
-	if err := jsonv2.Unmarshal(command.Body, &body, jsonv2.RejectUnknownMembers(true)); err != nil {
-		return 0, ErrEnclaveAuthKey
-	}
-	if len(body.Tags) != 0 {
-		return 0, fmt.Errorf("%w: a tagged key takes an Owner's or Admin's admin credential", ErrEnclaveIndexerUnavailable)
-	}
-	lifetime := time.Duration(body.DurationSeconds) * time.Second
-	if body.MaxUses != 1 || body.DurationSeconds <= 0 || lifetime/time.Second != time.Duration(body.DurationSeconds) {
-		return 0, ErrEnclaveAuthKey
-	}
-	return lifetime, nil
-}
-
 // What this device can say of the incarnation, for the keeper and the card: the broker's row, its admission in the
 // verified config, whether the current policy still pins where Cathedral's rooms run, and whether the kept catalog
-// still offers its shape. The view gives no reason for a failure, so a loss is never claimed here (ProviderLost), nor
-// is a stop's cause or a balance known, and nothing restarts unattended.
+// still offers its shape. The view gives no reason for a failure, so a loss is never claimed here (ProviderLost).
+// A balance is never reported ready either: it has the keeper restart a room, which takes the proof this client has none
+// of (EnclaveStartAuthority), so nothing restarts unattended. The installer adds the cause of a stop.
 func (self *enclaveBrokerSource) observe(ctx context.Context, target EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error) {
 	state, row, _, err := self.targetRow(target)
 	if err != nil {
