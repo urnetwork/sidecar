@@ -583,7 +583,7 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 		t.Fatalf("the read %+v, taints %v, reads %v", read.Message, target.taints, client.reads)
 	}
 
-	// the message as it was sent, and a picture of it, are the same outside mail
+	// the message as it was sent, and a picture of it, for the person's screen
 	sent, picture := &urMailReadSentReply{}, &urMailReadPictureReply{}
 	if err := control.Call(ctx, urMethodMailReadSent, map[string]any{"network": "acme", "id": outside.Id}, false, sent); err != nil {
 		t.Fatal(err)
@@ -592,7 +592,7 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(sent.Message.Blocks) != 1 || sent.Message.Blocks[0].Spans[0].Text != "a synthetic block" || string(picture.Data) != "a synthetic picture" ||
-		picture.Width != 7 || picture.Type != "image/png" || len(target.taints) != 4 {
+		picture.Width != 7 || picture.Type != "image/png" || len(target.taints) != 2 {
 		t.Fatalf("as sent %+v, a picture %+v, taints %v", sent.Message, picture, target.taints)
 	}
 
@@ -603,8 +603,6 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 		params map[string]any
 	}{
 		{method: urMethodMailList}, {method: urMethodMailRead, params: map[string]any{"id": outside.Id}},
-		{method: urMethodMailReadSent, params: map[string]any{"id": outside.Id}},
-		{method: urMethodMailReadPicture, params: map[string]any{"id": outside.Id, "picture": 1}},
 	} {
 		raw := json.RawMessage{}
 		if err := control.Call(ctx, call.method, call.params, false, &raw); err == nil || strings.Contains(string(raw), "a synthetic") {
@@ -618,7 +616,7 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 			t.Errorf("a list of %v answered", params)
 		}
 	}
-	if err := control.Call(ctx, urMethodMailRead, map[string]any{"id": "not an id"}, false, &json.RawMessage{}); err == nil || len(client.reads) != 6 {
+	if err := control.Call(ctx, urMethodMailRead, map[string]any{"id": "not an id"}, false, &json.RawMessage{}); err == nil || len(client.reads) != 4 {
 		t.Errorf("a read of no id: %v, %d reads", err, len(client.reads))
 	}
 }
@@ -650,6 +648,39 @@ func TestUrMailInboxAnswersNoOutsideMailToAnUnknownCaller(t *testing.T) {
 	}
 	if len(target.taints) != 0 {
 		t.Errorf("an unknown caller was tainted by %v", target.pids)
+	}
+}
+
+// A message as it was sent and its pictures are for the person's screen: a caller under a harness, or one whose process
+// the system did not report, gets neither, and the mailbox is not read for them.
+func TestUrMailScreenIsNoAgents(t *testing.T) {
+	ref := testUrMailInboxMessage(1, sidecar.MailTrustMember).Id
+	client := &testUrMailInboxClient{}
+	target := &testUrMailInboxTarget{client: client, flagCallerErr: errUrMailFlagsPersonOnly, flagCalls: make(chan testUrMailFlagCall, 8)}
+	asked := 0
+	for _, method := range urMailInboxMethods(target) {
+		if method.Name != urMethodMailReadSent && method.Name != urMethodMailReadPicture {
+			continue
+		}
+		asked += 1
+		params := json.RawMessage(`{"network":"acme","id":"` + ref + `"}`)
+		if method.Name == urMethodMailReadPicture {
+			params = json.RawMessage(`{"network":"acme","id":"` + ref + `","picture":1}`)
+		}
+		call := &sidecar.DaemonCall{Params: params, Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}}
+		if reply, err := method.Handler(t.Context(), call); reply != nil || !errors.Is(err, errUrMailScreenPersonOnly) || len(target.flagCalls) != 0 {
+			t.Errorf("%s to a caller nobody can name: %v, %v", method.Name, reply, err)
+		}
+		call.Hello.PeerPid = int64(os.Getpid())
+		if reply, err := method.Handler(t.Context(), call); reply != nil || !errors.Is(err, errUrMailFlagsPersonOnly) || len(target.flagCalls) != 1 {
+			t.Errorf("%s under a harness: %v, %v", method.Name, reply, err)
+		}
+		if checked := <-target.flagCalls; checked.network != "acme" || checked.pid != os.Getpid() {
+			t.Errorf("%s asked after %+v", method.Name, checked)
+		}
+	}
+	if asked != 2 || len(client.reads) != 0 {
+		t.Errorf("%d methods, %d reads", asked, len(client.reads))
 	}
 }
 

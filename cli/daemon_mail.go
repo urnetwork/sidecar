@@ -28,7 +28,8 @@
 //	mail.read            one message (MailClient.ReadMessage): its text, headers, attachments as links, its label's
 //	                     stated basis and the address a reply goes out from
 //	mail.read_sent       the message as it was sent: its HTML as plain blocks, its links and its pictures' places
-//	                     (MailClient.ReadSent), never the HTML itself
+//	                     (MailClient.ReadSent), never the HTML itself. It and mail.read_picture are for the person's
+//	                     screen: a caller under a harness reads mail.read's text
 //	mail.read_picture    one picture that came inside it, as the core wrote it anew (MailClient.ReadSentPicture)
 //	mail.unread          the Inbox folder's unread counts by address and burner (MailClient.Unread). A plain read
 //	mail.flags           a person's changes to messages' seen, flagged and trash flags and their spam verdict
@@ -530,6 +531,9 @@ type urMailFlagsTarget interface {
 // Refuses flag changes when the caller cannot be identified as outside the hosted Harness runs.
 var errUrMailFlagsPersonOnly = errors.New("changing mail flags requires a confirmed caller outside a harness")
 
+// Refuses a message as it was sent to a caller that cannot be identified as outside the hosted Harness runs.
+var errUrMailScreenPersonOnly = errors.New("a message as it was sent is for the person's own app, never under a harness")
+
 // Opens the chosen mailbox only after checking the caller against every hosted network's runs.
 func (self *urDaemonNetwork) mailFlagsClient(ctx context.Context, network string, pid int) (urMailInboxClient, error) {
 	if self.daemon == nil || pid <= 0 {
@@ -667,6 +671,16 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		}
 		return taints.taintMailCaller(ctx, network, int(call.Hello.PeerPid))
 	}
+	// the mailbox for the person's own screen: a message as it was sent and its pictures are no agent's to read, so a
+	// caller under a harness, or one nobody can name, gets none of them
+	screen := func(ctx context.Context, call *sidecar.DaemonCall, network string) (urMailInboxClient, error) {
+		person, ok := target.(urMailFlagsTarget)
+		pid := urCallPid(call)
+		if !ok || pid <= 0 {
+			return nil, errUrMailScreenPersonOnly
+		}
+		return person.mailFlagsClient(ctx, network, pid)
+	}
 	untrusted := func(message *sidecar.MailInboxMessage) bool {
 		return message.Trust != string(sidecar.MailTrustMember)
 	}
@@ -746,18 +760,13 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				inbox, err := client(params.Network)
+				inbox, err := screen(ctx, call, params.Network)
 				if err != nil {
 					return nil, err
 				}
 				message, err := inbox.ReadSent(ctx, ref)
 				if err != nil {
 					return nil, err
-				}
-				if message.Trust != sidecar.MailTrustMember {
-					if err := taint(ctx, call, params.Network); err != nil {
-						return nil, err
-					}
 				}
 				return &urMailReadSentReply{Message: message}, nil
 			},
@@ -773,7 +782,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				inbox, err := client(params.Network)
+				inbox, err := screen(ctx, call, params.Network)
 				if err != nil {
 					return nil, err
 				}
@@ -784,11 +793,6 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				if err != nil {
 					return nil, err
-				}
-				if image.Trust != sidecar.MailTrustMember {
-					if err := taint(ctx, call, params.Network); err != nil {
-						return nil, err
-					}
 				}
 				return &urMailReadPictureReply{MailSentImage: image, Data: image.Data}, nil
 			},
