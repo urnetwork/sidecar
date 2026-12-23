@@ -9,6 +9,7 @@ package main
 import (
 	"errors"
 	"os"
+	"strings"
 
 	"github.com/urnetwork/sidecar/mcp"
 )
@@ -20,11 +21,19 @@ var urEnviron = os.Environ
 // Both of --token and --token-file were given.
 var errUrConnectTwoKeys = errors.New("ur connect takes --token or --token-file, not both")
 
-// The auth key `ur connect` enrolls with: token as given, or the key tokenFile holds, read once and the file removed.
-// Refused while an auth key is in ur's environment, before any file is read.
+// A pre-approved key on the command line. Its text admits devices after this enrollment spent the key's use, until its
+// Delegation ends, and a command line stays in the shell's history and in the process list; it is not said back.
+var errUrConnectBundleOnArgv = errors.New("a pre-approved auth key is not taken on the command line, where a copy of it stays and admits devices: write it to a file only you can read and run ur connect --token-file=<path>, and end the key on the device that made it, since this copy is in your shell's history")
+
+// The auth key `ur connect` enrolls with: token as given, or the key tokenFile holds, read once and the file removed. A
+// key with a #<bundle>, a pre-approved one, comes from a file alone (§7.8, D-TEAM-22). Refused while an auth key is in
+// ur's environment, before any file is read.
 func urConnectAuthKey(token string, tokenFile string) (string, error) {
 	if mcp.HarnessCloudEnvironmentHoldsKey(urEnviron()) {
 		return "", mcp.ErrHarnessCloudKeyEnvironment
+	}
+	if strings.Contains(token, "#") {
+		return "", errUrConnectBundleOnArgv
 	}
 	if tokenFile == "" {
 		return token, nil
