@@ -19,8 +19,8 @@
 //	         the storage status's holder and reachability): it asks again at the holder link's next change of state,
 //	         at an endpoint swap, or every EvsSettings.OfflineReadRetryInterval, until it is answered or its ctx ends
 //
-// A device that knows it is out, removed or its sign-in ended, shows nothing of its cache: its reads and lists answer
-// ErrSidecarServiceTokenNoClient, as they do on hosted.
+// A device that knows it is out (Sidecar.out) shows nothing of its cache or queue and queues nothing: its reads, lists
+// and writes answer ErrSidecarServiceTokenNoClient, as they do on hosted.
 //
 // These registrations share storage_current_remote.go's build constraints. The sidecar_http and ios_extension builds
 // leave the hooks nil and pass holder errors through unchanged. Lists and histories always answer EVS_HOLDER_OFFLINE
@@ -144,18 +144,10 @@ func evsCacheBeginRead(repo *EvsRepo) evsReadCacheFunction {
 	}
 }
 
-// Why this device shows nothing of its cache, nil where it may.
-func (self *EvsClient) cacheShown() error {
-	if self.args.Enrolled != nil && !self.args.Enrolled() {
-		return ErrSidecarServiceTokenNoClient
-	}
-	return nil
-}
-
 // evsReadOfflineFunction's: see the file header.
 func evsReadOfflineFile(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, fresh bool, out io.Writer, mailSegment bool, offline *EvsHolderOfflineError) (*EvsFileInfo, error) {
 	for {
-		if err := repo.client.cacheShown(); err != nil {
+		if err := repo.client.checkNotOut(); err != nil {
 			return nil, err
 		}
 		if !args.Fresh {

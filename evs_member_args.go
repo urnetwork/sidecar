@@ -52,7 +52,7 @@ func (self *Sidecar) evsClientArgs(gkm GkmClient, config EvsConfigFunction, file
 		observeStoreMove:   endpoint.observeStoreMove,
 		Sign:               self.Sign,
 		Identity:           self.currentIdentity,
-		Enrolled:           self.enrolled,
+		Out:                self.out,
 		Gkm:                gkm,
 		Store:              store,
 		Config:             config,

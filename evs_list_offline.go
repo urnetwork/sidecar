@@ -111,7 +111,7 @@ func (self *EvsClient) cacheListing(
 // The answer row and the queued row: see the file header.
 func evsListOfflineCached(ctx context.Context, repo *EvsRepo, refId Id, args *EvsReadArgs, offline *EvsHolderOfflineError) (*EvsListing, error) {
 	client := repo.client
-	if err := client.cacheShown(); err != nil {
+	if err := client.checkNotOut(); err != nil {
 		return nil, err
 	}
 	endpoint := client.http.endpoint.Load()

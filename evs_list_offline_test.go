@@ -58,11 +58,11 @@ func TestEvsListOfflineServesTheCachedListingWhileTheHolderIsAway(t *testing.T) 
 		t.Fatalf("notes away is not named the cache's: %+v", away.Offline)
 	}
 	// a device that knows it is out shows no names either
-	writer.test.client.args.Enrolled = func() bool { return false }
+	writer.test.client.args.Out = func() bool { return true }
 	if gone, err := repo.List(ctx, &EvsReadArgs{Path: "notes"}); !errors.Is(err, ErrSidecarServiceTokenNoClient) || gone != nil {
 		t.Fatalf("a removed device lists %+v: %v", gone, err)
 	}
-	writer.test.client.args.Enrolled = nil
+	writer.test.client.args.Out = nil
 	kinds := map[string]protocol.EvsEntryKind{}
 	for _, entry := range away.Entries {
 		kinds[string(entry.Name)] = entry.Kind

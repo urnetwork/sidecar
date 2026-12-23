@@ -288,14 +288,21 @@ func (self *Sidecar) lifecycleState() SidecarState {
 	return self.lifecycle.state
 }
 
-// Whether this device is a device of its network's as far as it knows, connected or not: neither removed nor, at the
-// platform, without its sign-in.
-func (self *Sidecar) enrolled() bool {
-	switch self.lifecycleState() {
-	case SidecarStateUnenrolled, SidecarStateRevoked:
-		return false
+// Whether this device knows that it is out of its network: removed, or refused by the platform. One that is only away,
+// even past its sign-in's end (expired), is not, and works on from what it holds (owner decision 816).
+func (self *Sidecar) out() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	switch self.lifecycle.state {
+	case SidecarStateRevoked:
+		return true
+	case SidecarStateUnenrolled:
+		switch self.lifecycle.reason {
+		case SidecarReasonParentLost, SidecarReasonRefused, SidecarReasonSessionEnded:
+			return true
+		}
 	}
-	return true
+	return false
 }
 
 // The machine's generation.
