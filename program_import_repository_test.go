@@ -54,6 +54,8 @@ type testImportRepositoryArgs struct {
 	ready bool
 	// The host's default branch, empty for main. It holds what main does.
 	defaultBranch string
+	// The network reads and writes format 2, as one with a search index does.
+	format2 bool
 }
 
 func newTestImportRepositoryWorld(t *testing.T, args *testImportRepositoryArgs) *testImportRepositoryWorld {
@@ -120,7 +122,9 @@ func newTestImportRepositoryWorld(t *testing.T, args *testImportRepositoryArgs) 
 	self := &testImportRepositoryWorld{t: t, host: host, log: &sidecar.ServiceLogForTest{}, agentId: sidecar.NewId(), connection: signedIn.Entry.RepoId}
 	self.services = sidecar.NewServiceWorldForTest(t, desktop, &sidecar.ServiceWorldArgsForTest{Log: self.log}).Component
 
-	self.world = evsgit.NewWorld(t, gitTestWorldSettings(t))
+	settings := gitTestWorldSettings(t)
+	settings.Format2 = args.format2
+	self.world = evsgit.NewWorld(t, settings)
 	self.person, self.enclave = self.world.Device("person", &evsgit.DeviceSettings{Admin: !args.notAdmin}), self.world.Device("enclave", nil)
 	self.folder = self.person.Clone()
 	self.person.Commit(self.folder, "Start", map[string]*string{"rates.go": evsgit.Text("package api\n"), "docs/plan.md": evsgit.Text("plan\n")})
@@ -406,7 +410,7 @@ func TestProgramImportRepositoryOpensPastItsOwnPush(t *testing.T) {
 // its Git still can't push onto one. A ref of files that is neither stays unproved, and the room's log says so.
 func TestProgramImportRepositoryOpensBesideTheIndex(t *testing.T) {
 	ctx := t.Context()
-	world := newTestImportRepositoryWorld(t, &testImportRepositoryArgs{})
+	world := newTestImportRepositoryWorld(t, &testImportRepositoryArgs{format2: true})
 	device, owner := world.enclave.SidecarId, world.person.SidecarId
 	branch, _ := world.push("limits", "Add rate limits")
 	repo := world.enclave.Client.Repo(world.world.RepoId())
