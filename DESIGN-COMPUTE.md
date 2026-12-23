@@ -14693,7 +14693,10 @@ enclave   in an enclave the repositories a run touched lie in the agents' contai
           The agents share the container with it, so its answer is untrusted: it is held to the forms a scan's
           own findings have, and a repository whose answer breaks them is filed unverified, which closes
           nothing. Pushed and merged are judged by the remote-tracking refs as they stand. A run that ran
-          nothing in the container isn't scanned, nor is a parallel attempt's copy, which goes with it
+          nothing in the container isn't scanned, nor is a parallel attempt's copy, which goes with it. The
+          scan has 90 seconds of the check's two minutes: one that fails or runs out of them files the folder it
+          searched as unverified, until a later search of that folder reads, and the rest of the check goes on.
+          The daemon opens no path the container names, a child's finding included
 result    the result comes whole first, then "Left open: 1 question, 1 branch not merged", each item with its
           next step and with Finish and Drop, a work thread opening on its diff and a summary of the change,
           never in place of the result and never repeating a question the result already asks (DESIGN-UI.md
@@ -14799,6 +14802,11 @@ enclave   commits the uncommitted files the sheet listed, only while they are by
           decision 81). It never moves the default branch, takes no approval and gets no key
 again     before the merge the device reads the pushed branch back from EVS: it is the reviewed tip, or one
           commit of the reviewed files on it, else nothing is merged and the thread says to look again
+looked    where the work moved on since its thread was filed, by a commit whose push failed or a hand in a shell,
+          no run is there whose end would say so. So the sheet, of a Finish or a Drop, has the enclave read that
+          one repository again and file how it stands, as its end check does: what it filed before, and of what
+          nobody filed only that thread's own branch, since an agent may be at work there. After a Finish it does
+          so too, once the vault has the thread finished, so other threads whose work the merge holds close
 origin    the container's own config names it, so it is taken only where it is a listed general repository in EVS
           that this device and that enclave may both read and write. The enclave's Git names the network by its
           id and the device's list by its label: the repository's id must match, and an address by id only
@@ -14848,7 +14856,11 @@ enclave   work an enclave holds is dropped by the device the person drops it on,
           enclave out of reach leaves the drop waiting on that device, "Drop waits for build1", which carries it
           out once the enclave answers. Restore is that device's alone and puts the work back in the same
           container, and the sheet says until when: a stopped enclave keeps no disk (§11.9), so its work can't
-          be put back, and dropping it closes only the thread
+          be put back, and dropping it closes only the thread, of a repository no check could read too. What the
+          enclave files of a removal whose answer was lost, the work gone or no longer uncommitted, takes nothing
+          back of the drop: the device closes it as dropped, with its archive, once it can look. Where the
+          enclave says that it removed nothing, the archive ends and the person looks again. No other thread of
+          the device waits for an enclave's answer
 ```
 
 ### 36.14 Starting where threads are open
