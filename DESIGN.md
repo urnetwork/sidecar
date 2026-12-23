@@ -15632,7 +15632,8 @@ companion for git-mode refs and streams, the committer journals the entries in i
           signer, and an evs counter a roll-up moves the fallback the review phase may take (owner decision 386); at
           an ERASE or CUT hint the committer drops an erased or listed document's journaled entries, and every
           companion push and 409 re-apply first applies the ref's erasure set (epoch, below), so a lost hint
-          publishes nothing
+          publishes nothing; a record stream's one writer journals nothing: it reads what its own coverage row does
+          not reach again from its replica of the log, at the run card's cadence (DESIGN-DETAILS 15.2.9)
 conflict  only an eraser's CLOSURE, a DROP's rewrite or the writer's own other push rewrites a writer's file (owner
           decision 385); on 409 for it the writer rereads it and re-applies its pending entries, less the erasure
           set's documents: the one versionless path a client rebases (11.7), since it holds what it wrote; a 409 on
