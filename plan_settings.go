@@ -44,6 +44,10 @@ type PlanSettings struct {
 	// How much longer a device-code sign-in waits between its asks after each slow_down, for that ask and all later ones:
 	// RFC 8628 section 3.5's 5 seconds.
 	DeviceCodeSlowDownStep time.Duration
+	// How long a sign-in waits to hear whether the network can keep its login, before it asks the company and before it
+	// saves what the company gave: a device asks core again after each change to the network, and knows no answer until
+	// then. Zero asks once.
+	SignInGateWaitMax time.Duration
 	// The largest answer a company's discovery, registration or device-code request may return, in bytes.
 	SignInResponseMaxByteCount int
 	// How long a plan's call waits for the exit the person chose before it fails egress_unavailable: §30.8's 20 s.
@@ -87,6 +91,7 @@ func DefaultPlanSettings() *PlanSettings {
 		SignInSaveAttempts:           2,
 		SignInRepoWait:               250 * time.Millisecond,
 		SignInRepoWaitCount:          40,
+		SignInGateWaitMax:            10 * time.Second,
 		DeviceCodeWaitMax:            15 * time.Minute,
 		EgressRetryInterval:          time.Second,
 		DeviceCodeIntervalDefault:    5 * time.Second,
