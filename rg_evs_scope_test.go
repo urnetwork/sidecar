@@ -357,6 +357,12 @@ func TestRgEvsVerifiedVersionsComeTogether(t *testing.T) {
 	for _, name := range names {
 		world.write(t, name, "omega\n", false)
 	}
+	// c.txt is a link, which the search that names files without a match must be able to tell
+	if _, err := world.writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: "c.txt", Mode: EvsGitModeSymlink, Content: strings.NewReader("omega\n")},
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	listing, err := world.repo.List(t.Context(), &EvsReadArgs{})
 	if err != nil {
 		t.Fatal(err)
@@ -421,7 +427,7 @@ func TestRgEvsVerifiedVersionsComeTogether(t *testing.T) {
 		counted.count = 0
 		for _, name := range names {
 			info, ruledOut := next.excludes(t.Context(), name, needsTrust)
-			if ruledOut != (name == excluded) || needsTrust && ruledOut && (info == nil || info.Version != written.Version || info.Provenance == nil) {
+			if ruledOut != (name == excluded) || needsTrust && ruledOut && (info == nil || info.Version != written.Version || info.Mode != EvsGitModeSymlink || info.Provenance == nil) {
 				t.Errorf("at version %d %s excluded %t with %+v", version, name, ruledOut, info)
 			}
 		}

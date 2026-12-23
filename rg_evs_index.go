@@ -206,7 +206,7 @@ func (self *rgIndexCandidates) versionOf(ctx context.Context, result *evsReadRes
 	if err != nil {
 		return nil, err
 	}
-	version := &evsFileVersion{file: true, version: read.version, byteCount: read.byteCount, gitOid: read.gitOid, signerSidecarId: read.signerSidecarId}
+	version := &evsFileVersion{file: true, version: read.version, byteCount: read.byteCount, mode: read.mode, gitOid: read.gitOid, signerSidecarId: read.signerSidecarId}
 	if needsTrust && evsProvenanceRead != nil {
 		if version.provenance, err = evsProvenanceRead(ctx, self.content.repo, result, verified); err != nil {
 			return nil, err
@@ -234,7 +234,7 @@ func (self *rgIndexCandidates) verdict(name string, version *evsFileVersion, nee
 		return rgIndexVerdict{}
 	}
 	return rgIndexVerdict{excluded: true, info: &EvsFileInfo{
-		RefId: self.refId, HeadVersion: self.version, Version: version.version, SignerSidecarId: version.signerSidecarId, Provenance: version.provenance,
+		RefId: self.refId, HeadVersion: self.version, Version: version.version, Mode: version.mode, SignerSidecarId: version.signerSidecarId, Provenance: version.provenance,
 	}}
 }
 

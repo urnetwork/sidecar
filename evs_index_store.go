@@ -52,6 +52,8 @@ type indexFileVersion struct {
 	gitOid EvsGitOid
 	// The plaintext's length, pad included.
 	byteCount int
+	// Its git mode, 0 for a file whose push named none.
+	mode uint32
 	// The push's signer and signed time_ms.
 	signerSidecarId Id
 	signedTimeMs    int64

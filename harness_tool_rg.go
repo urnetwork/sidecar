@@ -1728,7 +1728,8 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			// a file without a match has a line of its own
 			negative := args.Mode == rgArgsModeFilesWithoutMatch || args.Mode == rgArgsModeCount && args.IncludeZero
 			if info, excluded := directory.ref.candidates.excludes(ctx, file.HeldPath, negative); excluded {
-				if !negative {
+				if !negative || info.Mode == EvsGitModeSymlink {
+					// a link is no file of its own, with a match or without
 					return true
 				}
 				if sizeLimited {
