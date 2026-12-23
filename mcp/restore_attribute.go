@@ -167,6 +167,34 @@ func (self *RestorePoints) NoteGap(networkId sidecar.Id, runId sidecar.Id) {
 	point.foreignPending = true
 }
 
+// Marks what the run's scans find from here foreign until done closes: a tool of the run began while they were still to
+// come, so it may have made the change they find. A scan under way holds to it for each path it has yet to read.
+func (self *RestorePoints) NoteOvertaken(networkId sidecar.Id, runId sidecar.Id, done <-chan struct{}) {
+	point, ok := self.Point(networkId, runId)
+	if !ok {
+		return
+	}
+	point.stateLock.Lock()
+	defer point.stateLock.Unlock()
+	point.overtakenDone = done
+}
+
+// Whether a tool of the run began before the scan under way was done.
+func (self *RestorePoint) isOvertaken() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.overtakenDone == nil {
+		return false
+	}
+	select {
+	case <-self.overtakenDone:
+		self.overtakenDone = nil
+		return false
+	default:
+		return true
+	}
+}
+
 // A hook event's hash for the ledger's edit row: SHA-256 over the harness, session id, tool_use_id and the arguments
 // hash, each length-prefixed.
 func restoreEventSha256(event *HookEvent) []byte {
@@ -369,7 +397,8 @@ func (self *RestorePoint) scan(ctx context.Context, seq uint64, now time.Time) (
 		if known {
 			change.Before = last.clone()
 		}
-		change.Attribution = self.attribute(root, path, fromSeq, seq, change, foreign)
+		// asked once the path is read, so a tool that began before the read is never missed
+		change.Attribution = self.attribute(root, path, fromSeq, seq, change, foreign || self.isOvertaken())
 		changes = append(changes, change)
 		self.stateLock.Lock()
 		observation := &RestoreObservation{

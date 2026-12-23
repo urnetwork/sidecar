@@ -14,7 +14,13 @@
 // where the harness does not name its calls before they run: nothing would keep its next tool from the scan's files.
 //
 // The run's next PreToolUse, and every capture, waits for the captures before it. So a scan after a tool sees the files
-// as that tool left them, as it did when the hook itself waited.
+// as that tool left them, as it did when the hook itself waited. `ur hook` waits only so long: where it lets the tool
+// begin first, the run counts a hook_failure gap, and the scans of the captures still to come read what they find as
+// foreign (HookOvertaken).
+//
+// A capture that fails after its answer, on a full disk say, or whose network has locked meanwhile, is never only
+// logged: its entry is spooled, or the run counts a gap, held in memory while the run's file cannot take it
+// (Ingest.countGap).
 //
 // A daemon killed between an answer and its capture loses the entry, and never silently: the run's next start counts the
 // time as downtime. It does so for a run whose state on the disk is open, one with no Coverage since its last event. So
@@ -41,6 +47,8 @@ type hookFollowers struct {
 	// how many of each run's are under way, and of all runs
 	runCounts map[restorePointKey]int
 	count     int
+	// the bytes of the payloads they hold
+	byteCount int64
 	// the runs whose state on the disk is open
 	openRuns map[restorePointKey]bool
 }
@@ -78,14 +86,20 @@ func (self *hookFollowers) isFollowing(key restorePointKey) bool {
 	return 0 < self.runCounts[key]
 }
 
-// Runs capture once every earlier one of the run is done, and answers at once, or false where the run's state on the
-// disk is not open or limit are under way.
-func (self *hookFollowers) follow(key restorePointKey, limit int, capture func()) bool {
+// How much may follow at once, over every run.
+type hookFollowLimit struct {
+	count     int
+	byteCount int64
+}
+
+// Runs capture, which holds a payload of byteCount bytes, once every earlier one of the run is done, and answers at
+// once, or false where the run's state on the disk is not open or the captures under way leave no room under limit.
+func (self *hookFollowers) follow(key restorePointKey, byteCount int64, limit hookFollowLimit, capture func()) bool {
 	done := make(chan struct{})
 	previous, ok := func() (chan struct{}, bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if limit <= self.count || !self.openRuns[key] {
+		if limit.count <= self.count || limit.byteCount < self.byteCount+byteCount || !self.openRuns[key] {
 			return nil, false
 		}
 		if self.runDones == nil {
@@ -95,6 +109,7 @@ func (self *hookFollowers) follow(key restorePointKey, limit int, capture func()
 		self.runDones[key] = done
 		self.runCounts[key] += 1
 		self.count += 1
+		self.byteCount += byteCount
 		return previous, true
 	}()
 	if !ok {
@@ -111,6 +126,7 @@ func (self *hookFollowers) follow(key restorePointKey, limit int, capture func()
 				delete(self.runCounts, key)
 			}
 			self.count -= 1
+			self.byteCount -= byteCount
 			close(done)
 		}()
 		if previous != nil {
@@ -121,22 +137,32 @@ func (self *hookFollowers) follow(key restorePointKey, limit int, capture func()
 	return true
 }
 
+// Closed once the run's captures so far are done, nil where none is under way.
+func (self *hookFollowers) newest(key restorePointKey) <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if done, ok := self.runDones[key]; ok {
+		return done
+	}
+	return nil
+}
+
+// Returns once done is closed, or with ctx's error, which comes first where both have ended.
+func waitFollower(ctx context.Context, done <-chan struct{}) error {
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	return ctx.Err()
+}
+
 // Returns once the run's captures so far are done, or with ctx's error.
 func (self *hookFollowers) wait(ctx context.Context, key restorePointKey) error {
-	done := func() chan struct{} {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		return self.runDones[key]
-	}()
+	done := self.newest(key)
 	if done == nil {
 		return nil
 	}
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+	return waitFollower(ctx, done)
 }
 
 // Returns once every capture so far is done, or with ctx's error.
@@ -173,6 +199,11 @@ func hookRecordRequired(network McpNetwork) bool {
 	}
 	settings, err := team.TeamSettings()
 	return err != nil || !settings.Known || settings.RecordRequired
+}
+
+// How much may follow its answer at once.
+func (self *McpServer) hookFollowLimit() hookFollowLimit {
+	return hookFollowLimit{count: self.settings.Ingest.HookFollowCount, byteCount: self.settings.Ingest.HookFollowByteCount}
 }
 
 // Whether the event's capture may follow the hook's answer (see the file header).

@@ -21,6 +21,8 @@ type hookKillTestEnv struct {
 	*restoreSuiteEnv
 	team   *teamMcpNetwork
 	claude *sidecartest.FakeHarness
+	// the context the next hooks are handed on
+	hookContext context.Context
 }
 
 // The env with a started session, each capture passing take first, which answers false for one the process did not live
@@ -28,11 +30,12 @@ type hookKillTestEnv struct {
 func newHookKillTestEnv(t *testing.T, take func(captured *HookCaptured) bool) *hookKillTestEnv {
 	t.Helper()
 	suite := newRestoreSuiteEnv(t, nil)
-	env := &hookKillTestEnv{restoreSuiteEnv: suite, team: &teamMcpNetwork{fakeMcpNetwork: suite.network, settings: &sidecar.ConfigTeamSettings{Known: true}}}
+	env := &hookKillTestEnv{restoreSuiteEnv: suite, team: &teamMcpNetwork{fakeMcpNetwork: suite.network, settings: &sidecar.ConfigTeamSettings{Known: true}},
+		hookContext: context.Background()}
 	env.answerFirst(take)
 	env.claude = sidecartest.NewFakeHarness(env.table, env.terminal.Identity.Pid, sidecartest.FakeHarnessClaudeCode, env.cwd,
 		func(hello *sidecar.DaemonHello, payload []byte) error {
-			return env.server.HandleHook(context.Background(), hello, env.networkId, env.team,
+			return env.server.HandleHook(env.hookContext, hello, env.networkId, env.team,
 				&HookEventParams{Payload: payload, ByteCount: int64(len(payload))})
 		})
 	if err := env.claude.SessionStart("s1", "startup"); err != nil {
@@ -208,7 +211,7 @@ func TestHookAnswersFirstOnlyInAnOpenRun(t *testing.T) {
 				return
 			}
 			coveredCount += 1
-			if env.server.hooks.followers.follow(restorePointKey{networkId: env.networkId, runId: runId}, 8, func() {}) {
+			if env.server.hooks.followers.follow(restorePointKey{networkId: env.networkId, runId: runId}, 1, env.server.hookFollowLimit(), func() {}) {
 				t.Error("an answer may come first while the coverage is written")
 			}
 		}}, nil
@@ -347,5 +350,142 @@ func TestHookWaitsOnceItsTeamRequiresTheRecord(t *testing.T) {
 	want := []taken{{HookEventPostToolUse, true}, {HookEventStop, false}, {HookEventStop, true}}
 	if !slices.Equal(captures, want) {
 		t.Errorf("captured %v, want %v", captures, want)
+	}
+}
+
+// Whether gaps count code, however many times.
+func namesGap(gaps []string, code string) bool {
+	return slices.ContainsFunc(gaps, func(gap string) bool {
+		gapCode, _, ok := sidecar.RecordCoverageGapParse(gap)
+		return ok && gapCode == code
+	})
+}
+
+// A record writer whose disk is full.
+type fullRecordWriter struct {
+	sidecar.RecordWriter
+}
+
+func (self *fullRecordWriter) Append(draft *sidecar.RecordDraft) ([]*sidecar.RecordEntryRef, error) {
+	return nil, sidecar.ErrSidecarStoreFailed
+}
+
+// A capture that fails on a full disk after its hook's answer costs its run a gap, though the run's file cannot be
+// written then either: the next event counts it, a Coverage before that names it, and a process that ends first leaves
+// the run's downtime.
+func TestHookCaptureFailingAfterItsAnswerIsAGap(t *testing.T) {
+	missed, downtime := sidecar.RecordCoverageGapMissedEvent, sidecar.RecordCoverageGapDowntime
+	for _, test := range []struct {
+		name string
+		// what follows the failure, the disk still full
+		then func(env *hookKillTestEnv)
+		code string
+	}{
+		{name: "the next event", code: missed, then: func(env *hookKillTestEnv) {
+			env.network.store.FailWritesAfter(-1)
+			env.hook("Stop", nil)
+		}},
+		{name: "a coverage first", code: missed, then: func(env *hookKillTestEnv) {
+			// the record's own disk takes it
+			env.clock.Advance(env.ingest.record.CoverageIdleTimeout)
+			if gaps := env.coveredGaps(); !namesGap(gaps, missed) {
+				env.t.Errorf("a coverage written with the disk still full: %v", gaps)
+			}
+			env.network.store.FailWritesAfter(-1)
+			env.hook("Stop", nil)
+		}},
+		{name: "a kill first", code: downtime, then: func(env *hookKillTestEnv) {
+			env.network.store.FailWritesAfter(-1)
+			env.startAgain()
+			env.hook("Stop", nil)
+		}},
+	} {
+		release := make(chan struct{})
+		env := newHookKillTestEnv(t, func(captured *HookCaptured) bool {
+			if captured.Event.Kind == HookEventPostToolUse {
+				<-release
+			}
+			return true
+		})
+		runId := env.runOf(sidecartest.FakeHarnessClaudeCode, "s1")
+		env.hook("PostToolUse", map[string]any{"tool_name": "Read", "tool_input": map[string]any{"file_path": "/tmp/sidecartest/elsewhere.txt"}, "tool_use_id": "toolu_1"})
+		// answered; the disk fills before the capture
+		env.network.store.FailWritesAfter(0)
+		env.ingest.writers = func(network McpNetwork) (sidecar.RecordWriter, error) {
+			return &fullRecordWriter{RecordWriter: env.writer}, nil
+		}
+		close(release)
+		env.waitFollowers()
+		if calls := env.writer.of(sidecar.RecordKindToolCall); len(calls) != 0 {
+			t.Fatalf("%s: %d entries on a full disk", test.name, len(calls))
+		}
+		env.ingest.writers = func(network McpNetwork) (sidecar.RecordWriter, error) { return env.writer, nil }
+		test.then(env)
+		env.waitFollowers()
+		if !env.hasGap(runId, test.code) {
+			t.Errorf("%s: no %s gap: %v", test.name, test.code, env.runFile(runId).Gaps)
+		}
+		env.hook("SessionEnd", map[string]any{"reason": "exit"})
+		env.waitFollowers()
+		if gaps := env.coveredGaps(); !namesGap(gaps, test.code) {
+			t.Errorf("%s: the run's coverage names no %s: %v", test.name, test.code, gaps)
+		}
+	}
+}
+
+// A context that says when it is first waited on.
+type waitedContext struct {
+	context.Context
+	waited func()
+}
+
+func (self *waitedContext) Done() <-chan struct{} {
+	self.waited()
+	return self.Context.Done()
+}
+
+// A tool that `ur hook` lets begin with the capture of the tool before it still to come: the run counts a hook_failure
+// gap, that capture's scan reads both tools' changes as foreign, never as the first tool's, and the scan after it reads
+// its own again.
+func TestHookThatDoesNotWaitIsAGap(t *testing.T) {
+	release := make(chan struct{})
+	env := newHookKillTestEnv(t, func(captured *HookCaptured) bool {
+		if captured.Event.Kind == HookEventPostToolUse && captured.Event.ToolUseId == "toolu_1" {
+			<-release
+		}
+		return true
+	})
+	runId := env.runOf(sidecartest.FakeHarnessClaudeCode, "s1")
+	command := func(toolUseId string) map[string]any {
+		return map[string]any{"tool_name": "Bash", "tool_input": map[string]any{"command": "make"}, "tool_use_id": toolUseId}
+	}
+	env.hook("PreToolUse", command("toolu_1"))
+	env.repo.write("committed.txt", "one\n2\nthree\n")
+	env.hook("PostToolUse", command("toolu_1"))
+
+	// the second call's hook waits for the first's capture until its time is out
+	waiting, giveUp := context.WithCancel(t.Context())
+	env.hookContext = &waitedContext{Context: waiting, waited: giveUp}
+	env.hook("PreToolUse", command("toolu_2"))
+	env.hookContext = context.Background()
+	env.repo.write("dir/nested.txt", "changed by the second\n")
+	if !env.hasGap(runId, sidecar.RecordCoverageGapHookFailure) {
+		t.Errorf("no gap for a tool that did not wait: %v", env.runFile(runId).Gaps)
+	}
+	close(release)
+	env.waitFollowers()
+	for _, path := range []string{"committed.txt", "dir/nested.txt"} {
+		rows := env.changeRows(path)
+		if len(rows) != 1 || RestoreAttribution(rows[0].Attribution) != RestoreAttributionForeign {
+			t.Errorf("%s, found by a scan the second tool overtook: %+v", path, rows)
+		}
+	}
+
+	env.repo.write("committed.txt", "one\ntwo again\nthree\n")
+	env.hook("PostToolUse", command("toolu_2"))
+	env.waitFollowers()
+	rows := env.changeRows("committed.txt")
+	if len(rows) != 2 || RestoreAttribution(rows[1].Attribution) != RestoreAttributionShell {
+		t.Errorf("the second tool's own scan: %+v", rows)
 	}
 }
