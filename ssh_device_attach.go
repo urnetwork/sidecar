@@ -128,6 +128,12 @@ func (self *sshDeviceGrant) paired() bool {
 	return state == nil || configRowPaired(state.SidecarRow(self.source.Id)) || configRowPaired(state.SidecarRow(self.target))
 }
 
+// Whether the link joins two paired devices (sshDeviceGrant.paired).
+func sshPairedLink(link HarnessAttachLink) bool {
+	native, ok := link.(*sshDeviceLink)
+	return ok && native.grant != nil && native.grant.paired()
+}
+
 // Check the current config before dispatch and before returning data.
 // Pin the origin's signing key at authentication, before sharing this grant.
 func (self *sshDeviceGrant) verify() error {

@@ -8445,7 +8445,10 @@ ssh key      the Ed25519 key the device registered in its own island (DESIGN-COM
              form and its answer, the answering side's once its person confirmed too, and in each reach form and
              its answer, so a key replaced or revoked is learned at the next. What arrives is kept only once the
              pairing is filed, for at most 24 hours after the device last stated it (Storage.Pairing's
-             PairedSshKeyMaxAge), and is dropped by an unpairing on either side. One that does not check is
+             PairedSshKeyMaxAge), and is dropped by an unpairing on either side. Of two statements the later issued
+             stands, and one issued more than 10 minutes ahead of the reader's clock (PairedIssuedSkew) is passed
+             over. One the reader cannot write stands while it runs, and the one kept before it goes, so a revoked
+             key comes back at no restart. One that does not check is
              dropped, and the pairing goes on without it
 what it opens  neither statement opens anything by itself. The compile, the island's policy, both devices' standing
              and the attach's own rule decide as they do for a member's device (D-ACL-29). A key any row of the
