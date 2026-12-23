@@ -24755,7 +24755,10 @@ community   a Community network's log and config live only in its local store, w
             which the component verifies against its anchor and compiles exactly as it does api's pages,
             trusting nothing more, and every device the island is paired with, in one page, each with the
             PairedReach it signed for this device (§7.9), which the component checks under the key its own
-            row names; between the role's runs it keeps its last verified state, so a policy
+            row names. The role runs every 5 minutes, at once when the island pairs or unpairs a device, and
+            after a run that left a part behind, as a paired device that did not answer, 10 seconds later,
+            twice as long each time up to the 5 minutes; an answer that states the same as the last compiles
+            nothing. Between the role's runs the component keeps its last verified state, so a policy
             narrowing signed on another device applies at the role's next run, as owner decision 816 accepts
             for Community, while a revocation cuts off at once, the revoking device removing the revoked
             device's clients at api, which every gate then refuses (§7.10, §8.9; D-SDK-35)
