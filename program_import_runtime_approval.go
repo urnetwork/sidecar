@@ -115,9 +115,9 @@ func (self *programImportRuntime) spend(ctx context.Context, action *SidecarActi
 	effect.clock = gate.args.Clock
 	effect.deviceId, effect.memberId = self.owner.deviceId, self.binding.MemberId
 	wait := &HarnessWait{Row: "K-126", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall, On: "your answer about an import's write",
-		Deadline: time.UnixMilli(effect.request.Request.GetNotAfterMillis()), Default: "expires unrun"}
+		Deadline: time.UnixMilli(effect.request.Request.GetNotAfterMillis())}
 	if effect.deliver != nil {
-		wait.Row, wait.On, wait.Default = "K-125", "your tap on an import's pull request", "the branch stays"
+		wait.Row, wait.On = "K-125", "your tap on an import's pull request"
 	}
 	if !effect.clock.Now().Before(wait.Deadline) {
 		return ErrProgramImportHeld

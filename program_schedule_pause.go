@@ -108,7 +108,7 @@ func (self *ProgramScheduler) holdStart(ctx context.Context, scheduleId Id, refu
 		waits(refusal)
 	}
 	wait := &HarnessWait{Row: "K-85", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsRun, On: "your approval of the program as it is now",
-		Deadline: pause.deadline, Default: ProgramSchedulePausedTimeout}
+		Deadline: pause.deadline}
 	if err := WaitRegistered(ctx, clock, wait, changes, nil); !errors.Is(err, ErrHarnessWaitDeadline) {
 		return nil, err
 	}
