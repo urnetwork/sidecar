@@ -34,8 +34,8 @@ type storageRestoredStore struct {
 	// the fields below are the component's stateLock's
 	service  *StorageService
 	recovery *StorageRecovery
-	// the store as its import's move names it, nil for one that takes the place of the store in use
-	source *StorageStoreRef
+	// the export of one whose move an import names, nil for one that takes the place of the store in use
+	imported *storageStateRestored
 }
 
 // The Genesis digest that names the directory of the store ref names: the restored store's own and that of one that
@@ -138,22 +138,20 @@ func (self *storageComponent) openRestoredInLock(networkId Id, record *StorageSt
 	if err != nil {
 		return err
 	}
-	if self.appHost {
-		service.SetAppOpen(true)
-	}
-	var source *StorageStoreRef
-	if identity := self.sidecar.currentIdentity(); identity != nil && record.StoreRestored.Merge {
-		source = storageImportedRef(identity.SidecarId, record.StoreRestored)
+	var imported *storageStateRestored
+	if record.StoreRestored.Merge {
+		imported = record.StoreRestored.clone()
 	}
 	self.stateLock.Lock()
 	kept := !self.closed && self.networkId != nil && *self.networkId == networkId
 	if kept {
-		self.restored.service, self.restored.recovery, self.restored.source = service, recovery, source
+		self.restored.service, self.restored.recovery, self.restored.imported = service, recovery, imported
 	}
 	self.stateLock.Unlock()
 	if !kept {
 		return closeRestoredService(service, recovery)
 	}
+	self.followApp()
 	self.sidecar.storageJoin().signal(false)
 	return nil
 }
@@ -181,7 +179,7 @@ func (self *storageComponent) closeRestored() {
 func (self *storageComponent) closeRestoredInLock() {
 	self.stateLock.Lock()
 	service, recovery := self.restored.service, self.restored.recovery
-	self.restored.service, self.restored.recovery, self.restored.source = nil, nil, nil
+	self.restored.service, self.restored.recovery, self.restored.imported = nil, nil, nil
 	self.stateLock.Unlock()
 	if service == nil {
 		return

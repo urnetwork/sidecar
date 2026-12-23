@@ -220,26 +220,33 @@ func grokMcpServer(read *grokHookPayload) string {
 	return ""
 }
 
-// Whether a tool of ur's is outward, and whether the catalog names it: MCP-M3-12's catalog, built into this binary,
-// sets it at init. With none set no tool's tier is known.
+// The tier lookup SetHookToolTiers set, nil for hookToolTier's own.
 var hookToolTiers atomic.Pointer[func(name string) (outward bool, known bool)]
 
-// Sets the catalog's tier lookup, which beforeMCPExecution's answer reads (MCP-M3-12).
+// Sets the tier lookup the hooks' answers read in place of the catalog built into this binary.
 func SetHookToolTiers(tierOf func(name string) (outward bool, known bool)) {
 	hookToolTiers.Store(&tierOf)
 }
 
+// Whether a tool of ur's is outward, and whether the catalog names it: the lookup SetHookToolTiers set, else §16.5's
+// table built into this binary (catalog.go), which `ur hook` reads with no daemon.
+func hookToolTier(name string) (outward bool, known bool) {
+	if tierOf := hookToolTiers.Load(); tierOf != nil {
+		return (*tierOf)(name)
+	}
+	row, ok := mcpAgentsDesignRow(name)
+	return ok && row.tier == McpTierOutward, ok
+}
+
 // The line `ur hook grok` prints for event, with no daemon: for a beforeMCPExecution of ur's, permission ask for a
-// tool the catalog names outward or does not name at all, the closed direction while the catalog is not built; nil,
-// printing nothing, for any other event or tool, which leaves Cursor's own rule to decide.
+// tool the catalog names outward or does not name at all, the closed direction; nil, printing nothing, for any other
+// event or tool, which leaves Cursor's own rule to decide.
 func GrokHookAnswer(event *HookEvent) []byte {
 	if event.Harness != grokHookHarness || event.HarnessEvent != "beforeMCPExecution" || event.ToolServer != urMcpServerName {
 		return nil
 	}
-	if tierOf := hookToolTiers.Load(); tierOf != nil {
-		if outward, known := (*tierOf)(event.ToolName); known && !outward {
-			return nil
-		}
+	if outward, known := hookToolTier(event.ToolName); known && !outward {
+		return nil
 	}
 	return []byte(`{"permission":"ask"}`)
 }

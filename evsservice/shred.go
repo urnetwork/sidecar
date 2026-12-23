@@ -26,7 +26,7 @@
 //	moved    a migration's frees (§11.12's Migration): repo/ moved under the migration the job names in its deletion's
 //	         place runs phases 1 to 6 as shredding does, a hold stopping them alike, and never phase 7: moved stays
 //	         the store's tombstone, and the final pass ends EvsShredFreed. The keys live on in the destination's slots
-//	         (move.go queues the job at the completion)
+//	         (move.go queues the job at the completion where evs has a queue, and the reconciler everywhere)
 //
 // Every step is idempotent: a delete of a key already gone is no error, and a rerun after a crash at any step does
 // the steps again. The 20 s and 10 min waits are fixed by §11.8's windows and §19.6's request deadline, so they are

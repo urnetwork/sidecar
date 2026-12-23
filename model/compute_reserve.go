@@ -706,6 +706,46 @@ func ComputeEnclaveReserveLatestInTx(ctx context.Context, tx operator.DbTx, netw
 	return reserves[0], nil
 }
 
+// The enclave's month whose period starts at start in tx, open or ended, locked FOR UPDATE; nil where it had none. An
+// enclave keeps one month a period (UNIQUE (enclave_id, period_start)). The caller already holds the network fence.
+func ComputeEnclaveReserveStartingInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, enclaveId operator.Id, start time.Time) (*ComputeReserve, error) {
+	reserves, err := computeReserveQuery(ctx, tx, `
+		SELECT `+computeReserveColumns+` FROM compute_reserve
+		WHERE network_id = $1 AND enclave_id = $2 AND kind = $3 AND period_start = $4
+		FOR UPDATE
+	`, networkId, enclaveId, int16(ComputeReserveKindEnclaveMonth), start.UTC())
+	if err != nil || len(reserves) == 0 {
+		return nil, err
+	}
+	return reserves[0], nil
+}
+
+// Opens reserve, an ended enclave month, again in tx as it now stands: its amount, period's end, source and renewal, no
+// end and nothing returned; what its charges drew stays. A row Check refuses, one still ended, or one whose amount is
+// under what it paid, is refused before any statement.
+func ComputeEnclaveReserveReopenInTx(ctx context.Context, tx operator.DbTx, reserve *ComputeReserve) error {
+	if reserve.Kind != ComputeReserveKindEnclaveMonth || reserve.EndTime != nil || reserve.ReturnedNanoUsd != nil ||
+		reserve.AmountNanoUsd < reserve.DrawnNanoUsd {
+		return fmt.Errorf("%w: month %s cannot open again", ErrComputeReserveArgs, reserve.ReserveId)
+	}
+	if err := reserve.Check(); err != nil {
+		return fmt.Errorf("%w: %w", ErrComputeReserveArgs, err)
+	}
+	tag, err := tx.Exec(ctx, `
+		UPDATE compute_reserve SET
+			period_end = $2, amount_nano_usd = $3, returned_nano_usd = NULL, end_time = NULL, source = $4, renew = $5
+		WHERE reserve_id = $1 AND kind = $6 AND end_time IS NOT NULL AND drawn_nano_usd = $7
+	`, reserve.ReserveId, reserve.PeriodEnd.UTC(), reserve.AmountNanoUsd, int16(reserve.Source), reserve.Renew,
+		int16(ComputeReserveKindEnclaveMonth), reserve.DrawnNanoUsd)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected != 1 {
+		return fmt.Errorf("%w: month %s is not ended as read", ErrComputeReserveArgs, reserve.ReserveId)
+	}
+	return nil
+}
+
 // The newest incarnation of each of networkId's indexer enclaves in tx, the newest enclave first: removed and stopped
 // ones too, which the caller tells by their facts.
 func ComputeIndexerEnclavesInTx(ctx context.Context, tx operator.DbQuerier, networkId operator.Id) ([]*ComputeEnclaveReserveFacts, error) {

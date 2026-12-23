@@ -19,6 +19,9 @@
 //	          so one slow account, store or sink cannot spend another account's time, and a run whose worst case
 //	          passes the host task's time is refused before any read
 //
+//	credit    a recorded gamma payment the provider has not credited in UncreditedWait (48 h) suspends it
+//	          (provider_uncredited.go), before the accounts are read
+//
 //	deliver   NewComputeProviderBalanceGauges, the host's delivery to the monitor: by provider, the days the newest
 //	          reading lasts and whether the check pages, the decision the monitor's compute-provider-balance-low
 //	          reads as it is made here, an unreadable account paging without a days value
@@ -144,8 +147,16 @@ type ComputeProviderBalanceSettings struct {
 	// ProviderBalanceInterval. A run replayed within the same UTC hour observes the same occurrence.
 	OccurrenceInterval time.Duration
 	// The host task's time, server/task's default of 2 minutes: the run stops at it, and a run whose worst case
-	// passes it is refused before any read. With the defaults six accounts take at most 110 seconds.
+	// passes it is refused before any read. With the defaults six accounts take at most 115 seconds.
 	RunBudget time.Duration
+	// How long a recorded gamma payment may stand uncredited before its provider leaves the catalog (§10.9): 48 hours.
+	UncreditedWait time.Duration
+	// The read of the recorded payments and the suspensions together, once a run: 5 seconds.
+	UncreditedTimeout time.Duration
+	// The most recorded payments a run reads, every provider's, the uncredited first: 1000.
+	UncreditedReadMaxCount int
+	// Who a suspension's history names: the job.
+	UncreditedBy string
 }
 
 // The defaults, the only place one is set.
@@ -159,6 +170,11 @@ func DefaultComputeProviderBalanceSettings() *ComputeProviderBalanceSettings {
 		ForecastTimeout:    10 * time.Second,
 		OccurrenceInterval: time.Hour,
 		RunBudget:          2 * time.Minute,
+
+		UncreditedWait:         48 * time.Hour,
+		UncreditedTimeout:      5 * time.Second,
+		UncreditedReadMaxCount: 1000,
+		UncreditedBy:           "compute_provider_balance",
 	}
 }
 
@@ -169,14 +185,17 @@ func (self *ComputeProviderBalanceSettings) accountWorstCase() time.Duration {
 	return tries*self.ReadTimeout + (tries-1)*self.RetryAfter + self.RecordTimeout + self.DeliverTimeout
 }
 
-// Checks the settings for a run over accountCount accounts: every field positive, and the forecast, the registry's
-// list and every account's worst case together within RunBudget.
+// Checks the settings for a run over accountCount accounts: every field positive, and the payments, the forecast, the
+// registry's list and every account's worst case together within RunBudget.
 func (self *ComputeProviderBalanceSettings) Validate(accountCount int) error {
 	if self.ReadTryCount <= 0 || self.ReadTimeout <= 0 || self.RetryAfter <= 0 || self.RecordTimeout <= 0 ||
 		self.DeliverTimeout <= 0 || self.ForecastTimeout <= 0 || self.OccurrenceInterval <= 0 || self.RunBudget <= 0 {
 		return errors.New("compute_provider_balance needs positive read, write, delivery and run limits")
 	}
-	worst := self.ForecastTimeout + self.ReadTimeout + time.Duration(max(accountCount, 0))*self.accountWorstCase()
+	if self.UncreditedWait <= 0 || self.UncreditedTimeout <= 0 || self.UncreditedReadMaxCount <= 0 || self.UncreditedBy == "" {
+		return errors.New("compute_provider_balance needs positive limits on an uncredited payment and a name to suspend under")
+	}
+	worst := self.UncreditedTimeout + self.ForecastTimeout + self.ReadTimeout + time.Duration(max(accountCount, 0))*self.accountWorstCase()
 	if self.RunBudget < worst {
 		return fmt.Errorf("compute_provider_balance's worst case for %d accounts, %s, passes its run budget of %s", accountCount, worst, self.RunBudget)
 	}
@@ -235,6 +254,12 @@ type ComputeProviderBalanceJob struct {
 	Treasury *GammaTreasurySettings
 	Settings *ComputeProviderBalanceSettings
 	Clock    sidecar.Clock
+	// Raised in each hour that an uncredited payment keeps a provider out. nil raises nothing.
+	Alarm func(kind string, format string, args ...any)
+	// The recorded payments, at most limit, the uncredited first. nil: compute_payout's, over Env.
+	Payments func(ctx context.Context, limit int) ([]*model.ComputePayment, error)
+	// nil: ComputeProviderStore.Suspend over Env's Db.
+	Suspend func(ctx context.Context, id ComputeProviderId, change *ComputeProviderStatusChange) error
 }
 
 // Reads the charges once for the configured accounts. A fault on one account leaves the rest observable. Only a
@@ -263,12 +288,14 @@ func (self ComputeProviderBalanceJob) Run(ctx context.Context) error {
 	defer cancel()
 	now := self.Clock.Now().UTC()
 	occurrence := now.Truncate(self.Settings.OccurrenceInterval)
+	// its failure keeps no account from its read
+	uncredited := self.suspendUncredited(ctx, accounts, now)
 
 	forecastCtx, forecastCancel := context.WithTimeout(ctx, self.Settings.ForecastTimeout)
 	forecasts, err := ComputeTreasuryForecasts(self.Env, forecastCtx, self.Config, self.Rates, now, self.Treasury)
 	forecastCancel()
 	if err != nil {
-		return errors.Join(ctx.Err(), errors.New("compute_provider_balance could not load the forecast"))
+		return errors.Join(uncredited, ctx.Err(), errors.New("compute_provider_balance could not load the forecast"))
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -277,14 +304,14 @@ func (self ComputeProviderBalanceJob) Run(ctx context.Context) error {
 	enabled, err := self.Providers.EnabledProviders(listCtx)
 	listCancel()
 	if err != nil {
-		return errors.Join(ctx.Err(), errors.New("compute_provider_balance could not load the provider registry"))
+		return errors.Join(uncredited, ctx.Err(), errors.New("compute_provider_balance could not load the provider registry"))
 	}
 	payments := self.Config.Payments()
-	var failures error
+	failures := uncredited
 	// Never silently omit an active provider or use the method of another account.
 	for _, provider := range enabled {
 		if provider == nil || (provider.Id() != ComputeProviderIdReference && !self.Elsewhere[provider.Id()] && payments[provider.Id()] == nil) {
-			failures = fmt.Errorf("%w: a catalog provider has no treasury account", ErrGammaTreasuryConfig)
+			failures = errors.Join(failures, fmt.Errorf("%w: a catalog provider has no treasury account", ErrGammaTreasuryConfig))
 			break
 		}
 	}

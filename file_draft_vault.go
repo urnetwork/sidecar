@@ -93,7 +93,7 @@ func (self *fileBoundedContent) Write(data []byte) (int, error) {
 }
 
 // An opaque lowercase identifier is the entire suffix.
-func fileDraftPath(id Id) string { return "drafts/" + hex.EncodeToString(id[:]) }
+func fileDraftPath(id Id) string { return vaultDraftPrefix + hex.EncodeToString(id[:]) }
 
 // Live checked reads only. A sealed draft still has to match the
 // current file identity before it can be used.

@@ -178,6 +178,13 @@ func TestADepositorSealsOnWhatItHoldsWhileGkmIsStopped(t *testing.T) {
 	if _, err := fresh.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
 		t.Errorf("a first deposit with gkm stopped: %v", err)
 	}
+	// nor has one whose store's holder is away, which its caller reads there and waits for
+	world.store.setHolderAway(&sidecar.EvsHolderOfflineError{Holder: "Laptop"})
+	if _, err := fresh.client.DropKey(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmUnavailable) {
+		t.Errorf("a first deposit with the holder away: %v", err)
+	} else if away, ok := sidecar.EvsHolderOfflineOf(err); !ok || away.Holder != "Laptop" {
+		t.Errorf("a first deposit with the holder away does not name the holder: %v", err)
+	}
 }
 
 // The renewal (plan-KEYS-drop-key-lifetime's rule 2): a writer rotates with cause SCHEDULE once the newest drop key

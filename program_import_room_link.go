@@ -256,7 +256,7 @@ func (self *ProgramImportRoom) serveRuntime(ctx context.Context, link *programIm
 		}
 		previous := self.host
 		self.host = host
-		self.args.Writes.bind(args.Name, args.EntryId, args.ProgramId, self.args.EnclaveId, args.NetworkId, host)
+		self.args.Writes.bind(args.Name, args.EntryId, args.ProgramId, self.args.EnclaveId, args.NetworkId, host, self.args.Authorize)
 		return previous, nil
 	}()
 	if err != nil {

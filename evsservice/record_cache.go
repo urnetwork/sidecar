@@ -56,6 +56,10 @@ func recordCacheKeyOf(clusterId string, place *protocol.EvsPlace) recordCacheKey
 type recordCacheItem struct {
 	key         recordCacheKey
 	recordBytes []byte
+	// a one-part push's record once checked, which no one changes afterwards; nil until a push source keeps it
+	push *recordPush
+	// what the item counts for in the cache: its record's bytes, and as many again with its push
+	byteCount int64
 }
 
 // Records by place, least recently used out past RecordCacheByteCount.
@@ -101,16 +105,60 @@ func (self *RecordCache) Put(clusterId string, place *protocol.EvsPlace, recordB
 		self.recency.MoveToFront(element)
 		return
 	}
-	self.keyItems[key] = self.recency.PushFront(&recordCacheItem{key: key, recordBytes: recordBytes})
-	self.byteCount += int64(len(recordBytes))
+	item := &recordCacheItem{key: key, recordBytes: recordBytes, byteCount: int64(len(recordBytes))}
+	self.keyItems[key] = self.recency.PushFront(item)
+	self.byteCount += item.byteCount
+	self.evictWithLock()
+}
+
+// Drops the least recently used items until the rest fit.
+func (self *RecordCache) evictWithLock() {
 	for self.settings.RecordCacheByteCount < self.byteCount {
 		oldest := self.recency.Back()
 		item := oldest.Value.(*recordCacheItem)
 		self.recency.Remove(oldest)
 		delete(self.keyItems, item.key)
-		self.byteCount -= int64(len(item.recordBytes))
+		self.byteCount -= item.byteCount
 		self.evictCount += 1
 	}
+}
+
+// The checked push of the record at place, nil where this process keeps none.
+func (self *RecordCache) checkedPush(clusterId string, place *protocol.EvsPlace) *recordPush {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	element, ok := self.keyItems[recordCacheKeyOf(clusterId, place)]
+	if !ok || element.Value.(*recordCacheItem).push == nil {
+		return nil
+	}
+	self.recency.MoveToFront(element)
+	self.hitCount += 1
+	return element.Value.(*recordCacheItem).push
+}
+
+// Keeps a one-part push as checked beside its record, where the cache still holds that: a path's newest is looked for
+// in each push of the window its digest does not rule out, and checking them all again at every read made a read of one
+// file cost as much as the window's pushes hold.
+func (self *RecordCache) keepCheckedPush(clusterId string, place *protocol.EvsPlace, push *recordPush) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	element, ok := self.keyItems[recordCacheKeyOf(clusterId, place)]
+	if !ok {
+		return
+	}
+	item := element.Value.(*recordCacheItem)
+	if item.push != nil {
+		return
+	}
+	// its changes point into the record's bytes; their own structs come to about as many again
+	added := int64(len(item.recordBytes))
+	if self.settings.RecordCacheByteCount < item.byteCount+added {
+		return
+	}
+	item.push = push
+	item.byteCount += added
+	self.byteCount += added
+	self.evictWithLock()
 }
 
 // Hits, store reads and evictions, for tests and §19.8's gauges.

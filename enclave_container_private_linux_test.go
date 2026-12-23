@@ -133,7 +133,7 @@ func startEnclaveTestAgents(t *testing.T, cgroupPath string, plan *EnclaveContai
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Start(); err != nil {
+	if err := enclaveTestStarter.start(cmd.Start); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -201,7 +201,8 @@ func TestEnclaveContainerPrivateHidden(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	const holds = `value=$(cat /dev/fd/3); HELD="$value" sleep 300 & echo held > /fixture/held; while [ ! -e /fixture/go ]; do sleep 0.05; done; echo "$value" | wc -c`
+	// it waits in a read, so the processes looked at below are all there to the end
+	const holds = `value=$(cat /dev/fd/3); mkfifo -m 666 /fixture/go; HELD="$value" sleep 300 & echo held > /fixture/held; read -r go < /fixture/go; echo "$value" | wc -c`
 	process, err := system.RunPrivate(t.Context(), plan, &EnclaveContainerPrivateCommand{LeaderPid: agents.cmd.Process.Pid, Uid: uid, CgroupPath: plan.ExecCgroupPath,
 		EnclaveContainerPrivate: EnclaveContainerPrivate{Argv: []string{"/bin/bash", "-c", holds}, Values: [][]byte{[]byte(value)},
 			Env: []string{"PATH=/usr/bin:/bin"}, Stdout: &stdout, Stderr: &stderr}})
@@ -250,7 +251,7 @@ func TestEnclaveContainerPrivateHidden(t *testing.T) {
 	// one look: every process's environment and arguments under a /proc, then the files both share
 	look := func(who string, processes string, word string) string {
 		return who + ` bash -c 'for p in ` + processes + `; do for f in environ cmdline; do tr "\\0" "\\n" 2>/dev/null < $p/$f | grep -q "` + word + `" && echo $f; done; done; ` +
-			`grep -rl "` + word + `" /fixture /tmp /dev/shm 2>/dev/null; true'`
+			`grep -D skip -rl "` + word + `" /fixture /tmp /dev/shm 2>/dev/null; true'`
 	}
 	outer := []string{}
 	for _, pid := range pids {
@@ -269,15 +270,15 @@ func TestEnclaveContainerPrivateHidden(t *testing.T) {
 			t.Errorf("the agents read the command's processes by %q: %s", who, seen)
 		}
 		for _, pid := range pids {
-			if read := agents.run(t, who+` head -c 1 /outer/`+pid+`/mem 2>&1 | grep -c "Permission denied"`); read != "1" {
-				t.Errorf("%q opened the memory of the command's process %s", who, pid)
+			if read := agents.run(t, who+` head -c 1 /outer/`+pid+`/mem 2>&1`); !strings.Contains(read, "Permission denied") {
+				t.Errorf("%q opened the memory of the command's process %s: %s", who, pid, read)
 			}
 			if opened := agents.run(t, who+` bash -c 'readlink /outer/`+pid+`/fd/* 2>/dev/null; true'`); opened != "" {
 				t.Errorf("%q followed the descriptors of the command's process %s: %s", who, pid, opened)
 			}
 		}
 	}
-	agents.run(t, `touch /fixture/go`)
+	agents.run(t, `echo go > /fixture/go`)
 	<-ended
 	if code != 0 || strings.TrimSpace(stdout.String()) != strconv.Itoa(len(value)+1) {
 		t.Fatalf("the private command ended %d: %q\n%s", code, stdout.String(), stderr.String())

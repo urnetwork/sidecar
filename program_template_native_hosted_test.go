@@ -288,6 +288,11 @@ func (self *testTemplateInstallHost) Head(ctx context.Context, branch string) (s
 }
 
 // See templatePublishHost.
+func (self *testTemplateInstallHost) Open(ctx context.Context, branch string) (string, error) {
+	return "", ctx.Err()
+}
+
+// See templatePublishHost.
 func (self *testTemplateInstallHost) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
 	self.delivered++
 	return &templateDelivered{Pull: "8", Request: NewId()}, self.refuse
@@ -311,9 +316,39 @@ func (self *testTemplateInstallHost) Covered(ctx context.Context, args *template
 }
 
 // See templateInstallPublishHost.
+func (self *testTemplateInstallHost) Standing(ctx context.Context, args *templateDeliverArgs) (string, error) {
+	return "", ctx.Err()
+}
+
+// See templateInstallPublishHost.
 func (self *testTemplateInstallHost) CoveredReady(ctx context.Context, delivery *ProgramTemplateRunDelivery) error {
 	self.marked++
 	return ctx.Err()
+}
+
+// No file of an install's takes a secret to the host, however far into it the secret stands. One the approved commit
+// already has in that file is there already.
+func TestProgramTemplateInstallKeepsSecrets(t *testing.T) {
+	secrets := testServiceSecrets{[]byte("synthetic-credential")}
+	long := strings.Repeat("a line nobody reads to the end\n", 1000)
+	before := map[string]string{"old.go": long + "synthetic-credential\n", "main.go": "package main\n"}
+	for name, one := range map[string]struct {
+		files map[string]string
+		holds string
+	}{
+		"clean":     {files: map[string]string{"main.go": long, "new.go": "package new\n"}},
+		"new file":  {files: map[string]string{"main.go": long, "new.go": long + "synthetic-credential\n"}, holds: "new.go"},
+		"old file":  {files: map[string]string{"main.go": long + "synthetic-credential\n"}, holds: "main.go"},
+		"committed": {files: map[string]string{"old.go": "first\n" + before["old.go"]}},
+		"one more":  {files: map[string]string{"old.go": "key = synthetic-credential\n" + before["old.go"]}, holds: "old.go"},
+	} {
+		if holds := templateSecretFile(before, one.files, secrets); holds != one.holds {
+			t.Errorf("%s: %q holds a secret, not %q", name, holds, one.holds)
+		}
+	}
+	if holds := templateSecretFile(before, map[string]string{"main.go": "package main\n"}, nil); holds != "main.go" {
+		t.Errorf("with nothing to compare with, %q was held back", holds)
+	}
 }
 
 // What is left of an install once its checkout is closed: a covered one is never asked about, a parked one always is,
@@ -359,5 +394,30 @@ func TestProgramTemplateHostedInstallEnd(t *testing.T) {
 	}
 	if line := templateInstallLine("Install Guardrails 1.0", "acme/api", []string{"a.go", "b.go", "c.go"}, 2); line != "Open pull request: Install Guardrails 1.0 in acme/api. It also changes a.go, b.go and 1 more, which the preview didn't list" {
 		t.Errorf("the request says %q", line)
+	}
+	// the tap shows what those files change, the first of them within its bounds
+	names, before := []string{"a.go", "b.go", "c.go"}, map[string]string{"b.go": "package b\n\nvar old = 1\n"}
+	after := map[string]string{"a.go": "package a\n", "b.go": "package b\n\nvar new = 1\n", "c.go": "package c\n"}
+	bounds := &ProgramTemplateDeliverySettings{UnlistedMaxCount: 2, DifferenceMaxByteCount: 1024}
+	if text := templateInstallDifference(names, before, after, bounds); text != "a.go, new\n  +1 package a\nb.go, changed\n  -3 var old = 1\n  +3 var new = 1" {
+		t.Errorf("the difference reads\n%s", text)
+	}
+	bounds.DifferenceMaxByteCount = 24
+	if text := templateInstallDifference([]string{"a.go"}, nil, map[string]string{"a.go": "package é\n"}, bounds); text != "a.go, new\n  +1 package \nThe rest isn't shown here." {
+		t.Errorf("a long difference reads\n%s", text)
+	}
+	if text := templateInstallDifference(nil, before, after, bounds); text != "" {
+		t.Errorf("an install of listed files shows\n%s", text)
+	}
+}
+
+// Only a status known to pass passes: a red one is counted, and any other holds a draft back.
+func TestTemplateCiStatus(t *testing.T) {
+	for state, want := range map[string][2]bool{
+		"success": {}, "skipped": {}, "failure": {true, false}, "error": {true, false}, "pending": {false, true}, "warning": {false, true}, "": {false, true},
+	} {
+		if red, open := templateCiStatus(state); [2]bool{red, open} != want {
+			t.Errorf("%q is red %v and open %v", state, red, open)
+		}
 	}
 }

@@ -25,13 +25,19 @@ type StorageMigrationStoreClients struct {
 	driver     storageMigrationDriver
 	// a source this device holds: what its own keychain has of the store's repos, nil for any other
 	sourceKeys *storageMigrationSourceKeys
-	closeOnce  sync.Once
-	cancel     context.CancelFunc
-	release    func()
+	// the store this device uses: what its own keychain has of that store's config repo, nil for any other
+	configKeys   *storageMigrationSourceKeys
+	configRepoId Id
+	closeOnce    sync.Once
+	cancel       context.CancelFunc
+	release      func()
 }
 
 // Verifies the selected log through its advertised tip and rechecks this device before a migration act.
 func (self *StorageMigrationStoreClients) Refresh(ctx context.Context) (*ConfigState, error) {
+	if err := self.configKeys.copyRepos(ctx, []Id{self.configRepoId}); err != nil {
+		return nil, err
+	}
 	state, err := self.projection.refresh(ctx, self.Config, self.driver)
 	if err != nil {
 		return nil, err
@@ -231,8 +237,14 @@ func (self *Sidecar) openStorageMigrationClients(
 			return nil, err
 		}
 	}
+	configKeys := sourceKeys
+	if configKeys == nil {
+		if configKeys, err = self.storageMigrationConfigKeys(ref, identity, gkm.args.Secrets); err != nil {
+			return nil, err
+		}
+	}
 	// the follow opens the config's sealed rows, so its keys come first
-	if err := sourceKeys.copyRepos(ctx, []Id{configRepoId}); err != nil {
+	if err := configKeys.copyRepos(ctx, []Id{configRepoId}); err != nil {
 		return nil, err
 	}
 	var follower atomic.Pointer[ConfigClient]
@@ -305,7 +317,7 @@ func (self *Sidecar) openStorageMigrationClients(
 	}
 	clients := &StorageMigrationStoreClients{
 		Evs: evs, Gkm: gkm.GkmGroupClient, Config: config, Log: log,
-		projection: projection, driver: driver, sourceKeys: sourceKeys,
+		projection: projection, driver: driver, sourceKeys: sourceKeys, configKeys: configKeys, configRepoId: configRepoId,
 	}
 	if state := config.State(); state != nil {
 		if err := clients.copySourceKeys(ctx, state); err != nil {

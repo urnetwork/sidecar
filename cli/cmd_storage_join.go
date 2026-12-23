@@ -49,6 +49,7 @@ type urStorageJoinCandidate struct {
 	Declined     bool       `json:"declined,omitempty"`
 	Admitted     bool       `json:"admitted,omitempty"`
 	Refused      string     `json:"refused,omitempty"`
+	Offline      bool       `json:"offline,omitempty"`
 }
 
 // The join as both methods answer it: ids and numbers a person compares, never a digest or a key.
@@ -117,7 +118,7 @@ func urStorageJoinReplyOf(running *sidecar.Sidecar) (*urStorageJoinReply, error)
 	for _, candidate := range status.Candidates {
 		reply.Candidates = append(reply.Candidates, &urStorageJoinCandidate{Holder: candidate.HolderId, SafetyNumber: candidate.SafetyNumber,
 			Confirmed: candidate.Confirmed, Paired: candidate.ConfirmedBy == sidecar.StorageJoinConfirmedPaired,
-			Declined: candidate.Declined, Admitted: candidate.Admitted, Refused: candidate.Refused})
+			Declined: candidate.Declined, Admitted: candidate.Admitted, Refused: candidate.Refused, Offline: candidate.Offline})
 	}
 	return reply, nil
 }
@@ -179,10 +180,11 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		if candidate != nil || err != nil || reply.Lists <= listed {
 			return candidate != nil, err
 		}
-		// a list that ran after the refresh and names only stores this person declined is the answer. An empty one is asked
-		// again, and one whose store this device could not read: its device may still be starting
+		// a list that ran after the refresh and names only stores this person declined is the answer, and so is one this
+		// device had no connection to read a store by. An empty one is asked again, and one whose store this device could
+		// not read: its device may still be starting
 		waiting := len(reply.Candidates) == 0 || slices.ContainsFunc(reply.Candidates, func(listed *urStorageJoinCandidate) bool {
-			return !listed.Declined
+			return !listed.Declined && !listed.Offline
 		})
 		if !waiting || cli.settings.StorageJoinListCount <= lists {
 			return true, nil
@@ -198,13 +200,19 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		return nil
 	}
 	if candidate == nil {
+		offline := false
 		for _, listed := range reply.Candidates {
 			switch {
+			case listed.Offline:
+				offline = true
 			case listed.Declined:
 				cli.printf("%s: declined on this device\n", listed.Holder)
 			case listed.Refused != "":
 				cli.printf("%s: %s\n", listed.Holder, listed.Refused)
 			}
+		}
+		if offline {
+			return urSocketOfflineError(sidecar.ErrSocketOffline)
 		}
 		if reply.ListError != "" {
 			return errors.New(reply.ListError)

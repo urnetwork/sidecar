@@ -557,6 +557,8 @@ func mcpSocketError(err error) error {
 		return NewMcpError(McpCodeRefused, "the network does not allow this socket", false)
 	case errors.Is(err, sidecar.ErrSocketUnavailable), errors.Is(err, sidecar.ErrSocketBusy), errors.Is(err, sidecar.ErrSocketQuota):
 		return NewMcpError(McpCodeUnavailable, "the sockets service cannot take this now: try again later", true)
+	case errors.Is(err, sidecar.ErrSocketOffline):
+		return NewMcpError(McpCodeUnavailable, sidecar.ErrSocketOffline.Error(), true)
 	case errors.Is(err, sidecar.ErrSocketNoListener):
 		return NewMcpError(McpCodeFailed, "no listener answered", true)
 	}

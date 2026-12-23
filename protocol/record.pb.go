@@ -10459,6 +10459,7 @@ type RedactionSweep struct {
 	ErasureIds     [][]byte               `protobuf:"bytes,3,rep,name=erasure_ids,json=erasureIds,proto3" json:"erasure_ids,omitempty"`              // <= 256 the erasures it made
 	PlaceCount     uint32                 `protobuf:"varint,4,opt,name=place_count,json=placeCount,proto3" json:"place_count,omitempty"`             // the entries it rewrote
 	ReasoningCount uint32                 `protobuf:"varint,5,opt,name=reasoning_count,json=reasoningCount,proto3" json:"reasoning_count,omitempty"` // the entries of their runs that encrypted reasoning went from
+	ReadMs         int64                  `protobuf:"varint,6,opt,name=read_ms,json=readMs,proto3" json:"read_ms,omitempty"`                         // evs's time up to which the sweep read every push; 0 = unknown, read anew
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -10524,6 +10525,13 @@ func (x *RedactionSweep) GetPlaceCount() uint32 {
 func (x *RedactionSweep) GetReasoningCount() uint32 {
 	if x != nil {
 		return x.ReasoningCount
+	}
+	return 0
+}
+
+func (x *RedactionSweep) GetReadMs() int64 {
+	if x != nil {
+		return x.ReadMs
 	}
 	return 0
 }
@@ -11555,7 +11563,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\fdecision_ids\x18\x01 \x03(\fR\vdecisionIds\x12\x1f\n" +
 	"\verasure_ids\x18\x02 \x03(\fR\n" +
 	"erasureIds\x129\n" +
-	"\x06sweeps\x18\x03 \x03(\v2!.urnetwork.sidecar.RedactionSweepR\x06sweeps\"\xbd\x01\n" +
+	"\x06sweeps\x18\x03 \x03(\v2!.urnetwork.sidecar.RedactionSweepR\x06sweeps\"\xd6\x01\n" +
 	"\x0eRedactionSweep\x12\x1f\n" +
 	"\vdecision_id\x18\x01 \x01(\fR\n" +
 	"decisionId\x12\x1f\n" +
@@ -11565,7 +11573,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"erasureIds\x12\x1f\n" +
 	"\vplace_count\x18\x04 \x01(\rR\n" +
 	"placeCount\x12'\n" +
-	"\x0freasoning_count\x18\x05 \x01(\rR\x0ereasoningCount*\x89\n" +
+	"\x0freasoning_count\x18\x05 \x01(\rR\x0ereasoningCount\x12\x17\n" +
+	"\aread_ms\x18\x06 \x01(\x03R\x06readMs*\x89\n" +
 	"\n" +
 	"\x11SidecarActionKind\x12#\n" +
 	"\x1fSIDECAR_ACTION_KIND_UNSPECIFIED\x10\x00\x12\x1f\n" +

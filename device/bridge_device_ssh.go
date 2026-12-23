@@ -27,8 +27,9 @@ type BridgeDeviceSsh struct {
 	Refused func(sidecarId connect.Id, reason string)
 }
 
-// Tells the host why a flow to its own SSH port was not taken, the refusal already decided (resolve's attach rows).
-func (self *BridgeEgressPolicy) noteSshRefusal(state *bridgePolicyState, flow *connect.EgressFlow) {
+// Tells the host why a flow to its own SSH port was not taken, the refusal already decided: by the bridge's local limit
+// where limited, else by resolve's attach rows.
+func (self *BridgeEgressPolicy) noteSshRefusal(state *bridgePolicyState, flow *connect.EgressFlow, limited bool) {
 	ssh := self.settings.DeviceSsh
 	if ssh == nil || ssh.Agents || ssh.Refused == nil || self.profile != BridgePolicyProfileHost || flow == nil ||
 		flow.Protocol != connect.IpProtocolTcp || flow.To.Port() != BridgeDeviceSshPort || !state.block.Contains(flow.To.Addr().Unmap()) {
@@ -47,7 +48,9 @@ func (self *BridgeEgressPolicy) noteSshRefusal(state *bridgePolicyState, flow *c
 	_, forwarded := self.forwardPrincipals.delegationId(flow.Principal)
 	reason := "refused"
 	switch {
-	case !state.hosted(flow.To.Addr().Unmap(), now):
+	case limited:
+		reason = "the pairing is refused here, or its island's reach is not proven yet"
+	case !state.answersSsh(flow.To.Addr().Unmap(), now):
 		reason = "the address is not this device's own"
 	case ssh.Endpoint == nil:
 		reason = "this device serves no sessions"
@@ -61,6 +64,9 @@ func (self *BridgeEgressPolicy) noteSshRefusal(state *bridgePolicyState, flow *c
 		reason = "the contract's client is no device's current one"
 	case flow.Principal == nil:
 		reason = "the link carries no delegation that checks"
+		if why := self.principalRefusal.Load(); why != nil {
+			reason += ": " + *why
+		}
 	case forwarded:
 		reason = "a forwarding key opens no session"
 	case !now.Before(flow.Principal.NotAfter):

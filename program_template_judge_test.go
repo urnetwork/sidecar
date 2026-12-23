@@ -371,7 +371,7 @@ func TestTemplateSendAnywayIsThePersons(t *testing.T) {
 // A sweep's evidence and a fixed crash's are the runner's own, and stand for the enclave's on that exact pair alone.
 func TestTemplateOwnEvidenceFinishesThePair(t *testing.T) {
 	base, candidate := map[string]string{"api/user.go": "old"}, map[string]string{"api/user.go": "fixed"}
-	work := &programTemplateRun{guard: &templateGuard{base: base}, candidate: maps.Clone(candidate)}
+	work := &programTemplateRun{programTemplateGuest: programTemplateGuest{settings: DefaultProgramSettings()}, guard: &templateGuard{base: base}, candidate: maps.Clone(candidate)}
 	work.guest = &testTemplateGuest{templateTestRunWork: &templateTestRunWork{}}
 	work.recheck = func(ctx context.Context, _ Id) error { return ctx.Err() }
 	if err := work.ownEvidence(t.Context(), base, candidate); !errors.Is(err, ErrProgramStandingNotCovered) || work.finished {

@@ -13,6 +13,8 @@
 //     config admin the guard honored (every config writer, QD-894), place/ keeping the cluster and creator it names
 //     (QD-982, owner decision 567): so another config writer places a config repo whose creator is gone with its
 //     repo/ unwritten, its create stopped between place/ and repo/ or a restore having brought back place/ alone.
+//     A whole move's place continues too, whichever device created the repo, for the admin that runs the move: a store
+//     coming back meets the placements it left, and repo/ takes it only into its own tombstone.
 //     Any other gets 409 REPO_PLACED and picks another id (owner decision 411), so of two racing creates exactly one
 //     writes place/, and a retry never moves it. An unknown outcome whose read finds no place/ never landed and
 //     never will (§19.6's settle rule), and the same bytes go once more.
@@ -111,7 +113,7 @@ func (self *EvsEngine) servePutRepo(request *EvsRequest) {
 			return
 		}
 	}
-	place, ok := self.placeRepo(request, facts)
+	place, ok := self.placeRepo(request, facts, migration)
 	if !ok {
 		return
 	}
@@ -164,14 +166,14 @@ func (self *EvsEngine) placeDeletion(request *EvsRequest, facts *EvsRepoFacts) (
 
 // Steps 1 and 2 for the repo the projection's facts describe: the placement this create continues on. false once it
 // has answered the refusal.
-func (self *EvsEngine) placeRepo(request *EvsRequest, facts *EvsRepoFacts) (*sidecar.EvsRepoPlace, bool) {
+func (self *EvsEngine) placeRepo(request *EvsRequest, facts *EvsRepoFacts, migration evsMigrationPlacement) (*sidecar.EvsRepoPlace, bool) {
 	repoId := request.RepoId
 	newClusterId := self.blobs.NewRepoClusterId()
 	if _, err := self.blobs.Cluster(newClusterId); err != nil {
 		// a repo already placed continues where place/ names, and a new one waits, so no place/ names this cluster; a
 		// write, so no 404 a reader's request cached here refuses a creator who placed it on another process
 		if held, err := self.places.ResolveCurrent(request.Ctx, repoId); err == nil {
-			return self.continuePlace(request, facts, held)
+			return self.continuePlace(request, facts, migration, held)
 		}
 		self.log.Warningf("[evs] place_new names cluster %s, which this process cannot reach", newClusterId)
 		request.Unavailable(nil)
@@ -199,7 +201,7 @@ func (self *EvsEngine) placeRepo(request *EvsRequest, facts *EvsRepoFacts) (*sid
 		held, err := sidecar.ReadEvsRepoPlace(request.Ctx, firstCluster, repoId)
 		switch {
 		case err == nil:
-			return self.continuePlace(request, facts, held)
+			return self.continuePlace(request, facts, migration, held)
 		case errors.Is(err, sidecar.ErrEvsRepoPlaceInvalid):
 			self.alarm("place_invalid", "repo %s: place/ holds no placement", sidecar.EvsKeyId(repoId))
 		}
@@ -221,7 +223,7 @@ func (self *EvsEngine) placeRepo(request *EvsRequest, facts *EvsRepoFacts) (*sid
 			held, readErr := sidecar.ReadEvsRepoPlace(request.Ctx, firstCluster, repoId)
 			switch {
 			case readErr == nil:
-				return self.continuePlace(request, facts, held)
+				return self.continuePlace(request, facts, migration, held)
 			case errors.Is(readErr, sidecar.ErrEvsRepoNotPlaced) && writeCount < self.settings.CreateWriteCount:
 				// it never landed, and by the settle rule it never will: the same bytes again
 				continue
@@ -237,13 +239,16 @@ func (self *EvsEngine) placeRepo(request *EvsRequest, facts *EvsRepoFacts) (*sid
 }
 
 // A placement is resumed by its creator. A config writer can also resume the config or listeners singleton at
-// its signed id. The saved cluster and creator stay fixed, and If-None-Match leaves racing writers one repo object.
-func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, held *sidecar.EvsRepoPlace) (*sidecar.EvsRepoPlace, bool) {
+// its signed id, and the admin that brings a store back whole any repo's, which is the one that left under that id.
+// The saved cluster and creator stay fixed, and If-None-Match leaves racing writers one repo object.
+func (self *EvsEngine) continuePlace(request *EvsRequest, facts *EvsRepoFacts, migration evsMigrationPlacement, held *sidecar.EvsRepoPlace) (*sidecar.EvsRepoPlace, bool) {
 	creator := held.CreatorSidecarId == request.SidecarId
 	// the route takes admin, so the guard honored it; held to it here all the same, as the rule's own condition
 	configWriter := (facts.Kind == protocol.RepoKind_REPO_KIND_CONFIG || facts.Kind == protocol.RepoKind_REPO_KIND_LISTENERS) &&
 		request.Rights.Has(sidecar.AclEvsAdmin)
-	if !creator && !configWriter {
+	// what stands there still decides: only the tombstone it left, or its own arrival, takes it (createRepoObject)
+	returns := migration.whole && request.Rights.Has(sidecar.AclEvsAdmin)
+	if !creator && !configWriter && !returns {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED)
 		return nil, false
 	}
@@ -322,7 +327,7 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 		case migration.whole && held.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && !bytes.Equal(held.GetMigrationId(), object.GetMigrationId()):
 			// a store that moved away comes back whole into its own tombstone (QD-1559), once nothing of the earlier
 			// copy is left for its frees to take
-			freed, err := self.movedRepoFreed(request.Ctx, cluster, repoId)
+			freed, err := movedRepoFreed(request.Ctx, self.blobs, cluster, repoId)
 			if err != nil {
 				return false, true, err
 			}
@@ -412,8 +417,8 @@ func (self *EvsEngine) createRepoObject(request *EvsRequest, cluster sidecar.Blo
 }
 
 // Whether nothing of a moved repo but its tombstone is left, by one listing of each family its frees delete.
-func (self *EvsEngine) movedRepoFreed(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) (bool, error) {
-	segmentCluster, err := self.blobs.SegmentCluster()
+func movedRepoFreed(ctx context.Context, blobs sidecar.BlobStore, cluster sidecar.BlobCluster, repoId sidecar.Id) (bool, error) {
+	segmentCluster, err := blobs.SegmentCluster()
 	if err != nil {
 		return false, err
 	}

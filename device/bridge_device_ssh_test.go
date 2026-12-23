@@ -6,6 +6,7 @@ package device_test
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/connect"
@@ -61,6 +62,36 @@ func TestBridgeDeviceSshOwnOverlay(t *testing.T) {
 	}
 	if got := decide(endpoint, egressTestFlow(egressTestUntagged, connect.IpProtocolTcp, "100.80.1.2:5432")); got.Verdict != connect.EgressVerdictMap || got.LocalTcp != nil {
 		t.Fatalf("changed an unrelated destination: %+v", got)
+	}
+}
+
+// The bridge's own hook, which a daemon's provider installs, tells the host why it refused its SSH port, at its policy
+// and at its local limit, and tells nothing of a flow to another port.
+func TestBridgeDeviceSshTellsWhyItRefused(t *testing.T) {
+	told := []string{}
+	test := newRouteTest(t, routeTestFixture(), func(settings *device.BridgeSettings) {
+		settings.PolicyProfile = device.BridgePolicyProfileHost
+		settings.DeviceSsh = &device.BridgeDeviceSsh{
+			Endpoint: connect.NewEgressTcpEndpoint(func(context.Context, connect.BridgePrincipal) (net.Conn, error) { return nil, net.ErrClosed }),
+			Refused:  func(_ connect.Id, reason string) { told = append(told, reason) },
+		}
+	})
+	hook := test.bridge.EgressHook()
+	resolve := func(to string) {
+		t.Helper()
+		if decision := hook.ResolveEgress(egressTestFlow(egressTestUntagged, connect.IpProtocolTcp, to)); decision.LocalTcp != nil {
+			t.Fatalf("a flow to %s was taken: %+v", to, decision)
+		}
+	}
+	resolve("100.80.1.2:80")
+	if len(told) != 0 {
+		t.Fatalf("another port's refusal was told: %q", told)
+	}
+	resolve("100.80.1.2:22")
+	test.bridge.SetLocalReachRefusals(1, nil, true)
+	resolve("100.80.1.2:22")
+	if len(told) != 2 || told[0] == told[1] || !strings.Contains(told[1], "not proven yet") {
+		t.Fatalf("told %q", told)
 	}
 }
 

@@ -47,23 +47,33 @@ func (self *urHarnessView) approval(subject string) *urHarnessWaitingApproval {
 	return &self.approvals[index]
 }
 
-// The approval as this device may answer it, or nil where another device or ur approve's options must.
-func (self *urHarnessView) approvalHere(ctx context.Context, approval *urHarnessWaitingApproval) *urRequestItem {
+// The approval as this device may answer it, or nil where another device or ur approve's options must. read is false
+// while the daemon does not list the request: the run's event comes before the request stands in the log it lists from.
+func (self *urHarnessView) approvalHere(ctx context.Context, approval *urHarnessWaitingApproval) (item *urRequestItem, read bool, returnErr error) {
 	if !self.person {
-		return nil
+		return nil, true, nil
 	}
 	reply := &urRequestsReply{}
 	if err := self.call(ctx, urMethodApprovalsRequests, nil, reply); err != nil {
-		return nil
+		return nil, false, err
 	}
 	index := slices.IndexFunc(reply.Items, func(item *urRequestItem) bool {
 		return item != nil && item.ApprovalId != nil && *item.ApprovalId == approval.id
 	})
-	// a template's count of uses and a calendar write's events are chosen with ur approve's options
-	if index < 0 || reply.Items[index].Template || reply.Items[index].Kind == urApproveEventsKind || len(reply.Items[index].Decisions) == 0 {
-		return nil
+	if index < 0 {
+		return nil, false, nil
 	}
-	return reply.Items[index]
+	// a template's count of uses and a calendar write's events are chosen with ur approve's options
+	if found := reply.Items[index]; !found.Template && found.Kind != urApproveEventsKind && len(found.Decisions) != 0 {
+		item = found
+	}
+	return item, true, nil
+}
+
+// Whether the takeover over the screen is of an approval whose request is not read yet, to be asked for again.
+func (self *urHarnessLiveScreen) approvalWaits() bool {
+	return self.approvalUnread && self.input.focus == urHarnessFocusTakeover &&
+		strings.HasPrefix(self.input.activePill.subject, urHarnessApprovalSubject) && self.input.activeTakeoverRows() != nil
 }
 
 // The action in full, then its answers. The first answer is the one that lets nothing through.
@@ -79,8 +89,12 @@ func (self *urHarnessLiveScreen) approvalRows(ctx context.Context, approval *urH
 		}
 	}
 	note("action", approval.text)
-	item := self.view.approvalHere(ctx, approval)
+	item, read, err := self.view.approvalHere(ctx, approval)
+	self.approvalUnread = !read
 	if item == nil {
+		if err != nil {
+			note("cause", "This device can't read the request now: "+err.Error())
+		}
 		note("device", "Decide it on another of your devices, with a presence key, or with ur approve "+approval.id.String())
 		return
 	}

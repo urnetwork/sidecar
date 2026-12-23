@@ -221,6 +221,12 @@ func (self *storageRestoreTestPhone) start() {
 	self.sidecar.leg = &sidecarConnectLeg{sidecar: self.sidecar, components: []SidecarComponent{self.component}}
 	self.ownIsland(self.own)
 	self.component.Opened(&SidecarStoreEnv{NetworkId: self.networkId, Log: self.sidecar.log})
+	// an app opens the store an export brought back before it has read who the device is
+	identity := self.sidecar.currentIdentity()
+	self.component.closeRestored()
+	self.sidecar.setIdentity(secrets, nil)
+	self.component.syncRestored()
+	self.sidecar.setIdentity(secrets, identity)
 	if (self.component.Service() == nil) != (self.storeHolderId != nil && *self.storeHolderId != self.device.sidecarId) {
 		self.t.Fatalf("a store is open on the phone: %t", self.component.Service() != nil)
 	}
@@ -432,6 +438,20 @@ func TestTheWordsTakeTheRestoredStoreIntoUse(t *testing.T) {
 	phone.holders.stateLock.Lock()
 	phone.holders.stores[phone.device.sidecarId] = &storageJoinTestStore{log: verified.log}
 	phone.holders.stateLock.Unlock()
+	// opened again, the phone has not read its own island's log yet: that island stays in use, or what it holds would be
+	// left there with nothing to say so
+	if err := persistSidecarAnchor(phone.sidecar.currentCoreSecrets(), &SidecarAnchor{
+		GenesisSha256: storageJoinTestGenesis(phone.own), Source: SidecarAnchorFirstUse,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	own := phone.sidecar.authority()
+	phone.sidecar.setAuthority(nil)
+	phone.pass()
+	if inUse := phone.inUse(); bytes.Equal(inUse.GenesisSha256, lostGenesis) {
+		t.Fatal("the restored store is in use before the phone read its own island's log")
+	}
+	phone.sidecar.setAuthority(own)
 	phone.pass()
 
 	inUse := phone.inUse()

@@ -325,6 +325,59 @@ func TestProgramImportRepositoryOwnBranchAlone(t *testing.T) {
 	}
 }
 
+// An import works on past its own push: its room's Git opens the repository as long as every tainted push in it left that
+// room, before a new start of its enclave too, or is its person's device's of the same work, cleaned for the pull request.
+// One of anybody else's holds the repository from it, as from an agents' enclave.
+func TestProgramImportRepositoryOpensPastItsOwnPush(t *testing.T) {
+	ctx := t.Context()
+	other := sidecar.NewId()
+	for name, args := range map[string]*sidecar.GitPushArgs{
+		"another-agent": {RunTainted: true, AgentId: &other},
+		"no-agent":      {RunTainted: true},
+	} {
+		world := newTestImportRepositoryWorld(t, &testImportRepositoryArgs{})
+		device, owner := world.enclave.SidecarId, world.person.SidecarId
+		branch, tip := world.push("limits", "Add rate limits\n\nCo-Authored-By: Claude <noreply@claude.example>\n")
+		if err := world.imported.OpensInRoom(ctx, owner, device); err != nil {
+			t.Fatalf("after its own push: %v", err)
+		}
+		if err := world.imported.OpensInRoom(ctx, owner, device, sidecar.NewId()); err != nil {
+			t.Fatalf("after its enclave's new start: %v", err)
+		}
+		if err := world.imported.OpensInRoom(ctx, owner, sidecar.NewId()); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
+			t.Fatalf("another enclave opened a held branch: %v", err)
+		}
+		if head, _, err := world.imported.Review(ctx, branch, tip); err != nil || head == tip.String() {
+			t.Fatalf("the reviewed branch is %s, %v", head, err)
+		}
+		if err := world.imported.OpensInRoom(ctx, owner, device); err != nil {
+			t.Fatalf("after its person's device cleaned the branch: %v", err)
+		}
+		next := branch + "-next"
+		if err := world.imported.PushesInRoom(ctx, world.work, next, nil, owner, device); err != nil {
+			t.Fatalf("a new branch past the cleaned one: %v", err)
+		}
+		if err := world.imported.PushesInRoom(ctx, world.work, branch, nil, owner, device); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
+			t.Fatalf("a push onto the branch as it was before: %v", err)
+		}
+		forged := func(name string, state *sidecar.EvsGitReplayState) {
+			if name == branch {
+				state.Chain[0] ^= 1
+			}
+		}
+		if err := world.imported.PushesInRoom(ctx, world.work, next, forged, owner, device); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
+			t.Fatalf("a push from a state the branch never had: %v", err)
+		}
+		if err := world.imported.OpensInRoom(ctx, sidecar.NewId(), device); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
+			t.Fatalf("a device that is not the person's opened a held branch: %v", err)
+		}
+		world.pushAs(name, args, "Add rate limits")
+		if err := world.imported.OpensInRoom(ctx, owner, device); !errors.Is(err, sidecar.ErrHarnessHoldUnavailable) {
+			t.Fatalf("%s: the room opened a held branch: %v", name, err)
+		}
+	}
+}
+
 // What moved at the host or in the store since the review stops the delivery with nothing sent: a branch of that name,
 // a later push of the import's, and a host that protects the name.
 func TestProgramImportRepositoryStopsWhenMoved(t *testing.T) {

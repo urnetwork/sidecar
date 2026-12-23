@@ -566,6 +566,20 @@ func TestAttachedNewSessionEndIsTold(t *testing.T) {
 	if card := beside.cardOf(t, run); card.State != "finished" || card.Result == "" {
 		t.Fatalf("the run with a long result reads %s with %d bytes", card.State, len(card.Result))
 	}
+
+	// the open session's end says how a run ended whose thread didn't yet
+	run = beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	beside.pass(t)
+	beside.starter.opened[1].events = []*AttachedNewSessionEvent{{Kind: "done", Text: "Ninety."}}
+	beside.world.writeRefused = map[Id]bool{beside.world.laptop: true}
+	beside.pass(t)
+	beside.world.writeRefused = nil
+	if err := beside.host.CloseRelay(t.Context(), beside.relay); err != nil {
+		t.Fatal(err)
+	}
+	if card := beside.cardOf(t, run); card.State != "finished" || card.Result != "Ninety." {
+		t.Fatalf("the run whose session closed next reads %+v", card)
+	}
 }
 
 // A model policy that refuses the harness meanwhile ends a run at work in its

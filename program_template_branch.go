@@ -57,6 +57,8 @@ type ProgramTemplateDeliverySettings struct {
 	FindingMaxCount int
 	// Lines one pull request adds and removes together.
 	LineMaxCount int
+	// Attempts one run gives its agent, the one after a failed review among them (§41.8, §49.8).
+	AttemptMaxCount int
 	// Characters of the agent's own summary in the description.
 	SummaryMaxCharCount int
 	// Bytes of one object read from the checkout, and of the pack a branch adds.
@@ -66,6 +68,8 @@ type ProgramTemplateDeliverySettings struct {
 	UnpushedMaxCount int
 	// Files that a parked install's request names beside its title, of those its preview didn't list.
 	UnlistedMaxCount int
+	// Bytes of what those files change that the request shows.
+	DifferenceMaxByteCount int
 	// How long a run waits for the repository's CI on its draft before the draft is left for the next run (K-116).
 	CiWaitTimeout time.Duration
 	// How often it looks.
@@ -77,16 +81,18 @@ type ProgramTemplateDeliverySettings struct {
 // The limits §41.12, §41.15 and K-116 name.
 func DefaultProgramTemplateDeliverySettings() *ProgramTemplateDeliverySettings {
 	return &ProgramTemplateDeliverySettings{
-		FindingMaxCount:     20,
-		LineMaxCount:        400,
-		SummaryMaxCharCount: 500,
-		ObjectMaxByteCount:  32 * 1024 * 1024,
-		PackMaxByteCount:    32 * 1024 * 1024,
-		UnpushedMaxCount:    12,
-		UnlistedMaxCount:    5,
-		CiWaitTimeout:       6 * time.Hour,
-		CiPollInterval:      time.Minute,
-		QuarantineTimeout:   14 * 24 * time.Hour,
+		FindingMaxCount:        20,
+		LineMaxCount:           400,
+		AttemptMaxCount:        3,
+		SummaryMaxCharCount:    500,
+		ObjectMaxByteCount:     32 * 1024 * 1024,
+		PackMaxByteCount:       32 * 1024 * 1024,
+		UnpushedMaxCount:       12,
+		UnlistedMaxCount:       5,
+		DifferenceMaxByteCount: 2 * 1024,
+		CiWaitTimeout:          6 * time.Hour,
+		CiPollInterval:         time.Minute,
+		QuarantineTimeout:      14 * 24 * time.Hour,
 	}
 }
 
@@ -103,6 +109,8 @@ type templateObjects struct {
 	guest    ProgramTemplateRepositoryGuest
 	checkout ProgramTemplateCheckout
 	settings *ProgramTemplateDeliverySettings
+	// Reads the suppressions of what is taken up, nil for the usual ones.
+	guard *templateGuard
 }
 
 var _ EvsGitObjectSource = (*templateObjects)(nil)
@@ -163,6 +171,10 @@ func (self *templateObjects) takeUp(ctx context.Context, files map[string]string
 		return nil, err
 	}
 	merged := maps.Clone(files)
+	guard := self.guard
+	if guard == nil {
+		guard = &templateGuard{}
+	}
 	for _, change := range changes {
 		written := change.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE
 		stood := change.Stood == protocol.EvsEntryKind_EVS_ENTRY_FILE
@@ -205,6 +217,10 @@ func (self *templateObjects) takeUp(ctx context.Context, files map[string]string
 			}
 			merged[change.Path] = string(text.Content)
 		default:
+			return nil, fmt.Errorf("%w: %s", errTemplateBranchConflict, change.Path)
+		}
+		if guard.restores(before, after, current, merged[change.Path]) {
+			// the branch only moved a suppression that the default branch has dropped since
 			return nil, fmt.Errorf("%w: %s", errTemplateBranchConflict, change.Path)
 		}
 	}

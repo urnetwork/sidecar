@@ -150,8 +150,14 @@ func (self *programImportKeeper) pass(ctx context.Context) (bool, error) {
 	return waking, errors.Join(failures...)
 }
 
-// The name of this device's import whose enclave is enclaveId, where it is stopped and may start, else empty.
-func (self *programImportKeeper) stoppedImport(ctx context.Context, enclaveId Id) string {
+// Whether enclave, as a card of its agent names it, is the import's: the one with the tag of the import's enclave alone.
+func (self *ProgramImportReference) runsIn(enclave *AgentsEnclave) bool {
+	enclaveId, err := ParseId(self.Enclave)
+	return err == nil && slices.Contains(enclave.TagIds, EnclaveIdTagAtom(enclaveId))
+}
+
+// The name of this device's import that runs in enclave, where it is stopped and may start, else empty.
+func (self *programImportKeeper) stoppedImport(ctx context.Context, enclave *AgentsEnclave) string {
 	ctx, cancel := context.WithTimeout(ctx, self.settings.CheckTimeout)
 	defer cancel()
 	owner, items, err := self.installed(ctx)
@@ -159,7 +165,7 @@ func (self *programImportKeeper) stoppedImport(ctx context.Context, enclaveId Id
 		return ""
 	}
 	for _, item := range items {
-		if item.Reference.Enclave != enclaveId.String() {
+		if !item.Reference.runsIn(enclave) {
 			continue
 		}
 		state, _, err := owner.keptState(ctx, item)
@@ -185,7 +191,7 @@ func (self *programImportOwner) keepImport(ctx context.Context, receipt *Program
 		return false, self.resumeImport(ctx, state.binding)
 	case state.binding.Phase == "waking":
 		return true, nil
-	case state.binding.Phase == "failed" && state.canStop:
+	case state.harnessEnded():
 		self.live.refuseStart(state.binding, state.binding.Incarnation, observed.failure)
 		return false, self.stopImport(checkCtx, state.binding)
 	case state.binding.Phase != "ready" && state.binding.Phase != "running":
@@ -200,6 +206,12 @@ func (self *programImportOwner) keepImport(ctx context.Context, receipt *Program
 		return false, nil
 	}
 	return false, self.stopIdleImport(checkCtx, state.binding)
+}
+
+// Whether its harness ended in an enclave that still runs, the one failure the device itself stops an import for. One
+// that is only silent goes on, as every silent enclave does (§11.11), until its person stops it.
+func (self *programImportState) harnessEnded() bool {
+	return self.binding.Phase == "failed" && self.failure == "run" && self.canStop
 }
 
 // An installed import's state as this device's own controls see it, nil where another change of an import is under way.

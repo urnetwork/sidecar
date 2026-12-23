@@ -61,8 +61,7 @@ func scrubHolders(auth RecordAuthView, vault Id) ([]scrubHolder, bool) {
 	}
 	holders := []scrubHolder{}
 	for _, id := range view.HistoryHolders(vault) {
-		enclave := scrubEnclave(auth, id)
-		holders = append(holders, scrubHolder{id: id, enclave: enclave, admin: !enclave && recordEraseAdmin(auth, id, vault) == nil})
+		holders = append(holders, scrubHolder{id: id, admin: !scrubEnclave(auth, id) && recordEraseAdmin(auth, id, vault) == nil})
 	}
 	slices.SortFunc(holders, func(a scrubHolder, b scrubHolder) int { return a.id.Cmp(b.id) })
 	return holders, 0 < len(holders)
@@ -108,6 +107,8 @@ type scrubRewrite struct {
 	// what the scans so far looked for, and each entry they read by what held its body then
 	values  map[string]bool
 	scanned map[Id]Id
+	// each entry a scan of this process found a value in, by value: a copy keeps no marker that says so afterwards
+	placed map[string]map[Id]bool
 	// the erasures a replacement names that did not finish, by id: nothing counts as gone until each did
 	unmade map[Id]*RecordEraseArgs
 	// the person's memory, a file of the vault beside its record (scrub_rewrite_memory.go); nil for a record no Sidecar
@@ -127,6 +128,10 @@ type scrubRewritten struct {
 	reasoningCounts map[string]int
 	// a body it needs is not whole here yet: the next pass reads it again
 	unsettled bool
+	// another device's replacement stands where this pass wrote one: the next pass reads it
+	raced bool
+	// evs's time for the newest push it knew of
+	readMillis int64
 	// the erasures it made
 	erasureIds []Id
 }
@@ -166,21 +171,14 @@ type scrubRewritePass struct {
 
 	nodes  map[Id]*scrubRewriteNode
 	pieces map[Id]*scrubRewritePiece
-	// the first time a run held a value, and the last time a decision about one there was made
-	runs map[Id]*scrubRewriteRun
+	// the first time a run held a value: its reasoning may have come through the value from then on
+	runs map[Id]int64
 	// entries with a provider's encrypted reasoning
 	opaque map[Id]bool
 	// what to rewrite
 	targets map[Id]bool
 	// each rewritten node's new item hash, by node id
 	nodeHashes map[Id][]byte
-	enclave    func(sidecarId Id) bool
-}
-
-// The part of a run a value's reasoning may have come through.
-type scrubRewriteRun struct {
-	firstMillis   int64
-	decidedMillis int64
 }
 
 // How the marker of a value starts and ends: the start of its keyed hash, which its entry's id is (record_redact.go).
@@ -262,50 +260,96 @@ func (self *scrubRewrite) erase(ctx context.Context, args *RecordEraseArgs) erro
 	return nil
 }
 
-// One pass: looks through what may still hold one of values, and rewrites what does. since is when the last finished
-// scan was filed by evs's time, 0 for none; clean says after which confirmation a writer's entries hold no value.
-func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values map[string]*RedactionEntry, sinceMillis int64,
-	clean map[Id]scrubConfirm, enclave func(sidecarId Id) bool) (*scrubRewritten, error) {
-	settings, reader := list.Settings(), self.record.reader
-	if slices.ContainsFunc(slices.Collect(maps.Keys(values)), func(id string) bool { return !self.values[id] }) || self.scanned == nil {
-		self.values, self.scanned = map[string]bool{}, map[Id]Id{}
-		for id := range values {
-			self.values[id] = true
+// Has the scans look for values: from the start where one of them is new.
+func (self *scrubRewrite) lookFor(values map[string]*RedactionEntry) {
+	if self.scanned != nil && !slices.ContainsFunc(slices.Collect(maps.Keys(values)), func(id string) bool { return !self.values[id] }) {
+		return
+	}
+	self.values, self.scanned = map[string]bool{}, map[Id]Id{}
+	for id := range values {
+		self.values[id] = true
+	}
+}
+
+// Which of values a body this device holds still shows as written, in an entry a replacement could stand for. It
+// fetches nothing and writes nothing.
+func (self *scrubRewrite) standing(ctx context.Context, list *RedactionList, values map[string]*RedactionEntry) (map[string]bool, error) {
+	self.lookFor(values)
+	pass := &scrubRewritePass{
+		scrubRewrite: self, ctx: ctx, list: list, values: values, rows: map[Id]*recordRewriteRow{},
+		result: &scrubRewritten{places: map[string]map[Id]bool{}, left: map[string]map[Id]bool{}},
+		nodes:  map[Id]*scrubRewriteNode{}, pieces: map[Id]*scrubRewritePiece{}, runs: map[Id]int64{},
+		opaque: map[Id]bool{}, targets: map[Id]bool{},
+	}
+	for id := range values {
+		pass.result.places[id], pass.result.left[id] = map[Id]bool{}, map[Id]bool{}
+	}
+	looks := map[Id]bool{}
+	for _, row := range self.record.reader.rewriteRows(self.vault) {
+		pass.rows[row.rootId] = row
+		if self.scanned[row.rootId] != row.tipId {
+			looks[row.rootId] = true
 		}
 	}
+	if err := self.record.reader.visitHeldBodies(ctx, self.vault, list.Settings().RewriteBodyCount, looks, func(entryId Id, body []byte) error {
+		if pass.look(pass.rows[entryId], body) && !pass.targets[entryId] {
+			self.scanned[entryId] = pass.rows[entryId].tipId
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	standing := map[string]bool{}
+	for id, places := range pass.result.places {
+		standing[id] = len(pass.result.left[id]) < len(places)
+	}
+	return standing, nil
+}
+
+// One pass: looks through what may still hold one of values, and rewrites what does. The last finished scan read all that
+// was pushed before sinceMillis by evs's time, 0 for none; clean says after which confirmation a writer's entries hold no value.
+func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values map[string]*RedactionEntry, sinceMillis int64,
+	clean map[Id]scrubConfirm) (*scrubRewritten, error) {
+	settings, reader := list.Settings(), self.record.reader
+	self.lookFor(values)
 	markers := []string{}
 	for id := range values {
 		markers = append(markers, scrubMarkerEnd(id))
 	}
 	pass := &scrubRewritePass{
-		scrubRewrite: self, ctx: ctx, list: list, values: values, enclave: enclave,
+		scrubRewrite: self, ctx: ctx, list: list, values: values,
 		rows: map[Id]*recordRewriteRow{}, marks: reader.redactedMarks(self.vault, settings.RewriteBodyCount, markers),
 		result: &scrubRewritten{places: map[string]map[Id]bool{}, left: map[string]map[Id]bool{}, reasoning: map[Id]bool{}, reasoningCounts: map[string]int{}},
-		nodes:  map[Id]*scrubRewriteNode{}, pieces: map[Id]*scrubRewritePiece{}, runs: map[Id]*scrubRewriteRun{},
+		nodes:  map[Id]*scrubRewriteNode{}, pieces: map[Id]*scrubRewritePiece{}, runs: map[Id]int64{},
 		opaque: map[Id]bool{}, targets: map[Id]bool{}, nodeHashes: map[Id][]byte{},
 	}
 	for id := range values {
 		pass.result.places[id], pass.result.left[id] = map[Id]bool{}, map[Id]bool{}
 		maps.Copy(pass.result.places[id], pass.marks.marked[scrubMarkerEnd(id)])
+		maps.Copy(pass.result.places[id], self.placed[id])
 	}
-	looks := map[Id]bool{}
+	looks, readMillis := map[Id]bool{}, int64(0)
 	for _, row := range reader.rewriteRows(self.vault) {
 		pass.rows[row.rootId] = row
 		if row.reasoningDropped {
 			pass.result.reasoning[row.rootId] = true
 		}
 		if row.redactedMillis != 0 && row.runId != (Id{}) {
-			pass.held(row.runId, row.timeMillis, row.redactedMillis)
+			pass.held(row.runId, row.timeMillis)
 		}
-		confirm, confirmed := clean[row.writerId]
+		// what holds the body now is judged, not the entry: a replacement another device made for another value, before it
+		// knew of these, may hold them again
+		readMillis = max(readMillis, row.tipPushTimeMillis)
+		confirm, confirmed := clean[row.tipWriterId]
 		if self.scanned[row.rootId] == row.tipId ||
 			// an entry the redactor passed just before the confirmation may be sealed just after it
-			confirmed && confirm.seq < row.seq && confirm.timeMillis+settings.RewriteTakeoverTimeout.Milliseconds() < row.timeMillis ||
-			row.pushTimeMillis != 0 && row.pushTimeMillis < sinceMillis-settings.RewriteScanOverlapTimeout.Milliseconds() {
+			confirmed && confirm.seq < row.tipSeq && confirm.timeMillis+settings.RewriteTakeoverTimeout.Milliseconds() < row.tipTimeMillis ||
+			row.tipPushTimeMillis != 0 && row.tipPushTimeMillis < sinceMillis-settings.RewriteScanOverlapTimeout.Milliseconds() {
 			continue
 		}
 		looks[row.rootId] = true
 	}
+	pass.result.readMillis = readMillis
 	unread := len(looks)
 	if err := reader.visitBodies(ctx, self.vault, settings.RewriteBodyCount, looks, func(entryId Id, body []byte) error {
 		if pass.look(pass.rows[entryId], body) {
@@ -315,6 +359,10 @@ func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values m
 		return nil
 	}); err != nil {
 		return pass.result, err
+	}
+	self.placed = map[string]map[Id]bool{}
+	for id, places := range pass.result.places {
+		self.placed[id] = maps.Clone(places)
 	}
 	if err := pass.rewrite(); err != nil {
 		// how far it came is in the vault, not here: the next pass looks through it all again
@@ -334,7 +382,7 @@ func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values m
 			return pass.result, err
 		}
 	}
-	pass.result.finished = unread == 0 && !pass.result.unsettled
+	pass.result.finished = unread == 0 && !pass.result.unsettled && !pass.result.raced
 	for _, left := range pass.result.left {
 		pass.result.finished = pass.result.finished && len(left) == 0
 		for entryId := range left {
@@ -347,14 +395,11 @@ func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values m
 	return pass.result, nil
 }
 
-// Notes that a run held a value at timeMillis, about which a decision was made at decidedMillis.
-func (self *scrubRewritePass) held(runId Id, timeMillis int64, decidedMillis int64) {
-	run := self.runs[runId]
-	if run == nil {
-		self.runs[runId] = &scrubRewriteRun{firstMillis: timeMillis, decidedMillis: decidedMillis}
-		return
+// Notes that a run held a value at timeMillis.
+func (self *scrubRewritePass) held(runId Id, timeMillis int64) {
+	if first, held := self.runs[runId]; !held || timeMillis < first {
+		self.runs[runId] = timeMillis
 	}
-	run.firstMillis, run.decidedMillis = min(run.firstMillis, timeMillis), max(run.decidedMillis, decidedMillis)
 }
 
 // Reads one body for the values. Whether it could be read.
@@ -414,7 +459,7 @@ func (self *scrubRewritePass) found(row *recordRewriteRow, hits map[string]int) 
 		}
 		self.targets[row.rootId] = true
 		if row.runId != (Id{}) {
-			self.held(row.runId, row.timeMillis, entry.DecidedMs)
+			self.held(row.runId, row.timeMillis)
 		}
 	}
 }
@@ -435,10 +480,8 @@ func (self *scrubRewritePass) rewrite() error {
 	}
 	for entryId := range self.opaque {
 		row := self.rows[entryId]
-		run := self.runs[row.runId]
-		if run == nil || row.timeMillis < run.firstMillis || row.kind == RecordKindSessionBlob ||
-			self.enclave(row.writerId) && run.decidedMillis < row.timeMillis {
-			// an enclave never says from where on its context holds no value, so what it sealed after the decision counts
+		first, held := self.runs[row.runId]
+		if !held || row.timeMillis < first || row.kind == RecordKindSessionBlob {
 			continue
 		}
 		if replaced, _ := recordRedactedKind(row.kind); replaced {
@@ -865,6 +908,12 @@ func (self *scrubRewritePass) replace(jobs []*scrubRewriteJob, alone []Id) error
 		}
 		if entry.Redacted.EntryId == refs[i].EntryId && !bytes.Equal(shown, job.body) {
 			return fmt.Errorf("%w: %s", errScrubReadBack, job.row.rootId)
+		}
+		if entry.Redacted.EntryId != refs[i].EntryId {
+			// another device's stands, made for what that device knew of: this pass did not read it
+			delete(self.scanned, job.row.rootId)
+			self.result.raced = true
+			continue
 		}
 		self.scanned[job.row.rootId] = entry.Redacted.EntryId
 	}

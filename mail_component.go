@@ -1,8 +1,8 @@
 //go:build !sidecar_http && !ios_extension
 
 // The mail SidecarComponent (§5.4, §15.5-§15.7; MAIL-M7-17): MailClient on a Sidecar's client generations, Name()
-// "mail". Each pass, at attach, at each change the client hears of (an enable, the network's status turning mail on)
-// and every CheckInterval:
+// "mail". Each pass, at attach, at each change the client hears of (an enable, the network's status turning mail on, a
+// change of a group this device made) and every CheckInterval:
 //
 //	bind      what the Sidecar holds as it stands (MailBinding): the evs component's EvsClient, with its key client
 //	          and statement poster, the config follower's AclEngine, the zone's row from the DnsClient with the
@@ -726,7 +726,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 	}
 	binding.RunTainted = sidecar.RunTainted
 	// an approved recipient's record counts only under the state the approval gate itself spends under
-	binding.SpendState = sidecar.approvalSpendState
+	binding.SpendState = sidecar.mailSpendState
 	binding.SendReserved = sidecar.approvalReserved
 	// a downgrade's grace keeps the hosted mail repos read-only until they move (mail_grace.go)
 	binding.Grace = func() *MailGrace {

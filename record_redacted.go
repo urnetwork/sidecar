@@ -10,6 +10,9 @@
 //	gone      once its replacements' own keys are gone, by a person's erasure or by expiry, the entry reads erased
 //	who       the owner's own devices and their agents' enclave, which alone open kind 63 (opensRedactions). Any other
 //	          reader sees the entry erased. A private payload generation and a vault merge keep to the erasure too
+//	by        only a replacement whose writer could erase in the log at its push counts (recordPushedByAdmin): it hides
+//	          what it stands for, and another admin's device finishes its erasure, so any other device's word would
+//	          let it end an entry it may not erase
 //
 // A replacement grants nothing. The kinds a decision is read from stay out of Body (recordRedactedKind), so nothing
 // takes a rewritten approval or verdict for its writer's word, and the kinds that hold signed or log state are never
@@ -21,6 +24,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"maps"
 	"slices"
 
@@ -55,7 +59,7 @@ func recordRedactedKind(kind RecordKind) (shown bool, inPlace bool) {
 	case RecordKindClaim, RecordKindHandoff, RecordKindAsk, RecordKindAnswer, RecordKindCheck, RecordKindNote,
 		RecordKindContext, RecordKindTranscript, RecordKindToolCall, RecordKindHookEvent, RecordKindFileEvent,
 		RecordKindBlob, RecordKindModelCall, RecordKindSessionEntry, RecordKindSessionBlob, RecordKindThread,
-		RecordKindProgram:
+		RecordKindProgram, RecordKindCopy:
 		return true, true
 	case RecordKindApproval, RecordKindPermission, RecordKindChange, RecordKindAutoVerdict, RecordKindPublish, RecordKindRoute:
 		return true, false
@@ -182,7 +186,7 @@ func (self *RecordReader) applyRedactedEntry(log *recordReadLog, entry *RecordRe
 		return
 	}
 	row := recordRedactedRowOf(entry)
-	if row == nil {
+	if row == nil || !recordPushedByAdmin(self.authNow(), log.logId, entry) {
 		return
 	}
 	self.stateLock.Lock()
@@ -197,6 +201,24 @@ func (self *RecordReader) applyRedactedEntry(log *recordReadLog, entry *RecordRe
 	entry.redacts = row
 	log.redactedRows[row.rootId] = append(log.redactedRows[row.rootId], row)
 	log.showRedactedWithLock(row.rootId)
+}
+
+// Whether entry's writer could erase in logId when it was pushed, as an admin of the log on a consented device: at the
+// push's pin, and at auth's own state for a pin from before what it retains. One a vault merge brought was judged with
+// the merge, whose signer is an admin of the log.
+func recordPushedByAdmin(auth RecordAuthView, logId Id, entry *RecordReadEntry) bool {
+	if _, merged := entry.SourceLogId(); merged {
+		return true
+	}
+	if len(entry.Copies) == 0 || entry.Copies[0].AuthPin == nil {
+		return false
+	}
+	judged, err := auth.At(entry.Copies[0].AuthPin)
+	if errors.Is(err, ErrRecordAuthNotRetained) {
+		judged, err = auth, nil
+	}
+	writerId := recordIdOf(entry.Header.Header.GetWriterSidecarId())
+	return err == nil && judged.Admins(logId, writerId) && judged.Consented(logId, writerId)
 }
 
 // Files entry under its id once the log holds a replacement, whose entry it may be; a fork's later branch is not it.
@@ -388,14 +410,16 @@ type recordRewriteRow struct {
 	tipId  Id
 	kind   RecordKind
 	state  RecordEntryState
-	// the entry's writer, its place in that writer's chain of this log, 0 for one a vault merge brought, its run and its
-	// writer's time
+	// the entry's writer, its run and its writer's time
 	writerId   Id
-	seq        uint64
 	runId      Id
 	timeMillis int64
-	// evs's time for the earliest push that held it, 0 for none read
-	pushTimeMillis int64
+	// what holds its body now, itself or its replacement: who wrote that, its place in that writer's chain, its writer's
+	// time, and evs's time for the earliest push that held it, 0 for none read
+	tipWriterId       Id
+	tipSeq            uint64
+	tipTimeMillis     int64
+	tipPushTimeMillis int64
 	// what a replacement of it names: what holds its body, and the entry itself where that is a replacement already
 	original *protocol.ContentRef
 	first    *protocol.ContentRef
@@ -425,11 +449,13 @@ func (self *RecordReader) rewriteRows(logId Id) []*recordRewriteRow {
 		whole := &protocol.ContentRef{RepoId: sourceLogId.Bytes(), ObjectId: entry.EntryId.Bytes(), Commitment: bytes.Clone(header.GetBodyCommitment())}
 		row := &recordRewriteRow{
 			rootId: entry.EntryId, tipId: entry.EntryId, kind: entry.Kind(), state: entry.State,
-			writerId: recordIdOf(header.GetWriterSidecarId()), seq: header.GetSeq(), timeMillis: header.GetTimeMillis(),
-			pushTimeMillis: entry.PushTimeMillis, original: whole,
+			writerId: recordIdOf(header.GetWriterSidecarId()), timeMillis: header.GetTimeMillis(), original: whole,
+			tipWriterId: recordIdOf(header.GetWriterSidecarId()), tipSeq: header.GetSeq(), tipTimeMillis: header.GetTimeMillis(),
+			tipPushTimeMillis: entry.PushTimeMillis,
 		}
 		if merged {
-			row.seq = 0
+			// another log's chain
+			row.tipSeq = 0
 		}
 		if runId, err := IdFromBytes(header.GetRunId()); err == nil {
 			row.runId = runId
@@ -438,6 +464,13 @@ func (self *RecordReader) rewriteRows(logId Id) []*recordRewriteRow {
 			row.tipId, row.redactedMillis, row.first = redacted.EntryId, redacted.TimeMillis, whole
 			row.reasoningDropped = redacted.ReasoningDropped
 			row.original = &protocol.ContentRef{RepoId: logId.Bytes(), ObjectId: redacted.EntryId.Bytes(), Commitment: bytes.Clone(redacted.commitment)}
+			row.tipWriterId, row.tipSeq, row.tipTimeMillis, row.tipPushTimeMillis = redacted.WriterSidecarId, 0, redacted.TimeMillis, 0
+			if tip := log.entryIds[redacted.EntryId]; tip != nil {
+				if _, merged := tip.SourceLogId(); !merged {
+					row.tipSeq = tip.Header.Header.GetSeq()
+				}
+				row.tipPushTimeMillis = tip.PushTimeMillis
+			}
 		}
 		rows = append(rows, row)
 	}
@@ -451,6 +484,23 @@ func (self *RecordReader) visitBodies(ctx context.Context, logId Id, pageCount i
 	if len(wants) == 0 {
 		return nil
 	}
+	if err := self.visitHeldBodies(ctx, logId, pageCount, wants, visit); err != nil {
+		return err
+	}
+	_, err := self.fetchBodies(ctx, logId, recordBodySelection{
+		selects: func(entry *RecordReadEntry) bool { return wants[entry.EntryId] },
+		visit: func(entry *RecordReadEntry) error {
+			if entry.BodyInvalid || entry.BodyGeneric {
+				return visit(entry.EntryId, nil)
+			}
+			return visit(entry.EntryId, entry.BodyBytes())
+		},
+	})
+	return err
+}
+
+// visitBodies over the bodies this reader holds alone. visit gets nil for one filed apart as well.
+func (self *RecordReader) visitHeldBodies(ctx context.Context, logId Id, pageCount int, wants map[Id]bool, visit func(entryId Id, body []byte) error) error {
 	for from := 0; ; {
 		held, next, ok := func() ([]*RecordReadEntry, int, bool) {
 			self.stateLock.Lock()
@@ -485,20 +535,10 @@ func (self *RecordReader) visitBodies(ctx context.Context, logId Id, pageCount i
 			}
 		}
 		if !ok {
-			break
+			return nil
 		}
 		from = next
 	}
-	_, err := self.fetchBodies(ctx, logId, recordBodySelection{
-		selects: func(entry *RecordReadEntry) bool { return wants[entry.EntryId] },
-		visit: func(entry *RecordReadEntry) error {
-			if entry.BodyInvalid || entry.BodyGeneric {
-				return visit(entry.EntryId, nil)
-			}
-			return visit(entry.EntryId, entry.BodyBytes())
-		},
-	})
-	return err
 }
 
 // The first entries of logId that a replacement stands for and whose shown body holds marker, by marker, and whether

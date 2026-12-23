@@ -110,6 +110,10 @@ type SidecarStorageHintsSettings struct {
 	// api for one whose stream is closed; past it the one named longest ago is forgotten, and is not woken until it
 	// reaches the store again.
 	WakeTargetMaxCount int
+	// 1 min: how long a holder keeps the evs hints it gave an open stream, so that api is asked for them where the
+	// stream then ends by its device's silence and not by its close: longer than a peer may stay silent (§6.7's
+	// PeerSilenceTimeout and a PingTimeout). 0 keeps none.
+	WakeLostStreamInterval time.Duration
 }
 
 // The hints' defaults (§6.8; D-CORE-24).
@@ -129,6 +133,8 @@ func defaultSidecarStorageHintsSettings() *SidecarStorageHintsSettings {
 		WakeRetryInterval:     30 * time.Second,
 		WakeRateLimitInterval: 1 * time.Second,
 		WakeTargetMaxCount:    4096,
+
+		WakeLostStreamInterval: 1 * time.Minute,
 	}
 }
 
@@ -148,6 +154,13 @@ type SidecarStoragePairingSettings struct {
 	// 6 h: how old the kept time of a paired device's SSH key may be before the same key, stated again, is written
 	// again. Each reach exchange states it, and a keychain write for each would be one a paired device every refresh.
 	PairedSshKeyKeepInterval time.Duration
+	// 2 s, ListenPositionWait's default: how long a paired device's ask of this one's reach waits for the policy to
+	// come to the position its admission is read at. One asked the moment the pairing ends would else be told of no
+	// route and no name.
+	ReachPolicyWait time.Duration
+	// 5 s: how long a pairing whose admission the island's log just took waits for this device's own state to hold it
+	// before it reads paired. A dial made in between would know of no pairing with the peer.
+	FiledAdmissionWait time.Duration
 }
 
 // Store migrations' settings (storage-migrate-engine).
@@ -227,6 +240,8 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			PairedSshKeyMaxAge:  24 * time.Hour,
 
 			PairedSshKeyKeepInterval: 6 * time.Hour,
+			ReachPolicyWait:          2 * time.Second,
+			FiledAdmissionWait:       5 * time.Second,
 		},
 		Migrate: &SidecarStorageMigrateSettings{
 			CopyRoundCount:            3,

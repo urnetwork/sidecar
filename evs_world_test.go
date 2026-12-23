@@ -203,6 +203,8 @@ type evsTestWorld struct {
 	mutatePath    func(reply *protocol.EvsReadPathReply)
 	headOverride  *protocol.EvsHeadSummary
 	headOnlyExact bool
+	// Whether a read of the repo's erasure ref answers that nothing was ever erased, rather than a refusal.
+	nothingErased bool
 	logPageCount  int
 	reads         int
 	// a git-mode world's ref mode, its tree as git would hash it, and the next push's sealed metadata
@@ -1100,7 +1102,22 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		self.reads += 1
 		body, _ := io.ReadAll(request.Body)
 		read := &protocol.EvsReadRequest{}
-		if err := proto.Unmarshal(body, read); err != nil || !bytes.Equal(read.GetRefId(), self.refId.Bytes()) {
+		err := proto.Unmarshal(body, read)
+		if erasureRefId := EvsErasureRefId(self.repoId); err == nil && self.nothingErased && bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) {
+			chain := EvsChainStart(self.repoId, erasureRefId)
+			writer.WriteHeader(http.StatusOK)
+			for _, frame := range []*protocol.EvsReadFrame{{Head: &protocol.EvsHeadSummary{RefId: erasureRefId.Bytes(),
+				RefKind: protocol.EvsRefKind_EVS_REF_ERASURE, RefMode: protocol.EvsRefMode_EVS_REF_FILE, Chain: chain[:]}}, {End: true}} {
+				encoded, err := EncodeEvsReadFrame(frame)
+				if err != nil {
+					self.t.Error(err)
+					return
+				}
+				writer.Write(encoded)
+			}
+			return
+		}
+		if err != nil || !bytes.Equal(read.GetRefId(), self.refId.Bytes()) {
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}

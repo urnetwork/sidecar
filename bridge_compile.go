@@ -360,6 +360,8 @@ type bridgeCompiler struct {
 
 	reach    []*bridgeCompileReach
 	untagged *bridge.BridgeRuleSubject
+	// where this device answers its paired devices' SSH while it has claimed no address (pairedUnclaimedAddress), 0 for none
+	pairedSshAddress uint32
 	// S's routes in force, in rule id order
 	served []*bridgeCompileServed
 

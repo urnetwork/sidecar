@@ -396,11 +396,13 @@ func (self *programImportOwner) ImportCharges(ctx context.Context, enclaveId Id,
 	if err != nil {
 		return nil, err
 	}
+	// what a silent import's own calls hold is not known, so nothing more is paid from its budget
+	charges.limited = charges.limited || before.observation.silent
 	after, err := self.importFacts(ctx, receipt, charges.Period)
 	if err != nil {
 		return nil, importMoved("its enclave, as its charges were read", err)
 	}
-	if before.target != after.target || before.observation.revision != after.observation.revision ||
+	if before.target != after.target || before.observation.revision != after.observation.revision || before.observation.silent != after.observation.silent ||
 		!maps.Equal(before.observation.holds, after.observation.holds) {
 		return nil, importMoved(importReportMoved(before.observation.report(), after.observation.report()), nil)
 	}

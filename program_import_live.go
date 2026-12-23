@@ -126,6 +126,8 @@ type programImportState struct {
 	service   programPullHost
 	// Nothing can leave the enclave now, as far as its live facts prove it (programImportFacts.contained).
 	contained bool
+	// No device answers its enclave, so no turn starts (programImportObservation.unlinked).
+	unlinked bool
 }
 
 // Show only a classified failure. No process stderr, arguments, signed
@@ -144,6 +146,8 @@ func importFailure(code string) (string, string) {
 		return "start", "The enclave did not start."
 	case "run":
 		return "run", "The import's harness ended by itself."
+	case "silent":
+		return "run", "The import's enclave can't be reached. It still runs and is charged until you stop it."
 	}
 	return "", ""
 }
@@ -179,7 +183,9 @@ func (self *programImportState) view(ctx context.Context, record *ProgramImportP
 	visible := *budget
 	visible.BillingAgentId = ""
 	live := &ProgramImportLive{Commands: maps.Clone(self.commands), PricePerHour: self.pricePerHour, Budget: &visible}
-	if budget.BillingAgentId != "" && budget.BillingAgentId == self.binding.BillingAgentId.String() &&
+	// what a silent import's calls hold is not known, so only its stop is offered
+	silent := self.binding.Phase == "failed" && self.failure == "silent"
+	if !silent && budget.BillingAgentId != "" && budget.BillingAgentId == self.binding.BillingAgentId.String() &&
 		self.binding.BillingAgentId != (Id{}) && budget.LimitNanoUsd < math.MaxInt64 && budget.SpentNanoUsd >= budget.LimitNanoUsd {
 		raw, err := programCanonicalJson(visible)
 		if err != nil {
@@ -197,7 +203,7 @@ func (self *programImportState) view(ctx context.Context, record *ProgramImportP
 		if self.canStop {
 			operations = append(operations, "stop")
 		}
-		if self.session != (Id{}) && self.agentName == record.Reference.Name && self.binding.AgentId != (Id{}) &&
+		if !self.unlinked && self.session != (Id{}) && self.agentName == record.Reference.Name && self.binding.AgentId != (Id{}) &&
 			available && record.CheckInstall(ctx, self.enclave) == nil {
 			review, err := self.digest("talk", ProgramSha256{})
 			if err != nil {
@@ -207,6 +213,9 @@ func (self *programImportState) view(ctx context.Context, record *ProgramImportP
 		}
 	case "failed":
 		live.SetupStep, live.Log = importFailure(self.failure)
+		if silent && self.canStop {
+			operations = append(operations, "stop")
+		}
 		if self.canRetry && live.SetupStep != "" && available {
 			operations = append(operations, "retry")
 			if self.canWake && (live.SetupStep == "snapshot" || live.SetupStep == "install") {
@@ -274,6 +283,14 @@ func (self *programImportMovedError) Unwrap() []error {
 		return []error{ErrProgramImportChanged}
 	}
 	return []error{ErrProgramImportChanged, self.err}
+}
+
+// What moved between two looks of one import, nil where they agree.
+func (self *programImportState) moved(after *programImportState) error {
+	if after.binding != self.binding || after.runId != self.runId || after.session != self.session {
+		return importMoved(importReportMoved(self.report, after.report), nil)
+	}
+	return nil
 }
 
 // What two reads of an import's enclave say of it that differs, each a list of the same statements in the same order.

@@ -260,6 +260,17 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	if enclave != nil {
 		link.receive = &enclaveStreamReader{source: channel}
 	}
+	if sshAgentManagement(link) && enclave == nil {
+		link.signText = func(exchange []byte) (*bridge.Signed, error) {
+			bound := *binding
+			bound.ExchangeHash = exchange
+			statement, err := NewHarnessAttachOrigin(&bound)
+			if err != nil {
+				return nil, err
+			}
+			return sign(statement)
+		}
+	}
 	keep = true
 	args := link.sessionArgs(grant)
 	if hostsOnly {

@@ -32,6 +32,9 @@ type EnclaveOrchestratorSettings struct {
 	// signs its own revocation (§11.11, QD-1808): the minute between two of its reads and the 30 seconds it may take to
 	// sign. Zero destroys it at once.
 	StopGrace time.Duration
+	// How far apart a running room's own reads are kept as the time it was last heard from (§11.11): half the minute
+	// between two of them, so each of a room's regular reads counts and a burst writes one row. Zero keeps every read.
+	SeenInterval time.Duration
 }
 
 // Defaults for the broker, with the device settings' state and quota bounds.
@@ -48,5 +51,6 @@ func DefaultEnclaveOrchestratorSettings() *EnclaveOrchestratorSettings {
 		BalanceStopInterval: time.Second,
 		ReviewInterval:      time.Minute,
 		StopGrace:           guest.LivenessInterval + guest.StopTimeout,
+		SeenInterval:        guest.LivenessInterval / 2,
 	}
 }

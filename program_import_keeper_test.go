@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -121,15 +122,84 @@ func TestProgramImportRoomsWaking(t *testing.T) {
 	if observed, err = world.rooms.importObservation(world.ctx, world.target, "2027-01"); err != nil || observed.waking || !observed.restored {
 		t.Fatal(observed, err)
 	}
-	if state := page(observed, protocol.EnclaveState_ENCLAVE_STATE_RUNNING); state.binding.Phase != "ready" {
+	if state := page(observed, protocol.EnclaveState_ENCLAVE_STATE_RUNNING); state.binding.Phase != "ready" || !state.unlinked {
 		t.Fatalf("%+v", state)
 	}
 	close(world.driver.done)
 	if observed, err = world.rooms.importObservation(world.ctx, world.target, "2027-01"); err != nil || observed.failure != "run" {
 		t.Fatal(observed, err)
 	}
-	if state := page(observed, protocol.EnclaveState_ENCLAVE_STATE_RUNNING); state.binding.Phase != "failed" || state.failure != "run" || !state.canStop || state.canRetry {
+	if state := page(observed, protocol.EnclaveState_ENCLAVE_STATE_RUNNING); state.binding.Phase != "failed" || state.failure != "run" || !state.canStop || state.canRetry || !state.harnessEnded() {
 		t.Fatalf("%+v", state)
+	}
+}
+
+// An import whose enclave answered before and no longer does, or that the broker does not hear from, is shown with its
+// stop alone. It could not be read at all, so its page and every other import's were gone while it ran and was charged.
+func TestProgramImportRoomsSilent(t *testing.T) {
+	world := newImportRoomsTestWorld(t)
+	snapshot, _ := world.get()
+	receipt := &ProgramImportProgress{Reference: &ProgramImportReference{Name: "sketch", Fields: &protocol.ImportFields{Model: "engy-kimi-3-high"}}}
+	page := func(observed *programImportObservation, unreachable bool) *programImportState {
+		t.Helper()
+		facts := &programImportFacts{target: world.target, view: &protocol.EnclaveView{State: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, PricePerHour: 1, Unreachable: unreachable},
+			card: &EnclaveKeeperCard{CanStop: true, Running: true, Unreachable: unreachable}, observation: observed}
+		state, err := facts.state(receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	requireSilent := func(observed *programImportObservation, err error, unreachable bool) {
+		t.Helper()
+		if err != nil || !observed.silent || observed.snapshot != snapshot || observed.holds == nil || observed.idle != nil || observed.revision == (Id{}) {
+			t.Fatalf("%+v %v", observed, err)
+		}
+		if state := page(observed, unreachable); state.binding.Phase != "failed" || state.failure != "silent" || !state.canStop || state.canRetry || state.session != (Id{}) || state.harnessEnded() {
+			t.Fatalf("%+v", state)
+		}
+	}
+	answering, err := world.rooms.importObservation(world.ctx, world.target, "2027-01")
+	if err != nil || answering.silent {
+		t.Fatal(answering, err)
+	}
+	// the room still answers this device while the broker has not heard from it for minutes
+	if state := page(answering, true); state.failure != "silent" {
+		t.Fatalf("%+v", state)
+	}
+	world.rooms.payments[world.target.EnclaveId] = &programImportRoomsPayments{binding: programImportBinding{Incarnation: world.target.Incarnation}}
+	world.room.Close()
+	observed, err := world.rooms.importObservation(world.ctx, world.target, "2027-01")
+	requireSilent(observed, err, false)
+	ended, cancel := context.WithCancel(world.ctx)
+	cancel()
+	if observed, err := world.rooms.importObservation(ended, world.target, "2027-01"); err == nil {
+		t.Fatalf("a read given up says the enclave is silent: %+v", observed)
+	}
+	world.rooms.args.open = func(ctx context.Context, target EnclaveLifecycleTarget) (net.Conn, error) {
+		t.Fatal("a device waits for an enclave the broker does not hear from")
+		return nil, nil
+	}
+	world.rooms.args.card = func(ctx context.Context, enclaveId Id) (*EnclaveKeeperCard, error) {
+		return &EnclaveKeeperCard{Target: world.target, Running: true, Unreachable: true}, nil
+	}
+	observed, err = world.rooms.importObservation(world.ctx, world.target, "2027-01")
+	requireSilent(observed, err, true)
+}
+
+// A silent import's page says that it still runs and is charged, and offers its stop even past its budget.
+func TestProgramPackSilentStop(t *testing.T) {
+	settings, live := testImportLive(t, nil)
+	live.active.binding.Phase, live.active.failure, live.active.session = "failed", "silent", Id{}
+	list, err := settings.InstalledPacks(t.Context(), "")
+	if err != nil || len(list) != 1 || list[0].Phase != "failed" || list[0].Live.Talk || list[0].Live.SetupStep != "run" ||
+		list[0].Live.Log != "The import's enclave can't be reached. It still runs and is charged until you stop it." ||
+		len(list[0].Live.Actions) != 1 || list[0].Live.Actions[0].Action != "stop" {
+		t.Fatalf("%+v %v", list, err)
+	}
+	result, err := settings.ControlPack(t.Context(), testImportAction(t, settings, "stop"), true)
+	if err != nil || result.Phase != "stopped" {
+		t.Fatalf("%+v %v", result, err)
 	}
 }
 
@@ -252,8 +322,21 @@ func TestProgramImportKeeperWithoutImports(t *testing.T) {
 	if waking, err := keeper.pass(t.Context()); waking || err != nil {
 		t.Fatal(waking, err)
 	}
-	if name := keeper.stoppedImport(t.Context(), NewId()); name != "" {
+	if name := keeper.stoppedImport(t.Context(), &AgentsEnclave{TagIds: []Id{EnclaveIdTagAtom(NewId())}}); name != "" {
 		t.Fatal("a stopped import", name)
+	}
+}
+
+// An import's enclave is known by its own tag among those a card's sidecar carries, whichever incarnation wrote the card.
+func TestProgramImportRunsIn(t *testing.T) {
+	enclaveId := NewId()
+	reference := &ProgramImportReference{Enclave: enclaveId.String()}
+	if !reference.runsIn(&AgentsEnclave{TagIds: []Id{EnclaveTagAtom(), EnclaveIdTagAtom(enclaveId)}}) {
+		t.Fatal("the import's own enclave")
+	}
+	if reference.runsIn(&AgentsEnclave{TagIds: []Id{EnclaveTagAtom(), EnclaveIdTagAtom(NewId())}}) || reference.runsIn(&AgentsEnclave{TagIds: []Id{enclaveId}}) ||
+		(&ProgramImportReference{}).runsIn(&AgentsEnclave{TagIds: []Id{EnclaveIdTagAtom(Id{})}}) {
+		t.Fatal("another enclave is the import's")
 	}
 }
 
@@ -262,10 +345,10 @@ func TestProgramImportKeeperWithoutImports(t *testing.T) {
 func TestAgentSendStartsAStoppedImport(t *testing.T) {
 	env := newTestAgentsEnclaveEnv(t)
 	world := env.world
-	enclaveId := testConfigId("agents build1 enclave id")
 	client := func() (*AgentsClient, error) { return env.laptop, nil }
+	// a stopped enclave has no incarnation whose reach the settings give, so only its agent's card names it
 	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: client, EnclaveReach: func(ctx context.Context, enclave *AgentsEnclave) (*AgentsEnclaveReach, error) {
-		return &AgentsEnclaveReach{Fields: &protocol.EnclaveFields{EnclaveId: enclaveId.Bytes()}, EgressMode: 1, Egress: "auto"}, nil
+		return nil, ErrEnclaveSettingsUnavailable
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -275,9 +358,9 @@ func TestAgentSendStartsAStoppedImport(t *testing.T) {
 	stopped, asked, looks := "builder", []string{}, 0
 	wakes := &harnessImportWakes{
 		any: func() bool { return true },
-		stopped: func(ctx context.Context, id Id) string {
-			if id != enclaveId {
-				t.Fatal("asked of another enclave", id)
+		stopped: func(ctx context.Context, enclave *AgentsEnclave) string {
+			if !enclave.Same(env.enclave) {
+				t.Fatal("asked of another enclave", enclave)
 			}
 			return stopped
 		},

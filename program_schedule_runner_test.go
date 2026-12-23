@@ -6,6 +6,7 @@ package sidecar
 import (
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -148,6 +149,67 @@ func TestProgramScheduleRunnerPersonalClaim(t *testing.T) {
 		change(last, claim, done)
 		if _, err := catalog.history(); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
 			t.Errorf("%s accepted, error %v", name, err)
+		}
+	}
+}
+
+// A run may outlive the approval it was claimed under. Its own runner still ends it, where the new approval names that
+// runner too, and one that has another runner now holds nothing back.
+func TestProgramScheduleRunnerEndsAcrossAnApproval(t *testing.T) {
+	chain := func(change func(approved, done *programScheduleVersion)) (*programScheduleCatalog, *programScheduleVersion) {
+		catalog, _, claim, done := testProgramRunnerChain()
+		approved := &programScheduleVersion{entryId: NewId(), writer: NewId(), writtenMillis: 201, actionId: make([]byte, sha256.Size), body: proto.Clone(claim.body).(*protocol.ProgramScheduleBody)}
+		approved.body.Replaces, approved.body.ApprovalId = claim.entryId.Bytes(), NewId().Bytes()
+		done.body.Replaces, done.body.ApprovalId, done.writtenMillis = approved.entryId.Bytes(), approved.body.ApprovalId, 202
+		change(approved, done)
+		catalog.versions = append(catalog.versions, approved)
+		return catalog, approved
+	}
+	catalog, approved := chain(func(approved, done *programScheduleVersion) {})
+	history, err := catalog.history()
+	if err != nil {
+		t.Fatal("a run its approval's change found going can't end", err)
+	}
+	program, now := recordIdOf(approved.body.GetProgramId()), time.UnixMilli(203)
+	if count, active, err := history.usage(program, now); err != nil || count != 1 || active {
+		t.Fatal("after its end", count, active, err)
+	}
+	for name, change := range map[string]func(approved, done *programScheduleVersion){
+		"another writer": func(approved, done *programScheduleVersion) { done.writer = NewId() },
+		"another run":    func(approved, done *programScheduleVersion) { done.body.LastRunId = NewId().Bytes() },
+		"another runner": func(approved, done *programScheduleVersion) {
+			approved.body.RunnerSidecarId = NewId().Bytes()
+			done.writer, done.body.RunnerSidecarId = recordIdOf(approved.body.RunnerSidecarId), approved.body.RunnerSidecarId
+		},
+	} {
+		catalog, _ := chain(change)
+		if _, err := catalog.history(); !errors.Is(err, ErrProgramStandingHistoryUnproved) {
+			t.Errorf("%s ended it, error %v", name, err)
+		}
+	}
+	// still going: it holds back the next run only while its runner may go on with it
+	for name, want := range map[string]bool{"same runner": true, "another runner": false, "off": false} {
+		catalog, approved := chain(func(approved, done *programScheduleVersion) {
+			switch name {
+			case "another runner":
+				approved.body.RunnerSidecarId = NewId().Bytes()
+			case "off":
+				approved.body.State = programScheduleStateOff
+			}
+		})
+		catalog.versions = slices.DeleteFunc(catalog.versions, func(version *programScheduleVersion) bool {
+			return version.body.GetLastOutcome() == ProgramScheduleCompleted
+		})
+		history, err := catalog.history()
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if count, active, err := history.usage(recordIdOf(approved.body.GetProgramId()), now); err != nil || count != 1 || active != want {
+			t.Fatal(name, count, active, err)
+		}
+		runner := recordIdOf(approved.body.GetRunnerSidecarId())
+		if claim := history.unended(approved, runner); (claim != nil) != want || history.unended(approved, NewId()) != nil {
+			t.Fatal(name, "its end is wanted of", claim)
 		}
 	}
 }

@@ -596,7 +596,7 @@ func (self *ProgramImportRooms) installed(target EnclaveLifecycleTarget) (*progr
 }
 
 // See programImportLiveProvider. A stopped import is read from this device's record alone; a running one must say so
-// itself, and one that does not answer has no observation.
+// itself, and of one that does not answer only its silence is known.
 func (self *ProgramImportRooms) importObservation(ctx context.Context, target EnclaveLifecycleTarget, period string) (*programImportObservation, error) {
 	record, err := self.installed(target)
 	if err != nil {
@@ -621,10 +621,19 @@ func (self *ProgramImportRooms) importObservation(ctx context.Context, target En
 	if !card.Running {
 		return observation, nil
 	}
+	if card.Unreachable {
+		// the broker has not heard from it for minutes, so nobody waits for it here
+		observation.silent = true
+		return observation, nil
+	}
 	observed := &programImportRoomObservation{}
 	if err := self.call(ctx, target, programImportOpObserve, struct{}{}, nil, nil, 0, observed); err != nil {
-		if self.paymentsAt(target) || card.Unreachable {
-			return nil, err
+		if self.paymentsAt(target) {
+			if ctx.Err() != nil || errors.As(err, new(*programImportRoomRefusal)) {
+				return nil, err
+			}
+			observation.silent = true
+			return observation, nil
 		}
 		// started, and its daemon not up yet
 		observation.waking = true
@@ -634,6 +643,7 @@ func (self *ProgramImportRooms) importObservation(ctx context.Context, target En
 	observation.fresh = observed.Phase == programImportRoomNew
 	observation.waking = observation.fresh || observed.Phase == programImportRoomInstalled
 	observation.bound = observed.Bound && self.linked(target.EnclaveId, target.Incarnation)
+	observation.unlinked = observed.Phase == programImportRoomReady && !observed.Bound
 	if observed.Phase == programImportRoomFailed {
 		observation.failure = "run"
 	}

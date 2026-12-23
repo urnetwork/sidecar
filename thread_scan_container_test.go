@@ -26,6 +26,8 @@ type testThreadContainer struct {
 	*testHarnessBashContainer
 	root   string
 	answer func(request *threadContainerRequest) ([]byte, error)
+	// an agent's hand in the worker's way: it says that it runs, and then nothing until it is ended
+	stalls bool
 	asked  []*threadContainerRequest
 	// Runs the bundled Git in a directory of the container; nil has none.
 	git func(ctx context.Context, directory string, args []string) (*GitResult, error)
@@ -44,6 +46,10 @@ func (self *testThreadContainer) threadContainerRun(ctx context.Context, request
 		return nil, err
 	}
 	self.asked = append(self.asked, asked)
+	if self.stalls {
+		<-ctx.Done()
+		return []byte(threadContainerReady), errThreadContainerScan
+	}
 	if self.answer != nil {
 		return self.answer(asked)
 	}
@@ -293,9 +299,38 @@ func TestThreadContainerScanRefusesForgedAnswers(t *testing.T) {
 			t.Errorf("a finding was last active at %d", finding.ActivityMillis)
 		}
 	}
+	// a worker the container would not start read nothing, and the person hears so; where there is no container to scan,
+	// nothing is filed
 	container.answer = func(*threadContainerRequest) ([]byte, error) { return nil, errThreadContainerScan }
+	if scans := container.scans(t, "/workspace", settings); len(scans) != 1 || scans[0].Unverified == nil || scans[0].Repository != "/workspace" {
+		t.Errorf("a worker that never ran reads %+v", scans)
+	}
+	container.answer = func(*threadContainerRequest) ([]byte, error) { return nil, errThreadContainerWorker }
 	if scans, err := threadContainerScans(t.Context(), container, "/workspace", func(string) []EvsGitOid { return nil }, nil, settings, now); !errors.Is(err, errThreadContainerWorker) || scans != nil {
-		t.Errorf("a worker that never ran reads %+v, %v", scans, err)
+		t.Errorf("a container with no worker reads %+v, %v", scans, err)
+	}
+}
+
+// An agent that holds the worker up holds up its own scan alone: the folder is filed unverified inside the end check's
+// time, and the check's own end is still no scan.
+func TestThreadContainerScanHasItsOwnTime(t *testing.T) {
+	if settings := DefaultThreadSettings(); settings.EndCheckTimeout <= settings.Scan.ContainerScanTimeout {
+		t.Errorf("a scan has %v of the check's %v", settings.Scan.ContainerScanTimeout, settings.EndCheckTimeout)
+	}
+	container := newTestThreadContainer(t, "workspace")
+	container.stalls = true
+	settings := DefaultThreadSettings()
+	settings.Scan.ContainerScanTimeout = time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	tips := func(string) []EvsGitOid { return nil }
+	scans, err := threadContainerScans(ctx, container, "/workspace", tips, nil, settings, time.Now().UnixMilli())
+	if err != nil || len(scans) != 1 || scans[0].Unverified == nil || scans[0].Repository != "/workspace" {
+		t.Fatalf("a stalled worker reads %+v, %v", scans, err)
+	}
+	cancel()
+	if scans, err := threadContainerScans(ctx, container, "/workspace", tips, nil, settings, time.Now().UnixMilli()); !errors.Is(err, context.Canceled) || scans != nil {
+		t.Errorf("an ended check reads %+v, %v", scans, err)
 	}
 }
 
@@ -307,6 +342,9 @@ type testThreadContainerWorker struct {
 }
 
 func (self *testThreadContainerWorker) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	if self.program == nil {
+		return nil, errors.New("no process can start")
+	}
 	files := []*os.File{}
 	for _, held := range []any{spec.Stdin, spec.Stdout} {
 		// a process holds its own ends once the parent closes these
@@ -354,6 +392,10 @@ func TestThreadContainerExchange(t *testing.T) {
 	}}
 	if output, err = threadContainerExchange(t.Context(), failed, spec(), request, 1024); !errors.Is(err, errThreadContainerScan) || string(output) != threadContainerReady {
 		t.Errorf("a worker that failed answers %q, %v", output, err)
+	}
+	full := &testThreadContainerWorker{testHarnessBashContainer: newTestHarnessBashContainer()}
+	if _, err = threadContainerExchange(t.Context(), full, spec(), request, 1024); !errors.Is(err, errThreadContainerScan) || errors.Is(err, errThreadContainerWorker) {
+		t.Errorf("a container that starts no process answers %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -457,5 +499,83 @@ func TestThreadContainerEndCheck(t *testing.T) {
 	log.until(t, HarnessEventAgentSettled)
 	if held := world.counted(t); len(held) != 0 {
 		t.Errorf("the review still holds %v", held)
+	}
+}
+
+// A folder the check could not read is one thread, which closes once a later check reads the folder, though no repository
+// is there, and a repository that was removed closes with it. One that still doesn't read stays.
+func TestThreadContainerEndCheckReadsTheFolderAgain(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, false)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	container := newTestThreadContainer(t, "workspace")
+	work := container.repository(t, "workspace/api")
+	native := world.agent.(*harnessAgent)
+	native.harness.container, native.profile = container, HarnessProfileEnclave
+	if err := native.run.Taint(t.Context(), harnessContainerTaint); err != nil {
+		t.Fatal(err)
+	}
+	log := harnessCollect(t, world.agent)
+	run := func() []string {
+		t.Helper()
+		// a check that finds something tells the agent once more
+		world.router.script(harnessTextCall("Done."), harnessTextCall("Done."))
+		if err := world.agent.Prompt(t.Context(), "Look around.", nil); err != nil {
+			t.Fatal(err)
+		}
+		log.until(t, HarnessEventAgentSettled)
+		places := []string{}
+		for _, thread := range world.counted(t) {
+			if thread.What != ThreadWhatUnreadable {
+				t.Errorf("the check filed %+v", thread)
+			}
+			places = append(places, thread.Where.Repository)
+		}
+		slices.Sort(places)
+		return places
+	}
+	container.answer = func(*threadContainerRequest) ([]byte, error) {
+		return []byte(threadContainerReady), errThreadContainerScan
+	}
+	if held := run(); !slices.Equal(held, []string{"/"}) {
+		t.Fatalf("a failed search leaves %v", held)
+	}
+	if held := run(); !slices.Equal(held, []string{"/"}) {
+		t.Fatalf("a second failed search leaves %v", held)
+	}
+	container.answer = nil
+	config := filepath.Join(work, ".git", "HEAD")
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(config, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if held := run(); !slices.Equal(held, []string{"/workspace/api"}) {
+		t.Fatalf("a search that read all but one repository leaves %v", held)
+	}
+	if err := os.RemoveAll(work); err != nil {
+		t.Fatal(err)
+	}
+	if held := run(); len(held) != 0 {
+		t.Errorf("a search that read everything leaves %v", held)
+	}
+}
+
+// A path the container's agents name is one of the container, never one of the daemon's own files.
+func TestThreadContainerScanOfANamedRepository(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, false)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	container := newTestThreadContainer(t, "workspace")
+	work := container.repository(t, "workspace/api")
+	threadTestGit(t, work, "checkout", "-q", "-b", "fix-cache")
+	threadTestGit(t, work, "commit", "-q", "--allow-empty", "-m", "fix the cache")
+	native := world.agent.(*harnessAgent)
+	native.harness.container, native.profile = container, HarnessProfileEnclave
+	if scan := native.threadsScan(t.Context(), "/workspace/api", nil); scan == nil || !scan.Container || threadTestFindings(scan)["unmerged:fix-cache"] == nil {
+		t.Errorf("the container's repository reads %+v", scan)
+	}
+	// outside the container, this repository is one of the daemon's own machine
+	if scan := native.threadsScan(t.Context(), work, nil); scan != nil {
+		t.Errorf("a path of the daemon's own machine reads %+v", scan)
 	}
 }

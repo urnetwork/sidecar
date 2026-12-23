@@ -122,3 +122,92 @@ func TestMailBlockBookReadsOnlyWhatMoved(t *testing.T) {
 	authority.set(testMailVaultOtherId, testMailVaultOwnerId, true)
 	check("consent given again", 3, first, second, fourth)
 }
+
+// A Done's own device read back each decision it had just written, thousands where a mailbox's whole set was filed. It
+// keeps what it wrote, and reads only what another device wrote before or after it.
+func TestMailBlockBookKeepsWhatItsDeviceWrote(t *testing.T) {
+	ctx := context.Background()
+	phoneWriter := newEvsTestWriter(t)
+	laptopWriter := phoneWriter.otherWriter(t, "block laptop")
+	clock := &mailTestClock{now: time.UnixMilli(1793923200000)}
+	authority := newMailVaultTestAuthority(testMailVaultDeviceId, testMailVaultOwnerId)
+	authority.set(testMailVaultOtherId, testMailVaultOwnerId, true)
+	open := func(repo *EvsRepo, sidecarId Id) (*MailVault, *mailBlockReadsTestStore) {
+		store := &mailBlockReadsTestStore{mailVaultEvsStore: &mailVaultEvsStore{mailEvsStore: newMailEvsStore(repo, nil, nil)}}
+		return newMailVault(store, testMailVaultOwnerId, sidecarId, authority, clock, nil, DefaultMailVaultSettings()), store
+	}
+	phone, phoneReads := open(phoneWriter.repo, testMailVaultDeviceId)
+	laptop, laptopReads := open(laptopWriter.repo, testMailVaultOtherId)
+	decision := func(address string) *mailBlockDecision {
+		sender := mailBlockSender{Kind: "address", Value: address}
+		phoneWriter.server.know(sender.path())
+		return &mailBlockDecision{
+			Card:   MailBlockCard{Key: sender.key(), Name: address, Kind: "other", Decision: "block"},
+			Sender: sender, Batch: NewId(), Device: testMailVaultDeviceId, Finished: 1, State: "blocked",
+		}
+	}
+	// what device reads of the decisions as it looks, and how each stands
+	look := func(what string, device *MailVault, reads *mailBlockReadsTestStore, states map[*mailBlockDecision]string, want ...*mailBlockDecision) *mailBlockBook {
+		t.Helper()
+		reads.taken()
+		book, err := device.blockBook(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		paths := []string{}
+		for _, record := range want {
+			paths = append(paths, record.Sender.path())
+		}
+		slices.Sort(paths)
+		if taken := reads.taken(); !slices.Equal(taken, paths) {
+			t.Fatalf("%s: read %v, want %v", what, taken, paths)
+		}
+		if len(book.decisions) != len(states) {
+			t.Fatalf("%s: %d decisions, want %d", what, len(book.decisions), len(states))
+		}
+		for record, state := range states {
+			if held := book.decisions[record.Card.Key]; held == nil || held.State != state {
+				t.Fatalf("%s: %s reads %+v, want %s", what, record.Card.Name, held, state)
+			}
+		}
+		return book
+	}
+	// each change on what the device's own look shows, so its version is the one that stands
+	change := func(book *mailBlockBook, state string, records ...*mailBlockDecision) {
+		t.Helper()
+		changed := []*mailBlockDecision{}
+		for _, record := range records {
+			next := *record
+			next.State = state
+			if held := book.decisions[record.Card.Key]; held != nil {
+				next.version = held.version
+			}
+			changed = append(changed, &next)
+		}
+		if err := book.save(ctx, changed, false); err != nil {
+			t.Fatal(err)
+		}
+		// the caller's own, which it may change afterward
+		for _, record := range changed {
+			record.State = "changed by its caller"
+		}
+	}
+	first, second, third, fourth := decision("one@shop.example"), decision("two@shop.example"), decision("three@shop.example"), decision("four@shop.example")
+	change(look("before the first", phone, phoneReads, nil), "blocked", first)
+	book := look("the first look, with no mark to ask from", phone, phoneReads, map[*mailBlockDecision]string{first: "blocked"}, first)
+	change(book, "blocked", second, third)
+	change(book, "unblocked", first)
+	book = look("two pushes of its own", phone, phoneReads, map[*mailBlockDecision]string{first: "unblocked", second: "blocked", third: "blocked"})
+	change(book, "later", second)
+	other := look("the other device's first look", laptop, laptopReads,
+		map[*mailBlockDecision]string{first: "unblocked", second: "later", third: "blocked"}, first, second, third)
+	change(other, "unblocked", second)
+	change(other, "blocked", fourth)
+	book = look("the other device's pushes after its own", phone, phoneReads,
+		map[*mailBlockDecision]string{first: "unblocked", second: "unblocked", third: "blocked", fourth: "blocked"}, second, fourth)
+	change(look("the other device's own", laptop, laptopReads,
+		map[*mailBlockDecision]string{first: "unblocked", second: "unblocked", third: "blocked", fourth: "blocked"}), "later", third)
+	change(book, "later", fourth)
+	look("one of its own after the other device's", phone, phoneReads,
+		map[*mailBlockDecision]string{first: "unblocked", second: "unblocked", third: "later", fourth: "later"}, third)
+}

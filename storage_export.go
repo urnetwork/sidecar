@@ -751,7 +751,9 @@ func NewStorageExportSnapshot(ctx context.Context, networkId Id, hold StorageExp
 // the tip the objects list and the verified state at it. ErrStorageExportInvalid for no log, one that does not replay,
 // and one that replays short of the tip its objects list.
 func storageExportLog(ctx context.Context, networkId Id, cluster BlobCluster) (*bridge.AuthPin, *ConfigState, error) {
-	sequencer := NewConfigSequencer(cluster, nil, nil)
+	settings := DefaultConfigSequencerSettings()
+	settings.Verifier = ConfigLogSettingsWithSpendCheck(settings.Verifier)
+	sequencer := NewConfigSequencer(cluster, settings, nil)
 	fail := func(err error) (*bridge.AuthPin, *ConfigState, error) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, nil, ctxErr

@@ -278,15 +278,13 @@ func TestProgramTemplateUpdatesItsOwnFiles(t *testing.T) {
 		t.Fatal("the earlier version writes the same files")
 	}
 	standing := &ProgramStanding{program: *DefaultProgramSettings()}
-	// a release pins the tools of its own version alone
+	// the newer release no longer pins the version it moved a tool from
 	repository := func(release *Program, files map[string]string) *ProgramTemplateRepository {
 		held := map[string]string{"go.mod": "module example.test/demo"}
 		maps.Copy(held, files)
 		return &ProgramTemplateRepository{Base: "base", RunnerId: NewId(), Runner: "build1", Zone: "UTC", Model: harnessTestModel, Files: held,
 			ReleaseTool: func(tool, version string) (ProgramSha256, bool) {
-				return sha256.Sum256([]byte(tool + version)), slices.ContainsFunc(release.Template.Checks, func(check ProgramTemplateCheck) bool {
-					return check.Tool == tool && check.Version == version
-				})
+				return sha256.Sum256([]byte(tool + version)), release == installed || tool != moved.Tool || version != moved.Version
 			}}
 	}
 	plan := func(previous *ProgramVersion, program *Program, files map[string]string) map[string]ProgramTemplateChange {

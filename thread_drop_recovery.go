@@ -60,6 +60,25 @@ func (self *threadDrops) reconcile(ctx context.Context) error {
 	return pending
 }
 
+// revision and the versions written after it that take nothing back of the drop the person decided. While this device has yet
+// to hear that the work was removed, the enclave files what it sees of its own container, the work gone or no longer
+// uncommitted, and the thread can be snoozed or renamed. An act that closed it another way is not one of them.
+func threadSeenSince(versions map[Id]*ThreadVersion, revision Id, enclave Id) map[Id]bool {
+	seen := map[Id]bool{revision: true}
+	for grew := true; grew; {
+		grew = false
+		for id, version := range versions {
+			closed := version.Thread.Close
+			if seen[id] || version.Replaces == nil || !seen[*version.Replaces] ||
+				!version.Thread.State.Counted() && (version.WriterSidecarId != enclave || closed == nil || closed.By != ThreadCloserEvidence) {
+				continue
+			}
+			seen[id], grew = true, true
+		}
+	}
+	return seen
+}
+
 // An old protected backup cannot supersede the signed close or advance the cutoff. An authenticated
 // new close can complete an interrupted journal save, but no different holder, fork or target can.
 func (self *threadDrops) reconcileOne(ctx context.Context, j *threadDropJournal) error {
@@ -84,11 +103,23 @@ func (self *threadDrops) reconcileOne(ctx context.Context, j *threadDropJournal)
 		return ErrThreadReviewChanged
 	}
 	t := v.Thread
+	files := self.filesOf(ctx, place, t)
+	container, held := files.(*threadContainerFiles)
+	seen := map[Id]bool{r.Label.Revision: true}
+	if held {
+		all, syncErr, err := store.versions(ctx, nil)
+		if err != nil || syncErr != nil {
+			return errors.Join(err, syncErr)
+		}
+		seen = threadSeenSince(all, r.Label.Revision, threadHolder(v))
+	}
 	signedChild := func(parent Id) bool {
 		return v.Replaces != nil && *v.Replaces == parent && v.WriterSidecarId == place.Holder
 	}
-	dropped := t.State == ThreadStateDropped && signedChild(r.Label.Revision) && t.Close != nil &&
+	dropped := t.State == ThreadStateDropped && v.Replaces != nil && seen[*v.Replaces] && signedChild(*v.Replaces) && t.Close != nil &&
 		t.Close.Evidence == ThreadEvidenceDropped && t.Close.By == ThreadCloserPerson
+	// nothing was asked of the work yet, whatever became of its thread since
+	untouched := !dropped && (j.Phase == "writing" || j.Phase == "verified")
 	restoring := j.Phase == "restoring" || j.Phase == "reopening"
 	if restoring && signedChild(j.DroppedRevision) && t.State == ThreadStateOpen {
 		r.Restored = true
@@ -104,7 +135,7 @@ func (self *threadDrops) reconcileOne(ctx context.Context, j *threadDropJournal)
 		if self.clock.Now().UnixMilli() >= r.UntilMillis {
 			return self.retire(j)
 		}
-	} else if v.EntryId != r.Label.Revision || !t.State.Counted() {
+	} else if !untouched && (!seen[v.EntryId] || t.State == ThreadStateFinishing || v.EntryId == r.Label.Revision && !t.State.Counted()) {
 		return ErrThreadReviewChanged
 	}
 	if restoring && (!dropped || j.DroppedRevision != v.EntryId) {
@@ -122,12 +153,13 @@ func (self *threadDrops) reconcileOne(ctx context.Context, j *threadDropJournal)
 		}
 		return err
 	}
+	if untouched {
+		return self.retire(j)
+	}
 	snapshot, err := readThreadDropSnapshot(raw, t)
 	if err != nil {
 		return err
 	}
-	files := self.filesOf(ctx, place, t)
-	container, held := files.(*threadContainerFiles)
 	// an enclave that stopped left no work to look at: what was archived is dropped
 	gone := held && container.gone
 	if !restoring && dropped {
@@ -144,8 +176,6 @@ func (self *threadDrops) reconcileOne(ctx context.Context, j *threadDropJournal)
 		return self.save(j)
 	}
 	switch j.Phase {
-	case "writing", "verified":
-		return self.retire(j)
 	case "restoring", "reopening":
 		err := files.restorable(ctx, t, snapshot)
 		if errors.Is(err, errThreadContainerUnreachable) && !gone {

@@ -194,20 +194,31 @@ func (self *ProgramSettings) getReviewedPack(ctx context.Context, reference *Pro
 // is one moment's. An act never reads again (ControlPack).
 func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	var clock Clock
-	var began time.Time
 	if self != nil {
 		if host, ok := self.ImportHost.(programImportLiveHost); ok {
-			if clock = host.importClock(); clock != nil {
-				began = clock.Now()
-			}
+			clock = host.importClock()
 		}
 	}
+	var items []*ProgramImportProgress
+	err := self.readImport(ctx, clock, func() (err error) {
+		items, err = self.installedPacks(ctx, name)
+		return err
+	})
+	return items, err
+}
+
+// Calls read, and again where an import moved under it, as often and as long as the settings let it. read takes every
+// look of its own from the start and changes nothing an earlier call did not. A nil clock reads once.
+func (self *ProgramSettings) readImport(ctx context.Context, clock Clock, read func() error) error {
+	var began time.Time
+	if clock != nil {
+		began = clock.Now()
+	}
 	for try := 1; ; try++ {
-		items, err := self.installedPacks(ctx, name)
-		var moved *programImportMovedError
-		if err == nil || !errors.As(err, &moved) || ctx.Err() != nil || clock == nil || self.ImportReadTryMaxCount <= try ||
-			self.ImportReadRetryWindow <= clock.Now().Sub(began) {
-			return items, err
+		err := read()
+		if err == nil || !errors.As(err, new(*programImportMovedError)) || ctx.Err() != nil || clock == nil || self == nil ||
+			self.ImportReadTryMaxCount <= try || self.ImportReadRetryWindow <= clock.Now().Sub(began) {
+			return err
 		}
 		if self.importReread != nil {
 			self.importReread(err)

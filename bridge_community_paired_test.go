@@ -390,6 +390,48 @@ func TestBridgePairedDialsAnExposedPortWithNoDocument(t *testing.T) {
 	}
 }
 
+// A paired device that has claimed no address answers device SSH at the one its reach answer states, and has no address
+// for anything else; with a claim, with no paired device, or on a hosted network it names none.
+func TestBridgePairedUnclaimedDeviceAnswersSshWhereItSays(t *testing.T) {
+	net := newTestBridgePairedNet(t)
+	own := net.ownDevice("unclaimed laptop")
+	local := func() *BridgeCompileLocal {
+		local := net.pairedLocal()
+		local.SidecarId, local.DedicatedHarness = own.sidecarId, true
+		return local
+	}
+	if _, rules := testBridgeCompile(t, net.view(), local()); rules.GetPairedSshAddress() != 0 {
+		t.Errorf("an unpaired device answers at %s", bridgeAddressOf(rules.GetPairedSshAddress()))
+	}
+	net.paired("paired phone")
+	stated := func() (string, int) {
+		block := &bridge.BridgeBlock{Ipv4Prefix: CommunityBridgeBlock(net.networkId)}
+		address, i, err := pairReachAddress(net.networkId, own.sidecarId, &bridgeFileView{block: block, ledger: net.ledgerOf(net.log)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return address, i
+	}
+	address, i := stated()
+	_, rules := testBridgeCompile(t, net.view(), local())
+	if got := bridgeAddressOf(rules.GetPairedSshAddress()).String(); got != address || i != 0 || len(rules.GetAddresses()) != 0 {
+		t.Errorf("the device answers at %s and holds %v, its answer states %s, i %d", got, rules.GetAddresses(), address, i)
+	}
+	hosted, unread := local(), local()
+	hosted.Community, unread.DedicatedHarness = false, false
+	for name, other := range map[string]*BridgeCompileLocal{"a hosted network's device": hosted, "a sink that reads no such field": unread} {
+		if _, rules := testBridgeCompile(t, net.view(), other); rules.GetPairedSshAddress() != 0 {
+			t.Errorf("%s is told an address it never claimed", name)
+		}
+	}
+	net.mustPost(own, bridge.SignedType_SIGNED_BRIDGE_ADDRESS, net.bridgeAddress(own, rules.GetPairedSshAddress()))
+	_, rules = testBridgeCompile(t, net.view(), local())
+	if claimed, _ := stated(); claimed != address || rules.GetPairedSshAddress() != 0 ||
+		len(rules.GetAddresses()) != 1 || bridgeAddressOf(rules.GetAddresses()[0]).String() != address {
+		t.Errorf("a claimed device holds %v, answers at %d and states %s", rules.GetAddresses(), rules.GetPairedSshAddress(), claimed)
+	}
+}
+
 // A host whose island is paired with a phone, compiled with no document: its state while the pairing stands and once the
 // phone is refused, and what a flow of the phone's own window to the host's SSH port carries.
 type PairedHostFixture struct {
@@ -400,7 +442,8 @@ type PairedHostFixture struct {
 	Address                      netip.Addr
 }
 
-func CompilePairedHost(t *testing.T) *PairedHostFixture {
+// A claimed host holds an address of its own, any other only the one it states to the phone.
+func CompilePairedHost(t *testing.T, claimed bool) *PairedHostFixture {
 	t.Helper()
 	net := newTestBridgePairedNet(t)
 	phone := net.paired("paired phone")
@@ -408,18 +451,26 @@ func CompilePairedHost(t *testing.T) *PairedHostFixture {
 	answer := testBridgePairedAnswer(t, net.networkId, phone.sidecarId, 0)
 	implicit, _ := testImplicitAclRows(t)
 	view := net.policyView(&testBridgePolicy{rows: implicit})
-	standing, rules := testBridgeCompile(t, view, net.pairedLocal(answer))
-	if len(rules.GetAddresses()) == 0 {
-		t.Fatal("the host has no address of its own")
+	host, other := net.host.sidecarId, own
+	if !claimed {
+		host, other = own.sidecarId, net.peer
 	}
 	local := net.pairedLocal(answer)
+	local.SidecarId, local.DedicatedHarness = host, true
+	standing, rules := testBridgeCompile(t, view, local)
+	address := rules.GetPairedSshAddress()
+	if claimed {
+		address = rules.GetAddresses()[0]
+	}
+	if address == 0 {
+		t.Fatal("the host answers its paired device nowhere")
+	}
 	local.RefusedPairedPeers = []Id{phone.sidecarId}
 	refused, _ := testBridgeCompile(t, view, local)
-	address := rules.GetAddresses()[0]
 	return &PairedHostFixture{
 		Standing: standing.State, Refused: refused.State, Clock: &identityTestClock{current: time.UnixMilli(net.log.State().TimeMs())},
-		NetworkId: net.networkId, HostId: net.host.sidecarId, PhoneId: phone.sidecarId,
-		PhoneClientId: testBridgeCompileClientId(phone, 1), OtherClientId: testBridgeCompileClientId(own, 1),
+		NetworkId: net.networkId, HostId: host, PhoneId: phone.sidecarId,
+		PhoneClientId: testBridgeCompileClientId(phone, 1), OtherClientId: testBridgeCompileClientId(other, 1),
 		Address: netip.AddrFrom4([4]byte{byte(address >> 24), byte(address >> 16), byte(address >> 8), byte(address)}),
 	}
 }

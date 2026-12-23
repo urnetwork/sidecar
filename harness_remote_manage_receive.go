@@ -46,6 +46,17 @@ func (self *HarnessRpcServer) manageExisting(ctx context.Context, link HarnessAt
 			local.Origin = HarnessUnknownOrigin("member device " + peer.String())
 		}
 		response, err = selected.remoteSessionCommand(ctx, local)
+	} else if native, ok := link.(*sshDeviceLink); ok && native.grant.paired() {
+		text, taken := native.takePairedText(cmd, row)
+		if !taken {
+			return nil, ErrHarnessRpcRefused
+		}
+		local := NewHarnessRpcCommand(cmd.Id, cmd.Type)
+		local.Origin = cmd.Origin
+		if local.SetField("message", text) != nil {
+			return nil, ErrHarnessRpcRefused
+		}
+		response, err = selected.remoteSessionCommand(ctx, local)
 	} else {
 		repo, path, _, ok := harnessManagementReference(cmd)
 		if !ok || threads == nil || threads.link != link || threads.peer != peer || !threads.take(ctx, selected, repo, path, cmd) {

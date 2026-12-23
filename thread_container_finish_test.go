@@ -31,6 +31,8 @@ type threadContainerFinishWorld struct {
 	named   []string
 	// runs before the enclave's push
 	beforePush func()
+	// the enclave's push fails
+	noPush bool
 }
 
 func newThreadContainerFinishWorld(t *testing.T) *threadContainerFinishWorld {
@@ -63,6 +65,9 @@ func newThreadContainerFinishWorld(t *testing.T) *threadContainerFinishWorld {
 	self.threads = sidecar.NewContainerThreadsForTest(root, func(ctx context.Context, directory string, args []string) (*sidecar.GitResult, error) {
 		if args[0] == "push" && self.beforePush != nil {
 			self.beforePush()
+		}
+		if args[0] == "push" && self.noPush {
+			return &sidecar.GitResult{ExitCode: 1, Stderr: "the remote hung up"}, nil
 		}
 		files, closeFiles, err := sidecar.NewGitOsFileSystem(filepath.Join(root, directory), nil)
 		if err != nil {
@@ -154,9 +159,10 @@ func (self *threadContainerFinishWorld) merged(t *testing.T, name string) (strin
 func TestThreadContainerFinishMergesTheBranch(t *testing.T) {
 	world := newThreadContainerFinishWorld(t)
 	world.branch(t)
-	filed := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache")
-	if filed == nil {
-		t.Fatal("the scan did not find the branch")
+	world.git(t, "branch", "same-work")
+	filed, same := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache"), world.threads.File(t, sidecar.ThreadWhatUnpushed, "same-work")
+	if filed == nil || same == nil {
+		t.Fatal("the scan did not find the branches")
 	}
 	runner, step := world.ready(t, filed.Version)
 	if len(step.Commit) != 0 || step.Content != "" {
@@ -180,11 +186,18 @@ func TestThreadContainerFinishMergesTheBranch(t *testing.T) {
 	if err != nil || tip.Commit == nil || !strings.Contains(string(tip.Commit.Committer), world.enclave.ClientId.String()) {
 		t.Errorf("the pushed branch's commit %+v, %v", tip, err)
 	}
-	if again := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache"); again != nil {
-		t.Errorf("the scan finds the merged branch again: %+v", again.Version.Thread)
+	if open := world.threads.Open(t); len(open) != 2 {
+		t.Errorf("before the person's thread is finished, %d are open", len(open))
 	}
 
 	world.threads.Finished(t, filed.Version, *evidence.Commit)
+	world.threads.Settle(t, runner, filed.Version)
+	if again := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache"); again != nil {
+		t.Errorf("the scan finds the merged branch again: %+v", again.Version.Thread)
+	}
+	if open := world.threads.Open(t); len(open) != 0 {
+		t.Errorf("the other branch the merge holds is still open: %+v", open[0].Thread)
+	}
 	// a container whose refs never learned of the push and the merge
 	gitStock(t, world.work, "update-ref", "-d", "refs/remotes/origin/fix-cache")
 	gitStock(t, world.work, "update-ref", "refs/remotes/origin/main", step.Base)
@@ -225,6 +238,39 @@ func TestThreadContainerFinishCommitsWhatThePersonSaw(t *testing.T) {
 	}
 	if status := world.git(t, "status", "--short"); strings.TrimSpace(status) != "" {
 		t.Errorf("the container still has %q uncommitted", status)
+	}
+}
+
+// The enclave commits the work and its push fails. The work is no longer what its thread says, so the enclave reads it
+// again, and the person finishes the branch as it is now.
+func TestThreadContainerFinishAfterAStoppedPush(t *testing.T) {
+	world := newThreadContainerFinishWorld(t)
+	world.branch(t)
+	world.write(t, "notes.txt", "added by nobody yet\n")
+	filed := world.threads.File(t, sidecar.ThreadWhatUncommitted, "fix-cache")
+	if filed == nil {
+		t.Fatal("the scan did not find the uncommitted work")
+	}
+	runner, step := world.ready(t, filed.Version)
+	world.noPush = true
+	if evidence, err := runner.Publish(t.Context(), *step, nil); err == nil || evidence != nil || !strings.Contains(err.Error(), "the remote hung up") {
+		t.Fatalf("published %+v, %v", evidence, err)
+	}
+	world.noPush = false
+	if _, err := world.runner().Inspect(t.Context(), filed.Version, sidecar.ThreadFinishMerge); !errors.Is(err, sidecar.ErrThreadReviewChanged) {
+		t.Fatalf("the committed work reads as uncommitted: %v", err)
+	}
+	open := world.threads.Look(t, filed.Version)
+	if len(open) != 1 || open[0].Thread.What != sidecar.ThreadWhatUnpushed || open[0].Thread.Where.Branch != "fix-cache" ||
+		*open[0].Thread.Source.RunId != *filed.Version.Thread.Source.RunId {
+		t.Fatalf("the look left %d threads open: %+v", len(open), open)
+	}
+	runner, step = world.ready(t, open[0])
+	if evidence, err := runner.Publish(t.Context(), *step, nil); err != nil || !evidence.Merged {
+		t.Fatalf("publish: %+v, %v", evidence, err)
+	}
+	if content, _, _ := world.merged(t, "notes.txt"); content != "added by nobody yet\n" {
+		t.Errorf("main's notes.txt is %q", content)
 	}
 }
 

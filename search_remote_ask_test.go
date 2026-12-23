@@ -770,7 +770,8 @@ func TestALaterPageWaitsForTheRequesterRate(t *testing.T) {
 	for i := range 50 {
 		docs = append(docs, &testSearchRemoteDoc{label: string(rune(0x3b00 + i)), timeMs: int64(9000 - i), version: 1, matches: true, textHeld: true})
 	}
-	fixture.serve(t, team.danaNas).corpus.serveText(team.danaVault, 5, docs...)
+	server := fixture.serve(t, team.danaNas)
+	server.corpus.serveText(team.danaVault, 5, docs...)
 	rate := fixture.settings.RemoteRequesterRate
 	perRequest := rate.Interval / time.Duration(rate.Count)
 	var last *SearchStream
@@ -784,8 +785,10 @@ func TestALaterPageWaitsForTheRequesterRate(t *testing.T) {
 	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst {
 		t.Fatalf("%d calls inside a burst of %d", len(calls), rate.Burst)
 	}
+	// the indexer counts by a clock of its own, and refuses a page that comes sooner
+	server.clock.advance(perRequest)
 	fixture.clock.advance(perRequest)
-	if got := <-page; got.err != nil || len(got.hits) == 0 || got.progress.FallbackReason != SearchFallbackNone {
+	if got := <-page; got.err != nil || len(got.hits) == 0 || got.progress.Remote != SearchRemoteStateAnswered {
 		t.Errorf("the page that waited has %d hits: %+v, %v", len(got.hits), got.progress, got.err)
 	}
 	if calls := fixture.transport.callsNow(); len(calls) != rate.Burst+1 || calls[rate.Burst].request.GetPage() != 1 {

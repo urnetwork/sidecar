@@ -11,8 +11,9 @@
 //	join        every other island moves in as a merge (§7.9's merge row), proposed as its device's join to the network
 //	            store completes, while its island's verified log can still list its repos (proposeIslandMerge,
 //	            storage_join.go's storageJoinComplete): source this device's island under its own Genesis, destination
-//	            the store joined under the store's. A proposal that cannot be recorded holds the join, so no island's
-//	            content is left with no bar
+//	            the store joined under the store's. A proposal that cannot be recorded holds the join, as one does
+//	            whose island's log this device has not read again since it started, so no island's content is left with
+//	            no bar
 //	move        the person's act on the device holding the network store (ProposeStoreMove; the driver's route,
 //	            storage_migrate_remote.go): the whole store to another indexer (store_moved), to one device's island
 //	            (store_removed), or off a holder whose provider's grace runs (holder_stopped), each under the store's
@@ -57,6 +58,8 @@ var (
 	ErrStorageMoveNotHeld = errors.New("storage: this device does not hold the network store")
 	// The store's verified state does not admit the named destination standing and unpaired.
 	ErrStorageMoveDestination = errors.New("storage: the store does not admit that destination")
+	// This device's island has a log that is not read again yet, so what it holds is not known.
+	errStorageIslandUnread = errors.New("storage: this device's own log is not read yet")
 )
 
 // What a store move names (ProposeStoreMove).
@@ -149,8 +152,8 @@ func storageMoveIslandMergeProposal(thisId Id, inUse StorageStoreRef, initialize
 
 // Records this device's island's merge into the store destination names, which its join, or an export's return, is
 // completing (the file header's join row). Nil where nothing is due: no engine (no storage on this Sidecar), no island
-// of this device's in use or its log not verified, the island's own store, or an island with no repos but a vault that
-// holds nothing and the listeners' list.
+// of this device's in use or one that never had a log, the island's own store, or an island with no repos but a vault
+// that holds nothing and the listeners' list. errStorageIslandUnread until the island's log verifies.
 func (self *Sidecar) proposeIslandMerge(ctx context.Context, destination StorageStoreRef) error {
 	identity := self.currentIdentity()
 	engine := self.StorageMigrations()
@@ -159,6 +162,9 @@ func (self *Sidecar) proposeIslandMerge(ctx context.Context, destination Storage
 	}
 	islandGenesis, state := self.storageJoinOwnStore()
 	if state == nil {
+		if self.storageIslandUnread(destination) {
+			return errStorageIslandUnread
+		}
 		return nil
 	}
 	inUse, initialized := self.storageJoinInUse()
@@ -180,6 +186,19 @@ func (self *Sidecar) proposeIslandMerge(ctx context.Context, destination Storage
 	}
 	_, err = storageMoveProposeOnce(ctx, engine, proposal, false)
 	return err
+}
+
+// Whether this device keeps an island whose log it trusted before and that destination does not continue.
+func (self *Sidecar) storageIslandUnread(destination StorageStoreRef) bool {
+	component := self.storageComponent()
+	if component == nil || !component.holdsStores() || !self.storageJoinHoldsIsland() {
+		return false
+	}
+	if inUse, _ := self.storageJoinInUse(); bytes.Equal(inUse.GenesisSha256, destination.GenesisSha256) && len(inUse.GenesisSha256) != 0 {
+		return false
+	}
+	anchor, err := self.Anchor()
+	return err == nil && anchor != nil && len(anchor.GenesisSha256) == sha256.Size && !bytes.Equal(anchor.GenesisSha256, destination.GenesisSha256)
 }
 
 // The person's store move on this device, which holds the network store and drives its own move (the file header's

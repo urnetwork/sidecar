@@ -36,6 +36,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"math"
 	"math/bits"
 	"slices"
@@ -154,10 +155,10 @@ type gitDiffChange struct {
 
 // Cuts content into lines after each LF, a last line without one kept.
 func gitDiffRecords(content []byte) [][]byte {
-	lines := [][]byte{}
+	lines := make([][]byte, 0, bytes.Count(content, []byte{'\n'})+1)
 	for len(content) != 0 {
 		end := len(content)
-		if at := slices.Index(content, '\n'); 0 <= at {
+		if at := bytes.IndexByte(content, '\n'); 0 <= at {
 			end = at + 1
 		}
 		lines = append(lines, content[:end])

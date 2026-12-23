@@ -18,23 +18,16 @@ var _ templateInstallPublishHost = (*templatePullHost)(nil)
 
 // See templateInstallPublishHost.
 func (self *templatePullHost) Covered(ctx context.Context, args *templateDeliverArgs, approval Id, until time.Time) (*templateDelivered, error) {
-	if self.host == nil || self.remote == nil || approval == (Id{}) {
+	if approval == (Id{}) {
 		return nil, errTemplateNoHost
 	}
-	member := self.args.member
-	secrets, err := member.SecretMatcher()
+	approvals, err := self.approvals()
 	if err != nil {
 		return nil, err
 	}
-	gate, err := member.ApprovalGate()
-	if err != nil {
-		return nil, err
-	}
-	if gate == nil || gate.args.SidecarId != self.args.owner.DeviceId || member.authorizePolicy(SidecarActionServiceWrite) != nil {
-		return nil, errTemplateNoHost
-	}
-	pull := &templatePull{host: self, args: args, proposal: args.proposal.clone(), clock: gate.args.Clock, expires: until}
-	summary, err := templatePullSummary(args.line, pull.proposal)
+	secrets := approvals.secrets
+	pull := &templatePull{host: self, args: args, proposal: args.proposal.clone(), clock: approvals.gate.args.Clock, expires: until}
+	summary, err := templatePullSummary(args.line, args.difference, pull.proposal)
 	if err != nil {
 		return nil, err
 	}
