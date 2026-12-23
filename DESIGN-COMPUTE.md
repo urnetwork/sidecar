@@ -19460,6 +19460,8 @@ ImportFields{source 1, ref 2, commit 3, tree_sha256 4, formats 5 (repeated), har
              sha256 3}), licences 19 (repeated {path 1, spdx 2}), update_of 20 (the commit an update replaces)}
 ```
 
+A phone's app runs its own core and has no approval gate to file through (QD-2025's private one serves mail alone), so there Get, Set up again and a Start that needs kind 19 are refused before anything is made: "this app can't ask for this approval itself; do this on your computer, and approve it here". The import then shows on the phone as on every device. An app of the person's whose core has a gate, their computer's daemon or ur.io's page, files as above.
+
 An approver too old to show field 5 refuses an action that carries it, as DESIGN D-MCP-17 has approvers refuse what they can't show. The approved effect is compared before setup starts, as §16.3 compares any approved call: a changed commit, digest or value goes back to the person.
 
 **The first import** (D-IMP-12; Q-IMP-1, decided by the owner, CO-101, item 1). Before the first Get of any kind, the person reads `import:enclave` once, with the provider's `enclave:<slug>` where not yet acknowledged (§2.8; T59). Version 1:
