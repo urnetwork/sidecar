@@ -14643,7 +14643,9 @@ enclave   commits the uncommitted files the sheet listed, only while they are by
 again     before the merge the device reads the pushed branch back from EVS: it is the reviewed tip, or one
           commit of the reviewed files on it, else nothing is merged and the thread says to look again
 origin    the container's own config names it, so it is taken only where it is a listed general repository in EVS
-          that this device and that enclave may both read and write
+          that this device and that enclave may both read and write. The enclave's Git names the network by its
+          id and the device's list by its label: the repository's id must match, and an address by id only
+          where it is the id of this device's own network
 tainted   the branch comes from a container an agent shares, so its merge is published as untrusted data as the
           branch is, and no standing approval covers it
 refused   with the reason on the sheet: an enclave that can't be reached or was stopped, an origin outside EVS,
