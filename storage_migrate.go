@@ -878,10 +878,14 @@ type StorageMigrationProposal struct {
 	// Counts each repo's objects and bytes in the source before the record is kept, so the bar shows what waits before
 	// anyone starts the move (§11.13.1's bar row; 0 bytes: no bar). The run's inventory counts them again.
 	Count bool
+	// With Count, leaves out each vault the source lists no object of, so no statement either: an app makes its
+	// member's vault by itself, and one nobody has put anything in is neither moved nor asked about. A proposal of
+	// nothing else is not recorded. Only for a merge, since a whole move carries the store as it is.
+	LeaveEmptyVaults bool
 }
 
 // Records a pending migration, which nothing moves until the person starts it. A proposal of an id already held
-// answers the held migration, unchanged.
+// answers the held migration, unchanged. Nil with no error where LeaveEmptyVaults leaves nothing to move.
 func (self *StorageMigrationEngine) Propose(ctx context.Context, proposal *StorageMigrationProposal) (*SidecarMigration, error) {
 	return self.propose(ctx, proposal, false)
 }
@@ -919,8 +923,11 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 	}
 	if proposal.Count {
 		var err error
-		if repos, err = self.countRepos(ctx, proposal.Source, repos); err != nil {
+		if repos, err = self.countRepos(ctx, proposal.Source, repos, proposal.LeaveEmptyVaults && !whole); err != nil {
 			return nil, err
+		}
+		if proposal.LeaveEmptyVaults && !whole && len(repos) == 0 {
+			return nil, nil
 		}
 	}
 	migration := &SidecarMigration{
