@@ -174,6 +174,10 @@ func TestMailAdminInboxOfATeamIsReadByItsAdminsAlone(t *testing.T) {
 	_, networkAdminId := network.world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN)
 	network.makeTeam(ownerMemberId)
 	indexerId := network.world.fixture.agent(ownerMemberId, network.tag)
+	// what a network without a document gives its members on every general repo, as a Team has until its first one is saved
+	network.world.fixture.rule([]Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)}, []*protocol.AclTarget{aclWildcardRepoTarget()},
+		protocol.AclAction_ACL_ACTION_WRITE, protocol.AclAction_ACL_ACTION_ADMIN)
+	plainId, _ := network.world.fixture.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
 	network.world.rebuild()
 	owner, admin, member, networkAdmin := network.device(t, ownerId), network.device(t, adminId), network.device(t, memberDeviceId), network.device(t, networkAdminId)
 
@@ -208,6 +212,9 @@ func TestMailAdminInboxOfATeamIsReadByItsAdminsAlone(t *testing.T) {
 	state := network.world.state()
 	if repo := state.Repo(inboxId); repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN || len(repo.GetGrants()) != 2 {
 		t.Fatalf("the inbox: %+v", repo)
+	}
+	if rights := aclTestRights(state, memberDeviceId, plainId, AclTokenAudienceEvs); !rights.Has(AclEvsRead | AclEvsAdmin) {
+		t.Fatalf("the rule over every repo gives a member %b on a plain one, so this test shows nothing", rights)
 	}
 	for name, reader := range map[string]struct {
 		sidecarId Id

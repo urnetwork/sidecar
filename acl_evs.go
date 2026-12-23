@@ -654,7 +654,9 @@ func (self *AclState) sidecarMarkedMailSend(sidecar *aclSidecarState, nowMs int6
 // adding a deposit alone (QD-1433).
 func (self *AclState) addRuleRights(accumulator *aclEvsAccumulator, sidecar *aclSidecarState, repoId Id, repo *aclRepoState, nowMs int64) {
 	explicit := self.repoRules[repoId]
-	wildcard := aclRepoKindGeneral(repo.kind)
+	// evs:* names every general and record repo but the network's admin inbox, which its Owners and Admins read alone
+	// unless a rule names it outright (§8.5, §15.8)
+	wildcard := aclRepoKindGeneral(repo.kind) && repo.row.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN
 	// only an agent repo takes the rules over its kind
 	var byKind aclBits
 	allowed := AclEvsRights(0)
