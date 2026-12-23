@@ -2444,6 +2444,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
 | UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
 | UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-1 to D-UI-109) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
+| UI-118 | In a team, people open the Bot sessions of their own other devices and cloud computers, and admins can turn it off | [BOT-5](#bot-5) |
+| UI-119 | In a team, everyone may let the team pay for data at other people's sites, and the team can turn it off | [WEB-2](#web-2) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -4442,17 +4444,19 @@ of the name joins and drains. A certificate the laptop never ordered shows in th
 
 ##### WEB-2. One switch: anyone signed in with URnetwork
 
-*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, PLAN-tls*
+*P0 · M5; the app's screens at M8 · stack (hosted, store) · from F4, S5, D811, D812, D813, UI-20, UI-23, UI-119, PLAN-tls*
 
 A person shares an app they made with one switch: visitors sign in with URnetwork, the app learns who they are, and
 visitors can pay for their own traffic.
 
-**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, a stranger.
+**Who:** dana's app, vic with a URnetwork account of another network, wes whose balance is empty, yan in a team, a
+stranger.
 
 1. Dana turns the switch on, marks `/admin` invited, `/` optional and `/health` public, and has visitors pay.
 2. Vic opens the link, signs in, accepts the charge and uses the app. Wes refuses the charge. The stranger opens
    `/health` and `/admin`.
 3. Vic closes the page, then opens Account › Connected apps and revokes it.
+4. Yan, a member of a team, opens the link and accepts the charge. The team's Billing admin turns such payments off.
 
 **Holds**
 
@@ -4468,6 +4472,9 @@ visitors can pay for their own traffic.
 - Only bytes the edge carried on Vic's connections are charged, to Vic, from the first request with the session until
   the page closes. Wes sees the top-up page.
 - After Vic revokes, the session ends and remembered consent clears.
+- Yan's bytes are charged to the team's balance. Once payments are off, the permissions already given end and the
+  consent page offers no new one to anyone in the team. A plain Member can't change the setting (owner decision 1145;
+  not built yet).
 - Change a live publication on its publisher and replay the approved tail. One transition replaces the
   exact grant without extending it. A stale generation, changed policy, second effective grant or old
   approver refuses the change. The listener keeps serving while approval waits (QD-1867).
@@ -6172,7 +6179,7 @@ reaches its storage share: it stops, mail still lands, and Dana prunes the large
 
 ##### BOT-5. Drive my desktop's agent from my phone
 
-*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4*
+*P1 · M14 · stack (Node) · from CO-48, CF-8, UI-4, UI-118*
 
 A person attaches to the agent running on their own desktop from the phone or from ur.io and steers it.
 
@@ -6181,10 +6188,15 @@ A person attaches to the agent running on their own desktop from the phone or fr
 1. The phone lists the desktop and its agents. Dana attaches, steers, follows up and stops. An agent asks for an
    approval. The link drops and returns.
 2. The same from ur.io's page Worker. The second member tries.
+3. Dana's network becomes a team. Dana opens the desktop's session and one on Dana's own cloud computer. An admin
+   turns this off while both are open.
 
 **Holds**
 
 - The desktop answers only the person's own devices. Events resume after the drop with none lost or repeated.
+- In a team, a new team's policy lets Dana in, and never the second member, an admin or an auditor. Turned off, an open
+  link closes about a second after either device learns of it, and the page says that the team's policy doesn't allow
+  it. Dana's devices still read Dana's synced sessions (owner decision 1144; not built yet).
 - The approval reaches Dana's approval-capable devices, ur.io's page among them, and is never given over the link.
 - A run's tools and limits are the desktop's, whatever device asks.
 
