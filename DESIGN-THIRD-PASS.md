@@ -6,7 +6,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 **Entry 3 is new and not folded.** None of it governs the current build, with one exception: its opening check, with 54.2's detector, runs before launch (CO-186). The rest waits for the third pass, and §54 is reserved for it in DESIGN-COMPUTE.md. Of its questions, only Q-SKO-1 is decided. The opening check is built on the recommended answers to Q-SKO-5 and Q-SKO-6, as [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) says, and both stay open. Q-SKO-4 waits with the eval suite's part. Q-SKO-2 and Q-SKO-3 are the owner's to answer, and the standing answer (CO-188) doesn't cover them, since the same note says not to start those parts on the recommendation alone.
 
-**Entry 4 is new and not folded.** §55 is reserved for it in DESIGN-COMPUTE.md. It has been reviewed, and its core is being built on it. Its open questions are in 55.13. How a result that someone sends in is checked (55.8) is a proposal too.
+**Entry 4 is new and not folded.** §55 is reserved for it in DESIGN-COMPUTE.md. It has been reviewed, and its core is being built on it. The questions in 55.13 are answered, none of them by the owner in person. “The lead” in this entry is the agent that coordinates the build. How a result that someone sends in is checked (55.8) stays a proposal: its numbers come from a simulation on made-up runs, and none of the new tasks is written yet.
 
 **Entry 5 is new and not folded.** It reverses Q-GW-4: a person may connect their own provider API keys (owner decision 1136). §56 is reserved for it in DESIGN-COMPUTE.md, and §55 for entry 4. Its core is built beside it, on the answers to its questions, and nothing shows it to a person until it has been reviewed.
 
