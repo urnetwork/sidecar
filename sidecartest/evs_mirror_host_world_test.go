@@ -16,6 +16,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -176,6 +178,8 @@ func TestEvsMirrorHostTakesAHintedErasureOut(t *testing.T) {
 	world, writer, smallSlot := newMirrorWorld(t)
 	mirrorWorldAdmin(world, "w")
 	world.deviceClock = world.clock
+	// a network with no limits set may hold no lease, and an unleased mirror waits for its interval
+	world.host.Quota.SetLimits(connect.Id(world.networkId), &sidecar.QuotaLimits{Limits: map[string]int64{"evs_subscribers_per_repo": -1, "evs_repos_per_client": -1}})
 	reader := world.device("r", nil)
 	hosted := newMirrorHostWorld(t, world, reader)
 	leased := make(chan struct{})
