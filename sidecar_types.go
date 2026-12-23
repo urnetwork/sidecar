@@ -119,6 +119,8 @@ type Sidecar struct {
 	// Forwarding's setup for the app's VPN component, which a host installs (bridge_setup_forward.go). Held as any, as
 	// search is: the forwarding leg sets up nothing.
 	forwardingSetup atomic.Value
+	// Told when a VPN component may lack something of this role's (AddForwardingCallback).
+	forwardingCallbacks CallbackList[func()]
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
@@ -355,8 +357,8 @@ type SidecarEffectHolder interface {
 
 // An effect whose result a person may end, as bridge_close withdraws an exposure's rule. A use answers a call of the
 // same action again with its outcome (AU4) only while what it filed stands: a call after its end is a new act, which
-// takes a decision of its own. An exposure is one; a forward's action, sealed afresh once its grant is withdrawn, is
-// another act by its bytes.
+// takes a decision of its own. An exposure is one, and a mail address, whose record may be removed and asked for again;
+// a forward's action, sealed afresh once its grant is withdrawn, is another act by its bytes.
 type SidecarEndedEffect interface {
 	SidecarEffect
 	// Whether what a use filed by doneAt, by the reference it answered, has ended since. False where it cannot say.
@@ -841,9 +843,35 @@ type SidecarErasure struct {
 	BytesLeft int64
 	// The last 429's retry_after_ms. Zero when none waits.
 	NextTry time.Time
-	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit.
+	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit. A file erasure by history's is
+	// the latest its deletions start.
 	Finish time.Time
+	// The file it erased as this device names it, empty for an erasure of anything else. Never logged (I-13).
+	Path string
+	// When its newest ERASE, or its DROP, was signed, and by which sidecar. Zero in an event.
+	ErasedAt        time.Time
+	EraserSidecarId Id
+	// Whether Holders was derived: false in an event, and where evs did not serve what it rests on, which says nothing
+	// of who holds a copy.
+	HoldersKnown bool
+	// The devices that may still hold a copy: each other one that read the repo as it was erased and is not known to
+	// have synced since (§11.12's holders row). Never the copies no device can report (SidecarErasureUnknownCopies).
+	Holders []*SidecarErasureHolder
 }
+
+// One device that may still hold a copy of what an erasure destroyed.
+type SidecarErasureHolder struct {
+	SidecarId Id
+	// Its member, nil for a tagged device.
+	MemberId *Id
+	// The newest moment this device knows it was in sync with the repo, which is before the erasure. Zero: none known.
+	LastSync time.Time
+	// It lost its access since the erasure, so it does not sync again and its copy is not recalled.
+	Removed bool
+}
+
+// What every list of an erasure's holders says beside them, in the app and in ur alike: the copies nobody can report.
+const SidecarErasureUnknownCopies = "A copy made outside UR, such as a clone made with stock git, a saved file or a screenshot, cannot be known or taken back."
 
 // What Status() answers: `ur status`, §18.5's GetState and GetStateReason.
 type SidecarStatus struct {

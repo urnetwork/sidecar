@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -29,6 +30,12 @@ func TestProgramTemplateToolReports(t *testing.T) {
 		"--- a/worker.go\t2026-12-01\n+++ b/worker.go\t2026-12-02\n@@ -1,2 +1,1 @@\n package queue\n-// gone\n\\ No newline at end of file\n"
 	stryker := `{"schemaVersion":"2","files":{"src/cart.ts":{"mutants":[{"id":"7","mutatorName":"LogicalOperator","status":"Survived","location":{"start":{"line":4,"column":3}}},` +
 		`{"id":"8","mutatorName":"BlockStatement","status":"Survived","location":{"start":{"line":4,"column":1}}},{"id":"9","mutatorName":"BlockStatement","status":"NoCoverage","location":{"start":{"line":9,"column":1}}}]}}}`
+	mutant := func(line int, work, test string) string {
+		return fmt.Sprintf(`[{"job_id":"a","mutations":[{"module_path":"cart.py","operator_name":"core/NumberReplacer","occurrence":0,"start_pos":[%d,4],"end_pos":[%d,6],"operator_args":{}}]},{"worker_outcome":"%s","output":"","test_outcome":%s,"diff":""}]`+"\n", line, line, work, test)
+	}
+	cosmic := mutant(4, "normal", `"survived"`) + mutant(9, "normal", `"killed"`) + mutant(12, "normal", `"incompetent"`) + mutant(15, "skipped", "null")
+	deptry := `[{"error":{"code":"DEP002","message":"'attrs' defined as a dependency but not used in the codebase"},"module":"attrs","location":{"file":"pyproject.toml","line":null,"column":null}},` +
+		`{"error":{"code":"DEP001","message":"'yaml' imported but missing from the dependency definitions"},"module":"yaml","location":{"file":"cart.py","line":3,"column":8}}]`
 	for _, row := range []struct {
 		reader, output string
 		exit           int
@@ -65,6 +72,18 @@ func TestProgramTemplateToolReports(t *testing.T) {
 		{reader: "shear", output: "No issues found\n", want: []string{}},
 		{reader: "shear", output: "", exit: 1},
 		{reader: "shear", output: "engine", exit: 2},
+		{reader: "cosmic-ray", output: cosmic, want: []string{"cart.py:4 core/NumberReplacer"}},
+		{reader: "cosmic-ray", output: strings.ReplaceAll(cosmic, "survived", "killed"), want: []string{}},
+		{reader: "cosmic-ray", output: cosmic, exit: 1},
+		{reader: "cosmic-ray", output: ""},
+		{reader: "cosmic-ray", output: strings.Replace(cosmic, `"worker_outcome":"normal"`, `"worker_outcome":"exception"`, 1)},
+		// a session that never ran to its end
+		{reader: "cosmic-ray", output: cosmic[:strings.Index(cosmic, `,{"worker_outcome"`)] + ",null]\n"},
+		{reader: "deptry", output: deptry, exit: 1, want: []string{"pyproject.toml DEP002 'attrs' defined as a dependency but not used in the codebase", "cart.py:3 DEP001 'yaml' imported but missing from the dependency definitions"}},
+		{reader: "deptry", output: `[]`, want: []string{}},
+		{reader: "deptry", output: `[]`, exit: 1},
+		{reader: "deptry", output: `null`},
+		{reader: "deptry", output: deptry, exit: 2},
 		{reader: "diff", output: diff, exit: 1, want: []string{"queue.go\n-// was\n+// is", "queue.go\n--- old\n+\tslices.Sort(all)", "worker.go\n-// gone"}},
 		{reader: "diff", output: diff, want: []string{"queue.go\n-// was\n+// is", "queue.go\n--- old\n+\tslices.Sort(all)", "worker.go\n-// gone"}},
 		{reader: "diff", output: "", want: []string{}},
@@ -101,7 +120,7 @@ func TestProgramTemplateReleaseReaders(t *testing.T) {
 			if whole[check.Language] = whole[check.Language] || check.Whole; check.Whole && !check.Holds {
 				t.Errorf("%s: %s runs the suite without holding", row.Id, templateCheckName(check))
 			}
-			if templateToolExits[check.Reader] != nil || templateLintExits[check.Reader] != nil {
+			if templateToolExits[check.Reader] != nil || templateLintExits[check.Reader] != nil || check.step() {
 				// each has rows of its own
 				continue
 			}

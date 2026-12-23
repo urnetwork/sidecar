@@ -78,6 +78,11 @@ func (self *CloudEnclaveProvider) releaseOf(args *CloudEnclaveVerifyArgs, bootst
 	}
 }
 
+// Google's SEV-SNP machines' evidence passes only beside a release's signed measurements, and this device reads none.
+func cloudReleaseSourceRefusal() error {
+	return cloudRefusal(CloudCodeEvidence, "this device has no signed measurements of the enclave image on Google Cloud's AMD machines, which their evidence is checked by")
+}
+
 // See attestCloudVerifier.
 func (self *cloudEnclaveRelease) verifyTdx(ctx context.Context, args *attestTdxArgs) (*AttestTdxClaims, error) {
 	// the answer names no CPU type: what is no TD quote is refused by its format, before the release or a vendor is asked

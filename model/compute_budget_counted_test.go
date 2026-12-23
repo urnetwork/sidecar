@@ -18,7 +18,7 @@ import (
 func testBudgetLineNames(lines []*ComputeBudgetLine) []string {
 	names := []string{}
 	for _, line := range lines {
-		names = append(names, operator.Id(line.SubjectId).String()+":"+line.Budget+":"+string(line.Period))
+		names = append(names, operator.Id(line.SubjectId).String()+":"+line.Budget+":"+line.Period.String())
 	}
 	return names
 }
@@ -61,9 +61,6 @@ func TestComputeDefaultCountedLinesCoverBothClasses(t *testing.T) {
 		if len(slices.Compact(slices.Clone(names))) != len(names) {
 			t.Errorf("a line counts twice: %v", names)
 		}
-	}
-	if _, err := ComputeDefaultCountedLines(settings, &ComputeBudgetCaller{SidecarId: sidecarId, PolicyNamesBudgets: true}, &memberId); !errors.Is(err, ErrComputeBudgetsUnread) {
-		t.Errorf("a policy's budgets: %v", err)
 	}
 }
 

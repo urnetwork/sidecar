@@ -271,7 +271,7 @@ func childTools(parent, asked []string) ([]string, error) {
 func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec *HarnessLaunchSpec) (*harnessChildOffer, error) {
 	if parent == nil || parent.harness != self || parent.run == nil || parent.run.schedule != nil || parent.run.scheduleRestricted || parent.spec == nil ||
 		spec == nil || spec.Intent != nil || spec.Paths != nil || spec.Workspace != "" || spec.Hedge != "" ||
-		spec.attemptDir != "" || spec.attemptTest != "" || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
+		spec.attemptDir != "" || spec.attemptTest != "" || spec.helps || spec.itemDir != "" || spec.itemFiles != nil || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
 		!parent.childWindow(self.clock.Now(), spec.Deadline) {
 		return nil, ErrHarnessRpcRefused
 	}

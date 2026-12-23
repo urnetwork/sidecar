@@ -1076,8 +1076,10 @@ message MailProverRecord {
 // §15.7's s/model row and plan-MAIL-format-bytes#5's two fields, counts MAIL-M7-12's.
 message MailSpamModel { uint32 version = 1; repeated uint32 counts = 2; }
 // QD-1727's s/inboxes file in the member's sealed mailbox. Its four fields are numbered in their documented order.
-message MailInboxPreferences { repeated MailInboxPreferenceEntry entries = 1; }
+message MailInboxPreferences { repeated MailInboxPreferenceEntry entries = 1; MailReportPreferences reports = 2; }
 message MailInboxPreferenceEntry { string address = 1; string display_name = 2; bool exclude_from_all = 3; bool mute_notifications = 4; }
+// The member's spam report switches and the notice read (§15.9's Mail tools item 3, QD-1768).
+message MailReportPreferences { bool network_off = 1; bool provider_on = 2; uint64 notice_time_ms = 3; }
 
 // sidecar/protocol/record.proto
 // record-m2-01-canonical-action-detail's answer (QD-740): what CanonicalAction.sealed_detail opens to, a dial or
@@ -1199,6 +1201,8 @@ var testFenceAdditions = []struct {
 	{message: "AclComputeRows", field: testFenceField{name: "direct_stopped", number: 9, typeName: "string", repeated: true}, question: "overrun-second-pass-provider-state"},
 	// a schedule's narrowing, written by the person's device with no approval, until dr29-fold writes RECORD.md's row
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
+	// what a template's last run came to, which its runner writes with the run's end
+	{message: "ProgramScheduleBody", field: testFenceField{name: "last_result_json", number: 17, typeName: "bytes"}, question: "DESIGN-COMPUTE.md §41.8 (TMPL-3, TMPL-4)"},
 	// who the person let see a share's graph and file, copied from its approval
 	{message: "ProgramShareBody", field: testFenceField{name: "audience", number: 13, typeName: "uint32"}, question: "prog-m13-16-kind60-share-audience (QD-1876)"},
 	// a review's rating and a fix check's answer, which the card shows the person (DESIGN-MCP.md §51.24)

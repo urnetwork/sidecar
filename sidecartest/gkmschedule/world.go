@@ -216,9 +216,11 @@ type FsKeysWorld struct {
 	voided map[sidecar.Id]bool
 	// the RepoCreate's signer, the repo's first admin, and the config's writers, whose config repo the world has only
 	// once ConfigWriters names some
-	creator       *sidecar.Id
-	configWriters []sidecar.Id
-	ConfigRepoId  sidecar.Id
+	creator *sidecar.Id
+	// the agents' enclave whose RepoCreate made the repo (EnclaveCreator), nil for a device's or an agent's
+	enclaveCreator *sidecar.Id
+	configWriters  []sidecar.Id
+	ConfigRepoId   sidecar.Id
 	// the config repo's group, once CreateConfig formed it
 	ConfigGroupId sidecar.Id
 	// each repo's holders_shrunk_at, by repo
@@ -650,6 +652,21 @@ func (self *FsKeysWorld) AddAgent(label string) *FsKeysDevice {
 	return device
 }
 
+// Admits an incarnation of an agents' enclave of the world's member (DESIGN-COMPUTE §16.6): the member and its tags in
+// one row, capability bit 3 and an hour's admission, and no leaf.
+func (self *FsKeysWorld) AddEnclave(label string) *FsKeysDevice {
+	self.t.Helper()
+	device := self.admit(label)
+	device.row.MemberId = self.MemberId.Bytes()
+	device.row.Sponsor = self.MemberId.Bytes()
+	device.row.TagIds = [][]byte{sidecar.EnclaveTagAtom().Bytes(), sidecar.EnclaveIdTagAtom(sidecar.NewId()).Bytes()}
+	device.row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+	device.row.AdmittedTimeMs = self.Clock.Now().UnixMilli()
+	device.row.NotAfter = self.Clock.Now().Add(time.Hour).UnixMilli()
+	device.Restart()
+	return device
+}
+
 // A device's identity, row and stores.
 func (self *FsKeysWorld) admit(label string) *FsKeysDevice {
 	signer := sidecartest.NewFakeGkmSigner()
@@ -992,6 +1009,16 @@ func (self *FsKeysWorld) Creator(device *FsKeysDevice) {
 	self.Admin(device)
 }
 
+// Makes an enclave the repo's creator and its sponsor's devices the admins, as its RepoCreate folds: one row for each
+// admin at the creation, every row signed by the enclave, which has none of its own.
+func (self *FsKeysWorld) EnclaveCreator(enclave *FsKeysDevice, admins ...*FsKeysDevice) {
+	enclaveId := enclave.SidecarId()
+	self.enclaveCreator = &enclaveId
+	for _, admin := range admins {
+		self.Admin(admin)
+	}
+}
+
 // Makes devices the network's config writers and its config repo's admins: the network has a config repo, which every
 // standing device reads and these write, and gkm's pending hint about a repo with no group goes to them (QD-638). Its
 // row is the view's, as ACL's state adds it, until its first shrink puts it in the rows (QD-719, QD-762). Member devices
@@ -1111,6 +1138,8 @@ func (self *FsKeysWorld) Advance() *sidecartest.FakeGkmAuthView {
 	admins := []*protocol.AclRepoAdminRow{}
 	for _, adminId := range self.admins {
 		switch {
+		case self.enclaveCreator != nil:
+			admins = append(admins, &protocol.AclRepoAdminRow{SidecarId: adminId.Bytes(), Signer: self.enclaveCreator.Bytes(), At: 1})
 		case self.creator == nil:
 			admins = append(admins, &protocol.AclRepoAdminRow{SidecarId: adminId.Bytes(), Signer: adminId.Bytes(), At: 1})
 		case *self.creator == adminId:

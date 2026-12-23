@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -150,6 +151,67 @@ func TestHarnessHostsHeadroomAndAdmission(t *testing.T) {
 	peak, _ = h.hosts.hosts[id].history["large"].demand(clock.Now(), h.hosts.settings)
 	if peak != 0 {
 		t.Fatal("peak outlived history")
+	}
+}
+
+// D-DUE-21. Each class of host takes work up to the target measured for it.
+// A person's other device may be a phone, so the lower of the two holds there.
+func TestHarnessHostsClassTarget(t *testing.T) {
+	clock := newHarnessTestClock()
+	fits := func(targets map[HarnessHostClass]float64) map[string]string {
+		t.Helper()
+		settings := DefaultHarnessSettings().Hosts
+		settings.ClassCpuTargets = targets
+		names := map[Id]string{{1}: "desktop", {2}: "other device", {3}: "enclave"}
+		sources := []HarnessHostSource{}
+		for id := range names {
+			sample := testHarnessHostSample(clock, id)
+			sample.Load = .70
+			sources = append(sources, HarnessHostSource{SidecarId: id, Local: id == Id{1}, Phone: id == Id{2}, Enclave: id == Id{3},
+				Allowed: func(context.Context) bool { return true }, Sample: func(context.Context) (*HarnessHostSample, error) { return &sample, nil }})
+		}
+		pool, err := NewHarnessHostPool(settings, clock, sources...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held := map[string]string{}
+		for _, source := range sources {
+			if _, err := pool.refresh(t.Context(), source, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := pool.measure(source.SidecarId, "job", 1<<20, .2, false); err != nil {
+				t.Fatal(err)
+			}
+			work := testHarnessHostWork(source.SidecarId, "job")
+			held[names[source.SidecarId]] = pool.fitWithLock(pool.hosts[source.SidecarId], work, work.targets[0], clock.Now()).resource
+		}
+		return held
+	}
+	for _, test := range []struct {
+		targets map[HarnessHostClass]float64
+		held    []string
+	}{
+		{nil, nil},
+		{map[HarnessHostClass]float64{HarnessHostEnclave: .50}, []string{"enclave"}},
+		{map[HarnessHostClass]float64{HarnessHostPhone: .60}, []string{"other device"}},
+		{map[HarnessHostClass]float64{HarnessHostDesktop: .60, HarnessHostPhone: .90, HarnessHostEnclave: 1}, []string{"desktop", "other device"}},
+	} {
+		for name, resource := range fits(test.targets) {
+			want := ""
+			if slices.Contains(test.held, name) {
+				want = "CPU"
+			}
+			if resource != want {
+				t.Errorf("at %v the %s holds work for %q, want %q", test.targets, name, resource, want)
+			}
+		}
+	}
+	for _, targets := range []map[HarnessHostClass]float64{{HarnessHostDesktop: 0}, {HarnessHostPhone: 1.01}, {"watch": .5}} {
+		settings := DefaultHarnessSettings().Hosts
+		settings.ClassCpuTargets = targets
+		if _, err := NewHarnessHostPool(settings, clock); err == nil {
+			t.Errorf("took the targets %v", targets)
+		}
 	}
 }
 
@@ -976,7 +1038,7 @@ func TestHarnessHostsForecastAdmittedBuilders(t *testing.T) {
 	plan := &AgentWorkPlan{Goal: "build", Steps: []AgentWorkStep{{Id: "src", Estimate: 6}, {Id: "docs", Estimate: 5}, {Id: "test", Estimate: 3, After: []string{"src", "docs"}}}}
 	check := func(cores, minutes int) {
 		t.Helper()
-		forecast, err := h.hosts.forecast(plan, true)
+		forecast, err := h.hosts.forecast(plan, true, false)
 		if err != nil || forecast.Cores != cores || forecast.Minutes != minutes {
 			t.Fatalf("wanted %d cores over %d minutes, got %+v, %v", cores, minutes, forecast, err)
 		}

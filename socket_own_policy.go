@@ -24,6 +24,9 @@ import (
 
 // Whether this device's network keeps its log in its own store.
 func (self *SocketComponent) judgesOwnPolicy() bool {
+	if self.ownPolicyIgnored.Load() {
+		return false
+	}
 	if self.ownPolicy != nil {
 		return self.ownPolicy()
 	}

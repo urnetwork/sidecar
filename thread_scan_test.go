@@ -483,3 +483,77 @@ func TestThreadStoreRefilesChangedContentAtTheSameHead(t *testing.T) {
 		t.Fatalf("changed work after drop: %+v, %v", next, err)
 	}
 }
+
+// A thread the person changes while a scan reads its repository is the next scan's to judge: a stash restored after the
+// scan looked stays open, and one dropped after it is not filed again.
+func TestThreadReconcileLeavesWhatChangedSinceTheScanBegan(t *testing.T) {
+	ctx := t.Context()
+	fixture := newThreadTestFixture(t)
+	store, _ := newThreadTestStore(nil)
+	runId := NewId()
+	source := ThreadSource{Kind: ThreadSourceRun, RunId: &runId}
+	scanned := func() *ThreadScanResult {
+		t.Helper()
+		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: fixture.work})
+		if err != nil || scan.Unverified != nil {
+			t.Fatalf("%+v, %v", scan, err)
+		}
+		return scan
+	}
+	newest := func() (map[Id]Id, *ThreadVersion) {
+		t.Helper()
+		versions, err := store.List(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := map[Id]Id{}
+		var stash *ThreadVersion
+		for _, version := range versions {
+			entries[version.Thread.Id] = version.EntryId
+			if version.Thread.What == ThreadWhatStash {
+				if stash != nil {
+					t.Fatal("the stash was filed twice")
+				}
+				stash = version
+			}
+		}
+		return entries, stash
+	}
+	reconcile := func(scan *ThreadScanResult, before map[Id]Id) *ThreadReconcileResult {
+		t.Helper()
+		result, err := ThreadReconcile(ctx, &ThreadReconcileArgs{Store: store, Scan: scan, Source: source, Before: before})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	with := scanned()
+	reconcile(with, nil)
+	threadTestGit(t, fixture.work, "stash", "drop", "-q")
+	without := scanned()
+
+	before, stash := newest()
+	if _, err := store.Change(ctx, stash.Thread.Id, RecordSourceApprover, func(thread *Thread) error { thread.Next = "restored"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if result := reconcile(without, before); len(result.Closed) != 0 {
+		t.Fatalf("a scan from before the change closed %+v", result.Closed[0].Thread)
+	}
+	before, _ = newest()
+	if _, err := store.Close(ctx, stash.Thread.Id, ThreadStateDropped, &ThreadClose{By: ThreadCloserPerson, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceDropped, Text: "dropped"}, RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(with, before)
+	if _, held := newest(); held.Thread.State != ThreadStateDropped {
+		t.Fatalf("a scan from before the drop left the stash %+v", held.Thread)
+	}
+
+	// what nobody changed since is judged as ever
+	if _, err := store.Change(ctx, stash.Thread.Id, RecordSourceApprover, func(thread *Thread) error { thread.State, thread.Close = ThreadStateOpen, nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	before, _ = newest()
+	if result := reconcile(without, before); len(result.Closed) != 1 || result.Closed[0].Thread.Id != stash.Thread.Id {
+		t.Fatalf("the next scan closed %d threads", len(result.Closed))
+	}
+}

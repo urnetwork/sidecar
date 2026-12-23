@@ -44,6 +44,9 @@ type EnclaveLaunchQuote struct {
 	HourNanoUsd        int64
 	StoppedIncarnation uint64
 	Store              bool
+	// Whether the launch takes a key only a signed-in Owner or Admin makes, whose program stands by for it
+	// (EnclaveKeyRelay). Set for the network's indexer enclave alone.
+	NeedsKey bool
 }
 
 // One review of the verified terms. No provisioning state crosses the daemon boundary.
@@ -67,6 +70,7 @@ type EnclaveLaunchReview struct {
 	ReserveNanoUsd    uint64 `json:"reserve_nano_usd"`
 	DisclosureVersion uint32 `json:"disclosure_version"`
 	NeedsDisclosure   bool   `json:"needs_disclosure"`
+	NeedsKey          bool   `json:"needs_key,omitempty"`
 }
 
 // Local services provided by the host. Quote must check the current shape, price,
@@ -454,7 +458,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	if err != nil {
 		return nil, err
 	}
-	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || (quote.Store && review.Role != "indexer") {
+	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || ((quote.Store || quote.NeedsKey) && review.Role != "indexer") {
 		return nil, ErrEnclaveLaunchChanged
 	}
 	if spec.StartId == (Id{}) {
@@ -464,7 +468,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	} else if quote.Provider != review.Provider || quote.Label != review.Label {
 		return nil, ErrEnclaveLaunchChanged
 	}
-	review.Store, review.RegionClaim = quote.Store, quote.RegionClaim
+	review.Store, review.RegionClaim, review.NeedsKey = quote.Store, quote.RegionClaim, quote.NeedsKey
 	review.Provider, review.Label, review.HourNanoUsd = quote.Provider, quote.Label, quote.HourNanoUsd
 	if err := self.cathedralPolicy(review); err != nil {
 		return nil, err

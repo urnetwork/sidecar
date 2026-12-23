@@ -185,6 +185,12 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 			if client == nil {
 				return Id{}, ErrAgentsUnavailable
 			}
+			if args.FileStatement == nil && sidecar.standsAsAgentsEnclave() {
+				// an enclave files its own agents' RepoCreate and nothing else unasked (enclave_agent_repo.go)
+				enclaveArgs := *args
+				enclaveArgs.FileStatement = sidecar.fileEnclaveAgentRepo
+				args = &enclaveArgs
+			}
 			repo, err := client.CreateRepo(ctx, args)
 			if repo == nil {
 				return Id{}, err
@@ -523,8 +529,8 @@ func (self *AgentsClient) agentRepoRead(place *agentsPlace, name AgentName, read
 }
 
 // Where the person's message to name lands, cardRepo the repo its standing card names: AgentRepo's, or the member's agents
-// repo, addressed to the agent, where neither the card nor an ancestor's names one, as an enclave's agent's while the
-// network's log takes no repo from an enclave. The shared inbox holds messages to one agent as well (§20.7's to row), and
+// repo, addressed to the agent, where neither the card nor an ancestor's names one, as an enclave's agent's until a device
+// of its sponsor has formed its repo's group (§16.6). The shared inbox holds messages to one agent as well (§20.7's to row), and
 // every agent's watch reads it. An agent's own message is not sent there: only a broadcast's check lets a tainted run
 // write where every agent reads (§7.8).
 func (self *AgentsClient) personMessageRepo(ctx context.Context, place *agentsPlace, name AgentName, cardRepo Id) (Id, error) {

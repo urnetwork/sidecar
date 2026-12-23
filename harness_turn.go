@@ -109,7 +109,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 		self.settle(ctx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 		return
 	}
-	defer self.closeDeliveryReview()
+	defer self.leaveDeliveryReview()
 	started := NewHarnessAgentStartEvent()
 	if !self.pickWarningShown && self.spec.pickWarning != "" {
 		started.fields.set("pick_warning", self.spec.pickWarning)
@@ -259,7 +259,7 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 			self.settle(runCtx, nil, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()})
 			return
 		}
-		defer self.closeDeliveryReview()
+		defer self.leaveDeliveryReview()
 		self.emit(NewHarnessAgentStartEvent())
 		newMessages := []*HarnessPiMessage{}
 		self.settle(runCtx, newMessages, self.turns(runCtx, &newMessages, paused))
@@ -520,6 +520,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 	defer func() { reviews.close() }()
 	defer self.closePlanCard()
+	defer self.endIdleHelp(ctx)
 	first := paused == nil
 	if first {
 		self.progress = harnessProgress{}
@@ -587,6 +588,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				err := self.settleLaterItems(ctx)
 				if err == nil {
 					err = self.startReadySteps(ctx)
+				}
+				if err == nil {
+					err = self.helpWhileIdle(ctx, newMessages)
 				}
 				if err != nil {
 					if ctx.Err() != nil {
