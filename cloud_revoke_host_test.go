@@ -357,9 +357,10 @@ func (self *cloudRemovalTestVault) ReadHead(ctx context.Context, args *EvsReadAr
 	return self.testEnclaveVault.ReadHead(ctx, args, out)
 }
 
-// A verified complete listing can confirm access removal. A stale, malformed, or newly unauthorized head cannot.
-func TestCloudRevokeHostMemberVault(t *testing.T) {
-	host := newCloudRemovalTestHost(t)
+// The test host's stack record in a member vault this device reads through the vault store.
+func (self *cloudRemovalTestHost) useVault(t *testing.T) (*testEnclaveStoreWorld, *cloudRemovalTestVault) {
+	t.Helper()
+	host := self
 	world := newTestEnclaveStoreWorld()
 	world.authority.members[host.selfId] = host.memberId
 	world.authority.consented[host.selfId] = true
@@ -379,6 +380,13 @@ func TestCloudRevokeHostMemberVault(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.wizard.args.Stacks = stacks
+	return world, vault
+}
+
+// A verified complete listing can confirm access removal. A stale, malformed, or newly unauthorized head cannot.
+func TestCloudRevokeHostMemberVault(t *testing.T) {
+	host := newCloudRemovalTestHost(t)
+	world, vault := host.useVault(t)
 	record := host.store.records[host.credential.StackId]
 	data, err := marshalCloudStackRecord(record, host.wizard.settings)
 	if err != nil {
@@ -403,6 +411,43 @@ func TestCloudRevokeHostMemberVault(t *testing.T) {
 	host.retry(t)
 	if host.adapter.reads != reads {
 		t.Fatal("an unauthorized newest writer permitted cleanup")
+	}
+}
+
+// The removed device wrote the record last, as a phone that had just signed in to the computer's machine does: its access
+// ends all the same. What it signed on the state that removed it, or a record that leaves itself out, ends nothing.
+func TestCloudRevokeHostRecordOfRemovedWriter(t *testing.T) {
+	const removedAt = 7
+	for _, c := range []struct {
+		name         string
+		authPosition uint64
+		omits        bool
+		ends         bool
+	}{
+		{name: "written before its removal", authPosition: removedAt - 1, ends: true},
+		{name: "written on the state that removed it", authPosition: removedAt},
+		{name: "a record that leaves its writer out", authPosition: removedAt - 1, omits: true},
+	} {
+		host := newCloudRemovalTestHost(t)
+		world, vault := host.useVault(t)
+		world.authority.members[host.otherId] = host.memberId
+		world.authority.removedAt = map[Id]uint64{host.otherId: removedAt}
+		record := cloneCloudStackRecord(host.store.records[host.credential.StackId])
+		if c.omits {
+			record.Devices = slices.DeleteFunc(record.Devices, func(device CloudStackDevice) bool { return device.SidecarId == host.otherId })
+		}
+		data, err := marshalCloudStackRecord(record, host.wizard.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := CloudStackPath(record.StackId)
+		vault.put(path, host.otherId, data)
+		vault.paths[path][0].authPosition = c.authPosition
+		host.retry(t)
+		if ended := !host.adapter.trusted[host.target]; ended != c.ends || c.ends && !host.adapter.trusted[host.kept] {
+			t.Errorf("%s: the removed device's access ended: %v, want %v", c.name, ended, c.ends)
+		}
+		cloudRevokeTestPreview(t, host.revokeTestWorld, !c.ends)
 	}
 }
 

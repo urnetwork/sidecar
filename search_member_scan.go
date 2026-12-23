@@ -33,25 +33,32 @@ func memberSearchRecordKind(kind protocol.RepoKind) bool {
 	return EvsRepoKindRecordClass(kind)
 }
 
+// The repo's row and held K_ref where this device may read its documents from what it holds itself; a nil key where it
+// may not, and errSearchSyncReceipt where only a receipt of the search itself would let it.
+func (self *memberSearchSource) scanAccess(state *ConfigState, repo Id) (*protocol.AclRepo, *EvsRefKey, error) {
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, nil, err
+	}
+	row := acl.Repo(repo)
+	rights := acl.EvsAccess(AclSidecarSubject(self.record.writer.sidecarId), repo, AclTokenAudienceEvs, self.host.running.clock.Now()).Rights
+	if row == nil || !rights.Has(AclEvsRead) || indexRepoExcluded(row.Kind) {
+		return nil, nil, nil
+	}
+	if aclRepoKindOwnerBound(row.Kind) && !rights.Has(AclEvsWrite) {
+		return nil, nil, errSearchSyncReceipt
+	}
+	key, err := self.refKey(repo)
+	return row, key, err
+}
+
 // Opens the verified scope again after resolution. Receipt-gated data needs evidence covering this search itself.
 func (self *memberSearchSource) scan(ctx context.Context, repo, ref Id) (*SearchScanView, error) {
 	state := self.state()
 	if state == nil {
 		return nil, ErrSidecarSearchUnavailable
 	}
-	acl, err := state.Acl()
-	if err != nil {
-		return nil, err
-	}
-	row := acl.Repo(repo)
-	rights := acl.EvsAccess(AclSidecarSubject(self.record.writer.sidecarId), repo, AclTokenAudienceEvs, self.host.running.clock.Now()).Rights
-	if row == nil || !rights.Has(AclEvsRead) || indexRepoExcluded(row.Kind) {
-		return nil, nil
-	}
-	if aclRepoKindOwnerBound(row.Kind) && !rights.Has(AclEvsWrite) {
-		return nil, errSearchSyncReceipt
-	}
-	key, err := self.refKey(repo)
+	row, key, err := self.scanAccess(state, repo)
 	if err != nil || key == nil {
 		return nil, err
 	}
@@ -268,16 +275,26 @@ type memberScanCard struct {
 // left it: a sync or a body fetch reading the log is waited out, so a log read halfway is never taken for one unread
 // (record_reader.go's search row; QD-1718), and ctx's end ends the wait with its error.
 func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, kind protocol.RepoKind, key *EvsRefKey) (*SearchScanView, error) {
+	reader := self.record.Reader()
+	scan, err := self.recordScanOf(ctx, repo, ref, kind, key, func(take func(log *recordReadLog)) error {
+		return reader.viewSynced(ctx, repo, nil, take)
+	})
+	if err != nil || scan == nil {
+		return nil, err
+	}
+	return &SearchScanView{Source: scan, RefKey: key, valid: scan.valid}, nil
+}
+
+// The scan of a stream of the log as view shows it, nil where this device has not read the log whole.
+func (self *memberSearchSource) recordScanOf(ctx context.Context, repo, ref Id, kind protocol.RepoKind, key *EvsRefKey, view func(take func(log *recordReadLog)) error) (*memberRecordSearchScan, error) {
 	record := self.record
-	reader := record.Reader()
 	retention := record.Retention()
 	history := self.host.running.historyView(record, repo, kind)
 	if !history.valid() {
 		return nil, nil
 	}
 	scan := &memberRecordSearchScan{record: record, ref: ref, kind: kind, day: retention.settings.Day, history: history}
-	var erased bool
-	err := reader.viewSynced(ctx, repo, nil, func(log *recordReadLog) {
+	err := view(func(log *recordReadLog) {
 		if log == nil || !log.complete {
 			return
 		}
@@ -287,7 +304,6 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 				if err == nil && verified == ref {
 					scan.log, scan.writer, scan.revision, scan.length = log, writer, log.searchRevision, len(log.ordered)
 					if indexRunCardLog(kind) {
-						erased = log.erasureVersion != 0
 						scan.collectCardsWithLock()
 					}
 				}
@@ -313,10 +329,9 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 			scan.epoch = snap.manifest.IndexEpoch
 			snap.Release()
 		case errors.Is(err, ErrSidecarStoreAbsent), errors.Is(err, ErrSearchSyncUnfollowed):
-			if erased {
-				// With erasures and no verified index epoch, the card version cannot be established.
-				scan.cards = nil
-			}
+			// With no index of the log there is no epoch, so a card's version is its stream version alone, after an
+			// erasure as before it. That shows nothing an erasure took: a run with an erased source makes no card, and a
+			// card an erasure names stays masked, since a version too low only hides it (searchEngineScan.page).
 		default:
 			scan.cards = nil
 		}
@@ -325,7 +340,7 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 	if err != nil {
 		return nil, err
 	}
-	return &SearchScanView{Source: scan, RefKey: key, valid: scan.valid}, nil
+	return scan, nil
 }
 
 // A changed read or erasure invalidates every page of this scan; a sync that changes nothing the scan reads, held
@@ -375,7 +390,7 @@ func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocum
 	var tainted bool
 	for _, pos := range card.positions {
 		entry := self.log.ordered[pos]
-		if entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric {
+		if !entry.State.worded() || entry.BodyInvalid || entry.BodyGeneric {
 			reader.stateLock.Unlock()
 			return nil, nil
 		}
@@ -413,12 +428,19 @@ func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocum
 	if err != nil {
 		return nil, err
 	}
-	return &SearchScanDocument{RefId: self.ref, Kind: doc.Kind, Name: doc.Name, Version: doc.Version, TimeMs: latest, Signer: self.writer, Tainted: tainted || doc.Tainted, Documents: append([]*IndexDocument{doc}, turns...)}, nil
+	scanned := func(doc *IndexDocument) *SearchScanDocument {
+		return &SearchScanDocument{RefId: self.ref, Kind: doc.Kind, Name: doc.Name, Version: doc.Version, TimeMs: latest, Signer: self.writer, Tainted: tainted || doc.Tainted, Documents: []*IndexDocument{doc}}
+	}
+	run := scanned(doc)
+	for _, turn := range turns {
+		// a turn is a document of its own name, which its hits and an erasure's masks go by
+		run.Folded = append(run.Folded, scanned(turn))
+	}
+	return run, nil
 }
 
 // Reads only the next page of verified entries and run cards from the held reader.
 func (self *memberRecordSearchScan) SearchScan(ctx context.Context, after uint64, visit func(uint64, *SearchScanDocument) (bool, error)) error {
-	reader := self.record.Reader()
 	for i := after; i < uint64(self.length+len(self.cards)); i++ {
 		if !self.history.valid() {
 			return ErrSearchCursorExpired
@@ -440,18 +462,7 @@ func (self *memberRecordSearchScan) SearchScan(ctx context.Context, after uint64
 			}
 			continue
 		}
-		reader.stateLock.Lock()
-		if self.log.searchRevision != self.revision {
-			reader.stateLock.Unlock()
-			return ErrSearchCursorExpired
-		}
-		entry := self.log.ordered[i]
-		var copied *RecordReadEntry
-		if entry != nil && entry.State == RecordEntryLive && entry.Header != nil && !entry.BodyInvalid && !entry.BodyGeneric && indexRecordIndexesEntry(self.kind, entry.Kind()) {
-			copied = entry.clone()
-		}
-		reader.stateLock.Unlock()
-		doc, err := self.document(copied)
+		doc, err := self.entryAt(int(i))
 		if err != nil {
 			return err
 		}
@@ -464,6 +475,23 @@ func (self *memberRecordSearchScan) SearchScan(ctx context.Context, after uint64
 		}
 	}
 	return nil
+}
+
+// The document of the entry at position, nil for one the log's index would not hold.
+func (self *memberRecordSearchScan) entryAt(position int) (*SearchScanDocument, error) {
+	reader := self.record.Reader()
+	reader.stateLock.Lock()
+	if self.log.searchRevision != self.revision {
+		reader.stateLock.Unlock()
+		return nil, ErrSearchCursorExpired
+	}
+	entry := self.log.ordered[position]
+	var copied *RecordReadEntry
+	if entry != nil && entry.State.worded() && entry.Header != nil && !entry.BodyInvalid && !entry.BodyGeneric && indexRecordIndexesEntry(self.kind, entry.Kind()) {
+		copied = entry.clone()
+	}
+	reader.stateLock.Unlock()
+	return self.document(copied)
 }
 
 // Uses the index's registry and the signed stream copy's version, signer and commit time.
@@ -504,21 +532,17 @@ func (self *memberRecordSearchScan) expired(entry *RecordReadEntry, copy *Record
 	return !memberSearchCopyVisible(self.now, self.day, self.policy[entry.Kind().Class()], copy)
 }
 
-// Installs the repo's own versionless index writer beside the ordinary content commit on supported hosts.
+// Installs the repo's own versionless index writer beside the ordinary content commit on supported hosts, whose record
+// pushes its streams' index files from then on (record_index.go).
 func (self *Sidecar) BindSearchWrites(evs *EvsClient) error {
 	if evs == nil || evs.args == nil || evs.args.Identity == nil {
 		return ErrSidecarSearchUnavailable
 	}
 	format := DefaultIndexFormatSettings()
 	writer, err := newIndexWriter(&indexWriterArgs{client: evs, settings: format, clock: self.clock, log: self.log,
-		store:   func(repo *EvsRepo, name []byte) indexRefStore { return newIndexEvsStore(repo, name, false) },
-		isAdmin: func(repo Id) func(*indexFileVersion) bool { judge, _ := evs.Repo(repo).indexAdmins(); return judge },
-		mayMerge: func() bool {
-			conditions, _ := self.SearchConditions()
-			fg, _ := self.SearchForeground()
-			current := searchConditionsOf(conditions, fg, self.settings.Search.RemoteServe)
-			return current.DaemonHost || current.OnCharge() && !current.Metered() && !current.Paused()
-		},
+		store:     func(repo *EvsRepo, name []byte) indexRefStore { return newIndexEvsStore(repo, name, false) },
+		isAdmin:   func(repo Id) func(*indexFileVersion) bool { judge, _ := evs.Repo(repo).indexAdmins(); return judge },
+		mayMerge:  self.mayMergeIndexes,
 		committed: self.searchOf().local.commit,
 	})
 	if err != nil {
@@ -526,5 +550,6 @@ func (self *Sidecar) BindSearchWrites(evs *EvsClient) error {
 	}
 	writer.Install()
 	evs.searchNames.Store(true)
+	self.searchOf().writes.Store(true)
 	return nil
 }

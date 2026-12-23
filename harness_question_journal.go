@@ -541,12 +541,12 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 		record = &harnessQuestionRecord{Turn: identity, TurnCount: turn.turnCount, CallId: call.ToolCallId(),
 			Request: HarnessQuestionRequest{
 				Id: NewId(), AgentId: call.AgentId(), RunId: runId, Questions: questions,
-				AskedAt: now, Attended: call.Attached(), Tainted: call.Run().Tainted(),
+				AskedAt: now, Attended: call.Attached() || 0 < turn.waits, Tainted: call.Run().Tainted(),
 			},
 		}
 		if !record.Request.Attended {
 			record.Resolution = record.Request.recommend(now, HarnessQuestionUnattended)
-		} else if timeout := self.harness.settings.QuestionTimeout; timeout > 0 {
+		} else if timeout := turn.timeout(self.harness.settings); timeout > 0 {
 			record.Request.Deadline = now.Add(timeout)
 		}
 		prompt.Records = append(prompt.Records, *record)
@@ -561,7 +561,7 @@ func (self *harnessQuestions) begin(ctx context.Context, call *HarnessCall, turn
 	if call.Run().Tainted() {
 		record.Request.Tainted = true
 	}
-	wait := &harnessQuestionWait{request: record.Request, prompt: turn.prompt, turn: record.Turn, callId: record.CallId, done: make(chan struct{})}
+	wait := &harnessQuestionWait{request: record.Request, prompt: turn.prompt, turn: record.Turn, callId: record.CallId, driven: 0 < turn.waits, done: make(chan struct{})}
 	self.stateLock.Lock()
 	if self.active[wait.request.Id] != nil {
 		self.stateLock.Unlock()

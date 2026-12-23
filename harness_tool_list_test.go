@@ -87,6 +87,42 @@ func TestHarnessListNamesHarnessAndLink(t *testing.T) {
 	list.Harnesses[0].State = "reachable"
 	add("newest", "ur 3\nlink up", time.Unix(80, 0))
 	want("harness ur " + AgentStubWithheld + ", link up")
+	// a live row takes the version from the cards, and its agents from the host alone
+	reads = reads[:len(reads)-1]
+	list.Harnesses[0].Live, list.Harnesses[0].Agents = true, []HarnessManageAgent{{Name: "asked", Id: NewId(), Model: "fixture/example", Status: AgentStateWaiting}}
+	want("device desktop (reachable, allowed), harness ur 2.0.1, link up")
+	want("name: asked")
+	if result, err := harnessListModel(t.Context(), list, targets, reads, settings, at, false, nil); err != nil || strings.Contains(result.Text, "builder") {
+		t.Fatalf("a live row names a card's agent: %+v, %v", result, err)
+	}
+}
+
+// A live list asks its hosts, and names what they answer where this device can read no agent's card.
+func TestHarnessListLiveWithoutCards(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	device := net.admitRemoteHarnessDevice("desktop")
+	net.registerRemoteHarnessKey(device, "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
+		},
+		ListAgents: func(context.Context, RemoteHarnessTarget) ([]HarnessManageAgent, error) {
+			return []HarnessManageAgent{{Name: "builder", Id: NewId(), Model: "fixture/example", Status: AgentStateWaiting}}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	tool := &harnessListTool{sidecar: core}
+	ctx := harnessCallContext(t.Context(), &HarnessCall{run: &HarnessRun{}, profile: HarnessProfileLocal, toolName: HarnessToolList})
+	if result, err := tool.Execute(ctx, "1", nil, nil); err == nil {
+		t.Fatalf("the fixture reads agents' cards: %+v", result)
+	}
+	result, err := tool.Execute(ctx, "2", []byte(`{"live":true}`), nil)
+	if err != nil || !strings.Contains(result.Text, "harness ur, link up") || !strings.Contains(result.Text, "name: builder") {
+		t.Fatalf("the live list: %+v, %v", result, err)
+	}
 }
 
 // A failed taint cannot release the included text, and the verified

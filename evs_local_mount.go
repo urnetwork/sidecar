@@ -43,9 +43,6 @@ import (
 	"sync/atomic"
 )
 
-// The registry's directory in the evs component's store.
-const evsMountDirectory = "mounts/"
-
 // The per-mount secret's length, a format value of plan-EVS1-git-http-credential.
 const evsLocalHttpSecretByteCount = 32
 

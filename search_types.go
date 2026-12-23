@@ -91,12 +91,15 @@ type SearchRepoCoverage struct {
 	All         string
 	AllSearched int
 	AllTotal    int
-	// "searched", or one of the exclusion reasons for a ref outside the search.
+	// searchCoverageSearched, or one of the exclusion reasons for a ref outside the search.
 	State string
 }
 
 // A record row's field 7, its writer's sidecar_id (§16.10's records doc table): a field number.
 const searchFieldWriter = indexFieldFirstRegistered + 1
+
+// A ref's state in coverage where the search read it whole, from its index or from what this device holds of it.
+const searchCoverageSearched = "searched"
 
 // all's states in coverage.
 const (

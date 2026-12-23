@@ -6,8 +6,9 @@
 //	       its row's time and signer on any day (QD-743, QD-798), so a RepoDelete whose entry the gate's log no longer
 //	       keeps, or never held, still reaches deleted and its shred's start; and a projected RepoRestore of the
 //	       deletion repo/ shows as restore would (decideRestore), each P0 lifecycle
-//	queue  each deleted repo's start, 7 d 10 min after its RepoDelete's entry, and each shredding repo's shred, under
-//	       the shred's once keys (shred.go)
+//	queue  each deleted repo's start, 7 d 10 min after its RepoDelete's entry, each shredding repo's shred, and the
+//	       frees of each moved repo that has objects or keys left, under the shred's once keys (shred.go). The hosted
+//	       evs has no queue of its own (it holds no Postgres), so there this walk is what frees a repo that moved home
 //
 // The walk lists repo/ a page at a time and reads each object from the cluster. A repo/ that names no network is
 // held to plan-EVSB-repo-network: nothing is applied to it, though a shred it already shows is queued, which keeps
@@ -45,7 +46,7 @@ type EvsReconcileCounts struct {
 	Repos int
 	// Statements applied: deletions and restores.
 	Applied int
-	// Shred passes queued.
+	// Shred passes queued, a moved repo's frees among them.
 	Queued int
 	// Repos left as they were for an error, which the next walk tries again.
 	Failed int
@@ -93,7 +94,7 @@ func RunReconcile(ctx context.Context, host *sidecar.ServiceHost, deps *EvsRecon
 					continue
 				}
 				counts.Repos += 1
-				if err := reconcileRepo(ctx, host, deps.Deletions, settings, priceTable, repos, cluster, repoId, counts); err != nil {
+				if err := reconcileRepo(ctx, host, deps.Deletions, settings, priceTable, repos, blobs, cluster, repoId, counts); err != nil {
 					counts.Failed += 1
 					log.Warningf("[evs] reconcile of repo %s: %v", sidecar.EvsKeyId(repoId), err)
 				}
@@ -108,7 +109,7 @@ func RunReconcile(ctx context.Context, host *sidecar.ServiceHost, deps *EvsRecon
 }
 
 // One repo: apply what the projection holds that repo/ lacks, then queue what its state leaves due.
-func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions EvsRepoDeletionSource, settings *EvsSettings, priceTable *PriceTable, repos *RepoCache, cluster sidecar.BlobCluster, repoId sidecar.Id, counts *EvsReconcileCounts) error {
+func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions EvsRepoDeletionSource, settings *EvsSettings, priceTable *PriceTable, repos *RepoCache, blobs sidecar.BlobStore, cluster sidecar.BlobCluster, repoId sidecar.Id, counts *EvsReconcileCounts) error {
 	read, err := repos.ReadFresh(ctx, cluster, repoId)
 	if err != nil {
 		return err
@@ -145,7 +146,19 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 	}
 	request, ok := evsShredRequest(repoId, object, host.ClockOrReal().Now())
 	if !ok {
-		return nil
+		if request, ok = evsMovedFreeRequest(repoId, object, host.ClockOrReal().Now()); !ok {
+			return nil
+		}
+		// the final pass takes the key forms (gkmservice.ShredGroup), so one left says that it has not run
+		forms, _, err := cluster.List(ctx, evsGkmFormPrefix(repoId), "", 1)
+		if err != nil {
+			return err
+		}
+		if len(forms) == 0 {
+			if freed, err := movedRepoFreed(ctx, blobs, cluster, repoId); err != nil || freed {
+				return err
+			}
+		}
 	}
 	if err := host.Tasks.Schedule(ctx, request); err != nil {
 		return err

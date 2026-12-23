@@ -375,7 +375,8 @@ func (self *FakeApi) configDeltaRoute(networkId sidecar.Id) fakeApiConfigDeltaRo
 	return self.configDeltaRoutes[networkId]
 }
 
-// POST /network/config/delta {signed}: an admitted client's statement, or an unadmitted client's recovery-signed one.
+// POST /network/config/delta {signed}: an admitted client's statement, or an unadmitted client's recovery-signed one or
+// its own admission by its pre-approved key's Delegation (fake_api_admission.go).
 func (self *FakeApi) handleConfigDelta(writer http.ResponseWriter, request *http.Request) {
 	client := self.client(request)
 	if client == nil {
@@ -401,8 +402,9 @@ func (self *FakeApi) handleConfigDelta(writer http.ResponseWriter, request *http
 	}
 	if !self.admitted(request.Context(), client) {
 		signed := &bridge.Signed{}
-		if proto.Unmarshal(args.Signed, signed) != nil || len(signed.GetSignerId()) != len(sidecar.Id{}) || len(signed.GetKeyId()) != sha256.Size {
-			fakeApiRefuse(writer, http.StatusForbidden, "config_unadmitted", "An unadmitted client posts a recovery-signed statement only.", nil)
+		recovery := proto.Unmarshal(args.Signed, signed) == nil && len(signed.GetSignerId()) == len(sidecar.Id{}) && len(signed.GetKeyId()) == sha256.Size
+		if !recovery && !self.filesOwnAdmission(client, signed) {
+			fakeApiRefuse(writer, http.StatusForbidden, "config_unadmitted", "An unadmitted client posts a recovery-signed statement or its own pre-approved admission only.", nil)
 			return
 		}
 	}

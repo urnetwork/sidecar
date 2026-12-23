@@ -170,6 +170,9 @@ func TestUrSupportStateWatchLongPollsTheHostedClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// this world files its member no vault, where a change of the person's switches would be written, so they stand on this
+	// device alone
+	client.SetSources(&sidecar.SupportSources{Network: &testUrSupportNetwork{Egress: sidecar.SupportEgressOn, Agents: true}})
 	methods := map[string]*sidecar.DaemonMethod{}
 	for _, method := range urDaemonMethods("default", &testUrDaemonTarget{}, osKeyStoreKeyFile, nil) {
 		methods[method.Name] = method
@@ -200,6 +203,10 @@ func TestUrSupportStateWatchLongPollsTheHostedClient(t *testing.T) {
 		return check(revision, answer, err)
 	}
 	first := poll(0, nil)
+	for first.Settings == nil || first.Settings.NetworkLogs {
+		// what the client published before it took the sources above, whose network allows no logs
+		first = poll(first.Revision, nil)
+	}
 	encoded, err := json.Marshal(first)
 	if err != nil {
 		t.Fatal(err)

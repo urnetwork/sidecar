@@ -241,6 +241,48 @@ func TestFileLinkLocalMutation(t *testing.T) {
 	}
 }
 
+// A file the workspace's scan found, a clone's or another program's, has no hash until a tool reads it. The read links
+// what it read, however few lines it answered, and so does every later link of that content. The link used to hold none.
+func TestFileLinkOfAScannedFileHoldsWhatWasRead(t *testing.T) {
+	world := newGitTestToolWorld(t, nil)
+	world.workspace.names.setDevice(NewId())
+	const content = "one\ntwo\nthree\n"
+	if err := world.workspace.root.WriteFile("cloned.md", []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.workspace.rescanNames("."); err != nil {
+		t.Fatal(err)
+	}
+	scanned := world.workspace.names.snapshot().paths["cloned.md"]
+	if scanned == nil || len(scanned.digest) != 0 {
+		t.Fatalf("the scan gives %+v", scanned)
+	}
+	held := NewHarnessCall(&HarnessCallArgs{Run: world.run, Profile: HarnessProfileLocal, ToolCallId: "read", ToolName: "read", Workspace: world.workspace})
+	if _, err := harnessTestFileTools(t)["read"].Execute(harnessCallContext(t.Context(), held), "read", []byte(`{"path":"cloned.md","limit":1}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(content))
+	links := held.files.Swap(nil).take(&world.workspace.names, world.fileKey("read"))
+	if len(links) != 1 || links[0].Kind != 2 || !bytes.Equal(links[0].Sha256, sum[:]) || Id(links[0].FileId) != scanned.file.FileId {
+		t.Fatalf("the read links %v", links)
+	}
+	mentions := world.workspace.names.linkIndex().links([]fileWords{{user: true, text: "see cloned.md"}}, nil, 8)
+	if len(mentions) != 1 || !bytes.Equal(mentions[0].Sha256, sum[:]) {
+		t.Fatalf("a later mention links %v", mentions)
+	}
+	// what was read is no longer the file's once another program changed it
+	if err := world.workspace.root.WriteFile("cloned.md", []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.workspace.rescanNames("."); err != nil {
+		t.Fatal(err)
+	}
+	world.workspace.names.noteDigest("cloned.md", scanned.info, sum[:])
+	if row := world.workspace.names.snapshot().paths["cloned.md"]; len(row.digest) != 0 {
+		t.Fatal("a changed file kept the hash of what it held before")
+	}
+}
+
 // The journal and tool must agree on the complete identity of a call.
 func (self *gitTestToolWorld) fileKey(id string) fileActivityKey {
 	return fileActivityKey{agentId: self.run.AgentId(), runId: self.run.Id(), callId: id}

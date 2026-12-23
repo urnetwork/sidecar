@@ -53,8 +53,9 @@ import (
 )
 
 var (
-	// A calendar link the person was not shown names the connection: show what goes again (Plan).
-	ErrConnectionDisconnectChanged = errors.New("a calendar link that was not shown names the connection")
+	// A calendar link the person was not shown names the connection, or, for a Leave, a connection or a login stands that they
+	// were not shown: show what goes again (Plan).
+	ErrConnectionDisconnectChanged = errors.New("a calendar link or a login that was not shown would go too")
 	// A token of the connection was not ended at its provider.
 	ErrConnectionNotRevoked = errors.New("a token of the connection was not ended at its provider")
 )

@@ -148,6 +148,14 @@ var (
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
 	}
+	// The network's balance is no enclave's to read (§9.7, §9.10): it spends its sponsor's money under caps and learns no
+	// more of the account than a refusal of its own call says.
+	computeApiMayReadBalance = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Enclave {
+			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalMayNotSee)
+		}
+		return computeApiSidecarOrNetwork(caller)
+	}
 	computeApiMayBuy = func(caller *ComputeApiCaller) *ComputeApiRefusal {
 		if !caller.MayBuy() {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalMayNotBuy)
@@ -224,7 +232,7 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		return &ComputeApiRoute{Method: method, Path: path, queryKeys: queryKeys, authorize: authorize, settings: settings}
 	}
 	return []*ComputeApiRoute{
-		route(http.MethodGet, "/compute/balance", computeApiSidecarOrNetwork),
+		route(http.MethodGet, "/compute/balance", computeApiMayReadBalance),
 		route(http.MethodPost, "/compute/checkout", computeApiMayBuy),
 		route(http.MethodPost, "/compute/credits/crypto", computeApiInvoiceDevice),
 		route(http.MethodGet, "/compute/tiers", computeApiTiersMember),

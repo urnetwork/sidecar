@@ -91,7 +91,7 @@ func (self *ProgramSettings) removal(ctx context.Context, name string) (*Program
 		return nil, nil, nil, Id{}, err
 	}
 	return &ProgramImportRemoval{Name: name, Commit: ref.Fields.Commit, Enclave: ref.Enclave, Digest: sha256.Sum256(raw),
-		Line: "This deletes the enclave and its snapshot. Your program history, branches and open pull requests stay."}, ref, action, target.EntryId, nil
+		Line: importRemovalLine}, ref, action, target.EntryId, nil
 }
 
 // Show the person exactly which installation is affected before confirmation.

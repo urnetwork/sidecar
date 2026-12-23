@@ -8,8 +8,10 @@
 //	         created only if absent and carrying the use's effect_key, whose DRBG draws the label
 //	         (mail_burner_labels.go), so a retry or a restart's Lookup finds its own burner and burns no second label
 //	         (MailConfig.CreateBurnerRecord). <name> is the site's name, its registrable domain's first label, else
-//	         "mail"; any local part reaches the label (§15.9). Then a vault entry for the site, at an id the label
-//	         names, so a retry finds the entry it made (MailVault.PutVaultEntry); only the owner's consented devices
+//	         "mail"; any local part reaches the label (§15.9). The action names the site's host beside it, since two
+//	         sites may share a name and the gate answers an action done before by that use's outcome. Then a vault
+//	         entry for the site, at an id the label names, so a retry finds the entry it made
+//	         (MailVault.PutVaultEntry); only the owner's consented devices
 //	         write one, and a burner another device creates has none
 //	limits   with no server burner state, mail_burners_active and mail_burner_creates_per_day apply here, from GET
 //	         /sidecar/limits (§20.4), over the network's burner records: those not burned, and those created within
@@ -177,7 +179,9 @@ func (self *MailClient) CreateBurner(ctx context.Context, args *MailBurnerCreate
 	}
 
 	localPart := mailBurnerLocalPart(site)
-	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{Alias: localPart, MailboxRepoId: mailboxId, Action: args.Action})
+	info, err := config.CreateBurnerRecord(ctx, &MailCreateBurnerArgs{
+		Alias: localPart, SiteHost: mailBurnerActionHost(site), MailboxRepoId: mailboxId, Action: args.Action,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -251,9 +255,8 @@ func mailBurnerVaultEntryId(label string) Id {
 	return entryId
 }
 
-// The local part a burner for site takes: the first label of its host's registrable domain, letters and digits
-// only, else mail.
-func mailBurnerLocalPart(site string) string {
+// The host site names, lowercase with no trailing dot or port, or what is there in its place.
+func mailBurnerSiteHost(site string) string {
 	host := site
 	if parsed, err := url.Parse(site); err == nil && parsed.Host != "" {
 		host = parsed.Host
@@ -264,6 +267,21 @@ func mailBurnerLocalPart(site string) string {
 	if index := strings.LastIndex(host, ":"); 0 <= index && !strings.Contains(host[index:], "]") {
 		host = host[:index]
 	}
+	return host
+}
+
+// The host a burner's action names, empty for a site that names no domain.
+func mailBurnerActionHost(site string) string {
+	if host := mailBurnerSiteHost(site); canonicalActionDomainForm(host) {
+		return host
+	}
+	return ""
+}
+
+// The local part a burner for site takes: the first label of its host's registrable domain, letters and digits
+// only, else mail.
+func mailBurnerLocalPart(site string) string {
+	host := mailBurnerSiteHost(site)
 	name := host
 	if registrable, ok := mailRegistrableDomain(host); ok {
 		name = registrable
@@ -429,6 +447,10 @@ type mailRemoteBurnerEffect struct {
 // burner limit among them, read as ErrMailBurnerLimit. The receiver away leaves the use uncertain, and a retry under
 // the same key draws the same labels, so it makes no second burner.
 func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	if len(effectKey) == 0 {
+		// a standing grant's use, which keeps no key of the gate's: the receiver takes no act without one
+		effectKey = mailSendStandingEffectKey()
+	}
 	reply, err := self.call.act(ctx, MailRemoteCallBurnerCreate, &mailRemoteBurnerCreateRequest{Site: self.site, EffectKey: effectKey})
 	if err != nil {
 		switch {
@@ -456,7 +478,7 @@ func (self *mailRemoteBurnerEffect) Run(ctx context.Context, effectKey []byte) (
 // would the local one.
 func (self *mailRemoteCall) createBurner(ctx context.Context, site string, action MailConfigActionArgs) (*MailBurnerCreated, error) {
 	effect := &mailRemoteBurnerEffect{call: self, site: site}
-	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: mailBurnerLocalPart(site)}
+	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: mailBurnerLocalPart(site), Host: mailBurnerActionHost(site)}
 	outcome, err := self.gatedAct(ctx, canonical, &action, effect)
 	if err != nil {
 		return nil, err

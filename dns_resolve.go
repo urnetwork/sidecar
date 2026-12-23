@@ -155,6 +155,9 @@ type NetworkLabelTable struct {
 	// the rows differ from the store's file, since the open bounded or dropped a retiring alias there, so the next
 	// change writes even one that changes nothing else
 	unwritten bool
+
+	// told of each change once it is installed (AddChangeCallback)
+	changeCallbacks CallbackList[func()]
 }
 
 // The table in store, empty when the store holds none, with the default settings and real time.
@@ -392,18 +395,38 @@ func (self *NetworkLabelTable) networksAt(now time.Time) []NetworkLabelRow {
 	return rows
 }
 
+// Calls callback after each change of the rows, on the changer's goroutine with no lock of the table's held, until the
+// answer is called. A read from it finds the change.
+func (self *NetworkLabelTable) AddChangeCallback(callback func()) func() {
+	callbackId := self.changeCallbacks.Add(callback)
+	return func() {
+		self.changeCallbacks.Remove(callbackId)
+	}
+}
+
+// Installs change (install) and tells the change callbacks of one that moved a row.
+func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]NetworkLabelRow, error)) error {
+	installed, err := self.install(change)
+	if installed {
+		for _, callback := range self.changeCallbacks.Get() {
+			callback()
+		}
+	}
+	return err
+}
+
 // Applies change to a copy of the rows as a read now sees them, bounds each row's retiring aliases
 // (boundRetiringAliases), writes the result, and only then installs it, so a failed write changes
 // nothing. A change that leaves every row as it was writes nothing: a DnsClient feeds the table each
-// zone it fetches, and an unchanged zone costs no sealed write.
-func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]NetworkLabelRow, error)) error {
+// zone it fetches, and an unchanged zone costs no sealed write. Answers whether it installed one.
+func (self *NetworkLabelTable) install(change func(rows []NetworkLabelRow) ([]NetworkLabelRow, error)) (bool, error) {
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	now := self.now()
 	held := self.networksAt(now)
 	rows, err := change(self.networksAt(now))
 	if err != nil {
-		return err
+		return false, err
 	}
 	for index := range rows {
 		heldIndex := slices.IndexFunc(held, func(heldRow NetworkLabelRow) bool {
@@ -422,7 +445,7 @@ func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]Net
 		return bytes.Compare(first.NetworkId[:], second.NetworkId[:])
 	})
 	if err := checkNetworkLabelRows(rows); err != nil {
-		return err
+		return false, err
 	}
 	unwritten := func() bool {
 		self.stateLock.Lock()
@@ -430,11 +453,11 @@ func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]Net
 		return self.unwritten
 	}()
 	if !unwritten && slices.EqualFunc(rows, held, equalNetworkLabelRow) {
-		return nil
+		return false, nil
 	}
 	data, err := json.Marshal(&networkLabelTableFile{Format: networkLabelTableFormat, Rows: rows})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := func() error {
 		writer, err := self.store.Create(networkLabelTableName)
@@ -447,7 +470,7 @@ func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]Net
 		}
 		return writer.Commit()
 	}(); err != nil {
-		return fmt.Errorf("network labels: %w", err)
+		return false, fmt.Errorf("network labels: %w", err)
 	}
 	func() {
 		self.stateLock.Lock()
@@ -455,7 +478,7 @@ func (self *NetworkLabelTable) update(change func(rows []NetworkLabelRow) ([]Net
 		self.rows = rows
 		self.unwritten = false
 	}()
-	return nil
+	return true, nil
 }
 
 // Adds a network this client belongs to, or replaces its row under the same root. A retiring alias the

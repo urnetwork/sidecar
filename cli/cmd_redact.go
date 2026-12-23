@@ -5,6 +5,7 @@
 //	ur redactions [--network=<net>]
 //	ur redactions (redact | keep) <entry>... [--network=<net>]
 //	ur redactions drop <ask> [--network=<net>]
+//	ur redactions stores <entry>... [--network=<net>]
 //
 // ur redact with no argument reads the string from /dev/tty with echo off, so it never reaches the shell's history
 // file; with one, it warns that the shell may keep it. It shows what the list will do, asks once, then the string joins
@@ -14,7 +15,8 @@
 // ur redactions lists the open questions, each run's card ("2 new secrets in run …: redact them from history?") with
 // its values masked, then every entry and its decision; redact and keep answer for entries named by 8 or more
 // characters of their ids, and drop closes a question keeping its values as written. Each change is asked on the
-// terminal.
+// terminal. After a redaction, and with stores for one made before, each file an attached harness keeps itself that
+// holds the value is named and asked about (cmd_redact_stores.go).
 //
 // Only the person redacts: the daemon refuses every one of these from a process with a harness among its ancestors,
 // and no agent tool, MCP tool or classifier reaches them.
@@ -38,7 +40,8 @@ const urRedactUsage = "  ur redact [<string>] [--network=<net>]"
 
 const urRedactionsUsage = "  ur redactions [--network=<net>]\n" +
 	"  ur redactions (redact | keep) <entry>... [--network=<net>]\n" +
-	"  ur redactions drop <ask> [--network=<net>]"
+	"  ur redactions drop <ask> [--network=<net>]\n" +
+	"  ur redactions stores <entry>... [--network=<net>]"
 
 // Register both terminal actions with their matching local daemon methods.
 func init() {
@@ -115,8 +118,9 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodPreview, &sidecar.RedactionsValueParams{Network: network, Value: value}, false, preview); err != nil {
 		return err
 	}
-	if preview.PlacesCounted || preview.PlaceCount > 0 {
-		cli.printf("Found in %d local record(s) across %d run(s).\n", preview.PlaceCount, preview.RunCount)
+	found := 0 < preview.PlaceCount || 0 < preview.MemoryCount
+	if preview.PlacesCounted || found {
+		cli.printf("%s\n", preview.Found())
 	}
 	for _, place := range preview.Places {
 		cli.printf("  %s  %s  %s\n", place.EntryId, place.Kind, time.UnixMilli(place.AtMs).UTC().Format(time.RFC3339))
@@ -139,9 +143,12 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 		cli.printf("%s\n", urRedactionNeverLeft)
 	}
 	question := fmt.Sprintf("Redact this %d-character string wherever it is met from now on?", preview.Length)
+	if found {
+		question = "Redact all, and wherever it is met from now on?"
+	}
 	switch {
 	case preview.Listed == sidecar.RedactionStateRedact:
-		cli.printf("It is on your redaction list already, as redact.\n")
+		cli.printf("It is on your redaction list already, as redact. To look for it in connected harnesses' own files, run ur redactions stores with its entry from ur redactions.\n")
 		return nil
 	case preview.Listed == sidecar.RedactionStateKept:
 		question = fmt.Sprintf("You kept this %d-character string. Redact it from now on instead?", preview.Length)
@@ -149,7 +156,11 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if preview.Standalone {
 		cli.printf("It is short, so it is matched only where it stands alone.\n")
 	} else if preview.Sample {
-		cli.printf("It is short, so it may be part of other text.\n")
+		why := "short"
+		if sidecar.DefaultScrubSettings().SamplePlaceCount < preview.PlaceCount {
+			why = "in many places"
+		}
+		cli.printf("It is %s, so it may be part of other text.\n", why)
 	}
 	if !preview.PlacesCounted {
 		cli.printf("Some earlier history could not be checked.\n")
@@ -185,10 +196,13 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 		}
 	}
 	if decided.HistoryRewritePending {
-		cli.printf("Earlier history has not been rewritten.\n")
+		cli.printf("Earlier history has not been rewritten. %s\n", urRedactionRewrites)
 	}
-	return nil
+	return urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
 }
+
+// What follows an answer that turned a value to redact (DESIGN-COMPUTE §37.9): the rewrite runs behind it.
+const urRedactionRewrites = "The devices that hold it rewrite it next, and `ur redactions` says how far they came."
 
 // One earlier copy as its disclosure entry names it. The record holds no file's name.
 func urRedactionExport(export sidecar.RedactionExport) string {
@@ -206,6 +220,9 @@ func urRedactionExport(export sidecar.RedactionExport) string {
 func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	switch {
+	case urOptionBool(options, "stores"):
+		// asks until every file is read
+		return urRedactionStores(ctx, cli, network, urOptionStrings(options, "<entry>"), &sidecar.RedactionStoresView{})
 	case urOptionBool(options, "drop"):
 		ask := urOptionString(options, "<ask>")
 		confirmed, err := confirmOnTty(cli, fmt.Sprintf("Drop the question %s, keeping its values as written, kept by you?", ask))
@@ -257,9 +274,9 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 			}
 		}
 		if decided.HistoryRewritePending {
-			cli.printf("Redacted from now on. Earlier history has not been rewritten.\n")
+			cli.printf("Redacted from now on. Earlier history has not been rewritten. %s\n", urRedactionRewrites)
 		}
-		return nil
+		return urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
 	}
 	view := &sidecar.RedactionListView{}
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodList, &sidecar.RedactionsListParams{Network: network}, false, view); err != nil {
@@ -295,7 +312,8 @@ func printUrRedactions(cli *urCli, view *sidecar.RedactionListView) {
 	if open == 0 {
 		cli.printf("no open questions\n")
 	}
-	if view.HistoryRewritePending {
+	if view.HistoryRewritePending && !slices.ContainsFunc(view.Entries, func(entry *sidecar.RedactionEntry) bool { return view.Progress[entry.Id] != nil }) {
+		// once some device has said how far a value came, its own line says it
 		cli.printf("Earlier history has not been rewritten.\n")
 	}
 	if view.RescanPending {
@@ -311,6 +329,9 @@ func printUrRedactions(cli *urCli, view *sidecar.RedactionListView) {
 	cli.printf(":\n")
 	for _, entry := range view.Entries {
 		cli.printf("  %s\n", urRedactionLine(view, entry))
+	}
+	for _, store := range view.Stores {
+		cli.printf("%s\n", urRedactionStoreLine(store))
 	}
 }
 
@@ -337,6 +358,12 @@ func urRedactionLine(view *sidecar.RedactionListView, entry *sidecar.RedactionEn
 	}
 	if entry.LastCharacters != "" {
 		line += "  ends " + entry.LastCharacters
+	}
+	if progress := view.Progress[entry.Id]; progress != nil {
+		line += "  " + sidecar.HarnessSanitizeLine(progress.Text()) + "."
+		if reasoning := progress.ReasoningText(); reasoning != "" {
+			line += " " + reasoning
+		}
 	}
 	for _, caveat := range entry.Caveats() {
 		line += "  " + urRedactionCaveat(caveat)
@@ -373,6 +400,13 @@ func urRedactionCaveat(caveat sidecar.RedactionCaveat) string {
 			company = fmt.Sprintf("%q, ", sent.Provider)
 		}
 		where = fmt.Sprintf("Read by %q's model (%sno TEE)", sent.Model, company)
+	case sidecar.RedactionSentToSync:
+		where = fmt.Sprintf("Synced by %q to your %q account", sent.Model, sent.Provider)
+		if caveat.Possible {
+			where = fmt.Sprintf("May have been synced by %q to your %q account", sent.Model, sent.Provider)
+		}
+	case sidecar.RedactionSentToFeedback:
+		where = fmt.Sprintf("%s %q with %q's feedback command", verb, sent.Provider, sent.Model)
 	}
 	line := fmt.Sprintf("%s on %s. %s", where, time.UnixMilli(sent.AtMs).UTC().Format(time.RFC3339), caveat.Notice)
 	if caveat.Rotate {

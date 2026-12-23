@@ -341,7 +341,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 		result.ReadOnly = revision.viewOnly
 	}
 	if result.ReadOnly == "" {
-		vault, err := self.personDrafts(settings)
+		vault, err := self.makePersonDrafts(ctx, settings)
 		if err != nil {
 			return nil, err
 		}

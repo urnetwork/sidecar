@@ -125,8 +125,11 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 			// Judge the key under the newest configuration this device was told of.
 			sshFollowConfig(ctx, self.registry.client, self.settings)
 			if enclave != nil {
-				if verifier == nil || !enclave.matchesKey(self.registry, deviceId, key) {
+				if verifier == nil {
 					return ErrSshDeviceKeyRefused
+				}
+				if !enclave.matchesKey(self.registry, deviceId, key) {
+					return errSshEnclaveHostKey
 				}
 			} else if err := self.registry.VerifyDeviceHostKey(deviceId, key); err != nil {
 				return err
@@ -256,6 +259,17 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 	}
 	if enclave != nil {
 		link.receive = &enclaveStreamReader{source: channel}
+	}
+	if sshAgentManagement(link) && enclave == nil {
+		link.signText = func(exchange []byte) (*bridge.Signed, error) {
+			bound := *binding
+			bound.ExchangeHash = exchange
+			statement, err := NewHarnessAttachOrigin(&bound)
+			if err != nil {
+				return nil, err
+			}
+			return sign(statement)
+		}
 	}
 	keep = true
 	args := link.sessionArgs(grant)

@@ -45,7 +45,8 @@ type scrubRuleReview struct {
 
 // An ordinary enrolled reader wakes its writer after a pinned read. The
 // hook never opens a view or starts another sync. An unchanged sync sends
-// no wake, so a write pass cannot keep waking itself.
+// no wake, so a write pass cannot keep waking itself, unless a pass met
+// that sync under way and stopped for it.
 func (self *SidecarRecord) wakeHistory() func(context.Context, Id) {
 	woken := map[Id]uint64{}
 	return func(ctx context.Context, repo Id) {
@@ -65,9 +66,10 @@ func (self *SidecarRecord) wakeHistory() func(context.Context, Id) {
 		if log == nil || !log.complete {
 			return
 		}
-		if revision, seen := woken[repo]; seen && revision == log.searchRevision {
+		if revision, seen := woken[repo]; seen && revision == log.searchRevision && !log.reviewStopped {
 			return
 		}
+		log.reviewStopped = false
 		woken[repo] = log.searchRevision
 		writer.signal()
 	}
@@ -146,7 +148,11 @@ func (self *scrubReviewPage) page(reader *RecordReader, repo Id, limit int) ([]*
 	reader.stateLock.Lock()
 	defer reader.stateLock.Unlock()
 	log := reader.logs[repo]
-	if log == nil || !log.complete {
+	if log == nil {
+		return nil, false, false
+	}
+	if !log.complete {
+		log.reviewStopped = true
 		return nil, false, false
 	}
 	changed := self.log != log || self.revision != log.searchRevision || self.count != len(log.ordered)
@@ -184,8 +190,15 @@ func (self *scrubReviewPage) page(reader *RecordReader, repo Id, limit int) ([]*
 func (self *scrubReviewPage) current(reader *RecordReader, repo Id) bool {
 	reader.stateLock.Lock()
 	defer reader.stateLock.Unlock()
-	return self.log != nil && reader.logs[repo] == self.log && self.log.complete &&
-		self.log.searchRevision == self.revision && len(self.log.ordered) == self.count
+	log := reader.logs[repo]
+	if log == nil || log != self.log {
+		return false
+	}
+	if !log.complete {
+		log.reviewStopped = true
+		return false
+	}
+	return log.searchRevision == self.revision && len(log.ordered) == self.count
 }
 
 // Inspect only complete, readable openings in this authorized held log.
@@ -193,13 +206,15 @@ func scrubInspectEntry(repo Id, entry *RecordReadEntry, inspect func(string, []b
 	if entry.LogId != repo || entry.EntryId == (Id{}) || entry.Header == nil || entry.Header.Header == nil {
 		return errScrubHistoryUnreadable
 	}
-	if entry.State.KeyGone() {
+	if entry.State.KeyGone() && entry.Redacted == nil || entry.Kind().privateRedaction() {
+		// a decision and a confirmation hold no captured text, and a replacement is read as the entry it stands for
 		return nil
 	}
-	if entry.State != RecordEntryLive || entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
+	body := entry.wordedBody()
+	if !entry.State.worded() || body == nil || entry.BodyInvalid || entry.BodyGeneric {
 		return errScrubHistoryUnreadable
 	}
-	_, _, err := (scrubHistory{inspect: inspect, preview: true}).projectHistoryFields(entry.Kind(), entry.Body)
+	_, _, err := (scrubHistory{inspect: inspect, preview: true}).projectHistoryFields(entry.Kind(), body)
 	return err
 }
 
@@ -271,6 +286,15 @@ func (self *RedactionList) reviewMatches(where *RedactWhere, matches []scrubCand
 		if entry == nil {
 			return false
 		}
+		if !entry.InHistory && (candidate.class == ScrubClassAlways || entry.State == RedactionStateRedact) {
+			entry.InHistory = true
+			self.historyRedacted = true
+			self.dirty = true
+		}
+		if entry.State == RedactionStateRedact && entry.HistoryMs == 0 {
+			entry.HistoryMs = now.UnixMilli()
+			self.dirty = true
+		}
 		if candidate.class == ScrubClassAlways && entry.State != RedactionStateRedact && !self.file.MandatoryHistory {
 			self.file.MandatoryHistory = true
 			self.historyRedacted = true
@@ -334,7 +358,7 @@ func (self *scrubRuleReview) teamPage(ctx context.Context, repo, member Id, auth
 			self.flags = nil
 			return
 		}
-		if !entry.State.KeyGone() {
+		if !entry.State.KeyGone() || entry.Redacted != nil {
 			if entry.Header == nil || entry.Header.Header == nil {
 				return
 			}

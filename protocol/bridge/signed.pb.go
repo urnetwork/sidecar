@@ -32,9 +32,13 @@ type SignedType int32
 
 const (
 	SignedType_SIGNED_TYPE_NONE SignedType = 0
-	// 0x10xx §9 in §6.11's order: purposes socket-registration and socket-ticket.
+	// 0x10xx §9 in §6.11's order: purposes socket-registration and socket-ticket. Then what the pairing route's
+	// stream hands on (§7.9's pair row, §9.9): a paired device's reach, purpose paired-reach, and its SSH key, purpose
+	// paired-ssh-key, each by its identity key and bound to the pairing number's digest (§5.6).
 	SignedType_SIGNED_SOCKET_REGISTRATION SignedType = 4097
 	SignedType_SIGNED_SOCKET_TICKET       SignedType = 4098
+	SignedType_SIGNED_PAIRED_REACH        SignedType = 4099
+	SignedType_SIGNED_PAIRED_SSH_KEY      SignedType = 4100
 	// 0x11xx §8 acl statements in §8.8's row order, GrantActivate first: purpose acl, but for AuditOptIn
 	// and AuditOptOut, which are purpose authority. RepoVersioning's type is reserved at M2: format-1
 	// code verifies it and folds its lock (D-PHASE-9). RepoPrefixRules' is too (QD-212; DESIGN-DETAILS
@@ -155,6 +159,8 @@ var (
 		0:    "SIGNED_TYPE_NONE",
 		4097: "SIGNED_SOCKET_REGISTRATION",
 		4098: "SIGNED_SOCKET_TICKET",
+		4099: "SIGNED_PAIRED_REACH",
+		4100: "SIGNED_PAIRED_SSH_KEY",
 		4353: "SIGNED_GRANT_ACTIVATE",
 		4354: "SIGNED_GRANT_REVOKE",
 		4355: "SIGNED_SUSPEND",
@@ -234,6 +240,8 @@ var (
 		"SIGNED_TYPE_NONE":           0,
 		"SIGNED_SOCKET_REGISTRATION": 4097,
 		"SIGNED_SOCKET_TICKET":       4098,
+		"SIGNED_PAIRED_REACH":        4099,
+		"SIGNED_PAIRED_SSH_KEY":      4100,
 		"SIGNED_GRANT_ACTIVATE":      4353,
 		"SIGNED_GRANT_REVOKE":        4354,
 		"SIGNED_SUSPEND":             4355,
@@ -550,12 +558,14 @@ const file_protocol_bridge_signed_proto_rawDesc = "" +
 	"\tsignature\x18\x04 \x01(\fR\tsignature\x12\x19\n" +
 	"\bact_size\x18\x05 \x01(\rR\aactSize\x12\x1b\n" +
 	"\tact_index\x18\x06 \x01(\rR\bactIndex\x12\x19\n" +
-	"\bact_path\x18\a \x03(\fR\aactPath*\x9f\x10\n" +
+	"\bact_path\x18\a \x03(\fR\aactPath*\xd5\x10\n" +
 	"\n" +
 	"SignedType\x12\x14\n" +
 	"\x10SIGNED_TYPE_NONE\x10\x00\x12\x1f\n" +
 	"\x1aSIGNED_SOCKET_REGISTRATION\x10\x81 \x12\x19\n" +
-	"\x14SIGNED_SOCKET_TICKET\x10\x82 \x12\x1a\n" +
+	"\x14SIGNED_SOCKET_TICKET\x10\x82 \x12\x18\n" +
+	"\x13SIGNED_PAIRED_REACH\x10\x83 \x12\x1a\n" +
+	"\x15SIGNED_PAIRED_SSH_KEY\x10\x84 \x12\x1a\n" +
 	"\x15SIGNED_GRANT_ACTIVATE\x10\x81\"\x12\x18\n" +
 	"\x13SIGNED_GRANT_REVOKE\x10\x82\"\x12\x13\n" +
 	"\x0eSIGNED_SUSPEND\x10\x83\"\x12\x15\n" +

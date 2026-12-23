@@ -94,7 +94,11 @@ type urListenersArgs struct {
 	Forwards func() []*sidecar.DaemonBridgeForwardStatus
 	// the address claim, nil where none may be made
 	Claimer urListenersClaimer
-	Log     sidecar.Logger
+	// an enclave's agents' container, and whether the enclave runs an SSH server (sidecar.ListenersDaemonHostArgs); nil
+	// and false on every other host
+	Container sidecar.ListenersContainer
+	SshServer bool
+	Log       sidecar.Logger
 }
 
 // Binds a network's listeners beside its bridge (the file's comment) and answers the unbind, which the network's close
@@ -120,6 +124,8 @@ func startUrListeners(args *urListenersArgs) func() {
 		Forwards:           args.Forwards,
 		Overlay:            args.Viewing,
 		Discovery:          args.Discovery,
+		Container:          args.Container,
+		SshServer:          args.SshServer,
 	}
 	if args.Discovery != nil {
 		discovery := args.Discovery

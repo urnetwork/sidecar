@@ -678,7 +678,7 @@ func TestUpdateDownloadsStopAtTheirCaps(t *testing.T) {
 		world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
 		world.urio.sendWithoutEnd(testCase.path)
 		code, _, stderr := world.update(nil, "--check")
-		if code != urExitFailed || !strings.Contains(stderr, testCase.want) {
+		if code != urExitFailed || !strings.Contains(stderr, testCase.want) || strings.Count(stderr, "refused: ") != 1 {
 			t.Errorf("%s without end: %d %q", testCase.path, code, stderr)
 		}
 	}
@@ -784,8 +784,8 @@ func TestUpdateSelfTestChecksThePins(t *testing.T) {
 	}
 }
 
-// The process names that read as a harness, update.caller's closed answer for a caller the daemon cannot name, and no
-// answer from a daemon whose run store is shut, which leaves it to the names (UPD-8).
+// The process names that read as a harness, with a daemon's answer and without, update.caller's closed answer for a caller
+// the daemon cannot name, and no answer from a daemon whose run store is shut, which leaves it to the names (UPD-8).
 func TestUpdateCallerRule(t *testing.T) {
 	settings := defaultUrUpdateSettings()
 	ancestry := func(names ...string) []*sidecar.ProcessInfo {
@@ -807,6 +807,22 @@ func TestUpdateCallerRule(t *testing.T) {
 	} {
 		if under := urUpdateHarnessNamed(ancestry(testCase.names...), settings.HarnessProcessNames); under != testCase.under {
 			t.Errorf("%v: under a harness %v", testCase.names, under)
+		}
+	}
+	// a daemon that knows of no run says nothing for a harness ur is not set up in, or on another instance (UPD-10)
+	for _, testCase := range []struct {
+		names    []string
+		answered bool
+		under    bool
+	}{
+		{[]string{"ur", "bash", "claude", "zsh"}, true, true},
+		{[]string{"ur", "sh", "codex-aarch64-apple-darwin"}, true, true},
+		{[]string{"ur", "bash", "node", "sshd"}, true, false},
+		{[]string{"ur", "bash", "node", "sshd"}, false, true},
+		{[]string{"ur", "zsh", "Terminal", "launchd"}, true, false},
+	} {
+		if under := urUpdateHarnessNamed(ancestry(testCase.names...), urUpdateHarnessNames(settings, testCase.answered)); under != testCase.under {
+			t.Errorf("%v, with a daemon's answer %t: under a harness %t", testCase.names, testCase.answered, under)
 		}
 	}
 	methods := urUpdateCallerMethods(&urDaemonNetwork{})

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // RECORD in the Community write queue (§11.11, D-RECORD-16). One admitted item is one writer batch. The sealed
 // plan owns its entries, slots, body files and sequence numbers. The shared queue owns dispatch order, the exact

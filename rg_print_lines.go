@@ -122,7 +122,7 @@ type rgPrintLineOutput struct {
 // the context still owed by the last selection.
 func (self *rgPrintLineOutput) run() (rgPrintLineCounts, error) {
 	var unselectedLine func(rgPatternLine) bool
-	if 0 < self.args.AfterContextLineCount || self.compiled.multiline && self.args.OnlyMatching {
+	if self.args.Passthru || 0 < self.args.AfterContextLineCount || self.compiled.multiline && self.args.OnlyMatching {
 		unselectedLine = self.unselectedLine
 	}
 	limited, err := self.compiled.scanWithProgress(self.ctx, self.text, self.hit, unselectedLine)
@@ -263,6 +263,13 @@ func (self *rgPrintLineOutput) gap(upto int, nextNumber uint64) bool {
 func (self *rgPrintLineOutput) unselectedLine(line rgPatternLine) bool {
 	if !self.flushMultilineSelection() {
 		return false
+	}
+	if self.args.Passthru {
+		if !self.contextLine(line, false) {
+			return false
+		}
+		self.lastLine = line
+		return true
 	}
 	return self.afterContextLeft == 0 || self.afterContextLine(line, false)
 }

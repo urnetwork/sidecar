@@ -345,7 +345,7 @@ func NewDnsQuotaError(refusal *QuotaRefusal) *DnsApiError {
 	return &DnsApiError{
 		Status:     status,
 		Code:       DnsApiCodeQuota,
-		Message:    fmt.Sprintf("limit %s reached", refusal.LimitKey),
+		Message:    LimitSentence(refusal),
 		Refusal:    &copied,
 		RetryAfter: time.Duration(refusal.RetryAfterMs) * time.Millisecond,
 	}
@@ -361,7 +361,7 @@ func ParseDnsApiError(status int, body []byte, retryAfter time.Duration) *DnsApi
 		if json.Unmarshal(body, refusal) == nil && refusal.LimitKey != "" {
 			apiError.Code = DnsApiCodeQuota
 			apiError.Refusal = refusal
-			apiError.Message = fmt.Sprintf("limit %s reached", refusal.LimitKey)
+			apiError.Message = LimitSentence(refusal)
 			if apiError.RetryAfter <= 0 && 0 < refusal.RetryAfterMs {
 				apiError.RetryAfter = time.Duration(refusal.RetryAfterMs) * time.Millisecond
 			}

@@ -315,7 +315,7 @@ func (self *attachedAction) approval() (*AgentTaintedSend, error) {
 	stored, err := NewCanonicalAction(&protocol.CanonicalAction{
 		Kind: uint32(SidecarActionTaintedSend), Version: canonicalActionVersionCompute,
 		Auto: SafetyAutoFields(SidecarActionTaintedSend, &SafetyAutoFacts{HarnessRun: true, Text: text}, nil),
-		DeviceAction: &protocol.DeviceActionFields{Tool: self.caller.tool(tool), Target: choice.offer.name(), Title: "Task for an attached session",
+		DeviceAction: &protocol.DeviceActionFields{Tool: self.caller.tool(tool), Target: choice.offer.name(), Title: approvalHarnessReviewTitle,
 			Lines: lines, Body: body, BodySha256: hash[:], TaintReasons: reasons},
 	})
 	if err != nil {

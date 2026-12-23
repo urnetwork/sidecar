@@ -16,22 +16,45 @@ import (
 // Runs wait, which ends by telling the agent what became of something its turn left behind: the agent is not at rest
 // until wait returns.
 func (self *harnessAgent) goWaking(wait func()) {
+	arrived := self.awaitWaking()
+	self.parkedWorkers.Go(func() {
+		defer arrived()
+		wait()
+	})
+}
+
+// goWaking for a caller that is no turn of the agent's, which may be closing: it reports false, and wait never runs,
+// once the agent is closed, since its close waits for these workers.
+func (self *harnessAgent) goWakingOpen(wait func()) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed {
+		return false
+	}
+	self.wakingCount += 1
+	self.parkedWorkers.Go(func() {
+		defer self.woken()
+		wait()
+	})
+	return true
+}
+
+// Counts something that will still wake the agent, until the function it answers is called.
+func (self *harnessAgent) awaitWaking() func() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.wakingCount += 1
+	return self.woken
+}
+
+// Something the agent waited for told it, or never will.
+func (self *harnessAgent) woken() {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.wakingCount += 1
+		self.wakingCount -= 1
 	}()
-	self.parkedWorkers.Go(func() {
-		defer func() {
-			func() {
-				self.stateLock.Lock()
-				defer self.stateLock.Unlock()
-				self.wakingCount -= 1
-			}()
-			self.workEnded()
-		}()
-		wait()
-	})
+	self.workEnded()
 }
 
 // Calls ended each time some of the agent's work, or of an agent's launched under it, has ended. ended must not wait

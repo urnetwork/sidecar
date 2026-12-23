@@ -13,8 +13,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -237,21 +240,7 @@ func TestUrDaemonFollowsVerifiedForwardApproval(t *testing.T) {
 	network.SaveAclPolicy([]byte(`{"requests":[{"src":["autogroup:member"],"dst":["autogroup:self"],"allow":["dial"]}]}`), nil)
 	world.standing(running, network)
 	now := network.Clock().Now()
-	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("forward config group"), &sidecar.GkmGenerationArgs{
-		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: now, HoldersSha256: make([]byte, sha256.Size),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
-	header := network.Header()
-	addressKind := bridge.SignedType_SIGNED_BRIDGE_ADDRESS
-	sealed, err := sidecar.SealConfigBody(key, sidecar.NewConfigSealContext(addressKind, header), &bridge.BridgeAddressBody{Ipv4: 0x6450010e}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	network.MustLand(network.Sign(target, addressKind, &bridge.BridgeAddress{Header: header, SidecarId: target.SidecarId.Bytes(), SealedBody: sealed}))
-	world.standing(running, network)
+	world.saveSealedAddress(running, network, target, 0x6450010e)
 	control, err := newUrDaemonBridges(world.bridges, func(*sidecar.DaemonLocalListenArgs) (*sidecar.DaemonLocalListener, error) {
 		t.Fatal("a pending forward attempted to bind a listener")
 		return nil, nil
@@ -348,6 +337,7 @@ func TestUrDaemonGateAsksTheHarnessPrompts(t *testing.T) {
 	world.saveBlock(network, 80)
 	network.SaveAclPolicy([]byte(`{"requests":[{"src":["autogroup:member"],"dst":["autogroup:member"],"allow":["dial"],"approver":["autogroup:self"]}]}`), nil)
 	world.standing(running, network)
+	world.saveSealedAddress(running, network, network.Owner(), 0x6450010e)
 	settings := sidecar.DefaultSidecarSettings()
 	bridges := newUrBridgeDaemon(world.ctx, &urBridgeDaemonArgs{
 		Instance: "test",
@@ -357,7 +347,8 @@ func TestUrDaemonGateAsksTheHarnessPrompts(t *testing.T) {
 			StateDirectory: t.TempDir(),
 			Settings:       settings,
 			Log:            sidecar.NewNoopLogger(),
-			Harness:        mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock),
+			// on the network's clock, as ur daemon gives its store and its Sidecars one
+			Harness: mcp.NewHarnessEvidenceStore(settings.Ingest, network.Clock()),
 		}),
 	})
 	defer bridges.close()
@@ -384,7 +375,18 @@ func TestUrDaemonGateAsksTheHarnessPrompts(t *testing.T) {
 	}
 	asked := 0
 	if err := spool.Drain(world.ctx, func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error {
-		if bytes.Contains(record.Bytes, confirmed[:]) {
+		// a draft waits as its prefix and then JSON, whose body is the entry's
+		_, encoded, found := bytes.Cut(record.Bytes, []byte("{"))
+		if !found {
+			return nil
+		}
+		var draft struct {
+			Body []byte `json:"body"`
+		}
+		if err := json.Unmarshal(append([]byte("{"), encoded...), &draft); err != nil {
+			return err
+		}
+		if bytes.Contains(draft.Body, confirmed[:]) {
 			asked++
 		}
 		return nil
@@ -423,6 +425,27 @@ func (self *testUrFollowWorld) saveBlock(network *sidecartest.AdmissionNet, seco
 	network.SaveHeadIfAny(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
 		return head.WithFile(sidecar.ConfigHeadBridgeBlockPath, signed)
 	})
+}
+
+// Lands target's own bridge address, sealed to a first config key that running holds, so a request to dial the target
+// finds where it is without gkm.
+func (self *testUrFollowWorld) saveSealedAddress(running *sidecar.Sidecar, network *sidecartest.AdmissionNet, target *sidecartest.AdmissionDevice, ipv4 uint32) {
+	self.t.Helper()
+	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("forward config group"), &sidecar.GkmGenerationArgs{
+		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: network.Clock().Now(), HoldersSha256: make([]byte, sha256.Size),
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
+	header := network.Header()
+	kind := bridge.SignedType_SIGNED_BRIDGE_ADDRESS
+	sealed, err := sidecar.SealConfigBody(key, sidecar.NewConfigSealContext(kind, header), &bridge.BridgeAddressBody{Ipv4: ipv4}, nil)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	network.MustLand(network.Sign(target, kind, &bridge.BridgeAddress{Header: header, SidecarId: target.SidecarId.Bytes(), SealedBody: sealed}))
+	self.standing(running, network)
 }
 
 // Waits until built's device role enforces a verified state.
@@ -552,8 +575,15 @@ func TestTunBringsUpABridgeOverEachNetworksFollower(t *testing.T) {
 	if status := world.bridges.tunStatus(); status == nil || status.NetworkId != first {
 		t.Fatalf("the tun is %+v", status)
 	}
+	target := &urDaemonNetwork{bridges: world.bridges}
+	if !target.carriesOverBridge() {
+		t.Error("ur tun is up and does not keep the daemon busy")
+	}
 	if code := cli.main(world.ctx, []string{"ur", "tun", "down"}); code != urExitOk {
 		t.Fatalf("ur tun down exited %d: %s", code, stderr.String())
+	}
+	if target.carriesOverBridge() {
+		t.Error("ur tun is down and still keeps the daemon busy")
 	}
 	for i, running := range sidecars {
 		if running.ConfigFollower().Client() == nil || !running.Admitted() {
@@ -587,12 +617,92 @@ func TestDaemonBuildsAFollowedNetworksBridgeWithoutTun(t *testing.T) {
 	if opened != 0 || world.bridges.tunStatus() != nil {
 		t.Errorf("a tun opened for a bridge nobody asked ur tun for: %d", opened)
 	}
+	// such a bridge carries nothing, so the daemon idles out and its keychain locks as ever (§5.8, §5.9)
+	if running.Busy() || (&urDaemonNetwork{bridges: world.bridges}).carriesOverBridge() {
+		t.Error("a bridge nobody asked for keeps the daemon busy")
+	}
 	if held := world.heldBridges(); len(held) != 1 || held[refused.NetworkId()] != nil {
 		t.Errorf("the daemon holds %d bridges, the refused network's among them: %t", len(held), held[refused.NetworkId()] != nil)
 	}
 	again, err := world.bridges.bridgeNetwork(good.NetworkId(), running)
 	if err != nil || again != built {
 		t.Fatalf("ur tun ip's bridge: %v, the one built %t", err, again == built)
+	}
+}
+
+// The posture of a store a device holds is that store's alone, so a device that leaves its island's log for its network's
+// own store is not held to the island's chain. Hosted's is one, whichever genesis is served, and so is a log's that no
+// store names.
+func TestUrBridgePostureDirectoryIsOnePerStore(t *testing.T) {
+	networkId := sidecar.NewId()
+	island, network := sha256.Sum256([]byte("the island's genesis")), sha256.Sum256([]byte("the store's genesis"))
+	stores := []sidecar.StorageStoreRef{
+		{Mode: sidecar.StorageModeNetwork, GenesisSha256: network[:]}, {Mode: sidecar.StorageModeIsland, GenesisSha256: island[:]},
+	}
+	base := filepath.Join("state", "bridge", networkId.String())
+	for _, each := range []struct {
+		name    string
+		genesis []byte
+		stores  []sidecar.StorageStoreRef
+		want    string
+	}{
+		{"the store it joined", network[:], stores, fmt.Sprintf("%s-network-%x", base, network[:8])},
+		{"the island it left", island[:], stores, fmt.Sprintf("%s-island-%x", base, island[:8])},
+		{"hosted", network[:], []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeHosted, GenesisSha256: network[:]}}, base},
+		{"another chain than any store's", island[:], stores[:1], base},
+		{"a store whose genesis is not read yet", network[:], []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeNetwork}}, base},
+		{"no log yet", nil, []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeNetwork}}, base},
+	} {
+		if got := urBridgePostureDirectory("state", networkId, each.genesis, each.stores...); got != each.want {
+			t.Errorf("%s: %s, not %s", each.name, got, each.want)
+		}
+	}
+}
+
+// A device that joins its network's own store follows it with another follower, the first one closed with its clients
+// (NET-1 on a NAS's store). The bridge built over the first is then retired with its component, its tun and its filer,
+// and the network's next one is built over the follower that stands now, the tun up again over it.
+func TestDaemonRebuildsABridgeWhoseFollowerWasReplaced(t *testing.T) {
+	world := newTestUrFollowWorldFollowing(t, 1)
+	network := world.networks[0]
+	networkId := network.NetworkId()
+	running := world.host(network, nil)
+	world.saveBlock(network, 80)
+	first := world.awaitFollowBuilt(network)
+	world.awaitEnforcing(first)
+	if _, err := world.bridges.tunUp(networkId, running, nil); err != nil {
+		t.Fatal(err)
+	}
+	previous := running.ConfigFollower()
+	args := urConfigFollowerArgs(running, func(follower *sidecar.SidecarConfigFollower) { world.bridges.follow(running, follower) }, sidecar.NewNoopLogger())
+	previous.Close()
+	start, err := args.PrepareStoreJoin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// between the two the network has no bridge to file or to route with, and says so
+	if _, err := world.bridges.bridgeNetwork(networkId, running); !errors.Is(err, errUrBridgeUnwired) || world.bridges.tunStatus() != nil {
+		t.Fatalf("a bridge without a follower: %v, its tun %+v", err, world.bridges.tunStatus())
+	}
+	func() {
+		world.system.stateLock.Lock()
+		defer world.system.stateLock.Unlock()
+		// the first device closed with its tun
+		world.system.iface = newTestTunInterface()
+	}()
+	if err := start(); err != nil {
+		t.Fatal(err)
+	}
+	second := world.awaitFollowBuilt(network)
+	if second == first || second.follower == previous || second.follower != running.ConfigFollower() {
+		t.Fatal("the bridge still follows the closed follower")
+	}
+	world.awaitEnforcing(second)
+	if status := world.bridges.tunStatus(); status == nil || status.NetworkId != networkId {
+		t.Fatalf("the tun over the new bridge is %+v", status)
+	}
+	if held, err := world.bridges.bridgeNetwork(networkId, running); err != nil || held != second {
+		t.Fatalf("the bridge held: %v, the new one %t", err, held == second)
 	}
 }
 
@@ -676,7 +786,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	service := &urDesktopTls{
 		running: running, follower: running.ConfigFollower(), stateDirectory: t.TempDir(), network: &urDaemonNetwork{},
 	}
-	if _, err := service.clientNames(world.ctx); err != nil {
+	if _, err := urTlsClientNames(world.ctx, running.ConfigFollower()); err != nil {
 		t.Fatalf("client names from the verified config head: %v", err)
 	}
 	var publish *sidecar.DaemonMethod
@@ -692,7 +802,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	if _, err := publish.Handler(world.ctx, call); !errors.Is(err, sidecar.ErrTlsComponentAbsent) {
 		t.Fatalf("publish before TLS installation: %v", err)
 	}
-	remove, err := service.install(world.ctx, sidecar.NewNoopLogger())
+	remove, err := service.install(world.ctx, running.ConfigFollower(), sidecar.NewNoopLogger())
 	if err != nil {
 		t.Fatal(err)
 	}

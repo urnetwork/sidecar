@@ -10,8 +10,10 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/synctest"
 )
@@ -72,6 +74,35 @@ func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
 		sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
 		if sidecar.firstUseMakesGenesis() == child {
 			t.Fatalf("child %t in a store another device holds", child)
+		}
+	}
+}
+
+// A full member page makes the Genesis of the island its browser holds and no other: not before it knows the store, not
+// at api, and not in a store another device holds. Before M13a, and on the HTTPS-only leg, a page makes none.
+func TestIslandFirstUseOfAFullMemberPage(t *testing.T) {
+	for _, page := range []bool{false, true} {
+		instance, _, _ := enrolledInstance(t)
+		thisId, indexerId := NewId(), NewId()
+		device := newTestStorageSidecar(t, instance, thisId)
+		follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: device, settings: DefaultSidecarConfigFollowerSettings(),
+			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapOwnIsland: page}}
+		if follower.firstUseBootstraps() {
+			t.Fatalf("page %t before any limits read", page)
+		}
+		for _, tier := range []string{"pro", "team"} {
+			device.setStorageLimits(&QuotaLimits{Tier: tier})
+			if follower.firstUseBootstraps() {
+				t.Fatalf("page %t makes the Genesis of a %s network at api", page, tier)
+			}
+		}
+		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if follower.firstUseBootstraps() != page {
+			t.Fatalf("page %t on the island its browser holds", page)
+		}
+		device.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
+		if follower.firstUseBootstraps() {
+			t.Fatalf("page %t in a store another device holds", page)
 		}
 	}
 }
@@ -300,4 +331,53 @@ func TestIslandRecoveryBindOfferIsCommunityOnly(t *testing.T) {
 	if offer, err := sidecar.IslandRecoveryBindOffer(); offer || err != nil {
 		t.Fatalf("bindings off: %t %v", offer, err)
 	}
+}
+
+// A device that starts again with its anchor kept reaches its log before its own store has opened: the follower waits
+// for the store and starts its client once it is served, where it had refused the log for its life.
+func TestConfigFollowerWaitsForItsOwnStoreToOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		instance, _, _ := enrolledInstance(t)
+		thisId := NewId()
+		device := newTestStorageSidecar(t, instance, thisId)
+		device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if err := device.TrustFirstUse(bytes.Repeat([]byte{7}, sha256.Size)); err != nil {
+			t.Fatal(err)
+		}
+		component := newTestStorageComponent(t, device, false)
+		device.leg = &sidecarConnectLeg{sidecar: device, components: []SidecarComponent{component}}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// a clock that never fires: the store's opening alone lets the follower go on
+		follower := &SidecarConfigFollower{ctx: ctx, sidecar: device, settings: DefaultSidecarConfigFollowerSettings(), clock: newTestConfigClock(),
+			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{}, state: NewMonitorValue(SidecarConfigFollowerWaiting)}
+		type start struct {
+			client *ConfigClient
+			err    error
+		}
+		started := make(chan start, 1)
+		go func() {
+			client, _, err := follower.startClientWithRetry(testNetworkId)
+			started <- start{client: client, err: err}
+		}()
+		synctest.Wait()
+		if status := follower.Status(); status.State != SidecarConfigFollowerCatchingUp || !strings.Contains(status.Reason, ErrStorageStoreUnreachable.Error()) {
+			t.Fatalf("before the store opened the follower is %+v", status)
+		}
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: device.log})
+		if component.Service() == nil {
+			t.Fatal("the store did not open")
+		}
+		synctest.Wait()
+		select {
+		case start := <-started:
+			if start.err != nil {
+				t.Fatalf("the client did not start once the store was open: %v", start.err)
+			}
+			start.client.Close()
+		default:
+			t.Fatalf("the follower still waits with its store open: %+v", follower.Status())
+		}
+	})
 }

@@ -97,7 +97,7 @@ func TestRedactorRecall(t *testing.T) {
 	for _, positive := range corpus.Positives {
 		covered[positive.Rule] = true
 	}
-	for _, id := range []string{"private-key", "jwt", "ur-authkey", "urn-api-key", "ur-oauth-secret", "high-entropy",
+	for _, id := range []string{"private-key", "jwt", "ur-authkey", "ur-invite", "urn-api-key", "ur-oauth-secret", "high-entropy",
 		"pii-email", "pii-phone"} {
 		if !covered[id] {
 			t.Errorf("the corpus holds no case of %s", id)

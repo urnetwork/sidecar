@@ -61,6 +61,10 @@ type LocalEvsDeps struct {
 	ShredGroup   func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error
 	DropVerifier DropVerifier
 	Log          sidecar.Logger
+	// The store's network, whose Owner's consented devices may export it (store_objects.go); the zero id lets none.
+	NetworkId sidecar.Id
+	// Takes the store's snapshot for the device exporting it (EvsEngineDeps.StoreHold); nil keeps none.
+	StoreHold func(ctx context.Context) (StoreSnapshotHold, error)
 }
 
 // The engine and the per-store services it owns.
@@ -102,7 +106,8 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 	if _, ok := receipts.issuing(clock.Now()); !ok {
 		return nil, errors.New("local evs could not create a receipt key")
 	}
-	self := &LocalEvs{gate: sidecar.NewAclGateCache(ctx, sidecar.NewAclGateDirectSource(host.Redis, host.Blobs, settings.Gate), clock, settings.Gate)}
+	gateSettings := sidecar.StorageAclGateSettings(settings.Gate)
+	self := &LocalEvs{gate: sidecar.NewAclGateCache(ctx, sidecar.NewAclGateDirectSource(host.Redis, host.Blobs, gateSettings), clock, gateSettings)}
 	fail := func(err error) (*LocalEvs, error) {
 		self.Close()
 		return nil, err
@@ -132,6 +137,10 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 		Log:       deps.Log,
 		Uploads:   &EvsUploadDeps{Keys: receipts, Quota: self.quota, Usage: self.usage, Settings: settings.Receipts},
 		GateViews: NewAclGateViews(self.gate),
+		StoreHold: deps.StoreHold,
+	}
+	if deps.NetworkId != (sidecar.Id{}) {
+		engineDeps.StoreReader = NewStoreReader(self.gate, deps.NetworkId, clock)
 	}
 	self.EvsEngine, err = NewEvsEngine(ctx, host, settings.Engine, engineDeps)
 	if err != nil {

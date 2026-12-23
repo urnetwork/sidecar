@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -235,8 +236,8 @@ func TestCursorAdapterReadsEvents(t *testing.T) {
 	}
 }
 
-// beforeMCPExecution asks for ur's outward tools from the binary's own catalog, with no daemon: every ur tool while no
-// catalog is set, and none of another server's.
+// beforeMCPExecution asks for ur's outward tools from the binary's own catalog, with no daemon and nothing set, and for
+// one the catalog does not name; it asks for no read of ur's and for none of another server's tools.
 func TestCursorAsksForOutwardTools(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
 	adapter, _ := HookAdapterFor("grok")
@@ -244,9 +245,22 @@ func TestCursorAsksForOutwardTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if answer := string(GrokHookAnswer(event)); answer != `{"permission":"ask"}` {
-		t.Errorf("with no catalog: %q", answer)
+	named := event.ToolName
+	asks := map[string]bool{"not_in_catalog": true, "evs_repos": false, "skill_read": false, "mail_send": false}
+	for _, tool := range McpOutwardToolNames() {
+		asks[tool] = true
 	}
+	for tool, asked := range asks {
+		want := ""
+		if asked {
+			want = `{"permission":"ask"}`
+		}
+		event.ToolName = tool
+		if answer := string(GrokHookAnswer(event)); answer != want {
+			t.Errorf("by the catalog built into this binary, %s: %q", tool, answer)
+		}
+	}
+	event.ToolName = named
 	defer hookToolTiers.Store(nil)
 	SetHookToolTiers(func(name string) (bool, bool) { return name == "mail_send", name == "mail_send" || name == "evs_read" })
 	if answer := string(GrokHookAnswer(event)); answer != `{"permission":"ask"}` {
@@ -850,6 +864,42 @@ func TestRunForPidFindsHarnessRun(t *testing.T) {
 	if runId, err := env.server.Binder().RunForPid(context.Background(), env.network, typed.Identity.Pid); err != nil || runId != nil {
 		t.Errorf("a typed command acts in %v: %v", runId, err)
 	}
+}
+
+// A control-mode caller's agent is the one its own harness's open relays name, never another harness's, and none where
+// they name two.
+func TestAgentForPidIsItsHarnessRelays(t *testing.T) {
+	env := newHookTestEnv(t)
+	claude, codex := env.harness(sidecartest.FakeHarnessClaudeCode), env.harness(sidecartest.FakeHarnessCodex)
+	open := func(harness *sidecartest.FakeHarness, label string) *gomcp.ServerSession {
+		relay := env.table.Spawn(harness.Process().Identity.Pid, "ur")
+		key := &gomcp.ServerSession{}
+		session := env.server.newSession(&sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp, Agent: label, PeerPid: int64(relay.Identity.Pid)})
+		env.server.stateLock.Lock()
+		defer env.server.stateLock.Unlock()
+		env.server.serverSessions[key] = session
+		return key
+	}
+	command, typed := claude.ShellChild("ur"), env.table.Spawn(env.terminal.Identity.Pid, "ur")
+	check := func(when string, want string, under bool) {
+		t.Helper()
+		if label, open := env.server.Binder().AgentForPid(command.Identity.Pid); label != want || open != under {
+			t.Errorf("%s: %q, %t, want %q, %t", when, label, open, want, under)
+		}
+		if label, open := env.server.Binder().AgentForPid(typed.Identity.Pid); label != "" || open {
+			t.Errorf("%s: a typed command is %q's, %t", when, label, open)
+		}
+	}
+	check("no relay", "", false)
+	open(codex, "codex-laptop")
+	check("another harness's relay", "", false)
+	open(claude, "")
+	check("a relay with no agent", "", true)
+	open(claude, "claude-laptop")
+	open(claude, "claude-laptop")
+	check("its relays", "claude-laptop", true)
+	open(claude, "reviewer")
+	check("relays of two agents", "", true)
 }
 
 // A harness started inside another's shell: its session's lapse before its hooks bind stays its own, and its

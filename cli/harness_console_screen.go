@@ -14,11 +14,13 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	fileCommand    string
-	settings       urHarnessConsoleSettings
-	view           *urHarnessView
-	input          urHarnessConsoleInputView
-	transcript     *urHarnessConsoleTranscript
+	fileCommand string
+	settings    urHarnessConsoleSettings
+	view        *urHarnessView
+	input       urHarnessConsoleInputView
+	transcript  *urHarnessConsoleTranscript
+	// A renderer of the run's events into the transcript that has shown none yet.
+	newRenderer    func() *sidecar.HarnessTerminalRenderer
 	scrollback     urHarnessConsoleScrollback
 	direction      int
 	pending        string
@@ -32,9 +34,16 @@ type urHarnessLiveScreen struct {
 	templates      *urTemplateConsole
 	skills         *urSkillConsole
 	templateClosed bool
+	// Whether the approval over the screen stands for a request that is not read yet (approvalWaits).
+	approvalUnread bool
 	// The providers' questions as last read, and whether the person is looking at what Stop using would move.
 	overruns        *sidecar.ComputeOverrunsView
 	overrunStopping bool
+	// The private inputs that wait as last read, how each answer ended, and the attached screen's life, which a call for
+	// one lasts no longer than (harness_console_human.go).
+	humans        *sidecar.DaemonHumanPending
+	humanOutcomes chan string
+	humanCtx      context.Context
 	// The prompt's own lines under an /open, which the person comes back to.
 	fileDraft string
 }
@@ -68,6 +77,13 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 		input.frame.needsYouCount += len(urHarnessOverrunsOpen(self.overruns))
 		if waiting == "" {
 			waiting = question
+		}
+	}
+	// a private input can wait for hours, so it comes last here, and its row stands under whatever else waits
+	if subject := self.humanSubject(); subject != "" {
+		input.frame.needsYouCount += len(self.humansWaiting()) + self.humans.MoreCount
+		if waiting == "" {
+			waiting = subject
 		}
 	}
 	input.frame.running = view.running

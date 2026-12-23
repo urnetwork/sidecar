@@ -384,6 +384,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 	self.agents[agent.id][entry.view.Id] = entry
 	view := entry.view
 	self.stateLock.Unlock()
+	agent.parkWork(1)
 	self.emit(agent.id, newHarnessParkedEvent(HarnessEventCallParked, &view))
 	if view.Later {
 		entry.timer = agent.watchLater(func() { self.withdrawLater(entry) })
@@ -416,7 +417,7 @@ func harnessParkedWaitingOn(harness *Harness, approvalId Id, toolName string) st
 // Watches entry's approval until it is decided or expires, remaking the call once it is approved, and tells the agent.
 func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	ctx := context.WithValue(entry.agent.workContext(entry.pending), harnessParkedDeadlineKey{}, true)
-	defer entry.agent.run.schedule.leave(nil)
+	defer func() { entry.agent.run.schedule.leave(self.unsettledEnd(entry)) }()
 	defer entry.cancel()
 	defer entry.timer.close()
 	defer self.forget(entry)
@@ -811,6 +812,7 @@ func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 		delete(self.agents, entry.agent.id)
 	}
 	self.stateLock.Unlock()
+	entry.agent.parkWork(-1)
 	self.closeThread(threadId, &view)
 }
 
@@ -864,10 +866,11 @@ func renderHarnessParked(event *HarnessEvent) ([]string, error) {
 }
 
 // A late approval or answer uses the same wake as jobs and children.
-// The idle transition claims a queued result exactly once. decisions are what text says was decided for the person.
-func (self *harnessAgent) deliverLater(ctx context.Context, text string, decisions ...HarnessQuestionDecision) error {
+// The idle transition claims a queued result exactly once. person is whether text is the person's own answer, and
+// decisions are what it says was decided for them.
+func (self *harnessAgent) deliverLater(ctx context.Context, text string, person bool, decisions ...HarnessQuestionDecision) error {
 	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
-	return self.deliverWake(ctx, &harnessQueued{origin: origin, text: text, wake: true, decisions: decisions})
+	return self.deliverWake(ctx, &harnessQueued{origin: origin, text: text, wake: true, person: person, decisions: decisions})
 }
 
 // A confirmation belongs to exactly one call, for the request the broker showed.

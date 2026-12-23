@@ -68,3 +68,13 @@ EnclaveReadyReport.harness_serving: {number: 3, type: bool, row: compute-4, sees
 EnclaveReadyReport.cards_taken_over: {number: 4, type: bool, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}
 EnclaveReadyReport.mail_receiver_up: {number: 5, type: bool, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}
 EnclaveReadyReport.search_up: {number: 6, type: bool, row: compute-4, sees: "start authority and role-specific readiness checks in memory during validation only"}
+
+# The catalog's enclave section (DESIGN-COMPUTE §6.3's "The enclave section"): the machines the broker offers and their
+# retail prices, public like the rest of the catalog and naming no user, network or device, under compute-7.
+EnclaveCatalogSection.shapes: {number: 1, type: repeated EnclaveCatalogShape, row: compute-7, sees: "the areas' sections"}
+EnclaveCatalogShape.provider: {number: 1, type: string, row: compute-7, sees: "the areas' sections"}
+EnclaveCatalogShape.shape_id: {number: 2, type: string, row: compute-7, sees: "the areas' sections"}
+EnclaveCatalogShape.cpu: {number: 3, type: string, row: compute-7, sees: "the areas' sections"}
+EnclaveCatalogShape.label: {number: 4, type: string, row: compute-7, sees: "the areas' sections"}
+EnclaveCatalogShape.hour_nano_usd: {number: 5, type: int64, row: compute-7, sees: "the areas' sections"}
+EnclaveCatalogShape.region_claim: {number: 6, type: string, row: compute-7, sees: "the areas' sections"}

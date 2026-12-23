@@ -277,6 +277,12 @@ func agentxDefinitionAllowance(program *Program, prepared *agentxPreparedMembers
 			return 0, 0, agentxRefusal("archive entry count")
 		}
 		memberCount += len(program.Template.Install)
+		if len(program.Template.Tools) != 0 {
+			if memberCount == settings.EntryMaxCount {
+				return 0, 0, agentxRefusal("archive entry count")
+			}
+			memberCount += 1
+		}
 	}
 	if prepared.schedule != nil {
 		if memberCount == settings.EntryMaxCount {
@@ -515,6 +521,18 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 			}
 			members = append(members, member)
 			metadata.Install[i].Content = ""
+		}
+		pins, err := metadata.toolManifest()
+		if err != nil {
+			return agentxRefusal("archive tool manifest")
+		}
+		if pins != nil {
+			member, err := writer.member("install/"+templateToolManifest, bytes.NewReader(pins), int64(len(pins)))
+			if err != nil {
+				return err
+			}
+			members = append(members, member)
+			metadata.Tools = nil
 		}
 		manifest.Template, err = programCanonicalJson(metadata)
 		if err != nil {

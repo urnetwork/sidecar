@@ -23,6 +23,8 @@ type EnclaveBroker struct {
 	records   enclaveDirectory
 	authority EnclaveBrokerAuthority
 	relay     enclaveRelay
+	// The networks' own MCP enclaves (enclave_mcp_install.go). Nil keeps none.
+	mcp *McpEnclaveBroker
 }
 
 // Each call must obtain fresh independent proof for this operation from
@@ -60,6 +62,9 @@ type EnclaveBrokerOffer struct {
 	Egress               sidecar.EnclaveEgressMode
 	Kept                 bool
 	CommunitySpend       sidecar.SpendState
+	// What the incarnation's charges name (enclave_charge_terms.go). Nil
+	// where the installation's Attribution keeps them itself.
+	Charge *EnclaveChargeTerms
 }
 
 // Read current records, including the latest incarnation on effect
@@ -212,6 +217,7 @@ func enclaveHandle(req *ComputeRequest) {
 			req.RefuseCode(ComputeRefusalScope)
 			return
 		}
+		broker.seen(req, row)
 		req.Reply(&protocol.EnclaveView{State: row.State, Incarnation: row.Ref.Incarnation})
 		return
 	}
@@ -240,6 +246,17 @@ func enclaveHandle(req *ComputeRequest) {
 		broker.end(req, row)
 	default:
 		req.RefuseCode(ComputeRefusalInvalid)
+	}
+}
+
+// A room's read of its own state is how the broker hears that it still runs (§11.11). The room gets its answer whether or
+// not the time could be kept, since that answer is also how it learns of its stop.
+func (self *EnclaveBroker) seen(req *ComputeRequest, row *EnclaveRecord) {
+	if !self.rooms.seenDue(row) {
+		return
+	}
+	if err := self.rooms.Observe(req.Ctx, row.Ref); err != nil && req.Ctx.Err() == nil {
+		req.engine.log.Errorf("[compute] the time a running enclave was heard from was not kept: %v", err)
 	}
 }
 

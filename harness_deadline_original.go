@@ -18,10 +18,11 @@ import (
 )
 
 // Said to the agent as the Harness's own words, the honest way out beside the refusal.
-const harnessOriginalRepair = "The tests as they stood when this run started don't pass on this code. A test you change or add counts beside them, never instead. Fix the code. If time is short, cut scope or ask to move the deadline, never the checks."
+const harnessOriginalRepair = "The tests as they stood when this run started don't pass on this code. A test you change or add counts beside them, never instead, and they run the way the repository ran them then. Fix the code. If time is short, cut scope or ask to move the deadline, never the checks."
 
-// Put the original tests on the candidate's code, with none of the candidate's
-// own tests beside them: a changed copy could redefine what they call. The
+// Put the original tests and what their runner reads on the candidate's code,
+// with none of the candidate's own beside them: a changed copy could redefine
+// what they call, and a changed Makefile could run none of them. The
 // plain files need no repository, and the packages a checkout installs without
 // tracking are linked rather than copied. The arguments are the original tree,
 // the candidate's and the new directory.
@@ -30,10 +31,10 @@ tmp=$(mktemp -d)
 mkdir -m 700 -- "$directory"
 trap 'rm -rf -- "$tmp" "$directory"' EXIT
 GIT_INDEX_FILE="$tmp/original" g read-tree "$original"
-GIT_INDEX_FILE="$tmp/original" g ls-files -s -z` + harnessCheckoutTests + ` > "$tmp/tests"
+GIT_INDEX_FILE="$tmp/original" g ls-files -s -z` + harnessCheckoutTests + harnessCheckoutRunner + ` > "$tmp/tests"
 export GIT_INDEX_FILE="$tmp/index"
 g read-tree "$candidate"
-g ls-files -z` + harnessCheckoutTests + ` > "$tmp/changed"
+g ls-files -z` + harnessCheckoutTests + harnessCheckoutRunner + ` > "$tmp/changed"
 g update-index -z --force-remove --stdin < "$tmp/changed"
 g update-index -z --index-info < "$tmp/tests"
 g checkout-index -a -f --prefix="$directory/"
@@ -77,7 +78,7 @@ func (self *harnessAgent) originalOutcome(ctx context.Context, tree string) harn
 	failed := harnessOutcome{status: "failed", detail: "The original tests could not be run. Restore them before delivery."}
 	changed, err := self.originalTestsChanged(ctx, tree)
 	if err == nil && !changed {
-		// an added file can change what the originals do and leave each as it was
+		// another file can change what the originals do and leave each as it was
 		changed, err = self.addedTestsSteer(ctx, self.delivery.checkout.original, tree)
 	}
 	if err != nil {
@@ -111,15 +112,16 @@ func (self *harnessAgent) originalOutcome(ctx context.Context, tree string) harn
 }
 
 // Look for a file added between two trees that runs before the tests and so can answer for them: pytest's conftest.py, a
-// test package's own code, and Go's TestMain or init.
+// test package's own code, and Go's TestMain or init. A change to what the runner reads can leave the tests out.
 const harnessAddedSteer = `from=%s to=%s status=0
 added() { [[ $status != 0 ]] || g diff --quiet --no-ext-diff --no-textconv --no-renames --diff-filter=A "$@" || status=$?; }
 added "$from" "$to" -- ':(glob,icase)**/conftest.py'
 added -G. "$from" "$to" -- ':(glob,icase)**/tests/**/__init__.py'
 added -G'^func[[:space:]]+(TestMain|init)[[:space:]]*\(' "$from" "$to" -- ':(glob,icase)**/*_test.go'
+[[ $status != 0 ]] || g diff --quiet --no-ext-diff --no-textconv --no-renames "$from" "$to" --` + harnessCheckoutRunner + ` || status=$?
 printf '%%s\n' "$status"`
 
-// Whether a file added in to can answer for the tests in from. Where from holds no test there is none to answer for, and
+// Whether a file added in to, or a change to what the runner reads, can answer for the tests in from. Where from holds no test there is none to answer for, and
 // a runner with none fails, which would refuse a run that writes a repository's first ones. Tests that can't be read are
 // an error and never none.
 func (self *harnessAgent) addedTestsSteer(ctx context.Context, from, to string) (bool, error) {

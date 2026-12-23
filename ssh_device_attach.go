@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Distinguish a permanently restricted channel even after its grant
@@ -65,6 +67,7 @@ func (self *Sidecar) sshAttachIdentity() (*sshDeviceIdentity, error) {
 		return nil, err
 	}
 	registry := NewSshKeyRegistry(authority.client)
+	registry.paired = self.PairedSshKeys
 	if owner, live := registry.Sidecar(signer.PublicKey()); !live || owner != identity.SidecarId || authority.client.NetworkId() != identity.NetworkId {
 		return nil, ErrSshDeviceKeyRefused
 	}
@@ -104,15 +107,25 @@ type sshDeviceGrant struct {
 	loginRule []byte
 }
 
-// The owner of a plain registered Ed25519 key. Certificates, even
-// certificates of a registered key, are outside the endpoint's protocol.
-func sshDeviceKeyMatches(state *ConfigState, key ssh.PublicKey, expected Id, at int64) bool {
+// The owner of a plain Ed25519 key, registered here or stated by a paired
+// device. Certificates, even certificates of a registered key, are outside
+// the endpoint's protocol.
+func (self *SshKeyRegistry) deviceKeyMatches(state *ConfigState, key ssh.PublicKey, expected Id, at int64) bool {
 	public, ok := sshPlainDeviceKey(key)
 	if !ok || expected == (Id{}) {
 		return false
 	}
-	owner, live := sshRegisteredOwner(state, public, at)
+	owner, live := self.owner(state, public, at)
 	return live && owner == expected
+}
+
+// Whether the grant joins this device to one it is paired with, whose runs
+// and records are in another store. Such a link carries a person's or an
+// agent's attach and management. No scheduler places work over it, as the
+// parent could not read the child's records.
+func (self *sshDeviceGrant) paired() bool {
+	state, _ := self.local.registry.current()
+	return state == nil || configRowPaired(state.SidecarRow(self.source.Id)) || configRowPaired(state.SidecarRow(self.target))
 }
 
 // Check the current config before dispatch and before returning data.
@@ -127,7 +140,7 @@ func (self *sshDeviceGrant) verify() error {
 	if state == nil || state.NetworkId() != self.local.network {
 		return fmt.Errorf("%w: no newest configuration to check it under", ErrSshDeviceKeyRefused)
 	}
-	if !sshDeviceKeyMatches(state, self.sourceKey, self.source.Id, at) || !sshDeviceKeyMatches(state, self.targetKey, self.target, at) {
+	if !registry.deviceKeyMatches(state, self.sourceKey, self.source.Id, at) || !registry.deviceKeyMatches(state, self.targetKey, self.target, at) {
 		return fmt.Errorf("%w: a device's key is not registered at %d", ErrSshDeviceKeyRefused, state.Pin().GetVersion())
 	}
 	acl, err := state.Acl()
@@ -168,7 +181,11 @@ func (self *sshDeviceIdentity) checkFollowed(ctx context.Context, check func() e
 	if self == nil || self.registry == nil || self.settings == nil {
 		return ErrSshDeviceKeyRefused
 	}
-	client := self.registry.client
+	return sshCheckFollowed(ctx, self.registry.client, self.settings, check)
+}
+
+// checkFollowed for a check that has no enrolled key of this device yet.
+func sshCheckFollowed(ctx context.Context, client *ConfigClient, settings *SshSettings, check func() error) error {
 	for {
 		before := sshKeyConfigState(client)
 		err := check()
@@ -176,30 +193,24 @@ func (self *sshDeviceIdentity) checkFollowed(ctx context.Context, check func() e
 			return err
 		}
 		// A change that arrived since the check is as good as one waited for.
-		followed := sshFollowConfig(ctx, client, self.settings)
+		followed := sshFollowConfig(ctx, client, settings)
 		if after := sshKeyConfigState(client); !followed && (after == nil || after == before) {
 			return err
 		}
 	}
 }
 
-// Wait until this device has followed the newest configuration it was told of.
-// The answer is false where there was none to wait for, or it never came.
-func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSettings) bool {
-	if client == nil || settings == nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(ctx, settings.ConfigWaitTimeout)
-	defer cancel()
-	return client.waitHinted(ctx)
-}
-
-// Verify a presented device host key against its live row. Include the
+// Verify a presented device host key against its live row, or a paired
+// device's against the key it stated for this device. Include the
 // selected device's id in a refusal so it cannot be mistaken for another.
 func (self *SshKeyRegistry) VerifyDeviceHostKey(deviceId Id, key ssh.PublicKey) error {
 	state, at := self.current()
-	if state == nil || !configRowMemberDevice(state.SidecarRow(deviceId)) ||
-		!sshDeviceKeyMatches(state, key, deviceId, at) || sshKeyConfigState(self.client) != state {
+	if state == nil {
+		return fmt.Errorf("%w: device %s", ErrSshDeviceKeyRefused, deviceId)
+	}
+	row := state.SidecarRow(deviceId)
+	if !configRowMemberDevice(row) && !configRowPaired(row) ||
+		!self.deviceKeyMatches(state, key, deviceId, at) || sshKeyConfigState(self.client) != state {
 		return fmt.Errorf("%w: device %s", ErrSshDeviceKeyRefused, deviceId)
 	}
 	return nil
@@ -240,6 +251,11 @@ type sshDeviceLink struct {
 	idle       time.Duration
 	read       atomic.Uint64
 	written    atomic.Uint64
+	// A person's texts to a paired device (harness_remote_paired_text.go): the caller's signature over one text's
+	// digest, nil at the host, and the place of the last text sent or taken.
+	signText func(exchange []byte) (*bridge.Signed, error)
+	textLock sync.Mutex
+	textSeq  uint64
 }
 
 // Keep the carried origin private from the consumer.

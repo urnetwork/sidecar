@@ -743,3 +743,35 @@ func TestIndexerStoreNamesAnEnclaveOnlyWithPersistentDisk(t *testing.T) {
 	}
 	net.everyVerifierAgrees()
 }
+
+// The device a store hands itself out to whole (§11.12's store row): an Owner's own consented device while it stands,
+// and no other member's, no paired or read_only one, and none that is suspended or revoked.
+func TestOwnersConsentedDeviceAlone(t *testing.T) {
+	net := newTestConfigNet(t)
+	expect := func(what string, device testConfigDevice, at time.Time, want bool) {
+		t.Helper()
+		if got := net.log.State().OwnersConsentedDevice(device.sidecarId, at); got != want {
+			t.Errorf("%s: %t", what, got)
+		}
+	}
+	now := time.UnixMilli(net.timeMs)
+	expect("the owner's device", net.owner, now, true)
+	expect("a device the log does not hold", net.device("nobody's", net.ownerMemberId), now, false)
+	_, member := net.consentedMember("member")
+	expect("a member's consented device", member, now, false)
+	expect("the owner's paired device", net.admitPaired("the owner's paired laptop"), now, false)
+	frame := net.device("the owner's picture frame", net.ownerMemberId)
+	net.admitDevice(net.owner, frame, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	expect("the owner's read_only device", frame, time.UnixMilli(net.log.State().TimeMs()), false)
+	phone := net.device("the owner's phone", net.ownerMemberId)
+	net.admitDevice(net.owner, phone, 0)
+	now = time.UnixMilli(net.log.State().TimeMs())
+	expect("the owner's other device", phone, now, true)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: phone.sidecarId.Bytes(), SuspendId: NewId().Bytes()})
+	expect("the same suspended", phone, now, false)
+	tablet := net.device("the owner's tablet", net.ownerMemberId)
+	net.admitDevice(net.owner, tablet, 0)
+	expect("the owner's tablet", tablet, time.UnixMilli(net.log.State().TimeMs()), true)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(tablet, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	expect("the same revoked", tablet, time.UnixMilli(net.log.State().TimeMs()), false)
+}

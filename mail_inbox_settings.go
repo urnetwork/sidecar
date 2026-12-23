@@ -29,6 +29,64 @@ type MailInboxSettings struct {
 	PreferenceFormat MailInboxPreferenceFormatSettings
 	// One-click unsubscribe's request (mail_unsubscribe.go). An all-zero value takes the defaults.
 	Unsubscribe MailUnsubscribeSettings
+	// The list of sends and their outcomes (mail_send_list.go). An all-zero value takes the defaults.
+	SendList MailSendListSettings
+	// A person's spam reports (mail_spam_report.go). An all-zero value takes the defaults.
+	SpamReport MailSpamReportSettings
+}
+
+// What ReportSpam is held to.
+type MailSpamReportSettings struct {
+	// The most bytes of headers one report sends URnetwork: 64 KiB, what POST /abuse/mail-report takes.
+	HeaderMaxByteCount int `settings:"zero"`
+	// The longest the report to URnetwork takes: 20 s, after which the person may report again.
+	RequestTimeout time.Duration `settings:"zero"`
+}
+
+// The one default.
+func DefaultMailSpamReportSettings() MailSpamReportSettings {
+	return MailSpamReportSettings{
+		HeaderMaxByteCount: 64 * 1024,
+		RequestTimeout:     20 * time.Second,
+	}
+}
+
+// The spam report settings in force: the defaults where none are set.
+func (self *MailInboxSettings) spamReportSettings() *MailSpamReportSettings {
+	settings := DefaultMailSpamReportSettings()
+	if self != nil && self.SpamReport != (MailSpamReportSettings{}) {
+		settings = self.SpamReport
+	}
+	return &settings
+}
+
+// What ListSends is held to.
+type MailSendListSettings struct {
+	// The most sends one page of the Sent folder's holds, each an or/ record read as it stands: 256.
+	PageEntryMaxCount int `settings:"zero"`
+	// The most open sends one answer holds, the newest kept: 256.
+	OpenEntryMaxCount int `settings:"zero"`
+	// The most entries of Sent, and of Trash, read to find the open sends' copies, newest first: 4,096, as
+	// SelectScanMaxCount bounds a selected list.
+	CopyScanMaxCount int `settings:"zero"`
+}
+
+// The one default.
+func DefaultMailSendListSettings() MailSendListSettings {
+	return MailSendListSettings{
+		PageEntryMaxCount: 256,
+		OpenEntryMaxCount: 256,
+		CopyScanMaxCount:  4096,
+	}
+}
+
+// The list of sends' settings in force: the defaults where none are set.
+func (self *MailInboxSettings) sendListSettings() *MailSendListSettings {
+	settings := DefaultMailSendListSettings()
+	if self != nil && self.SendList != (MailSendListSettings{}) {
+		settings = self.SendList
+	}
+	return &settings
 }
 
 // What one-click unsubscribe's request is held to (DESIGN.md §15.9's Mail tools item 1; 15.9.2's D-BW-8).
@@ -81,6 +139,8 @@ func DefaultMailInboxSettings() *MailInboxSettings {
 			DisplayNameMaxByteCount: 256,
 		},
 		Unsubscribe: DefaultMailUnsubscribeSettings(),
+		SendList:    DefaultMailSendListSettings(),
+		SpamReport:  DefaultMailSpamReportSettings(),
 	}
 }
 
@@ -92,5 +152,8 @@ func (self *MailInboxSettings) valid() bool {
 			0 < self.PreferenceFormat.FileMaxByteCount && 0 < self.PreferenceFormat.EntryMaxCount &&
 				0 < self.PreferenceFormat.DisplayNameMaxByteCount) &&
 		(self.Unsubscribe == (MailUnsubscribeSettings{}) ||
-			0 < self.Unsubscribe.ResponseMaxByteCount && 0 < self.Unsubscribe.Timeout && 0 < self.Unsubscribe.EffectEntryMaxCount)
+			0 < self.Unsubscribe.ResponseMaxByteCount && 0 < self.Unsubscribe.Timeout && 0 < self.Unsubscribe.EffectEntryMaxCount) &&
+		(self.SendList == (MailSendListSettings{}) ||
+			0 < self.SendList.PageEntryMaxCount && 0 < self.SendList.OpenEntryMaxCount && 0 < self.SendList.CopyScanMaxCount) &&
+		(self.SpamReport == (MailSpamReportSettings{}) || 0 < self.SpamReport.HeaderMaxByteCount && 0 < self.SpamReport.RequestTimeout)
 }

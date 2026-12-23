@@ -93,6 +93,9 @@ func TestAWriterFoldsForTheMailIndexersOnce(t *testing.T) {
 			t.Fatalf("%s: a rule names tag:%s before any mail repo stands", c.name, c.tag)
 		}
 		foldedThrough := before.Base().GetFoldedThrough()
+		if pin, err := writer.FoldForMailIndexers(world.ctx); pin != nil || err != nil {
+			t.Errorf("%s: a base folded for mail indexers before any mail repo stands: %v, %v", c.name, pin, err)
+		}
 		first := mailbox("first mailbox")
 		after := save("two")
 		if c.fold && (after.Base().GetFoldedThrough() < first || !named(after)) {
@@ -105,6 +108,71 @@ func TestAWriterFoldsForTheMailIndexersOnce(t *testing.T) {
 		mailbox("second mailbox")
 		if later := save("three"); later.Base().GetFoldedThrough() != foldedThrough {
 			t.Errorf("%s: the save after it folded through %d, want %d kept", c.name, later.Base().GetFoldedThrough(), foldedThrough)
+		}
+	}
+}
+
+// Turning the network's mail on after the head named tag:mail publishes the base that names the indexers itself, with no
+// other head saved, once: a second call finds nothing that waits, and a network that names no tag:mail publishes none.
+func TestAWriterFoldsForTheMailIndexersAsMailIsTurnedOn(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		tag  string
+		fold bool
+	}{
+		{name: "a network with tag:mail", tag: "mail", fold: true},
+		{name: "a network without", tag: "build"},
+	} {
+		world := newTestWriterWorld(t)
+		restore := sidecar.RegisterConfigAclCompiler(func(head *sidecar.ConfigHead, rows *sidecar.ConfigCompileRows) (*protocol.AclRows, error) {
+			input, err := sidecar.NewAclCompileInput(head, rows)
+			if err != nil {
+				return nil, err
+			}
+			return sidecar.CompileAcl(input)
+		})
+		t.Cleanup(restore)
+		world.started()
+		client := world.client()
+		world.caughtUp(client)
+		writer := world.writer(world.owner, client, nil, 0, nil)
+		tagId := testWriterId("tag " + c.tag)
+		tags, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{{Name: c.tag, AtomId: tagId.Bytes()}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(time.Second)
+		if _, err := writer.SaveHead(world.ctx, func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+			return head.WithFile(sidecar.ConfigHeadTagsPath, tags)
+		}); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		created, err := world.api.AppendStatement(world.ctx, world.networkId, world.statement(world.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: world.header(), RepoId: testWriterId("mailcfg").Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILCFG,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.caughtUp(client)
+		world.clock.Advance(time.Second)
+
+		pin, err := writer.FoldForMailIndexers(world.ctx)
+		if err != nil || (pin != nil) != c.fold {
+			t.Fatalf("%s: turning mail on published %v: %v", c.name, pin, err)
+		}
+		state := world.caughtUp(client)
+		acl, err := state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		named := slices.ContainsFunc(acl.Rows().GetRules(), func(rule *protocol.AclRule) bool {
+			return slices.ContainsFunc(rule.GetSrcAtoms(), func(atom []byte) bool { return bytes.Equal(atom, tagId.Bytes()) })
+		})
+		if named != c.fold || c.fold && state.Base().GetFoldedThrough() < created.GetVersion() {
+			t.Errorf("%s: a base folding through %d of a mailcfg at %d names its indexers %t", c.name, state.Base().GetFoldedThrough(), created.GetVersion(), named)
+		}
+		if again, err := writer.FoldForMailIndexers(world.ctx); again != nil || err != nil {
+			t.Errorf("%s: a second call published %v: %v", c.name, again, err)
 		}
 	}
 }

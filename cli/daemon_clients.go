@@ -197,6 +197,10 @@ func urNetworkClientsOfStore(running *sidecar.Sidecar, joining bool) (*urNetwork
 	}
 	clients.removeComponent = remove
 	running.BindMemberSearch(clients.ctx, clients.evsClient)
+	if err := running.BindMirrors(clients.ctx, clients.evsClient); err != nil {
+		// everything but the mirrors runs on, and ur status says that it has none
+		clients.log.Warningf("[ur]network mirrors: %s", err)
+	}
 	urNetworkClientsBySidecar[running] = clients
 	return clients, nil
 }

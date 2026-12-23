@@ -43,12 +43,13 @@ func (self *rgPrintJsonStats) add(file rgPrintJsonStats) {
 
 // Prints one file's lines as the matcher settles them.
 type rgPrintJsonFile struct {
-	ctx      context.Context
-	compiled *rgCompiledPatterns
+	rgLineMatches
 	// The file's name as the search shows it.
 	path string
 	// Line numbers stand beside each line unless -N asked for none.
 	lineNumbers bool
+	// The text has NUL and LF in each other's place, for --null-data.
+	nullData bool
 	// The caller's live check over text about to be shown.
 	redact func(text []byte) ([]byte, error)
 	// Takes one whole object with its newline, and the file's text in it.
@@ -62,9 +63,6 @@ type rgPrintJsonFile struct {
 	stats   rgPrintJsonStats
 	// The decoded bytes the search passed, which the caller sets before finish.
 	searchedByteCount int
-	machine           *rgPatternMachine
-	// The matcher failed while a line's matches were read, which ends the search.
-	err error
 	// The objects of one record, reused by the next.
 	line []byte
 }
@@ -75,7 +73,7 @@ func newRgPrintJsonFile(
 	redact func([]byte) ([]byte, error), emit func([]byte, []byte) rgPrintLineDecision,
 ) *rgPrintJsonFile {
 	return &rgPrintJsonFile{
-		ctx: ctx, compiled: compiled, path: path, lineNumbers: args.LineNumber, redact: redact, emit: emit, started: time.Now(),
+		rgLineMatches: rgLineMatches{ctx: ctx, compiled: compiled}, path: path, lineNumbers: args.LineNumber, nullData: args.NullData, redact: redact, emit: emit, started: time.Now(),
 	}
 }
 
@@ -88,56 +86,55 @@ func (self *rgPrintJsonFile) record(record rgPrintLineRecord) rgPrintLineDecisio
 		return rgPrintLineAccept
 	case rgPrintLineContext:
 		if !self.compiled.invertMatch {
-			return self.print("context", text, record.LineNumber, record.Text.Start, nil)
+			return self.print("context", text, record.LineNumber, record.Text.Start, nil, 0)
 		}
 	}
 	searched := text
 	if !self.compiled.multiline {
 		searched = bytes.TrimSuffix(text, []byte{'\n'})
+		if self.compiled.crlf && len(searched) < len(text) {
+			searched = bytes.TrimSuffix(searched, []byte{'\r'})
+		}
 	}
 	kind := "match"
 	if record.Kind == rgPrintLineContext {
 		// -v prints as context the lines the pattern matches, and names where
 		kind = "context"
 	}
-	return self.print(kind, text, record.LineNumber, record.Text.Start, self.matches(searched, rgPatternSpan{End: len(text)}))
+	return self.print(kind, text, record.LineNumber, record.Text.Start, searched, 0)
 }
+
+// Yes: --json goes on past a NUL in a file named on the command line.
+func (self *rgPrintJsonFile) printsPastNul() bool { return true }
 
 // Prints a multiline match with every line it touches as one object.
 func (self *rgPrintJsonFile) group(text []byte, group rgPatternLine) rgPrintLineDecision {
 	// as far as ripgrep reads past a match to find it again
 	const lookAhead = 128
 	end := group.text.End + min(lookAhead, len(text)-group.text.End)
-	return self.print("match", text[group.text.Start:group.text.End], group.number, group.text.Start, self.matches(text[:end], group.text))
+	return self.print("match", text[group.text.Start:group.text.End], group.number, group.text.Start, text[:end], group.text.Start)
 }
 
-// The matches that begin inside span, by their places in it.
-func (self *rgPrintJsonFile) matches(text []byte, span rgPatternSpan) []rgPatternSpan {
-	if self.machine == nil {
-		self.machine = newRgPatternMachine(self.compiled.program)
-	}
-	found := []rgPatternSpan{}
-	matches := rgPatternMatches{machine: self.machine, text: text, next: span.Start, prevEnd: -1}
-	for {
-		match, ok, err := matches.take(self.ctx)
-		if err != nil {
-			self.err = err
-			return nil
+// Writes one line's object, after the file's begin where it is the first. The matches are those in searched from start,
+// where text begins; nil searched has none.
+func (self *rgPrintJsonFile) print(kind string, text []byte, number uint64, offset int, searched []byte, start int) rgPrintLineDecision {
+	var matches []rgPatternSpan
+	var replacements [][]byte
+	if searched != nil {
+		matches = self.of(searched, rgPatternSpan{Start: start, End: start + len(text)})
+		if self.err == nil && self.compiled.replacement != nil {
+			_, replacements, self.err = self.replacements(searched, start, matches)
 		}
-		if !ok || span.End <= match.Start {
-			return found
-		}
-		found = append(found, rgPatternSpan{Start: match.Start - span.Start, End: min(match.End, span.End) - span.Start})
 	}
-}
-
-// Writes one line's object, after the file's begin where it is the first.
-func (self *rgPrintJsonFile) print(kind string, text []byte, number uint64, offset int, matches []rgPatternSpan) rgPrintLineDecision {
 	if self.err != nil {
 		return rgPrintLineReject
 	}
+	lineCount := rgPhysicalLineCount(text)
+	if self.nullData {
+		text = rgSwapLineEnds(text)
+	}
 	shown, shownMatches := text, matches
-	if !utf8.Valid(text) {
+	if replacements != nil || !utf8.Valid(text) {
 		// base64 would hide the line's words from the check of the whole output, so it sees them first
 		clean, err := self.redact(text)
 		if err != nil {
@@ -175,6 +172,14 @@ func (self *rgPrintJsonFile) print(kind string, text []byte, number uint64, offs
 		}
 		line = append(line, `{"match":`...)
 		line = rgPrintJsonData(line, shown[match.Start:match.End])
+		if replacements != nil {
+			line = append(line, `,"replacement":`...)
+			replacement := replacements[index]
+			if self.nullData {
+				replacement = rgSwapLineEnds(replacement)
+			}
+			line = rgPrintJsonData(line, replacement)
+		}
 		line = append(line, `,"start":`...)
 		line = strconv.AppendInt(line, int64(match.Start), 10)
 		line = append(line, `,"end":`...)
@@ -192,10 +197,7 @@ func (self *rgPrintJsonFile) print(kind string, text []byte, number uint64, offs
 	self.began = true
 	self.stats.printedByteCount += uint64(len(line))
 	if kind == "match" {
-		self.stats.matchedLineCount += uint64(bytes.Count(text, []byte{'\n'}))
-		if len(text) != 0 && text[len(text)-1] != '\n' {
-			self.stats.matchedLineCount += 1
-		}
+		self.stats.matchedLineCount += lineCount
 		self.stats.matchCount += uint64(len(matches))
 	}
 	return decision

@@ -1,0 +1,354 @@
+//go:build !ios_extension && !sidecar_http
+
+// An evaluation's place in the run of a template (DESIGN-COMPUTE §41.8, §41.19): the opened run's checkout answers the
+// commits, the suites, the rooms and the reports' branch, and the scheduler's checked launch puts them to work. A proof
+// of the run's approval, its runner and its enrollment holds for the calls of the next ten seconds, since nothing that
+// they do leaves the enclave. What it keeps is proved again, as each check of any template is.
+package sidecar
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"maps"
+	"math"
+	"slices"
+	"time"
+)
+
+var (
+	_ templateEvalRooms            = (*programTemplateNativeRun)(nil)
+	_ templateEvalRooms            = (*programTemplateRun)(nil)
+	_ templateEvalAgents           = (*programTemplateEvalAgents)(nil)
+	_ programTemplateDraftProvider = (*programTemplateNative)(nil)
+)
+
+// What the evaluation read last of the repository's history.
+type programTemplateEvalTree struct {
+	at    string
+	modes *programTemplateTree
+	texts map[string]string
+}
+
+// Reads a commit of the default branch once for the calls that follow each other on it.
+func (self *programTemplateNativeRun) evalAt(ctx context.Context, commit string) error {
+	if self.closed || self.sandbox == nil || commit == "" {
+		return ErrProgramStandingNotCovered
+	}
+	if self.evals.at == commit {
+		return ctx.Err()
+	}
+	tree, err := self.native.repositories.tree(ctx, self.place, commit)
+	if err != nil {
+		return err
+	}
+	texts, err := self.native.repositories.texts(ctx, self.place, tree, tree.names())
+	if err != nil {
+		return err
+	}
+	self.evals = programTemplateEvalTree{at: commit, modes: tree, texts: texts}
+	return nil
+}
+
+// See templateEvalRooms.
+func (self *programTemplateNativeRun) EvalTree(ctx context.Context, commit string) (map[string]string, error) {
+	if err := self.evalAt(ctx, commit); err != nil {
+		return nil, err
+	}
+	return maps.Clone(self.evals.texts), nil
+}
+
+// See templateEvalRooms.
+func (self *programTemplateNativeRun) EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+	if self.closed || self.sandbox == nil || self.tree == nil || self.evals.modes == nil {
+		return nil, 0, ErrProgramStandingNotCovered
+	}
+	base := self.tree
+	self.tree = self.evals.modes
+	defer func() { self.tree = base }()
+	return self.check(ctx, tree, check, pin, env)
+}
+
+// See templateEvalRooms. The checkout's home, which a room gets a copy of, holds what the suites fetched and built.
+func (self *programTemplateNativeRun) EvalRoom(ctx context.Context, guest Id, slot int, commit string, env map[string]string) (*programTemplateRoom, error) {
+	if err := self.evalAt(ctx, commit); err != nil {
+		return nil, err
+	}
+	return self.sandbox.openRoom(ctx, guest, slot, self.evals.texts, self.evals.modes, env)
+}
+
+// See templateEvalRooms.
+func (self *programTemplateNativeRun) EvalWrite(ctx context.Context, room *programTemplateRoom, file, text string, stands bool) error {
+	if self.closed || self.sandbox == nil || room == nil || room.root != self.sandbox.root {
+		return ErrProgramStandingNotCovered
+	}
+	return self.sandbox.writeRoom(ctx, room, file, text, stands)
+}
+
+// See templateEvalRooms.
+func (self *programTemplateNativeRun) EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error) {
+	if self.closed || self.sandbox == nil || room == nil || room.root != self.sandbox.root {
+		return nil, ErrProgramStandingNotCovered
+	}
+	return self.sandbox.closeRoom(ctx, room)
+}
+
+// See templateEvalRooms. The commit is over the run's own base, on a branch no one is asked to merge. Nothing is written
+// to a repository on a git host without the person's answer, so its reports stay sealed on this runner, with no commit.
+func (self *programTemplateNativeRun) EvalKeep(ctx context.Context, files map[string]string, message string) (string, error) {
+	if self.closed || self.sandbox == nil || len(files) == 0 {
+		return "", ErrProgramStandingNotCovered
+	}
+	if self.place.host != nil {
+		for _, file := range slices.Sorted(maps.Keys(files)) {
+			if err := self.native.repositories.keepReport(ctx, self.place, file, files[file]); err != nil {
+				return "", err
+			}
+		}
+		return "", nil
+	}
+	commit, err := self.native.repositories.publish(ctx, &programTemplatePublish{Place: self.place, Branch: templateEvalBranch, Base: self.checkout.Scope.Base, Files: files, Message: message})
+	if err != nil {
+		return "", err
+	}
+	return commit.String(), nil
+}
+
+// The run's authority for a step inside the enclave's rooms, proved at most ProofMaxAge ago. The age counts from before
+// the proof was read. The calls come one at a time.
+func (self *programTemplateRun) evalProved(ctx context.Context) error {
+	now := clockOrReal(self.clock).Now()
+	if age := now.Sub(self.proved); !self.closed && !self.proved.IsZero() && 0 <= age && age < self.settings.templateEval().ProofMaxAge {
+		return ctx.Err()
+	}
+	self.proved = time.Time{}
+	if err := self.current(ctx, Id{}); err != nil {
+		return err
+	}
+	self.proved = now
+	return nil
+}
+
+// The opened guest's evaluation, while the run's authority stands.
+func (self *programTemplateRun) evalRooms(ctx context.Context) (templateEvalRooms, error) {
+	rooms, ok := self.private.(templateEvalRooms)
+	if self.retained || self.closed || self.guard == nil || self.target.Template != "evals" {
+		return nil, ErrProgramStandingNotCovered
+	}
+	if !ok {
+		return nil, templateRefusal(ErrProgramTemplateUnavailable, "This enclave can't measure a repository's rules.")
+	}
+	return rooms, self.evalProved(ctx)
+}
+
+// See templateEvalRooms.
+func (self *programTemplateRun) EvalTree(ctx context.Context, commit string) (map[string]string, error) {
+	rooms, err := self.evalRooms(ctx)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := rooms.EvalTree(ctx, commit)
+	if err == nil && !templateGuestPaths(tree) {
+		return nil, ErrProgramInvalid
+	}
+	return tree, err
+}
+
+// See templateEvalRooms. The commands and the pins are the approved ones, over the trees the evaluation lays.
+func (self *programTemplateRun) EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+	rooms, err := self.evalRooms(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !check.Whole || !templateGuestPaths(tree) {
+		return nil, 0, ErrProgramStandingNotCovered
+	}
+	if err := self.approved(ctx, check, pin, env); err != nil {
+		return nil, 0, err
+	}
+	data, exit, err := rooms.EvalCheck(ctx, tree, templateGuestCheck(check), pin, maps.Clone(env))
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(data) > self.settings.TemplateOutputMaxByteCount {
+		return nil, 0, errTemplateReport
+	}
+	if err := self.evalProved(ctx); err != nil {
+		return nil, 0, err
+	}
+	return bytes.Clone(data), exit, nil
+}
+
+// See templateEvalRooms.
+func (self *programTemplateRun) EvalRoom(ctx context.Context, guest Id, slot int, commit string, env map[string]string) (*programTemplateRoom, error) {
+	rooms, err := self.evalRooms(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return rooms.EvalRoom(ctx, guest, slot, commit, env)
+}
+
+// See templateEvalRooms.
+func (self *programTemplateRun) EvalWrite(ctx context.Context, room *programTemplateRoom, file, text string, stands bool) error {
+	rooms, err := self.evalRooms(ctx)
+	if err != nil {
+		return err
+	}
+	return rooms.EvalWrite(ctx, room, file, text, stands)
+}
+
+// See templateEvalRooms.
+func (self *programTemplateRun) EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error) {
+	rooms, err := self.evalRooms(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return rooms.EvalLeft(ctx, room)
+}
+
+// See templateEvalRooms.
+func (self *programTemplateRun) EvalKeep(ctx context.Context, files map[string]string, message string) (string, error) {
+	rooms, err := self.evalRooms(ctx)
+	if err != nil {
+		return "", err
+	}
+	if err := self.current(ctx, Id{}); err != nil {
+		return "", err
+	}
+	for name := range files {
+		if !templatePath(name) || len(name) <= len(templateEvalFolder) || name[:len(templateEvalFolder)] != templateEvalFolder {
+			return "", ErrProgramStandingNotCovered
+		}
+	}
+	return rooms.EvalKeep(ctx, files, message)
+}
+
+// What a run of an agent on entry is expected to cost, by its tokens, with most of them read from the provider's cache
+// where it prices that; one nano-USD at least. A model that spends no balance is priced by the electricity its tokens
+// take on this device, which the reports compare arms by and no budget pays.
+func (self *ProgramTemplateEvalSettings) price(entry *InferCatalogEntry) (PickerPrice, PickerRates, uint64) {
+	second := float64(self.LocalWatts) / 1000 * float64(self.KwhNanoUsd) / 3600
+	power := func(tokensPerSecond int64) int64 {
+		return max(int64(math.Round(second/float64(max(tokensPerSecond, 1)))), 1)
+	}
+	read, write := power(self.LocalInputTokensPerSecond), power(self.LocalOutputTokensPerSecond)
+	price := PickerPrice{NanoUsd: PickerClasses{Fresh: read, Write: read, Read: 1, Output: write}}
+	if entry != nil && entry.Remote != nil && harnessRunBudgetBinds(entry) {
+		token := func(perMillion int64) int64 { return max((perMillion+500_000)/1_000_000, 1) }
+		price = PickerPrice{NanoUsd: PickerClasses{Fresh: token(entry.Remote.InputNanoUsdPerMillion), Write: token(entry.Remote.InputNanoUsdPerMillion),
+			Read: token(cmp.Or(entry.Remote.CachedInputNanoUsdPerMillion, entry.Remote.InputNanoUsdPerMillion)), Output: token(entry.Remote.OutputNanoUsdPerMillion)}}
+	}
+	usage := PickerUsage{Tokens: PickerClasses{Fresh: self.RunInputTokenCount / 5, Read: self.RunInputTokenCount - self.RunInputTokenCount/5, Output: self.RunOutputTokenCount},
+		ActiveMs: self.RunTimeout.Milliseconds() / 4}
+	rates := PickerReferenceRates(price.NanoUsd, self.KwhNanoUsd)
+	return price, rates, max(uint64(math.Ceil(rates.charge(price, usage))), 1)
+}
+
+// The most tasks a draft is measured on: every mined one but a quarter.
+const templateEvalHeldTasks = templateEvalMinedTasks - templateEvalMinedTasks/4
+
+// See programTemplateDraftProvider: what up to two drafts of one rule add to a run, with the drafting model's two
+// sessions and every run of a draft on the held-out tasks (§41.19). A model without a published price has no quote.
+func (self *programTemplateNative) TemplateQuote(ctx context.Context, owner ProgramTemplateOwner, revision Id, task, model string) (ProgramTemplateDraftQuote, error) {
+	harness, err := self.device.Harness()
+	if err != nil {
+		return ProgramTemplateDraftQuote{}, err
+	}
+	standing, ok := self.installs.(*ProgramStanding)
+	if !ok || standing.models == nil {
+		return ProgramTemplateDraftQuote{}, ErrProgramTemplateUnavailable
+	}
+	info, err := standing.models.StandingModel(model)
+	if err != nil {
+		return ProgramTemplateDraftQuote{}, err
+	}
+	drafter, err := harness.modelEntry(ctx, model)
+	if err != nil {
+		return ProgramTemplateDraftQuote{}, err
+	}
+	// the approval's own model on a runner, else the one the person's picks name, as the offer has it
+	measured := templateApproved(ctx).Model
+	if measured == "" {
+		if measured, err = self.model(ctx, task); err != nil {
+			return ProgramTemplateDraftQuote{}, err
+		}
+	}
+	worker, err := harness.modelEntry(ctx, measured)
+	if err != nil {
+		return ProgramTemplateDraftQuote{}, err
+	}
+	limits := self.settings.templateEval()
+	extra := uint64(0)
+	add := func(entry *InferCatalogEntry, runs int) {
+		if harnessRunBudgetBinds(entry) {
+			_, _, each := limits.price(entry)
+			extra += each * uint64(runs)
+		}
+	}
+	add(drafter.Entry, 2)
+	add(worker.Entry, 2*templateEvalHeldTasks*self.settings.EvalRunCount)
+	return ProgramTemplateDraftQuote{Model: model, Label: string(info.Label), DisclosureId: info.DisclosureId, DisclosureVersion: info.DisclosureVersion, ExtraNanoUsd: templateDraftCents(extra)}, ctx.Err()
+}
+
+// What a person approves for the drafts: whole cents, never less than they can cost, and one where the models are free.
+func templateDraftCents(nanoUsd uint64) uint64 {
+	const cent = 10_000_000
+	return max((nanoUsd+cent-1)/cent, 1) * cent
+}
+
+// The evaluation of one opened run. Its model and its command line's version are what the last reports are compared by.
+func (self *ProgramSettings) templateEvaluation(ctx context.Context, start *ProgramScheduledStart, run *templateRun, work ProgramTemplateRunWorkspace) (*templateEvaluation, error) {
+	rooms, ok := work.(templateEvalRooms)
+	origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
+	if !ok || run.objects == nil || origin == nil || origin.templateScheduler == nil || start.delivery == nil {
+		return nil, ErrProgramStandingNotCovered
+	}
+	harness, err := origin.templateScheduler.runner.Harness()
+	if err != nil {
+		return nil, err
+	}
+	agents, err := newProgramTemplateEvalAgents(ctx, harness, start, self)
+	if err != nil {
+		return nil, errors.Join(templateRefusal(nil, "No agent can be measured in this enclave."), err)
+	}
+	limits := self.templateEval()
+	price, rates, perRun := limits.price(agents.entry)
+	if call, priced := agents.worst(); priced && harnessRunBudgetBinds(agents.entry) {
+		agents.runNanoUsd = perRun + call
+	}
+	settings, err := programCanonicalJson(limits)
+	if err != nil {
+		return nil, err
+	}
+	version := cmp.Or(Version, "dev")
+	return &templateEvaluation{settings: self, clock: harness.clock, run: run, rooms: rooms, agents: agents, name: start.Version.Program.Name,
+		history: &templateHistory{read: run.objects, settings: self}, base: run.commit, files: maps.Clone(run.guard.base),
+		cell: templateEvalCell{Family: cmp.Or(agents.entry.Family, agents.entry.Provider), Model: start.Version.Program.Template.Selection.Model, CliVersion: version,
+			Settings: templateEvalSettingsSha256(settings), Runs: self.EvalRunCount},
+		rates: rates, price: price, perRun: perRun, drafts: start.Approval.Template.Drafts, reports: slices.Clone(start.reports),
+		tasks: map[string]*templateEvalTask{}, env: templateCheckEnvironment()}, nil
+}
+
+// A run of the eval suite, in the place of a template's checks and fixes.
+func (self *ProgramSettings) runTemplateEvaluation(ctx context.Context, start *ProgramScheduledStart, run *templateRun, work ProgramTemplateRunWorkspace) error {
+	evaluation, err := self.templateEvaluation(ctx, start, run, work)
+	if err != nil {
+		return err
+	}
+	defer evaluation.agents.Close()
+	outcome, proposals, err := evaluation.evaluate(ctx)
+	if err != nil && outcome.Words == "" {
+		reports, spent := outcome.Reports, evaluation.agents.Spent()
+		outcome = templateRunOutcome(evaluation.name, nil, err)
+		if words := templateEvalProblem(err); words != "" {
+			outcome.Words = evaluation.name + ": " + words
+		}
+		outcome.Reports, outcome.NanoUsd = reports, spent
+	}
+	start.result = outcome
+	if err != nil && ctx.Err() != nil {
+		return err
+	}
+	return errors.Join(err, start.changes.measured(ctx, work, proposals, evaluation.files, self, outcome))
+}

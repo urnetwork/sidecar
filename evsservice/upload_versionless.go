@@ -4,7 +4,8 @@
 //
 //	push     a header naming another push than ?push= gets 409 VERSIONING, so equal bytes are only ever the same
 //	         push's retry and no push adopts another's segment as its own upload
-//	gate     a network outside §19.11's format2 gate gets 409 VERSIONING, as 5c answers its push
+//	gate     a network outside §19.11's format2 gate gets 409 VERSIONING, as 5c answers its push, but for history a
+//	         held store takes (reseed_format2.go's gate row)
 //	mark     the receipt is marked versionless, the mark inside its MAC; an equal re-upload carries an equal header,
 //	         so it takes the same mark with no extra read
 //
@@ -26,11 +27,13 @@ import (
 // The rest of a kind-5 header past format 1's 32 B: its 16 B push_id (EVS-FORMAT.md's kind-5 segments).
 const evsKind5HeaderTailByteCount = 16
 
-// A kind-5 header's tail, read from body after its first 32 B (header), held with them to the root's kind-5 upload
+// A kind-5 header's tail, read from request's body after its first 32 B (header), held with them to the root's kind-5 upload
 // check (sidecar.EvsCheckSegmentUploadFormat2: this repo, a generation, a Padmé size of at most 8 MiB, and the
 // upload's push) and to the format2 gate: the tail's bytes, which the stored segment carries after the header, or the
 // refusal to answer.
-func (self *EvsEngine) readUploadKind5Header(body io.Reader, header []byte, byteCount int64, repoId sidecar.Id, pushId sidecar.Id, networkId sidecar.Id) ([]byte, *protocol.EvsRefusalReply) {
+func (self *EvsEngine) readUploadKind5Header(request *EvsRequest, header []byte, byteCount int64, pushId sidecar.Id, networkId sidecar.Id) ([]byte, *protocol.EvsRefusalReply) {
+	body := io.Reader(request.Http.Body)
+	repoId := request.RepoId
 	tail := make([]byte, evsKind5HeaderTailByteCount)
 	if _, err := io.ReadFull(body, tail); err != nil {
 		return nil, &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_INVALID}
@@ -43,7 +46,7 @@ func (self *EvsEngine) readUploadKind5Header(body io.Reader, header []byte, byte
 	case err != nil || !versionless:
 		return nil, &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_INVALID}
 	}
-	if !self.format2.Admits(networkId) {
+	if !self.format2.Admits(networkId) && !self.uploadsFormat2History(request) {
 		return nil, &protocol.EvsRefusalReply{PushId: pushId.Bytes(), Code: protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING}
 	}
 	return tail, nil

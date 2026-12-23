@@ -67,16 +67,30 @@ func (self *harnessAgent) publishBranches(ctx context.Context) []harnessChildRep
 	return reports
 }
 
-// Save unsaved files on the assigned branch only. Neither a different
-// checkout nor a different remote can redirect the automatic push.
-func (self *harnessAgent) publishBranch(ctx context.Context, branch harnessChildBranch) string {
+// The git that saves this child's branch: the one it declares, or in a weak harness, which starts without git and
+// leaves it to be loaded (§42.7), the registry's. A child whose tools leave git out has none in either.
+func (self *harnessAgent) branchGitTool() *harnessOwnTool {
 	self.stateLock.Lock()
 	tool, spec, ok := self.toolSet.tool(HarnessToolGit)
 	self.stateLock.Unlock()
+	if !ok && self.weakHarness() && (len(self.spec.Tools) == 0 || slices.Contains(self.spec.Tools, HarnessToolGit)) {
+		tool, spec, ok = self.harness.tools.Tool(HarnessToolGit, self.profile)
+	}
 	native, builtin := tool.(*GitTool)
 	if !ok || !builtin || native.harness != self.harness || !spec.BuiltIn || !slices.Contains(spec.Profiles, self.profile) {
+		return nil
+	}
+	return &harnessOwnTool{tool: tool, spec: spec}
+}
+
+// Save unsaved files on the assigned branch only. Neither a different
+// checkout nor a different remote can redirect the automatic push.
+func (self *harnessAgent) publishBranch(ctx context.Context, branch harnessChildBranch) string {
+	git := self.branchGitTool()
+	if git == nil {
 		return "git unavailable"
 	}
+	ctx = context.WithValue(ctx, harnessOwnToolKey{}, git)
 	ctx = context.WithValue(ctx, harnessBranchRemote{}, branch.remote)
 	status := self.branchGit(ctx, branch, "status", "-s")
 	if status == nil || status.Status == nil || status.Status.Branch != branch.name {

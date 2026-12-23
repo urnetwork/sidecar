@@ -58,6 +58,14 @@ type HumanInputRequest struct {
 	// What the run calls the asking agent, for the dialog's own words alone (§37.15); empty where no agent asks. The
 	// authorization binds AgentId and never this, so the signed fields stay QD-2000's.
 	AgentName string `json:"-"`
+	// The person typed the command at their own terminal: it is of no run, so nothing of it is recorded or counted
+	// (§37.17). HumanBash alone sets it, by who called.
+	Own bool `json:"-"`
+	// The domain of ur's own list the destination's host can be taken for, empty for none (§37.15). The dialog's warning
+	// says it, which the person's proof covers.
+	Resembles string `json:"-"`
+	// The person asked, for the run's record alone (§37.17). Unsigned here: the proof's own body binds them.
+	MemberId Id `json:"-"`
 	// What the person calls the device that asks, for the run's record alone (§37.17); empty where the config's names
 	// are not held here. Unsigned, as AgentName is: the authorization binds DeviceId.
 	DeviceName string `json:"-"`
@@ -70,6 +78,12 @@ type HumanInputRequest struct {
 // whose name is already saved, here or for another destination, where the saved one stays as it is (§37.18).
 func (self *HumanInputRequest) CanSave(field HumanInputField) bool {
 	return !field.Saved && field.Kind != "code" && !slices.Contains(self.SavedNames, field.Label)
+}
+
+// Whether the dialog may offer "Use for this run" for a field: never for a code or a saved reference, nor in a run that
+// read outside content, whose every such call is the person's own to approve (§37.18, §37.20).
+func (self *HumanInputRequest) CanUseForRun(field HumanInputField) bool {
+	return !field.Saved && field.Kind != "code" && !self.Tainted
 }
 
 // The host transfers ownership of each buffer on return. Neither the
@@ -138,11 +152,19 @@ type HumanInputBinding interface {
 // and byte limits. No vault support means Save and saved names are refused.
 type HumanInputSettings struct {
 	DeviceId Id
+	// The person it asks, named in the run's record; zero for a broker bound to no member.
+	MemberId Id
 	// What the person calls the device now, empty where it is not known. Nil for a broker whose record keeps the id alone.
 	DeviceName func(context.Context) string
 	Host       HumanInputHost
 	Vault      HumanInputVault
 	Clock      Clock
+	// Counts what a caller that holds its call open asked and was answered, in its run's tally. A run's agent counts
+	// its own by its events (harness_private_counts.go). Nil counts nothing.
+	Count func(ctx context.Context, runId Id, count func(tally *RunPrivateTally))
+	// Keeps what became of such a caller's stand-ins beside its run, an answer before the call can use it: one that is
+	// not kept fills nothing. Nil keeps nothing.
+	Record func(ctx context.Context, agentId Id, input *HarnessHumanInput) error
 	// The dialog window of a caller that holds its call open, in the absence of a shorter request deadline. A parked
 	// call waits as an approval does instead (K-100, HarnessSettings.ParkedCallTimeout). Must be positive.
 	PromptTimeout time.Duration
@@ -233,6 +255,22 @@ func (self *HumanInput) EndRun(id Id) {
 	}
 	clear(run.key)
 	clear(run.declines)
+}
+
+// Ends every run the broker holds a value or a wait for.
+func (self *HumanInput) endRuns() {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	runIds := []Id{}
+	for runId := range self.runs {
+		runIds = append(runIds, runId)
+	}
+	self.stateLock.Unlock()
+	for _, runId := range runIds {
+		self.EndRun(runId)
+	}
 }
 
 // Creates a volatile list for the run. Even a short code embedded inside
@@ -423,7 +461,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	}
 	request.Fields = nil
 	request.SavedNames = nil
-	request.DeviceId = self.settings.DeviceId
+	request.DeviceId, request.MemberId = self.settings.DeviceId, self.settings.MemberId
 	request.DeviceName = ""
 	if self.settings.DeviceName != nil {
 		request.DeviceName = self.settings.DeviceName(ctx)
@@ -452,6 +490,9 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	}()
 	// what saved and held values are bound to, before the dialog's own warning joins the destination it shows
 	bound := request.Destination
+	if request.Resembles != "" {
+		request.Destination.Warning = strings.TrimSpace(request.Destination.Warning + " This host is not " + request.Resembles + ", which it resembles. Check it carefully.")
+	}
 	afresh, err := self.askAfresh(ctx, &request, fields)
 	if err != nil {
 		return nil, err
@@ -488,7 +529,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		}
 	}
 	if len(request.Fields) == 0 {
-		if call.humanFilled(ctx, &request, fields, afresh, standIns) != nil {
+		if self.recordFilled(ctx, call, &request, fields, afresh, standIns) != nil {
 			return nil, ErrHumanInputUnavailable
 		}
 		ok = true
@@ -506,7 +547,28 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	} else {
 		prompt := request
 		prompt.Fields = slices.Clone(request.Fields)
+		self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.hold(callId, uint64(len(prompt.Fields))) })
+		cancelled := false
+		defer func() {
+			// last, since a run that ended has its coverage written again, over every entry of its own
+			defer self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.settle(callId, ok) })
+			switch {
+			case ok:
+			case !self.settings.Clock.Now().Before(deadline):
+				self.recordUnfilled(ctx, &request, harnessHumanWhyExpired)
+			case wait.Err() != nil:
+				self.recordUnfilled(ctx, &request, harnessHumanWhyEnded)
+			case cancelled:
+				self.recordUnfilled(ctx, &request, harnessHumanWhyDeclined)
+			case answer != nil:
+				self.recordUnfilled(ctx, &request, harnessHumanWhyChanged)
+			default:
+				// the device lost its standing or its key with the request open
+				self.recordUnfilled(ctx, &request, harnessHumanWhyEnded)
+			}
+		}()
 		answer, err = self.settings.Host.Prompt(wait, &prompt)
+		cancelled = errors.Is(err, ErrHumanInputDeclined)
 	}
 	defer answer.clear()
 	if wait.Err() != nil || !self.settings.Clock.Now().Before(deadline) {
@@ -527,7 +589,9 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if err := self.recordAnswer(wait, run, &request, bound, standIns, values, uses, answer.Values); err != nil {
 		return nil, err
 	}
-	if call.humanFilled(wait, &request, fields, afresh, standIns) != nil {
+	if self.recordFilled(wait, call, &request, fields, afresh, standIns) != nil {
+		// nor may an answer that is not on record fill a later call of the run
+		self.dropHeld(run, bound, standIns)
 		return nil, ErrHumanInputUnavailable
 	}
 	if pending != nil {
@@ -535,6 +599,16 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	}
 	ok = true
 	return values, nil
+}
+
+// Counts something of a held call's one dialog, which its request names.
+func (self *HumanInput) count(ctx context.Context, request *HumanInputRequest, count func(tally *RunPrivateTally, callId string)) {
+	if self.settings.Count == nil || request.Own {
+		return
+	}
+	callId := request.RequestId.String()
+	// a caller that left was still asked
+	self.settings.Count(context.WithoutCancel(ctx), request.RunId, func(tally *RunPrivateTally) { count(tally, callId) })
 }
 
 // Reject the whole set before saving or enabling reuse. standIns holds the
@@ -583,7 +657,8 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 		return ErrHumanInputDeclined
 	}
 	for i, field := range request.Fields {
-		if uses[i] != HumanInputUseRun && !field.Saved {
+		if uses[i] != HumanInputUseRun && !field.Saved || request.Tainted {
+			// a run that read outside content is asked each time, so nothing is held for it
 			continue
 		}
 		key := humanInputKey{field: standIns[i], destination: bound}
@@ -592,6 +667,16 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 		}
 	}
 	return nil
+}
+
+// Erases what the run holds for standIns at bound.
+func (self *HumanInput) dropHeld(run *humanInputRun, bound HumanDestination, standIns []HumanInputField) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, field := range standIns {
+		key := humanInputKey{field: field, destination: bound}
+		run.eraseWithLock(key, run.held[key])
+	}
 }
 
 // A call can echo an earlier secret even when it asked for none itself.

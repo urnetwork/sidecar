@@ -315,6 +315,83 @@ func testAttachedSessionClaimQueue(t *testing.T, duringRecord bool) {
 	}
 }
 
+// A harness that exits takes its process and its pipe with it, and either may
+// be seen first. The run it worked on ends and the one behind it is refused. A
+// session that another device took over keeps both.
+func TestAttachedSessionClaimClose(t *testing.T) {
+	for _, seen := range []string{"pipe", "process", "takeover"} {
+		ctx := t.Context()
+		_, a, b := testAttachedClaimPair(t)
+		if err := a.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.host.Observe(ctx, a.relay, a.hook); err != nil {
+			t.Fatal(err)
+		}
+		row := a.host.sessions["session"].session
+		model := row.Models[0]
+		post := func() *AgentSendResult {
+			t.Helper()
+			sent, err := b.vault.postPerson(ctx, "fix", nil, &AgentAttachedRun{Op: "request", Offer: agentCardIdText(a.vault.place.sidecarId) + "/" + row.Session,
+				Model: "harness/" + row.Harness + "/" + model.Id, Effort: model.Efforts[0], Task: "read the project", WhenBusy: "queue"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return sent
+		}
+		card := func(sent *AgentSendResult) *attachedCard {
+			t.Helper()
+			thread, err := b.vault.agents.Thread(ctx, sent.RepoId, sent.Message.Thread)
+			if err != nil {
+				t.Fatal(err)
+			}
+			card, err := b.vault.card(ctx, thread, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return card
+		}
+		cut := post()
+		if task, err := a.host.Next(ctx, a.relay, "session", "hook", true); task == nil || err != nil {
+			t.Fatal("the session took no task", err)
+		}
+		behind := post()
+		if task, err := a.host.Next(ctx, a.relay, "session", "hook", false); task != nil || err != nil {
+			t.Fatal("a busy session took a second task", err)
+		}
+		if seen == "takeover" {
+			if err := b.host.Observe(ctx, b.relay, b.hook); !errors.Is(err, ErrSessionClaimHeld) {
+				t.Fatal("no initial claim conflict", err)
+			}
+			b.host.claims.clock.(*harnessTestClock).Advance(91 * time.Second)
+			if err := b.host.Observe(ctx, b.relay, b.hook); err != nil {
+				t.Fatal(err)
+			}
+		}
+		a.live.Store(false)
+		if seen == "process" {
+			if task, err := a.host.Next(ctx, a.relay, "session", "hook", false); task != nil || !errors.Is(err, errAttachedStale) {
+				t.Fatal("delivered without the current process", err)
+			}
+		}
+		if err := a.host.CloseRelay(ctx, a.relay); err != nil {
+			t.Fatal(err)
+		}
+		if seen == "takeover" {
+			if worked, waited := card(cut), card(behind); worked.finished() || waited.finished() {
+				t.Fatalf("a session taken over lost its runs: %+v, %+v", worked, waited)
+			}
+			continue
+		}
+		if card := card(cut); card.State != "stopped" || card.Stopped != "session_closed" || card.Result != "" {
+			t.Fatalf("the run its session closed under, seen by its %s, reads %+v", seen, card)
+		}
+		if card := card(behind); card.State != "failed" || card.Reason != "session_closed: The session closed before it reached this task." {
+			t.Fatalf("the run that waited behind it, seen by its %s, reads %+v", seen, card)
+		}
+	}
+}
+
 // A denied model closes an existing signed request with an explanation and
 // takes nothing. The open session keeps its claim, so it takes a new task once
 // the model is allowed again.

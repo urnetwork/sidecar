@@ -81,9 +81,11 @@ func (self *daemonEnclaveKeeper) Attach(env *SidecarEnv) error {
 		}
 	}
 	unwatch := self.device.AddEventCallback(func(event SidecarEvent) {
-		// A credit wakes a fresh review. The unsigned hint grants no authority.
-		funded := event.Kind == SidecarEventComputeLow && ComputeAccountState(event.Outcome).CanPay()
-		if (event.Kind == SidecarEventState || funded) && event.Generation == identity.Generation {
+		// A credit wakes a fresh review, and so does a suspension, whose stops the review records. The unsigned hint
+		// grants no authority.
+		account := ComputeAccountState(event.Outcome)
+		moved := event.Kind == SidecarEventComputeLow && (account.CanPay() || account == ComputeAccountStateSuspended)
+		if (event.Kind == SidecarEventState || moved) && event.Generation == identity.Generation {
 			signal()
 		}
 	})

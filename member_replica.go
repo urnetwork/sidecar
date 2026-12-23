@@ -29,9 +29,6 @@ type MemberReplica struct {
 	configRepoId     Id
 	evs              *EvsClient
 	removeEvs        func()
-	// the one component of evs, typed on the legs that run it (EvsComponent), nil before the first call
-	evsComponentLock sync.Mutex
-	evsComponent     any
 	group            *GkmGroupClient
 	hints            *GkmHints
 	upkeep           *GkmUpkeep
@@ -394,6 +391,8 @@ func (self *MemberReplica) open() error {
 		// an app's device may be its network's first, which signs the Genesis at its first use, or its own island's
 		// (§7.9); a store join anchors the replica it opens to the joined store, whose Genesis is its holder's
 		BootstrapFirstOwner: self.running.Paired(),
+		// a full member page signs no network's Genesis but its own browser island's
+		BootstrapOwnIsland: self.pageConfigWrites,
 	})
 	if err != nil {
 		return err

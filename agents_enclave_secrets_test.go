@@ -1,0 +1,50 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// A send held to the daemon's credentials, on the safety rules' own fixture, which the page's test build leaves out with
+// the rest of safety_rules_test.go.
+
+package sidecar
+
+import (
+	"errors"
+	"slices"
+	"testing"
+)
+
+// A tainted run's message into the member's own enclave, held to the daemon's credentials: an ordinary one names no rule
+// that asks, so the device's check may decide it; one that carries a credential, and any where the credentials do not
+// read, holds the secret rule, for the person.
+func TestTaintedSendIntoOwnEnclaveReadsTheDaemonsCredentials(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	gate := &testAgentsGate{}
+	caller := &AgentsToolCaller{Agent: "orchestrator", NameFixed: true, Tainted: func() bool { return true }, Authorize: gate.authorize,
+		TaintReasons: func() []RunTaintReason { return []RunTaintReason{RunTaintUntrustedData} }}
+	held := &testSafetySecrets{credential: "fixture credential"}
+	for _, check := range []struct {
+		name    string
+		body    string
+		secrets func() (SafetySecretMatcher, error)
+		rules   []uint32
+	}{
+		{name: "ordinary words", body: "The visit is on 4 March 2027 at noon.", secrets: func() (SafetySecretMatcher, error) { return held, nil }, rules: nil},
+		{name: "a credential", body: "It is fixture credential.", secrets: func() (SafetySecretMatcher, error) { return held, nil }, rules: []uint32{uint32(SafetyRuleSecret)}},
+		{name: "unread credentials", body: "The visit is on 4 March 2027 at noon.", secrets: func() (SafetySecretMatcher, error) { return held, ErrSidecarStoreLocked }, rules: []uint32{uint32(SafetyRuleSecret)}},
+		{name: "no credentials", body: "The visit is on 4 March 2027 at noon.", secrets: nil, rules: []uint32{uint32(SafetyRuleSecret)}},
+	} {
+		tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }, Secrets: check.secrets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending := &ApprovalPendingError{}
+		if _, err := tools.Send(env.world.ctx, caller, &AgentSendToolArgs{To: "builder", Body: check.body}); !errors.As(err, &pending) {
+			t.Fatalf("%s: %v", check.name, err)
+		}
+		stored, err := ParseStoredCanonicalAction(gate.presented[len(gate.presented)-1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rules := stored.Action.GetAuto().GetRules(); !slices.Equal(rules, check.rules) {
+			t.Fatalf("%s: rules %v, want %v", check.name, rules, check.rules)
+		}
+	}
+}

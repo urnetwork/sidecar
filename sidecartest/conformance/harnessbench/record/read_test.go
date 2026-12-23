@@ -157,7 +157,12 @@ func (self *checkpointWorld) append(draft *sidecar.RecordDraft) *sidecar.RecordE
 // Journals an ordinary native Pi message, including the production record formatting.
 func (self *checkpointWorld) message(parent string, message *sidecar.HarnessPiMessage, marks sidecar.HarnessMark) *sidecar.SessionJournaled {
 	self.t.Helper()
-	entry := sidecar.NewHarnessPiMessageEntry(sidecar.NewHarnessPiEntryId(), parent, self.clock.Now(), message)
+	return self.entry(sidecar.NewHarnessPiMessageEntry(sidecar.NewHarnessPiEntryId(), parent, self.clock.Now(), message), marks)
+}
+
+// Journals one entry as the native harness does.
+func (self *checkpointWorld) entry(entry *sidecar.HarnessPiEntry, marks sidecar.HarnessMark) *sidecar.SessionJournaled {
+	self.t.Helper()
 	run, node, err := sidecar.SessionNodeOfHarness(&sidecar.HarnessJournalNode{
 		RunId: self.runId, AgentId: self.agentId, Entry: entry, Marks: marks,
 	}, nil)

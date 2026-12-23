@@ -58,6 +58,8 @@ const (
 	InferRefusedRuleMarks = "marks"
 	// The policy carries no disclosure for the provider.
 	InferRefusedRuleDisclosure = "disclosure"
+	// The model failed the Harness's probe at the provider (§31.4), so no Harness run goes there.
+	InferRefusedRuleProbe = "probe"
 )
 
 // The policy behind a remote selection changed before the catalog or the call could use it.
@@ -531,6 +533,9 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	label, operation, uncovered := inferPolicyCovers(facts.policy, call.Entry)
 	if uncovered != "" {
 		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "%s, so the model is unusable", uncovered)
+	}
+	if probe := facts.policy.HarnessProbe(call.Entry.Provider, call.Entry.Model); probe.Refuses() && call.Request.harnessProbed() {
+		return "", "", nil, inferRefused(call, InferRefusedRuleProbe, "%s, so the Harness does not run on it until a probe passes", probe.Refusal())
 	}
 	if call.Entry.Kind == InferCatalogKindTee && call.Entry.Remote != nil {
 		if reason := inferTeePlaceRefusal(call.Entry.Remote.RegionClaim); reason != "" {

@@ -79,6 +79,17 @@ message InferCatalogModel {
   string holder = 26;
   string custodian = 27;
   string region = 28;
+  // Why a listed model takes no new work now (DESIGN-COMPUTE 4.3's E7); unspecified while it takes some. A device that
+  // does not know the value still refuses the model.
+  InferCatalogUnavailable unavailable = 29;
+}
+
+// Why a listed model takes no new work.
+enum InferCatalogUnavailable {
+  // It takes new work.
+  INFER_CATALOG_UNAVAILABLE_UNSPECIFIED = 0;
+  // Its provider runs fewer instances of it than E7 asks.
+  INFER_CATALOG_UNAVAILABLE_FEW_INSTANCES = 1;
 }
 
 // The published interactive or batch tier, with a batch completion bound.
@@ -356,6 +367,10 @@ message InferPrepareRequest {
   bytes agent_id = 4;
   // The signed policy's version the device admitted the selection under; the broker refuses another.
   uint64 policy_version = 5;
+  // The authority whose evidence the device asks for. BEACON asks for the broker's own fetch for the window's round
+  // (§5.6), which a device needs where the provider refused its own read for its rate; the broker refuses it, granting
+  // nothing, where it has none. Any other value asks for no evidence.
+  InferNonceAuthority nonce_authority = 6;
 }
 
 // Whose challenge the evidence a device verifies for a prepared instance answers (§5.6).
@@ -374,6 +389,20 @@ message InferPrepareAnswer {
   // How long, from this answer, the broker takes the nonces: the earlier of the provider's lifetime and the admission's.
   uint64 nonce_lifetime_ms = 2;
   InferNonceAuthority nonce_authority = 3;
+  // Under BEACON, the broker's one fetch of the window for the prepared instances, at most one each (§5.6); empty
+  // under any other authority.
+  repeated InferBeaconEvidence beacon_evidence = 4;
+}
+
+// One instance's evidence for a beacon round (§5.6), relayed as the provider answered it. The broker vouches for none of
+// it: the device verifies the round under the chain it pins and the evidence under the signed policy.
+message InferBeaconEvidence {
+  string instance_id = 1;
+  // The drand round whose signature the evidence's nonce is derived from.
+  uint64 round = 2;
+  bytes round_signature = 3;
+  // The provider's evidence document, byte for byte.
+  bytes document = 4;
 }
 
 // One prepared instance (§6.6's step 2), as ComputeInstanceKey holds it.

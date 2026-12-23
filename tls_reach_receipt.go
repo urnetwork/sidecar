@@ -26,8 +26,8 @@
 // written at once, off the visitor's path, so an overflow writes early and never drops. A connection that ends after
 // the close writes its own receipt at once.
 //
-// Not written yet: approver; and relays, the edge's host, IP and operator, which the front does not learn
-// (RECORD-M6-02's relays row).
+// Not written: approver; and relays: the edge proves nothing of itself to the front, so a receipt names no edge and a
+// reader says that no relay is known (RecordReachRelays).
 //
 // The key reaches testHookSecret where it is derived. Nothing here logs an address, a hash or a name (I-13). Safe for
 // concurrent use.

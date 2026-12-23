@@ -121,13 +121,13 @@ func (self *Sidecar) NewHumanInput(host HumanInputHost) (*HumanInput, error) {
 	if err != nil {
 		return nil, err
 	}
-	me, _, err := vault.store.member(false)
+	me, memberId, err := vault.store.member(false)
 	if err != nil {
 		return nil, ErrHumanInputUnavailable
 	}
 	settings := DefaultHumanInputSettings()
 	settings.Host = host
-	settings.DeviceId = me.SidecarId
+	settings.DeviceId, settings.MemberId = me.SidecarId, memberId
 	settings.DeviceName = self.humanInputOwnName
 	settings.Clock = vault.store.clock
 	if harness := self.settings.Harness; harness != nil && harness.clock != nil {
@@ -135,6 +135,7 @@ func (self *Sidecar) NewHumanInput(host HumanInputHost) (*HumanInput, error) {
 		settings.Clock = harness.clock
 	}
 	settings.Vault = vault
+	settings.Count, settings.Record = self.countPrivate, self.recordHeldHumanInput
 	return NewHumanInput(settings)
 }
 

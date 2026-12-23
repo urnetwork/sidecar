@@ -27,12 +27,12 @@ const (
 func init() {
 	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
 		words: []string{"create"},
-		usage: "  ur enclave create --machines [--network=<net>]\n  ur enclave create <name> [--shape=<s>] [--provider=<provider>] [--egress=<mode>] [--role=<role>] [--store] [--reserve-month | --no-reserve-month] [--network=<net>]",
+		usage: "  ur enclave create --machines [--network=<net>]\n  ur enclave create <name> [--shape=<s>] [--provider=<provider>] [--egress=<mode>] [--role=<role>] [--store] [--reserve-month | --no-reserve-month] [--device] [--network=<net>]",
 		run:   runUrEnclaveLaunch,
 	})
 	registerUrEnclaveSubcommand(&urEnclaveSubcommand{
 		words: []string{"start"},
-		usage: "  ur enclave start <name> [--reserve-month | --no-reserve-month] [--network=<net>]",
+		usage: "  ur enclave start <name> [--reserve-month | --no-reserve-month] [--device] [--network=<net>]",
 		run:   runUrEnclaveLaunch,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urEnclaveLaunchMethods)
@@ -130,8 +130,10 @@ func urEnclaveLaunchMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			Name:    urEnclaveLaunchMethod,
-			Confirm: true,
+			// a machine may take minutes to boot and prove itself, and one that was asked for is seen through
+			Name:     urEnclaveLaunchMethod,
+			Confirm:  true,
+			Finishes: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urEnclaveLaunchParams{}
 				if err := decodeUrParams(call, params); err != nil || !call.Confirmed || params.Review == nil {
@@ -139,6 +141,9 @@ func urEnclaveLaunchMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				launcher, err := host.enclaveLauncher(ctx, call, params.Network)
 				if err != nil {
+					return nil, err
+				}
+				if err := urEnclaveAwaitKeyStand(ctx, target, call, params); err != nil {
 					return nil, err
 				}
 				if err := launcher.Launch(ctx, params.Spec, *params.Review, sidecar.SidecarActConfirmed); err != nil {
@@ -357,7 +362,15 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	params.Review = review
 	reply := &urEnclaveResolveReply{}
-	if err := cli.callDaemon(ctx, urEnclaveLaunchMethod, params, true, reply); err != nil {
+	launch := func(ctx context.Context) error {
+		return cli.awaitDaemon(ctx, urEnclaveLaunchMethod, params, true, reply)
+	}
+	if review.NeedsKey {
+		err = urEnclaveLaunchWithKey(ctx, cli, options, params.Network, review.EnclaveId, launch)
+	} else {
+		err = launch(ctx)
+	}
+	if err != nil {
 		return err
 	}
 	if reply.EnclaveId != review.EnclaveId.String() {

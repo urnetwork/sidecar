@@ -13,8 +13,11 @@
 // depositor's head, as EvsRefusalReply carries them. A 502 or 504 whose body is not an evs refusal is the lb's
 // answer, no answer from evs at all, so its outcome is unknown (QD-758): the lb answers a streamed segment PUT whose
 // upstream died so, since it cannot send a body it has begun streaming to another block. A read retries a 429 or a
-// 503 that refuses nothing, after retry_after_ms; nothing else retries here, since a push's retries are the push
-// sender's, under its one push id, and the uploads', each with its same bytes (§11.8's retry id row).
+// 503 that refuses nothing, after retry_after_ms, and hosted evs's answer lost with its connection (storeAnswerLost),
+// after ReadRetryWait, so a clone or a fetch goes on over a network that drops; a store it never reached it reports at
+// once, and what a holder's link lost is the link's to tell (storage_current_remote.go).
+// Nothing else retries here, since a push's retries are the push sender's, under its one push id, and the uploads',
+// each with its same bytes (§11.8's retry id row).
 //
 // The one exception is 401 UNAUTHENTICATED, which refuses nothing on any route (§11.20, owner decision 411): the
 // token does not authenticate, or a rev/ object voids its client, sidecar or member. Every call drops that token
@@ -53,6 +56,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -167,6 +171,20 @@ func (self storeTransportFailure) Unwrap() []error {
 	return []error{self.error, self.cause}
 }
 
+// Whether err is an answer lost with a connection that stood: it ended, or its read or write failed. A store the dial
+// did not reach, and a call its caller or its deadline ended, are none.
+func storeAnswerLost(err error) bool {
+	var transport storeTransportFailure
+	if !errors.As(err, &transport) || errors.Is(err, ErrEvsHolderOffline) {
+		return false
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var operation *net.OpError
+	return errors.As(err, &operation) && (operation.Op == "read" || operation.Op == "write")
+}
+
 // Every answer of evs's but a 200 (§11.20), as EvsRefusalReply carries it. Its text names the status and code and
 // never a path, an id or a token.
 type EvsError struct {
@@ -205,7 +223,21 @@ func (self *EvsError) computeBalance() bool {
 	return self.Status == http.StatusPaymentRequired && self.Code == protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT && self.Quota.GetLimitKey() == "compute_balance"
 }
 
-// The status and code, and whether the refusal was recorded or its outcome is unknown.
+// The limit's refusal as every other door answers one, nil for an answer that names no limit.
+func (self *EvsError) quotaRefusal() *QuotaRefusal {
+	if self.Quota == nil {
+		return nil
+	}
+	return &QuotaRefusal{
+		LimitKey:     self.Quota.GetLimitKey(),
+		Limit:        self.Quota.GetLimit(),
+		Used:         self.Quota.GetUsed(),
+		RetryAfterMs: self.Quota.GetRetryAfterMs(),
+		Upgrade:      self.Quota.GetUpgrade(),
+	}
+}
+
+// The status and code, whether the refusal was recorded or its outcome is unknown, and the limit it met in words.
 func (self *EvsError) Error() string {
 	text := fmt.Sprintf("evs refused: %d %s", self.Status, self.Code)
 	if self.computeBalance() {
@@ -216,6 +248,9 @@ func (self *EvsError) Error() string {
 	}
 	if self.OutcomeUnknown {
 		text += " (outcome unknown)"
+	}
+	if sentence := LimitSentence(self.quotaRefusal()); sentence != "" {
+		text += ": " + sentence
 	}
 	return text
 }
@@ -229,7 +264,8 @@ func (self *EvsError) RefusesNothing() bool {
 	return self.Status == http.StatusTooManyRequests || self.Status == http.StatusServiceUnavailable
 }
 
-// An upload's typed local holder refusal has no timed retry window. The
+// A local holder's cap or disk refusal as a holder of an older build answers an
+// upload, a 429 with no timed retry window; it answers 403 QUOTA_LIMIT now. The
 // request still mutated nothing. Keep that distinct from RefusesNothing,
 // which other callers use to decide more than whether to schedule a retry.
 func (self *EvsError) noWindowLocalCapacity() bool {
@@ -671,6 +707,14 @@ func (self *evsHttp) send(ctx context.Context, call *evsCall) (*evsHttpResponse,
 		}
 		if err == nil {
 			return response, nil
+		}
+		if call.retry && storeAnswerLost(err) && attempt < self.settings.ReadRetryCount && !self.currentEndpoint().peerAuthenticated {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-self.clock.After(self.settings.ReadRetryWait):
+			}
+			continue
 		}
 		evsError, ok := EvsErrorOf(err)
 		if !ok || !call.retry || !evsError.RefusesNothing() {

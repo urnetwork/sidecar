@@ -7,6 +7,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -124,6 +125,7 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 	var previous *AgentWorkPlan
 	var behind int
 	items, checked := self.checkItemUpdate(ctx, call, settings)
+	admission := self.admitLaterSteps(ctx, call, settings)
 	message, err := func() (*HarnessPiMessage, error) {
 		work.writeLock.Lock()
 		defer work.writeLock.Unlock()
@@ -131,7 +133,7 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 		result = self.runCall(ctx, staged, call)
 		if !result.isError && call.Name == AgentToolWorkPlan {
 			previous, _ = work.deadlinePlan()
-			if err := self.checkDeadlinePlan(&staged.work); err != nil {
+			if err := cmp.Or(admission, self.checkDeadlinePlan(&staged.work)); err != nil {
 				result.text, result.isError, result.details = err.Error(), true, nil
 			} else if len(staged.work.newCuts(previous)) > 0 {
 				// The committed plan still holds the steps this report cuts.
@@ -445,6 +447,13 @@ func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalN
 		if entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessPlanMoveEntry {
 			var move HarnessPlanMove
 			if node.AgentId == (Id{}) || self.agentId != (Id{}) && node.AgentId != self.agentId || node.Untrusted || node.untrustedAccounting || !entry.object.decode("data", &move) || self.work.applyPlanMove(move, entry.Timestamp(), nil) != nil {
+				return time.Time{}, ErrHarnessWorkHistory
+			}
+			continue
+		}
+		if entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessPlanRankEntry {
+			var rank harnessPlanRank
+			if node.AgentId == (Id{}) || self.agentId != (Id{}) && node.AgentId != self.agentId || node.Untrusted || node.untrustedAccounting || !entry.object.decode("data", &rank) || self.work.applyPlanRank(rank, entry.Timestamp(), nil) != nil {
 				return time.Time{}, ErrHarnessWorkHistory
 			}
 			continue

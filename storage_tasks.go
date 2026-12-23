@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.Tasks (§11.13.1's work row): every taskworker job of §11.12 and §11.13 the store needs
 // runs in its holder's service, by the same once-keyed requests an engine makes of taskworker.
@@ -513,7 +513,8 @@ func (self *StorageTasks) finish(task *storageTask, run *storageTaskRun, err err
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.running, task.key)
-	if self.closed {
+	if self.closed || self.ctx.Err() != nil {
+		// the service that runs them ends its context first, then closes them: a run it cut off has not failed
 		return false
 	}
 	_, successor := self.pending[task.key]

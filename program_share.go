@@ -69,6 +69,9 @@ var (
 	ErrProgramShareNotFound = errors.New("share not found")
 	// A share the daemon cannot build or read: an id, host or action that is not one it made.
 	ErrProgramShareInvalid = errors.New("program share invalid")
+
+	// A description for a program that has its own, or beside a piece or history, which no import's share has.
+	errProgramShareDescription = fmt.Errorf("%w: only an import, shared whole, takes a description on its share; any other program has its own", ErrProgramInvalid)
 )
 
 // The shares' settings (QD-702). The component reads its Sidecar's program and record body settings beside these.
@@ -101,8 +104,28 @@ type ProgramShareArgs struct {
 	Proposal  string   `json:"proposal,omitempty"`
 	Citations []string `json:"citations,omitempty"`
 	Binary    []string `json:"binary,omitempty"`
+	// What the sharer says of an import, which has no description of its own (§43.5): the page shows it to anyone with
+	// the link. Refused for any other program, whose definition has its own.
+	Description string `json:"description,omitempty"`
 	// ur daemon's methods set it: this device runs ur daemon, so it serves its member's shares.
 	daemon bool
+}
+
+// The definition a share is made of: program, or an import with what its sharer says of it, which the scans then read as
+// they read every description. The stored program keeps none.
+func (self *ProgramShareArgs) described(program *Program, settings *ProgramSettings) (*Program, error) {
+	if self.Description == "" {
+		return program, nil
+	}
+	if program == nil || program.Kind != ProgramKindImport {
+		return nil, errProgramShareDescription
+	}
+	described := *program
+	described.Description = self.Description
+	if err := described.Validate(settings); err != nil {
+		return nil, err
+	}
+	return &described, nil
 }
 
 // What a share is made of, as the component reads it at review: the Sidecar's own (Sidecar.programShareSource), or a
@@ -225,6 +248,9 @@ type ProgramSharesArgs struct {
 	Policy func() (protocol.ProgramsShareMode, error)
 	// Whether this sidecar is tagged and so acts for no person; nil reads untagged.
 	Tagged func() bool
+	// Called once after each share made here, never after a revocation, whose link must first answer 404 from the
+	// listener that serves it (§29.11); nil calls nothing.
+	Made func()
 	// Nil reads real time.
 	Clock Clock
 	// Nil takes each one's defaults.
@@ -258,6 +284,7 @@ type ProgramShares struct {
 	reviewed  func(context.Context, *ProgramShareArgs) (*ProgramShareSource, error)
 	policy    func() (protocol.ProgramsShareMode, error)
 	tagged    func() bool
+	made      func()
 	clock     Clock
 	settings  ProgramShareSettings
 	program   ProgramSettings
@@ -281,6 +308,7 @@ func NewProgramShares(args *ProgramSharesArgs) (*ProgramShares, error) {
 		source:    args.Source,
 		policy:    args.Policy,
 		tagged:    args.Tagged,
+		made:      args.Made,
 		clock:     args.Clock,
 		settings:  *DefaultProgramShareSettings(),
 		program:   *DefaultProgramSettings(),
@@ -290,6 +318,9 @@ func NewProgramShares(args *ProgramSharesArgs) (*ProgramShares, error) {
 	}
 	if shares.tagged == nil {
 		shares.tagged = func() bool { return false }
+	}
+	if shares.made == nil {
+		shares.made = func() {}
 	}
 	shares.clock = clockOrReal(shares.clock)
 	if args.Settings != nil {
@@ -330,6 +361,7 @@ func newSidecarProgramShares(sidecar *Sidecar) (*ProgramShares, error) {
 		Source:    sidecar.programShareSource,
 		Policy:    sidecar.ProgramsShare,
 		Tagged:    func() bool { return listenersSidecarTagged(sidecar) },
+		Made:      sidecar.refreshProgramShares,
 	}
 	if settings := sidecar.settings; settings != nil {
 		args.Program = settings.Program
@@ -343,6 +375,20 @@ func newSidecarProgramShares(sidecar *Sidecar) (*ProgramShares, error) {
 	shares.storeRef = sidecar.headCheckStoreRef
 	shares.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramShare, shares.Lookup)
 	return shares, nil
+}
+
+// Tells this device's share server, where it runs one, that a share was made, so its host registers now and not at the
+// next interval (§29.11). A phone and ur.io's page run none.
+func (self *Sidecar) refreshProgramShares() {
+	leg, ok := self.leg.(*sidecarConnectLeg)
+	if !ok {
+		return
+	}
+	for _, component := range leg.componentList() {
+		if server, ok := component.(interface{ Refresh() }); ok && component.Name() == programSharesComponentName {
+			server.Refresh()
+		}
+	}
 }
 
 // This Sidecar's program shares, or an error wrapping ErrComputeComponentUnavailable that says why there are none.
@@ -365,7 +411,11 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 	if err != nil {
 		return nil, err
 	}
-	review, sheet, err := self.reviewProgramExportDefinition(ctx, read.scope, read.program, read.created, defaultProgramExportSettings())
+	shared, err := args.described(read.program, self.settings.Program)
+	if err != nil {
+		return nil, err
+	}
+	review, sheet, err := self.reviewProgramExportDefinition(ctx, read.scope, shared, read.created, defaultProgramExportSettings())
 	if err != nil {
 		return nil, err
 	}
@@ -561,6 +611,9 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 	if advanced && self.reviewed == nil {
 		return nil, ErrProgramExportHistoryUnbuilt
 	}
+	if args.Description != "" && (advanced || self.reviewed == nil) {
+		return nil, errProgramShareDescription
+	}
 	if self.tagged() {
 		return nil, ErrProgramTaggedSidecar
 	}
@@ -569,7 +622,7 @@ func (self *ProgramShares) Review(ctx context.Context, args *ProgramShareArgs, c
 		return nil, err
 	}
 	var source *ProgramShareSource
-	if advanced {
+	if advanced || args.Description != "" {
 		source, err = self.reviewed(ctx, args)
 	} else {
 		source, err = self.source(ctx, args.ProgramId, args.daemon)
@@ -909,11 +962,14 @@ func (self *ProgramShares) writeShare(ctx context.Context, approvalId Id, canoni
 	if err != nil {
 		return nil, err
 	}
-	if 0 < self.settings.LandTimeout && refs[len(refs)-1].Seq != 0 {
-		// written now: the entries are signed in the journal whatever the wait comes to, so a failed wait answers done
-		landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
-		_ = record.Land(landCtx, refs)
-		cancel()
+	if refs[len(refs)-1].Seq != 0 {
+		if 0 < self.settings.LandTimeout {
+			// written now: the entries are signed in the journal whatever the wait comes to, so a failed wait answers done
+			landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
+			_ = record.Land(landCtx, refs)
+			cancel()
+		}
+		self.made()
 	}
 	return refs[len(refs)-1].EntryId.Bytes(), nil
 }

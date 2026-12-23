@@ -38,9 +38,10 @@ func TestHarnessThreadsLeftOpenLines(t *testing.T) {
 	}
 }
 
-// Every kind of open work a run can leave has its own words in the line.
+// Every kind of open work a run can leave has its own words in the line. The questions, a check's finding among them, are
+// one count there.
 func TestHarnessThreadLeftNamesCoverEveryWhat(t *testing.T) {
-	apart := []ThreadWhat{ThreadWhatAsked, ThreadWhatProse, ThreadWhatAsk, ThreadWhatRedacted, ThreadWhatEditorDraft}
+	apart := []ThreadWhat{ThreadWhatAsked, ThreadWhatProse, ThreadWhatAsk, ThreadWhatRedacted, ThreadWhatEditorDraft, ThreadWhatFinding}
 	for what, name := range harnessThreadWhatNames {
 		held := slices.ContainsFunc(harnessThreadLeftNames, func(left harnessThreadLeftName) bool { return slices.Contains(left.whats, name) })
 		if held == slices.Contains(apart, what) {

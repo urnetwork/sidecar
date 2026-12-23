@@ -27,6 +27,8 @@ type programDeclaredWorkStep struct {
 	Pass     AgentWorkPass    `json:"pass,omitempty"`
 	Estimate int              `json:"estimate,omitempty"`
 	Skeleton bool             `json:"skeleton,omitempty"`
+	Width    int              `json:"width,omitempty"`
+	Shards   bool             `json:"shards,omitempty"`
 	Agent    *AgentWorkLaunch `json:"agent,omitempty"`
 
 	Id    string                    `json:"id"`
@@ -106,7 +108,8 @@ func decodeProgramDeclaredWork(data []byte, settings *AgentWorkSettings) (*Agent
 	plan := &AgentWorkPlan{Goal: input.Goal, OpenEnded: input.OpenEnded, Steps: make([]AgentWorkStep, len(steps))}
 	for i, step := range steps {
 		plan.Steps[i] = AgentWorkStep{Id: step.Id, Title: step.Title, State: step.State, Note: step.Note,
-			After: step.After, Makes: step.Makes, Pass: step.Pass, Estimate: step.Estimate, Skeleton: step.Skeleton, Agent: step.Agent}
+			After: step.After, Makes: step.Makes, Pass: step.Pass, Estimate: step.Estimate, Skeleton: step.Skeleton,
+			Width: step.Width, Shards: step.Shards, Agent: step.Agent}
 		if count := step.Count; count != nil {
 			done, doneOk := parseProgramDeclaredWorkCount(count.Done)
 			total, totalOk := parseProgramDeclaredWorkCount(count.Total)
@@ -140,7 +143,8 @@ func canonicalProgramDeclaredWork(plan *AgentWorkPlan, limit int) ([]byte, error
 	}
 	for i, step := range plan.Steps {
 		work.Steps[i] = programDeclaredWorkStep{Id: step.Id, Title: step.Title, State: step.State, Note: step.Note,
-			After: step.After, Makes: step.Makes, Pass: step.Pass, Estimate: step.Estimate, Skeleton: step.Skeleton, Agent: step.Agent}
+			After: step.After, Makes: step.Makes, Pass: step.Pass, Estimate: step.Estimate, Skeleton: step.Skeleton,
+			Width: step.Width, Shards: step.Shards, Agent: step.Agent}
 		if count := step.Count; count != nil {
 			work.Steps[i].Count = &programDeclaredWorkCount{
 				Done: strconv.FormatInt(count.Done, 10), Total: strconv.FormatInt(count.Total, 10), Unit: count.Unit,

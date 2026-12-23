@@ -91,6 +91,8 @@ type EvsRepoChange struct {
 	Version         uint64
 	PushId          Id
 	SignerSidecarId Id
+	// When the signer says it signed the statement, by its own clock; the zero time on a gap.
+	SignedAt time.Time
 	// The subscribed directories and subpaths the change touched, as the subscriptions named them, sorted.
 	Paths []string
 	// A subscription of the whole ref matched.
@@ -330,6 +332,25 @@ type EvsSubscribeArgs struct {
 // invalid request) drops the subscription and is the answer.
 func (self *EvsRepo) Subscribe(ctx context.Context, args *EvsSubscribeArgs) (*EvsSubscription, error) {
 	return self.client.subscriber.subscribe(ctx, self, args)
+}
+
+// Subscribes as EvsRepo.Subscribe does, waiting where GKM does not know the repo or its first reader key yet: a device
+// sees a new repo in the config before evs can keep a subscription of it.
+func (self *EvsClient) subscribeOnceKeyed(ctx context.Context, repoId Id, args *EvsSubscribeArgs) (*EvsSubscription, error) {
+	maxWait := self.settings.SubscribeRetryMaxWait
+	wait := min(self.settings.SubscribeRetryMinWait, maxWait)
+	for ctx.Err() == nil {
+		subscription, err := self.Repo(repoId).Subscribe(ctx, args)
+		if !errors.Is(err, ErrGkmNoRepo) && !errors.Is(err, ErrGkmUnavailable) {
+			return subscription, err
+		}
+		select {
+		case <-ctx.Done():
+		case <-self.clock.After(wait):
+		}
+		wait += min(wait, maxWait-wait)
+	}
+	return nil, ctx.Err()
 }
 
 // Calls listener with every change of repoId's subscribed refs, or of every repo's with nil, until remove.
@@ -1996,10 +2017,11 @@ func (self *evsSubscriber) raiseChanges(ctx context.Context, repo *EvsRepo, refI
 		}
 		change.PushId, _ = IdFromBytes(push.GetPushId())
 		change.SignerSidecarId, _ = IdFromBytes(push.GetSignerSidecarId())
+		change.SignedAt = time.UnixMilli(push.GetTimeMs())
 		matched := false
 		for _, view := range views {
 			own := &EvsRepoChange{RepoId: change.RepoId, RefId: refId, Version: change.Version, PushId: change.PushId,
-				SignerSidecarId: change.SignerSidecarId, PathEpoch: change.PathEpoch}
+				SignerSidecarId: change.SignerSidecarId, SignedAt: change.SignedAt, PathEpoch: change.PathEpoch}
 			if len(view.paths) == 0 {
 				own.WholeRef = true
 			} else {

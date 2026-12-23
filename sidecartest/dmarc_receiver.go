@@ -67,6 +67,9 @@ type DmarcReceiverSettings struct {
 	// RFC 9989 section 4.10: the most names walked, and the labels kept when a longer name is cut
 	WalkMaxCount   int
 	WalkLabelCount int
+	// Verify every signature that signs From, as RFC 6376 asks and the large providers do. Without it the receiver has a
+	// policy of its own, which a signature must meet to be verified: Subject signed, and no l=.
+	AnySignedFields bool
 }
 
 // A receiver with no resolver yet, every message in the sample.
@@ -576,7 +579,11 @@ func (self *DmarcReceiver) Judge(ctx context.Context, received *DmarcMail) (*Dma
 			return nil
 		}
 		verdict.Discovery = discovery
-		signatures, err := dkim.Verify(ctx, log, resolver, false, dkim.DefaultPolicy, bytes.NewReader(received.Message), false)
+		policy := dkim.DefaultPolicy
+		if self.settings.AnySignedFields {
+			policy = func(*dkim.Sig) error { return nil }
+		}
+		signatures, err := dkim.Verify(ctx, log, resolver, false, policy, bytes.NewReader(received.Message), false)
 		if err != nil {
 			return fmt.Errorf("sidecartest: reading the message's signatures: %w", err)
 		}

@@ -73,6 +73,20 @@ func (self *Sidecar) ComputePolicy() (*ComputePolicyView, error) {
 	return view, nil
 }
 
+// Whether the policy installed here is of an older head than the one this device has applied, whose own is on its way.
+func (self *Sidecar) computePolicyInstalling() bool {
+	follower := self.ConfigFollower()
+	if follower == nil {
+		return false
+	}
+	engine, client := follower.StandingPolicy()
+	if engine == nil || client == nil || client.Fork() != nil {
+		return false
+	}
+	installed, state := engine.installed.Load(), client.State()
+	return installed != nil && installed.local != nil && state != nil && installed.state.Pin().GetVersion() < state.Pin().GetVersion()
+}
+
 // Reads effective signed config and its installed local ACL policy at one exact pin.
 func (self *Sidecar) computePolicySnapshot() (*ConfigState, *aclEngineInstall, error) {
 	identity := self.Identity()

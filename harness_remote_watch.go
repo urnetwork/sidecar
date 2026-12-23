@@ -175,7 +175,9 @@ func harnessRemoteEvent(event *HarnessEvent, status bool) *HarnessEvent {
 		return nil
 	}
 	switch event.Type {
-	case HarnessEventApprovalPending, HarnessEventApprovalResolved, HarnessEventUiResponse, HarnessEventAttachStatus, HarnessEventAttestation:
+	case HarnessEventApprovalPending, HarnessEventApprovalResolved, HarnessEventUiResponse, HarnessEventAttachStatus, HarnessEventAttestation,
+		// each device has its own views drawn again, once its own list holds the decision (harness_remote_shown.go)
+		HarnessEventRedaction:
 		return nil
 	case HarnessEventUiRequest:
 		request := harnessRelayedDialog(event.UiRequest())

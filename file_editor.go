@@ -116,10 +116,16 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 }
 
 // Map each display newline to the exact bytes it replaced. Bare carriage
-// returns are their own line endings too.
+// returns are their own line endings too. A text whose every line ends in
+// \n is its own display, with no endings to keep.
 func fileEditorLines(text string) (string, []string) {
+	returns := strings.Count(text, "\r")
+	if returns == 0 {
+		return text, nil
+	}
 	var normalized strings.Builder
-	var endings []string
+	normalized.Grow(len(text))
+	endings := make([]string, 0, returns+strings.Count(text, "\n")-strings.Count(text, "\r\n"))
 	for {
 		at := strings.IndexAny(text, "\r\n")
 		if at < 0 {
@@ -160,21 +166,30 @@ func (self *fileEditorText) encode(text string) ([]byte, error) {
 		return nil, ErrFileEditorReadOnly
 	}
 	text, _ = fileEditorLines(text)
+	result := make([]byte, 0, len(self.mark)+len(text)+len(self.endings))
+	result = append(result, self.mark...)
+	if len(self.endings) == 0 {
+		// Every line of the opened version ends in \n, so there is no
+		// separator to give back and no line to match.
+		result = append(result, text...)
+		if len(result) > self.limit {
+			return nil, ErrFileEditorReadOnly
+		}
+		return result, nil
+	}
 	changes, _, lines := gitMyers([]byte(self.text), []byte(text), DefaultGitDiffSettings())
-	var result bytes.Buffer
-	result.WriteString(self.mark)
 	next, old := 0, 0
 	emit := func(until, matched int) {
 		for next < until {
 			raw, ended := bytes.CutSuffix(lines[next], []byte("\n"))
-			result.Write(raw)
+			result = append(result, raw...)
 			inherited := next < matched
 			if ended {
 				ending := self.newline
 				if inherited && old < len(self.endings) {
 					ending = self.endings[old]
 				}
-				result.WriteString(ending)
+				result = append(result, ending...)
 			}
 			next++
 			if inherited {
@@ -189,10 +204,10 @@ func (self *fileEditorText) encode(text string) ([]byte, error) {
 		old = change.Start1 + change.Count1
 	}
 	emit(len(lines), len(lines))
-	if result.Len() > self.limit {
+	if len(result) > self.limit {
 		return nil, ErrFileEditorReadOnly
 	}
-	return result.Bytes(), nil
+	return result, nil
 }
 
 // A clean result needs an unchanged, unique line in each gap. Repeats

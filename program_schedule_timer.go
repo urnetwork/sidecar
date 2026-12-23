@@ -45,6 +45,11 @@ func (self *ProgramScheduler) WatchSchedule(ctx context.Context, scheduleId Id, 
 // that occurrence's error, and arms the next one after a true. waits hears
 // once of a series of failed reads, since the schedule can't run meanwhile.
 func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, changes <-chan struct{}, settled func(ProgramScheduleResult, error) bool, waits func(error)) error {
+	if self.hold == nil {
+		watched := *self
+		watched.hold = &programScheduleHold{}
+		self = &watched
+	}
 	unread := false
 	for {
 		select {
@@ -57,6 +62,13 @@ func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, 
 		default:
 		}
 		result, err := self.RunDue(ctx, scheduleId)
+		if errors.Is(err, errProgramScheduleChanged) {
+			result, err = self.holdStart(ctx, scheduleId, err, changes, waits)
+			if result == nil && err == nil {
+				// its schedule changed: look again, or end with a closed subscription
+				continue
+			}
+		}
 		read := result != nil
 		waited := unread
 		unread = !read && self.readsAgain(ctx, err)

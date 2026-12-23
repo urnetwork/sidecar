@@ -205,6 +205,23 @@ func TestUrStorageJoinListsAgainForAStoreJustMade(t *testing.T) {
 	}
 }
 
+// A store that is listed and that this device has no connection to read is no reason to list again: ur storage join says
+// that only HTTPS gets through, after its first list.
+func TestUrStorageJoinSaysThatOnlyHttpsGetsThrough(t *testing.T) {
+	join := &testUrStorageJoin{reply: urStorageJoinReply{SidecarId: sidecar.NewId()}}
+	join.next = func(reply *urStorageJoinReply) {
+		reply.Lists = uint64(join.refreshes)
+		reply.Candidates = []*urStorageJoinCandidate{{Holder: sidecar.NewId(), Refused: sidecar.ErrSocketOffline.Error(), Offline: true}}
+	}
+	cli := join.start(t)
+	cli.settings.StorageJoinListCount = 4
+	exit, screen, output := runTestUrStorageJoin(t, cli, "", "storage", "join")
+	if exit != urExitFailed || screen != "" || !strings.Contains(output, sidecar.ErrSocketOffline.Error()) || !strings.Contains(output, "`ur status`") ||
+		strings.Contains(output, "no store to join") || join.refreshes != 1 || len(join.joins) != 0 {
+		t.Fatalf("exit %d after %d refreshes and %d joins, screen %q output %q", exit, join.refreshes, len(join.joins), screen, output)
+	}
+}
+
 // The store's device admits exactly the device and number it showed, and only after a yes on the terminal.
 func TestUrApproveDeviceSignsOnlyAfterTerminalYes(t *testing.T) {
 	number, target := strings.Repeat("654321", 10), sidecar.NewId()

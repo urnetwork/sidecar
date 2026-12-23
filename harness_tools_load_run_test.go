@@ -599,3 +599,150 @@ func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 		t.Fatal("the request after the compaction does not declare report, or declares other tools than the fork")
 	}
 }
+
+// An agent paired with a mentor loads tools like any other: its mentor_ask, which its pairing gave it and no registry
+// serves, stays declared beside what the load adds. The pairing alone gives that tool, so an unpaired agent cannot load
+// it, and a tool the registry no longer serves is still refused.
+func TestHarnessToolsLoadKeepsTheMentorsTool(t *testing.T) {
+	report := &harnessTestTool{name: "report", description: "Reports."}
+	var onFetch func()
+	world := newHarnessToolsLoadWorld(t, map[string]*HarnessToolSpec{"report": harnessTestSpec(report, true, HarnessProfileLocal)}, &onFetch)
+	script := newHarnessToolsLoadScript(world)
+	for _, ceiling := range [][]string{nil, {"read", "report", harnessToolToolsLoad}} {
+		started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessStrengthTestWeakModel, Tools: ceiling,
+			Mentor: harnessStrengthTestStrongModel, MentorLabelAcknowledged: true, Budget: &HarnessBudget{Id: NewId()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent := started.(*harnessAgent)
+		held, _, ok := agent.toolSet.tool("mentor_ask")
+		if !ok || !agent.weakHarness() {
+			t.Fatalf("the paired agent starts with %v", agent.toolSet.names)
+		}
+		accepted, _, err := agent.acceptToolsLoad(t.Context(), "c0", []string{"report"})
+		if err != nil || !slices.Equal(accepted, []string{"report"}) {
+			t.Fatalf("under the ceiling %v the paired agent's load accepted %v, %v", ceiling, accepted, err)
+		}
+		selection, err := world.harness.modelEntry(t.Context(), agent.currentModel())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.admitToolsLoad(t.Context(), selection); err != nil {
+			t.Fatal(err)
+		}
+		if after, _, ok := agent.toolSet.tool("mentor_ask"); !ok || after != held {
+			t.Errorf("after the load the paired agent holds %v", agent.toolSet.names)
+		}
+		if _, _, ok := agent.toolSet.tool("report"); !ok {
+			t.Errorf("the load gave the paired agent %v", agent.toolSet.names)
+		}
+		agent.toolSet.add("withdrawn", &harnessTestTool{name: "withdrawn"}, harnessTestSpec(&harnessTestTool{name: "withdrawn"}, true, HarnessProfileLocal))
+		if _, _, err := agent.acceptToolsLoad(t.Context(), "c0", []string{"web_fetch"}); err == nil {
+			t.Error("a load kept a tool that the registry no longer serves")
+		}
+	}
+
+	unpaired := world.agent(t, harnessStrengthTestWeakModel)
+	script.push([][3]string{{"c1", harnessToolToolsLoad, `{"names":["mentor_ask"]}`}}, "None.")
+	world.prompt(t, unpaired, "Ask your mentor.")
+	if refused := harnessToolsLoadResult(t, world, unpaired, "c1"); !refused.IsError() || !strings.Contains(refused.Text(), ErrHarnessToolOutsideProfile.Error()) {
+		t.Errorf("an unpaired agent's load of mentor_ask answered %q", refused.Text())
+	}
+}
+
+// The body a Messages writer sends for request, and its prefix.
+func harnessToolsLoadWire(t *testing.T, request *InferRequest) (string, *InferCachePrefix) {
+	t.Helper()
+	body := testCacheFormBody(t, &InferCacheForm{Api: InferApiMessages, Settings: DefaultInferCacheFormSettings()}, testCacheFormArgs(request))
+	prefix, err := InferCachePrefixOfBody([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body, prefix
+}
+
+// On an API that defers tools, a loaded tool goes deferred with the result that accepted it referring to it, so each
+// request keeps every byte of the one before, across the load, the tool's own call and a restart; no break is noted;
+// and the request as the record keeps it says none of it. A result that left the context leaves its tool declared.
+func TestHarnessToolsLoadDefersWhereTheApiDoes(t *testing.T) {
+	specs := map[string]*HarnessToolSpec{}
+	for _, name := range []string{"report", "second", "third"} {
+		specs[name] = harnessTestSpec(&harnessTestTool{name: name, description: "Does " + name + "."}, true, HarnessProfileLocal)
+	}
+	var onFetch func()
+	world := newHarnessToolsLoadWorld(t, specs, &onFetch)
+	world.router.form = InferApiMessages
+	script := newHarnessToolsLoadScript(world)
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	script.push([][3]string{{"c1", harnessToolToolsLoad, `{"names":["report"]}`}, {"c2", "web_fetch", `{}`}}, [][3]string{{"c3", "report", `{}`}}, "Reported.")
+	world.prompt(t, agent, "Report.")
+
+	restarted, err := NewHarness(&HarnessArgs{Router: world.router, Journal: world.journal, Runs: world.runs,
+		Skill: &harnessTestSkill{text: harnessStrengthTestSkillText}, Clock: newHarnessTestClock(), Tools: world.tools,
+		TurnHooks: map[string]HarnessTurnHook{}, WorkspaceParent: t.TempDir(), OpenRuns: world.openRuns, RunReader: world.journal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 1 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	again := reopened[0].(*harnessAgent)
+	script.push("Still here.")
+	world.prompt(t, again, "Are you there?")
+
+	calls := world.check.direct.called()
+	if len(calls) != 4 {
+		t.Fatalf("%d provider calls", len(calls))
+	}
+	var before *InferCachePrefix
+	for i, call := range calls {
+		body, prefix := harnessToolsLoadWire(t, call.Request)
+		if deferred, referred := strings.Count(body, `"defer_loading":true`), strings.Count(body, `"tool_reference"`); 0 < i && (deferred != 1 || referred != 1) || i == 0 && deferred+referred != 0 {
+			t.Fatalf("request %d defers %d tools and refers to %d", i+1, deferred, referred)
+		}
+		if 0 < i && prefix.SharedByteCount(before) != before.ByteCount() {
+			t.Fatalf("request %d keeps %d of the last one's %d bytes", i+1, prefix.SharedByteCount(before), before.ByteCount())
+		}
+		before = prefix
+		recorded, err := json.Marshal(call.Request)
+		if err != nil || bytes.Contains(recorded, []byte("defer_loading")) || bytes.Contains(recorded, []byte("tool_reference")) || harnessToolsLoadDeclared(call.Request, "report") == nil != (i == 0) {
+			t.Fatalf("the record keeps request %d as %s: %v", i+1, recorded, err)
+		}
+	}
+	if head := again.parentHead(); !slices.Equal(head.deferred, []string{"report"}) {
+		t.Fatalf("a child reads its parent's deferred tools as %v", head.deferred)
+	}
+
+	selection, err := restarted.modelEntry(t.Context(), harnessStrengthTestWeakModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, load := range []struct {
+		name   string
+		form   InferApiForm
+		breaks []InferCacheBreak
+	}{
+		{name: "second", form: InferApiMessages},
+		{name: "third", form: InferApiChatCompletions, breaks: []InferCacheBreak{InferCacheBreakToolLoad}},
+	} {
+		world.router.form = load.form
+		if _, _, err := again.acceptToolsLoad(t.Context(), "load-"+load.name, []string{load.name}); err != nil {
+			t.Fatal(err)
+		}
+		if err := again.admitToolsLoad(t.Context(), selection); err != nil || !slices.Equal(again.cacheMiss.breaks, load.breaks) {
+			t.Fatalf("a load on %s noted %v: %v", load.form, again.cacheMiss.breaks, err)
+		}
+	}
+
+	last := calls[len(calls)-1].Request
+	compacted := &InferRequest{Tools: last.Tools, Messages: last.Messages[:1]}
+	world.router.form = InferApiMessages
+	for _, tool := range last.Tools {
+		tool.deferLoading = nil
+	}
+	if names := again.deferLoadedTools(compacted, selection); len(names) != 0 || harnessToolsLoadDeclared(compacted, "report").deferLoading != nil {
+		t.Fatalf("with its result gone, a loaded tool is still deferred: %v", names)
+	}
+}

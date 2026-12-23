@@ -125,8 +125,9 @@ func TestAgentsEnclaveKeepsItsSponsorsThreads(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: filing a thread: %v", row.name, err)
 		}
+		// this vault answers no sync, which the list says beside the thread the enclave holds
 		versions, err := store.List(t.Context())
-		if err != nil || len(versions) != 1 || versions[0].WriterSidecarId != runner.sidecarId || *versions[0].Thread.Source.RunId != runId {
+		if !errors.Is(err, ErrRecordStreamsUnavailable) || len(versions) != 1 || versions[0].WriterSidecarId != runner.sidecarId || *versions[0].Thread.Source.RunId != runId {
 			t.Errorf("%s: the enclave reads %+v, %v", row.name, versions, err)
 		}
 	}

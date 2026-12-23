@@ -189,7 +189,7 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 		}
 	}
 	// A caller with its own checkpoint owns preparation and recovery, including the first request.
-	if args.queued || args.pending != nil || args.prepare != nil {
+	if args.queued || args.Committed || args.pending != nil || args.prepare != nil {
 		return self.depositBody(ctx, args, body)
 	}
 	if _, remote := self.client.cacheHolderOf(endpoint); !remote {
@@ -218,8 +218,10 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 	}
 	result, err := self.depositBody(ctx, &preparing, body)
 	if err != nil {
+		// The kept record delivers the deposit whatever became of this call, its time run out while the holder was silent
+		// among them, so the caller is told that it waits: told that it failed, a sender would send it again.
 		queued, finishErr := queue.finishOnlineFailure(record, err)
-		if finishErr != nil || ctx.Err() != nil {
+		if finishErr != nil {
 			return nil, errors.Join(finishErr, ctx.Err())
 		}
 		return &EvsDepositResult{Queued: queued}, nil

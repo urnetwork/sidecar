@@ -88,6 +88,9 @@ type harnessToolSelection struct {
 	requireAvailable  bool
 	deferDeclarations bool
 	weak              bool
+	// The set a load adds to, whose tools of the agent's own (HarnessToolSpec.OfAgent) the registry does not have. Nil
+	// for a first selection.
+	held *harnessToolSet
 }
 
 // Builds a fresh ordered set from the current registry, with the live cost for strong selection.
@@ -107,6 +110,15 @@ func selectHarnessTools(ctx context.Context, settings *HarnessSettings, registry
 				return nil, 0, fmt.Errorf("%w: %s", ErrHarnessToolOff, name)
 			}
 			continue
+		}
+		if selection.held != nil {
+			if tool, spec, ok := selection.held.tool(name); ok && spec != nil && spec.OfAgent {
+				set.add(name, tool, spec)
+				if !selection.deferDeclarations {
+					tokens += harnessToolTokens(settings, tool)
+				}
+				continue
+			}
 		}
 		if len(selection.ceiling) > 0 && !slices.Contains(selection.ceiling, name) {
 			return nil, 0, fmt.Errorf("%w: %q", errHarnessToolOutsideCeiling, name)
@@ -316,7 +328,7 @@ func (self *harnessToolSet) captureDeclarations(settings *HarnessSettings, previ
 // The first capture from live tools is provisional. The turn loop owns proving, journaling and activating it.
 func (self *harnessToolSet) prepareLoad(ctx context.Context, settings *HarnessSettings, registry *HarnessToolRegistry, profile HarnessProfile,
 	ceiling, requested []string, skillText string, budget int64) (*harnessToolSet, error) {
-	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true, weak: true}
+	selection := harnessToolSelection{ceiling: ceiling, requireRegistered: true, requireAvailable: true, deferDeclarations: true, weak: true, held: self}
 	names := slices.Concat(self.names, requested)
 	set, _, err := selectHarnessTools(ctx, settings, registry, profile, names, skillText, selection)
 	if err != nil {

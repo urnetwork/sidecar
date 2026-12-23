@@ -486,6 +486,10 @@ func (self *harnessAgent) emitCalendarNotices(proposals *calendarProposalProject
 		if current != nil && !current() {
 			return
 		}
+		if notice.State == calendarCardProposed {
+			noteHeldWaitTo(self.harness.log, self.harness.clock, &HarnessWait{Row: "K-72", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall,
+				On: "you to add a proposed event", RunId: self.run.Id(), AgentId: self.id})
+		}
 		notice.ResultSeq = resultSeq
 		event := newHarnessEventOf(harnessEventCalendarProposal, "card", notice)
 		if len(event.Field("card")) > proposals.core.settings.ProposalNoticeMaxByteCount {

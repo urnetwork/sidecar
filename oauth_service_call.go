@@ -74,6 +74,8 @@ type serviceCallArguments struct {
 	env   *ServiceToolEnv
 	input *HumanInput
 	human bool
+	// the run's private values once the call was given one, by which its answer is looked at again
+	given *humanValues
 	// what the rates counted for this call, once they did
 	taken      *serviceRateTaken
 	connection string
@@ -285,9 +287,32 @@ type serviceJudgment struct {
 	call       *ServiceCall
 }
 
+// The network's policy as the newest head has it. Every statement moves the head a moment before its policy is installed
+// here, another program's new repo among them, and that moment is no answer about a call: this waits it out, within
+// ConnectionReadMovedTimeout. A device that has no policy, or no head, is refused at once.
+func (self *ServiceComponent) settledPolicy(ctx context.Context) (*ComputePolicyView, error) {
+	end := self.clock.Now().Add(self.settings.ConnectionReadMovedTimeout)
+	for settled := self.policyInstalling == nil; ; {
+		view, err := self.policy()
+		if !errors.Is(err, ErrComputePolicyUnread) || settled || !self.clock.Now().Before(end) {
+			return view, err
+		}
+		if !self.policyInstalling() {
+			// installed since the read, or refused for another reason: one more read tells
+			settled = true
+			continue
+		}
+		select {
+		case <-self.clock.After(self.settings.ConnectionReadMovedInterval):
+		case <-ctx.Done():
+			return view, err
+		}
+	}
+}
+
 // The network's policy for service_call, refused while it is unread, off, or its generic is.
-func (self *ServiceComponent) connectPolicy(generic bool) (*ComputePolicyView, *ComputeConnectPolicy, error) {
-	view, err := self.policy()
+func (self *ServiceComponent) connectPolicy(ctx context.Context, generic bool) (*ComputePolicyView, *ComputeConnectPolicy, error) {
+	view, err := self.settledPolicy(ctx)
 	if err != nil || view == nil {
 		return nil, nil, serviceRefusal(ServiceCodeRefused, err, "the network's compute policy is not read on this device yet")
 	}
@@ -313,7 +338,7 @@ func serviceConnectionByLabel(entries []*ConnectionEntry, label string) *Connect
 
 // The call arguments make, judged by everything that is read now (see the file header), sending and marking nothing.
 func (self *ServiceComponent) judge(ctx context.Context, arguments *serviceCallArguments) (*serviceJudgment, error) {
-	view, connect, err := self.connectPolicy(true)
+	view, connect, err := self.connectPolicy(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +459,7 @@ func (self *ServiceComponent) token(ctx context.Context, judgment *serviceJudgme
 	if err != nil {
 		return nil, err
 	}
-	if err := self.sameCall(judgment, access, arguments); err != nil {
+	if err := self.sameCall(ctx, judgment, access, arguments); err != nil {
 		access.Clear()
 		return nil, err
 	}
@@ -443,8 +468,8 @@ func (self *ServiceComponent) token(ctx context.Context, judgment *serviceJudgme
 
 // Holds the call judged before to the connection and definition of access, judged again: the same call, under the same
 // model rule, disclosure and mask, so what the run was marked for and the answer is masked by are what the call reads.
-func (self *ServiceComponent) sameCall(judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) error {
-	view, connect, err := self.connectPolicy(true)
+func (self *ServiceComponent) sameCall(ctx context.Context, judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) error {
+	view, connect, err := self.connectPolicy(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -565,8 +590,21 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		return nil, false, serviceRefusal(ServiceCodeRefused, err, "human-only input was not approved")
 	}
 	defer clear(filled)
-	callCtx, timedOut, end := serviceCallContext(ctx, self.settings.CallTimeout, self.clock)
-	defer end()
+	wait := &HarnessWait{Row: "K-78", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the answer of " + call.Host, Deadline: self.clock.Now().Add(self.settings.CallTimeout)}
+	left := false
+	answer, err := waitForWork(ctx, self.clock, wait, func(callCtx context.Context) (*serviceAnswer, error) {
+		answer, sent, err := self.sendWithin(callCtx, ctx, wait.Deadline, session, call, target, access, filled, values)
+		left = sent
+		return answer, err
+	})
+	return answer, left, err
+}
+
+// The request and its answer within callCtx, which ends at deadline or with ctx, the caller's. An answer at the deadline
+// is late, whether or not callCtx has ended yet.
+func (self *ServiceComponent) sendWithin(callCtx context.Context, ctx context.Context, deadline time.Time, session *ServiceEgressSession, call *ServiceCall,
+	target *url.URL, access *ConnectionAccess, filled []byte, values *humanValues) (*serviceAnswer, bool, error) {
 	var sent atomic.Bool
 	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{
 		// from here a byte of the request may be on the wire
@@ -594,7 +632,7 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case timedOut():
+		case callCtx.Err() != nil || !self.clock.Now().Before(deadline):
 			return serviceRefusal(ServiceCodeTimeout, err, "no answer within %s", self.settings.CallTimeout)
 		}
 		return err
@@ -667,7 +705,7 @@ func (self *ServiceComponent) exchange(ctx context.Context, judgment *serviceJud
 		return nil, nil, false, err
 	}
 	defer again.Clear()
-	if err := self.sameCall(judgment, again, arguments); err != nil {
+	if err := self.sameCall(ctx, judgment, again, arguments); err != nil {
 		return nil, nil, false, err
 	}
 	mask, err = self.mask(access, again)
@@ -728,6 +766,14 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 		return nil, ErrHumanInputUnavailable
 	}
 	result, label, err := self.call(ctx, env, arguments)
+	if _, native := HarnessCallFromContext(ctx); !native {
+		// the Harness looks at its own calls (§37.22)
+		answered := []*HarnessToolResult{}
+		if result != nil {
+			answered = append(answered, result)
+		}
+		err = arguments.input.withoutPrivate(ctx, &HumanInputRequest{RunId: env.RunId}, arguments.given, err, answered...)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

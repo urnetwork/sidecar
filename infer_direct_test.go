@@ -769,6 +769,11 @@ func TestDirectSendsHashedBytesOnce(t *testing.T) {
 	if err != nil || body.GetRoute() != sidecar.RecordModelCallRouteDirect || body.GetCatalogVersion() != 7 {
 		t.Errorf("model_call %v %v", body, err)
 	}
+	// a recorder that has the usage event alone, as the Harness and the daemon have, names the version too
+	body, err = sidecar.InferModelCall(&sidecar.InferModelCallArgs{Call: world.call("hello"), Usage: usage.Usage})
+	if err != nil || body.GetRoute() != sidecar.RecordModelCallRouteDirect || body.GetCatalogVersion() != 7 {
+		t.Errorf("model_call of the usage event %v %v", body, err)
+	}
 }
 
 // A provider's answer cut in its middle names the exit the call left by.

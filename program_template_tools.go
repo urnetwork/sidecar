@@ -22,7 +22,7 @@ import (
 // a mutant that only ran out of time, vulture with 3 for dead code.
 var templateToolExits = map[string][]int{
 	"mutation": {0, 1}, "pit": {0, 1}, "gremlins": {0, 10, 11}, "cargo-mutants": {0, 2, 3},
-	"knip": {0, 1}, "vulture": {0, 3}, "shear": {0, 1}, "diff": {0, 1},
+	"knip": {0, 1}, "vulture": {0, 3}, "shear": {0, 1}, "diff": {0, 1}, "deptry": {0, 1}, "cosmic-ray": {0},
 }
 
 // Reads one of those tools; false where the reader is another's.
@@ -48,6 +48,8 @@ func templateToolFindings(reader string, data []byte, exit int) ([]string, bool,
 		}
 	case "diff":
 		findings, err = templateDiffFindings(data)
+	case "deptry":
+		findings, err = templateDeptryFindings(data)
 	default:
 		findings, err = templateMutantFindings(reader, data)
 	}
@@ -117,6 +119,34 @@ func templateKnipFindings(data []byte) ([]string, error) {
 				}
 			}
 		}
+	}
+	return findings, nil
+}
+
+// One finding for each dependency deptry's report names, "pyproject.toml DEP002 'attrs' defined as a dependency but not
+// used in the codebase". A report of none is an empty list.
+func templateDeptryFindings(data []byte) ([]string, error) {
+	var items []struct {
+		Error    struct{ Code, Message string }
+		Module   string
+		Location struct {
+			File string
+			Line int
+		}
+	}
+	if json.Unmarshal(data, &items) != nil || items == nil {
+		return nil, errTemplateReport
+	}
+	var findings []string
+	for _, item := range items {
+		if item.Error.Code == "" || item.Error.Message == "" || item.Location.File == "" {
+			return nil, errTemplateReport
+		}
+		place := item.Location.File
+		if 0 < item.Location.Line {
+			place += fmt.Sprintf(":%d", item.Location.Line)
+		}
+		findings = append(findings, place+" "+item.Error.Code+" "+item.Error.Message)
 	}
 	return findings, nil
 }
@@ -272,6 +302,47 @@ func templateCargoMutants(data []byte) ([]templateMutant, error) {
 	}
 	if !baseline {
 		return nil, errTemplateReport
+	}
+	return mutants, nil
+}
+
+// Cosmic Ray's session as it dumps it, a line for each mutant with its result. One with no result yet means the session
+// never ran to its end. A mutant the filter left out was not asked for, and one no test could load says nothing.
+func templateCosmicMutants(data []byte) ([]templateMutant, error) {
+	var mutants []templateMutant
+	for line := range bytes.Lines(data) {
+		var pair []json.RawMessage
+		var item struct {
+			Mutations []struct {
+				ModulePath   string `json:"module_path"`
+				OperatorName string `json:"operator_name"`
+				Occurrence   int    `json:"occurrence"`
+				StartPos     []int  `json:"start_pos"`
+			} `json:"mutations"`
+		}
+		var result *struct {
+			WorkerOutcome string `json:"worker_outcome"`
+			TestOutcome   string `json:"test_outcome"`
+		}
+		if json.Unmarshal(line, &pair) != nil || len(pair) != 2 || json.Unmarshal(pair[0], &item) != nil || json.Unmarshal(pair[1], &result) != nil || result == nil || len(item.Mutations) == 0 || len(item.Mutations[0].StartPos) == 0 {
+			return nil, errTemplateReport
+		}
+		status := result.TestOutcome
+		switch result.WorkerOutcome {
+		case "normal":
+			if status != "killed" && status != "survived" && status != "incompetent" {
+				return nil, errTemplateReport
+			}
+			if status == "incompetent" {
+				status = "skipped"
+			}
+		case "skipped", "no-test":
+			status = "skipped"
+		default:
+			return nil, errTemplateReport
+		}
+		mutation := item.Mutations[0]
+		mutants = append(mutants, templateMutant{File: mutation.ModulePath, Line: mutation.StartPos[0], Id: mutation.OperatorName, Status: status})
 	}
 	return mutants, nil
 }

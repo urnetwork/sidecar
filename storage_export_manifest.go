@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A store export's layout and manifest (D-EVS-79; §11.13.1's export and import; protocol/EVS-FORMAT.md's local stores
 // chapter; question storage-plan-manifest-shape, QD-1553), format 1, which freezes with evs's format 1 at M2
@@ -34,6 +34,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -73,6 +74,11 @@ type StorageExportSettings struct {
 	HeadMaxByteCount int
 	// The names a resumed export removes in one pass over its folder: 256.
 	StaleCount int
+	// The pages of another device's store kept while its export reads them (storage_export_remote.go): 8, each of at
+	// most a holder's page of 1,000 keys with their sizes and hashes.
+	RemotePageCount int
+	// How long one object may take to come from the device that holds the store, over whatever link reaches it: 10 min.
+	RemoteObjectTimeout time.Duration
 }
 
 // The defaults, a fresh value each call.
@@ -84,6 +90,8 @@ func DefaultStorageExportSettings() *StorageExportSettings {
 		LineMaxByteCount:     2 * 1024,
 		HeadMaxByteCount:     64 * 1024,
 		StaleCount:           256,
+		RemotePageCount:      8,
+		RemoteObjectTimeout:  10 * time.Minute,
 	}
 }
 
@@ -111,6 +119,12 @@ func storageExportSettingsOrDefault(settings *StorageExportSettings) *StorageExp
 	}
 	if copied.StaleCount <= 0 {
 		copied.StaleCount = defaults.StaleCount
+	}
+	if copied.RemotePageCount <= 0 {
+		copied.RemotePageCount = defaults.RemotePageCount
+	}
+	if copied.RemoteObjectTimeout <= 0 {
+		copied.RemoteObjectTimeout = defaults.RemoteObjectTimeout
 	}
 	return &copied
 }

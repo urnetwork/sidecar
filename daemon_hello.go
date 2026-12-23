@@ -2,7 +2,10 @@
 
 // §5.8's hello: the first line of every local session, newline-delimited JSON with ur_local 1, naming the mode the
 // session speaks and the version of the ur that opened it. The mode selects a protocol, never a privilege (D-CORE-9).
-// A hello of another version is refused, so a just-upgraded ur restarts an old daemon rather than relaying through it.
+// A hello of another version is refused, so a just-upgraded ur restarts an old daemon rather than relaying through it,
+// in every mode but hook: between `ur update` and its restart an old daemon takes the new release's hook events, and
+// nothing else of it, so an open session's record keeps every event and a --required hook does not stop the person's
+// harness (DESIGN-COMPUTE §45.8; Daemon.dispatch).
 //
 // Like the client's file, it is on every desktop, gomobile's macOS slices included, whose binding step type-checks
 // with GOOS=ios and the macos tag (§18.10's tags; owner decisions 493, 554).
@@ -18,7 +21,7 @@
 //
 // The harness-rpc mode (HARN-M14-02, a reading: DESIGN-COMPUTE §7.10 names `ur harness rpc` Pi's RPC on stdio and says
 // nothing of how it reaches the daemon) is `ur harness rpc`'s stdio relay: {mode: harness-rpc, version, cwd, pid,
-// network?, rpc_mode, rpc_harness, ur_confirmed?}, after which the session carries the attach link's RPC lines both ways
+// network?, rpc_mode, rpc_harness, rpc_session?, ur_confirmed?}, after which the session carries the attach link's RPC lines both ways
 // (harness_rpc_daemon.go). ur_confirmed says ur relays lines the person typed at the terminal, as a control request's
 // does, and any same-uid process can forge it (owner decision 47). It grants nothing past what the daemon's own reading
 // of the session's origin allows.
@@ -72,10 +75,12 @@ var ErrDaemonHello = errors.New("daemon hello refused")
 type DaemonHello struct {
 	// Set only by the restricted in-process container dispatcher.
 	fromContainer bool
-	UrLocal       int `json:"ur_local"`
+	// Set only by parseDaemonHello, for a hook of a ur of another version: its session reaches hook.event alone.
+	otherVersion bool
+	UrLocal      int `json:"ur_local"`
 	// mcp, control, hook, git, git-hook, socket or harness-rpc.
 	Mode string `json:"mode"`
-	// The ur's version, which must be the daemon's.
+	// The ur's version, which must be the daemon's in every mode but hook.
 	Version string `json:"version"`
 	// mcp, control and hook: who is calling, for runs and records (§16).
 	Harness string `json:"harness,omitempty"`
@@ -98,6 +103,8 @@ type DaemonHello struct {
 	Network    string `json:"network,omitempty"`
 	RpcMode    string `json:"rpc_mode,omitempty"`
 	RpcHarness string `json:"rpc_harness,omitempty"`
+	// harness-rpc's session mode: the open session's id, empty for a new one.
+	RpcSession string `json:"rpc_session,omitempty"`
 	Confirmed  bool   `json:"ur_confirmed,omitempty"`
 	// The process at the session's other end, as the system reports it: the daemon fills it, never the line, so the
 	// ancestry rules (§16.7) read a pid the caller cannot choose. 0 where the system names none.
@@ -113,7 +120,8 @@ type daemonHelloAnswer struct {
 
 // Decodes and checks one hello line against version: exactly one JSON object of at most maxByteCount bytes
 // (SidecarLocalSettings.HelloByteCount) with ur_local 1, a known mode with the fields it takes, and version equal to
-// the daemon's. A refusal names its error code, never the line.
+// the daemon's, or mode hook, whose session then says it is of another version. A refusal names its error code, never
+// the line.
 func parseDaemonHello(line []byte, version string, maxByteCount int64) (*DaemonHello, string, error) {
 	if maxByteCount < int64(len(line)) {
 		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: too long", ErrDaemonHello)
@@ -130,13 +138,13 @@ func parseDaemonHello(line []byte, version string, maxByteCount int64) (*DaemonH
 	if hello.UrLocal != daemonLocalProtocol {
 		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: not ur_local %d", ErrDaemonHello, daemonLocalProtocol)
 	}
-	if hello.Version != version {
+	if hello.otherVersion = hello.Version != version; hello.otherVersion && hello.Mode != DaemonModeHook {
 		return nil, DaemonHelloErrorVersionSkew, fmt.Errorf("%w: another version", ErrDaemonHello)
 	}
 	if hello.Mode != DaemonModeSocket && (hello.Socket != "" || hello.SocketSidecarId != nil) {
 		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: socket fields in mode %s", ErrDaemonHello, hello.Mode)
 	}
-	if hello.Mode != DaemonModeHarnessRpc && (hello.Network != "" || hello.RpcMode != "" || hello.RpcHarness != "" || hello.Confirmed) {
+	if hello.Mode != DaemonModeHarnessRpc && (hello.Network != "" || hello.RpcMode != "" || hello.RpcHarness != "" || hello.RpcSession != "" || hello.Confirmed) {
 		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: harness-rpc fields in mode %s", ErrDaemonHello, hello.Mode)
 	}
 	switch hello.Mode {
@@ -173,6 +181,11 @@ func parseDaemonHello(line []byte, version string, maxByteCount int64) (*DaemonH
 		// the mode's handler refuses a link mode or harness it does not serve, in the link's own protocol
 		if hello.Repo != "" || hello.Service != "" || hello.RpcMode == "" || hello.RpcHarness == "" {
 			return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: harness-rpc's link", ErrDaemonHello)
+		}
+		if hello.RpcSession != "" {
+			if sessionId, err := ParseId(hello.RpcSession); err != nil || sessionId == (Id{}) || hello.RpcMode != string(HarnessRpcModeSession) {
+				return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: harness-rpc's session", ErrDaemonHello)
+			}
 		}
 	default:
 		return nil, DaemonHelloErrorMode, fmt.Errorf("%w: no such mode", ErrDaemonHello)

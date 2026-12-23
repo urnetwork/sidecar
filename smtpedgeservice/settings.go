@@ -161,6 +161,10 @@ type SmtpEdgeSettings struct {
 	// The most sends one join reads back from the store. Default 64: a join keys on a network, an address
 	// and a 20 min window, or on a Message-ID's hash, and past this the join is too wide to name one send.
 	ReportJoinSendMaxCount int `yaml:"-"`
+	// How long a person's report of a message that just came waits between looks for a send whose record the edge has
+	// not written yet, up to one look past SendBatchInterval (JoinSigned). Default 2 s, so at the default batch a
+	// report waits 12 s at most, within a device's 20 s for its answer.
+	ReportJoinRetryInterval time.Duration `yaml:"-"`
 	// The plaintext of each chunk of a sealed report copy but the last (§14.8's sealed_report, owner decision
 	// 437). Default 65,536, the format's: a copy opens only at the size it was sealed at, so this is never a
 	// deployment's to change.
@@ -321,6 +325,7 @@ func DefaultSmtpEdgeSettings() *SmtpEdgeSettings {
 		ReportDnsTimeout:           30 * time.Second,
 		ReportJoinWindow:           10 * time.Minute,
 		ReportJoinSendMaxCount:     64,
+		ReportJoinRetryInterval:    2 * time.Second,
 		ReportSealChunkByteCount:   report.ChunkBytes,
 
 		ReportAggregateValueMaxByteCount: report.ValueBytes,

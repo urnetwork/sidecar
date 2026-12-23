@@ -5,7 +5,7 @@
 //
 //	destination  under the egress mode exits, an exit of the network the bridge can use (device.BridgeStatus's
 //	             EgressExitCount); under auto, the connect client's destination (urTunDestination), which no client
-//	             of the daemon's declares yet (§20.8), so there is none; under none, never one
+//	             of a desktop's daemon declares yet (§20.8), so there is none but in an enclave; under none, never one
 //	egress       default egress on and a destination: the default routes ride the tun to it, the exits under exits
 //	local        default egress on, no destination and route local traffic on: the host's own default routes stay,
 //	             and the tun carries only the block, the granted prefixes and the private names
@@ -237,8 +237,9 @@ func (self *urTunMemoryChoices) Save(record *urTunChoiceRecord) error {
 
 // The connect client's egress destination under the egress mode auto (QD-1052), which carries the host's default
 // traffic once the tun takes it: the bridge leaves such a packet to today's route, a nil client, and the tun sends it
-// here. The daemon wires none: no client of its declares a destination until ur proxy or a public exit sets one
-// (§20.8), so under auto the client has no destination, and the plan reads route local traffic.
+// here. A desktop's daemon wires none: no client of its declares a destination until ur proxy or a public exit sets one
+// (§20.8), so under auto the client has no destination, and the plan reads route local traffic. A measured enclave's
+// daemon wires its window to a public exit (enclave_egress_tun.go).
 type urTunDestination interface {
 	// The client that carries default traffic now, nil for none.
 	Client() connect.UserNatClient

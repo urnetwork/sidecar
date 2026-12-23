@@ -829,12 +829,22 @@ func (self *BridgeLinkManager) buildLink(link *bridgeLink) error {
 	return nil
 }
 
+// A link client that resets the open TCP connections it carries before it closes, so a revocation ends both ends at once
+// (D-BRIDGE-7).
+type BridgeTcpResetCloser interface {
+	CloseWithTcpReset()
+}
+
+// Every host's link is this client, bare or embedded: without the method a revocation would leave the sender's
+// connections open and say nothing.
+var _ BridgeTcpResetCloser = (*connect.RemoteUserNatMultiClient)(nil)
+
 // Closes the host's client and ends the build's context, which stops its window clients' signing. On the manager's
 // goroutine or a build's, outside every lock.
 func (self *bridgeLinkBuilt) close() {
 	defer self.cancel()
 	if self.link.resetTcpOnRetire.Load() {
-		if client, ok := self.client.(interface{ CloseWithTcpReset() }); ok {
+		if client, ok := self.client.(BridgeTcpResetCloser); ok {
 			client.CloseWithTcpReset()
 			return
 		}

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // B8's one live local store candidate (QD-2037, QD-2039). No answer to
 // this read confers authority. The person's confirmed designation still

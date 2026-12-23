@@ -130,11 +130,11 @@ func TestMcpEvsReposReportsTheStore(t *testing.T) {
 		t.Errorf("an island this device holds: %s", store)
 	}
 
-	setStorage(&sidecar.SidecarStorageState{Mode: string(sidecar.StorageModeHosted), GraceKind: "lapse", GraceEnd: graceEnd})
+	setStorage(&sidecar.SidecarStorageState{Mode: string(sidecar.StorageModeHosted), GraceKind: "lapse", GraceReason: sidecar.StorageGraceReasonPaymentFailed, GraceEnd: graceEnd})
 	want = `{"mode": "hosted", "reachable": true, "queued": 0, "full": false, "grace": {"kind": "lapse", "end_millis": ` +
 		jsonNumber(graceEnd.UnixMilli()) + `}}`
 	if store := storeOf(); !testJsonEqual(t, store, want) {
-		t.Errorf("a hosted store in a lapse's grace: %s", store)
+		t.Errorf("a hosted store in a lapse's grace, whose reason no agent reads: %s", store)
 	}
 
 	enclaveId := sidecar.NewId()

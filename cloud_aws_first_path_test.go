@@ -7,6 +7,7 @@
 package sidecar_test
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -20,8 +21,11 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// The release's template url the tests' settings and fake share; no real bucket.
-const cloudAwsTestTemplateUrl = "https://templates.example/ur-cloud/v1/cloud_aws_stack.json"
+// The release's template urls the tests' settings and fake share; no real bucket.
+const (
+	cloudAwsTestTemplateUrl       = "https://templates.example/ur-cloud/v1/cloud_aws_stack.json"
+	cloudAwsTestDeviceTemplateUrl = "https://templates.example/ur-cloud/v1/cloud_aws_device.json"
+)
 
 // The code an rpc error's text starts with, the CloudError's.
 func cloudAwsTestCode(err error) string {
@@ -266,6 +270,12 @@ func (self *cloudAwsTestClock) Now() time.Time {
 	return self.now
 }
 
+// Moves the clock on by delay, as a wait would.
+func (self *cloudAwsTestClock) Wait(ctx context.Context, delay time.Duration) error {
+	self.now = self.now.Add(delay)
+	return ctx.Err()
+}
+
 // One device's AWS adapter over its own keychain, against aws.
 type cloudAwsTestDevice struct {
 	sidecarId   sidecar.Id
@@ -288,7 +298,7 @@ func newCloudAwsTestDevice(t *testing.T, aws *sidecartest.FakeAws, clock *cloudA
 	}
 	credentials := sidecar.NewCloudCredentialStore(secrets)
 	adapter, err := sidecar.NewCloudAwsAdapter(&sidecar.CloudAwsAdapterArgs{
-		Keyring: keyring, Credentials: credentials, Client: &http.Client{Transport: aws.Transport()}, Now: clock.Now, Settings: settings,
+		Keyring: keyring, Credentials: credentials, Client: &http.Client{Transport: aws.Transport()}, Now: clock.Now, Wait: clock.Wait, Settings: settings,
 	})
 	if err != nil {
 		t.Fatal(err)

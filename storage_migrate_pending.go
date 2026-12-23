@@ -15,7 +15,11 @@
 
 package sidecar
 
-import "math"
+import (
+	"math"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
 
 // One repo the bar shows.
 type SidecarMigrationBarRepo struct {
@@ -52,6 +56,10 @@ func storageMigrationPending(migrations []*SidecarMigration) []*SidecarMigration
 			case repo.Step == SidecarMigrationStepFreed:
 				continue
 			case repo.Step == SidecarMigrationStepSkipped:
+				if repo.Kind == protocol.RepoKind_REPO_KIND_CONFIG {
+					// settings a person left behind are no content that waits
+					continue
+				}
 				if freed, ok := freedAfter[repo.RepoId]; ok && i < freed {
 					continue
 				}

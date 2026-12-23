@@ -34,6 +34,11 @@ func sidecarIdentitySignedPurpose(signedType bridge.SignedType) (string, bool) {
 	switch signedType {
 	case bridge.SignedType_SIGNED_SOCKET_REGISTRATION:
 		return "socket-registration", true
+	case bridge.SignedType_SIGNED_PAIRED_REACH:
+		// what a paired device's stream answers, for the asker's VPN component (pairing_statement.go)
+		return pairedReachPurpose, true
+	case bridge.SignedType_SIGNED_PAIRED_SSH_KEY:
+		return pairedSshKeyPurpose, true
 
 	case bridge.SignedType_SIGNED_GRANT_ACTIVATE, bridge.SignedType_SIGNED_GRANT_REVOKE, bridge.SignedType_SIGNED_SUSPEND,
 		bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_EVS_SHARE, bridge.SignedType_SIGNED_OWNER_CONFIRM,
@@ -209,7 +214,8 @@ func (self *Sidecar) signIdentityStatement(purpose string, signedType bridge.Sig
 // BridgeWithdraw and DelegationRevoke, and a Delegation, whose forwarding kind supersedes the older key; an
 // Unsuspend, as QD-1732 lists it; a WindowDelegation, which a host checks under the subject's
 // BridgeIdentity.identity_key_sha256 (§17.9's verify); and an enclave's setup statement, which an incarnation hands
-// members' devices with its evidence, to be checked under the hash its signer's row holds (QD-1736). A statement
+// members' devices with its evidence, to be checked under the hash its signer's row holds (QD-1736); and a paired
+// device's two statements, which the other island checks under its bit-5 row's hash (pairing_statement.go). A statement
 // outside these carries none: its verifiers find the key by its row's hash (SigningKeyStore).
 func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
 	switch signedType {
@@ -217,7 +223,8 @@ func SignedCarriesSignerKey(signedType bridge.SignedType) bool {
 		bridge.SignedType_SIGNED_SIDECAR_REVOKE, bridge.SignedType_SIGNED_MEMBER_REVOKE, bridge.SignedType_SIGNED_SUSPEND,
 		bridge.SignedType_SIGNED_UNSUSPEND, bridge.SignedType_SIGNED_GRANT_REVOKE, bridge.SignedType_SIGNED_BRIDGE_WITHDRAW,
 		bridge.SignedType_SIGNED_DELEGATION_REVOKE, bridge.SignedType_SIGNED_DELEGATION,
-		bridge.SignedType_SIGNED_WINDOW_DELEGATION, bridge.SignedType_SIGNED_ENCLAVE_SETUP:
+		bridge.SignedType_SIGNED_WINDOW_DELEGATION, bridge.SignedType_SIGNED_ENCLAVE_SETUP,
+		bridge.SignedType_SIGNED_PAIRED_REACH, bridge.SignedType_SIGNED_PAIRED_SSH_KEY:
 		return true
 	}
 	return false

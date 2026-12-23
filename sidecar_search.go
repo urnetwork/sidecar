@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -326,6 +327,8 @@ type sidecarSearch struct {
 	requester SidecarSearchEngine
 	// this device's own pushes its index does not hold yet (search_local_writes.go), under its own lock
 	local *searchLocalWrites
+	// this host writes its repos' index files (BindSearchWrites), its record's streams' among them (record_index.go)
+	writes atomic.Bool
 }
 
 // The Sidecar's search, made on first use.

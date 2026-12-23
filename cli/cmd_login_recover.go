@@ -227,6 +227,9 @@ func runUrLoginRecover(ctx context.Context, cli *urCli, options docopt.Opts) err
 				cli.printf("  repo %s waits: %s\n", repo.RepoId, repo.Waiting)
 			}
 		}
+		if reply.Waiting != "" {
+			cli.printf("%s\n", reply.Waiting)
+		}
 		if reply.Error != "" {
 			cli.printf("the recovery's pass stopped short and runs again with ur login --recover: %s\n", reply.Error)
 		}

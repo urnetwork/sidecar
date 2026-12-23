@@ -57,7 +57,7 @@ import (
 // The socket's format values: the hook's method (mcp.McpHookMethod), the gateway's two, MCP's tool call and its
 // cancellation, the evs tools that write and delete, and the refusal code MCP's refusals take (mcp.McpCodeRefused).
 const (
-	enclaveContainerHookMethod          = "hook.event"
+	enclaveContainerHookMethod          = daemonHookMethod
 	EnclaveContainerGatewayTokenMethod  = "gateway.token"
 	EnclaveContainerGatewayGrantMethod  = "gateway.grant"
 	enclaveContainerMcpToolsCall        = "tools/call"
@@ -633,6 +633,12 @@ func (self *EnclaveContainerSocket) serveConn(ctx context.Context, conn net.Conn
 	if err != nil {
 		answer(code)
 		return err
+	}
+	if hello.otherVersion {
+		// the container's ur is the enclave image's, as the daemon is, and an enclave updates by another image alone
+		// (DESIGN-COMPUTE §45.5), so no update explains another version here
+		answer(DaemonHelloErrorVersionSkew)
+		return fmt.Errorf("%w: another version", ErrDaemonHello)
 	}
 	if hello.Mode != DaemonModeMcp && hello.Mode != DaemonModeHook && hello.Mode != DaemonModeControl {
 		answer(DaemonHelloErrorMode)

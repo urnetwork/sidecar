@@ -41,10 +41,17 @@ type SidecarStorageSettings struct {
 	// App hosts: true, the default: a phone's island rides its iCloud or Google backup, sealed objects only, its keys
 	// kept out (§5.9's backup; §11.13.1's backup row); the person's switch in storage settings persists over it.
 	OsBackup bool
-	// Whether a store this host holds takes storage format 2 (§11.6) and this host's clients write it to a held store,
-	// as §19.11's format2 gate decides for the hosted one: false, the default, until the owner turns it on. A device and
-	// the holder of its network's store take the same value: a store whose own is false refuses the push.
+	// Whether a store this host holds takes storage format 2 (§11.6), as §19.11's format2 gate decides for the hosted
+	// one: false, the default. The person who holds the store turns it on over this with `ur storage format2`, kept in
+	// storage.state (SetStorageFormat2), and every device of the network follows what its holder's answers say
+	// (storage_format2.go). True also has this host's clients write format 2 to whichever held store they reach: a store
+	// whose own is off refuses the push.
 	Format2 bool
+	// Whether the store this host holds deletes replaced versionless content (§11.13's purge) and dropped history
+	// (§11.13's drops), as §19.11's purge and drop modes decide for the hosted one: false, the default, observes and
+	// deletes nothing. The same command turns each on, in words of its own.
+	Format2Purge bool
+	Format2Drop  bool
 
 	// The hints a held store sends and a device takes over evs/store's kind 2 (§6.8, §9.9): storage-socket-hints and
 	// storage-hints-wake fill it.
@@ -103,6 +110,10 @@ type SidecarStorageHintsSettings struct {
 	// api for one whose stream is closed; past it the one named longest ago is forgotten, and is not woken until it
 	// reaches the store again.
 	WakeTargetMaxCount int
+	// 1 min: how long a holder keeps the evs hints it gave an open stream, so that api is asked for them where the
+	// stream then ends by its device's silence and not by its close: longer than a peer may stay silent (§6.7's
+	// PeerSilenceTimeout and a PingTimeout). 0 keeps none.
+	WakeLostStreamInterval time.Duration
 }
 
 // The hints' defaults (§6.8; D-CORE-24).
@@ -122,6 +133,8 @@ func defaultSidecarStorageHintsSettings() *SidecarStorageHintsSettings {
 		WakeRetryInterval:     30 * time.Second,
 		WakeRateLimitInterval: 1 * time.Second,
 		WakeTargetMaxCount:    4096,
+
+		WakeLostStreamInterval: 1 * time.Minute,
 	}
 }
 
@@ -135,6 +148,19 @@ type SidecarStoragePairingSettings struct {
 	// 30 s, HolderRetryInterval's default: the wait between tries of an unpairing's hand-off to the peer, which
 	// retries until it lands.
 	UnpairRetryInterval time.Duration
+	// 24 h: how long a paired device's SSH key is taken after that device last stated it. Every reach exchange states
+	// it again, so a key it revoked while the two could not talk is taken no longer than this.
+	PairedSshKeyMaxAge time.Duration
+	// 6 h: how old the kept time of a paired device's SSH key may be before the same key, stated again, is written
+	// again. Each reach exchange states it, and a keychain write for each would be one a paired device every refresh.
+	PairedSshKeyKeepInterval time.Duration
+	// 2 s, ListenPositionWait's default: how long a paired device's ask of this one's reach waits for the policy to
+	// come to the position its admission is read at. One asked the moment the pairing ends would else be told of no
+	// route and no name.
+	ReachPolicyWait time.Duration
+	// 5 s: how long a pairing whose admission the island's log just took waits for this device's own state to hold it
+	// before it reads paired. A dial made in between would know of no pairing with the peer.
+	FiledAdmissionWait time.Duration
 }
 
 // Store migrations' settings (storage-migrate-engine).
@@ -211,6 +237,11 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			PairingOpenTimeout:  5 * time.Minute,
 			EndedRetention:      7 * 24 * time.Hour,
 			UnpairRetryInterval: 30 * time.Second,
+			PairedSshKeyMaxAge:  24 * time.Hour,
+
+			PairedSshKeyKeepInterval: 6 * time.Hour,
+			ReachPolicyWait:          2 * time.Second,
+			FiledAdmissionWait:       5 * time.Second,
 		},
 		Migrate: &SidecarStorageMigrateSettings{
 			CopyRoundCount:            3,

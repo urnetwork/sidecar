@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,11 +20,19 @@ import (
 type fileHistory struct {
 	turns []*fileTurn
 	valid func() bool
+	// The text of some session is not here, so its words were not searched.
+	partial bool
 }
+
+// What a find says where this device has no session history, and where it has only a part.
+const (
+	fileHistoryUnavailable = "Session history unavailable"
+	fileHistoryPartial     = "Some session history not searched"
+)
 
 // Respect retention per contributing copy, using the same signed time
 // and searchable lifetime as an ordinary record search.
-func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
+func (self *Sidecar) fileHistory(ctx context.Context, settings *FileFindSettings) *fileHistory {
 	record, err := self.Record()
 	if err != nil {
 		return nil
@@ -44,20 +53,31 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 	}
 	reader := record.Reader()
 	var revision uint64
-	log := func() *recordReadLog {
-		reader.stateLock.Lock()
-		defer reader.stateLock.Unlock()
-		current := reader.logs[vault.logId]
-		if current == nil || !current.complete {
-			return nil
-		}
-		revision = current.searchRevision
-		return current
-	}()
-	if log == nil {
+	var log *recordReadLog
+	// Each push of a working device has its record read again, and until that sync ends the log is one read halfway.
+	limit, cancel := context.WithTimeout(ctx, settings.HistoryTimeout)
+	defer cancel()
+	view := func() bool {
+		log = nil
+		err := reader.viewSynced(limit, vault.logId, nil, func(current *recordReadLog) {
+			if current != nil && current.complete {
+				log, revision = current, current.searchRevision
+			}
+		})
+		return err == nil && log != nil
+	}
+	if !view() {
 		return nil
 	}
-	history := &fileHistory{valid: func() bool {
+	whole, err := reader.fetchSessionText(limit, vault.logId, settings.HistoryByteCount)
+	if err != nil {
+		self.log.Infof("[file]some session text was not read for a find: %s", err)
+	}
+	// the text just fetched changed what the log holds
+	if !view() {
+		return nil
+	}
+	history := &fileHistory{partial: !whole, valid: func() bool {
 		if !projection.valid() {
 			return false
 		}
@@ -67,7 +87,8 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 		}
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		return reader.logs[vault.logId] == log && log.complete && log.searchRevision == revision
+		// a sync that has read nothing new leaves what was read here as it stands
+		return reader.logs[vault.logId] == log && log.searchRevision == revision
 	}}
 	type streamRun struct {
 		writer Id
@@ -82,7 +103,7 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if entry == nil || entry.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric {
+		if entry == nil || entry.Header == nil || !entry.State.worded() || entry.BodyInvalid || entry.BodyGeneric {
 			continue
 		}
 		runId, err := IdFromBytes(entry.Header.Header.GetRunId())
@@ -123,6 +144,65 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 		history.turns = append(history.turns, turns...)
 	}
 	return history
+}
+
+// Ranks with what the person said, and again where the record read something new meanwhile, which belongs in the answer
+// too. Answers what the find says of history it did not look in, empty for none, and ErrSearchCursorExpired where the
+// record changed under every try.
+func (self *Sidecar) rankWithHistory(ctx context.Context, rank func(turns []*fileTurn) error) (string, error) {
+	settings := DefaultFileFindSettings()
+	for range max(1, settings.HistoryTryCount) {
+		history := self.fileHistory(ctx, settings)
+		if history == nil {
+			return fileHistoryUnavailable, rank(nil)
+		}
+		if err := rank(history.turns); err != nil {
+			return "", err
+		}
+		if history.valid() {
+			if history.partial {
+				return fileHistoryPartial, nil
+			}
+			return "", nil
+		}
+	}
+	return "", ErrSearchCursorExpired
+}
+
+// Fetches the text of logId's session entries that no one opened here, the newest first, so long as what this reader
+// holds of all sessions stays within byteCount as stored: §24.5 files a session's text apart from its entry, and a find
+// looks in what was said, opened or not (DESIGN-COMPUTE §39.10). Answers whether the reader has all of it now. What is
+// past the count, or after an error, stays deferred.
+func (self *RecordReader) fetchSessionText(ctx context.Context, logId Id, byteCount int64) (bool, error) {
+	log := self.readLog(logId)
+	entryIds := map[Id]bool{}
+	whole := true
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, entry := range slices.Backward(log.ordered) {
+			deferred := entry.State == RecordEntryDeferred
+			if entry.Kind() != RecordKindSessionEntry || !deferred && entry.State != RecordEntryLive {
+				continue
+			}
+			size := sessionEntryByteCount(entry)
+			if byteCount < size {
+				// nothing older is fetched either, so what is missing is always the oldest
+				byteCount = 0
+				whole = whole && !deferred
+				continue
+			}
+			byteCount -= size
+			if deferred {
+				entryIds[entry.EntryId] = true
+			}
+		}
+	}()
+	if len(entryIds) == 0 {
+		return whole, nil
+	}
+	_, err := self.fetchBodies(ctx, logId, recordBodySelection{newest: true, selects: func(entry *RecordReadEntry) bool { return entryIds[entry.EntryId] }})
+	return whole && err == nil, err
 }
 
 // A file the person opened outside any session. It says when the file was last opened and holds no words.
@@ -172,22 +252,20 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 		sets = append(sets, folders...)
 		coverage = append(coverage, partial...)
 	}
-	var history *fileHistory
-	var turns []*fileTurn
-	if args.Query != "" {
-		history = self.fileHistory(ctx)
-		if history == nil {
-			coverage = append(coverage, "Session history unavailable")
-		} else {
-			turns = history.turns
+	var out *FileFindResult
+	rank := func(turns []*fileTurn) error {
+		var err error
+		out, err = findFileNames(ctx, args, DefaultFileFindSettings(), now, sets, &fileFindAccess{turns: turns, untrusted: tainted, person: local})
+		return err
+	}
+	if args.Query == "" {
+		if err := rank(nil); err != nil {
+			return nil, err
 		}
-	}
-	out, err := findFileNames(ctx, args, DefaultFileFindSettings(), now, sets, &fileFindAccess{turns: turns, untrusted: tainted, person: local})
-	if err != nil {
+	} else if missing, err := self.rankWithHistory(ctx, rank); err != nil {
 		return nil, err
-	}
-	if history != nil && !history.valid() {
-		return nil, ErrSearchCursorExpired
+	} else if missing != "" {
+		coverage = append(coverage, missing)
 	}
 	if list := self.historyList(); list != nil {
 		// a file keeps a name that holds a redacted value (§39.18), and no line about it says the value again

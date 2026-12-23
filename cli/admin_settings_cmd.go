@@ -24,6 +24,9 @@
 // on, since no command turns one off, and which of the network's sidecars would pause until they update; on a yes the
 // Confirm method admin.settings.feature files it (sidecar.TurnOnAuthFeature), which the daemon refuses as the root does.
 //
+// --feature=implicit_tag_owners is a review (DESIGN §7.9, §8.8; QD-1754, QD-1801; admin_settings_tags_cmd.go): it
+// prints the tag inventory of the config head and, on a yes to exactly that, activates it.
+//
 // The show, and a change once filed, also list the config head's carried records (D-TEAM-26; owner decision 699;
 // QD-1207): its ServiceSettings and VersioningRules whose signer no longer stands as one who may sign them, each with
 // the signer, its member, why it no longer stands and who files another (sidecar.CarriedConfigRecords). Each stands
@@ -75,6 +78,8 @@ type urAdminSettingsParams struct {
 	SelfAdmit      string `json:"self_admit,omitempty"`
 	// admin.settings.feature's alone: the feature's name.
 	Feature string `json:"feature,omitempty"`
+	// admin.settings.tags.activate's alone: the review the person confirmed, as admin.settings.tags answered it.
+	ReviewSha256 string `json:"review_sha256,omitempty"`
 }
 
 // The settings as this device honors them, or as a change filed them, each on or off, and the authorization features.
@@ -190,11 +195,11 @@ func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSet
 	return change, nil
 }
 
-// The feature --feature names, one of the four.
+// The feature --feature names, one of the five.
 func urAdminSettingsFeatureOf(name string) (sidecar.AuthFeature, error) {
 	feature, err := sidecar.ParseAuthFeature(name)
 	if err != nil {
-		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners or enclaves, not %q", name)
+		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves or implicit_tag_owners, not %q", name)
 	}
 	return feature, nil
 }
@@ -276,7 +281,7 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// The params the options ask for: a value other than on or off, or a feature that is none of the four, refuses here,
+// The params the options ask for: a value other than on or off, or a feature that is none of the five, refuses here,
 // before anything is asked or signed.
 func urAdminSettingsParamsOf(options docopt.Opts) (*urAdminSettingsParams, error) {
 	params := &urAdminSettingsParams{
@@ -311,7 +316,7 @@ func urAdminSettingsFeatureNote(status *sidecar.AuthFeatureStatus) string {
 		return "not offered: the services serving this network do not implement it yet"
 	case status.Name == sidecar.AuthFeatureImplicitTagOwners.String():
 		// never by --feature: an Owner's or Admin's activation of the tag inventory they reviewed (QD-1754, QD-1801)
-		return "turns on only when an Owner or Admin activates the tag inventory they reviewed"
+		return "turns on only when an Owner or Admin activates the tag inventory they reviewed: ur admin settings --feature implicit_tag_owners shows it"
 	case !status.MayTurnOn:
 		memberIds := []string{}
 		for _, memberId := range status.AdminMemberIds {
@@ -488,6 +493,9 @@ func runUrAdminSettingsFeature(ctx context.Context, cli *urCli, params *urAdminS
 	status := shown.feature(params.Feature)
 	if status == nil {
 		return fmt.Errorf("the daemon could not say whether %s may be turned on here: nothing was signed", params.Feature)
+	}
+	if status.Name == sidecar.AuthFeatureImplicitTagOwners.String() {
+		return runUrAdminSettingsTags(ctx, cli, params.Network, status)
 	}
 	if status.On {
 		cli.printf("%s is on for this network already\n", status.Name)

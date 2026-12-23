@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -250,6 +251,80 @@ func TestHarnessSearchWithholdsSignInMail(t *testing.T) {
 	}
 	if notes[false] != notes[true] {
 		t.Fatalf("other mail differs: %s against %s", notes[false], notes[true])
+	}
+}
+
+// A network whose secret check is the product's own.
+type harnessScreenedTestNetwork struct {
+	*harnessTestNetwork
+	matcher *SecretMatcher
+}
+
+func (self *harnessScreenedTestNetwork) SecretMatcher() (func(text []byte) bool, error) {
+	return self.matcher.Matches, nil
+}
+
+// The Harness's search answers though the check of a tool's whole result takes most document ids for a secret's value:
+// it refused every search that found such a document. A hit leaves out such an id and keeps every other, and still
+// opens by its hit id. A credential in a hit's text is withheld as ever (ATTACH-12).
+func TestHarnessSearchLeavesOutDocumentIdsReadAsSecrets(t *testing.T) {
+	for _, outside := range []bool{false, true} {
+		search := newTestSignInSearch(t, outside)
+		inner := newHarnessTestNetwork()
+		inner.search = search.tools
+		inner.repoKinds[search.repoId] = protocol.RepoKind_REPO_KIND_MAILBOX
+		matcher := NewSecretMatcher(nil, nil)
+		network := &harnessScreenedTestNetwork{harnessTestNetwork: inner, matcher: matcher}
+		harnessWorld := newHarnessTestWorld(t, nil, harnessDesignTestSpecs(), &HarnessArgs{Network: network})
+		run, err := NewHarnessRun(context.Background(), &HarnessRunArgs{RunId: NewId(), AgentId: NewId(), Runs: harnessWorld.runs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		world := &harnessDesignTestWorld{harnessTestWorld: harnessWorld, network: inner, run: run}
+		want, left := []string{}, 0
+		for _, key := range []string{search.codeKey, search.linkKey, search.noteKey} {
+			if matcher.Matches([]byte(`"key":"` + key + `"`)) {
+				key = ""
+				left += 1
+			}
+			want = append(want, key)
+		}
+		if left == 0 {
+			t.Fatal("the check no longer takes a document id for a secret, so this test shows nothing")
+		}
+		slices.Sort(want)
+		const arguments = `{"query":"lisbon","untrusted":"include"}`
+		result, err := world.call(t, HarnessToolSearch, arguments)
+		if err != nil {
+			t.Fatalf("outside mail %t: %v", outside, err)
+		}
+		out := &SearchToolResult{}
+		harnessDesignTestEnvelope(t, result, out)
+		keys := []string{}
+		for _, hit := range out.Hits {
+			keys = append(keys, hit.Doc.Key)
+			if hit.HitId == "" || hit.Open == nil {
+				t.Errorf("outside mail %t: a hit has the id %q and opens with %+v", outside, hit.HitId, hit.Open)
+			}
+		}
+		slices.Sort(keys)
+		if !slices.Equal(keys, want) {
+			t.Errorf("outside mail %t: the hits name the documents %q, want %q", outside, keys, want)
+		}
+		const credential = "ferry from Lisbon"
+		if !strings.Contains(result.Text, credential) {
+			t.Errorf("outside mail %t: the note's words are missing, so the next check shows nothing", outside)
+		}
+		network.matcher = NewSecretMatcher([][]byte{[]byte(credential)}, nil)
+		screened, err := world.call(t, HarnessToolSearch, arguments)
+		if err != nil {
+			t.Fatalf("outside mail %t: a note that holds a credential: %v", outside, err)
+		}
+		withheld := &SearchToolResult{}
+		harnessDesignTestEnvelope(t, screened, withheld)
+		if len(withheld.Hits) != len(out.Hits) || strings.Contains(screened.Text+string(screened.Details), credential) {
+			t.Errorf("outside mail %t: the search shows a credential, or loses a hit for it: %s", outside, screened.Text)
+		}
 	}
 }
 

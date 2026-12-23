@@ -92,7 +92,7 @@ func TestStorageImportChecksWholeAndRestores(t *testing.T) {
 	if err != nil || !proto.Equal(tip, offer.Reader.Manifest().GetTip()) {
 		t.Fatalf("the restored log is at %v: %v", tip, err)
 	}
-	// a store with content of its own takes a merge, which refuses before any write
+	// a store with content of its own takes no restore, which refuses before any write
 	other := newStorageExportTestBackend(t, store.clock, nil)
 	storageExportTestPut(t, other, "seg/own/1", []byte("its own"))
 	if _, err := offer.RestoreInto(ctx, other); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) {
@@ -107,9 +107,6 @@ func TestStorageImportChecksWholeAndRestores(t *testing.T) {
 		if got := storageExportTestLive(t, backend); len(got) != 1 {
 			t.Fatalf("the refused restore into the store with %s wrote: %d objects", name, len(got))
 		}
-	}
-	if err := offer.MergeInto(ctx, sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland}); !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) {
-		t.Fatalf("a merge: %v", err)
 	}
 	// an import never changes the export it reads
 	if after := storageExportTestTree(t, root); !mapsEqual(before, after) {

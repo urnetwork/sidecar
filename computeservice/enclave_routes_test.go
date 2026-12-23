@@ -483,7 +483,8 @@ func TestEnclaveBrokerUnansweredRoomFails(t *testing.T) {
 		"a stop meanwhile":   {wait: enclaveRelayLifetime / 2, stopped: true, state: enclaveStopped},
 	} {
 		rooms, store, provider, holds, clock, launch := newTestEnclaveLifecycle(t)
-		rooms.settings.Enclave.AttestingTimeout = test.wait
+		// one ask, held for all of it
+		rooms.settings.Enclave.AttestingTimeout, rooms.settings.Enclave.EvidencePollTimeout = test.wait, test.wait
 		authority := &testEnclaveBrokerAuthority{permitted: true}
 		broker, err := NewEnclaveBroker(rooms, authority)
 		if err != nil {

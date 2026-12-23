@@ -287,3 +287,38 @@ func TestSidecarApiAbuseStatusNeedsAToken(t *testing.T) {
 		t.Errorf("%d requests", count)
 	}
 }
+
+// A person's spam report leaves as its header block alone, with the sidecar's own client token; anything past the
+// blank line, or no whole block, is refused before a request, and an answer that is not the route's is no report.
+func TestSidecarApiSendsAMailReportsHeadersAlone(t *testing.T) {
+	headers := []byte("Received: from out.root.example (out [192.0.2.7])\r\n\tby mx.acme.root.example\r\nFrom: eve@globex.root.example\r\n\r\n")
+	transport := answerWith(200, `{"received":true}`)
+	if err := newTestSidecarApi(t, transport).AbuseMailReport(context.Background(), headers); err != nil {
+		t.Fatal(err)
+	}
+	request, body := transport.onlyRequest(t)
+	if request.Method != http.MethodPost || request.URL.String() != "https://api.example/abuse/mail-report" || request.Header.Get("Authorization") != "Bearer "+testByJwt {
+		t.Errorf("%s %s, headers %v", request.Method, request.URL, request.Header)
+	}
+	sent := map[string][]byte{}
+	if err := json.Unmarshal(body, &sent); err != nil || len(sent) != 1 || string(sent["headers"]) != string(headers) {
+		t.Errorf("the body %s: %v", body, err)
+	}
+	for name, block := range map[string]string{
+		"a body": string(headers) + "Buy now", "text past a bare blank line": "From: eve@globex.root.example\n\nBuy now\r\n\r\n",
+		"text past a mixed blank line":          "From: eve@globex.root.example\n\r\nBuy now\r\n\r\n",
+		"text past a CRLF and a bare line feed": "From: eve@globex.root.example\r\n\nBuy now\r\n\r\n", "no blank line": "From: eve@globex.root.example\r\n", "no field": "\r\n\r\n", "nothing": "",
+	} {
+		refusing := answerWith(200, `{"received":true}`)
+		if err := newTestSidecarApi(t, refusing).AbuseMailReport(context.Background(), []byte(block)); !errors.Is(err, ErrSidecarApiArgs) || len(refusing.requests) != 0 {
+			t.Errorf("%s: %v, %d requests", name, err, len(refusing.requests))
+		}
+	}
+	if err := newTestSidecarApi(t, answerWith(200, `{}`)).AbuseMailReport(context.Background(), headers); !errors.Is(err, ErrSidecarApiReply) {
+		t.Errorf("an empty answer: %v", err)
+	}
+	refusal := &SidecarApiError{}
+	if err := newTestSidecarApi(t, answerWith(429, `{}`)).AbuseMailReport(context.Background(), headers); !errors.As(err, &refusal) || refusal.Status != 429 {
+		t.Errorf("a refusal: %v", err)
+	}
+}

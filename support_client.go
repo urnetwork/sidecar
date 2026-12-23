@@ -18,6 +18,7 @@
 //	            for every other agent's message (approval_compute_support.go), whose effect is the outbox's
 //	limits      §28.14's: an agent's 5 an hour and 20 a day, this device's 50 a day across agents, the person's 10 and 50,
 //	            and the outbox's 10 waiting per agent and 50 per device; one bundle a network every 5 minutes
+//	automatic   an enumerated report under the person's grant, sidecar's own or an agent's, has its own (support_auto.go)
 //	outbox      the body, its attachments and its client_ref kept in the device's state before the first post, then
 //	            posted by the run loop, with the vault's kind-30 entry written as it leaves
 //
@@ -125,7 +126,7 @@ type SupportSendArgs struct {
 
 // What Send answers, under the JSON names every other answer uses (AN-40).
 type SupportSendResult struct {
-	// queued or approval_pending.
+	// queued, approval_pending or declined.
 	Outcome    string `json:"outcome"`
 	ClientRef  string `json:"client_ref"`
 	ApprovalId *Id    `json:"approval_id,omitempty"`
@@ -139,6 +140,8 @@ type SupportSendResult struct {
 const (
 	SupportOutcomeQueued          = "queued"
 	SupportOutcomeApprovalPending = "approval_pending"
+	// the person refused the message, which the outbox no longer holds
+	SupportOutcomeDeclined = "declined"
 )
 
 // The notice type of an item's one fix check, "did the fix work?", sent when support first marks it fixed (§51.24).
@@ -250,6 +253,8 @@ type SupportClient struct {
 
 	// the reads of the person's switches under way (support_person_key.go)
 	personReadings supportPersonReadings
+	// what this process keeps of automatic reports (support_auto.go)
+	autoRun supportAutoRun
 
 	// held across a state file's read, change and write, outside stateLock
 	storeLock sync.Mutex
@@ -755,6 +760,11 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		return nil, err
 	}
 	approvalId, err := self.authorize(ctx, item)
+	if supportDeclined(err) {
+		// a resumed run's repeat of a call its person has refused since
+		result.Outcome = SupportOutcomeDeclined
+		return result, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -972,7 +982,8 @@ func (self *SupportClient) limitRefusal(state *supportState, agentName string, l
 }
 
 // Files a kind-27 item's request, or spends its decision: nil once the effect ran, the request's id while a person
-// decides. A decline answers the request's state as declined and removes the item.
+// decides. A decline (supportDeclined) removes the item: the gate refuses each later try of it, so it can never go, and
+// a list would say for its whole window that it still waits for the person who refused it.
 func (self *SupportClient) authorize(ctx context.Context, item *supportOutboxItem) (*Id, error) {
 	if _, err := self.postScope(item); err != nil {
 		return nil, err
@@ -999,10 +1010,20 @@ func (self *SupportClient) authorize(ctx context.Context, item *supportOutboxIte
 			stored.ApprovalId = &approvalId
 		})
 		return &approvalId, changeErr
+	case supportDeclined(err):
+		self.removeOutboxItem(item.ClientRef)
+		self.log.Event(SupportLogCodeSupportMessageQueued, SupportLogFieldOutcome(SupportLogOutcomeDeclined),
+			SupportLogFieldDecider(SupportLogDeciderPerson), SupportLogFieldRequest([]byte(item.ClientRef)))
+		return nil, err
 	case err != nil:
 		return nil, err
 	}
 	return nil, nil
+}
+
+// Whether err is the person's no to a kind-27 message, by denying its request or by cancelling it.
+func supportDeclined(err error) bool {
+	return errors.Is(err, ErrApprovalDenied) || errors.Is(err, ErrApprovalCancelled)
 }
 
 // Kind 27's effect: the approved message, moved from awaiting to pending, which the run loop posts. Idempotent per
@@ -1288,11 +1309,13 @@ func (self *SupportClient) pass() error {
 	if err != nil {
 		return err
 	}
+	self.reportFailures(owner)
 	items, err := self.outboxItemsFrom(owner.store)
 	if err != nil {
 		return err
 	}
 	now := self.clock.Now()
+	automatic := &supportAutoGate{client: self, sources: self.currentSources()}
 	for _, item := range items {
 		if self.ctx.Err() != nil {
 			return self.ctx.Err()
@@ -1306,6 +1329,12 @@ func (self *SupportClient) pass() error {
 		var scopeErr error
 		if item.State == supportOutboxAwaiting || item.State == supportOutboxPending {
 			_, scopeErr = self.postScope(item)
+			var held *supportConsentHold
+			if item.Auto != nil && errors.As(scopeErr, &held) && held.hold == SupportHoldNewDraft {
+				// no person wrote it, so no person is asked to write it again: the next failure's report says as much
+				self.dropAutomatic(owner, item.ClientRef)
+				continue
+			}
 			if self.keepSupportHold(owner, item, scopeErr) {
 				continue
 			}
@@ -1325,6 +1354,15 @@ func (self *SupportClient) pass() error {
 		case supportOutboxPending:
 			if now.UnixMilli() < item.NextMillis {
 				continue
+			}
+			if item.Auto != nil {
+				verdict := automatic.verdict(item)
+				if verdict == supportAutoEnded {
+					self.dropAutomatic(owner, item.ClientRef)
+				}
+				if verdict != supportAutoGoes {
+					continue
+				}
 			}
 			self.post(owner, item, scopeErr)
 		case supportOutboxPosted:
@@ -1358,6 +1396,9 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	if err == nil {
 		host, err = self.postScope(item)
 	}
+	if err == nil {
+		err = self.checkApprovedFiles(owner, item)
+	}
 	if owner.current(self.ctx) != nil {
 		return
 	}
@@ -1383,13 +1424,26 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 	if self.keepSupportHold(owner, item, err) {
 		return
 	}
+	if item.Auto != nil {
+		self.autoRun.answered(item.Auto.Sender, err)
+	}
 	if err != nil {
 		// a token the service refused goes, so the next pass exchanges again (SUP-M13-08)
 		forgetRefusedSupportToken(self.currentSources().Tokens, err)
 		result := supportServiceResultOf(err)
 		attempts := item.Attempts + 1
-		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || self.settings.RetryWindow <= now.Sub(item.windowStart())
+		held, waitErr := HoldWait(&HarnessWait{Row: "K-82", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the feedback service",
+			Deadline: item.windowStart().Add(self.settings.RetryWindow)}, item.windowStart())
+		if waitErr != nil {
+			return
+		}
+		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || held.Over(now)
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
+		if givenUp && item.Auto != nil {
+			// nobody waits for it, so it is dropped and no one is told (FEEDBACK-SYSTEM.md section 11)
+			self.removeOutboxItemFrom(owner.store, item.ClientRef)
+			return
+		}
 		if err := self.changeOutboxItemFor(self.ctx, owner, item.ClientRef, func(stored *supportOutboxItem) {
 			stored.Hold = ""
 			if SupportRefusalOf(err) == SupportRefusalPaused {
@@ -1444,6 +1498,10 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 
 // Posts a message's bundle and files, each under the message's client_ref and its place.
 func (self *SupportClient) postAttachments(owner supportWriteOwner, token string, entry string, item *supportOutboxItem) error {
+	approved, err := supportApprovedFiles(item)
+	if err != nil {
+		return err
+	}
 	for index := 0; index <= item.FileCount; index += 1 {
 		if index == 0 && !item.Logs {
 			continue
@@ -1454,6 +1512,10 @@ func (self *SupportClient) postAttachments(owner supportWriteOwner, token string
 		}
 		contentType := "application/gzip"
 		if 0 < index {
+			// the bytes that leave are the bytes approved, whatever was read before the body left
+			if 0 < len(approved) && !supportFileIsApproved(data, approved[index-1]) {
+				return errSupportApprovedFileRefused
+			}
 			contentType = map[uint32]string{
 				supportFileTypeText: "text/plain; charset=utf-8", supportFileTypePng: "image/png", supportFileTypeJpeg: "image/jpeg",
 			}[item.FileTypes[index-1]]
@@ -1569,6 +1631,9 @@ func (self *SupportClient) noteSent(owner supportWriteOwner, records RecordWrite
 	fresh := false
 	if err := self.changeStateFor(self.ctx, owner, func(state *supportState) error {
 		fresh = state.applySent(answer, item, body, self.clock.Now(), self.settings.ConversationMaxItemCount)
+		if item.Auto != nil {
+			state.noteAutomaticEntry(item.ClientRef, answer.Id)
+		}
 		state.prune(self.clock.Now(), self.settings)
 		return nil
 	}); err != nil {
@@ -1626,7 +1691,10 @@ func supportLeavingDraft(item *supportOutboxItem, body *SupportBody) *RecordDraf
 	if item.Entry != "" {
 		message.Type = supportEventTypeNumber("followup")
 	}
-	if body.Sender != nil && body.Sender.Agent != "" {
+	if item.Auto != nil {
+		// the vault names the agent, whose reference in the body says nothing to its person
+		message.AgentLabel = supportCut(item.sender(), DefaultRecordBodySettings().SupportAgentLabelByteCount)
+	} else if body.Sender != nil && body.Sender.Agent != "" {
 		message.AgentLabel = supportCut(strings.TrimSpace(body.Sender.Agent+" "+body.Sender.Where), DefaultRecordBodySettings().SupportAgentLabelByteCount)
 	}
 	for i, file := range body.Files {
@@ -1690,7 +1758,7 @@ func (self *SupportClient) recordReceived(records RecordWriter, event *SupportSe
 	settings := DefaultRecordBodySettings()
 	text := event.Note
 	if text == "" {
-		text = event.Body
+		text = event.message()
 	}
 	message := &protocol.SupportMessageBody{
 		Direction: supportDirectionReceived,

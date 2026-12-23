@@ -139,31 +139,3 @@ func TestEvsComponentHintWaitsForNoMapperTick(t *testing.T) {
 		t.Errorf("the client was hinted %d, not 2", got)
 	}
 }
-
-// A replica answers one component however often its host asks for it, as an app does at each call, so its client's
-// waiting changes stand in the storage status once. Once that component closed, the next is new.
-func TestMemberReplicaKeepsOneEvsComponent(t *testing.T) {
-	test := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t))
-	sources := map[string]int{}
-	test.client.args.RegisterStatus = func(name string, source StorageStatusSource) func() {
-		sources[name] += 1
-		return func() { sources[name] -= 1 }
-	}
-	replica := &MemberReplica{evs: test.client}
-	component := replica.EvsComponent()
-	for range 3 {
-		if replica.EvsComponent() != component {
-			t.Fatal("another call answered another component")
-		}
-	}
-	if sources["queue"] != 1 || sources["cache"] != 1 {
-		t.Fatalf("the status's sources: %v", sources)
-	}
-	component.Close()
-	if sources["queue"] != 0 || sources["cache"] != 0 {
-		t.Fatalf("the status's sources after the close: %v", sources)
-	}
-	if replica.EvsComponent() == component {
-		t.Fatal("the closed component was answered again")
-	}
-}

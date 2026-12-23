@@ -1132,8 +1132,28 @@ func TestTunCarriesOneNetworkAtATime(t *testing.T) {
 	}
 }
 
+// A network's filer that keeps each claim it was asked for and answers claimed for one that names no address.
+type testUrTunClaimer struct {
+	urBridgeFiler
+	claimed netip.Addr
+	origins []sidecar.SidecarActOrigin
+	claims  []netip.Addr
+	err     error
+}
+
+func (self *testUrTunClaimer) ClaimAddress(ctx context.Context, origin *sidecar.BridgeFileOrigin, address netip.Addr) (*sidecar.BridgeFiling, error) {
+	self.origins, self.claims = append(self.origins, origin.Act), append(self.claims, address)
+	if self.err != nil {
+		return nil, self.err
+	}
+	if !address.IsValid() {
+		address = self.claimed
+	}
+	return &sidecar.BridgeFiling{Address: address, AddressFiled: true}, nil
+}
+
 // ur tun ip shows the block and the address, refuses auto before its check, refuses an address §17.4 does not allow,
-// and claims a good one only through the filer, refusing while it has not landed.
+// and claims a good one through the network's filer alone, refusing where the network follows no config.
 func TestTunIpShowsAndClaims(t *testing.T) {
 	system := newTestTunSystem()
 	networkId := sidecar.NewId()
@@ -1151,26 +1171,84 @@ func TestTunIpShowsAndClaims(t *testing.T) {
 			t.Errorf("%s was taken", refused)
 		}
 	}
-	if _, err := urTunIp(ctx, bridges, networkId, nil, "100.70.1.9"); !errors.Is(err, errUrTunIpUnfiled) {
-		t.Fatalf("no filer: %v", err)
+	if _, err := urTunIp(ctx, bridges, networkId, nil, "100.70.1.9"); !errors.Is(err, errUrBridgeUnwired) {
+		t.Fatalf("no config: %v", err)
 	}
-	claims := []netip.Addr{}
-	previous := urBridgeClaimAddress
-	t.Cleanup(func() { urBridgeClaimAddress = previous })
-	urBridgeClaimAddress = func(ctx context.Context, running *sidecar.Sidecar, claimNetworkId sidecar.Id, address netip.Addr) error {
-		if claimNetworkId != networkId {
-			return errors.New("another network's claim")
+	claimer := &testUrTunClaimer{claimed: netip.MustParseAddr("100.70.2.7")}
+	previous := urBridgeConfigOf
+	t.Cleanup(func() { urBridgeConfigOf = previous })
+	urBridgeConfigOf = func(ctx context.Context, network *urBridgeNetwork, running *sidecar.Sidecar) (*urBridgeConfig, error) {
+		if network.networkId != networkId {
+			return nil, errors.New("another network's claim")
 		}
-		claims = append(claims, address)
-		return nil
+		return &urBridgeConfig{Filer: claimer}, nil
 	}
-	claimed, err := urTunIp(ctx, bridges, networkId, nil, "100.70.1.9")
-	if err != nil || claimed.Claimed != "100.70.1.9" || !slices.Equal(claims, []netip.Addr{netip.MustParseAddr("100.70.1.9")}) {
+	chosen := netip.MustParseAddr("100.70.1.9")
+	claimed, err := urTunIp(ctx, bridges, networkId, nil, chosen.String())
+	if err != nil || claimed.Claimed != chosen.String() || !slices.Equal(claimer.claims, []netip.Addr{chosen}) ||
+		!slices.Equal(claimer.origins, []sidecar.SidecarActOrigin{sidecar.SidecarActUnconfirmed}) {
 		t.Fatalf("a claim: %+v %v", claimed, err)
 	}
 	// still checked against the block before the filer sees it
-	if _, err := urTunIp(ctx, bridges, networkId, nil, "100.70.0.9"); err == nil || len(claims) != 1 {
+	if _, err := urTunIp(ctx, bridges, networkId, nil, "100.70.0.9"); err == nil || len(claimer.claims) != 1 {
 		t.Fatal("a services address reached the filer")
+	}
+	// the log's first claim of an address keeps it, and the other hears so
+	claimer.err = sidecar.ErrBridgeAddressTaken
+	if reply, err := urTunIp(ctx, bridges, networkId, nil, chosen.String()); !errors.Is(err, sidecar.ErrBridgeAddressTaken) || reply != nil {
+		t.Fatalf("a claim that lost: %+v %v", reply, err)
+	}
+	// auto takes the filer's draw once its check has passed
+	claimer.err = nil
+	network, err := bridges.bridgeNetwork(networkId, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.componentSettings.AutoAddressEnabled = true
+	if drawn, err := urTunIp(ctx, bridges, networkId, nil, urTunIpAuto); err != nil || drawn.Claimed != "100.70.2.7" || claimer.claims[len(claimer.claims)-1].IsValid() {
+		t.Fatalf("auto's claim: %+v %v", drawn, err)
+	}
+}
+
+// ur tun ip <ip> is a person's: under a harness, from MCP or a hook the daemon refuses it and files nothing, and still
+// shows the address.
+func TestTunIpClaimRefusesHarness(t *testing.T) {
+	networkId := sidecar.NewId()
+	bridges, _ := newTestUrBridgeDaemon(t, newTestTunSystem(), networkId, false)
+	claimer := &testUrTunClaimer{}
+	previousConfigOf, previousUnder := urBridgeConfigOf, urTunUnderHarness
+	t.Cleanup(func() { urBridgeConfigOf, urTunUnderHarness = previousConfigOf, previousUnder })
+	urBridgeConfigOf = func(ctx context.Context, network *urBridgeNetwork, running *sidecar.Sidecar) (*urBridgeConfig, error) {
+		return &urBridgeConfig{Filer: claimer}, nil
+	}
+	call := func(mode string, address string) (any, error) {
+		t.Helper()
+		params, err := json.Marshal(&urTunParams{Address: address})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, method := range urTunDaemonMethods(bridges) {
+			if method.Name == urMethodTunIp {
+				return method.Handler(context.Background(), &sidecar.DaemonCall{
+					Hello: &sidecar.DaemonHello{Mode: mode}, NetworkId: networkId, Params: params,
+				})
+			}
+		}
+		t.Fatal("the daemon has no " + urMethodTunIp)
+		return nil, nil
+	}
+	for _, mode := range []string{sidecar.DaemonModeMcp, sidecar.DaemonModeHook, sidecar.DaemonModeControl} {
+		// a control call here has no process whose ancestors say otherwise
+		if _, err := call(mode, "100.70.1.9"); !errors.Is(err, sidecar.ErrSidecarActMode) || len(claimer.claims) != 0 {
+			t.Errorf("a claim by %s: %v, %d filed", mode, err, len(claimer.claims))
+		}
+		if shown, err := call(mode, ""); err != nil || shown.(*urTunIpReply).Block != "100.70.0.0/16" {
+			t.Errorf("the address shown to %s: %+v %v", mode, shown, err)
+		}
+	}
+	urTunUnderHarness = func(ctx context.Context, call *sidecar.DaemonCall) bool { return false }
+	if claimed, err := call(sidecar.DaemonModeControl, "100.70.1.9"); err != nil || claimed.(*urTunIpReply).Claimed != "100.70.1.9" {
+		t.Fatalf("a person's claim: %+v %v", claimed, err)
 	}
 }
 

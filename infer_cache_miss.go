@@ -19,8 +19,9 @@
 //	         counts in the prefix (D-CACHE-27), each member as sent, in a fixed order; then Chat Completions' system
 //	         message, its tools and its other messages; Responses' tools, instructions and input items; Messages'
 //	         tools, system blocks and each message's blocks under its role, a block's cache_control left out, since
-//	         a marker is no part of what it marks. A prefix keeps only a chained SHA-256 and the byte count through
-//	         each block (InferCachePrefix), so no request's text stays in memory
+//	         a marker is no part of what it marks, and a tool with defer_loading read after the first result that
+//	         refers to it, where Messages puts its definition, or nowhere. A prefix keeps only a chained SHA-256 and
+//	         the byte count through each block (InferCachePrefix), so no request's text stays in memory
 //	shared   the whole blocks a request shares with the one before, from the start
 //	tokens   the last request's input as the provider counted it, all of it where the request keeps every block of
 //	         the last one, as each turn does, and in proportion to the bytes for the part shared where it does not
@@ -290,6 +291,19 @@ type inferCachePrefixMessage struct {
 	Content json.RawMessage `json:"content"`
 }
 
+// What a Messages tool says of its place in the prefix.
+type inferCachePrefixTool struct {
+	Name         string `json:"name"`
+	DeferLoading bool   `json:"defer_loading"`
+}
+
+// The tools a Messages tool result refers to, among its content's blocks.
+type inferCachePrefixResult struct {
+	Content []struct {
+		ToolName string `json:"tool_name"`
+	} `json:"content"`
+}
+
 // Whether raw holds a value: present, and not null.
 func inferCachePrefixPresent(raw json.RawMessage) bool {
 	return 0 < len(raw) && !bytes.Equal(raw, []byte("null"))
@@ -352,7 +366,13 @@ func InferCachePrefixOfBody(body []byte) (*InferCachePrefix, error) {
 			blocks.add(part, inferCacheWithoutMember(item, inferCacheBreakpointMember))
 		}
 	case inferCachePrefixPresent(parsed.System):
+		deferred := map[string][]byte{}
 		for _, tool := range parsed.Tools {
+			named := &inferCachePrefixTool{}
+			if json.Unmarshal(tool, named) == nil && named.DeferLoading {
+				deferred[named.Name] = tool
+				continue
+			}
 			blocks.add(InferCachePartTools, inferCacheWithoutMember(tool, inferCacheMarkerMember))
 		}
 		system := []json.RawMessage{}
@@ -362,7 +382,7 @@ func InferCachePrefixOfBody(body []byte) (*InferCachePrefix, error) {
 		for _, block := range system {
 			blocks.add(InferCachePartSystem, inferCacheWithoutMember(block, inferCacheMarkerMember))
 		}
-		messageBlocks, err := inferCacheMessagesBlocks(parsed.Messages)
+		messageBlocks, err := inferCacheMessagesBlocks(parsed.Messages, deferred)
 		if err != nil {
 			return nil, err
 		}
@@ -391,8 +411,9 @@ func inferCacheRawBlocks(raws []json.RawMessage) [][]byte {
 	return blocks
 }
 
-// Messages' messages as blocks: each content block under its message's role, the first carrying it, markers left out.
-func inferCacheMessagesBlocks(messages []json.RawMessage) ([][]byte, error) {
+// Messages' messages as blocks: each content block under its message's role, the first carrying it, markers left out, and
+// each of the deferred tools, by name, after the first result that refers to it.
+func inferCacheMessagesBlocks(messages []json.RawMessage, deferred map[string][]byte) ([][]byte, error) {
 	blocks := [][]byte{}
 	for _, raw := range messages {
 		message := &inferCachePrefixMessage{}
@@ -410,6 +431,17 @@ func inferCacheMessagesBlocks(messages []json.RawMessage) ([][]byte, error) {
 				head = append([]byte(message.Role), ':')
 			}
 			blocks = append(blocks, append(head, inferCacheWithoutMember(block, inferCacheMarkerMember)...))
+			result := &inferCachePrefixResult{}
+			if len(deferred) == 0 || json.Unmarshal(block, result) != nil {
+				// a result whose content is one string refers to nothing
+				continue
+			}
+			for _, part := range result.Content {
+				if tool, ok := deferred[part.ToolName]; ok {
+					blocks = append(blocks, tool)
+					delete(deferred, part.ToolName)
+				}
+			}
 		}
 	}
 	return blocks, nil

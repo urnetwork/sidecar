@@ -108,8 +108,18 @@ func (self *HarnessRemoteSession) publishManagement(ctx context.Context, cmd *Ha
 	link, ok := self.codec.link.(*sshDeviceLink)
 	var text string
 	agent, err := ParseId(cmd.Agent())
-	if !ok || !sshAgentManagement(link) || len(link.exchange) == 0 || link.grant.local.core == nil || link.grant.source.Id != link.grant.local.device ||
+	if !ok || !sshAgentManagement(link) || len(link.exchange) == 0 || link.grant.source.Id != link.grant.local.device ||
 		err != nil || agent == (Id{}) || agent.String() != cmd.Agent() || len(cmd.fields) != 2 || !cmd.Decode("message", &text) || text == "" {
+		return ErrHarnessRpcRefused
+	}
+	if explicit == nil && link.grant.paired() {
+		// its agents' cards and inboxes are in its own island's store
+		if err := self.signPairedText(ctx, link, cmd, agent, text); err != nil {
+			return fmt.Errorf("the text for a paired device: %w", errors.Join(ErrHarnessRpcRefused, err))
+		}
+		return nil
+	}
+	if link.grant.local.core == nil {
 		return ErrHarnessRpcRefused
 	}
 	requested := sshRequestedManagement(link)

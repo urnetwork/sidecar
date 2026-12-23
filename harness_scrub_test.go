@@ -277,6 +277,10 @@ func TestScrubWebFetchTaintedFillAsks(t *testing.T) {
 	if asked := world.fetcher.asked(); !slices.Equal(asked, []string{filled, other}) {
 		t.Fatalf("another host was sent %d requests, or not the marker as written", len(asked)-1)
 	}
+	// the run's coverage counts each request once, whatever was asked or read again (§37.22)
+	if file, err := world.runs.Get(world.run.Id()); err != nil || file.Private == nil || file.Private.Fills != 1 || file.Private.FillsKeptBack != 1 {
+		t.Fatalf("the run counts %+v, %v, want one value sent and one kept back", file.Private, err)
+	}
 }
 
 // A listed value split at every possible delta boundary stays out of the

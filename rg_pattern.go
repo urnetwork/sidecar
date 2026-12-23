@@ -109,6 +109,10 @@ type rgCompiledPatterns struct {
 	invertMatch bool
 	hasMaxCount bool
 	maxCount    uint64
+	// A line's CR before its LF is no part of the text a match may take.
+	crlf bool
+	// What -r replaces with, and nil without it.
+	replacement *rgPatternReplacement
 }
 
 // One scoped Rust-dialect flag set.
@@ -128,6 +132,8 @@ type rgPatternAnnotation struct {
 	assertion rgPatternAssertion
 	byteClass []rgRuneRange
 	repeat    *rgPatternRepeat
+	// Where a capture group begins (2n) or ends (2n+1), for group n.
+	slot int
 }
 
 // A closed counted repetition with an optional suffix, linked by the byte compiler.
@@ -148,12 +154,30 @@ type rgPatternBuild struct {
 	properties     map[string][]rgRuneRange
 	anyLiteral     bool
 	upperLiteral   bool
+	// The capture groups are kept, each between two marks, for -r (rg_pattern_replace.go).
+	captures     bool
+	captureCount int
+	captureNames map[string]int
+}
+
+// The patterns of files that hold none.
+func rgCompileNoPattern(ctx context.Context, args *rgArgs, settings rgPatternSettings) (*rgCompiledPatterns, error) {
+	expression := &syntax.Regexp{Op: syntax.OpNoMatch}
+	executable, err := rgCompileLowered(ctx, &rgPatternBuild{ctx: ctx, settings: settings}, expression, settings)
+	if err != nil {
+		return nil, err
+	}
+	return rgCompiledPatternsOf(args, expression, executable), nil
 }
 
 // Constructs a bounded set. Pattern order is observable for equal-start matches.
 func rgCompilePatterns(ctx context.Context, args *rgArgs, settings rgPatternSettings) (*rgCompiledPatterns, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if args != nil && len(args.Patterns) == 0 && len(args.PatternFiles) != 0 {
+		// files with no line in them hold no pattern, which matches nothing
+		return rgCompileNoPattern(ctx, args, settings)
 	}
 	if args == nil || len(args.Patterns) == 0 {
 		return nil, &rgPatternError{Reason: "ripgrep requires at least one pattern to execute a search"}
@@ -182,12 +206,28 @@ func rgCompilePatterns(ctx context.Context, args *rgArgs, settings rgPatternSett
 		return nil, err
 	}
 	if args.Case == rgArgsCaseSmart && build.anyLiteral && !build.upperLiteral {
+		foldCase = true
 		build, expression, err = rgLowerPatterns(ctx, args, settings, true)
 		if err != nil {
 			return nil, err
 		}
 	}
+	executable, err := rgCompileLowered(ctx, build, expression, settings)
+	if err != nil {
+		return nil, err
+	}
+	compiled := rgCompiledPatternsOf(args, expression, executable)
+	if args.Replace != nil {
+		compiled.replacement, err = rgCompileReplacement(ctx, args, settings, foldCase)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return compiled, nil
+}
 
+// Turns a lowered expression into the byte program, within the settings' bounds.
+func rgCompileLowered(ctx context.Context, build *rgPatternBuild, expression *syntax.Regexp, settings rgPatternSettings) (*rgPatternProgram, error) {
 	if err := rgCheckPatternDepth(ctx, expression, 0, settings.MaxNestingDepth); err != nil {
 		return nil, err
 	}
@@ -205,10 +245,11 @@ func rgCompilePatterns(ctx context.Context, args *rgArgs, settings rgPatternSett
 	if err != nil {
 		return nil, err
 	}
-	executable, err := rgBuildPatternProgram(ctx, program, build.annotations, settings.MaxInstructionCount)
-	if err != nil {
-		return nil, err
-	}
+	return rgBuildPatternProgram(ctx, program, build.annotations, settings.MaxInstructionCount)
+}
+
+// Settles how a compiled program is searched with.
+func rgCompiledPatternsOf(args *rgArgs, expression *syntax.Regexp, executable *rgPatternProgram) *rgCompiledPatterns {
 	// Ripgrep's multiline strategy treats LF as possible if a match can
 	// consume it or the pattern contains a line or text anchor.
 	usesMultilineSearch := func() bool {
@@ -229,13 +270,13 @@ func rgCompilePatterns(ctx context.Context, args *rgArgs, settings rgPatternSett
 	}
 	compiled := &rgCompiledPatterns{
 		expression: expression, program: executable, invertMatch: args.InvertMatch,
-		multiline: args.Multiline && usesMultilineSearch(),
+		multiline: args.Multiline && usesMultilineSearch(), crlf: args.Crlf,
 	}
 	if args.MaxCount != nil {
 		compiled.hasMaxCount = true
 		compiled.maxCount = *args.MaxCount
 	}
-	return compiled, nil
+	return compiled
 }
 
 // One distinct operand and the location of its opening group in the effective source.
@@ -247,13 +288,18 @@ type rgPatternOperand struct {
 
 // A lowerer calls the same literal and class logic for all occurrences of a flag scope.
 type rgPatternParser struct {
-	build            *rgPatternBuild
-	flags            rgPatternFlags
-	text             string
-	pos              int
-	patternIndex     int
-	operands         []rgPatternOperand
-	allowLf          bool
+	build        *rgPatternBuild
+	flags        rgPatternFlags
+	text         string
+	pos          int
+	patternIndex int
+	operands     []rgPatternOperand
+	allowLf      bool
+	// Every line ends in CR LF or LF, so without -U no pattern takes either.
+	crlf bool
+	// Lines end in NUL. The searched text has NUL and LF in each other's place, and so has every pattern
+	// (rgSwapLineEnds), so that LF ends a line everywhere in this engine.
+	nullData         bool
 	captureNames     map[string]rgPatternSpan
 	translationError *rgPatternError
 	terminatorError  *rgPatternError
@@ -271,10 +317,16 @@ func rgLowerPatterns(ctx context.Context, args *rgArgs, settings rgPatternSettin
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	build := &rgPatternBuild{ctx: ctx, settings: settings, properties: map[string][]rgRuneRange{}}
+	return rgLowerPatternsInto(&rgPatternBuild{ctx: ctx, settings: settings, properties: map[string][]rgRuneRange{}}, args, foldCase)
+}
+
+// The same into a build that says what else to keep.
+func rgLowerPatternsInto(build *rgPatternBuild, args *rgArgs, foldCase bool) (*rgPatternBuild, *syntax.Regexp, error) {
 	parser := &rgPatternParser{
-		build: build, flags: rgPatternFlags{foldCase: foldCase, unicode: true, multiLine: true},
-		allowLf: args.Multiline,
+		build: build, flags: rgPatternFlags{
+			foldCase: foldCase, unicode: !args.NoUnicode, multiLine: true, crlf: args.Crlf, dotAll: args.Multiline && args.MultilineDotAll,
+		},
+		allowLf: args.Multiline, crlf: args.Crlf, nullData: args.NullData,
 	}
 	seen := make(map[string]bool, len(args.Patterns))
 	var literals []*syntax.Regexp
@@ -324,10 +376,20 @@ func rgLowerPatterns(ctx context.Context, args *rgArgs, settings rgPatternSettin
 		}
 	}
 
-	if args.WordRegexp {
+	begin, end := rgAssertNone, rgAssertNone
+	switch {
+	case args.WordRegexp && args.NoUnicode:
+		begin, end = rgAssertWordStartHalfAscii, rgAssertWordEndHalfAscii
+	case args.WordRegexp:
+		begin, end = rgAssertWordStartHalfUnicode, rgAssertWordEndHalfUnicode
+	case args.LineRegexp && args.Crlf:
+		begin, end = rgAssertBeginCrLf, rgAssertEndCrLf
+	case args.LineRegexp:
+		begin, end = rgAssertBeginLine, rgAssertEndLine
+	}
+	if begin != rgAssertNone {
 		expression = rgJoinPattern(syntax.OpConcat, []*syntax.Regexp{
-			build.annotate(rgPatternAnnotation{assertion: rgAssertWordStartHalfUnicode}), expression,
-			build.annotate(rgPatternAnnotation{assertion: rgAssertWordEndHalfUnicode}),
+			build.annotate(rgPatternAnnotation{assertion: begin}), expression, build.annotate(rgPatternAnnotation{assertion: end}),
 		})
 	}
 	return build, expression, nil
@@ -555,8 +617,11 @@ func (self *rgPatternParser) skipSpace() {
 
 // Reads a literal operand without applying regex operations to any of its characters.
 func (self *rgPatternParser) fixed() (*syntax.Regexp, error) {
-	if lf := strings.IndexByte(self.text, '\n'); lf >= 0 && !self.allowLf {
-		return nil, self.lineTerminatorFailure(lf)
+	if self.nullData {
+		self.text = strings.ReplaceAll(self.text, "\n", "\x00")
+	}
+	if at := strings.IndexFunc(self.text, self.endsLine); at >= 0 && !self.allowLf {
+		return nil, self.lineTerminatorFailure(at)
 	}
 	for _, r := range self.text {
 		if err := self.step(0); err != nil {
@@ -690,8 +755,15 @@ func (self *rgPatternParser) atom(depth int) (*syntax.Regexp, error) {
 
 // The Rust dialect treats unescaped regex literals as scalars even within an ASCII scope.
 func (self *rgPatternParser) literal(r rune, start int) (*syntax.Regexp, error) {
-	if r == '\n' && !self.allowLf && self.terminatorError == nil {
+	if self.nullData {
+		r = rgSwapLineEnd(r)
+	}
+	if self.endsLine(r) && !self.allowLf && self.terminatorError == nil {
 		self.terminatorError = self.lineTerminatorFailure(start)
+		self.terminatorError.diagnostic.terminator = byte(r)
+		if self.nullData {
+			self.terminatorError.diagnostic.terminator = 0
+		}
 	}
 	self.recordLiteral(r)
 	var flags syntax.Flags
@@ -717,7 +789,23 @@ func (self *rgPatternParser) dot() *syntax.Regexp {
 	if self.flags.crlf && !self.flags.dotAll {
 		excluded = append(excluded, rgRuneRange{lo: '\r', hi: '\r'})
 	}
-	return self.classNode(rgSubtractRanges(domain, excluded))
+	return self.classNodeOf(rgSubtractRanges(domain, excluded))
+}
+
+// Whether no pattern may take r, since it ends a line.
+func (self *rgPatternParser) endsLine(r rune) bool {
+	return r == '\n' || self.crlf && r == '\r'
+}
+
+// LF for NUL and NUL for LF, and any other scalar as it is.
+func rgSwapLineEnd(r rune) rune {
+	switch r {
+	case 0:
+		return '\n'
+	case '\n':
+		return 0
+	}
+	return r
 }
 
 // Handles captures, noncapturing groups, flag scopes, and bare flag changes.
@@ -728,9 +816,25 @@ func (self *rgPatternParser) group(start int, depth int, wrapped bool) (*syntax.
 		}
 	}
 	saved := self.flags
+	capture := 0
+	if self.build.captures && !wrapped && !(self.pos < len(self.text) && self.text[self.pos] == '?') {
+		self.build.captureCount += 1
+		capture = self.build.captureCount
+	}
 	if self.pos < len(self.text) && self.text[self.pos] == '?' {
 		self.pos++
 		remaining := self.text[self.pos:]
+		named := func() {
+			if self.build.captures {
+				self.build.captureCount += 1
+				capture = self.build.captureCount
+				if self.build.captureNames == nil {
+					self.build.captureNames = map[string]int{}
+				}
+				begin := strings.LastIndexByte(self.text[:self.pos-1], '<') + 1
+				self.build.captureNames[self.text[begin:self.pos-1]] = capture
+			}
+		}
 		switch {
 		case strings.HasPrefix(remaining, ":"):
 			self.pos++
@@ -739,11 +843,13 @@ func (self *rgPatternParser) group(start int, depth int, wrapped bool) (*syntax.
 			if err := self.captureName(); err != nil {
 				return nil, err
 			}
+			named()
 		case strings.HasPrefix(remaining, "<") && !strings.HasPrefix(remaining, "<=") && !strings.HasPrefix(remaining, "<!"):
 			self.pos++
 			if err := self.captureName(); err != nil {
 				return nil, err
 			}
+			named()
 		case strings.HasPrefix(remaining, "="), strings.HasPrefix(remaining, "!"),
 			strings.HasPrefix(remaining, "<="), strings.HasPrefix(remaining, "<!"):
 			end := self.pos + 1
@@ -768,6 +874,11 @@ func (self *rgPatternParser) group(start int, depth int, wrapped bool) (*syntax.
 	}
 	self.pos++
 	self.flags = saved
+	if capture != 0 {
+		expression = rgJoinPattern(syntax.OpConcat, []*syntax.Regexp{
+			self.build.annotate(rgPatternAnnotation{slot: 2 * capture}), expression, self.build.annotate(rgPatternAnnotation{slot: 2*capture + 1}),
+		})
+	}
 	return expression, nil
 }
 
@@ -1169,8 +1280,23 @@ func (self *rgPatternParser) foldRanges(ranges []rgRuneRange) ([]rgRuneRange, er
 
 // Lowers scalar ranges to Go's class representation and byte classes to private annotations.
 func (self *rgPatternParser) classNode(ranges []rgRuneRange) *syntax.Regexp {
+	if lf, nul := rgRangesContain(ranges, '\n'), rgRangesContain(ranges, 0); self.nullData && lf != nul {
+		had, has := '\n', rune(0)
+		if nul {
+			had, has = has, had
+		}
+		ranges = rgNormalizeRanges(append(rgSubtractRanges(ranges, []rgRuneRange{{lo: had, hi: had}}), rgRuneRange{lo: has, hi: has}))
+	}
+	return self.classNodeOf(ranges)
+}
+
+// The same for ranges that already have NUL and LF in their places.
+func (self *rgPatternParser) classNodeOf(ranges []rgRuneRange) *syntax.Regexp {
 	if !self.allowLf {
 		ranges = rgSubtractRanges(ranges, []rgRuneRange{{lo: '\n', hi: '\n'}})
+		if self.crlf {
+			ranges = rgSubtractRanges(ranges, []rgRuneRange{{lo: '\r', hi: '\r'}})
+		}
 	}
 	if len(ranges) == 0 {
 		return &syntax.Regexp{Op: syntax.OpNoMatch}
@@ -1752,6 +1878,9 @@ func (self *rgCompiledPatterns) scanLines(ctx context.Context, machine *rgPatter
 		end := line.text.End
 		if text[end-1] == '\n' {
 			end--
+			if self.crlf && line.text.Start < end && text[end-1] == '\r' {
+				end--
+			}
 		}
 		matches := rgPatternMatches{machine: machine, text: text[line.text.Start:end], prevEnd: -1}
 		span, found, err := matches.take(ctx)

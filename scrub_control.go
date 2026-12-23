@@ -4,8 +4,6 @@
 // sdk use the same parameter types. The value travels only in a secret request.
 package sidecar
 
-import "errors"
-
 // The methods' names.
 const (
 	RedactionsDaemonMethodList    = "redactions.list"
@@ -13,10 +11,11 @@ const (
 	RedactionsDaemonMethodDrop    = "redactions.drop"
 	RedactionsDaemonMethodPreview = "redactions.preview"
 	RedactionsDaemonMethodRedact  = "redactions.redact"
+	RedactionsDaemonMethodDisplay = "redactions.display"
+	RedactionsDaemonMethodStores  = "redactions.stores"
+	// the person's answer for the stores named, this time only
+	RedactionsDaemonMethodStoresRedact = "redactions.stores.redact"
 )
-
-// A tagged sidecar holds no person's list.
-var ErrRedactionsTagged = errors.New("redaction: a tagged sidecar holds no person's redaction list; every match there is redacted")
 
 // redactions.list's params.
 type RedactionsListParams struct {
@@ -35,7 +34,13 @@ type RedactionsDropParams struct {
 	Ask     string `json:"ask"`
 }
 
-// redactions.preview's and redactions.redact's params: the string the person typed, zeroed once read.
+// redactions.display's answer: the text the app sent, as it may be drawn now.
+type RedactionDisplay struct {
+	Text string `json:"text"`
+}
+
+// redactions.preview's and redactions.redact's params, the string the person typed, and redactions.display's, the text
+// an app drew: zeroed once read.
 type RedactionsValueParams struct {
 	Network string `json:"network,omitempty"`
 	Value   []byte `json:"value"`

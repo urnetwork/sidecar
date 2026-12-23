@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // The member search's views of a signed log: the record scan, the record index rows, the directory's age and the
 // requester's record rows. Each opens only on a log read whole. It then reads on while a sync that changes nothing
@@ -136,6 +136,152 @@ func TestMemberSearchRecordScanOutlastsASyncThatReadsNothing(t *testing.T) {
 	world.change()
 	if _, err := world.scanned(t.Context(), view); !errors.Is(err, ErrSearchCursorExpired) || view.valid() {
 		t.Fatalf("after a change: %v, valid %t", err, view.valid())
+	}
+}
+
+// An erasure takes the run it names from the scan of a vault that has no index, and no other run (NOTICE-14).
+func TestMemberSearchRecordScanKeepsTheRunsAnErasureDoesNotName(t *testing.T) {
+	world := newTestMemberView(t)
+	world.source.syncer = &SearchSync{}
+	entryOf := func(name string, version uint64, state RecordEntryState) (*RecordReadEntry, string) {
+		t.Helper()
+		body, err := proto.Marshal(&protocol.ContextBody{Stage: 1, Harness: "codex", Title: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, err := RecordStreamPath(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entryId, runId := evsTestId(name+" entry"), evsTestId(name+" run")
+		return &RecordReadEntry{
+			LogId: world.repo, EntryId: entryId, Leaf: [32]byte{byte(version)}, State: state, Body: body,
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+				EntryId: entryId.Bytes(), WriterSidecarId: world.writer.Bytes(), RunId: runId.Bytes(), Kind: uint32(RecordKindContext),
+			}},
+			Copies: []*RecordEntryCopy{{StreamSidecarId: world.writer, Version: version, Path: path, TimeMillis: world.now.UnixMilli()}},
+		}, string(indexRunCardName(runId))
+	}
+	kept, keptName := entryOf("kept", 1, RecordEntryLive)
+	other, otherName := entryOf("other", 2, RecordEntryLive)
+	world.log.ordered = []*RecordReadEntry{kept, other}
+	check := func(when string, want ...string) {
+		t.Helper()
+		view, err := world.source.recordScan(t.Context(), world.repo, world.ref, protocol.RepoKind_REPO_KIND_VAULT, world.key)
+		if err != nil || view == nil {
+			t.Fatalf("%s, no scan of the vault: %v", when, err)
+		}
+		if names, err := world.scanned(t.Context(), view); err != nil || !slices.Equal(names, want) {
+			t.Fatalf("%s the scan shows %q, %v, want %q", when, names, err, want)
+		}
+	}
+	check("before the erasure", keptName, otherName)
+	recordEraseEntryWithLock(other)
+	other.State = RecordEntryErased
+	world.log.erasureVersion = 1
+	world.change()
+	check("after the erasure", keptName)
+}
+
+// NOTICE-13: a mail hit shows the start of the message where the device's own list has read its entry, from that entry
+// and with no read of the store, and nothing where the list has not or where another member's mail client is bound.
+func TestMemberSearchDisplaysTheMailItsListHasRead(t *testing.T) {
+	month, messageId, mailboxId := MailYearMonth(202611), testMailId(1), NewId()
+	mailbox := newMailTestStore()
+	entry := testMailSearchEntry(1, testMailDayMillis(month, 1), 0, "We meet at the harbour wall.")
+	testMailAppend(t, mailbox, entry)
+	view := NewMailView(&MailViewArgs{MailboxId: mailboxId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})
+	evs, running := &EvsClient{}, &Sidecar{}
+	source := &memberSearchSource{host: &memberSearchHost{running: running}, evs: evs}
+	if source.display(mailboxId, NewId()) != nil {
+		t.Fatal("a device with no mail displays some")
+	}
+	running.mail.Store(&MailClient{views: map[Id]*MailView{mailboxId: view}, binding: &MailBinding{Evs: evs, Engine: &AclEngine{}}})
+	shown := func(want string) {
+		t.Helper()
+		display := source.display(mailboxId, NewId())
+		if display == nil {
+			t.Fatal("the member's mail displays nothing")
+		}
+		reads := mailbox.readCount
+		found, held, err := display.SearchDisplay(t.Context(), &SearchTextRequest{RepoId: mailboxId, Kind: IndexDocMail, Name: []byte(MailMessagePath(month, messageId))})
+		if err != nil || held != (want != "") || held && found.Snippet != want {
+			t.Fatalf("the hit shows %+v, %t, %v, want %q", found, held, err, want)
+		}
+		if mailbox.readCount != reads {
+			t.Fatal("a hit read the store")
+		}
+	}
+	shown("")
+	if _, err := view.Entry(t.Context(), month, messageId); err != nil {
+		t.Fatal(err)
+	}
+	shown(entry.Snippet)
+	other := &memberSearchSource{host: source.host, evs: &EvsClient{}}
+	if other.display(mailboxId, NewId()) != nil {
+		t.Fatal("mail bound to another EVS client is displayed")
+	}
+}
+
+// A run whose bodies this device has read is found by its title and by the words of each of its turns: a turn is a
+// document of its own name, beside the run's card, and one page may hold them all (SCRUB-16).
+func TestMemberSearchRecordScanFindsTheTurnsOfARun(t *testing.T) {
+	world := newTestMemberView(t)
+	world.source.syncer = &SearchSync{}
+	runId, first, second := evsTestId("run"), evsTestId("first turn"), evsTestId("second turn")
+	entries := []*RecordReadEntry{}
+	add := func(kind RecordKind, body proto.Message) {
+		t.Helper()
+		version := uint64(len(entries) + 1)
+		opened, err := proto.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, err := RecordStreamPath(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entryId := evsTestId("entry " + path)
+		entries = append(entries, &RecordReadEntry{
+			LogId: world.repo, EntryId: entryId, Leaf: [32]byte{byte(version)}, State: RecordEntryLive, Body: opened,
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{
+				EntryId: entryId.Bytes(), WriterSidecarId: world.writer.Bytes(), RunId: runId.Bytes(), Kind: uint32(kind), Seq: version, TimeMillis: world.now.UnixMilli(),
+			}},
+			Copies: []*RecordEntryCopy{{StreamSidecarId: world.writer, Version: version, Path: path, TimeMillis: world.now.UnixMilli()}},
+		})
+	}
+	add(RecordKindContext, &protocol.ContextBody{Stage: 1, Harness: "ur-harness", Title: "Look after the orchard"})
+	add(RecordKindSessionEntry, &protocol.SessionEntryBody{NodeId: first.Bytes(), Item: []byte(`{"role":"user","content":"Where does the quince stand?"}`)})
+	add(RecordKindSessionEntry, &protocol.SessionEntryBody{NodeId: evsTestId("answer").Bytes(), Item: []byte(`{"role":"assistant","content":[{"type":"text","text":"By the medlar."}]}`)})
+	add(RecordKindSessionEntry, &protocol.SessionEntryBody{NodeId: second.Bytes(), Item: []byte(`{"role":"user","content":"Water the quince and the medlar."}`)})
+	world.log.ordered = entries
+
+	card, firstName, secondName := string(indexRunCardName(runId)), string(indexTurnName(runId, first)), string(indexTurnName(runId, second))
+	for text, want := range map[string][]string{"orchard": {card}, "quince": {firstName, secondName}, "medlar": {firstName, secondName}, "plum": {}} {
+		view, err := world.source.recordScan(t.Context(), world.repo, world.ref, protocol.RepoKind_REPO_KIND_VAULT, world.key)
+		if err != nil || view == nil {
+			t.Fatalf("no scan of the vault: %v", err)
+		}
+		query, err := ParseSearchQuery(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checked := []string{}
+		result, err := searchNoIndexScan(t.Context(), &searchScanArgs{
+			query: query, normalizer: testSearchNormalizer(t), settings: DefaultSearchResultSettings(), source: view.Source, repoId: world.repo,
+			registry: searchRegistryOf(protocol.RepoKind_REPO_KIND_VAULT),
+			// what an erasure's mask is looked up by
+			visible: func(document *SearchScanDocument, hit *searchRankedHit) (bool, error) {
+				checked = append(checked, string(document.Name))
+				return true, nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("search the run for %s: %v", text, err)
+		}
+		if found := testHitLocators(result.hits); !result.done || !slices.Equal(found, want) || !slices.Equal(checked, want) {
+			t.Errorf("the search for %s finds %q and checks %q, want %q", text, found, checked, want)
+		}
 	}
 }
 

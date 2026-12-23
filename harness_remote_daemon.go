@@ -102,7 +102,7 @@ func (self *harnessDaemonRemote) handle(ctx context.Context, call *DaemonCall) (
 		return nil, ErrHarnessPersonOnly
 	}
 	if err != nil {
-		return nil, ErrHarnessRpcRefused
+		return nil, sshEnclaveRefusalOf(err, ErrHarnessRpcRefused)
 	}
 	return result, nil
 }

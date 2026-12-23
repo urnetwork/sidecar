@@ -1044,8 +1044,8 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 			now := native.harness.clock.Now()
 			member, _, _ := native.workMember(now)
 			if job.toolRun == nil {
-				status.State = member.Busy
-				status.Activity = AgentStatusText(member.Activity, self.settings.StatusActivityCharCount)
+				state, activity := agentsMemberState(member)
+				status.State, status.Activity = state, AgentStatusText(activity, self.settings.StatusActivityCharCount)
 			}
 			// a run that ended since the note says so in this write
 			status.Check = native.statusCheck(status.RunId, self.settings)
@@ -1243,19 +1243,29 @@ func (self *agentsTurnHook) note(agent HarnessAgent, state AgentState, activity 
 
 // A native report is another reason to write status, through the same minute gate.
 func (self *agentsTurnHook) noteWork(agent *harnessAgent) {
-	member, _, _ := agent.workMember(agent.harness.clock.Now())
-	self.noteStatus(agent, member.Busy, member.Activity, nil, true)
+	state, activity := agentsMeasuredState(agent)
+	self.noteStatus(agent, state, activity, nil, true)
 }
 
-// Native states follow observed work even when a turn is queued or waiting. An idle agent reads "idle", as every other
-// writer's idle note does.
+// Native states follow observed work even when a turn is queued or waiting.
 func (self *agentsTurnHook) noteMeasured(agent *harnessAgent, summary *AgentSummary) {
+	state, activity := agentsMeasuredState(agent)
+	self.noteStatus(agent, state, activity, summary, false)
+}
+
+// The agent's measured state and what it does.
+func agentsMeasuredState(agent *harnessAgent) (AgentState, string) {
 	member, _, _ := agent.workMember(agent.harness.clock.Now())
-	activity := member.Activity
-	if member.Busy == AgentStateIdle && activity == "" {
-		activity = "idle"
+	return agentsMemberState(member)
+}
+
+// The state and words of a status that says what member measured. An idle agent reads "idle", as every other writer's
+// idle note does.
+func agentsMemberState(member AgentWorkMember) (AgentState, string) {
+	if member.Busy == AgentStateIdle && member.Activity == "" {
+		return member.Busy, "idle"
 	}
-	self.noteStatus(agent, member.Busy, activity, summary, false)
+	return member.Busy, member.Activity
 }
 
 // Routes native work only to its actual network's writer.
@@ -1394,11 +1404,11 @@ func (self *agentsTurnHook) TurnEnd(agent HarnessAgent) {
 	var summary *AgentSummary
 	switch {
 	case outcome.Mechanical:
-		runId := Id{}
-		if run := agent.Run(); run != nil {
-			runId = run.Id()
+		var facts *AgentSummaryFactSet
+		if teller, ok := agent.(AgentSummaryFacts); ok {
+			facts = teller.SummaryFacts()
 		}
-		summary = clock.MechanicalSummary(agentsRunSummaryFacts(agent.Id(), runId))
+		summary = clock.MechanicalSummary(facts)
 	case outcome.Remind:
 		agent.Steer(AgentSummaryReminderText)
 	}

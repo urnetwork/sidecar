@@ -39,6 +39,8 @@ type CloudSignInBeginArgs struct {
 	Cloud   string `json:"cloud,omitempty"`
 	StackId Id     `json:"stack_id"`
 	Region  string `json:"region,omitempty"`
+	// The member's own record of the existing stack, which the wizard reads and no caller sets; nil for a new stack.
+	record *CloudStackRecord
 }
 
 // What an existing stack's sign-in was opened for. A second device signs in as itself, against the same

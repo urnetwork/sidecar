@@ -74,6 +74,8 @@ type remoteHarnessComponent struct {
 	closed    bool
 	stateLock sync.Mutex
 	host      *RemoteHarnessHost
+	// Room for the one person's request to manage another member's device being read and filed (AskHarnessManagement).
+	askTurn chan struct{}
 }
 
 // Per-device controller component.
@@ -85,7 +87,7 @@ var ErrRemoteHarnessUnavailable = errors.New("no authorized harness is available
 // Each enrolled device owns its binding.
 func init() {
 	registerComputeComponent(remoteHarnessComponentName, func(*Sidecar) (*remoteHarnessComponent, error) {
-		return &remoteHarnessComponent{}, nil
+		return &remoteHarnessComponent{askTurn: make(chan struct{}, 1)}, nil
 	}, func(component *remoteHarnessComponent) {
 		component.stateLock.Lock()
 		component.closed = true
@@ -165,6 +167,43 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 // Internal calls use the current signed enrollment.
 func (self *Sidecar) remoteHarnessList(ctx context.Context, selected string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	return self.remoteHarnessListFor(ctx, selected, Id{})
+}
+
+// The list for the member an app's account names, or for whoever is enrolled
+// where expected is zero, read again when the configuration moves meanwhile.
+// Every browser build lists hosts, so this stays beside the list.
+func (self *Sidecar) remoteHarnessTargetsFor(ctx context.Context, name string, expected Id) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
+	for {
+		var client *ConfigClient
+		if authority, ok := self.authority().(*ConfigAuthority); ok && authority != nil && self.settings != nil {
+			client = authority.client
+		}
+		var before *ConfigState
+		if client != nil {
+			sshFollowConfig(ctx, client, self.settings.Ssh)
+			before = client.State()
+		}
+		list, targets, host, err := self.remoteHarnessListFor(ctx, name, expected)
+		var busy *memberTeamScopeBusy
+		if errors.As(err, &busy) && busy.wait(ctx) == nil {
+			continue
+		}
+		if !errors.Is(err, ErrMemberTeamScopeRefused) || ctx.Err() != nil || client == nil ||
+			!sshFollowConfig(ctx, client, self.settings.Ssh) && client.State() == before {
+			return list, targets, host, err
+		}
+	}
+}
+
+// Wait until this device has followed the newest configuration it was told of.
+// The answer is false where there was none to wait for, or it never came.
+func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSettings) bool {
+	if client == nil || settings == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.ConfigWaitTimeout)
+	defer cancel()
+	return client.waitHinted(ctx)
 }
 
 // The current member's identities and observations travel together up to
@@ -428,7 +467,7 @@ func (self RemoteHarnessTarget) standing() bool {
 	if self.EnclaveId != (Id{}) {
 		return remoteHarnessEnclaveAdmitted(state, self.writer, self.EnclaveId, self.MemberId, nowMs)
 	}
-	return remoteHarnessDeviceIds(state, self.CallerId, self.MemberId, nowMs)[self.DeviceId]
+	return remoteHarnessDeviceIds(state, self.CallerId, self.MemberId, nowMs, self.scope.host.PairedSshKeys())[self.DeviceId]
 }
 
 // Whether state admits the sidecar as an incarnation of the member's own

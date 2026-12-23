@@ -374,6 +374,8 @@ message SmtpOutboxEntry {
   repeated string tl4_domains = 6; // recipient domains the composing device's approval lets go at TL4 (§14.4)
   uint64 create_time_ms = 7;
   uint64 approval_not_after = 8;   // ms since the epoch, whence its retry window (§16 D-MCP-11); 0 for no approval
+  uint64 send_before_ms = 9;       // ms since the epoch from which no host sends it: an automatic unsubscribe reply's
+                                   //   7 days (§15.9.2 D-BW-9, K-133); 0 for a message that waits as long as it takes
 }
 
 enum MailSendMode {
@@ -444,6 +446,7 @@ message MailSpamModel {            // s/model (§15.9), a mailbox's naive Bayes 
 // s/inboxes (QD-1727), a member's own preferences even for a shared inbox.
 message MailInboxPreferences {
   repeated MailInboxPreferenceEntry entries = 1; // strictly ordered by address, one entry per address
+  MailReportPreferences reports = 2;             // the member's spam reports (§15.9's Mail tools item 3)
 }
 
 message MailInboxPreferenceEntry {
@@ -451,4 +454,12 @@ message MailInboxPreferenceEntry {
   string display_name = 2;         // empty to show the address as-is
   bool exclude_from_all = 3;       // false keeps the old inclusion rule
   bool mute_notifications = 4;     // false keeps notifications enabled
+}
+
+// Where a member's spam reports go. The zero message is a member who changed nothing and has not read the notice:
+// reports to URnetwork on, those to the sender's provider off.
+message MailReportPreferences {
+  bool network_off = 1;
+  bool provider_on = 2;
+  uint64 notice_time_ms = 3; // when the member read the notice, ms since the epoch; 0 for never
 }

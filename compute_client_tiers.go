@@ -78,6 +78,20 @@ func (self *ComputeClient) planCall(ctx context.Context, path string, operation 
 	}, body, result)
 }
 
+// A host that can name the device a store sold the network's plan on (§48.6).
+type computeStoreDeviceNamer interface {
+	// The name the network's config gives sidecarId; empty where it gives none, or this device doesn't hold the head.
+	computeStoreDeviceName(sidecarId Id) string
+}
+
+// See computeStoreDeviceNamer.
+func (self *Sidecar) computeStoreDeviceName(sidecarId Id) string {
+	if authority, ok := self.authority().(SidecarClientNameAuthority); ok {
+		return authority.ClientNames()[sidecarId]
+	}
+	return ""
+}
+
 // The current network and the six plans, with a live catalog.
 func (self *ComputeClient) Tiers(ctx context.Context) (*ComputeTiers, error) {
 	answer := &ComputeTiers{}
@@ -91,6 +105,13 @@ func (self *ComputeClient) Tiers(ctx context.Context) (*ComputeTiers, error) {
 	for i, plan := range answer.Plans {
 		if plan == nil || plan.Plan != order[i] || plan.MonthNanoUsd < 0 || plan.ComputeCredits < 0 || plan.GrantNanoUsd < 0 {
 			return nil, computeReplyError("GET /compute/tiers", "invalid plan or order")
+		}
+	}
+	if period := answer.Period; period != nil {
+		// a device's name is the network's own config's, so the server's word for one is dropped
+		period.StoreDevice = ""
+		if namer, ok := self.host.(computeStoreDeviceNamer); ok && period.StoreSidecarId != nil {
+			period.StoreDevice = namer.computeStoreDeviceName(*period.StoreSidecarId)
 		}
 	}
 	return answer, nil

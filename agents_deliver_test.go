@@ -11,8 +11,9 @@ package sidecar
 
 import (
 	"context"
-	"strings"
+	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -135,6 +136,50 @@ func TestWatchDeliversOnLease(t *testing.T) {
 	}
 }
 
+// A pass reads each card once, whoever asks for it: a target, the parents its inbox is found by, the member's repos and
+// the senders of every thread. An agent with hundreds of helpers under way read each of their cards several times a pass.
+func TestWatchReadsEachCardOnce(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	var opened *AgentSendResult
+	for _, body := range []string{"one", "two"} {
+		sent, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		opened = sent
+	}
+	if _, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "fix", To: "orchestrator", Thread: opened.Message.Thread,
+		ThreadRepoId: opened.RepoId, Body: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	fix, boss := 0, 0
+	unwrapped := env.laptop.args.Repo
+	env.laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+		repo := unwrapped(repoId)
+		if repo == nil {
+			return nil
+		}
+		return &testCountedHistoryRepo{path: AgentCardPath(env.boss.Name), count: &boss,
+			AgentsRepoAccess: &testCountedHistoryRepo{AgentsRepoAccess: repo, path: AgentCardPath(env.fix.Name), count: &fix}}
+	}
+	delivery := newTestAgentsDelivery("fix", "orchestrator")
+	watch := newTestAgentsWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"fix", "orchestrator"}, Delivery: delivery})
+	if delivered := delivery.drain(); len(delivered) != 3 || fix != 1 || boss != 1 {
+		t.Fatalf("the first pass delivered %d messages and read the two agents' cards %d and %d times", len(delivered), fix, boss)
+	}
+	fix, boss = 0, 0
+	watch.watch.Poke()
+	watch.pass(t)
+	if delivered := delivery.drain(); len(delivered) != 0 || fix != 1 || boss != 1 {
+		t.Fatalf("the next pass delivered %d messages and read the two agents' cards %d and %d times", len(delivered), fix, boss)
+	}
+	fix, boss = 0, 0
+	if _, err := env.laptop.Untaken(world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || fix != 1 || boss != 1 {
+		t.Fatalf("what waits for one agent read the two agents' cards %d and %d times, %v", fix, boss, err)
+	}
+}
+
 func TestClosedRunTakesOnceOnReopen(t *testing.T) {
 	env := newTestAgentDeliverEnv(t)
 	world := env.world
@@ -195,6 +240,64 @@ func TestClosedRunTakesOnceOnReopen(t *testing.T) {
 	}
 	if untaken, err := env.laptop.Untaken(world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 0 {
 		t.Fatalf("untaken after the reopening: %d, %v", len(untaken), err)
+	}
+}
+
+// A repo whose next listing of a thread fails, once.
+type testAgentsUnreadRepo struct {
+	AgentsRepoAccess
+	path string
+	fail *atomic.Bool
+}
+
+func (self *testAgentsUnreadRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if args.Path == self.path && self.fail.CompareAndSwap(true, false) {
+		return nil, errors.New("evs did not answer")
+	}
+	return self.AgentsRepoAccess.List(ctx, args)
+}
+
+// A thread that a pass could not read has lost none of its waiting messages: they are told of still, since when they
+// waited first.
+func TestWatchKeepsItsHeldWaitsOverAFailedRead(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	world.settings.WatchRetryWait = 0
+	opened, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fail := &atomic.Bool{}
+	access := env.laptop.args.Repo
+	env.laptop.args.Repo = func(repoId Id) AgentsRepoAccess {
+		return &testAgentsUnreadRepo{AgentsRepoAccess: access(repoId), path: AgentThreadPath(opened.Message.Thread), fail: fail}
+	}
+	delivery := newTestAgentsDelivery()
+	told := make(chan []*HarnessWaitRecord, 8)
+	since := world.now()
+	watch := newTestAgentsWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"fix"}, Delivery: delivery,
+		Held: func(agent AgentName, waits []*HarnessWaitRecord) { told <- waits }})
+	holds := func(step string) {
+		t.Helper()
+		if waits := <-told; len(waits) != 1 || waits[0].Row != "K-62" || !waits[0].Started.Equal(since) {
+			t.Fatalf("%s: the pass told of %+v", step, waits)
+		}
+	}
+	holds("the first pass")
+	world.clock.Set(since.Add(time.Minute))
+	fail.Store(true)
+	watch.watch.Poke()
+	if err := <-watch.passed; err == nil {
+		t.Fatal("the pass read a thread evs did not answer for")
+	}
+	holds("the failed pass")
+	watch.pass(t)
+	holds("the pass after it")
+	delivery.setOpen("fix", true)
+	watch.watch.Poke()
+	watch.pass(t)
+	if waits := <-told; len(waits) != 0 || len(delivery.drain()) != 1 {
+		t.Fatalf("a message handed on still waits: %+v", waits)
 	}
 }
 
@@ -347,54 +450,6 @@ func TestSupportNoticeWrittenOnceAndTakenAsSupport(t *testing.T) {
 	if len(delivered) != 1 || delivered[0].Taints || delivered[0].Message.Trust.Class != AgentMessageTrustSupport ||
 		delivered[0].Message.Message.Support.Entry != "100171" {
 		t.Fatalf("the notice's delivery: %+v", delivered)
-	}
-}
-
-// A reply support writes reaches the agent that wrote, once, though two of the member's devices heard it; the agent's own
-// message, which the service answers with an event as well, and the fix check beside the event that fixed the item wake
-// nobody; and what is handed on holds none of the reply's text.
-func TestSupportReplyIsNoticedInTheAgentsInboxOnce(t *testing.T) {
-	env := newTestAgentDeliverEnv(t)
-	world := env.world
-	delivery := newTestAgentsDelivery("fix")
-	watch := newTestAgentsWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"fix"}, Delivery: delivery})
-	reply := "Please run ur doctor."
-	heard := []*testSupportWorld{}
-	for _, client := range []*AgentsClient{env.laptop, env.phone} {
-		support := newTestSupportWorld(t)
-		// a Sidecar's agents come after its support client, so the first reads may find none
-		stop := SupportNotices(func() (*AgentsClient, error) { return client, nil }, support.client, support.client.settings.NoticeQueueMaxCount)
-		t.Cleanup(stop)
-		at := support.clock.Now()
-		support.service.addEvent(&SupportServiceEvent{Entry: "100171", Seq: 1, Type: "submitted", Status: "received", Agent: "fix", By: "customer", At: at})
-		support.service.addEvent(&SupportServiceEvent{Entry: "100171", Seq: 2, Type: "note", Note: reply, By: "support", At: at})
-		support.service.addEvent(&SupportServiceEvent{Entry: "100171", Seq: 3, Type: "fixed_in", Status: "fixed", FixedIn: "1.2.4", By: "support", At: at})
-		heard = append(heard, support)
-	}
-	for _, support := range heard {
-		support.pass()
-	}
-	delivered := []*AgentDelivery{}
-	for len(delivered) < 2 {
-		watch.pass(t)
-		delivered = append(delivered, delivery.drain()...)
-	}
-	for i, want := range []AgentMessageSupport{
-		{Product: SupportProductUrnetwork, Entry: "100171", Seq: 2, Type: "note", Status: "received"},
-		{Product: SupportProductUrnetwork, Entry: "100171", Seq: 3, Type: "fixed_in", Status: "fixed", FixedIn: "1.2.4"},
-	} {
-		got := delivered[i]
-		if got.Agent != "fix" || !got.Wake || got.Taints || got.Message.Trust.Class != AgentMessageTrustSupport || *got.Message.Message.Support != want {
-			t.Fatalf("notice %d: %+v of %+v", i+1, got, got.Message.Message.Support)
-		}
-		if got.Message.Message.Body != "" || strings.Contains((&AgentInboxResult{Messages: []*AgentInboxMessage{agentInboxMessageOf(got.Message)}}).ModelText(nil), reply) {
-			t.Fatal("a notice holds the reply's text")
-		}
-	}
-	watch.watch.Poke()
-	watch.pass(t)
-	if again := delivery.drain(); len(again) != 0 || world.alarmCount() != 0 {
-		t.Fatalf("%d more deliveries of two notices, %d alarms", len(again), world.alarmCount())
 	}
 }
 

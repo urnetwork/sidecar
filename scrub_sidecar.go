@@ -2,9 +2,11 @@
 
 // A Sidecar's redaction list (DESIGN-COMPUTE §37.6; D-SCRUB-2): one a network, kept in this device's sealed store
 // under redaction/ (NewRedactionListLocalStore), attached to the spool's redactor so every seal goes by it, and read
-// by the Harness's live check before every model call (scrub_live.go). It applies only where this sidecar is the
-// person's own: a tagged sidecar, which holds no person's key, redacts every match, as §16.7 had it (§37.5's tagged
-// row), and a sidecar whose config state is not known yet reads as the person's, as listenersSidecarTagged does.
+// by the Harness's live check before every model call (scrub_live.go). It applies where this sidecar is the person's
+// own, and on their agents' enclave, one of their devices (§11.4), which only follows it: it holds what the person's
+// devices decided and decides nothing (RedactionList.follow). Every other tagged sidecar holds no person's key and
+// redacts every match, as §16.7 had it (§37.5's tagged row), and a sidecar whose config state is not known yet reads as
+// the person's, as listenersSidecarTagged does.
 
 package sidecar
 
@@ -12,6 +14,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -65,7 +68,8 @@ func (self *Sidecar) redactionsWithLock() (*RedactionList, error) {
 		self.records.redactions = list
 	}
 	if self.records.spool != nil {
-		self.records.spool.Redactor().SetList(self.records.redactions, self.RedactionsPersonal)
+		list := self.records.redactions
+		self.records.spool.Redactor().SetList(list, func() bool { return self.redactionsApply(list) })
 	}
 	return self.records.redactions, nil
 }
@@ -78,7 +82,8 @@ func (self *Sidecar) attachRedactionsWithLock() {
 	}
 }
 
-// The list as the person reads it, with the names of its runs' agents (§37.7's card and again rows).
+// The list as the person reads it, with the names of its runs' agents (§37.7's card and again rows) and of the devices a
+// redaction still waits for (§37.9).
 func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
 	list, err := self.Redactions()
 	if err != nil {
@@ -88,6 +93,28 @@ func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
 	if err != nil {
 		return nil, err
 	}
+	// a state that does not read leaves them out: the list itself still stands
+	view.Stores, _ = self.acceptedStores()
+	// a name is a person's or a parent agent's words, so it may hold what the list keeps out of view, or what a terminal
+	// acts on
+	shown := func(name string) bool {
+		if name == "" || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return false
+		}
+		clean, _, err := (scrubHistory{RedactionList: list}).projectHistory([]byte(name))
+		return err == nil && string(clean) == name
+	}
+	if slices.ContainsFunc(slices.Collect(maps.Values(view.Progress)), func(progress *RedactionProgress) bool { return len(progress.WaitingFor) != 0 }) {
+		// without a config read here yet, the start of its id says which device it is
+		names, _ := self.computeConfigSidecarNames(context.Background())
+		for _, progress := range view.Progress {
+			for i := range progress.WaitingFor {
+				if name := names[progress.WaitingFor[i].SidecarId]; shown(name) {
+					progress.WaitingFor[i].Name = name
+				}
+			}
+		}
+	}
 	runs, err := self.Runs()
 	if err != nil {
 		// the ids still say which run each is
@@ -95,15 +122,7 @@ func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
 	}
 	name := func(runId Id) {
 		run, err := runs.Get(runId)
-		if err != nil || run == nil || run.AgentName == "" {
-			return
-		}
-		// a name is a person's or a parent agent's words, so it may hold what the list keeps out of view, or what a
-		// terminal acts on
-		if strings.ContainsFunc(run.AgentName, func(r rune) bool { return !unicode.IsPrint(r) }) {
-			return
-		}
-		if clean, _, err := (scrubHistory{RedactionList: list}).projectHistory([]byte(run.AgentName)); err != nil || string(clean) != run.AgentName {
+		if err != nil || run == nil || !shown(run.AgentName) {
 			return
 		}
 		if view.RunNames == nil {
@@ -127,17 +146,49 @@ func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
 	return view, nil
 }
 
-// Whether this sidecar is the person's own, so their list applies: false only where its standing config tags it.
+// Whether this sidecar is the person's own, where they read their list and decide: false only where its standing config
+// tags it.
 func (self *Sidecar) RedactionsPersonal() bool {
 	return !listenersSidecarTagged(self)
 }
 
-// The list where it applies to this sidecar now, else nil: what the Harness's live check reads at each call.
-func (self *Sidecar) activeRedactions() *RedactionList {
-	if !self.RedactionsPersonal() {
-		return nil
+// Whether this sidecar is a standing incarnation of its sponsor's agents' enclave, by its verified row: it follows their
+// list. Every other tagged sidecar holds none.
+func (self *Sidecar) redactionsFollowed() bool {
+	state, sidecarId, ok := listenersSidecarState(self)
+	if !ok {
+		return false
+	}
+	row := state.SidecarRow(sidecarId)
+	admission, ok := ConfigRowEnclaveAdmission(row)
+	return ok && admission.Agents && row.GetRevokedAt() == 0
+}
+
+// Whether list applies to this sidecar now, told whether it only follows the person's devices here.
+func (self *Sidecar) redactionsApply(list *RedactionList) bool {
+	followed := self.redactionsFollowed()
+	if !followed && !self.RedactionsPersonal() {
+		return false
+	}
+	list.follow(followed)
+	return true
+}
+
+// The list where it applies to this sidecar now, nil where none does. An error is a list that applies and is not there.
+func (self *Sidecar) appliedRedactions() (*RedactionList, error) {
+	if !self.RedactionsPersonal() && !self.redactionsFollowed() {
+		return nil, nil
 	}
 	list, err := self.Redactions()
+	if err != nil || !self.redactionsApply(list) {
+		return nil, err
+	}
+	return list, nil
+}
+
+// The list where it applies to this sidecar now, else nil: what the Harness's live check reads at each call.
+func (self *Sidecar) activeRedactions() *RedactionList {
+	list, err := self.appliedRedactions()
 	if err != nil {
 		return nil
 	}
@@ -145,15 +196,19 @@ func (self *Sidecar) activeRedactions() *RedactionList {
 }
 
 // The secrets a write to a repo other people read is refused for (DESIGN §16.7, DESIGN-COMPUTE §37.21's shared row):
-// every match the person has not kept, and each value of their list no rule would find. A list that does not read
-// answers a match for any text, so the write is refused.
+// every match the person has not kept, and each value of their list no rule would find. It fails closed: a list that is
+// not there to ask is an error, and one that does not read answers a match for any text, so the write is refused.
 func (self *Sidecar) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
 	redactor, err := NewRedactor(rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	if list := self.activeRedactions(); list != nil {
-		redactor.SetList(list, self.RedactionsPersonal)
+	list, err := self.appliedRedactions()
+	if err != nil {
+		return nil, err
+	}
+	if list != nil {
+		redactor.SetList(list, func() bool { return self.redactionsApply(list) })
 	}
 	return redactor.Scan(text), nil
 }
@@ -199,28 +254,37 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if err != nil {
 		return nil, err
 	}
-	preview.PlacesCounted = preview.PlacesCounted && readErr == nil
+	var memoryErr error
+	if self.EvsClient() != nil {
+		preview.MemoryCount, memoryErr = newScrubMemory(self).count(readCtx, value, list.Settings())
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	preview.PlacesCounted = preview.PlacesCounted && readErr == nil && memoryErr == nil
 	preview.scanFileNames(readCtx, value, list.Settings(), harnessFindRepos(readCtx, &harnessSidecarNetwork{sidecar: self}, self.clock))
 	if len(preview.fileNames) != 0 {
-		current := record.writer.auth()
-		config, ok := current.(*configRecordAuth)
-		if ok {
-			repos := map[Id]protocol.RepoKind{}
-			for id := range preview.fileNames {
-				repo := config.state.Repo(id)
-				if repo.GetKind() == protocol.RepoKind_REPO_KIND_GENERAL && current.Reads(id, record.writer.sidecarId) {
-					repos[id] = repo.GetKind()
-				}
+		readable := func(id Id) bool { return scrubReadsFiles(record.writer.auth(), id, record.writer.sidecarId) }
+		repos := map[Id]protocol.RepoKind{}
+		for id := range preview.fileNames {
+			if readable(id) {
+				repos[id] = protocol.RepoKind_REPO_KIND_GENERAL
 			}
-			remotes := self.EvsRepoRemotes(nil, repos)
-			preview.fileWarnings(value, list, remotes, func(repo Id) bool { return record.writer.auth().Reads(repo, record.writer.sidecarId) })
 		}
+		preview.fileWarnings(value, list, self.EvsRepoRemotes(nil, repos), readable)
 	}
 	if !record.writer.auth().Reads(route.logId, record.writer.sidecarId) {
 		return nil, ErrRecordNotReader
 	}
 	preview.NeverLeft = preview.NeverLeft && preview.PlacesCounted
 	return preview, nil
+}
+
+// Whether sidecarId reads the files of the general repo id now. The view's own Reads answers for record logs alone.
+func scrubReadsFiles(auth RecordAuthView, id Id, sidecarId Id) bool {
+	config, ok := auth.(*configRecordAuth)
+	return ok && config.state.Repo(id).GetKind() == protocol.RepoKind_REPO_KIND_GENERAL &&
+		config.acl.EvsAccess(AclSidecarSubject(sidecarId), id, AclTokenAudienceEvs, config.at).Rights.Has(AclEvsRead)
 }
 
 // Adds the repos where a file's own name holds value, which no history need
@@ -282,6 +346,30 @@ func (self *RedactionPreview) fileWarnings(value []byte, list *RedactionList, re
 	slices.Sort(self.FileRepositories)
 }
 
+// The person's answers (RedactionList.Decide), and for the ones that redact, each file an attached harness keeps itself
+// that holds a value (§37.13). A search that fails or runs out of time never undoes an answer.
+func (self *Sidecar) DecideRedactions(ctx context.Context, decisions []*RedactionDecision) (*RedactionDecided, error) {
+	if !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	decided, err := list.Decide(decisions)
+	if err != nil {
+		return nil, err
+	}
+	redacted := []string{}
+	for i, decision := range decisions {
+		if decision.Answer == RedactionAnswerRedact {
+			redacted = append(redacted, decided.EntryIds[i])
+		}
+	}
+	decided.Stores = self.decidedStores(ctx, redacted)
+	return decided, nil
+}
+
 // Apply the owner's confirmed value even when some history is unavailable.
 // A later local preview can add warnings but cannot roll back that decision.
 func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionDecided, error) {
@@ -302,5 +390,26 @@ func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionD
 		decided.Exports = preview.Exports
 		decided.NeverLeft = preview.NeverLeft
 	}
+	decided.Stores = self.decidedStores(ctx, decided.EntryIds)
 	return decided, nil
+}
+
+// Text an app drew earlier as it may draw it now, each value the person's list redacts as its marker (§37.11): what an
+// app asks for the text it holds when a redaction event reaches it. Nothing of text is kept.
+func (self *Sidecar) RedactedDisplay(text []byte) (*RedactionDisplay, error) {
+	if !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	masked, err := list.RedactedDisplay(text)
+	if err != nil {
+		return nil, err
+	}
+	if masked == nil {
+		masked = text
+	}
+	return &RedactionDisplay{Text: string(masked)}, nil
 }

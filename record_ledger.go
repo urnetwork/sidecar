@@ -680,6 +680,8 @@ type sidecarRecords struct {
 	directory *DirectoryClient
 	// the person's redaction list (DESIGN-COMPUTE §37.6), built by Sidecar.Redactions
 	redactions *RedactionList
+	// the attached harnesses' own files (DESIGN-COMPUTE §37.13), built by Sidecar.harnessStores
+	stores *redactionStores
 	// A wake only. It carries no list, network, run or thread data.
 	redactionWake chan struct{}
 	// each kind's Lookup, which its component registers (Sidecar.RegisterEffectLookup, record_effect.go); kept
@@ -748,5 +750,6 @@ func (self *sidecarRecords) forNetworkWithLock(networkId Id) {
 		self.record = nil
 		self.directory = nil
 		self.redactions = nil
+		self.stores = nil
 	}
 }

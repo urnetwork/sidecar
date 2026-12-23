@@ -1,0 +1,235 @@
+//go:build !ios_extension && !sidecar_http && !sidecar_page && !js
+
+package sidecar
+
+// The island a device left, open as its move's source (storage_component_source.go; §11.13.1's moves and verify rows;
+// D-EVS-77), and the keys its clients start from (storage_migrate_source_keys.go). On this system's disk under the
+// test's temporary directory. Synthetic values only.
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+)
+
+// Records sidecar's mode and holder, as a join or a removal leaves them.
+func setTestStorageMode(t *testing.T, sidecar *Sidecar, mode StorageMode, holderId Id) {
+	t.Helper()
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(mode), &holderId
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Joining the network's store closes the island as the store in use, and a migration that names it opens it again as a
+// source, for its own ref alone; a lock closes it, the next open opens it again, a finished move still does, and the
+// island taken back as the store in use closes the source first.
+func TestStorageComponentKeepsTheIslandItLeftAsTheMovesSource(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId, holderId := NewId(), NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	setTestStorageMode(t, sidecar, StorageModeIsland, thisId)
+	component := newTestStorageComponent(t, sidecar, false)
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	island := component.Service()
+	if island == nil {
+		t.Fatal("the island did not open")
+	}
+	source := StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	if component.sourceService(source) != nil {
+		t.Fatal("a source beside the island in use")
+	}
+
+	// joined with nothing to move: the island closes
+	setTestStorageMode(t, sidecar, StorageModeNetwork, holderId)
+	component.reconcile()
+	if component.Service() != nil || component.sourceService(source) != nil {
+		t.Fatal("the island stayed open with no move")
+	}
+	migration, err := sidecar.StorageMigrations().Propose(t.Context(), &StorageMigrationProposal{
+		MigrationId: NewId(), Reason: SidecarMigrationDesignated, Source: source,
+		Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}},
+		Repos:        []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	component.reconcile()
+	opened := component.sourceService(source)
+	if opened == nil || opened.Directory() != island.Directory() || component.Service() != nil {
+		t.Fatal("the move's source did not open as a source alone")
+	}
+	other := source.clone()
+	other.GenesisSha256 = bytes.Repeat([]byte{3}, 32)
+	if component.sourceService(other) != nil {
+		t.Fatal("another store's ref reaches the source")
+	}
+	component.reconcile()
+	if component.sourceService(source) != opened {
+		t.Fatal("a reconcile opened the source again")
+	}
+
+	component.Locked()
+	if component.sourceService(source) != nil {
+		t.Fatal("the source stayed open past the lock")
+	}
+	// the move ended, its freed objects may still wait for the store's jobs
+	migration.State = SidecarMigrationDone
+	if err := sidecar.StorageMigrations().save(migration); err != nil {
+		t.Fatal(err)
+	}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if component.sourceService(source) == nil {
+		t.Fatal("the finished move's source did not open")
+	}
+
+	// the island is the store in use again: the same directory, so the source closes first
+	setTestStorageMode(t, sidecar, StorageModeIsland, thisId)
+	component.reconcile()
+	if component.Service() == nil || component.sourceService(source) != nil {
+		t.Fatal("the island did not take its directory back from the source")
+	}
+	component.Close()
+	if component.Service() != nil || component.sourceService(source) != nil {
+		t.Fatal("Close left a store open")
+	}
+}
+
+// A source this device holds starts from the device's own keys: its pin without the MLS state, each generation as
+// held, and a later generation of the same group as the device takes it; the copy stays at the source's group once the
+// device's own pin moves to the destination's, and another store's clients get nothing.
+func TestStorageMigrationSourceStartsFromTheDevicesKeys(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	signer := newGkmTestSigner("the source's keys")
+	keys, generations := gkmTestLadder(t, signer)
+	if len(generations) < 2 {
+		t.Fatal("the ladder has one generation")
+	}
+	repoId, groupId := keys[0].RepoId(), NewId()
+	sidecar := newTestStorageSidecar(t, instance, signer.sidecarId)
+	identity := &SidecarIdentity{SidecarId: signer.sidecarId, NetworkId: testNetworkId}
+	held := instance.secrets(testNetworkId, gkmUpkeepSecretsNamespace)
+	scoped := instance.secrets(testNetworkId, "gkm/migrate/source")
+	hold := func(count int, group Id) {
+		t.Helper()
+		for i := range count {
+			value, err := (&gkmHeldGeneration{generation: generations[i], key: keys[i]}).encode()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := held.Put(gkmGenerationRecordName(repoId, uint64(i+1)), value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pins := &gkmRepoPins{
+			groupId: group, epoch: 3, epochAuthenticator: []byte{4}, generation: uint64(count),
+			commitment: generations[count-1].Rotate.GetCommitment(),
+		}
+		if err := held.Put(gkmRepoRecordName(repoId, "pins"), pins.encode()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := StorageStoreRef{Mode: StorageModeIsland, HolderId: &signer.sidecarId}
+	elsewhere := NewId()
+	if other, err := sidecar.storageMigrationSourceKeys(StorageStoreRef{Mode: StorageModeNetwork, HolderId: &elsewhere}, identity, scoped); other != nil || err != nil {
+		t.Fatalf("another holder's store: %v, %v", other, err)
+	}
+	if _, err := sidecar.storageMigrationSourceKeys(source, identity, held); !errors.Is(err, ErrStorageMigrationIncomplete) {
+		t.Fatalf("a copy into the device's own namespace: %v", err)
+	}
+	copies, err := sidecar.storageMigrationSourceKeys(source, identity, scoped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	take := func() *gkmRepoPins {
+		t.Helper()
+		if err := copies.copyRepos(t.Context(), []Id{repoId, NewId()}); err != nil {
+			t.Fatal(err)
+		}
+		pins, err := storageMigrationHeldPins(scoped, repoId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pins
+	}
+	if pins := take(); pins != nil {
+		t.Fatalf("a pin of a repo the device has no key of: %+v", pins)
+	}
+	hold(1, groupId)
+	pins := take()
+	if pins == nil || pins.groupId != groupId || pins.generation != 1 || pins.epoch != 0 || len(pins.epochAuthenticator) != 0 {
+		t.Fatalf("the copied pin: %+v", pins)
+	}
+	hold(2, groupId)
+	if pins := take(); pins.generation != 2 {
+		t.Fatalf("the device's later generation was not taken: %+v", pins)
+	}
+	for i := range 2 {
+		copied, err := storageMigrationHeldGeneration(scoped, repoId, uint64(i+1))
+		if err != nil || copied == nil || copied.key == nil ||
+			!bytes.Equal(copied.generation.Rotate.GetCommitment(), generations[i].Rotate.GetCommitment()) {
+			t.Fatalf("generation %d of the copy: %+v, %v", i+1, copied, err)
+		}
+	}
+	// the device took the destination's group for the repo
+	hold(2, NewId())
+	if pins := take(); pins.groupId != groupId || pins.generation != 2 {
+		t.Fatalf("the copy followed the device into another group: %+v", pins)
+	}
+}
+
+// A merge's destination that is the store this device uses starts from the device's own keys of its config repo, which
+// a device recovered by its words may be the only one to hold; any other store's clients, and one before the store in
+// use is known, take none of them.
+func TestStorageMigrationDestinationInUseStartsFromTheDevicesConfigKeys(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	signer := newGkmTestSigner("the config repo's keys")
+	keys, generations := gkmTestLadder(t, signer)
+	repoId, groupId := keys[0].RepoId(), NewId()
+	sidecar := newTestStorageSidecar(t, instance, signer.sidecarId)
+	identity := &SidecarIdentity{SidecarId: signer.sidecarId, NetworkId: testNetworkId}
+	held := instance.secrets(testNetworkId, gkmUpkeepSecretsNamespace)
+	scoped := instance.secrets(testNetworkId, "gkm/migrate/destination")
+	value, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := held.Put(gkmGenerationRecordName(repoId, 1), value); err != nil {
+		t.Fatal(err)
+	}
+	pins := &gkmRepoPins{groupId: groupId, generation: 1, commitment: generations[0].Rotate.GetCommitment()}
+	if err := held.Put(gkmRepoRecordName(repoId, "pins"), pins.encode()); err != nil {
+		t.Fatal(err)
+	}
+
+	used := StorageStoreRef{Mode: StorageModeIsland, HolderId: &signer.sidecarId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	other := used.clone()
+	other.GenesisSha256 = bytes.Repeat([]byte{2}, 32)
+	if copies, err := sidecar.storageMigrationConfigKeys(used, identity, scoped); copies != nil || err != nil {
+		t.Fatalf("before the store in use is known: %v, %v", copies, err)
+	}
+	tracker := sidecar.storeTracker()
+	func() {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		tracker.initialized, tracker.inUse = true, used.clone()
+	}()
+	if copies, err := sidecar.storageMigrationConfigKeys(other, identity, scoped); copies != nil || err != nil {
+		t.Fatalf("a store the device does not use: %v, %v", copies, err)
+	}
+	copies, err := sidecar.storageMigrationConfigKeys(used, identity, scoped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := copies.copyRepos(t.Context(), []Id{repoId}); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := storageMigrationHeldGeneration(scoped, repoId, 1)
+	if err != nil || copied == nil || copied.key == nil {
+		t.Fatalf("the copied generation: %+v, %v", copied, err)
+	}
+	if pins, err := storageMigrationHeldPins(scoped, repoId); err != nil || pins == nil || pins.groupId != groupId {
+		t.Fatalf("the copied pin: %+v, %v", pins, err)
+	}
+}

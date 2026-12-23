@@ -88,6 +88,33 @@ func testProgramUnavailable(t *testing.T, store *sidecar.ProgramStore, program *
 	}
 }
 
+// What a program's settings answer after: the person's other device, and the next run, read the version at once. One the
+// vault did not take is told as such.
+func TestProgramStorePutLandedIsReadAtOnce(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device, other := world.device(true), world.device(true)
+	store, reader := testOpenProgramStore(t, device.open()), testOpenProgramStore(t, other.open())
+	args := &sidecar.ProgramPutArgs{Program: testVaultProgram(), Source: sidecar.RecordSourceApprover, Confirmed: true}
+	if err := store.PutLanded(t.Context(), args); err != nil {
+		t.Fatal(err)
+	}
+	version, err := reader.Get(t.Context(), args.Program.Id)
+	if err != nil || version == nil || version.Program.Name != args.Program.Name {
+		t.Fatalf("the other device reads %+v, %v", version, err)
+	}
+	// the person changes what their own device shows them, which it has read before it loses the vault
+	if version, err = store.Get(t.Context(), args.Program.Id); err != nil || version == nil {
+		t.Fatalf("the device reads its own version: %+v, %v", version, err)
+	}
+	renamed := *args.Program
+	renamed.Name = "Renamed"
+	device.tap.setDown(true)
+	err = store.PutLanded(t.Context(), &sidecar.ProgramPutArgs{Program: &renamed, Replaces: &version.EntryId, Source: sidecar.RecordSourceApprover, Confirmed: true})
+	if !errors.Is(err, sidecar.ErrRecordNotLanded) {
+		t.Fatalf("a version the vault did not take: %v", err)
+	}
+}
+
 func TestProgramStoreVersionsNewestHolds(t *testing.T) {
 	world := newTestRecordWorld(t)
 	first, second := world.device(true), world.device(true)

@@ -211,3 +211,13 @@ func sidecarJwtClient(byJwt string) (networkId Id, clientId Id, ok bool) {
 	}
 	return networkId, clientId, true
 }
+
+// The membership a Team member's client token names, unverified; false for a token that names none.
+func sidecarJwtMember(byJwt string) (Id, bool) {
+	parse := parseSidecarJwt(byJwt)
+	if !parse.ok {
+		return Id{}, false
+	}
+	memberId, err := ParseId(parse.stringClaim("member_id"))
+	return memberId, err == nil && memberId != (Id{})
+}

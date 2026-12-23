@@ -227,7 +227,9 @@ func (self *aclRule) hasSrcAtom(atomIndex int32) bool {
 const AclSubjectClassPaired AclSubjectClass = AclSubjectClassOther + 1
 
 // The actions a paired device's rules may hold: a rule holding any other is none of its rules, so a rule that mixes
-// reach with a read, a send or a publish gives it nothing (the closed direction).
+// reach with a read, a send or a publish gives it nothing (the closed direction). With no document the head's one rule
+// for a member's devices is such a mix, I-10's disclosed allow-all, and D-ACL-29 gives a paired device its reach: a
+// search for a dial or a route alone finds it (impliedReachRules), and no other search does.
 const aclPairedActions = uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_DIAL) |
 	uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_ROUTE) |
 	uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_SSH)
@@ -235,6 +237,23 @@ const aclPairedActions = uint32(1)<<uint32(protocol.AclAction_ACL_ACTION_DIAL) |
 // Whether the rule is one a paired device may be in the src of: reach actions alone.
 func (self *aclRule) pairedReach() bool {
 	return self.actions != 0 && self.actions&^aclPairedActions == 0
+}
+
+// Whether the rule is one of the implicit document's that holds a dial or a route beside other actions, on rows with no
+// document: never an activated grant, which a paired device takes none of.
+func (self *AclState) impliedReach(rule *aclRule) bool {
+	return !self.HasDocument() && rule.enabled && len(rule.row.GetSourceRuleId()) == 0 &&
+		rule.actions&aclReachActions != 0 && !rule.pairedReach()
+}
+
+// Word w of the rules the sidecar is in the src of for a search of actions: srcRules', and for a paired device's dial or
+// route impliedReachRules' too.
+func (self *aclSidecarState) sourceRules(w int, actions uint32) uint64 {
+	word := self.srcRules[w]
+	if self.impliedReachRules != nil && actions&^aclReachActions == 0 {
+		word |= self.impliedReachRules[w]
+	}
+	return word
 }
 
 // What a view that knows §7.9's Indexers answers of IndexerSet.store (ConfigState's, config_indexer.go): the subjects of
@@ -272,6 +291,9 @@ type aclSidecarState struct {
 	atoms []int32
 	// rules it is in the src of
 	srcRules aclBits
+	// for a paired device with no document, the implicit rules it takes for a dial or a route alone (impliedReach); nil
+	// for any other
+	impliedReachRules aclBits
 	// dial rules whose subject targets name it
 	dialRules aclBits
 	// route rules whose via subjects name it: their via targets, or for a rule that names no via its advertisers
@@ -1015,8 +1037,16 @@ func (self *AclState) indexSidecars(sidecarListedAtoms map[Id][]int32) {
 		if sidecar.paired {
 			// D-ACL-29: the member's atoms for reach rules alone
 			for j := range self.rules {
-				if rule := &self.rules[j]; sidecar.srcRules.has(rule.index) && !rule.pairedReach() {
-					sidecar.srcRules.clear(rule.index)
+				rule := &self.rules[j]
+				if !sidecar.srcRules.has(rule.index) || rule.pairedReach() {
+					continue
+				}
+				sidecar.srcRules.clear(rule.index)
+				if self.impliedReach(rule) {
+					if sidecar.impliedReachRules == nil {
+						sidecar.impliedReachRules = newBits()
+					}
+					sidecar.impliedReachRules.set(rule.index)
 				}
 			}
 		}

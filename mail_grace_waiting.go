@@ -12,16 +12,19 @@ import (
 // The member's mailbox's waiting deposits (MailIngestor.Waiting) through its running ingestor: ErrMailNoMailbox before
 // the component has one.
 func (self *MailClient) WaitingMail(ctx context.Context) (*MailWaitingList, error) {
-	ingestor := func() *MailIngestor {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if run, ok := self.componentRun.(*mailComponentRun); ok {
-			return run.ingestor
-		}
-		return nil
-	}()
+	ingestor := self.waitingIngestor()
 	if ingestor == nil {
 		return nil, ErrMailNoMailbox
 	}
 	return ingestor.Waiting(ctx)
+}
+
+// The running component's ingestor of the member's mailbox, nil before it has one.
+func (self *MailClient) waitingIngestor() *MailIngestor {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if run, ok := self.componentRun.(*mailComponentRun); ok && run != nil {
+		return run.ingestor
+	}
+	return nil
 }

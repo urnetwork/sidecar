@@ -25,7 +25,8 @@
 //
 // Mode grants nothing (D-CORE-13): an act whose origin is not a person's confirmation, MCP's, a hook's or an
 // unconfirmed control call's, signs only §5.8's own-resource filings, a closed list of types (sidecarOwnResourceTypes),
-// and an outward one of those only after §5.4's gate (sidecar_gate.go) passed it.
+// and an outward one of those only after §5.4's gate (sidecar_gate.go) passed it; and the RepoCreate of an agents or an
+// agent repo, which registering an agent makes unasked (sidecarAgentRepoCreate).
 //
 // On every leg: root Id, no connect type. An act is used by one goroutine; Run once.
 
@@ -113,6 +114,15 @@ var sidecarOwnResourceTypes = map[bridge.SignedType]bool{
 	bridge.SignedType_SIGNED_BRIDGE_WITHDRAW: true,
 }
 
+// Whether statement is the RepoCreate that registering an agent makes on any device, with nobody asked: the member's
+// agents repo, or an agent's own (DESIGN-COMPUTE §20.4, §20.5). The verifiers give either to the signer's own member, so
+// it hands nobody a right; every other kind of repo, and an inbox of any role, waits for the person.
+func sidecarAgentRepoCreate(signedType bridge.SignedType, statement proto.Message) bool {
+	create, ok := statement.(*protocol.RepoCreate)
+	return ok && signedType == bridge.SignedType_SIGNED_REPO_CREATE && create.GetInbox() == protocol.RepoInbox_REPO_INBOX_NONE &&
+		(create.GetKind() == protocol.RepoKind_REPO_KIND_AGENTS || create.GetKind() == protocol.RepoKind_REPO_KIND_AGENT)
+}
+
 // What an act runs on: its tunables.
 type sidecarActSettings struct {
 	// How long a statement may wait to land: its StatementHeader's not_after, at most §7.9's 7 days.
@@ -179,7 +189,8 @@ func (self *Sidecar) newAct(origin SidecarActOrigin) (*sidecarAct, error) {
 
 // Adds statement, a §7.9 or §8.8 message whose field 1 is its StatementHeader, which Add sets: this network, the act's
 // pin, a fresh nonce and a not_after StatementTimeout from now. Refuses a type the identity key does not sign under a
-// statement purpose, and, unless the origin is a person's confirmation, any type but an own-resource filing.
+// statement purpose, and, unless the origin is a person's confirmation, any but an own-resource filing or the RepoCreate
+// of an agent's registration.
 func (self *sidecarAct) Add(signedType bridge.SignedType, statement proto.Message) error {
 	return self.AddSealed(signedType, statement, nil)
 }
@@ -197,7 +208,7 @@ func (self *sidecarAct) AddSealed(signedType bridge.SignedType, statement proto.
 	if !ok || (purpose != bridge.SignedPurposeAuthority && purpose != bridge.SignedPurposeAcl && purpose != bridge.SignedPurposeBridge && !sidecarOwnResourceTypes[signedType]) {
 		return fmt.Errorf("%w: type %#x is no statement this act signs", ErrSidecarSignRefused, int32(signedType))
 	}
-	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] {
+	if self.origin != SidecarActConfirmed && !sidecarOwnResourceTypes[signedType] && !sidecarAgentRepoCreate(signedType, statement) {
 		return ErrSidecarActMode
 	}
 	// a reader held at a feature its release lacks signs only what takes rights away (DESIGN-COMPUTE §16.6's hold)

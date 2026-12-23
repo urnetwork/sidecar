@@ -133,6 +133,63 @@ func TestSessionClaimTurnsNeverWaitForStore(t *testing.T) {
 	}
 }
 
+// A settled run's renewal never waits for the store either (DESIGN-COMPUTE §34.10, D-CACHE-13). While the run's job
+// goes on, a store that answers nothing costs the run neither its cached head nor its session, whose loss would close
+// the agent and end the job.
+func TestSessionClaimParkedHeadNeverWaitsForStore(t *testing.T) {
+	fixture := newTestHarnessCachePause(t)
+	clock, harness, agent := fixture.clock, fixture.harness, fixture.agent
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	_, claims, _ := testSessionClaimPair(t, fixture.runId)
+	lease, err := claims.acquire(ctx, fixture.runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	client := lease.vault.repo.Client()
+	store := &testHeldStore{next: client.args.Transport, asked: make(chan struct{}, 1), released: make(chan struct{})}
+	defer close(store.released)
+	client.http.transport = wrapSidecarApiTransport(store)
+
+	agent.lease, agent.lifeCtx, agent.lastStopReason = lease, ctx, HarnessStopEnded
+	job := &harnessJob{id: "job", agent: agent}
+	agent.jobs.idJobs = map[string]*harnessJob{job.id: job}
+	agent.stateLock.Lock()
+	head := agent.keepParkedHeadWithLock(true)
+	agent.running = false
+	agent.stateLock.Unlock()
+	if head == nil {
+		t.Fatal("the run ended with its job running, and its head was dropped")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		harness.renewWhileParked(agent, head, HarnessWaitJob, clock.Now().Add(25*time.Minute))
+	}()
+	if err := clock.AwaitTimers(ctx, 1); err != nil {
+		t.Fatalf("the renewal waited for the store: %v", err)
+	}
+	clock.Advance(250 * time.Second)
+	select {
+	case <-fixture.paid:
+	case <-ctx.Done():
+		t.Fatal("no renewal went out while the store answered nothing")
+	}
+	select {
+	case <-store.asked:
+	case <-ctx.Done():
+		t.Fatal("no renewal had the claim read beside it")
+	}
+	// the read's own time runs out, which shows nothing about who holds the session
+	claims.clock.(*harnessTestClock).Advance(claims.settings.SessionClaimTimeout)
+	if !lease.live() {
+		t.Fatal("a store that answered nothing ended the session")
+	}
+	head.cancel()
+	<-done
+}
+
 // A person's decision never transfers session authority. Only a still-held
 // invocation can return to the gate, spend a use and perform its effect.
 func TestSessionClaimParkedApproval(t *testing.T) {

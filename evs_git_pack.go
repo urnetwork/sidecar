@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 )
 
 // gitformat-pack's object types.
@@ -31,6 +32,8 @@ const (
 	evsGitPackTree   = 2
 	evsGitPackBlob   = 3
 	evsGitPackTag    = 4
+	// "PACK", the version and the count.
+	evsGitPackHeaderByteCount = 12
 )
 
 // The pack type of an object kind.
@@ -80,6 +83,11 @@ func (self *EvsGitPackWriter) ByteCount() int64 {
 	return self.byteCount
 }
 
+// The bytes WriteTo writes: the header, the entries added since the pack started and the closing digest.
+func (self *EvsGitPackWriter) PackByteCount() int64 {
+	return evsGitPackHeaderByteCount + self.byteCount + sha1.Size
+}
+
 // gitformat-pack's entry header: type in bits 4 to 6 of the first byte and the size's low 4 bits below them, the
 // rest of the size 7 bits a byte, low first, each byte but the last with its high bit set.
 func evsGitPackEntryHeader(packType byte, size int64) []byte {
@@ -92,6 +100,31 @@ func evsGitPackEntryHeader(packType byte, size int64) []byte {
 	}
 	return header
 }
+
+// Compressors of one level, each used again: a new one takes most of a MiB, which a replay would take anew for every
+// object of a long history, and its memory with it (DESIGN 11.15).
+type evsGitCompressorPool struct {
+	pool sync.Pool
+}
+
+// Compressors at level, one zlib has.
+func newEvsGitCompressorPool(level int) *evsGitCompressorPool {
+	return &evsGitCompressorPool{pool: sync.Pool{New: func() any {
+		// it refuses a level zlib does not have, and nothing else
+		compressor, _ := zlib.NewWriterLevel(io.Discard, level)
+		return compressor
+	}}}
+}
+
+// A compressor into out, the caller's until it calls release, which does not close it.
+func (self *evsGitCompressorPool) writer(out io.Writer) (compressor *zlib.Writer, release func()) {
+	compressor = self.pool.Get().(*zlib.Writer)
+	compressor.Reset(out)
+	return compressor, func() { self.pool.Put(compressor) }
+}
+
+// The compressors of a pack's entries and of an export's loose objects.
+var evsGitCompressors = newEvsGitCompressorPool(zlib.DefaultCompression)
 
 // Adds an object of kind and size from content, compressed into the spool, and answers its oid, hashed as it is read.
 // An entry that fails part way is cut from the spool, so the pack holds only whole entries.
@@ -111,7 +144,8 @@ func (self *EvsGitPackWriter) Add(kind string, content io.Reader, size int64) (E
 		}
 		digest := sha1.New()
 		digest.Write(fmt.Appendf(nil, "%s %d\x00", kind, size))
-		compressor := zlib.NewWriter(entry)
+		compressor, release := evsGitCompressors.writer(entry)
+		defer release()
 		copied, err := io.Copy(io.MultiWriter(compressor, digest), content)
 		if err != nil {
 			return EvsGitOid{}, 0, err

@@ -103,6 +103,7 @@ func TestStorageRefusalsMapEachError(t *testing.T) {
 		{err: fmt.Errorf("start: %w", ErrStorageClashOpen), code: StorageRefusalClashOpen},
 		{err: ErrStorageExportInvalid, code: StorageRefusalExportInvalid},
 		{err: ErrStorageExportIncomplete, code: StorageRefusalNotDriver},
+		{err: fmt.Errorf("the holder: %w", ErrStorageExportOwner), code: StorageRefusalNotDriver},
 		{err: ErrStorageFolderName, code: StorageRefusalFolder},
 		{err: ErrStorageMigrationUnknown, code: StorageRefusalRefused},
 		{err: ErrStorageRefused, code: StorageRefusalRefused},

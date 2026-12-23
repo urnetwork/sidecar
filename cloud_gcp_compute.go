@@ -22,8 +22,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -51,6 +53,8 @@ type cloudGcpCreateArgs struct {
 	Invite    string
 	Bootstrap string
 	Nonce     string
+	// The VM boots without the stack's data disk, which another of its VMs still has (cloud_enclave_update.go).
+	NoDataDisk bool
 }
 
 // The path of a project's compute resource.
@@ -133,33 +137,27 @@ func (self *cloudGcpApi) instanceBody(args *cloudGcpCreateArgs) (map[string]any,
 	if args.Nonce != "" {
 		items = append(items, map[string]string{"key": cloudGcpMetadataNonce, "value": args.Nonce})
 	}
+	disks := []map[string]any{{
+		"boot":       true,
+		"autoDelete": true,
+		"type":       "PERSISTENT",
+		"interface":  "NVME",
+		"initializeParams": map[string]any{
+			"sourceImage": image,
+			"diskType":    "zones/" + stack.Zone + "/diskTypes/" + bootDiskType,
+			"diskSizeGb":  strconv.FormatInt(self.settings.BootDiskGiB, 10),
+		},
+	}}
+	if !args.NoDataDisk {
+		disks = append(disks, self.dataDiskBody(stack))
+	}
 	body := map[string]any{
 		"name":        stack.Instance,
 		"description": "URnetwork stack " + stack.label(),
 		"machineType": "zones/" + stack.Zone + "/machineTypes/" + args.MachineType,
 		"labels":      map[string]string{cloudGcpStackLabel: stack.label()},
 		"metadata":    map[string]any{"items": items},
-		"disks": []map[string]any{
-			{
-				"boot":       true,
-				"autoDelete": true,
-				"type":       "PERSISTENT",
-				"interface":  "NVME",
-				"initializeParams": map[string]any{
-					"sourceImage": image,
-					"diskType":    "zones/" + stack.Zone + "/diskTypes/" + bootDiskType,
-					"diskSizeGb":  strconv.FormatInt(self.settings.BootDiskGiB, 10),
-				},
-			},
-			{
-				"boot":       false,
-				"autoDelete": false,
-				"type":       "PERSISTENT",
-				"interface":  "NVME",
-				"deviceName": cloudGcpDataDeviceName,
-				"source":     "projects/" + stack.Project + "/zones/" + stack.Zone + "/disks/" + stack.Disk,
-			},
-		},
+		"disks":       disks,
 		"networkInterfaces": []map[string]any{{
 			"network":    "projects/" + stack.Project + "/global/networks/" + stack.Network,
 			"subnetwork": "projects/" + stack.Project + "/regions/" + stack.Region + "/subnetworks/" + stack.Subnetwork,
@@ -185,6 +183,18 @@ func (self *cloudGcpApi) instanceBody(args *cloudGcpCreateArgs) (map[string]any,
 		}
 	}
 	return body, nil
+}
+
+// The stack's data disk as a VM attaches it: read and written, and kept when the VM goes.
+func (self *cloudGcpApi) dataDiskBody(stack *cloudGcpStack) map[string]any {
+	return map[string]any{
+		"boot":       false,
+		"autoDelete": false,
+		"type":       "PERSISTENT",
+		"interface":  "NVME",
+		"deviceName": cloudGcpDataDeviceName,
+		"source":     "projects/" + stack.Project + "/zones/" + stack.Zone + "/disks/" + stack.Disk,
+	}
 }
 
 // Inserts at path, taking a 409 as made, and waits for the insert's operation.
@@ -233,6 +243,75 @@ func (self *cloudGcpApi) createCompute(ctx context.Context, token []byte, args *
 	return nil
 }
 
+// Makes one more VM of the stack under the setup token, found where a run made it, and binds the stack's role on it.
+func (self *cloudGcpApi) createNext(ctx context.Context, token []byte, args *cloudGcpCreateArgs) error {
+	stack := args.Stack
+	instance, err := self.instanceBody(args)
+	if err != nil {
+		return err
+	}
+	if err := self.checkDataDisk(ctx, token, stack); err != nil {
+		return err
+	}
+	if err := self.insertCompute(ctx, token, stack.Project, "/zones/"+url.PathEscape(stack.Zone)+"/instances", instance); err != nil {
+		return err
+	}
+	return self.bindResource(ctx, token, stack, "instances", stack.Instance)
+}
+
+// Fails where a VM that is not the stack's has the stack's data disk, so a move the cloud would refuse at its last step
+// makes and stops nothing.
+func (self *cloudGcpApi) checkDataDisk(ctx context.Context, token []byte, stack *cloudGcpStack) error {
+	path := cloudGcpComputePath(stack.Project, "/zones/"+url.PathEscape(stack.Zone)+"/disks/"+url.PathEscape(stack.Disk))
+	read := struct {
+		// the instances, by url
+		Users []string `json:"users"`
+	}{}
+	if err := self.call(ctx, token, http.MethodGet, CloudGcpServiceCompute, path, nil, &read); err != nil {
+		return err
+	}
+	for _, user := range read.Users {
+		if _, ok := cloudGcpInstanceIncarnation(stack.StackId, cloudGcpLastSegment(user)); !ok {
+			return errCloudGcpDiskElsewhere
+		}
+	}
+	return nil
+}
+
+// Moves the stack's data disk from from's VM, stopped first so its last writes are down, to next's, under the setup
+// token. Google attaches a disk for writing to one VM at a time, so it is detached before it is attached, and a run
+// that stopped between the two goes on from there. A VM already gone holds nothing.
+func (self *cloudGcpApi) moveDataDisk(ctx context.Context, token []byte, from *cloudGcpStack, next *cloudGcpStack) error {
+	if err := self.checkDataDisk(ctx, token, next); err != nil {
+		return err
+	}
+	source, err := self.instance(ctx, token, from)
+	if err != nil {
+		return err
+	}
+	if source != nil && source.Status != "TERMINATED" {
+		if err := self.stop(ctx, token, from); err != nil {
+			return err
+		}
+	}
+	if source.hasDisk(from) {
+		if err := self.instanceAct(ctx, token, from, "detachDisk?deviceName="+url.QueryEscape(cloudGcpDataDeviceName), nil); err != nil {
+			return err
+		}
+	}
+	target, err := self.instance(ctx, token, next)
+	if err != nil {
+		return err
+	}
+	if target == nil {
+		return errCloudGcpNotFound
+	}
+	if target.hasDisk(next) {
+		return nil
+	}
+	return self.instanceAct(ctx, token, next, "attachDisk", self.dataDiskBody(next))
+}
+
 // A VM as instances.get and the aggregated list answer it: what is read of it.
 type cloudGcpInstance struct {
 	Name   string `json:"name"`
@@ -249,16 +328,35 @@ type cloudGcpInstance struct {
 			Value string `json:"value"`
 		} `json:"items"`
 	} `json:"metadata"`
+	Disks []struct {
+		DeviceName string `json:"deviceName"`
+		Source     string `json:"source"`
+	} `json:"disks"`
 }
 
-// The VM labelled with stackId whose name is the one stackId derives, and the zone it is in; nil without error where
-// the project holds none. Two such VMs are refused, as no run makes two.
+// Whether the VM has stack's data disk; a VM that is gone has none.
+func (self *cloudGcpInstance) hasDisk(stack *cloudGcpStack) bool {
+	if self == nil {
+		return false
+	}
+	for _, disk := range self.Disks {
+		if disk.DeviceName == cloudGcpDataDeviceName && cloudGcpLastSegment(disk.Source) == stack.Disk {
+			return true
+		}
+	}
+	return false
+}
+
+// The VM labelled with stackId whose name is one stackId derives, and the zone it is in; nil without error where the
+// project holds none. While an image update has two, it is the later incarnation's. Two of one name are refused, as no
+// run makes two.
 func (self *cloudGcpApi) findInstance(ctx context.Context, token []byte, project string, stackId Id) (*cloudGcpInstance, error) {
 	stack := newCloudGcpStack(stackId, project, "", "", "")
 	query := url.Values{}
 	query.Set("filter", "labels."+cloudGcpStackLabel+"="+stack.label())
 	query.Set("returnPartialSuccess", "true")
 	var found *cloudGcpInstance
+	foundIncarnation := uint64(0)
 	pageToken := ""
 	for range self.settings.ListPageMaxCount {
 		if pageToken != "" {
@@ -276,13 +374,19 @@ func (self *cloudGcpApi) findInstance(ctx context.Context, token []byte, project
 		}
 		for _, scope := range page.Items {
 			for _, instance := range scope.Instances {
-				if instance == nil || instance.Labels[cloudGcpStackLabel] != stack.label() || instance.Name != stack.Instance {
+				if instance == nil || instance.Labels[cloudGcpStackLabel] != stack.label() {
 					continue
 				}
-				if found != nil {
+				incarnation, ok := cloudGcpInstanceIncarnation(stackId, instance.Name)
+				if !ok {
+					continue
+				}
+				if found != nil && found.Name == instance.Name {
 					return nil, fmt.Errorf("%w: two VMs carry the stack's label and name", errCloudGcpResponse)
 				}
-				found = instance
+				if found == nil || foundIncarnation < incarnation {
+					found, foundIncarnation = instance, incarnation
+				}
 			}
 		}
 		if page.NextPageToken == "" {
@@ -444,6 +548,37 @@ func (self *cloudGcpApi) replaceInvite(ctx context.Context, token []byte, stack 
 	if invite == "" {
 		return fmt.Errorf("%w: no invite", errCloudGcpSettings)
 	}
+	return self.replaceMetadata(ctx, token, stack, map[string]string{cloudGcpMetadataInvite: invite})
+}
+
+// Gives the VM new boot values and starts it on them: stopped where it is not, B, the nonce and the invite replaced
+// together, so no boot reads one incarnation's beside another's, and started. Each part may run again.
+func (self *cloudGcpApi) restart(ctx context.Context, token []byte, stack *cloudGcpStack, bootstrap string, nonce string, invite string) error {
+	if bootstrap == "" || nonce == "" || invite == "" {
+		return fmt.Errorf("%w: a restart needs B, a nonce and an invite", errCloudGcpSettings)
+	}
+	instance, err := self.instance(ctx, token, stack)
+	if err != nil {
+		return err
+	}
+	if instance == nil {
+		return errCloudGcpNotFound
+	}
+	if instance.Status != "TERMINATED" {
+		if err := self.stop(ctx, token, stack); err != nil {
+			return err
+		}
+	}
+	if err := self.replaceMetadata(ctx, token, stack, map[string]string{
+		cloudGcpMetadataBootstrap: bootstrap, cloudGcpMetadataNonce: nonce, cloudGcpMetadataInvite: invite,
+	}); err != nil {
+		return err
+	}
+	return self.start(ctx, token, stack)
+}
+
+// Writes values over the VM's metadata, every other item kept, on the fingerprint read.
+func (self *cloudGcpApi) replaceMetadata(ctx context.Context, token []byte, stack *cloudGcpStack, values map[string]string) error {
 	instance, err := self.instance(ctx, token, stack)
 	if err != nil {
 		return err
@@ -452,16 +587,13 @@ func (self *cloudGcpApi) replaceInvite(ctx context.Context, token []byte, stack 
 		return errCloudGcpNotFound
 	}
 	items := []map[string]string{}
-	replaced := false
 	for _, item := range instance.Metadata.Items {
-		value := item.Value
-		if item.Key == cloudGcpMetadataInvite {
-			value, replaced = invite, true
+		if _, replaced := values[item.Key]; !replaced {
+			items = append(items, map[string]string{"key": item.Key, "value": item.Value})
 		}
-		items = append(items, map[string]string{"key": item.Key, "value": value})
 	}
-	if !replaced {
-		items = append(items, map[string]string{"key": cloudGcpMetadataInvite, "value": invite})
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		items = append(items, map[string]string{"key": key, "value": values[key]})
 	}
 	body := map[string]any{"fingerprint": instance.Metadata.Fingerprint, "items": items}
 	return self.instanceAct(ctx, token, stack, "setMetadata", body)
@@ -475,8 +607,12 @@ func (self *cloudGcpApi) deleteCompute(ctx context.Context, token []byte, stack 
 }
 
 // Deletes the stack's VM alone, gone already counting as deleted: its data disk, attached with autoDelete off, stays
-// for the next incarnation (D-ENC-19), as do the stack's identities.
+// for the next incarnation (D-ENC-19), as do the stack's identities. It is read first, since the kept credential's
+// right on the VM goes with it, and Google refuses its second delete (instance).
 func (self *cloudGcpApi) deleteInstance(ctx context.Context, token []byte, stack *cloudGcpStack) error {
+	if instance, err := self.instance(ctx, token, stack); err != nil || instance == nil {
+		return err
+	}
 	return self.deleteZonal(ctx, token, stack, "/zones/"+url.PathEscape(stack.Zone)+"/instances/"+url.PathEscape(stack.Instance))
 }
 

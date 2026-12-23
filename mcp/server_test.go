@@ -128,6 +128,44 @@ func TestOneDaemonManySessions(t *testing.T) {
 	waitGroup.Wait()
 }
 
+// A harness built on go-sdk reads why its call was refused, here for want of a network selection. The SDK's client keeps
+// some codes for itself and drops the text of an error that carries one.
+func TestSdkClientReadsTheNetworkQuestion(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	daemon := newFakeMcpDaemon()
+	daemon.host(t, sidecar.SidecarStateOnline, clock)
+	daemon.host(t, sidecar.SidecarStateOnline, clock)
+	server := newTestMcpServer(daemon, clock)
+	installTestEcho(server)
+	hello := &sidecar.DaemonHello{Mode: sidecar.DaemonModeMcp, Version: sidecar.Version, Agent: "alpha", Harness: "claude"}
+	_, question := daemon.ResolveNetwork(hello, "")
+	if question == nil {
+		t.Fatal("two networks and no selection resolved to one")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), mcpTestTimeout)
+	defer cancel()
+	client, err := sidecar.DialDaemon(ctx, startTestMcpDaemon(t, server), hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	stream := client.Stream()
+	session, err := gomcp.NewClient(&gomcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx,
+		&gomcp.IOTransport{Reader: io.NopCloser(stream), Writer: &testStreamWriteCloser{writer: stream}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	_, err = session.CallTool(ctx, &gomcp.CallToolParams{Name: "test_echo", Arguments: map[string]any{"text": "x"}})
+	if err == nil || !strings.Contains(err.Error(), question.Error()) {
+		t.Fatalf("the client reads %v, want %q", err, question)
+	}
+	if code, retryable, ok := McpErrorCode(err); !ok || retryable || code != McpCodeFailedPrecondition {
+		t.Fatalf("the client reads the code %d, retryable %t, %t", code, retryable, ok)
+	}
+}
+
 // Each session keeps the instructions text picked at its start (D-MCP-29's trap): a change of the rule reaches only
 // sessions started after it, at a legacy version and at 2026-07-28.
 func TestInstructionsFixedPerSession(t *testing.T) {

@@ -19,8 +19,9 @@
 // a confirmed call of its own, before the mount: a mount that then fails is run again with the --repo it prints. The
 // add and the share open git's http listener (Daemon.GitHttp) and print where it serves the repo, plaintext on this
 // computer alone, with the pin of the certificate another one meets. A listener that cannot open is said and the mount
-// stands: git reaches it as ur:// either way. The ssh front has no source of the keys it would admit, so nothing
-// opens it, and the add prints the host key it will serve.
+// stands: git reaches it as ur:// either way. They open git's ssh listener too (Daemon.GitSsh), for the network's
+// devices whose registered SSH key may use the repo, and print its address and host key once it serves; until a device
+// has such a key the port stays closed, and they say so.
 
 package main
 
@@ -148,6 +149,20 @@ type urGitHttpTarget interface {
 	gitHttpAnswers(host string) bool
 }
 
+// A target whose daemon serves its network's mounts over git's ssh (Daemon.GitSsh).
+type urGitSshTarget interface {
+	// Opens the listener for the only hosted network's mounts, or answers the one open.
+	serveGitSsh(mounts *sidecar.EvsMounts) (*sidecar.DaemonGitSshStatus, error)
+}
+
+func (self *urDaemonNetwork) serveGitSsh(mounts *sidecar.EvsMounts) (*sidecar.DaemonGitSshStatus, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	return self.daemon.GitSsh().Serve(running, mounts)
+}
+
 func (self *urDaemonNetwork) serveGitHttp(mounts *sidecar.EvsMounts) (*sidecar.DaemonLocalListenerStatus, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
@@ -221,6 +236,59 @@ func (self *urMountHttpReply) print(cli *urCli) {
 	}
 }
 
+// Where git's ssh serves one mount, in evs.mount.add's and evs.mount.share's replies.
+type urMountSshReply struct {
+	// The port and the path of the mount's ssh url; no port while the listener is closed.
+	Port string `json:"port,omitempty"`
+	Path string `json:"path,omitempty"`
+	// Another computer reaches the port; else --listen keeps it on this one.
+	LanExposed bool `json:"lan_exposed,omitempty"`
+	// The host key's known_hosts line.
+	HostKey string `json:"host_key,omitempty"`
+	// No device that may read the repo has registered its SSH key, so the port is closed.
+	NoKey bool `json:"no_key,omitempty"`
+	// Why it is not served over ssh, empty for a listener that opened and for one that waits for a key.
+	Problem string `json:"problem,omitempty"`
+}
+
+// Opens git's ssh for mounts and says where it serves mount.
+func urMountSsh(target any, mounts *sidecar.EvsMounts, mount *sidecar.EvsLocalRepo) *urMountSshReply {
+	front, ok := target.(urGitSshTarget)
+	if !ok {
+		return nil
+	}
+	status, err := front.serveGitSsh(mounts)
+	switch {
+	case errors.Is(err, sidecar.ErrDaemonGitSshNoKey):
+		return &urMountSshReply{NoKey: true}
+	case err != nil:
+		return &urMountSshReply{Problem: err.Error()}
+	}
+	_, port, err := net.SplitHostPort(status.Addresses[0])
+	if err != nil {
+		return &urMountSshReply{Problem: err.Error()}
+	}
+	return &urMountSshReply{Port: port, Path: sidecar.EvsGitHttpPath(mount.RepoId), LanExposed: status.LanExposed, HostKey: status.HostKey}
+}
+
+// Prints where git's ssh serves the mount.
+func (self *urMountSshReply) print(cli *urCli) {
+	switch {
+	case self == nil:
+	case self.Problem != "":
+		cli.printf("  git's ssh is not ready: %s\n", self.Problem)
+	case self.NoKey:
+		cli.printf("  over ssh nothing is served yet: it opens once another device that may read the repo has registered its SSH key\n")
+	default:
+		host, whom := "127.0.0.1", "on this computer alone"
+		if self.LanExposed {
+			host, whom = "<this computer's address>", "for the network's devices whose registered SSH key may use the repo"
+		}
+		cli.printf("  over ssh it is ssh://ur@%s:%s%s, %s\n", host, self.Port, self.Path, whom)
+		cli.printf("  its ssh host key is %s\n", self.HostKey)
+	}
+}
+
 // evs.mount.share's params and reply: the directory's repo is given to a member, a device or a group by its id.
 type urMountShareParams struct {
 	Dir      string `json:"dir"`
@@ -231,6 +299,7 @@ type urMountShareParams struct {
 type urMountShareReply struct {
 	RepoId string            `json:"repo_id"`
 	Http   *urMountHttpReply `json:"http,omitempty"`
+	Ssh    *urMountSshReply  `json:"ssh,omitempty"`
 }
 
 // evs.mount.add's params and reply.
@@ -241,11 +310,10 @@ type urMountAddParams struct {
 }
 
 type urMountAddReply struct {
-	RepoId  string `json:"repo_id"`
-	BareDir string `json:"bare_dir"`
-	// The ssh host key's known_hosts line.
-	SshHostKey string            `json:"ssh_host_key,omitempty"`
-	Http       *urMountHttpReply `json:"http,omitempty"`
+	RepoId  string            `json:"repo_id"`
+	BareDir string            `json:"bare_dir"`
+	Http    *urMountHttpReply `json:"http,omitempty"`
+	Ssh     *urMountSshReply  `json:"ssh,omitempty"`
 }
 
 // evs.mount.find's and evs.mount.create's params and reply: the directory's repo, none for a directory no mount names.
@@ -320,11 +388,10 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := mount.Sync().ReplayFollowed(ctx); err != nil {
 					return nil, fmt.Errorf("the repo is mounted and its first sync did not finish: %w", err)
 				}
-				reply := &urMountAddReply{RepoId: repoId.String(), BareDir: mount.BareDir, Http: urMountHttp(ctx, target, mounts, mount)}
-				if hostKey, err := mounts.SshHostKey(); err == nil {
-					reply.SshHostKey = sidecar.EvsGitSshHostKeyLine(hostKey)
-				}
-				return reply, nil
+				return &urMountAddReply{
+					RepoId: repoId.String(), BareDir: mount.BareDir,
+					Http: urMountHttp(ctx, target, mounts, mount), Ssh: urMountSsh(target, mounts, mount),
+				}, nil
 			},
 		},
 		{
@@ -386,7 +453,10 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := client.Repo(mount.RepoId).FiledBy(statements).Share(ctx, subject, role); err != nil {
 					return nil, err
 				}
-				return &urMountShareReply{RepoId: mount.RepoId.String(), Http: urMountHttp(ctx, target, mounts, mount)}, nil
+				return &urMountShareReply{
+					RepoId: mount.RepoId.String(),
+					Http:   urMountHttp(ctx, target, mounts, mount), Ssh: urMountSsh(target, mounts, mount),
+				}, nil
 			},
 		},
 		{
@@ -501,10 +571,8 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		cli.printf("repo %s is mounted for %s\n", reply.RepoId, absolute)
 		cli.printf("  the daemon serves it from %s\n", reply.BareDir)
-		if reply.SshHostKey != "" {
-			cli.printf("  over ssh its host key is %s\n", reply.SshHostKey)
-		}
 		reply.Http.print(cli)
+		reply.Ssh.print(cli)
 		cli.printf("  a clone also reaches it as ur://<network>/id:%s\n", reply.RepoId)
 		return nil
 	}
@@ -536,6 +604,7 @@ func runUrMountShare(ctx context.Context, cli *urCli, dir string, options docopt
 	}
 	cli.printf("%s may %s repo %s\n", memberId, right, reply.RepoId)
 	reply.Http.print(cli)
+	reply.Ssh.print(cli)
 	return nil
 }
 

@@ -23,6 +23,12 @@ type CasePrivacySettings struct {
 	// The canary kinds no device can show, each with why. Every other must be in something a device Showed: a canary
 	// that never reached a device was planted and not used.
 	UnshownKindReasons map[string]string
+	// Why the case plants no canary, where nobody in it writes anything of their own. The scan then looks for its keys
+	// and its unsealed frames alone, and a canary it plants all the same is a finding.
+	NoCanaryReason string
+	// Whether the case's keys come through a test hook, so that a scan which knows no key shows the hook is broken and
+	// not that no key leaked.
+	KeysHooked bool
 }
 
 func DefaultCasePrivacySettings() *CasePrivacySettings {
@@ -44,15 +50,21 @@ func (self *CaseClose) Plant(capture *PrivacyCapture, kind string, text string) 
 	self.log.Add("privacy", "plant", fmt.Sprintf("%s, %d bytes", kind, len(text)), nil)
 }
 
-// Turns the privacy check on over capture: while the world stands, every item of every class in every form the scan
-// knows. settings nil takes the defaults.
+// Turns the privacy check on over capture: every item of every class in every form the scan knows, once while the world
+// stands, and once everything has closed what the capture took after that. settings nil takes the defaults.
 func (self *CaseClose) ScanPrivacy(name string, capture *PrivacyCapture, settings *CasePrivacySettings) {
 	self.reporter.Helper()
 	if settings == nil {
 		settings = DefaultCasePrivacySettings()
 	}
+	var stateLock sync.Mutex
+	// where the capture stood at the world's scan, nil while there was none
+	var mark *PrivacyMark
 	self.Probe(CaseCheckPrivacy, name, func(ctx context.Context) (*CaseReading, error) {
 		reading := NewCaseReading()
+		if settings.KeysHooked {
+			reading.Looked("keys the test hook saw", capture.secretCount())
+		}
 		kindBodies := capture.canaryKindBodies()
 		func() {
 			self.stateLock.Lock()
@@ -63,7 +75,14 @@ func (self *CaseClose) ScanPrivacy(name string, capture *PrivacyCapture, setting
 				}
 			}
 		}()
-		reading.Looked("canaries planted", len(kindBodies))
+		switch {
+		case settings.NoCanaryReason == "":
+			reading.Looked("canaries planted", len(kindBodies))
+		case len(kindBodies) == 0:
+			reading.Note("no canary", settings.NoCanaryReason)
+		default:
+			reading.Findf("the case says that it plants no canary, and planted %d kinds", len(kindBodies))
+		}
 		for _, kind := range slices.Sorted(maps.Keys(kindBodies)) {
 			if reason, unshown := settings.UnshownKindReasons[kind]; unshown {
 				reading.Note("no device shows the "+kind, reason)
@@ -76,6 +95,11 @@ func (self *CaseClose) ScanPrivacy(name string, capture *PrivacyCapture, setting
 			}
 		}
 		report := capture.ScanReport()
+		func() {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			mark = report.Mark
+		}()
 		for _, class := range settings.Classes {
 			if class == PrivacyClassObject && report.ClassItemCounts[class] == 0 && self.settings.NoObjectsReason != "" {
 				reading.Note("no "+string(class), self.settings.NoObjectsReason)
@@ -87,6 +111,23 @@ func (self *CaseClose) ScanPrivacy(name string, capture *PrivacyCapture, setting
 			if !slices.Contains(settings.Classes, class) {
 				reading.Note(string(class), fmt.Sprint(count))
 			}
+		}
+		for _, finding := range report.Findings {
+			reading.Findf("%s", finding)
+		}
+		return reading, nil
+	})
+	self.ProbeAfter(CaseCheckPrivacy, name+" as it closed", func(ctx context.Context) (*CaseReading, error) {
+		report := func() *PrivacyScanReport {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			return capture.ScanSince(mark)
+		}()
+		reading := NewCaseReading()
+		reading.Looked("canaries and keys", capture.needleCount())
+		// a world may close without a word to a server
+		for class, count := range report.ClassItemCounts {
+			reading.Note(string(class), fmt.Sprint(count))
 		}
 		for _, finding := range report.Findings {
 			reading.Findf("%s", finding)
@@ -105,12 +146,38 @@ func (self *CaseClose) ScanPrivacyAfter(name string, capture *PrivacyCapture, re
 			return nil, err
 		}
 		reading := NewCaseReading()
-		reading.Looked("items", len(items))
-		// what a rule refused, a secret or a frame, is the world scan's finding
-		findings, _, _ := capture.matchItems(items)
-		for _, finding := range findings {
+		// an empty log is a log nobody wrote to, or one that was not kept
+		reading.Looked("items that hold something", len(slices.DeleteFunc(slices.Clone(items), func(item *PrivacyItem) bool {
+			return item.Open == nil && len(item.Body) == 0
+		})))
+		for _, finding := range capture.FindIn(items) {
 			reading.Findf("%s", finding)
 		}
+		return reading, nil
+	})
+}
+
+// Scans what vendors were sent for the case's devices, once everything has closed, for capture's canaries and keys, and
+// holds each push to a topic class and a version and nothing else (WakeSubmissionErrors). A push that never went, to a
+// device the case says is not woken, is no finding: the receipt counts them.
+func (self *CaseClose) ScanPushes(name string, capture *PrivacyCapture, vendors []*FakeWakeVendor) {
+	self.reporter.Helper()
+	self.ProbeAfter(CaseCheckPrivacy, name, func(ctx context.Context) (*CaseReading, error) {
+		reading := NewCaseReading()
+		reading.Looked("vendors", len(vendors))
+		submissionCount := 0
+		for _, vendor := range vendors {
+			submissionCount += len(vendor.Submissions())
+			for _, submission := range vendor.Submissions() {
+				for _, err := range WakeSubmissionErrors(submission) {
+					reading.Findf("%v", err)
+				}
+			}
+			for _, finding := range capture.FindIn(wakeItems(vendor)) {
+				reading.Findf("%s", finding)
+			}
+		}
+		reading.Note("pushes", fmt.Sprint(submissionCount))
 		return reading, nil
 	})
 }
@@ -121,30 +188,42 @@ func (self *CaseClose) ScanPrivacyAfter(name string, capture *PrivacyCapture, re
 type CaseHeldStores struct {
 	capture *PrivacyCapture
 	log     *CaseLog
-	// makes what Read finds a source of the privacy check, once
-	probe func()
 
-	stateLock  sync.Mutex
+	stateLock sync.Mutex
+	// makes what Read finds a source of the privacy check, once; nil until the case turns the check on
+	probe      func()
 	storeNames []string
 	itemCount  int
 	findings   []*PrivacyFinding
 }
 
-// Turns the privacy check on over what each device's Read finds. noneReason is for a case where no device holds a
-// network's store, and stands on the receipt; a store that a device holds after all is read all the same. Without it, a
-// case whose stores nobody read proves nothing, and fails.
-func (self *CaseClose) ScanHeldStores(name string, capture *PrivacyCapture, noneReason string) *CaseHeldStores {
+// Takes the devices' stores from now on, looked through for capture's canaries and keys. A case makes it before its
+// first device, since one may stop, and its folder go, long before the case turns the privacy check on over them
+// (ScanHeldStores).
+func (self *CaseClose) HeldStores(capture *PrivacyCapture) *CaseHeldStores {
+	return &CaseHeldStores{capture: capture, log: self.log}
+}
+
+// Turns the privacy check on over what each device's Read found and will find. noneReason is for a case where no device
+// holds a network's store, and stands on the receipt; a store that a device holds after all is read all the same.
+// Without it, a case whose stores nobody read proves nothing, and fails.
+func (self *CaseClose) ScanHeldStores(name string, held *CaseHeldStores, noneReason string) {
 	self.reporter.Helper()
-	held := &CaseHeldStores{capture: capture, log: self.log}
-	held.probe = sync.OnceFunc(func() {
+	probe := sync.OnceFunc(func() {
 		self.ProbeAfter(CaseCheckPrivacy, name, held.read)
 	})
-	if noneReason == "" {
-		held.probe()
-	} else {
+	itemCount := func() int {
+		held.stateLock.Lock()
+		defer held.stateLock.Unlock()
+		held.probe = probe
+		return held.itemCount
+	}()
+	if noneReason != "" {
 		self.LeaveSourceOut(CaseCheckPrivacy, name, noneReason)
 	}
-	return held
+	if noneReason == "" || 0 < itemCount {
+		probe()
+	}
 }
 
 func (self *CaseHeldStores) read(ctx context.Context) (*CaseReading, error) {
@@ -181,15 +260,16 @@ func (self *CaseHeldStores) Read(deviceName string, folder string) {
 	}
 	self.log.Add("privacy", "read stores", fmt.Sprintf("%s, %d", deviceName, len(storeNames)), err)
 	findings, _, _ := self.capture.matchItems(items)
-	func() {
+	probe := func() func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.itemCount += len(items)
 		self.storeNames = append(self.storeNames, storeNames...)
 		self.findings = append(self.findings, findings...)
+		return self.probe
 	}()
-	if 0 < len(items) {
-		self.probe()
+	if 0 < len(items) && probe != nil {
+		probe()
 	}
 }
 

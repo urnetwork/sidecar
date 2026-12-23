@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The Go twins of evsservice's Redis scripts (host_redis.go's RedisTwin), which a store that runs no Lua runs in their
 // place: a Community holder's StorageMemory, whose evs runs the same scripts hosted evs runs (§11.13.1's memory row;

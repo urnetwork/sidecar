@@ -103,12 +103,12 @@ func (self *AgentsClient) sameSupportNotice(first *agentMessageFirst, message *A
 }
 
 // Whether update tells an agent something it did not do itself: what support did to its item. The service answers the
-// customer's own message, follow-up and file with an event as well, and an agent woken by its own message would spend a
-// turn on nothing. The fix check comes with the event that fixed the item, whose notice says so already under the
-// same id.
+// customer's own message, follow-up, file and removal of an item with an event as well, and an agent woken by its own
+// message, or by its person taking the item back, would spend a turn on nothing. The fix check comes with the event that
+// fixed the item, whose notice says so already under the same id.
 func supportNoticeUpdate(update *SupportUpdate) bool {
 	switch update.Type {
-	case "submitted", "followup", "attachment", SupportUpdateFixCheck:
+	case "submitted", "followup", "attachment", "deleted", SupportUpdateFixCheck:
 		return false
 	}
 	return update.Entry != ""

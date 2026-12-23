@@ -100,8 +100,8 @@ func (self *testBridgeFileAuthority) Pin() *bridge.AuthPin {
 // POST /network/config/delta onto the net: each post sequenced and judged there, answered with its entry, or 403 for a
 // statement the log refused, and a statement the log holds answered with its entry again (§7.9's retry identity). A
 // scripted answer "dropped" is a post that never applied and whose answer was lost, "lost" one that applied and whose
-// answer was lost, and "refused" one api refused unsequenced. POST /network/auth-client goes to authClient, which
-// answers a status and a body; nil refuses every mint.
+// answer was lost, "refused" one api refused unsequenced, and "moved" one refused as the tip moved. POST
+// /network/auth-client goes to authClient, which answers a status and a body; nil refuses every mint.
 type testBridgeFileApi struct {
 	stateLock sync.Mutex
 	net       *testConfigNet
@@ -150,6 +150,8 @@ func (self *testBridgeFileApi) RoundTrip(request *http.Request) (*http.Response,
 	switch answer {
 	case "dropped":
 		return nil, errors.New("the post was lost")
+	case "moved":
+		return respond(http.StatusConflict, map[string]any{"error": "The tip moved past the statement's pin.", "code": "config_moved"}), nil
 	case "refused":
 		return respond(http.StatusForbidden, map[string]any{"error": "The statement fails at the tip.", "code": "config_refused"}), nil
 	}
@@ -377,6 +379,8 @@ type testBridgeFileGate struct {
 	approves     bool
 	standing     bool
 	signDecision func(*StoredCanonicalAction) *bridge.Signed
+	// what it answers an action no approver could be asked about, nil for none
+	refusal error
 	// runs that read tainted, and approvals whose request was filed tainted
 	taintedRuns      map[Id]bool
 	taintedApprovals map[Id]bool
@@ -391,11 +395,12 @@ func (self *testBridgeFileGate) Authorize(ctx context.Context, action *SidecarAc
 	}
 	call := testBridgeFileGateCall{kind: action.Kind, canonical: bytes.Clone(action.Canonical), runId: action.RunId, agentId: action.AgentId}
 	var tainted, standing, approves bool
+	var refusal error
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		tainted = action.RunId != nil && self.taintedRuns[*action.RunId]
-		standing, approves = self.standing, self.approves
+		standing, approves, refusal = self.standing, self.approves, self.refusal
 	}()
 	see := func() {
 		self.stateLock.Lock()
@@ -407,6 +412,10 @@ func (self *testBridgeFileGate) Authorize(ctx context.Context, action *SidecarAc
 		effectRef, runErr := action.Effect.Run(ctx, nil)
 		action.Outcome = approvalOutcomeOfRun(effectRef, runErr, false)
 		return nil
+	}
+	if refusal != nil {
+		see()
+		return refusal
 	}
 	payload := sha256.Sum256(stored.Bytes)
 	if decision == nil && approves {
@@ -888,6 +897,104 @@ func TestBridgeExposeWithNoActiveGrantWaits(t *testing.T) {
 	}
 }
 
+// A range another host routes is refused before anybody is asked, where both name no site or two sites; the hosts of
+// one site take it, as each other's replicas, and a range inside the other's is no overlap (D-BRIDGE-8).
+func TestBridgeExposeRefusesAnotherSitesRangeBeforeItAsks(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	ctx := context.Background()
+	held := testBridgeRuleId("the laptop's range")
+	world.net.mustPost(world.laptop, bridge.SignedType_SIGNED_BRIDGE_ROUTE, world.net.bridgeRoute(world.laptop, held, testBridgeSubnet(testBridgePrefix(192, 168, 50, 0, 24), "lab")))
+	same, inside := netip.MustParsePrefix("192.168.50.0/24"), netip.MustParsePrefix("192.168.50.128/25")
+	for name, siteId := range map[string][]byte{"no site": nil, "another site": []byte("annex")} {
+		_, err := world.filer.Expose(ctx, world.mcp(), &BridgeRouteRequest{Prefixes: []netip.Prefix{same}, SiteId: siteId})
+		if !errors.Is(err, ErrBridgeFileRefused) || !strings.Contains(err.Error(), "name one site") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if world.api.postCount() != 0 || len(world.gate.seen()) != 0 || len(world.records.routes(t)) != 0 {
+		t.Errorf("the refusals posted %d, asked %d times and wrote %d entries", world.api.postCount(), len(world.gate.seen()), len(world.records.routes(t)))
+	}
+	for name, request := range map[string]*BridgeRouteRequest{
+		"the same site":           {Prefixes: []netip.Prefix{same}, SiteId: []byte("lab")},
+		"a range inside, no site": {Prefixes: []netip.Prefix{inside}},
+	} {
+		filed, err := world.filer.Expose(ctx, world.mcp(), request)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if rule := world.ledger().Rule(filed.RuleId); rule == nil || !rule.Active() {
+			t.Errorf("%s: %+v", name, rule)
+		}
+	}
+}
+
+// A subnet wider than the widest private range is refused by its name with nobody asked, whatever else the route holds,
+// while a /8 and the exit itself go on to a person.
+func TestBridgeExposeRefusesASubnetWiderThanAnyPrivateRange(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	ctx := context.Background()
+	office := netip.MustParsePrefix("192.168.50.0/24")
+	for _, wide := range []string{"0.0.0.0/1", "128.0.0.0/1", "10.0.0.0/7"} {
+		_, err := world.filer.Expose(ctx, world.confirmed(), &BridgeRouteRequest{Prefixes: []netip.Prefix{office, netip.MustParsePrefix(wide)}})
+		if !errors.Is(err, ErrBridgeFileRefused) || !strings.Contains(err.Error(), " "+wide+" is too wide") {
+			t.Errorf("the refusal of %s: %v", wide, err)
+		}
+	}
+	if world.api.postCount() != 0 || len(world.gate.seen()) != 0 || len(world.records.routes(t)) != 0 {
+		t.Errorf("the refusals posted %d, asked %d times and wrote %d entries", world.api.postCount(), len(world.gate.seen()), len(world.records.routes(t)))
+	}
+	for name, request := range map[string]*BridgeRouteRequest{
+		"a /8":    {Prefixes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}},
+		"an exit": {Exit: true},
+	} {
+		if _, err := world.filer.Expose(ctx, world.confirmed(), request); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A map over the port the daemon keeps for device attach would answer nobody, so it is refused by that port with nobody
+// asked, alone or inside a range, while the same port over UDP and the port beside it go on.
+func TestBridgeExposeRefusesTheDaemonsOwnPort(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	ctx := context.Background()
+	world.filer.settings.DeviceSshPort = 22
+	for _, request := range []*BridgeMapRequest{{FirstPort: 22}, {FirstPort: 20, LastPort: 25}, {FirstPort: 22, TargetPort: 2022}} {
+		if _, err := world.filer.ExposeMap(ctx, world.confirmed(), request); !errors.Is(err, ErrBridgeFileRefused) || !strings.Contains(err.Error(), "port 22 of this device's address is its daemon's own") {
+			t.Errorf("the refusal of %d to %d: %v", request.FirstPort, request.LastPort, err)
+		}
+	}
+	if world.api.postCount() != 0 || len(world.gate.seen()) != 0 {
+		t.Errorf("the refusals posted %d and asked %d times", world.api.postCount(), len(world.gate.seen()))
+	}
+	for _, request := range []*BridgeMapRequest{{FirstPort: 2222, TargetPort: 22}, {FirstPort: 22, Protocol: bridgeProtocolUdp}} {
+		if _, err := world.filer.ExposeMap(ctx, world.confirmed(), request); err != nil {
+			t.Errorf("port %d over protocol %d: %v", request.FirstPort, request.Protocol, err)
+		}
+	}
+}
+
+// Ranges nobody in the network may approve are refused by their own names, an exit's as all of IPv4, with nothing posted
+// and no entry written.
+func TestBridgeExposeNamesTheRangeNoRuleTakes(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	world.gate.refusal = ErrAclRequestNoMatch
+	for _, refused := range []*struct {
+		request *BridgeRouteRequest
+		names   string
+	}{
+		{request: &BridgeRouteRequest{Prefixes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12")}}, names: "10.0.0.0/8, 172.16.0.0/12"},
+		{request: &BridgeRouteRequest{Exit: true}, names: "0.0.0.0/0"},
+	} {
+		if _, err := world.filer.Expose(context.Background(), world.confirmed(), refused.request); !errors.Is(err, ErrAclRequestNoMatch) || !strings.Contains(err.Error(), " "+refused.names+" ") {
+			t.Errorf("the refusal of %s: %v", refused.names, err)
+		}
+	}
+	if world.api.postCount() != 0 || len(world.records.routes(t)) != 0 {
+		t.Errorf("%d posts and %d entries of refused ranges", world.api.postCount(), len(world.records.routes(t)))
+	}
+}
+
 // A tainted run's binding reaches the gate unchanged: a standing grant passes an untainted run's route under a random
 // id with no approval, and nothing in the tainted run; a decision on an untainted request waits there; a decision on
 // a request the run filed tainted files.
@@ -1227,6 +1334,67 @@ func TestBridgeSetEgressFilesUnderTheGate(t *testing.T) {
 	}
 	if routes := world.records.routes(t); len(routes) != 0 {
 		t.Errorf("%d route entries for egress changes", len(routes))
+	}
+}
+
+// A change's use speaks for the same change asked again only while its egress stands: none asked after auto took its
+// place, or an exit asked after another, is a new change, or the gate would answer done from the first one's outcome
+// and leave the subject as open as it is.
+func TestBridgeEgressUseEndsWithItsMode(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	ctx := context.Background()
+	exits := func(require bool, exitIds ...Id) *BridgeEgressRequest {
+		return &BridgeEgressRequest{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitSidecarIds: exitIds, RequireDefaultEgress: require}
+	}
+	requests := []*BridgeEgressRequest{
+		{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE},
+		{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO},
+		exits(false, world.laptop.sidecarId),
+		exits(true, world.laptop.sidecarId),
+		exits(false, world.net.owner.sidecarId),
+		{Subject: world.hostId, Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, ExitTagId: testConfigId("exit tag")},
+	}
+	for i, request := range requests {
+		if _, err := world.filer.SetEgress(ctx, world.confirmed(), request); err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		for j, other := range requests {
+			effect := &bridgeEgressEffect{filer: world.filer, origin: world.confirmed(), request: other}
+			if ended := effect.Ended(ctx, nil, time.Time{}); ended != (i != j) {
+				t.Errorf("with request %d in force, request %d has ended: %t", i, j, ended)
+			}
+		}
+	}
+
+	// a change this device's config does not hold yet has not ended, so its command run again asks nobody a second time;
+	// one it held and lost has, and so has one that can land no more
+	call := world.lastGateCall()
+	outcome, err := world.filer.LookupEgress(ctx, call.canonical, call.effectKey)
+	if err != nil || outcome.State != ApprovalOutcomeDone {
+		t.Fatalf("the last change: %+v, %v", outcome, err)
+	}
+	last := &bridgeEgressEffect{filer: world.filer, origin: world.confirmed(), request: requests[len(requests)-1]}
+	// a change asked for the first time: the fake gate answers a use it has seen by its first run
+	if _, err := world.filer.SetEgress(ctx, world.confirmed(), exits(true, world.net.owner.sidecarId)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.UnixMilli(world.net.log.State().TimeMs())
+	kept := world.filer.settings.StandingMarkerKeepTimeout
+	unseen := sha256.Sum256([]byte("a statement on its way"))
+	for _, c := range []struct {
+		name   string
+		ref    []byte
+		doneAt time.Time
+		want   bool
+	}{
+		{name: "held and replaced", ref: outcome.EffectRef, doneAt: now, want: true},
+		{name: "not seen yet", ref: unseen[:], doneAt: now},
+		{name: "never seen in time", ref: unseen[:], doneAt: now.Add(-kept - time.Second), want: true},
+		{name: "naming no statement", doneAt: now},
+	} {
+		if ended := last.Ended(ctx, c.ref, c.doneAt); ended != c.want {
+			t.Errorf("a change %s has ended: %t", c.name, ended)
+		}
 	}
 }
 

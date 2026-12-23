@@ -330,6 +330,16 @@ func (self *ComputeEngine) startEnclaveLoops() {
 	rooms := broker.rooms
 	self.startEnclaveLoop(rooms, rooms.settings.BalanceStopInterval, rooms.ReconcileBalanceStops)
 	self.startEnclaveLoop(rooms, rooms.settings.ReviewInterval, rooms.ReviewRooms)
+	self.startEnclaveLoop(rooms, rooms.settings.SweepInterval, func(ctx context.Context) error {
+		_, err := rooms.SweepRemoved(ctx)
+		return err
+	})
+	if broker.mcp != nil {
+		self.startEnclaveLoop(rooms, rooms.settings.ReviewInterval, func(ctx context.Context) error {
+			_, err := broker.mcp.IdleSweep(ctx)
+			return err
+		})
+	}
 }
 
 // Runs one pass every interval while the installation may act, until the engine drains.

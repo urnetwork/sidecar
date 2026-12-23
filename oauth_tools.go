@@ -185,7 +185,7 @@ func (self *ServiceComponent) Connections(ctx context.Context, env *ServiceToolE
 
 // connections_list's body, as the records and the policy read now.
 func (self *ServiceComponent) connections(ctx context.Context, env *ServiceToolEnv) (*ServiceConnectionsList, error) {
-	view, connect, err := self.connectPolicy(false)
+	view, connect, err := self.connectPolicy(ctx, false)
 	if err != nil {
 		return nil, err
 	}

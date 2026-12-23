@@ -145,7 +145,7 @@ func replayIslandRecoveryReadOnly(ctx context.Context, args *islandRecoveryRepla
 
 	// This replay need not open every historical config head to verify its signed base and rows. The code
 	// anchor below still opens its binding body and checks the folds of the head named by the last base.
-	settings := DefaultConfigLogSettings()
+	settings := ConfigLogSettingsWithSpendCheck(nil)
 	settings.Log = NewNoopLogger()
 	log, err := NewConfigLogRowsOnly(settings, args.history.SignedGenesis)
 	if err != nil {

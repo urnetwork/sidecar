@@ -208,8 +208,8 @@ type harnessSupportSendArgs struct {
 	Files  []string `json:"files,omitempty"`
 }
 
-// What support_send answers: queued, or approval_pending with the request's id, and the message's client_ref; the
-// bundle's manifest where it attached one, never the bundle.
+// What support_send answers: queued, approval_pending with the request's id, or declined, and the message's client_ref;
+// the bundle's manifest where it attached one, never the bundle.
 type harnessSupportSendAnswer struct {
 	Outcome    string              `json:"outcome"`
 	ClientRef  string              `json:"client_ref"`

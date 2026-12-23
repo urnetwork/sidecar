@@ -448,8 +448,9 @@ func TestCommunitySessionCapProposedParts(t *testing.T) {
 }
 
 // BOT-4, QD-1240: a hosted network's cap counts what api reports, never less than the vault, and a report that fails
-// leaves the last one standing. Erased bytes stay in that count (owner decision 247), so an expiry stops once the vault
-// itself is under 70%: the person's switch, on at a cap it cannot lift, takes no blob more.
+// leaves the last one standing. Erased bytes stay in that count (owner decision 247), so at that cap no expiry is offered,
+// and neither the tap nor the person's switch takes a blob that would free nothing. The member's share counts what the
+// vault holds, so there both still do.
 func TestSessionCapReportedNetworkBytes(t *testing.T) {
 	world := newTestSessionCapWorld(t, nil)
 	runs := []*testSessionRecorder{}
@@ -473,7 +474,7 @@ func TestSessionCapReportedNetworkBytes(t *testing.T) {
 	world.report(reported, nil)
 	full := world.check()
 	if full.NetworkUsed != reported || full.NetworkUsedEstimated || !full.AtNetworkCap || full.AtMemberCap ||
-		full.Warning != sidecar.SessionCapNetwork || full.ExpiryNeed != vault-int64(0.7*float64(limit)) {
+		full.Warning != sidecar.SessionCapNetwork || full.ExpiryNeed != 0 {
 		t.Fatalf("the reported bytes did not cap history: %+v", full)
 	}
 	world.report(0, errors.New("api unreachable"))
@@ -490,10 +491,36 @@ func TestSessionCapReportedNetworkBytes(t *testing.T) {
 			t.Fatalf("the switch at the network's cap: %+v, %v", state, err)
 		}
 	}
-	for i, recorder := range runs {
-		states := testSessionCapStates(testSessionCapRead(t, world.testSessionJournalWorld, recorder.run.RunId), sidecar.RecordKindSessionBlob)
-		if gone := slices.ContainsFunc(states, func(state sidecar.RecordEntryState) bool { return state.KeyGone() }); gone != (i == 0) {
-			t.Fatalf("the switch took the blobs of run %d: %t, not the oldest run's alone: %v", i, gone, states)
+	for _, capName := range []string{"", sidecar.SessionCapNetwork} {
+		if expired, err := world.storage.ExpireOldestBlobs(t.Context(), &sidecar.SessionExpireArgs{Cap: capName, Confirmed: true}); err != nil ||
+			expired.BlobCount != 0 || expired.NeedCount != 0 {
+			t.Fatalf("the tap at the network's cap, asked for cap %q: %+v, %v", capName, expired, err)
 		}
+	}
+	gone := func() []bool {
+		taken := []bool{}
+		for _, recorder := range runs {
+			states := testSessionCapStates(testSessionCapRead(t, world.testSessionJournalWorld, recorder.run.RunId), sidecar.RecordKindSessionBlob)
+			taken = append(taken, slices.ContainsFunc(states, func(state sidecar.RecordEntryState) bool { return state.KeyGone() }))
+		}
+		return taken
+	}
+	if taken := gone(); slices.Contains(taken, true) {
+		t.Fatalf("an expiry that frees nothing took blobs of runs %v", taken)
+	}
+
+	// four members, each's share half: the history past the share, the network under its warning
+	world.set(int64(1.9*float64(vault)), 4)
+	if state := world.check(); state.Warning != sidecar.SessionCapMember || !state.AtMemberCap || state.AtNetworkCap || state.ExpiryNeed <= 0 {
+		t.Fatalf("the history past the member's share: %+v", state)
+	}
+	if _, err := world.storage.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if state := world.check(); state.NetworkUsed != reported || state.Warning != "" || 0.7*float64(state.MemberCap) < float64(state.MemberUsed) {
+		t.Fatalf("after the switch at the member's share: %+v", state)
+	}
+	if taken := gone(); !taken[0] || taken[len(taken)-1] {
+		t.Fatalf("the switch at the member's share took blobs of runs %v, not the oldest first", taken)
 	}
 }

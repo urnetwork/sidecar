@@ -57,7 +57,7 @@ func harnessUrCommands() []harnessUrCommand {
 		{name: "agents inbox", tool: AgentToolInbox},
 		{name: "agents summary", usage: "<text>", tool: AgentToolSummary, positionals: "text"},
 		{name: "agents register", usage: "[name]", tool: AgentToolRegister, positionals: "name"},
-		{name: "agents close", tool: AgentToolClose},
+		{name: "agents close", usage: "<thread>", tool: AgentToolClose, positionals: "thread"},
 		{name: "agents wait", usage: "<agent>", tool: HarnessToolAgentWait, positionals: "agent"},
 		{name: "agents stop", usage: "<agent>", tool: HarnessToolAgentStop, positionals: "agent"},
 		{name: "harness ls", usage: "[--enclave <name>] [--live] [--untrusted <withhold|include>]", tool: "harness_list"},

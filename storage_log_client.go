@@ -278,6 +278,30 @@ func (self *StorageLogClient) PublishConfigBase(ctx context.Context, base *Confi
 	return self.PostConfigProjection(ctx, base)
 }
 
+// Whether a pin is set and carries a whole chain digest.
+func validConfigAdoptionPin(pin *bridge.AuthPin) bool {
+	return pin != nil && len(pin.GetChain()) == sha256.Size
+}
+
+// POST /network/config/release: the holder stops its log at tip, its newest entry, for this device, which its log names
+// the store indexer. 409 is ErrConfigTipMoved for a log past tip, which goes on.
+func (self *StorageLogClient) PostConfigRelease(ctx context.Context, tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+	route := "POST /network/config/release"
+	if !validConfigAdoptionPin(tip) {
+		return nil, fmt.Errorf("storage log %s: %w", route, ErrSidecarApiArgs)
+	}
+	reply := &sidecarConfigPinReply{}
+	err := self.send(ctx, route, http.MethodPost, "/network/config/release", &sidecarConfigPinReply{N: tip.GetVersion(), Chain: tip.GetChain()}, reply)
+	var refused *SidecarApiError
+	if errors.As(err, &refused) && refused.Status == http.StatusConflict && refused.Code == "config_tip_moved" {
+		return nil, errors.Join(ErrConfigTipMoved, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return storageLogPin(route, reply)
+}
+
 // POST /network/config/reseed.
 func (self *StorageLogClient) PostConfigReseed(ctx context.Context, upload *ConfigReseedUpload) (*ConfigReseedAnswer, error) {
 	route := "POST /network/config/reseed"

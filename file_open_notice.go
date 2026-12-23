@@ -16,18 +16,21 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Coalesced until the next turn. The version and path remain guarded until
-// just before the message enters the context.
+// Coalesced until the next turn. The path remains guarded until just before
+// the message enters the context.
 type fileAgentNotice struct {
 	owner *Sidecar
 	path  string
 	token string
 	link  *protocol.FileLink
 	text  string
-	// Redacted basis of the first undelivered change, shared between
-	// readers of that exact version until they each receive a notice.
+	// The version the agent last read and its redacted text, which the diff
+	// is taken from, so a save after this one is told from there too.
 	basis  *protocol.FileLink
 	before []byte
+	// The message is in the context. It stays for its basis alone, until the
+	// next save. Guarded by the agent's stateLock.
+	told bool
 }
 
 // The agent's latest successful access, never a plain mention.
@@ -140,14 +143,18 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 }
 
 // Check access once more after a suspension. An older notice cannot
-// clear a newer one. On journal failure the next attempt retries it.
+// clear a newer one. On journal failure the next attempt retries it. A write
+// since the save, the agent's own that waited for the editor among them,
+// takes nothing from what the person changed, so the save is told all the same.
 func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 	pending := func() []*fileAgentNotice {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		var out []*fileAgentNotice
 		for _, notice := range self.fileNotices {
-			out = append(out, notice)
+			if !notice.told {
+				out = append(out, notice)
+			}
 		}
 		return out
 	}()
@@ -157,10 +164,10 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 			return err
 		}
 		key, _ := fileLinkIdentity(notice.link)
+		told := false
 		target, err := notice.owner.fileTarget(self.id.String(), notice.path, DefaultFileEditorSettings())
 		if err == nil {
-			live, err := target.read(ctx, notice.path)
-			if err == nil && live.token == notice.token {
+			if _, err := target.read(ctx, notice.path); err == nil {
 				self.stateLock.Lock()
 				leaf := self.leafNodeId
 				current := self.fileNotices[key] == notice
@@ -182,11 +189,14 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 				self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: tokens})
 				self.leafNodeId = entry.Id()
 				self.stateLock.Unlock()
+				told = true
 			}
 		}
 		self.stateLock.Lock()
 		if self.fileNotices[key] == notice {
-			delete(self.fileNotices, key)
+			if notice.told = told; !told || notice.basis == nil {
+				delete(self.fileNotices, key)
+			}
 		}
 		self.stateLock.Unlock()
 	}

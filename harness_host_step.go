@@ -21,7 +21,11 @@ type harnessSchedulerAgent struct{}
 type harnessPlacedChild interface {
 	Checked() bool
 	Cancel()
+	// Cancels it and returns once nothing more can come from its host.
+	end()
 	onDone(func())
+	// Called each time its host reports that it keeps the child waiting.
+	onHeld(func())
 	parentAnswer(context.Context) (*HarnessOrigin, string, error)
 }
 
@@ -98,28 +102,81 @@ func (self *harnessAgent) stepTargets(ctx context.Context, step AgentWorkStep) [
 	return append(local, targets...)
 }
 
-// A new private launch borrows turn cancellation only until the remote
-// acknowledges it. Its parent lifetime and the original wrap-up still bind it.
-func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepReceipt, step AgentWorkStep, spec *HarnessLaunchSpec) (bool, error) {
-	if self.harness.hostPool() == nil || self.lifeCtx == nil || !self.portableStep(step) {
-		return false, nil
-	}
-	reader, err := harnessCompileReader(spec.AnswerSchema, self.harness.settings.ReaderValueCount)
-	if err != nil || reader == nil {
-		return true, errHarnessReaderSchema
-	}
-	targets := self.stepTargets(ctx, step)
-	if len(targets) < 2 {
-		return false, nil
-	}
-	started := self.harness.clock.Now()
-	reading := self.deadlineSnapshot(started)
-	later, err := self.childPass(nil, receipt, reading, started)
+// Gives the step the host that fits it best, and reports false where that is
+// this one or it may not leave.
+func (self *harnessAgent) placeStep(ctx context.Context, place *harnessStepPlace) (bool, error) {
+	room, err := self.stepRoom(ctx, place)
 	if err != nil {
 		return true, err
 	}
+	if room == nil {
+		return false, nil
+	}
+	return self.startOnHost(ctx, place, room)
+}
+
+// Room for one step on one host, bound to what may end it.
+type harnessStepRoom struct {
+	lease  *harnessHostLease
+	limit  *harnessTimedAction
+	reader *harnessReaderSchema
+	cancel context.CancelFunc
+	// Ends the turn's hold on the launch.
+	stopTurn func() bool
+}
+
+// Frees the host with everything that was bound to its room.
+func (self *harnessStepRoom) release() {
+	self.stopTurn()
+	self.limit.close()
+	self.lease.close()
+	self.cancel()
+}
+
+// The hosts a step may go to now. One that moves is not given back to a
+// host it left, and once the run has read something private or untrusted it
+// can only come home.
+func (self *harnessAgent) placeTargets(ctx context.Context, place *harnessStepPlace) []harnessHostTarget {
+	if self.portableStep(place.step) {
+		targets := self.stepTargets(ctx, place.step)
+		if len(place.left) == 0 && len(targets) < 2 {
+			return nil
+		}
+		return slices.DeleteFunc(targets, func(target harnessHostTarget) bool { return slices.Contains(place.left, target.id) })
+	}
+	var home []harnessHostTarget
+	for _, source := range self.harness.hostPool().sourceSnapshot() {
+		if len(place.left) != 0 && source.Local && !slices.Contains(place.left, source.SidecarId) {
+			home = append(home, harnessHostTarget{id: source.SidecarId})
+		}
+	}
+	return home
+}
+
+// Reserves a host for the step, or answers nil where it stays. A step's
+// first launch waits for room. One that moves takes only what is free now,
+// and stops nothing for it.
+func (self *harnessAgent) stepRoom(ctx context.Context, place *harnessStepPlace) (*harnessStepRoom, error) {
+	if self.harness.hostPool() == nil || self.lifeCtx == nil {
+		return nil, nil
+	}
+	step := place.step
+	targets := self.placeTargets(ctx, place)
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	reader, err := harnessCompileReader(place.spec.AnswerSchema, self.harness.settings.ReaderValueCount)
+	if err != nil || reader == nil {
+		return nil, errHarnessReaderSchema
+	}
+	started := self.harness.clock.Now()
+	reading := self.deadlineSnapshot(started)
+	later, err := self.childPass(nil, place.receipt, reading, started)
+	if err != nil {
+		return nil, err
+	}
 	plan, _ := self.run.work.deadlinePlan()
-	work := harnessHostWork{kind: "independent child", targets: targets, short: step.Estimate == 1,
+	work := harnessHostWork{kind: "independent child", targets: targets, short: step.Estimate == 1, optional: len(place.left) != 0,
 		on: HarnessWait{RunId: self.run.Id(), AgentId: self.id, Holds: HarnessWaitHoldsAgent}}
 	if later {
 		work.rank = harnessHostLater
@@ -134,20 +191,21 @@ func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepRec
 		}
 	}
 	life, cancel := context.WithCancel(self.lifeCtx)
-	stopTurn := context.AfterFunc(ctx, cancel)
-	defer stopTurn()
-	limit := self.watchChildLimit(cancel)
-	lease, err := self.harness.reserveHost(life, work)
+	room := &harnessStepRoom{reader: reader, cancel: cancel, stopTurn: context.AfterFunc(ctx, cancel), limit: self.watchChildLimit(cancel)}
+	room.lease, err = self.harness.reserveHost(life, work)
 	if err != nil {
-		limit.close()
-		cancel()
-		return true, err
+		room.release()
+		return nil, err
 	}
-	release := func() {
-		limit.close()
-		lease.close()
-		cancel()
-	}
+	return room, nil
+}
+
+// Launches the step where it has room. A new private launch borrows turn
+// cancellation only until the remote acknowledges it. Its parent lifetime
+// and the original wrap-up still bind it.
+func (self *harnessAgent) startOnHost(ctx context.Context, place *harnessStepPlace, room *harnessStepRoom) (bool, error) {
+	defer room.stopTurn()
+	lease, limit, release := room.lease, room.limit, room.release
 	source := lease.host.source
 	if source.Local {
 		release()
@@ -157,13 +215,14 @@ func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepRec
 		release()
 		return true, errors.New("child placement authorization expired")
 	}
-	if !self.portableStep(step) {
+	if !self.portableStep(place.step) {
 		// Another child's answer reached the run while this step waited, so
 		// the step stays on this host with what the run has read.
 		release()
 		return false, nil
 	}
-	remote := *spec
+	remote := *place.spec
+	remote.place = place
 	remote.Deadline = self.deadlineSnapshot(self.harness.clock.Now()).WrapAt
 	if item := self.activeItemClock(self.harness.clock.Now()); !item.Due.IsZero() && (remote.Deadline.IsZero() || item.Due.Before(remote.Deadline)) {
 		remote.Deadline = item.Due
@@ -175,13 +234,19 @@ func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepRec
 		release()
 		return true, errors.New("the remote host refused the child")
 	}
-	stopTurn()
+	room.stopTurn()
 	stopCancel := context.AfterFunc(lease.ctx, child.Cancel)
+	// The step's answer is still to wake this run, as a child's here is.
+	arrived := self.awaitWaking()
 	child.onDone(sync.OnceFunc(func() {
+		defer arrived()
 		defer release()
 		stopCancel()
-		self.receiveHostStep(receipt, source, child, lease.ctx, limit, reader)
+		if place.settle() {
+			self.receiveHostStep(place.receipt, source, child, lease.ctx, limit, room.reader)
+		}
 	}))
+	child.onHeld(func() { self.stepHeld(place, source.SidecarId, child.end) })
 	return true, nil
 }
 

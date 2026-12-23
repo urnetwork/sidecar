@@ -82,6 +82,10 @@ import (
 // The Forwarder is closed, or was built over nothing to follow.
 var ErrForwarderClosed = errors.New("forwarder closed")
 
+// Zones a role's names cannot answer under (CheckForwarderNameZones): the zones held stand. Its text names none of them,
+// since the network's label is in each (I-13).
+var ErrForwarderNameZones = errors.New("name zones refused")
+
 // Where a forwarding role runs, which sets its memory bounds (DESIGN-DETAILS 4.2.5's settings).
 type ForwarderHostClass string
 
@@ -181,6 +185,10 @@ type ForwarderSettings struct {
 	BindingRetainTimeout time.Duration
 	BindingMaxCount      int
 	BindingFetchMaxCount int
+	// The most zones a role's names answer under, and the most bytes of one: 4, the network's label and its alias with
+	// room for the set to grow, and 253, DNS's longest name.
+	NameZoneMaxCount     int
+	NameZoneMaxByteCount int
 	// The judge's, the ledger's, the compile's and gkm's own settings. Nil is each one's defaults. The judge's
 	// BridgeBodyJudge is the Forwarder's, over the generations its store holds, whatever this names.
 	ConfigLog *ConfigLogSettings
@@ -221,6 +229,8 @@ func DefaultForwarderSettings(hostClass ForwarderHostClass) *ForwarderSettings {
 		BindingRetainTimeout:             7 * 24 * time.Hour,
 		BindingMaxCount:                  16,
 		BindingFetchMaxCount:             64,
+		NameZoneMaxCount:                 4,
+		NameZoneMaxByteCount:             253,
 	}
 	settings.SigningKeys = DefaultSidecarSigningKeySettings()
 	settings.SigningKeys.MemoryKeyCount = 64
@@ -256,6 +266,8 @@ func (self *ForwarderSettings) Validate() error {
 		return fmt.Errorf("%w: a forwarder's follow or fetch timeout", errInvalidSettings)
 	case self.BindingRetainTimeout <= 0 || self.BindingMaxCount <= 0 || self.BindingFetchMaxCount < 0:
 		return fmt.Errorf("%w: a forwarder's binding bounds", errInvalidSettings)
+	case self.NameZoneMaxCount <= 0 || self.NameZoneMaxByteCount <= 0:
+		return fmt.Errorf("%w: a forwarder's name zone bounds", errInvalidSettings)
 	case self.SigningKeys != nil && (self.SigningKeys.MemoryKeyCount <= 0 || self.SigningKeys.FetchTimeout <= 0):
 		return fmt.Errorf("%w: a forwarder's key store", errInvalidSettings)
 	}
@@ -521,7 +533,8 @@ type ForwarderArgs struct {
 	Store        ForwarderStore
 	Keys         ForwarderKeys
 	Sink         ForwarderSink
-	// The zones the names answer under (§12.9), and the labels the zone publishes, which no client name shadows.
+	// The zones the names answer under (§12.9) from the start, which SetNameZones replaces, and the labels the zone
+	// publishes, which no client name shadows.
 	NameZones      []string
 	PublishedNames func() []string
 	// The process's heap in use, for the admission rule. Nil reads the runtime's.
@@ -556,6 +569,8 @@ type ForwarderStatus struct {
 	CompileCount        uint64
 	CompileErrorCount   uint64
 	CompileRefusedCount uint64
+	// The zones its names answer under from the next compile on; they hold the network's label, so no log names them.
+	NameZones []string
 }
 
 // A hint as the loop reads it: each one moves seq, position is the highest named, and zeroSeq the seq of the last
@@ -621,6 +636,8 @@ type Forwarder struct {
 	compileCount   uint64
 	compileErrors  uint64
 	compileRefused uint64
+	// the zones the next compile's names answer under (SetNameZones)
+	nameZones []string
 
 	// owned by run alone
 	hintSeen          uint64
@@ -684,6 +701,7 @@ func NewForwarder(ctx context.Context, args *ForwarderArgs) (*Forwarder, error) 
 		bindings:   NewBridgeBindingCache(settings.BindingRetainTimeout, settings.BindingMaxCount),
 		lateAsks:   NewGkmLateAsks(settings.Gkm),
 		keyWaits:   map[uint64]*forwarderKeyWait{},
+		nameZones:  slices.Clone(args.NameZones),
 
 		headConditions: map[string]SidecarHeadAlarm{},
 	}
@@ -778,6 +796,54 @@ func (self *Forwarder) Witness(pin *bridge.AuthPin, fork bool) error {
 	})
 }
 
+// The zones the names answer under from now on, in place of the ones held: the network's label landed, or its alias was
+// chosen, changed or released (§12.9). Zones that differ want a compile, whose state answers the new ones and no longer
+// those gone; the same ones change nothing. Refuses what CheckForwarderNameZones refuses. Returns once the loop has
+// taken them, which waits behind a compile in flight.
+func (self *Forwarder) SetNameZones(zones []string) error {
+	if err := CheckForwarderNameZones(zones, self.settings); err != nil {
+		return err
+	}
+	zones = slices.Clone(zones)
+	at := self.clock.Now()
+	return self.onRun(func() {
+		moved := func() bool {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if slices.Equal(self.nameZones, zones) {
+				return false
+			}
+			self.nameZones = zones
+			return true
+		}()
+		if moved {
+			self.wantCompileAt(at)
+		}
+	})
+}
+
+// Refuses zones a forwarding role's names cannot answer under: more than NameZoneMaxCount of them, one named twice, or
+// one that is not <label>.<root> as the network's label table writes it, lowercase with no trailing dot. None passes:
+// the network's label may not be known yet. Nil settings take the Apple extension's.
+func CheckForwarderNameZones(zones []string, settings *ForwarderSettings) error {
+	if settings == nil {
+		settings = DefaultForwarderSettings(ForwarderHostApple)
+	}
+	if settings.NameZoneMaxCount < len(zones) {
+		return fmt.Errorf("%w: %d of them, over the %d a role takes", ErrForwarderNameZones, len(zones), settings.NameZoneMaxCount)
+	}
+	for i, zone := range zones {
+		label, root, _ := strings.Cut(zone, ".")
+		if settings.NameZoneMaxByteCount < len(zone) || !isDnsLowerLdhLabel(label) || !isNetworkLabelRoot(root) {
+			return fmt.Errorf("%w: one is not a label under a root", ErrForwarderNameZones)
+		}
+		if slices.Contains(zones[:i], zone) {
+			return fmt.Errorf("%w: one is named twice", ErrForwarderNameZones)
+		}
+	}
+	return nil
+}
+
 // What the Forwarder holds, for a status.
 func (self *Forwarder) Status() ForwarderStatus {
 	self.stateLock.Lock()
@@ -793,6 +859,7 @@ func (self *Forwarder) Status() ForwarderStatus {
 		CompileCount:        self.compileCount,
 		CompileErrorCount:   self.compileErrors,
 		CompileRefusedCount: self.compileRefused,
+		NameZones:           slices.Clone(self.nameZones),
 	}
 	if self.compiled != nil {
 		status.CompiledPin = &bridge.AuthPin{Version: self.compiled.PinVersion, Chain: slices.Clone(self.compiled.PinChain)}
@@ -944,11 +1011,12 @@ func (self *Forwarder) start() {
 	if err != nil {
 		self.log.Warningf("[forward]%s the last compile's record did not read: %v", self.args.NetworkId, err)
 	}
-	// A previous build could compile unsigned paired reach data. Its digest
-	// distinguishes that state from both hosted and the verified empty set.
-	if compiled != nil && len(compiled.CommunityPairedDigest) != 0 &&
-		!slices.Equal(compiled.CommunityPairedDigest, forwarderCommunityPairedDigest(true, nil)) {
-		compiled = nil
+	// A compile over other paired answers than the ones kept is no record of the state in force: a previous build
+	// could compile answers nothing had signed, and a kill can fall between a page and its compile.
+	if compiled != nil && len(compiled.CommunityPairedDigest) != 0 {
+		if digest, err := self.args.Community.pairedDigest(); err != nil || !slices.Equal(compiled.CommunityPairedDigest, digest) {
+			compiled = nil
+		}
 	}
 	tip, err := self.records.tip()
 	if err != nil {
@@ -977,6 +1045,9 @@ func (self *Forwarder) start() {
 		// entries the sink took past its state before the restart: whether one wanted a compile went with the
 		// process, and the next follow hands the sink nothing it holds, so an opening among them would wait for the
 		// next entry that wants one (BRIDGE-M8-07's schedules found a grant waiting so)
+		self.wantCompileAt(startedAt)
+	case decision.State == BridgeSinkEnforcing && !slices.Equal(compiled.NameZones, self.nameZones):
+		// zones handed while no Forwarder ran, or taken just before a kill: the state in force answers the old ones
 		self.wantCompileAt(startedAt)
 	}
 }

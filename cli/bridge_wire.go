@@ -23,7 +23,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -174,15 +176,19 @@ type urBridgeWireArgs struct {
 	ServedRoutes func(servedRoutes *sidecar.AclServedRoutes)
 	// Narrows the same advertiser projections while paired reach is being reverified.
 	AclReachRefusals func(version uint64, sidecars []sidecar.Id, pending bool)
-	// The instance's state directory: the posture's store is bridge/<network_id> under it.
+	// The instance's state directory: the posture's store is under its bridge/ (urBridgePostureDirectory).
 	StateDirectory  string
 	DaemonListeners func() []string
 	// The connect settings a link's generator dials with.
 	SidecarSettings *sidecar.SidecarSettings
 	// The component's settings, nil its defaults; ur tun ip reads AutoAddressEnabled from it.
 	ComponentSettings *sidecar.BridgeComponentSettings
-	// The measured enclave daemon's immutable default-egress restriction.
+	// A measured enclave daemon's bridge: its default egress is none but for the mode its daemon opens
+	// (enclave_egress_tun.go), it asks no resolver of the host's, and it serves no device SSH but EnclaveSsh.
 	EnclaveEgressNone bool
+	// The exit the enclave's plan routes its fetches by now, empty for none; read with EnclaveEgressNone alone. Nil
+	// leaves its fetches no exit.
+	EnclaveExit func() string
 	// Only an agents' measured daemon supplies the dedicated endpoint.
 	EnclaveSsh *connect.EgressTcpEndpoint
 	Log        sidecar.Logger
@@ -200,7 +206,27 @@ type urBridgeWire struct {
 	remove      func()
 	// removes the dialer the Sidecar's egress opens its exit links by (cmd_fetch_egress.go), nil for none
 	removeExitDialer func()
-	cancel           context.CancelFunc
+	// what the enclave's daemon opens its egress by, nil on every other host (enclave_egress_tun.go)
+	enclave *urEnclaveBridge
+	// the port of this host's address its bridge keeps for device attach, 0 for none
+	deviceSshPort uint32
+	cancel        context.CancelFunc
+}
+
+// The folder of a network's posture: bridge/<network_id>, and for a store a device holds its own per genesis, as the
+// follower keeps that store's log. A posture refuses every state off the chain it is anchored to, so the bridge of a
+// device that joined its network's own store, whose log is another chain than the island's it left, starts a posture
+// of that store's, and a daemon that starts again finds it. Hosted has one folder whatever genesis is served, so a
+// posture there still refuses another chain. A log no store names yet reads as hosted's.
+func urBridgePostureDirectory(stateDirectory string, networkId sidecar.Id, genesisSha256 []byte, stores ...sidecar.StorageStoreRef) string {
+	name := networkId.String()
+	for _, store := range stores {
+		if store.Mode != sidecar.StorageModeHosted && store.Mode != "" && len(genesisSha256) == sha256.Size && bytes.Equal(store.GenesisSha256, genesisSha256) {
+			name = fmt.Sprintf("%s-%s-%x", name, store.Mode, genesisSha256[:8])
+			break
+		}
+	}
+	return filepath.Join(stateDirectory, "bridge", name)
 }
 
 // Builds a network's bridge and adds its component to the Sidecar: the posture restored first, so the device role is
@@ -214,7 +240,12 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	if self.componentSettings == nil {
 		self.componentSettings = sidecar.DefaultBridgeComponentSettings()
 	}
-	store, err := device.NewFilePostureStore(filepath.Join(args.StateDirectory, "bridge", args.NetworkId.String()))
+	var genesisSha256 []byte
+	if log := args.Config.Log(); log != nil {
+		genesisSha256 = log.State().GenesisSha256()
+	}
+	current, inUse := args.Sidecar.StorageStoreRefs()
+	store, err := device.NewFilePostureStore(urBridgePostureDirectory(args.StateDirectory, args.NetworkId, genesisSha256, current, inUse))
 	if err != nil {
 		cancel()
 		return nil, err
@@ -224,9 +255,14 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	settings.LinkTargetKey = self.targetKey
 	settings.EnclaveEgressNone = args.EnclaveEgressNone
 	if !args.EnclaveEgressNone {
-		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.Sidecar.DeviceSshBinding(cancelCtx, args.NetworkId)}
+		settings.DeviceSsh = &device.BridgeDeviceSsh{
+			Endpoint: args.Sidecar.DeviceSshBinding(cancelCtx, args.NetworkId), Refused: args.Sidecar.DeviceSshRefusals(),
+		}
 	} else if args.EnclaveSsh != nil {
 		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.EnclaveSsh, Agents: true}
+	}
+	if settings.DeviceSsh != nil {
+		self.deviceSshPort = uint32(device.BridgeDeviceSshPort)
 	}
 	if !args.EnclaveEgressNone && urBridgeResolverUpstream != nil {
 		settings.ResolverUpstream = urBridgeResolverUpstream(self.routed)
@@ -277,8 +313,31 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	// the egress's links to the compute block's exits open over this bridge (cmd_fetch_egress.go; QD-1478)
 	if !args.EnclaveEgressNone {
 		self.removeExitDialer = installUrFetchExitLinks(args.Sidecar, newUrFetchExitLinks(self), args.Log)
+		return self, nil
+	}
+	self.enclave = &urEnclaveBridge{gate: self.bridge.SetEnclaveEgress, destination: newUrEnclaveDestination(func() (connect.UserNatClient, error) {
+		window, err := args.Sidecar.OpenEnclaveEgressWindow(self.host.receivePacket)
+		if err != nil {
+			return nil, err
+		}
+		return window, nil
+	})}
+	if args.EnclaveExit != nil {
+		if self.removeExitDialer, err = installUrEnclaveExitLinks(args.Sidecar, self, args.EnclaveExit); err != nil {
+			self.close()
+			return nil, err
+		}
 	}
 	return self, nil
+}
+
+// The strategy a generation's links dial by. It outlives ctx, the generation's own, by CloseReportTimeout at most: the
+// links' window clients close once ctx has ended, and report by it the contracts they close, which bill what they sent.
+func newUrBridgeStrategy(ctx context.Context, settings *sidecar.SidecarSettings) *connect.ClientStrategy {
+	strategyCtx, strategyCancel := sidecar.CloseReportContext(ctx, settings.Connect.CloseReportTimeout)
+	context.AfterFunc(strategyCtx, strategyCancel)
+	return connect.NewClientStrategy(strategyCtx, sidecar.ServicePlatformClientStrategySettings(
+		settings.Connect.ClientStrategySettings, settings.ServiceKeyExchange))
 }
 
 // Takes a client generation for the links the next builds mint under.
@@ -288,12 +347,11 @@ func (self *urBridgeWire) attach(env *sidecar.SidecarEnv) {
 		return
 	}
 	self.host.setGeneration(&urBridgeGeneration{
-		api:            env.SidecarApi,
-		credentials:    &urBridgeCredentials{api: env.SidecarApi},
-		byJwt:          env.Api.ByJwt(),
-		sourceClientId: connect.Id(env.Identity.ClientId),
-		strategy: connect.NewClientStrategy(env.Ctx, sidecar.ServicePlatformClientStrategySettings(
-			self.args.SidecarSettings.Connect.ClientStrategySettings, self.args.SidecarSettings.ServiceKeyExchange)),
+		api:                env.SidecarApi,
+		credentials:        &urBridgeCredentials{api: env.SidecarApi},
+		byJwt:              env.Api.ByJwt(),
+		sourceClientId:     connect.Id(env.Identity.ClientId),
+		strategy:           newUrBridgeStrategy(env.Ctx, self.args.SidecarSettings),
 		apiUrl:             self.args.SidecarSettings.ApiUrl,
 		platformUrl:        self.args.SidecarSettings.PlatformUrl,
 		serviceKeyExchange: self.args.SidecarSettings.ServiceKeyExchange,
@@ -403,6 +461,11 @@ func (self *urBridgeWire) routed(address netip.Addr) bool {
 // run beside another): nothing of the component's writes to the posture's store after this returns. The store stays for
 // the next start.
 func (self *urBridgeWire) close() {
+	if self.enclave != nil {
+		// nothing leaves once the bridge has begun to end, and its window is joined
+		self.enclave.gate(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE)
+		_ = self.enclave.destination.set(false)
+	}
 	if self.removeExitDialer != nil {
 		self.removeExitDialer()
 	}
@@ -422,7 +485,7 @@ func (self *urBridgeWire) close() {
 
 // The network's bridge as the daemon's tun methods reach it.
 func (self *urBridgeWire) network() *urBridgeNetwork {
-	return &urBridgeNetwork{
+	network := &urBridgeNetwork{
 		networkId:         self.args.NetworkId,
 		bridge:            self.bridge,
 		links:             self.host,
@@ -437,7 +500,12 @@ func (self *urBridgeWire) network() *urBridgeNetwork {
 		choices: newUrTunSealedChoices(self.args.Sidecar),
 		// the translator's /48 beside them (tun_translator.go)
 		translator: newUrTunSealedTranslator(self.args.Sidecar),
+		enclave:    self.enclave,
 	}
+	if self.enclave != nil {
+		network.destination = self.enclave.destination
+	}
+	return network
 }
 
 // One network's bridge as the daemon's tun methods reach it: a wire's, or a test's fakes.
@@ -447,6 +515,9 @@ type urBridgeNetwork struct {
 	bridge      urTunBridge
 	links       urTunLinks
 	config      *urBridgeConfig
+	// the follower the bridge was built over, nil for none: once it has closed, as when the device joins its network's
+	// own store, the bridge follows nothing more and is built again over the next (followed)
+	follower *sidecar.SidecarConfigFollower
 	// whether the network's sidecar is a paired child, whose app's device role may hold the block (§17.11's yield)
 	paired            func() bool
 	componentSettings *sidecar.BridgeComponentSettings
@@ -462,8 +533,11 @@ type urBridgeNetwork struct {
 	// where ur tun's choices for the network's default traffic are kept (tun_default.go); nil keeps them for the
 	// daemon's life alone, in memory
 	choices urTunChoiceStore
-	// the connect client's destination under auto, nil for none, which is every network's today (tun_default.go)
+	// the connect client's destination under auto, nil for none, which is every network's but a measured enclave's
+	// (tun_default.go)
 	destination urTunDestination
+	// a measured enclave's bridge's gate and destination, nil on every other host (enclave_egress_tun.go)
+	enclave *urEnclaveBridge
 	// §17.7.1's discovery beside the bridge, nil where none runs (bridge_discovery_wire.go)
 	discovery *urBridgeDiscovery
 }
@@ -535,7 +609,9 @@ type urBridgeDaemon struct {
 	coreClockChecks   map[uint64]func()
 	coreClockCheckSeq uint64
 	tun               *urTun
-	closed            bool
+	// the network whose tun ended with a retired bridge, which comes back up over the one built next; nil for none
+	owedTun *sidecar.Id
+	closed  bool
 	// what the last judgment found
 	sharedBlocks []urSharedBlock
 }
@@ -663,11 +739,14 @@ func (self *urBridgeDaemon) networkWithLock(networkId sidecar.Id, running *sidec
 	if closed {
 		return nil, errUrTunClosed
 	}
-	if network != nil {
+	if network != nil && network.followed(running) {
 		return network, nil
 	}
 	if self.build == nil || running == nil {
 		return nil, errUrBridgeUnwired
+	}
+	if network != nil {
+		self.retireWithLock(network)
 	}
 	network, err := self.build(self.ctx, networkId, running)
 	if err != nil {
@@ -680,6 +759,48 @@ func (self *urBridgeDaemon) networkWithLock(networkId sidecar.Id, running *sidec
 		return nil, err
 	}
 	return network, nil
+}
+
+// Whether the network's bridge still follows its config: the follower it was built over is running's now. True for a
+// bridge built over none, and for a caller that names no Sidecar.
+func (self *urBridgeNetwork) followed(running *sidecar.Sidecar) bool {
+	return self.follower == nil || running == nil || running.ConfigFollower() == self.follower
+}
+
+// Forgets and ends a network's bridge whose follower has closed, and the tun over it, which is owed again. Under
+// operationLock.
+func (self *urBridgeDaemon) retireWithLock(network *urBridgeNetwork) {
+	tun := func() *urTun {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.networks[network.networkId] == network {
+			delete(self.networks, network.networkId)
+		}
+		if self.tun == nil || self.tun.networkId != network.networkId {
+			return nil
+		}
+		self.owedTun = &network.networkId
+		return self.tun
+	}()
+	if tun != nil {
+		tun.close()
+	}
+	if network.close != nil {
+		network.close()
+	}
+	self.wantSharedBlocks()
+	self.log.Infof("[bridge]%s its follower closed: its bridge is built again over the next", network.networkId)
+}
+
+// Whether a tun is owed over the network's new bridge, which the caller brings up: answered once.
+func (self *urBridgeDaemon) takeOwedTun(networkId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.owedTun == nil || *self.owedTun != networkId {
+		return false
+	}
+	self.owedTun = nil
+	return self.tun == nil
 }
 
 // Brings the instance's tun up over the network's bridge, or answers it as it is when it carries that network
@@ -786,6 +907,7 @@ func (self *urBridgeDaemon) tunDown() bool {
 	tun := func() *urTun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.owedTun = nil
 		return self.tun
 	}()
 	if tun == nil {
@@ -793,6 +915,13 @@ func (self *urBridgeDaemon) tunDown() bool {
 	}
 	tun.close()
 	return true
+}
+
+// Whether ur tun is up, or comes back over a bridge still to be built.
+func (self *urBridgeDaemon) holdsTun() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.tun != nil || self.owedTun != nil
 }
 
 // The tun's status, nil while it is down.
@@ -853,8 +982,10 @@ func (self *urBridgeDaemon) close() {
 
 // Builds the network's bridge once running's follower stands (QD-1478): each followed network's bridge is composed, so
 // its host serves its routes and exits and its egress links to the compute block's exits, whether or not ur tun ever
-// asks. Waits on a goroutine close joins; a follower that never stands, or a daemon that closes first, builds nothing,
-// and a build that fails is logged and left to the next command that asks for the bridge (ur tun, ur tun ip).
+// asks. Called again for the follower that replaces a closed one, whose bridge is then retired for a new one, the tun
+// it carried up again. Waits on a goroutine close joins; a follower that never stands, or a daemon that closes first,
+// builds nothing, and a build that fails is logged and left to the next command that asks for the bridge (ur tun, ur
+// tun ip).
 func (self *urBridgeDaemon) follow(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower) {
 	if running == nil || follower == nil || self.build == nil {
 		return
@@ -881,6 +1012,11 @@ func (self *urBridgeDaemon) follow(running *sidecar.Sidecar, follower *sidecar.S
 		_, err = self.bridgeNetwork(networkId, running)
 		if err != nil && !errors.Is(err, errUrTunClosed) {
 			self.log.Warningf("[bridge]%s no bridge was built as the network's follower stood: %s", networkId, err)
+		}
+		if err == nil && self.takeOwedTun(networkId) {
+			if _, err := self.tunUp(networkId, running, nil); err != nil {
+				self.log.Warningf("[tun]%s did not come back over the network's new bridge: %s", networkId, err)
+			}
 		}
 		if self.onFollowBuilt != nil {
 			self.onFollowBuilt(networkId, err)

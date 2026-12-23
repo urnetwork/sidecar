@@ -10,7 +10,9 @@
 //	         fell below it; each standing entry read by its id in epoch 1 (a deposit ref's entries take random ids in
 //	         tokens' place and stay at epoch 1, evsEpochExempt), its slot taken from the entry's cleartext slot_ids,
 //	         opened with the drop private key, K_dep derived from the object key, then the body reconstructed and
-//	         checked against its sealed fields' oid and size, as any file's
+//	         checked against its sealed fields' oid and size, as any file's. A CONSUME of many deposits states its
+//	         list under changes_root and so names none of them in the walk: evs is then asked, with its proofs, which
+//	         of the deposits the cursor holds still stand
 //	consume  one CONSUME on the depositor's ref: a removal of each entry at its version, rw, path epoch 1, the
 //	         consumer's generation pin from EnsureWritable, and consumed_through the caller's, the highest version at
 //	         or below which its read left nothing unconsumed (EvsHead.consumed_through, never falling). A deposit
@@ -18,7 +20,8 @@
 //	         slot, so an ingester consumes a deposit's entries together. The first plan reads through evs's head
 //	         cache, held to this device's own pushes (evs_read.go's own pushes row): each CONSUME it commits is noted,
 //	         so a CONSUME right after another reads the entries the first removed as gone and leaves them out, where
-//	         its push would have been refused PATH_CONFLICT and rebuilt
+//	         its push would have been refused PATH_CONFLICT and rebuilt. One CONSUME removes at most the entries one
+//	         read may name (ReadMaxPathCount), so more go in several, consumed_through on the last
 //
 // A CONSUME whose answer was lost goes again under its push id, which evs answers with the commit it made. Its
 // statement and payload are journaled in the sealed store before it is sent, so one cut short by a crash goes again
@@ -158,18 +161,24 @@ func (self *EvsRepo) depositCursor(refId Id) (*evsDepositCursor, error) {
 }
 
 // Takes the walked statements after the cursor into its standing deposits: a deposit push's creations stand, and a
-// CONSUME's removals, or any removal, end them.
-func (self *evsDepositCursor) apply(walked []*EvsVerifiedStatement) error {
+// CONSUME's removals, or any removal, end them. Answers whether a CONSUME among them removed entries it does not name,
+// its list under changes_root, so that some of the standing ones may be gone.
+func (self *evsDepositCursor) apply(walked []*EvsVerifiedStatement) (bool, error) {
+	unnamed := false
 	for _, statement := range walked {
 		push := statement.Statement.Push
-		if 0 < push.GetChangeCount() {
-			// a deposit push's list rides inline: one entry a deposit, far within 1 KiB
-			return fmt.Errorf("%w: a deposit push with its changes under a root", ErrEvsFormatUnsupported)
-		}
 		consume := push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_CONSUME) != 0
+		if 0 < push.GetChangeCount() {
+			if !consume {
+				// a deposit push's list rides inline: one entry a deposit, far within 1 KiB
+				return false, fmt.Errorf("%w: a deposit push with its changes under a root", ErrEvsFormatUnsupported)
+			}
+			unnamed = true
+			continue
+		}
 		for _, change := range statement.Statement.Changes {
 			if len(change.TokenPath) != 1 {
-				return fmt.Errorf("%w: a deposit ref's change of %d components", ErrEvsEntryRefused, len(change.TokenPath))
+				return false, fmt.Errorf("%w: a deposit ref's change of %d components", ErrEvsEntryRefused, len(change.TokenPath))
 			}
 			entryId := change.TokenPath[0].Bytes()
 			self.Standing = slices.DeleteFunc(self.Standing, func(standing *evsDepositStanding) bool {
@@ -180,7 +189,7 @@ func (self *evsDepositCursor) apply(walked []*EvsVerifiedStatement) error {
 			}
 			authPin, err := proto.Marshal(push.GetAuth())
 			if err != nil {
-				return err
+				return false, err
 			}
 			self.Standing = append(self.Standing, &evsDepositStanding{
 				EntryId: entryId, Version: statement.Version, PushId: push.GetPushId(), SignerSidecarId: push.GetSignerSidecarId(),
@@ -188,7 +197,37 @@ func (self *evsDepositCursor) apply(walked []*EvsVerifiedStatement) error {
 			})
 		}
 	}
-	return nil
+	return unnamed, nil
+}
+
+// Those of standing that evs shows present at version or later, each present or absent by its proof.
+func (self *EvsRepo) stillStanding(ctx context.Context, refId Id, version uint64, standing []*evsDepositStanding) ([]*evsDepositStanding, error) {
+	present := []*evsDepositStanding{}
+	for batch := range slices.Chunk(standing, DefaultEvsFormatSettings().ReadMaxPathCount) {
+		paths := []*evsReadPath{}
+		for _, deposit := range batch {
+			entryId, err := EvsTokenFromBytes(deposit.EntryId)
+			if err != nil {
+				return nil, fmt.Errorf("%w: a deposit cursor's entry", ErrSidecarStoreFailed)
+			}
+			paths = append(paths, &evsReadPath{token: EvsTokenPath{entryId}})
+		}
+		result, err := self.readPaths(ctx, refId, paths, true)
+		if err != nil {
+			return nil, err
+		}
+		result.objects.close()
+		if result.head.Version < version {
+			// a deposit newer than this head reads as absent, and would be lost as one consumed
+			return nil, fmt.Errorf("%w: a deposit ref read at version %d after its version %d", ErrEvsReplyInvalid, result.head.Version, version)
+		}
+		for i, verified := range result.replies {
+			if verified.Entry != nil {
+				present = append(present, batch[i])
+			}
+		}
+	}
+	return present, nil
 }
 
 // The deposit a standing one names.
@@ -244,8 +283,14 @@ func (self *EvsRepo) standingDeposits(ctx context.Context, depositorId Id) ([]*e
 		if len(walked) == 0 || walked[len(walked)-1].Chain != head.Chain {
 			return nil, fmt.Errorf("%w: a deposit ref's walk that does not reach its head", ErrEvsChainBroken)
 		}
-		if err := cursor.apply(walked); err != nil {
+		unnamed, err := cursor.apply(walked)
+		if err != nil {
 			return nil, err
+		}
+		if unnamed {
+			if cursor.Standing, err = self.stillStanding(ctx, refId, head.Version, cursor.Standing); err != nil {
+				return nil, err
+			}
 		}
 		cursor.Version, cursor.Chain = head.Version, head.Chain[:]
 		if err := self.writeStoreJson(self.depositFile(evsDepositCursorDirectory, refId), cursor); err != nil {
@@ -256,7 +301,8 @@ func (self *EvsRepo) standingDeposits(ctx context.Context, depositorId Id) ([]*e
 }
 
 // A deposit ref's standing deposits after afterVersion, oldest first, each opened and given to visit with its body.
-// A CONSUME with an unknown outcome goes again first. A failed open names the deposit in an EvsDepositOpenError.
+// A CONSUME with an unknown outcome goes again first. A failed open names the deposit in an EvsDepositOpenError, unless
+// another reader consumed it meanwhile: that one is read past.
 func (self *EvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64, visit func(deposit *EvsDeposit, body io.Reader) error) error {
 	refId := EvsDepositRefId(self.repoId, depositorId)
 	deposits, err := self.standingDeposits(ctx, depositorId)
@@ -277,6 +323,9 @@ func (self *EvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVers
 			return visit(deposit, body)
 		})
 		if err != nil && !visited {
+			if self.depositConsumed(ctx, refId, standing, err) {
+				continue
+			}
 			// the deposit did not open: its ingester learns which, and reads on after it (EvsDepositOpenError)
 			return &EvsDepositOpenError{Deposit: deposit, Err: err}
 		}
@@ -285,6 +334,16 @@ func (self *EvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVers
 		}
 	}
 	return nil
+}
+
+// Whether standing did not open with openErr because another reader consumed it since this one listed it: its slot and
+// its body go with the CONSUME, and evs then proves it absent at the ref's head. Anything it does not prove is false.
+func (self *EvsRepo) depositConsumed(ctx context.Context, refId Id, standing *evsDepositStanding, openErr error) bool {
+	if !errors.Is(openErr, ErrEvsSealInvalid) && !errors.Is(openErr, ErrEvsObjectMissing) && !errors.Is(openErr, ErrEvsEntryRefused) {
+		return false
+	}
+	present, err := self.stillStanding(ctx, refId, standing.Version, []*evsDepositStanding{standing})
+	return err == nil && len(present) == 0
 }
 
 // Sends again the CONSUME of refId this device journaled and saw no answer to: the same push id and bytes, which evs
@@ -387,11 +446,33 @@ func (self *EvsRepo) openDeposit(ctx context.Context, refId Id, deposit *EvsDepo
 
 // Commits a CONSUME of args.EntryIds on the deposit ref args.DepositRefId: see the file header's consume row. Each
 // entry is read first, by its id, for the version its removal names; one already gone is left out, and a CONSUME of
-// none commits nothing.
+// none commits nothing. More entries than one read may name go in several, the last alone saying that nothing is left
+// below args.ConsumedThrough, and the newest push's result is answered.
 func (self *EvsRepo) Consume(ctx context.Context, args *EvsConsumeArgs) (*EvsConsumeResult, error) {
 	if args == nil || len(args.EntryIds) == 0 {
 		return nil, fmt.Errorf("%w: a CONSUME of nothing", ErrEvsWriteInvalid)
 	}
+	batchCount := DefaultEvsFormatSettings().ReadMaxPathCount
+	var newest *EvsConsumeResult
+	for start := 0; start < len(args.EntryIds); start += batchCount {
+		batch := *args
+		batch.EntryIds = args.EntryIds[start:min(len(args.EntryIds), start+batchCount)]
+		if start+batchCount < len(args.EntryIds) {
+			batch.ConsumedThrough = 0
+		}
+		result, err := self.consumeBatch(ctx, &batch)
+		if err != nil {
+			return nil, err
+		}
+		if newest == nil || result.PushId != (Id{}) {
+			newest = result
+		}
+	}
+	return newest, nil
+}
+
+// Consume's one push.
+func (self *EvsRepo) consumeBatch(ctx context.Context, args *EvsConsumeArgs) (*EvsConsumeResult, error) {
 	refId := args.DepositRefId
 	if err := self.resumeConsume(ctx, refId); err != nil {
 		return nil, err

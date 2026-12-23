@@ -1,0 +1,79 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// The model rule a read goes by, between a network's statement and the policy this device compiles from it.
+package sidecar
+
+import (
+	"errors"
+	"testing"
+	"time"
+)
+
+// Time that stands still until it is waited on: each wait calls waited, then has passed.
+type testReadRuleClock struct {
+	RealClock
+	now    time.Time
+	waited func()
+}
+
+func (self *testReadRuleClock) Now() time.Time {
+	return self.now
+}
+
+func (self *testReadRuleClock) After(timeout time.Duration) <-chan time.Time {
+	self.now = self.now.Add(timeout)
+	if self.waited != nil {
+		self.waited()
+	}
+	passed := make(chan time.Time, 1)
+	passed <- self.now
+	return passed
+}
+
+// A read between a statement and the policy compiled from it waits for that policy (TEAM-6, whose agent asks how its
+// request stands as the approval lands). One that never comes, and a device without any, are refused.
+func TestMcpModelReadRuleWaitsForTheHeadsPolicy(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	clock := &testReadRuleClock{now: testAttestNow}
+	fixture.core.clock = clock
+	settings := DefaultModelsKeySettings()
+	read := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}
+	rule := func() (ComputeModelRule, error) {
+		return fixture.core.settledMcpReadRule(t.Context(), fixture.core.Identity(), read, settings)
+	}
+	if got, err := rule(); got != "" || err != nil {
+		t.Fatalf("the settled policy: %q, %v", got, err)
+	}
+
+	advance := func(connect string) {
+		entry := fixture.extend(connect)
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+	}
+	advance(`{"services":["alpha"]}`)
+	if _, err := fixture.core.ComputePolicy(); !errors.Is(err, ErrComputePolicyUnread) {
+		t.Fatalf("the fixture's head is not ahead of its policy: %v", err)
+	}
+	waits := 0
+	clock.waited = func() {
+		waits += 1
+		if waits == 2 {
+			fixture.compileACL()
+		}
+	}
+	if got, err := rule(); got != "" || err != nil || waits != 2 {
+		t.Fatalf("while the policy was installed: %q, %v after %d waits", got, err, waits)
+	}
+
+	advance(`{"services":["zeta"]}`)
+	clock.waited = nil
+	began := clock.now
+	if _, err := rule(); !errors.Is(err, ErrHarnessConfigUnavailable) || clock.now.Sub(began) != settings.ReadRuleMovedTimeout {
+		t.Fatalf("a policy that never came: %v after %s", err, clock.now.Sub(began))
+	}
+	clock.waited = func() { t.Fatal("a device without a policy waited for one") }
+	fixture.replica.follower.aclEngine = nil
+	if _, err := rule(); !errors.Is(err, ErrHarnessConfigUnavailable) {
+		t.Fatalf("a device without a policy: %v", err)
+	}
+}

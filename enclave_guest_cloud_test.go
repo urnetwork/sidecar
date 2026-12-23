@@ -14,7 +14,6 @@ import (
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -22,11 +21,13 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/go-tpm/tpm2"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
+	"github.com/urnetwork/sidecar/sidecartest/shieldedvtpm"
 )
 
 // A cloud incarnation: B of gcp made by a maker device, P's seed and public key, and the sidecar it enrolled as.
@@ -639,7 +640,8 @@ type testEnclaveGuestCloudWorld struct {
 	metadata       *testEnclaveCloudMetadata
 	firewallSystem *testEnclaveFirewallSystem
 	quoter         *testEnclaveGuestQuoter
-	vtpm           *testEnclaveGuestVtpm
+	vtpm           *shieldedvtpm.Vtpm
+	google         *testGceVtpm
 	guest          *EnclaveGuestCloud
 	served         chan *EnclaveSettingsServer
 
@@ -655,9 +657,11 @@ func newTestEnclaveGuestCloudWorld(t *testing.T, bootstrap []byte, metadataOf fu
 	t.Helper()
 	genesis := sha256.Sum256([]byte("synthetic genesis"))
 	values, nonce := testEnclaveCloudLaunchValues(t, bootstrap, genesis[:])
+	google := newTestGceVtpm(t, false)
+	vtpm := google.shielded(t)
 	world := &testEnclaveGuestCloudWorld{
 		bootstrap: bootstrap, genesis: genesis[:], nonce: nonce, metadata: metadataOf(values),
-		vtpm:           &testEnclaveGuestVtpm{},
+		vtpm: vtpm, google: google,
 		firewallSystem: &testEnclaveFirewallSystem{}, quoter: &testEnclaveGuestQuoter{}, served: make(chan *EnclaveSettingsServer, 1),
 	}
 	guest, err := NewEnclaveGuestCloud(&EnclaveGuestCloudArgs{
@@ -803,16 +807,27 @@ func TestEnclaveGuestCloudBootsToJoin(t *testing.T) {
 		if asked := world.quoter.asked(); len(asked) != 1 || asked[0] != want || !bytes.HasSuffix(answer.GetEvidence(), want[:]) {
 			t.Errorf("%s: the quote's report data is not ur-enclave-v1's over the metadata's nonce, B and H", cloud)
 		}
-		// A subsequent challenge must never extend a second time.
-		if _, err := world.guest.Evidence(context.Background(), bytes.Repeat([]byte{0x9a}, len(world.nonce))); err != nil {
+		// a later challenge leaves the vTPM alone
+		laterNonce := bytes.Repeat([]byte{0x9a}, len(world.nonce))
+		later, err := world.guest.Evidence(context.Background(), laterNonce)
+		if err != nil {
 			t.Fatal(err)
 		}
 		if cloud == EnclaveProviderGcp {
-			if world.vtpm.commands != 1 || world.vtpm.digest != sha256.Sum256(keysSha256[:]) {
-				t.Fatalf("Google SEV-SNP binding after two quotes: %+v", world.vtpm)
+			if extends := world.vtpm.Extends(); len(extends) != 1 || extends[0] != (shieldedvtpm.Extend{Pcr: 15, Digest: sha256.Sum256(keysSha256[:])}) {
+				t.Fatalf("Google SEV-SNP binding after two quotes: %+v", extends)
 			}
-		} else if world.vtpm.commands != 0 {
-			t.Fatal("AWS touched the Shielded VM PCR")
+			// the console's quote is what the device's own check takes; its certificate names the person's project and VM,
+			// so no later answer, which any member may ask for, holds one
+			world.google.requireQuote(t, answer.GetVtpmQuote(), world.nonce, keysSha256)
+			if later.GetVtpmQuote() != nil {
+				t.Fatal("a later challenge was answered with the vTPM's quote")
+			}
+			if world.vtpm.Loaded() {
+				t.Fatal("the attestation key stays loaded in the vTPM")
+			}
+		} else if world.vtpm.CommandCount() != 0 || answer.GetVtpmQuote() != nil || later.GetVtpmQuote() != nil {
+			t.Fatal("AWS touched the Shielded VM's vTPM")
 		}
 		world.stateLock.Lock()
 		credential, attested := world.credential, world.attested
@@ -922,60 +937,54 @@ func TestEnclaveGuestCloudRefusesOtherLaunch(t *testing.T) {
 	}
 }
 
-// A Shielded VM vTPM transport accepting one specific TPM2_PCR_Extend command and recording the digest it received.
-// The tests inspect it only once Boot has returned or sent the settings server to the test.
-type testEnclaveGuestVtpm struct {
-	commands int
-	digest   [sha256.Size]byte
-	err      error
-}
-
-// Check the wire request independently of the code issuing it. The header names PCR 15, an empty password session
-// and one SHA-256 digest. Success carries no parameters and one continued password session.
-func (self *testEnclaveGuestVtpm) Send(command []byte) ([]byte, error) {
-	self.commands += 1
-	header, err := hex.DecodeString("800200000041000001820000000f0000000940000009000000000000000001000b")
-	if err != nil || len(command) != len(header)+sha256.Size || !bytes.HasPrefix(command, header) {
-		return nil, errors.New("expected one SHA-256 bank extend on PCR 15")
-	}
-	copy(self.digest[:], command[len(header):])
-	if self.err != nil {
-		return nil, self.err
-	}
-	return hex.DecodeString("80020000001300000000000000000000010000")
-}
-
 // Nothing reaches the console or enrollment without the extension on Google SEV-SNP. A command with an unknown
-// outcome may have run, so even a second boot call must leave the command count at one. TDX needs no vTPM.
+// outcome may have run, so even a second boot call must leave the command count at one. The same holds for a vTPM that
+// quotes nothing after the extension. TDX needs no vTPM.
 func TestEnclaveGuestCloudGcpBindingBeforeEnrollment(t *testing.T) {
 	bootstrap := testEnclaveCloudBootstrap(t, EnclaveProviderGcp, testConfigId("binding maker"))
 	newWorld := func() *testEnclaveGuestCloudWorld {
 		return newTestEnclaveGuestCloudWorld(t, bootstrap, testEnclaveCloudGcpMetadata, EnclaveProviderGcp)
 	}
-	for _, missing := range []bool{true, false} {
+	broken := errors.New("the vTPM connection broke")
+	for _, refused := range []struct {
+		name    string
+		command tpm2.TPMCC
+		// the commands sent past which the vTPM answers nothing, and the extensions it took
+		commandCount int
+		extendCount  int
+	}{
+		{name: "no vTPM"},
+		{name: "the extension breaks", command: tpm2.TPMCCPCRExtend, commandCount: 1},
+		{name: "the quote breaks", command: tpm2.TPMCCQuote, extendCount: 1},
+	} {
 		world := newWorld()
-		wantCount := 1
-		if missing {
+		if refused.command == 0 {
 			world.guest.args.GcpVtpm = nil
-			wantCount = 0
-		} else {
-			world.vtpm.err = errors.New("the vTPM connection broke")
 		}
+		world.vtpm.Fail(func(command uint32) error {
+			if command == uint32(refused.command) {
+				return broken
+			}
+			return nil
+		})
 		if err := world.guest.Boot(context.Background()); !errors.Is(err, ErrEnclaveGuestQuote) {
-			t.Fatalf("missing %t: %v", missing, err)
+			t.Fatalf("%s: %v", refused.name, err)
 		}
+		commandCount := world.vtpm.CommandCount()
 		if err := world.guest.Boot(context.Background()); !errors.Is(err, ErrEnclaveBootFailed) {
-			t.Fatalf("second boot: %v", err)
+			t.Fatalf("%s: second boot: %v", refused.name, err)
 		}
-		if len(world.console) != 0 || world.credential != nil || world.vtpm.commands != wantCount {
-			t.Fatalf("missing %t: commands %d, console %d, enrolled %t", missing, world.vtpm.commands, len(world.console), world.credential != nil)
+		if refused.commandCount != 0 && commandCount != refused.commandCount || world.vtpm.CommandCount() != commandCount ||
+			len(world.vtpm.Extends()) != refused.extendCount || len(world.console) != 0 || world.credential != nil {
+			t.Fatalf("%s: commands %d, extensions %d, console %d, enrolled %t", refused.name, world.vtpm.CommandCount(), len(world.vtpm.Extends()),
+				len(world.console), world.credential != nil)
 		}
 	}
 	world := newWorld()
 	world.guest.guest.args.Quoter = &testEnclaveGuestTableQuoter{provider: "tdx_guest"}
 	stop := errors.New("stop at the console")
 	world.guest.args.Console = func(framed []byte) error { return stop }
-	if err := world.guest.Boot(context.Background()); !errors.Is(err, stop) || world.vtpm.commands != 0 {
-		t.Fatalf("Google TDX: %v, commands %d", err, world.vtpm.commands)
+	if err := world.guest.Boot(context.Background()); !errors.Is(err, stop) || world.vtpm.CommandCount() != 0 {
+		t.Fatalf("Google TDX: %v, commands %d", err, world.vtpm.CommandCount())
 	}
 }

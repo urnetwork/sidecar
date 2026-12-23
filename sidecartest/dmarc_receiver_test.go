@@ -164,6 +164,39 @@ func TestDmarcReceiversJudgeMail(t *testing.T) {
 	}
 }
 
+// A signature that leaves Subject out meets the policy of one receiver and not of another, which verifies any that signs
+// From. Neither takes a message changed after it was signed.
+func TestDmarcReceiverVerifiesAnySignedFields(t *testing.T) {
+	world := newTestDmarcWorld(t)
+	signer := *world.signer
+	signer.SignedHeaders = []string{"from", "date", "message-id"}
+	signed, err := signer.Sign(testDmarcMessage("b1@b1.label.zone.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := *world.newReceiver.settings
+	settings.AnySignedFields = true
+	for _, c := range []struct {
+		receiver *DmarcReceiver
+		message  []byte
+		result   string
+	}{
+		{receiver: world.newReceiver, message: signed, result: "policy"},
+		{receiver: NewDmarcReceiver(&settings), message: signed, result: "pass"},
+		{receiver: NewDmarcReceiver(&settings), message: append(slices.Clone(signed), "added\r\n"...), result: "fail"},
+	} {
+		verdict, err := c.receiver.Judge(t.Context(), &DmarcMail{
+			Source: netip.MustParseAddr("203.0.113.9"), Helo: "relay.example", MailFrom: "b1@b1.label.zone.example", Message: c.message,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(verdict.DkimResults) != 1 || verdict.DkimResults[0].Result != c.result || verdict.Pass != (c.result == "pass") {
+			t.Errorf("wanted %s, and the receiver gave %+v", c.result, verdict)
+		}
+	}
+}
+
 // A message an MX took is judged by where its connection came from and the name its EHLO gave.
 func TestDmarcReceiversJudgeDelivered(t *testing.T) {
 	world := newTestDmarcWorld(t)

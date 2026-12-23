@@ -324,8 +324,12 @@ func (self *urDoctor) identity(ctx context.Context) []urDoctorFinding {
 	if err := self.query(ctx, urMethodStatus, status); err != nil {
 		return []urDoctorFinding{urDoctorFailure("Sign-in unknown. Check ur status after the daemon starts.")}
 	}
-	problems := self.identities(status)
-	return append(problems, self.data(ctx, status)...)
+	problems, data := self.identities(status), self.data(ctx, status)
+	if len(problems) == 0 && 0 < len(data) {
+		// data that waits says nothing against the sign-in, whose own line stays
+		problems = append(problems, urDoctorFinding{message: "Sign-in and keys"})
+	}
+	return append(problems, data...)
 }
 
 // Data waiting for a command of its own (§38.16): named with that command as a note, since the setup isn't wrong and
@@ -342,12 +346,14 @@ func (self *urDoctor) data(ctx context.Context, status *urStatusReply) []urDocto
 			problems = append(problems, urDoctorNote(fmt.Sprintf("%s in repo %s. Data, not doctor's: %s", words, repo.RepoId, self.command("evs repair "+repo.RepoId.String()))))
 		}
 	}
+	holds := map[sidecar.Id]bool{}
 	for _, network := range status.Networks {
 		storage := &sidecar.DaemonStorageReply{}
 		params := &sidecar.DaemonStorageStatusParams{Network: network.NetworkId.String()}
 		if self.ask(ctx, sidecar.DaemonMethodStorageStatus, params, storage) != nil || storage.Storage == nil {
 			continue
 		}
+		holds[network.NetworkId] = storage.Storage.HolderThis
 		if state := storage.Storage; state.Migrations > 0 || state.MigrationBytes > 0 {
 			problems = append(problems, urDoctorNote(fmt.Sprintf("A store of network %s must move. Data, not doctor's: %s", network.NetworkId, self.command("storage migrate --network="+network.NetworkId.String()))))
 		}
@@ -357,7 +363,12 @@ func (self *urDoctor) data(ctx context.Context, status *urStatusReply) []urDocto
 		for _, network := range coverage.Networks {
 			for _, line := range network.Lines {
 				if strings.Contains(line, "no indexer") {
-					problems = append(problems, urDoctorNote(fmt.Sprintf("No indexer mirrors all of network %s. Data, not doctor's: %s", network.NetworkId, self.command("indexer add --network="+network.NetworkId.String()))))
+					command := self.command("indexer add --network=" + network.NetworkId.String())
+					if holds[network.NetworkId] {
+						// the computer whose store it is keeps no mirror of it (EvsMirrorStatusLines), so the command helps on another
+						command += " on another computer"
+					}
+					problems = append(problems, urDoctorNote(fmt.Sprintf("No indexer mirrors all of network %s. Data, not doctor's: %s", network.NetworkId, command)))
 					break
 				}
 			}

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The device's side of a holder's hints (§9.9's kind 2, §6.8's Local stores; D-PROTO-24, D-SOCK-17): a Community
 // device keeps one hints stream open to its holder, and feeds what it reads into that holder's lane of its push feed

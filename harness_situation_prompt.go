@@ -124,7 +124,7 @@ func harnessSituationRoom(settings *HarnessSettings, entry *InferCatalogEntry) i
 // goes on without it.
 func (self *harnessAgent) deliverSituationNote(ctx context.Context, person *HarnessPiMessage, untrusted bool, sender string, newMessages *[]*HarnessPiMessage) {
 	settings := self.harness.settings.Situation
-	if limits := settings.limits(); ctx.Err() != nil || person == nil || self.profile != HarnessProfileLocal ||
+	if limits := settings.limits(); ctx.Err() != nil || person == nil || self.profile != HarnessProfileLocal && self.template == nil ||
 		limits.TokenCount <= 0 || limits.ByteCount <= 0 {
 		return
 	}

@@ -11,9 +11,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A synthetic local status source. It never contacts a provider.
@@ -58,7 +60,7 @@ func TestEnclaveSummaryVerifiedStatusAndPublicFields(t *testing.T) {
 		}
 		return "The operator can read the room.", nil
 	}
-	cards, err := store.summaries(t.Context(), "", "en", source, line)
+	cards, err := store.summaries(t.Context(), "", "en", source, line, nil)
 	if err != nil || len(cards) != 1 {
 		t.Fatal(cards, err)
 	}
@@ -79,24 +81,93 @@ func TestEnclaveSummaryVerifiedStatusAndPublicFields(t *testing.T) {
 	}
 	view.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
 	source.observed.StopCause = "balance"
-	cards, err = store.summaries(t.Context(), file.Name, "en", source, line)
+	cards, err = store.summaries(t.Context(), file.Name, "en", source, line, nil)
 	if err != nil || len(cards) != 1 || cards[0].State != "stopped" || cards[0].StopCause != "balance" ||
 		cards[0].Unreachable || cards[0].Address != "" || cards[0].PrivateName != "" {
 		t.Fatal("stopped card", cards, err)
 	}
 	view.Incarnation++
-	if cards, err := store.summaries(t.Context(), file.Name, "en", source, line); !errors.Is(err, ErrEnclaveSettingsConflict) || cards != nil {
+	if cards, err := store.summaries(t.Context(), file.Name, "en", source, line, nil); !errors.Is(err, ErrEnclaveSettingsConflict) || cards != nil {
 		t.Fatal("mixed incarnations", err)
 	}
 	view.Incarnation--
 	view.BootstrapSha256[0] ^= 1
-	if cards, err := store.summaries(t.Context(), file.Name, "en", source, line); !errors.Is(err, ErrEnclaveSettingsConflict) || cards != nil {
+	if cards, err := store.summaries(t.Context(), file.Name, "en", source, line, nil); !errors.Is(err, ErrEnclaveSettingsConflict) || cards != nil {
 		t.Fatal("mixed bootstraps", err)
 	}
 	source.observed = nil
-	cards, err = store.summaries(t.Context(), file.Name, "en", source, line)
+	cards, err = store.summaries(t.Context(), file.Name, "en", source, line, nil)
 	if err != nil || len(cards) != 1 || cards[0].State != "unavailable" || cards[0].HourNanoUsd != 0 || cards[0].Disclosure == "" {
 		t.Fatal("invented provider status", cards, err)
+	}
+}
+
+// A card says the egress in force, not the settings' word for it: an enclave whose sponsor chose none reaches out under
+// the network's exits, one made with auto does not under the network's none, and the indexer, which no settings open, has
+// none until a row names it an exit (§11.8). A device that reads no rules, and an enclave that runs nowhere, have the
+// settings' own.
+func TestEnclaveSummaryEgressIsTheOneInForce(t *testing.T) {
+	exits, none := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	for _, c := range []struct {
+		name  string
+		role  string
+		saved string
+		step  int
+		rows  bridge.BridgeEgressMode
+		blind bool
+		want  string
+	}{
+		{name: "none under the network's exits", role: "agents", saved: "none", step: EnclaveStepRunning, rows: exits, want: "exits"},
+		{name: "auto under the network's none", role: "agents", saved: "auto", step: EnclaveStepRunning, rows: none, want: "none"},
+		{name: "direct under the network's none", role: "agents", saved: "direct", step: EnclaveStepRunning, rows: none, want: "none"},
+		{name: "auto with no rule", role: "agents", saved: "auto", step: EnclaveStepRunning, want: "auto"},
+		{name: "the indexer with no rule", role: "indexer", saved: "auto", step: EnclaveStepRunning, want: "none"},
+		{name: "the indexer under the network's exits", role: "indexer", saved: "auto", step: EnclaveStepRunning, rows: exits, want: "exits"},
+		{name: "a device that reads no rules", role: "agents", saved: "none", step: EnclaveStepRunning, rows: exits, blind: true, want: "none"},
+		{name: "one not running yet", role: "agents", saved: "none", step: EnclaveStepAdmitted, rows: exits, want: "none"},
+	} {
+		world := newTestEnclaveStoreWorld()
+		store, directory := testEnclaveDirectoryStore(t, world, world.phone)
+		file, _, _ := testEnclaveSettingsFile(t, c.step)
+		fixture := newAclTestFixture()
+		owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+		tags := []Id{EnclaveTagAtom(), EnclaveIdTagAtom(file.EnclaveId)}
+		for _, atom := range tags {
+			fixture.rows.Atoms = append(fixture.rows.Atoms, &protocol.AclAtom{Atom: atom.Bytes(), TagOwnerMemberIds: [][]byte{owner.Bytes()}})
+		}
+		room := fixture.agent(owner, tags...)
+		if c.rows != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_UNSPECIFIED {
+			rows, err := bridgeRowsWithEgress(nil, EnclaveTagAtom(), c.rows)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fixture.rows.Bridge = rows
+		}
+		acl := fixture.state(t)
+		if c.blind {
+			acl = nil
+		}
+		file.Role, file.Egress, file.Incarnations[0].SidecarId = c.role, c.saved, &room
+		if c.saved == "direct" {
+			file.EgressOffEffectKey = strings.Repeat("5e", 32)
+		}
+		_, args := testEnclaveBootstrap(t)
+		args.Role, _ = enclaveSettingsRole(c.role)
+		bootstrap, err := NewEnclaveBootstrap(args, DefaultEnclaveFormatSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		file.Incarnations[0].Bootstrap = bootstrap
+		data, err := MarshalEnclaveSettingsFile(file, world.settings)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		directory.save(t, world.phone, file.EnclaveId, file.Name)
+		directory.put(EnclaveSettingsPath(file.EnclaveId), world.phone, data)
+		cards, err := store.summaries(t.Context(), "", "en", nil, nil, acl)
+		if err != nil || len(cards) != 1 || cards[0].Egress != c.want {
+			t.Errorf("%s: %+v, %v", c.name, cards, err)
+		}
 	}
 }
 

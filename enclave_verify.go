@@ -38,7 +38,8 @@
 //
 // Held until a provider needs one (QD-1634), each refused by name: launch data (MRCONFIGID, HOST_DATA = SHA-256(B)), the
 // replayed register and its event log, an SVSM vTPM's quote and credential activation (go-tpm), and setup over SSH's
-// secret s; GPU evidence waits for M15. Google Cloud's Shielded vTPM is cloud-attest's (QD-1667).
+// secret s; GPU evidence waits for M15. Google Cloud's Shielded vTPM (QD-1667) passes only where the caller holds the
+// evidence to the signed release (EnclaveVerifyArgs.cloud), and an answer with its quote is otherwise refused.
 //
 // Safe for concurrent use: stateLock guards the spent nonces alone, and no lock is held across a call out.
 
@@ -198,6 +199,10 @@ type EnclaveVerifyArgs struct {
 	Nonce []byte
 	// Step 5's answer, as the broker relayed it (EnclaveClient.Evidence) or an EVIDENCE result carries it.
 	Answer *protocol.EnclaveEvidenceAnswer
+	// The person's own cloud alone: what holds this incarnation's CPU evidence to the signed release beside the policy,
+	// the vTPM's quote in Answer with it (cloud_enclave_release.go). Nil checks the policy alone, and then an answer
+	// with a vTPM quote is refused, since nothing would check the quote.
+	cloud attestCloudVerifier
 }
 
 // What step 6 passed (the file header). Read-only once returned.
@@ -312,6 +317,8 @@ func (self *EnclaveVerifier) verify(ctx context.Context, args *EnclaveVerifyArgs
 		return refuse(EnclaveVerifyCheckForm, fmt.Errorf("%w: an event log, which EPC-1's third form replays", ErrEnclaveFormHeld))
 	case answer.GetSetupStatement() != nil:
 		return refuse(EnclaveVerifyCheckForm, fmt.Errorf("%w: a setup statement, which setup over SSH signs", ErrEnclaveFormHeld))
+	case answer.GetVtpmQuote() != nil && (args.cloud == nil || providerId != EnclaveProviderGcp):
+		return refuse(EnclaveVerifyCheckForm, fmt.Errorf("%w: a vTPM's quote, which only a Google Cloud VM's evidence held to the signed release carries", ErrEnclaveFormHeld))
 	}
 	keysSha256, err := EnclavePublicKeysSha256(answer.GetKeys())
 	if err != nil {
@@ -358,6 +365,7 @@ func (self *EnclaveVerifier) verify(ctx context.Context, args *EnclaveVerifyArgs
 			Quote:            answer.GetEvidence(),
 			CertificateTable: answer.GetCertificateTable(),
 			InstanceId:       instanceId,
+			cloud:            args.cloud,
 		}, AttestSchemeEnclave, expected)
 		if attestErr == nil || !slices.Equal(AttestChecksOf(attestErr), []string{AttestTeeCheckFormat}) {
 			break

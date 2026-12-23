@@ -106,6 +106,9 @@ type InferModelsEntry struct {
 	License          string          `json:"license,omitempty"`
 	// Token counts from the signed Harness bench, per task type and strength (§50.5).
 	BenchCache []InferBenchCache `json:"bench_cache,omitempty"`
+	// The Harness probe's newest result there, from the signed policy alone (§31.4). A model that failed it stays usable to
+	// a call that is no Harness run's, so the failure is no reason in Unavailable.
+	Probe *HarnessProbe `json:"probe,omitempty"`
 	// Why this device may not use it; empty when it may (§6.3).
 	Unavailable string `json:"unavailable,omitempty"`
 	// Its provider's disclosure (§2.8), and that disclosure's one line from the newest verified policy, empty where the
@@ -243,6 +246,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 			listed.Signed = entry.matchesPolicyModel()
 			if listed.Signed {
 				listed.BenchCache = slices.Clone(entry.BenchCache)
+				listed.Probe = entry.Probe.clone()
 				listed.SellerEligible = inferTeeMultipleSellers(entry, policy)
 			}
 		}
@@ -378,6 +382,9 @@ func (self *Sidecar) inferModels(ctx context.Context, filter *InferModelsFilter,
 		listing.deviceModel, _ = catalog.localDefault(true)
 		table.vouchPlans(listing)
 		listing.planOffers = self.planOffers(ctx, table)
+		if filter.TaskEstimate == nil {
+			listing.placeTask(table, PickerTask(filter.Task))
+		}
 		listing.Picker, err = BuildInferPicker(listing, table, PickerTask(filter.Task), filter.All, settings.Picks[filter.Task])
 		if err != nil {
 			return nil, err

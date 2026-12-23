@@ -382,12 +382,13 @@ func (self *programImportOwner) ListImports(ctx context.Context) ([]*ProgramImpo
 	if err != nil {
 		return nil, err
 	}
+	// another program of the person's may have changed, or an import been published
 	if len(latest.Versions) != len(view.Versions) {
-		return nil, ErrProgramImportChanged
+		return nil, importMoved("the person's imports", nil)
 	}
 	for i, v := range latest.Versions {
 		if v == nil || v.EntryId != view.Versions[i].EntryId {
-			return nil, ErrProgramImportChanged
+			return nil, importMoved("the person's imports", nil)
 		}
 	}
 	return entries, nil

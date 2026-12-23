@@ -66,6 +66,9 @@ type EvsStreamFile struct {
 type EvsStreamPushArgs struct {
 	// The stream's ref name bytes, this sidecar's own.
 	RefName []byte
+	// The push that makes the ref seals its name into the head, for readers that cannot derive it, as a merge stream's
+	// (record_evs_merge.go).
+	SealRefName bool
 	// Drawn by the caller per statement: a rebuilt push takes another.
 	PushId Id
 	// The caller's slot object's id, drawn as PushId is; zero with nil SlotKeys for a push that brings no slot.
@@ -126,7 +129,11 @@ func (self *EvsRepo) BuildStreamPush(ctx context.Context, args *EvsStreamPushArg
 	case args.PushId == (Id{}) || (args.SlotId == (Id{})) != (args.SlotKeys == nil):
 		return nil, fmt.Errorf("%w: a stream push of no push id, or of a slot id or slot keys alone", ErrEvsWriteInvalid)
 	}
-	sidecarId := self.client.args.Identity().SidecarId
+	identity := self.client.args.Identity()
+	if identity == nil {
+		return nil, fmt.Errorf("evs write: %w: %w", ErrEvsNoConfig, ErrSidecarNoIdentity)
+	}
+	sidecarId := identity.SidecarId
 	writes := make([]*EvsPathWrite, 0, len(args.Files))
 	// each file's content in a blob of the push's one budget, held to its size (the file header's files row)
 	budget := self.client.newBlobBudget()
@@ -178,6 +185,9 @@ func (self *EvsRepo) BuildStreamPush(ctx context.Context, args *EvsStreamPushArg
 	}
 	// its diffs' blobs, which nothing reads once it is sealed
 	defer plan.closeContents()
+	if args.SealRefName {
+		plan.sealedRefName = args.RefName
+	}
 	if !plan.slotKeyed {
 		return nil, fmt.Errorf("%w: a stream outside a record-class repo", ErrEvsWriteInvalid)
 	}

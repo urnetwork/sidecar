@@ -32,6 +32,8 @@ type urHarnessConsolePrivacy struct {
 	submit      func(context.Context, *sidecar.HumanInputRequest, [][]byte, []string) error
 	decline     func(sidecar.Id)
 	otherDevice string
+	// What the person reads once submit took the answer, "Submitted." where it is empty.
+	submitted string
 }
 
 // Each page of a disclosure has its own acknowledgment. A frame held
@@ -111,11 +113,8 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		if request.Tainted {
 			warning = "This run read outside content. Check where this goes.\n"
 		}
-		agent := request.AgentId.String()
-		if request.AgentName != "" {
-			agent = fmt.Sprintf("%q (%s)", request.AgentName, agent)
-		}
-		title = fmt.Sprintf("%sYour agent %s asks for %q (%s)\nTask %q\nCall %q\nDestination %q %s", warning, agent, field.Label, field.Kind, request.Task, request.Call, dest.Origin, dest.Warning)
+		title = fmt.Sprintf("%s%s asks for %q (%s)\n%s\nCall %q\nDestination %q %s", warning, urHarnessHumanAsker(request), field.Label, field.Kind,
+			urHarnessHumanTask(request), request.Call, dest.Origin, dest.Warning)
 		if dest.ConnectionId != (sidecar.Id{}) {
 			title += fmt.Sprintf("\nConnection %s", dest.ConnectionId)
 		}
@@ -141,7 +140,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 	}
 	if edit.preview != nil {
 		preview := edit.preview
-		title = fmt.Sprintf("Found in %d local record(s) across %d run(s). %d earlier export(s) may contain it.", preview.PlaceCount, preview.RunCount, len(preview.Exports))
+		title = preview.Found()
 		if !preview.PlacesCounted {
 			title += " Some earlier history could not be checked."
 		}
@@ -154,7 +153,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		for _, caveat := range preview.Caveats {
 			title += "\n" + urRedactionCaveat(caveat)
 		}
-		title += "\nRedact future matches on this device? Earlier history will remain."
+		title += "\nRedact all, and wherever it is met from now on?"
 	}
 	next := sidecar.HarnessSanitize(title)
 	if next != self.frame.privateText {
@@ -209,7 +208,10 @@ func (self *urHarnessConsoleInputView) privateKey(event *urHarnessConsoleInputEv
 		if field.Saved || field.Kind == "code" {
 			break
 		}
-		choices := []string{"", sidecar.HumanInputUseRun}
+		choices := []string{""}
+		if edit.request.CanUseForRun(field) {
+			choices = append(choices, sidecar.HumanInputUseRun)
+		}
 		if edit.request.CanSave(field) {
 			choices = append(choices, sidecar.HumanInputSave)
 		}
@@ -290,10 +292,14 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 		current, currentErr := owner.human.Approval(edit.uses)
 		shown, shownErr := request.Approval(edit.uses)
 		if currentErr != nil || shownErr != nil || !bytes.Equal(current, shown) || owner.submit == nil || owner.submit(owner.ctx, request, edit.values, slices.Clone(edit.uses)) != nil {
-			self.endPrivate("Presence was not verified. Open Needs you to try again.")
+			self.endPrivate(urHarnessHumanUnverified)
 			return
 		}
-		self.endPrivate("Submitted.")
+		submitted := owner.submitted
+		if submitted == "" {
+			submitted = urHarnessHumanSubmitted
+		}
+		self.endPrivate(submitted)
 		return
 	}
 	if owner.cli == nil {
@@ -328,7 +334,11 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 	self.history = nil
 	self.search = urHarnessConsoleSearchResults{}
 	self.query = ""
-	self.endPrivate("Redacted on this device. " + urRedactionOutsideConsole)
+	hint := "Redacted on this device. " + urRedactionOutsideConsole
+	if decided.Stores != nil {
+		hint += " Connected harnesses' own files may hold it too: " + urRedactionStoresCommand(decided.EntryIds) + " in a terminal names each and asks."
+	}
+	self.endPrivate(hint)
 }
 
 // Replace the retained bytes too, so resizing or paging up cannot reveal

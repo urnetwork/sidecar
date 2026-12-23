@@ -261,9 +261,18 @@ func (self *testEnrollment) commitReplacement(t *testing.T, sidecar *Sidecar) {
 
 // A client token of networkId's clientId, issued now for 7 days, with its own jti.
 func testClientTokenOf(networkId Id, clientId Id) string {
+	return testMemberTokenOf(networkId, clientId, nil)
+}
+
+// testClientTokenOf's token, a Team member's when memberId is given.
+func testMemberTokenOf(networkId Id, clientId Id, memberId *Id) string {
 	now := time.Now()
-	return testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q}`,
-		NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), networkId, clientId, NewId()))
+	member := ""
+	if memberId != nil {
+		member = fmt.Sprintf(`,"member_id":%q`, *memberId)
+	}
+	return testClientJwt(fmt.Sprintf(`{"jti":%q,"iat":%d,"exp":%d,"network_id":%q,"client_id":%q,"device_id":%q%s}`,
+		NewId().String(), now.Unix(), now.Add(7*24*time.Hour).Unix(), networkId, clientId, NewId(), member))
 }
 
 // Settings for a test Sidecar on platform.

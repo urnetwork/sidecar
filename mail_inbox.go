@@ -110,18 +110,6 @@ func ParseMailFolder(word string, label string) (MailFolder, error) {
 	return folder, nil
 }
 
-// A message as a list names it.
-type MailMessageRef struct {
-	// Its IndexEntry's month, a group message's own for a group message.
-	Month MailYearMonth
-	Id    Id
-}
-
-// <yyyymm>/<message id>, the id mail_list and the apps name a message by.
-func (self MailMessageRef) String() string {
-	return self.Month.String() + "/" + self.Id.String()
-}
-
 // The message an id names, <yyyymm>/<message id>; ErrMailClientInvalid for anything else.
 func ParseMailMessageRef(text string) (MailMessageRef, error) {
 	monthText, idText, ok := strings.Cut(text, "/")
@@ -205,7 +193,10 @@ type MailInboxMessage struct {
 	Archived bool `json:"archived"`
 	// The labels set: sent, spam, not-spam, archive and the person's own, sorted.
 	Labels []string `json:"labels"`
-	Spam   bool     `json:"spam"`
+	// The person's report of it as spam was sent, to URnetwork's spam controls or its sender's provider (B20,
+	// mail_spam_report.go).
+	Reported bool `json:"reported,omitempty"`
+	Spam     bool `json:"spam"`
 	// Why it is spam (MailInboxSpamReason...), "" for a message that is not.
 	SpamReason string `json:"spam_reason,omitempty"`
 	// spam_score, parts per thousand: how sure the filter was.
@@ -218,6 +209,12 @@ type MailInboxMessage struct {
 	TlsLabel string `json:"tls_label"`
 	// A sign-in code ingest found in it, "" for none.
 	Code string `json:"code,omitempty"`
+	// A sent copy's send, which SendResult takes: what became of it at each recipient domain (B12). nil for received
+	// mail, and for a copy that names no internet send (mail_send_list.go).
+	SendId *Id `json:"send_id,omitempty"`
+	// It waits in a mailbox a plan's end made read-only, to be filed once the network pays or the mail moves
+	// (mail_grace_list.go): read as any other, and no flag of it can be set yet.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // One page as ListSelected answers it.
@@ -422,12 +419,19 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		Flagged:         flags.Flagged,
 		Trash:           flags.Trash,
 		Archived:        flags.HasLabel(MailLabelArchive),
-		Labels:          append([]string{}, flags.Labels...),
+		Labels:          mailInboxLabels(flags),
+		Reported:        flags.HasLabel(MailLabelReported) || flags.HasLabel(MailLabelReportedProvider),
 		Spam:            viewEntry.Spam,
 		SpamScore:       entry.GetSpamScore(),
 		Trust:           string(MailTrustMember),
 		TlsLabel:        mailLabelName(entry.GetTlsLabel()),
 		Code:            entry.GetOneTimeCode(),
+		Waiting:         viewEntry.Waiting,
+	}
+	if flags.HasLabel(MailLabelSent) {
+		if sendId, ok := mailOutboxSendIdOfMessageId(entry.GetMessageId()); ok {
+			message.SendId = &sendId
+		}
 	}
 	if label, reverseAlias := mailInboxBurnerOf(root, entry.GetAddress()); label != "" {
 		message.BurnerLabel = label
@@ -458,6 +462,17 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		}
 	}
 	return message
+}
+
+// The labels a message's reader is shown: every one set but the reports' own, which Reported says.
+func mailInboxLabels(flags *MailFlags) []string {
+	labels := []string{}
+	for _, label := range flags.Labels {
+		if label != MailLabelReported && label != MailLabelReportedProvider {
+			labels = append(labels, label)
+		}
+	}
+	return labels
 }
 
 // One page of a folder of the messages selection takes (the file header's select row): args' folder, label, cursor
@@ -550,9 +565,10 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		return label != "" && labels[label]
 	}
 	page := &MailInboxPage{Messages: []*MailInboxMessage{}}
+	pages := self.listPages(ctx, view)
 	scanned := 0
 	for {
-		listed, err := view.List(ctx, scan)
+		listed, err := pages.List(ctx, scan)
 		if err != nil {
 			return nil, err
 		}
@@ -594,7 +610,7 @@ func (self *MailClient) ReadMessage(ctx context.Context, ref MailMessageRef) (*M
 		return nil, err
 	}
 	root := self.inboxRoot()
-	message := mailInboxMessageOf(&MailViewEntry{RepoId: read.RepoId, Entry: read.Entry, Flags: read.Flags, Spam: read.Spam}, root, self.inboxAddressKinds(ctx))
+	message := mailInboxMessageOf(&MailViewEntry{RepoId: read.RepoId, Entry: read.Entry, Flags: read.Flags, Spam: read.Spam, Waiting: read.Waiting}, root, self.inboxAddressKinds(ctx))
 	result := &MailInboxRead{
 		MailInboxMessage: *message,
 		Headers:          []*MailInboxHeader{},

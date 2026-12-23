@@ -97,32 +97,43 @@ func (self *recordPinHost) build(ctx context.Context, local Id, source mergeOrde
 	return candidate, nil
 }
 
-// Binary search the stream section through a single scoped page reader.
+// The version of a stream's row, zero where it has none.
 func (self *recordPinHost) version(index *recordPinIndex, stream Id) (uint64, error) {
+	row, err := self.search(index, 0, index.streams, stream)
+	return row.Seq, err
+}
+
+// The head of a writer's row, zero where it has none.
+func (self *recordPinHost) head(index *recordPinIndex, writer Id) (RecordChainHead, error) {
+	row, err := self.search(index, index.streams, index.rows.Size()/int64(binary.Size(recordPinRow{})), writer)
+	return RecordChainHead{Seq: row.Seq, Leaf: row.Leaf}, err
+}
+
+// Binary search one section, the rows from low up to high, through a single scoped page reader.
+func (self *recordPinHost) search(index *recordPinIndex, low, high int64, id Id) (recordPinRow, error) {
 	if err := self.enter(); err != nil {
-		return 0, err
+		return recordPinRow{}, err
 	}
 	defer self.leave()
 	in := index.rows.Reader()
 	defer in.Close()
 	width := int64(binary.Size(recordPinRow{}))
-	low, high := int64(0), index.streams
 	for low < high {
 		mid := low + (high-low)/2
 		var row recordPinRow
 		if err := binary.Read(io.NewSectionReader(in, mid*width, width), binary.BigEndian, &row); err != nil {
-			return 0, err
+			return recordPinRow{}, err
 		}
-		switch row.Id.Cmp(stream) {
+		switch row.Id.Cmp(id) {
 		case -1:
 			low = mid + 1
 		case 0:
-			return row.Seq, nil
+			return row, nil
 		default:
 			high = mid
 		}
 	}
-	return 0, nil
+	return recordPinRow{}, nil
 }
 
 // Visit all stream rows then writer rows in order.

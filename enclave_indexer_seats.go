@@ -10,6 +10,8 @@ import (
 	"context"
 	"errors"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -60,12 +62,24 @@ func (self *Sidecar) enclaveIndexerSeats() *EnclaveIndexerSeats {
 			return current.Auth().GetVersion(), nil
 		},
 		Share: func(ctx context.Context, share *protocol.EvsShare) error {
-			return self.runOneStatement(ctx, SidecarActConfirmed, nil, bridge.SignedType_SIGNED_EVS_SHARE, share)
+			return self.runSeatStatement(ctx, bridge.SignedType_SIGNED_EVS_SHARE, share)
 		},
 		Revoke: func(ctx context.Context, revoke *protocol.RepoRevoke) error {
-			return self.runOneStatement(ctx, SidecarActConfirmed, nil, bridge.SignedType_SIGNED_REPO_REVOKE, revoke)
+			return self.runSeatStatement(ctx, bridge.SignedType_SIGNED_REPO_REVOKE, revoke)
 		},
 	}
+}
+
+// Signs a seat's statement and waits for this device's own log to hold it.
+// api answers first, and the grant reads the mailbox's readers right after.
+// A log that stays behind leaves the grant or the withdrawal pending.
+func (self *Sidecar) runSeatStatement(ctx context.Context, signedType bridge.SignedType, statement proto.Message) error {
+	pins, err := self.runOneStatementPins(ctx, SidecarActConfirmed, nil, signedType, statement)
+	if err != nil {
+		return err
+	}
+	self.followAct(ctx, pins)
+	return nil
 }
 
 // A verified mailbox belonging to the current signing device's member.

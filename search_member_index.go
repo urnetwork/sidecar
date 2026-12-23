@@ -26,6 +26,9 @@ type memberIndexSource struct {
 
 // A changed head is re-listed through EVS's verifying reader. A matching pin needs neither a listing nor content.
 func (self *memberIndexSource) Replay(ctx context.Context, pin SearchSyncPin) (*searchSyncReplay, error) {
+	if err := self.member.syncMail(ctx, self.store.repo.repoId); err != nil {
+		return nil, err
+	}
 	if !self.readable() {
 		return nil, ErrAclShareReadRefused
 	}
@@ -82,7 +85,8 @@ func (self *memberIndexSource) readable() bool {
 	if row == nil || len(row.GetPrefixRules()) != 0 || row.Kind != self.kind || indexRepoExcluded(row.Kind) {
 		return false
 	}
-	if (AclRepoIsInbox(row) || row.Kind == protocol.RepoKind_REPO_KIND_MAILBOX) && self.member.heldMail(id) == nil {
+	// the member's mail names it; a message that lands during the round ends no more than the table's age does
+	if searchRepoHoldsMail(state, id) && self.member.servedMail(id) == nil {
 		return false
 	}
 	rights := acl.EvsAccess(AclSidecarSubject(self.member.record.writer.sidecarId), id, AclTokenAudienceEvs, self.member.host.running.clock.Now()).Rights

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -96,6 +96,9 @@ type ConfigSequencerHooks struct {
 	Limiter        ConfigSequencerLimiter
 	Intent         func(context.Context, Id)
 	Landed         func(context.Context, Id, *bridge.AuthPin, *ConfigState, []byte)
+	// Runs in Landed's place for a run of another store's log written whole, once it is committed: its tip, the state
+	// there and the tip's entry.
+	Took func(context.Context, Id, *bridge.AuthPin, *ConfigState, []byte)
 	// Runs for both a new entry and a retry. A failure leaves the durable entry
 	// standing, so the next identical request can publish its answer again.
 	Answered func(context.Context, Id, *bridge.AuthPin, *ConfigState, bool) error
@@ -803,6 +806,9 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 	}
 	if err := self.checkpointRead(ctx, network); err != nil {
 		return nil, configSequencerUnavailable(nil, err)
+	}
+	if err := network.checkpoint.movedRefusal(); err != nil {
+		return nil, err
 	}
 	if network.checkpoint.restoring() {
 		return nil, configSequencerRestoreRequired()

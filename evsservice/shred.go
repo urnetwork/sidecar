@@ -26,7 +26,7 @@
 //	moved    a migration's frees (§11.12's Migration): repo/ moved under the migration the job names in its deletion's
 //	         place runs phases 1 to 6 as shredding does, a hold stopping them alike, and never phase 7: moved stays
 //	         the store's tombstone, and the final pass ends EvsShredFreed. The keys live on in the destination's slots
-//	         (move.go queues the job at the completion)
+//	         (move.go queues the job at the completion where evs has a queue, and the reconciler everywhere)
 //
 // Every step is idempotent: a delete of a key already gone is no error, and a rerun after a crash at any step does
 // the steps again. The 20 s and 10 min waits are fixed by §11.8's windows and §19.6's request deadline, so they are
@@ -456,11 +456,17 @@ func (self *evsShredRun) holdsAtDelete(ctx context.Context) error {
 	return nil
 }
 
+// Step 5's families under a repo's prefix, on its metadata cluster and on the segment cluster.
+var (
+	evsShredMetadataFamilies = []string{indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, migrationPathMapPrefix, pidxKeyPrefix, spidxKeyPrefix, parcelKeyPrefix, reseedKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix}
+	evsShredSegmentFamilies  = []string{segmentKeyPrefix, packKeyPrefix, dropscanKeyPrefix}
+)
+
 // Step 5's families: the repo's metadata objects but repo/ and its keys' families, its Redis families, and its
 // segment cluster objects.
 func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 	repoKey := sidecar.EvsKeyId(self.repoId) + "/"
-	for _, prefix := range []string{indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, migrationPathMapPrefix, pidxKeyPrefix, spidxKeyPrefix, parcelKeyPrefix, reseedKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix} {
+	for _, prefix := range evsShredMetadataFamilies {
 		if err := self.deletePrefix(ctx, self.cluster, prefix+repoKey); err != nil {
 			return err
 		}
@@ -487,7 +493,7 @@ func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, prefix := range []string{segmentKeyPrefix, packKeyPrefix, dropscanKeyPrefix} {
+	for _, prefix := range evsShredSegmentFamilies {
 		if err := self.deletePrefix(ctx, segmentCluster, prefix+repoKey); err != nil {
 			return err
 		}

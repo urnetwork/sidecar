@@ -18,7 +18,9 @@ func TestScrubReservedWire(t *testing.T) {
 	}{
 		{body: &RedactionBody{}, fields: "value_hmac replaces epoch rule class length fingerprint first_seen_ms first_seen_run_id first_seen_place service state decided_by decided_how decided_ms postings", kinds: "bytes message uint64 string string uint32 bytes int64 bytes string string uint32 string string int64 message"},
 		{body: &RedactionPosting{}, fields: "entry_id field", kinds: "bytes string"},
-		{body: &RedactedBody{}, fields: "original original_kind body erasure_id", kinds: "message uint32 bytes bytes"},
+		{body: &RedactedBody{}, fields: "original original_kind body erasure_id first reasoning_dropped", kinds: "message uint32 bytes bytes message bool"},
+		{body: &RedactionConfirmBody{}, fields: "decision_ids erasure_ids sweeps", kinds: "bytes bytes message"},
+		{body: &RedactionSweep{}, fields: "decision_id confirm_ids erasure_ids place_count reasoning_count read_ms", kinds: "bytes bytes bytes uint32 uint32 int64"},
 	} {
 		fields := row.body.ProtoReflect().Descriptor().Fields()
 		names := strings.Fields(row.fields)
@@ -28,7 +30,7 @@ func TestScrubReservedWire(t *testing.T) {
 		}
 		for i, name := range names {
 			field := fields.Get(i)
-			if string(field.Name()) != name || int(field.Number()) != i+1 || field.Kind().String() != kinds[i] || field.IsList() != (name == "postings") {
+			if string(field.Name()) != name || int(field.Number()) != i+1 || field.Kind().String() != kinds[i] || field.IsList() != (name == "postings" || name == "sweeps" || strings.HasSuffix(name, "_ids")) {
 				t.Errorf("%s: expected %s at field %d", proto.MessageName(row.body), name, i+1)
 			}
 		}

@@ -60,6 +60,14 @@ func (self *agentWorkRun) stepWithLock(receipt *harnessStepReceipt) *agentWorkSt
 	return nil
 }
 
+// Whether the step still waits for this launch, and not for one of a plan
+// that replaced it.
+func (self *agentWorkRun) awaitsStep(receipt *harnessStepReceipt) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stepWithLock(receipt.finish(AgentWorkDone)) != nil
+}
+
 // A receipt commits only once its encrypted entry is durable. Reopening
 // reads the launch and its end as state and never launches it a second time.
 func (self *agentWorkRun) applyStep(receipt *harnessStepReceipt, at time.Time) error {
@@ -90,6 +98,7 @@ func (self *harnessAgent) recordStep(ctx context.Context, receipt *harnessStepRe
 	if receipt == nil {
 		return nil
 	}
+	self.delivery.endLaterItem(receipt)
 	work := &self.run.work
 	work.writeLock.Lock()
 	defer work.writeLock.Unlock()
@@ -190,7 +199,7 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 	goal, ready := self.run.work.readyChildren(weak)
 	if self.harness.hostPool() != nil && !weak && len(ready) > 1 {
 		if plan, _ := self.run.work.deadlinePlan(); plan != nil {
-			if forecast, err := self.harness.hostPool().forecast(plan, self.profile == HarnessProfileEnclave); err == nil {
+			if forecast, err := self.forecast(plan); err == nil {
 				slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
 					return slices.Index(forecast.Order, a.Id) - slices.Index(forecast.Order, b.Id)
 				})
@@ -216,6 +225,9 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 		}
 		// each launch above changed the plan, so read it again
 		if plan, _ := self.run.work.deadlinePlan(); self.checkSkeletonFirst(plan, step) != nil {
+			continue
+		}
+		if self.offersLaterStep(step) || self.holdsLaterStep(step) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -260,10 +272,22 @@ func (self *harnessAgent) launchWorkStep(ctx context.Context, receipt *harnessSt
 		AnswerSchema: slices.Clone(child.AnswerSchema),
 		Tools:        slices.Clone(child.Tools), Workspace: child.Workspace, Paths: slices.Clone(step.Makes),
 	}
-	if placed, err := self.placeStep(ctx, receipt, step, specification); placed {
+	if self.separatesStep(step) {
+		return self.launchLaterItem(ctx, receipt, step, specification)
+	}
+	place := self.newStepPlace(receipt, step, specification)
+	if placed, err := self.placeStep(ctx, place); placed {
 		return err
 	}
-	_, err := self.harness.launchStep(ctx, self.id, specification, receipt)
+	return self.startHere(ctx, place)
+}
+
+// Starts a step's child in this Harness, which its host's scheduler may
+// still ask to move (harness_host_move.go).
+func (self *harnessAgent) startHere(ctx context.Context, place *harnessStepPlace) error {
+	spec := *place.spec
+	spec.place = place
+	_, err := self.harness.launchStep(ctx, self.id, &spec, place.receipt)
 	return err
 }
 

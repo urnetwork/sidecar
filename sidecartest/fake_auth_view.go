@@ -208,7 +208,11 @@ func (self *FakeGkmAuthView) At(pin *bridge.AuthPin) (sidecar.GkmAuthView, error
 	return view, nil
 }
 
+// Whether pin is on this log's chain, its Genesis at version 0 included, as a verified state answers.
 func (self *FakeGkmAuthView) OnChain(pin *bridge.AuthPin) bool {
+	if pin.GetVersion() == 0 && bytes.Equal(pin.GetChain(), fakeGkmAuthGenesisChain()) {
+		return true
+	}
 	_, err := self.At(pin)
 	return err == nil
 }

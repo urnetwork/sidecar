@@ -152,7 +152,7 @@ type sidecarDelegationAdmitArgs struct {
 	delegation *bridge.DelegationRow
 	// the state the statement is signed at
 	at *bridge.AuthPin
-	// --ephemeral: no not_after is carried
+	// --ephemeral: the admission's mark, beside the same not_after
 	ephemeral bool
 	// the statement's own not_after, at most 7 days after signing (§7.9)
 	statementNotAfterMs int64
@@ -160,7 +160,8 @@ type sidecarDelegationAdmitArgs struct {
 }
 
 // The SidecarAdmit a pre-approved key's Delegation signs for this sidecar (§5.6, §7.8, C-03): exactly the bundle's
-// tag_ids and, unless ephemeral, the Delegation's not_after, which is no earlier than its own; signer_id the
+// tag_ids and exactly the Delegation's not_after, an ephemeral one's too, whose admission the log takes only with a
+// not_after to come (§7.9; config_admit.go); signer_id the
 // delegation_id and key_id the hash of the Delegation's key, bridge.SigningKeyHash, the hash its row holds (§6.9's
 // Signers; QD-1729). The bundle's 32-byte signing seed makes the Delegation's double key (§6.9: an Ed25519 and an
 // ML-DSA-65 half, each derived from the seed), which signs it with both halves (owner decision 821). The bundle keeps
@@ -220,13 +221,11 @@ func newDelegationSidecarAdmit(args *sidecarDelegationAdmitArgs) (*bridge.Signed
 		IdentityPublicKey: bytes.Clone(args.identity.IdentityPublicKey),
 		IdentityAlg:       configIdentityAlgDouble,
 		Ephemeral:         args.ephemeral,
+		// no earlier than the Delegation's own and never past it
+		NotAfter: delegationNotAfter,
 	}
 	for _, tagId := range bundle.TagIds {
 		admit.TagIds = append(admit.TagIds, bytes.Clone(tagId))
-	}
-	if !args.ephemeral {
-		// no earlier than the Delegation's own, which is its not_after exactly
-		admit.NotAfter = delegationNotAfter
 	}
 	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(admit)
 	if err != nil {

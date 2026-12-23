@@ -204,6 +204,9 @@ func urRunSummary(card *sidecar.DaemonRunCard) string {
 			fields = append(fields, field)
 		}
 	}
+	if card.Waits != "" && card.Prompt == nil {
+		fields = append(fields, "waits for "+card.Waits)
+	}
 	text := urSearchSafe(strings.Join(fields, "  "))
 	if card.Result != "" {
 		text += "\n" + sidecar.HarnessUntrustedText("connected harness", urRunDisplay(card.Result))

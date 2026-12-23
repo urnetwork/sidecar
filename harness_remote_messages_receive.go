@@ -64,12 +64,33 @@ func (self *harnessAgent) remoteMessages(ctx context.Context, link HarnessAttach
 	if !open || row.Run == (Id{}) || !harnessSponsorPerson(link) && !sshJoinHolder(link, self, row.Run) {
 		return nil, ErrHarnessRpcRefused
 	}
+	return self.recordedMessages(ctx, &harnessRecordedMessagesArgs{
+		Core: core, SidecarId: grant.target, Row: row, Command: command,
+		Current: func() bool { return grant.verify() == nil },
+	})
+}
+
+// A read of an open run's recorded text, its reader already admitted.
+type harnessRecordedMessagesArgs struct {
+	// Whose vault holds the run, and the device that wrote it.
+	Core      *Sidecar
+	SidecarId Id
+	Row       HarnessManageAgent
+	Command   *HarnessRpcCommand
+	// Asked again once the text is read, before any of it is answered.
+	Current func() bool
+}
+
+// The user and assistant text of the run the row names, as this device's verified vault holds it, secrets and personal
+// data taken out. Refused where any node is unheld, another device's or agent's, or changed while it was read.
+func (self *harnessAgent) recordedMessages(ctx context.Context, args *harnessRecordedMessagesArgs) (*HarnessRpcResponse, error) {
+	core, row, command := args.Core, args.Row, args.Command
 	keys, live := self.remoteMessageKeys(row.Run)
 	if !live {
 		return nil, ErrHarnessRpcRefused
 	}
 	record, err := core.Record()
-	if err != nil || record == nil || record.writer == nil || record.writer.sidecarId != grant.target {
+	if err != nil || record == nil || record.writer == nil || record.writer.sidecarId != args.SidecarId {
 		return nil, ErrHarnessRpcRefused
 	}
 	reader := record.SessionReader()
@@ -81,7 +102,7 @@ func (self *harnessAgent) remoteMessages(ctx context.Context, link HarnessAttach
 	if err != nil || view == nil || view.unheld || view.LogId != vault || view.RunId != row.Run {
 		return nil, ErrHarnessRpcRefused
 	}
-	nodes, err := harnessNodesFromSessionView(view, grant.target)
+	nodes, err := harnessNodesFromSessionView(view, args.SidecarId)
 	if err != nil || len(nodes) != len(view.Nodes) {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -92,7 +113,7 @@ func (self *harnessAgent) remoteMessages(ctx context.Context, link HarnessAttach
 		}
 		read := view.Nodes[i]
 		agent, bound := record.reader.sessionEntryAgent(view.LogId, read.EntryId)
-		if read.WriterSidecarId != grant.target || !bound || agent != row.Id {
+		if read.WriterSidecarId != args.SidecarId || !bound || agent != row.Id {
 			return nil, ErrHarnessRpcRefused
 		}
 		byId[node.Entry.Id()] = node.Entry
@@ -108,7 +129,7 @@ func (self *harnessAgent) remoteMessages(ctx context.Context, link HarnessAttach
 	if err != nil || secrets == nil {
 		return nil, ErrHarnessRpcRefused
 	}
-	answer := &HarnessRemoteMessages{Agent: row.Id, Run: row.Run, Writer: grant.target, Untrusted: true, Messages: []*HarnessPiMessage{}}
+	answer := &HarnessRemoteMessages{Agent: row.Id, Run: row.Run, Writer: args.SidecarId, Untrusted: true, Messages: []*HarnessPiMessage{}}
 	for _, key := range keys[1:] {
 		entry := byId[key]
 		if entry == nil {
@@ -129,7 +150,7 @@ func (self *harnessAgent) remoteMessages(ctx context.Context, link HarnessAttach
 		return nil, ErrHarnessRpcRefused
 	}
 	latest, open := self.remoteMessageKeys(row.Run)
-	if !open || !slices.Equal(latest, keys) || grant.verify() != nil || ctx.Err() != nil {
+	if !open || !slices.Equal(latest, keys) || !args.Current() || ctx.Err() != nil {
 		return nil, ErrHarnessRpcRefused
 	}
 	return reply, nil

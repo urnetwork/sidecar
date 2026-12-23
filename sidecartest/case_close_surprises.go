@@ -29,6 +29,10 @@ var caseGlogHeader = regexp.MustCompile(`^([IWEF])\d{4} `)
 // code saw by itself, at whatever level it logs it.
 var caseWatchdogWords = regexp.MustCompile(`(?i)\bwatchdog\b|\bstalled for\b|\babandon(ed|ing) (the )?teardown\b`)
 
+// What says of itself that nobody had handled it, at whatever level it is logged: a panic that connect's or server's
+// HandleError took, one in the handler that cleans up after it, and what the runtime prints as it ends a process.
+var caseUnhandledWords = regexp.MustCompile(`\bUnexpected error: |\bRescue handler panic\b|^panic: |^fatal error: `)
+
 type caseSurprise struct {
 	kind   CaseSurpriseKind
 	source string
@@ -104,11 +108,25 @@ func (self *CaseSurprises) Error(source string, line string) {
 	self.add(CaseSurpriseError, source, strings.TrimSpace(line))
 }
 
-// One line of source's log: a surprise when its glog header says error or fatal, or when a watchdog wrote it, and only
-// counted otherwise.
+// One line of source's log: a surprise when its glog header says error or fatal, when it says that nobody had handled
+// what it reports, or when a watchdog wrote it, and only counted otherwise.
 func (self *CaseSurprises) LogLine(source string, line string) {
-	switch match := caseGlogHeader.FindStringSubmatch(line); {
-	case match != nil && (match[1] == "E" || match[1] == "F"):
+	match := caseGlogHeader.FindStringSubmatch(line)
+	self.logLine(source, line, match != nil && (match[1] == "E" || match[1] == "F"))
+}
+
+// LogLine for a native `ur` daemon, whose own lines start with their severity's letter alone.
+func (self *CaseSurprises) DaemonLine(source string, line string) {
+	if strings.HasPrefix(line, "E ") {
+		self.logLine(source, line, true)
+		return
+	}
+	self.LogLine(source, line)
+}
+
+func (self *CaseSurprises) logLine(source string, line string, says bool) {
+	switch {
+	case says || caseUnhandledWords.MatchString(line):
 		self.Error(source, line)
 	case caseWatchdogWords.MatchString(line):
 		self.add(CaseSurpriseWatchdog, source, strings.TrimSpace(line))

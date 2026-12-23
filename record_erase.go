@@ -108,6 +108,8 @@ const (
 	RecordErasureReasonModeration RecordErasureReason = 3
 	// A repo owner's revocation, through a DirectoryErasureRequest.
 	RecordErasureReasonRevocation RecordErasureReason = 4
+	// A redaction's: the bodies its replacements stand for (scrub_rewrite.go).
+	RecordErasureReasonRedaction RecordErasureReason = 5
 )
 
 // The eraser's journal's format values.
@@ -176,6 +178,11 @@ type RecordEraseArgs struct {
 	Reason   RecordErasureReason
 	// Reason 4's DirectoryErasureRequest id, which the erasure's id is (plan-RECORD-small-readings #12).
 	RequestId []byte
+	// Reason 5's erasure id, which the replacements of its entries name already; nil draws one, for entries nothing
+	// replaces.
+	ErasureId *Id
+	// Reason 5's source: approver for a person's own decision, observed for a rule's.
+	Source RecordSource
 	// A person confirmed the command on /dev/tty or in an app's UI (§5.8).
 	Confirmed bool
 	// The caller has a harness process among its ancestors: a person's erasure is then refused.
@@ -264,7 +271,9 @@ type recordEraseJournal struct {
 	EntryIds  []Id   `json:"entry_ids"`
 	Reason    uint32 `json:"reason"`
 	RequestId []byte `json:"request_id,omitempty"`
-	Step      string `json:"step"`
+	// a redaction's erasure entry's source, 0 for another reason
+	Source uint32 `json:"source,omitempty"`
+	Step   string `json:"step"`
 	// the ERASEs, each drawn and journaled before it first goes
 	Erases []*recordEraseJournalPush `json:"erases,omitempty"`
 	// the deposits consumed after their slots were named
@@ -559,10 +568,14 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 	switch {
 	case args == nil || len(args.EntryIds) == 0 || self.settings.EntryCount < len(args.EntryIds):
 		return nil, fmt.Errorf("%w: an erasure names 1 to %d entries", ErrRecordEraseInvalid, self.settings.EntryCount)
-	case args.Reason == RecordErasureReasonUnspecified || RecordErasureReasonRevocation < args.Reason:
+	case args.Reason == RecordErasureReasonUnspecified || RecordErasureReasonRedaction < args.Reason:
 		return nil, fmt.Errorf("%w: reason %d", ErrRecordEraseInvalid, args.Reason)
 	case args.Reason == RecordErasureReasonRevocation && len(args.RequestId) != len(Id{}):
 		return nil, fmt.Errorf("%w: a revocation's erasure names its request", ErrRecordEraseInvalid)
+	case args.Reason != RecordErasureReasonRedaction && args.ErasureId != nil:
+		return nil, fmt.Errorf("%w: a redaction's erasure alone is named before it runs", ErrRecordEraseInvalid)
+	case args.Reason == RecordErasureReasonRedaction && args.Source != RecordSourceApprover && args.Source != RecordSourceObserved:
+		return nil, fmt.Errorf("%w: a redaction's erasure is a person's or a rule's", ErrRecordEraseInvalid)
 	}
 	if (args.Reason == RecordErasureReasonPerson || args.Reason == RecordErasureReasonModeration) && (!args.Confirmed || args.HarnessAncestor) {
 		return nil, ErrRecordEraseUnconfirmed
@@ -578,6 +591,10 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 		return nil, err
 	}
 	entryIds := slices.Clone(args.EntryIds)
+	if args.Reason != RecordErasureReasonRedaction {
+		// an entry a redaction rewrote goes with every replacement of it
+		entryIds = append(entryIds, reader.replacementsOf(args.LogId, entryIds)...)
+	}
 	slices.SortFunc(entryIds, Id.Cmp)
 	entryIds = slices.Compact(entryIds)
 	for _, entryId := range entryIds {
@@ -592,9 +609,22 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 	if args.Reason == RecordErasureReasonRevocation {
 		erasureId = recordIdOf(args.RequestId)
 	}
+	if args.ErasureId != nil {
+		erasureId = *args.ErasureId
+		journals, err := self.readJournals()
+		if err != nil {
+			return nil, err
+		}
+		for _, held := range journals {
+			if held.ErasureId == erasureId && held.LogId == args.LogId {
+				// begun before: it goes on from where it stopped
+				return self.run(ctx, held)
+			}
+		}
+	}
 	journal := &recordEraseJournal{
 		ErasureId: erasureId, LogId: args.LogId, EntryIds: entryIds, Reason: uint32(args.Reason), RequestId: args.RequestId,
-		Journaled: args.Journaled, Step: recordEraseStepPlanned,
+		Journaled: args.Journaled, Step: recordEraseStepPlanned, Source: uint32(args.Source),
 	}
 	if err := self.writeJournal(journal); err != nil {
 		return nil, err
@@ -1374,6 +1404,9 @@ func (self *RecordEraser) runSteps(ctx context.Context, journal *recordEraseJour
 		source := RecordSourceObserved
 		if journal.Reason == uint32(RecordErasureReasonPerson) || journal.Reason == uint32(RecordErasureReasonModeration) {
 			source = RecordSourceApprover
+		}
+		if journal.Reason == uint32(RecordErasureReasonRedaction) && journal.Source != 0 {
+			source = RecordSource(journal.Source)
 		}
 		refs, err := writer.Append(&RecordDraft{Kind: RecordKindErasure, Source: source, NoSession: true, Body: journal.body(), LogId: &logId})
 		if err != nil {

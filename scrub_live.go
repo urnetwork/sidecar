@@ -149,11 +149,18 @@ func scrubUrlAllowed(parsed *url.URL, hosts []string) bool {
 // no fill of this call; and a line for the person for each marker kept back. A marker this run
 // holds no value for stays as written, with no line: a continued run reads the value again where it lives.
 func (self *ScrubRunFills) FillUrl(rawUrl string, withheld bool) (string, []string) {
+	filled, _, refusals := self.fillUrl(rawUrl, withheld)
+	return filled, refusals
+}
+
+// FillUrl, with how many markers it put back.
+func (self *ScrubRunFills) fillUrl(rawUrl string, withheld bool) (string, int, []string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if len(self.fills) == 0 || !strings.Contains(rawUrl, "[REDACTED:") {
-		return rawUrl, nil
+		return rawUrl, 0, nil
 	}
+	made := 0
 	parsed, err := url.Parse(rawUrl)
 	host := ""
 	if err == nil {
@@ -178,9 +185,10 @@ func (self *ScrubRunFills) FillUrl(rawUrl string, withheld bool) (string, []stri
 			refusals = append(refusals, fmt.Sprintf("%s kept back from %s: the run is tainted", location, host))
 		default:
 			filled = strings.Replace(filled, location, url.QueryEscape(string(fill.value)), 1)
+			made += 1
 		}
 	}
-	return filled, refusals
+	return filled, made, refusals
 }
 
 // The kinds of the values a call to rawUrl would put back in an untainted run, each once and in order; empty where it

@@ -17,6 +17,8 @@ import (
 // display name or session label.
 type attachedReservation struct {
 	opening *AgentMessageRead
+	// The program the run is work of, zero for none.
+	program Id
 	key     string
 	started bool
 	queued  bool
@@ -26,6 +28,13 @@ type attachedReservation struct {
 	prompted bool
 	// That tool call has ended, and the asking device is still to be told so.
 	resumed bool
+	// The run starts, or runs, in a session of its own (§34.11), and why.
+	extra *attachedNewSession
+}
+
+// Whether the run is the open session's own turn.
+func (self *attachedReservation) inSession() bool {
+	return self.started && self.extra == nil
 }
 
 // What the adapter receives after the request was admitted. Text is
@@ -92,6 +101,13 @@ func (self *AttachedHarnessHost) release(session *attachedHostSession, id AgentT
 	} else {
 		self.queue.Withdraw(Id(id))
 	}
+	if held.extra != nil {
+		held.extra.close()
+		if held.extra.session != nil {
+			// a session its person opens again later is theirs, as any is
+			delete(self.ownSessions, held.extra.session.Facts().Session)
+		}
+	}
 	delete(session.tasks, id)
 	session.session.Queued = session.waiting()
 }
@@ -112,6 +128,11 @@ func (self *AttachedHarnessHost) forget(name string) {
 	session := self.sessions[name]
 	if session == nil {
 		return
+	}
+	// The harness itself may be gone before its pipe is seen to close, and
+	// whoever notices first ends what it held.
+	if session.relay.Current != nil && !session.relay.Current() {
+		self.endTasks(context.Background(), session)
 	}
 	self.forgetFinish(name)
 	for id := range session.tasks {
@@ -176,8 +197,14 @@ func (self *AttachedHarnessHost) checkTask(ctx context.Context, vault *attachedV
 	if _, err := vault.taskOrigin(card.opening); err != nil {
 		return err
 	}
-	if task.ReadOnly && !session.hook.ReadOnly || task.Dir != "" && task.Dir != session.hook.Directory || len(task.Refs) != 0 {
+	if len(task.Refs) != 0 {
 		return errAttachedInput
+	}
+	if _, err := session.folder(task); err != nil {
+		return err
+	}
+	if session.apart(task) && !session.starts(vault) {
+		return errAttachedApart
 	}
 	if !slices.ContainsFunc(row.Models, func(model *attachedModel) bool {
 		return task.Model == "harness/"+row.Harness+"/"+model.Id && slices.Contains(model.Efforts, task.Effort)
@@ -204,6 +231,10 @@ func (self *AttachedHarnessHost) refuse(ctx context.Context, vault *attachedVaul
 		reason = refusal.reason()
 	case errors.Is(cause, ErrHarnessSessionQueueFull):
 		code, reason = "queue_full", "The session queue is full."
+	case errors.Is(cause, errAttachedFolder):
+		code, reason = "no_folder", "The device with that session has no such folder."
+	case errors.Is(cause, errAttachedApart):
+		code, reason = "no_new_session", "The open session can't take this run as asked, and this harness can't start another session."
 	case errors.Is(cause, errAttachedDisclosure):
 		code, reason = "disclosure_required", "The personal disclosure must be accepted before a task starts."
 	case errors.Is(cause, errAttachedSession), errors.Is(cause, errAttachedStale):
@@ -228,13 +259,20 @@ func (self *AttachedHarnessHost) withdraw(ctx context.Context, vault *attachedVa
 	}
 	delete(session.tasks, id)
 	session.session.Queued = session.waiting()
+	over, receipt := held.withdrawn(card)
+	_, err := vault.reply(ctx, card, over, receipt)
+	return err
+}
+
+// The end of a request taken back before it started, and the id that answers
+// the exact stop that asked for it.
+func (self *attachedReservation) withdrawn(card *attachedCard) (*AgentAttachedRun, AgentMessageId) {
 	var receipt AgentMessageId
-	if card.stopId == attachedWithdrawalId(held.opening) {
-		receipt = attachedWithdrawalReceipt(held.opening, card.stopId)
+	if card.stopId == attachedWithdrawalId(self.opening) {
+		receipt = attachedWithdrawalReceipt(self.opening, card.stopId)
 	}
 	text := ""
-	_, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: "withdrawn"}, receipt)
-	return err
+	return &AgentAttachedRun{Op: "result", Text: &text, StopReason: "withdrawn"}, receipt
 }
 
 // Nothing can follow a thread's end, so the session reads it no more: a
@@ -302,6 +340,15 @@ func (self *AttachedHarnessHost) enqueue(ctx context.Context, vault *attachedVau
 	for _, card := range cards {
 		msg := card.opening.Message
 		held := session.tasks[msg.Thread]
+		if card.started && held == nil && card.NewSession {
+			// the session it had ended with the daemon that started it, or its end
+			// could not be told then, and nothing else will answer for it
+			text := ""
+			if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: attachedSessionClosed}, AgentMessageId{}); err != nil {
+				return err
+			}
+			continue
+		}
 		if card.started || held != nil && held.started {
 			continue
 		}
@@ -321,17 +368,21 @@ func (self *AttachedHarnessHost) enqueue(ctx context.Context, vault *attachedVau
 				}
 				continue
 			}
-			facts := HarnessSessionFacts{Session: session.key(), Busy: !ready, Directory: session.hook.Directory, CanReadOnly: session.hook.ReadOnly}
-			request := HarnessSessionRequest{Id: Id(msg.Thread), Thread: Id(msg.Thread), Directory: msg.Run.Dir,
-				WhenBusy: HarnessWhenBusy(msg.Run.WhenBusy), ReadOnly: msg.Run.ReadOnly}
-			decision, err := self.queue.Offer(facts, request)
+			facts, request, err := session.admission(ctx, vault, card, ready)
+			var decision HarnessSessionDecision
+			if err == nil {
+				decision, err = self.queue.Offer(facts, request)
+			}
 			if err != nil {
 				if err := self.refuse(ctx, vault, session, card, err); err != nil {
 					return err
 				}
 				continue
 			}
-			held = &attachedReservation{opening: card.opening, key: session.key(), handled: map[AgentMessageId]bool{}, queued: decision.Queued}
+			held = &attachedReservation{opening: card.opening, key: session.key(), handled: map[AgentMessageId]bool{}, queued: decision.Queued, program: request.Program}
+			if decision.NewSession {
+				held.extra = &attachedNewSession{why: decision.Reason}
+			}
 			session.tasks[msg.Thread] = held
 			session.session.Queued = session.waiting()
 			if !card.withdrawing && decision.Queued {
@@ -372,7 +423,7 @@ func (self *attachedReservation) latest(ctx context.Context, vault *attachedVaul
 // The local session lock covers both gate checks, queue transition and
 // durable receipt. A missing record or failed write delivers nothing.
 func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault, session *attachedHostSession, held *attachedReservation) (*AttachedDelivery, error) {
-	if held == nil || held.started || held.key != session.key() {
+	if held == nil || held.started || held.extra != nil || held.key != session.key() {
 		return nil, errAttachedStale
 	}
 	id := held.opening.Message.Thread
@@ -496,10 +547,10 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 		return nil, nil
 	}
 	for _, held := range session.tasks {
-		if held.started {
+		if held.inSession() {
 			return nil, nil
 		}
-		if !held.queued {
+		if !held.queued && held.extra == nil {
 			return self.begin(ctx, vault, session, held)
 		}
 	}

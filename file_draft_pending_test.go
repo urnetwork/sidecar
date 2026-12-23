@@ -42,7 +42,7 @@ type testOfflineVault struct {
 }
 
 // A second device can still change the shared version.
-func (self *testOfflineVault) replace(ctx context.Context, id Id, version uint64, data []byte) (uint64, error) {
+func (self *testOfflineVault) replace(ctx context.Context, id Id, version uint64, data BlobSource) (uint64, error) {
 	if self.away {
 		return 0, ErrFileHostAway
 	}
@@ -75,7 +75,7 @@ func TestFileEditorOfflineVaultRestartAndConflict(t *testing.T) {
 		return &filePendingDrafts{fileDraftVault: vault, store: store, claims: &fileDraftClaims{}, device: device, vault: scope}
 	}
 	editor := reopen()
-	version, err := editor.replace(ctx, id, 0, []byte("original"))
+	version, err := editor.replace(ctx, id, 0, BlobOf([]byte("original")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,11 +84,11 @@ func TestFileEditorOfflineVaultRestartAndConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	local, err := editor.replace(ctx, id, version, data)
+	local, err := editor.replace(ctx, id, version, BlobOf(data))
 	if err != nil || local == version {
 		t.Fatalf("offline checkpoint %d %v", local, err)
 	}
-	if _, err := editor.replace(ctx, id, version, []byte("stale")); !errors.Is(err, ErrFileDraftChanged) {
+	if _, err := editor.replace(ctx, id, version, BlobOf([]byte("stale"))); !errors.Is(err, ErrFileDraftChanged) {
 		t.Fatal("stale write was accepted")
 	}
 	if err := editor.file(ctx, id, "note.md"); err != nil {
@@ -105,7 +105,7 @@ func TestFileEditorOfflineVaultRestartAndConflict(t *testing.T) {
 		t.Fatal("lost local revision")
 	}
 	vault.away = false
-	if _, err := vault.replace(ctx, id, version, []byte("theirs")); err != nil {
+	if _, err := vault.replace(ctx, id, version, BlobOf([]byte("theirs"))); err != nil {
 		t.Fatal(err)
 	}
 	if err := restarted.upload(ctx, id); err != nil {
@@ -134,7 +134,7 @@ func TestFileEditorOfflineActivePublish(t *testing.T) {
 		vault := &testOfflineVault{shared: map[Id]*testFileDraftVault{}}
 		local := &filePendingDrafts{fileDraftVault: vault, store: store, claims: &fileDraftClaims{}, device: newFileIdentity(), vault: newFileIdentity()}
 		id := newFileIdentity()
-		version, err := local.replace(ctx, id, 0, []byte("first"))
+		version, err := local.replace(ctx, id, 0, BlobOf([]byte("first")))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +144,7 @@ func TestFileEditorOfflineActivePublish(t *testing.T) {
 			t.Fatal(err)
 		}
 		vault.away = true
-		revision, err := local.replace(ctx, id, version, data)
+		revision, err := local.replace(ctx, id, version, BlobOf(data))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -161,7 +161,7 @@ func TestFileEditorOfflineActivePublish(t *testing.T) {
 		}
 		vault.away = false
 		if crossing {
-			if _, err := vault.replace(ctx, id, version, []byte("theirs")); err != nil {
+			if _, err := vault.replace(ctx, id, version, BlobOf([]byte("theirs"))); err != nil {
 				t.Fatal(err)
 			}
 		}

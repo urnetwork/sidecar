@@ -207,7 +207,17 @@ func (self *searchTestEvsSource) Fetch(ctx context.Context, files []*indexFileVe
 // The plaintext of every index file repo's file-mode ref refName (nil: main) holds at its head, by path, each read
 // through EvsRepo's verifying reader: what a schedule scans for text that must not be there.
 func ReadSearchTestEvsIndexFiles(ctx context.Context, repo *EvsRepo, refName []byte) (map[string][]byte, error) {
-	store := newIndexEvsStore(repo, refName, false)
+	return readSearchTestIndexFiles(ctx, newIndexEvsStore(repo, refName, false))
+}
+
+// ReadSearchTestEvsIndexFiles for the shared index of repo's record streams and git refs, ur/index: none where no
+// device has pushed one.
+func ReadSearchTestEvsCompanionFiles(ctx context.Context, repo *EvsRepo) (map[string][]byte, error) {
+	return readSearchTestIndexFiles(ctx, newIndexEvsStore(repo, nil, true))
+}
+
+// The plaintext of every file store lists, by path.
+func readSearchTestIndexFiles(ctx context.Context, store *indexEvsStore) (map[string][]byte, error) {
 	listing, err := store.List(ctx, 0)
 	if err != nil {
 		return nil, err

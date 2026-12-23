@@ -104,6 +104,23 @@ func (self *MailClient) mailRecordAuthority(binding *MailBinding) func() bool {
 	}
 }
 
+// Whether this device reads the records as an admin now that the read is done. Each pass of the mail component binds the
+// client again, most to the same repos, state and routes: a read that a pass overlapped shows an admin what they may
+// see, by the authority the device holds under the new binding. An approved repair has the same second look, for api tells
+// the device of the very repair it approved and that wakes a pass: it posts the device's own lost keys again, as the
+// preview named them, and replaces none. A key that replaces another takes no second look: it holds to the binding the
+// person was shown.
+func (self *MailClient) readsMailRecordsAsAdmin(binding *MailBinding, allowed func() bool) bool {
+	if allowed() {
+		return true
+	}
+	current, _, err := self.bound()
+	if err != nil || current == binding || current.Evs != binding.Evs || current.Engine != binding.Engine || current.Api != binding.Api {
+		return false
+	}
+	return self.mailRecordAuthority(current)()
+}
+
 // Current public key findings on this desktop. Repair never supplies a key
 // or domain from the API. Only previously consented local workers can post.
 func (self *MailClient) mailRecordKeys(ctx context.Context, repair *mailRecordRepair) ([]*MailRecord, error) {
@@ -132,8 +149,13 @@ func (self *MailClient) mailRecordKeys(ctx context.Context, repair *mailRecordRe
 	}
 	owner := "_25._tcp." + receiver.args.Host + "." + network.Label + "." + network.Root
 	values, err := receiver.recordLookup(ctx, owner, DnsWatchTypeTlsa)
+	if ctx.Err() != nil {
+		return keys, ctx.Err()
+	}
 	if err != nil {
-		return keys, err
+		// A name server that is down, or a load behind the other, says nothing of the key, as for a selector: the
+		// page still shows what the check on the servers found.
+		return keys, nil
 	}
 	want := dnsWatchTlsaValue(status.SpkiSha256)
 	for _, value := range values {
@@ -365,6 +387,10 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 		return nil, ErrMailUnbound
 	}
 	allowed := self.mailRecordAuthority(binding)
+	if request.Action == "apply" {
+		shown := allowed
+		allowed = func() bool { return self.readsMailRecordsAsAdmin(binding, shown) }
+	}
 	var result *MailRecords
 	if request.Action == "check" {
 		result, err = api.CheckMailRecords(ctx)
@@ -384,7 +410,16 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 	// A current server denial applies to this network, including selectors
 	// recovered on this device that the server snapshot does not yet list.
 	denied := slices.ContainsFunc(result.Domains, func(domain *MailDomain) bool { return domain.Prompt == "ask_admin" })
-	self.withMailRecordKeys(result, keys, !denied && allowed())
+	canFix := false
+	if !denied {
+		switch request.Action {
+		case "apply", "replace":
+			canFix = allowed()
+		default:
+			canFix = self.readsMailRecordsAsAdmin(binding, allowed)
+		}
+	}
+	self.withMailRecordKeys(result, keys, canFix)
 	approval := ""
 	switch request.Action {
 	case "apply":

@@ -175,9 +175,11 @@ type RunFile struct {
 	// RECORD.md section 6.4's codes, each "code" or "code:count".
 	Gaps []string `json:"gaps"`
 	// Its finds and what became of the files opened from it, for its Coverage. Nil for none.
-	Files    *RunFileCounts `json:"files,omitempty"`
-	FirstSeq uint64         `json:"first_seq"`
-	LastSeq  uint64         `json:"last_seq"`
+	Files *RunFileCounts `json:"files,omitempty"`
+	// The values its calls carried and the private inputs it asked for, for its Coverage. Nil for none.
+	Private  *RunPrivateTally `json:"private,omitempty"`
+	FirstSeq uint64           `json:"first_seq"`
+	LastSeq  uint64           `json:"last_seq"`
 	// The harness process, for the ancestry rules: its pid and start time. Zero when unknown.
 	ProcessId          int   `json:"process_id"`
 	ProcessStartMillis int64 `json:"process_start_millis"`
@@ -226,6 +228,40 @@ func (self *RunFileCounts) clone() *RunFileCounts {
 	return &cloned
 }
 
+// What the run's own work adds to its RunPrivateCounts. The values it met are the person's redaction list's to count.
+type RunPrivateTally struct {
+	Fills         uint64 `json:"fills,omitempty"`
+	FillsKeptBack uint64 `json:"fills_kept_back,omitempty"`
+	// Stand-ins: asked is every one the person was shown, whatever became of it.
+	InputsAsked    uint64 `json:"inputs_asked,omitempty"`
+	InputsAnswered uint64 `json:"inputs_answered,omitempty"`
+	InputsDeclined uint64 `json:"inputs_declined,omitempty"`
+	ValuesInLogs   uint64 `json:"values_in_logs,omitempty"`
+	// The calls that wait for the person now, so that one shown again after a restart is not asked twice.
+	Waiting []RunPrivateWait `json:"waiting,omitempty"`
+	// The store that counts now, which only RunStore.CountPrivate sets.
+	storeId Id
+}
+
+// One call's stand-ins, still with the person.
+type RunPrivateWait struct {
+	CallId string `json:"call"`
+	Count  uint64 `json:"count"`
+	// Set for a call that its caller holds open, as an attached harness does: the run store of the process it waits
+	// in. No later process takes it up, so once that one ended it was never answered.
+	HeldBy *Id `json:"held_by,omitempty"`
+}
+
+// A copy that shares no wait with the original; nil for nil.
+func (self *RunPrivateTally) clone() *RunPrivateTally {
+	if self == nil {
+		return nil
+	}
+	cloned := *self
+	cloned.Waiting = slices.Clone(self.Waiting)
+	return &cloned
+}
+
 // A deep copy.
 func (self *RunFile) clone() *RunFile {
 	cloned := *self
@@ -234,6 +270,7 @@ func (self *RunFile) clone() *RunFile {
 	cloned.Marks = slices.Clone(self.Marks)
 	cloned.Gaps = slices.Clone(self.Gaps)
 	cloned.Files = self.Files.clone()
+	cloned.Private = self.Private.clone()
 	if self.Program != nil {
 		program := *self.Program
 		cloned.Program = &program
@@ -290,6 +327,11 @@ type RunStore struct {
 	untrustedTaintRunIdCounts map[Id]int
 	// runs flagged in this process, set before their file is written: never cleared
 	autoFlaggedRunIds map[Id]bool
+	// names this store, as one process has it, in the private inputs it counts as waiting (record_run_private.go)
+	storeId Id
+	// told of each held call's count, by registration; called with no lock held
+	countedCallbacks map[int]func(runId Id)
+	countedNext      int
 }
 
 // A run store over the network's local store (Sidecar.LocalStore).
@@ -308,6 +350,8 @@ func NewRunStore(localStore SidecarStore, settings *SidecarMcpSettings, clock Cl
 		witnessedRunIds:           map[Id]bool{},
 		untrustedTaintRunIdCounts: map[Id]int{},
 		autoFlaggedRunIds:         map[Id]bool{},
+		storeId:                   NewId(),
+		countedCallbacks:          map[int]func(runId Id){},
 	}, nil
 }
 

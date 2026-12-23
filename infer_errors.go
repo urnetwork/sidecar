@@ -139,6 +139,8 @@ func inferErrorOf(err error) *InferError {
 		return inferError.clone()
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return newInferError(InferErrorCanceled, "the call's context ended")
+	case errors.Is(err, ErrHarnessWaitDeadline):
+		return newInferError(InferErrorCanceled, "the call's wait reached its deadline")
 	}
 	return newInferError(InferErrorEngineFailed, "the engine failed")
 }

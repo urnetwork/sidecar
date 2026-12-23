@@ -18,7 +18,8 @@
 //     policy's provider model id alone with the run's cache salt as the system text's first line (infer_cache_salt.go),
 //     to the signed invoke route and nowhere else, within BodyMaxByteCount;
 //  3. the admission: the device's own TLS, through its evidence tunnel, reads the pinned evidence endpoint with a nonce
-//     of its own (infer_tee_admission.go);
+//     of its own (infer_tee_admission.go), or, once the endpoint refuses its reads for its rate, goes on with the
+//     instances its last read verified and the broker's beacon evidence for them (infer_tee_assignment.go);
 //  4. the prepare: the broker's instance keys and one-use nonces for the provider model, with their lifetime and the
 //     nonce authority any evidence it relays answers to, the device's own or a drand round's (§5.6's beacon nonces,
 //     infer_tee_admission_beacon.go), a request that carries the selection's names and no prompt;
@@ -120,26 +121,39 @@ type InferTeeSettings struct {
 	// read, prepare and the selection's verification. Past it nothing is held, and the next call fetches its own. 0 or
 	// less fetches nothing ahead.
 	AheadTimeout time.Duration
+	// How long the instances the device's own evidence read verified are kept to hold the broker's beacon evidence to,
+	// once the provider refuses the device's reads for its rate (infer_tee_assignment.go; §5.6): 1 hour, a reading. 0 or
+	// less keeps none, so a refused read always ends the call capacity.
+	AssignmentMaxAge time.Duration
+	// The most provider models the path keeps those instances of: past it, the oldest read is forgotten. 0 or less keeps
+	// none.
+	AssignmentMaxCount int
+	// The most of a prepare's answer the client reads where it asked for the broker's beacon evidence: 18 MiB, the
+	// evidence a device takes (AttestSettings.ChutesEvidenceMaxByteCount) with room for the instances' keys and nonces.
+	PrepareEvidenceMaxByteCount int
 }
 
 // The TEE path's defaults, which DefaultInferSettings takes as its Tee.
 func DefaultInferTeeSettings() *InferTeeSettings {
 	return &InferTeeSettings{
-		BodyMaxByteCount:        32 * 1024 * 1024,
-		AnswerTrailMaxByteCount: 64 * 1024,
-		CapacityMoveCount:       2,
-		BenchMarginPoints:       3,
-		MinimumSavingPercent:    10,
-		AttendedLatencyMargin:   100 * time.Millisecond,
-		SampleCount:             4096,
-		SampleLifetime:          24 * time.Hour,
-		PromptBandTokens:        [3]int64{8192, 32768, 131073},
-		EstimateByteCount:       4,
-		NonceRecordMaxCount:     4096,
-		RelayFrameMaxByteCount:  1024 * 1024,
-		RelayAnswerMaxByteCount: 64 * 1024 * 1024,
-		PinMaxCount:             1024,
-		AheadTimeout:            30 * time.Second,
+		BodyMaxByteCount:            32 * 1024 * 1024,
+		AnswerTrailMaxByteCount:     64 * 1024,
+		CapacityMoveCount:           2,
+		BenchMarginPoints:           3,
+		MinimumSavingPercent:        10,
+		AttendedLatencyMargin:       100 * time.Millisecond,
+		SampleCount:                 4096,
+		SampleLifetime:              24 * time.Hour,
+		PromptBandTokens:            [3]int64{8192, 32768, 131073},
+		EstimateByteCount:           4,
+		NonceRecordMaxCount:         4096,
+		RelayFrameMaxByteCount:      1024 * 1024,
+		RelayAnswerMaxByteCount:     64 * 1024 * 1024,
+		PinMaxCount:                 1024,
+		AheadTimeout:                30 * time.Second,
+		AssignmentMaxAge:            1 * time.Hour,
+		AssignmentMaxCount:          256,
+		PrepareEvidenceMaxByteCount: 18 * 1024 * 1024,
 	}
 }
 
@@ -157,6 +171,8 @@ type inferTeePrepareRequest struct {
 	// The agent whose budget pays for the call, nil without an agent: the broker grants prepare's nonces to this
 	// selection, so the invoke names the same one.
 	AgentId *Id
+	// The beacon's where the device asks for the broker's evidence with the answer; any other value asks for none.
+	NonceAuthority inferTeeNonceAuthority
 }
 
 // One sealed call as the path hands it to the broker (§6.6's step 5): ComputeInferHeader's fields, the signed route and
@@ -290,6 +306,8 @@ type inferTeePath struct {
 	ahead       func(fetch func())
 	// each run's kept instance and its admission fetched ahead (infer_tee_pin.go)
 	pins *inferTeePins
+	// the instances the device's own evidence reads verified (infer_tee_assignment.go)
+	assignments *inferTeeAssignments
 }
 
 var _ InferRemotePath = (*inferTeePath)(nil)
@@ -337,6 +355,7 @@ func newInferTeePath(args *inferTeePathArgs) (*inferTeePath, error) {
 		random:      random,
 		ahead:       ahead,
 		pins:        newInferTeePins(teeSettings),
+		assignments: newInferTeeAssignments(teeSettings),
 	}, nil
 }
 
@@ -648,7 +667,7 @@ func (self *inferTeePath) newRequestId() (Id, error) {
 }
 
 // Both immediate and prefetched grants bind the same billing agent and signed model.
-func (self *inferTeePath) prepare(ctx context.Context, scope *inferTeeScope, requestId Id, agentId *Id) (*inferTeePrepareAnswer, error) {
+func (self *inferTeePath) prepare(ctx context.Context, scope *inferTeeScope, requestId Id, agentId *Id, authority inferTeeNonceAuthority) (*inferTeePrepareAnswer, error) {
 	return self.broker.Prepare(ctx, &inferTeePrepareRequest{
 		Name:            scope.name,
 		RequestId:       requestId,
@@ -657,27 +676,22 @@ func (self *inferTeePath) prepare(ctx context.Context, scope *inferTeeScope, req
 		ProviderModelId: scope.providerModelId,
 		InstanceList:    scope.instanceList,
 		AgentId:         agentId,
+		NonceAuthority:  authority,
 	})
 }
 
-// Steps 3 to 5: the device's own evidence read, the broker's prepare and the device's selection, under the nonce
-// authority prepare's answer names. What leaves the device is the evidence read's nonce and prepare's names; no prompt
-// does, whatever fails.
+// Steps 3 to 5 for the call (infer_tee_assignment.go's verified), its request id and catalog version put on the plan.
 func (self *inferTeePath) admit(ctx context.Context, call *InferCall, plan *inferTeePlan) (*inferTeeVerifiedInvocation, error) {
-	admission, err := beginInferTeeAdmission(ctx, call, plan.verifier)
+	admitted, err := self.verified(ctx, call, plan.verifier, plan.scope, plan.requestId, inferTeeSendRoute{
+		method:   plan.request.Method,
+		endpoint: ComputePolicyTeeEndpoint{Host: plan.scope.invoke.Host, Path: plan.request.Path},
+		envelope: plan.envelope.Id(),
+	})
 	if err != nil {
 		return nil, err
 	}
-	scope := admission.scope
-	answer, err := self.prepare(ctx, scope, plan.requestId, call.Request.agentForBilling())
-	if err != nil {
-		return nil, inferTeeBrokerRefusal(ctx, call, SupportLogTeeRefusalPrepare, err, plan.verifier.clock.Now())
-	}
-	if answer != nil {
-		plan.catalogVersion = answer.CatalogVersion
-	}
-	route := ComputePolicyTeeEndpoint{Host: scope.invoke.Host, Path: plan.request.Path}
-	return admission.takePrepared(ctx, answer, plan.request.Method, route, plan.envelope.Id())
+	plan.requestId, plan.catalogVersion = admitted.requestId, admitted.catalogVersion
+	return admitted.invocation, nil
 }
 
 // Steps 6 and 7 for one instance of the selection: the checks at the send, the sealed request through the broker to the

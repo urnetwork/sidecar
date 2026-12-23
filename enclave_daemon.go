@@ -155,6 +155,11 @@ type EnclaveDaemonArgs struct {
 	Lifecycle    func(context.Context) (protocol.EnclaveState, error)
 	Agents       *EnclaveDaemonAgents
 	StartIndexer func(context.Context, netip.Addr) (*EnclaveDaemonIndexer, error)
+	// The agents' role's watch of its offline input, nil for the indexer's.
+	Input *EnclaveInputWatch
+	// Whether a peer is a device of this enclave's sponsor's (Sidecar.EnclaveSponsorPeer), the one an offline input
+	// report answers. Nil answers none.
+	SponsorPeer func(Id) bool
 }
 
 // Runs one incarnation. Its readiness may be read by the running RPC component.
@@ -166,7 +171,6 @@ type EnclaveDaemon struct {
 	support   SupportLogWriter
 	started   atomic.Bool
 	stopping  atomic.Bool
-	tainted   atomic.Bool
 	lock      sync.Mutex
 	ssh       *EnclaveDaemonService
 	harness   *EnclaveDaemonService
@@ -299,6 +303,7 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 		Authorize: func(peerId Id) bool {
 			return serviceCtx.Err() == nil && !self.stopping.Load() && self.args.AuthorizeEvidence(peerId)
 		},
+		OfflineInput: self.offlineInput,
 	})
 	if err != nil {
 		return err
@@ -537,16 +542,12 @@ func (self *EnclaveDaemon) clearReadiness() {
 	self.ssh, self.harness, self.cards, self.indexer = nil, nil, false, nil
 }
 
-// Records an input taken while the effective egress mode was none.
-func (self *EnclaveDaemon) MarkTaintedInput(mode EnclaveEgressMode) {
-	if mode == EnclaveEgressNone {
-		self.tainted.Store(true)
+// What peerId reads of this incarnation's offline input (QD-1991): no report where it is no device of the sponsor's.
+func (self *EnclaveDaemon) offlineInput(peerId Id) protocol.EnclaveOfflineInput {
+	if self.args.SponsorPeer == nil || !self.args.SponsorPeer(peerId) {
+		return protocol.EnclaveOfflineInput_ENCLAVE_OFFLINE_INPUT_UNSPECIFIED
 	}
-}
-
-// Whether field 49 must cover a later move out of egress none.
-func (self *EnclaveDaemon) TaintedInput() bool {
-	return self.tainted.Load()
+	return self.args.Input.Report()
 }
 
 // Whether this incarnation's authenticated lifecycle source affirms its stop: stopping or deleting, a newer
@@ -906,6 +907,21 @@ func (self *Sidecar) EnclaveEvidencePeer(peerId Id) bool {
 	}
 	acl, err := state.Acl()
 	return err == nil && acl.ConsentedFor(peerId, memberId)
+}
+
+// Whether a peer EnclaveEvidencePeer admits is a device of the member who sponsors this agents' enclave.
+func (self *Sidecar) EnclaveSponsorPeer(peerId Id) bool {
+	if !self.EnclaveEvidencePeer(peerId) {
+		return false
+	}
+	state, err := self.enclaveDaemonState()
+	identity := self.currentIdentity()
+	if err != nil || identity == nil {
+		return false
+	}
+	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(identity.SidecarId))
+	memberId, isMember := configRowMember(state.SidecarRow(peerId))
+	return ok && admission.Agents && isMember && memberId != (Id{}) && memberId == admission.MemberId
 }
 
 // A lifecycle read whose row names an incarnation older than this one: the broker has not taken this incarnation in, so

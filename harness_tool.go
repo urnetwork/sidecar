@@ -133,6 +133,8 @@ type HarnessCall struct {
 	parkedInvocation Id
 	timer            *harnessTimedAction
 	job              *harnessJob
+	// Where the scheduler placed this call's command, nil for its own host.
+	commandPlace *harnessCommandPlace
 	// Set by a command the kernel ended for memory, for its own lease.
 	memoryKill harnessMemoryKill
 	readback   harnessReadback
@@ -173,13 +175,17 @@ type HarnessCall struct {
 	// A service or calendar batch can request an approval while preparing its one effect.
 	parkedRequest *harnessParkedError
 	// The secure worker hands the original response to only one checked call.
-	human        *harnessHumanPrompt
+	human *harnessHumanPrompt
+	// The run's private values, once this call was given one (harness_private_counts.go).
+	private      atomic.Pointer[humanValues]
 	resumingTier string
 	dialogAnswer *harnessDialogAnswer
 	// Frozen from this run's strength and per-model measurements before the call.
 	taught        HarnessTeacherPack
 	parseGates    bool
 	commandSyntax bool
+	// The Harness's own fixed command, run as a prompt opens (harnessOpeningKey).
+	opening bool
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of
@@ -412,6 +418,7 @@ type harnessToolCallResult struct {
 func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToolSpec, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*harnessToolCallResult, error) {
 	call.setReading(true)
 	ran, err := harnessExecuteToolCall(ctx, call, spec, tool, args, update)
+	ran, err = call.withoutPrivate(ctx, ran, err)
 	if read := call.setReading(false); !read {
 		return ran, err
 	}

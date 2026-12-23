@@ -194,6 +194,9 @@ type mailStoreWrite struct {
 	// holder takes both in one push (the file header's join row): an or/ record's o/ entry. "" for none, and where no
 	// change of it waits to be joined the push goes as any other.
 	Joins string
+	// Set by evs's store as the write lands: the ref version of the one push that took it with the writes beside it. 0
+	// where it waits in this device's queue.
+	pushVersion uint64
 }
 
 // What the write puts at its path, as evs reads it: Source, else Content.
@@ -234,6 +237,24 @@ type mailStoreAtHolder interface {
 	listAtHolder(ctx context.Context, directory string) ([]string, error)
 	// The paths under directory that a waiting change of this store's repo and ref writes, none where nothing waits.
 	queuedPaths(ctx context.Context, directory string) ([]string, error)
+}
+
+// What a store tells a reader that keeps a directory's files between its reads (mail_block_store.go). A store without
+// it, an in-memory one, has every file read each time.
+type mailStoreMoves interface {
+	// List, with whether a path may have moved since the mark an earlier call gave, everything without one, and the
+	// mark to ask from next, nil where the next call can tell nothing. The pushes own names by their version, which the
+	// caller made and keeps the files of, move nothing.
+	listMoves(ctx context.Context, directory string, since *evsHeadMark, own func(version uint64) bool) (names []string, moved func(path string) bool, mark *evsHeadMark, err error)
+}
+
+// store's List with what moved since a mark: its own answer where it has one, else that everything did.
+func mailStoreListMoves(ctx context.Context, store mailStore, directory string, since *evsHeadMark, own func(version uint64) bool) ([]string, func(path string) bool, *evsHeadMark, error) {
+	if moves, ok := store.(mailStoreMoves); ok {
+		return moves.listMoves(ctx, directory, since, own)
+	}
+	names, err := store.List(ctx, directory)
+	return names, func(path string) bool { return true }, nil, err
 }
 
 // store's reads and writes at its holder: its own where it has them, else store's, which is its own holder.
@@ -447,6 +468,16 @@ func (self *mailEvsStore) Erasures(ctx context.Context, afterVersion uint64) ([]
 	return self.repo.ReadErasures(ctx, afterVersion)
 }
 
+// The erasure ref's version this device last verified, 0 where it learned of no ERASE: the evidence the offline cache
+// holds a read against (evs_read_offline.go). It asks no server.
+func (self *mailEvsStore) learnedErasureVersion() (uint64, error) {
+	pin, held, err := self.repo.client.pins.Pin(self.repo.repoId, EvsErasureRefId(self.repo.repoId))
+	if err != nil || !held {
+		return 0, err
+	}
+	return pin.Version, nil
+}
+
 // List's verified children: away from the holder the cache's listing with the queue's changes over it (the file
 // header's list row).
 func (self *mailEvsStore) List(ctx context.Context, directory string) ([]string, error) {
@@ -455,6 +486,16 @@ func (self *mailEvsStore) List(ctx context.Context, directory string) ([]string,
 		return nil, err
 	}
 	return mailListingNames(listing), nil
+}
+
+// See mailStoreMoves: List's answer, and the paths this ref's pushes touched since since (evs_touched.go).
+func (self *mailEvsStore) listMoves(ctx context.Context, directory string, since *evsHeadMark, own func(version uint64) bool) ([]string, func(path string) bool, *evsHeadMark, error) {
+	listing, err := self.repo.List(ctx, &EvsReadArgs{RefName: self.refName, Path: directory})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	mark := self.repo.headMark(listing)
+	return mailListingNames(listing), self.repo.touchedSince(ctx, since, mark, own).touches, mark, nil
 }
 
 // See mailStoreAtHolder: List's answer where the holder gave it, and the holder's absence where the cache did. The
@@ -818,6 +859,9 @@ func (self *mailEvsStore) writeOnline(ctx context.Context, writes []*mailStoreWr
 	for attempt := 0; ; attempt += 1 {
 		result, err := self.repo.WritePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: pathWrites, singlePush: true})
 		if err == nil {
+			for _, write := range writes {
+				write.pushVersion = result.Version
+			}
 			return result.PathVersions, nil
 		}
 		var conflict *EvsPathConflictError

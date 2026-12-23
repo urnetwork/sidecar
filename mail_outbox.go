@@ -80,6 +80,8 @@ type MailOutboxQueueArgs struct {
 	Tl4Domains []string
 	// The approval's not_after, whence the entry's retry window; zero for none.
 	ApprovalNotAfter time.Time
+	// From when no host sends the entry any more; zero for never.
+	SendBefore time.Time
 }
 
 // A network's standing as GET /abuse/status gives it (SidecarApi.AbuseStatus).
@@ -169,6 +171,12 @@ func mailOutboxSendIdOfReader(message io.Reader) (Id, bool) {
 	if !ok {
 		return Id{}, false
 	}
+	return mailOutboxSendIdOfMessageId(messageId)
+}
+
+// The send a Message-ID without its brackets names, as an IndexEntry holds one; false for any other form, that of mail
+// to the network's own addresses alone among them, whose id starts with a digit this base32 has not.
+func mailOutboxSendIdOfMessageId(messageId string) (Id, bool) {
 	local, _, found := strings.Cut(messageId, "@")
 	if !found {
 		return Id{}, false
@@ -268,6 +276,7 @@ func (self *MailOutbox) queue(ctx context.Context, args *MailOutboxQueueArgs, co
 		Tl4Domains:       slices.Clone(args.Tl4Domains),
 		CreateTime:       self.clock.Now(),
 		ApprovalNotAfter: args.ApprovalNotAfter,
+		SendBefore:       args.SendBefore,
 	}, self.sign)
 	if err != nil {
 		return nil, err

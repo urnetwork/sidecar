@@ -100,3 +100,28 @@ func TestUrHarnessRemoteFormsNeedTty(t *testing.T) {
 		}
 	}
 }
+
+// The daemon's word that what the terminal showed is redacted comes under the last seq shown, and is drawn as a note.
+// Any other event under a seq already shown still ends the attach.
+func TestUrHarnessRemoteRedactionKeepsTheAttach(t *testing.T) {
+	cli, out, _ := newTestUrCli("unreachable")
+	agent := sidecar.NewId().String()
+	attach := &urHarnessAttach{view: &urHarnessView{cli: cli, person: true, json: true, network: "example", agent: &sidecar.HarnessAgentReply{Agent: agent}}, name: "enclave:studio"}
+	event := func(event *sidecar.HarnessEvent, seq uint64) json.RawMessage {
+		event.Agent, event.Enclave, event.Seq = agent, attach.name, seq
+		raw, err := event.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	shown := &sidecar.HarnessRemoteReply{Events: []json.RawMessage{event(sidecar.NewHarnessAgentStartEvent(), 4), event(sidecar.NewHarnessRedactionEvent(), 4)}}
+	if err := attach.show(t.Context(), shown); err != nil || !strings.Contains(out.String(), `"redaction"`) {
+		t.Fatalf("%v, after %s", err, out.String())
+	}
+	for _, repeated := range []json.RawMessage{event(sidecar.NewHarnessAgentStartEvent(), 4), event(sidecar.NewHarnessRedactionEvent(), 3), event(sidecar.NewHarnessRedactionEvent(), 0)} {
+		if err := attach.show(t.Context(), &sidecar.HarnessRemoteReply{Events: []json.RawMessage{repeated}}); !errors.Is(err, sidecar.ErrHarnessRpcRefused) {
+			t.Errorf("%s: %v", repeated, err)
+		}
+	}
+}

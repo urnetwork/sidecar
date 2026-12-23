@@ -11,7 +11,8 @@
 //	          every entry above the newest it holds, read from the client's log, which keeps an entry before its
 //	          callbacks run, with ApplyDeltas, then each denial the judge decided at an entry to Revoke at that entry's
 //	          own position, never 0 (12.2.5's "a denial is held at its own position")
-//	compile   wanted by an entry that is not a pure denial, a base, a binding that arrived; coalesced for
+//	compile   wanted by an entry that is not a pure denial, by a device's or a member's revocation, whose names and
+//	          addresses leave the state with it, by a base and by a binding that arrived; coalesced for
 //	          CompileDelay, at most one each CompileMinInterval, retried at CompileRetryInterval doubling to
 //	          CompileRetryMaxInterval after an error, which changes nothing but an alarm; a result goes to SetState
 //	          with the log run from its base through its pin, and a compile that captured a lower pin than the state
@@ -93,7 +94,7 @@ type BridgeConfigEntry struct {
 	EntryBytes []byte
 	// The denials it carried as the judge decided them, each held at N.
 	Denials []BridgeDenial
-	// Whether it carried denials and nothing else, so it wants no compile.
+	// Whether it carried denials and nothing else, so it wants no compile, unless one revokes a device or a member.
 	Pure bool
 }
 
@@ -284,8 +285,10 @@ type BridgeComponent struct {
 	// the entries the callback read on the follower's goroutine, oldest first, which run takes
 	pending []*BridgeConfigEntry
 	// what run owns, read by Status and SignWindowDelegation under stateLock
-	sink          BridgeStateSink
-	compiled      *BridgeCompiled
+	sink     BridgeStateSink
+	compiled *BridgeCompiled
+	// whether the state in force has this device serve others (bridgeStateServes)
+	serves        bool
 	compileCount  uint64
 	compileErrors uint64
 	// generations whose provider serves, which overlap while one ends
@@ -403,11 +406,24 @@ func (self *BridgeComponent) Name() string {
 	return "bridge"
 }
 
-// Whether the bridge serves, which keeps the daemon from idling out (§5.8).
+// Whether the bridge is on, which keeps the daemon from idling out and its keychain open (§5.8, §5.9): under the state in
+// force this device holds a map or serves a subnet, an exit or a share. A device role alone is not on, since a daemon gives
+// each network it follows one for the compile (QD-1478); what it carries over the role itself, ur tun or a forward, it
+// tells beside (DaemonSettings.Busy).
 func (self *BridgeComponent) Active() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.sink != nil
+	return self.sink != nil && self.serves
+}
+
+// Whether state has its device serve others: a map it holds, or a subnet, an exit or a share it serves. Rules that do not
+// parse serve nothing.
+func bridgeStateServes(state *bridge.BridgeState) bool {
+	rules := &bridge.BridgeRules{}
+	if err := proto.Unmarshal(state.GetRules(), rules); err != nil {
+		return false
+	}
+	return 0 < len(rules.GetMaps())+len(rules.GetServed())+len(rules.GetShares())
 }
 
 // Sets the device role the component feeds, cli/'s adapter of device.Bridge for ur tun, once. Before its first state the
@@ -866,7 +882,7 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 				self.shareMode.revoke(denial.Id)
 			}
 		}
-		if !read.Pure {
+		if !read.Pure || slices.ContainsFunc(read.Denials, bridgeDenialRemoves) {
 			self.wantCompileAt(at)
 		}
 		self.revokedThrough = read.N
@@ -930,6 +946,12 @@ func (self *ConfigClient) BridgeEntries(from uint64, through uint64) []*BridgeCo
 		reads = append(reads, read)
 	}
 	return reads
+}
+
+// Whether a denial takes its subject out of the network for good, with the names and the addresses the state gives it. The
+// denial closes its flows at once; without a compile the state would go on naming it until some later entry wanted one.
+func bridgeDenialRemoves(denial BridgeDenial) bool {
+	return denial.Type == bridge.SignedType_SIGNED_SIDECAR_REVOKE || denial.Type == bridge.SignedType_SIGNED_MEMBER_REVOKE
 }
 
 // The denial a statement is, false for one that is none: a SidecarRevoke, a MemberRevoke, a Suspend, a GrantRevoke, or
@@ -1109,6 +1131,9 @@ func (self *BridgeComponent) compileNow() {
 			defer self.stateLock.Unlock()
 			self.compiled = compiled
 			self.compileCount += 1
+			if accepted {
+				self.serves = bridgeStateServes(compiled.State)
+			}
 		}()
 		if accepted {
 			// FriendsAndFamily while a share the state in force serves stands (bridge_share.go): a state the role

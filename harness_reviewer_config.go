@@ -507,8 +507,7 @@ func (self *Sidecar) SetHarnessReviewer(ctx context.Context, params *HarnessRevi
 		if err != nil {
 			return err
 		}
-		_, err = store.Put(ctx, &ProgramPutArgs{Program: edit.reviewed(), Source: RecordSourceApprover, Confirmed: true, NoPending: true, Replaces: &edit.ProgramEntry})
-		return err
+		return store.PutLanded(ctx, &ProgramPutArgs{Program: edit.reviewed(), Source: RecordSourceApprover, Confirmed: true, NoPending: true, Replaces: &edit.ProgramEntry})
 	}
 	_, err = edit.config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 		if read == nil || read.VaultId != edit.Vault || read.Version != edit.Version || read.Source == MemberHarnessConfigSourceUnreadable {

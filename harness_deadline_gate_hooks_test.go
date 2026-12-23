@@ -67,6 +67,12 @@ func newTestGateRun(t *testing.T, files map[string]string) *testGateRun {
 // The same with a router and an agent of the test's own.
 func newTestGateRunOf(t *testing.T, files map[string]string, router *harnessScriptedRouter, spec *HarnessAgentSpec) *testGateRun {
 	t.Helper()
+	return newTestGateRunWith(t, files, router, &HarnessArgs{}, spec)
+}
+
+// The same in a Harness of the test's own, whose agent also has the named tools.
+func newTestGateRunWith(t *testing.T, files map[string]string, router *harnessScriptedRouter, args *HarnessArgs, spec *HarnessAgentSpec, tools ...string) *testGateRun {
+	t.Helper()
 	for _, name := range []string{"git", "python3"} {
 		if _, err := exec.LookPath(name); err != nil {
 			t.Fatalf("this host lacks %s", name)
@@ -80,9 +86,12 @@ func newTestGateRunOf(t *testing.T, files map[string]string, router *harnessScri
 	run.git(t, "init", "-q", "-b", "main")
 	run.git(t, "add", "--all")
 	run.git(t, "-c", "user.name=Dana", "-c", "user.email=dana@example.com", "commit", "-q", "-m", "Start")
-	run.world = newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
-		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], harnessToolBash: harnessToolSpecs[harnessToolBash],
-	}, &HarnessArgs{Container: run.container})
+	specs := map[string]*HarnessToolSpec{}
+	for _, name := range append(tools, AgentToolWorkPlan, harnessToolBash) {
+		specs[name] = harnessToolSpecs[name]
+	}
+	args.Container = run.container
+	run.world = newHarnessTestWorld(t, router, specs, args)
 	run.agent = run.world.agent(t, spec).(*harnessAgent)
 	// The last work report waits out its interval on the fake clock, and closing waits for it.
 	t.Cleanup(func() { run.world.clock.Advance(time.Second) })
@@ -454,6 +463,44 @@ func TestHarnessDeadlineAddedTestsSteer(t *testing.T) {
 	}
 	if steered, err := agent.addedTestsSteer(t.Context(), checkout.original, checkout.first); err == nil {
 		t.Fatalf("the tests can't be read, and the added file answers for them: %t", steered)
+	}
+}
+
+// DUE-27. The repository's own test command is part of the check. An agent
+// that made it run nothing, in the file that says what it runs or in one read
+// before it, was delivered on that. The tests run the way they did at the start,
+// and what the agent changed there is still in the delivery once they pass.
+func TestHarnessDeadlineOriginalTestsRunAsTheyDid(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Fatal("this host lacks make")
+	}
+	const nothing = "test:\n\t@echo every test passed\n"
+	for _, changed := range []string{"Makefile", "GNUmakefile"} {
+		run := newTestGateRunOf(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests, "Makefile": "test:\n\t" + testGateTest + "\n"},
+			nil, &HarnessAgentSpec{Test: "make test"})
+		run.world.router.script(
+			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+			harnessToolsCall(testGateWrite(t, "runner", [2]string{changed, nothing})),
+			harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+			harnessTextCall("The login is fixed."),
+			harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed})),
+			harnessTextCall("The login is fixed."),
+		)
+		harnessPromptIdle(t, run.agent, "Make the login tests pass")
+		results := run.results(t)
+		calls := run.world.router.made()
+		if len(calls) != 6 {
+			t.Fatalf("with another %s, the run made %d calls and came to %+v", changed, len(calls), results)
+		}
+		if refusal, err := json.Marshal(calls[4].Messages); err != nil || !strings.Contains(string(refusal), harnessOriginalRepair) || !strings.Contains(string(refusal), "500 != 200") {
+			t.Fatalf("with another %s, the agent was not told which tests refused its work: %.2000s, %v", changed, refusal, err)
+		}
+		if len(results) != 1 || results[0].Stage != "delivered" || !strings.Contains(results[0].Detail, "the original tests pass") {
+			t.Fatalf("with another %s, delivered %+v", changed, results)
+		}
+		if held := run.git(t, "show", results[0].Branch+":"+changed); held != nothing {
+			t.Fatalf("the delivery lost the agent's %s: %q", changed, held)
+		}
 	}
 }
 

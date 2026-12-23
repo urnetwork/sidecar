@@ -27,6 +27,10 @@ type SshSettings struct {
 	ExecPathMaxByteCount    int
 	ExecInputMaxByteCount   int
 	ExecTimeout             time.Duration
+	// The most a private command's values take together in bytes, each with its length, and the multiple their sealed
+	// form is padded to, so its size tells no value's length (DESIGN-COMPUTE §37.16).
+	ExecPrivateMaxByteCount int
+	ExecPrivatePadByteCount int
 	// The default time for which an SSH login's approval satisfies a check rule.
 	CheckPeriod time.Duration
 	// The limit on waiting for a session's evidence answer.
@@ -53,6 +57,8 @@ func DefaultSshSettings() *SshSettings {
 		ExecPathMaxByteCount:       4096,
 		ExecInputMaxByteCount:      32 * 1024,
 		ExecTimeout:                30 * time.Second,
+		ExecPrivateMaxByteCount:    192 * 1024,
+		ExecPrivatePadByteCount:    1024,
 		CheckPeriod:                12 * time.Hour,
 		EvidenceTimeout:            30 * time.Second,
 		ConfigWaitTimeout:          10 * time.Second,

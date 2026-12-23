@@ -29,8 +29,8 @@ func enclaveEgressEffect(egress sidecar.EnclaveEgressMode) (uint32, bool) {
 }
 
 // The action this launch's authorization names, once its effect key is
-// the one these exact bytes make: a stored approval, or for a birth the
-// call of an agent-only network's agent.
+// the one these exact bytes make: a stored approval, or for a birth or a
+// replacement the call of an agent-only network's agent or enclave.
 func (self *EnclaveLaunchRequest) authorizedAction() (*protocol.CanonicalAction, error) {
 	if self.birthKey != ([sha256.Size]byte{}) {
 		return self.birthAction()
@@ -46,14 +46,19 @@ func (self *EnclaveLaunchRequest) authorizedAction() (*protocol.CanonicalAction,
 	return stored.Action, nil
 }
 
-// A birth's agent call, which no person approves (DESIGN-MCP.md §51.6).
-// Its key binds the call, its network, B and these bytes, and it starts
-// an agents' enclave's first incarnation alone.
+// The one launch no person approves (DESIGN-MCP.md §51.6): in an
+// agent-only network a birth's agent call, or the running incarnation's
+// call for its successor. Its key binds the call, its network, B and these
+// bytes. It starts an agents' enclave's first incarnation alone, and never
+// takes a month's reserve, which only a signed choice can.
 func (self *EnclaveLaunchRequest) birthAction() (*protocol.CanonicalAction, error) {
 	call := mcpEnclaveBirthAuthorization(self.NetworkId, self.birthKey, self.Spec.Bootstrap, self.ApprovedAction)
 	action := &protocol.CanonicalAction{}
 	if *self.Authorization != *call || self.Role != protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS || self.Spec.Incarnation != 1 ||
 		self.Kept || proto.Unmarshal(self.ApprovedAction, action) != nil {
+		return nil, ErrEnclaveInvalid
+	}
+	if reserve, err := sidecar.EnclaveReserveChoice(action.GetEnclave(), self.PricePerHourNanoUsd); err != nil || reserve {
 		return nil, ErrEnclaveInvalid
 	}
 	return action, nil

@@ -15,21 +15,23 @@ import (
 
 // The signed defaults, the person's selected scope and the install plan bound by kind 29.
 type ProgramTemplate struct {
-	Id           string                    `json:"id"`
-	Version      string                    `json:"version"`
-	Sha256       string                    `json:"sha256"`
-	Goal         string                    `json:"goal"`
-	Why          string                    `json:"why"`
-	Done         string                    `json:"done"`
-	Task         string                    `json:"task"`
-	Trigger      string                    `json:"trigger"`
-	Prefix       string                    `json:"prefix"`
-	RunNanoUsd   uint64                    `json:"run_nano_usd"`
-	MonthNanoUsd uint64                    `json:"month_nano_usd"`
-	Checks       []ProgramTemplateCheck    `json:"checks"`
-	Install      []ProgramTemplateFile     `json:"install"`
-	Evals        []ProgramTemplateEval     `json:"evals"`
-	Selection    *ProgramTemplateSelection `json:"selection,omitempty"`
+	Id           string                 `json:"id"`
+	Version      string                 `json:"version"`
+	Sha256       string                 `json:"sha256"`
+	Goal         string                 `json:"goal"`
+	Why          string                 `json:"why"`
+	Done         string                 `json:"done"`
+	Task         string                 `json:"task"`
+	Trigger      string                 `json:"trigger"`
+	Prefix       string                 `json:"prefix"`
+	RunNanoUsd   uint64                 `json:"run_nano_usd"`
+	MonthNanoUsd uint64                 `json:"month_nano_usd"`
+	Checks       []ProgramTemplateCheck `json:"checks"`
+	Install      []ProgramTemplateFile  `json:"install"`
+	// The artifacts the version's cut pinned (§41.21), none for a version cut without them.
+	Tools     []ProgramTemplateTool     `json:"tools,omitempty"`
+	Evals     []ProgramTemplateEval     `json:"evals"`
+	Selection *ProgramTemplateSelection `json:"selection,omitempty"`
 }
 
 // A check runs only on a matching language. Its reader chooses the verdict, including on exit zero.
@@ -45,6 +47,29 @@ type ProgramTemplateCheck struct {
 	Whole    bool     `json:"whole"`
 	Seconds  int      `json:"seconds"`
 	Holds    bool     `json:"holds"`
+	// What has to run first in the same copy of the repository, in order, each command ending with 0: a session a tool
+	// opens and fills before it can report. What they print is dropped.
+	Setup [][]string `json:"setup,omitempty"`
+	// The file in that copy the command writes its report to, for a tool that prints none.
+	Report string `json:"report,omitempty"`
+}
+
+// The readers whose rows the runner starts itself, between a run's other checks: a fuzz row once for each target it
+// finds, with a budget (§41.17), and an API row once on work that removes something public (§41.18). Neither has
+// findings of its own on the repository as it stands, so an install's first run and its baseline leave them out.
+const (
+	templateFuzzReader = "fuzz"
+	templateApiReader  = "semver-checks"
+)
+
+// Whether the runner starts the row itself.
+func (self ProgramTemplateCheck) step() bool {
+	return self.Reader == templateFuzzReader || self.Reader == templateApiReader
+}
+
+// The rows every read of a tree runs, in their order.
+func templateReadChecks(checks []ProgramTemplateCheck) []ProgramTemplateCheck {
+	return slices.DeleteFunc(slices.Clone(checks), ProgramTemplateCheck.step)
 }
 
 // A file supplied by the release. The archive carries its contents separately under install/.
@@ -74,9 +99,14 @@ type ProgramTemplateSelection struct {
 	Zone          string   `json:"zone"`
 	Schedule      string   `json:"schedule"`
 	Model         string   `json:"model"`
+	CodeOwner     string   `json:"code_owner,omitempty"`
 	Files         []string `json:"files"`
 	PreviewSha256 string   `json:"preview_sha256"`
 	Update        bool     `json:"update"`
+	// The program's version that an update is measured against.
+	From *Id `json:"from,omitempty"`
+	// The schedule entry of the first run that ended without its branch, which the person installs again after.
+	After *Id `json:"after,omitempty"`
 }
 
 // Rejects archive traversal and aliases into a checkout's own control files.
@@ -138,21 +168,31 @@ func (self *Program) templateBytes(settings *ProgramSettings) ([]byte, error) {
 				return nil, ErrProgramInvalid
 			}
 		}
+		if check.Report != "" && !templatePath(check.Report) || check.step() && check.Whole ||
+			slices.ContainsFunc(check.Setup, func(command []string) bool { return len(command) == 0 || command[0] == "" }) {
+			return nil, ErrProgramInvalid
+		}
 	}
 	seen := map[string]bool{}
 	for _, file := range template.Install {
 		key := strings.ToLower(file.Path)
-		if !templatePath(file.Path) || seen[key] || len("install/"+file.Path) > settings.NameMaxByteCount || !utf8.ValidString(file.Content) ||
+		if !templatePath(file.Path) || key == templateToolManifest || seen[key] || len("install/"+file.Path) > settings.NameMaxByteCount || !utf8.ValidString(file.Content) ||
 			!slices.Contains([]string{"adopt", "merge", "beside"}, file.Strategy) {
 			return nil, ErrProgramInvalid
 		}
 		seen[key] = true
+	}
+	if !template.toolsValid() {
+		return nil, ErrProgramInvalid
 	}
 	if choice := template.Selection; choice != nil {
 		if choice.DraftChange && template.Id != "evals" {
 			return nil, ErrProgramInvalid
 		}
 		if choice.DraftModel != "" && (template.Id != "evals" || !programTemplateDraftChoice(choice.DraftModel, DefaultProgramActionSettings())) {
+			return nil, ErrProgramInvalid
+		}
+		if choice.CodeOwner != "" && (template.Id != "ci-gate" || !templateCodeOwnerName().MatchString(choice.CodeOwner)) {
 			return nil, ErrProgramInvalid
 		}
 		if choice.ScheduleId == (Id{}) || !templatePath(choice.Repository) || template.Sha256 == "" || choice.Base == "" || !programPlainText(choice.Base, false) || choice.Model == "" || !programPlainText(choice.Model, false) ||
@@ -178,6 +218,15 @@ func (self *Program) templateBytes(settings *ProgramSettings) ([]byte, error) {
 	return raw, nil
 }
 
+// Own each command of a check's setup.
+func cloneTemplateSetup(setup [][]string) [][]string {
+	copied := slices.Clone(setup)
+	for i, command := range setup {
+		copied[i] = slices.Clone(command)
+	}
+	return copied
+}
+
 // A template's slices and selected scope belong to one program version.
 func (self *ProgramTemplate) clone() *ProgramTemplate {
 	if self == nil {
@@ -188,9 +237,11 @@ func (self *ProgramTemplate) clone() *ProgramTemplate {
 	for i, check := range self.Checks {
 		copyTemplate.Checks[i].Config = slices.Clone(check.Config)
 		copyTemplate.Checks[i].Command = slices.Clone(check.Command)
+		copyTemplate.Checks[i].Setup = cloneTemplateSetup(check.Setup)
 	}
 	copyTemplate.Evals = slices.Clone(self.Evals)
 	copyTemplate.Install = slices.Clone(self.Install)
+	copyTemplate.Tools = cloneTemplateTools(self.Tools)
 	if self.Selection != nil {
 		choice := *self.Selection
 		choice.Files = slices.Clone(choice.Files)
@@ -221,12 +272,30 @@ func readAgentxTemplate(raw []byte, members map[string]agentxMember, settings *P
 	if template == nil && files == 0 {
 		return nil, nil
 	}
-	if template == nil || files != len(template.Install) {
+	if template == nil || len(template.Tools) != 0 {
+		return nil, agentxRefusal("archive install inventory")
+	}
+	// The pins of the version's cut stand beside the files it installs (§41.21).
+	if member, pinned := members["install/"+templateToolManifest]; pinned && member.kind == agentxInstallMember {
+		files--
+		if remaining < member.size {
+			return nil, agentxRefusal("archive tool manifest")
+		}
+		remaining -= member.size
+		data, err := member.contents()
+		if err != nil {
+			return nil, err
+		}
+		if template.Tools, err = readTemplateToolManifest(data); err != nil {
+			return nil, err
+		}
+	}
+	if files != len(template.Install) {
 		return nil, agentxRefusal("archive install inventory")
 	}
 	for i, file := range template.Install {
 		member := members["install/"+file.Path]
-		if file.Content != "" || member.kind != agentxInstallMember || remaining < member.size {
+		if strings.EqualFold(file.Path, templateToolManifest) || file.Content != "" || member.kind != agentxInstallMember || remaining < member.size {
 			return nil, agentxRefusal("archive install file")
 		}
 		remaining -= member.size

@@ -762,6 +762,37 @@ func TestMailIngestErasedDepositConsumesWithNoMessage(t *testing.T) {
 	}
 }
 
+// A deposit that another of the member's devices consumes between this device's list and its open does not open here,
+// since the CONSUME took its slot. It raises no alarm and is not counted as left: the other device has the message.
+func TestMailIngestDepositAnotherDeviceConsumedFirstRaisesNoAlarm(t *testing.T) {
+	world := newMailIngestTestWorld(t)
+	taken := world.depositMessage(testMailIngestMessage("Taken", "body"))
+	after := world.depositMessage(testMailIngestMessage("After", "body"))
+	world.repo.slotHeld = func(slotId Id) bool {
+		if slotId != taken.slotId {
+			return true
+		}
+		if err := world.repo.Consume(context.Background(), world.receiverId, []Id{taken.id}, taken.version); err != nil {
+			t.Fatal(err)
+		}
+		return false
+	}
+
+	pass := world.ingest(world.ingestor(nil))
+	if pass.Ingested != 1 || pass.Left != 0 || pass.Consumed != 1 {
+		t.Fatalf("pass %+v", pass)
+	}
+	if len(world.alarms) != 0 {
+		t.Errorf("alarms %v", world.alarmKinds())
+	}
+	if consume := world.repo.consumes[len(world.repo.consumes)-1]; !slices.Equal(consume.depositIds, []Id{after.id}) {
+		t.Errorf("consume %+v", consume)
+	}
+	if world.repo.standingCount(world.receiverId) != 0 {
+		t.Errorf("standing %d", world.repo.standingCount(world.receiverId))
+	}
+}
+
 // A deposit that does not open and that no erasure names stands, with an alarm, and holds nothing back: the
 // deposits after it are ingested, and consumed_through stops below it. A transport's failure stops the ref's read.
 func TestMailIngestUnopenedDepositStandsAndHoldsNothingBack(t *testing.T) {
@@ -1214,6 +1245,51 @@ func TestMailIngestOwnerBoundRepoKeepsItsShareReaderAReceiptDepositor(t *testing
 	}
 	if world.repo.standingCount(friend) != 1 || len(world.repo.consumes) != 1 || world.repo.consumes[0].depositorId != receiver || len(world.alarms) != 0 {
 		t.Errorf("standing receipts %d, consumes %+v, alarms %v", world.repo.standingCount(friend), world.repo.consumes, world.alarmKinds())
+	}
+}
+
+// A mail receiver that its member lets read the mailbox too, as the network's indexer enclave (ENC-4, DESIGN-COMPUTE
+// §11.10), goes on depositing mail the owner's device ingests, and its read receipts beside it are left for the record.
+func TestMailIngestTakesTheMailOfAReceiverThatReads(t *testing.T) {
+	fixture := newAclTestFixture()
+	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	other := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	tag := fixture.tag(other)
+	laptop, reader := fixture.invitedDevice(owner), fixture.agent(other, tag)
+	mailboxId, mailbox := fixture.repo(protocol.RepoKind_REPO_KIND_MAILBOX, owner)
+	mailbox.ConsentedSidecarIds = [][]byte{laptop.Bytes()}
+	fixture.rule([]Id{tag}, []*protocol.AclTarget{aclRepoTarget(mailboxId)}, protocol.AclAction_ACL_ACTION_DEPOSIT)
+	if class := mailIngestTestAclAuthority(t, laptop, fixture.state(t)).DepositorClass(mailboxId, reader, nil); class != MailDepositorMail {
+		t.Fatalf("before the share its subject is depositor class %d", class)
+	}
+	mailbox.Shares = []*protocol.AclRepoShareRow{{Subject: reader.Bytes(), Signer: laptop.Bytes(), At: fixture.next()}}
+	state := fixture.state(t)
+	authority := mailIngestTestAclAuthority(t, laptop, state)
+	pin := state.Pin()
+	if class := authority.DepositorClass(mailboxId, reader, pin); class != MailDepositorMailAndReceipts {
+		t.Fatalf("the share's subject is depositor class %d", class)
+	}
+	if outcome := mailSendMayDeposit(state, reader, mailboxId, aclTestNow); outcome != MailSendDelivered {
+		t.Fatalf("the receiver's deposit answers %s", outcome)
+	}
+
+	world := newMailIngestTestWorld(t)
+	world.repoId = mailboxId
+	world.depositAt(reader, []byte("a read receipt batch, which is the record's"), pin)
+	message := testMailIngestMessage("Hello", "body")
+	received := world.depositAt(reader, testMailIngestPlaintext(t, message, testMailIngestTrailer(reader, message)), pin)
+	pass := world.ingest(world.ingestor(func(args *MailIngestArgs) {
+		args.SidecarId = laptop
+		args.Authority = authority
+	}))
+	if pass.Ingested != 1 || pass.Consumed != 1 || pass.Refused != 0 {
+		t.Fatalf("pass %+v", pass)
+	}
+	if world.store.file(MailMessagePath(MailYearMonthOf(testMailIngestReceiveMillis), received.id)) == nil {
+		t.Errorf("no m/ file for the reader's mail among %v", world.store.paths())
+	}
+	if world.repo.standingCount(reader) != 1 || len(world.alarms) != 0 {
+		t.Errorf("standing receipts %d, alarms %v", world.repo.standingCount(reader), world.alarmKinds())
 	}
 }
 

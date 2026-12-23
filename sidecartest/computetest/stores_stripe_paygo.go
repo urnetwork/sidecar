@@ -459,7 +459,12 @@ func (self *fakeStripePaygoInvoice) teamAmounts() (base int64, seats int64) {
 		return 0, 0
 	}
 	settings := self.settings()
-	return settings.TeamBaseUnitAmount, max(0, self.seats-settings.TeamIncludedSeats) * settings.TeamSeatUnitAmount
+	return settings.TeamBaseUnitAmount, settings.furtherSeats(self.seats) * settings.TeamSeatUnitAmount
+}
+
+// Of a Team's seats, those bought past the base's, which are the licensed quantity its subscription holds.
+func (self *FakeStripePaygoSettings) furtherSeats(seats int64) int64 {
+	return max(0, seats-self.TeamIncludedSeats)
 }
 
 func (self *fakeStripePaygoInvoice) amount() int64 {
@@ -511,9 +516,11 @@ func (self *fakeStripePaygoInvoice) renderWithLock(form url.Values) map[string]a
 	lines := []any{}
 	if 0 < self.seats {
 		base, seats := self.teamAmounts()
-		// the base is paid ahead, the seats and the blocks for the period past
-		lines = append(lines, line("base", fakeStripeTeamBaseItem, settings.TeamBasePriceId, 1, base, self.usageEnd, self.nextEnd),
-			line("seats", fakeStripeTeamSeatItem, settings.TeamSeatPriceId, self.seats, seats, self.usageStart, self.usageEnd))
+		// the base and the seats bought past it are paid ahead, the blocks for the period past
+		lines = append(lines, line("base", fakeStripeTeamBaseItem, settings.TeamBasePriceId, 1, base, self.usageEnd, self.nextEnd))
+		if further := settings.furtherSeats(self.seats); 0 < further {
+			lines = append(lines, line("seats", fakeStripeTeamSeatItem, settings.TeamSeatPriceId, further, seats, self.usageEnd, self.nextEnd))
+		}
 	}
 	if account.item != "" {
 		lines = append(lines, line("blocks", account.item, account.price, self.blocks, self.blocksAmount(), self.usageStart, self.usageEnd))
@@ -542,9 +549,15 @@ func (self *FakeStripePaygo) renderSubscriptionWithLock() map[string]any {
 	settings := self.stripe.stripe.Paygo
 	items := []any{}
 	if self.seats > 0 {
-		items = append(items,
-			map[string]any{"id": fakeStripeTeamBaseItem, "object": "subscription_item", "price": map[string]string{"id": settings.TeamBasePriceId}, "quantity": 1},
-			map[string]any{"id": fakeStripeTeamSeatItem, "object": "subscription_item", "price": map[string]string{"id": settings.TeamSeatPriceId}, "quantity": self.seats})
+		item := func(itemId string, priceId string, quantity int64) map[string]any {
+			return map[string]any{"id": itemId, "object": "subscription_item", "price": map[string]string{"id": priceId}, "quantity": quantity,
+				"current_period_start": self.periodStart.Unix(), "current_period_end": self.periodStart.AddDate(0, 1, 0).Unix()}
+		}
+		items = append(items, item(fakeStripeTeamBaseItem, settings.TeamBasePriceId, 1))
+		// the first seat bought past the base adds the item
+		if further := settings.furtherSeats(self.seats); 0 < further {
+			items = append(items, item(fakeStripeTeamSeatItem, settings.TeamSeatPriceId, further))
+		}
 	}
 	if self.item != "" {
 		items = append(items, map[string]any{"id": self.item, "object": "subscription_item", "price": map[string]string{"id": self.price},

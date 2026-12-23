@@ -62,6 +62,11 @@ type FileLinkIndex struct {
 	bare  map[string]*fileSpelling
 }
 
+// Whether a word can be a file's bare name: it has no folder, and an extension after a name.
+func fileBareName(name string) bool {
+	return !strings.Contains(name, "/") && path.Ext(name) != "" && path.Ext(name) != name
+}
+
 // A bare name with two matches has a nil row, even when one is at the root.
 func (self *FileLinkIndex) add(scope fileScope, file *FileName, digest []byte) {
 	if file.FileId == (Id{}) || !indexNameAllowed(file.Path) || file.Kind == "folder" {
@@ -211,7 +216,7 @@ func (self *FileLinkIndex) links(words []fileWords, agentId *Id, limit int) []*p
 			name, explicit := strings.CutPrefix(written, "@")
 			row := self.paths[strings.TrimPrefix(name, "./")]
 			if !call && !explicit && !strings.Contains(name, "/") {
-				if path.Ext(name) == "" || path.Ext(name) == name {
+				if !fileBareName(name) {
 					return
 				}
 				row = self.bare[name]

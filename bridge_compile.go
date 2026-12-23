@@ -360,6 +360,8 @@ type bridgeCompiler struct {
 
 	reach    []*bridgeCompileReach
 	untagged *bridge.BridgeRuleSubject
+	// where this device answers its paired devices' SSH while it has claimed no address (pairedUnclaimedAddress), 0 for none
+	pairedSshAddress uint32
 	// S's routes in force, in rule id order
 	served []*bridgeCompileServed
 
@@ -723,9 +725,16 @@ func (self *bridgeCompiler) identities(rules *bridge.BridgeRules) []*bridge.Brid
 		case len(keyHash) == 0 && bytes.Equal(genesis.GetOwnerSidecarId(), sidecarId[:]):
 			identity.IdentityKeySha256 = bridgeCompileKeyHash(genesis.GetOwnerIdentityPublicKey())
 		}
-		// reachPass already checked that every subject stands at this pin. A dropped key cannot admit a delegation.
-		if forwarding := self.state.ForwardingDelegation(sidecarId); len(rules.GetHarnessCallers()) == 0 && forwarding.GetKeyDroppedAt() == 0 &&
-			len(forwarding.GetPubkeySha256()) == bridge.SigningKeyHashSize {
+		// reachPass already checked that every subject stands at this pin. A dropped key cannot admit a delegation. A paired
+		// device's Delegation is in its own island's log, so its key is the one its checked answer states.
+		if forwarding := self.state.ForwardingDelegation(sidecarId); len(rules.GetHarnessCallers()) != 0 {
+			// device SSH's agents take no forwarding key
+		} else if self.pairedReachOnly(row) {
+			if reach := self.reachOf(sidecarId); reach != nil && reach.paired != nil && len(reach.paired.forwardDelegationId) != 0 {
+				identity.ForwardDelegationId = bytes.Clone(reach.paired.forwardDelegationId)
+				identity.ForwardKeySha256 = bytes.Clone(reach.paired.forwardKeySha256)
+			}
+		} else if forwarding.GetKeyDroppedAt() == 0 && len(forwarding.GetPubkeySha256()) == bridge.SigningKeyHashSize {
 			identity.ForwardDelegationId = bytes.Clone(forwarding.GetDelegationId())
 			identity.ForwardKeySha256 = bytes.Clone(forwarding.GetPubkeySha256())
 		}

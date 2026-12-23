@@ -39,6 +39,49 @@ type ProgramImportNetwork struct {
 	stateLock sync.Mutex
 	lookups   map[string]*importLookup
 	usage     []ProgramImportUsage
+	// Most hosts the byte log names, so a setup that tries names without end ends the log and not the memory. Zero names
+	// no more than the approved hosts.
+	usageMaxCount int
+}
+
+// Adds to a host's line of the byte log, one for what it carried and one for what it was refused, in the order the
+// hosts came. The caller holds the lock.
+func (self *ProgramImportNetwork) record(entry ProgramImportUsage) {
+	for i := range self.usage {
+		if self.usage[i].Host == entry.Host && self.usage[i].Denied == entry.Denied {
+			self.usage[i].Bytes += entry.Bytes
+			return
+		}
+	}
+	// an approved host is always named, twice at most
+	if self.usageMaxCount <= len(self.usage) && !self.listed(entry.Host) {
+		return
+	}
+	self.usage = append(self.usage, entry)
+}
+
+// Counts what a connection that Permit allowed has carried, after its host's answer may have changed.
+func (self *ProgramImportNetwork) carried(host string, count uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.lookups != nil && 0 < count && self.listed(host) {
+		self.record(ProgramImportUsage{Host: host, Bytes: count})
+	}
+}
+
+// Takes the byte log of the same setup's gate in the enclave into the owner's own. It can only name hosts and count:
+// it grants nothing.
+func (self *ProgramImportNetwork) merge(usage []ProgramImportUsage) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.lookups == nil {
+		return
+	}
+	for _, entry := range usage {
+		if importPublicHost(entry.Host, false) && (entry.Denied || self.listed(entry.Host)) {
+			self.record(entry)
+		}
+	}
 }
 
 // An exact name, or a subdomain of the specified registrable domain.
@@ -63,7 +106,7 @@ func (self *ProgramImportNetwork) Resolve(ctx context.Context, host string) ([]n
 	}
 	if !listed {
 		if public {
-			self.usage = append(self.usage, ProgramImportUsage{Host: host, Denied: true})
+			self.record(ProgramImportUsage{Host: host, Denied: true})
 		}
 		self.stateLock.Unlock()
 		return nil, ErrProgramImportTree
@@ -87,7 +130,7 @@ func (self *ProgramImportNetwork) Resolve(ctx context.Context, host string) ([]n
 	}
 	if err != nil || cancelled {
 		delete(self.lookups, host)
-		self.usage = append(self.usage, ProgramImportUsage{Host: host, Denied: true})
+		self.record(ProgramImportUsage{Host: host, Denied: true})
 		return nil, ErrProgramImportTree
 	}
 	current.answers = slices.Clone(answers)
@@ -103,7 +146,7 @@ func (self *ProgramImportNetwork) Permit(host, network string, destination netip
 		return false
 	}
 	if count > 0 {
-		self.usage = append(self.usage, ProgramImportUsage{Host: host, Bytes: count})
+		self.record(ProgramImportUsage{Host: host, Bytes: count})
 	}
 	return true
 }

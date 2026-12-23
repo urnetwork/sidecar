@@ -26,10 +26,12 @@ type enclaveHarnessService struct {
 	reopening sync.WaitGroup
 	ctx       context.Context
 	container HarnessContainer
-	check     func(context.Context) error
-	read      func(context.Context) (*MemberHarnessConfigRead, error)
-	mark      func()
-	observe   func(context.Context) (*harnessCrossingView, error)
+	// The container runs the measured image, whose read-only ur holds the thread scan's worker.
+	measured bool
+	check    func(context.Context) error
+	read     func(context.Context) (*MemberHarnessConfigRead, error)
+	mark     func()
+	observe  func(context.Context) (*harnessCrossingView, error)
 }
 
 // Refuse before startup, on shutdown, or when the sponsor's settings
@@ -52,6 +54,16 @@ func (self *enclaveHarnessRole) Exec(ctx context.Context, spec *EnclaveContainer
 		return nil, ErrHarnessContainerUnavailable
 	}
 	return service.container.Exec(ctx, spec)
+}
+
+// Counts a run's taint as input of the enclave's own (§7.10): a tainted prompt it took, or a read's answer.
+func (self *enclaveHarnessRole) noteTaint() {
+	self.stateLock.Lock()
+	service := self.active
+	self.stateLock.Unlock()
+	if service != nil {
+		service.mark()
+	}
 }
 
 // The container of the running incarnation, nil while none serves.

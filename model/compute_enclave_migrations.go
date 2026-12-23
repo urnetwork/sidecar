@@ -8,8 +8,26 @@ package model
 import operator "github.com/urnetwork/operator-core"
 
 func init() {
-	// each step's position is its version, so a month's follow the rest (compute_reserve.go)
-	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc, append(computeEnclaveMigrations(), computeEnclaveMonthMigrations()...))
+	// each step's position is its version, so a month's follow the rest (compute_reserve.go), and a charge's follow those
+	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc,
+		append(append(computeEnclaveMigrations(), computeEnclaveMonthMigrations()...), computeEnclaveChargeMigrations()...))
+}
+
+// What an incarnation's charges name, written with its row and never after (§9.6): the member whose device launched it,
+// the catalog's version, the hour of the stored read its price came from and the seller's own price. All or none: a row
+// an earlier build accepted has none.
+func computeEnclaveChargeMigrations() []*operator.Migration {
+	return []*operator.Migration{{
+		Id: "compute_enclave_charge",
+		Sql: `
+			ALTER TABLE compute_enclave
+				ADD COLUMN charge_member_id uuid,
+				ADD COLUMN charge_catalog_version bigint CHECK (charge_catalog_version >= 0),
+				ADD COLUMN charge_price_read bigint CHECK (charge_price_read > 0),
+				ADD COLUMN charge_cost_per_hour_nano_usd bigint CHECK (charge_cost_per_hour_nano_usd > 0),
+				ADD CHECK (num_nulls(charge_member_id, charge_catalog_version, charge_price_read, charge_cost_per_hour_nano_usd) IN (0, 4))
+		`,
+	}}
 }
 
 // Additive statements in the order server's pending migrations apply them.

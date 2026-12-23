@@ -40,11 +40,12 @@ func (self *testUrConnectionsStand) methods() []*sidecar.DaemonMethod {
 	methods := []*sidecar.DaemonMethod{}
 	for _, name := range []string{sidecar.DaemonMethodConnectionsLs, sidecar.DaemonMethodConnectionsServices, sidecar.DaemonMethodConnectionsShow,
 		sidecar.DaemonMethodConnectionsDisconnectPlan, sidecar.DaemonMethodConnectionsDisconnect, sidecar.DaemonMethodConnectionsConnectCheck,
-		sidecar.DaemonMethodConnectionsConnect, sidecar.DaemonMethodConnectionsEgress} {
+		sidecar.DaemonMethodConnectionsConnect, sidecar.DaemonMethodConnectionsEgress, sidecar.DaemonMethodConnectionsLeavePlan,
+		sidecar.DaemonMethodConnectionsLeave} {
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name: name,
 			Confirm: name == sidecar.DaemonMethodConnectionsDisconnect || name == sidecar.DaemonMethodConnectionsConnect ||
-				name == sidecar.DaemonMethodConnectionsEgress,
+				name == sidecar.DaemonMethodConnectionsEgress || name == sidecar.DaemonMethodConnectionsLeave,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				reply := func() any {
 					self.stateLock.Lock()
@@ -129,7 +130,26 @@ func newTestUrConnectionsStand() *testUrConnectionsStand {
 			Links:  []*sidecar.CalendarLinkView{link}, Deleted: true}},
 		sidecar.DaemonMethodConnectionsEgress: {&sidecar.ConnectionView{RepoId: view.RepoId, ConnectionStatus: view.ConnectionStatus,
 			Egress: sidecar.AclComputeEgressDirect}},
+		sidecar.DaemonMethodConnectionsLeavePlan: {testUrLeavePlan(view.RepoId, link)},
+		sidecar.DaemonMethodConnectionsLeave: {&sidecar.ConnectionLeaving{
+			Connections: []*sidecar.ConnectionDisconnected{{RepoId: view.RepoId, Label: "personal", Service: "google",
+				Tokens: []*sidecar.ConnectionTokenRevocation{{Platform: sidecar.DeviceSealPlatformDesktop, Outcome: sidecar.ConnectionRevokeEnded}},
+				Links:  []*sidecar.CalendarLinkView{link}, Deleted: true}},
+			Plans: []*sidecar.PlanEnded{{PlanId: sidecar.PlanIdChatGpt, How: sidecar.PlanEndRevoked, Revoked: true, Deleted: true},
+				{PlanId: sidecar.PlanIdGrok, How: sidecar.PlanEndPage, Deleted: true}},
+		}},
 	}}
+}
+
+// What leaving would end: the Google connection with its calendar link, both plan logins, and an app password's link.
+func testUrLeavePlan(repoId sidecar.Id, link *sidecar.CalendarLinkView) *sidecar.ConnectionLeavePlan {
+	return &sidecar.ConnectionLeavePlan{
+		Connections: []*sidecar.ConnectionDisconnectPlan{{RepoId: repoId, Label: "personal", Service: "google", Account: "bo@mail.example",
+			Links: []*sidecar.CalendarLinkView{link}, Tokens: []*sidecar.ConnectionPlannedToken{{Platform: sidecar.DeviceSealPlatformDesktop, How: sidecar.ConnectionEndHere}}}},
+		Plans: []*sidecar.PlanEndPlan{{PlanId: sidecar.PlanIdChatGpt, RepoId: sidecar.NewId(), Account: "bo@plan.example", How: sidecar.PlanEndRevoked},
+			{PlanId: sidecar.PlanIdGrok, RepoId: sidecar.NewId(), Account: "bo", How: sidecar.PlanEndPage}},
+		Links: []*sidecar.CalendarLinkToReplace{{Link: &sidecar.CalendarLinkView{RepoId: sidecar.NewId(), Label: "home"}, Revoke: "revoke it at account.example"}},
+	}
 }
 
 // A ur over a stand-in daemon serving stand's methods, its terminal answering lines; nil lines leave it with none. The
@@ -312,6 +332,7 @@ func TestUrConnectRefusedToHarnessAncestor(t *testing.T) {
 		{"ur", "connect", "personal", "--here"},
 		{"ur", "connect", "--issuer=https://sso.service.example", "--client-id=synthetic", "--api-host=api.service.example", "--scope=read"},
 		{"ur", "disconnect", "personal"},
+		{"ur", "disconnect", "--all"},
 	} {
 		if code := cli.main(context.Background(), args); code != urExitFailed {
 			t.Errorf("%v under a harness: exit %d", args, code)
@@ -332,12 +353,13 @@ func TestUrConnectRefusedToHarnessAncestor(t *testing.T) {
 
 	quiet := newTestUrConnectionsStand()
 	noTty, _, _ := testUrConnectionsCli(t, quiet, nil)
-	for _, args := range [][]string{{"ur", "connect", "google"}, {"ur", "connect", "personal", "--add=mail"}, {"ur", "disconnect", "personal"}} {
+	for _, args := range [][]string{{"ur", "connect", "google"}, {"ur", "connect", "personal", "--add=mail"}, {"ur", "disconnect", "personal"}, {"ur", "disconnect", "--all"}} {
 		if code := noTty.main(context.Background(), args); code != urExitFailed {
 			t.Errorf("%v without a terminal: exit %d", args, code)
 		}
 	}
-	if calls, _, _ := quiet.recorded(); slices.Contains(calls, sidecar.DaemonMethodConnectionsConnect) || slices.Contains(calls, sidecar.DaemonMethodConnectionsDisconnect) {
+	if calls, _, _ := quiet.recorded(); slices.Contains(calls, sidecar.DaemonMethodConnectionsConnect) || slices.Contains(calls, sidecar.DaemonMethodConnectionsDisconnect) ||
+		slices.Contains(calls, sidecar.DaemonMethodConnectionsLeave) {
 		t.Errorf("without a terminal: %v", calls)
 	}
 }
@@ -476,5 +498,87 @@ func TestUrDisconnectListsLinks(t *testing.T) {
 	if !strings.Contains(out, "failed (temporarily_unavailable)") || !strings.Contains(out, "removed the calendar link work") ||
 		!strings.Contains(out, "disconnected personal") {
 		t.Fatalf("the disconnect printed %q", out)
+	}
+}
+
+// ur disconnect --all shows every connection, its links and every plan login before it asks; a no ends nothing; a yes sends
+// exactly what was shown, confirmed; a login its company would not end is shown and asked about again, and only a second
+// yes goes on anyway. A login this device has no copy of stays, and the command says where it ends.
+func TestUrDisconnectAllEndsWhatItShowed(t *testing.T) {
+	stand := newTestUrConnectionsStand()
+	cli, output, tty := testUrConnectionsCli(t, stand, []string{"no"})
+	if code := cli.main(context.Background(), []string{"ur", "disconnect", "--all"}); code != urExitFailed {
+		t.Fatalf("a no: exit %d", code)
+	}
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodConnectionsLeavePlan}) {
+		t.Fatalf("a no called %v", calls)
+	}
+	shown := output.stdout.String()
+	for _, words := range []string{"disconnect  personal: google as bo@mail.example", "removes the calendar link work (Work)",
+		"plan        chatgpt as bo@plan.example: ended at the company from this device", "plan        grok as bo: removed here",
+		"calendar link home: revoke it at account.example"} {
+		if !strings.Contains(shown, words) {
+			t.Errorf("the plan does not say %q:\n%s", words, shown)
+		}
+	}
+	if !strings.Contains(tty.written.String(), "End all of these on all your devices") {
+		t.Fatalf("the terminal was asked %q", tty.written.String())
+	}
+
+	stand = newTestUrConnectionsStand()
+	plan := stand.replies[sidecar.DaemonMethodConnectionsLeavePlan][0].(*sidecar.ConnectionLeavePlan)
+	partly := &sidecar.ConnectionLeaving{Plans: []*sidecar.PlanEnded{{PlanId: sidecar.PlanIdChatGpt, How: sidecar.PlanEndRevoked}}}
+	stand.replies[sidecar.DaemonMethodConnectionsLeave] = []any{
+		&sidecar.DaemonConnectionRefusalReply{Refusal: &sidecar.DaemonConnectionRefusal{Code: sidecar.DaemonConnectionCodeNotRevoked}, Left: partly},
+		stand.replies[sidecar.DaemonMethodConnectionsLeave][0],
+	}
+	cli, output, _ = testUrConnectionsCli(t, stand, []string{"yes", "yes"})
+	if code := cli.main(context.Background(), []string{"ur", "disconnect", "--all"}); code != urExitOk {
+		t.Fatalf("a yes: exit %d: %s", code, output.stderr.String())
+	}
+	calls, confirmed, _ := stand.recorded()
+	if !slices.Equal(calls, []string{sidecar.DaemonMethodConnectionsLeavePlan, sidecar.DaemonMethodConnectionsLeave, sidecar.DaemonMethodConnectionsLeave}) ||
+		confirmed[0] || !confirmed[1] || !confirmed[2] {
+		t.Fatalf("a yes called %v confirmed %v", calls, confirmed)
+	}
+	first, second := &sidecar.DaemonConnectionLeaveParams{}, &sidecar.DaemonConnectionLeaveParams{}
+	stand.sent(t, 1, first)
+	stand.sent(t, 2, second)
+	if !slices.Equal(first.RepoIds, []sidecar.Id{plan.Connections[0].RepoId, plan.Plans[0].RepoId, plan.Plans[1].RepoId}) ||
+		!slices.Equal(first.LinkRepoIds, []sidecar.Id{plan.Connections[0].Links[0].RepoId}) || first.Anyway || !second.Anyway {
+		t.Fatalf("the leaves sent %+v then %+v", first, second)
+	}
+	out := output.stdout.String()
+	for _, words := range []string{"not ended   chatgpt", "disconnected personal", "removed the calendar link work", "Disconnected chatgpt.", "Remove the app on the company's",
+		"still a member of this network"} {
+		if !strings.Contains(out, words) {
+			t.Errorf("the leave did not say %q:\n%s", words, out)
+		}
+	}
+
+	stand = newTestUrConnectionsStand()
+	stand.replies[sidecar.DaemonMethodConnectionsLeave] = []any{&sidecar.DaemonConnectionRefusalReply{
+		Refusal: &sidecar.DaemonConnectionRefusal{Code: sidecar.DaemonConnectionCodeNoCopy},
+		Left:    &sidecar.ConnectionLeaving{Plans: []*sidecar.PlanEnded{{PlanId: sidecar.PlanIdChatGpt, NoCopy: true}}}}}
+	cli, output, _ = testUrConnectionsCli(t, stand, []string{"yes"})
+	if code := cli.main(context.Background(), []string{"ur", "disconnect", "--all"}); code != urExitFailed {
+		t.Fatalf("a login with no copy here: exit %d", code)
+	}
+	if !strings.Contains(output.stdout.String(), "chatgpt: this device holds no copy of its login yet") || !strings.Contains(output.stderr.String(), "from another of your devices") {
+		t.Fatalf("a login with no copy here printed %q and %q", output.stdout.String(), output.stderr.String())
+	}
+}
+
+// With no connection and no login there is nothing to ask and nothing to end.
+func TestUrDisconnectAllWithNothing(t *testing.T) {
+	stand := newTestUrConnectionsStand()
+	stand.replies[sidecar.DaemonMethodConnectionsLeavePlan] = []any{&sidecar.ConnectionLeavePlan{}}
+	cli, output, tty := testUrConnectionsCli(t, stand, []string{"yes"})
+	if code := cli.main(context.Background(), []string{"ur", "disconnect", "--all"}); code != urExitOk {
+		t.Fatalf("nothing to end: exit %d: %s", code, output.stderr.String())
+	}
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodConnectionsLeavePlan}) || tty.written.Len() != 0 ||
+		!strings.Contains(output.stdout.String(), "no connected service and no plan login") {
+		t.Fatalf("nothing to end called %v, asked %q, printed %q", calls, tty.written.String(), output.stdout.String())
 	}
 }

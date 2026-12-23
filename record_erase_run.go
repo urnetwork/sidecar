@@ -79,7 +79,7 @@ func (self *RecordEraser) RunEntries(ctx context.Context, logId Id, runId Id, sc
 		return entryIds, nil
 	}
 	for _, entry := range log.ordered {
-		if !bytes.Equal(entry.Header.Header.GetRunId(), runId[:]) || entry.State.KeyGone() || entry.Kind().Class() == RecordClassLog {
+		if !bytes.Equal(entry.Header.Header.GetRunId(), runId[:]) || entry.State.KeyGone() && entry.State != RecordEntryRedacted || entry.Kind().Class() == RecordClassLog {
 			continue
 		}
 		kind := entry.Kind()

@@ -68,6 +68,8 @@ type SupportDeskSummary struct {
 	Seq     int       `json:"seq"`
 	Tier    string    `json:"tier"`
 	Updated time.Time `json:"updated"`
+	// a report that came again from a release at or past its fix (FEEDBACK-SYSTEM.md section 6)
+	Regressed bool `json:"regressed,omitempty"`
 }
 
 // One event as the workspace sees it.
@@ -99,6 +101,7 @@ type SupportDeskEntry struct {
 	Disclosure int                 `json:"disclosure"`
 	Body       json.RawMessage     `json:"body,omitempty"`
 	Report     json.RawMessage     `json:"report,omitempty"`
+	Regressed  bool                `json:"regressed,omitempty"`
 	Events     []*SupportDeskEvent `json:"events"`
 }
 
@@ -138,16 +141,25 @@ func NewSupportDesk(args *SupportDeskArgs) *SupportDesk {
 
 // Every item in status, or in any with "", page by page.
 func (self *SupportDesk) List(ctx context.Context, status string) ([]*SupportDeskSummary, error) {
+	query := url.Values{}
+	if status != "" {
+		query.Set("status", status)
+	}
+	return self.list(ctx, query)
+}
+
+// Every fixed item whose failure came back from its fix or a later release, page by page.
+func (self *SupportDesk) Regressed(ctx context.Context) ([]*SupportDeskSummary, error) {
+	return self.list(ctx, url.Values{"regressed": {"true"}})
+}
+
+func (self *SupportDesk) list(ctx context.Context, query url.Values) ([]*SupportDeskSummary, error) {
 	summaries := []*SupportDeskSummary{}
 	after := ""
 	for {
 		page := struct {
 			Entries []*SupportDeskSummary `json:"entries"`
 		}{}
-		query := url.Values{}
-		if status != "" {
-			query.Set("status", status)
-		}
 		if after != "" {
 			query.Set("after", after)
 		}

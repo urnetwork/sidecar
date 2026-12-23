@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // ServiceHost.Blobs: the file clusters (§11.8, §11.13, §19.6), whose interfaces, records and sentinel
 // errors are operator-core's (owner decision 251); the context helpers and PutImmutable stay here. evs

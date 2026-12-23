@@ -93,6 +93,8 @@ type storageJoinTestStore struct {
 	pageSize int
 	padding  []byte
 	sample   func()
+	// answers a posted statement, nil for a store that takes none
+	post func(signed []byte) (*sidecarConfigPinReply, *ConfigSequencerError)
 
 	stateLock     sync.Mutex
 	signedGenesis []byte
@@ -160,6 +162,10 @@ func (self *storageJoinTestStore) readCount() int {
 }
 
 func (self *storageJoinTestStore) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if self.post != nil && request.Method == http.MethodPost && request.URL.Path == "/network/config/delta" {
+		self.servePost(writer, request)
+		return
+	}
 	if request.Method != http.MethodGet || request.URL.Path != "/network/config/projection" {
 		http.NotFound(writer, request)
 		return
@@ -200,6 +206,23 @@ func (self *storageJoinTestStore) ServeHTTP(writer http.ResponseWriter, request 
 	_ = writeConfigLogProjection(writer, projection)
 }
 
+// POST /network/config/delta, as post answers it.
+func (self *storageJoinTestStore) servePost(writer http.ResponseWriter, request *http.Request) {
+	statement := &sidecarConfigDeltaWire{}
+	if err := json.NewDecoder(request.Body).Decode(statement); err != nil {
+		http.Error(writer, "signed", http.StatusBadRequest)
+		return
+	}
+	reply, refusal := self.post(statement.Signed)
+	writer.Header().Set("Content-Type", "application/json")
+	if refusal != nil {
+		writer.WriteHeader(refusal.Status)
+		_ = json.NewEncoder(writer).Encode(refusal.HttpErrorResultBody())
+		return
+	}
+	_ = json.NewEncoder(writer).Encode(reply)
+}
+
 // The holders a join dials, by sidecar_id, through the remote store's dial seam; a holder with no store finds no
 // listener. Records each holder a dial named.
 type storageJoinTestHolders struct {
@@ -207,6 +230,8 @@ type storageJoinTestHolders struct {
 	stores    map[Id]*storageJoinTestStore
 	listeners map[Id]*storageStreamListener
 	dialed    []*StorageHolder
+	// what a dial of a holder that serves nothing answers, nil for no listener
+	dialErr error
 }
 
 func newStorageJoinTestHolders(t testing.TB) *storageJoinTestHolders {
@@ -242,8 +267,11 @@ func (self *storageJoinTestHolders) remoteDial(holder *StorageHolder) StorageHol
 	return func(ctx context.Context, kind protocol.StoreOpenKind) (net.Conn, error) {
 		// As in the socket dialer, each attempt finds the listener the holder serves now.
 		self.stateLock.Lock()
-		listener := self.listeners[holder.SidecarId]
+		listener, dialErr := self.listeners[holder.SidecarId], self.dialErr
 		self.stateLock.Unlock()
+		if listener == nil && dialErr != nil {
+			return nil, dialErr
+		}
 		if listener == nil {
 			return nil, &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: ErrSocketNoListener}}
 		}
@@ -669,6 +697,9 @@ func TestStorageJoinedDeviceSpeaksOfTheStoresGenesis(t *testing.T) {
 		if _, genesis, err := device.sidecar.RecoveryAnchor(); err != nil || !bytes.Equal(genesis, storageJoinTestGenesis(world.net)) {
 			t.Fatalf("%s a recovery key would sign another Genesis than the store's: %v", when, err)
 		}
+		if check, err := device.sidecar.storageImportCheck(); err != nil || !bytes.Equal(check.AnchorGenesisSha256, storageJoinTestGenesis(world.net)) {
+			t.Fatalf("%s the phone holds an export of the store to another Genesis than the store's: %v", when, err)
+		}
 	}
 	requireStores("once joined")
 	if kept, err := device.sidecar.Anchor(); err != nil || !bytes.Equal(kept.GenesisSha256, island[:]) {
@@ -838,7 +869,7 @@ func TestStorageJoinKeepsSealingStoppedThroughFollowerReplacement(t *testing.T) 
 	attachWitness := func() *pageWitness {
 		t.Helper()
 		witness := newPageWitness(ctx, sidecar, newPageWitnessSources(sidecar), DefaultPageWitnessSettings())
-		witness.localOnly = true
+		witness.native = true
 		t.Cleanup(witness.close)
 		if err := witness.attach(env); err != nil {
 			t.Fatal(err)
@@ -1170,6 +1201,57 @@ func TestStorageJoinFloorFollowsVerifiedHolderHandoff(t *testing.T) {
 	}
 }
 
+// A device that joined a store at its holder goes on with that log in the hosted store once it moved up whole, across a
+// restart too: on that join's anchor, since its enrollment's names the island it had before. The device that founded the
+// log keeps its enrollment's.
+func TestStorageJoinAnchorsItsStoreOnceItMovedUp(t *testing.T) {
+	for name, founded := range map[string]bool{"joined": false, "founded": true} {
+		t.Run(name, func(t *testing.T) {
+			world := newStorageJoinTestWorld(t)
+			log := world.net
+			device := newStorageJoinTestDevice(t, log.networkId, log.owner)
+			enrolled := sha256.Sum256([]byte("the Genesis of the island before"))
+			if founded {
+				enrolled = [sha256.Size]byte(storageJoinTestGenesis(log))
+			}
+			if err := device.sidecar.TrustFirstUse(enrolled[:]); err != nil {
+				t.Fatal(err)
+			}
+			device.ownIsland(log)
+			device.holders.serve(world.holder.sidecarId, world.store)
+			device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
+			if status := device.pass(); status.Joined == nil {
+				t.Fatalf("the test store did not join: %+v", status)
+			}
+			joined, err := device.sidecar.LogAnchor()
+			if err != nil || joined.Source != SidecarAnchorStoreJoin {
+				t.Fatalf("the join's anchor: %+v, %v", joined, err)
+			}
+
+			device.limits = &QuotaLimits{Tier: "pro"}
+			before := device.sidecar
+			before.setStorageLimits(device.limits)
+			if ref, err := before.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); err != nil || ref.Mode != StorageModeHosted {
+				t.Fatalf("the move to hosted: %+v, %v", ref, err)
+			}
+			for _, running := range []*Sidecar{before, device.restart()} {
+				follower := &SidecarConfigFollower{sidecar: running, settings: DefaultSidecarConfigFollowerSettings()}
+				anchor, err := follower.anchor(log.networkId)
+				if err != nil || !bytes.Equal(anchor.GenesisSha256, storageJoinTestGenesis(log)) {
+					t.Fatalf("the hosted store's anchor: %+v, %v", anchor, err)
+				}
+				if founded && anchor.Source != SidecarAnchorFirstUse ||
+					!founded && (anchor.Source != SidecarAnchorStoreMoved || !proto.Equal(anchor.Head, joined.Head)) {
+					t.Fatalf("the hosted store's anchor is of source %d at %v, the join's at %v", anchor.Source, anchor.Head, joined.Head)
+				}
+				if said, err := running.LogAnchor(); err != nil || said.Source != anchor.Source || !bytes.Equal(said.GenesisSha256, anchor.GenesisSha256) {
+					t.Fatalf("the log's anchor is said to be %+v, %v", said, err)
+				}
+			}
+		})
+	}
+}
+
 func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
 	ctx := t.Context()
 	world := newStorageJoinTestWorld(t)
@@ -1206,11 +1288,13 @@ func TestStorageJoinQuietSuccessorRebindsAtExactTip(t *testing.T) {
 		Header: log.header(), SidecarId: world.holder.sidecarId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
 	})
 	log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(successor))
+	log.mustPost(log.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, log.revocation(world.holder, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 	lastState, lastPin := log.log.State(), log.log.Pin()
 	client.position = NewMonitorValue(lastPin.GetVersion())
-	// This follower verified the successor designation at the old holder. Its last file write was pending.
+	// This follower verified the successor designation at the old holder, which the log no longer lets hold the store.
+	// Its last file write was pending.
 	if err := client.args.keepJoinFloor(nil, lastState, original.selection); err == nil {
-		t.Fatal("the old holder still satisfied the new designation")
+		t.Fatal("the revoked holder still satisfied the new designation")
 	}
 	client.saveDue = true
 	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &successor.sidecarId, "", true })
@@ -2009,6 +2093,29 @@ func TestStorageJoinOfflineJoinsNothing(t *testing.T) {
 		thisId := joiner.sidecarId
 		if inUse := device.inUse(); !storageCurrentTestIs(inUse, StorageModeIsland, &thisId) {
 			t.Errorf("%s: InUse %+v", c.name, inUse)
+		}
+	}
+}
+
+// A device that lists the store over HTTPS and has no connection to reach it by says that, and no more, of the store.
+func TestStorageJoinSaysThatTheDeviceIsOffline(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	device := newStorageJoinTestDevice(t, world.net.networkId, world.net.device("joining job", world.net.ownerMemberId))
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	for _, test := range []struct {
+		err     error
+		offline bool
+	}{
+		{err: ErrSocketOffline, offline: true},
+		{err: ErrSocketNoListener},
+	} {
+		device.holders.stateLock.Lock()
+		device.holders.dialErr = &net.OpError{Op: "dial", Net: "ur", Err: &SocketCodeError{Err: test.err}}
+		device.holders.stateLock.Unlock()
+		candidate := device.pass().Candidate(world.holder.sidecarId)
+		if candidate == nil || candidate.Verified || candidate.Offline != test.offline || candidate.Refused == "" ||
+			(candidate.Refused == ErrSocketOffline.Error()) != test.offline {
+			t.Errorf("%v: %+v", test.err, candidate)
 		}
 	}
 }

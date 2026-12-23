@@ -701,6 +701,8 @@ const (
 	DaemonMethodConnectionsShow           = "connections.show"
 	DaemonMethodConnectionsDisconnectPlan = "connections.disconnect.plan"
 	DaemonMethodConnectionsDisconnect     = "connections.disconnect"
+	DaemonMethodConnectionsLeavePlan      = "connections.leave.plan"
+	DaemonMethodConnectionsLeave          = "connections.leave"
 	DaemonMethodConnectionsConnectCheck   = "connections.connect.check"
 	DaemonMethodConnectionsConnect        = "connections.connect"
 	DaemonMethodConnectionsEgress         = "connections.egress"
@@ -715,6 +717,7 @@ const (
 	DaemonConnectionCodeUnconfirmed  = "unconfirmed"
 	DaemonConnectionCodeChanged      = "changed"
 	DaemonConnectionCodeNotRevoked   = "not_revoked"
+	DaemonConnectionCodeNoCopy       = "no_copy"
 	DaemonConnectionCodeMaxCount     = "max_count"
 	DaemonConnectionCodeLabelTaken   = "label_taken"
 	DaemonConnectionCodeNoService    = "no_service"
@@ -726,7 +729,7 @@ const (
 	DaemonConnectionCodeRedirect     = "redirect_refused"
 )
 
-// connections.ls's params.
+// connections.ls's and connections.leave.plan's params.
 type DaemonConnectionsParams struct {
 	Network string `json:"network,omitempty"`
 }
@@ -742,6 +745,15 @@ type DaemonConnectionLabelParams struct {
 type DaemonConnectionDisconnectParams struct {
 	Network     string `json:"network,omitempty"`
 	RepoId      Id     `json:"repo_id"`
+	LinkRepoIds []Id   `json:"link_repo_ids"`
+	Anyway      bool   `json:"anyway,omitempty"`
+}
+
+// connections.leave's params: the connections, the plan logins and the calendar links the plan the person confirmed listed,
+// and whether the person goes on though a token could not be ended at its provider.
+type DaemonConnectionLeaveParams struct {
+	Network     string `json:"network,omitempty"`
+	RepoIds     []Id   `json:"repo_ids"`
 	LinkRepoIds []Id   `json:"link_repo_ids"`
 	Anyway      bool   `json:"anyway,omitempty"`
 }
@@ -809,6 +821,8 @@ type DaemonConnectionRefusalReply struct {
 	// What a disconnect that could not end every token came to: each token's outcome; the record stays removed and
 	// nothing was deleted.
 	Disconnected *ConnectionDisconnected `json:"disconnected,omitempty"`
+	// What a leave that could not end every login came to, each connection's and each plan's outcome.
+	Left *ConnectionLeaving `json:"left,omitempty"`
 }
 
 // A refusal's code (ConnectionRefusalCode), with a disclosure's id, version and summary line where the code is
@@ -841,8 +855,10 @@ func ConnectionRefusalCode(err error) string {
 		return DaemonConnectionCodeUnconfirmed
 	case errors.Is(err, ErrConnectionDisconnectChanged):
 		return DaemonConnectionCodeChanged
-	case errors.Is(err, ErrConnectionNotRevoked):
+	case errors.Is(err, ErrConnectionNotRevoked), errors.Is(err, ErrPlanNotRevoked):
 		return DaemonConnectionCodeNotRevoked
+	case errors.Is(err, ErrPlanEndNoCopy):
+		return DaemonConnectionCodeNoCopy
 	case errors.Is(err, ErrConnectionMaxCount):
 		return DaemonConnectionCodeMaxCount
 	case errors.Is(err, ErrConnectionLabelTaken):
@@ -855,7 +871,7 @@ func ConnectionRefusalCode(err error) string {
 		return DaemonConnectionCodeExpired
 	case errors.Is(err, ErrConnectRedirect):
 		return DaemonConnectionCodeRedirect
-	case errors.Is(err, ErrConnectionRefused), errors.Is(err, ErrConnectRefused):
+	case errors.Is(err, ErrConnectionRefused), errors.Is(err, ErrConnectRefused), errors.Is(err, ErrPlanSigninRefused):
 		return DaemonConnectionCodeRefused
 	case errors.Is(err, ErrConnectionInvalid):
 		return DaemonConnectionCodeInvalid

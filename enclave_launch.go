@@ -44,6 +44,9 @@ type EnclaveLaunchQuote struct {
 	HourNanoUsd        int64
 	StoppedIncarnation uint64
 	Store              bool
+	// Whether the launch takes a key only a signed-in Owner or Admin makes, whose program stands by for it
+	// (EnclaveKeyRelay). Set for the network's indexer enclave alone.
+	NeedsKey bool
 }
 
 // One review of the verified terms. No provisioning state crosses the daemon boundary.
@@ -67,6 +70,7 @@ type EnclaveLaunchReview struct {
 	ReserveNanoUsd    uint64 `json:"reserve_nano_usd"`
 	DisclosureVersion uint32 `json:"disclosure_version"`
 	NeedsDisclosure   bool   `json:"needs_disclosure"`
+	NeedsKey          bool   `json:"needs_key,omitempty"`
 }
 
 // Local services provided by the host. Quote must check the current shape, price,
@@ -140,9 +144,10 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		}
 		launch.lifecycle = lifecycle
 	}
+	var egressFiler *BridgeFiler
 	controls, hasEgress := host.(EnclaveEgressHost)
 	if p, ok := host.(*EnclaveProvisioner); ok {
-		controls, hasEgress = p.EnclaveProvisionSource.(EnclaveEgressHost)
+		controls, hasEgress = enclaveProvisionSourceAs[EnclaveEgressHost](p.EnclaveProvisionSource)
 	}
 	if hasEgress {
 		egress := controls.DeviceEgress()
@@ -153,6 +158,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		if !ok || filer == nil || filer.args == nil || filer.args.Sidecar != self {
 			return nil, ErrEnclaveSettingsUnavailable
 		}
+		egressFiler = filer
 		launch.egress = &EnclaveEgressChoices{launch: launch, egress: egress, host: controls, installed: self.EnclaveLauncher}
 	}
 	client.launchLock.Lock()
@@ -182,7 +188,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 	}
 	var unregisterEgress func()
 	if launch.egress != nil {
-		unregisterEgress = launch.egress.egress.Register()
+		unregisterEgress = registerEnclaveEgressLookups(self, launch.egress.egress, egressFiler)
 	}
 	unregister := self.RegisterEffectLookup(SidecarActionEnclaveCreate, host.Lookup)
 	client.launch = launch
@@ -296,7 +302,7 @@ func (self *EnclaveLauncher) resolve(ctx context.Context, spec EnclaveLaunchSpec
 		if last.Incarnation == ^uint64(0) {
 			return nil, ErrEnclaveSettingsInvalid
 		}
-		review.Shape, review.Role, review.Egress = file.Shape, file.Role, file.Egress
+		review.Shape, review.Role, review.Egress = file.Shape, file.Role, enclaveEgressAtStart(file.Egress)
 		review.Provider, review.Label = file.Provider, file.Label
 		review.Incarnation, review.Keeper = last.Incarnation+1, file.Keeper != nil
 	}
@@ -452,7 +458,12 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	if err != nil {
 		return nil, err
 	}
-	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || (quote.Store && review.Role != "indexer") {
+	if 1 < review.Incarnation && review.Incarnation <= quote.StoppedIncarnation && quote.StoppedIncarnation != ^uint64(0) {
+		// The broker made a room that this enclave's settings never named, since its launch was cut off first. A start
+		// follows that one, and the person approves its number.
+		review.Incarnation = quote.StoppedIncarnation + 1
+	}
+	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || ((quote.Store || quote.NeedsKey) && review.Role != "indexer") {
 		return nil, ErrEnclaveLaunchChanged
 	}
 	if spec.StartId == (Id{}) {
@@ -462,7 +473,7 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	} else if quote.Provider != review.Provider || quote.Label != review.Label {
 		return nil, ErrEnclaveLaunchChanged
 	}
-	review.Store, review.RegionClaim = quote.Store, quote.RegionClaim
+	review.Store, review.RegionClaim, review.NeedsKey = quote.Store, quote.RegionClaim, quote.NeedsKey
 	review.Provider, review.Label, review.HourNanoUsd = quote.Provider, quote.Label, quote.HourNanoUsd
 	if err := self.cathedralPolicy(review); err != nil {
 		return nil, err

@@ -319,7 +319,7 @@ func newThreadAttachedCheckout(t *testing.T, change string) (*Harness, *ThreadSt
 		t.Fatal(err)
 	}
 	store, log := newThreadTestStore(dispatch.host.clock)
-	log.writer = target.Device
+	log.writer, log.held = target.Device, true
 	approvals := new(int)
 	h := &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{runner: runner, approve: threadTestGate(approvals)}}}
 	source := ThreadSource{Kind: ThreadSourceSession, Session: target.Session, Harness: target.Harness, Folder: root}

@@ -22,13 +22,16 @@ import (
 type rgArgsSettings struct {
 	MaxArgCount     int
 	MaxArgByteCount int
+	// The patterns the files of -f may hold, all together (§32.4).
+	MaxFilePatternCount int
 }
 
 // Accepts command lines up to these bounds on every leg.
 func defaultRgArgsSettings() rgArgsSettings {
 	return rgArgsSettings{
-		MaxArgCount:     4096,
-		MaxArgByteCount: 1024 * 1024,
+		MaxArgCount:         4096,
+		MaxArgByteCount:     1024 * 1024,
+		MaxFilePatternCount: 100,
 	}
 }
 
@@ -91,6 +94,8 @@ type rgArgs struct {
 	MaxReadByteCount uint64
 	// Requests untrusted results. Search must persist taint before reading them.
 	IncludeUntrusted bool
+
+	rgArgsMore
 }
 
 // A successful display request has no search request and exits with status zero.
@@ -199,7 +204,7 @@ var rgEvsOutputFlags = map[string]rgArgsFlag{
 	"--no-line-number": {short: "-N", long: "--no-line-number"},
 	"--no-heading":     {long: "--no-heading"},
 	"--color":          {long: "--color", value: "never"},
-	"--sort":           {long: "--sort", value: "path"},
+	"--sort":           {long: "--sort", value: "SORTBY"},
 	"--engine":         {long: "--engine", value: "default"},
 
 	"-j":                   {short: "-j", long: "--threads", value: "NUM"},
@@ -306,14 +311,29 @@ func rgArgsRefuseFlag(name string, value string) *rgArgsError {
 func rgEvsRefusal(name string) string {
 	text := strings.Builder{}
 	text.WriteString(rgArgsRefuseFlag(name, "").message)
-	listed := map[string]bool{}
-	for _, short := range slices.Sorted(maps.Keys(rgEvsOutputFlags)) {
-		flag := rgEvsOutputFlags[short]
-		if !listed[flag.long] {
-			listed[flag.long] = true
-			text.WriteString(", ")
-			text.WriteString(flag.usage())
+	for _, flag := range rgEvsFlagList() {
+		text.WriteString(", ")
+		text.WriteString(flag.usage())
+	}
+	return text.String()
+}
+
+// The flags of a search over ur:// paths past the ones every search takes, each once, by its long name.
+func rgEvsFlagList() []rgArgsFlag {
+	flags := []rgArgsFlag{}
+	for _, name := range slices.Sorted(maps.Keys(rgEvsOutputFlags)) {
+		if flag := rgEvsOutputFlags[name]; flag.long == name {
+			flags = append(flags, flag)
 		}
+	}
+	return flags
+}
+
+// The same flags as lines of a help text.
+func rgEvsHelp() string {
+	text := strings.Builder{}
+	for _, flag := range rgEvsFlagList() {
+		text.WriteString("  " + flag.usage() + "\n")
 	}
 	return text.String()
 }
@@ -371,6 +391,9 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 	if flag.value != "" && !utf8.ValidString(value) {
 		return invalidValue("value is not valid UTF-8")
 	}
+	if taken, err := self.applyMore(flag, name, value); taken {
+		return err
+	}
 	switch flag.long {
 	case "--regexp":
 		self.args.Patterns = append(self.args.Patterns, value)
@@ -381,11 +404,11 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 	case "--smart-case":
 		self.args.Case = rgArgsCaseSmart
 	case "--word-regexp":
-		self.args.WordRegexp = true
+		self.args.WordRegexp, self.args.LineRegexp = true, false
 	case "--invert-match":
 		self.args.InvertMatch = true
 	case "--multiline":
-		self.args.Multiline = true
+		self.args.Multiline, self.args.StopOnNonmatch = true, false
 	case "--glob":
 		self.args.Globs = append(self.args.Globs, value)
 	case "--type", "--type-not":
@@ -394,6 +417,9 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 		count, reason := rgArgsParseCount(value)
 		if reason != "" {
 			return invalidValue("value is not a valid number: " + reason)
+		}
+		if flag.long != "--max-count" {
+			self.args.Passthru = false
 		}
 		switch flag.long {
 		case "--max-count":
@@ -423,11 +449,6 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 		if value != flag.value {
 			return rgArgsRefuseFlag(name, value)
 		}
-	case "--sort":
-		// every search is sorted by path already, which is one order "none" allows
-		if value != flag.value && value != "none" {
-			return rgArgsRefuseFlag(name, value)
-		}
 	case "--threads":
 		if _, reason := rgArgsParseCount(value); reason != "" {
 			return invalidValue("value is not a valid number: " + reason)
@@ -437,7 +458,9 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 		if _, ok := rgArgsParseReadSize(value); !ok && strings.Trim(value, "0") != "" {
 			return invalidValue("invalid size")
 		}
-	case "--no-heading", "--mmap", "--no-mmap", "--line-buffered", "--block-buffered", "--no-config", "--no-messages",
+	case "--no-heading":
+		self.args.Heading = false
+	case "--mmap", "--no-mmap", "--line-buffered", "--block-buffered", "--no-config", "--no-messages",
 		"--no-ignore-messages", "--one-file-system":
 	case "--only-matching":
 		self.args.OnlyMatching = true
@@ -572,9 +595,9 @@ arguments:
 		return nil, parser.display, nil
 	}
 	parser.args.LineNumber = parser.args.LineNumber || parser.args.Column && !parser.noLineNumber
-	if parser.args.Mode == rgArgsModeFiles {
-		parser.args.Patterns = nil
-	} else if len(parser.args.Patterns) == 0 {
+	if parser.args.Mode == rgArgsModeFiles || parser.args.ListTypes {
+		parser.args.Patterns, parser.args.PatternFiles = nil, nil
+	} else if len(parser.args.Patterns) == 0 && len(parser.args.PatternFiles) == 0 {
 		if len(positionals) == 0 {
 			return nil, rgArgsDisplayNone, &rgArgsError{message: "rg: ripgrep requires at least one pattern to execute a search"}
 		}
@@ -594,6 +617,7 @@ arguments:
 	if !parser.hasAfterContext {
 		parser.args.AfterContextLineCount = parser.contextLineCount
 	}
+	parser.settleMore()
 	if parser.args.Mode == rgArgsModeJson {
 		// each object holds whole lines and names their matches, whatever -o asks, and their numbers unless -N does not
 		parser.args.LineNumber = !parser.noLineNumber

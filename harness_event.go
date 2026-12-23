@@ -135,6 +135,7 @@ var harnessEventTypes = map[HarnessEventType]*harnessEventRegistration{
 	HarnessEventJobUpdate:        {origin: harnessEventOriginSidecar},
 	HarnessEventJobEnd:           {origin: harnessEventOriginSidecar},
 	HarnessEventLoop:             {origin: harnessEventOriginSidecar},
+	HarnessEventRedaction:        {origin: harnessEventOriginSidecar},
 }
 
 // Registers a card another area owns (thread_message, mail_summary, calendar_event, connection, enclave_status,
@@ -195,6 +196,9 @@ type HarnessEvent struct {
 	turnReceiptHandled bool
 	// An immutable local offer. Kept off the wire and bound to the sink's original envelope.
 	calendarOffer *calendarProposalOffer
+	// The agent of this Harness that emitted it, on a subscriber's copy only: a listener can hear an agent's last events
+	// after the Harness let the agent go.
+	source *harnessAgent
 }
 
 // An event of type with no members yet.

@@ -13,9 +13,12 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
 
@@ -87,6 +90,34 @@ func mailCompositionTestSettings(factory func() (*MailReceiverResolver, error)) 
 	settings := defaultMailReceiveSettings()
 	settings.ResolverFactory = factory
 	return settings
+}
+
+// A receiver asks the root's name servers for its own record through the dial its resolver names, and in this test binary
+// through none where the resolver names none.
+func TestMailReceiverAsksNameServersThroughItsResolversDial(t *testing.T) {
+	refused := errors.New("the name server is away")
+	dialed := []string{}
+	resolver := &MailReceiverResolver{Doh: &mailCompositionTestDoh{}, DialAuthority: func(ctx context.Context, network string, endpoint string) (net.Conn, error) {
+		dialed = append(dialed, network+" "+endpoint)
+		return nil, refused
+	}}
+	settings := mailCompositionTestSettings(func() (*MailReceiverResolver, error) { return resolver, nil })
+	lookups, err := newMailReceiverLookups(settings, RealClock{}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if _, err := lookups.authority("zone.example").exchange(ctx, "udp", "192.0.2.53:53", []byte{0}); !errors.Is(err, refused) || !slices.Equal(dialed, []string{"udp 192.0.2.53:53"}) {
+		t.Errorf("the receiver's question answered %v after dialing %q", err, dialed)
+	}
+	resolver.DialAuthority = nil
+	if lookups, err = newMailReceiverLookups(settings, RealClock{}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lookups.authority("zone.example").lookup(ctx, "_25._tcp.mx.label.zone.example", DnsWatchTypeTlsa); !errors.Is(err, ErrMailUnbound) {
+		t.Errorf("without a dial the receiver's question answered %v", err)
+	}
 }
 
 // Outside a test binary, a receiver whose settings name no resolver asks a DohCache of its own over connect's default

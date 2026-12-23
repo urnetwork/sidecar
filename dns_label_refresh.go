@@ -160,8 +160,9 @@ func (self *Sidecar) refreshNetworkLabel(ctx context.Context, api *SidecarApi, r
 	err = table.Refresh(ctx, api, root, *networkId, legacyName)
 	testHookBarrier("dns.label_refresh.after", networkId.String())
 	if err == nil {
-		// the bridge may have compiled before the label was here, with no private names (§12.9)
-		self.bridgeComponent().RefreshNameZones()
+		// the bridge may have compiled before the label was here, with no private names (§12.9), or before the table
+		// opened on a row this read did not change
+		self.nameZonesChanged()
 	}
 	return err
 }

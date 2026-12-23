@@ -12,6 +12,10 @@
 //	mount      the first use creates an implicit mount under <state>, with no working directory and no listener, and
 //	           replays the repo's followed refs, and the refs the store lists that it does not follow yet, before
 //	           the service starts, so a clone needs no prior mount and a fetch shows another device's new branch
+//	away       while the store's holder cannot be reached a push is taken and queued, and a clone or a fetch gets what
+//	           this device last read; a repo it has read nothing of is refused, never shown as an empty one
+//	file mode  a repo whose main keeps files and that has no branch is refused to a clone or a fetch, saying which tools
+//	           do read it, and a push to such a main is refused by the receive path the same way
 //	trust      the hello selects a protocol, never a privilege; only a same-uid process reaches the daemon (§5.8's
 //	           peer check); the session signs nothing a person must confirm
 //
@@ -21,6 +25,7 @@ package sidecar
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -32,6 +37,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A git session's <repo> that names no repo this client can serve.
@@ -74,6 +81,18 @@ func (self *EvsClient) Mounts() (*EvsMounts, error) {
 	return mounts, nil
 }
 
+// The person's own checkout of the repo on this device, as its mount names it, empty for none.
+func evsMountFolder(client *EvsClient, repoId Id) string {
+	mounts := client.mounts()
+	if mounts == nil {
+		return ""
+	}
+	if mount, ok := mounts.Get(repoId); ok {
+		return mount.Dir
+	}
+	return ""
+}
+
 // Serves one git session (DaemonGitService): see the file header. A session that cannot be served gets git's ERR
 // line, naming the reason and nothing the caller sent.
 func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) error {
@@ -100,12 +119,13 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 			return refuseDaemonGit(session.Stream, "ur: the repo cannot be mounted")
 		}
 	}
-	if err := mount.sync.ReplayFollowed(ctx); err != nil {
-		if errors.Is(err, ErrEvsHeadForked) {
-			// no later try mends it, and the device has alarmed
-			return refuseDaemonGit(session.Stream, "ur: evs shows another history of the repo than the one this device read, so nothing of it is taken")
-		}
-		return refuseDaemonGit(session.Stream, "ur: the repo cannot be read from evs now")
+	if err := mount.sync.ReplayFollowed(ctx); err != nil && !mount.sync.servesAway(session.Service, err) {
+		self.log.Warningf("[evs]git is served nothing of repo %s: %v", repoId, err)
+		return refuseDaemonGit(session.Stream, "ur: "+evsGitReadRefusal(err))
+	}
+	if session.Service == daemonGitUploadPack && mount.sync.filesAlone(ctx) {
+		// git would call it an empty repository, which it is not
+		return refuseDaemonGit(session.Stream, "ur: "+evsLocalFilesText(repoId))
 	}
 	agent := ""
 	if session.Hello != nil {
@@ -135,6 +155,58 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 		return fmt.Errorf("evs: git %s exited %d", verb, code)
 	}
 	return nil
+}
+
+// What a git command hears of a repo, or its main, that keeps its files one by one (file mode): why git has nothing to
+// do there, and what does.
+func evsLocalFilesText(repoId Id) string {
+	return "this repository keeps files, not Git commits: list, read and change them with evs_list, evs_read and evs_write, or list them with ur evs ls " + repoId.String()
+}
+
+// Whether main, as the last replay recorded it, keeps files and the mount has no branch or tag, so git has nothing to
+// fetch. False where either cannot be read, which leaves git's own answer.
+func (self *EvsGitSyncEngine) filesAlone(ctx context.Context) bool {
+	mainId, err := self.repo.resolveRefId(ctx, EvsMainRefName, nil)
+	if err != nil {
+		return false
+	}
+	ref, err := self.GitRef(ctx, mainId)
+	if err != nil || ref.Mode != protocol.EvsRefMode_EVS_REF_FILE {
+		return false
+	}
+	out, err := self.mount.Git(ctx, "for-each-ref", "--count=1", "--format=%(refname)", evsGitBranchPrefix, evsGitTagPrefix)
+	return err == nil && len(bytes.TrimSpace(out)) == 0
+}
+
+// Whether a git session goes on where the replay before it ended in err: the store's holder is away (§11.11's queue and
+// offline rows). A push is taken then, its update queued for the holder, and a clone or a fetch gets what the mount's
+// repository holds, as this device last read it. Where this device has read nothing of the repo there is nothing to
+// fetch, and git would call it an empty repository.
+func (self *EvsGitSyncEngine) servesAway(service string, err error) bool {
+	if !errors.Is(err, ErrEvsHolderOffline) {
+		return false
+	}
+	if service == daemonGitReceivePack {
+		return true
+	}
+	refs, err := self.GitRefs()
+	return err == nil && slices.ContainsFunc(refs, func(ref *EvsGitRef) bool { return ref.Version != 0 })
+}
+
+// Why git is served nothing where the repo's newest history could not be read: what no later try mends by itself, and
+// anything else, evs out of reach above all, as what may pass.
+func evsGitReadRefusal(err error) string {
+	switch {
+	case errors.Is(err, ErrEvsHeadForked):
+		// the device has alarmed
+		return "evs shows another history of the repo than the one this device read, so nothing of it is taken"
+	case storeDiskFull(err):
+		// the state directory's own write, or that of a git the daemon ran
+		return "this computer's disk is full: no space left on device for the repo's newest history"
+	case errors.Is(err, ErrEvsHolderOffline):
+		return "the device that keeps this repo is offline, and this computer has read nothing of the repo yet"
+	}
+	return "the repo cannot be read from evs now"
 }
 
 // Replays main, every git-mode ref the mount follows and every ref the repo gained elsewhere since: what a git

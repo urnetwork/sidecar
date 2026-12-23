@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A member's new device waits for one of their others to let it in (DESIGN §5.6; START-2). Api names the devices bound
 // under the member in its core answer, and this device checks each against the log it follows: one that log does not
@@ -8,15 +8,15 @@
 // one whose number no screen of the person's shows.
 //
 // Another member's device is asked about only by a device that may admit it alone and only while the network's
-// self_admit is off: with it on, each member lets in their own.
+// self_admit is off: with it on, each member lets in their own. A new member's first device, which has no other to let
+// it in, is asked about whatever self_admit says by the device that issued its invite, once its join verifies
+// (member_invite_join.go).
 
 package sidecar
 
 import (
 	"context"
 	"errors"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // What the reading of api's list is held to.
@@ -64,6 +64,9 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 	if err := self.closeAdmittedItems(); err != nil {
 		return err
 	}
+	if err := self.dropUsedMemberInvites(); err != nil {
+		return err
+	}
 	devices := self.waitingDevices.get()
 	if most := defaultSidecarWaitingDevicesSettings().DeviceCount; most < len(devices) {
 		devices = devices[:most]
@@ -78,10 +81,20 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 	}
 	var errs []error
 	for _, device := range devices {
-		if device.SidecarId == identity.SidecarId || authority.Admission(device.SidecarId) != nil ||
-			(device.MemberId != own.MemberId && sidecarSelfAdmits(authority)) ||
-			!self.admitsFor(authority, device.SidecarId, device.MemberId, nil) {
+		if device.SidecarId == identity.SidecarId || authority.Admission(device.SidecarId) != nil {
 			continue
+		}
+		asks := (device.MemberId == own.MemberId || !sidecarSelfAdmits(authority)) && self.admitsFor(authority, device.SidecarId, device.MemberId, nil)
+		if !asks {
+			if device.InviteId == nil {
+				continue
+			}
+			if kept, err := self.keepsMemberInvite(*device.InviteId); err != nil {
+				errs = append(errs, err)
+				continue
+			} else if !kept {
+				continue
+			}
 		}
 		held, err := self.holdsAdmissionItem(device.SidecarId)
 		if err != nil {
@@ -95,6 +108,10 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 			errs = append(errs, err)
 			continue
 		}
+		if !asks && request.inviteId == nil {
+			// api named an invite of this device's that the device's join does not prove
+			continue
+		}
 		itemId, err := self.OpenAdmission(request)
 		if err != nil {
 			errs = append(errs, err)
@@ -104,13 +121,6 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: &itemId})
 	}
 	return errors.Join(errs...)
-}
-
-// Whether each member's own device lets in that member's others: the network's self_admit, on where the authority names
-// no settings.
-func sidecarSelfAdmits(authority SidecarAuthority) bool {
-	proposals, ok := authority.(SidecarAuthorityProposals)
-	return !ok || proposals.Settings().GetSelfAdmit() != uint32(protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF)
 }
 
 // Whether an admission of sidecarId was asked about here before, decided or not.

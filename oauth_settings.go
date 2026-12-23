@@ -108,6 +108,11 @@ type OauthSettings struct {
 	TaintedRequestBodyMaxByteCount int
 	ResponseMaxByteCount           int
 	CallTimeout                    time.Duration
+	// A branch at a git host (oauth_git.go; §43.12), each a reading, since §25.8 bounds none: a request within 5
+	// minutes, a push at most 256 MiB, and the host's branches or its answer to a push at most 16 MiB.
+	GitTimeout            time.Duration
+	GitPushMaxByteCount   int64
+	GitAnswerMaxByteCount int
 	// service_call's rates (§25.8): 30 calls a minute per agent, 5 a second per device, 300 a run, and in a tainted run
 	// 50 reads a run.
 	AgentCallMaxCount      int
@@ -259,6 +264,9 @@ func DefaultOauthSettings() *OauthSettings {
 		TaintedRequestBodyMaxByteCount: 32 * 1024,
 		ResponseMaxByteCount:           4 * 1024 * 1024,
 		CallTimeout:                    20 * time.Second,
+		GitTimeout:                     5 * time.Minute,
+		GitPushMaxByteCount:            256 * 1024 * 1024,
+		GitAnswerMaxByteCount:          16 * 1024 * 1024,
 		AgentCallMaxCount:              30,
 		AgentCallWindow:                time.Minute,
 		DeviceCallMaxCount:             5,

@@ -251,6 +251,15 @@ func (self *CalendarGoogleClient) refusal(response *http.Response) *CalendarErro
 // answer's body decoded into into where set. A refusal as refusal makes it.
 func (self *CalendarGoogleClient) exchange(ctx context.Context, method string, path string, query url.Values, body any,
 	ifMatch string, into any) error {
+	_, err := waitForWork(ctx, nil, calendarAnswerWait(RealClock{}, self.settings), func(callCtx context.Context) (struct{}, error) {
+		return struct{}{}, self.exchangeWithin(callCtx, ctx, method, path, query, body, ifMatch, into)
+	})
+	return err
+}
+
+// The exchange within callCtx, which ends at the request's time or with ctx, its caller's.
+func (self *CalendarGoogleClient) exchangeWithin(callCtx context.Context, ctx context.Context, method string, path string, query url.Values, body any,
+	ifMatch string, into any) error {
 	target := self.base.JoinPath(path)
 	target.RawQuery = query.Encode()
 	var reader io.Reader
@@ -261,8 +270,6 @@ func (self *CalendarGoogleClient) exchange(ctx context.Context, method string, p
 		}
 		reader = bytes.NewReader(data)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, self.settings.RequestTimeout)
-	defer cancel()
 	request, err := http.NewRequestWithContext(callCtx, method, target.String(), reader)
 	if err != nil {
 		return calendarRefusal(CalendarCodeUnreachable, err)

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,7 +28,7 @@ func TestAttachedApprovalKind24(t *testing.T) {
 			run = strings.Repeat("b", 32)
 		}
 		review := &protocol.DeviceActionFields{
-			Tool: tool, Target: strings.Repeat("a", 32) + "/session", Title: "Task for an attached session",
+			Tool: tool, Target: strings.Repeat("a", 32) + "/session", Title: "Task for an attached session", // the signed bytes
 			Body: body, BodySha256: hash[:], TaintReasons: []string{"untrusted"},
 			Lines: []string{"Harness = codex", "Device = laptop", "Session = session", "Project = work", "Agent = fix",
 				"Model = harness/codex/m", "Effort = medium", "Mode = " + mode, "When busy = queue", "Directory = project",
@@ -43,6 +44,13 @@ func TestAttachedApprovalKind24(t *testing.T) {
 		}
 		if _, err := ParseStoredCanonicalAction(stored.Bytes); err != nil {
 			t.Fatal(mode, err)
+		}
+		render := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: testDeviceActionRequest(t, stored)})
+		if render.Meaning != "Send this whole task to a connected harness under your plan and the permissions of that device" ||
+			!slices.ContainsFunc(render.Fields, func(field *ApprovalRenderField) bool {
+				return field.Name == "device_action.title" && field.Value == "Task for a connected harness"
+			}) {
+			t.Fatalf("the card of %s reads %q with %+v", mode, render.Meaning, render.Fields)
 		}
 		if err := CheckCanonicalActionForServer(stored); !errors.Is(err, ErrCanonicalActionInvalid) {
 			t.Fatal("server path", err)

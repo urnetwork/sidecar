@@ -236,6 +236,66 @@ func TestMoveFreesTheMovedSourceByTheShredsPhases(t *testing.T) {
 	}
 }
 
+// The hosted evs has no queue, so the reconciler's walk queues a moved source's frees, again each day until neither an
+// object nor a key form of the repo is left, and nothing for the tombstone after that.
+func TestReconcilerQueuesAMovedSourcesFrees(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, admin, migrationId := testId("repo"), testId("sidecar-a"), testId("migration")
+	fixture.activeRepo(repoId, admin)
+	fixture.plantRepoObjects(repoId)
+	cluster, formKey := fixture.rawCluster("meta-1"), evsGkmFormPrefix(repoId)+keyNumber(9)
+	if _, err := cluster.PutIfNoneMatch(fixture.ctx, formKey, []byte("form"), nil); err != nil {
+		t.Fatal(err)
+	}
+	fixture.moveOut(repoId, admin, migrationId, protocol.EvsStoreMode_EVS_STORE_ISLAND)
+
+	host := fixture.host.ServiceHost()
+	tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+	host.Tasks = tasks
+	walk := func(when string, queued int) {
+		t.Helper()
+		if counts, err := RunReconcile(fixture.ctx, host, nil); err != nil || counts.Repos != 1 || counts.Queued != queued || counts.Failed != 0 {
+			t.Fatalf("the walk %s: %+v %v, want %d queued", when, counts, err, queued)
+		}
+	}
+	walk("after the move", 1)
+	requests := tasks.Pending()
+	if len(requests) != 1 || requests[0].Name != EvsShredTaskName {
+		t.Fatalf("the walk queued %v", requests)
+	}
+	gotRepoId, gotMigrationId, final, err := ParseEvsShredArgs(requests[0].Args)
+	if err != nil || gotRepoId != repoId || gotMigrationId != migrationId || final {
+		t.Fatalf("the walk queued the frees of %s under %s, final %t: %v", gotRepoId, gotMigrationId, final, err)
+	}
+	probe := &shredProbe{}
+	fixture.clock.Advance(evsShredSettleWait)
+	if outcome, err := RunShred(fixture.ctx, host, probe.deps(nil), requests[0].Args); err != nil || outcome != EvsShredFirstPassDone {
+		t.Fatalf("first pass: %v %v", outcome, err)
+	}
+	if families := fixture.repoFamilies(repoId); len(families) != 0 {
+		t.Fatalf("the first pass left %v", families)
+	}
+	walk("with the last pass to come", 1)
+	fixture.clock.Advance(evsShredStragglerWait)
+	if outcome, err := RunShred(fixture.ctx, host, probe.deps(nil), EvsShredArgs(repoId, migrationId, true)); err != nil || outcome != EvsShredFreed {
+		t.Fatalf("final pass: %v %v", outcome, err)
+	}
+	// gkm's part, which the probe stands for
+	forms, _, err := cluster.List(fixture.ctx, evsGkmFormPrefix(repoId), "", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, form := range forms {
+		if err := cluster.Delete(fixture.ctx, form.Key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	walk("once all is freed", 0)
+	if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_MOVED {
+		t.Fatalf("repo/ %s after the frees", object.GetState())
+	}
+}
+
 // A hold stops a moved source's frees at step 4 as it stops a shred: its keys gone, its ciphertext kept, queued again
 // at the hold's end, when the frees run on.
 func TestMoveFreesStopUnderAHold(t *testing.T) {

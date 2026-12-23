@@ -7,9 +7,12 @@
 //
 // On a local store only (EvsSettings.LocalStoreRoutes, which a holder's storage service sets): the hosted store answers
 // both 404 NOT_FOUND, as routes it does not take. Each is for an Owner's consented device alone, which
-// EvsEngineDeps.StoreReader decides from the config log's Owner and consent rows; with none supplied, both answer 403
-// SCOPE, failing closed, since those rows are acl_consent.go's, which cacl-m14-01 holds. The store's bytes are
-// ciphertext and sealed names as their writers made them, so the routes hand over nothing a holder could read (I-1).
+// EvsEngineDeps.StoreReader decides from the store's own config log (NewStoreReader); with none supplied, both answer
+// 403 SCOPE, failing closed. The store's bytes are ciphertext and sealed names as their writers made them, so the routes
+// hand over nothing a holder could read (I-1).
+//
+// With ?snapshot=, both answer from one snapshot of the store, which an export needs (store_snapshot.go); without it,
+// from the store as it changes.
 //
 // A local store's clusters are one directory (§11.13.1's layout row); where the first and segment clusters differ
 // both are listed, merged by key. Hashes and bodies stream through one EvsSettings.ObjectStreamChunkByteCount buffer.
@@ -39,6 +42,24 @@ func (self *EvsEngine) storeObjectRoutes() []*EvsRoute {
 	return []*EvsRoute{
 		{Method: http.MethodGet, Pattern: evsRoutePrefix + "store/objects", Name: evsStoreObjectsRouteTemplate, Serve: self.serveStoreObjects},
 		{Method: http.MethodGet, Pattern: evsRoutePrefix + "store/object/{" + evsStoreObjectKeyPathValue + "...}", Name: evsStoreObjectRouteTemplate, Serve: self.serveStoreObject},
+	}
+}
+
+// EvsEngineDeps.StoreReader over a store's own verified state, source's of networkId (the store's gate cache): an
+// Owner's consented device alone (sidecar.ConfigState.OwnersConsentedDevice), and nobody while no state is loaded.
+func NewStoreReader(source sidecar.AclContractStateSource, networkId sidecar.Id, clock sidecar.Clock) func(principal *sidecar.Principal) EvsAuthAnswer {
+	return func(principal *sidecar.Principal) EvsAuthAnswer {
+		if principal == nil || principal.SidecarId == nil || sidecar.Id(principal.NetworkId) != networkId {
+			return EvsAuthDenied
+		}
+		snapshot := sidecar.RequestAclGateSnapshot(source, networkId)
+		if snapshot == nil || snapshot.Config == nil {
+			return EvsAuthUnknown
+		}
+		if !snapshot.Config.OwnersConsentedDevice(sidecar.Id(*principal.SidecarId), clock.Now()) {
+			return EvsAuthDenied
+		}
+		return EvsAuthAllowed
 	}
 }
 
@@ -101,6 +122,9 @@ func (self *EvsEngine) serveStoreObjects(request *EvsRequest) {
 	after := request.Http.URL.Query().Get("after")
 	if after != "" && !evsStoreObjectKeyValid(after, self.settings.StoreObjectKeyMaxByteCount) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	if self.serveStoreSnapshotObjects(request, after) {
 		return
 	}
 	clusters, err := self.storeClusters()
@@ -194,6 +218,9 @@ func (self *EvsEngine) serveStoreObject(request *EvsRequest) {
 	}
 	if !evsStoreObjectKeyValid(key, self.settings.StoreObjectKeyMaxByteCount) {
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
+		return
+	}
+	if self.serveStoreSnapshotObject(request, key) {
 		return
 	}
 	clusters, err := self.storeClusters()

@@ -494,6 +494,7 @@ func mcpEvsStoreOf(state *sidecar.SidecarStorageState) *mcpEvsStoreOut {
 	}
 	store.Reachable = hosted || state.HolderThis || state.HolderReachable
 	if state.GraceKind != "" {
+		// never its reason: the network's billing is its Owner's and Billing admins', no agent's (§20.7)
 		store.Grace = &mcpEvsGraceOut{Kind: state.GraceKind, EndMillis: state.GraceEnd.UnixMilli()}
 	}
 	return store

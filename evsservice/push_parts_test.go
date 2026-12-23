@@ -157,6 +157,36 @@ func TestPartsSealCommitInFileMode(t *testing.T) {
 	fixture.requireCommitted(fixture.seal(token, built, places), 1)
 }
 
+// Each part pays for the folds of its own entries, so no admission grows with the push: a seal priced for them all waited
+// for a share no interval gives, and a push of a few thousand paths never committed.
+func TestPartsPayTheirOwnFolds(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	token := fixture.token(fixture.check.signerId)
+	const pathCount = 3100
+	built := fixture.built(fixture.partsPlan(protocol.EvsRefMode_EVS_REF_FILE, pathCount))
+	if len(built.Parts) < 4 {
+		t.Fatalf("%d parts, want at least 4", len(built.Parts))
+	}
+	folds, err := fixture.engine.priceTable.Price(foldShare(pathCount))
+	if err != nil {
+		t.Fatal(err)
+	}
+	places, mostByteCount, paidByteCount := []*protocol.EvsPlace{}, int64(0), int64(0)
+	for i := range built.Parts {
+		places = append(places, fixture.requirePlace(fixture.postPart(token, built, i)))
+		byteCount, _ := fixture.host.Budget.P1ByteCount("meta-1")
+		mostByteCount, paidByteCount = max(mostByteCount, byteCount-paidByteCount), byteCount
+	}
+	if _, creditByteCount := fixture.host.Budget.P1ByteCount("meta-1"); creditByteCount < folds {
+		t.Errorf("the parts paid %d B for work to come, below their folds' %d B", creditByteCount, folds)
+	}
+	fixture.requireCommitted(fixture.seal(token, built, places), 1)
+	sealedByteCount, _ := fixture.host.Budget.P1ByteCount("meta-1")
+	if sealByteCount := sealedByteCount - paidByteCount; sealByteCount <= 0 || mostByteCount <= sealByteCount {
+		t.Errorf("the seal paid %d B, want some and less than a part's %d B", sealByteCount, mostByteCount)
+	}
+}
+
 // Git mode: the lease first, then the parts, then the seal, which clears the lease.
 func TestPartsSealCommitUnderAGitLease(t *testing.T) {
 	fixture := newPushFixture(t, nil)

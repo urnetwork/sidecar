@@ -29,6 +29,7 @@ func (self *harnessAgent) childCompletion(ctx context.Context, check func(contex
 	select {
 	case <-idle:
 	default:
+		result.Held = self.heldUp()
 		return result, nil
 	}
 	self.stateLock.Lock()

@@ -82,6 +82,8 @@ var (
 	ErrHarnessConfigUnavailable = errors.New("the harness config cannot be read now")
 	// The store has not answered a read a run goes on without. Nothing was read yet.
 	errHarnessConfigLate = fmt.Errorf("%w: the store has not answered yet", ErrHarnessConfigUnavailable)
+	// The follower or the instance a read began under ended before it did.
+	errHarnessConfigStopped = fmt.Errorf("%w: the network's config stopped standing during the read", ErrHarnessConfigUnavailable)
 	// The member holds no vault to write the file in, or this sidecar is one that reads none. Nothing was written.
 	ErrHarnessConfigNoVault = errors.New("the member holds no vault to keep the harness config in")
 	// The file as it stands does not read, so a change would write over bytes it cannot keep. Nothing was written.
@@ -114,6 +116,10 @@ type MemberHarnessConfigAuthority interface {
 	// Whether the store takes a version a sidecar wrote as the member's config: the sidecar consented for the member,
 	// untagged, with no capability bit 3 (DESIGN-COMPUTE §16.6, IC-23).
 	ConfigWriter(sidecarId Id, memberId Id) bool
+	// Whether the sidecar was the member's ConfigWriter at the authorization log's position its push names and has been
+	// removed or lost since, never compromised. For a record of what exists (cloud/<stack id>.json); the member's
+	// settings end with their writer (QD-1392).
+	FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool
 	// Whether the sidecar may write the member's config on the person's act: approval-capable (DESIGN §16.6).
 	ApprovalCapable(sidecarId Id) bool
 }
@@ -163,6 +169,11 @@ func (self *memberHarnessConfigStateAuthority) ConfigWriter(sidecarId Id, member
 		return false
 	}
 	return self.acl.ConsentedFor(sidecarId, memberId)
+}
+
+// AclState.ConsentedForBeforeRemoval, which refuses an enclave's row too.
+func (self *memberHarnessConfigStateAuthority) FormerConfigWriter(sidecarId Id, memberId Id, authPosition uint64) bool {
+	return self.acl.ConsentedForBeforeRemoval(sidecarId, memberId, authPosition)
 }
 
 // AclState.ApprovalCapable, refusing an enclave's row as well.

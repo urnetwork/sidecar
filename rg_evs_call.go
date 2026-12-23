@@ -58,19 +58,33 @@ func (self *harnessRgTool) searchArgs(ctx context.Context, in *RgArgs) (*RgResul
 	if err := json.Unmarshal(result.Details, out); err != nil {
 		return nil, err
 	}
-	out.Text = strings.TrimSuffix(result.Text, harnessRgStatusText(out.ExitCode))
+	status := harnessRgStatusText(out.ExitCode)
+	settled := struct {
+		Quiet bool `json:"quiet"`
+	}{}
+	if err := json.Unmarshal(result.Details, &settled); err != nil {
+		return nil, err
+	}
+	if settled.Quiet && out.ExitCode == 0 {
+		status = harnessRgQuietMatch
+	}
+	out.Text = strings.TrimSuffix(result.Text, status)
 	out.Untrusted = result.Trust == HarnessToolUntrusted
 	return out, nil
 }
 
-// Reuse the read tool's target classification and current policy. A match that only reads as a token is shown by its
-// marker, as in a workspace, since each caller redacts what it prints; one of the daemon's own credentials refuses.
+// Reuse the read tool's target classification and current policy. One of the daemon's own credentials refuses the
+// result. A text that only reads as a token is shown by the live check's marker, and refuses where the check left it.
 func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Clock) (*RgAccess, error) {
-	matcher, err := network.CredentialMatcher()
+	credentials, err := network.CredentialMatcher()
 	if err != nil {
 		return nil, err
 	}
-	access := &RgAccess{Now: clock.Now(), Secret: matcher}
+	tokens, err := network.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	access := &RgAccess{Now: clock.Now(), Secret: credentials, Shown: tokens}
 	kinds := map[Id]protocol.RepoKind{}
 	for _, id := range network.RepoIds() {
 		kind := network.RepoKind(id)
@@ -78,6 +92,7 @@ func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Cl
 			kinds[id] = kind
 		}
 	}
+	identity := network.Identity()
 	for id, remote := range network.EvsRepoRemotes(kinds) {
 		if _, ok := kinds[id]; !ok {
 			continue
@@ -86,7 +101,7 @@ func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Cl
 		if err != nil {
 			continue
 		}
-		access.Repos = append(access.Repos, &RgRepo{Remote: remote, Private: kinds[id] == protocol.RepoKind_REPO_KIND_VAULT, Reader: reader, Allow: func(ref, name string) bool {
+		access.Repos = append(access.Repos, &RgRepo{Remote: remote, IdUrl: EvsRepoIdUrl(identity, id), Private: kinds[id] == protocol.RepoKind_REPO_KIND_VAULT, Reader: reader, Allow: func(ref, name string) bool {
 			operation := harnessRepoRead
 			if name == "" {
 				operation = harnessRepoName
@@ -146,6 +161,9 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err != nil {
 		return nil, err
 	}
+	if args.readsEveryFile() {
+		query.Groups = nil
+	}
 	var plan rgWalkPlan
 	defer func() { plan.close() }()
 	workspace, err := self.bindRoots(ctx, &plan, access, options, args, query, output)
@@ -153,6 +171,10 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 		return nil, err
 	}
 	if args.Mode != rgArgsModeFiles && args.MaxCount != nil && *args.MaxCount == 0 {
+		return output.result(self.settings.OutputByteCount)
+	}
+	if workspace != nil && args.sortsFiles() {
+		output.diagnostic(true, "rg: --sortr and --sort by a time order the files of ur:// paths. Search the workspace in a call of its own.\n")
 		return output.result(self.settings.OutputByteCount)
 	}
 	tool := *self
@@ -164,10 +186,29 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err := plan.usable(ctx); err != nil {
 		return nil, err
 	}
-	if access.Secret != nil && (access.Secret([]byte(out.Text)) || access.Secret(output.encoded)) {
-		return nil, errHarnessDesignSecret
+	if err := self.withheld(ctx, access, out.Text, output.encoded); err != nil {
+		return nil, err
 	}
 	return out, nil
+}
+
+// Refuses a result over refs that holds a credential as it was read, or that still reads as one the way the caller will
+// show it. encoded is what the result prints in another form.
+func (self *harnessRgTool) withheld(ctx context.Context, access *RgAccess, text string, encoded []byte) error {
+	if access.Secret != nil && (access.Secret([]byte(text)) || access.Secret(encoded)) {
+		return errHarnessDesignSecret
+	}
+	if access.Shown == nil {
+		return nil
+	}
+	shown, err := self.redact(ctx, []byte(text))
+	if err != nil {
+		return err
+	}
+	if access.Shown(shown) || access.Shown(encoded) {
+		return errHarnessDesignSecret
+	}
+	return nil
 }
 
 // A search over refs that spends its read budget counts what it leaves: the walk goes on, reading no more file, and
@@ -265,7 +306,11 @@ func (self *harnessRgTool) bindRoots(ctx context.Context, plan *rgWalkPlan, acce
 				if err != nil {
 					return nil, err
 				}
-				root, err := rgWalkWorkspaceRoot(ctx, workspace, options, self.search.walk, true)
+				held := workspace
+				root, err := rgSparseRoot(ctx, self.sparseHost(ctx, held), self.search.sparse, func() (*SearchQuery, error) { return query, nil },
+					func(ctx context.Context) (rgWalkDirectory, error) {
+						return rgWalkWorkspaceRoot(ctx, held, options, self.search.walk, true)
+					})
 				if err != nil {
 					return nil, err
 				}

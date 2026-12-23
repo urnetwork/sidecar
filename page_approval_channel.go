@@ -211,6 +211,11 @@ func (self *PageApprovalChannel) pending(ctx context.Context) (*PageApprovalView
 			Text: item.Render.Text(), Decisions: slices.Clone(item.Decisions),
 			Calendar: item.Calendar,
 			entry:    &pageApprovalEntryRef{LogId: item.LogId, EntryId: item.EntryId}}
+		if item.Files != nil && item.Files.Withheld == "" {
+			// a page shows no file, so it approves no message naming one (DESIGN-COMPUTE §28.8)
+			view.Text += "\nIts files are not shown in a browser, so it takes no approval here: approve it with ur or an app on the device that holds them."
+			view.Decisions = slices.DeleteFunc(view.Decisions, func(decision string) bool { return decision == SidecarDecisionApprove })
+		}
 		switch item.Channel {
 		case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
 			// another sidecar's request for this member, signed by this device's identity

@@ -19,7 +19,8 @@
 //	          spool_drop; once a check finds room the hold lifts and each held body leaves, in a push of its own where
 //	          no entry waits to carry it
 //	warning   at WarningFraction of the network's storage or of the member's share: the largest runs named, and the bytes
-//	          the one tap must free to bring history under ExpiryTargetFraction of that cap (SessionStorage's expiry)
+//	          the one tap must free to bring history under ExpiryTargetFraction of that cap (SessionStorage's expiry);
+//	          none at the storage of a hosted network whose bytes api reports, which counts erased ones too
 //
 // On Community (D-CTXH-13; owner decision 816) the store is no plan's storage, and the same caps take its size from its
 // holder, whatever the tier's limits say; Pro and Team read as above, unchanged:
@@ -177,7 +178,7 @@ type SessionCapState struct {
 	AtNetworkCap bool `json:"at_network_cap,omitempty"`
 	AtMemberCap  bool `json:"at_member_cap,omitempty"`
 	// At WarningFraction of a cap: which, and the bytes the one tap frees to bring history under ExpiryTargetFraction
-	// of it; empty and 0 where none warns.
+	// of it; empty and 0 where none warns, and 0 at a cap whose count keeps erased bytes (expiryUsed).
 	Warning    string `json:"warning,omitempty"`
 	ExpiryNeed int64  `json:"expiry_need,omitempty"`
 	// The person's switch that expires the oldest blobs again at each cap.
@@ -201,8 +202,6 @@ type SessionCapState struct {
 	QueuedByteCount int64 `json:"queued_byte_count,omitempty"`
 	selection       uint64
 	committedAt     int64
-	// The vault's own bytes on this device, on a hosted store.
-	vaultUsed int64
 }
 
 // Whether history stops leaving the device.
@@ -621,7 +620,7 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 			}
 			return nil, err
 		}
-		state = &SessionCapState{NetworkUsed: vault, NetworkUsedEstimated: true, MemberUsed: history, vaultUsed: vault,
+		state = &SessionCapState{NetworkUsed: vault, NetworkUsedEstimated: true, MemberUsed: history,
 			CheckedMillis: self.clock.Now().UnixMilli()}
 		stored, ok, err := self.networkStored(ctx)
 		if err != nil {
@@ -746,15 +745,15 @@ func (self *SessionCaps) setCaps(state *SessionCapState, limit int64) {
 	}
 }
 
-// The bytes an expiry brings under ExpiryTargetFraction of capName. A hosted network's own count keeps erased bytes
-// until its store compacts (owner decision 247), so there an expiry counts what the vault still holds. Counted by the
-// network's, the person's switch would take every blob, one check after another.
+// The bytes an expiry brings under ExpiryTargetFraction of capName. What api reports of a hosted network keeps erased
+// bytes until its store compacts, which nothing schedules (owner decision 247), so there an expiry has nothing to free:
+// the tap is not offered, and the person's switch takes no blob.
 func (self *SessionCapState) expiryUsed(capName string) int64 {
 	switch {
 	case capName == SessionCapMember:
 		return self.MemberUsed
-	case self.StoreSize == "":
-		return self.vaultUsed
+	case self.StoreSize == "" && !self.NetworkUsedEstimated:
+		return 0
 	default:
 		return self.NetworkUsed
 	}

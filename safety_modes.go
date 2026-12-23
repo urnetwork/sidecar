@@ -479,7 +479,10 @@ func (self *Sidecar) checkSafetyApprovalScope(scope safetyApprovalScope) error {
 	if closed || self.ctx.Err() != nil {
 		return ErrSidecarClosed
 	}
-	if !sameIdentity || scope.ended() || scope.client.Fork() != nil || scope.client.State() != scope.state {
+	if scope.ended() {
+		return errHarnessConfigStopped
+	}
+	if !sameIdentity || scope.client.Fork() != nil || scope.client.State() != scope.state {
 		return fmt.Errorf("%w: the network's config moved on during the read", ErrHarnessConfigUnavailable)
 	}
 	self.authorities.stateLock.Lock()
@@ -737,7 +740,7 @@ func (self *Sidecar) checkDaemonSafetyApprovalScope(scope safetyApprovalScope) e
 	}
 	client, changed := scope.follower.daemonApprovalClient(scope.identity.NetworkId)
 	if client != scope.client || changed != scope.followerChanged {
-		return fmt.Errorf("%w: the network's config stopped standing during the read", ErrHarnessConfigUnavailable)
+		return errHarnessConfigStopped
 	}
 	return nil
 }

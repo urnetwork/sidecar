@@ -81,6 +81,7 @@ func TestEnrollCheckRefusedDuringAnEnrollment(t *testing.T) {
 // reads of the standing instructions is refused for that (DUE-24).
 func TestEnrollChecksLookAtTheReplicaTogether(t *testing.T) {
 	const text = "Read by every run at once."
+	registerTestConfigAclCompiler(t)
 	world, _ := newTestDaemonApprovalSettingsWorld(t, `{"version":1,"instructions":"`+text+`"}`)
 	core := world.core
 	core.memberReplicaLock.RLock()

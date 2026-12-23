@@ -172,9 +172,14 @@ func newTestConfigNetWith(t testing.TB, networkLabel string, settings *ConfigLog
 
 // Set the signed genesis within the synthetic policy's validity window.
 func newTestConfigNetAt(t testing.TB, networkLabel string, settings *ConfigLogSettings, startMs int64) *testConfigNet {
+	return newTestConfigNetOfId(t, testConfigId(networkLabel), settings, startMs)
+}
+
+// newTestConfigNetAt's network under networkId itself.
+func newTestConfigNetOfId(t testing.TB, networkId Id, settings *ConfigLogSettings, startMs int64) *testConfigNet {
 	self := &testConfigNet{
 		t:             t,
-		networkId:     testConfigId(networkLabel),
+		networkId:     networkId,
 		ownerMemberId: testConfigId("owner member"),
 		source:        newTestConfigRowsSource(),
 		timeMs:        startMs,

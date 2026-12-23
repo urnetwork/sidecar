@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Local opt-in evidence for one concrete EVS file read. A queued snapshot can
 // prove an empty transport history. The shared store transports see only their

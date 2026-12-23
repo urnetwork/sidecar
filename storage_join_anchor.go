@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -89,10 +89,65 @@ func writeStorageJoinAnchor(store SidecarStore, record *storageJoinAnchorRecord)
 // Reads the saved join pin for this device and the selected network store's Genesis, if present.
 func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, error) {
 	identity := self.currentIdentity()
-	if ref.Mode != StorageModeNetwork || ref.HolderId == nil || identity == nil || *ref.HolderId == identity.SidecarId ||
-		len(ref.GenesisSha256) != sha256.Size {
+	if storageRefHosted(ref) || ref.HolderId == nil || identity == nil || len(ref.GenesisSha256) != sha256.Size {
 		return nil, nil
 	}
+	own := *ref.HolderId == identity.SidecarId
+	if !own && ref.Mode != StorageModeNetwork {
+		return nil, nil
+	}
+	record, err := self.readStorageJoinAnchor(identity, ref.GenesisSha256)
+	if err != nil || record == nil {
+		return nil, err
+	}
+	if own && record.HolderId != identity.SidecarId && ref.Mode != StorageModeNetwork {
+		// a store this device joined at another holder and holds as its island by now: where it founded that log its
+		// enrollment's anchor is the one it follows
+		if enrollment, err := self.Anchor(); err != nil || bytes.Equal(enrollment.GenesisSha256, ref.GenesisSha256) {
+			return nil, err
+		}
+	}
+	return &SidecarAnchor{
+		GenesisSha256: record.GenesisSha256, Source: SidecarAnchorStoreJoin,
+		Head: &bridge.AuthPin{Version: record.HeadVersion, Chain: record.HeadChain}, joinedHolderId: record.HolderId,
+	}, nil
+}
+
+// The anchor of the hosted store in use where it goes on with a log this device joined at another device: that join's,
+// since the enrollment's names the island this device had before. Nil where the enrollment's is the log's own, and
+// where this device joined no store of that Genesis.
+func (self *Sidecar) movedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, error) {
+	identity := self.currentIdentity()
+	if !storageRefHosted(ref) || identity == nil || len(ref.GenesisSha256) != sha256.Size {
+		return nil, nil
+	}
+	enrollment, err := self.Anchor()
+	if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, err
+	}
+	if err == nil && bytes.Equal(enrollment.GenesisSha256, ref.GenesisSha256) {
+		return nil, nil
+	}
+	record, err := self.readStorageJoinAnchor(identity, ref.GenesisSha256)
+	if err != nil || record == nil {
+		return nil, err
+	}
+	return &SidecarAnchor{
+		GenesisSha256: record.GenesisSha256, Source: SidecarAnchorStoreMoved,
+		Head: &bridge.AuthPin{Version: record.HeadVersion, Chain: record.HeadChain},
+	}, nil
+}
+
+// The anchor of the log ref's store holds: its join's, or that join's once the store moved up. Nil for the enrollment's.
+func (self *Sidecar) storageLogAnchor(ref StorageStoreRef) (*SidecarAnchor, error) {
+	if anchor, err := self.joinedStorageAnchor(ref); anchor != nil || err != nil {
+		return anchor, err
+	}
+	return self.movedStorageAnchor(ref)
+}
+
+// This device's sealed record of its join of the store of genesisSha256, nil for none.
+func (self *Sidecar) readStorageJoinAnchor(identity *SidecarIdentity, genesisSha256 []byte) (*storageJoinAnchorRecord, error) {
 	store, _, err := self.storageStateStore()
 	if errors.Is(err, errStorageStateNoNetwork) {
 		return nil, nil
@@ -100,7 +155,7 @@ func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, e
 	if err != nil {
 		return nil, err
 	}
-	reader, err := store.Open(storageJoinAnchorName(identity.SidecarId, ref.GenesisSha256))
+	reader, err := store.Open(storageJoinAnchorName(identity.SidecarId, genesisSha256))
 	if errors.Is(err, ErrSidecarStoreAbsent) {
 		return nil, nil
 	}
@@ -117,20 +172,17 @@ func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, e
 	if err := json.Unmarshal(body, record); err != nil || record.Version != storageJoinAnchorRecordVersion ||
 		record.HolderId == (Id{}) || record.SidecarId != identity.SidecarId ||
 		!bytes.Equal(record.IdentitySha256, identitySha256[:]) ||
-		!bytes.Equal(record.GenesisSha256, ref.GenesisSha256) || record.HeadVersion == 0 || len(record.HeadChain) != sha256.Size {
+		!bytes.Equal(record.GenesisSha256, genesisSha256) || record.HeadVersion == 0 || len(record.HeadChain) != sha256.Size {
 		return nil, fmt.Errorf("%w: the store's join anchor does not match this device and Genesis", ErrSidecarStoreFailed)
 	}
-	return &SidecarAnchor{
-		GenesisSha256: record.GenesisSha256, Source: SidecarAnchorStoreJoin,
-		Head: &bridge.AuthPin{Version: record.HeadVersion, Chain: record.HeadChain}, joinedHolderId: record.HolderId,
-	}, nil
+	return record, nil
 }
 
 // A legacy join recorded the compared holder and Genesis. It provides confirmation, while the
 // live authenticated store must supply the exact current pin and admission before the follower starts.
 func (follower *SidecarConfigFollower) joinedStoreStartupAnchor(ref StorageStoreRef) (*SidecarAnchor, error) {
 	sidecar := follower.sidecar
-	anchor, err := sidecar.joinedStorageAnchor(ref)
+	anchor, err := sidecar.storageLogAnchor(ref)
 	if anchor != nil || err != nil {
 		return anchor, err
 	}
@@ -303,6 +355,10 @@ func newStorageJoinFloorKeeper(follower *SidecarConfigFollower, initial *Sidecar
 func (self *Sidecar) restoreSelectedStorageJoin() {
 	ref, err := self.refreshCurrentStore()
 	if err != nil {
+		return
+	}
+	if identity := self.currentIdentity(); identity == nil || ref.HolderId != nil && *ref.HolderId == identity.SidecarId {
+		// a store of its own, an export's among them, is no join
 		return
 	}
 	candidate := func() *StorageJoinCandidate {

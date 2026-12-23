@@ -6,6 +6,8 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"math"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -36,6 +38,59 @@ func TestFileEditorBytes(t *testing.T) {
 		got, err := decoded.encode(decoded.text)
 		if err != nil || !bytes.Equal(got, raw) {
 			t.Fatalf("roundtrip %q to %q, %v", raw, got, err)
+		}
+	}
+}
+
+// A large file's text is held once and written once: neither a decode nor
+// an encode takes room by the line, as a browser's Worker holds both beside
+// the file's draft (DESIGN 18.4).
+func TestFileEditorTextTakesItsOwnSize(t *testing.T) {
+	settings := DefaultFileEditorSettings()
+	content := bytes.Repeat([]byte("one line\n"), 200000)
+	edited := "first\n" + string(content)
+	// The least of a few runs, which nothing else in the process adds to.
+	allocated := func(run func()) uint64 {
+		least := uint64(math.MaxUint64)
+		for range 5 {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			run()
+			runtime.ReadMemStats(&after)
+			least = min(least, after.TotalAlloc-before.TotalAlloc)
+		}
+		return least
+	}
+	for _, testCase := range []struct {
+		name    string
+		content []byte
+		copies  uint64
+	}{
+		{"newlines", content, 1},
+		// Its separators and the line diff beside it.
+		{"carriage returns", bytes.Replace(content, []byte("\n"), []byte("\r\n"), 1), 16},
+	} {
+		var decoded *fileEditorText
+		if got := allocated(func() { decoded = fileEditorDecode(testCase.content, settings) }); decoded.reason != "" || testCase.copies*uint64(len(content))*5/4 < got {
+			t.Errorf("%s: decoding %d bytes took %d, %q", testCase.name, len(content), got, decoded.reason)
+		}
+		var data []byte
+		var err error
+		if got := allocated(func() { data, err = decoded.encode(edited) }); err != nil || testCase.copies*uint64(len(edited))*5/4 < got {
+			t.Errorf("%s: encoding %d bytes took %d, %v", testCase.name, len(edited), got, err)
+		}
+		if wanted := len(edited) + 2*(len(testCase.content)-len(content)); len(data) != wanted {
+			t.Errorf("%s: %d bytes, want %d", testCase.name, len(data), wanted)
+		}
+	}
+}
+
+// Emptying a file is an edit, which is not the lack of one.
+func TestFileEditorEmptiedTextIsAnEdit(t *testing.T) {
+	for _, raw := range []string{"one\n", "one\r\n"} {
+		data, err := fileEditorDecode([]byte(raw), DefaultFileEditorSettings()).encode("")
+		if err != nil || data == nil || len(data) != 0 {
+			t.Fatalf("emptied %q to %q, nil %t, %v", raw, data, data == nil, err)
 		}
 	}
 }

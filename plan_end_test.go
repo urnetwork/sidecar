@@ -90,6 +90,69 @@ func TestPlanLeaveDisconnectsEachPlan(t *testing.T) {
 	}
 }
 
+// A confirmation ends what it showed and nothing else: a plan signed in to since, or a connection made since, refuses the
+// Leave before anything ends, and a caller that lists none is held to none.
+func TestPlanLeaveRefusesALoginNotShown(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	shown := fixture.connect().Entry.RepoId
+	leave := fixture.deviceA.Device.Lifecycle().Leave()
+	plan, err := leave.Plan(t.Context())
+	if err != nil || !slices.Equal(plan.RepoIds(), []sidecar.Id{shown}) || len(plan.LinkRepoIds()) != 0 {
+		t.Fatalf("the plan: %+v, %v", plan, err)
+	}
+	if _, err := fixture.code("approve").Wait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requests := len(fixture.browser.Requests())
+	for _, listed := range [][]sidecar.Id{plan.RepoIds(), {}} {
+		left, err := leave.Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed, RepoIds: listed})
+		if !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) || left != nil {
+			t.Fatalf("a login the confirmation did not show: %+v, %v", left, err)
+		}
+	}
+	if len(fixture.browser.Requests()) != requests || fixture.world.Deleted(shown) || fixture.world.Connection(shown).State != sidecar.ConnectionStateActive {
+		t.Fatal("a refused Leave ended a login")
+	}
+	if plan, err = leave.Plan(t.Context()); err != nil || len(plan.RepoIds()) != 2 {
+		t.Fatalf("the plan shown again: %+v, %v", plan, err)
+	}
+	left, err := leave.Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed, RepoIds: plan.RepoIds()})
+	if err != nil || len(left.Plans) != 2 || !fixture.world.Deleted(shown) {
+		t.Fatalf("the Leave of what was shown: %+v, %v", left, err)
+	}
+}
+
+// A login made while the act was ending others stands, and is named as one the person was not shown.
+func TestPlanLeaveEndsNoLoginMadeMeanwhile(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	shown := fixture.connect().Entry.RepoId
+	made, err := fixture.code("approve").Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, err := fixture.end.Leave(t.Context(), sidecar.SidecarActConfirmed, []sidecar.Id{shown}, false)
+	if !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) || len(ended) != 1 || ended[0].RepoId != shown {
+		t.Fatalf("ended %+v, %v", ended, err)
+	}
+	if other := made.Entry.RepoId; !fixture.world.Deleted(shown) || fixture.world.Deleted(other) || fixture.world.Connection(other).State != sidecar.ConnectionStateActive {
+		t.Error("a login the person was not shown was ended")
+	}
+}
+
+// A device without a copy of a login ends none of it, whatever the person answers, and says which login another of their
+// devices has to end.
+func TestPlanLeaveNamesALoginWithNoCopy(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	id := fixture.connect().Entry.RepoId
+	other := fixture.device(nil)
+	other.TestSignin(fixture.settings, fixture.clock, false)
+	left, err := other.Device.Lifecycle().Leave().Leave(t.Context(), &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed, RepoIds: []sidecar.Id{id}, Anyway: true})
+	if !errors.Is(err, sidecar.ErrPlanEndNoCopy) || left == nil || len(left.Plans) != 1 || !left.Plans[0].NoCopy || left.Plans[0].RepoId != id ||
+		left.Plans[0].Revoked || left.Plans[0].Deleted || fixture.world.Deleted(id) || fixture.world.Connection(id).State != sidecar.ConnectionStateActive {
+		t.Fatalf("a Leave with no copy: %+v, %v", left, err)
+	}
+}
+
 // Removal by another member is not the person's own Leave.
 func TestPlanRemovedEndsNothing(t *testing.T) {
 	fixture := newTestSigninWorld(t)

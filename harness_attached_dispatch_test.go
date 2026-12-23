@@ -21,6 +21,7 @@ type testAttachedDispatch struct {
 	sent    *AgentSendResult
 	origins []AttachedTaskOrigin
 	allowed bool
+	world   *testAgentCardsWorld
 }
 
 func newTestAttachedDispatch(t *testing.T) *testAttachedDispatch {
@@ -31,7 +32,7 @@ func newTestAttachedDispatch(t *testing.T) *testAttachedDispatch {
 func testAttachedDispatchFor(t *testing.T, row *attachedSession) *testAttachedDispatch {
 	t.Helper()
 	env := newTestAgentThreadEnv(t)
-	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true}
+	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true, world: env.world}
 	// a harness that joins after version 1 is tried as its own release would offer it
 	if !slices.Contains(d.local.paths.Launch, row.Harness) {
 		d.local.paths.Launch = append(d.local.paths.Launch, row.Harness)
@@ -462,6 +463,70 @@ func TestAttachedSessionCloseEndsRuns(t *testing.T) {
 			t.Fatalf("the closed session still holds %d runs", len(d.session.tasks))
 		}
 	}
+}
+
+// A laptop that is offline as its session closes still ends the run once it is
+// back, and stops trying when the closed session's offer would have expired.
+func TestAttachedSessionCloseTriesAgain(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		d := newTestAttachedDispatch(t)
+		if d.next(t, true) == nil {
+			t.Fatal("missing delivery")
+		}
+		clock := newHarnessTestClock()
+		clock.now = d.host.clock.Now()
+		d.host.clock = clock
+		refused := 0
+		offline := true
+		repo := d.local.agents.args.Repo
+		d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+			return &testAttachedOfflineRepo{AgentsRepoAccess: repo(repoId), offline: func() bool {
+				if offline {
+					refused++
+				}
+				return offline
+			}}
+		}
+		if err := d.host.CloseRelay(t.Context(), d.relay); !errors.Is(err, errTestAttachedOffline) {
+			t.Fatalf("a word that did not land was dropped: %v", err)
+		}
+		settings := d.local.agents.settings
+		first := refused
+		clock.Advance(settings.WatchRetryWait)
+		if card := d.card(t); card.finished() || first == 0 || refused == first {
+			t.Fatalf("after %d writes refused at the close and %d in all, the run reads %+v", first, refused, card)
+		}
+		if waiting, err := d.local.agents.outboxList(); err != nil || len(waiting) != 1 {
+			t.Fatalf("the tries left %d messages to send: %v", len(waiting), err)
+		}
+		if !back {
+			clock.Advance(settings.Attached.OfferExpiry)
+		}
+		offline = false
+		clock.Advance(settings.WatchRetryWait)
+		if card := d.card(t); card.finished() != back || back && card.Stopped != "session_closed" {
+			t.Fatalf("with the laptop back in time %t the run reads %+v", back, card)
+		}
+		if len(d.host.ended) != 0 || d.host.endedStop != nil {
+			t.Fatalf("the host still tries for %d runs", len(d.host.ended))
+		}
+	}
+}
+
+// What a device's store answers while it is offline.
+var errTestAttachedOffline = errors.New("offline")
+
+// A device's repo that takes no write while its device is offline.
+type testAttachedOfflineRepo struct {
+	AgentsRepoAccess
+	offline func() bool
+}
+
+func (self *testAttachedOfflineRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*EvsWritePathsResult, error) {
+	if self.offline() {
+		return nil, errTestAttachedOffline
+	}
+	return self.AgentsRepoAccess.WritePaths(ctx, args)
 }
 
 // An answered prompt lets the run go on, whoever answered it: the asking

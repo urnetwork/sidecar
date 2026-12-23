@@ -231,6 +231,9 @@ type FakeInferenceTurn struct {
 	// The model id the provider serves and reports: empty serves the declared one; an alias of it, or another
 	// model's id, for the mismatch cases (§6.6).
 	ServedModel string
+	// The answer's reasoning deltas, streamed before its text as reasoning_content, on Chat Completions alone: the other
+	// APIs seal theirs, which no route here reads.
+	Reasoning []string
 	// The answer's text deltas, in order; a non-streaming answer joins them.
 	Deltas []string
 	// The tools a streamed answer calls after its text, each whole; an empty id takes one of the call's own.

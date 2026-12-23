@@ -2,7 +2,7 @@
 // registerUrCommand at init, so an area adds a command without touching a shared file (C-21). --instance is global,
 // taken off the arguments before a command parses its own with docopt. Bare ur speaks MCP when stdin is not a
 // terminal and opens the console on a foreground terminal (§7.11). ur run as git-remote-ur goes to that entry, which
-// §11's track registers.
+// §11's track registers, and run as git-credential-ur it is ur git-credential.
 //
 // Spellings DESIGN.md does not state follow plan-CORE-cli-ui-missing's answers (ur keychain pass, ur lock, --replace,
 // ur login --recover, --port), each a one-line rename here once cli/UI.md is copied in (QD-024).
@@ -48,6 +48,8 @@ const (
 	urProgramName     = "ur"
 	// argv[0] that makes this binary git's remote helper (§4.10)
 	urGitRemoteName = "git-remote-ur"
+	// argv[0] as git runs its credential helper "ur" (sidecar.EvsLocalRepo's ConfigureCredential): ur git-credential
+	urGitCredentialName = "git-credential-ur"
 )
 
 // A command a person types after ur.
@@ -142,6 +144,9 @@ type urSettings struct {
 	// How long one of ur harness's harness.events calls asks the daemon to wait for an event: the daemon's own cap,
 	// HarnessSettings.DaemonViewWait's 25 s, under CallTimeout (cmd_harness.go). Non-positive polls without waiting.
 	HarnessEventsWait time.Duration
+	// How long ur harness request asks to manage another member's device where it names no --for: 1 h, a requested
+	// grant's own default (§8.6). Positive.
+	HarnessRequestDuration time.Duration
 	// How far ur calendar reads where it names no --to: 7 days from its start, a week's agenda, well inside
 	// calendar_list's 92-day window. Positive.
 	CalendarListWindow time.Duration
@@ -190,6 +195,7 @@ func defaultUrSettings() *urSettings {
 		SearchPageCount:            64,
 		// the daemon's own cap on a harness.events wait, so the two have one default
 		HarnessEventsWait:         sidecar.DefaultHarnessSettings().DaemonViewWait,
+		HarnessRequestDuration:    1 * time.Hour,
 		CalendarListWindow:        7 * 24 * time.Hour,
 		StorageExportPollInterval: 1 * time.Second,
 		StorageJoinListCount:      15,
@@ -306,7 +312,9 @@ func newUrCli() *urCli {
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true
-		cli.socketPath = func(string) (string, error) { return urContainerSocketPath, nil }
+		cli.socketPath = func(string) (string, error) {
+			return urEnclaveImageSocketPath(urEnclaveControlPath, urContainerSocketPath), nil
+		}
 		cli.spawnDaemon = func([]string) error { return sidecar.ErrEnclaveContainerCaller }
 	}
 	cli.openSocketSession = cli.socketSession
@@ -329,12 +337,15 @@ func (self *urCli) main(ctx context.Context, args []string) int {
 	// Older clones saved the helper itself as their LFS executable. Its saved argument pair is distinct from
 	// git's <remote> <url>, even for a remote named lfs-agent.
 	savedLfsAgent := len(args) == 3 && args[1] == "lfs-agent" && strings.HasPrefix(args[2], "--repo=")
-	if base := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe"); base == urGitRemoteName && !savedLfsAgent {
+	switch base := strings.TrimSuffix(strings.ToLower(filepath.Base(args[0])), ".exe"); {
+	case base == urGitRemoteName && !savedLfsAgent:
 		if urGitRemoteEntry == nil {
 			fmt.Fprintln(self.stderr, "git-remote-ur: the git remote helper is not built yet")
 			return urExitFailed
 		}
 		return urGitRemoteEntry(ctx, self, args[1:])
+	case base == urGitCredentialName:
+		args = append([]string{args[0], "git-credential"}, args[1:]...)
 	}
 	rest, instanceFlag, err := takeInstanceFlag(args[1:])
 	if err != nil {
@@ -472,8 +483,8 @@ func parseUrCommandUsage(parser *docopt.Parser, usage string, args []string) (do
 // Reports a command's error after its view has returned and released its terminal.
 func (self *urCli) commandExit(name string, err error) int {
 	if err != nil {
-		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		reason := sidecar.RedactAuthKey(err.Error())
+		// a credential never reaches an error's text: errors carry codes, and RedactCredentials covers a key or an invite
+		reason := sidecar.RedactCredentials(err.Error())
 		// a command whose exit code is part of its contract names it (ur record verify's 2)
 		code := urExitFailed
 		var exit *urExitError
@@ -612,8 +623,9 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 }
 
 // callDaemon for a method that waits for the person's approval and then for work with a bound of its own, or for one
-// whose work is as long as what it is given (sidecar.DaemonMethod.Long): only the connection is under CallTimeout, and
-// the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it stops.
+// whose work is as long as what it is given (sidecar.DaemonMethod's Long and Finishes): only the connection is under
+// CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left, but a Long method's, which it
+// stops.
 func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, confirmed bool, result any) error {
 	connectCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
 	defer cancel()

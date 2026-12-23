@@ -40,6 +40,10 @@ func addFileFind(catalog *McpCatalog) {
 			if !McpGuardAdmits(mcpEvsTarget(call, id, operation, name)) {
 				return false
 			}
+			if name != "" {
+				// the grant is of the whole repo, so it is asked once a reading and not once a name
+				return true
+			}
 			check, installed := network.Allow(protocol.AclAction_ACL_ACTION_READ, mcpEvsAccess(id, protocol.AclAction_ACL_ACTION_READ)[0].Resource, mcpCallNow(call))
 			return installed && check.Allowed
 		}
@@ -57,7 +61,7 @@ func addFileFind(catalog *McpCatalog) {
 			if !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
 				continue
 			}
-			repos = append(repos, &sidecar.FileFindRepo{Remote: remote, Names: reader.FileNames, Allow: func(name string) bool { return allowed(id, name) }})
+			repos = append(repos, &sidecar.FileFindRepo{Remote: remote, IdUrl: sidecar.EvsRepoIdUrl(network.Identity(), id), Names: reader.FileNames, Allow: func(name string) bool { return allowed(id, name) }})
 		}
 		find := sidecar.FindRepoFiles
 		if holder, ok := call.Network.(interface {

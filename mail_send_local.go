@@ -32,9 +32,12 @@
 //	          outcome reads queued, WaitingFor naming the holder, so the sent copy shows it waiting rather than
 //	          delivered; nothing waits on URnetwork's servers
 //	receipts  a deposit right that is §16.8's receipt deposit carries no mail, the one a reader of an owner-bound repo
-//	          that does not write holds there: ingest leaves such a depositor's ref to the record's receipts
-//	          (MailIngestAclAuthority.DepositorClass), so a send into it refuses closed as MailSendNoDepositRight rather
-//	          than answering delivered, another member's mailbox an EvsShare lets the sender read among them. A
+//	          that does not write holds there (AclEvsAccess.ReceiptsOnly): ingest leaves such a depositor's ref to the
+//	          record's receipts (MailIngestAclAuthority.DepositorClass), so a send into it refuses closed as
+//	          MailSendNoDepositRight rather than answering delivered, another member's mailbox an EvsShare lets the
+//	          sender read among them. A mail receiver, which a rule on the mailbox or tag:mail's kind default gives a
+//	          deposit, goes on delivering once its member lets it read too, as the network's indexer enclave
+//	          (DESIGN-COMPUTE §11.10). A
 //	          read_only device holds no deposit but that one (§7.8; QD-1183), so its send refuses alike to a group it
 //	          reads, where it holds r alone and evs refuses its deposit, to its own member's mailbox, where it reads as
 //	          a consented device, and to another member's, where the mail_send mark gives it nothing
@@ -138,13 +141,13 @@ func mailSendMayDeposit(state *AclState, senderSidecarId Id, repoId Id, now time
 	default:
 		return MailSendNoDepositRight
 	}
-	rights := state.EvsAccess(AclSidecarSubject(senderSidecarId), repoId, AclTokenAudienceEvs, now).Rights
+	access := state.EvsAccess(AclSidecarSubject(senderSidecarId), repoId, AclTokenAudienceEvs, now)
 	switch {
-	case !rights.Has(AclEvsDeposit):
+	case !access.Rights.Has(AclEvsDeposit):
 		// the right the exchange mints repo:<id>:deposit on (AclExchangeScopes), which write gives only where the repo
 		// takes deposits (QD-1173): write alone is no deposit
 		return MailSendNoDepositRight
-	case aclRepoKindOwnerBound(repo.GetKind()) && rights.Has(AclEvsRead) && !rights.Has(AclEvsWrite):
+	case access.ReceiptsOnly:
 		// its deposit there is the receipt deposit, which ingest never takes as mail (the file header's receipts row)
 		return MailSendNoDepositRight
 	}
@@ -196,6 +199,8 @@ func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) ma
 			plaintext.Close()
 			switch {
 			case err != nil:
+				// the sender reads the outcome alone, so why is told here
+				self.log.Infof("[mail]a same-network delivery failed: %v", err)
 			case result != nil && result.Queued != nil:
 				outcomes[index] = MailSendQueued
 				waitingFor[index] = self.storageHolderName()

@@ -102,6 +102,9 @@ type GitPushArgs struct {
 	// false and nil for a person's own push, which no run binds.
 	RunTainted bool
 	AgentId    *Id
+	// The branch's own work put in its place, a push evs keeps as a FORCE: its caller has proved whose the branch is
+	// and read the tip it replaces.
+	rewrites bool
 }
 
 // What a push did.
@@ -229,7 +232,7 @@ func (self *GitRepository) push(ctx context.Context, args *GitPushArgs, refetch 
 		if err != nil {
 			return nil, err
 		}
-		if !descends {
+		if !descends && !args.rewrites {
 			return nil, &GitPushRejectedError{Branch: branch, RemoteBranch: remoteBranch, Reason: GitPushNonFastForward}
 		}
 	}

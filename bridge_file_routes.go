@@ -6,63 +6,25 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
-	"fmt"
-	"net/netip"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// The advertised routes and maps in the verified ledger.
+// The advertised routes and maps in the verified ledger of the sidecars that stand: a revoked one's rule stays in the
+// log, and no compile takes it.
 func (self *BridgeFiler) ListRules(ctx context.Context) ([]*BridgeLedgerRule, error) {
 	view, err := self.view(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return slices.Concat(view.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE), view.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_MAP)), nil
-}
-
-// Resolves an overlay address or a private sidecar label from the verified head and ledger.
-func (self *BridgeFiler) ResolvePeer(ctx context.Context, name string) (Id, error) {
-	view, err := self.view(ctx)
-	if err != nil {
-		return Id{}, err
-	}
-	if addr, err := netip.ParseAddr(name); err == nil && addr.Is4() {
-		octets := addr.As4()
-		address := binary.BigEndian.Uint32(octets[:])
-		for _, row := range view.ledger.Addresses() {
-			if block := view.block.GetIpv4Prefix(); block != nil && block.GetAddress()|row.HostBits == address {
-				return row.SidecarId, nil
-			}
-			if block := view.block.GetPreviousPrefix(); block != nil && self.clock.Now().UnixMilli() < view.block.GetDrainUntil() &&
-				block.GetAddress()|row.HostBits == address {
-				return row.SidecarId, nil
-			}
-		}
-	} else if view.head != nil {
-		names, err := view.head.Names()
-		if err != nil {
-			return Id{}, err
-		}
-		var rows []*bridge.SidecarRow
-		for _, id := range view.state.SidecarIds() {
-			rows = append(rows, view.state.SidecarRow(id))
-		}
-		labels, err := ConfigNames(names, rows, nil)
-		if err != nil {
-			return Id{}, err
-		}
-		for id, label := range labels {
-			if strings.EqualFold(strings.TrimSuffix(name, "."), label) {
-				return id, nil
-			}
-		}
-	}
-	return Id{}, fmt.Errorf("%w: no target for %q", ErrBridgeFileRefused, name)
+	rules := slices.Concat(view.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE), view.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_MAP))
+	now := self.clock.Now().UnixMilli()
+	return slices.DeleteFunc(rules, func(rule *BridgeLedgerRule) bool {
+		_, standing := view.state.standingSidecar(rule.Owner, now)
+		return !standing
+	}), nil
 }
 
 // Resolves the target and the grant that authorized the listener. A different grant cannot keep a withdrawn

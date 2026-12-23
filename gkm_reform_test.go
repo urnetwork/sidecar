@@ -557,6 +557,48 @@ func TestARepoReseededAsDeletedTakesItsFormAndLadderAlone(t *testing.T) {
 	}
 }
 
+// A gkm that still answers 404 for a repo evs made again a moment ago, as production's api hands it on, until a write
+// has it read the repo's place again.
+type gkmKeptAbsenceApi struct {
+	*gkmFakeApi
+	readCount int
+	placed    bool
+}
+
+func (self *gkmKeptAbsenceApi) LatestGroupForm(ctx context.Context, repoId sidecar.Id) (*bridge.Signed, error) {
+	self.readCount += 1
+	if !self.placed {
+		return nil, &sidecar.GkmError{Status: http.StatusNotFound}
+	}
+	return self.LatestMigrationForm(ctx, repoId)
+}
+
+func (self *gkmKeptAbsenceApi) Reform(ctx context.Context, repoId sidecar.Id, request *protocol.GkmGroupReformRequest) error {
+	self.placed = true
+	return self.gkmFakeApi.Reform(ctx, repoId, request)
+}
+
+// The re-seed's re-form goes on when gkm still answers its form read with the 404 another device's sync got before the
+// repo was made again. A resume, which only takes up a re-form that stands, still ends at it.
+func TestARepoReseededBehindAKeptAbsenceIsReformed(t *testing.T) {
+	world := newGkmReformWorld(t)
+	a := world.flows[world.a]
+	world.loseSite()
+	kept := &gkmKeptAbsenceApi{gkmFakeApi: a.api}
+	a.groupApi = kept
+	a.restart()
+	if _, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId, Resume: true}); !sidecar.IsGkmStatus(err, http.StatusNotFound) {
+		t.Fatalf("a resume behind a kept 404 answered %v", err)
+	}
+	newGroupId, err := a.client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId, Reseed: true})
+	if err != nil {
+		t.Fatalf("the re-seed's re-form behind a kept 404: %v", err)
+	}
+	if kept.readCount < 2 || world.formedGroupId() != newGroupId || newGroupId == world.oldGroupId {
+		t.Fatalf("after %d form reads gkm holds the form of %s for the re-seeded group %s", kept.readCount, world.formedGroupId(), newGroupId)
+	}
+}
+
 // A group a refused commit stalled is re-formed while its old group still stands at gkm (DESIGN-DETAILS 6.5): in a
 // general repo one of the repo's admins files the next form, naming the group it re-forms, its ladder the old one
 // byte for byte; a member that takes its Welcome before any sync follows the form chain first and joins, another

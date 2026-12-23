@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -506,7 +507,19 @@ func (self *testRecordWorld) storedEntries(writerId sidecar.Id) []*testRecordSto
 					if err != nil {
 						self.t.Fatal(err)
 					}
-					body, err := sidecar.RecordOpen(header, entry.GetSealedBody(), key, salt)
+					sealed := entry.GetSealedBody()
+					if entry.GetBodyApart() {
+						path := "s/" + strings.TrimPrefix(streamEntry.Path, "e/")
+						file, err := reader.ReadBody(self.t.Context(), self.vaultId, writerId, version.Version, path)
+						if err != nil {
+							self.t.Fatal(err)
+						}
+						sealed, err = io.ReadAll(file.Reader())
+						if err = errors.Join(err, file.Close()); err != nil {
+							self.t.Fatal(err)
+						}
+					}
+					body, err := sidecar.RecordOpen(header, sealed, key, salt)
 					if err != nil {
 						self.t.Fatal(err)
 					}

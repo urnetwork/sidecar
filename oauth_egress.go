@@ -855,16 +855,18 @@ func (self *serviceEgressFailure) Error() string {
 // host's checked addresses through dial: under auto within ExitAnswerTimeout of the egress's clock, past which, or on
 // ErrServiceEgressExitGone, the answer is a *serviceEgressFailure for the session to replace the exit.
 func (self *ServiceEgressSession) resolve(ctx context.Context, dial ServiceEgressDialSession, host string) ([]netip.Addr, error) {
-	answerCtx, unanswered, end := self.answerContext(ctx)
-	addrs, err := dial.Resolve(answerCtx, host)
-	end()
+	addrs, err := waitForWork(ctx, self.egress.clock, self.answerWait(), func(ctx context.Context) ([]netip.Addr, error) {
+		return dial.Resolve(ctx, host)
+	})
 	if err != nil {
+		cut := func() bool { return errors.Is(err, ErrHarnessWaitDeadline) }
 		if self.mode == AclComputeEgressAuto {
 			if errors.Is(err, ErrServiceEgressExitGone) {
 				clientId, _ := dial.Exit()
 				return nil, &serviceEgressFailure{clientId: clientId, reason: ServiceExitReasonGone}
 			}
-			if unanswered() && ctx.Err() == nil {
+			// a run at its limit gave the exit no time, so its next call keeps it
+			if harnessWaitUnanswered(err) && ctx.Err() == nil {
 				clientId, _ := dial.Exit()
 				return nil, &serviceEgressFailure{clientId: clientId, reason: ServiceExitReasonUnanswered}
 			}
@@ -872,7 +874,7 @@ func (self *ServiceEgressSession) resolve(ctx context.Context, dial ServiceEgres
 		if errors.Is(err, ErrServiceEgressAddressRefused) {
 			return nil, serviceRefusal(ServiceCodeAddressRefused, err, "the egress refused the service's address")
 		}
-		if unanswered() && ctx.Err() == nil {
+		if cut() && ctx.Err() == nil {
 			return nil, serviceRefusal(ServiceCodeTimeout, err, "the egress did not answer")
 		}
 		return nil, serviceRefusal(ServiceCodeUnreachable, err, "the service's name did not resolve through the egress")
@@ -888,19 +890,10 @@ func (self *ServiceEgressSession) resolve(ctx context.Context, dial ServiceEgres
 	return slices.Clone(addrs), nil
 }
 
-// A context the exit must answer within ExitAnswerTimeout on the egress's clock: unanswered reports whether that bound
-// ended it, and end releases its timer.
-func (self *ServiceEgressSession) answerContext(ctx context.Context) (answerCtx context.Context, unanswered func() bool, end func()) {
-	answerCtx, cancel := context.WithCancel(ctx)
-	var fired atomic.Bool
-	stop := self.egress.clock.AfterFunc(self.egress.settings.ExitAnswerTimeout, func() {
-		fired.Store(true)
-		cancel()
-	})
-	return answerCtx, fired.Load, func() {
-		stop()
-		cancel()
-	}
+// The wait for the exit's answer, at most ExitAnswerTimeout on the egress's clock.
+func (self *ServiceEgressSession) answerWait() *HarnessWait {
+	return &HarnessWait{Row: "K-77", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "the connection's exit",
+		Deadline: self.egress.clock.Now().Add(self.egress.settings.ExitAnswerTimeout)}
 }
 
 // Notes that dial's exit failed, so the next opening replaces it; a dial another call already replaced is left be.
@@ -974,24 +967,25 @@ func (self *ServiceEgressSession) opened(ctx context.Context) (ServiceEgressDial
 // A window of the dialer within ExitAnswerTimeout. A refusal maps to its code; a *serviceEgressFailure says an auto
 // exit failed (gone, or unanswered by the bound).
 func (self *ServiceEgressSession) open(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
-	answerCtx, unanswered, end := self.answerContext(ctx)
-	dial, err := self.egress.dialer.Session(answerCtx, args)
-	end()
+	dial, err := waitForWork(ctx, self.egress.clock, self.answerWait(), func(ctx context.Context) (ServiceEgressDialSession, error) {
+		return self.egress.dialer.Session(ctx, args)
+	})
 	if err == nil {
 		return dial, nil
 	}
+	cut := func() bool { return errors.Is(err, ErrHarnessWaitDeadline) }
 	if self.mode == AclComputeEgressAuto && args.ClientId != nil {
 		if errors.Is(err, ErrServiceEgressExitGone) {
 			return nil, &serviceEgressFailure{clientId: *args.ClientId, reason: ServiceExitReasonGone}
 		}
-		if unanswered() && ctx.Err() == nil {
+		if harnessWaitUnanswered(err) && ctx.Err() == nil {
 			return nil, &serviceEgressFailure{clientId: *args.ClientId, reason: ServiceExitReasonUnanswered}
 		}
 	}
 	if errors.Is(err, ErrServiceEgressUnavailable) {
 		return nil, serviceRefusal(ServiceCodeUnreachable, err, "no egress on this device for %s", args.Egress)
 	}
-	if unanswered() && ctx.Err() == nil {
+	if cut() && ctx.Err() == nil {
 		return nil, serviceRefusal(ServiceCodeTimeout, err, "the egress did not answer")
 	}
 	return nil, serviceRefusal(ServiceCodeUnreachable, err, "the egress opened no window")

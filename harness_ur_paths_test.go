@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -42,6 +43,10 @@ func TestHarnessUrEvsUsesAdmittedRemote(t *testing.T) {
 	}
 	if stored := repo.files["today.md"]; stored == nil || string(stored.content) != "Today’s plan" || len(repo.writes) != 1 || *repo.writes[0].Writes[0].IfBaseVersion != 0 {
 		t.Fatal("the native path, body or expected base version changed")
+	}
+	// the same repo by its network's id, which another device may have shown
+	if call, err := resolve("evs write " + EvsRepoIdUrl(network.Identity(), id) + "/notes/other.md"); err != nil || call.spec.Name != HarnessToolEvsWrite {
+		t.Fatalf("the repo's address by the network's id: %v", err)
 	}
 	network.refused[protocol.AclAction_ACL_ACTION_READ] = map[Id]bool{id: true}
 	if _, err := resolve(line); err == nil {
@@ -267,5 +272,39 @@ func TestHarnessUrFindGlobOrWords(t *testing.T) {
 		if args, err := find.arguments(t.Context(), nil, words, nil, schema, 256); err == nil {
 			t.Errorf("%q read as %s", words, args)
 		}
+	}
+}
+
+// HSTR-17. Each agents command can say what its tool requires, so a weak agent closes a thread as a strong one does.
+func TestHarnessUrAgentsCommandsTakeWhatTheirToolsRequire(t *testing.T) {
+	commands := map[string]harnessUrCommand{}
+	for _, command := range harnessUrCommands() {
+		commands[command.tool] = command
+	}
+	for _, spec := range AgentToolSpecs() {
+		command, ok := commands[spec.Name]
+		if !ok {
+			// a boundary tool, which ur only names
+			continue
+		}
+		var schema struct {
+			Required []string `json:"required"`
+		}
+		if err := json.Unmarshal(spec.Schema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range schema.Required {
+			if !slices.Contains(strings.Fields(command.positionals), name) {
+				t.Errorf("%q has no place for the %s that %s requires", command.help(), name, spec.Name)
+			}
+		}
+	}
+	shape, ok := readHarnessToolSchemaJSON(agentToolCloseSchema)
+	if !ok {
+		t.Fatal("agent_close's own schema does not read")
+	}
+	closing, thread := commands[AgentToolClose], strings.Repeat("0a", 16)
+	if args, err := closing.arguments(t.Context(), nil, []string{thread}, nil, compileHarnessToolSchema(shape), 256); err != nil || string(args) != `{"thread":"`+thread+`"}` {
+		t.Errorf("ur agents close %s calls with %s, %v", thread, args, err)
 	}
 }

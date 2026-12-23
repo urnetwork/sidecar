@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -207,8 +208,9 @@ func TestCloudGcpDaemonCreateToAdmission(t *testing.T) {
 	if err := world.ForgetCredential(record.StackId); err != nil {
 		t.Fatal(err)
 	}
-	existing := &sidecar.DaemonCloudSignInBeginParams{CloudSignInBeginArgs: sidecar.CloudSignInBeginArgs{StackId: record.StackId}}
-	for _, project := range []string{"another-project", ""} {
+	signHere := func(project string) (*sidecar.CloudCredential, int, error) {
+		t.Helper()
+		existing := &sidecar.DaemonCloudSignInBeginParams{CloudSignInBeginArgs: sidecar.CloudSignInBeginArgs{StackId: record.StackId}}
 		before := len(fake.Calls())
 		opened := &sidecar.CloudSignInStart{}
 		if err := world.Call(t, sidecar.DaemonMethodCloudSignInBegin, existing, false, opened); err != nil ||
@@ -226,18 +228,32 @@ func TestCloudGcpDaemonCreateToAdmission(t *testing.T) {
 		before = len(fake.Calls())
 		endHere := &sidecar.DaemonCloudSignInEndParams{SignInId: opened.SignInId, Answer: string(answer)}
 		kept := &sidecar.CloudCredential{}
-		err = world.Call(t, sidecar.DaemonMethodCloudSignInEnd, endHere, false, kept)
-		if project != "" {
-			if testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn || len(fake.Calls()) != before {
-				t.Fatal("another project reached Google")
-			}
-			continue
+		if err := world.Call(t, sidecar.DaemonMethodCloudSignInEnd, endHere, false, kept); err != nil {
+			return nil, len(fake.Calls()) - before, err
 		}
-		if err != nil || kept.Account != testCloudGcpProject || kept.StackId != record.StackId {
-			t.Fatalf("the browser callback alone did not complete the sign-in: %v", err)
-		}
+		return kept, len(fake.Calls()) - before, nil
+	}
+	if _, calls, err := signHere("another-project"); testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn || calls != 0 {
+		t.Fatalf("another project reached Google: %d calls, %v", calls, err)
+	}
+	kept, _, err := signHere("")
+	if err != nil || kept.Account != testCloudGcpProject || kept.StackId != record.StackId {
+		t.Fatalf("the browser callback alone did not complete the sign-in: %v", err)
 	}
 	if err := world.Call(t, sidecar.DaemonMethodCloudStatus, stackParams, false, status); err != nil || status.Vm.State != "running" {
 		t.Fatalf("the new Google credential did not read the VM: %v", err)
+	}
+
+	// The VM is gone, as after a delete by the kept key alone, which asks for this sign-in to remove the rest. The device
+	// that keeps a credential for the stack signs in for that; one that keeps none has no resource to sign in to.
+	fake.DeleteInstance(status.Record.Resources.Names["instance"])
+	if again, _, err := signHere(""); err != nil || !maps.Equal(again.Identifiers, kept.Identifiers) || again.StackId != record.StackId {
+		t.Fatalf("the sign-in that finishes a delete: %+v, %v", again, err)
+	}
+	if err := world.ForgetCredential(record.StackId); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := signHere(""); testCloudGcpRpcCode(err) != sidecar.CloudCodeSignIn {
+		t.Fatalf("a device with no credential signed in to a deleted VM: %v", err)
 	}
 }

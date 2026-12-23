@@ -43,7 +43,7 @@ var nativeHostRelayedMethods = []string{
 	sidecar.DaemonMethodEvents,
 	// storage's plain methods (D-CORE-22; §5.8's allow-list): the state the extension's bar shows, the cache, which
 	// evicts only clean content, the migrations the bar's wizard lists and the export, which changes no store;
-	// storage.cap, storage.import and every migration act stay the person's on /dev/tty or in an app's UI, so the
+	// storage.cap, storage.format2, storage.import and every migration act stay the person's on /dev/tty or in an app's UI, so the
 	// native host refuses them
 	sidecar.DaemonMethodStorageStatus,
 	sidecar.DaemonMethodStorageCache,

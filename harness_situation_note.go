@@ -20,6 +20,7 @@ func (self *HarnessSituationSettings) limits() HarnessSituationSettings {
 	if self != nil {
 		limits.TokenCount = min(limits.TokenCount, self.TokenCount)
 		limits.ByteCount = min(limits.ByteCount, self.ByteCount)
+		limits.ProgramByteCount = min(limits.ProgramByteCount, self.ProgramByteCount)
 		limits.DeviceLabelByteCount = min(limits.DeviceLabelByteCount, self.DeviceLabelByteCount)
 		limits.CommitCount = min(limits.CommitCount, self.CommitCount)
 	}
@@ -37,6 +38,8 @@ type harnessSituationSnapshot struct {
 	work                 *harnessSituationWork
 	waitingQuestionCount int
 	worktreeLines        []string
+	// A template's program, nil for any other agent.
+	template *harnessTemplateTask
 }
 
 // Counts from the current committed Work plan. Reported items include named lists and unitless batches.
@@ -51,7 +54,7 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 		return nil
 	}
 	agent, err := self.workAgent(agentId, runId)
-	if err != nil || agent.profile != HarnessProfileLocal {
+	if err != nil || agent.profile != HarnessProfileLocal && agent.template == nil {
 		return nil
 	}
 	at := self.clock.Now()
@@ -60,11 +63,12 @@ func (self *Harness) situationSnapshot(ctx context.Context, agentId Id, runId Id
 	}
 
 	snapshot := &harnessSituationSnapshot{
-		agentId: agentId,
-		runId:   runId,
-		at:      at,
-		profile: agent.profile,
-		work:    agent.run.situationWork(),
+		agentId:  agentId,
+		runId:    runId,
+		at:       at,
+		profile:  agent.profile,
+		work:     agent.run.situationWork(),
+		template: agent.template,
 	}
 	if network, ok := self.network.(*harnessSidecarNetwork); ok && network != nil && network.sidecar != nil {
 		snapshot.deviceLabel, snapshot.deviceScope = network.sidecar.situationDeviceLabel(at, self.clock)
@@ -209,12 +213,26 @@ func (self *HarnessRun) situationWork() *harnessSituationWork {
 	return snapshot
 }
 
+// The program and what its approved template says of it (§33.8, §41.9), "" for any other agent. Each is one line.
+func (self *harnessTemplateTask) noteLines() string {
+	if self == nil {
+		return ""
+	}
+	lines := []string{}
+	for _, part := range []struct{ name, text string }{{"Program", self.program}, {"Goal", self.goal}, {"Why", self.why}, {"Done", self.done}} {
+		if text := HarnessSanitizeLine(part.text); text != "" {
+			lines = append(lines, part.name+" "+text)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 // Renders only for the captured run and agent. The counter sees the entire note, including the
 // worktree lines that fit the byte limit. Zero or an error withholds the note.
 func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *HarnessSituationSettings, countTokens func(string) (int64, error)) string {
 	limits := settings.limits()
 	if self == nil || agentId == (Id{}) || runId == (Id{}) || agentId != self.agentId || runId != self.runId ||
-		self.profile != HarnessProfileLocal || self.at.IsZero() || countTokens == nil || limits.TokenCount <= 0 || limits.ByteCount <= 0 {
+		self.profile != HarnessProfileLocal && self.template == nil || self.at.IsZero() || countTokens == nil || limits.TokenCount <= 0 || limits.ByteCount <= 0 {
 		return ""
 	}
 	at, err := self.at.Truncate(time.Second).MarshalText()
@@ -237,6 +255,11 @@ func (self *harnessSituationSnapshot) render(agentId Id, runId Id, settings *Har
 	note := strings.Join(lines, "\n")
 	if limits.ByteCount < len(note) {
 		return ""
+	}
+	if program := self.template.noteLines(); 0 < len(program) && len(program) <= limits.ProgramByteCount {
+		// the goal, its reasons and its done have a bound of their own, whole or not at all
+		note += "\n" + program
+		limits.ByteCount += 1 + len(program)
 	}
 	for _, line := range self.worktreeLines {
 		if len(note)+1+len(line) <= limits.ByteCount {

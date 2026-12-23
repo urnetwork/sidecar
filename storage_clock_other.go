@@ -1,4 +1,4 @@
-//go:build !linux && !darwin && !windows && !sidecar_http && !sidecar_page && !ios_extension
+//go:build !linux && !darwin && !windows && !sidecar_http && !ios_extension
 
 // Every other OS's clocks for a holder's deletion view (storage_clock.go; QD-1550): no time synchronization state is
 // read, so the view takes the step check alone, over one time.Now's wall and monotonic readings. Whether Go's
