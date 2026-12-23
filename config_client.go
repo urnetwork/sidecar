@@ -836,6 +836,23 @@ func (self *ConfigClient) coveredWithLock(log *ConfigLog, state *ConfigState) bo
 	return log != nil && state != nil && self.coverage.log == log && self.coverage.state == state
 }
 
+// The state this client holds where the newest follow covered it, so that what it does not hold does not stand in the
+// network's log either: nil while no follow covers it, while api withholds or names a newer position, and past a fork.
+// Safe for concurrent use.
+func (self *ConfigClient) CoveredState() *ConfigState {
+	log := self.configLog.Load()
+	if log == nil || log.rowsOnly || self.Fork() != nil {
+		return nil
+	}
+	state := log.State()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.withheldSince.IsZero() || !self.coveredWithLock(log, state) || state.n < max(self.hinted, self.floor.GetVersion()) {
+		return nil
+	}
+	return state
+}
+
 // Records, before a page applies, what it says lies past this device: a failed read, a page that says More and a tip
 // past the covered state each end the coverage, and the newest position named is what the next coverage must reach.
 // For every read the follower makes, a start's and a joining device's passes included.

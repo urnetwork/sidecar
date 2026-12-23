@@ -168,6 +168,9 @@ type MemberHarnessConfigArgs struct {
 	Self func() (Id, error)
 	// The judgments at the newest verified state; an error reads and writes nothing.
 	Authority func() (MemberHarnessConfigAuthority, error)
+	// The judgments at a state that covers the network's whole log, following the log once where this device holds none;
+	// an error where it can't. Nil knows of no such state.
+	Covered func(ctx context.Context) (MemberHarnessConfigAuthority, error)
 	// The vault's calls by its repo id: EvsClient.Repo's. Nil, or nil for a vault, reads and writes nothing.
 	Vault func(repoId Id) MemberHarnessConfigVault
 	// record_alarm's one sink (RecordAlarm): a version passed over. Nil drops it.
@@ -307,6 +310,28 @@ func (self *MemberHarnessConfig) place() (*memberHarnessConfigPlace, *MemberHarn
 		return nil, nil, fmt.Errorf("%w: no evs client", ErrHarnessConfigUnavailable)
 	}
 	return &memberHarnessConfigPlace{authority: authority, sidecarId: sidecarId, memberId: memberId, vaultId: vaultId, vault: vault}, nil, nil
+}
+
+// Whether no device of the member ever made their vault. The config log holds its making, so only a state that covers
+// the whole log can say so: an error where this device holds none, which leaves it unknown.
+func (self *MemberHarnessConfig) neverHeldVault(ctx context.Context) (bool, error) {
+	if self.args.Covered == nil {
+		return false, fmt.Errorf("%w: nothing covers the network's log", ErrHarnessConfigUnavailable)
+	}
+	sidecarId, err := self.args.Self()
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrHarnessConfigUnavailable, err)
+	}
+	authority, err := self.args.Covered(ctx)
+	if err != nil {
+		return false, err
+	}
+	memberId, member := authority.Member(sidecarId)
+	if !member {
+		return false, ErrHarnessConfigNoVault
+	}
+	_, held := authority.Vault(memberId)
+	return !held, nil
 }
 
 // The file as this sidecar reads it now: see the file header. An error reads nothing: no state, no evs client, or a
