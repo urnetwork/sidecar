@@ -463,7 +463,7 @@ fixture    the tags, operator-core's among them, served through GOPROXY=file:// 
 
 ### 4.10 CLI distribution
 
-**Changing (owner decision 1149, 2026-12-23; not built).** `ur`'s signed releases move to the sidecar repository, where `ur update` will look for them. This section, 4.12 and DESIGN-COMPUTE.md §45 still describe the release tree on ur.io.
+**Changing (owner decision 1149, 2026-12-23; not built).** `ur`'s signed releases move to the sidecar repository, where `ur update` will look for them, and the keys that sign the apps' releases sign them. This section, 4.12 and DESIGN-COMPUTE.md §45 still describe the release tree on ur.io and the two offline keys.
 
 **Release paths (QD-1588, QD-1593).** The UI owner moves the page, release tree, release key, install script, hosts list, SMTP proof keys and web tests in one release window with their build paths. Keep the signed-out destination from DESIGN-UI. Warp owns the label and service text changes. See §19.5 W10 for the web app redirect.
 

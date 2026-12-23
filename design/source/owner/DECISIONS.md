@@ -5712,6 +5712,7 @@ On 2026-12-04 the coordinator session relayed that the owner had made the releas
     - Cost: the release's ML-DSA signature grows from 3,309 to 4,627 bytes and its public key from 1,952 to 2,592 bytes, once a release. No release key and no code that uses one exists yet, so nothing is redone.
     - Not taken: "No, keep ML-DSA-65".
     - Raised by the owner (2026-12-04), through the coordinator session. It amends owner decision 821's answer 6.
+    - Amended by owner decision 1149 (2026-12-23): the keys that sign the apps' releases sign `ur`'s too, in place of the two offline keys.
 
 ## The build's answers of 2026-11-27 to 2026-11-30 recorded after the seventeenth fold, folded by an eighteenth fold
 
@@ -7420,8 +7421,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Not built (2026-12-23). Today only a computer where the person ran `ur login` can start a network.
 
 1149. **Where do `ur`'s releases and updates live?**
-    - Statement: “We need to add the sidecar/cli/ur to the build/all/run.sh and publish signed updates to the sidecar repo in factury/release . THe `ur update` should check the releases on the sidecar repo” (2026-12-23).
+    - Statement: “We need to add the sidecar/cli/ur to the build/all/run.sh and publish signed updates to the sidecar repo in factury/release . THe `ur update` should check the releases on the sidecar repo” (2026-12-23). Asked which keys should sign them, the owner chose “The app releases' keys” the same day.
     - Answer: `ur` is built in the full build with the apps. factury/release publishes its signed releases on the sidecar repository, and `ur update` looks for them there.
     - It amends owner decisions 264 and 820, by which the signed sums and the pointer to the newest release are on ur.io.
-    - Open: which keys sign them, the two offline keys of owner decisions 821 and 822 or the keys that sign the apps' updates. The owner is being asked.
+    - Keys: the ones with which factury/release already signs the apps' releases. `ur update` installs only what they have signed. A person confirms each release on the Mac that holds them. The same keys sign the statement that names the cloud images. It amends owner decisions 264 and 820, 821's answer 6 and 822, whose two offline keys were never made.
+    - Cost: one person with that Mac can release alone, where the two offline keys would have taken two people.
     - Not built (2026-12-23), except that the full build on this release's branch already makes `ur`. Until its design is written, §§4.10 and 4.12 and DESIGN-COMPUTE.md §45 describe the way it was.

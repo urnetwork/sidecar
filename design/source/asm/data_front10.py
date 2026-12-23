@@ -3953,7 +3953,7 @@ INDEX += [
     (1146, 'May agents on a phone clone from and push to GitHub and other git hosts?', 'Yes, with the person\'s own SSH keys, never an access token. Git\'s default name and address are the network\'s name and `git@<you>.ur.network`. Not built.'),
     (1147, 'One SSH key for all of a person\'s devices, or one for each device?', 'One key for all devices, so a person adds it at a git host once. Not built.'),
     (1148, 'What does a person need to start and to use the product?', 'Any one app: Android, iOS, ur.io in the browser, Windows, Linux or `ur`. Each can start a network. The free plan\'s own storage on phones and in the browser is part of the same release. Not built.'),
-    (1149, 'Where do `ur`\'s releases and updates live?', 'On the sidecar repository, signed, published by factury/release from the full build. `ur update` looks there. Which keys sign them is still open. Not built.'),
+    (1149, 'Where do `ur`\'s releases and updates live?', 'On the sidecar repository, signed, published by factury/release from the full build. `ur update` looks there. The keys that sign the apps\' releases sign them. Not built.'),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
