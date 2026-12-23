@@ -9,6 +9,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // Has the mail component look at everything now, as a change it hears of does, and not only after its CheckInterval.
@@ -17,8 +18,9 @@ func (self *MailClient) LookForTest() {
 }
 
 // Files a finished block for each address of the owner's choosing, as a cleanup's Done would have, and publishes the
-// block set once with all of them.
-func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses []string) error {
+// block set once with all of them. A push takes as many of the files as pushMaxCounts allows beyond the usual few, which
+// suits a mailbox no other device reads meanwhile.
+func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses []string, pushMaxCounts ...int) error {
 	book, err := self.blockBook(ctx)
 	if err != nil {
 		return err
@@ -47,7 +49,7 @@ func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses [
 		return ErrMailBlockFull
 	}
 	for 0 < len(records) {
-		count := min(saveMaxCount, len(records))
+		count := min(slices.Max(append(pushMaxCounts, saveMaxCount)), len(records))
 		if err := book.save(ctx, records[:count], false); err != nil {
 			return err
 		}
