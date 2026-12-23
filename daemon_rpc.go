@@ -273,7 +273,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	}
 	call.Agent = agent
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
-		return method.Handler(ctx, call)
+		return method.Handler(withDaemonPeer(ctx, hello), call)
 	})
 	if timedOut {
 		return answer(DaemonRpcTimeout, "the call timed out")

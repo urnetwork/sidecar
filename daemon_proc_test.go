@@ -157,7 +157,7 @@ func TestToldProcessAncestorsOfThisProcess(t *testing.T) {
 	if _, err := SystemProcessTable().Process(os.Getpid()); err != nil {
 		t.Skipf("this system names no process: %v", err)
 	}
-	if ancestors, err := toldProcessAncestors(SystemProcessTable(), os.Getpid(), DefaultSidecarSettings().Ingest.AncestorDepthCount); err != nil {
+	if ancestors, err := toldProcessAncestors(t.Context(), SystemProcessTable(), os.Getpid(), DefaultSidecarSettings().Ingest.AncestorDepthCount); err != nil {
 		t.Errorf("this process's ancestry %v: %v", ancestorPids(ancestors), err)
 	}
 }

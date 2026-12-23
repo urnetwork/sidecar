@@ -45,8 +45,9 @@ func (self *RunStore) SetProcess(ctx context.Context, runId Id, process ProcessI
 
 // Taints, fsynced, every run of the network whose harness process is an ancestor of pid: what a control-mode read of
 // untrusted data runs before it answers (§16.6's taint row, "by a ur command whose process ancestry binds it to the
-// run"), failing that read when a taint fails. A pid that does not read names no run and taints none; one whose
-// ancestry reads in part alone fails with ErrProcessAncestryUntold, since a run may be above what reads.
+// run"), failing that read when a taint fails. A caller whose process has ended, or whose ancestry reads in part alone,
+// fails it too (ErrProcessUnknown, ErrProcessAncestryUntold): a run may be above what reads, and a program can connect,
+// leave the connection to another and end. A command that ended early loses an answer nobody reads.
 func (self *Sidecar) TaintAncestorRuns(ctx context.Context, pid int) error {
 	runs, err := self.Runs()
 	if err != nil {
@@ -75,16 +76,13 @@ func taintAncestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable
 	})
 }
 
-// Applies apply to every run of runs whose harness process is an ancestor of pid in table, joining what fails; none
-// where pid does not read, and ErrProcessAncestryUntold where the programs above it do not.
+// Applies apply to every run of runs whose harness process is an ancestor of pid in table, joining what fails;
+// ErrProcessUnknown where pid does not read, and ErrProcessAncestryUntold where the programs above it do not.
 func ancestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int, apply func(runId Id) error) error {
-	ancestors, err := toldProcessAncestors(table, pid, ingest.AncestorDepthCount)
-	if errors.Is(err, ErrProcessAncestryUntold) {
+	ancestors, err := toldProcessAncestors(ctx, table, pid, ingest.AncestorDepthCount)
+	if err != nil {
 		// a run may be above what reads, and the caller is given nothing that had to taint it
 		return err
-	}
-	if err != nil {
-		return nil
 	}
 	processes := []runProcess{}
 	for _, ancestor := range ancestors {

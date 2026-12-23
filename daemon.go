@@ -439,6 +439,8 @@ func (self *Daemon) serve(conn net.Conn) {
 		self.log.Warningf("[daemon]refused a session: %s", err)
 		return
 	}
+	// before the caller's first line is waited for, which it may send long after the process that connected has ended
+	peer := daemonPeerProcess(conn)
 	reader := bufio.NewReaderSize(conn, self.settings.Local.SessionBufferByteCount)
 	line, err := readDaemonLine(reader, self.settings.Local.HelloByteCount)
 	if err != nil {
@@ -446,7 +448,7 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	hello, code, err := parseDaemonHello(line, self.settings.Version, self.settings.Local.HelloByteCount)
 	if err == nil {
-		hello.PeerPid = int64(daemonPeerPid(conn))
+		hello.setPeer(peer)
 	}
 	answer := &daemonHelloAnswer{UrLocal: daemonLocalProtocol, Version: self.settings.Version, Error: code}
 	var handler DaemonModeHandler
