@@ -219,7 +219,14 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if err != nil {
 		return nil, err
 	}
-	preview.PlacesCounted = preview.PlacesCounted && readErr == nil
+	var memoryErr error
+	if self.EvsClient() != nil {
+		preview.MemoryCount, memoryErr = newScrubMemory(self).count(readCtx, value, list.Settings())
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	preview.PlacesCounted = preview.PlacesCounted && readErr == nil && memoryErr == nil
 	preview.scanFileNames(readCtx, value, list.Settings(), harnessFindRepos(readCtx, &harnessSidecarNetwork{sidecar: self}, self.clock))
 	if len(preview.fileNames) != 0 {
 		current := record.writer.auth()
