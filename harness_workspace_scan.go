@@ -123,7 +123,8 @@ func (self *workspaceNamesScan) walk(held string) error {
 			return nil
 		}
 		if workspaceNameHidden(name) {
-			if strings.EqualFold(path.Base(name), ".git") && entry.Type()&fs.ModeSymlink == 0 {
+			// a jj workspace with no git beside it is read by its ignore files too (DESIGN-THIRD-PASS.md 52.5)
+			if (strings.EqualFold(path.Base(name), ".git") || path.Base(name) == threadJjName && entry.IsDir()) && entry.Type()&fs.ModeSymlink == 0 {
 				self.roots[path.Dir(name)] = true
 			}
 			if entry.IsDir() {
