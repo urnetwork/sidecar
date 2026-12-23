@@ -17105,10 +17105,14 @@ card      the file's name; its path or `ur://` name; where it lives, this device
           enclave build1; its size; when it last changed and by whom, you, build-helper, Claude Code on
           dana-laptop or another device; and its first 5 lines, at most 400 characters, as plain text
 can't     a file the editor can't take, binary, past 16 MiB or not UTF-8, shows its kind and size and "Can't
-          be edited here yet", with Share and Export where they apply; a file the person can't read shows no
-          card
+          be edited here yet", with Share and Export where they apply, on the card itself, since an
+          image or an archive opens in no editor: its bytes go whole, with no text, draft or save, and are
+          recorded as 39.19 says; past 16 MiB there is neither, since ur reads no more of a file; a file the
+          person can't read shows no card
 state     "You have unsaved changes" where a draft waits (39.16); "Open in vim on dana-laptop" while the
-          person's own editor has it; "build1 is offline" for a host that's away
+          person's own editor has it, as the device the file is opened on knows it: its own cards say it, and
+          those another device asks it for (39.18); an EVS file open on another device doesn't, as nothing
+          of it is written anywhere; "build1 is offline" for a host that's away
 opens     a tap in the apps and on ur.io opens ur's editor; Enter at a terminal opens the person's editor or
           ur's (39.15)
 tiers     up to 5 cards show whole; more fold into a list with a count and search, as every list's size tiers

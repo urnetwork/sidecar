@@ -11,6 +11,9 @@ import (
 // A native host can keep a crash-recovery lease for its own copies.
 var fileMakeCopy func(*Sidecar, context.Context, string, int) (*FileEditorResult, error)
 
+// Whether a process of this computer ended, where the host can tell.
+var fileProcessExited func(pid int) bool
+
 // The app's picker and the terminal both use the same editor and save
 // coordinator. No hook, agent or MCP command can claim a handle.
 func DaemonFileEditorMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
@@ -27,11 +30,17 @@ func DaemonFileEditorMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 			if err := json.Unmarshal(call.Params, &args); err != nil {
 				return nil, errDaemonStorageParams
 			}
+			if pid := int(call.Hello.PeerPid); pid > 0 && fileProcessExited != nil {
+				args.exited = func() bool { return fileProcessExited(pid) }
+			}
 			if name == "files.copy" {
 				if fileMakeCopy == nil || call.Hello.PeerPid <= 0 {
 					return nil, ErrSidecarActRefused
 				}
 				editor, err := fileMakeCopy(call.Sidecar, ctx, args.SessionId, int(call.Hello.PeerPid))
+				if err == nil {
+					call.Sidecar.fileOpenedIn(args.SessionId, args.OpenIn, args.exited)
+				}
 				return &FileEditorAnswer{Editor: editor}, err
 			}
 			return call.Sidecar.FileEditorCall(ctx, name, &args)

@@ -119,6 +119,9 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 		if len(card.DraftIds) > 0 {
 			fmt.Fprintln(tty, "You have unsaved changes")
 		}
+		if card.OpenIn != "" {
+			fmt.Fprintf(tty, "Open in %s on %s\n", urSearchSafe(card.OpenIn), urSearchSafe(card.OpenOn))
+		}
 		line, err := self.ask(ctx, fmt.Sprintf("Open %s? [Enter to open, Esc to the prompt] ", urSearchSafe(card.Path)))
 		if err != nil || line != "" {
 			return err
@@ -229,6 +232,26 @@ func urFileCommand(getenv func(string) string, look func(string) (string, error)
 	return ""
 }
 
+// The program a command runs, which a file's card names: "code" of "/usr/local/bin/code --wait". No argument is told,
+// nor the variables set before it.
+func urFileCommandName(command string) string {
+	for {
+		command = strings.TrimSpace(command)
+		word, rest, _ := strings.Cut(command, " ")
+		if quote := command[:min(1, len(command))]; quote == `"` || quote == "'" {
+			word, rest, _ = strings.Cut(command[1:], quote)
+		} else if strings.Contains(word, "=") {
+			command = rest
+			continue
+		}
+		name := path.Base(strings.ReplaceAll(word, `\`, "/"))
+		if name == "." || name == "/" {
+			return ""
+		}
+		return strings.TrimSuffix(name, ".exe")
+	}
+}
+
 // Windows verifies the protected current-user ACL on a daemon-created
 // copy before handing its path to another process.
 var urVerifyEditorCopy func(string) error
@@ -317,7 +340,7 @@ func (self *urFileEditor) displaced(ctx context.Context, result *sidecar.FileEdi
 func (self *urFileEditor) external(ctx context.Context, command string) error {
 	id := self.opened.SessionId
 	if self.inPlace("") {
-		answer, err := self.call(ctx, "files.external", &sidecar.FileEditorCall{SessionId: id})
+		answer, err := self.call(ctx, "files.external", &sidecar.FileEditorCall{SessionId: id, OpenIn: urFileCommandName(command)})
 		if err != nil {
 			return err
 		}
@@ -346,7 +369,7 @@ func (self *urFileEditor) external(ctx context.Context, command string) error {
 	}
 	var file, dir string
 	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		answer, err := self.call(ctx, "files.copy", &sidecar.FileEditorCall{SessionId: id})
+		answer, err := self.call(ctx, "files.copy", &sidecar.FileEditorCall{SessionId: id, OpenIn: urFileCommandName(command)})
 		if err != nil {
 			return err
 		}
