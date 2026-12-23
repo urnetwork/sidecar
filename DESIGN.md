@@ -15424,8 +15424,8 @@ names     a repo meets another of its kind by the display names the two logs' co
           is offered for a general repo whose refs all hold files: a git ref's merge runs through a device's own
           mounts of the store it uses, so such a repo is kept beside the other or stays. Once every clash is
           answered and before anything moves, one base of the destination's config names each repo that moves, as its
-          source did or as keep both does, after the source device's name, or the first eight digits of an unnamed
-          one's id. Only a device that may sign the destination's settings names one: any
+          source did or as keep both does, after the source device's name in the destination's config, else in the
+          source's own, or the first eight digits of an unnamed one's id. Only a device that may sign the destination's settings names one: any
           other is offered no keep both, and its repos arrive without their names, which stay with the source
 settings  the two configs meet as a clash too, merge or skip, on the same device alone, and only where the source's
           config names a device, tags or rules what the destination's does not; any other device is asked nothing. A
