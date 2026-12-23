@@ -490,7 +490,12 @@ func TestStorageServiceGateHoldsALogOnceTaken(t *testing.T) {
 	world.networkId, world.clock = fixture.World.NetworkId(), fixture.World.Clock()
 	id, otherId := world.networkId, sidecar.NewId()
 	service, requireVersion := world.openGated(t)
-	if err := service.ConfigSequencer().WriteRun(ctx, id, handed); err != nil {
+	log := fixture.Projection
+	taken, err := service.ConfigSequencer().VerifyConfigHandoff(log.SignedGenesis, log.Entries, log.Rows, fixture.Pushes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := service.ConfigSequencer().WriteRun(ctx, id, taken); err != nil {
 		t.Fatal(err)
 	}
 	requireVersion(handed.Tip().GetVersion())
@@ -511,7 +516,7 @@ func TestStorageServiceGateHoldsALogOnceTaken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := sidecar.VerifyConfigHandoff(page.SignedGenesis, page.Entries, page.Rows, fixture.Pushes)
+	run, err := service.ConfigSequencer().VerifyConfigHandoff(page.SignedGenesis, page.Entries, page.Rows, fixture.Pushes)
 	if err != nil {
 		t.Fatal(err)
 	}
