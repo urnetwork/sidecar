@@ -578,15 +578,20 @@ func storageMigrateNameKey(repo *SidecarMigrationRepo) string {
 func storageMigrateSourceLabel(migration *SidecarMigration) string {
 	switch {
 	case migration.Reason == SidecarMigrationImport:
-		if migration.SourceExportMillis <= 0 {
-			return ""
-		}
-		at := time.UnixMilli(migration.SourceExportMillis).UTC()
-		return fmt.Sprintf("export %d %s", at.Day(), at.Format("Jan"))
+		return storageMigrateExportLabel(migration.SourceExportMillis)
 	case migration.Source.Mode == StorageModeHosted:
 		return "hosted"
 	}
 	return strings.TrimSpace(migration.Source.Name)
+}
+
+// An export as a copy of its repos is named, by the day it was made: "export 20 Nov", "" for no export.
+func storageMigrateExportLabel(exportMillis int64) string {
+	if exportMillis <= 0 {
+		return ""
+	}
+	at := time.UnixMilli(exportMillis).UTC()
+	return fmt.Sprintf("export %d %s", at.Day(), at.Format("Jan"))
 }
 
 // Keep both's display name: the repo's, the source's name in parentheses after it (§11.12): "notes (Pixel)".
@@ -758,6 +763,9 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 				clash.Choices = storageMigrateChoices(keepBoth, hasMerge)
 				if keepBoth {
 					clash.KeepBothName = storageMigrateKeptName(repo.Name, label)
+					if exported := storageMigrateExportLabel(migration.DestinationExportMillis); exported != "" && self.mergeAccess != nil {
+						clash.KeepBothName, clash.KeepBothHeld = storageMigrateKeptName(with.Name, exported), true
+					}
 				}
 			default:
 				continue
