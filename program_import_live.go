@@ -128,6 +128,9 @@ type programImportState struct {
 	contained bool
 	// No device answers its enclave, so no turn starts (programImportObservation.unlinked).
 	unlinked bool
+	// Whether view found its unchanged install's session live, whatever its month still pays for: a conversation that is
+	// open goes on with it, and the Harness asks the month before each turn (§43.11). A card offers Talk where both hold.
+	talks bool
 }
 
 // Show only a classified failure. No process stderr, arguments, signed
@@ -172,6 +175,7 @@ func (self *programImportState) digest(action string, proposal ProgramSha256) (P
 // proof of a live session. Restore and seal checks precede a Talk offer.
 func (self *programImportState) view(ctx context.Context, record *ProgramImportProgress, budget *ProgramImportBudget, available bool) (*ProgramImportLive, error) {
 	limits := DefaultProgramImportSettings()
+	self.talks = false
 	if self.uncertain || self.pricePerHour == 0 || self.pricePerHour > math.MaxInt64 || len(self.commands) > limits.CommandMaxCount {
 		return nil, ErrProgramImportUnavailable
 	}
@@ -203,8 +207,9 @@ func (self *programImportState) view(ctx context.Context, record *ProgramImportP
 		if self.canStop {
 			operations = append(operations, "stop")
 		}
-		if !self.unlinked && self.session != (Id{}) && self.agentName == record.Reference.Name && self.binding.AgentId != (Id{}) &&
-			available && record.CheckInstall(ctx, self.enclave) == nil {
+		self.talks = !self.unlinked && self.session != (Id{}) && self.agentName == record.Reference.Name && self.binding.AgentId != (Id{}) &&
+			record.CheckInstall(ctx, self.enclave) == nil
+		if self.talks && available {
 			review, err := self.digest("talk", ProgramSha256{})
 			if err != nil {
 				return nil, err

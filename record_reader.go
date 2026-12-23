@@ -749,6 +749,18 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		}
 		log.pins = pins
 	}
+	once := recordSyncOnceOf(ctx)
+	whole := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return log.complete
+	}
+	if payloads == nil && once.has(log) && whole() {
+		if then != nil {
+			return then(log)
+		}
+		return nil
+	}
 	streams := self.streams()
 	heads, err := streams.Streams(ctx, logId)
 	if err != nil {
@@ -930,6 +942,7 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 	for _, hook := range hooks {
 		hook(ctx, logId)
 	}
+	once.read(log)
 	if then != nil {
 		return then(log)
 	}
