@@ -7353,5 +7353,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: the owner chose “Delete after 12 months” (2026-12-23).
     - Answer: 12 months. A daily job then deletes the entry: the name, email address, company and message. The page says so.
     - Reason: nothing deleted them, not even when a person deleted their URnetwork account, since the entries aren't linked to accounts.
-    - Cost: a copy that went to URnetwork's Slack isn't reached.
+    - The copy that goes to URnetwork's Slack is entry 1141's.
     - Not deployed (2026-12-23). Nothing is deleted before the server with the job runs.
+
+1141. **What about the copies of those requests in Slack?**
+    - Statement: each request from the Services form (entry 1140) is also posted to a channel of URnetwork's Slack, where the server can't delete it. Asked whether they set that channel to delete its messages after 12 months, the owner chose “Yes, I'll set it” (2026-12-23).
+    - Answer: The owner sets it in Slack, before the new Services page goes live. Nobody else can see or change the setting.
+    - Not known to be set yet (2026-12-23).
