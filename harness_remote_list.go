@@ -38,7 +38,12 @@ type RemoteHarnessView struct {
 // probes nothing. A changed enrollment or signed head during the read refuses the whole list
 // (ErrMemberTeamScopeRefused), as does a member other than this device's.
 func (self *Sidecar) RemoteHarnessesForMember(ctx context.Context, expectedMemberId Id) ([]*RemoteHarnessView, error) {
-	devices, err := self.remoteHarnessDevices(ctx, expectedMemberId)
+	return self.remoteHarnessViews(ctx, self.CaptureMemberTeamScope, expectedMemberId)
+}
+
+// RemoteHarnessesForMember over the member scope that capture gives.
+func (self *Sidecar) remoteHarnessViews(ctx context.Context, capture memberTeamScopeCapture, expectedMemberId Id) ([]*RemoteHarnessView, error) {
+	devices, err := self.remoteHarnessDevices(ctx, capture, expectedMemberId)
 	if err != nil {
 		return nil, err
 	}
@@ -61,8 +66,8 @@ type remoteHarnessDevice struct {
 
 // Reads the enrolled member's other devices from one verified config, without probing.
 // A changed enrollment or signed head invalidates the entire result, including an empty list.
-func (self *Sidecar) remoteHarnessDevices(ctx context.Context, expectedMemberId Id) ([]remoteHarnessDevice, error) {
-	scope, err := self.CaptureMemberTeamScope(ctx, expectedMemberId)
+func (self *Sidecar) remoteHarnessDevices(ctx context.Context, capture memberTeamScopeCapture, expectedMemberId Id) ([]remoteHarnessDevice, error) {
+	scope, err := capture(ctx, expectedMemberId)
 	if err != nil {
 		return nil, err
 	}

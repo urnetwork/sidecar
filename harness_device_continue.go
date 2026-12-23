@@ -76,7 +76,7 @@ func (self *HarnessRpcServer) continueOnDevice(ctx context.Context, link Harness
 	if core == nil || peer != grant.source.Id || grant.target != grant.local.device || grant.verify() != nil {
 		return nil, ErrHarnessRpcRefused
 	}
-	target, err := core.currentHarnessDevice(ctx, peer, grant.target)
+	target, err := core.currentHarnessDevice(ctx, core.CaptureMemberTeamScope, peer, grant.target)
 	if err != nil || !core.deviceManagementAllowed(ctx, target) {
 		return nil, ErrHarnessRpcRefused
 	}

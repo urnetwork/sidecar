@@ -15,7 +15,14 @@ import (
 // Add the same remote harness registration a complete device receives.
 func testRemoteHarnessController(t *testing.T) (*Sidecar, *testEnclaveNet) {
 	t.Helper()
-	core, net := newTestRemoteHarnessRoster(t)
+	net := newTestEnclaveNet(t)
+	return testRemoteHarnessControllerOn(t, net), net
+}
+
+// The controller of the sponsor's device on net.
+func testRemoteHarnessControllerOn(t *testing.T, net *testEnclaveNet) *Sidecar {
+	t.Helper()
+	core := newTestRemoteHarnessRosterOn(t, net)
 	for _, registration := range sidecarComputeRegistrations {
 		if registration.name == remoteHarnessComponentName {
 			component := newSidecarComputeComponents(core, []*sidecarComputeRegistration{registration})
@@ -24,11 +31,11 @@ func testRemoteHarnessController(t *testing.T) (*Sidecar, *testEnclaveNet) {
 				core.compute.Store(old)
 				component.close()
 			})
-			return core, net
+			return core
 		}
 	}
 	t.Fatal("missing remote harness component")
-	return nil, nil
+	return nil
 }
 
 // Enrollment alone proves neither reach nor state. Only an authorized,
