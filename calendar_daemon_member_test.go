@@ -34,8 +34,8 @@ func TestDaemonCalendarLinksForMemberBindsTheMember(t *testing.T) {
 		memberId Id
 		code     string
 	}{
-		"another member": {NewId(), DaemonCalendarCodeRefused},
-		"no member":      {Id{}, DaemonCalendarCodeInvalid},
+		"another member": {memberId: NewId(), code: DaemonCalendarCodeRefused},
+		"no member":      {memberId: Id{}, code: DaemonCalendarCodeInvalid},
 	} {
 		reply := &DaemonCalendarRefusalReply{}
 		if err := client.Call(t.Context(), DaemonMethodCalendarLinkMember, &DaemonCalendarMemberParams{MemberId: refused.memberId}, false, reply); err != nil {

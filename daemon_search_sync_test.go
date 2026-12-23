@@ -109,15 +109,15 @@ func TestDaemonSearchPolicyAndDeviceStatus(t *testing.T) {
 		adjust         func(call *DaemonCall)
 		err            error
 	}{
-		"an agent's hello":     {DaemonMethodSearchPolicy, named, func(call *DaemonCall) { call.Hello.Agent = "planner" }, ErrSearchPolicyRefused},
-		"an agent's session":   {DaemonMethodSearchPolicy, named, func(call *DaemonCall) { call.Hello.Mode = DaemonModeMcp }, ErrSearchPolicyRefused},
-		"no hello":             {DaemonMethodSearchPolicy, named, func(call *DaemonCall) { call.Hello = nil }, ErrSearchPolicyRefused},
-		"an unknown policy":    {DaemonMethodSearchPolicy, `{"policy":"sometimes"}`, nil, ErrSearchSyncArguments},
-		"an unknown argument":  {DaemonMethodSearchPolicy, `{"policy":"never","agent":"planner"}`, nil, ErrSearchSyncArguments},
-		"no arguments":         {DaemonMethodSearchPolicy, ``, nil, ErrSearchSyncArguments},
-		"no network":           {DaemonMethodSearchPolicy, named, func(call *DaemonCall) { call.Sidecar = nil }, ErrSidecarSearchUnavailable},
-		"a list and a summary": {DaemonMethodSearchStatus, `{"device":true,"scope":"all"}`, nil, ErrSearchToolArguments},
-		"a repo of no summary": {DaemonMethodSearchStatus, fmt.Sprintf(`{"repo_id":%q}`, other.String()), nil, ErrSearchToolArguments},
+		"an agent's hello":     {method: DaemonMethodSearchPolicy, params: named, adjust: func(call *DaemonCall) { call.Hello.Agent = "planner" }, err: ErrSearchPolicyRefused},
+		"an agent's session":   {method: DaemonMethodSearchPolicy, params: named, adjust: func(call *DaemonCall) { call.Hello.Mode = DaemonModeMcp }, err: ErrSearchPolicyRefused},
+		"no hello":             {method: DaemonMethodSearchPolicy, params: named, adjust: func(call *DaemonCall) { call.Hello = nil }, err: ErrSearchPolicyRefused},
+		"an unknown policy":    {method: DaemonMethodSearchPolicy, params: `{"policy":"sometimes"}`, err: ErrSearchSyncArguments},
+		"an unknown argument":  {method: DaemonMethodSearchPolicy, params: `{"policy":"never","agent":"planner"}`, err: ErrSearchSyncArguments},
+		"no arguments":         {method: DaemonMethodSearchPolicy, params: ``, err: ErrSearchSyncArguments},
+		"no network":           {method: DaemonMethodSearchPolicy, params: named, adjust: func(call *DaemonCall) { call.Sidecar = nil }, err: ErrSidecarSearchUnavailable},
+		"a list and a summary": {method: DaemonMethodSearchStatus, params: `{"device":true,"scope":"all"}`, err: ErrSearchToolArguments},
+		"a repo of no summary": {method: DaemonMethodSearchStatus, params: fmt.Sprintf(`{"repo_id":%q}`, other.String()), err: ErrSearchToolArguments},
 	} {
 		if reply, err := call(refused.method, refused.params, refused.adjust); reply != nil || !errors.Is(err, refused.err) {
 			t.Errorf("%s: %+v, %v", name, reply, err)

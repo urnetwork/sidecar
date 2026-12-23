@@ -243,7 +243,7 @@ func TestDaemonTeamReadWaitAnswersAMovedHead(t *testing.T) {
 	for _, asked := range []struct {
 		chain  string
 		waitMs int64
-	}{{chain, 0}, {"", time.Hour.Milliseconds()}} {
+	}{{chain: chain}, {waitMs: time.Hour.Milliseconds()}} {
 		answered := <-wait(asked.chain, asked.waitMs)
 		if reply, ok := answered.value.(*daemonTeamReadReply); !ok || answered.err != nil || reply.Chain != chain ||
 			reply.Role != bridge.MemberRole_MEMBER_ROLE_OWNER {

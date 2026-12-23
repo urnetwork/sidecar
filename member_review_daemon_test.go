@@ -411,9 +411,9 @@ func TestMemberReviewDaemonDevices(t *testing.T) {
 		edit func(params *MemberReviewDevicesPreviewParams)
 		code string
 	}{
-		"the acting device":   {func(params *MemberReviewDevicesPreviewParams) { params.SidecarId = net.owner.sidecarId }, DeviceRevokeCodeSelf},
-		"a device not listed": {func(params *MemberReviewDevicesPreviewParams) { params.SidecarId = NewId() }, DeviceRevokeCodeNotOwn},
-		"a loss with a time":  {func(params *MemberReviewDevicesPreviewParams) { params.LostAtMs = 1 }, DeviceRevokeCodeSince},
+		"the acting device":   {edit: func(params *MemberReviewDevicesPreviewParams) { params.SidecarId = net.owner.sidecarId }, code: DeviceRevokeCodeSelf},
+		"a device not listed": {edit: func(params *MemberReviewDevicesPreviewParams) { params.SidecarId = NewId() }, code: DeviceRevokeCodeNotOwn},
+		"a loss with a time":  {edit: func(params *MemberReviewDevicesPreviewParams) { params.LostAtMs = 1 }, code: DeviceRevokeCodeSince},
 	} {
 		if reply, err := preview(refused.edit); err != nil || reply.Plan != nil || reply.Refusal == nil || reply.Refusal.Code != refused.code {
 			t.Errorf("%s: %+v, %v", name, reply, err)
@@ -429,9 +429,9 @@ func TestMemberReviewDaemonDevices(t *testing.T) {
 		reviewId Id
 		want     error
 	}{
-		"the opening": {opened.Review, nil},
-		"the list":    {list.Review, ErrMemberReviewChanged},
-		"the plan":    {planned.Review, ErrMemberReviewChanged},
+		"the opening": {reviewId: opened.Review},
+		"the list":    {reviewId: list.Review, want: ErrMemberReviewChanged},
+		"the plan":    {reviewId: planned.Review, want: ErrMemberReviewChanged},
 	} {
 		if err := world.call(t, DaemonMethodMemberReviewCurrent, &MemberReviewParams{Network: world.scope.Network, Review: stands.reviewId}, nil, nil); !errors.Is(err, stands.want) {
 			t.Errorf("%s after the config moved: %v", name, err)
