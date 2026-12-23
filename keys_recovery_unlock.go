@@ -35,8 +35,8 @@ func (self *Sidecar) UnlockWithRecoveryCode(words string, memberId Id) error {
 	return err
 }
 
-// Checks the loss, authenticates the exact recorded keychain, and checks that it is memberId's, all in memory, before
-// committing either wrap. The keychain itself says whose it is: the code opens the roots in its recovery copy, and those
+// Checks the loss, authenticates the exact recorded keychain, and checks that it is memberId's, before committing either
+// wrap. A try that opens no keychain of memberId's changes its count alone (§5.4). The keychain itself says whose it is: the code opens the roots in its recovery copy, and those
 // open the client token sealed beside it, though the store item that opens both without a code is gone.
 func (self *SidecarInstance) unlockWithRecoveryCode(networkId Id, memberId Id, words string) error {
 	self.operationLock.Lock()
@@ -94,6 +94,13 @@ func (self *SidecarInstance) unlockWithRecoveryCode(networkId Id, memberId Id, w
 	if err != nil {
 		return err
 	}
+	if len(wrap.recovery) == 0 {
+		return ErrRecoveryCopyAbsent
+	}
+	// a wrong code counts as a wrong pass does, on the disk before it is tried
+	if err := self.countPassAttemptWithLock(); err != nil {
+		return err
+	}
 	opened, err := self.recoveryKeychain(wrap, code)
 	if err != nil {
 		return err
@@ -111,6 +118,9 @@ func (self *SidecarInstance) unlockWithRecoveryCode(networkId Id, memberId Id, w
 	boundId, _ := opened.boundMemberId()
 	if !(sidecarIdentityOwner{memberId: boundId}).isPersonOf(SidecarSignIn{MemberId: memberId}) {
 		return ErrRecoveryCopyKey
+	}
+	if err := self.clearPassAttemptsWithLock(); err != nil {
+		return err
 	}
 	if err := self.commitRecoveryUnlockWithLock(document.InstanceId, unlock, wrap, opened.generationRoots); err != nil {
 		return err

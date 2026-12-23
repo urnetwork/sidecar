@@ -127,8 +127,8 @@ func TestSidecarInstanceForMember(t *testing.T) {
 	}
 }
 
-// A's recovery code opens A's state for A alone. Typed by another member of the team it is one more wrong code: no file
-// and no key store item changes, nothing opens, and A's own try afterwards still works.
+// A's recovery code opens A's state for A alone. Typed by another member of the team it is one more wrong code: it counts as
+// one, no other file and no key store item changes, nothing opens, and A's own try afterwards still works.
 func TestUnlockWithRecoveryCodeOpensForItsOwnMemberAlone(t *testing.T) {
 	userId, memberId, otherId := NewId(), NewId(), NewId()
 	token := testMemberClientJwt(testNetworkId, userId, &memberId)
@@ -167,10 +167,16 @@ func TestUnlockWithRecoveryCodeOpensForItsOwnMemberAlone(t *testing.T) {
 				requireState(t, local.instance, SidecarInstanceOpen)
 				return
 			}
-			if recording.tempCount != 0 || len(keyStore.snapshot()) != 0 || keyStore.writeCount != writes || keyStore.deleteCount != deletes {
+			// another member's code is one more wrong one: only its count is written
+			tried := errors.Is(c.want, ErrRecoveryCopyKey)
+			if tried != (recording.tempCount == 1) || len(keyStore.snapshot()) != 0 || keyStore.writeCount != writes || keyStore.deleteCount != deletes {
 				t.Fatal("the refused code wrote something")
 			}
-			requireSameBackend(t, before, backend)
+			if tried {
+				requireOneTryCounted(t, before, backend)
+			} else {
+				requireSameBackend(t, before, backend)
+			}
 			if state := local.instance.state.Value(); state == SidecarInstanceOpen {
 				t.Fatalf("the refused code left the instance %v", state)
 			}
@@ -194,6 +200,6 @@ func TestUnlockWithRecoveryCodeOpensForItsOwnMemberAlone(t *testing.T) {
 		if err := local.UnlockWithRecoveryCode(recoveryUnlockTestWords(t, 0x50), otherId); !errors.Is(err, ErrRecoveryCopyKey) {
 			t.Fatalf("got %v, want %v", err, ErrRecoveryCopyKey)
 		}
-		requireSameBackend(t, before, backend)
+		requireOneTryCounted(t, before, backend)
 	})
 }

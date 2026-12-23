@@ -58,8 +58,8 @@ const (
 )
 
 var (
-	// Not 12 words of the list: a count, a word no list holds, or text that is no words at all. The error never
-	// repeats what was typed.
+	// Not 12 words of the list: a count, a word no list holds (RecoveryCodeWordError says which), or text that is no
+	// words at all. The error never repeats what was typed.
 	ErrRecoveryCodeWords = errors.New("a recovery code is 12 words of the list")
 	// 12 list words whose checksum fails: one is wrong, or two changed places.
 	ErrRecoveryCodeChecksum = errors.New("the recovery code's checksum fails: a word is wrong or out of order")
@@ -70,6 +70,19 @@ var (
 	// Keys that were erased, or key bytes of the wrong shape.
 	ErrRecoveryKeys = errors.New("the recovery keys are erased or malformed")
 )
+
+// The first word that is not on the list, by its place from 1 and never by what was typed. Is ErrRecoveryCodeWords.
+type RecoveryCodeWordError struct {
+	Position int
+}
+
+func (self *RecoveryCodeWordError) Error() string {
+	return fmt.Sprintf("word %d is not on the recovery code's list", self.Position)
+}
+
+func (self *RecoveryCodeWordError) Unwrap() error {
+	return ErrRecoveryCodeWords
+}
 
 // One membership's recovery code: 128 bits a person writes down as 12 words. Held only in the memory of the process
 // that draws or reads it, until Keys or Erase. Not safe for concurrent use.
@@ -102,7 +115,7 @@ func ParseRecoveryCode(text string) (*RecoveryCode, error) {
 	for i, word := range words {
 		index, ok := wordIndexes[word]
 		if !ok {
-			return nil, ErrRecoveryCodeWords
+			return nil, &RecoveryCodeWordError{Position: i + 1}
 		}
 		for bit := 0; bit < recoveryWordBitCount; bit += 1 {
 			if index&(1<<(recoveryWordBitCount-1-bit)) != 0 {
