@@ -123,11 +123,13 @@ func (self *harnessAgent) wholeTest() string {
 }
 
 // Whether helpers have anything to do for the run now: its agreed first pass is open and on time, over a repository the
-// run pinned, with a test to decide by and hosts whose capacity is known.
+// run pinned, with a test to decide by and hosts whose capacity is known. A helper's commands mark the run as one that
+// used the container, which closes private reads to it (§7.8), so there is none before the agent used it.
 func (self *harnessAgent) wantsIdleHelp() bool {
 	c := self.delivery.checkout
 	if self.parent != nil || self.harness.hostPool() == nil || c == nil || c.parent == "" || c.directory != "" ||
-		self.planning.required || self.spec.continuousProgram || self.wholeTest() == "" {
+		self.planning.required || self.spec.continuousProgram || self.wholeTest() == "" ||
+		!slices.Contains(self.run.TaintReasons(), harnessContainerTaint) {
 		return false
 	}
 	reading := self.deadlineSnapshot(self.harness.clock.Now())

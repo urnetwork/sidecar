@@ -157,7 +157,7 @@ func templateUnignored(mutants []templateMutant, ignored map[templateIgnored]boo
 
 // Whether a check's reader reads mutants.
 func templateReadsMutants(reader string) bool {
-	return slices.Contains([]string{"pit", "mutation", "gremlins", "cargo-mutants"}, reader)
+	return slices.Contains([]string{"pit", "mutation", "gremlins", "cargo-mutants", "cosmic-ray"}, reader)
 }
 
 // The report without the mutants the repository's own list ignores (§41.16), each on its line's exact text in tree.
@@ -178,7 +178,9 @@ func (self *templateMachineReport) withoutIgnored(reader string, data []byte, ig
 // reported even when it is zero. No equivalent mutant may acquire a test.
 type ProgramTemplateMutantTest struct {
 	// Its name in the suite's report.
-	Test           string
+	Test string
+	// The mutant it fails on, "CONDITIONALS_BOUNDARY at api/limit.go:4", for its pull request to name.
+	Mutant         string
 	Built          bool
 	Passes         [5]bool
 	FailedOnMutant bool

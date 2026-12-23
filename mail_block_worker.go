@@ -135,7 +135,7 @@ func (self *MailClient) blockReply(ctx context.Context, record *mailBlockDecisio
 		}
 	}
 	held, err := HoldWait(&HarnessWait{Row: "K-133", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "one of your computers to send it",
-		Deadline: record.deadline(), Default: "fails; the block holds"}, time.UnixMilli(record.Finished))
+		Deadline: record.deadline()}, time.UnixMilli(record.Finished))
 	if err != nil {
 		return err
 	}

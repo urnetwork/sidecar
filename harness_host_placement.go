@@ -61,8 +61,6 @@ type harnessHostWork struct {
 	// The daemon's own call, whose memory its caps bound, so it needs no
 	// measured peak to run beside other work.
 	bounded bool
-	// Takes only room that is free now. It never waits for any, nor takes it from other work.
-	optional bool
 	// Called once, outside the scheduler's lock, before the first wait.
 	held func() error
 	on   HarnessWait
@@ -484,10 +482,10 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 	}()
 	answer, err := self.tryHost(ctx, pool, request)
 	for err == nil && answer.lease == nil {
-		if work.readAhead > 0 || work.optional {
+		if work.readAhead > 0 {
 			// This optional optimization never queues a wait or displaces
 			// work. The active command can proceed with a cold cache.
-			return nil, errors.New("no spare capacity for helping work")
+			return nil, errors.New("no spare capacity for cache hints")
 		}
 		if work.optional {
 			return nil, errors.New("no host has room now")

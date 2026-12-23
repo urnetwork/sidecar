@@ -6,7 +6,7 @@
 //	budget    each target the same share, 10 minutes at most and 60 minutes a run, and never past the run's own end;
 //	          a target nothing is left for isn't started
 //	crash     its minimized input is replayed three times: 3 of 3 is a finding to fix, less is a flaky crash that waits
-//	          for the person with its hit count
+//	          for the person with its hit count, and so is one whose replays on the fix don't end in their time (K-117)
 //	quiet     the time it took and when coverage stopped growing, never "no bugs"
 //
 // The release's row holds the whole command. The runner fills in the target, its seconds and an input, and nothing a
@@ -37,6 +37,9 @@ const (
 	templateFuzzTarget  = "{target}"
 )
 
+// How often a row's command runs a crash's input again, as its evidence holds it.
+const templateFuzzReplays = 3
+
 // Where an API row finds the base commit's own copy of the repository, beside the work it reads.
 const templateApiBase = ".ur-base"
 
@@ -61,6 +64,10 @@ type templateCrash struct {
 	hits   int
 	took   time.Duration
 	flat   time.Duration
+	// What its target was fuzzed for, which each replay on the work may take.
+	budget time.Duration
+	// Its replays on the work didn't end in their time, so nothing counts as its fix (K-117).
+	flaky bool
 }
 
 // A name that is one word of a command and no flag of one.
@@ -278,15 +285,18 @@ func (self *templateFuzzReport) reproduced() bool {
 	return self.hits != 0 && !slices.Contains(self.replays, true)
 }
 
-// Runs one filled row: seconds of fuzzing, or an input's three replays.
+// Runs one filled row: seconds of fuzzing, or an input's three replays, each at most budget.
 func (self *templateRun) fuzzStep(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, target templateTarget, budget time.Duration, input string) (*templateFuzzReport, error) {
-	step := templateStep(check, target, int(budget/time.Second), input)
-	output, exit, err := self.start(ctx, tree, step, budget)
+	seconds, more := int(budget/time.Second), budget
+	if input != "" {
+		seconds, more = 0, templateFuzzReplays*budget
+	}
+	output, exit, err := self.start(ctx, tree, templateStep(check, target, seconds, input), more)
 	if err != nil {
 		return nil, err
 	}
 	report, err := templateReadFuzz(output)
-	if err != nil || exit != 0 || input != "" && (report.hits != 0 || len(report.replays) != 3) || input == "" && report.hits == 0 && len(report.replays) != 0 {
+	if err != nil || exit != 0 || input != "" && (report.hits != 0 || len(report.replays) != templateFuzzReplays) || input == "" && report.hits == 0 && len(report.replays) != 0 {
 		return nil, &templateBrokenCheck{tool: check.Tool}
 	}
 	return report, nil
@@ -316,7 +326,7 @@ func (self *templateRun) fuzz(ctx context.Context, row int) (*templateMachineRep
 		}
 		self.fuzzed += max(result.took, 0)
 		if result.reproduced() {
-			crash := templateCrash{target: target, name: result.name, input: result.input, hits: result.hits, took: result.took, flat: result.flat}
+			crash := templateCrash{target: target, name: result.name, input: result.input, hits: result.hits, took: result.took, flat: result.flat, budget: budget}
 			self.crashes[row] = append(self.crashes[row], crash)
 			report.findings = append(report.findings, crash.finding())
 			continue
@@ -343,20 +353,52 @@ func (self *templateRun) refuzz(ctx context.Context, row int, tree map[string]st
 	check := self.checks[row]
 	report := &templateMachineReport{}
 	targets := templateTargets(check.Language, tree)
-	for _, crash := range self.crashes[row] {
-		if !slices.Contains(targets, crash.target) {
+	for i := range self.crashes[row] {
+		crash := &self.crashes[row][i]
+		if crash.flaky || !slices.Contains(targets, crash.target) {
 			report.findings = append(report.findings, crash.finding())
 			continue
 		}
-		result, err := self.fuzzStep(ctx, tree, check, crash.target, 0, crash.name+":"+base64.StdEncoding.EncodeToString(crash.input))
+		result, err := self.replay(ctx, tree, check, crash)
 		if err != nil {
 			return nil, err
 		}
-		if slices.Contains(result.replays, false) {
+		if crash.flaky || slices.Contains(result.replays, false) {
 			report.findings = append(report.findings, crash.finding())
 		}
 	}
 	return report, nil
+}
+
+// Waits for a crash's three replays on the work, each at most its target's budget, beside the row's own time to build
+// it (K-117). Past that the crash is flaky: it is filed with its hit count, and nothing counts as its fix.
+func (self *templateRun) replay(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, crash *templateCrash) (*templateFuzzReport, error) {
+	clock, limit := clockOrReal(self.clock), time.Duration(check.Seconds)*time.Second+templateFuzzReplays*crash.budget
+	wait := &HarnessWait{Row: "K-117", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: "a crash's replays on the fix", Deadline: clock.Now().Add(limit)}
+	result, err := waitForWork(ctx, clock, wait, func(ctx context.Context) (*templateFuzzReport, error) {
+		return self.fuzzStep(ctx, tree, check, crash.target, crash.budget, crash.name+":"+base64.StdEncoding.EncodeToString(crash.input))
+	})
+	// the row's own limit is the same time, so either may end it first
+	if err != nil && ctx.Err() == nil && !clock.Now().Before(wait.Deadline) {
+		crash.flaky = true
+		self.notes = append(self.notes, ProgramTemplateRunNote{Kind: ProgramTemplateNoteFlaky, Rule: check.Tool, Place: crash.target.String(),
+			Text: fmt.Sprintf("Flaky crash in %s: not replayed on a fix in %s, %d hits", crash.target, limit, crash.hits)})
+		return nil, nil
+	}
+	return result, err
+}
+
+// How many crashes the run filed as flaky after it had taken them for findings.
+func (self *templateRun) flakyCrashes() int {
+	count := 0
+	for _, crashes := range self.crashes {
+		for _, crash := range crashes {
+			if crash.flaky {
+				count++
+			}
+		}
+	}
+	return count
 }
 
 // The evidence for every crash the work fixed: its input is committed where the repository's own tests replay it. Go

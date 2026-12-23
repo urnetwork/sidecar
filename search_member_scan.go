@@ -372,7 +372,7 @@ func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocum
 	var tainted bool
 	for _, pos := range card.positions {
 		entry := self.log.ordered[pos]
-		if entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric {
+		if !entry.State.worded() || entry.BodyInvalid || entry.BodyGeneric {
 			reader.stateLock.Unlock()
 			return nil, nil
 		}
@@ -452,7 +452,7 @@ func (self *memberRecordSearchScan) SearchScan(ctx context.Context, after uint64
 		}
 		entry := self.log.ordered[i]
 		var copied *RecordReadEntry
-		if entry != nil && entry.State == RecordEntryLive && entry.Header != nil && !entry.BodyInvalid && !entry.BodyGeneric && indexRecordIndexesEntry(self.kind, entry.Kind()) {
+		if entry != nil && entry.State.worded() && entry.Header != nil && !entry.BodyInvalid && !entry.BodyGeneric && indexRecordIndexesEntry(self.kind, entry.Kind()) {
 			copied = entry.clone()
 		}
 		reader.stateLock.Unlock()

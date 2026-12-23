@@ -89,6 +89,8 @@ type ProgramTemplateDeliveredFinding struct {
 	Id *Id `json:"id,omitempty"`
 	// The thread whose yes suppressed it, nil for one that was fixed.
 	Thread *Id `json:"thread,omitempty"`
+	// What says from outside the code that a deleted name is gone (§41.18), "" for any other finding.
+	Signal string `json:"signal,omitempty"`
 	// What a "Changes checks:" pull request does about it, "" for a fix: ProgramTemplateChangeQuarantine and its like.
 	Change string `json:"change,omitempty"`
 }
@@ -209,7 +211,9 @@ func (self *ProgramTemplateRunDelivery) words() string {
 	case ProgramTemplateDeliveryUncertain:
 		text = "the host didn't confirm " + pull + ", and its branch is kept"
 	case ProgramTemplateDeliveryFull:
-		text = pull + " has all it may hold, and the rest waits for its review"
+		// the template's new fixes here, for as long as the person takes
+		text = pull + " has all it may hold, and the rest waits for " +
+			heldWaitOn(&HarnessWait{Row: "K-118", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "its review"}, time.Time{})
 	case ProgramTemplateDeliveryEmpty:
 		text = pull + " has nothing left to change, so close it"
 	default:
@@ -332,6 +336,9 @@ func (self *ProgramTemplateDeliveredFinding) line() string {
 	}
 	if self.Text != "" {
 		text += ": `" + self.Text + "`"
+	}
+	if self.Signal != "" {
+		text += "; outside signal: `" + self.Signal + "`"
 	}
 	if self.Thread != nil {
 		text += "; suppressed, as you answered in thread " + threadReviewId(*self.Thread)[:8]
@@ -754,19 +761,30 @@ func (self *templateDelivery) checks(ctx context.Context, result *ProgramTemplat
 // Waits for CI on the draft, at most the setting's time and never past the run's own end, and marks it ready where it
 // passes. Whatever it can't learn or do leaves the draft for the next run (K-116).
 func (self *templateDelivery) watch(ctx context.Context, result *ProgramTemplateRunDelivery) {
-	until := self.clock.Now().Add(self.settings.CiWaitTimeout)
-	for !self.checks(ctx, result) {
-		remaining := until.Sub(self.clock.Now())
-		if remaining <= 0 || self.settings.CiPollInterval <= 0 {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-self.clock.After(min(remaining, self.settings.CiPollInterval)):
-		}
+	if self.checks(ctx, result) {
+		self.ready(ctx, result)
+		return
 	}
-	self.ready(ctx, result)
+	if self.settings.CiWaitTimeout <= 0 || self.settings.CiPollInterval <= 0 {
+		return
+	}
+	wait := &HarnessWait{Row: "K-116", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the repository's CI",
+		Deadline: self.clock.Now().Add(self.settings.CiWaitTimeout)}
+	if _, err := waitForWork(ctx, self.clock, wait, func(ctx context.Context) (struct{}, error) {
+		for remaining := self.settings.CiWaitTimeout; 0 < remaining; remaining = wait.Deadline.Sub(self.clock.Now()) {
+			select {
+			case <-ctx.Done():
+				return struct{}{}, ctx.Err()
+			case <-self.clock.After(min(remaining, self.settings.CiPollInterval)):
+			}
+			if self.checks(ctx, result) {
+				return struct{}{}, nil
+			}
+		}
+		return struct{}{}, ErrHarnessWaitDeadline
+	}); err == nil {
+		self.ready(ctx, result)
+	}
 }
 
 // Marks a draft whose CI passes ready. A host or a policy that doesn't let the program leaves it to the person.

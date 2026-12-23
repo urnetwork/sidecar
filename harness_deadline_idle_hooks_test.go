@@ -191,6 +191,31 @@ func TestHarnessDeadlineIdleCoresTestTheFirstPass(t *testing.T) {
 	}
 }
 
+// DUE-21, §7.8. A command in the container closes private reads to a run. So no helper runs one before the agent has.
+func TestHarnessDeadlineIdleCoresLeaveAnUnusedContainer(t *testing.T) {
+	router := &testIdleRouter{harnessScriptedRouter: newHarnessScriptedRouter(t), runs: map[Id]*harnessScriptedRouter{}}
+	router.before = func(context.Context, int) {}
+	run := newTestIdleRun(t, router, 16, map[string]string{"login.py": testGateFixed, "test_login.py": testGateTests}, &HarnessAgentSpec{Test: testGateTest})
+	router.before = func(_ context.Context, index int) {
+		if index != 2 && index != 3 {
+			return
+		}
+		used := slices.Contains(run.agent.run.TaintReasons(), harnessContainerTaint)
+		if used != (index == 3) || (run.agent.idleHelp.Load() != nil) != used {
+			t.Errorf("before call %d the run used the container: %t, and has a helper: %t", index, used, run.agent.idleHelp.Load() != nil)
+		}
+	}
+	router.script(
+		harnessToolsCall(testIdlePlan(t, AgentWorkDoing, AgentWorkTodo)),
+		harnessToolsCall(testIdlePlan(t, AgentWorkDone, AgentWorkDoing)),
+		harnessToolsCall(testGateWrite(t, "notes", [2]string{"notes.md", "The notes\n"})),
+		harnessToolsCall(testIdlePlan(t, AgentWorkDone, AgentWorkDone)),
+		harnessTextCall("The notes are written."),
+	)
+	harnessPromptIdle(t, run.agent, "Write the notes")
+	run.checkNoCopies(t)
+}
+
 // DUE-21. While the step's command waits for the key a long build holds, two attempts at it work in copies of their
 // own. The one that changed a test to pass is not kept. The other is: its change goes into the files where nothing
 // changed them since, and otherwise the agent's own work stands and it is shown the change.

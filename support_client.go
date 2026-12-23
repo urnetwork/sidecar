@@ -1433,7 +1433,7 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		result := supportServiceResultOf(err)
 		attempts := item.Attempts + 1
 		held, waitErr := HoldWait(&HarnessWait{Row: "K-82", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the feedback service",
-			Deadline: item.windowStart().Add(self.settings.RetryWindow), Default: "gives up"}, item.windowStart())
+			Deadline: item.windowStart().Add(self.settings.RetryWindow)}, item.windowStart())
 		if waitErr != nil {
 			return
 		}

@@ -30,6 +30,8 @@ func TestFindings(t *testing.T) {
 			calls: []string{"harness_a.go:3: K-1 needs a deadline: its timeout"}},
 		{name: "default", body: `_ = &HarnessWait{Row: "K-1", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsAgent, On: "jobs", Deadline: at, Default: "goes on"}` + "\n" + person,
 			calls: []string{`harness_a.go:3: K-1 has default "goes on", want "returns those ended"`}},
+		{name: "a computed default", body: `_ = &HarnessWait{Row: "K-1", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsAgent, On: "jobs", Deadline: at, Default: outcome}` + "\n" + person,
+			calls: []string{`harness_a.go:3: K-1 has default "words the code computes", want "returns those ended"`}},
 		{name: "left out", body: `_ = &HarnessWait{Row: "K-1", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsAgent, Deadline: at}` + "\n" + person,
 			calls: []string{"harness_a.go:3: a wait must name Cause, Holds and On; it leaves out On"}},
 		{name: "only compared", body: person + "\n" + `if w.Row == "K-1" { return }` + "\n" + `switch w.Row { case "K-1": return }`,

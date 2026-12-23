@@ -319,3 +319,56 @@ func TestTemplateAnswersAreThePersonsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A sweep's question to the code's owner stays one thread while its line moves. Their yes to "Remove it?" is their word
+// on that line, and a yes to any other question, a no and a suppression's yes are none.
+func TestTemplateOwnersYesIsTheirWordToRemove(t *testing.T) {
+	const line = "func unusedTotal() {}"
+	note := func(place, text string) ProgramTemplateRunNote {
+		return ProgramTemplateRunNote{Kind: ProgramTemplateNoteOwner, Rule: "deadcode", Place: place, Text: text, Line: templateLineDigest(line)}
+	}
+	item := &templateSweepItem{symbol: "unusedTotal", file: "cart/cart.go", line: 5}
+	remove := item.question("deadcode")
+	entered := &templateSweepItem{symbol: "unusedTotal", file: "cart/cart.go", line: 5, entry: "a linker directive enters it"}
+	for _, row := range []struct {
+		name, text, answer string
+		said               bool
+	}{
+		{"her yes", remove, templateAnswerYes, true},
+		{"her no", remove, templateAnswerNo, false},
+		{"a yes that it is used", entered.question("deadcode"), templateAnswerYes, false},
+	} {
+		clock := newTemplateTestDelivery(t).clock
+		store, log := newThreadTestStore(clock)
+		world := newTemplateTestHistory()
+		world.run(t, &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Words: "w", Left: 1, Notes: []ProgramTemplateRunNote{note("cart/cart.go:9", row.text)}})
+		first := world.threads(t, store)[row.text]
+		world.run(t, &ProgramTemplateRunResult{State: ProgramTemplateRunQuiet, Words: "w", Left: 1, Notes: []ProgramTemplateRunNote{note("cart/cart.go:5", row.text)}})
+		threads := world.threads(t, store)
+		asked := threads[row.text]
+		if len(threads) != 1 || first == nil || asked == nil || asked.Thread.Id != first.Thread.Id || !slices.Equal(asked.Thread.Where.Paths, []string{"cart/cart.go"}) {
+			t.Fatalf("%s: the question is %+v", row.name, threads)
+		}
+		clock.Advance(time.Minute)
+		if _, err := store.Close(t.Context(), asked.Thread.Id, ThreadStateFinished, &ThreadClose{By: ThreadCloserPerson, AtMillis: clock.Now().UnixMilli(), Evidence: ThreadEvidenceAnswer, Text: row.answer}, RecordSourceApprover); err != nil {
+			t.Fatal(err)
+		}
+		versions, _, err := log.read(t.Context(), DefaultThreadSettings())
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed := map[Id]bool{}
+		for id := range versions {
+			signed[id] = true
+		}
+		run := &templateRun{answers: templateAnswers(versions, signed, world.schedule), guard: templateGuard{base: map[string]string{"cart/cart.go": "package cart\n\n\n\n" + line + "\n"}}}
+		if run.ownerSaid("deadcode", item) != row.said {
+			t.Errorf("%s: the run reads %+v", row.name, run.answers)
+		}
+		// another finder's finding, and a line that changed since, are not what they were asked about
+		run.guard.base["cart/cart.go"] = "package cart\n\n\n\nfunc unusedTotal() int { return 1 }\n"
+		if run.ownerSaid("deadcode", item) || run.ownerSaid("staticcheck", item) {
+			t.Errorf("%s: a changed line is still theirs to remove", row.name)
+		}
+	}
+}
