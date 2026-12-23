@@ -211,7 +211,10 @@ func (self *urHarnessConsoleInputView) privateKey(event *urHarnessConsoleInputEv
 		if field.Saved || field.Kind == "code" {
 			break
 		}
-		choices := []string{"", sidecar.HumanInputUseRun}
+		choices := []string{""}
+		if edit.request.CanUseForRun(field) {
+			choices = append(choices, sidecar.HumanInputUseRun)
+		}
 		if edit.request.CanSave(field) {
 			choices = append(choices, sidecar.HumanInputSave)
 		}
