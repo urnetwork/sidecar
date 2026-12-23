@@ -2334,6 +2334,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-182 | The bundled tools do shared work once, and wait at a limit | [MANY-2](#many-2), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11) |
 | CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-14](#many-14) |
 | CO-184 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
+| CO-185 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -22619,9 +22620,9 @@ model that caches by itself.
 
 *P0 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
 
-**It holds when** — Once a drop is executed on the device, no pack and no loose object holds the content, in the repo's store or in a worktree that borrows it. An erase stopped at any step is finished by the next. The same content pushed anew is kept. The test calls the drop's applier itself: the running daemon does not yet (DESIGN-COMPUTE §52.2).
+**It holds when** — Once content is erased from a repo's history on the device, as a redaction would, no pack and no loose object holds it, in the repo's store or in a worktree that borrows it. An erase stopped at any step is finished by the next. The same content pushed anew is kept. The tests call the erase themselves: no redaction reaches the store yet, and an executed DROP never touches it (DESIGN-COMPUTE §52.2).
 
-*In* git_store_test.go: `TestExecutedDropLeavesNoCopyInGit`, `TestStoreEraseStopsAnywhere`, `TestStoreErasedContentPushedAnewIsKept`.
+*In* git_store_test.go: `TestStoreEraseStopsAnywhere`, `TestStoreErasedContentPushedAnewIsKept`.
 
 <a id="jj-5"></a>
 

@@ -1046,9 +1046,9 @@ delete    at once, on an ERASE or CLOSURE hint (§11.12, §16.8): every cached v
 dropped   applying an executed drop (its window passed with no cancel, evs not reporting it refused; §11.7)
           deletes what only listed versions name wherever this device holds it: segments, inline records and
           slot copies in its sealed mirror, any copy in this cache, and every decrypted local copy of a listed
-          version, §16.7's restore points (file class restore) included, keeping statements, served entry
-          versions and every id named by a version no executed drop lists (the kept head's re-cited chunk set,
-          renames, copies on other refs, reverts), as §11.11's Drops paragraph and §11.13's job do; a device
+          version, §16.7's restore points (file class restore) of the same file of the same repo and ref included,
+          keeping statements, served entry versions and every id named by a version no executed drop lists (the
+          kept head's re-cited chunk set, renames, copies on other refs, reverts), as §11.11's Drops paragraph and §11.13's job do; a device
           offline at the drop deletes when it syncs (owner decisions 173, 183; D-CORE-19)
 bounds    Search.CacheByteCount (4 GiB; 16 GiB on a daemon designated for search, which evicts no all of a repo
           it serves while under it, §11.14; 0 on ephemeral sidecars, whose cache stays in memory inside

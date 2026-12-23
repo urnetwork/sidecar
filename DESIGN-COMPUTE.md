@@ -52,7 +52,7 @@ The research behind it is in two reports: [design/reports/Bittensor TEE inferenc
 
 ## Owner statements
 
-The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 to CO-85 2026-12-07, and for CO-86 to CO-96 2026-12-08, and for CO-98 to CO-107 2026-12-09, and for CO-108 to CO-111 2026-12-10, and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-137 2026-12-15, and for CO-138 to CO-140 2026-12-16, and for CO-180 to CO-184 2026-12-22, in the order given. CO-97 is dated 2026-12-08. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
+The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 to CO-85 2026-12-07, and for CO-86 to CO-96 2026-12-08, and for CO-98 to CO-107 2026-12-09, and for CO-108 to CO-111 2026-12-10, and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-137 2026-12-15, and for CO-138 to CO-140 2026-12-16, for CO-180 to CO-184 2026-12-22, and for CO-185 2026-12-23, in the order given. CO-97 is dated 2026-12-08. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
 
 | # | The owner's words (verbatim, trimmed only where marked) | Binds |
 |---|---|---|
@@ -200,6 +200,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-182 | "Review all places the bundled ur tools can be more efficient for parallel use by many agents" | §53; MANY-4 to MANY-11 |
 | CO-183 | "Save all changes for the third pass. The third pass will start soon."; then, asked how many agents one desktop must carry, "200", and that one run may use them all (Q-MANY-7, Q-MANY-8) | §34.8, §35.15, §53.7; MANY-14 |
 | CO-184 | "Review the performance of the bot harness for long session text and make sure that it is real time. Older session text can be loaded from the session in evs, it does not need to be stored in memory" | §7.6, §7.7, §24.5, §24.6; LONG-1 to LONG-4 |
+| CO-185 | "Accept the default/recommended answer to all questions until i say otherwise." (2026-12-23) | §52.7, §52.8, §53.9, §53.10; Appendices A, B and G |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -239,7 +240,7 @@ CO-14 sets how questions are handled here. Every Q- item below carries an **Answ
 - **Reading order.** §20 to §29 design the additions asked for later, and §14 to §19 already serve, test and schedule them, so a first reading may take §20 to §29 before §14.
 - **Dated facts.** What this document says of outside parties, their features, prices, models, harness releases and terms, is as of 2026-11-23 and informative; what URnetwork requires of a party is normative, and each milestone's entry re-checks the facts it builds on (§19.8).
 - **The second pass.** [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) lists the folds in order. QD-1838 lifted the design freeze. The pre-merge decisions stand, including entry 10 (CO-82, CO-84), TEE inference at launch, which is built before the merge (§19.1), and entry 17 (CO-105, CO-107), Linux updates, built before the merge with DESIGN's M6 (§19.1), and two pieces of entry 20 (CO-112, CO-115), `ur install <binary>`'s line and the labs' disclosure texts, built before the merge with M3, M11 and M12a, as the owner decided (§47.16), entry 22's removal of PiG (CO-114, CO-117), which the current build takes before M14 (§31.14.1), and entry 23 (CO-118 to CO-131), the compute plans, which the current build takes with M9, M12a, M13a and M14, as the owner decided (§48.24). Its entries say which sections they add or change; entry 1 (CO-67) adds §34 and Appendix K, entry 3 (CO-69, CO-70) adds §35, entry 4 (CO-72) adds §36, entry 6 (CO-74, CO-76) adds §37, entry 8 (CO-77, CO-81) adds §38, entry 9 (CO-78, CO-80) adds §39, entry 12 (CO-89 to CO-91) adds §40, entry 13 (CO-93, CO-94) adds §41, entry 14 (CO-95, CO-96) adds §42, entry 15 (CO-98 to CO-102) adds §43, entry 16 (CO-103, CO-104) adds §44, entry 17 (CO-105) adds §45, entry 18 (CO-108) adds §46, entry 20 (CO-112) adds §47, entry 22 (CO-114) adds §31.14.1, entry 23 (CO-118) adds §48, entry 24 (CO-133) adds §49, and entry 25 (CO-136) adds §50.
-- **The third pass.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md) records its two entries, folded on 2026-12-23 at the owner's word: "Please update the design documents with all ammendemnts and changes". Entry 1 (CO-180, CO-181) adds §52 and entry 2 (CO-182, CO-183) adds §53, each as it was built, with what is not built or not yet joined named in 52.10 and 53.12. The changes for long sessions (CO-184) are in §7.6, §7.7, §24.5 and §24.6. A decision there marked "proposed; built" is the agents' reading, built as recommended and not yet confirmed by the owner; Appendix G.2 lists the questions. §51 is the MCP section that DESIGN-MCP.md holds on the main branch, and comes with the next merge of main.
+- **The third pass.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md) records its two entries, folded on 2026-12-23 at the owner's word: "Please update the design documents with all ammendemnts and changes". Entry 1 (CO-180, CO-181) adds §52 and entry 2 (CO-182, CO-183) adds §53, each as it was built, with what is not built or not yet joined named in 52.10 and 53.12. The changes for long sessions (CO-184) are in §7.6, §7.7, §24.5 and §24.6. A decision or answer there marked "taken under CO-185" was accepted with all recommended answers at once, not answered one by one. §51 is the MCP section that DESIGN-MCP.md holds on the main branch, and comes with the next merge of main.
 - **Folded answers.** On 2026-12-15 the owner lifted the freeze for one fold (QD-1834): the answers DESIGN-COMPUTE-AMENDMENTS.md held, recorded from 2026-11-24 to 2026-11-30, are folded in where each governs. An answer to an appendix question marks it confirmed where it is asked and in Appendix B ("owner, confirmed (CO-44, QD-n)"), and Appendix G.2 lists only what is still open. Every other answer stands whole in its main section as a paragraph that begins "Amended by the owner", with its date and ledger id, the question as asked, and the answer, and each other section it amends ends with a line naming it. Where such a paragraph and the text before it differ, the paragraph governs, as the amendments file's items did; the second pass's entries rewrite those texts with their own changes. DESIGN-COMPUTE-AMENDMENTS.md keeps only what the fold could not place, and an index of where each answer now stands.
 
 ## Contents
@@ -6662,7 +6663,7 @@ Compute adds the following checks.
 | Linux updates (CO-105) | INTEGRATION.md's UPD-1 to UPD-13, in Linux containers: a script install updated by one preview, one yes and one rename, harness entries and units untouched; both signatures or nothing; the floor, a replayed statement and an expired one; the self-test, a cut-off update and `--rollback`; `.deb`, `.rpm` and `.pkg.tar.zst` through their managers, no package file written by `ur`; a snap, Homebrew, a cloud VM, macOS and Windows named; key statements; the daily check, its words and turning it off; a check that names no one; a wrong clock named and every download stopped at its size; and no agent, no root and `--yes` only with `sudo -n` |
 | Google AI plans (CO-108) | INTEGRATION.md's GPLAN-1 to GPLAN-10, against a fake Antigravity speaking ACP and a fake Google sign-in page, and before each release a live test account: connecting on a computer, and from a phone in the enclave by the sign-in relay; runs from every device, their prompts sent to the asker; no Google login read or held, no model turn and no gateway; only the person's own devices; the limits' shares and the ask at a spent limit; a Team's policy and where calls leave; a scheduled program; the disclosure first; and each pinned release's conformance run, the least version and the read-only fallback |
 | Frontier labs (CO-112) | INTEGRATION.md's FL-1 to FL-10, with recorded harnesses, fixture homes and a fake of each lab's settings page: TEE only and a Team's floor and provider list refusing runs sent to attached sessions, on the asking device and in the session's daemon, a queued run among them; MCP's results given under the floor only to a session on the gateway; an agent's message to support asking under it; `ur install`'s line, with one name and in the checklist's preview; each lab's training line, the conformance run's reading of the labs' pages, and a changed default asking again with grace 0; and Where your words go's rows on the site |
-| jj and the device's git store (CO-180, CO-181) | INTEGRATION.md's JJ-1 to JJ-12: many worktrees of one repo adding little beyond one packed history, on every path `ur git` has; a shared store that hides no taint; a prune that never breaks a borrower; an executed drop reaching every pack; packs written with no system git read by stock git; and stock jj's clone, push, amend and fetch at each supported release, its unnamed work listed by the scan |
+| jj and the device's git store (CO-180, CO-181) | INTEGRATION.md's JJ-1 to JJ-12: many worktrees of one repo adding little beyond one packed history, on every path `ur git` has; a shared store that hides no taint; a prune that never breaks a borrower; an erase reaching every pack; packs written with no system git read by stock git; and stock jj's clone, push, amend and fetch at each supported release, its unnamed work listed by the scan |
 | Many agents (CO-182, CO-183) | INTEGRATION.md's MANY-2 and MANY-4 to MANY-11, and MANY-14: a power cut at every step of the shared log; one download for many readers with each one's trust its own; a push of one's own always seen; bursts that wait and refusals that cost nothing; one token refresh; and costs counted, not timed, for writes, `status` and checkouts. MANY-1, MANY-3 and MANY-12 are on branches not yet joined, and MANY-13, 200 agents for 10 minutes, isn't written |
 | Long sessions (CO-184) | INTEGRATION.md's LONG-1 to LONG-4: a slow view losing no text, each piece of text costing its own size, a thread read a page at a time from this device or EVS, and erased text leaving every copy |
 | Where TEE work runs (CO-113) | INTEGRATION.md's TEE-1 to TEE-14: one instance per run, the faster of two drawn, and at most about 2 in N runs on any instance; the holder in every label, and the custody evidence that names a custodian; runs with the `private` mark on custodians by default, and every enclave offer naming its holder and what it could read; Any verified seller at the cheapest equivalent seller, its prices checked against the seller's own; Cheapest by, never past its deadline; §5.3's CPU and GPU floors; the places sidecar never pays for; streams shaped in sidecar's enclaves; and no surface saying it doesn't matter who or where |
@@ -22053,13 +22054,15 @@ gone       a worktree that is no longer there stays registered for 30 days. An a
            forgotten at once, but for the last one of a store no mount serves, which waits the 30 days too
            (Q-JJ-10). The emptied store stays as a small bare directory
 checked    every pack is read back before a loose object or an older pack goes
-erase      an executed drop (DESIGN §11.11) or a redaction (§37) rewrites the packs that hold the content, once,
-           and takes the loose copies in the store and in every registered worktree. It is remembered with its
-           time, so an older copy a worktree brings back later is dropped, while the same content pushed anew is
+erase      a redaction (§37) that takes content out of a repo's history here rewrites the packs that hold it,
+           once, and takes the loose copies in the store and in every registered worktree. It is remembered with
+           its time, so an older copy a worktree brings back later goes too, while the same content pushed anew is
            kept. A container's store is not reached; it goes with its container
+drop       an executed DROP never touches the store. A drop is made only on a file-mode ref (DESIGN §11.7), which
+           the store does not hold, and matching git's objects by their bytes could erase live work
 ```
 
-**Not wired yet (2026-12-23).** Outside the tests nothing gives the evs client its drop applier, so on a real device an executed drop removes nothing yet, from this store, the mirror or the read cache; this is older than the store. A version known only from a mirror also carries no content hash, so an erase could not match it. Both are open (52.10).
+**Not wired yet (2026-12-23).** No redaction calls the erase: §37.9's places do not name a device's git stores yet, so only tests run it. And outside the tests nothing gives the evs client its drop applier, so on a real device an executed drop removes nothing yet from the mirror or the read cache, which is older than the store. The change that wires it, and that takes the store out of the applier's reach, is being built. Until it lands the applier's code still asks the store to erase by the dropped bytes (52.10).
 
 **What the store does not hold back.** A program with a shell on the device, as the same OS user, can open the store with stock git and read any object by its oid with no taint. Before the store it could read another worktree's `.git` the same way. The Harness's own agents have no shell and a container has its own store, so this is an attached agent's reach. A mount's git server answers any object of its bare repository by oid, which now takes in what `ur git` worktrees fetched. Appendix I lists both.
 
@@ -22149,39 +22152,39 @@ unknown    "a jj repository this version can't check", never silence: a jj forma
 
 **D-JJ-1 (decided by the owner for `ur git`).** One packed store per repo and device, borrowed by every worktree (52.2). *Why:* R-JJ-1, R-JJ-6; it saves the most, and helps git users too; CO-181, Q-JJ-1.
 
-**D-JJ-2 (proposed; built).** Provenance is judged per worktree, never by an object's presence in the store (52.2). *Why:* R-JJ-3; otherwise one run's fetch would launder content for another.
+**D-JJ-2 (taken under CO-185; built).** Provenance is judged per worktree, never by an object's presence in the store (52.2). *Why:* R-JJ-3; otherwise one run's fetch would launder content for another.
 
-**D-JJ-3 (proposed; built).** Stock jj is supported through `git-remote-ur`, with `ur jj setup` for identity and refs (52.3). *Why:* R-JJ-2, for little new code.
+**D-JJ-3 (taken under CO-185; built).** Stock jj is supported through `git-remote-ur`, with `ur jj setup` for identity and refs (52.3). *Why:* R-JJ-2, for little new code.
 
-**D-JJ-4 (proposed; kept to).** `ur jj` waits for the bench (52.4). *Why:* it saves no space, and its benefit to agents is unmeasured.
+**D-JJ-4 (taken under CO-185).** `ur jj` waits for the bench (52.4). *Why:* it saves no space, and its benefit to agents is unmeasured.
 
-**D-JJ-5 (proposed; built).** The scan reads jj's own state and never stays silent about a repository it can't read (52.5). *Why:* R-JJ-4.
+**D-JJ-5 (taken under CO-185; built).** The scan reads jj's own state and never stays silent about a repository it can't read (52.5). *Why:* R-JJ-4.
 
-**D-JJ-6 (proposed; built).** `ur git commit --amend` keeps a commit's extra headers, except signatures, as stock git does, and except a legacy `encoding` header, since the new message is UTF-8 (13.5). *Why:* R-JJ-5; dropping them gave an amended jj commit a new change id.
+**D-JJ-6 (taken under CO-185; built).** `ur git commit --amend` keeps a commit's extra headers, except signatures, as stock git does, and except a legacy `encoding` header, since the new message is UTF-8 (13.5). *Why:* R-JJ-5; dropping them gave an amended jj commit a new change id.
 
 ### 52.8 Questions
 
-The owner decided Q-JJ-1 and Q-JJ-2. The rest were built with the answer recommended here, and the owner has not confirmed them one by one (Appendix G.2).
+The owner decided Q-JJ-1 and Q-JJ-2. The rest are taken with the answer recommended here, under the owner's words of 2026-12-23 (CO-185), not answered one by one.
 
 **Q-JJ-1.** Is jj the way to save local storage? *Options:* (a) no: fix the store, which helps git and jj alike; (b) yes: move the Harness to jj. *Answer:* (a). *Decider:* owner, decided 2026-12-22 (CO-181).
 
 **Q-JJ-2.** When does the store land? *Options:* (a) third pass, first; (b) pulled into the second pass. *Answer:* (a). *Decider:* owner, decided 2026-12-22 (CO-183: "Save all changes for the third pass").
 
-**Q-JJ-3.** Is stock jj supported officially? *Options:* (a) yes, tested at each release; (b) it may work, untested. *Answer:* (a), as built. People will try it either way, and without 52.5 the scan would miss their work. *Decider:* owner, not yet confirmed.
+**Q-JJ-3.** Is stock jj supported officially? *Options:* (a) yes, tested at each release; (b) it may work, untested. *Answer:* (a), as built. People will try it either way, and without 52.5 the scan would miss their work. *Decider:* owner, taken under CO-185.
 
-**Q-JJ-4.** Is `ur jj` built? *Options:* (a) only if the bench shows a gain; (b) now; (c) never. *Answer:* (a). The bench has not run. *Decider:* owner, not yet confirmed.
+**Q-JJ-4.** Is `ur jj` built? *Options:* (a) only if the bench shows a gain; (b) now; (c) never. *Answer:* (a). The bench has not run. *Decider:* owner, taken under CO-185.
 
-**Q-JJ-5.** Does stock jj keep snapshotting untracked files? *Options:* (a) yes for people, whose choice of jj it is, while in an agents' enclave `ur jj setup` sets `snapshot.auto-track` to `none()`, so agents add files by name; (b) off everywhere; (c) on everywhere. *Answer:* (a), as built. In the test, `jj status` alone put a new untracked secret file in the store. *Decider:* owner, not yet confirmed.
+**Q-JJ-5.** Does stock jj keep snapshotting untracked files? *Options:* (a) yes for people, whose choice of jj it is, while in an agents' enclave `ur jj setup` sets `snapshot.auto-track` to `none()`, so agents add files by name; (b) off everywhere; (c) on everywhere. *Answer:* (a), as built. In the test, `jj status` alone put a new untracked secret file in the store. *Decider:* owner, taken under CO-185.
 
-**Q-JJ-6.** Do clones made by stock git or jj borrow the store too? *Options:* (a) yes, those `ur mount add` makes, under the same OS user; (b) no. *Answer:* (a) is recommended and (b) is what is built: `ur mount add --jj` makes a full copy, and nothing else in `ur mount add` clones. A plain `git clone ur://…` stays a full copy either way, since a remote helper can't change how git stores it. *Decider:* peer review.
+**Q-JJ-6.** Do clones made by stock git or jj borrow the store too? *Options:* (a) yes, those `ur mount add` makes, under the same OS user; (b) no. *Answer:* (a), not built yet: today `ur mount add --jj` makes a full copy, and nothing else in `ur mount add` clones. Before such a clone may borrow, an erase must leave alone what jj's operation log still names, and the store needs a call that registers a clone stock git made. A plain `git clone ur://…` stays a full copy either way, since a remote helper can't change how git stores it. *Decider:* peer review, taken under CO-185.
 
-**Q-JJ-7.** Does `ur git` gain `worktree add`, `list` and `remove`? *Options:* (a) yes; (b) no, since each clone shares the store anyway. *Answer:* (a), as built, in stock git's own layout, so each git reads the other's. Agents reach for `git worktree add` on their own (§36.4). A linked worktree shares its repository's untrusted mark. *Decider:* owner, not yet confirmed.
+**Q-JJ-7.** Does `ur git` gain `worktree add`, `list` and `remove`? *Options:* (a) yes; (b) no, since each clone shares the store anyway. *Answer:* (a), as built, in stock git's own layout, so each git reads the other's. Agents reach for `git worktree add` on their own (§36.4). A linked worktree shares its repository's untrusted mark. *Decider:* owner, taken under CO-185.
 
-**Q-JJ-8.** How much history does a phone keep? *Options:* (a) commits and trees, with file contents fetched when first read; (b) everything, as a desktop does. *Answer:* (a), as built, with (b) for a repo the person sets to Keep offline. For this repo, stock git's form of (a) is 95 MB with the files checked out, against 165 MB. *Decider:* owner, not yet confirmed.
+**Q-JJ-8.** How much history does a phone keep? *Options:* (a) commits and trees, with file contents fetched when first read; (b) everything, as a desktop does. *Answer:* (a), as built, with (b) for a repo the person sets to Keep offline. For this repo, stock git's form of (a) is 95 MB with the files checked out, against 165 MB. *Decider:* owner, taken under CO-185.
 
-**Q-JJ-9.** A desktop holds a mounted repo's history twice: the plain store, and evs's sealed mirror. Is one enough? *Options:* (a) keep both; (b) where this device is not the repo's only holder, drop from the mirror what the store already has, and fetch it again if needed. *Answer:* (a) for now, as built. Measure the mirror first, since its size is not known, then (b) if it is a large share. The mirror's statements and heads always stay, as they prove the history. *Decider:* owner, after the measurement.
+**Q-JJ-9.** A desktop holds a mounted repo's history twice: the plain store, and evs's sealed mirror. Is one enough? *Options:* (a) keep both; (b) where this device is not the repo's only holder, drop from the mirror what the store already has, and fetch it again if needed. *Answer:* measure the mirror first, since its size is not known, then (b) if it is a large share. Until then (a) is what is built. The mirror's statements and heads always stay, as they prove the history. *Decider:* owner, taken under CO-185.
 
-**Q-JJ-10.** When does a store leave the device? *Options:* (a) 30 days after its last worktree or mount goes, a setting (`GitSettings.StoreForgetAge`); (b) at once; (c) never. *Answer:* (a), as built. EVS still has the history, so the cost of a wrong guess is one download. *Decider:* owner, not yet confirmed.
+**Q-JJ-10.** When does a store leave the device? *Options:* (a) 30 days after its last worktree or mount goes, a setting (`GitSettings.StoreForgetAge`); (b) at once; (c) never. *Answer:* (a), as built. EVS still has the history, so the cost of a wrong guess is one download. *Decider:* owner, taken under CO-185.
 
 ### 52.9 Risks
 
@@ -22198,7 +22201,8 @@ The owner decided Q-JJ-1 and Q-JJ-2. The rest were built with the answer recomme
 
 Parts A and B were built on 2026-12-22 and 2026-12-23. These are not done:
 
-- An executed drop's applier in the running daemon, and a content hash for versions known only from a mirror (52.2). Until then an erase reaches the store only in the tests.
+- A redaction that reaches the store (52.2), which needs §37.9 to name a device's git stores among its places. Until then only tests erase from it.
+- An executed drop's applier in the running daemon, over the mirror, the read cache and the restore points of the same file, and never the store. A version known only from a mirror also carries no content hash to match a copy by.
 - `ur mount add --jj` clones that borrow the store (Q-JJ-6), the mirror's measurement (Q-JJ-9), and a store in the page Worker (GIT-M13-08).
 - The enclave image with jj in it: the pin is in the repository, and no image has been built with it. The release pipeline has to supply the archive.
 - The bench, and `ur jj` or not (52.4).
@@ -22374,35 +22378,35 @@ The model provider's own rate limits stay outside the device's control. 200 agen
 
 ### 53.9 Decisions
 
-**D-MANY-1 (proposed; built in part).** Durable local writes go through one log per network, with shared syncs and nothing less durable (53.2). *Why:* R-MANY-1, R-MANY-6.
+**D-MANY-1 (taken under CO-185; built in part).** Durable local writes go through one log per network, with shared syncs and nothing less durable (53.2). *Why:* R-MANY-1, R-MANY-6.
 
-**D-MANY-2 (proposed; built).** Identical reads in flight are done once, and each run applies its own checks (53.4). *Why:* R-MANY-2, R-MANY-3.
+**D-MANY-2 (taken under CO-185; built).** Identical reads in flight are done once, and each run applies its own checks (53.4). *Why:* R-MANY-2, R-MANY-3.
 
-**D-MANY-3 (proposed; built).** Device limits wait before they refuse, and a refusal uses no allowance (53.6). *Why:* R-MANY-4.
+**D-MANY-3 (taken under CO-185; built).** Device limits wait before they refuse, and a refusal uses no allowance (53.6). *Why:* R-MANY-4.
 
-**D-MANY-4 (proposed; built).** The workspace keeps a running byte count (53.5). *Why:* R-MANY-5.
+**D-MANY-4 (taken under CO-185; built).** The workspace keeps a running byte count (53.5). *Why:* R-MANY-5.
 
-**D-MANY-5 (proposed; built).** `ur git` stops its history walks early, keeps a commit-graph, and trusts file times in a checkout (53.5). *Why:* R-MANY-5.
+**D-MANY-5 (taken under CO-185; built).** `ur git` stops its history walks early, keeps a commit-graph, and trusts file times in a checkout (53.5). *Why:* R-MANY-5.
 
-**D-MANY-6 (proposed; built).** Each run has its own recorder queue, and a closed run's memory is freed (53.3). *Why:* R-MANY-1.
+**D-MANY-6 (taken under CO-185; built, not yet joined).** Each run has its own recorder queue, and a closed run's memory is freed (53.3). *Why:* R-MANY-1.
 
 **D-MANY-7 (decided by the owner).** One desktop is built and tested for 200 agents at work, and one run may use them all (53.7). *Why:* Q-MANY-7, Q-MANY-8; CO-183.
 
 ### 53.10 Questions
 
-The owner decided Q-MANY-1, Q-MANY-7 and Q-MANY-8. The rest were built with the answer recommended here, and the owner has not confirmed them one by one (Appendix G.2).
+The owner decided Q-MANY-1, Q-MANY-7 and Q-MANY-8. The rest are taken with the answer recommended here, under CO-185, not answered one by one.
 
 **Q-MANY-1.** Do the small fixes wait for the third pass? *Options:* (a) all wait; (b) the token check alone goes in now; (c) all six go in now. *Answer:* (a). They went first in it: the running byte count, the checkout's index time, the token check, the robots.txt failure, counting only after every limit passes, and freeing closed runs. *Decider:* owner, decided 2026-12-22 (CO-183).
 
-**Q-MANY-2.** May fetches share a window? *Options:* (a) never; (b) within one run; (c) across runs. *Answer:* (b), as built. The sites one run reads can then be linked by its exit, which its own requests often reveal anyway. (c) would link separate runs. *Decider:* owner, not yet confirmed.
+**Q-MANY-2.** May fetches share a window? *Options:* (a) never; (b) within one run; (c) across runs. *Answer:* (b), as built. The sites one run reads can then be linked by its exit, which its own requests often reveal anyway. (c) would link separate runs. *Decider:* owner, taken under CO-185.
 
-**Q-MANY-3.** May runs share fetched pages? *Options:* (a) no; (b) yes. *Answer:* (a), as built and as §22.4 says. Only a site's robots.txt is shared. *Decider:* owner, not yet confirmed.
+**Q-MANY-3.** May runs share fetched pages? *Options:* (a) no; (b) yes. *Answer:* (a), as built and as §22.4 says. Only a site's robots.txt is shared. *Decider:* owner, taken under CO-185.
 
-**Q-MANY-4.** May two identical searches in flight be paid for once? *Options:* (a) no; (b) yes. *Answer:* (a), as built. R-SRCH-8 bars answering a later query, and joining them would test that line to save about $0.012. *Decider:* owner, not yet confirmed.
+**Q-MANY-4.** May two identical searches in flight be paid for once? *Options:* (a) no; (b) yes. *Answer:* (a), as built. R-SRCH-8 bars answering a later query, and joining them would test that line to save about $0.012. *Decider:* owner, taken under CO-185.
 
-**Q-MANY-5.** When does a hook answer? *Options:* (a) after its entry is synced; (b) once its taint and path holds are synced, the entry following. *Answer:* (b), as written and not yet joined, but (a) where the Team requires the record and in the other cases 53.2 lists. A daemon that dies between the answer and the entry loses that entry, and the run's next start counts the time it was down. *Decider:* owner, not yet confirmed; `Ingest.HookAnswersFirst` false is (a) everywhere.
+**Q-MANY-5.** When does a hook answer? *Options:* (a) after its entry is synced; (b) once its taint and path holds are synced, the entry following. *Answer:* (b), as written and not yet joined, but (a) where the Team requires the record and in the other cases 53.2 lists. A daemon that dies between the answer and the entry loses that entry, and the run's next start counts the time it was down. *Decider:* owner, taken under CO-185; `Ingest.HookAnswersFirst` false is (a) everywhere.
 
-**Q-MANY-6.** How long may a call wait at a device limit? *Options:* (a) half its own timeout; (b) not at all; (c) its whole timeout. *Answer:* (a), as built, so 10 s for a fetch. That is long enough to absorb a burst and still leaves time to do the work. *Decider:* owner, not yet confirmed.
+**Q-MANY-6.** How long may a call wait at a device limit? *Options:* (a) half its own timeout; (b) not at all; (c) its whole timeout. *Answer:* (a), as built, so 10 s for a fetch. That is long enough to absorb a burst and still leaves time to do the work. *Decider:* owner, taken under CO-185.
 
 **Q-MANY-7.** How many agents must one desktop carry? *Options:* 30 (recommended), 50 or 16. *Answer:* **"200"**. It is the test target, not a cap: CPU, memory and storage still decide how many start (§35.15). Phones keep today's numbers. *Decider:* owner, decided 2026-12-22 (CO-183).
 
@@ -22462,7 +22466,7 @@ INTEGRATION.md's [MANY tests](INTEGRATION.md#many-2) hold what is built.
 
 ## Appendix A. Decision register
 
-Every D- item, 706 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner decided (CO-181, CO-183), D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), D-TIER-37, decided under standing acceptance (QD-2078), and D-TIER-1 to D-TIER-36, D-TIER-38 and D-TIER-39, which the owner decided (CO-118 to CO-131, CO-138 to CO-140, UI-71 to UI-73, UI-77); each stands as the design unless the owner overrides it.
+Every D- item, 706 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner decided (CO-181, CO-183), D-JJ-2 to D-JJ-6 and D-MANY-1 to D-MANY-6, taken as recommended under CO-185, D-IMP-4, which the owner deferred (CO-99, item 1), D-FL-1 to D-FL-7, which the owner decided (CO-115), D-TIER-37, decided under standing acceptance (QD-2078), and D-TIER-1 to D-TIER-36, D-TIER-38 and D-TIER-39, which the owner decided (CO-118 to CO-131, CO-138 to CO-140, UI-71 to UI-73, UI-77); each stands as the design unless the owner overrides it.
 
 | Id | § | Decision |
 |---|---|---|
@@ -23160,17 +23164,17 @@ Every D- item, 706 in all, all proposed but D-JJ-1 and D-MANY-7, which the owner
 | D-CACHE-31 | §50 | The gateway passes Claude Code's `defer_loading` through to a Messages upstream; a tool loads by deferral or Messages' inline tools where offered, and on automatic caches with neither, the profile's full list from the first call where it fits, or the weak harness's `ur` tool (50.4, 50.10). *(decided; CO-137)* |
 | D-CACHE-32 | §50 | The salt stays first in every remote request; the bench measures what a shared public head before the salt would save, for a later owner decision (50.10). *(decided; CO-137)* |
 | D-JJ-1 | §52 | One packed store per repo and device, borrowed by every `ur git` worktree (52.2). *(decided; CO-181)* |
-| D-JJ-2 | §52 | Provenance is judged per worktree, never by an object's presence in the store (52.2). *(built)* |
-| D-JJ-3 | §52 | Stock jj is supported through `git-remote-ur`, with `ur jj setup` for identity and refs (52.3). *(built)* |
-| D-JJ-4 | §52 | `ur jj` waits for the bench (52.4). |
-| D-JJ-5 | §52 | The unmerged-work scan reads jj's own state and never stays silent about a repository it can't read (52.5). *(built)* |
-| D-JJ-6 | §52 | `ur git commit --amend` keeps a commit's extra headers, except signatures and a legacy encoding (52.7, 13.5). *(built)* |
-| D-MANY-1 | §53 | Durable local writes go through one log per network, with shared syncs and nothing less durable (53.2). *(built in part)* |
-| D-MANY-2 | §53 | Identical reads in flight are done once, and each run applies its own checks (53.4). *(built)* |
-| D-MANY-3 | §53 | Device limits wait before they refuse, and a refusal uses no allowance (53.6). *(built)* |
-| D-MANY-4 | §53 | The workspace keeps a running byte count (53.5). *(built)* |
-| D-MANY-5 | §53 | `ur git` stops its history walks early, keeps a commit-graph, and trusts file times in a checkout (53.5). *(built)* |
-| D-MANY-6 | §53 | Each run has its own recorder queue, and a closed run's memory is freed (53.3). *(built)* |
+| D-JJ-2 | §52 | Provenance is judged per worktree, never by an object's presence in the store (52.2). *(built; CO-185)* |
+| D-JJ-3 | §52 | Stock jj is supported through `git-remote-ur`, with `ur jj setup` for identity and refs (52.3). *(built; CO-185)* |
+| D-JJ-4 | §52 | `ur jj` waits for the bench (52.4). *(CO-185)* |
+| D-JJ-5 | §52 | The unmerged-work scan reads jj's own state and never stays silent about a repository it can't read (52.5). *(built; CO-185)* |
+| D-JJ-6 | §52 | `ur git commit --amend` keeps a commit's extra headers, except signatures and a legacy encoding (52.7, 13.5). *(built; CO-185)* |
+| D-MANY-1 | §53 | Durable local writes go through one log per network, with shared syncs and nothing less durable (53.2). *(built in part; CO-185)* |
+| D-MANY-2 | §53 | Identical reads in flight are done once, and each run applies its own checks (53.4). *(built; CO-185)* |
+| D-MANY-3 | §53 | Device limits wait before they refuse, and a refusal uses no allowance (53.6). *(built; CO-185)* |
+| D-MANY-4 | §53 | The workspace keeps a running byte count (53.5). *(built; CO-185)* |
+| D-MANY-5 | §53 | `ur git` stops its history walks early, keeps a commit-graph, and trusts file times in a checkout (53.5). *(built; CO-185)* |
+| D-MANY-6 | §53 | Each run has its own recorder queue, and a closed run's memory is freed (53.3). *(built, not yet joined; CO-185)* |
 | D-MANY-7 | §53 | One desktop is built and tested for 200 agents at work, and one run may use them all (53.7). *(decided; CO-183)* |
 
 ## Appendix B. Question register
@@ -23826,20 +23830,20 @@ Every Q- item, 663 in all, each answered (CO-14). An answer stands as the design
 | Q-CACHE-18 | §50 | Does D-TEE-8's per-run instance pin wait for the second pass? | (a), decided by the owner (CO-137, "Pin before the merge (Recommended)"): on Chutes, pinning lifted a prefix's hit rate from 43% to 100% and cut its input price 6.1 times, and a prefix outlives 10 idle minutes. | owner, decided (CO-137) |
 | Q-JJ-1 | §52 | Is jj the way to save local storage? | (a), decided by the owner (CO-181): no; fix the store, which helps git and jj alike. | owner, decided (CO-181) |
 | Q-JJ-2 | §52 | When does the store land? | (a), decided by the owner (CO-183): the third pass, first. | owner, decided (CO-183) |
-| Q-JJ-3 | §52 | Is stock jj supported officially? | (a), built: yes, the current release and the two before it, tested at each release. | owner, not yet confirmed |
-| Q-JJ-4 | §52 | Is `ur jj` built? | (a): only if the bench, which has not run, shows a gain. | owner, not yet confirmed |
-| Q-JJ-5 | §52 | Does stock jj keep snapshotting untracked files? | (a), built: yes for people; in an agents' enclave `ur jj setup` turns it off, so agents add files by name. | owner, not yet confirmed |
-| Q-JJ-6 | §52 | Do clones made by stock git or jj borrow the store too? | (a) is recommended, for those `ur mount add` makes; (b) is what is built, each a full copy. | peer review |
-| Q-JJ-7 | §52 | Does `ur git` gain `worktree add`, `list` and `remove`? | (a), built: yes, in stock git's layout. | owner, not yet confirmed |
-| Q-JJ-8 | §52 | How much history does a phone keep? | (a), built: commits and trees, file contents when first read; everything for a repo set to Keep offline. | owner, not yet confirmed |
-| Q-JJ-9 | §52 | A desktop holds a mounted repo's history twice; is one enough? | (a) for now: keep both. Measure evs's mirror first, then drop from it what the store has if it is a large share. | owner, after the measurement |
-| Q-JJ-10 | §52 | When does a store leave the device? | (a), built: 30 days after its last worktree or mount goes, a setting. | owner, not yet confirmed |
+| Q-JJ-3 | §52 | Is stock jj supported officially? | (a), built: yes, the current release and the two before it, tested at each release. | owner, taken under CO-185 |
+| Q-JJ-4 | §52 | Is `ur jj` built? | (a): only if the bench, which has not run, shows a gain. | owner, taken under CO-185 |
+| Q-JJ-5 | §52 | Does stock jj keep snapshotting untracked files? | (a), built: yes for people; in an agents' enclave `ur jj setup` turns it off, so agents add files by name. | owner, taken under CO-185 |
+| Q-JJ-6 | §52 | Do clones made by stock git or jj borrow the store too? | (a): yes, those `ur mount add` makes. Not built yet: each is a full copy. | peer review, taken under CO-185 |
+| Q-JJ-7 | §52 | Does `ur git` gain `worktree add`, `list` and `remove`? | (a), built: yes, in stock git's layout. | owner, taken under CO-185 |
+| Q-JJ-8 | §52 | How much history does a phone keep? | (a), built: commits and trees, file contents when first read; everything for a repo set to Keep offline. | owner, taken under CO-185 |
+| Q-JJ-9 | §52 | A desktop holds a mounted repo's history twice; is one enough? | Measure evs's mirror first, then (b), drop from it what the store has, if it is a large share. Until then both are kept. | owner, taken under CO-185 |
+| Q-JJ-10 | §52 | When does a store leave the device? | (a), built: 30 days after its last worktree or mount goes, a setting. | owner, taken under CO-185 |
 | Q-MANY-1 | §53 | Do the small fixes wait for the third pass? | (a), decided by the owner (CO-183): all wait, and go first in it. | owner, decided (CO-183) |
-| Q-MANY-2 | §53 | May fetches share a window? | (b), built: within one run, never across runs. | owner, not yet confirmed |
-| Q-MANY-3 | §53 | May runs share fetched pages? | (a), built: no; only a site's robots.txt. | owner, not yet confirmed |
-| Q-MANY-4 | §53 | May two identical searches in flight be paid for once? | (a), built: no. | owner, not yet confirmed |
-| Q-MANY-5 | §53 | When does a hook answer? | (b): once its taint and path holds are synced, the entry following, but after the entry where the Team requires the record and in the other cases 53.2 lists. Written, not yet in the joined build. | owner, not yet confirmed |
-| Q-MANY-6 | §53 | How long may a call wait at a device limit? | (a), built: half its own timeout. | owner, not yet confirmed |
+| Q-MANY-2 | §53 | May fetches share a window? | (b), built: within one run, never across runs. | owner, taken under CO-185 |
+| Q-MANY-3 | §53 | May runs share fetched pages? | (a), built: no; only a site's robots.txt. | owner, taken under CO-185 |
+| Q-MANY-4 | §53 | May two identical searches in flight be paid for once? | (a), built: no. | owner, taken under CO-185 |
+| Q-MANY-5 | §53 | When does a hook answer? | (b): once its taint and path holds are synced, the entry following, but after the entry where the Team requires the record and in the other cases 53.2 lists. Written, not yet in the joined build. | owner, taken under CO-185 |
+| Q-MANY-6 | §53 | How long may a call wait at a device limit? | (a), built: half its own timeout. | owner, taken under CO-185 |
 | Q-MANY-7 | §53 | How many agents must one desktop carry? | decided by the owner (CO-183): "200". | owner, decided (CO-183) |
 | Q-MANY-8 | §53 | May one run use all 200? | (a), decided by the owner (CO-183): yes, on a desktop, and a run's shared allowances grow with its agents. | owner, decided (CO-183) |
 
@@ -24818,10 +24822,11 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 | CO-139 | the owner's answers on the retention reserve: each question decided, all nine as recommended; e.g. Sam on Pro keeps 20 GB hosted on credits and sees its 0.99 credits reserved, as a compute plan's would be | §48.11 → §48.21, §48.22 → T7, ST3; TIER-23 to TIER-29 | supported |
 | CO-140 | credits last a year from the last credit added; e.g. Sam buys 20 credits, gets mail at 30 and 7 days before their year is up, adds $5, and the year starts again; a year with nothing added, his free balance lapses, his enclave's reserved month and his storage reserve kept | §48.7 → `compute_account.credit_expire_time` (§9.4) → T7, T65; TIER-30 | supported |
 | CO-180 | jj evaluated, and stock jj supported beside git; e.g. Dana runs `ur jj setup` in her jj clone of `ur://acme/app`, pushes with `jj git push -c @`, amends and pushes again, and her unnamed change shows as open work | §52.3 → DESIGN §11.11's `git-remote-ur` → §52.5's scan → §36.13's Drop and Restore; JJ-5 to JJ-8 | supported on a desktop; `ur jj` itself waits for a bench (§52.4) |
-| CO-181 | `ur git` keeps a repo's history once; e.g. five agents clone one repo and the device holds its history packed once, each agent adding its own files | §13.4 → §52.2's store and its admission → §34.8's child worktrees; JJ-1 to JJ-4, JJ-9 to JJ-12 | supported; an executed drop reaches no real device's copies until its applier is wired (§52.2) |
+| CO-181 | `ur git` keeps a repo's history once; e.g. five agents clone one repo and the device holds its history packed once, each agent adding its own files | §13.4 → §52.2's store and its admission → §34.8's child worktrees; JJ-1 to JJ-4, JJ-9 to JJ-12 | supported; no redaction reaches the store yet (§52.2) |
 | CO-182 | the tools do shared work once and wait instead of failing; e.g. ten agents read one file and it is downloaded once, and a burst of thirty fetches all succeed | §53.2 to §53.6; MANY-2, MANY-4 to MANY-11 | supported in part: the log for tool calls, and 53.3's queues, are not yet joined (§53.12) |
 | CO-183 | 200 agents at work on one desktop, all in one run if the person's work asks for it | §53.7 → §34.8's backstop → §35.15's admission; MANY-14 | supported in part: the counts are built and no 200-agent test exists (§53.12) |
 | CO-184 | a long thread stays quick, its older text read from the session in EVS and not held in memory; e.g. Dana opens a week-old run on her phone, sees its newest end at once, and scrolls back a page at a time | §7.6's delivery → §24.5's copy → §24.6's pages → the app's thread; LONG-1 to LONG-4 | supported |
+| CO-185 | process: the recommended answers stand until the owner says otherwise; e.g. the owner later wants searches shared, and Q-MANY-4 changes alone | each answer marked "taken under CO-185" (§52.8, §53.10; Appendix B), each a setting or a small change to undo; JJ-5, JJ-6, MANY-7 | supported |
 | CO-143 | Own cloud and Cathedral as offered, with command access disclosed | §11.3, §11.10, §30.12, DESIGN-UI B10, DEC-9 | supported |
 | CO-144 | First-release choices for compute, mail and support | One sign-in mail choice, per-run cache salts and on-demand approvals → signed-host support with a durable outbox and human triage → independent provider gates and operator top-ups (§§4.7, 6.6, 10, 16.6, 24, 27–29) | SCOPE-1 through SCOPE-15. §19.2 retains the service and provider gates |
 | CO-145 | Version 1 scope at 2 December 2026 | Preserve membership and defer the twelve named tracks under §19 and Appendix H. Apply later specific decisions. | NOTICE-1, QD-1697 |
@@ -24829,7 +24834,7 @@ CO-39 asks that the design fully support the use cases. Each owner statement's u
 
 ## Appendix G. The owner's open decisions, by what they block
 
-Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 13 are open and 95 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 181 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85, CO-90, CO-94, CO-96, CO-98, CO-99, CO-101, CO-103, CO-106, CO-107, CO-109, CO-115, CO-116, CO-117, CO-181 and CO-183 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-BAL-16, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10, Q-THR-1, Q-THR-2, Q-THR-3, Q-THR-4, Q-THR-7, Q-THR-8, Q-THR-12, Q-CTXH-10, Q-SCRUB-1, Q-SCRUB-2, Q-SCRUB-3, Q-SCRUB-4, Q-SCRUB-11, Q-SCRUB-17, Q-HUMAN-1, Q-HUMAN-2, Q-INST-1, Q-INST-2, Q-INST-3, Q-FILE-1, Q-OPEN-1, Q-CPHASE-2, Q-TEEP-1, Q-TEEP-2, Q-TEEP-3, Q-TEEP-4, Q-TEEP-9, Q-TEEP-10, Q-TEEP-11, Q-TEEP-13, Q-PICK-1, Q-PICK-2, Q-PICK-3, Q-PICK-4, Q-PICK-5, Q-PICK-6, Q-TMPL-1, Q-TMPL-2, Q-TMPL-3, Q-TMPL-4, Q-TMPL-5, Q-HSTR-1, Q-HSTR-2, Q-HSTR-3, Q-HSTR-4, Q-HSTR-5, Q-IMP-1, Q-IMP-2, Q-IMP-3, Q-IMP-4, Q-IMP-5, Q-IMP-6, Q-IMP-8, Q-IMP-25, Q-IMP-26, Q-IMP-28, Q-OVR-1, Q-UPD-1, Q-GPLAN-1, Q-FL-1, Q-FL-2, Q-FL-3, Q-FL-4, Q-FL-5, Q-INFER-6, Q-TEE-1, Q-TEE-2, Q-TEE-4 to Q-TEE-9, Q-TEE-11 to Q-TEE-13, Q-TEE-15, Q-TEE-16, Q-HARN-1, Q-HARN-4, Q-HIMP-1 to Q-HIMP-8, Q-HIMP-19, Q-HIMP-20, Q-JJ-1, Q-JJ-2, Q-MANY-1, Q-MANY-7, Q-MANY-8). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
+Every question in Appendix B carries an answer, which stands as the design unless its decider overrides it (CO-14), and every decision in Appendix A stands unless the owner says otherwise. Of the questions whose decider is the owner, 1 is open and 95 more are confirmed in the question ledger, each as recommended (QD-1258 to QD-1365); the owner has already settled 181 others, in CO-31, CO-35, CO-40 to CO-43, CO-46, CO-48, CO-49, CO-51, CO-52, [owner decision 819](DESIGN.md#od-819), CO-71, CO-73, CO-74, CO-75, CO-79, CO-80, CO-82 to CO-85, CO-90, CO-94, CO-96, CO-98, CO-99, CO-101, CO-103, CO-106, CO-107, CO-109, CO-115, CO-116, CO-117, CO-181 and CO-183 (Q-CCTX-1, Q-CCTX-2, Q-CTRUST-3, Q-PROV-1, Q-PROV-2, Q-PROV-3, Q-PROV-5, Q-PROV-7, Q-PROV-10, Q-ATTEST-4, Q-ATTEST-5, Q-INFER-9, Q-INFER-10, Q-INFER-11, Q-INFER-13, Q-HARN-12, Q-HARN-14, Q-HARN-15, Q-HARN-16, Q-HARN-17, Q-HARN-18, Q-HARN-19, Q-HARN-20, Q-HARN-21, Q-BAL-1, Q-BAL-2, Q-BAL-3, Q-BAL-4, Q-BAL-5, Q-BAL-6, Q-BAL-13, Q-BAL-14, Q-BAL-15, Q-BAL-16, Q-GAMMA-1, Q-GAMMA-2, Q-GAMMA-3, Q-GAMMA-4, Q-ENC-4, Q-ENC-9, Q-ENC-10, Q-ENC-11, Q-CACL-2, Q-CACL-4, Q-CPHASE-1, Q-CPHASE-4, Q-CPHASE-5, Q-CPHASE-6, Q-SKILL-6, Q-SKILL-7, Q-SKILL-10, Q-SRCH-1, Q-SRCH-5, Q-SRCH-13, Q-SRCH-14, Q-SRCH-15, Q-FETCH-1, Q-MAILCAL-5, Q-MAILCAL-9, Q-MAILCAL-13, Q-CTXH-7, Q-CTXH-13, Q-CONN-2, Q-CONN-3, Q-CONN-5, Q-CONN-7, Q-LSTN-11, Q-SUP-1, Q-SUP-2, Q-SUP-3, Q-SUP-5, Q-SUP-6, Q-SUP-7, Q-SUP-8, Q-SUP-10, Q-PROG-1, Q-PROG-2, Q-PROG-3, Q-PROG-4, Q-PROG-5, Q-DUE-1, Q-DUE-3, Q-DUE-5, Q-DUE-7, Q-DUE-8, Q-DUE-10, Q-THR-1, Q-THR-2, Q-THR-3, Q-THR-4, Q-THR-7, Q-THR-8, Q-THR-12, Q-CTXH-10, Q-SCRUB-1, Q-SCRUB-2, Q-SCRUB-3, Q-SCRUB-4, Q-SCRUB-11, Q-SCRUB-17, Q-HUMAN-1, Q-HUMAN-2, Q-INST-1, Q-INST-2, Q-INST-3, Q-FILE-1, Q-OPEN-1, Q-CPHASE-2, Q-TEEP-1, Q-TEEP-2, Q-TEEP-3, Q-TEEP-4, Q-TEEP-9, Q-TEEP-10, Q-TEEP-11, Q-TEEP-13, Q-PICK-1, Q-PICK-2, Q-PICK-3, Q-PICK-4, Q-PICK-5, Q-PICK-6, Q-TMPL-1, Q-TMPL-2, Q-TMPL-3, Q-TMPL-4, Q-TMPL-5, Q-HSTR-1, Q-HSTR-2, Q-HSTR-3, Q-HSTR-4, Q-HSTR-5, Q-IMP-1, Q-IMP-2, Q-IMP-3, Q-IMP-4, Q-IMP-5, Q-IMP-6, Q-IMP-8, Q-IMP-25, Q-IMP-26, Q-IMP-28, Q-OVR-1, Q-UPD-1, Q-GPLAN-1, Q-FL-1, Q-FL-2, Q-FL-3, Q-FL-4, Q-FL-5, Q-INFER-6, Q-TEE-1, Q-TEE-2, Q-TEE-4 to Q-TEE-9, Q-TEE-11 to Q-TEE-13, Q-TEE-15, Q-TEE-16, Q-HARN-1, Q-HARN-4, Q-HIMP-1 to Q-HIMP-8, Q-HIMP-19, Q-HIMP-20, Q-JJ-1, Q-JJ-2, Q-MANY-1, Q-MANY-7, Q-MANY-8), and 12 more are taken as recommended under CO-185, not answered one by one (Q-JJ-3 to Q-JJ-5, Q-JJ-7 to Q-JJ-10 and Q-MANY-2 to Q-MANY-6). G.1 puts first the decisions that cost money, bind URnetwork to another company or are hard to undo, each with its options, the answer recommended and its price; G.2 indexes every open owner question by the first milestone or gate it blocks. Everything else stands unless the owner says otherwise.
 
 By CO-44 the owner let the recommended answers of the questions in G.2 stand, each to be changed only where the owner flags it; G.1's were all answered one by one (CO-42): each as recommended, but Q-CPHASE-4 (none of §19.7's deferrals taken) and Q-CONN-5 with Q-MAILCAL-9 (connections and mail shared with enclaves), which CO-43 then widened to an enclave's full access as its sponsor's device. §28's were answered one by one (CO-46): each as recommended, but Q-SUP-3 (the support conversation fully read by the platform, nothing in it sealed) and Q-SUP-10 (a hosted triage model, its provider named as a subprocessor). CO-47's were answered one by one (CO-48): Q-INFER-9 and Q-INFER-10 as recommended, but Q-INFER-13 (the browser's own local models, and the member's own devices remote harnesses that every app lists through the sdk) and Q-HARN-12 (ur.io fully like the apps, its page Worker a full member device and its chats in EVS); and CO-49 decided Q-INFER-11 (model files from the api, in chunks checked one by one). Then each question G.2 listed was answered in the question ledger as recommended, under the owner's standing acceptance of recommended options (QD-1258 to QD-1365, 2026-11-24; DESIGN-COMPUTE-AMENDMENTS.md kept them until the fold of 2026-12-15, QD-1834), and each is marked confirmed where it is asked: all but Q-BAL-16, which the owner decided otherwise (QD-1678, 2026-12-02; CO-103 in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) entry 16), and Q-LSTN-12, which §26 added later.
 
@@ -24866,14 +24871,11 @@ Q-BAL-16, which the second review added after CO-42 and CO-44 (R2-10), was the l
 
 ### G.2 Every open owner question, by what it blocks
 
-In §19.3's build order; a question blocks the first milestone whose scope it shapes. Since the fold of 2026-12-15 (QD-1834) the list holds only the questions still open: the owner confirmed the recommended answers of the 100 others it listed, which CO-44 let stand, each in the question ledger (QD-1258 to QD-1365, but QD-1260), and each is marked confirmed where it is asked and in Appendix B. The third pass added 12 on 2026-12-23.
+In §19.3's build order; a question blocks the first milestone whose scope it shapes. Since the fold of 2026-12-15 (QD-1834) the list holds only the questions still open: the owner confirmed the recommended answers of the 100 others it listed, which CO-44 let stand, each in the question ledger (QD-1258 to QD-1365, but QD-1260), and each is marked confirmed where it is asked and in Appendix B. The third pass's 12 open ones never joined the list: the owner accepted "the default/recommended answer to all questions" on 2026-12-23 (CO-185), which covers Q-LSTN-12's recommended answer too until the owner says otherwise.
 
 | Blocks | Open owner questions |
 |---|---|
 | M13a's entry, and the listeners track | Q-LSTN-12 |
-| Nothing: built in the third pass with the recommended answer, each a setting or a small change to undo | Q-MANY-5, when a hook answers (its code not yet joined); Q-MANY-2, one run's fetches sharing a window; Q-JJ-3, stock jj supported officially; Q-JJ-5, jj's automatic snapshots; Q-JJ-7, `ur git worktree`; Q-JJ-8, how much history a phone keeps; Q-JJ-10, when a store leaves the device; Q-MANY-3, no pages shared across runs; Q-MANY-4, no searches shared; Q-MANY-6, how long a call waits |
-| `ur jj`, which waits for its bench | Q-JJ-4 |
-| Room on a desktop that mounts large repos, once evs's mirror is measured | Q-JJ-9 |
 
 ## Appendix H. Where this document changes the owner's earlier positions
 
@@ -25111,8 +25113,8 @@ The design accepts the residuals below. Each is stated where it arises; approvin
 | A network adds bytes within an hour past what its balance can reserve | a network that uploads fast and stops paying | an upload within the hour before the recompute | at most one hour's uploads kept unreserved for up to 30 days; the transfer balance counts each upload | §48.11 | CO-138; the design (Q-TIER-29) |
 | A program with a shell on the device, as the person's own user, reads any object of a repo's shared store with stock git, and no run is tainted | an attached agent, or anything the person runs | nothing: one `git cat-file` | content other agents on the device fetched from that repo, untainted; before the store it had to find another agent's worktree | §52.2 | the design; another OS user or a container holds it |
 | A mount's git server answers any object of its bare repository by its id | whoever may already fetch from that mount | knowing the id | what `ur git` worktrees of that repo fetched, beside what the mount's branches reach | §52.2 | the design |
-| One run's fetches share a window, so the sites it reads can link them by its exit | those sites, together | nothing | that one device read them all within one run, which its own requests often show | §53.6 | the design (Q-MANY-2, not yet confirmed) |
-| A daemon that dies just after a hook's answer loses that event's entry | no one: an error, not an attack | nothing | one event missing from the record, the time down counted at the run's next start | §53.2 | the design (Q-MANY-5, not yet confirmed) |
+| One run's fetches share a window, so the sites it reads can link them by its exit | those sites, together | nothing | that one device read them all within one run, which its own requests often show | §53.6 | the design (Q-MANY-2, CO-185) |
+| A daemon that dies just after a hook's answer loses that event's entry | no one: an error, not an attack | nothing | one event missing from the record, the time down counted at the run's next start | §53.2 | the design (Q-MANY-5, CO-185) |
 
 *Answers folded elsewhere that also amend this section:* QD-1411 (§6.5), QD-1412 (Appendix D).
 
