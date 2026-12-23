@@ -220,6 +220,28 @@ func TestFakeBrokerFaultsActAsNamed(t *testing.T) {
 	}
 }
 
+// The operations come back in the order they were bound, so the last of them is the last call's. One bound again keeps
+// its place.
+func TestFakeTeeAuthorityBoundOrder(t *testing.T) {
+	world := newTestTeeProviderWorld(t, nil)
+	authority, err := NewFakeTeeAuthority(&FakeTeeAuthorityArgs{Service: world.chutes, AccountId: "test-account", UnitId: "test-unit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookups := []computeservice.ComputeTeeLookup{}
+	for range 16 {
+		lookups = append(lookups, computeservice.ComputeTeeLookup{OpKey: sidecar.NewId()})
+	}
+	for _, lookup := range append(slices.Clone(lookups), lookups[0]) {
+		if _, err := authority.Bind(t.Context(), lookup); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if bound := authority.Bound(); !slices.Equal(bound, lookups) {
+		t.Errorf("bound %+v, want %+v", bound, lookups)
+	}
+}
+
 // The gate's authority refuses until its checks pass and holds the signed line to the served routes; it bills an
 // operation by the nonce it bound, vouches a refused call unserved, and leaves an unknown one open.
 func TestFakeTeeAuthorityBillsBoundOperations(t *testing.T) {
