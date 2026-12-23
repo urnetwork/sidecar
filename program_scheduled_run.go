@@ -202,17 +202,17 @@ func (self *programScheduleView) appendVersion(ctx context.Context, body *protoc
 // A changed view refuses both a person's edit and an outcome. Only the
 // latter can request the separate verified incarnation route.
 func (self *programScheduleView) appendChecked(ctx context.Context, body *protocol.ProgramScheduleBody, runner bool) (Id, error) {
-	complete, current := false, false
+	current := false
 	if err := self.record.Reader().viewSynced(ctx, self.vaultId, nil, func(log *recordReadLog) {
-		complete = log != nil && log.complete
-		current = complete && log.searchRevision == self.catalog.revision
+		current = log != nil && log.complete && log.searchRevision == self.catalog.revision
 	}); err != nil {
 		return Id{}, err
 	}
 	switch {
-	case !complete:
+	case !self.catalog.complete:
 		return Id{}, ErrProgramStandingHistoryUnproved
 	case !current:
+		// after a whole read, a log with entries unread is one that another sync, cut off, has begun to read
 		return Id{}, errProgramScheduleMoved
 	}
 	if err := self.store.checkReadVault(ctx, self.vaultId); err != nil {

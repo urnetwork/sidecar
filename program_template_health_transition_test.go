@@ -155,7 +155,7 @@ func TestProgramTemplateVaultTampering(t *testing.T) {
 	}
 	prior, next := testTemplateHealthEntries(t)
 	history := programHistory{entries: map[Id]*programHistoryEntry{prior.ref.EntryId: prior, next.ref.EntryId: next}}
-	history.verifyHealth(&recordReadLog{complete: true}, RecordAuthUnavailable{}, settings)
+	history.verifyHealth(&recordReadLog{complete: true}, nil, RecordAuthUnavailable{}, settings)
 	if !history.unavailable[prior.version.Program.Id] || history.currentHealthVersion(next) || history.currentHealthVersion(prior) {
 		t.Fatal("missing historical authority allowed a fallback or another edit")
 	}
