@@ -16854,6 +16854,9 @@ evs       a find first reads the head of each ref it covers, as `rg` does (§32.
           since the names partition's coverage from the pushes since then, their names from the changed
           directories' name tables, so a file another device pushed a moment ago is found and a removed one is
           gone
+moved     a push or a change of the network's policy during that reading starts it over from the head and the
+          policy that then stand, at most EvsSettings.ReadReplacedRestartCount times, so nothing read under the
+          older policy is answered and a tap on a link does not fail because another device made a repo
 first     a folder's first scan, and a repo's first names partition, run in the background at the daemon's
           background priority (§35.19), the partition built by its first writer with the feature or an
           indexer, as a backfill (DESIGN §11.14); a find meanwhile answers from what is indexed and says
