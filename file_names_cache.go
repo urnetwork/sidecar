@@ -159,8 +159,20 @@ func (self *EvsRepo) cacheFileNames(names *FileNames, head *indexRefHead, indexI
 		if err != nil {
 			return
 		}
-		trimFileNamesCache(store, opened, limit, self.client.clock.Now().UnixMilli())
+		self.client.dropNamesWithLock(trimFileNamesCache(store, opened, limit, self.client.clock.Now().UnixMilli()))
 	}
+}
+
+// Forgets in memory too what a full cache put away: a find of it reads the
+// names again, which is what gives them their place back. keys is sorted.
+func (self *EvsClient) dropNamesWithLock(keys []string) {
+	self.namesHeld.Range(func(ref, value any) bool {
+		names := value.(*fileNamesCache).Names
+		if _, away := slices.BinarySearch(keys, fileNamesCacheKey(names.RepoId, names.RefId)); away {
+			self.namesHeld.Delete(ref)
+		}
+		return true
+	})
 }
 
 // What a device that keeps a part of the names knows of each partition, by its
@@ -279,12 +291,14 @@ func (self *EvsRepo) namesShelf(ctx context.Context, refName []byte) (SidecarSto
 
 // Keeps whole partitions up to limit bytes, the repos opened or searched most
 // recently first, and puts the others away. opened holds when each was last
-// opened. A partition past the limit on its own is never kept.
-func trimFileNamesCache(store SidecarStore, opened map[string]int64, limit, nowMs int64) {
+// opened. A partition past the limit on its own is never kept. Answers what it
+// put away, sorted.
+func trimFileNamesCache(store SidecarStore, opened map[string]int64, limit, nowMs int64) []string {
 	entries, err := store.List("")
 	if err != nil {
-		return
+		return nil
 	}
+	away := []string{}
 	shelf := readFileNamesShelf(store)
 	held := []SidecarStoreEntry{}
 	for _, entry := range entries {
@@ -303,7 +317,10 @@ func trimFileNamesCache(store SidecarStore, opened map[string]int64, limit, nowM
 		}
 		if store.Remove(entry.Name) == nil {
 			shelf.AwayMs[entry.Name] = max(nowMs, shelf.usedMs(entry.Name, opened))
+			away = append(away, entry.Name)
 		}
 	}
 	_ = evsCacheWriteJson(store, fileNamesShelfName, shelf)
+	slices.Sort(away)
+	return away
 }
