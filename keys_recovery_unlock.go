@@ -7,27 +7,45 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"strings"
 )
 
-// Recovery unlock requires a closed keychain for one recorded app network and an absent store item.
-var ErrSidecarRecoveryUnlockUnavailable = errors.New("recovery unlock is unavailable for this sidecar")
+var (
+	// Recovery unlock requires a closed keychain for one recorded network and an absent store item.
+	ErrSidecarRecoveryUnlockUnavailable = errors.New("recovery unlock is unavailable for this sidecar")
+	// One key of the computer's keychain opened the keys of every network of ur's instance. A code opens its own network's
+	// alone, and a new key over those would leave the other networks closed for good.
+	ErrSidecarRecoveryUnlockSeveral = fmt.Errorf("%w: this computer is in more networks than one", ErrSidecarRecoveryUnlockUnavailable)
+)
 
 // Restores access to a local app network's recorded sidecar with its recovery code after loss of the OS store item, for
 // memberId, the person the app is signed in as (the sign-in's member_id, or its user_id in a personal network). A team is
 // one network of several people, so the network alone never says whose code it is.
 func (self *Sidecar) UnlockWithRecoveryCode(words string, memberId Id) error {
+	return self.unlockWithRecoveryCode(words, memberId, func(networkId Id) bool {
+		return self.settings.Instance == SidecarInstanceForMember(networkId, memberId) ||
+			self.settings.Instance == SidecarInstanceForNetwork(networkId)
+	})
+}
+
+// The same for ur's own sidecar. Its instance is named for no network and no member, so only what the code opens says
+// whose it is, as it does for an app.
+func (self *Sidecar) unlockHostWithRecoveryCode(words string, memberId Id) error {
+	return self.unlockWithRecoveryCode(words, memberId, func(networkId Id) bool { return true })
+}
+
+// ownInstance says whether this sidecar's instance may be opened for a network.
+func (self *Sidecar) unlockWithRecoveryCode(words string, memberId Id, ownInstance func(networkId Id) bool) error {
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	if self.instance == nil || self.isClosed() {
 		return ErrSidecarClosed
 	}
 	networkId := self.enrolledNetworkId()
-	if networkId == nil || memberId == (Id{}) || self.lifecycleState() == SidecarStateRevoked ||
-		self.settings.Instance != SidecarInstanceForMember(*networkId, memberId) &&
-			self.settings.Instance != SidecarInstanceForNetwork(*networkId) {
+	if networkId == nil || memberId == (Id{}) || self.lifecycleState() == SidecarStateRevoked || !ownInstance(*networkId) {
 		return ErrSidecarRecoveryUnlockUnavailable
 	}
 	err := self.instance.unlockWithRecoveryCode(*networkId, memberId, words)
@@ -48,8 +66,13 @@ func (self *SidecarInstance) unlockWithRecoveryCode(networkId Id, memberId Id, w
 	if document == nil {
 		return self.settle(SidecarInstanceFailed, ErrSidecarStoreFailed)
 	}
-	if self.keyStore == nil || self.state.Value() == SidecarInstanceOpen ||
-		len(document.NetworkRecords) != 1 || document.NetworkRecords[0].NetworkId != networkId {
+	if self.keyStore == nil || self.state.Value() == SidecarInstanceOpen {
+		return ErrSidecarRecoveryUnlockUnavailable
+	}
+	if 1 < len(document.NetworkRecords) {
+		return ErrSidecarRecoveryUnlockSeveral
+	}
+	if len(document.NetworkRecords) != 1 || document.NetworkRecords[0].NetworkId != networkId {
 		return ErrSidecarRecoveryUnlockUnavailable
 	}
 	record := document.NetworkRecords[0]

@@ -86,6 +86,8 @@ type SidecarEnrollCredential struct {
 	// of making its own, so the client is bound under the attested ClientKey. Only a first enrollment on a keychain in
 	// memory takes them (ErrSidecarEnrollAttested). Nil for every other enrollment.
 	AttestedKeys *SidecarAttestedKeys
+	// The child is a pairing's (Pair), which the app's own readable credentials beside this instance don't refuse.
+	paired bool
 }
 
 // The keys an enclave's measured init made and its evidence bound, each a seed, with the sidecar id its admission names
