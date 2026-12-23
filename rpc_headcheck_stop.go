@@ -190,7 +190,7 @@ type HeadStopState struct {
 	// when the unwitnessed clock started on a device never witnessed: this state's first start
 	unwitnessedSince   time.Time
 	unwitnessedAlarmed bool
-	// the alarm's deadline after an absence it came due in, zero for none (witnessTickWithLock)
+	// the alarm's deadline after an absence it came due in, one for each lapse, zero for none (witnessTickWithLock)
 	unwitnessedWake time.Time
 	forks           []*headStopFork
 	revocations     []*headStopRevocation
@@ -539,12 +539,12 @@ func (self *HeadStopState) tick() time.Time {
 	changed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		witnessAlarms, witnessNext := self.witnessTickWithLock(now, myPinBytes)
+		witnessAlarms, witnessNext, witnessWaits := self.witnessTickWithLock(now, myPinBytes)
 		revokerAlarms, revokerNext, revokerRound := self.revokerTickWithLock(now, myPinBytes)
 		alarms = append(witnessAlarms, revokerAlarms...)
 		requestRound = revokerRound
 		next = headStopEarliest(witnessNext, revokerNext)
-		if len(alarms) == 0 && !revokerRound {
+		if len(alarms) == 0 && !revokerRound && !witnessWaits {
 			return false
 		}
 		self.version += 1
@@ -580,6 +580,7 @@ type headStopDocument struct {
 	WitnessPin         []byte                       `json:"witness_pin,omitempty"`
 	UnwitnessedSinceMs int64                        `json:"unwitnessed_since_ms"`
 	UnwitnessedAlarmed bool                         `json:"unwitnessed_alarmed,omitempty"`
+	UnwitnessedWakeMs  int64                        `json:"unwitnessed_wake_ms,omitempty"`
 	Unverified         []headStopUnverifiedDocument `json:"unverified,omitempty"`
 	Withheld           *headStopProvenDocument      `json:"withheld,omitempty"`
 	Forked             *headStopProvenDocument      `json:"forked,omitempty"`
@@ -652,6 +653,7 @@ func (self *HeadStopState) documentWithLock() *headStopDocument {
 		WitnessedAtMs:      headStopMs(self.witnessedAt),
 		UnwitnessedSinceMs: headStopMs(self.unwitnessedSince),
 		UnwitnessedAlarmed: self.unwitnessedAlarmed,
+		UnwitnessedWakeMs:  headStopMs(self.unwitnessedWake),
 	}
 	if self.witnessPin != nil {
 		document.WitnessPin = headCheckEvidence(self.witnessPin)
@@ -762,6 +764,7 @@ func (self *HeadStopState) load() (bool, error) {
 	self.witnessedAt = headStopTime(document.WitnessedAtMs)
 	self.unwitnessedSince = headStopTime(document.UnwitnessedSinceMs)
 	self.unwitnessedAlarmed = document.UnwitnessedAlarmed
+	self.unwitnessedWake = headStopTime(document.UnwitnessedWakeMs)
 	if len(document.WitnessPin) != 0 {
 		if self.witnessPin = headStopPin(document.WitnessPin); self.witnessPin == nil {
 			return false, malformed("witness pin")

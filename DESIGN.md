@@ -1616,7 +1616,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v96; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v97; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -2036,6 +2036,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # their join, its attempt histories POST /abuse/mail-report's too, and smtp-5's complaint of one, which names no reporter.
 # v96, updated 2026-12-22 for an enclave's charges (DESIGN-COMPUTE §9.6, §11.6), adds no row: compute-4's row names what
 # they are booked under.
+# v97, updated 2026-12-22 for a beacon's evidence and a model short of instances (DESIGN-COMPUTE §4.3, §5.6), adds no row:
+# compute-1 names whose nonce a TEE call's evidence answers, and compute-7 the mark on such a model.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -2793,7 +2795,7 @@ ext-17:
 compute-1:
   service: compute (the broker, computeservice on server/cli/compute) and taskworker (compute_settle, compute_op_recover, compute_direct_settle, compute_rollup_day)
   store: compute_op, compute_charge (daily partitions), compute_charge_day and compute_direct_mismatch (MG-C1); compute_direct_usd_request and compute_usdc_request and compute_tee_grant (MG-C2); Redis {cmp_<network_id>} (the holds and unsettled charges, each under its operation key), {cmpd_<k_p>} (direct calls in flight, nonce to hash and hold, and the nonces used in the last 15 seconds) and {cmpp_<k_p>} (direct calls pending while their provider's lookup fails, nonce to hold, no hash; and each UTC day's counts of the provider's settled calls and failed receipts, the failures by network)
-  sees: "per remote call: network, sidecar, opaque agent id, model id, provider, instance id, catalog version, declared token maxima, reported usage, request and response sizes (TEE path), start and end times (a direct call's kept to the minute once it settles, since its provider keeps its own), request id, outcome code, the route; a direct call's nonce and hash only until it settles (at most 10 minutes, in Redis, never in a log); its operation row until it is booked (DESIGN-COMPUTE §9.7): the hold, the budget reservation, the category and period of the budget limiting a direct reservation, the catalog version and price read it was admitted under, a direct call's provider's costliest worst case among them (costliest_nano_usd; QD-1476), and a TEE call's instance and provider nonce, never a direct call's nonce or hash, and whether its projection in Redis was dropped once booked, an internal state flag of the op row that the day's rollup waits on before it drops a partition (QD-1856); for a TEE prepare, the provider-instance-nonce, public key and admission digests and grant times, then a network-request digest, recovery id, operation key, admitted terms, dispatch state, decision and finish time, never a raw key, prompt or answer; per call against a prepaid USDC or Chutes gamma account: request id, the units held and served in the account's unit, and the provider's own request id once its usage matched; per call to a provider paid directly: request id, the nano-USD held and served; per direct provider and UTC day, the count of its settled calls, with no network, sidecar or request, and of its failed receipts, with each network that had one and its count, at most 10 counting a network (DESIGN-COMPUTE §6.6, §6.7; QD-1475); per direct call whose provider served another model than the declared entry, beyond its aliases (§9.11): the call's key, network, provider, the declared catalog id and the provider's id of the model served, its minute, and, once an operator reviews it, the review (the network's, or dismissed), its time and reference (QD-1476)"
+  sees: "per remote call: network, sidecar, opaque agent id, model id, provider, instance id, catalog version, declared token maxima, reported usage, request and response sizes (TEE path), start and end times (a direct call's kept to the minute once it settles, since its provider keeps its own), request id, outcome code, the route; a direct call's nonce and hash only until it settles (at most 10 minutes, in Redis, never in a log); its operation row until it is booked (DESIGN-COMPUTE §9.7): the hold, the budget reservation, the category and period of the budget limiting a direct reservation, the catalog version and price read it was admitted under, a direct call's provider's costliest worst case among them (costliest_nano_usd; QD-1476), and a TEE call's instance and provider nonce, never a direct call's nonce or hash, and whether its projection in Redis was dropped once booked, an internal state flag of the op row that the day's rollup waits on before it drops a partition (QD-1856); for a TEE prepare, the provider-instance-nonce, public key and admission digests and grant times, then a network-request digest, recovery id, operation key, admitted terms, dispatch state, decision and finish time, never a raw key, prompt or answer, and in transit only whose nonce its evidence answers, the device's own or a beacon's, the beacon's saying that the provider refused the device's read for its rate (DESIGN-COMPUTE §5.6); per call against a prepaid USDC or Chutes gamma account: request id, the units held and served in the account's unit, and the provider's own request id once its usage matched; per call to a provider paid directly: request id, the nano-USD held and served; per direct provider and UTC day, the count of its settled calls, with no network, sidecar or request, and of its failed receipts, with each network that had one and its count, at most 10 counting a network (DESIGN-COMPUTE §6.6, §6.7; QD-1475); per direct call whose provider served another model than the declared entry, beyond its aliases (§9.11): the call's key, network, provider, the declared catalog id and the provider's id of the model served, its minute, and, once an operator reviews it, the review (the network's, or dismissed), its time and reference (QD-1476)"
   why: a remote call's hold, settlement and charge, each from the row that admitted it, so no Redis key is the only record of a debt (DESIGN-COMPUTE §9.7, §14.4); disputes and the canary compare usage (§6.7); a provider leaves the catalog only once its failed receipts pass the day's share from enough networks (§6.6), and a network's direct calls to one provider pause on its second unanswered overrun in 30 days (§44.7)
   ttl: "holds in Redis at most 1 h, a pending direct hold at most 24 h; operation rows until booked and dropped, at most 24 h open; charge rows 90 days; direct USD request rows 90 days after settlement or release; prepaid USDC or Chutes gamma request rows 90 days after settlement or release; unused TEE grants one day past expiry, pending operations through reconciliation, finished receipts 90 days; daily rollups (no request ids, no instance ids) 400 days; a direct provider's day counts 48 hours; a mismatch 400 days, as disputes, deleted with the network"
   owner: DESIGN-COMPUTE §14.6 (§9.7)
@@ -2835,7 +2837,7 @@ compute-6:
 compute-7:
   service: compute (K_P's signer and the catalog route) and taskworker (compute_provider_balance, compute_provider_prices, compute_reconcile)
   store: compute_provider, compute_provider_price, compute_catalog_version, compute_provider_ledger, compute_gamma_op, compute_payout, compute_usdc_account, compute_direct_usd_account and compute_chain_stop (MG-C2)
-  sees: "URnetwork's provider balances as each provider answers them, and its gamma deposits, mints, caps, spends and hotkeys (public on chain), with each top-up's TAO bought at the venue, its order, amount, dollars and price, and its withdrawal to the mint coldkey (QD-1636); URnetwork's payments to providers, each as the operator who made it recorded it: its provider, its method (card, TAO or USDC to a provider that takes no gamma, or gamma's top-up), the dollars paid, the payment's reference (a receipt, a venue's withdrawal or a transaction, public on chain), who recorded it and why, when it was paid and recorded, and when and for how many dollars the provider credited it, naming no user, network or device (owner decision 906; QD-1637); reconciliation's reviews of a provider's UTC day in dollars, each its gap, the job's note and an operator's close (QD-1638); the prepaid USDC or Chutes gamma account's newest balance in its own unit, with its account and unit ids; the directly paid provider's account: its newest balance and whether its calls are paused, with its account id; the latest payment stop, its id, revision, reason, operator and time, its clearing operators, key fingerprint and signature times, and the revision acknowledged by the search signer; per provider, its id, kind, status and gate results and its hourly price reads; and each published version of the remote catalog and when it was published, every model's provider, name, kind, label, efforts, limits, tools, modalities, license, provider model id and prices, the seller's claims about weights, holder, custodian and region, each tier's name (interactive or batch), completion window in seconds and prices for input, output and cached input (QD-2125, QD-2233), a direct model's host, receiver and targets, the areas' sections, and each direct provider's costliest worst case (DESIGN-COMPUTE §6.3, §6.6; QD-1237)"
+  sees: "URnetwork's provider balances as each provider answers them, and its gamma deposits, mints, caps, spends and hotkeys (public on chain), with each top-up's TAO bought at the venue, its order, amount, dollars and price, and its withdrawal to the mint coldkey (QD-1636); URnetwork's payments to providers, each as the operator who made it recorded it: its provider, its method (card, TAO or USDC to a provider that takes no gamma, or gamma's top-up), the dollars paid, the payment's reference (a receipt, a venue's withdrawal or a transaction, public on chain), who recorded it and why, when it was paid and recorded, and when and for how many dollars the provider credited it, naming no user, network or device (owner decision 906; QD-1637); reconciliation's reviews of a provider's UTC day in dollars, each its gap, the job's note and an operator's close (QD-1638); the prepaid USDC or Chutes gamma account's newest balance in its own unit, with its account and unit ids; the directly paid provider's account: its newest balance and whether its calls are paused, with its account id; the latest payment stop, its id, revision, reason, operator and time, its clearing operators, key fingerprint and signature times, and the revision acknowledged by the search signer; per provider, its id, kind, status and gate results and its hourly price reads; and each published version of the remote catalog and when it was published, every model's provider, name, kind, label, efforts, limits, tools, modalities, license, provider model id and prices, the seller's claims about weights, holder, custodian and region, each tier's name (interactive or batch), completion window in seconds and prices for input, output and cached input (QD-2125, QD-2233), whether a model's provider runs too few instances of it for new work (DESIGN-COMPUTE §4.3), a direct model's host, receiver and targets, the areas' sections, and each direct provider's costliest worst case (DESIGN-COMPUTE §6.3, §6.6; QD-1237)"
   why: paying providers, in gamma by an operator's top-up or by an operator's recorded payment those that take none, and paging the compute rota before a provider's account runs low (DESIGN-COMPUTE §10.4, §10.5, §10.7, §10.10; QD-1636, QD-1637, QD-1638); one catalog every device lists and every remote charge is priced from (§6.3, §9.6)
   ttl: 7 years
   owner: DESIGN-COMPUTE §14.6 (§10)
@@ -4842,12 +4844,13 @@ type SidecarErasure struct { // §11.12's erasure as its eraser's device, or a d
 	                      // done: every key destroyed; stalled: no device that may finish it is running
 	ObjectsLeft int64     // rekey objects not yet re-keyed (§11.13's wait row)
 	BytesLeft   int64     // their closure bytes
-	NextTry     time.Time // the last 429's retry_after_ms; zero when none waits
+	NextTry     time.Time // the last 429's retry_after_ms, or this device's next try of a file erasure it has not
+	                      // finished (§11.12's file row); zero when none waits
 	Finish      time.Time // §11.13's bound from BytesLeft, the allowance and the turns; zero below the limit
 	// Erasures' alone, an event leaving them out: what was erased and who may still hold it (§11.12's file and
 	// holders rows)
 	Path            string    // a file's erasure: the file, as this device names it
-	ErasedAt        time.Time // the newest ERASE's time, or the file's DROP's
+	ErasedAt        time.Time // the newest ERASE's time, or the file's DROP's; zero: nothing destroyed yet
 	EraserSidecarId Id
 	HoldersKnown    bool      // false: what Holders rests on could not be read
 	Holders         []*SidecarErasureHolder // each device not known to have synced since: its sidecar_id, member_id,
@@ -5226,7 +5229,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 
 ### 5.6 Login, enrollment, admission, refresh, revocation
 
-**Enrollment and sign-out (QD-1764, QD-1767).** When a single network loses its keychain, follow §5.9’s single-network recovery before enrollment. Account sign-out closes the Sidecar and keeps its state. The phone stays admitted until the person signs the device out or another device revokes it. Only “Sign out” on this device’s row calls `Logout`. First explain what will be lost. If this phone holds a repo’s only copy, identify it and offer to move it before confirmation.
+**Enrollment and sign-out (QD-1764, QD-1767).** When a single network loses its keychain, follow §5.9’s single-network recovery before enrollment. Account sign-out closes the Sidecar and keeps its state. The phone stays admitted until the person signs the device out or another device revokes it. Only “Sign out” on this device’s row calls `Logout`. First explain what will be lost. If this phone holds a repo’s only copy, identify it and offer to move it before confirmation. A vault its own store lists no object of is no loss and is not named; where the store does not say so, it is.
 
 | Path | Credential (used once, then erased) | Client |
 |---|---|---|
@@ -5939,8 +5942,9 @@ stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealin
            witness_bound_hours; PROOF OF WITHHOLDING: alarm and stop sealing in shared groups at once, until
            api serves the entries; rotations, Removes and revocations never stop
            a device that was off or asleep as the 24 h alarm came due, so sees it HeadCheckInterval or more late,
-           compares before it alarms: the alarm waits one HeadCheckInterval, in which it runs a round, and the stop
-           waits for nothing. Every device keeps these rows whichever store its network uses, a native one on the
+           compares before it alarms: the alarm waits one HeadCheckInterval, in which it runs a round, once in a lapse,
+           over restarts and sleeps too, so a device open only briefly still alarms, and the stop waits for nothing.
+           Every device keeps these rows whichever store its network uses, a native one on the
            hosted store as the page Worker and a local store's devices do; while it is offline there, sealing what it
            queues, its persisted stops judge, and a stops file that does not open stops sealing
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
@@ -13729,6 +13733,9 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
 who       a device's own registered SSH key alone (KeyRegister, purpose ssh; DESIGN-COMPUTE.md §12.5), live, of a
           standing sidecar; a member's sshsig key signs commits and opens nothing here. The verified config is asked
           at the handshake and again as each command starts
+ends      the config is asked again of what runs at each entry the daemon's follower applies, and each
+          Local.GitSshRecheckInterval, 1 min, for a right that ends by its time: a revoked device's connection
+          closes, and a command its key may no longer run, a push held open included, ends and starts no hook
 fetch     git-upload-pack: a device the config lets read the repo now, whoever's it is; this device must read it still
 push      git-receive-pack: this device signs the push as its own, so only a member device of this device's own
           member, neither ephemeral nor paired, and both must be writers. Another person's device writes from its own
@@ -13736,7 +13743,9 @@ push      git-receive-pack: this device signs the push as its own, so only a mem
 opens     once a mount names a directory and another device could fetch it with a registered key: until then the port
           stays closed, `ur mount` says why, and the daemon opens it as its follower applies the first such key
 wire      ML-KEM-768 with X25519 alone (OpenSSH 9.9 and later); a handshake ends within the evs request timeout, and
-          at most Local.GitSshConnCount connections, 32, stand at once
+          at most Local.GitSshConnCount connections, 32, stand at once, each with at most
+          Local.GitSshSessionCount sessions, 10. An accept that fails for now, as while the daemon is out of
+          descriptors, waits Local.AcceptRetryDelay, 100 ms, at every local service, and ends none
 ```
 
 **Refs (D-EVS-28):**
@@ -14068,23 +14077,38 @@ file      a person erases one file, standing or removed, of a general repo's sha
           table (DESIGN-DETAILS.md section 10), and deletes their segments 25 h 12 min to 26 h 12 min later (11.13),
           inline records staying sealed and unserved until a compaction. The
           latter needs format 2, and a file with versioning off has it turned on first, since a DROP lists no
-          versionless history; the preview's dry run refuses either before the removal. The erasure's id is the first
+          versionless history; the preview's dry run refuses either before the removal, and a DROP that would take
+          more than the versions below that removal, the path having been written and removed again since, is not
+          sent. The erasure's id is the first
           16 B of SHA-256 over a label, the repo, the ref, the newest version erased and the path, so a run again of
-          one erasure is that erasure, and one cut off after the removal is finished by erasing the path again. The
+          one erasure is that erasure. Before the removal the eraser's device keeps the erasure in its sealed store,
+          until its content is gone and its index rewritten, so one cut off after the removal goes on by itself at
+          that device's next start (the reconcile row below), under that id: at once, or after a try that failed
+          EvsSettings.FileEraseRetryInterval (10 min) later, doubling to 6 h. A try goes on only where the act would be
+          let through now and the path is still removed at the version confirmed. Where the file was written again, the
+          repo is locked or the device administers it no more, the erasure is held and shown stalled, no later right
+          resuming it, until a person erases the path again; and where the removal never committed nothing is done.
+          Until then only that device can list it, and erasing the path again finishes it from any admin's. The
           ERASE's erasure_note, and the DROP's, the one DROP that carries one, name in sealed metadata the ref, that
           version, the removal's ref version and the path, by which every reader lists the erasure with the drop's
-          state: rewriting until evs reports the drop done, stalled where a lock refused it
+          state: rewriting until evs reports the drop done, stalled where a lock refused it; a DROP whose note names a
+          path its lineages do not is listed as no erasure. What the path no longer names is not erased with it: a life
+          of it removed before a path epoch's cut-over and made again after is another lineage (11.7), and a copy or a
+          rename of the file is another path
 holders   which devices may still hold a copy is derived when asked and stored nowhere: every sidecar that read the
-          repo at the ERASE's or DROP's auth pin, or reads it now where a device no longer keeps that pin, less the
-          eraser, the device that asks, and each one shown to have synced past the erasure. Two things show it: its own
-          newest verified statement on the ref, signed after the erasure over a base that holds the removal, or on the
-          erasure ref over a base that holds the ERASE; and a ref head it named in a HeadCheck exchange (§6.4) at or
-          past either, its own word about itself, which each device keeps per peer and ref, sealed, for repos the peer
-          reads. Presence shows nothing and is not read. A device that lost its access since stays listed, marked so.
+          repo at the auth pin of any ERASE of the erasure or of its DROP, or reads it now where a device no longer
+          keeps that pin, less the newest one's eraser, the device that asks, and each one shown to have read past the
+          erasure: past its newest ERASE on the erasure ref, or past its DROP on the file's. The file's removal, which
+          comes before the ERASE, shows nothing of the keys a device holds. Two things show it: a verified statement of
+          its own over a base that holds that version, whatever its clock says; and a ref head it named in a HeadCheck
+          exchange (§6.4) at or past it, its own word about itself, which each device keeps per peer and ref, sealed,
+          for repos the peer reads. Either shows that the device read past the erasure, not that its copies are gone:
+          UR there deletes them as that sync ends, which no device reports, and the words shown say so.
+          Presence shows nothing and is not read. A device that lost its access since stays listed, marked so.
           The list errs toward listing: at most EvsSettings.HolderStatementCount (512) of a ref's newest statements
-          are read, and a device that writes nothing and exchanged no HeadCheck stays on it. No list can name a copy
-          made outside UR, a stock git clone's, a saved file's or a screenshot's, nor what a device removed before the
-          erasure had read, so every list is shown beside words that say a copy made outside UR cannot be known or
+          are read, and a device that signs nothing there and exchanged no HeadCheck stays on it. No list can name a
+          copy made outside UR, a stock git clone's, a saved file's or a screenshot's, nor what a device removed before
+          the erasure had read, so every list is shown beside words that say a copy made outside UR cannot be known or
           taken back. Record and mail erasures list their holders the same way
 reconcile an erasure resumes from evs's state, not one device's memory: its CUTs' sets list it until it is complete,
           which it is while its newest ERASE says so: where no ERASE with a key is left to say it, an index rewrite
@@ -14288,7 +14312,10 @@ vault      the member's one vault: every entry from both, in time order, each so
            only for the merge, which the ingester files in a stream of its own that the merge's EvsMoved closes
            (11.13.1's boundary row), so a reader can tell a merged entry: it keeps the source's log_id, bytes,
            signature and writer's chain under a new key slot, its right judged with no pin check, and its stream ends
-           at the EvsMoved; an entry the source erased stays erased (§16.8; RECORD.md section 4.1)
+           at the EvsMoved; an entry the source erased stays erased (§16.8; RECORD.md section 4.1). One device
+           deposits, ingests and closes, so it keeps that ref in its own sealed store and evs holds none. The stream
+           is its owned ref ur/<sidecar_id>/merge/<migration_id>, whose last push files the EvsMoved as its one body
+           file, s/1, and names the head before it; a push that files anything after has readers refuse the stream
 agents     the member's one agents repo: the union of both repos' paths, an agent whose name the destination holds
            for another agent_id taking DESIGN-COMPUTE.md §20.5's next free suffix, its card, status and summary
            moving to that name and its agent/<name> repo's label with them, its threads keeping their paths
@@ -15171,9 +15198,15 @@ deletes   on alone deletes nothing: the purge counts what it would delete and a 
           question names each deletion as for good
 off       `ur storage format2 off` refuses new format-2 pushes and stops both deletions; what is written stays
           readable, since nothing lowers a repo's format (11.6)
-kept      in the holder's storage.state, in force at once with no restart. It is that holder's alone: a store that
-          moves to another device starts there with format 2 off until that device's person turns it on, and its
-          format-2 repos stay readable meanwhile
+kept      in the holder's storage.state, in force at once with no restart, one made while the store opens included. It
+          is that holder's alone, and that store's: a store that moves to another device starts there with format 2
+          off until that device's person turns it on, and a choice made for a device's island does not reach the
+          network's store it holds later, nor the other way. Off is taken as long as the store is open here, a move
+          away from it included, so a deletion can always be stopped
+history   a repo at format 2 comes into a held store whole with format 2 off there too: a move, a merge and a recovery
+          bring its history and its kind-5 uploads past the gate, which judges only new pushes, and it stays readable
+          at format 2. Into the hosted store it comes only once §19.11's gate admits the network, else 409 VERSIONING
+          (11.13's re-seed row), so `ur storage format2 on` says that such a repo can move there only then
 devices   every answer the holder's service gives a device its store admits carries X-Urnetwork-Store-Format2: `off`,
           or `on` with `purge` and `drop` after it. A device writes format 2 to a held store from the first such
           answer on, never on api's gates, and writes format 1 before one, after `off`, and to a holder of a release
@@ -15335,8 +15368,16 @@ clash     the two logs each name their own of what a network or a member holds o
           the mail may merge: the merge writes them again as this device, committed at the holder and never queued,
           by its own keys of the destination's repo, and waits while it has none. The source is cut first, and freed
           only once the destination's log still names that repo and every ref of it answers fresh from what this
-          device wrote and pinned. A vault and an agents repo offer skip alone, since what they hold is bound to the
-          log it was made under, and stay readable where they are, the bar counting them
+          device wrote and pinned. A vault may merge too (11.12's vault row), each entry as its writer signed it, so
+          the destination's log must name every writer the source's vault has: with one it does not, the merge writes
+          nothing and the vault offers skip alone; a later move, that device admitted there, offers it again. The
+          merging device closes the merge as a repo admin of the destination's vault. Where another of the member's devices made that vault,
+          it files its own RepoAdmin{add} first, which that log takes from a consented device of the vault's owner
+          alone (§8.8), as part of the merge the person chose, as an erasure does (RECORD.md section 8). An agents
+          repo offers skip alone, since what it holds is bound to the log it was made under. What is skipped stays
+          readable where it is, the bar counting it. A vault the source lists
+          no object of, as the one an app makes for its member before anything is put in it, holds nothing to move or
+          to ask about: a joining island's merge leaves it out, and an island that holds no more has no merge
 names     a repo meets another of its kind by the display names the two logs' configs give them (11.12), where merge
           is offered for a general repo whose refs all hold files: a git ref's merge runs through a device's own
           mounts of the store it uses, so such a repo is kept beside the other or stays. Once every clash is
@@ -24182,7 +24223,8 @@ func (self *SidecarEvs) EraseFile(repoId *Id, previewId *Id, confirmPath string,
 	callback SidecarFileErasedCallback)
 	// what the person typed, as typed: refused EVS_ERASE_CONFIRM unless both are the preview's, and EVS_ERASE_STALE
 	// where the file changed since, nothing erased; answers the erasure's SidecarErasure; EVS_ERASE_UNFINISHED: the
-	// file is removed and its versions stand, erasing the path again finishing it
+	// file is removed and its versions stand, this device going on by itself while the app runs its Sidecar, and
+	// erasing the path again at once
 // Storage (owner decision 816; D-SDK-33, D-SDK-34): a Community network's store is local, held by this device (its
 // island) or by the store indexer (the network store, §11.13.1); a Pro or Team network's is hosted. A remote-mode
 // Sidecar calls §5.8's storage method for each call below, so a desktop app shows and drives its daemon's, the
@@ -24466,7 +24508,8 @@ func (self *SidecarCloudSetup) Update(resourceId *Id, callback SidecarResultCall
 	// (DESIGN-COMPUTE.md §11.11). Answers once begun; Resume follows it. CLOUD_SIGN_IN asks for SignInTo first,
 	// CLOUD_HOLDS_STORE for the store to be moved, CLOUD_NOT_OFFERED for a cloud or kind with no such move
 func (self *SidecarCloudSetup) Stop(resourceId *Id, callback SidecarResultCallback) // a store holder's devices then work
-	// from their caches and write queues (§11.11)
+	// from their caches and write queues (§11.11). An enclave's incarnation is revoked first (DESIGN-COMPUTE.md §11.11);
+	// CLOUD_HOLDS_STORE for one that holds the store
 func (self *SidecarCloudSetup) Resize(resourceId *Id, size string, diskByteCount int64, callback SidecarResultCallback)
 	// another of the kind's sizes, priced first by Plan, and a larger disk, 0 keeping it: stops, resizes and starts
 	// the VM
@@ -25464,7 +25507,7 @@ disclosed   script running in https://ur.io (served code, Cloudflare's altered p
             as the member while a page is open (§2.8's EX7; owner decision 794)
 ```
 
-- **Islands ([owner decision 816](#od-816); D-SDK-36).** From M13a, when ur.io's page Worker is a full member device, a Community network with no store indexer gives it an island of its own, the storage service's local backend over the origin private file system (storage, above), and one with a store indexer has it reach the network store over C4's `evs/store` socket, the one socket a browser dials (D-SOCK-18), its sockets component answering every other dial and every listen unavailable, keeping the cache, 2 GiB by `Storage.CacheByteCount` (18.4), where its mirror is, in its IndexedDB database; before M13a an HTTPS-only Worker reaches no Community store. The page of a full member device makes its island's Genesis at first use (§7.9's Bootstrap) in its own browser's store and nowhere else: never at api, never in a store another device holds, and never as a quick burner or a page without member operations, which hold no island. The browser's disk keeps `StorageFs`'s contract but for a directory's sync, which no browser offers: a name is as durable as the browser makes its own record of it, and one lost to a power cut reads as a write that never landed. A name missing under a store the browser cleared is an error, never a missing object, so nothing the browser took reads as deleted. A browser without `createSyncAccessHandle` or `move` holds no island and says so. An island's room is the smaller of its cap and what `navigator.storage.estimate()` leaves the origin, at which the service refuses as at its cap, and the browser may clear it whole, under storage pressure or by Safari's seven-day rule (storage, above), so `Status` reports it `Clearable` and the storage screen says that this browser holds the data and may clear it, whether `navigator.storage.persisted()` granted persistence, and that an export or a store indexer keeps a copy, ur.io saying the same wherever the browser device is listed. Export streams the island's sealed files from the frame to the page over a `MessagePort`; the page writes them into a folder by `showDirectoryPicker()` where the browser has it (Chromium), else downloads them as tar parts of at most 256 MiB, each staged in the origin private file system and deleted once saved, so an export needs at most one part's room beside the island; Import reads a folder the person picks (`<input webkitdirectory>`) or those parts, whose files are the folder's, as `ur storage import` reads them once unpacked. The page sees only sealed bytes, as evs does. A move into another store (11.13.1; D-SDK-33) runs in the open page as an app's does, stops with it, and goes on from its record once the person continues it; a settings merge's review stays with a device's app or `ur`. The extension's own Worker (Later) takes the same rule in its origin.
+- **Islands ([owner decision 816](#od-816); D-SDK-36).** From M13a, when ur.io's page Worker is a full member device, a Community network with no store indexer gives it an island of its own, the storage service's local backend over the origin private file system (storage, above), and one with a store indexer has it reach the network store over C4's `evs/store` socket, the one socket a browser dials (D-SOCK-18), its sockets component answering every other dial and every listen unavailable, keeping the cache, 2 GiB by `Storage.CacheByteCount` (18.4), where its mirror is, in its IndexedDB database; before M13a an HTTPS-only Worker reaches no Community store. The page of a full member device makes its island's Genesis at first use (§7.9's Bootstrap) in its own browser's store and nowhere else: never at api, never in a store another device holds, and never as a quick burner or a page without member operations, which hold no island. Its member has no vault then, so the first session it starts makes one (§11.12) before it claims the run there (§24.7), as on any device that is its member's first and files a vault by itself. The browser's disk keeps `StorageFs`'s contract but for a directory's sync, which no browser offers: a name is as durable as the browser makes its own record of it, and one lost to a power cut reads as a write that never landed. A name missing under a store the browser cleared is an error, never a missing object, so nothing the browser took reads as deleted. A browser without `createSyncAccessHandle` or `move` holds no island and says so. An island's room is the smaller of its cap and what `navigator.storage.estimate()` leaves the origin, at which the service refuses as at its cap, and the browser may clear it whole, under storage pressure or by Safari's seven-day rule (storage, above), so `Status` reports it `Clearable` and the storage screen says that this browser holds the data and may clear it, whether `navigator.storage.persisted()` granted persistence, and that an export or a store indexer keeps a copy, ur.io saying the same wherever the browser device is listed. Export streams the island's sealed files from the frame to the page over a `MessagePort`; the page writes them into a folder by `showDirectoryPicker()` where the browser has it (Chromium), else downloads them as tar parts of at most 256 MiB, each staged in the origin private file system and deleted once saved, so an export needs at most one part's room beside the island; Import reads a folder the person picks (`<input webkitdirectory>`) or those parts, whose files are the folder's, as `ur storage import` reads them once unpacked. The page sees only sealed bytes, as evs does. A move into another store (11.13.1; D-SDK-33) runs in the open page as an app's does, stops with it, and goes on from its record once the person continues it; a settings merge's review stays with a device's app or `ur`. The extension's own Worker (Later) takes the same rule in its origin.
 - **Quick burner (Q-SDK-4).** An ephemeral sidecar: a memory-only keychain (§5.6) on an `ephemeral` client (§7.7), never a genesis signer, reading the member's mailbox by ReaderWraps through an `EvsShare` (§8.8, §15.7) that the consented device admitting it signs, and reaped 30-36 min after its last poll (the lease below, §7.10); with no consented device of its member online, the page waits. It searches the mailbox's two buckets in memory only and never fetches all. On Community the mailbox lives in a local store, so a quick burner reaches it only over C4's `evs/store`, from M13a (D-SOCK-18), while its holder is online ([owner decision 816](#od-816)). It then has the page's client generation and that one dial, no engine, no disk, no island and no other page operation. While it waits it shows the stores it found, each by its safety number, which the device that admits the burner shows too, and never the holder's identity; the person's word on one, the same or different, chooses the store to follow and grants nothing, since the burner is still admitted and the mailbox still shared by that device's signature. A page that finds no holder online shows no store and goes on waiting.
 - **Lease (D-SDK-17).** No resident measures an HTTPS-only host's disconnect, so its polls carry its liveness, in a narrow table rather than `network_client.auth_time`, whose every write updates that table's ~10 indexes, so `ConnectNetworkClient` refreshes it at most hourly (server/model/network_client_model.go:3625-3634):
 
@@ -34397,7 +34440,7 @@ Every statement in sidecar/design/PLAN.md (381 lines), traced to the sections th
 
 ## Appendix G. Server-visible metadata list
 
-§2.8 holds `metadata_list.yml` (v96, updated 2026-12-22 for an enclave's charges), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
+§2.8 holds `metadata_list.yml` (v97, updated 2026-12-22 for a beacon's evidence and a model short of instances), the list the product promises: URnetwork's servers never receive plaintext content or keys, in any mode, and see only the values it names (D-TRUST-4), with two bounded exceptions, the platform report listener and the support conversation (§2.8). This appendix no longer copies it, so the two cannot drift. The list has 121 rows, 5 of them withdrawn: connect-1 to connect-5, api-1 to api-15 and api-17, sock-1 to sock-5, evs-1 to evs-30, gkm-1 to gkm-10, tls-1 to tls-5, cert-1 and cert-2, dns-1 and dns-2, smtp-1 to smtp-7, mx-1 to mx-4, ops-1 to ops-3, ext-1 to ext-17, compute-1 to compute-12 and support-1 to support-3; api-12, evs-20, gkm-3, ext-2 and ext-9 are withdrawn and keep their ids, so citations resolve.
 
 ## Appendix H. Research sources
 

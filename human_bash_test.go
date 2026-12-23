@@ -95,6 +95,7 @@ type testHumanEnclaveEnd struct {
 	beginErr  error
 	runErr    error
 	stdout    string
+	stderr    string
 	truncated bool
 	timedOut  bool
 }
@@ -104,7 +105,7 @@ func (self *testHumanEnclaveEnd) Begin(ctx context.Context, request HumanInputRe
 }
 
 func (self *testHumanEnclaveEnd) Run(ctx context.Context, command string, descriptors []io.Reader) ([]byte, []byte, int, error) {
-	return []byte(self.stdout), nil, 124, self.runErr
+	return []byte(self.stdout), []byte(self.stderr), 124, self.runErr
 }
 
 func (self *testHumanEnclaveEnd) Outcome() (bool, bool) { return self.truncated, self.timedOut }

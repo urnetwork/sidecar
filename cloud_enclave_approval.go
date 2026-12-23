@@ -36,6 +36,10 @@ func cloudEnclaveEstimate(price *CloudPrice) (uint64, error) {
 	return uint64(price.VmNanoUsdPerHour + price.DiskNanoUsdPerHour), nil
 }
 
+// The gate's refusal where the price alone differs between what the person approved and what the machine costs now.
+var errCloudEnclavePrice = fmt.Errorf("%w: %w", ErrSidecarGateDenied,
+	cloudRefusal(CloudCodeInvalid, "the machine's price is no longer the one that was approved, so nothing starts under that approval"))
+
 // The stack's immutable instructions. Step progress, the admission card,
 // earlier invite count and returned resource names vary across retries.
 func cloudEnclaveInstruction(device *Sidecar, record *CloudStackRecord) (*cloudCreateInstruction, error) {
@@ -54,7 +58,8 @@ func cloudEnclaveInstruction(device *Sidecar, record *CloudStackRecord) (*cloudC
 
 // The signed action, newly sealed for a fresh stack alone. A retried or
 // resumed stack must open the same action, including its private identity
-// and role. A new price before VM creation requires a new review.
+// and role. A new price before VM creation requires a new review, which a
+// create nothing was made for yet asks for here, in the old request's place.
 func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStackRecord) (*StoredCanonicalAction, error) {
 	wizard := self.wizard
 	provider := wizard.args.Enclaves
@@ -139,6 +144,8 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 		// price to review, but nor is the approved one still known to hold.
 		return nil, cloudRefusal(CloudCodeSignIn, "the price this enclave was approved at cannot be checked: sign in to Google Cloud again")
 	}
+	pricePerHour := fields.PricePerHour
+	fields.PricePerHour = stored.Action.GetEnclave().GetPricePerHour()
 	if stored.Action.GetKind() != clear.GetKind() || stored.Action.GetEgressMode() != clear.GetEgressMode() ||
 		!proto.Equal(stored.Action.GetEnclave(), fields) || fields.Region == "" {
 		return nil, ErrSidecarGateDenied
@@ -147,7 +154,14 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 	if err != nil || !proto.Equal(opened, detail) {
 		return nil, ErrSidecarGateDenied
 	}
-	return stored, nil
+	if fields.PricePerHour == pricePerHour {
+		return stored, nil
+	}
+	if pricePerHour == 0 || record.Prior != nil || record.Step != CloudStepNone || record.InviteCount != 0 {
+		return nil, errCloudEnclavePrice
+	}
+	fields.PricePerHour, record.ApprovalId = pricePerHour, nil
+	return device.SealActionDetail5(ctx, clear, detail)
 }
 
 // What the approval calls record's enclave: the name the person gave it (§16.3), then the stack and machine it is made of.
@@ -172,6 +186,9 @@ func (self *cloudCreateRun) approveEnclave(ctx context.Context, read *CloudStack
 		return read, "", err
 	}
 	stored, err := self.reviewEnclave(ctx, record)
+	if record.awaitsNext() && cloudRequestStale(err) {
+		return read, "", errCloudRequestStale
+	}
 	if err != nil {
 		return read, "", err
 	}

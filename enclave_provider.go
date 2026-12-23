@@ -59,7 +59,7 @@ const (
 	// The first: URnetwork's ur-enclave image, measured at launch, B bound through the report data alone.
 	EnclaveFormImage EnclaveForm = "image"
 	// The first on a Google Cloud SEV-SNP Shielded VM: a profile that takes Google's launch endorsement and replays vTPM
-	// PCRs, PCR 15 among them, and nothing else.
+	// PCRs, PCR 15 and at least one other, and nothing else.
 	EnclaveFormShieldedVm EnclaveForm = "shielded_vm"
 	// The second: the provider's image checks B against the launch data, MRCONFIGID or HOST_DATA. A profile cannot
 	// say it; the evidence's launch registers do.
@@ -132,19 +132,24 @@ func EnclaveProfileForm(profile *ComputePolicyProfile) EnclaveForm {
 }
 
 // Whether profile is a Google Cloud SEV-SNP Shielded VM's: Google's endorsement in place of its MEASUREMENT, and vTPM
-// PCRs alone replayed, the one the guest binds H in among them.
+// PCRs alone replayed, the one the guest binds H in and at least one other. The running system extends the binding PCR, so
+// a profile that replays it alone would take any image that writes the same events there.
 func enclaveProfileShieldedVm(profile *ComputePolicyProfile) bool {
 	if profile.Cpu != ComputePolicyCpuSnp || profile.Endorsement != ComputePolicyEndorsementGce {
 		return false
 	}
-	bound := false
+	bound, measured := false, false
 	for _, replayed := range profile.Replayed {
 		if replayed == nil || !strings.HasPrefix(replayed.Register, "pcr") {
 			return false
 		}
-		bound = bound || replayed.Register == "pcr"+strconv.Itoa(attestGceVtpmBindingPcr)
+		if replayed.Register == "pcr"+strconv.Itoa(attestGceVtpmBindingPcr) {
+			bound = true
+		} else {
+			measured = true
+		}
 	}
-	return bound
+	return bound && measured
 }
 
 // Whether this build verifies an enclave of form on providerId: the first form everywhere, and its Shielded VM kind on
@@ -223,6 +228,13 @@ func enclaveEntryRules(policy *ComputePolicy, providerId string, now time.Time) 
 		image.Cpus = slices.DeleteFunc(slices.Clone(entry.Cpus), func(cpu string) bool { return !slices.Contains(image.Cpus, cpu) })
 	}
 	return rules, nil
+}
+
+// The current first-form images measured for cpu, the policy's newest first; any for an empty cpu.
+func (self *EnclaveProviderRules) ImagesFor(cpu string) []*EnclaveImage {
+	return slices.DeleteFunc(slices.Clone(self.Images), func(image *EnclaveImage) bool {
+		return cpu != "" && !slices.Contains(image.Cpus, cpu)
+	})
 }
 
 // The current first-form image of version, which B names (step 2): refused for an unattested provider, a version no

@@ -34,6 +34,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // A local service the daemon runs (§5.8).
@@ -98,6 +99,11 @@ type DaemonLocalListenArgs struct {
 	// The certificate a plaintext service serves off loopback. Nil: such a service stays on loopback, and Listen
 	// naming any other address is refused. Read for git's http, submission and IMAP only.
 	Tls *tls.Config
+	// How long an address waits after an accept that failed for now, as while the process is out of descriptors, before
+	// it accepts again: SidecarLocalSettings.AcceptRetryDelay. Zero or less: such a failure ends the address.
+	AcceptRetryDelay time.Duration
+	// The wait's clock, nil for the real one.
+	Clock Clock
 }
 
 // One local service's listener: every address it binds, accepting from all of them. Accept hands out each connection
@@ -105,6 +111,10 @@ type DaemonLocalListenArgs struct {
 type DaemonLocalListener struct {
 	service   DaemonLocalService
 	tlsConfig *tls.Config
+	clock     Clock
+	// DaemonLocalListenArgs.AcceptRetryDelay
+	acceptRetryDelay time.Duration
+
 	listeners []net.Listener
 	accepted  chan daemonLocalAccept
 	closed    chan struct{}
@@ -207,11 +217,13 @@ func DaemonLocalListen(args *DaemonLocalListenArgs) (*DaemonLocalListener, error
 	}
 
 	self := &DaemonLocalListener{
-		service:   args.Service,
-		tlsConfig: args.Tls,
-		listeners: listeners,
-		accepted:  make(chan daemonLocalAccept),
-		closed:    make(chan struct{}),
+		service:          args.Service,
+		tlsConfig:        args.Tls,
+		clock:            clockOrReal(args.Clock),
+		acceptRetryDelay: args.AcceptRetryDelay,
+		listeners:        listeners,
+		accepted:         make(chan daemonLocalAccept),
+		closed:           make(chan struct{}),
 	}
 	for _, listener := range listeners {
 		go self.acceptFrom(listener)
@@ -220,7 +232,7 @@ func DaemonLocalListen(args *DaemonLocalListenArgs) (*DaemonLocalListener, error
 }
 
 // Hands each connection of one bound address to Accept until the listener closes. The bound socket's own Accept blocks
-// until a connection or the close, so this never spins.
+// until a connection or the close, and a failure that passes is waited out, so this never spins.
 func (self *DaemonLocalListener) acceptFrom(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
@@ -233,6 +245,16 @@ func (self *DaemonLocalListener) acceptFrom(listener net.Listener) {
 			var netErr net.Error
 			if errors.As(err, &netErr) && netErr.Timeout() {
 				continue
+			}
+			// as net/http's Serve does: a process out of descriptors for a moment ends no listener, which the status
+			// would still call open
+			if netErr != nil && netErr.Temporary() && 0 < self.acceptRetryDelay {
+				select {
+				case <-self.clock.After(self.acceptRetryDelay):
+					continue
+				case <-self.closed:
+					return
+				}
 			}
 			select {
 			case self.accepted <- daemonLocalAccept{err: err}:
@@ -442,6 +464,8 @@ func (self *Daemon) LocalListen(args *DaemonLocalListenArgs) (*DaemonLocalListen
 	if len(withDaemon.Listen) == 0 {
 		withDaemon.Listen = slices.Clone(self.settings.Listen)
 	}
+	withDaemon.AcceptRetryDelay = self.settings.Local.AcceptRetryDelay
+	withDaemon.Clock = self.clock
 	listener, err := DaemonLocalListen(&withDaemon)
 	if err != nil {
 		return nil, err

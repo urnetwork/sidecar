@@ -116,7 +116,8 @@ func newTestCommunityNetwork() *testCommunityNetwork {
 	network.desktop = device(true, nil)
 	network.phone = device(false, nil)
 	network.enclave = device(false, func(row *bridge.SidecarRow) {
-		row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE)
+		// one in the person's own cloud has a disk that outlives it beside the enclave's bit (D-ENC-19)
+		row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE | bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK)
 		row.TagIds = [][]byte{sidecar.EnclaveTagAtom().Bytes(), sidecar.EnclaveIdTagAtom(sidecar.NewId()).Bytes()}
 		row.Sponsor = network.memberId.Bytes()
 		row.AdmissionSigners = [][]byte{network.holder.id.Bytes()}

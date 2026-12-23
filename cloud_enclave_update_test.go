@@ -173,10 +173,12 @@ func TestCloudEnclaveUpdateRefusals(t *testing.T) {
 	}
 	wizard.args.Adapters[CloudGcp] = world.adapter
 	unpin := testPinShielded(world.verify.provider, newest)
+	world.onMachine(t, stackId, "n2d-standard-2")
 	if _, err := wizard.Update(t.Context(), stackId); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine was updated with no release source: %v", err)
 	}
 	unpin()
+	world.onMachine(t, stackId, first.MachineType)
 	world.runsAs(t, first, 2)
 
 	world.enrollNext(t, "second")
@@ -315,6 +317,141 @@ func TestCloudEnclaveUpdateCutOffAtTheDiskTakesTheNextNumber(t *testing.T) {
 	}
 }
 
+// A restart cut off after its evidence takes the next number, and once the policy stops pinning the VM's image no
+// restart may. The card then offers the update, which takes over from that restart: the VM it left gives the disk up to
+// one of the newest image.
+func TestCloudEnclaveUpdateTakesOverFromARestartWhoseImageEnded(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	first := world.finished(t, CloudKindAgentsEnclave)
+	posted := len(world.posted(t))
+	world.enrollNext(t, "second")
+	secondId := world.enrolled.SidecarId
+	if restarted, err := world.currentWizard().Restart(t.Context(), first.StackId); err != nil || restarted.Pending != "admission" {
+		t.Fatalf("the restart: %+v, %v", restarted, err)
+	}
+	world.logRevocation(t, posted, *first.SidecarId)
+	world.logAdmission(t, world.posted(t)[posted+1])
+	world.rebuild(t)
+	offered := func(want bool) {
+		t.Helper()
+		if status, err := world.currentWizard().Status(t.Context(), first.StackId); err != nil || status.Update != want {
+			t.Fatalf("the status offers an update: %+v, %v, want %t", status, err, want)
+		}
+	}
+
+	// while its image is the newest, the restart is the way on
+	world.adapter.signIn()
+	offered(false)
+	if _, err := world.currentWizard().Update(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeConflict {
+		t.Fatalf("an update took a restart over that could end: %v", err)
+	}
+	newer := world.releaseImage()
+	world.verify.provider.Profiles = []*ComputePolicyProfile{newer}
+	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence {
+		t.Fatalf("an unpinned image started: %v", err)
+	}
+	offered(true)
+
+	world.enrollNext(t, "third")
+	updated, err := world.currentWizard().Update(t.Context(), first.StackId)
+	if err != nil || updated.Pending != "admission" || updated.Record.Incarnation != 3 || !sameCloudStackResources(updated.Record.Prior.Resources, first.Resources) {
+		t.Fatalf("the update: %+v, %v", updated, err)
+	}
+	world.logRevocation(t, posted+2, secondId)
+	finished := world.admitted(t, first.StackId)
+	if finished.Prior != nil || finished.Incarnation != 3 || *finished.SidecarId != world.enrolled.SidecarId {
+		t.Fatalf("the updated enclave %+v", finished)
+	}
+	if state, _ := world.adapter.vmState(first.Resources); state != "gone" {
+		t.Fatalf("the first VM is %q", state)
+	}
+	if state, disk := world.adapter.vmState(finished.Resources); state != "running" || !disk {
+		t.Fatalf("the updated VM is %q, its disk %t", state, disk)
+	}
+	if standing, err := world.provider.standing(*first.EnclaveId); err != nil || !slices.Equal(standing, []Id{world.enrolled.SidecarId}) {
+		t.Fatalf("incarnations %v, %v", standing, err)
+	}
+}
+
+// The store moves to the enclave while its update is under way: found before the next VM is made, which leaves the
+// enclave as it runs, and again before the first VM gives its disk up, where the update waits for the store to move on.
+func TestCloudEnclaveUpdateFindsAStoreThatCameMeanwhile(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER)
+	first := world.finished(t, CloudKindIndexerEnclave)
+	world.releaseImage()
+	world.adapter.signIn()
+	wizard := world.currentWizard()
+	network := wizard.network
+	wizard.network = &testCloudStoreArrives{cloudWizardNetwork: network, holderId: *first.SidecarId, clearCount: 1}
+	refused, err := wizard.Update(t.Context(), first.StackId)
+	if CloudErrorCode(err) != CloudCodeHoldsStore || refused == nil || !cloudStackRecordsEqual(refused.Record, first) || world.adapter.count("make_next") != 0 {
+		t.Fatalf("the update of the store's new holder: %+v, %v", refused, err)
+	}
+	world.runsAs(t, first, 2)
+
+	wizard.network = network
+	posted := len(world.posted(t))
+	world.enrollNext(t, "second")
+	if updated, err := wizard.Update(t.Context(), first.StackId); err != nil || updated.Pending != "admission" {
+		t.Fatalf("the update: %+v, %v", updated, err)
+	}
+	world.logAdmission(t, world.posted(t)[posted])
+	wizard.network = &testCloudStoreKeeper{cloudWizardNetwork: network, holderId: *first.SidecarId}
+	waiting, err := wizard.Create(t.Context(), &CloudCreateParams{StackId: &first.StackId})
+	if CloudErrorCode(err) != CloudCodeHoldsStore || waiting == nil || waiting.Record.Prior == nil || waiting.Record.Prior.Taken {
+		t.Fatalf("the update that found the store: %+v, %v", waiting, err)
+	}
+	if state, disk := world.adapter.vmState(first.Resources); state != "running" || !disk {
+		t.Fatalf("the store's VM is %q, its disk %t", state, disk)
+	}
+	wizard.network = network
+	if finished, err := wizard.Create(t.Context(), &CloudCreateParams{StackId: &first.StackId}); err != nil || finished.Record.Step != CloudStepDesignate {
+		t.Fatalf("the update once the store moved on: %+v, %v", finished, err)
+	}
+}
+
+// A try cut off while its VM was made left one the kept credential may not see. Denying the next try deletes it under the
+// person's sign-in alone, and says so without one, so no VM runs on unseen.
+func TestCloudEnclaveUpdateDeniedDeletesAnEarlierTrysVmUnderTheSignIn(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	first := world.finished(t, CloudKindAgentsEnclave)
+	world.releaseImage()
+	world.adapter.signIn()
+	world.enrollNext(t, "second")
+	world.adapter.stateLock.Lock()
+	world.adapter.failOnce["console"] = cloudRefusal(CloudCodeUnavailable, "a synthetic lost answer")
+	world.adapter.stateLock.Unlock()
+	if _, err := world.currentWizard().Update(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeUnavailable {
+		t.Fatalf("the first try: %v", err)
+	}
+	left := world.stackRecord(t, first.StackId).Resources
+	if state, _ := world.adapter.vmState(left); state != "running" || sameCloudStackResources(left, first.Resources) {
+		t.Fatalf("the first try's VM is %q", state)
+	}
+	world.rebuild(t)
+	world.askPerson(t)
+	waiting, err := world.currentWizard().Update(t.Context(), first.StackId)
+	if err != nil || waiting.Pending != "approval" {
+		t.Fatalf("the next try: %+v, %v", waiting, err)
+	}
+	world.decide(t, waiting, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY)
+	world.adapter.stateLock.Lock()
+	world.adapter.signedIn = false
+	world.adapter.stateLock.Unlock()
+	resume := &CloudCreateParams{StackId: &first.StackId}
+	if _, err := world.currentWizard().Create(t.Context(), resume); CloudErrorCode(err) != CloudCodeSignIn || world.stackRecord(t, first.StackId).Prior == nil {
+		t.Fatalf("the denied try with no sign-in: %v", err)
+	}
+	world.adapter.signIn()
+	denied, err := world.currentWizard().Create(t.Context(), resume)
+	if CloudErrorCode(err) != CloudCodeDenied || denied == nil || !cloudStackRecordsEqual(denied.Record, first) {
+		t.Fatalf("the denied try: %+v, %v", denied, err)
+	}
+	if state, _ := world.adapter.vmState(left); state != "gone" {
+		t.Fatalf("the first try's VM is %q after the denial", state)
+	}
+}
+
 // Deleting a stack whose update is under way takes both its VMs, once neither incarnation is admitted.
 func TestCloudEnclaveDeleteDuringAnUpdateTakesBothVms(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
@@ -416,4 +553,36 @@ func TestCloudGcpCredentialNamesTheStackAfterAnUpdate(t *testing.T) {
 			t.Fatalf("another stack's names passed: %v", other)
 		}
 	}
+}
+
+// A cloud whose price goes up once an update was approved: from the second plan on.
+type testCloudPriceRise struct {
+	*testCloudAdapter
+	planCount *int
+}
+
+// The plan at the price of the moment.
+func (self testCloudPriceRise) Plan(ctx context.Context, args *CloudPlanArgs) (*CloudPlan, error) {
+	plan, err := self.testCloudAdapter.Plan(ctx, args)
+	if *self.planCount += 1; err == nil && 1 < *self.planCount {
+		plan.Price.VmNanoUsdPerHour += 1
+	}
+	return plan, err
+}
+
+// A price that changes between an update's approval and its next VM ends the update: no VM is made at a price nobody
+// approved, and the enclave runs on as it was.
+func TestCloudEnclaveUpdateAtAnotherPriceLeavesTheEnclaveRunning(t *testing.T) {
+	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	first := world.finished(t, CloudKindAgentsEnclave)
+	world.releaseImage()
+	world.adapter.signIn()
+	wizard := world.currentWizard()
+	wizard.args.Adapters[CloudGcp] = testCloudPriceRise{testCloudAdapter: world.adapter, planCount: new(int)}
+	refused, err := wizard.Update(t.Context(), first.StackId)
+	if CloudErrorCode(err) != CloudCodeInvalid || !strings.Contains(err.Error(), "no longer the one that was approved") || refused == nil ||
+		!cloudStackRecordsEqual(refused.Record, first) {
+		t.Fatalf("the update at another price: %+v, %v", refused, err)
+	}
+	world.runsAs(t, first, 2)
 }

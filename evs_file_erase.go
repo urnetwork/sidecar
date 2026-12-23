@@ -10,15 +10,17 @@
 //	         inbox's mail families, the Team inbox, the search index's files and the reserved refs with them
 //	order    the path is removed first, held to the version the person was shown, so a write that landed since refuses
 //	         the erasure with nothing changed; its content goes next. A run cut off between the two leaves a removed
-//	         file whose kept versions stand, which the same command, run again on the path, finishes
+//	         file whose kept versions stand, which this device carries on by itself from the record it kept before the
+//	         removal (evs_file_erase_journal.go), and which the same command, run again on the path, finishes at once
 //	keys     a group or admin inbox keeps each file's keys in slots, so an ERASE destroys every key any version of the
 //	         path names, at once. In a format-2 repo the file's search documents are CUT before it and their index
 //	         files rewritten after it, as mail's are (mail_erase_index.go), the last ERASE saying complete
 //	history  any other general repo keeps a file's keys beside its content, which no ERASE reaches (§11.12's versionless
 //	         row), so its kept versions go by a DROP with now over the removed path (§11.7's removed boundary): evs
 //	         serves none of them once it reads the repo's drops again (within 5 s), deletes their segments a day later,
-//	         and content written inline stays sealed and unserved until a compaction. It needs format 2. A file with versioning off keeps no history a
-//	         DROP lists, so its versioning is turned on first
+//	         and content written inline stays sealed and unserved until a compaction. It needs format 2. A file with
+//	         versioning off keeps no history a DROP lists, so its versioning is turned on first. The DROP must keep
+//	         nothing but the removal the person's erasure made: a life of the path written and removed since refuses it
 //	id       the erasure's id is drawn from the repo, the ref, the path and the newest version erased, so a run again of
 //	         one erasure is that erasure. It is written only inside sealed metadata and the sealed erasure set
 //	note     the ERASE's sealed note, and the DROP's, carry what was erased, as evsFileEraseNote lays it out: the ref,
@@ -109,7 +111,7 @@ type EvsFileErasePreview struct {
 	Route     EvsFileEraseRoute
 	// The path's removal stands already: the erasure takes its kept versions.
 	Removed bool
-	// The versions with content the erasure destroys.
+	// The versions whose content still stands, which the erasure destroys.
 	VersionCount int
 	// The history route's, as evs's dry run answered: what the store frees, and what stays sealed and unserved until a
 	// compaction. Zero on the keys route.
@@ -244,7 +246,7 @@ type evsFileEraseTarget struct {
 	versions []*EvsHistoryVersion
 	// The newest version with content.
 	version *EvsHistoryVersion
-	// The versions with content.
+	// The versions whose content still stands.
 	count int
 	// The keys route's: each key any version names, once.
 	keys []*EvsErasedKey
@@ -321,9 +323,13 @@ func (self *EvsRepo) fileEraseTarget(ctx context.Context, refName []byte, path s
 		if version.Removed {
 			continue
 		}
-		target.count += 1
 		if target.version == nil {
 			target.version = version
+		}
+		// a drop's versions are served to nobody, and a replaced versionless one's content is gone
+		standing := version.State != EvsVersionStateDropped && version.State != EvsVersionStateDropPending && version.State != "collected"
+		if standing {
+			target.count += 1
 		}
 		if target.route == EvsFileEraseKeys && len(version.SlotIds) == 0 && version.State == "kept" {
 			// a version whose key no ERASE reaches: nothing here may claim it destroyed
@@ -335,7 +341,7 @@ func (self *EvsRepo) fileEraseTarget(ctx context.Context, refName []byte, path s
 				target.keys = append(target.keys, &EvsErasedKey{SlotId: slotId, KeyIndex: evsChainSlotKeyIndex})
 			}
 		}
-		if target.route != EvsFileEraseHistory || (version.State != EvsVersionStateDropped && version.State != EvsVersionStateDropPending) {
+		if standing || target.route != EvsFileEraseHistory {
 			gone = false
 		}
 	}
@@ -414,8 +420,8 @@ func (self *EvsRepo) PreviewFileErase(ctx context.Context, args *EvsFileErasePre
 	return preview, nil
 }
 
-// Erases the previewed file: see the file header. An erasure with work left answers its state with no error, and the
-// same path erased again carries it on.
+// Erases the previewed file: see the file header. An erasure with work left answers its state with no error, and this
+// device carries it on, as the same path erased again does at once.
 func (self *EvsRepo) EraseFile(ctx context.Context, args *EvsFileEraseArgs) (*EvsFileErased, error) {
 	if args == nil {
 		return nil, ErrEvsFileErasePreviewMissing
@@ -430,6 +436,12 @@ func (self *EvsRepo) EraseFile(ctx context.Context, args *EvsFileEraseArgs) (*Ev
 	case args.ConfirmWord != EvsFileEraseConfirmWord:
 		return nil, fmt.Errorf("%w: type the word %s", ErrEvsFileEraseConfirm, EvsFileEraseConfirmWord)
 	}
+	journal := self.client.fileEraseJournal()
+	release, err := journal.take(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	target, err := self.fileEraseTarget(ctx, preview.RefName, preview.Path)
 	if err != nil {
 		return nil, err
@@ -437,23 +449,69 @@ func (self *EvsRepo) EraseFile(ctx context.Context, args *EvsFileEraseArgs) (*Ev
 	if target.version.Version != preview.version || target.route != preview.Route {
 		return nil, ErrEvsFileEraseStale
 	}
-	note := &evsFileEraseNote{refId: target.refId, version: target.version.Version, path: target.path}
-	if target.removed() {
-		note.removalVersion = target.versions[0].CommitVersion
-	} else if note.removalVersion, err = self.fileEraseRemove(ctx, target); err != nil {
+	record, err := journal.begin(self.repoId, target)
+	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if !record.gone {
+			journal.changed()
+		}
+	}()
+	removalVersion := target.versions[0].CommitVersion
+	if !target.removed() {
+		if removalVersion, err = self.fileEraseRemove(ctx, target); err != nil {
+			if evsError, ok := EvsErrorOf(err); errors.Is(err, ErrEvsFileEraseStale) || (ok && !evsError.OutcomeUnknown) {
+				// the removal did not commit, so nothing began
+				journal.forget(record)
+			}
+			return nil, err
+		}
+	}
 	testHookBarrier("evs.file.erase.removed", self.repoId.String())
-	erasureId := evsFileErasureId(self.repoId, target.refId, target.path, target.version.Version)
+	erased, err := self.fileEraseDestroy(ctx, target, removalVersion, record)
+	if err != nil {
+		return nil, err
+	}
+	previews.forget(preview)
+	return erased, nil
+}
+
+// Destroys the content of a target whose path is removed, and keeps in record what is left to do, if anything is.
+func (self *EvsRepo) fileEraseDestroy(ctx context.Context, target *evsFileEraseTarget, removalVersion uint64, record *evsFileEraseRecord) (*EvsFileErased, error) {
+	journal := self.client.fileEraseJournal()
+	erasureId := record.erasureId()
+	note := &evsFileEraseNote{refId: target.refId, version: target.version.Version, removalVersion: removalVersion, path: target.path}
 	destroy := self.fileEraseHistory
 	if target.route == EvsFileEraseKeys {
 		destroy = self.fileEraseKeys
 	}
 	erased, err := destroy(ctx, target, erasureId, note)
 	if err != nil {
+		if ctx.Err() != nil {
+			// the record is due already
+			return nil, fmt.Errorf("%w: %w", ErrEvsFileEraseUnfinished, err)
+		}
+		if _, again := self.fileEraseTarget(ctx, target.refName, target.path); errors.Is(again, ErrEvsFileErased) {
+			// another admin's device ended the same erasure, or evs took this one's and its answer was lost
+			journal.finish(record, target)
+			return nil, ErrEvsFileErased
+		}
+		if evsFileEraseHeld(err) {
+			journal.hold(record)
+		} else {
+			journal.later(record, time.Time{})
+		}
 		return nil, fmt.Errorf("%w: %w", ErrEvsFileEraseUnfinished, err)
 	}
-	previews.forget(preview)
+	if target.route == EvsFileEraseHistory || erased.State == SidecarErasureDone {
+		journal.finish(record, target)
+	} else {
+		journal.later(record, erased.NextTry)
+		if journal.running() {
+			erased.NextTry = record.nextTry
+		}
+	}
 	self.fileEraseEvent(&SidecarErasure{ErasureId: erasureId, State: erased.State, NextTry: erased.NextTry, Finish: erased.Finish})
 	return erased, nil
 }
@@ -527,7 +585,7 @@ func (self *EvsRepo) fileEraseKeys(ctx context.Context, target *evsFileEraseTarg
 	switch {
 	case errors.Is(err, ErrIndexErasureSetFull):
 		erased.State = SidecarErasureWaiting
-		erased.NextTry = self.client.clock.Now().Add(self.client.settings.FileEraseCutRetryInterval)
+		erased.NextTry = self.client.clock.Now().Add(self.client.settings.FileEraseRetryInterval)
 	case err != nil:
 		// the content's keys are gone: what is left is the index's, which the same act carries on
 		self.client.log.Warningf("[evs]a file erasure's index rewrite did not finish: %s", err)
@@ -552,9 +610,14 @@ func (self *EvsRepo) fileEraseHistory(ctx context.Context, target *evsFileEraseT
 		return nil, err
 	}
 	defer self.client.forgetDropPreview(dry)
+	// the person confirmed the versions they were shown: a path written again since keeps its new life, whether it
+	// stands or was removed too
+	removal := target.versions[0].Version
+	if !target.removed() {
+		removal += 1
+	}
 	for _, lineage := range dry.Lineages {
-		// the person confirmed the versions they were shown: a path written again since keeps its new life
-		if lineage.DropPath.GetBoundary() != EvsDropBoundaryRemoved {
+		if lineage.DropPath.GetBoundary() != EvsDropBoundaryRemoved || lineage.DropPath.GetThroughVersion() != removal {
 			return nil, ErrEvsFileEraseStale
 		}
 	}

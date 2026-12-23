@@ -6,6 +6,7 @@
 //
 //	tunnel   a provider's evidence and attestation host, never another enclave's setup address
 //	settle   a call its own identity authorized, never one of another sidecar of the network
+//	dispute  a charge of its own, the same
 //	raise    its own budget or its agents', by a decision a person signed on a device, which no enclave signs
 //	refusals a budget's name and period, or that the network cannot pay, never an amount or a balance
 

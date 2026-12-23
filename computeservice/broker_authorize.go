@@ -174,8 +174,7 @@ func (self *envComputeDirectLedger) Hold(ctx context.Context, request *ComputeDi
 		memberId:       request.MemberId,
 		policy:         request.PolicyBudgets,
 		incarnationIds: request.IncarnationIds,
-		counted:        budgets,
-	}).lines(self.env, ctx, self.settings)
+	}).lines(self.settings)
 	if err != nil {
 		return nil, err
 	}

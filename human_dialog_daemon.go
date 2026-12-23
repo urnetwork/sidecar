@@ -227,6 +227,11 @@ func (self *DaemonHumanInputs) open(ctx context.Context, request *HumanInputRequ
 	return prompt
 }
 
+// Takes prompt off the list, once or again.
+func (self *DaemonHumanInputs) unlistWithLock(prompt *daemonHumanPrompt) {
+	self.prompts = slices.DeleteFunc(self.prompts, func(listed *daemonHumanPrompt) bool { return listed == prompt })
+}
+
 // Takes prompt off the list. An answer nothing took is erased, and its caller told.
 func (self *DaemonHumanInputs) close(prompt *daemonHumanPrompt) {
 	if prompt == nil {
@@ -234,7 +239,7 @@ func (self *DaemonHumanInputs) close(prompt *daemonHumanPrompt) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.prompts = slices.DeleteFunc(self.prompts, func(listed *daemonHumanPrompt) bool { return listed == prompt })
+	self.unlistWithLock(prompt)
 	if attempt := prompt.attempt; attempt != nil {
 		attempt.answer.clear()
 		attempt.finish(HumanInputClosed)
@@ -272,7 +277,8 @@ func (self *DaemonHumanInputs) await(prompt *daemonHumanPrompt) *daemonHumanAtte
 }
 
 // Ends attempt with err, which nil says presence verified. Answers how it ended: only an unverified one leaves prompt
-// waiting for another answer.
+// waiting for another answer. Any other takes it off the list in the same step, so nothing cancels or answers it again
+// once its call has the answer.
 func (self *DaemonHumanInputs) settle(prompt *daemonHumanPrompt, attempt *daemonHumanAttempt, expired bool, err error) string {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -287,6 +293,8 @@ func (self *DaemonHumanInputs) settle(prompt *daemonHumanPrompt, attempt *daemon
 	prompt.attempt = nil
 	if outcome == HumanInputUnverified {
 		prompt.ready = make(chan struct{})
+	} else {
+		self.unlistWithLock(prompt)
 	}
 	attempt.finish(outcome)
 	self.changeWithLock()
