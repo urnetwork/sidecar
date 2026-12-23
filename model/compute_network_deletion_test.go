@@ -147,8 +147,8 @@ func TestComputeDeleteNetworkRefusesAnAccountNotClosed(t *testing.T) {
 	}
 }
 
-// A closed account's network, and one that never had an account, lose their terms, auto-renew rows, operator's hold
-// and mismatches in that order, each counted, and keep the account, its lifetime totals and its pruned sums.
+// A closed account's network, and one that never had an account, lose their terms, auto-renew rows, other plans,
+// operator's hold and mismatches in that order, each counted, and keep the account, its lifetime totals and its pruned sums.
 func TestComputeDeleteNetworkDeletesWhatGoesWithTheNetwork(t *testing.T) {
 	closed := ComputeAccountStateClosed
 	for _, accountState := range []*ComputeAccountState{&closed, nil} {
@@ -158,6 +158,7 @@ func TestComputeDeleteNetworkDeletesWhatGoesWithTheNetwork(t *testing.T) {
 			deletedCounts: map[string]int64{
 				"compute_terms":           1,
 				"compute_auto_renew":      2,
+				"compute_other_plan":      2,
 				"compute_abuse_hold":      1,
 				"compute_direct_mismatch": 3, "compute_overrun_question": 2,
 			},
@@ -168,7 +169,7 @@ func TestComputeDeleteNetworkDeletesWhatGoesWithTheNetwork(t *testing.T) {
 		}
 		testDeleteNetworkFenceThenRead(t, tx, networkId)
 		tables := testDeleteNetworkDeletedTables(tx.statements)
-		want := []string{"compute_terms", "compute_auto_renew", "compute_abuse_hold", "compute_direct_mismatch", "compute_overrun_question"}
+		want := []string{"compute_terms", "compute_auto_renew", "compute_other_plan", "compute_abuse_hold", "compute_direct_mismatch", "compute_overrun_question"}
 		if !slices.Equal(tables, want) {
 			t.Fatalf("deleted from %v, want %v", tables, want)
 		}
@@ -207,6 +208,7 @@ func TestComputeDeleteNetworkTablesHoldEveryColumnButTheStoreRef(t *testing.T) {
 	}
 	left := map[string][]string{
 		"compute_auto_renew": {"store_ref"},
+		"compute_other_plan": {"market_ref"},
 	}
 	for _, table := range ComputeDeleteNetworkTables() {
 		if slices.Contains([]string{"compute_account", "compute_charge_total", "compute_charge_pruned"}, table.Table) {

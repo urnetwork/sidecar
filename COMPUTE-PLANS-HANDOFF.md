@@ -98,6 +98,17 @@ Each milestone's exit adds its TIER tests passing.
 - **Cathedral's gate** (G-PROV-cathedral) before `cpu-1` sells at its price. Until a provider passes, the mail enclave is offered as today's design allows.
 - Appendix K gains no row: no piece of the entry holds a person's call while it waits.
 
+## Before plans are sold where another store bills one (§48.6, "Across markets")
+
+Nothing below can be checked from the code or its tests, which run against stores of their own. Each has to exist before the change goes live.
+
+- **Google Play.** The service account the server signs in with needs, in Play Console under Users and permissions, "Manage orders and subscriptions" for the app. Without it `purchases.subscriptionsv2`'s `cancel` and `defer` answer 401 or 403, though every read works. Check with one license tester's subscription: turn its renewal off, then defer it a day.
+- **The App Store.** "Extend a Subscription Renewal Date" is called with the server's App Store Server API key (App Store Connect, Users and Access, Integrations, In-App Purchase), the one it reads subscriptions with. Apple allows a customer two extensions in 365 days, each of 90 days at the most, for an active, paid subscription, not one in a free offer or shared by a family; an extended time counts for nothing toward the year after which Apple's fee falls. Apple describes the endpoint as a way to make up for an outage or a canceled event, so ask Apple, or counsel, whether days paid in another store are a use it accepts. If not, set `ComputePlanStoreSettings.AppleExtendMaxDayCount` to 0: Apple is asked for no extension, and the alarm below names each plan for support.
+- **The App Store's notifications.** `RENEWAL_EXTENDED` arrives after each extension and changes nothing by itself: the ledger moved the period when the call answered.
+- **Stripe.** The restricted key, if the server uses one, needs write access to subscriptions. A moved bill shows as `trialing` in the dashboard, and its invoice of nothing is acknowledged and credits nothing.
+- **The `other_plan` alarm.** A store that hasn't answered in eight tries counts once in `urnetwork_compute_alarms_total{kind="other_plan"}`, which pages as `compute-other-plan` with the compute ledger's others (server/monitor/SIGNALS.md §33.1), to whoever is on call. Name who that is, and give them the consoles of the three stores. The rows of `compute_other_plan` with `try_count` of 8 and more say which network, which store and how many days.
+- **Support** needs the words: the newest plan is the one in force, the other's days are added to it, and only the App Store's renewal is the customer's to end.
+
 ## Rules that are easy to miss
 
 - **One price.** No regional tier for compute, and no store-priced credit.

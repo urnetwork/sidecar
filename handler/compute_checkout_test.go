@@ -90,6 +90,29 @@ func TestComputeCheckoutRefusedToWhoMayNotBuy(t *testing.T) {
 	}
 }
 
+// A person with no sign-in is asked to add one, for credits and for a plan alike, before the ledger or Stripe is asked:
+// nothing could sign them back in to what they bought (support 7334). Turning pay as you go on is refused the same way.
+func TestComputeCheckoutAsksAGuestToSignIn(t *testing.T) {
+	stripe := &testCheckoutStripe{}
+	route := testCheckoutRoute(t, stripe)
+	caller := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
+	caller.Guest = true
+	for _, body := range []string{`{"credits":25}`, `{"tier":1}`} {
+		answer := route.Serve(context.Background(), caller, nil, []byte(body))
+		if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusForbidden || code != ComputeApiRefusalGuestSignInRequired {
+			t.Errorf("%s: %d %s", body, answer.Status, code)
+		}
+	}
+	if stripe.count() != 0 {
+		t.Fatalf("a guest made %d sessions", stripe.count())
+	}
+	caller.Credential, caller.SidecarId, caller.WebSignedIn = ComputeApiCredentialNetwork, nil, true
+	answer := testComputeApiRoute(t, http.MethodPost, "/compute/paygo").Serve(context.Background(), caller, nil, []byte(`{"on":true}`))
+	if code, _ := testComputeApiCode(t, answer); answer.Status != http.StatusForbidden || code != ComputeApiRefusalGuestSignInRequired {
+		t.Fatalf("pay as you go: %d %s", answer.Status, code)
+	}
+}
+
 // Credits are not sold while nothing the network may use can spend them (Q-BAL-13): sales_closed, and no session.
 func TestComputeCheckoutClosedUntilSalesOpen(t *testing.T) {
 	stripe := &testCheckoutStripe{}
