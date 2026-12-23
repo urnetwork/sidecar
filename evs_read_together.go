@@ -58,7 +58,7 @@ func (self *EvsRepo) readTogether(ctx context.Context, refName []byte, paths []s
 			}
 		}
 	}
-	if err := self.fetchObjects(ctx, result, missing, nil, nil); err != nil {
+	if err := self.fetchObjects(ctx, result, missing, nil, nil, nil); err != nil {
 		return err
 	}
 	erasures := sync.OnceValues(func() ([]*EvsErasure, error) { return self.ReadErasures(ctx, 0) })

@@ -357,7 +357,7 @@ func (self *EvsRepo) fetchVersionMissing(ctx context.Context, result *evsReadRes
 	if err := missing.add(result.objects, entry); err != nil {
 		return err
 	}
-	return self.fetchObjects(ctx, result, missing, named, entry.GetChain())
+	return self.fetchObjects(ctx, result, missing, named, entry.GetChain(), verified)
 }
 
 // The ranges and slots a read's versions need that its objects do not hold.
@@ -407,9 +407,10 @@ func (self *evsReadMissing) add(objects *evsReadObjects, entry *protocol.EvsEntr
 	return nil
 }
 
-// Fetches missing into result's objects, its rounds naming named beside their ranges. chain is the versionless
-// version's whose replacement a round may tell of (fetchVersionMissing), nil for others.
-func (self *EvsRepo) fetchObjects(ctx context.Context, result *evsReadResult, missing *evsReadMissing, named []*protocol.EvsReadPath, chain []*protocol.EvsLocator) error {
+// Fetches missing into result's objects, its rounds naming named beside their ranges. chain is the versionless version's
+// whose replacement a round may tell of, and verified what answers it (fetchVersionMissing); nil for others, whose
+// rounds name no path.
+func (self *EvsRepo) fetchObjects(ctx context.Context, result *evsReadResult, missing *evsReadMissing, named []*protocol.EvsReadPath, chain []*protocol.EvsLocator, verified *EvsVerifiedPath) error {
 	// a round takes at most 64 ranges of at most 32 MiB in all (§11.9's request row), so a file past that, a chunked
 	// one of up to 2 GiB, fetches in rounds; the slots go with the first
 	requests := []*protocol.EvsReadRequest{}
