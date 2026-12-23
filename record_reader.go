@@ -2387,8 +2387,9 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		opened := p.view
 		if self.pinSession != nil && selection.selects != nil {
 			// An external selector can retain its clone. Keep unpublished
-			// bytes private until the enrolled reader accepts this row.
-			opened = &RecordReadEntry{Header: p.view.Header, Version: p.view.Version}
+			// bytes private until the enrolled reader accepts this row: a
+			// second clone, since a visit tells its entries by their ids.
+			opened = p.view.clone()
 		}
 		opened.State = RecordEntryLive
 		fields := &recordEntryFields{keyIndex: p.entryCopy.KeyIndex, version: opened.Version}
