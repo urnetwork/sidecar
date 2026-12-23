@@ -20,7 +20,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
@@ -83,12 +82,8 @@ func (self *storageMigrationConfigSeam) ReadConfig(ctx context.Context, repo *Ev
 }
 
 // See StorageConfigMergeSeam: what the writer refuses reopens the clash, and anything else waits to be tried again.
-func (self *storageMigrationConfigSeam) SignConfig(ctx context.Context, destination *EvsRepo, policy []byte, names []*StorageConfigName) error {
-	held, err := self.ReadConfig(ctx, destination, math.MaxInt64)
-	if err != nil {
-		return err
-	}
-	return self.sidecar.signMergedSettings(ctx, held.Policy, policy, names)
+func (self *storageMigrationConfigSeam) SignConfig(ctx context.Context, _ *EvsRepo, held []byte, policy []byte, names []*StorageConfigName) error {
+	return self.sidecar.signMergedSettings(ctx, held, policy, names)
 }
 
 // Signs policy in held's place, and names for the devices the config does not name, each only where it changes the
@@ -101,7 +96,7 @@ func (self *Sidecar) signMergedSettings(ctx context.Context, held []byte, policy
 			return pending(err)
 		}
 		if tip.Head == nil || !tip.Head.fileIs(ConfigHeadPolicyPath, held) {
-			// another writer's policy landed since the items were planned
+			// another writer's policy landed since the items were planned, a rule taken out of it perhaps
 			return pending(ErrAclSaveStale)
 		}
 		plan, err := self.aclWriterPlan(ctx, policy, nil, state, tip.Head)
@@ -143,7 +138,8 @@ func (self *Sidecar) signMergedSettings(ctx context.Context, held []byte, policy
 	return nil
 }
 
-// This head with names added for the devices it does not name; the head itself where it names them all.
+// This head with names added for the devices it does not name; the head itself where it names them all. ErrAclSaveStale
+// where another device took one of the names since they were planned.
 func (self *ConfigHead) withDeviceNames(names []*StorageConfigName) (*ConfigHead, error) {
 	table, err := self.Names()
 	if err != nil {
@@ -151,9 +147,13 @@ func (self *ConfigHead) withDeviceNames(names []*StorageConfigName) (*ConfigHead
 	}
 	edited := proto.Clone(table).(*protocol.ConfigNameTable)
 	for _, name := range names {
-		if !slices.ContainsFunc(edited.Names, func(row *protocol.ConfigName) bool { return bytes.Equal(row.GetSidecarId(), name.ClientId.Bytes()) }) {
-			edited.Names = append(edited.Names, &protocol.ConfigName{SidecarId: name.ClientId.Bytes(), Name: name.Name})
+		if slices.ContainsFunc(edited.Names, func(row *protocol.ConfigName) bool { return bytes.Equal(row.GetSidecarId(), name.ClientId.Bytes()) }) {
+			continue
 		}
+		if slices.ContainsFunc(edited.Names, func(row *protocol.ConfigName) bool { return row.GetName() == name.Name }) {
+			return nil, fmt.Errorf("%w: another device has a name the review gave", ErrAclSaveStale)
+		}
+		edited.Names = append(edited.Names, &protocol.ConfigName{SidecarId: name.ClientId.Bytes(), Name: name.Name})
 	}
 	if len(edited.Names) == len(table.GetNames()) {
 		return self, nil

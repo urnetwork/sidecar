@@ -105,6 +105,9 @@ type ConfigSequencerHooks struct {
 	// A zero holder names api's local_store answer. A nonzero holder names a
 	// completed handoff and is included in local_store_moved.
 	Moved func(Id) (holder Id, moved bool)
+	// Judges each try at an entry's create right before it is sent, after every other check of the append, and answers
+	// the context it is sent with. An error sends nothing; a *ConfigSequencerError is the append's answer as it is.
+	Admit func(context.Context, Id) (context.Context, error)
 	// Test fixtures can stop the writer after a durable step and reopen it.
 	Barrier func(context.Context, string, Id, uint64) error
 	// A test fixture may simulate a sequencer withholding an entry.
@@ -919,6 +922,10 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 		testHookBarrier("config_sequencer.put.after", id.String())
 		barrierErr := self.barrier(ctx, "put.after", id, n)
 		if err != nil {
+			var refused *ConfigSequencerError
+			if errors.As(err, &refused) {
+				return nil, err
+			}
 			return nil, configSequencerUnavailable(tip, err)
 		}
 		if barrierErr != nil {
@@ -962,8 +969,14 @@ func (self *ConfigSequencer) create(ctx context.Context, id Id, key string, body
 	}
 	for range attempts {
 		putCtx := ctx
+		if !immutable && self.hooks.Admit != nil {
+			var err error
+			if putCtx, err = self.hooks.Admit(ctx, id); err != nil {
+				return nil, err
+			}
+		}
 		if self.hooks.PutContext != nil {
-			putCtx = self.hooks.PutContext(ctx, id, key, size)
+			putCtx = self.hooks.PutContext(putCtx, id, key, size)
 		}
 		_, err := self.cluster.PutIfNoneMatch(putCtx, key, body, options)
 		if err == nil {

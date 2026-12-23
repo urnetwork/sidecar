@@ -93,7 +93,15 @@ func (self *storageComponent) syncRestored() {
 	networkId, closed, open := self.networkId, self.closed, self.restored.service != nil
 	self.stateLock.Unlock()
 	restored := record.StoreRestored
-	if restored != nil && restored.Merge && self.sidecar.importProposed(restored) {
+	proposed := false
+	if restored != nil && restored.Merge {
+		if proposed, err = self.sidecar.importProposed(restored); err != nil {
+			// whose store it is waits for the next pass
+			self.sidecar.log.Warningf("[storage]the moves of an imported store did not read: %s", err)
+			return
+		}
+	}
+	if proposed {
 		// its move names it: it opens as that move's source from here on (storage_component_source.go)
 		self.closeRestoredInLock()
 		if err := self.sidecar.updateStorageStateRecord(storageImportedBeside); err != nil {

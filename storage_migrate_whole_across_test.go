@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -101,6 +102,54 @@ func TestStoreMoveIsProposedByTheDeviceTheLogNames(t *testing.T) {
 	}
 	if left, err := engine.List(); err != nil || len(left) != 0 {
 		t.Fatalf("the proposal was not taken back: %+v, %v", left, err)
+	}
+}
+
+// The repos a device lists for a whole move: the vault another device of its member's made is one it joins by itself, a
+// repo of the network's is never taken for its own, and another member's vault is one its log lets it join in no way.
+func TestStoreMoveJoinsItsOwnMembersReposAlone(t *testing.T) {
+	across := newStorageAcrossTestNet(t)
+	net := across.net
+	stranger := net.admitMemberDevice("another member")
+	vaultId, strangeVaultId := NewId(), NewId()
+	for _, made := range []struct {
+		device testConfigDevice
+		repoId Id
+	}{{device: across.holder, repoId: vaultId}, {device: stranger, repoId: strangeVaultId}} {
+		net.mustPost(made.device, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+			Header: net.header(), RepoId: made.repoId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT,
+		})
+	}
+	generalId := net.createGeneralRepo("photos")
+	listed := func(repoId Id) *SidecarMigrationRepo {
+		t.Helper()
+		repos, err := storageMigrationWholeReposFrom(net.log.State(), across.next.sidecarId, time.UnixMilli(net.timeMs))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, repo := range repos {
+			if repo.RepoId == repoId {
+				return repo
+			}
+		}
+		t.Fatalf("no repo %s in %+v", repoId, repos)
+		return nil
+	}
+	if repo := listed(vaultId); repo.Admin || !repo.Joins || !repo.Own || repo.Kind != protocol.RepoKind_REPO_KIND_VAULT || repo.AdminDeviceId == nil ||
+		*repo.AdminDeviceId != across.holder.sidecarId {
+		t.Fatalf("the member's vault: %+v", repo)
+	}
+	if repo := listed(strangeVaultId); repo.Admin || repo.Joins || repo.Own {
+		t.Fatalf("another member's vault: %+v", repo)
+	}
+	if repo := listed(generalId); repo.Own || !repo.Admin && !repo.Joins {
+		t.Fatalf("a repo of the network's: %+v", repo)
+	}
+	net.mustPost(across.next, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+		Header: net.header(), RepoId: vaultId.Bytes(), SidecarId: across.next.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	})
+	if repo := listed(vaultId); !repo.Admin || repo.Joins || repo.Own || repo.AdminDeviceId != nil {
+		t.Fatalf("the vault once joined: %+v", repo)
 	}
 }
 

@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -92,6 +93,8 @@ type templateEvalPlan struct {
 	rates   PickerRates
 	worker  PickerPrice
 	mentor  PickerPrice
+	// The most mined tasks it takes, 0 for the settings' default.
+	taskMaxCount int
 	// Set by evaluate: each arm's runs in the tasks' order, and every guest they used.
 	runs [][]templateEvalRun
 	seen map[Id]bool
@@ -154,10 +157,10 @@ func (self *templateEvalPlan) prepare(cell templateEvalCell, examples []template
 	}
 	seen = map[string]bool{}
 	var tasks []ProgramEvalTask
-	mined := 0
+	mined, limit := 0, cmp.Or(self.taskMaxCount, DefaultProgramTemplateEvalSettings().TaskMaxCount)
 	for _, example := range examples {
 		if !example.manual {
-			if !example.merged || !example.failedBefore || !example.passedAfter || mined >= templateEvalMinedTasks {
+			if !example.merged || !example.failedBefore || !example.passedAfter || mined >= limit {
 				continue
 			}
 			mined++
@@ -378,7 +381,8 @@ func (self *ProgramTemplateEvalReport) cluster(tasks []ProgramEvalTask) {
 		self.Verdict = "helps"
 	case self.High < 0:
 		self.Verdict = "hurts"
-	case rule.Metrics.Success > 0 && baseline.Metrics.Success > 0 && rule.Metrics.NanoUsdPerPass > baseline.Metrics.NanoUsdPerPass:
+	case self.Low <= 0 && rule.Metrics.Success > 0 && baseline.Metrics.Success > 0 && rule.Metrics.NanoUsdPerPass > baseline.Metrics.NanoUsdPerPass:
+		// a gain that was detected, however small or near its wordings' spread, is something for the money
 		self.Verdict = "costs more for nothing"
 	}
 }
