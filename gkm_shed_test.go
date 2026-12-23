@@ -7,6 +7,7 @@
 package sidecar_test
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -34,10 +35,15 @@ func (self *gkmFlowWorld) afterShed(waitCount int, flow func() error) error {
 	self.t.Helper()
 	timers := len(self.clock.PendingTimers())
 	ended := make(chan error, 1)
-	go func() { ended <- flow() }()
+	ctx, cancel := context.WithCancel(self.t.Context())
+	go func() {
+		defer cancel()
+		ended <- flow()
+	}()
 	for range waitCount {
-		if err := self.clock.AwaitTimers(self.t.Context(), timers+1); err != nil {
-			self.t.Fatal(err)
+		if self.clock.AwaitTimers(ctx, timers+1) != nil {
+			// it ended and did not wait
+			break
 		}
 		self.clock.Advance(sidecar.DefaultGkmSettings().ShedRetryWait - time.Millisecond)
 		if len(self.clock.PendingTimers()) <= timers {
