@@ -81,6 +81,8 @@ type ProgramScheduledStart struct {
 	changes *templateDelivery
 	// The findings of a template's the person said to suppress (§41.11).
 	answers []templateAnsweredFinding
+	// The eval suite's reports as its earlier runs left them (§41.19).
+	reports []ProgramTemplateEvalRef
 }
 
 // A skipped or completed occurrence, and the next timer if the trigger

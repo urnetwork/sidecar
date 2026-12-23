@@ -319,6 +319,9 @@ func TestCloudEnclaveUpdateCutOffAtTheDiskTakesTheNextNumber(t *testing.T) {
 // Deleting a stack whose update is under way takes both its VMs, once neither incarnation is admitted.
 func TestCloudEnclaveDeleteDuringAnUpdateTakesBothVms(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	t.Cleanup(world.admit.sidecar.InstallAuthority(&testCloudEnclaveAdmissions{
+		testCloudEnclaveAuthority: &testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: world.admit.net},
+	}))
 	first := world.finished(t, CloudKindAgentsEnclave)
 	world.releaseImage()
 	world.adapter.signIn()

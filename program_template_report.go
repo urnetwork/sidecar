@@ -38,6 +38,9 @@ type ProgramTemplateReportView struct {
 	Report    ProgramTemplateEvalReport   `json:"report"`
 	Removal   *ProgramTemplatePullStatus  `json:"removal,omitempty"`
 	Drafts    []*ProgramTemplateDraftView `json:"drafts,omitempty"`
+	// The report's words, and every rule with a report, by which another one is asked for.
+	Words string                   `json:"words"`
+	Rules []ProgramTemplateEvalRef `json:"rules,omitempty"`
 }
 
 // Inputs from one sealed evaluation. No trajectories, hidden checkers or
@@ -49,6 +52,7 @@ type templateEvalSnapshot struct {
 	report  *ProgramTemplateEvalReport
 	removal *ProgramTemplatePullStatus
 	drafts  []templateDraftResult
+	reports []ProgramTemplateEvalRef
 }
 
 // Grades belong to this exact draft and its held-out partition.
@@ -105,7 +109,7 @@ func (self *templateEvalSnapshot) view(version *ProgramVersion) (*ProgramTemplat
 	if result.Low != report.Low || result.High != report.High || result.Gain != report.Gain || result.Verdict != report.Verdict || result.WordingSpread != report.WordingSpread {
 		return nil, ErrProgramEvalEvidence
 	}
-	view := &ProgramTemplateReportView{ProgramId: self.program, EntryId: self.entry, Report: result}
+	view := &ProgramTemplateReportView{ProgramId: self.program, EntryId: self.entry, Report: result, Words: result.Words(), Rules: slices.Clone(self.reports)}
 	if self.removal != nil {
 		removal := *self.removal
 		view.Removal = &removal
