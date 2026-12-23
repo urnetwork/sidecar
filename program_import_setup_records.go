@@ -19,20 +19,6 @@ import (
 
 const programImportSetupsDirectory = "program-import-setups"
 
-// The bounds of the kept setups.
-type ProgramImportSetupSettings struct {
-	// The most kept, the newest ones, and for how long. A failed one past either has no page any more.
-	RecordMaxCount int
-	RecordTimeout  time.Duration
-	// The most bytes one takes.
-	RecordMaxByteCount int64
-}
-
-// The defaults: readings, each a page's worth.
-func DefaultProgramImportSetupSettings() *ProgramImportSetupSettings {
-	return &ProgramImportSetupSettings{RecordMaxCount: 64, RecordTimeout: 30 * 24 * time.Hour, RecordMaxByteCount: 1 << 20}
-}
-
 // One setup that ended.
 type programImportSetupRecord struct {
 	Revision  Id                      `json:"revision"`
@@ -59,6 +45,13 @@ type programImportSetupRun struct {
 
 var _ programImportSetupHost = (*programImportOwner)(nil)
 
+func (self *programImportOwner) setupSettings() *ProgramImportSetupSettings {
+	if self.settings != nil && self.settings.ImportSetups != nil {
+		return self.settings.ImportSetups
+	}
+	return DefaultProgramImportSetupSettings()
+}
+
 func (self *programImportOwner) setupRecords() (SidecarStore, error) {
 	if self.member == nil || self.member.LocalStore() == nil {
 		return nil, ErrProgramImportUnavailable
@@ -84,7 +77,7 @@ func (self *programImportOwner) setupRecord(store SidecarStore, file string) (*p
 		return nil, err
 	}
 	defer in.Close()
-	limit := DefaultProgramImportSetupSettings().RecordMaxByteCount
+	limit := self.setupSettings().RecordMaxByteCount
 	raw, err := io.ReadAll(io.LimitReader(in, limit+1))
 	if err != nil {
 		return nil, err
@@ -108,7 +101,7 @@ func (self *programImportOwner) keptSetups() ([]*programImportSetupRecord, error
 	if err != nil {
 		return nil, err
 	}
-	settings, now := DefaultProgramImportSetupSettings(), self.importClock().Now()
+	settings, now := self.setupSettings(), self.importClock().Now()
 	records := []*programImportSetupRecord{}
 	for _, entry := range entries {
 		record, err := self.setupRecord(store, entry.Name)
@@ -154,7 +147,7 @@ func (self *programImportOwner) keepSetup(record *programImportSetupRecord) erro
 	if err != nil {
 		return err
 	}
-	for len(records) > DefaultProgramImportSetupSettings().RecordMaxCount {
+	for len(records) > self.setupSettings().RecordMaxCount {
 		if err := store.Remove(self.setupRecordName(records[0].Reference.Name)); err != nil {
 			return err
 		}
@@ -227,8 +220,6 @@ func importSetupFailure(step string, err error) (string, string) {
 		// the four phases passed, and its signed record was not written
 		code = "install"
 	}
-	case errors.Is(err, ErrProgramImportLink):
-		return code, "One of its settings links to a folder that a start empties or a turn changes, so nothing could check it later."
 	switch {
 	case code == "source" && errors.Is(err, ErrProgramImportChanged):
 		return code, ErrProgramImportChanged.Error()
@@ -236,6 +227,8 @@ func importSetupFailure(step string, err error) (string, string) {
 		return code, fmt.Sprintf("It ran past its %d minutes.", int(DefaultProgramImportSettings().SetupTimeout.Minutes()))
 	case errors.Is(err, ErrProgramImportSnapshotSize):
 		return code, "The installed import is too large to keep."
+	case errors.Is(err, ErrProgramImportLink):
+		return code, "One of its settings links to a folder that a start empties or a turn changes, so nothing could check it later."
 	case errors.Is(err, ErrProgramImportNoDriver):
 		return code, "This enclave's release cannot run an import's harness."
 	case errors.Is(err, ErrProgramImportBudget):

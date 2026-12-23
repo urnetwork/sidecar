@@ -6,12 +6,14 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The files of a container whose root is a folder.
@@ -159,5 +161,53 @@ func TestProgramImportPlacesBesidePlugins(t *testing.T) {
 		if !slices.Equal(placed, test.placed) || (len(installs) != 0) != (test.items[0].Kind == "plugin") {
 			t.Errorf("of %+v were placed %v, want %v; %v", test.items, placed, test.placed, installs)
 		}
+	}
+}
+
+// Every bound of the rooms, of their links and of the kept setups is the settings' own.
+func TestProgramImportBoundsAreSettings(t *testing.T) {
+	limits := DefaultProgramImportRoomsSettings()
+	limits.StepTimeout = 7 * time.Minute
+	limits.Wire = DefaultProgramImportWireSettings()
+	limits.Wire.AskMaxCount = 1
+	device := &Sidecar{settings: &SidecarSettings{Program: &ProgramSettings{ImportRooms: limits}}}
+	source, err := programImportRoomsAround(device, &importRoomsTestSource{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rooms := source.(*ProgramImportRooms); rooms.settings != *limits {
+		t.Fatalf("%+v", rooms.settings)
+	}
+
+	server := &programImportRuntimeServer{link: newProgramImportRoomLink(nil, limits.Wire), cancels: map[uint64]context.CancelFunc{}}
+	if !server.open(1, func() {}) || server.open(2, func() {}) {
+		t.Fatal("not the one question the settings allow")
+	}
+	server.withdraw(1)
+	if !server.open(3, func() {}) {
+		t.Fatal("an ended question still counts")
+	}
+	host := &programImportRoomHost{link: server.link, asks: map[uint64]chan *programImportReply{1: nil}}
+	if err := host.ask(t.Context(), programImportAskCheck, nil, nil); !errors.Is(err, ErrProgramImportHeld) {
+		t.Fatal(err)
+	}
+
+	owner := *newImportSetupFixture(t).owner
+	settings := *DefaultProgramSettings()
+	settings.ImportSetups = &ProgramImportSetupSettings{RecordMaxCount: 1, RecordTimeout: time.Hour, RecordMaxByteCount: 1 << 20}
+	owner.settings = &settings
+	program, _ := testProgramImportDefinition(t)
+	for i := range 3 {
+		reference := program.Import.clone()
+		reference.Name = fmt.Sprintf("pack-%d", i)
+		if err := owner.keepSetup(&programImportSetupRecord{
+			Revision: NewId(), NetworkId: owner.networkId, DeviceId: owner.deviceId, VaultId: owner.scope.vaultId, Reference: reference, Failure: "setup",
+			EndMillis: owner.importClock().Now().Add(time.Duration(i-3) * time.Second).UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if views, err := owner.setupViews(""); err != nil || len(views) != 1 || views[0].reference.Name != "pack-2" {
+		t.Fatal(len(views), err)
 	}
 }

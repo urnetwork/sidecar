@@ -40,9 +40,11 @@ func programImportRoomsAround(device *Sidecar, source EnclaveProvisionSource) (E
 	if !ok {
 		return source, nil
 	}
-	rooms, err := NewProgramImportRooms(&ProgramImportRoomsArgs{
-		Settings: DefaultProgramImportRoomsSettings(), Device: device, Source: source, Image: images.ImportRoomsImage,
-	})
+	limits := DefaultProgramImportRoomsSettings()
+	if settings := device.settings; settings != nil && settings.Program != nil && settings.Program.ImportRooms != nil {
+		limits = settings.Program.ImportRooms
+	}
+	rooms, err := NewProgramImportRooms(&ProgramImportRoomsArgs{Settings: limits, Device: device, Source: source, Image: images.ImportRoomsImage})
 	if err != nil {
 		return nil, err
 	}

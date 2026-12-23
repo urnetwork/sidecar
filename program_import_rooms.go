@@ -44,27 +44,6 @@ type ProgramImportRoomsSwitches struct {
 	Switches []ProgramImportSwitch
 }
 
-// The bounds of the owner's side.
-type ProgramImportRoomsSettings struct {
-	Wire  *ProgramImportWireSettings
-	Layer *ProgramImportLayerSettings
-	// How long a started enclave's room may take to answer its first call, and the pause between tries.
-	ReachTimeout  time.Duration
-	RetryInterval time.Duration
-	// How long one step of a setup or a restore may take beside the setup's own time.
-	StepTimeout time.Duration
-	// The most the sealed files of an import come to on the wire.
-	ConfigurationMaxByteCount int64
-}
-
-// The defaults: §43.7's snapshot, and a room that answers within its enclave's own start.
-func DefaultProgramImportRoomsSettings() *ProgramImportRoomsSettings {
-	return &ProgramImportRoomsSettings{
-		Wire: DefaultProgramImportWireSettings(), Layer: DefaultProgramImportLayerSettings(), ReachTimeout: 2 * time.Minute, RetryInterval: 2 * time.Second,
-		StepTimeout: 20 * time.Minute, ConfigurationMaxByteCount: 128 << 20,
-	}
-}
-
 // What the rooms are made of.
 type ProgramImportRoomsArgs struct {
 	Settings *ProgramImportRoomsSettings

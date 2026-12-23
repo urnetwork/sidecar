@@ -75,21 +75,6 @@ const (
 	programImportOpRuntime       = "runtime"
 )
 
-// The bounds of a room's streams.
-type ProgramImportWireSettings struct {
-	// The most of a JSON frame, and the size of a part of a body.
-	MessageMaxByteCount int
-	PartByteCount       int
-	// How often a side with nothing to say shows it is there, and how long the other waits without a word.
-	AliveInterval  time.Duration
-	SilenceTimeout time.Duration
-}
-
-// The defaults: a reviewed pack's list of items and its trust files fit one message.
-func DefaultProgramImportWireSettings() *ProgramImportWireSettings {
-	return &ProgramImportWireSettings{MessageMaxByteCount: 8 * 1024 * 1024, PartByteCount: 32 * 1024, AliveInterval: 10 * time.Second, SilenceTimeout: 45 * time.Second}
-}
-
 // The first frame of a stream.
 type programImportRoomCall struct {
 	Op          string          `json:"op"`
