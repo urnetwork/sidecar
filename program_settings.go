@@ -53,6 +53,26 @@ type ProgramSettings struct {
 	TemplateGoalMaxCharCount int
 	// Maximum characters in the completion criteria. Zero refuses templates.
 	TemplateDoneMaxCharCount int
+	// Bytes of a template run's result in its schedule's record. Zero keeps none.
+	TemplateResultMaxByteCount int `settings:"zero"`
+	// Characters in each of its texts.
+	TemplateResultTextMaxCharCount int
+	// Entries in each of its lists.
+	TemplateResultListMaxCount int
+	// How long a run fuzzes one target, and all of them together (§41.17). Where more targets share the whole than fit,
+	// each gets its part of it, and never less than the least. Zero for the first two fuzzes nothing.
+	TemplateFuzzTargetTimeout    time.Duration `settings:"zero"`
+	TemplateFuzzRunTimeout       time.Duration `settings:"zero"`
+	TemplateFuzzTargetMinTimeout time.Duration
+	// Places a run with nothing to fix asks properties for. Zero asks for none.
+	TemplateProposalMaxCount int `settings:"zero"`
+	// How far back a commit that removed a flag still speaks for a deletion (§41.18).
+	TemplateSignalMaxAge time.Duration
+	// Commits one read of a repository's history follows, the bytes of one object it takes, and the bytes of one
+	// commit's changed files. Zero reads no history.
+	TemplateHistoryCommitMaxCount     int `settings:"zero"`
+	TemplateHistoryObjectMaxByteCount int
+	TemplateHistoryCommitMaxByteCount int
 	// Set only on a dedicated, verified import runtime.
 	importWrites func() *ProgramImportWrites
 	// Reserved by an enclave's daemon before it knows whether its room is an import's (ReserveProgramImport).
@@ -194,7 +214,6 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
-		TemplateDelivery:           DefaultProgramTemplateDeliverySettings(),
 		EvalRunCount:               3,
 		EvalMargin:                 0.02,
 		EvalDraftByteCount:         64 * 1024,
@@ -266,6 +285,20 @@ func DefaultProgramSettings() *ProgramSettings {
 		PromptWriteCount:           3,
 		FinishQueueMaxCount:        256,
 		FinishPendingMaxCount:      64,
+
+		TemplateDelivery: DefaultProgramTemplateDeliverySettings(),
+
+		TemplateResultMaxByteCount:        32 * 1024,
+		TemplateResultTextMaxCharCount:    600,
+		TemplateResultListMaxCount:        64,
+		TemplateFuzzTargetTimeout:         10 * time.Minute,
+		TemplateFuzzRunTimeout:            time.Hour,
+		TemplateFuzzTargetMinTimeout:      time.Minute,
+		TemplateProposalMaxCount:          12,
+		TemplateSignalMaxAge:              180 * 24 * time.Hour,
+		TemplateHistoryCommitMaxCount:     2000,
+		TemplateHistoryObjectMaxByteCount: 16 * 1024 * 1024,
+		TemplateHistoryCommitMaxByteCount: 32 * 1024 * 1024,
 
 		DeclaredWorkTitleMaxCharCount: 120,
 		DeclaredWorkNoteMaxCharCount:  200,

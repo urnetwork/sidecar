@@ -5851,6 +5851,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur harness continue <run> [--at <node>] [--model <name>] [--enclave <name>]` | continue or fork a run here, or in the person's enclave, which reads it from the vault, on its old model unless `--model` names another; with `--enclave`, refused to a caller with a harness process among its ancestors, and sent only once the person confirms on /dev/tty or in an app (§24.7) |
 | `ur program ls [--running\|--scheduled\|--favorites] [--json]`, `show <program>`, `run <program> [--input <k>=<v>] [--enclave <name>]`, `stop <program>` | §29.6: the person's programs; a program's agents, runs, schedule and shares; a run here or in the person's enclave; stop aborts its agents |
 | `ur program export <program> [--goal "<text>"] [--history] -o <file>.agentx`, `ur program import <file>.agentx`, `ur program trust <program>` | §29.7 to §29.9: the review sheet on /dev/tty first; import with its own review; trust after reading the instructions |
+| `ur program edit <program> [--agent=<name>]` | §29.13: rewrite what a program tells one of its agents, its entry agent unless named, in the person's editor on /dev/tty; saved after one yes there as a new version, whose schedule needs the person's approval again |
 | `ur program share <program> [--goal "<text>"] [--history] [--description "<text>"]`, `unshare <share>\|--all`, `favorite <program> [--off]`, `schedule <program> <trigger> [--runner <device>]`, `unschedule <program>` | §29.10 to §29.12: share files kind 28 and prints the link; schedule files kind 29; from a harness's process each asks on /dev/tty |
 | `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
 | `ur program new --template <id> [--repo <repo>] [--schedule <trigger>\|--no-schedule] [--runner <enclave>] [--model <id>] [--dry-run]` | §41.7: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
@@ -11394,7 +11395,7 @@ Three record kinds join RECORD.md section 6.3's (Appendix D), each sealed in the
 | Kind | Name | Body |
 |---|---|---|
 | 58 | `program` | the manifest of 29.4 with its kind, source, trust and favorite, and for a program made from a template each check's state and the person's marks on its findings (§41.13), and for an import its reference, values, enclave, snapshot digest and whether it was removed (§43.5, §43.16); each change appends a version naming the one before, and the newest holds |
-| 59 | `program_schedule` | the trigger, runner, catch-up window and pause limit, the standing approval's id and the manifest hash it names, and its state |
+| 59 | `program_schedule` | the trigger, runner, catch-up window and pause limit, the standing approval's id and the manifest hash it names, its state, and the last run's id, outcome and, for a template, what the run came to (`last_result_json`, 41.8) |
 | 60 | `program_share` | the share id, host, what it holds, history or not, the frozen `.agentx` as a blob, and its creation and revocation times |
 
 The kind 58 definition and its agents use these fields in `protocol/program.proto`. RECORD.md §6.4 gives the per-kind checks. The member's vault keeps the definition, its redacted starting prompt when present and any personal plan selection sealed.
@@ -11432,6 +11433,8 @@ message ProgramAgentBody {
 ```
 
 A run names its program in its first session entry (29.5); a scheduled run's entries name its schedule; approvals, standing ones among them, are I-8's entries as any approval is (§7.7).
+
+**The person's edit of the instructions (2026-12-22).** A person may rewrite what a program of theirs tells one of its agents: `ur program edit <program> [--agent=<name>]` opens the text in their own editor on /dev/tty, shows the edit there and asks once; an app calls `SetInstructions`; and a program's page on ur.io sends `program_instructions`. One function saves all three. It takes the exact version the person read, refuses any other, and writes one new kind 58 version in which nothing but that agent's text differs: tools, models, budgets, trust, source and pins stay. It is the person's act, so no agent tool or MCP call reaches it, and a tagged sidecar and a caller with a harness process among its ancestors are refused. The manifest's hash changes with the text, so a standing approval no longer covers the program (29.10) and the answer says that its schedule waits. An edited copy of a template shows "changed from" its template (41.22). A program of kind `import` is refused: its text is its publisher's (§43.5). `InstructionsMaxByteCount` bounds one text.
 
 ### 29.14 Alternatives considered
 
@@ -11965,7 +11968,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 
 ### 31.11 Wave 3: parallel attempts, judges and long runs (M14)
 
-- **Parallel attempts** (Q-AMP-6). On work in an enclave with a test to pick the winner (31.7), a model the bench shows gaining from them runs the 2 to 4 attempts the bench set, each a sub-run in its own copy of the workspace. The Harness keeps an attempt that passes the check, breaking ties with a verifier: the paired mentor where there is one, else the model judging the passing diffs. They are on for such models whenever the run's budget covers every attempt, and otherwise one attempt runs. The person can turn them off for an agent or program, and the meter and the run's result show each attempt and what it cost.
+- **Parallel attempts** (Q-AMP-6). On work in an enclave with a test to pick the winner (31.7), a model the bench shows gaining from them runs the 2 to 4 attempts the bench set, each a sub-run in its own copy of the workspace. The Harness keeps an attempt that passes the check, breaking ties with a verifier: the paired mentor where there is one, else the model judging the passing diffs. They are on for such models whenever the run's budget covers every attempt, and otherwise one attempt runs. The person can turn them off for an agent or program, and the meter and the run's result show each attempt and what it cost. Attempts that start on idle cores in the middle of a run (35.18) follow the same rules but one: the checks alone decide them, with no verifier to break a tie.
 - **Completion of isolated attempts** (§34.8, K-32, QD-2222). Only results from the launched prompts that settled within the wait may qualify. Check each candidate independently within the signed scope. A late completion or verdict cannot authorize a change. Choose among passing attempts independently of arrival order. On timeout, cancellation or session loss, abort and join the unfinished attempts. Account for their actual charges and keep each isolated checkout until all its writers have stopped.
 - **Rubric judges.** Research and file tasks have no tests, so their check (31.7) adds a judge: a sub-agent that turns the person's request into a short list of yes-or-no criteria, in a fixed order: that the result was delivered; that it has the shape the request asked for, its names, fields, sections and order, with values as values; that it is faithful to the sources; that it is consistent; that it can be used as its reader will use it; and then its finish. It gathers evidence for each from the result and the sources it cites, reading the files and pages, not the transcript (31.14.1). Its verdict is the run's `check`. Where a mentor is paired, the judge is its delivery consult, one grader call that also writes its findings (31.10, §42.13); else it runs on the run's own model, within the run's budget.
 - **Long runs.** A run expected to outlast a session, a program's step or a scheduled task, keeps a status-only item list (`work_items`, DESIGN-UI.md UI-27) and progress notes in its workspace, and starts a fresh session with a handoff from the record at each item, or once compaction has run twice; the record links the sessions (§24.7). That is the strong harness's default; in a weak harness a long run keeps one session, compaction its backstop, unless the bench turns rotation on for the model (§42.9).
@@ -14056,6 +14059,27 @@ thinking  spare time goes to later work, or to competing attempts picked by chec
           57% of the cost (Danger of Overthinking)
 helpers   helping work writes only its own scratch, holds no key a pass-1 call holds, runs at the lowest
           priority (35.19), and its results are kept only if used
+help      while the first pass is open and on time, the Harness helps the run's own agent over its pinned
+          repository: once another pass-1 step is done and one is still open, and once a pass-1 call has waited
+          IdleWait, 15 s, for a key, the agent's or a child's, it looks for a host with room no other work
+          waits for, and looks again each 15 s of the wait until there was some; it never waits for room
+          itself, and a pass-1 call that needs the room stops it at once; none starts before the agent itself
+          used the enclave's container, since a command there closes private reads to the run (§7.8), and none
+          runs in a run that read something private where §7.8 refuses the Harness's own commands
+wider     the run's whole test, configured or the repository's, runs on a copy of the files as they stand, made
+          with nothing written in their repository; each state is tested once, at most IdleTestCount, 4, times
+          in a first pass; a failure goes to the agent as untrusted evidence at the next turn; a pass is not
+          told and replaces no check of the gate (35.7), and a copy lacks what git ignores, which the note says
+compete   attempts start only at a step whose call waits for a key, once for each step, where §31.11's own
+          conditions hold: a model the bench found gaining, the budget for every attempt, and the person's
+          switch on; the agent's own work is the first of the 2 to 4 attempts the bench set, so one fewer
+          child starts; each works in its own copy, is ranked as helping work, and leaves the 10% of 35.20
+kept      once all of a step's attempts have ended, the first in the order they started that passed the whole
+          test is kept, and none that changed or removed a test or changed how the tests run; its change goes
+          into the files only while they are what it started from and no call holds their keys; if they have
+          changed, the agent's own work stands and the agent is shown the change as untrusted text; when the
+          step is done, or the first pass is delivered or out of time, attempts left over end unused; every
+          attempt's cost shows on the meter and the run's result
 on        in an enclave it warms the build cache beside a build; on the person's device, while an agent waits
 devices   for a model that runs elsewhere, it reads that agent's own workspace files into memory for the next
           search, each file once, within the caps on bytes and entries; the bytes go nowhere, so the read adds
@@ -14407,6 +14431,8 @@ checked   a mark of answered is the agent's claim, as its "done" is (§31.7): th
           checks each against the result and names any it didn't answer, which the end check files (§31.10);
           with no mentor, the result shows each ask with the agent's mark, and the bench measures how often
           each model's marks are wrong (36.17)
+finding   a finding a template's run left with its reason (41.11), What `finding`: "Suppress SA4006 at
+          api/user.go:42?", which takes Yes or No and continues no run
 closed    by the person's answer, in the card, the console or `ur threads`; by the agent's withdrawal while
           its run goes on; for a question in a last message, by the person's next message in that session,
           which had it in view; or by Drop; never by silence or age, and no answer is ever taken from a card
@@ -14764,6 +14790,7 @@ standing  a program's standing approval (kind 29, §29.10) may include finishing
           branch: it brings its own pull request up to date, and the person merges it (§41.12)
 never     a program never drops a thread and never answers a question for the person; a scheduled run's
           questions keep §33.5's rule, decided for the person and listed in its result, and open no thread;
+          only a finding a template's run leaves is a question with a thread (41.11);
           its reports of a broken task or environment open problem threads (§42.15)
 import    an import has no schedule and no standing approval: its pull request unanswered at its request's
           not_after, and its branches and open pull requests when it is removed, stay open threads, the
@@ -17853,6 +17880,31 @@ The install is the person's act, never an agent's (Q-PROG-8): no tool and no MCP
 
 For evals, only the person’s separate `draft_model` selects a drafting recipient. Drafts start off. Show the additional maximum cost per run for drafting and held-out comparisons, the model, its label and its own required disclosure. Bind that `drafts` quote and choice to the preview, installed version and kind 29. A worker, reviewer, imported program or earlier acknowledgment conveys no drafting consent. Recheck the offer and recipient against current authority at confirmation and use. Check both budgets without integer wrap, including both reviewer holds for every agent. A changed or unavailable input requires fresh proof. Keep the configured size limits for requests, actions and text.
 
+**The first run starts by itself (2026-12-22).** The approval is the only act. The device that asked for it files the kind 59 entry once the approval is there, and does so only when a fresh review of the same request gives byte for byte the action the person approved; anything that changed since leaves that approval unused, and the person previews again. The runner sees the filed schedule and does the install under one signed claim, as 41.29 says. No device of the person's does any of it, and a repeated request, a restart or a second device starts nothing more.
+
+**A person's Run (QD-2149, TMPL-19).** Run on an installed template's page, `ur program run <template>` or the SDK's `Run` starts one run now. It takes no input and no deadline.
+
+```text
+asked      by the person alone, each time: the app's confirmed button, or a yes on /dev/tty, which the CLI asks for a
+           template whether or not --enclave names one; never by an agent, a model, a tool or a schedule
+where      in the enclave the active schedule names, over the person's own attested management link and the
+           `launch_agent` command that any program run in an enclave uses; --enclave with another name is refused.
+           The device says first what it can read itself: not installed yet, a run going on, the day's runs used
+           up, or an enclave that isn't there to ask, which starts nothing
+claim      the enclave's runner proves the approval, the version and the link again and appends one kind 59 running
+           claim. The claim's run id is the first 16 bytes of the SHA-256 of "ur template personal run", a zero byte
+           and, each after its length in one byte, the schedule, the program, the entry it replaces, the runner, the
+           approval and the manifest. So one Run follows one entry, and anyone who replays the history tells a
+           person's Run from a timer's. A claim that leaves the last occurrence's time alone under any other run id,
+           or beside a run still going, refuses the history, as on an older reader every such claim does
+clock      neither the claim nor its end moves `last_time_millis`; an occurrence that comes due during the run is
+           skipped as during any run, and the skip is what moves it
+count      it is one of the day's runs, by its claim's signed date
+after      the scheduled run's own path from the claim on: the same approval, pins, budgets, isolation, results and
+           delivery. The answer names the enclave, the run and the schedule, and no agent, since the checks come
+           first; what it came to stands in the schedule's history (41.8). A lost answer is not sent again
+```
+
 ### 41.8 A run: detect, check, fix, deliver
 
 Every run of a template, scheduled or started by the person, does the same. Its steps are the Harness's code wherever they can be:
@@ -17878,6 +17930,32 @@ result     the run's `check` (§31.7): "Guardrails: 12 fixed, 3 left; checks pas
            the time and the cost
 ```
 
+**The run's record.** The runner writes a template run's result with the run's own end, in the version of kind 59 that says it completed, stopped or reached its pause limit: `bytes last_result_json = 17` of `ProgramScheduleBody`, RFC 8785 JSON of at most `ProgramSettings.TemplateResultMaxByteCount` bytes (32 KiB by default). It names the run by the version's own `last_run_id`.
+
+```text
+words      the one line the person reads: "Guardrails: 12 fixed, 3 left; checks pass", "Check failed: errcheck 3,
+           deadcode 2", "Tests can't run: uv isn't installed in build1"
+state      quiet, passed, failed, refused, broken, stopped, or held: the program's own open pull request has all
+           this run could give it, or waits for its person
+checks     each check's name, state, and what it fixed and left
+refusals   each change the guard refused, in the words the agent got (41.11)
+failures   each failed attempt, in the words the agent got (41.9)
+notes      what the run says beside its verdict, one kind each: a finding left with its reason (`question`), a crash
+           that didn't reproduce (`flaky`), a fuzz target that found nothing (`quiet`), a deletion without a signal
+           from outside the code (`owner`), a proposal the checks themselves need (`changes`)
+score      the mutation score of the finished work, as counts (41.16)
+delivery   where the program's branch and pull request stand (41.12): kept, draft or ready, why it went no further,
+           the heads on both sides, the findings it holds, and CI. `ended` names one the run found merged or closed
+changes    the same two for the "Changes checks:" pull request (41.11)
+cost       the attempts, the time from the run's start to its end, and what the run's meter spent
+```
+
+Only the runner of a claimed run writes it, for a template's program alone, and only in that run's terminal version. Its next claim starts without one, a skipped occurrence and a person's own edit keep it as it is, and any other change of it breaks the schedule's history, which then starts nothing. A reader that doesn't know the field refuses the runner's version the same way. The words come from the Harness's readers and guard, never from the agent's reply, except a note's reason, which is marked as the agent's. Text is cut to one line and to the setting's lengths, and nothing in it is an instruction or an authority. It is sealed as the rest of the kind is: the person's devices show it on the program's page, in `ur program show` and in `ur program checks`, and no server, manifest, export, share or model input holds it.
+
+**The next run goes on from the record.** The newest `delivery` in the schedule's history says which branch and pull request are the program's own, up to a run that recorded their end. No branch name, label or description on the host does. A run that can't read the host leaves the pull request alone and says so.
+
+**The threads.** The runner is an agents' enclave and writes no thread in its sponsor's vault. The person's own untagged device files them from the recorded result, whichever device reads it first: a problem for a broken run and for a crash that doesn't reproduce, a question for a finding left with its reason, and open work for the branch and its pull request. Each thread's id is derived from the schedule and what it is about, so two devices file one thread and a week's repeat is the same one. What the person closed or dropped stays closed. A question closes itself once a run that read every check no longer lists its finding, and a pull request's thread once the host shows it merged. Only the person closes a problem.
+
 A run that finds its task or environment broken, a test suite that can't run, a missing toolchain or a check that contradicts the task, says so and ends. It changes nothing to get past it. Once entry 14 is folded in, it reports it with `report_problem` (§42.15), an open thread the person sees; until then its result says what is broken, and the run's end check files it (§36.10).
 
 ### 41.9 What the model sees
@@ -17894,6 +17972,8 @@ tools      in the enclave: `bash`, the file tools and `git` for local commits; n
            repository's host, since the Harness delivers (41.8)
 words      at most 250 words a template, plain, with no booster or ritual, checked at each release
 ```
+
+**The run's agent.** One agent works all of a run's attempts, in the run's own checkout inside the agents' container, under the schedule's approval: its model, the template's tools inside the approved ones, and the run's budget, deadline and turns, which its meter shows after each turn. Its Harness doesn't check a finished answer itself, since the run's checks do (41.8). What the checks found, each failure and each refusal reach it whole, as untrusted text. Its last words decide nothing. A line of them that names a finding still there by its rule and its file and line, with a reason, makes that finding a question for the person (41.11); a run whose agent changed nothing and explained every finding ends there, without another attempt. (TMPL-8)
 
 Guardrails' instructions, whole, with its checks and the run's limits filled in by the Harness:
 
@@ -17959,6 +18039,12 @@ A refusal goes back to the agent as a failure: "Refused: your change adds `//nol
 
 **What the person may still allow.** A finding the agent judges wrong, or one whose fix needs a decision, it leaves and explains in its reply. The run's result lists each as a question for the person, an open thread (§36.6): "Suppress SA4006 at api/user.go:42? The agent says: the value is read by reflection." The person's yes lets the next run add exactly that suppression, with the reason, naming the thread. A change to the checks themselves, a quarantine, a threshold, an ignored mutant or a tool's version, goes in a pull request of its own, titled "Changes checks:", which no fix depends on and the person merges or closes.
 
+**The question and its yes.** The thread's title is made on the person's device from the finding's rule and place, never from the agent's words, which follow "The agent says:". It takes Yes or No and nothing else: no recommended answer, no free text, no rule and no agent's call. The runner takes a yes only from a thread version the person's own device signed as an approver, whose id matches its schedule, rule, file and line. A yes covers one rule on the exact text of one line in one file; a line that changes asks again.
+
+**The Harness writes the suppression.** The agent never hears of a finding with a yes, and a run with no other finding starts no agent. After the agent's own work passed the guard, which has no grant then, the Harness adds the one directive in its tool's own form with the rule and the reason, at most one in a file and run, and the guard compares the result with exactly that line. golangci-lint, Ruff, mypy, basedpyright, ESLint, SwiftLint, Biome and TypeScript have such a form; a finding of any other tool stays a finding. The pull request's row names the thread, and the check's health doesn't count a suppression as a fix.
+
+**What a "Changes checks:" pull request holds.** At most one is open, on `ur/<template>/checks-<date>`, beside the fix's. It changes only the quarantine (41.15), the ignored mutants (41.16) and golangci-lint's settings, and the Harness writes each line. It takes its own tap. No run reads what it proposes before it is merged. What the person declined, or closed unmerged, isn't proposed again.
+
 **What the guard can't see.** Special-casing a test, or a fix that passes and is wrong. So the gate runs the whole suite, a person reviews every pull request, and the mutation and property templates test the tests (41.4).
 
 ### 41.12 Pull requests: the program's own, never the person's work
@@ -17985,6 +18071,14 @@ person's   the checks run on every pull request in the repository's CI, the pers
            checks that mark the changed lines; a red one holds nothing until the person makes it required
            in their own branch protection, which the install's pull request says how to do and the program
            never does; a failing check holds only the program's own pull request
+built      the Harness builds the branch from the checkout's own objects, each held to its id, and the member's
+           EVS repository moves the branch by compare-and-swap; nothing forces a branch, there or on the host
+asks       only once the run's checkout is closed, so a tap nobody gives holds no container; the wait ends at the
+           pause limit or the request's own life, whichever is first
+again      a branch nobody answered for is asked about again by the next run, as it stands, and past 12 commits
+           without an answer the program starts over from the default branch; a declined one is left
+theirs     a pull request whose head isn't the one the program last delivered holds another's commits: the
+           program leaves it and says so, as it does for one that changes the default branch's same lines
 threads    each open pull request is an open thread of the program's (§36.16), finishing while it waits for
            review; the program never merges, closes or drops one, and reminds as §36.15 does; one whose
            findings are all gone says so, and the person closes it
@@ -18012,7 +18106,7 @@ report     each run's result, and T52, show per check: fixed, left, the action r
            and cost and time per fixed finding; none of it leaves the person's devices and enclave
 ```
 
-The marks and the checks' states are versions of the program's record, kind 58 (§29.13).
+The marks and the checks' states are versions of the program's record, kind 58 (§29.13). A run that finds its pull request merged or closed records that for each finding it held. For a paused linter of golangci-lint the proposal takes its line out of the settings, or adds it to `linters.disable` where it runs by default. Settings in another form, and a paused check that is a whole tool, stay the person's to change.
 
 ### 41.14 Guardrails
 
@@ -18044,6 +18138,12 @@ Id `ci-gate`. **Goal:** one required check that tells the truth, and a fast loop
 
 Beside them: the aggregate job, `ur-gate`, which the install's pull request asks the person to make the one required check; GitHub's workflow lockfile with its policy, or actions pinned by commit with pinact; zizmor and actionlint; CODEOWNERS entries for the CI, check and test config paths, naming whom the person picks in the preview; and `mise.lock` for tools no language manifest holds. A flaky test goes into the quarantine as code, with an owner, a reason and an expiry, 14 days by default; it still runs on schedule, and nothing deletes it. A test enters the quarantine only through a "Changes checks:" pull request (41.11). Test selection is a speed tier only where the repository's tools offer it, `vitest related`, Jest's `--changedSince`, `nx affected` or Pants' `--changed-since`, with the full suite on the default branch after each merge.
 
+**On a pull request, the person's included.** The job runs each suite on the change and on the branch it goes to, in the same job, so a fast loop is counted with both. It fails, "1 test lost, 1 more skipped", for each test id the base has and the change does not, and for each test the change skips that the base runs, and names every one. A person approves such a change through a "Changes checks:" pull request, which adds a row to `.ur/ci-gate/approved.json`: the test, `lost` or `skipped`, and the reason. `.ur/ci-gate/quarantine.json` holds the quarantine, a row a test: its owner, the reason and the day it ends. A quarantined test still runs, and its failure holds nothing until that day; a package that doesn't build beside it holds the gate as ever. The job reads both files from the base commit, so no pull request approves itself, and it fails one that adds to either under another title. A row without its reason, or without its owner in the quarantine, counts for nothing.
+
+**The quarantine's proposal.** The gate's weekly run proposes a test for the quarantine when the base's own report shows it both failed and passed, and the run ended without fixing it, all three attempts failed among them. The owner is the name of the person's account at the host, cut before an "@", since the file is as public as the repository. The last day is 14 days on, `QuarantineTimeout`. Without a connection there is no owner and no proposal. Every template's run reads the base's quarantine as the job does: a named test's failure is no finding until its last day, and one that is lost or skipped counts as ever.
+
+New tests, and those in changed test files, pass five more runs before the gate passes: shuffled by Go, Vitest and pytest-randomly, and without an order in nextest, where each test is a process of its own. Swift and Gradle repeat the new tests by name, in the order their runner gives. An action a change adds is named by its commit, or the gate fails. actionlint and zizmor read the workflows where `mise.lock` pins them; elsewhere the job says that it did not run them, since it fetches nothing the repository has not locked.
+
 ### 41.16 Mutation testing
 
 Id `mutation`. **Goal:** show where tests don't check what changed, and add tests that do. **Why:** mutants stand in for real faults; reported on the lines a change touched, they're useful, and seeing them improves tests. **Done:** on a pull request, no surviving, unignored mutant on changed, covered lines, one mutant a line, as notes until the person sets the check to hold; a weekly full run whose score only rises, a ratchet kept in the template's file, never a fixed number such as 80%; each ignored mutant with its reason; each test the agent writes building, passing 5 runs on unchanged code, failing on the mutant it targets, asserting something and duplicating no other, its coverage change shown but not required.
@@ -18057,7 +18157,13 @@ Id `mutation`. **Goal:** show where tests don't check what changed, and add test
 | Swift | Muter | changed files | its JSON, read by the template, since Muter has no gate |
 | Kotlin | PIT with its Gradle plugin | changed files | its XML, as notes only: open-source PIT mutates Kotlin's generated code |
 
-Statement deletion and relational and conditional replacement are on; other operators earn their place as their not-useful marks allow. An equivalent mutant meets a text filter before a model judges it, and gets no test: a "Changes checks:" pull request proposes it ignored, with the reason. The order: survivors in code merged since the last run first.
+Statement deletion and relational and conditional replacement are on; other operators earn their place as their not-useful marks allow. An equivalent mutant meets a text filter before a model judges it, and gets no test: a "Changes checks:" pull request proposes it ignored, with the reason. The agent leaves such a mutant and says that it is equivalent, and only that word with a reason makes a proposal; any other explanation leaves it a survivor. The list is `.ur/mutation/ignored.json`, a row a mutant: its file, its mutator, the SHA-256 of its line, and the reason. A row covers that mutator on that line's exact text, another mutant on the line is still reported, and an ignored one still counts in the score, so ignoring never raises it. The CI job's notes list it as ever. The order: survivors in code merged since the last run first.
+
+**The score's ratchet (TMPL-12).** The template's file is `.ur/mutation/score.json` in the repository: the killed and the covered mutants of the last delivered full run, as counts. The Harness counts both from its own reports over the languages it read, and takes no score from the worker or the agent. A mutant the repository's list ignores still counts as covered and not caught, so ignoring one never raises the score. A run whose finished work scores below the file fails and says both scores; with no file it is held to its own base. The new counts go into the same pull request as the tests that earned them, written by the Harness after the guard has read the agent's work, so an agent's own edit of the file is refused like any other of the checks' files. A file that doesn't read stops the run as a broken check: read as nothing, it would let every score pass.
+
+**Cosmic Ray's session (TMPL-12).** Its run is three commands on one session file: `init`, `exec`, and `dump`, whose lines the template's own reader takes. A row names the first two as its `setup`, which the sandbox runs in order before the row's command, in the same tree and under the same pins and egress. A mutant with no result means the session never ended, and is a broken check. A row may also name a `report`, the file its command writes the output to, where the tool prints another form to its output. Both are in the release's signed row, so nobody's repository or agent can name one.
+
+**Swift (TMPL-12).** The table's Muter has no row in the release: no licence and no terms for it are recorded, and a release names no tool without them (41.21). Swift mutation stays unsupported and the preview says so.
 
 ### 41.17 Property tests and fuzzing
 
@@ -18076,6 +18182,14 @@ The shapes its detectors look for: an encoder and its decoder (a round trip); an
 
 Each scheduled run fuzzes each target for a fixed budget, 10 minutes by default and at most 60 minutes a run, in the enclave, its corpus kept in the program's EVS workspace, never in the repository. Hosted fuzzing, OSS-Fuzz and ClusterFuzzLite's images, is off the default path, since the code would leave the person's control.
 
+**A scheduled run's fuzzing (TMPL-13).** The targets are those the repository declares, in the form each language gives them: a Go `Fuzz` function of its tests, a file of `fuzz/fuzz_targets`, a Python file that starts Atheris, a `*.fuzz.js`. Each runs with one worker, so its CPU time is the time it ran, before the agent starts and on the base commit alone. A target gets 10 minutes; where more than six share the hour each gets the same part of it, never less than a minute; and half of the run's remaining time always stays for the fix and its checks. A target no time is left for is named in the result as not fuzzed. The release's row holds the whole command with four places the Harness fills in, the seconds, an input, the package and the target's name, and each takes only a word of its own kind.
+
+A crash is minimized and replayed three times by the same row. 3 of 3 is a finding: the agent reads the target and the input, and the finished work is replayed on that input three times more. Go's fix commits the input itself under `testdata/fuzz/`; in another language it is a test that failed before the fix. Less than 3 of 3 becomes a note with its hit count (41.8), and neither the agent nor a pull request sees it. A quiet target's note says its CPU time and the minute its coverage last grew.
+
+**Properties for a clean repository (TMPL-13).** A run whose checks found nothing looks for the four shapes in the names the code declares: a pair of inverse verbs, a second implementation by its name (`old`, `legacy`, `naive`, `reference`), a structure's `push` and `pop`, and a parser. Where one has no property, the agent is asked for properties there, at most 12 places a run; where all have, no agent starts and nothing is spent. Each test it adds counts only with the checker's own evidence for that test: how many inputs it generated, fewer than one in ten discarded, and a seeded mutant it fails on. Such a property holds on the code as it is and so commits no input; a property offered for a finding still must.
+
+**What isn't here yet.** The corpus kept in the program's EVS workspace: until then a run starts from the repository's committed inputs. Fuzz rows for Kotlin and Swift, whose commands with a time limit weren't verified against the tools: their properties run, and nothing claims that they were fuzzed.
+
 ### 41.18 A dead-code sweep
 
 Id `dead-code`. **Goal:** remove what nothing uses, unused code, exports, files and dependencies and calls to deprecated APIs, in small pull requests the code's owner approves. **Why:** static analysis can't prove code dead; deletions that passed CI were still incomplete; the debt comes back, so the sweep repeats. **Done:** no finding outside the baseline, which only shrinks; each deletion builds, passes the whole suite and leaves no reference, and a sweep of what it left finds nothing new; each deletion has a signal from outside the code, a removed flag, a deprecation with no callers, or the owner's word in a thread, and the owner's approval, which is the pull request's review; public API checked, by cargo-semver-checks, Kotlin's ABI check or `swift package diagnose-api-breaking-changes`; every codemod idempotent, its second run changing nothing, and the formatter clean after it.
@@ -18091,6 +18205,24 @@ Id `dead-code`. **Goal:** remove what nothing uses, unused code, exports, files 
 | Any | ast-grep rules | ast-grep rules with fixes |
 
 A finding with no outside signal is never deleted: the sweep leaves it and asks the owner in a thread. Removing public API a semver check calls breaking becomes a proposal to deprecate it instead.
+
+**Where the outside signals come from (TMPL-14).** The Harness looks for them itself, in the repository at the base commit, before the agent starts, and only a finding with one is given to the agent:
+
+```text
+a removed flag   the history of the last 180 days before the base commit, read object by object and held to the
+                 ids the base fixes: a commit took the flag out of a file of flags, named so (`flags.json`,
+                 `feature_toggles.ts`), and no file of flags of that kind has it any more. It speaks for a name
+                 that is the flag's own, that says so at its declaration, or whose use the same commit removed.
+                 Configuration and source are kept apart: a switch still declared in code that no
+                 configuration sets is itself the dead code
+a deprecation    the language's own mark at the declaration, with a finder that saw no callers
+the owner's word the answer in the thread the finding was filed in, by a person who may approve the program's
+                 work. A comment in the repository is not one
+```
+
+A name keeps its place, whatever its signal, where something outside the code can enter it: a linker directive, an exported or preserved symbol, or its name in a string of a source file. A name others can import goes only where the language's API check read the finished work against the base commit, which today is cargo-semver-checks alone; in the other languages it is asked of its owner. A finding whose fix is in a manifest or lockfile is asked too, since the program changes neither (41.11). A codemod's rewrite deletes nothing and needs no signal; its proof is its own second run.
+
+Each finding asked of the owner is a note in the result with its question (41.8), counts neither as fixed nor as a failure, and is left out of the check's action rate (41.13), which would otherwise pause a check for being careful. The rules are measured again on the finished work: an agent that deletes something it wasn't given fails the run. The formatters the repository uses run beside the suite, as Guardrails' rows for them, and a file they would change fails it as well.
 
 ### 41.19 An eval suite for rules and skills
 
@@ -18200,6 +18332,10 @@ licence    each template version records every tool's licence and terms, checked
 moving     a template version moves its pins; a repository moves only through the program's "Changes
            checks:" pull request (41.22)
 ```
+
+**The pins in a version (2026-12-22).** A template's definition lists its tool artifacts: the tool and version of one of its checks, the platform, an https address, the SHA-256 of the exact bytes, whether those are one file, a tar.gz or a zip, and the commands it gives with the file behind each. `install/manifest.json` in the version's archive holds the list, so the version's own hash, the release's signature and the person's approval all cover it. A pin that names no check of its version, two pins for one check and platform, an address with a person's name in it or an unknown form refuse the version. Two templates of one release that give one tool and version different bytes prove neither. An installed version keeps the pins it was approved with after a later release moves them.
+
+A check whose version pins no artifact for the runner's platform has no known checksum. The preview names it, and neither the install nor a run goes ahead: nothing is fetched on trust and recorded afterwards. The six shipped templates pin no artifact yet, because cutting their pins needs each artifact downloaded and its signature checked once.
 
 The first release's pins, as of 2026-12-08; each version's checksum or signature is recorded in its template's `install/manifest.json` when the version is cut:
 
@@ -18376,6 +18512,33 @@ kept       a program keeps working on its version until the person updates it; a
 In the second pass, after entry 12, on what the current design builds: programs and schedules at M13a, the agents' enclave at M14 (M8 in the person's own cloud), the bench at M11, open threads (entry 4) and the picker (entry 12). In three steps: first the manifest's new fields, `.agentx`'s install files, the gallery, the preview, the one approval and the install's first run, with Guardrails and the CI gate in Go, TypeScript and JavaScript, Python and Rust; then the readers for every tool, the guard, pull requests with their tap, check health, mutation testing, property tests and fuzzing, and the dead-code sweep, with Swift and Kotlin; then the eval suite and the bench's template tasks, TT-1 to TT-12. Nothing in it waits on another company. A repository on a host the signed policy doesn't define yet gets its fixes as branches in EVS until a policy update adds the host.
 
 By inference it adds about 9.5 to 13.5 engineer-months: the manifest's fields, `.agentx`'s install and evals and the gallery's data 0.5 to 0.75; the detectors and installers for six languages, baselines through the readers among them, 2 to 3; the readers 1 to 1.5; the guard 0.75 to 1; pull requests, their tap and CI's state 0.5 to 0.75; check health 0.25 to 0.5; the six templates' contents, pins, licences and CI jobs 1.5 to 2; the eval suite 1.5 to 2; the bench's template tasks 0.75 to 1; and the apps' screens, the console and the CLI 0.75 to 1.
+
+### 41.29 The product's own provider (2026-12-22)
+
+`ProgramTemplateProvider` is what the gallery, the preview, the install and a run ask for a repository and a place to run. A provisioner that brings its own keeps it. Without one the product's own answers, on the member's devices and in their agents' enclave alike:
+
+```text
+repository  one of the member's own EVS repositories, by its id, read as that member; a repository on a git
+            host is refused with that reason until the enclave can read one (§36.8)
+access      the enclave writes with the standing the member gave it on that repository, as any device; a template
+            gives it none. Where it may not write, the preview says so and asks for that first
+base        the approval names the commit, the model and the runner. A main branch that moved, another pick of
+            model or a second or renamed enclave doesn't void it; a base that is no longer in main's history does
+checkout    a new directory in the agents' container for each install and each run, removed at its end. Every
+            check runs in a copy of its own, without the check reports the repository already held
+tools       fetched by the runner through the enclave's own egress, over https at every step, with no cookie and
+            no credential, held to the pinned SHA-256 before a byte is kept, unpacked only inside the tool's
+            own directory, and first on the check's search path; the runner's store keeps verified bytes alone
+branch      `ur/<template>/install` and `ur/<template>/...` in EVS, never another; a commit by the runner,
+            marked as the work of a run that read untrusted input. A path that is a link in the repository is
+            never written through
+```
+
+**The install.** Only the daemon in the approved enclave does it, as the runner of the filed schedule. It writes a kind 59 version that claims the run, whose id is computed from the approved entry, so that one approval has one install however often the daemon starts. It ends the claim as completed or stopped. That signed end is the one proof that a template is installed; the branch's trailers only repeat it for a person reading the commit. A daemon that stops in between takes the same claim up again. A host that can't be reached is tried again within `TemplateInstallTryCount`; any other refusal ends the install, and another try needs the person's approval again. The install takes none of the trigger's own occurrences. A device that asked waits `TemplateInstallWaitTimeout` for the end and then answers `running`.
+
+**A run.** The scheduler's claim is the authority; the provider opens the checkout at the default branch's head, runs the checks and keeps the finished tree on the runner by its schedule. Where evidence can't be collected here, the run says so and delivers nothing: a finished CI run on the repository's host, and a mutant's replay. So Guardrails can finish, and the other five templates stop with that reason.
+
+**Limits.** Each is a field of `ProgramSettings` whose name starts with `Template`: a tool's time, expanded size and entries, the store's size, a tree's files and bytes, the history read back, the time to stop, an install's time and tries.
 
 ## 42. Strong and weak harnesses: structure set per model by measurement
 

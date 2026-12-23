@@ -31,17 +31,18 @@ type templateTestHost struct {
 
 var _ templatePublishHost = (*templateTestHost)(nil)
 
-func (self *templateTestHost) State(ctx context.Context, repository, prefix string) (*templateHostState, error) {
+func (self *templateTestHost) State(ctx context.Context) (*templateHostState, error) {
 	if self.down {
 		return nil, errors.New("out of reach")
 	}
-	pulls := map[string]templateHostPull{}
-	for number, pull := range self.pulls {
-		if strings.HasPrefix(pull.Branch, prefix) {
-			pulls[number] = pull
-		}
+	return &templateHostState{Target: "main", TargetHead: self.target, Account: "dana@example.com"}, nil
+}
+
+func (self *templateTestHost) Pull(ctx context.Context, number string) (*templateHostPull, error) {
+	if pull, open := self.pulls[number]; open {
+		return &pull, nil
 	}
-	return &templateHostState{Target: "main", TargetHead: self.target, Pulls: pulls}, nil
+	return nil, nil
 }
 
 func (self *templateTestHost) Head(ctx context.Context, branch string) (string, error) {
@@ -240,10 +241,12 @@ func TestTemplateDeliveryAddsToItsOpenPullRequest(t *testing.T) {
 		t.Fatalf("the branch holds %v", held)
 	}
 	// merged: the next run opens a new one
-	delete(world.host.pulls, first.Pull)
+	merged := world.host.pulls[first.Pull]
+	merged.Closed, merged.Merged = true, true
+	world.host.pulls[first.Pull] = merged
 	world.advance(t, held)
 	third, err := world.deliver(t, map[string]string{"web/page.ts": "fixed\n"}, templateTestFinding("web/page.ts:1"))
-	if err != nil || third.Branch != "ur/guardrails/20261228" || len(third.Findings) != 1 || world.host.asked[2].proposal.Pull != "" {
+	if err != nil || third.Branch != "ur/guardrails/20261228" || third.Pull == first.Pull || len(third.Findings) != 1 || world.host.asked[2].proposal.Pull != "" {
 		t.Fatalf("after a merge the run delivers %+v, %v", third, err)
 	}
 }
@@ -276,6 +279,32 @@ func TestTemplateDeliveryKeepsWhatNobodyAnswered(t *testing.T) {
 	again, err := world.deliver(t, map[string]string{"api/item.go": "fixed\n"}, templateTestFinding("api/item.go:1"))
 	if err != nil || again.Branch == refused.Branch || len(again.Findings) != 1 {
 		t.Fatalf("after a no the run delivers %+v, %v", again, err)
+	}
+}
+
+// A run that ended between keeping its branch and recording it leaves the branch further on than the record says.
+func TestTemplateDeliveryStandsBesideAnUnrecordedBranch(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	first, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrecorded := world.repository.commit(t, templateTestTree(), first.Head)
+	world.repository.refs[first.Branch] = unrecorded
+	for week, place := range []string{"api/item.go", "web/page.ts"} {
+		world.advance(t, nil)
+		next, err := world.deliver(t, map[string]string{place: "fixed\n"}, templateTestFinding(place+":1"))
+		if err != nil || next.Pull != first.Pull || next.Branch != first.Branch || len(world.host.pulls) != 1 || len(next.Findings) != 2+week ||
+			!strings.HasPrefix(next.Kept, "ur/guardrails/20261221-") || world.repository.refs[next.Kept] != next.Head || world.repository.refs[first.Branch] != unrecorded {
+			t.Fatalf("week %d delivers %+v, %v", week+2, next, err)
+		}
+	}
+	// a branch nobody asked for yet is only the member's, so its new name is the pull request's too
+	world = newTemplateTestDelivery(t)
+	world.repository.refs["ur/guardrails/20261214"] = unrecorded
+	fresh, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil || fresh.Kept != "" || !strings.HasPrefix(fresh.Branch, "ur/guardrails/20261214-") || world.host.branches[fresh.Branch] != fresh.Head {
+		t.Fatalf("beside an unrecorded branch: %+v, %v", fresh, err)
 	}
 }
 
@@ -358,11 +387,11 @@ func TestTemplateDeliveryStaysSmall(t *testing.T) {
 
 func TestTemplateDeliveredFindingReadsRuleAndPlace(t *testing.T) {
 	lint := ProgramTemplateCheck{Tool: "golangci-lint", Reader: "golangci"}
-	got := templateDeliveredFinding(lint, `{"FromLinter":"errcheck","Text":"Error `+"`x`"+` is not\nchecked","Pos":{"Filename":"api/user.go","Line":42}}`, 200)
+	got := templateDeliveredFinding(lint, `{"FromLinter":"errcheck","Text":"Error `+"`x`"+` is not\nchecked","Pos":{"Filename":"api/user.go","Line":42}}`)
 	if got.Rule != "errcheck" || got.Place != "api/user.go:42" || got.Text != "Error 'x' is not checked" {
 		t.Fatalf("golangci-lint's finding reads %+v", got)
 	}
-	if got := templateDeliveredFinding(ProgramTemplateCheck{Tool: "tsc", Reader: "tsc"}, "web/page.ts:7:3 TS2322", 200); got.Place != "web/page.ts:7:3" {
+	if got := templateDeliveredFinding(ProgramTemplateCheck{Tool: "tsc", Reader: "tsc"}, "web/page.ts:7:3 TS2322"); got.Rule != "TS2322" || got.Place != "web/page.ts:7" {
 		t.Fatalf("a line of text reads %+v", got)
 	}
 }
