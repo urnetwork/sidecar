@@ -1,0 +1,190 @@
+// The release a daemon leaves in its instance's state, <state>/release.json (§5.8, §18.4): which ur last ran it, from
+// where, and whether it restarts when it is asked to. A computer can hold more than one ur, install.sh's, a package's
+// and the URnetwork app's own (cmd_app_daemon.go), over the one state of an instance.
+//
+//	older     an older release does not open what a newer one wrote: it could misread it. Such a daemon ends before it
+//	          opens a network, and the ur that would spawn it says why. The path the newer one ran from is no such
+//	          case: there `ur update --rollback` or the package manager put the older one, as the person chose. Nor is
+//	          `ur daemon --allow-older`, by hand
+//	source    a build from source names no release: it checks nothing and leaves the record as it is
+//
+// Written under the instance's lock, whole.
+
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// The record's name in <state>, and its cap.
+const (
+	urDaemonReleaseName         = "release.json"
+	urDaemonReleaseMaxByteCount = 16 * 1024
+)
+
+// A release as ur.io and the archives name it: a binary carries a + before its code, and they a -.
+func urReleaseName(version string) string {
+	return strings.Replace(version, "+", "-", 1)
+}
+
+// Whether both name releases and a is the older.
+func urReleaseOlder(a string, b string) bool {
+	aVersion, aErr := parseUrUpdateVersion(urReleaseName(a))
+	bVersion, bErr := parseUrUpdateVersion(urReleaseName(b))
+	return aErr == nil && bErr == nil && aVersion.compare(bVersion) < 0
+}
+
+// The release that last ran an instance's daemon.
+type urDaemonRelease struct {
+	// As the binary carries it.
+	Version string `json:"version"`
+	// The path it is started by, whose program an update replaces.
+	Path string `json:"path"`
+	// Its unit runs it.
+	Unit bool `json:"unit,omitempty"`
+	// It restarts when it is asked to (daemon_update.go). One run by hand does not.
+	Restarts bool `json:"restarts,omitempty"`
+}
+
+// The record in stateDirectory, nil for none, and for one a crash left broken, which would otherwise keep every ur from
+// running. One that cannot be read is an error.
+func readUrDaemonRelease(stateDirectory string) (*urDaemonRelease, error) {
+	path := filepath.Join(stateDirectory, urDaemonReleaseName)
+	data, err := urReleaseReadBounded(path, urDaemonReleaseMaxByteCount)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s cannot be read: %w", path, err)
+	}
+	release := &urDaemonRelease{}
+	if err := json.Unmarshal(data, release); err != nil {
+		return nil, nil
+	}
+	return release, nil
+}
+
+// Keeps release in stateDirectory, whole: a temporary file beside it, then one rename.
+func writeUrDaemonRelease(stateDirectory string, release *urDaemonRelease) error {
+	data, err := json.Marshal(release)
+	if err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(stateDirectory, "."+urDaemonReleaseName+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary.Name())
+	if _, err = temporary.Write(append(data, '\n')); err == nil {
+		err = temporary.Sync()
+	}
+	if err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporary.Name(), filepath.Join(stateDirectory, urDaemonReleaseName))
+}
+
+// A newer release last ran the instance, from another path.
+type urNewerStateError struct {
+	instance string
+	// the newer release and its path
+	release *urDaemonRelease
+	// this one
+	version string
+}
+
+func (self *urNewerStateError) Error() string {
+	return fmt.Sprintf("ur %s at %s last ran the daemon of instance %s, and this ur is the older %s: update it, or run that one",
+		self.release.Version, self.release.Path, self.instance, self.version)
+}
+
+// Whether version, started by path, may run the instance whose state release last ran: a *urNewerStateError where not.
+func (self *urDaemonRelease) allows(instance string, version string, path string) error {
+	if self == nil || !urReleaseOlder(version, self.Version) || self.Path == path {
+		return nil
+	}
+	return &urNewerStateError{instance: instance, release: self, version: version}
+}
+
+// The path this process's ur is started by, for the record.
+func urDaemonReleasePath() (string, error) {
+	executable, err := urCommandExecutable()
+	if err != nil {
+		return "", err
+	}
+	return urStableCommandPath(executable)
+}
+
+// Whether this ur may start the instance's daemon.
+func (self *urCli) checkDaemonRelease() error {
+	if sidecar.Version == "" {
+		return nil
+	}
+	stateDirectory, err := self.stateDirectory(self.instance)
+	if err != nil {
+		return err
+	}
+	release, err := readUrDaemonRelease(stateDirectory)
+	if err != nil {
+		return err
+	}
+	path, err := urDaemonReleasePath()
+	if err != nil {
+		return err
+	}
+	return release.allows(self.instance, sidecar.Version, path)
+}
+
+// The daemon's own check once it holds the instance's lock, and its record: allowOlder is the person's word for an
+// older release.
+func takeUrDaemonRelease(stateDirectory string, instance string, version string, unit bool, autoSpawned bool, allowOlder bool) error {
+	if version == "" {
+		return nil
+	}
+	path, err := urDaemonReleasePath()
+	if err != nil {
+		return err
+	}
+	if !allowOlder {
+		last, err := readUrDaemonRelease(stateDirectory)
+		if err != nil {
+			return err
+		}
+		if err := last.allows(instance, version, path); err != nil {
+			return err
+		}
+	}
+	return writeUrDaemonRelease(stateDirectory, &urDaemonRelease{Version: version, Path: path, Unit: unit, Restarts: unit || autoSpawned})
+}
+
+// Whether executable is the ur the URnetwork app came with, whose package or bundle alone updates it.
+func urAppShipped(goos string, executable string, settings *urUpdateSettings) bool {
+	switch goos {
+	case "linux":
+		for _, path := range settings.AppBinPaths {
+			if executable == path {
+				return true
+			}
+			if target, err := filepath.EvalSymlinks(path); err == nil && target == executable {
+				return true
+			}
+		}
+	case "darwin":
+		return strings.HasSuffix(executable, settings.AppBundleSuffix)
+	case "windows":
+		info, err := os.Stat(filepath.Join(filepath.Dir(executable), settings.AppProgramName))
+		return err == nil && info.Mode().IsRegular()
+	}
+	return false
+}

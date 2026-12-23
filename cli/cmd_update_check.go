@@ -157,6 +157,8 @@ type urUpdateState struct {
 	// `ur update --restart now`'s time: each of the person's daemons started before it restarts at once (§45.8;
 	// daemon_update.go).
 	RestartAt time.Time `json:"restart_at,omitzero"`
+	// The same for one instance's daemon, by the instance: `ur app-daemon restart`'s time (cmd_app_daemon.go).
+	InstanceRestartAt map[string]time.Time `json:"instance_restart_at,omitempty"`
 	// The release the console's hint line last named, and when (DESIGN-UI.md CN1; cmd_update_status.go).
 	HintVersion string    `json:"hint_version,omitempty"`
 	HintAt      time.Time `json:"hint_at,omitzero"`
