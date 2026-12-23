@@ -15,6 +15,7 @@
 //	            device consented: a device parked for consent writes nothing that counts and alarms parked_writer
 //	            (owner decision 126, D-MCP-29), any other standing bad_entry; and standing in the reader's state too
 //	            (FI-25), a revocation since masking the item with no alarm (§16.11's member and device rows)
+//	            A pin from before the reader's own log is judged at the state it holds, with no alarm
 //	who         member_id is the signer's member, or a tagged or ephemeral signer's sponsor, at its pin, and empty for
 //	            a tagged one whose sponsor is gone; a mismatch voids the item, bad_entry
 //
@@ -44,9 +45,13 @@ func directoryJudgeCardFixed(auth DirectoryAuthView, version *directoryVersion) 
 	case errors.Is(err, ErrDirectoryAuthAhead), errors.Is(err, ErrDirectoryAuthUnavailable):
 		return directoryPending
 	case errors.Is(err, ErrDirectoryAuthNotRetained):
-		// a pin before what the state retains lies past the card rule's 4,096 positions too: the version counts for
-		// nothing, though nothing shows that it broke a rule
-		return directoryRefused("")
+		// a pin from before the reader's own log, which starts at its newest base on a phone or a new device: who as the
+		// reader's state names it, and the signer's standing there is cardNow's. Another counts for nothing, though
+		// nothing shows that it broke a rule
+		if !directoryWhoMatches(auth, version.writerId, item.GetWho().GetMemberId()) {
+			return directoryRefused("")
+		}
+		return directoryAccepted
 	case err != nil:
 		// a pin off the reader's chain: a fork's evidence
 		return directoryRefused(SidecarRecordAlarmBadEntry)
