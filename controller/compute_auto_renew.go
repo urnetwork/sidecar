@@ -305,6 +305,7 @@ type ComputeThresholdState struct {
 
 // The network's compute tier as auto-renew's monthly row holds it (§48.5).
 type ComputeMonthlyState struct {
+	// Whether its market bills it again: off from the moment it is set to end at its period's end, a store's or Stripe's.
 	On bool
 	// The tier's compute credits, and the tier they name; zero for none.
 	Credits int64
@@ -321,8 +322,16 @@ type ComputeAutoRenewState struct {
 	Monthly   *ComputeMonthlyState
 }
 
-// The state threshold's and monthly's rows give at now.
-func computeAutoRenewStateOf(settings *model.ComputeLedgerSettings, threshold *model.ComputeAutoRenew, monthly *model.ComputeAutoRenew, now time.Time) *ComputeAutoRenewState {
+// Whether tier says monthly's Stripe subscription ends at its period's end. Its row stays enabled until Stripe deletes
+// the subscription, so that a closure or another plan still finds it to cancel; a store's row is turned off by the
+// store's own report.
+func computeMonthlyEnds(monthly *model.ComputeAutoRenew, tier *model.ComputeTier) bool {
+	return monthly != nil && tier != nil && monthly.Market == model.ComputeMarketStripe && tier.Market == model.ComputeMarketStripe &&
+		monthly.StripeSubscriptionId != nil && *monthly.StripeSubscriptionId == tier.MarketRef && tier.State == model.ComputeTierStateEnding
+}
+
+// The state threshold's and monthly's rows give at now, tier the network's compute tier, nil for none.
+func computeAutoRenewStateOf(settings *model.ComputeLedgerSettings, threshold *model.ComputeAutoRenew, monthly *model.ComputeAutoRenew, tier *model.ComputeTier, now time.Time) *ComputeAutoRenewState {
 	figures := computeThresholdFiguresOfRow(settings, threshold)
 	counts := computeThresholdCountsOf(threshold, now)
 	state := &ComputeAutoRenewState{
@@ -345,7 +354,7 @@ func computeAutoRenewStateOf(settings *model.ComputeLedgerSettings, threshold *m
 		state.Threshold.NextRetryTime = threshold.NextRetryTime
 	}
 	if monthly != nil {
-		state.Monthly.On = monthly.Enabled
+		state.Monthly.On = monthly.Enabled && !computeMonthlyEnds(monthly, tier)
 		state.Monthly.Market = monthly.Market
 		state.Monthly.PayerMemberId = monthly.PayerMemberId
 		if monthly.MonthlyCredits != nil {
@@ -374,7 +383,11 @@ func ComputeAutoRenew(env operator.Env, ctx context.Context, settings *model.Com
 		if err != nil {
 			return err
 		}
-		state = computeAutoRenewStateOf(settings, threshold, monthly, clock.Now())
+		tier, err := model.ComputeTierGetInTx(env, ctx, tx, networkId, false)
+		if err != nil {
+			return err
+		}
+		state = computeAutoRenewStateOf(settings, threshold, monthly, tier, clock.Now())
 		return nil
 	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
 	return state, err
