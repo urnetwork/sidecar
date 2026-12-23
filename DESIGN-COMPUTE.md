@@ -13214,14 +13214,6 @@ release   a path of its own, new-session, in the delivery manifest, one row a ha
           now, and Copilot CLI and Grok have none
 ```
 
-- `hedges` counts the router's hedged calls and what their second copies cost (34.9).
-- §7.6's `usage` carries the same, and the share of the run's time spent inside tools, which bounds what running at once can save (TomasuLLM).
-
-**The bench** (D-PAR-12). The harness bench (§31.4) reports for each task its wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost. It also checks that fan-out pays: a run whose children don't shorten its critical path spent their cost for nothing (Kimi K2.5). It sets per model, each admitted on the held-out tasks as §31.8's settings are:
-
-- **The mechanisms the model sees** (34.1): the bench runs each model with parked results, asking and going on, jobs and pushed answers on and off, paired as Q-AMP-1 pairs the strengths, and turns them off for a model where they cost more than 3 points; where they do, it measures each alone on the single-call tests §31.8 uses, and turns off only those that cost (AsyncLM).
-- **Asking:** whether the model asks and goes on or asks and waits (34.7).
-- **The foreground limit** (34.6), lengthened for a model that polls its jobs.
 ### 34.12 Seen, measured and taught
 
 **Seen** (D-PAR-12). The busy dot (DESIGN-UI.md UI-28) shows Waiting only when every agent of the run waits; otherwise Working, with a count of what waits: "Working · 1 waiting on you". The run's card names each wait, what it holds and how long it has waited. A run's result names any wait over 2 minutes: "Waited 4 min on your approval to push".
@@ -13234,6 +13226,14 @@ release   a path of its own, new-session, in the delivery manifest, one row a ha
 
 - `waits` is the run's time waiting so far, by cause (34.5).
 - `parallel` is its work time over its wall time: the time its agents spent in a model call or a tool, and its jobs ran, summed, over the time since the run started.
+- `hedges` counts the router's hedged calls and what their second copies cost (34.9).
+- §7.6's `usage` carries the same, and the share of the run's time spent inside tools, which bounds what running at once can save (TomasuLLM).
+
+**The bench** (D-PAR-12). The harness bench (§31.4) reports for each task its wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost. It also checks that fan-out pays: a run whose children don't shorten its critical path spent their cost for nothing (Kimi K2.5). It sets per model, each admitted on the held-out tasks as §31.8's settings are:
+
+- **The mechanisms the model sees** (34.1): the bench runs each model with parked results, asking and going on, jobs and pushed answers on and off, paired as Q-AMP-1 pairs the strengths, and turns them off for a model where they cost more than 3 points; where they do, it measures each alone on the single-call tests §31.8 uses, and turns off only those that cost (AsyncLM).
+- **Asking:** whether the model asks and goes on or asks and waits (34.7).
+- **The foreground limit** (34.6), lengthened for a model that polls its jobs.
 - **The batching reminder** (below).
 - **Step reviews** (34.10): on only for a worker whose goodput they raise with its paired mentor (§42.13).
 
