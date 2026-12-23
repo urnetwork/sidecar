@@ -25,7 +25,10 @@ func TestPairedDevicesWindowReachesTheHostsSshEndpoint(t *testing.T) {
 	})
 	settings := device.DefaultBridgeSettings()
 	settings.Clock = fixture.Clock
-	settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: endpoint}
+	refusedFor, reason := connect.Id{}, ""
+	settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: endpoint, Refused: func(sidecarId connect.Id, why string) {
+		refusedFor, reason = sidecarId, why
+	}}
 	policy := device.NewBridgeEgressPolicy(device.BridgePolicyProfileHost, settings)
 	flow := func() *connect.EgressFlow {
 		return &connect.EgressFlow{
@@ -52,21 +55,26 @@ func TestPairedDevicesWindowReachesTheHostsSshEndpoint(t *testing.T) {
 		})
 	}
 	publish(true)
-	if decision := policy.ResolveEgress(flow()); decision.Verdict != connect.EgressVerdictLocalTcp || decision.LocalTcp != endpoint {
-		t.Fatalf("the paired phone's session: %+v", decision)
+	if decision := policy.ResolveEgress(flow()); decision.Verdict != connect.EgressVerdictLocalTcp || decision.LocalTcp != endpoint || reason != "" {
+		t.Fatalf("the paired phone's session: %+v, %q", decision, reason)
 	}
-	for what, change := range map[string]func(flow *connect.EgressFlow){
-		"another device's client": func(flow *connect.EgressFlow) { flow.SourceSubject = connect.Id(fixture.OtherClientId) },
-		"another address":         func(flow *connect.EgressFlow) { flow.To = netip.AddrPortFrom(fixture.Address.Next(), 22) },
+	for want, change := range map[string]func(flow *connect.EgressFlow){
+		"the contract names another device than the delegation": func(flow *connect.EgressFlow) { flow.SourceSubject = connect.Id(fixture.OtherClientId) },
+		"the contract names no enrolled device":                 func(flow *connect.EgressFlow) { flow.SourceSubjectSidecarHeld = false },
+		"the link carries no delegation that checks":            func(flow *connect.EgressFlow) { flow.Principal = nil },
+		"the address is not this device's own": func(flow *connect.EgressFlow) {
+			flow.To = netip.AddrPortFrom(fixture.Address.Next(), 22)
+		},
 	} {
 		other := flow()
 		change(other)
-		if decision := policy.ResolveEgress(other); decision.LocalTcp != nil {
-			t.Errorf("%s: %+v", what, decision)
+		if decision := policy.ResolveEgress(other); decision.LocalTcp != nil || reason != want {
+			t.Errorf("%s: %+v, told %q", want, decision, reason)
 		}
 	}
 	publish(false)
-	if decision := policy.ResolveEgress(flow()); decision.Verdict != connect.EgressVerdictDeny {
-		t.Errorf("a refused pairing's session: %+v", decision)
+	if decision := policy.ResolveEgress(flow()); decision.Verdict != connect.EgressVerdictDeny ||
+		refusedFor != (connect.Id{}) || reason != "the contract's client is no device's current one" {
+		t.Errorf("a refused pairing's session: %+v, told %q of %s", decision, reason, refusedFor)
 	}
 }
