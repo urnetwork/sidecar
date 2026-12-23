@@ -352,6 +352,9 @@ type HarnessSettings struct {
 	// them. A seq older than what is kept answers a gap. Non-positive keeps none.
 	DaemonViewEventCount     int
 	DaemonViewEventByteCount int64
+	// The bytes of events kept for all agents together (DESIGN-COMPUTE §53.7): 512 MiB, where 200 agents' own would
+	// come to 3.1 GiB. Past it the oldest event of any agent is dropped. Non-positive keeps none.
+	DaemonViewTotalByteCount int64
 	// The largest event kept whole: 4 MiB. A larger one is kept as a stub naming its type, seq and size. Non-positive
 	// stubs every event.
 	DaemonViewEventMaxByteCount int
@@ -544,6 +547,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 
 		DaemonViewEventCount:        4096,
 		DaemonViewEventByteCount:    16 * 1024 * 1024,
+		DaemonViewTotalByteCount:    512 * 1024 * 1024,
 		DaemonViewEventMaxByteCount: 4 * 1024 * 1024,
 		DaemonViewReplyEventCount:   512,
 		DaemonViewReplyByteCount:    4 * 1024 * 1024,

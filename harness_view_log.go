@@ -8,7 +8,9 @@
 // Emit feeds it on the emitting goroutine, under the agent's emit lock and so in its seq order, with an
 // append and a wake and nothing that blocks. An agent whose events began before the log did starts at the seq it had
 // reached, so a view asking for older ones is told of the gap. A closed agent's events stay until
-// DaemonViewClosedAgentCount newer ones closed, so a view sees a closed run's last events and then that it closed.
+// DaemonViewClosedAgentCount newer ones closed, so a view sees a closed run's last events and then that it closed. All
+// agents' events share DaemonViewTotalByteCount (§53.7): past it the oldest of any agent is dropped, and a view that
+// had not read it is told of the gap.
 //
 // The person's view also marks the person attached to the run it watches, for the life of its session
 // (attachSession), so the run may raise a dialog to them (HarnessUiBroker.Attached).
@@ -44,6 +46,9 @@ type harnessViewLog struct {
 	stateLock  sync.Mutex
 	agentRings map[Id]*harnessViewRing
 	closedNext uint64
+	// the bytes every ring keeps, and the events ever added
+	byteCount int64
+	orderNext uint64
 	// closed and replaced at each change, so a waiter selects on the channel it read with the log's state
 	changed chan struct{}
 
@@ -128,8 +133,34 @@ func (self *harnessViewLog) add(agentId Id, event *HarnessEvent) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	ring := self.ringWithLock(agentId, event.Seq-1)
-	if ring.journal.add(event.Seq, encoded, self.settings.DaemonViewEventCount, self.settings.DaemonViewEventByteCount) {
-		self.notifyWithLock()
+	before := ring.journal.byteCount
+	added := ring.journal.add(event.Seq, encoded, self.settings.DaemonViewEventCount, self.settings.DaemonViewEventByteCount)
+	self.byteCount += ring.journal.byteCount - before
+	if !added {
+		return
+	}
+	self.orderNext += 1
+	if kept := ring.journal.events; len(kept) != 0 {
+		kept[len(kept)-1].order = self.orderNext
+	}
+	self.boundWithLock()
+	self.notifyWithLock()
+}
+
+// Drops the oldest events of any agent past DaemonViewTotalByteCount.
+func (self *harnessViewLog) boundWithLock() {
+	for self.settings.DaemonViewTotalByteCount < self.byteCount {
+		oldest := (*harnessEventJournal)(nil)
+		for _, ring := range self.agentRings {
+			if kept := ring.journal.events; len(kept) != 0 && (oldest == nil || kept[0].order < oldest.events[0].order) {
+				oldest = &ring.journal
+			}
+		}
+		if oldest == nil {
+			return
+		}
+		self.byteCount -= int64(len(oldest.events[0].json))
+		oldest.dropOldest()
 	}
 }
 
@@ -157,6 +188,7 @@ func (self *harnessViewLog) close(agentId Id) {
 				oldestId, oldest = id, other
 			}
 		}
+		self.byteCount -= oldest.journal.byteCount
 		delete(self.agentRings, oldestId)
 	}
 	self.notifyWithLock()

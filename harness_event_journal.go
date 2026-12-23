@@ -10,6 +10,8 @@ import "encoding/json"
 type harnessEventJournalEntry struct {
 	seq  uint64
 	json json.RawMessage
+	// Among the events of every stream its owner keeps, 0 for an owner that keeps one.
+	order uint64
 }
 
 // The retained suffix of a stream. The owner serializes reads and writes.
@@ -31,11 +33,16 @@ func (self *harnessEventJournal) add(seq uint64, encoded []byte, eventCount int,
 	self.events = append(self.events, harnessEventJournalEntry{seq: seq, json: encoded})
 	self.byteCount += int64(len(encoded))
 	for len(self.events) > 0 && (eventCount < len(self.events) || byteCount < self.byteCount) {
-		self.byteCount -= int64(len(self.events[0].json))
-		clear(self.events[:1])
-		self.events = self.events[1:]
+		self.dropOldest()
 	}
 	return true
+}
+
+// Forgets the oldest event kept, which must be there.
+func (self *harnessEventJournal) dropOldest() {
+	self.byteCount -= int64(len(self.events[0].json))
+	clear(self.events[:1])
+	self.events = self.events[1:]
 }
 
 // Reads after the requested sequence, limited to one page with its first event always included. The caller reads
