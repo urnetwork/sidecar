@@ -89,6 +89,8 @@ type MailListArgs struct {
 	After *MailListCursor
 	// At most this many; non-positive takes PageEntryCount.
 	Limit int
+	// The months to list alone, for a caller that holds the others' entries as they stand; nil lists every month.
+	reads func(month MailYearMonth) bool
 }
 
 // One message as a list shows it.
@@ -231,6 +233,10 @@ func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPa
 	if args.After == nil {
 		self.Invalidate()
 	}
+	reads := args.reads
+	if reads == nil {
+		reads = func(MailYearMonth) bool { return true }
+	}
 	monthNames, err := self.listMonths(ctx)
 	if err != nil {
 		return nil, err
@@ -238,7 +244,7 @@ func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPa
 	page := &MailListPage{Entries: []*MailViewEntry{}}
 	masks := map[Id]*mailErasedView{}
 	for _, monthName := range monthNames {
-		if args.After != nil && MailYearMonthOf(args.After.Time) < monthName {
+		if (args.After != nil && MailYearMonthOf(args.After.Time) < monthName) || !reads(monthName) {
 			continue
 		}
 		month, err := self.month(ctx, monthName)
