@@ -50,6 +50,17 @@ func (self *EvsClient) SetFormat2Source(admitted func() bool) {
 	}
 }
 
+// Whether the plan's writes may be of format 2: the client's gate as the plan first asked, for every write of it. The
+// gate closes for the moment between a notice of core's and the answer it asks for, so a plan that asked it once a
+// write could take the index's files into the push and then write them versioned, which every reader ignores.
+func (self *EvsWritePlan) admitsFormat2(client *EvsClient) bool {
+	if self.format2 == nil {
+		admitted := client.Format2Admitted()
+		self.format2 = &admitted
+	}
+	return *self.format2
+}
+
 // Installs the verifying reader and binds rollout to this enrolled host's current, signed membership. The first
 // matching host binding also owns the attached client's approval lookups and applies the drops it reads as executed.
 // The server enforces each format-2 write.
