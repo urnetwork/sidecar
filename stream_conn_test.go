@@ -183,6 +183,38 @@ func TestSubprotocolStreamResetReachesBothEnds(t *testing.T) {
 	testStreamsSettled(t, b)
 }
 
+// A read and a write that wait as their dispatcher's context ends, with no Close yet, end with the reset Close gives.
+// Before, each looked again without a pause until the Close came, which in a browser's page could then never run.
+func TestSubprotocolStreamEndsWithItsDispatchersContext(t *testing.T) {
+	_, a, b := newTestStreamSides(t, func(settings *SidecarProtocolSettings) {
+		settings.StreamInitialWindowByteCount = 16 * 1024
+	})
+	incomings := testStreamAccepting(t, a, testStreamTarget)
+	reading, _ := testStreamOpen(t, b, a, incomings, nil)
+	writing, _ := testStreamOpen(t, b, a, incomings, nil)
+	// the peer reads none of it, so the window is spent and the next write waits
+	if n, err := writing.Write(make([]byte, 16*1024)); n != 16*1024 || err != nil {
+		t.Fatalf("a window's worth: %d B, %v", n, err)
+	}
+	ended := make(chan testStreamWriteResult, 2)
+	go func() {
+		n, err := reading.Read(make([]byte, 8))
+		ended <- testStreamWriteResult{n: n, err: err}
+	}()
+	go func() {
+		n, err := writing.Write([]byte("x"))
+		ended <- testStreamWriteResult{n: n, err: err}
+	}()
+	b.subprotocol.cancel()
+	for range 2 {
+		var resetErr *StreamResetError
+		result := testAwait(t, ended, "end of a call whose dispatcher's context ended")
+		if result.n != 0 || !errors.As(result.err, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_CANCELLED || !resetErr.Local {
+			t.Errorf("a call whose dispatcher's context ended: %d B, %v", result.n, result.err)
+		}
+	}
+}
+
 // An ack error on a stream's frame resets it with TRANSFER_FAILED (§6.7's errors row), and so does a send
 // connect refuses.
 func TestSubprotocolStreamAckErrorResetsTransferFailed(t *testing.T) {
