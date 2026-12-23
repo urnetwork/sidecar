@@ -3939,7 +3939,7 @@ INDEX += [
     (1127, "How many changes of a Team's admins can wait at once?", 'One in our apps. It can be withdrawn, ends after 3 days, and a newer one replaces it. The apps never ask for more admins than all but one. Taken as recommended; not built.'),
     (1128, "Who confirms a public name's routes and invited accounts?", 'Whoever may change the access policy, so not an IT admin. Taken as recommended; built in the core.'),
     # 1129 to 1135 are taken and written in with their code; RESERVED holds them until then.
-    (1136, 'May people connect their own provider API keys?', "Yes, for tuning runs and for their agents. It changes DESIGN-COMPUTE.md §8.12's “never” for sidecar's own Harness. Runs on such a key don't use the compute balance. Not built."),
+    (1136, 'May people connect their own provider API keys?', "Yes, for tuning runs and for their agents, and for another agent program by a switch that is off at first. It changes DESIGN-COMPUTE.md §8.12's “never”. Runs on such a key don't use the compute balance. Not built."),
     (1137, "Where do the bench's tasks live?", "In this repository under `bench/`, in the open, the held-out ones and the skills' opening requests included. There is no private repository. A report names its tasks' version and date, and a tuned setting is also tried on tasks written after it was made."),
 ]
 _i = [r[0] for r in INDEX].index(197)
