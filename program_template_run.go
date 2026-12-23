@@ -214,7 +214,7 @@ func (self *templateRun) verify(ctx context.Context) error {
 }
 
 // Runs one row on a tree under the base's rules. more is the time beside the row's own that a step was given.
-func (self *templateRun) start(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, more time.Duration) ([]byte, int, error) {
+func (self *templateRun) startRow(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, more time.Duration) ([]byte, int, error) {
 	if _, _, err := self.meter(ctx); err != nil {
 		return nil, 0, err
 	}
@@ -269,7 +269,7 @@ func (self *templateRun) read(ctx context.Context, tree map[string]string) ([]*t
 
 // One row's report on a tree.
 func (self *templateRun) readRow(ctx context.Context, tree map[string]string, check ProgramTemplateCheck) (*templateMachineReport, error) {
-	output, exit, err := self.start(ctx, tree, check, 0)
+	output, exit, err := self.startRow(ctx, tree, check, 0)
 	if err != nil {
 		return nil, err
 	}
