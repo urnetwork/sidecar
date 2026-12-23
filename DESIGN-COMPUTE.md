@@ -15172,6 +15172,8 @@ exact     the values of the person's secret-named environment variables (`*_TOKE
 decodes   base64, at any offset inside a longer base64 string by its three alignments, percent encoding, hex,
           JSON, unicode and HTML escapes and UTF-16, to a depth of 5, before matching, as gitleaks and
           TruffleHog do; the same forms count for a value already on the list
+ends      a period that ends a sentence, or an ellipsis, is no part of the value before it, so a token written at
+          a sentence's end is the value met everywhere else, asked about once and redacted everywhere by one answer
 always    ur's own formats and PEM private keys are redacted at seal and before sending, with no ask, as §16.7
           does today (Q-SCRUB-11, CO-75: "Yes, always redacted (Recommended)")
 asked     every other match is kept as written until the person answers (37.7)
