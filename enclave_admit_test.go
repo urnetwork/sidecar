@@ -485,10 +485,11 @@ func TestEnclaveBundleOpensOnlyWithP(t *testing.T) {
 // answers true.
 type testEnclaveAdmitClock struct {
 	Clock
-	now     time.Time
-	poll    time.Duration
-	polled  func() bool
-	timeout chan time.Time
+	now    time.Time
+	poll   time.Duration
+	polled func() bool
+	// what the attesting timeout calls
+	timeout func()
 }
 
 func (self *testEnclaveAdmitClock) Now() time.Time {
@@ -496,16 +497,21 @@ func (self *testEnclaveAdmitClock) Now() time.Time {
 }
 
 func (self *testEnclaveAdmitClock) After(timeout time.Duration) <-chan time.Time {
-	if timeout != self.poll {
-		return self.timeout
-	}
 	fired := make(chan time.Time, 1)
+	if timeout != self.poll {
+		return fired
+	}
 	if self.polled() {
-		self.timeout <- self.now
+		self.timeout()
 	} else {
 		fired <- self.now
 	}
 	return fired
+}
+
+func (self *testEnclaveAdmitClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	self.timeout = function
+	return func() bool { return true }
 }
 
 // The device's authority with the state its follower last verified.
@@ -543,7 +549,7 @@ func TestEnclaveProvisionWaitsForItsAdmission(t *testing.T) {
 		settings := DefaultEnclaveSettings()
 		polls := 0
 		device.clock = &testEnclaveAdmitClock{Clock: device.clock, now: time.UnixMilli(net.timeMs), poll: settings.ReadinessPollInterval,
-			timeout: make(chan time.Time, 1), polled: func() bool {
+			polled: func() bool {
 				polls += 1
 				if polls == 2 && !row.lost {
 					net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
