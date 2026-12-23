@@ -231,6 +231,36 @@ func TestHarnessPrivateCrossingDigestAndCounts(t *testing.T) {
 	}
 }
 
+// A calendar write that waits for its person holds no result yet. It counts the events its call named, so a run that
+// parked one can still ask for a crossing, and a parked answer no call of the context made is refused.
+func TestHarnessPrivateCrossingCountsAParkedCalendarWrite(t *testing.T) {
+	run, role, _ := newTestHarnessCrossing(t)
+	for name, arguments := range map[string]string{
+		CalendarToolAdd:    `{"events":[{"title":"a"},{"title":"b"}]}`,
+		CalendarToolUpdate: `{"changes":[{"uid":"a"},{"uid":"b"}]}`,
+		CalendarToolDelete: `{"items":[{"uid":"a"},{"uid":"b"}]}`,
+	} {
+		parked, err := json.Marshal(&HarnessParkedCall{Id: NewId(), RunId: run.Id(), AgentId: run.AgentId(), CallId: "write", ToolName: name, ApprovalId: NewId()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		work := testHarnessCrossingWork(t, run, role.view.guest)
+		message := NewHarnessPiToolResultMessage("write", name, nil, parked, false, 2)
+		asked := map[string]*HarnessPiToolCall{"write": {Id: "write", Name: name, Arguments: json.RawMessage(arguments)}}
+		fields := &protocol.ContextFields{}
+		if !harnessCrossingResult(fields, work.tip, message, asked) || fields.CalendarEvents != 2 {
+			t.Errorf("a parked %s of two events counted %d", name, fields.CalendarEvents)
+		}
+		if harnessCrossingResult(&protocol.ContextFields{}, work.tip, message, nil) {
+			t.Errorf("a parked %s no call asked for was counted", name)
+		}
+		asked["write"].Arguments = json.RawMessage(`{}`)
+		if harnessCrossingResult(&protocol.ContextFields{}, work.tip, message, asked) {
+			t.Errorf("a parked %s that names no event was counted", name)
+		}
+	}
+}
+
 // Model a previously verified spend. The approvals gate still owns all
 // signature and request validation before supplying this private context.
 func testHarnessPrivateSpend(t *testing.T, view *harnessCrossingView, action *StoredCanonicalAction, channel protocol.ApprovalChannel) context.Context {
