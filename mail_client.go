@@ -933,9 +933,10 @@ func (self *MailClient) Disable(ctx context.Context) error {
 }
 
 // Turns mail on for the network (see the file header's enable row): mailcfg, the member's mailbox and this device's
-// RepoAdmin of it, then POST /mail/enable. A step that cannot land refuses with its own error, and each resumes on the
-// next call: a creation is taken up again under its id, never filed twice (MailRepos). On Community a store with no
-// mail repos makes none while mail reads enabled (ErrMailOnReceiver).
+// RepoAdmin of it, then, on a config writer, the base that names the network's tag:mail indexers where they wait for
+// one (Sidecar.foldForMailIndexers), then POST /mail/enable. A step that cannot land refuses with its own error, and
+// each resumes on the next call: a creation is taken up again under its id, never filed twice (MailRepos). On Community
+// a store with no mail repos makes none while mail reads enabled (ErrMailOnReceiver).
 func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
 	return self.enable(ctx, false, nil)
 }
@@ -984,6 +985,11 @@ func (self *MailClient) enable(ctx context.Context, chosen bool, fileStatement E
 	}
 	if _, err := repos.EnsureRepoAdmin(ctx, mailbox.RepoId()); err != nil {
 		return nil, err
+	}
+	if self.sidecar != nil {
+		if err := self.sidecar.foldForMailIndexers(ctx); err != nil {
+			return nil, err
+		}
 	}
 	enabled, err := binding.Api.MailEnable(ctx)
 	if err != nil {
