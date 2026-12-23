@@ -290,7 +290,7 @@ The Hippius launch target is superseded by entry 28 item 4 (QD-1632, QD-1633, QD
 
 > UI-114 (2026-12-23): on three places on the Support page: one status line for each support item, under its last message, instead of one under every message; while Support isn't open yet, "Rate URnetwork" as a text link, not a button; and a short conversation at the bottom, next to the message field, on which this document was silent: "Yes, all three (Recommended)"
 
-> UI-115 (2026-12-23): "Accept the default/recommended answer to all questions until i say otherwise." Said to the coordinator, who had been asking the open questions one at a time. It settles every question that was still open here as it was recommended (Q-UI-120, Q-UI-121, Q-UI-123, Q-UI-124, Q-UI-126, Q-UI-127, Q-UI-129). The owner didn't look at each of these, so they are marked "taken" below, not decided, and any of them can be changed.
+> UI-115 (2026-12-23): the owner's standing answer, quoted once as CO-185 in [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md)'s owner statements: every question takes its recommended answer until the owner says otherwise. Said to the coordinator, who had been asking the open questions one at a time. It settles every question that was still open here as it was recommended (Q-UI-120, Q-UI-121, Q-UI-123, Q-UI-124, Q-UI-126, Q-UI-127, Q-UI-129). The owner didn't look at each of these, so they are marked "taken" below, not decided, and any of them can be changed.
 
 ## How to read
 
@@ -356,7 +356,7 @@ All of it grows with the person's text size. Colors are DESIGNSTYLE's roles.
 | Settings | `Approvals`, `AutoApprovals`, `Disclosures`, `OtherDevices`, `Connections` |
 | None yet | TM5 to TM7, whose reads the sdk lacks, and buying Team seats (A4), which waits for the store's product (UI-109) |
 
-**Taken under the owner's standing answer (2026-12-23).** Where this document was silent, or a screen couldn't be made as it said, the agents proposed a form, and the owner's standing answer takes it (UI-115): "Accept the default/recommended answer to all questions until i say otherwise." The rows below are marked "taken" for that reason; what the owner chose in a prompt of its own is quoted under Owner statements instead. The screens' rows say the taken form. Where an app isn't built to it yet, "Where the apps stand" says so.
+**Taken under the owner's standing answer (2026-12-23).** Where this document was silent, or a screen couldn't be made as it said, the agents proposed a form, and the owner's standing answer takes it (UI-115). The rows below are marked "taken" for that reason; what the owner chose in a prompt of its own is quoted under Owner statements instead. The screens' rows say the taken form. Where an app isn't built to it yet, "Where the apps stand" says so.
 
 | Id | Screens | Decision |
 |---|---|---|
@@ -1428,7 +1428,7 @@ Each has a recommended answer, drawn as recommended in the mockups. The decider 
 - **The programs' screens (UI-112, Q-UI-122).** Asked whether they may show less at once than this document asked, the owner chose "Yes, all six (Recommended)": the actions in a menu and nothing for what isn't running (T13), agents as rows on phones with the graph from 600 wide (T14), amplifiers off the list's rows (T31), the signature once above the templates (T50), and the date a held action is dropped (T71).
 - **The bot run screens (UI-113, Q-UI-130).** Asked about four places, the owner chose "Yes, all four (Recommended)": no addresses on an agent's card until the app can read them (T8), sessions by date (T9), a joined session whole under a bar with Leave (T9), and newer instructions beside the draft (T34).
 - **Support (UI-114, Q-UI-128).** Asked about three places on the page, the owner chose "Yes, all three (Recommended)": one status line for each item, Rate URnetwork as a text link while Support isn't open, and a short conversation at the bottom by the message field.
-- **Everything still open (UI-115).** The owner then said: "Accept the default/recommended answer to all questions until i say otherwise." What that settles is marked "taken": D-UI-15 to D-UI-31, D-UI-33 to D-UI-57, and Q-UI-120, 121, 123, 124, 126, 127 and 129.
+- **Everything still open (UI-115).** The owner then gave the standing answer. What that settles is marked "taken": D-UI-15 to D-UI-31, D-UI-33 to D-UI-57, and Q-UI-120, 121, 123, 124, 126, 127 and 129.
 
 ## Next
 

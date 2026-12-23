@@ -200,7 +200,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-182 | "Review all places the bundled ur tools can be more efficient for parallel use by many agents" | §53; MANY-4 to MANY-11 |
 | CO-183 | "Save all changes for the third pass. The third pass will start soon."; then, asked how many agents one desktop must carry, "200", and that one run may use them all (Q-MANY-7, Q-MANY-8) | §34.8, §35.15, §53.7; MANY-14 |
 | CO-184 | "Review the performance of the bot harness for long session text and make sure that it is real time. Older session text can be loaded from the session in evs, it does not need to be stored in memory" | §7.6, §7.7, §24.5, §24.6; LONG-1 to LONG-4 |
-| CO-185 | "Accept the default/recommended answer to all questions until i say otherwise." (2026-12-23) | §52.7, §52.8, §53.9, §53.10; Appendices A, B and G |
+| CO-185 | "Accept the default/recommended answer to all questions until i say otherwise." (2026-12-23) | §52.7, §52.8, §53.9, §53.10; Appendices A, B and G; DESIGN-UI.md UI-115 |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -24893,7 +24893,7 @@ Q-BAL-16, which the second review added after CO-42 and CO-44 (R2-10), was the l
 
 ### G.2 Every open owner question, by what it blocks
 
-In §19.3's build order; a question blocks the first milestone whose scope it shapes. Since the fold of 2026-12-15 (QD-1834) the list holds only the questions still open: the owner confirmed the recommended answers of the 100 others it listed, which CO-44 let stand, each in the question ledger (QD-1258 to QD-1365, but QD-1260), and each is marked confirmed where it is asked and in Appendix B. The third pass's 12 open ones never joined the list: the owner accepted "the default/recommended answer to all questions" on 2026-12-23 (CO-185), which covers Q-LSTN-12's recommended answer too until the owner says otherwise.
+In §19.3's build order; a question blocks the first milestone whose scope it shapes. Since the fold of 2026-12-15 (QD-1834) the list holds only the questions still open: the owner confirmed the recommended answers of the 100 others it listed, which CO-44 let stand, each in the question ledger (QD-1258 to QD-1365, but QD-1260), and each is marked confirmed where it is asked and in Appendix B. The third pass's 12 open ones never joined the list: the owner accepted every recommended answer on 2026-12-23 (CO-185), which covers Q-LSTN-12's recommended answer too until the owner says otherwise.
 
 | Blocks | Open owner questions |
 |---|---|
