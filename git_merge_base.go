@@ -64,6 +64,11 @@ func (self *gitMergeGraph) node(ctx context.Context, oid EvsGitOid) (*gitMergeNo
 
 // See gitHistorySource.
 func (self *gitMergeGraph) historyCommit(ctx context.Context, oid EvsGitOid) ([]EvsGitOid, int64, error) {
+	if self.nodes[oid] == nil {
+		if parents, seconds, held, err := self.store.graphHistory(oid); err != nil || held {
+			return parents, seconds, err
+		}
+	}
 	node, err := self.node(ctx, oid)
 	if err != nil {
 		return nil, 0, err
