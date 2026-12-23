@@ -45,7 +45,7 @@ func parseGkmMigratePrefix(repoId sidecar.Id, prefix string) (sidecar.Id, bool) 
 	if !ok || named.formSeq != 0 {
 		return sidecar.Id{}, false
 	}
-	group := gkmKeyPrefix + sidecar.EvsKeyId(named.groupId) + "/"
+	group := GkmGroupPrefix(named.groupId)
 	if prefix == group {
 		return named.groupId, true
 	}

@@ -15179,6 +15179,29 @@ switch    the mover's clients take the hosted store once every repo is freed or 
           Genesis that device already trusts, never on the holder's silence alone
 ```
 
+**The hosted store's whole move down** (D-EVS-80; the narrowest readings of §7.9's downgrade row and the rows above):
+
+```text
+who       an Owner's device whose own store the tier now names, its island or the network's where the log designates
+          it. Its own service pulls the store, so it moves only by that device's hand. Each such device proposes the
+          move at its limits answer, as a lapse where api names a lapse's grace and else as a downgrade, hosted
+          copies kept on credits included. A plan that names the hosted store again before anyone starts it takes
+          the proposal back
+claim     the mover stops the config repo first, under the move's id. evs takes one move's stop, so of two Owners'
+          devices only one goes on and no log is ever continued twice
+log       api takes no entry since the plan ended. Its log is read whole, verified from its Genesis with the config
+          repo's pushes, held to the tip the mover had verified for itself, and written to the mover's store once
+          api's tip is read again and is the same
+back      another move's claim, a store that keeps another log, or a run that does not verify opens the config repo
+          again and leaves the hosted store as it was. An answer that was lost keeps the claim, and the same move
+          goes on
+keys      no device can freeze the hosted key service, so it answers a stopped repo's key objects only once every
+          write admitted before the stop has landed, repo/'s 5 s cache bound. Members' recovery wraps are asked for
+          the members the log admits: a removed member's stay and go with the hosted copy
+place     the store arrives in the mover's own store directory. A device that still keeps a store of another log
+          there refuses and says so, since it would have to hold two
+```
+
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
 ```text

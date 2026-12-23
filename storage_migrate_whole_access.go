@@ -1,6 +1,6 @@
 //go:build !sidecar_http && !sidecar_page && !ios_extension
 
-// What a Sidecar gives its engine for a whole move up (§7.9's upgrade row; §11.13.1's copy row; D-EVS-80, D-TEAM-36):
+// What a Sidecar gives its engine for a whole move up, a move down's being storage_migrate_whole_down.go's (§7.9's upgrade row; §11.13.1's copy row; D-EVS-80, D-TEAM-36):
 // the store this device holds, an island or the network's, into the network's empty hosted store.
 //
 //	who       the device that holds the store, an Owner's, whose own sidecar the log's Genesis names, since api adopts
@@ -55,6 +55,9 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	if err := storageWholeBuilt(source, destination); err != nil {
 		return nil, err
 	}
+	if storageRefHosted(source) {
+		return openStorageWholeDown(ctx, sidecar, source, destination, sourceNeeded)
+	}
 	whole := &storageWholeAccess{sidecar: sidecar, source: source, destination: destination, adopter: sidecar.sidecarApi}
 	access := &StorageMigrationWholeAccess{Switch: whole.switchStores}
 	if !sourceNeeded {
@@ -93,15 +96,24 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 
 // Every repo the held log names, as this device has verified it to its newest entry.
 func (self *storageWholeAccess) repos(ctx context.Context) ([]*SidecarMigrationRepo, error) {
-	client := self.sidecar.ConfigFollower().Client()
+	return self.sidecar.storageWholeRepos(ctx)
+}
+
+// Every repo the log of the store in use names, as this device has verified it to its newest entry.
+func (self *Sidecar) storageWholeRepos(ctx context.Context) ([]*SidecarMigrationRepo, error) {
+	follower := self.ConfigFollower()
+	if follower == nil || follower.Client() == nil {
+		return nil, ErrSidecarActNoAuthority
+	}
+	client := follower.Client()
 	if err := client.CatchUp(ctx); err != nil {
 		return nil, err
 	}
-	identity, state := self.sidecar.currentIdentity(), client.State()
+	identity, state := self.currentIdentity(), client.State()
 	if identity == nil || state == nil {
 		return nil, ErrSidecarActNoAuthority
 	}
-	return storageMigrationWholeReposFrom(state, identity.SidecarId, self.sidecar.clock.Now())
+	return storageMigrationWholeReposFrom(state, identity.SidecarId, self.clock.Now())
 }
 
 // Hands the held log to api (the file header's log, back and unclear rows). Safe to run again at any point.
@@ -178,15 +190,20 @@ func (self *storageWholeAccess) readRun(ctx context.Context, migrationId Id, tip
 	if err != nil {
 		return nil, err
 	}
-	mirror, err := newEvsMigrationMirror(self.from, configRepoId, migrationId, DefaultEvsMirrorSettings())
+	adoption.ConfigPushes, err = readConfigHandoffPushes(ctx, self.from, migrationId, configRepoId, state.Base().GetConfigVersion())
+	return adoption, err
+}
+
+// The config repo's pushes from version 1 through through, read from its store into the move's own mirror.
+func readConfigHandoffPushes(ctx context.Context, from *EvsClient, migrationId Id, configRepoId Id, through uint64) ([][]byte, error) {
+	mirror, err := newEvsMigrationMirror(from, configRepoId, migrationId, DefaultEvsMirrorSettings())
 	if err != nil {
 		return nil, err
 	}
 	if _, err := mirror.syncMigration(ctx); err != nil {
 		return nil, err
 	}
-	adoption.ConfigPushes, err = configHandoffPushes(ctx, mirror, configRepoId, state.Base().GetConfigVersion())
-	return adoption, err
+	return configHandoffPushes(ctx, mirror, configRepoId, through)
 }
 
 // The config repo's signed pushes from version 1 through through, from the move's own mirror.
@@ -270,14 +287,19 @@ func (self *storageWholeAccess) arrive(ctx context.Context, migrationId Id, repo
 
 // This device's clients take the destination, and the component closes the store it held.
 func (self *storageWholeAccess) switchStores(ctx context.Context) error {
-	if _, err := self.sidecar.CompleteStoreMoveTo(self.destination); err != nil {
-		// the tier fell meanwhile, or the selection was not kept: the content stands at its destination
+	return self.sidecar.switchWholeStore(self.destination)
+}
+
+// This device's clients take a whole move's destination, and the component opens or closes the store it holds.
+func (self *Sidecar) switchWholeStore(destination StorageStoreRef) error {
+	if _, err := self.CompleteStoreMoveTo(destination); err != nil {
+		// the tier moved meanwhile, or the selection was not kept: the content stands at its destination
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
-	if component := self.sidecar.storageComponent(); component != nil {
+	if component := self.storageComponent(); component != nil {
 		component.reconcile()
 	}
-	self.sidecar.StorageChanged()
+	self.StorageChanged()
 	return nil
 }
 

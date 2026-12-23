@@ -1,0 +1,224 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension
+
+// A whole move down (§7.9's downgrade row; §11.13.1's downgrade row; D-EVS-80): the hosted store of a network whose
+// plan ended, into the store this device holds, its island or the network's.
+//
+//	who       the device that will hold the store, an Owner's, whose own service pulls the log and the key objects. It
+//	          is run where the tier names that store alone: a plan that came back leaves the hosted store as it is
+//	claim     the config repo's cut under the migration's id comes first. evs takes one migration's cut, so of two
+//	          devices moving one store down only one goes on, and no log is ever continued twice
+//	log       api appended nothing since the plan ended, so its log is read whole, held to the tip this device had
+//	          verified before, verified from its Genesis with the config repo's pushes, and written to this device's
+//	          store, which continues it. api's tip is read again after, and must be the same
+//	back      a store that holds another log, a claim another migration holds, or a run that does not verify opens the
+//	          config repo again and leaves the hosted store as it was
+//	repo      once it is stopped, gkm serves its key objects to its mover (storage_migrate_hosted_source.go); they are
+//	          copied byte for byte and the destination bound to them, as a move up's are
+//	switch    this device's clients take the store it holds, under the same Genesis; the hosted copy of each repo was
+//	          freed as it arrived
+//	again     a store that moved up from this device and comes back continues the log it stopped at (TakeRunBack), and
+//	          its moved repos arrive again (QD-1559)
+//
+// The store arrives in the directory of the store this device holds. Incomplete: a device whose directory still holds
+// another log's store refuses, since the component opens no second store beside it.
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// One whole move down.
+type storageWholeDown struct {
+	sidecar     *Sidecar
+	source      StorageStoreRef
+	destination StorageStoreRef
+	service     *StorageService
+	from        *EvsClient
+	to          *EvsClient
+	log         ConfigProjectionReader
+}
+
+// Opens both stores of a whole move down; with no source needed, only what the switch asks.
+func openStorageWholeDown(ctx context.Context, sidecar *Sidecar, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error) {
+	whole := &storageWholeDown{sidecar: sidecar, source: source, destination: destination}
+	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(destination) }}
+	if !sourceNeeded {
+		return access, nil
+	}
+	identity, follower, component := sidecar.currentIdentity(), sidecar.ConfigFollower(), sidecar.storageComponent()
+	if identity == nil || storageMigrateHolder(destination) != identity.SidecarId {
+		return nil, errStorageWholeNotHolder
+	}
+	if component == nil || sidecar.sidecarApi == nil {
+		return nil, ErrStorageStoreUnreachable
+	}
+	if follower == nil || follower.Client() == nil {
+		return nil, ErrStorageRefused
+	}
+	if !sidecar.storageModeKnown() || !storageSameStore(sidecar.currentStoreRef(), destination) {
+		return nil, fmt.Errorf("%w: the plan keeps the store hosted", ErrStorageMoveUnnamed)
+	}
+	if whole.service = component.Service(); whole.service == nil || whole.service.networkId != identity.NetworkId {
+		return nil, ErrStorageStoreUnreachable
+	}
+	if err := follower.Client().CatchUp(ctx); err != nil {
+		return nil, errors.Join(errStorageMigrateRetryPending, err)
+	}
+	if _, err := sidecar.storageWholeSourceState(source); err != nil {
+		return nil, err
+	}
+	var err error
+	if whole.from, err = sidecar.storageMigrationClient(ctx, source); err != nil {
+		return nil, err
+	}
+	if whole.to, err = sidecar.storageMigrationClient(ctx, destination); err != nil {
+		return nil, err
+	}
+	whole.log = sidecar.sidecarApi
+	access.Source, access.Destination = whole.from, whole.to
+	access.Repos, access.HandOver, access.Arrive = sidecar.storageWholeRepos, whole.handOver, whole.arrive
+	return access, nil
+}
+
+// Takes the hosted log into this device's store (the file header's claim, log and back rows). Safe to run again at any
+// point.
+func (self *storageWholeDown) handOver(ctx context.Context, migrationId Id, check func(repos []*SidecarMigrationRepo) error) error {
+	state, err := self.sidecar.storageWholeSourceState(self.source)
+	if err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+	if err != nil {
+		return err
+	}
+	if err := self.sidecar.BeginStoreMoveDurably(); err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	err = storageMigrateMove(ctx, self.from, migrationId, configRepoId, protocol.EvsRepoState_EVS_REPO_MOVING, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED)
+	switch {
+	case IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BUSY), IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED):
+		return errors.Join(ErrStorageMigrationHandoverRefused, errStorageWholeClaimed, err, self.sidecar.abandonStoreMove())
+	case err != nil:
+		// the cut may stand: the next run finds it
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	repos, err := self.sidecar.storageWholeRepos(ctx)
+	if err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	if err := check(repos); err != nil {
+		if backErr := self.giveBack(ctx, migrationId, configRepoId); backErr != nil {
+			return errors.Join(errStorageMigrateRetryPending, err, backErr)
+		}
+		return err
+	}
+	err = self.takeLog(ctx, migrationId, configRepoId)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !storageWholeRunRefused(err) {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	if backErr := self.giveBack(ctx, migrationId, configRepoId); backErr != nil {
+		return errors.Join(errStorageMigrateRetryPending, err, backErr)
+	}
+	return errors.Join(ErrStorageMigrationHandoverRefused, err)
+}
+
+// Reads, verifies and writes the hosted log, then reads its tip again.
+func (self *storageWholeDown) takeLog(ctx context.Context, migrationId Id, configRepoId Id) error {
+	client := self.sidecar.ConfigFollower().Client()
+	if err := client.CatchUp(ctx); err != nil {
+		return err
+	}
+	state := client.State()
+	if state == nil || state.Base() == nil {
+		return fmt.Errorf("%w: this device has not verified the hosted log", ErrStorageMigrationIncomplete)
+	}
+	tip, networkId, sequencer := state.Pin(), self.service.networkId, self.service.ConfigSequencer()
+	if held, err := sequencer.Read(ctx, networkId, 0); err == nil && len(held.SignedGenesis) != 0 && bridge.GenesisChain(held.SignedGenesis) != state.genesisChain {
+		return errStorageWholeKeepsOther
+	}
+	adoption, err := readConfigHandoffPages(ctx, self.log.ReadConfigProjection, tip)
+	if err != nil {
+		return err
+	}
+	if adoption.ConfigPushes, err = readConfigHandoffPushes(ctx, self.from, migrationId, configRepoId, state.Base().GetConfigVersion()); err != nil {
+		return err
+	}
+	run, err := sequencer.VerifyConfigHandoff(adoption.SignedGenesis, adoption.Entries, adoption.Rows, adoption.ConfigPushes)
+	if err != nil {
+		return errors.Join(errStorageWholeRunInvalid, err)
+	}
+	if !equalConfigAdoptionPin(run.Tip(), tip) || bridge.GenesisChain(adoption.SignedGenesis) != state.genesisChain {
+		return errors.Join(errStorageWholeRunInvalid, ErrConfigAdoptDisagrees)
+	}
+	if err := self.checkHostedTip(ctx, tip); err != nil {
+		return err
+	}
+	return sequencer.TakeRunBack(ctx, networkId, run)
+}
+
+// api's log still ends at tip: one that took an entry since is no log this store may continue.
+func (self *storageWholeDown) checkHostedTip(ctx context.Context, tip *bridge.AuthPin) error {
+	page, err := self.log.ReadConfigProjection(ctx, tip.GetVersion())
+	if err != nil {
+		return err
+	}
+	if !equalConfigAdoptionPin(page.Tip, tip) {
+		return fmt.Errorf("%w: the hosted log moved past the tip read", errStorageMigrateRetryPending)
+	}
+	return nil
+}
+
+// The hosted log's run does not verify, or is another than the one this device had verified.
+var errStorageWholeRunInvalid = errors.New("storage: the hosted log does not verify as this device knows it")
+
+// Whether a log's taking failed for good, with nothing of it written here: the store keeps another log, or the run is
+// not one it may continue.
+func storageWholeRunRefused(err error) bool {
+	return errors.Is(err, errStorageWholeKeepsOther) || errors.Is(err, errStorageWholeRunInvalid) ||
+		errors.Is(err, ErrConfigAdoptDisagrees) || configLogMoved(err)
+}
+
+// The config repo opens again at the hosted store and the move closes, nothing of the store having left it.
+func (self *storageWholeDown) giveBack(ctx context.Context, migrationId Id, configRepoId Id) error {
+	if err := storageMigrateMove(ctx, self.from, migrationId, configRepoId, protocol.EvsRepoState_EVS_REPO_ACTIVE, protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED); err != nil {
+		return err
+	}
+	return self.sidecar.abandonStoreMove()
+}
+
+// The repo's arrival after its cut: placed, bound to the stopped source, its key objects copied.
+func (self *storageWholeDown) arrive(ctx context.Context, migrationId Id, repoId Id) error {
+	state, err := self.sidecar.storageWholeSourceState(self.source)
+	if err != nil {
+		return err
+	}
+	sourceKeys, err := self.sidecar.storageWholeGkmClient(state, self.source, repoId)
+	if err != nil {
+		return err
+	}
+	keys, err := self.sidecar.storageWholeGkmClient(state, self.destination, repoId)
+	if err != nil {
+		return err
+	}
+	source := newStorageHostedSource(state, migrationId, repoId, self.from, sourceKeys, self.sidecar.clock.Now())
+	destination := self.to.Repo(repoId)
+	if err := destination.PlaceWholeMigration(ctx, migrationId); err != nil {
+		return err
+	}
+	if err := destination.BindWholeMigrationSource(ctx, migrationId, source); err != nil {
+		return err
+	}
+	return NewStorageWholeGkmGroups(source, keys)(ctx, migrationId, self.source, self.destination, repoId)
+}

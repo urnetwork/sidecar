@@ -24,6 +24,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -35,8 +36,15 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 	if !self.storageModeKnown() {
 		return nil, nil
 	}
-	if !storageRefHosted(self.currentStoreRef()) {
-		return nil, engine.withdrawUpgrades()
+	current := self.currentStoreRef()
+	if !storageRefHosted(current) {
+		if err := engine.withdrawUpgrades(); err != nil {
+			return nil, err
+		}
+		return self.proposeStoreDowngrade(ctx, engine, identity, current, inUse, initialized, state)
+	}
+	if err := engine.withdrawPending(SidecarMigrationDowngrade, SidecarMigrationLapse); err != nil {
+		return nil, err
 	}
 	proposal := storageMoveUpgradeProposal(identity.SidecarId, inUse, initialized, state)
 	if proposal == nil {
@@ -141,12 +149,17 @@ func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
 
 // Takes back each upgrade no one started, its tier having fallen again.
 func (self *StorageMigrationEngine) withdrawUpgrades() error {
+	return self.withdrawPending(SidecarMigrationUpgrade)
+}
+
+// Takes back each move of reasons that no one started, the tier that named its destination having changed.
+func (self *StorageMigrationEngine) withdrawPending(reasons ...SidecarMigrationReason) error {
 	migrations, err := self.List()
 	if err != nil {
 		return err
 	}
 	for _, migration := range migrations {
-		if migration.Reason != SidecarMigrationUpgrade || migration.State != SidecarMigrationPending || migration.LogHandedOver {
+		if !slices.Contains(reasons, migration.Reason) || migration.State != SidecarMigrationPending || migration.LogHandedOver {
 			continue
 		}
 		if err := self.withdraw(migration.MigrationId); err != nil {

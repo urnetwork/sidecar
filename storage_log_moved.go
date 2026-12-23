@@ -132,9 +132,16 @@ func (self *ConfigSequencer) MovedTo(ctx context.Context, id Id) (*ConfigSequenc
 
 // The whole run of a log stopped at tip, for its destination to adopt; the caller adds the config pushes.
 func readConfigHandoff(ctx context.Context, sequencer *ConfigSequencer, id Id, tip *bridge.AuthPin) (*ConfigAdoption, error) {
+	return readConfigHandoffPages(ctx, func(ctx context.Context, after uint64) (*ConfigProjection, error) {
+		return sequencer.Read(ctx, id, after)
+	}, tip)
+}
+
+// The whole run up to tip of a log that takes no entry, read a page at a time.
+func readConfigHandoffPages(ctx context.Context, read func(ctx context.Context, after uint64) (*ConfigProjection, error), tip *bridge.AuthPin) (*ConfigAdoption, error) {
 	adoption := &ConfigAdoption{}
 	for after := uint64(0); ; {
-		page, err := sequencer.Read(ctx, id, after)
+		page, err := read(ctx, after)
 		if err != nil {
 			return nil, err
 		}
