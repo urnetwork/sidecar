@@ -22,11 +22,12 @@ func TestEvsFileEraseIsListedBeforeEvsWritesItsTable(t *testing.T) {
 	}
 	listed := func(when string, want string) {
 		t.Helper()
-		erasures, err := writer.repo.Erasures(context.Background())
+		// the drops Erasures lists: the test's server answers no other device's syncs
+		erasures, err := writer.repo.fileEraseDrops(context.Background())
 		if err != nil || len(erasures) != 1 {
 			t.Fatalf("%s: %d erasures: %v", when, len(erasures), err)
 		}
-		if erasure := erasures[0]; erasure.ErasureId != erased.ErasureId || erasure.Path != "secret.txt" || erasure.State != want {
+		if erasure := erasures[0].erasure; erasure.ErasureId != erased.ErasureId || erasure.Path != "secret.txt" || erasure.State != want {
 			t.Fatalf("%s: %+v", when, erasure)
 		}
 	}
