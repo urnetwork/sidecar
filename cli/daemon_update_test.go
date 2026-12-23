@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -76,7 +77,7 @@ func newTestUpdateJob(t *testing.T, world *testUpdateWorld, clock *sidecartest.F
 	cli.updateHost = world.host
 	job := newUrDaemonUpdate(cli, args)
 	if job == nil {
-		t.Fatal("a Linux release's daemon has no update job")
+		t.Fatal("a release's daemon has no update job")
 	}
 	return job
 }
@@ -209,24 +210,129 @@ func TestUpdateRestartNowRestartsAtOnce(t *testing.T) {
 	}
 }
 
-// No job runs where nothing updates in place: another system, or a build from source.
-func TestUpdateDaemonJobOnlyOnALinuxRelease(t *testing.T) {
+// A build from source has no job. On another system than Linux a release's daemon runs no daily check, watches no path
+// but the app's own, and restarts when the app asks.
+func TestUpdateDaemonJobBySystem(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)
 	cli, _, _ := newTestUrCli("")
 	cli.settings.Update = world.settings
 	cli.updateHost = world.host
 	args := (&testUpdateRestarts{}).args(true, false)
 	world.host.goos = "darwin"
-	if newUrDaemonUpdate(cli, args) != nil {
-		t.Fatal("a macOS daemon has an update job")
+	if job := newUrDaemonUpdate(cli, args); job == nil || job.daily || job.stablePath != "" {
+		t.Fatalf("a macOS script install's job: %+v", job)
 	}
+	bundled := filepath.Join(world.root, "URnetwork.app", "Contents", "Helpers", "ur.app", "Contents", "MacOS", "ur")
+	if err := os.MkdirAll(filepath.Dir(bundled), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundled, []byte("ur"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	world.host.executable = func() (string, error) { return bundled, nil }
+	if job := newUrDaemonUpdate(cli, args); job == nil || job.daily || job.stablePath != bundled {
+		t.Fatalf("the macOS app's ur's job: %+v", job)
+	}
+	// a Windows daemon runs from a copy, and the installed ur is the one an update replaces
+	world.host.goos = "windows"
+	copied := (&testUpdateRestarts{}).args(false, true)
+	copied.AppUr = bundled
+	world.host.executable = func() (string, error) { return filepath.Join(world.root, "copy", "ur.exe"), nil }
+	if job := newUrDaemonUpdate(cli, copied); job == nil || job.daily || job.stablePath != bundled {
+		t.Fatalf("the Windows app's ur's job: %+v", job)
+	}
+	world.host.executable = func() (string, error) { return bundled, nil }
 	world.host.goos = "linux"
+	world.settings.AppBinPaths = []string{bundled}
+	if job := newUrDaemonUpdate(cli, args); job == nil || job.daily || job.stablePath != bundled {
+		t.Fatalf("the Linux app's ur's job: %+v", job)
+	}
 	world.host.version = ""
 	if newUrDaemonUpdate(cli, args) != nil {
 		t.Fatal("a source build's daemon has an update job")
 	}
 	if argv := unitRestartCommand("darwin", "default"); argv != nil {
 		t.Fatalf("a LaunchAgent's restart: %v", argv)
+	}
+}
+
+// The app's restart is one instance's, once.
+func TestUpdateDaemonRestartsWhenTheAppAsks(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	clock := sidecartest.NewFakeClock(world.clock)
+	restarts := &testUpdateRestarts{}
+	job := newTestUpdateJob(t, world, clock, restarts.args(false, true))
+	ask := func(instance string) {
+		t.Helper()
+		if err := job.updater.changeState(func(state *urUpdateState) error {
+			state.InstanceRestartAt = map[string]time.Time{instance: clock.Now()}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clock.Advance(time.Minute)
+	ask("work")
+	job.step(context.Background())
+	if _, stops := restarts.counts(); stops != 0 {
+		t.Fatal("another instance's restart ended this daemon")
+	}
+	ask("default")
+	job.step(context.Background())
+	job.step(context.Background())
+	if _, stops := restarts.counts(); stops != 1 {
+		t.Fatalf("the app's restart ended the daemon %d times", stops)
+	}
+	clock.Advance(time.Minute)
+	later := &testUpdateRestarts{}
+	newTestUpdateJob(t, world, clock, later.args(false, true)).step(context.Background())
+	if _, stops := later.counts(); stops != 0 {
+		t.Fatal("a daemon started after the app's restart restarted")
+	}
+}
+
+// A daemon of the app's own ur ends with the app: idle, and once the path is empty for longer than an update leaves it.
+// One of another ur's runs on, as it always has.
+func TestUpdateDaemonEndsWithTheApp(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	path := filepath.Join(world.root, "urnetwork", "ur")
+	install := func() {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("ur"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install()
+	world.host.executable = func() (string, error) { return path, nil }
+	world.settings.AppBinPaths = []string{path}
+	clock := sidecartest.NewFakeClock(world.clock)
+	restarts, unit := &testUpdateRestarts{}, &testUpdateRestarts{}
+	job, unitJob := newTestUpdateJob(t, world, clock, restarts.args(false, true)), newTestUpdateJob(t, world, clock, unit.args(true, false))
+	step := func(want int, why string) {
+		t.Helper()
+		job.step(context.Background())
+		unitJob.step(context.Background())
+		if _, stops := restarts.counts(); stops != want {
+			t.Fatalf("%s: ended %d times, not %d", why, stops, want)
+		}
+	}
+	restarts.setQuiet(true)
+	step(0, "in place")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	step(0, "just gone, as during an update")
+	restarts.setQuiet(false)
+	clock.Advance(world.settings.RestartIdleTimeout)
+	step(0, "gone, with work open")
+	restarts.setQuiet(true)
+	step(1, "gone, and idle")
+	if _, stops := unit.counts(); stops != 0 {
+		t.Fatal("a unit's daemon ended with the app")
 	}
 }
 
@@ -256,7 +362,7 @@ func TestUpdateDaemonJobEndsAnAutoSpawnedDaemon(t *testing.T) {
 	cli, _, _ := newTestUrCli("")
 	cli.settings.Update = world.settings
 	cli.updateHost = world.host
-	update := startUrDaemonUpdate(context.Background(), cli, daemon, nil, false, true, false, sidecar.NewNoopLogger())
+	update := startUrDaemonUpdate(context.Background(), cli, daemon, nil, false, true, false, "", sidecar.NewNoopLogger())
 	defer update.stop()
 	world.installScript(testUpdateNew)
 	select {
