@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A whole move down (§7.9's downgrade row; §11.13.1's downgrade row; D-EVS-80): the hosted store of a network whose
 // plan ended, into the store this device holds, its island or the network's.

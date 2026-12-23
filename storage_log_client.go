@@ -278,6 +278,11 @@ func (self *StorageLogClient) PublishConfigBase(ctx context.Context, base *Confi
 	return self.PostConfigProjection(ctx, base)
 }
 
+// Whether a pin is set and carries a whole chain digest.
+func validConfigAdoptionPin(pin *bridge.AuthPin) bool {
+	return pin != nil && len(pin.GetChain()) == sha256.Size
+}
+
 // POST /network/config/release: the holder stops its log at tip, its newest entry, for this device, which its log names
 // the store indexer. 409 is ErrConfigTipMoved for a log past tip, which goes on.
 func (self *StorageLogClient) PostConfigRelease(ctx context.Context, tip *bridge.AuthPin) (*bridge.AuthPin, error) {

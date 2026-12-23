@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The store an export brought back, held beside the one in use until its log admits this device (storage_restore.go;
 // §11.13.1's lost holder and layout rows, D-EVS-81).

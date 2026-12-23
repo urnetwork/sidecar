@@ -11,7 +11,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -142,9 +141,9 @@ func TestConfigReleaseAnswersTheDeviceTheLogNamesAlone(t *testing.T) {
 	release := func(peer *StoragePeer) (int, string) {
 		t.Helper()
 		pin := net.log.Pin()
-		client := NewConfigSequencerClient(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		client := NewStorageLogClient(StorageServiceUrl, &evsTestTransport{handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			service.logRoutes.ServeHTTP(w, req.WithContext(WithStoragePeer(req.Context(), peer)))
-		}), ConfigLogCaller{SidecarId: peer.SidecarId})
+		})}, nil)
 		tip, err := client.PostConfigRelease(ctx, pin)
 		if err == nil {
 			if !equalConfigAdoptionPin(tip, pin) {
@@ -152,7 +151,7 @@ func TestConfigReleaseAnswersTheDeviceTheLogNamesAlone(t *testing.T) {
 			}
 			return http.StatusOK, ""
 		}
-		var refused *ConfigSequencerError
+		var refused *SidecarApiError
 		if errors.As(err, &refused) {
 			return refused.Status, refused.Code
 		}

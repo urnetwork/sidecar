@@ -53,11 +53,6 @@ func configSequencerControlName(id Id) string {
 	return "migrate/config-log-" + id.String()
 }
 
-// Whether a pin is set and carries a whole chain digest.
-func validConfigAdoptionPin(pin *bridge.AuthPin) bool {
-	return pin != nil && len(pin.GetChain()) == sha256.Size
-}
-
 // Loads the network's checkpoint from the control files: empty when there is
 // none, an error for a malformed one. A sequencer with no control reads
 // nothing.

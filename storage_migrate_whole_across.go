@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The network store moved whole from the device that holds it to another one (§7.9's Indexers and handoff rows;
 // §11.13.1's move row; D-EVS-77, D-TEAM-36).
