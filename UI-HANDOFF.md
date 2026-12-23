@@ -171,7 +171,8 @@ size tiers (Next item 9) are still to draw; the build's 2026-12-04 inventory of 
   foreground and at those clock changes, so an app's own tls/ and smtp/ listeners end their streams at their grant's
   end after the phone slept.
 - **Form factors** (UI-7): the web app at ur.io/app is for laptops and monitors; on a phone every ur.io/app address
-  shows a page that refers people to the app's store, or opens the app where it is installed.
+  shows a page that refers people to the app's store, or opens the app where it is installed. On a Mac, Windows or Linux
+  computer a page first suggests the desktop app, and the person can use the web app all the same (UI-117, D-UI-114).
 
 ## 5. The sdk the screens bind
 
@@ -569,6 +570,7 @@ UI direction handoff: the apps and ur.io
   - Stores offered on a phone: the App Store on iOS; Google Play on Android, with F-Droid, the Solana dApp Store and the GitHub APK under "Other ways to
     install".
   - The web app: the apps' five sections in its sidebar. It has no phone layout; on a phone every ur.io/app address shows a page sending people to the apps.
+    On a computer a page first suggests the desktop app, with "Use the web app" and "Remember my choice" (UI-117).
   - Install page: unchanged.
   - Team billing: the App Store and Google Play sell a three-seat Team subscription. Further seats are bought on ur.io through Stripe. Store and Stripe seats
     add up; if all lapse, the network falls back to Pro's caps and nothing is deleted.
@@ -595,6 +597,7 @@ UI direction handoff: the apps and ur.io
   | Plans                | Community, Pro and Team; storage 100 MB and 100 GB; Team's first 3 seats for $10 a month or $80 a year                          | Q-UI-19, UI-16                 |
   | Billing              | The stores sell a three-seat Team subscription; more seats through Stripe on ur.io                                             | Q-UI-46, Q-UI-47, UI-16        |
   | The web on phones    | Open buttons go to the app or its store; the web app refers phones to the apps                                                 | UI-7; Q-UI-34, Q-UI-35         |
+  | The web on computers | ur.io/app first suggests the desktop app on Mac, Windows and Linux, and can still be used                                      | UI-117; Q-UI-131               |
 
   Changes not yet in the design docs
 
