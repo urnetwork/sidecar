@@ -25,9 +25,6 @@ import (
 	"sync"
 )
 
-// Up to this many tasks are mined (§41.19). What the person names comes beside them.
-const templateEvalMinedTasks = 40
-
 // How a squashed pull request's first line ends, by the hosts' own habit: "(#12)", "(!12)".
 var templateEvalNumber = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\s*\([#!][0-9]+\)\s*$`) })
 
@@ -37,9 +34,10 @@ type templateEvalTask struct {
 	text string
 	// The merged commit.
 	commit string
-	// The test files as merged, and those the pull request removed.
-	tests   map[string]string
-	removed []string
+	// The test files as merged, which of them may be run, and those the pull request removed.
+	tests      map[string]string
+	executable map[string]bool
+	removed    []string
 	// The tests that passed on the merged commit.
 	expected map[string]bool
 	manual   bool
@@ -50,7 +48,19 @@ type templateEvalSource interface {
 	// The whole tree of a commit of the default branch's history.
 	EvalTree(ctx context.Context, commit string) (map[string]string, error)
 	// The whole suites' tests over a tree, each by name with whether it passed.
-	EvalSuites(ctx context.Context, tree map[string]string) (map[string]bool, error)
+	EvalSuites(ctx context.Context, modes templateEvalModes, tree map[string]string) (map[string]bool, error)
+}
+
+// Whose modes the files of a tree have: a commit's, and those of the merged tests that are laid over it, each by its name
+// with whether it may be run.
+type templateEvalModes struct {
+	commit string
+	tests  map[string]bool
+}
+
+// The modes of the base commit's files with the merged tests over them.
+func (self *templateEvalTask) modes() templateEvalModes {
+	return templateEvalModes{commit: self.task.BaseCommit, tests: self.executable}
 }
 
 // Whether a commit is a merged pull request.
@@ -98,14 +108,14 @@ func (self *templateHistory) evalTask(ctx context.Context, commit *templateHisto
 	if commit.parent == "" || !manual && !commit.pull() {
 		return nil, nil
 	}
-	task := &templateEvalTask{commit: commit.id, tests: map[string]string{}, manual: manual}
+	task := &templateEvalTask{commit: commit.id, tests: map[string]string{}, executable: map[string]bool{}, manual: manual}
 	changed := []string{}
 	for _, file := range commit.files {
 		switch {
 		case !templateTestFile(file.path):
 			changed = append(changed, file.path)
 		case file.stands:
-			task.tests[file.path] = file.after
+			task.tests[file.path], task.executable[file.path] = file.after, file.executable
 		default:
 			task.removed = append(task.removed, file.path)
 		}
@@ -151,7 +161,7 @@ func (self *templateEvalTask) prove(ctx context.Context, source templateEvalSour
 	if err != nil {
 		return false, err
 	}
-	after, err := source.EvalSuites(ctx, merged)
+	after, err := source.EvalSuites(ctx, templateEvalModes{commit: self.commit}, merged)
 	if err != nil {
 		return false, err
 	}
@@ -172,7 +182,7 @@ func (self *templateEvalTask) prove(ctx context.Context, source templateEvalSour
 	if !templateGuestPaths(laid) {
 		return false, nil
 	}
-	before, err := source.EvalSuites(ctx, laid)
+	before, err := source.EvalSuites(ctx, self.modes(), laid)
 	if err != nil {
 		return false, err
 	}
@@ -202,7 +212,7 @@ func (self *templateEvalTask) grade(ctx context.Context, source templateEvalSour
 	if !templateGuestPaths(laid) {
 		return false, nil
 	}
-	tests, err := source.EvalSuites(ctx, laid)
+	tests, err := source.EvalSuites(ctx, self.modes(), laid)
 	if err != nil {
 		return false, err
 	}
@@ -214,7 +224,7 @@ func (self *templateEvalTask) grade(ctx context.Context, source templateEvalSour
 	return true, nil
 }
 
-// Every task proven on the line from base back: the newest forty, and the commits the person named wherever they are
+// Every task proven on the line from base back: the newest up to the settings' count, and the commits the person named wherever they are
 // on it. The words name what the person asked for and doesn't get.
 func (self *templateHistory) evalTasks(ctx context.Context, base string, asked map[string]bool, source templateEvalSource, settings *ProgramTemplateEvalSettings) ([]*templateEvalTask, []string, error) {
 	tasks, left := []*templateEvalTask{}, []string{}
@@ -228,7 +238,7 @@ func (self *templateHistory) evalTasks(ctx context.Context, base string, asked m
 				delete(named, id)
 			}
 		}
-		if !manual && templateEvalMinedTasks <= mined {
+		if !manual && settings.TaskMaxCount <= mined {
 			return len(named) != 0, nil
 		}
 		task, err := self.evalTask(ctx, commit, manual, settings)
@@ -250,7 +260,7 @@ func (self *templateHistory) evalTasks(ctx context.Context, base string, asked m
 		case manual:
 			left = append(left, fmt.Sprintf("task %s: no test of its own fails before it and passes after it", commit.id[:min(len(commit.id), 10)]))
 		}
-		return mined < templateEvalMinedTasks || len(named) != 0, nil
+		return mined < settings.TaskMaxCount || len(named) != 0, nil
 	})
 	if errors.Is(err, errTemplateNoHistory) {
 		return nil, nil, templateRefusal(err, "The repository's history can't be read, so there is no task to measure with.")

@@ -366,7 +366,7 @@ func (self *ProgramEvalDraft) Compare(grades []ProgramEvalDraftGrade) (*ProgramE
 		report.ProposedRule = self.text
 	case report.High < 0:
 		report.Verdict = "hurts"
-	case costs[1]*sums[0] > costs[0]*sums[1]:
+	case report.Low <= 0 && costs[1]*sums[0] > costs[0]*sums[1]:
 		report.Verdict = "costs more for nothing"
 	default:
 		report.Verdict = "no detectable difference"

@@ -23,7 +23,7 @@ func (self *templateEvalProofGuest) EvalTree(ctx context.Context, commit string)
 	return map[string]string{"api/a.go": "one"}, ctx.Err()
 }
 
-func (self *templateEvalProofGuest) EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+func (self *templateEvalProofGuest) EvalCheck(ctx context.Context, modes templateEvalModes, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	return []byte("{}"), 0, ctx.Err()
 }
 

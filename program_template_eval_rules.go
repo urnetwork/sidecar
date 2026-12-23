@@ -112,6 +112,10 @@ func templateEvalRules(files map[string]string, settings *ProgramSettings) *temp
 		}
 		seen[name] = true
 		rule, why := templateEvalRuleOf(files, name, settings.EvalDraftByteCount)
+		if rule != nil && (!programPlainText(rule.name(), false) || HarnessSanitizeLine(rule.name()) != rule.name()) {
+			// its name stands in the run's record and in what the person is asked
+			rule, why = nil, "a name with characters that don't show"
+		}
 		switch {
 		case why != "":
 			choice.left = append(choice.left, templateDeliveryLine(name, 200)+": "+why)
