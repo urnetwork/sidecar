@@ -1310,6 +1310,8 @@ A TEE provider enters the catalog when it meets every eligibility rule E1-E7, or
 
 **E7 is read per model.** The provider's hourly catalog read (§9.6) counts each TEE model's instances, and stands for G-PROV-any's count each 90 days (§4.7). A model with fewer than 2 stays in the catalog, marked `unavailable` with its reason (§6.6.1's `InferCatalogModel` field 29): a device lists it with that reason and refuses it, the broker grants it no new hold, and calls already admitted end as they would. The provider's other models are untouched, no call moves to another provider, and the provider fails E7 as a whole only when no model of its it lists has 2. A page stands while a listed model is marked (§14.7), and the first read that counts 2 again takes the mark away. A read that gives no count, or fails, changes nothing. A model's direct row has no E7: N1-N5 ask no count. A device that meets a reason it does not know refuses the model too.
 
+**Chutes' read.** Each hour `compute_provider_prices` reads two public answers of Chutes', with no key: the model list (`llm.chutes.ai/v1/models`) and the count of each chute's active instances (`api.chutes.ai/chutes/utilization`). Only a model the list marks `confidential_compute` is read, by its `chute_id` and under the name its `id` gives (§6.3), at the list's dollars a million tokens, with the label AP and its serving code unmeasured; it enters the catalog only where the signed policy pins that name to that `chute_id`. A cached price the list omits is the input price, never free. A model takes the effort `off` alone until a capture says which levels Chutes takes. A list that is not whole, or a confidential model of it that does not read, refuses the read, so the hour keeps the last one; a count that does not read leaves the prices standing and says nothing of E7. The names of the chute's id, the prices and the instance count in those answers are settings with no default: until G-PROV-chutes' capture of the live answers gives them, the read refuses and no Chutes model is listed from it.
+
 | Label | Meaning | Who sees what |
 |---|---|---|
 | **A1** `tee` | E1-E4 hold, and every piece of code inside the TEE that handles plaintext is measured and pinned, so the provider cannot change what reads a request without changing the evidence | the miner is outside the boundary unless it mounts a physical attack (§2.6); the provider company is outside too |
@@ -2126,8 +2128,10 @@ name          <provider>-<model>-<effort>, lowercase: one namespace for every mo
               "/", "_", ":" and spaces made "-"; runs of "-" collapsed; only [a-z0-9.-] kept; a provider's own
               marks stay, as Chutes' "-tee", but a TEE mark (the word tee, tdx or confidential) is dropped from a
               model labeled none, whose name must not claim what its label denies (SayGM's "-tee" models,
-              Q-PROV-8); where two ids still give one name, the policy names one of them (§5.4), and a device
-              refuses a catalog in which two entries share a name
+              Q-PROV-8); where the id is no name, as Chutes' chute_id, the provider's public name for the model is
+              normalized in its place, and the signed policy pins that name to the id (§5.4), so a row whose name
+              and id it does not pin together is left out; where two ids still give one name, the policy names one
+              of them (§5.4), and a device refuses a catalog in which two entries share a name
   effort      off | minimal | low | medium | high | xhigh | max: OpenAI's levels, its none written off, since
               none is also a label (§4.3), a floor and an egress mode, and a request's none read as off; every
               provider's levels map into these ([Rpt:bt] all_inference_providers.md), mapped by the router onto
