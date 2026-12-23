@@ -141,14 +141,15 @@ func TestMigrateTakesFormat2HistoryIntoAHeldStoreWithFormat2Off(t *testing.T) {
 		}
 		fixture.arriving()
 		admin := fixture.token(fixture.adminId, "admin")
-		upload := func(token string, segmentId [32]byte, pushId sidecar.Id) *httptest.ResponseRecorder {
+		upload := func(segment []byte, pushId sidecar.Id) *httptest.ResponseRecorder {
 			t.Helper()
+			segmentId := sha256.Sum256(segment)
 			path := "/segments/" + hex.EncodeToString(segmentId[:]) + "?push=" + sidecar.EvsKeyId(pushId)
-			return fixture.requestOn(fixture.engine, http.MethodPut, path, token, history.segments[segmentId])
+			return fixture.requestOn(fixture.engine, http.MethodPut, path, admin, segment)
 		}
 		for index, segmentId := range [][32]byte{firstId, secondId} {
 			body := &protocol.EvsReseedRequest{Statement: history.statements[index], Payload: reseedFormat2Payload(t, history.records[index])}
-			uploaded := upload(admin, segmentId, pushIdOf(history.statements[index]))
+			uploaded := upload(history.segments[segmentId], pushIdOf(history.statements[index]))
 			if !held {
 				requireRefusal(t, uploaded, http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
 				requireRefusal(t, fixture.migrate(body), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
@@ -168,8 +169,8 @@ func TestMigrateTakesFormat2HistoryIntoAHeldStoreWithFormat2Off(t *testing.T) {
 		}
 		// the repo at rest: what is new follows the person's choice
 		fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
-		requireRefusal(t, upload(admin, secondId, pushIdOf(history.statements[1])), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
 		next := fixture.plan()
+		requireRefusal(t, upload(reseedTestKind5Bytes(next, "new"), next.PushId), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
 		fixture.createVersionless(next, "new")
 		requireRefusal(t, fixture.post(fixture.token(fixture.check.signerId), fixture.bodyFormat2(next)), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
 	}
