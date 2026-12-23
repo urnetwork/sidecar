@@ -11,6 +11,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // A tool whose call may run on a host other than its own. It is asked after
@@ -24,7 +26,9 @@ type harnessHostPlacer interface {
 type harnessCommandHost struct {
 	name   string
 	source HarnessHostSource
-	// What brings the command's data there, nil where it is there already.
+	// The call names it beside the host that holds the command's data.
+	other bool
+	// What brings that data to another host, nil where the call says nothing of it.
 	setup *harnessCommandSetup
 }
 
@@ -205,75 +209,94 @@ func (self *harnessAgent) placesCommands() bool {
 	return err == nil && marks == 0
 }
 
-// Read each host whose last report is too old to admit work, all at once, and
-// answer those that reported. One asleep or out of reach is left out.
+// How old a report may be while a command chooses among its enclaves.
+func (self *HarnessHostPool) localityInterval() time.Duration {
+	if interval := self.settings.LocalityInterval; interval > 0 {
+		return min(interval, self.settings.SampleInterval)
+	}
+	return self.settings.SampleInterval
+}
+
+// Read each host whose last report isn't from just now, all at once, and
+// answer them as targets. One asleep, out of reach or silent for the time
+// between two reports is given nothing until it answers, so that what the
+// others answered still counts. No answer at all leaves no target.
 func (self *harnessAgent) commandTargets(ctx context.Context, hosts []harnessCommandHost) []harnessHostTarget {
 	pool := self.harness.hostPool()
 	sources := pool.sourceSnapshot()
 	run := context.WithValue(ctx, harnessSchedulerAgent{}, self)
-	answered := make([]bool, len(hosts))
+	var answered atomic.Bool
 	var readers sync.WaitGroup
-	for i, host := range hosts {
+	var targets []harnessHostTarget
+	for _, host := range hosts {
 		source, ok := sources[host.source.SidecarId]
 		if !ok {
 			continue
 		}
+		target := harnessHostTarget{id: host.source.SidecarId}
+		if host.other && (host.setup == nil || !host.setup.complete()) {
+			target.transfer = 1
+		}
+		targets = append(targets, target)
 		readers.Go(func() {
-			if stale, reachable := pool.stale(source); !stale && reachable {
-				answered[i] = true
+			if _, reachable := pool.stale(source); reachable && pool.sampleAge(source) < pool.localityInterval() {
+				answered.Store(true)
 				return
 			}
 			_, err := pool.refresh(run, source, false)
-			answered[i] = err == nil
-			if err != nil && self.harness.log != nil {
+			if err == nil {
+				answered.Store(true)
+			} else if self.harness.log != nil {
 				self.harness.log.Infof("[harness]%s gave no report to a command that may run there: %v", source.SidecarId, err)
 			}
 		})
 	}
 	readers.Wait()
-	var targets []harnessHostTarget
-	for i, host := range hosts {
-		if answered[i] {
-			target := harnessHostTarget{id: host.source.SidecarId}
-			if host.setup != nil && !host.setup.complete() {
-				target.transfer = 1
-			}
-			targets = append(targets, target)
-		}
+	if !answered.Load() {
+		return nil
 	}
 	return targets
 }
 
 // Keep the reports fresh while a command waits. The run's reporter does this
 // in a turn, and a waiting command may outlive its turn as a job. While it
-// waits for its data's host, a place there must show before the wait ends.
+// waits for its data's host, a place there must show before the wait ends. Each
+// host is read by itself, so a silent one holds up no other's, and one that
+// wakes may take the command. A run that read something meanwhile asks no
+// more, and its command stops waiting.
 func (self *harnessAgent) watchCommandHosts(ctx context.Context, targets []harnessHostTarget) func() {
 	pool := self.harness.hostPool()
 	watch, cancel := context.WithCancel(context.WithValue(ctx, harnessSchedulerAgent{}, self))
-	held := pool.clock.Now().Add(pool.settings.LocalityWait)
+	began := pool.clock.Now()
+	held := began.Add(pool.settings.LocalityWait)
 	var workers sync.WaitGroup
-	workers.Go(func() {
-		for {
-			interval := pool.settings.SampleInterval
-			if pool.settings.LocalityInterval > 0 && pool.clock.Now().Before(held) {
-				interval = min(interval, pool.settings.LocalityInterval)
-			}
-			due := make(chan struct{})
-			stop := ClockAfterFuncAtAsync(pool.clock, pool.clock.Now().Add(interval), func() { close(due) })
-			select {
-			case <-due:
-			case <-watch.Done():
-				stop()
-				return
-			}
-			sources := pool.sourceSnapshot()
-			for _, target := range targets {
-				if source, ok := sources[target.id]; ok && pool.sampleAge(source) >= interval {
+	for _, target := range targets {
+		workers.Go(func() {
+			for last := began; ; last = pool.clock.Now() {
+				interval := pool.settings.SampleInterval
+				if last.Before(held) {
+					interval = pool.localityInterval()
+				}
+				due := make(chan struct{})
+				stop := ClockAfterFuncAtAsync(pool.clock, last.Add(interval), func() { close(due) })
+				select {
+				case <-due:
+				case <-watch.Done():
+					stop()
+					return
+				}
+				if !self.placesCommands() {
+					pool.stateLock.Lock()
+					pool.changedWithLock()
+					pool.stateLock.Unlock()
+					return
+				}
+				if source, ok := pool.sourceSnapshot()[target.id]; ok && pool.sampleAge(source) >= interval {
 					_, _ = pool.refresh(watch, source, false)
 				}
 			}
-		}
-	})
+		})
+	}
 	return func() {
 		cancel()
 		workers.Wait()
@@ -295,23 +318,15 @@ func (self *harnessAgent) placeCommand(ctx context.Context, work harnessHostWork
 			held = append(held, host)
 		}
 	}
-	work.targets = self.commandTargets(ctx, held)
-	if len(work.targets) == 0 {
-		return nil, nil, ctx.Err()
-	}
 	self.rankWork(&work)
-	unwatch := self.watchCommandHosts(ctx, work.targets)
-	lease, err := self.harness.reserveHost(ctx, work)
-	unwatch()
-	if errors.Is(err, errHarnessNoHost) && ctx.Err() == nil {
-		return nil, nil, nil
-	}
-	if err != nil {
+	work.allowed = self.placesCommands
+	lease, err := self.reserveCommandHost(ctx, work, held)
+	if lease == nil || err != nil {
 		return nil, nil, err
 	}
 	for i, host := range held {
 		if host.source.SidecarId == lease.host.source.SidecarId {
-			if host.name != hosts[0].name && !self.placesCommands() {
+			if host.other && !self.placesCommands() {
 				// Another agent's answer reached the run while it waited.
 				break
 			}
@@ -321,4 +336,39 @@ func (self *harnessAgent) placeCommand(ctx context.Context, work harnessHostWork
 	}
 	lease.close()
 	return nil, nil, nil
+}
+
+// The wait of placeCommand. One lost report leaves a waiting command with no
+// host for a moment, as does a session its person opens with the only one. So
+// it asks them again, and goes on waiting for those that answer.
+func (self *harnessAgent) reserveCommandHost(ctx context.Context, work harnessHostWork, hosts []harnessCommandHost) (*harnessHostLease, error) {
+	hold := work.held
+	for {
+		work.targets = self.commandTargets(ctx, hosts)
+		if len(work.targets) == 0 {
+			return nil, ctx.Err()
+		}
+		if work.since.IsZero() {
+			work.since = self.harness.clock.Now()
+		}
+		waited := false
+		work.held = func() error {
+			waited = true
+			first := hold
+			hold = nil
+			if first == nil {
+				return nil
+			}
+			return first()
+		}
+		unwatch := self.watchCommandHosts(ctx, work.targets)
+		lease, err := self.harness.reserveHost(ctx, work)
+		unwatch()
+		if !errors.Is(err, errHarnessNoHost) {
+			return lease, err
+		}
+		if !waited || ctx.Err() != nil || !self.placesCommands() {
+			return nil, ctx.Err()
+		}
+	}
 }

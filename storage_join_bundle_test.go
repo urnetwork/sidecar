@@ -332,3 +332,37 @@ func TestAPreApprovedKeyOnCommunityHoldsItsBundleForTheStore(t *testing.T) {
 	}
 	world.sidecar.storageJoin().takeBundle(admission).erase()
 }
+
+// A clock whose timers are due as they are set, and are given a moment to run before the setter goes on.
+type storageJoinBundleDueClock struct {
+	*identityTestClock
+	done chan struct{}
+}
+
+func (self *storageJoinBundleDueClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	if timeout != DefaultSidecarBundleSettings().StoreTimeout {
+		return func() bool { return true }
+	}
+	go func() {
+		defer close(self.done)
+		function()
+	}()
+	select {
+	case <-self.done:
+	case <-time.After(50 * time.Millisecond):
+	}
+	return func() bool { return false }
+}
+
+// A deadline that is due before the join has taken the bundle still erases it: no order of the two leaves a signing seed
+// held with nothing to end it.
+func TestStorageJoinDropsABundleDueAtOnce(t *testing.T) {
+	world := newStorageJoinBundleTestWorld(t)
+	clock := &storageJoinBundleDueClock{identityTestClock: world.clock.identityTestClock, done: make(chan struct{})}
+	world.device.sidecar.clock = clock
+	admission := world.hold()
+	<-clock.done
+	if !storageJoinBundleTestErased(admission) || world.device.sidecar.storageJoin().takeBundle(nil) != nil {
+		t.Error("the bundle is held past its deadline")
+	}
+}

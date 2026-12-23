@@ -49,6 +49,9 @@ type testSupportService struct {
 	events         []*SupportServiceEvent
 	// the one scope the events answer, any where empty
 	eventsScope string
+	// runs as each new entry is taken, before its answer; and what every such answer says beside its id, status and seq
+	onEntry     func()
+	entryAnswer map[string]any
 	tokens      []string
 	// one signal a post taken, for a test of the run loop
 	posted chan struct{}
@@ -139,8 +142,13 @@ func (self *testSupportService) entries_(writer http.ResponseWriter, request *ht
 			http.Error(writer, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		if self.onEntry != nil {
+			self.onEntry()
+		}
+		answer := map[string]any{"id": entry, "status": "received", "seq": 1, "replayed": replayed}
+		maps.Copy(answer, self.entryAnswer)
 		writer.WriteHeader(http.StatusCreated)
-		json.NewEncoder(writer).Encode(map[string]any{"id": entry, "status": "received", "seq": 1, "replayed": replayed})
+		json.NewEncoder(writer).Encode(answer)
 		select {
 		case self.posted <- struct{}{}:
 		default:

@@ -243,9 +243,19 @@ func (self *Sidecar) StorageStatus() *SidecarStorageState {
 	return state
 }
 
-// The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps.
+// The other device whose network store this device's clients use, nil where they use none or this device's own, whose
+// holding storageJoinHolder judges (storage_join.go). Nil in a build that joins no store.
+var storageStatusHolderInUse func(sidecar *Sidecar) *Id
+
+// The mode and holder this device derives (StorageMode), and the backup switch storage.state keeps. A device the store's
+// log names next holds the store once a person moved it there: until then the holder told is the one in use.
 func (self *Sidecar) storageBaseState() *SidecarStorageState {
 	mode, holderId, holderName := self.storageModeAndHolder()
+	if mode == StorageModeNetwork && holderId != nil && storageStatusHolderInUse != nil {
+		if inUseId := storageStatusHolderInUse(self); inUseId != nil && *inUseId != *holderId {
+			holderId, holderName = inUseId, ""
+		}
+	}
 	state := &SidecarStorageState{Mode: string(mode)}
 	if mode == StorageModeHosted {
 		return state

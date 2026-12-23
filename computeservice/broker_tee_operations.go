@@ -187,8 +187,7 @@ func (self *computeTeePostgresOperations) consumeAndHold(ctx context.Context, pi
 		memberId:       memberId,
 		policy:         self.policyBudgets,
 		incarnationIds: self.incarnationIds,
-		counted:        budgets,
-	}).lines(self.env, ctx, self.settings)
+	}).lines(self.settings)
 	if err != nil {
 		return empty, err
 	}

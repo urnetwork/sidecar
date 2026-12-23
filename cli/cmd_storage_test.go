@@ -190,6 +190,11 @@ func TestUrStorageStatusPrintsTheState(t *testing.T) {
 		hosted[1] != "mode:       hosted" {
 		t.Errorf("hosted: %q", hosted)
 	}
+	// a plan that began while a device still holds the store: the move that waits is told there too
+	upgraded := urStorageStatusLines(&sidecar.DaemonStorageState{Mode: "hosted", Migrations: 1, Migration: "pending", MigrationBytes: 2 << 10})
+	if len(upgraded) != 3 || upgraded[2] != "migrations: 1, the newest pending; 2 KiB of local content waits to move" {
+		t.Errorf("hosted with a store still to move: %q", upgraded)
+	}
 }
 
 // FS-131 through ur storage cap: a no sends nothing, a yes sends one confirmed call with the size, none lifts the cap.
@@ -378,20 +383,23 @@ func TestStorageOneChangeWaitingReadsAsOne(t *testing.T) {
 	}
 }
 
-// ur storage status names a failed payment only where the daemon says one began the grace (ST14).
+// ur storage status names the window of the hosted copies on every store a lapsed network writes to, and a failed payment
+// only where the daemon says one began it (ST14).
 func TestUrStorageStatusNamesAFailedPayment(t *testing.T) {
 	end := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
 	for reason, want := range map[string]string{
 		sidecar.StorageGraceReasonPaymentFailed: "grace:      lapse, the payment didn't go through, the hosted copies deleted at 2027-04-01T00:00:00Z\n",
 		"":                                      "grace:      lapse, the hosted copies deleted at 2027-04-01T00:00:00Z\n",
 	} {
-		storage := &testUrStorage{reply: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{
-			Mode: "hosted", GraceKind: sidecar.StorageGraceKindLapse, GraceReason: reason, GraceEndMs: end.UnixMilli(),
-		}}}
-		daemon := startTestStorageDaemon(t, storage)
-		cli, stdout, _ := newTestUrCli(daemon.socketPath)
-		if code := cli.main(t.Context(), []string{"ur", "storage", "status"}); code != urExitOk || !strings.Contains(stdout.String(), want) {
-			t.Errorf("the reason %q: exit %d, %q, want %q", reason, code, stdout.String(), want)
+		for _, mode := range []string{"hosted", "island", "network"} {
+			storage := &testUrStorage{reply: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{
+				Mode: mode, GraceKind: sidecar.StorageGraceKindLapse, GraceReason: reason, GraceEndMs: end.UnixMilli(),
+			}}}
+			daemon := startTestStorageDaemon(t, storage)
+			cli, stdout, _ := newTestUrCli(daemon.socketPath)
+			if code := cli.main(t.Context(), []string{"ur", "storage", "status"}); code != urExitOk || !strings.Contains(stdout.String(), want) {
+				t.Errorf("%s, the reason %q: exit %d, %q, want %q", mode, reason, code, stdout.String(), want)
+			}
 		}
 	}
 }

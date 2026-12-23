@@ -70,6 +70,22 @@ func (self *Sidecar) DescribeEnclaveProgramsForTest(ctx context.Context) string 
 		add("%s: state %d, %q in %s, for this runner: %t", id, head.body.GetState(), head.body.GetTrigger(), head.body.GetZone(), recordIdOf(head.body.GetRunnerSidecarId()) == runner)
 		canonical, err := self.programScheduleDecision(ctx, recordIdOf(head.body.GetApprovalId()))
 		add("  its approval: %d bytes, %v", len(canonical), err)
+		standing, broken := self.ProgramStanding()
+		if err != nil || len(canonical) == 0 || broken != nil || standing == nil {
+			continue
+		}
+		start, err := standing.Check(ctx, recordIdOf(head.body.GetApprovalId()), canonical, head.body)
+		if start == nil {
+			add("  a start of it: %v", err)
+			continue
+		}
+		add("  a start of it: verdict %v, %q", start.Verdict, start.Reason)
+		if start.Version != nil {
+			_, err := self.programReviewersAt(ctx, start.Version.Program, start.Version.EntryId, store)
+			add("  its reviewers: %v", err)
+		}
+		installs, err := standing.templateScheduleInstalls(ctx, id)
+		add("  the installs it asks for: %d, %v", len(installs), err)
 	}
 	return strings.Join(lines, "\n")
 }

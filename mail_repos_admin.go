@@ -12,15 +12,17 @@
 //	          (AclState.NetworkMailKeyRepo)
 //	Team      the record delivers to one general repo whose signed RepoCreate.inbox is admin, once a network (§8.8).
 //	          tag:mail deposits there, autogroup:admin reads it, and nobody else is granted anything: it is announced
-//	          with requests closed. The repo and its grants go first and the record last, so mail is never taken for a
-//	          repo that cannot hold it
+//	          with requests closed, and a rule over every repo (evs:*) does not reach it. The repo and its grants go first
+//	          and the record last, so mail is never taken for a repo that cannot hold it
 //	moved     a personal network that became a Team has a record that delivers to its Owner's mailbox, which no later
 //	          version of a record may change (mailConfigChangeAllowed). The Owner's device removes it and makes the new
 //	          one, two outward actions, once the Team's inbox stands; another Admin's device is refused, since the
 //	          record is not its to remove
 //	repair    the act again finishes one cut short, whichever device began it, files a grant that is missing, and
-//	          takes repo admin from every device whose member is no Owner or Admin any more, so that in a Team only
-//	          admins read it (Q-UI-5): a creator keeps its RepoAdmin row through a change of role
+//	          removes the RepoAdmin row of every device whose member is no Owner or Admin any more. The row counts for
+//	          nothing from the position the role changed (aclRepoState.administeredBy), so only admins read the inbox
+//	          meanwhile (Q-UI-5); where the creator's was the last, no device files the inbox's mail or changes its
+//	          record until this act makes one of an Owner's or Admin's its repo admin
 //
 // The repo's random id and how far its creation got are kept in the device's sealed store until the act is done, as a
 // group's are (mail_repos_group.go). Nothing here logs an address (I-13). On every leg but the extension's.

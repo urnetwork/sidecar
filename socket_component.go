@@ -74,8 +74,9 @@ type SocketPolicy interface {
 	MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision
 }
 
-// SocketPolicy over an AclEngine. It holds no follower, so WaitPosition answers at once from the installed state: a
-// listener behind a ticket's position answers retry (§9.6's step 6) until the engine's host installs a newer state.
+// SocketPolicy over an AclEngine. It holds no follower: WaitPosition waits for the state that the engine's host installs
+// from its own, which a listener behind a ticket's position gives ListenPositionWait before it answers retry (§9.6's
+// step 6). A device is behind for a moment after each change of its network's config.
 type socketEnginePolicy struct {
 	engine *AclEngine
 }
@@ -90,9 +91,9 @@ func (self *socketEnginePolicy) Position() uint64 {
 	return self.engine.Pin().GetVersion()
 }
 
-// See SocketPolicy. At once, from the installed state.
+// See SocketPolicy.
 func (self *socketEnginePolicy) WaitPosition(ctx context.Context, position uint64) bool {
-	return position <= self.Position()
+	return self.engine.WaitPosition(ctx, position)
 }
 
 // See SocketPolicy.
@@ -115,6 +116,43 @@ func (self *socketEnginePolicy) MayDial(subject AclSubject, nameToken []byte, no
 	return self.engine.State().MayDialSocket(subject, nameToken, now)
 }
 
+// SocketPolicy over a new base's rows alone, for the streams already open while the base's local detail is read
+// (installSocketConfig). The rows hold every grant the detail can narrow, as the service judges a Find by them, so a
+// stream they refuse is refused, and one they allow may still be. It admits no new stream.
+type socketRowsPolicy struct {
+	state *AclState
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) Position() uint64 {
+	return self.state.Pin().GetVersion()
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) WaitPosition(ctx context.Context, position uint64) bool {
+	return position <= self.Position()
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) AllowInbound(inbound *AclInbound, now time.Time) AclDecision {
+	return self.state.MayDialSocket(inbound.Source, inbound.NameToken, now)
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) MayListen(subject AclSubject, socket AclSocketName, now time.Time) AclDecision {
+	return socketInstalledGrants{state: self.state}.MayListen(subject, socket, now)
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) MayPublish(subject AclSubject, host string, now time.Time) AclDecision {
+	return socketInstalledGrants{state: self.state}.MayPublish(subject, host, now)
+}
+
+// See SocketPolicy.
+func (self *socketRowsPolicy) MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision {
+	return self.state.MayDialSocket(subject, nameToken, now)
+}
+
 // A TLS admission checks both grants on the same installed state, including its signed scope bindings.
 type socketPublicGrants interface {
 	MayListen(AclSubject, AclSocketName, time.Time) AclDecision
@@ -123,8 +161,11 @@ type socketPublicGrants interface {
 
 // Captures the device's installed state once for the listen and publish checks of a single admission.
 func socketGrantsAt(policy SocketPolicy) socketPublicGrants {
-	if device, ok := policy.(*socketEnginePolicy); ok {
-		return socketInstalledGrants{state: device.engine.State()}
+	switch policy := policy.(type) {
+	case *socketEnginePolicy:
+		return socketInstalledGrants{state: policy.engine.State()}
+	case *socketRowsPolicy:
+		return socketInstalledGrants{state: policy.state}
 	}
 	return policy
 }
@@ -200,6 +241,10 @@ type SocketComponent struct {
 	configLock       sync.Mutex
 	configDone       chan struct{}
 	configInstall    *aclEngineInstall
+	// the rows open streams are judged by while the newest base's local detail is read, nil otherwise, and what stops
+	// the wait for it (installSocketConfig); both under configLock
+	configRows       *AclState
+	stopConfigDetail func() bool
 	registrar        *socketRegistrar
 	networkId        Id
 	settings         *SidecarSocketSettings
@@ -450,6 +495,14 @@ func (self *SocketComponent) Close() {
 	if self.configDone != nil {
 		<-self.configDone
 	}
+	func() {
+		self.configLock.Lock()
+		defer self.configLock.Unlock()
+		if self.stopConfigDetail != nil {
+			self.stopConfigDetail()
+			self.stopConfigDetail = nil
+		}
+	}()
 	if self.removeListenLookup != nil {
 		self.removeListenLookup()
 	}

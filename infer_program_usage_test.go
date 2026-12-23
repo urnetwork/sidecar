@@ -218,13 +218,12 @@ func TestHarnessRunRecordsItsPlacement(t *testing.T) {
 	infer.programs = newInferProgramUsageBook(nil, newHarnessTestClock(), func() (SidecarStore, error) { return store, nil }, nil)
 	infer.router.usage = infer.programs.count
 	script := newHarnessToolsLoadScript(world)
-	world.check.tee.script = world.check.direct.script
 
 	program, other := NewId(), NewId()
 	start := func(program Id) *InferRunPlacement {
 		t.Helper()
-		started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "digest", Model: harnessStrengthTestStrongModel, Task: string(PickerBuild),
-			Program: &program, Budget: &HarnessBudget{Id: NewId()}})
+		started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "digest", Model: harnessStrengthTestWeakModel, Task: string(PickerBuild),
+			Program: &program, Budget: &HarnessBudget{Id: NewId()}, Reviewer: &HarnessReviewer{Model: "auto"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,16 +235,35 @@ func TestHarnessRunRecordsItsPlacement(t *testing.T) {
 		}
 		// two calls, whose fake usage is 3 input and 1 output tokens each
 		script.push("first answer", "second answer")
-		world.prompt(t, agent, "Write the digest.")
-		world.prompt(t, agent, "Once more.")
+		for _, text := range []string{"Write the digest.", "Once more."} {
+			log := harnessCollect(t, agent)
+			if err := agent.Prompt(t.Context(), text, nil); err != nil {
+				t.Fatal(err)
+			}
+			events := log.until(t, HarnessEventAgentSettled)
+			reason, message := "", ""
+			events[len(events)-1].Decode("stopReason", &reason)
+			events[len(events)-1].Decode("errorMessage", &message)
+			if err := agent.WaitForIdle(t.Context()); err != nil || reason != HarnessStopEnded {
+				t.Fatalf("the program's turn ended %q: %s, %v", reason, message, err)
+			}
+		}
 		agent.Close()
 		return placement
 	}
-	if first := start(program); first.From != "" || first.InputTokens != 0 || first.NanoUsd != 0 || !strings.HasPrefix(harnessStrengthTestStrongModel, first.Provider+"-") {
+	if first := start(program); first.From != "" || first.InputTokens != 0 || first.NanoUsd != 0 || !strings.HasPrefix(harnessStrengthTestWeakModel, first.Provider+"-") {
 		t.Errorf("the first run's placement: %+v", first)
 	}
 	if unrelated := start(other); unrelated.From != "" {
 		t.Errorf("another program's first run: %+v", unrelated)
+	}
+	for i, call := range world.check.direct.called() {
+		if call.Request.programUse == nil || call.Request.RunId == nil {
+			t.Errorf("call %d names no program or no run", i+1)
+		}
+	}
+	if _, last, err := infer.programs.history(nil, inferProgramUse{program: program, agent: "digest"}); err != nil || last == nil {
+		t.Errorf("the book holds nothing of the program's first run: %v", err)
 	}
 	second := start(program)
 	if second.From != InferPlacementFromProgram || second.InputTokens != 6 || second.CachedTokens != 0 || second.OutputTokens != 2 || second.NanoUsd == 0 {

@@ -65,7 +65,7 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 
 // Carry the original run origin and its private receipts together.
 func (self *harnessQueued) wakeInput() *harnessInput {
-	return &harnessInput{requested: self.requested, wake: self.wake && !self.followUp, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar, decisions: self.decisions,
+	return &harnessInput{requested: self.requested, wake: self.wake && !self.followUp, person: self.person, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar, decisions: self.decisions,
 		decided: self.decided, inbox: self.inbox}
 }
 
@@ -104,6 +104,10 @@ func (self *harnessAgent) tellParent(cut bool) error {
 	// Internal attempts have a single consumer. The parent checks their
 	// results and compares passing diffs before exposing any of their work.
 	if self.spec.attemptDir != "" {
+		return nil
+	}
+	// Nor does an evaluation's writer hear of the runs beside it: the evaluation reads each one itself (§41.19).
+	if self.template.isMeasured() {
 		return nil
 	}
 	// The step goes on at another host, whose answer is the one it gets.

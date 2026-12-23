@@ -443,7 +443,10 @@ verify      per entry, in stream order, on every reader:
             pin, so a member removed before ingest keeps what it filed while admitted; the ingester judged the
             deposit's own pin (section 5.4) and is trusted for that one judgment; no compromise revocation of the
             writer from a since_n at or before that position (§7.10); a merged vault's history at no pin (D-RECORD-16);
-            any failure: ignore and alarm
+            any failure: ignore and alarm. A position from before the reader's own log, which restarts at its newest
+            base on a phone and starts there on a new device (§7.9), is judged at the state it holds, as §16.11's repo
+            file row does: a writer with that right today reads as ever, and one without it is not judged, hidden and
+            alarmed about no one, as evs and mail take such a pin (QD-1178, QD-1196)
   4 chain   per writer, across every stream of the log once this sync has read them all, since two ingesters can
             split one writer's entries: seq is the pinned head's + 1 and prev_sha256 its leaf, then pin (I-16); a
             leaf already held is a copy, shown once with every copy's location kept (section 5.4); a seq at or below
@@ -783,7 +786,7 @@ For kind 62 take only schema labels for the rule, class, first place, service an
 
 A version follows the one it names, and versions that stand side by side resolve by strength, not by time: a redaction holds over a value kept, and a decision over a question. Every device so ends with the same state whatever order it read them in, and two devices' clocks are never compared. A predecessor whose key is gone counts by its header, which still states the commitment. A device writes an entry only while no version the vault holds decides it as strongly, and only under an epoch the shared key record holds. It writes an expired one anew, naming no predecessor. `length` and `fingerprint` are absent for a rule that finds its value by the value's own form, present for `redact` and a session variable, and either way for a rule that needs the words around the value. A device that does not know a version's rule applies nothing of it and confirms nothing of it, so the redaction stays pending there. Postings are optional: a rewrite reads the whole log, so no writer lists them yet.
 
-For kind 63 check the kind and commitment of the named original. A later rewrite names its prior replacement but keeps the first kind and one layer of body bytes. Use the signed header for who and when. Keep the original visibility, retention bounds and size limits. Never take a replacement for an approval, grant, signature or other authority: where a decision is read from a kind, show the replacement beside the entry, never as its body. `first` names the entry itself in a replacement of a replacement, and is absent otherwise. A signed kind, a private kind and the log's own state take no replacement. Where two stand for one entry the newest is shown, by its writer's time and then its id, and the other is erased under an erasure of its own. Leave immutable log structure intact. Suppress the old bytes as soon as the redaction is known. Replace every decoded occurrence with its marker, drop affected links and opaque reasoning, recompute file hashes over the rewritten bytes, and read back the sealed replacement before ERASE. File `ErasureBody.reason` 5 for that erasure and close the affected index files. Preserve the old header and verify the chain. Serve the verified view as redacted. Rebuilds count an unverifiable node without claiming its original bytes verified.
+For kind 63 check the kind and commitment of the named original. A later rewrite names its prior replacement but keeps the first kind and one layer of body bytes. Use the signed header for who and when. Keep the original visibility, retention bounds and size limits. Never take a replacement for an approval, grant, signature or other authority: where a decision is read from a kind, show the replacement beside the entry, never as its body. A program's replacement is its body, without the Trust and the plan model picks its writer gave the old words. `first` names the entry itself in a replacement of a replacement, and is absent otherwise. A signed kind, a private kind and the log's own state take no replacement. Where two stand for one entry the newest is shown, by its writer's time and then its id, and the other is erased under an erasure of its own. Leave immutable log structure intact. Suppress the old bytes as soon as the redaction is known. Replace every decoded occurrence with its marker, drop affected links and opaque reasoning, recompute file hashes over the rewritten bytes, and read back the sealed replacement before ERASE. File `ErasureBody.reason` 5 for that erasure and close the affected index files. Preserve the old header and verify the chain. Serve the verified view as redacted. Rebuilds count an unverifiable node without claiming its original bytes verified.
 
 Require authenticated confirmations binding holder, erasure and head, after read-back and purge at every mirror, device, enclave, cache, spool, queue, Community holder and island (DESIGN-COMPUTE.md 37.9). Reconcile returning holders before serving. A missing confirmation stays pending unless authenticated removal retires that device. A holder is a consented device of the owner's, a page Worker aside, or an enclave of their agents. Kind 44 is its word, by its own signed header. `decision_ids` name one redact version for each value its list applies, so its later entries hold none. `erasure_ids` name the reason-5 erasures whose bodies its reader dropped. `sweeps` are the rewriting device's, one for each value a whole scan found nowhere: the confirmations that scan had read past, the erasures not every holder had confirmed, and how many entries held the value so far. A sweep by an enclave counts for nothing. The value is gone once one sweep names a confirmation of every device, and every holder confirmed every erasure its sweeps name. Only then report completion, naming any copies already sent elsewhere. The vault owner has no authority to erase a team's copy (section 8).
 
@@ -1177,6 +1180,8 @@ Text is the listed values in the listed order, one a line. Numbered enumerations
 | `program_schedule` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
 | `program_share` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
 | `thread` | empty | empty | none. The member’s device reads the sealed entries from V to show the current thread. |
+| `redaction` | empty | empty | none. The member’s devices read the sealed decisions from V into their redaction lists. |
+| `redacted` | empty | empty | none. A reader shows it in the place of the entry it replaces. |
 
 ### 7.3 Claim state
 
@@ -1245,13 +1250,14 @@ A vault card reads its prompts from its context entries' `prompts`, which ingest
 class         1 capture        transcript, tool_call, hook_event, file_event, blob, model_call, session_entry
               2 action         context, change, permission, the approval family, route, publish, reach, restore,
                                model, cost, attestation, support_message, auto_verdict, enclave,
-                               program, program_schedule, program_share, thread
+                               program, program_schedule, program_share, thread, redaction, redacted
               3 coordination   claim, handoff, ask, answer, check, note
               4 announce       announce (§16.11's keep_days 30, from a newer entry or file or the item's expiry)
               5 request        request, decision, erasure_request
               6 accounting     membership, key, coverage, read, erasure, inventory, disclosure, copy
-              7 log            retention, log_settings, checkpoint, ledger_scope: no policy applies, and they last
-                               as long as the log, or a tree could no longer be rebuilt (section 10)
+              7 log            retention, log_settings, checkpoint, ledger_scope, redaction_confirm: no policy
+                               applies, and they last as long as the log, or a tree could no longer be rebuilt
+                               (section 10)
               8 bulk           session_blob: a run's large parts, which a policy of their own expires while the
                                nodes that name them stay, a pruned part reading by its size and hash in a rebuild
                                (DESIGN-COMPUTE.md 24.10)

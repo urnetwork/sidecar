@@ -459,7 +459,9 @@ note     §16.8's erasure entry, a new record, waits until the network is below 
 // window resets (server/controller/x402_controller.go:849; server/router/handler_utils.go:604-609),
 // else Error{RESOURCE_EXHAUSTED} (§6.5), which over HTTP is 429 with the QuotaRefusal body and no
 // Retry-After, or stream quota. QuotaLimits also carries `enforced`, enforce_sidecar_limits's state,
-// which local pre-checks follow (20.5, owner decision 520), and the hosted stored_byte_count already
+// which local pre-checks follow (20.5, owner decision 520), and among its limits log_local, 1 for a paid
+// network whose log is its own devices' (D-TEAM-38) and absent otherwise, which a gate without Postgres reads
+// beside api's local_store marker, and the hosted stored_byte_count already
 // visible to api-13, so the migration wizard can show the room left (§11.13.1, QD-1581). During a grace
 // on uncharged copies, grace_kind and grace_end_time give the Owners' devices the kind and days left. In a lapse
 // that a failed payment began (D-QUOTA-18's payment_failed or billing_retry_exhausted), the body also carries
@@ -763,6 +765,7 @@ team_seat_wait(member_id PK, network_id, admitted, inviter_user_id,      until l
   create_time)
 network_member.invited_role varchar(32) NULL;                            with its row
   network_invite.inviter_user_id NULL
+network_member.invite_id uuid NULL (7.5)                                 with its row
 Redis {sq_<network_id>}: rates, and each erasing sidecar's closure       48 h
   uploads a minute and closure bytes a UTC day; the closure pacing's
   seats: each asking eraser's seat, the tail, the second's count and

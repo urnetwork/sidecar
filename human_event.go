@@ -53,7 +53,7 @@ const (
 	harnessHumanWhyExpired = "expired"
 	// The person answered, and the call was no longer the one they saw, or was refused before it took the answer.
 	harnessHumanWhyChanged = "changed"
-	// The call that waited at the dialog, or its run, ended before the person answered.
+	// The call that waited at the dialog, its run, or the device's own standing to ask ended before the person answered.
 	harnessHumanWhyEnded = "ended"
 )
 
@@ -160,7 +160,7 @@ func (self *HumanInput) recordFilled(ctx context.Context, call *HarnessCall, req
 	if call != nil && call.agent != nil {
 		return call.agent.recordHumanInput(ctx, input)
 	}
-	if self.settings.Record == nil {
+	if self.settings.Record == nil || request.Own {
 		return nil
 	}
 	return self.settings.Record(ctx, request.AgentId, input)
@@ -169,7 +169,7 @@ func (self *HumanInput) recordFilled(ctx context.Context, call *HarnessCall, req
 // Records that a held call's stand-ins were not filled, as humanDeclined does a parked one's. The caller logs nothing of
 // it, so Record does.
 func (self *HumanInput) recordUnfilled(ctx context.Context, request *HumanInputRequest, why string) {
-	if self.settings.Record == nil || why == "" {
+	if self.settings.Record == nil || request.Own {
 		return
 	}
 	input := newHarnessHumanInput(HarnessHumanInputDeclined, "", request, self.settings.Clock.Now())
@@ -179,18 +179,9 @@ func (self *HumanInput) recordUnfilled(ctx context.Context, request *HumanInputR
 }
 
 // Seals input beside the run it names, an attached harness's: a hook_event entry of the daemon's own, source observed,
-// which the member's vault alone holds. A command of the person's own at their terminal is of no run and has none.
+// which the member's vault alone holds. A run whose harness sent no hook may have no file here, and has its entry too.
 func (self *Sidecar) recordHeldHumanInput(ctx context.Context, agentId Id, input *HarnessHumanInput) error {
 	err := func() error {
-		runs, err := self.Runs()
-		if err != nil {
-			return err
-		}
-		if _, err := runs.Get(input.RunId); errors.Is(err, ErrSidecarStoreAbsent) {
-			return nil
-		} else if err != nil {
-			return err
-		}
 		record, err := self.Record()
 		if err != nil {
 			return err

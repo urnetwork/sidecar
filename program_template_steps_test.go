@@ -79,6 +79,12 @@ func newTemplateTestSteps(id, language string, base map[string]string, tools ...
 	return run, work
 }
 
+// Adds the repository's whole suite, which every run ends on.
+func withTemplateTestSuite(run *templateRun) {
+	run.checks = append(run.checks, ProgramTemplateCheck{Language: "Go", Tool: "Go", Version: "1", Seconds: 3, Command: []string{"go", "test"}, Reader: "test2json", Whole: true})
+	run.pins["Go@1"], run.suites = sha256.Sum256([]byte("Go")), map[string]bool{"Go/Go": true}
+}
+
 // One run of the steps, under an end as every claimed run has.
 func runTemplateTestSteps(t *testing.T, run *templateRun) (*templateRunResult, error) {
 	t.Helper()
@@ -607,6 +613,12 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 		}
 		return `[{"Name":"cart","Path":"acme.example/api/cart","Funcs":[` + strings.Join(items, ",") + `]}]`
 	}
+	checked := func(tree map[string]string, check ProgramTemplateCheck) string {
+		if check.Whole {
+			return templateSuiteOutput("TestCart")
+		}
+		return finder(tree)
+	}
 	drop := func(text string, names ...string) string {
 		for _, name := range names {
 			text = strings.Replace(text, "func "+name+"() {}\n", "", 1)
@@ -631,8 +643,7 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 	} {
 		run, work := newTemplateTestSteps("dead-code", "Go", base, "deadcode")
 		run.commit = commit
-		run.checks = append(run.checks, ProgramTemplateCheck{Language: "Go", Tool: "Go", Version: "1", Seconds: 3, Command: []string{"go", "test"}, Reader: "test2json", Whole: true})
-		run.pins["Go@1"], run.suites = sha256.Sum256([]byte("Go")), map[string]bool{"Go/Go": true}
+		withTemplateTestSuite(run)
 		if row.objects {
 			run.objects = repository.history().read
 		}
@@ -641,12 +652,7 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 			digest := sha256.Sum256([]byte("func " + name + "() {}"))
 			run.answers = append(run.answers, templateAnsweredFinding{templateAskedFinding: templateAskedFinding{Rule: "deadcode", File: "cart/cart.go", Line: 1, Digest: digest[:]}, Thread: NewId(), Owner: item.question("deadcode")})
 		}
-		work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
-			if check.Whole {
-				return templateSuiteOutput("TestCart")
-			}
-			return finder(tree)
-		}
+		work.check = checked
 		work.fix = func(request ProgramTemplateFixRequest) map[string]string {
 			tree := maps.Clone(base)
 			tree["cart/cart.go"] = drop(tree["cart/cart.go"], row.drops...)
@@ -698,8 +704,9 @@ func TestProgramTemplateSweepSignals(t *testing.T) {
 	}
 	// nothing but questions asks no agent at all
 	run, work := newTemplateTestSteps("dead-code", "Go", map[string]string{"cart/cart.go": "package cart\n\nfunc unusedTotal() {}\n"}, "deadcode")
+	withTemplateTestSuite(run)
 	names, lines = []string{"unusedTotal"}, map[string]int{"unusedTotal": 3}
-	work.check = func(tree map[string]string, check ProgramTemplateCheck) string { return finder(tree) }
+	work.check = checked
 	if result, err := runTemplateTestSteps(t, run); err != nil || len(work.requests) != 0 || len(result.notes) != 1 || result.left != 1 {
 		t.Errorf("%+v: %v", result, err)
 	}
@@ -772,8 +779,7 @@ func TestProgramTemplateScoreRatchet(t *testing.T) {
 			base[templateScorePath] = row.recorded
 		}
 		run, work := newTemplateTestSteps("mutation", "Go", base, "Gremlins")
-		run.checks = append(run.checks, ProgramTemplateCheck{Language: "Go", Tool: "Go", Version: "1", Seconds: 3, Command: []string{"go", "test"}, Reader: "test2json", Whole: true})
-		run.pins["Go@1"], run.suites = sha256.Sum256([]byte("Go")), map[string]bool{"Go/Go": true}
+		withTemplateTestSuite(run)
 		work.exits["gremlins"] = 10
 		work.check = func(tree map[string]string, check ProgramTemplateCheck) string {
 			switch {

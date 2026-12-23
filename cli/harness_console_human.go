@@ -150,11 +150,17 @@ func (self *urHarnessLiveScreen) humanRows(add func(key, text string, enabled bo
 		for _, field := range waiting.Request.Fields {
 			labels = append(labels, fmt.Sprintf("%q", field.Label))
 		}
-		agent := waiting.Request.AgentId.String()
-		if waiting.AgentName != "" {
-			agent = fmt.Sprintf("%q", waiting.AgentName)
+		text := "Private input · " + strings.Join(labels, ", ") + " · for "
+		switch {
+		case waiting.AgentName != "":
+			text += fmt.Sprintf("your agent %q", waiting.AgentName)
+		case waiting.Request.AgentId != (sidecar.Id{}):
+			text += "your agent " + waiting.Request.AgentId.String()
+		case waiting.Request.Tool == sidecar.HumanBashOwnTool:
+			text += sidecar.HumanBashOwnTool
+		default:
+			text += "an agent ur can't name"
 		}
-		text := "Private input · " + strings.Join(labels, ", ") + " · for your agent " + agent
 		if waiting.Answering {
 			text += " · being answered"
 		}
@@ -163,6 +169,28 @@ func (self *urHarnessLiveScreen) humanRows(add func(key, text string, enabled bo
 	if self.humans != nil && 0 < self.humans.MoreCount {
 		add(urHarnessHumanRow+"more", fmt.Sprintf("%d more private inputs wait", self.humans.MoreCount), false)
 	}
+}
+
+// Who asks, first in the takeover: an agent, which writes the label itself and which ur says it is not (DESIGN-COMPUTE
+// §37.20's origin), or an ur bash the daemon found no agent's run over.
+func urHarnessHumanAsker(request *sidecar.HumanInputRequest) string {
+	switch {
+	case request.AgentName != "":
+		return fmt.Sprintf("Your agent %q (%s), not ur,", request.AgentName, request.AgentId)
+	case request.AgentId != (sidecar.Id{}):
+		return fmt.Sprintf("Your agent %s, not ur,", request.AgentId)
+	case request.Tool == sidecar.HumanBashOwnTool:
+		return sidecar.HumanBashOwnTool + ", run by no agent ur knows,"
+	}
+	return "An agent ur can't name"
+}
+
+// What the agent says the call is for, which an ur bash of no run has none of.
+func urHarnessHumanTask(request *sidecar.HumanInputRequest) string {
+	if request.Task == "" {
+		return "No task is known for this call"
+	}
+	return fmt.Sprintf("Task %q", request.Task)
 }
 
 // Opens the takeover of the row the person chose, while its request still waits.

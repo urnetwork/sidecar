@@ -380,3 +380,19 @@ func TestMemberInviteConsentsTheNextUntaggedDevice(t *testing.T) {
 	}
 	net.everyReaderAgrees()
 }
+
+// Ur's log and errors cover an auth key and an invite alike, in one line, and leave the words around them.
+func TestRedactCredentialsCoversKeysAndInvites(t *testing.T) {
+	bearer, _ := testMemberInviteBearer(t)
+	key := testAuthKeyBearer()
+	redacted := RedactCredentials("joining by " + bearer + " with " + key + " failed")
+	if redacted != "joining by "+memberInvitePrefix+memberInviteRedacted+" with "+authKeyPrefix+authKeyRedacted+" failed" {
+		t.Errorf("covered as %q", redacted)
+	}
+	if redacted := RedactCredentials("joining by " + bearer + memberInviteFragmentSeparator + "c3ludGhldGlj failed"); strings.Contains(redacted, bearer) || strings.Contains(redacted, "c3ludGhldGlj") {
+		t.Errorf("a whole link reads %q", redacted)
+	}
+	if text := "the network's log is at 41"; RedactCredentials(text) != text {
+		t.Errorf("a text with no credential reads %q", RedactCredentials(text))
+	}
+}

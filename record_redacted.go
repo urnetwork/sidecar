@@ -54,7 +54,8 @@ func recordRedactedKind(kind RecordKind) (shown bool, inPlace bool) {
 	switch kind {
 	case RecordKindClaim, RecordKindHandoff, RecordKindAsk, RecordKindAnswer, RecordKindCheck, RecordKindNote,
 		RecordKindContext, RecordKindTranscript, RecordKindToolCall, RecordKindHookEvent, RecordKindFileEvent,
-		RecordKindBlob, RecordKindModelCall, RecordKindSessionEntry, RecordKindSessionBlob, RecordKindThread:
+		RecordKindBlob, RecordKindModelCall, RecordKindSessionEntry, RecordKindSessionBlob, RecordKindThread,
+		RecordKindProgram:
 		return true, true
 	case RecordKindApproval, RecordKindPermission, RecordKindChange, RecordKindAutoVerdict, RecordKindPublish, RecordKindRoute:
 		return true, false

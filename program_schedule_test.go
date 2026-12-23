@@ -195,14 +195,13 @@ func TestProgramScheduleRechecksLocalWriterHead(t *testing.T) {
 			testRecordAppend(t, world.record, testRecordNote(nil, "After the schedule journal snapshot."))
 		},
 	}
-	if filed, err := world.standing.File(t.Context(), review); filed != nil || !errors.Is(err, sidecar.ErrProgramJournalUnavailable) {
-		t.Fatalf("stale journal head: %+v, %v", filed, err)
+	filed, err := world.standing.File(t.Context(), review)
+	if err != nil {
+		t.Fatalf("filed over a stale journal head: %v", err)
 	}
-	if len(world.schedules(review.Approval.Schedule.ScheduleId)) != 0 {
-		t.Fatal("the stale append reached the vault")
+	if versions := world.schedules(filed.ScheduleId); len(versions) != 1 {
+		t.Fatalf("the stale append reached the vault beside the one taken again: %d versions", len(versions))
 	}
-	filed := world.approve(review)
-	world.schedule(filed.ScheduleId)
 }
 
 // Another signed writer takes the last slot between the schedule read and the
@@ -227,12 +226,8 @@ func TestProgramScheduleRechecksVaultRevision(t *testing.T) {
 		interleave.beforeRead = func() { other = peer.approve(there) }
 	}
 	world.device.tap.RecordStreams = interleave
-	if filed, err := world.standing.File(t.Context(), here); other == nil || filed != nil ||
-		!errors.Is(err, sidecar.ErrProgramStandingHistoryUnproved) {
-		t.Fatalf("changed schedule view: peer %+v, local %+v, %v", other, filed, err)
-	}
-	if filed, err := world.standing.File(t.Context(), here); filed != nil || !errors.Is(err, sidecar.ErrProgramScheduleLimit) {
-		t.Fatalf("the other device's schedule did not occupy the slot: %+v, %v", filed, err)
+	if filed, err := world.standing.File(t.Context(), here); other == nil || filed != nil || !errors.Is(err, sidecar.ErrProgramScheduleLimit) {
+		t.Fatalf("the other device's schedule did not occupy the slot: peer %+v, local %+v, %v", other, filed, err)
 	}
 	world.schedule(other.ScheduleId)
 	if len(world.schedules(here.Approval.Schedule.ScheduleId)) != 0 {

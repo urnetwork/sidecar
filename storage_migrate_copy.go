@@ -39,6 +39,14 @@ func (self *storageMigrationRun) rename(ctx context.Context, repo *SidecarMigrat
 		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: a group inbox is a singleton", ErrStorageMergeRefused))
 	}
 	rename := self.engine.args.Rename
+	if self.mergeAccess != nil {
+		rename = nil
+		if names := self.mergeAccess.Rename; names != nil {
+			rename = func(ctx context.Context, migrationId Id, destination StorageStoreRef, repoId Id, name string) error {
+				return names(ctx, clash.keptNames())
+			}
+		}
+	}
 	if rename == nil {
 		return self.reopen(ctx, repo, SidecarMigrationKeepBoth, fmt.Errorf("%w: no rename on this engine", ErrStorageMergeRefused))
 	}

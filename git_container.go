@@ -301,9 +301,10 @@ func (self *gitContainerTool) Execute(ctx context.Context, callId string, args [
 	return &HarnessToolResult{Text: text, Details: details, Trust: HarnessToolUntrusted}, nil
 }
 
-// Never install the desktop daemon's Git methods on this dispatcher.
+// Never install the desktop daemon's Git methods on this dispatcher. As there, a command is as long as the history it
+// moves, and an import's push asks its person's device at each step besides (§43.10).
 func (self *Sidecar) gitContainerMethod() *DaemonMethod {
-	return &DaemonMethod{Name: DaemonMethodGitRun, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+	return &DaemonMethod{Name: DaemonMethodGitRun, Long: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 		if !gitContainerCaller(call) {
 			return nil, ErrEnclaveContainerCaller
 		}

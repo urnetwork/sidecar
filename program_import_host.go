@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 )
@@ -188,8 +189,33 @@ func (self *ProgramSettings) getReviewedPack(ctx context.Context, reference *Pro
 	return state, nil
 }
 
-// The installed list, optionally narrowed to one name, never reads from another member's network.
+// The installed list, optionally narrowed to one name, never reads from another member's network. Where an import moved
+// under the read, all of it is read again: nothing was shown or done yet, and each read is whole, so what the person gets
+// is one moment's. An act never reads again (ControlPack).
 func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
+	var clock Clock
+	var began time.Time
+	if self != nil {
+		if host, ok := self.ImportHost.(programImportLiveHost); ok {
+			if clock = host.importClock(); clock != nil {
+				began = clock.Now()
+			}
+		}
+	}
+	for try := 1; ; try++ {
+		items, err := self.installedPacks(ctx, name)
+		var moved *programImportMovedError
+		if err == nil || !errors.As(err, &moved) || ctx.Err() != nil || clock == nil || self.ImportReadTryMaxCount <= try ||
+			self.ImportReadRetryWindow <= clock.Now().Sub(began) {
+			return items, err
+		}
+		if self.importReread != nil {
+			self.importReread(err)
+		}
+	}
+}
+
+func (self *ProgramSettings) installedPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	items, err := self.savedPacks(ctx, name)
 	if err != nil {
 		return nil, err
