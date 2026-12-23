@@ -100,6 +100,28 @@ func (self *EvsRepo) listingKnownAt(refId Id, version uint64, directory string) 
 	return listing
 }
 
+// A directory's listing at version, the ref's head: one an earlier read verified, else one that another search reads now,
+// else the caller's own read.
+func (self *EvsRepo) listAt(ctx context.Context, refId Id, version uint64, args *EvsReadArgs) (*EvsListing, error) {
+	if listing := self.listingKnownAt(refId, version, args.Path); listing != nil {
+		return listing, nil
+	}
+	_, end, other := self.client.sharedReads.begin([]any{evsSharedListing{repoId: self.repoId, refId: refId, version: version, directory: args.Path}})
+	if other == nil {
+		defer end()
+		return self.List(ctx, args)
+	}
+	select {
+	case <-other:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if listing := self.listingKnownAt(refId, version, args.Path); listing != nil {
+		return listing, nil
+	}
+	return self.List(ctx, args)
+}
+
 // List's reading, past the listeners kind's refusal of a generic view, for a caller that takes no listed entry as a
 // verified slot (listeners_repo_file.go).
 func (self *EvsRepo) list(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
