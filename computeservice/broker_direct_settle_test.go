@@ -51,9 +51,15 @@ func (self *testSettleEnv) Metrics() (operator.Metrics, error) {
 // The job over the world.
 func (self *testSettleWorld) job() *ComputeDirectSettleJob {
 	self.t.Helper()
+	return self.jobOver(&testSettleProviders{adapter: self.adapter})
+}
+
+// The job over the world, reaching its providers through providers.
+func (self *testSettleWorld) jobOver(providers ComputeDirectSettleProviders) *ComputeDirectSettleJob {
+	self.t.Helper()
 	job, err := NewComputeDirectSettleJob(&ComputeDirectSettleJobArgs{
 		Env:          &testSettleEnv{world: self},
-		Providers:    &testSettleProviders{adapter: self.adapter},
+		Providers:    providers,
 		Hotkeys:      self.signer,
 		Ledger:       self.ledger,
 		catalogStore: self.catalog,
@@ -590,5 +596,74 @@ func TestDirectSettleJobSkipsWhatItCannotReach(t *testing.T) {
 	}
 	if _, err := NewComputeDirectSettleJob(&ComputeDirectSettleJobArgs{Env: &testSettleEnv{world: world}}); err == nil {
 		t.Fatal("a job with no providers or hotkeys was built")
+	}
+}
+
+// A process that can ask no provider.
+type testUnreadProviders struct{}
+
+var errTestUnreadProvider = errors.New("this process holds no signer")
+
+func (self *testUnreadProviders) Reachable(ctx context.Context, id ComputeProviderId) (ComputeProvider, error) {
+	return nil, errTestUnreadProvider
+}
+
+// A process that cannot ask the provider about a due call says so at each run, charges nobody and stops no new call,
+// since the provider failed no lookup. The call outlives its hash by nonce, so a process that can ask still settles
+// it, and one nobody asks about is released when its day ends.
+func TestDirectSettleJobSaysWhatItCannotAsk(t *testing.T) {
+	world := newTestSettleWorld(t, nil)
+	unread := world.jobOver(&testUnreadProviders{})
+	if err := unread.Run(t.Context()); err != nil {
+		t.Fatalf("with no call open: %v", err)
+	}
+	asked, askedAuthorized := world.admit(testComputeId("request-1"), `{"n":1}`, 1)
+	expired, expiredAuthorized := world.admit(testComputeId("request-2"), `{"n":2}`, 1)
+	if err := unread.Run(t.Context()); err != nil {
+		t.Fatalf("with no call due: %v", err)
+	}
+	world.fixture.clock.Advance(world.settings.Broker.DirectProviderWindow + world.settings.Broker.DirectUnknownGrace)
+	if err := unread.Run(t.Context()); !errors.Is(err, errTestUnreadProvider) || !strings.Contains(err.Error(), "engy: 2 direct calls are due") {
+		t.Fatalf("two calls due at a provider it cannot ask: %v", err)
+	}
+	if _, inFlight := world.where(asked.GetNonce()); !inFlight {
+		t.Fatal("a call whose hash is kept left the in-flight index")
+	}
+	world.answer(world.authorize(world.request(testComputeId("request-3"), `{"n":3}`)))
+
+	world.fixture.clock.Advance(world.settings.Broker.DirectHashTtl)
+	if err := unread.Run(t.Context()); !errors.Is(err, errTestUnreadProvider) {
+		t.Fatalf("calls past their hashes: %v", err)
+	}
+	for _, request := range []*protocol.InferAuthorizeRequest{asked, expired} {
+		if pending, inFlight := world.where(request.GetNonce()); !pending || inFlight {
+			t.Fatalf("past its hash a call is pending %t, in flight %t", pending, inFlight)
+		}
+	}
+	if !world.open(askedAuthorized.GetOpKey()) || !world.open(expiredAuthorized.GetOpKey()) {
+		t.Fatal("a call nobody asked about was settled or released")
+	}
+
+	// a process that can ask settles it from the provider's own record
+	world.adapter.answer(asked.GetNonce(), &ComputeUsage{State: ComputeUsageFinished, ModelId: testDirectModel, InputTokens: 2000, OutputTokens: 1000})
+	world.adapter.answer(expired.GetNonce(), &ComputeUsage{State: ComputeUsageInProgress, ModelId: testDirectModel})
+	world.run()
+	if settled, answer := world.settled(askedAuthorized.GetOpKey()); settled == nil || answer.AmountNanoUsd != 2000*600+1000*2400 {
+		t.Fatalf("the call asked about later settled %+v %+v", settled, answer)
+	}
+
+	lastRun := time.Unix(0, expired.GetNonce()).Add(world.settings.Broker.DirectPendingMaxAge - world.settings.Broker.DirectSettleRetryAfter)
+	world.fixture.clock.Advance(lastRun.Sub(world.fixture.clock.Now()) - time.Millisecond)
+	unread.Run(t.Context())
+	if !world.open(expiredAuthorized.GetOpKey()) {
+		t.Fatal("released before its day ended")
+	}
+	world.fixture.clock.Advance(time.Millisecond)
+	unread.Run(t.Context())
+	if !world.released(expiredAuthorized.GetOpKey()) {
+		t.Fatal("a call nobody could ask about outlived its day")
+	}
+	if settled, _ := world.settled(expiredAuthorized.GetOpKey()); settled != nil {
+		t.Fatal("a call nobody could ask about was charged")
 	}
 }
