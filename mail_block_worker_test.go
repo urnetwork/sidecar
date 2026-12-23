@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"net"
 	"net/textproto"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Check when a retry remains eligible and which exit it uses.
@@ -741,6 +744,52 @@ func TestMailBlockContactsMakeNoCard(t *testing.T) {
 		if count, err := client.BlockPreviewCount(ctx); err != nil || count != test.want {
 			t.Fatalf("with contacts %q the wizard offers %d senders, not %d: %v", test.contacts, count, test.want, err)
 		}
+	}
+}
+
+// Mail another member signed makes no card, whatever address they write from, where an outside sender's list like it does.
+func TestMailBlockMembersMakeNoCard(t *testing.T) {
+	world, _, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	client, ctx := world.client, t.Context()
+	member := world.repos.fixture.device(world.member)
+	const from, list, outsideList = "ana@workshop.example", "rota.workshop.example", "offers.outside.example"
+	world.ingest.authority.maySend[member.String()+" "+from] = true
+	letter := func(from string, list string, number int) []byte {
+		return fmt.Appendf(nil, "From: <%s>\r\nTo: %s\r\nSubject: Letter %d\r\nList-Id: <%s>\r\nMessage-ID: <%d@%s>\r\n\r\nHello.\r\n",
+			from, testMailIngestRecipient, number, list, number, list)
+	}
+	for number := range 3 {
+		world.ingest.repo.deposit(member, member, testMailIngestPlaintext(t, letter(from, list, number), &protocol.MailDeposit{
+			Version: mailFormatVersion, MailFrom: []byte(from), Recipients: []string{testMailIngestRecipient},
+		}))
+		world.ingest.depositMessage(letter("news@outside.example", outsideList, number))
+	}
+	mailboxId, err := client.mailboxId()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.ingestAll(mailboxId)
+	messages, _, _, err := client.scanBlockMessages(ctx, Id{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, message := range messages {
+		counts[fmt.Sprintf("%s %t", message.list, message.protected)]++
+	}
+	if counts[list+" true"] != 3 || counts[outsideList+" false"] != 3 {
+		t.Fatalf("the messages of each list, and whether the wizard protects them: %v", counts)
+	}
+	batch, err := client.beginBlockBatch(ctx, Id{}, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offered := []string{}
+	for _, card := range batch.Cards {
+		offered = append(offered, card.Key)
+	}
+	if !slices.Contains(offered, "list:"+outsideList) || slices.Contains(offered, "list:"+list) {
+		t.Fatalf("the wizard offers %q", offered)
 	}
 }
 
