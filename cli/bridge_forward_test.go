@@ -247,9 +247,16 @@ func TestUrBridgeBackendJoinsTheDeviceRoleAndTheConfig(t *testing.T) {
 	}
 	sidecarId := sidecar.NewId()
 	named := sidecar.NewId()
+	// each wait for a change of the rules, as the state and the detail one of which ends it
+	waits := make(chan [2]chan struct{}, 8)
 	previous := urBridgeConfigOf
 	urBridgeConfigOf = func(ctx context.Context, network *urBridgeNetwork, running *sidecar.Sidecar) (*urBridgeConfig, error) {
 		return &urBridgeConfig{
+			rulesChanged: func() (<-chan struct{}, <-chan struct{}) {
+				wait := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+				waits <- wait
+				return wait[0], wait[1]
+			},
 			SidecarId: sidecarId,
 			Filer:     (*sidecar.BridgeFiler)(nil),
 			Names: func() []*sidecar.DaemonBridgeName {
@@ -264,7 +271,9 @@ func TestUrBridgeBackendJoinsTheDeviceRoleAndTheConfig(t *testing.T) {
 		}, nil
 	}
 	defer func() { urBridgeConfigOf = previous }()
-	backends := &urBridgeBackends{bridges: bridges, networkIdBackends: map[sidecar.Id]*urBridgeBackend{}}
+	rechecks := make(chan sidecar.Id, 8)
+	backends := &urBridgeBackends{bridges: bridges, networkIdBackends: map[sidecar.Id]*urBridgeBackend{},
+		grantsChanged: func(networkId sidecar.Id) { rechecks <- networkId }}
 	defer backends.close()
 	backend, err := backends.backend(context.Background(), networkId, nil)
 	if err != nil {
@@ -272,6 +281,14 @@ func TestUrBridgeBackendJoinsTheDeviceRoleAndTheConfig(t *testing.T) {
 	}
 	if again, err := backends.backend(context.Background(), networkId, nil); err != nil || again != backend {
 		t.Fatalf("a second backend for the network: %v", err)
+	}
+	// the forwards are read again at the start, at a newer state and at its rules' ports, once each
+	for _, ends := range []int{0, 1, 0} {
+		wait := <-waits
+		if recheck := <-rechecks; recheck != networkId {
+			t.Fatalf("the forwards of %s are read again", recheck)
+		}
+		close(wait[ends])
 	}
 	list, err := backend.List(context.Background())
 	if err != nil {

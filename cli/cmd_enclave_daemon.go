@@ -141,7 +141,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 		}
 		wire, err := newUrBridgeWire(ctx, &urBridgeWireArgs{
 			NetworkId: networkId, Sidecar: running, Config: client, Heads: follower.Heads(),
-			Rows: follower.Rows(), RepoKeyAt: follower.RepoKeyAt, AclLocal: follower.AclLocal,
+			Rows: follower.Rows(), RepoKeyAt: follower.RepoKeyAt, AclLocal: follower.AclLocal, AclLocalChanged: follower.AclLocalChanged,
 			StateDirectory: runtime, SidecarSettings: boot.Settings, Log: boot.Settings.Log, EnclaveEgressNone: true, EnclaveSsh: sshBinding.Endpoint(),
 			EnclaveExit: func() string {
 				route, err := egress.EnclaveEgressRoute()

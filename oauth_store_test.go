@@ -28,6 +28,8 @@ type testConnectionRepos struct {
 	*testDeviceSealDevice
 	// whether the world's evs takes versionless files; true unless a test says otherwise
 	versionless bool
+	// what a wait for that answer gives in its place, nil for the answer
+	awaitVersionless func(ctx context.Context, timeout time.Duration) (bool, error)
 	// the repos this device created, and those it deleted
 	created []Id
 	deleted []Id
@@ -82,6 +84,13 @@ func (self *testConnectionRepos) deleteRepo(ctx context.Context, repoId Id) erro
 
 func (self *testConnectionRepos) versionlessAdmitted() bool {
 	return self.versionless
+}
+
+func (self *testConnectionRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
+	if self.awaitVersionless != nil {
+		return self.awaitVersionless(ctx, timeout)
+	}
+	return self.versionless, nil
 }
 
 func (self *testConnectionRepos) write(ctx context.Context, repoId Id, writes []*deviceSealWrite, head *evsSecretWriteHead) error {

@@ -270,6 +270,9 @@ func (self *harnessSessionLease) maintain() {
 			renewAt, moved = self.nextRenewal(), nil
 		} else if errors.Is(err, errSessionClaimStoreAway) && self.waitOut() {
 			renewAt = self.claims.clock.Now().Add(self.claims.settings.SessionClaimRenewAfter)
+		} else if errors.Is(err, errSessionClaimUnanswered) && self.live() {
+			// no other device can take the session within the term, which ends this lease where no answer comes
+			renewAt = self.claims.clock.Now().Add(self.claims.settings.SessionClaimTimeout)
 		} else {
 			return
 		}
@@ -384,7 +387,8 @@ func (self *harnessSessionLease) verify(ctx context.Context) bool {
 		return false
 	}
 	_, err := self.check(ctx)
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || errors.Is(err, errSessionClaimUnanswered) {
+		// silence proves nothing for this use and nothing against the lease, whose renewals and term go on judging it
 		return false
 	}
 	if err != nil && !errors.Is(err, errSessionClaimStoreAway) {
@@ -396,7 +400,8 @@ func (self *harnessSessionLease) verify(ctx context.Context) bool {
 
 // The version at which the store has this claim. errSessionClaimStoreAway where
 // the store's holder gave no answer and everything this device can judge itself
-// still holds; any other error where the lease is lost or ctx ended.
+// still holds, errSessionClaimUnanswered where any other store gave none; any
+// other error where the lease is lost or ctx ended.
 func (self *harnessSessionLease) check(ctx context.Context) (uint64, error) {
 	self.stateLock.Lock()
 	version := self.version
@@ -415,6 +420,8 @@ func (self *harnessSessionLease) check(ctx context.Context) (uint64, error) {
 		var stopGate context.CancelFunc
 		operation, stopGate = self.operation(ctx)
 		defer stopGate()
+	} else if errors.Is(err, errSessionClaimUnanswered) {
+		return 0, err
 	} else if err != nil || claim == nil || *claim != self.claim || current < version {
 		return 0, ErrSessionClaimUnavailable
 	}

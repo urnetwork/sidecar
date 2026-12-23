@@ -11,7 +11,8 @@
 //	file_card      {path? | query? | run, node, link; agent?, host?, names_only?}: the cards of a path, of words or of
 //	               a mention
 //	file_mentions  {run}: the links of a run, as a viewer draws them
-//	file_open      {path, agent?, host?, draft?, restore?}: opens the editor on the file's current version, or on a draft
+//	file_open      {path, agent?, host?, draft?, restore?, hand_over?}: opens the editor on the file's current version, or
+//	               on a draft; with hand_over a file the editor can't take, for Share and Export from its card (§39.14)
 //	file_status    {session}: what moved since: another version, a waiting agent, a save that waited
 //	file_draft     {session} and the text: checkpoints the edit, sealed
 //	file_save      {session, choice?} and the text: the one operation that writes a file. mine, theirs and copy answer the
@@ -164,6 +165,7 @@ type filePageRequest struct {
 	Link        int    `json:"link,omitempty"`
 	Draft       string `json:"draft,omitempty"`
 	Restore     bool   `json:"restore,omitempty"`
+	HandOver    bool   `json:"hand_over,omitempty"`
 	Session     string `json:"session,omitempty"`
 	Choice      string `json:"choice,omitempty"`
 	Act         string `json:"act,omitempty"`
@@ -186,7 +188,7 @@ var filePageOperations = map[string]*filePageOperation{
 	FilePageOpCard: {method: "files.card",
 		fields: []string{"path", "query", "agent", "host", "names_only", "run", "node", "link"}},
 	FilePageOpMentions: {method: "files.mentions", fields: []string{"run"}, needs: []string{"run"}},
-	FilePageOpOpen: {method: "files.open", fields: []string{"path", "agent", "host", "draft", "restore"},
+	FilePageOpOpen: {method: "files.open", fields: []string{"path", "agent", "host", "draft", "restore", "hand_over"},
 		needs: []string{"path"}, contents: true},
 	FilePageOpStatus:  {method: "files.status", fields: []string{"session"}, needs: []string{"session"}},
 	FilePageOpDraft:   {method: "files.draft", fields: []string{"session"}, needs: []string{"session"}, contents: true},
@@ -450,7 +452,7 @@ func (self *FilePageHost) operate(ctx context.Context, request *filePageRequest,
 // The file or files a request selects, as the core's open takes them.
 func (self *filePageRequest) target() *FileOpenArgs {
 	return &FileOpenArgs{Path: self.Path, Query: self.Query, AgentId: self.Agent, Host: self.Host, DraftId: self.Draft,
-		Restore: self.Restore, NamesOnly: self.NamesOnly, Run: self.Run, Node: self.Node, Link: self.Link}
+		Restore: self.Restore, HandOver: self.HandOver, NamesOnly: self.NamesOnly, Run: self.Run, Node: self.Node, Link: self.Link}
 }
 
 // The core's own operation for a request.
@@ -575,6 +577,7 @@ func filePageRefusal(err error) (string, string) {
 		{err: errFilePageEditorsFull, code: programPageCodeRefused, reason: FilePageReasonEditorsFull},
 		{err: errFilePageSession, code: programPageCodeNotFound},
 		{err: ErrFileHostAway, code: programPageCodeUnavailable, reason: FilePageReasonHostAway},
+		{err: ErrFileNamesIndexing, code: programPageCodeUnavailable},
 		{err: errFileSaveUnconfirmed, code: programPageCodeRefused, reason: FilePageReasonUnconfirmed},
 		{err: ErrFileVersionChanged, code: programPageCodeRefused, reason: FilePageReasonChanged},
 		{err: ErrFileEditorBusy, code: programPageCodeRefused, reason: FilePageReasonBusy},

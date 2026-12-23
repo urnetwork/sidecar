@@ -11,6 +11,8 @@
 //	           said yes to started it, gets its snapshot back, as a wake on this device does
 //	left       what a setup, an update or a removal left behind when this device went away in the middle of it is ended
 //	           (program_import_recover.go)
+//	asked      a pull request the person's card asks for, which no process of this device waits for any more or could not
+//	           deliver, is waited for again (program_import_pull_wait.go)
 //	linked     an import whose link to this device ended, as this device restarts, gets a new one, without which it
 //	           starts no turn
 //	ended      an import whose harness ended by itself is stopped, and its page says so, with Retry
@@ -40,10 +42,12 @@ type programImportKeeper struct {
 	looks chan struct{}
 }
 
+// Registers the keeper with the compute components.
 func init() {
 	registerComputeComponent(programImportKeeperComponent, newProgramImportKeeper, (*programImportKeeper).close)
 }
 
+// The keeper of device, at work at once where the device can launch enclaves.
 func newProgramImportKeeper(device *Sidecar) (*programImportKeeper, error) {
 	keeper := DefaultProgramImportKeeperSettings()
 	if settings := device.settings; settings != nil && settings.Program != nil && settings.Program.ImportKeeper != nil {
@@ -57,11 +61,13 @@ func newProgramImportKeeper(device *Sidecar) (*programImportKeeper, error) {
 	return self, nil
 }
 
+// Ends the keeper, and waits for a pass under way.
 func (self *programImportKeeper) close() {
 	self.cancel()
 	self.running.Wait()
 }
 
+// Looks after the device's imports every CheckInterval, and at once when asked, until close.
 func (self *programImportKeeper) run() {
 	pause := self.settings.CheckInterval
 	for {
@@ -145,6 +151,7 @@ func (self *programImportKeeper) pass(ctx context.Context) (bool, error) {
 		starts, err := owner.keepImport(ctx, item, self.settings.CheckTimeout)
 		waking, failures = waking || starts, append(failures, err)
 	}
+	failures = append(failures, owner.resumePulls(ctx, items, &self.settings, owner.resumePull))
 	return waking, errors.Join(failures...)
 }
 

@@ -25,7 +25,6 @@ import (
 	"io"
 	"net"
 	"sync"
-	"time"
 )
 
 // The stream target of an import's room. The daemon listens for it, outside the container.
@@ -98,9 +97,18 @@ func programImportRoomErrors() []struct {
 		code string
 		err  error
 	}{
-		{"setup_failed", ErrProgramImportSetupFailed}, {"install_failed", ErrProgramImportInstallFailed}, {"snapshot_size", ErrProgramImportSnapshotSize},
-		{"snapshot", ErrProgramImportSnapshot}, {"link", ErrProgramImportLink}, {"no_driver", ErrProgramImportNoDriver}, {"held", ErrProgramImportHeld}, {"budget", ErrProgramImportBudget},
-		{"tree", ErrProgramImportTree}, {"changed", ErrProgramImportChanged}, {"timeout", context.DeadlineExceeded}, {"unavailable", ErrProgramImportUnavailable},
+		{code: "setup_failed", err: ErrProgramImportSetupFailed},
+		{code: "install_failed", err: ErrProgramImportInstallFailed},
+		{code: "snapshot_size", err: ErrProgramImportSnapshotSize},
+		{code: "snapshot", err: ErrProgramImportSnapshot},
+		{code: "link", err: ErrProgramImportLink},
+		{code: "no_driver", err: ErrProgramImportNoDriver},
+		{code: "held", err: ErrProgramImportHeld},
+		{code: "budget", err: ErrProgramImportBudget},
+		{code: "tree", err: ErrProgramImportTree},
+		{code: "changed", err: ErrProgramImportChanged},
+		{code: "timeout", err: context.DeadlineExceeded},
+		{code: "unavailable", err: ErrProgramImportUnavailable},
 	}
 }
 
@@ -134,6 +142,7 @@ type programImportRoomLink struct {
 	ended bool
 }
 
+// A link over conn, whose frames are held to settings.
 func newProgramImportRoomLink(conn net.Conn, settings *ProgramImportWireSettings) *programImportRoomLink {
 	return &programImportRoomLink{conn: conn, settings: *settings}
 }
@@ -149,7 +158,7 @@ func (self *programImportRoomLink) send(kind byte, payload []byte) error {
 	frame = append(frame, payload...)
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	self.conn.SetWriteDeadline(time.Now().Add(self.settings.SilenceTimeout))
+	self.conn.SetWriteDeadline(RealClock{}.Now().Add(self.settings.SilenceTimeout))
 	if _, err := self.conn.Write(frame); err != nil {
 		self.conn.Close()
 		return err
@@ -169,7 +178,7 @@ func (self *programImportRoomLink) sendJson(kind byte, message any) error {
 // Reads the next frame, passing over the other side's signs of life.
 func (self *programImportRoomLink) receive() (byte, []byte, error) {
 	for {
-		self.conn.SetReadDeadline(time.Now().Add(self.settings.SilenceTimeout))
+		self.conn.SetReadDeadline(RealClock{}.Now().Add(self.settings.SilenceTimeout))
 		var head [5]byte
 		if _, err := io.ReadFull(self.conn, head[:]); err != nil {
 			return 0, nil, err
@@ -211,7 +220,7 @@ func (self *programImportRoomLink) sendBody(body io.Reader) error {
 // Passes over what the other side still sends, until it has read this side's refusal and closed, or for SilenceTimeout: a
 // stream closed over unread bytes may lose the refusal.
 func (self *programImportRoomLink) drain() {
-	self.conn.SetReadDeadline(time.Now().Add(self.settings.SilenceTimeout))
+	self.conn.SetReadDeadline(RealClock{}.Now().Add(self.settings.SilenceTimeout))
 	io.Copy(io.Discard, self.conn)
 }
 
@@ -247,9 +256,13 @@ type programImportRoomRefusal struct {
 	usage []ProgramImportUsage
 }
 
+// The failure's own words.
 func (self *programImportRoomRefusal) Error() string { return self.err.Error() }
+
+// The failure as this side's own error.
 func (self *programImportRoomRefusal) Unwrap() error { return self.err }
 
+// The refusal a failure frame carries.
 func (self *programImportRoomLink) failure(payload []byte) error {
 	failure := programImportRoomFailure{}
 	if err := programImportRoomDecode(payload, &failure); err != nil {
@@ -276,11 +289,9 @@ func (self *programImportRoomLink) alive() func() {
 	done, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
-		tick := time.NewTicker(self.settings.AliveInterval)
-		defer tick.Stop()
 		for {
 			select {
-			case <-tick.C:
+			case <-(RealClock{}).After(self.settings.AliveInterval):
 				if self.send(programImportFrameAlive, nil) != nil {
 					return
 				}

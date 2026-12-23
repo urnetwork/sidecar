@@ -268,17 +268,17 @@ func TestProgramTemplateAgentNeedsLaunch(t *testing.T) {
 // Each tool's own output gives a finding's rule and place, and one that names neither gives its check's name.
 func TestProgramTemplateFindingPlace(t *testing.T) {
 	for _, test := range []struct{ tool, reader, finding, rule, place string }{
-		{"golangci-lint", "golangci", `{"FromLinter":"errcheck","Text":"Error return value is not checked","Pos":{"Filename":"api/user.go","Line":42}}`, "errcheck", "api/user.go:42"},
-		{"golangci-lint", "golangci", `{"FromLinter":"staticcheck","Text":"SA4006: this value is never used","Pos":{"Filename":"api/user.go","Line":42}}`, "SA4006", "api/user.go:42"},
-		{"staticcheck", "json-lines", `{"code":"SA4006","severity":"error","location":{"file":"api/user.go","line":42,"column":2},"message":"never used"}`, "SA4006", "api/user.go:42"},
-		{"Ruff", "json", `{"code":"F841","filename":"app/main.py","location":{"row":7,"column":5},"message":"unused"}`, "F841", "app/main.py:7"},
-		{"ESLint", "eslint", `src/a.ts {"ruleId":"no-unused-vars","line":3,"message":"unused"}`, "no-unused-vars", "src/a.ts:3"},
-		{"TypeScript", "tsc", `src/user.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.`, "TS2322", "src/user.ts:12"},
-		{"basedpyright", "pyright", `{"file":"app/main.py","rule":"reportMissingImports","range":{"start":{"line":6,"character":0}}}`, "reportMissingImports", "app/main.py:7"},
-		{"Clippy", "cargo", `{"reason":"compiler-message","message":{"code":{"code":"clippy::needless_return"},"spans":[{"file_name":"src/lib.rs","line_start":9}]}}`, "clippy::needless_return", "src/lib.rs:9"},
-		{"detekt", "sarif", `LongMethod src/A.kt:12 warning suppressions=0`, "detekt", "src/A.kt:12"},
-		{"vulture", "lines", `app/old.py:4: unused function 'render' (60% confidence)`, "vulture", "app/old.py:4"},
-		{"import-linter", "import-linter", `broken contract: layers`, "import-linter", ""},
+		{tool: "golangci-lint", reader: "golangci", finding: `{"FromLinter":"errcheck","Text":"Error return value is not checked","Pos":{"Filename":"api/user.go","Line":42}}`, rule: "errcheck", place: "api/user.go:42"},
+		{tool: "golangci-lint", reader: "golangci", finding: `{"FromLinter":"staticcheck","Text":"SA4006: this value is never used","Pos":{"Filename":"api/user.go","Line":42}}`, rule: "SA4006", place: "api/user.go:42"},
+		{tool: "staticcheck", reader: "json-lines", finding: `{"code":"SA4006","severity":"error","location":{"file":"api/user.go","line":42,"column":2},"message":"never used"}`, rule: "SA4006", place: "api/user.go:42"},
+		{tool: "Ruff", reader: "json", finding: `{"code":"F841","filename":"app/main.py","location":{"row":7,"column":5},"message":"unused"}`, rule: "F841", place: "app/main.py:7"},
+		{tool: "ESLint", reader: "eslint", finding: `src/a.ts {"ruleId":"no-unused-vars","line":3,"message":"unused"}`, rule: "no-unused-vars", place: "src/a.ts:3"},
+		{tool: "TypeScript", reader: "tsc", finding: `src/user.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.`, rule: "TS2322", place: "src/user.ts:12"},
+		{tool: "basedpyright", reader: "pyright", finding: `{"file":"app/main.py","rule":"reportMissingImports","range":{"start":{"line":6,"character":0}}}`, rule: "reportMissingImports", place: "app/main.py:7"},
+		{tool: "Clippy", reader: "cargo", finding: `{"reason":"compiler-message","message":{"code":{"code":"clippy::needless_return"},"spans":[{"file_name":"src/lib.rs","line_start":9}]}}`, rule: "clippy::needless_return", place: "src/lib.rs:9"},
+		{tool: "detekt", reader: "sarif", finding: `LongMethod src/A.kt:12 warning suppressions=0`, rule: "detekt", place: "src/A.kt:12"},
+		{tool: "vulture", reader: "lines", finding: `app/old.py:4: unused function 'render' (60% confidence)`, rule: "vulture", place: "app/old.py:4"},
+		{tool: "import-linter", reader: "import-linter", finding: `broken contract: layers`, rule: "import-linter", place: ""},
 	} {
 		rule, place := templateFindingPlace(ProgramTemplateCheck{Language: "X", Tool: test.tool, Reader: test.reader}, test.finding)
 		if rule != test.rule || place != test.place {

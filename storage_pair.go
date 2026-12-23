@@ -1783,6 +1783,7 @@ func (self *Sidecar) islandPairings() *islandPairingEngine {
 		verifyRevoke: self.verifyIslandPairingRevoke,
 		reach:        self.answerPairReach,
 		receiver:     self.islandPairingReceiver,
+		deviceName:   self.storageHolderConfigName,
 		keepUnpair: func(prefix string, peerId Id, record []byte) error {
 			return keepUnpairRecord(self.islandPairingSecrets(networkId), prefix, peerId, record)
 		},

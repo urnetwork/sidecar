@@ -685,6 +685,11 @@ type recordInitialVersions interface {
 	close() error
 }
 
+// A binding whose streams take long to read gives them in parts, so a sync that is canceled keeps those it took.
+type recordStreamsInParts interface {
+	readStreamParts(ctx context.Context, repoId Id, writerSidecarId Id, afterVersion uint64, visit func(versions []*RecordStreamVersion) (bool, error)) error
+}
+
 // A binding may decline to stage and return nil before doing work. A failed read never falls back.
 type recordInitialStreams interface {
 	initialVersions(ctx context.Context, direct RecordStreams, logId Id, writer Id) (recordInitialVersions, error)
@@ -744,6 +749,18 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		}
 		log.pins = pins
 	}
+	once := recordSyncOnceOf(ctx)
+	whole := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return log.complete
+	}
+	if payloads == nil && once.has(log) && whole() {
+		if then != nil {
+			return then(log)
+		}
+		return nil
+	}
 	streams := self.streams()
 	heads, err := streams.Streams(ctx, logId)
 	if err != nil {
@@ -795,10 +812,15 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 		if binding, ok := streams.(recordInitialStreams); ok && self.forVaultMerge && readVersion == 0 {
 			staged, err = binding.initialVersions(ctx, streams, logId, head.SidecarId)
 		}
-		if staged == nil && err == nil {
+		inParts, _ := streams.(recordStreamsInParts)
+		if staged != nil || err != nil {
+			inParts = nil
+		} else if inParts == nil {
 			versions, err = streams.ReadStream(ctx, logId, head.SidecarId, readVersion)
 		}
-		testHookBarrier("record.read.after", hookKey)
+		if inParts == nil {
+			testHookBarrier("record.read.after", hookKey)
+		}
 		if err != nil {
 			return err
 		}
@@ -822,14 +844,26 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 				}()
 				return staged.walk(ctx, visit)
 			}
-			defer CloseRecordStreamVersions(versions)
-			for _, version := range versions {
-				ahead, err := visit(version, nil)
-				if err != nil || ahead {
-					return ahead, err
+			take := func(versions []*RecordStreamVersion) (bool, error) {
+				defer CloseRecordStreamVersions(versions)
+				for _, version := range versions {
+					ahead, err := visit(version, nil)
+					if err != nil || ahead {
+						return ahead, err
+					}
 				}
+				return false, nil
 			}
-			return false, nil
+			if inParts == nil {
+				return take(versions)
+			}
+			err = inParts.readStreamParts(ctx, logId, head.SidecarId, readVersion, func(versions []*RecordStreamVersion) (bool, error) {
+				var err error
+				ahead, err = take(versions)
+				return ahead, err
+			})
+			testHookBarrier("record.read.after", hookKey)
+			return ahead, err
 		}()
 		if err != nil {
 			return err
@@ -908,6 +942,7 @@ func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *r
 	for _, hook := range hooks {
 		hook(ctx, logId)
 	}
+	once.read(log)
 	if then != nil {
 		return then(log)
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"sync"
 	"testing"
 	"time"
 )
@@ -22,7 +23,7 @@ func (self *templateEvalProofGuest) EvalTree(ctx context.Context, commit string)
 	return map[string]string{"api/a.go": "one"}, ctx.Err()
 }
 
-func (self *templateEvalProofGuest) EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+func (self *templateEvalProofGuest) EvalCheck(ctx context.Context, modes templateEvalModes, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	return []byte("{}"), 0, ctx.Err()
 }
 
@@ -55,13 +56,18 @@ func TestProgramTemplateEvalProofAge(t *testing.T) {
 	defer cancel()
 	run, tools := testTemplateRepair("clean")
 	target := ProgramTemplateCheckout{Scope: ProgramTemplateRunScope{RunId: NewId()}, Template: "evals", Revision: NewId()}
-	guest := &templateEvalProofGuest{&testTemplateCheckGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}}}
+	guest := &templateEvalProofGuest{testTemplateCheckGuest: &testTemplateCheckGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}}}
 	clock := &templateEvalProofClock{now: time.UnixMilli(1_790_000_000_000)}
 	proofs, withdrawn := 0, false
+	// what happens while a proof is read, nil for nothing
+	var reading func()
 	work := &programTemplateRun{private: guest, guard: &run.guard, clock: clock,
 		programTemplateGuest: programTemplateGuest{target: target, guest: guest, settings: run.settings, pins: run.pins, verified: maps.Clone(run.pins), checks: run.checks,
 			recheck: func(ctx context.Context, observed Id) error {
 				proofs++
+				if reading != nil {
+					reading()
+				}
 				if withdrawn {
 					return ErrProgramStandingNotCovered
 				}
@@ -102,11 +108,33 @@ func TestProgramTemplateEvalProofAge(t *testing.T) {
 	}
 	age := run.settings.templateEval().ProofMaxAge
 	proved("the first agent", 1, false, agent)
-	clock.now = clock.now.Add(age - time.Nanosecond)
-	proved("an agent just before the proof is too old", 0, false, agent)
-	proved("a report kept meanwhile", 1, false, keep)
+	clock.now = clock.now.Add(age/2 - time.Nanosecond)
+	proved("an agent before half the proof's age", 0, false, agent)
 	clock.now = clock.now.Add(time.Nanosecond)
+	proved("an agent from half the proof's age on", 1, false, agent)
+	proved("the next one", 0, false, agent)
+	// the last proof covers the others until the next is read, and to its last moment
+	clock.now = clock.now.Add(age - time.Nanosecond)
+	reading = func() {
+		reading = nil
+		proved("an agent while a proof is read", 0, false, agent)
+		clock.now = clock.now.Add(time.Nanosecond)
+	}
+	proved("the agent that reads it", 1, false, agent)
+	clock.now = clock.now.Add(age/2 - 2*time.Nanosecond)
+	proved("a report kept meanwhile", 1, false, keep)
+	clock.now = clock.now.Add(age)
 	proved("an agent once the proof is too old", 1, false, agent)
+	clock.now = clock.now.Add(age)
+	proved("eight agents at once", 1, false, func() error {
+		errs := make([]error, 8)
+		var asks sync.WaitGroup
+		for i := range errs {
+			asks.Go(func() { _, errs[i] = work.EvalTree(ctx, "base") })
+		}
+		asks.Wait()
+		return errors.Join(errs...)
+	})
 	clock.now = clock.now.Add(-time.Second)
 	proved("an agent after the clock went back", 1, false, agent)
 

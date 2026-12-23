@@ -104,6 +104,9 @@ type indexPush struct {
 	signedTimeMs int64
 	files        []*indexPushFile
 	removals     []*indexPushRemoval
+	// Commits right after baseVersion or is refused as a conflict: a file-mode ref's names, whose manifest says that they
+	// hold every push before it.
+	exact bool
 }
 
 // A committed push: the ref version it committed at, and each file's new version.

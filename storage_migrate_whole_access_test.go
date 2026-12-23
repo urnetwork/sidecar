@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -63,15 +64,15 @@ func TestStorageWholeReadsWhatApiHoldsAfterAnUnclearAnswer(t *testing.T) {
 		api  *testConfigAdopter
 		want configLogHeld
 	}{
-		"no log":        {&testConfigAdopter{}, configLogHeldNone},
-		"a local store": {&testConfigAdopter{err: &SidecarApiError{Status: http.StatusConflict, Code: storageLogLocalCode}}, configLogHeldNone},
-		"the run":       {&testConfigAdopter{genesis: adoption.SignedGenesis, entries: adoption.Entries}, configLogHeldRun},
+		"no log":        {api: &testConfigAdopter{}, want: configLogHeldNone},
+		"a local store": {api: &testConfigAdopter{err: &SidecarApiError{Status: http.StatusConflict, Code: storageLogLocalCode}}, want: configLogHeldNone},
+		"the run":       {api: &testConfigAdopter{genesis: adoption.SignedGenesis, entries: adoption.Entries}, want: configLogHeldRun},
 		"the run, continued": {
-			&testConfigAdopter{genesis: adoption.SignedGenesis, entries: later}, configLogHeldRun},
-		"another log": {&testConfigAdopter{genesis: []byte("another"), entries: adoption.Entries}, configLogHeldOther},
+			api: &testConfigAdopter{genesis: adoption.SignedGenesis, entries: later}, want: configLogHeldRun},
+		"another log": {api: &testConfigAdopter{genesis: []byte("another"), entries: adoption.Entries}, want: configLogHeldOther},
 		"a fork at the tip": {
-			&testConfigAdopter{genesis: adoption.SignedGenesis, entries: [][]byte{entry(1, "a"), entry(2, "b"), entry(3, "x")}}, configLogHeldOther},
-		"a part of it": {&testConfigAdopter{genesis: adoption.SignedGenesis, entries: adoption.Entries[:2]}, configLogHeldPart},
+			api: &testConfigAdopter{genesis: adoption.SignedGenesis, entries: [][]byte{entry(1, "a"), entry(2, "b"), entry(3, "x")}}, want: configLogHeldOther},
+		"a part of it": {api: &testConfigAdopter{genesis: adoption.SignedGenesis, entries: adoption.Entries[:2]}, want: configLogHeldPart},
 	} {
 		if held, err := configLogHeldAt(t.Context(), test.api, adoption, tip); err != nil || held != test.want {
 			t.Errorf("%s: held %d, wanted %d: %v", name, held, test.want, err)
@@ -151,7 +152,8 @@ func TestStorageMoveUpgradeProposal(t *testing.T) {
 }
 
 // A device that starts hears of its plan before its log stands: the move up is offered as the log stands, not at the
-// limits' next answer, and api is asked for its own log once an interval at most.
+// limits' next answer. Each of the two looks at api's own log, the join's for another store's log to merge into
+// (storage_join_hosted.go) and the offer's, asks once an interval at most.
 func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
 	net := newTestConfigNet(t)
 	device := newStorageJoinTestDeviceWith(t, net.networkId, net.owner, &QuotaLimits{Tier: "team"})
@@ -161,7 +163,9 @@ func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
 	answered := `{"entries":[],"rows":[],"genesis":"bm90IHRoaXMgbG9n","tip":{"n":1,"chain":"` + strings.Repeat("A", 43) + `="}}`
 	device.sidecar.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{
 		answer: func(request *http.Request, requestBody []byte) (*http.Response, error) {
-			asked++
+			if strings.HasSuffix(request.URL.Path, "/network/config/projection") {
+				asked++
+			}
 			return syntheticResponse(request, status, answered, nil), nil
 		},
 	})
@@ -186,12 +190,12 @@ func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
 		t.Fatalf("before the log stands the device offers %d moves and asked api %d times", len(moves), asked)
 	}
 	device.ownIsland(net)
-	if moves := offered(); len(moves) != 0 || asked != 1 {
+	if moves := offered(); len(moves) != 0 || asked != 2 {
 		t.Fatalf("with another log at api the device offers %d moves, api asked %d times", len(moves), asked)
 	}
 	// the device enrolled at home before the plan, so its store keeps the log and api holds none of it
 	status, answered = http.StatusConflict, `{"code":"local_store"}`
-	if moves := offered(); len(moves) != 0 || asked != 1 {
+	if moves := offered(); len(moves) != 0 || asked != 2 {
 		t.Fatalf("api was asked %d times inside one interval, %d moves", asked, len(moves))
 	}
 	_, settings := device.sidecar.storageJoinSettings()
@@ -199,6 +203,9 @@ func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
 	for range 2 {
 		if moves := offered(); len(moves) != 1 || moves[0].Reason != SidecarMigrationUpgrade || moves[0].State != SidecarMigrationPending || !moves[0].Whole {
 			t.Fatalf("once the log stands the device offers %+v", moves)
+		}
+		if asked != 4 {
+			t.Fatalf("api was asked %d times in two intervals", asked)
 		}
 	}
 }
@@ -236,5 +243,121 @@ func TestStorageMoveDowngradeProposal(t *testing.T) {
 	}
 	if storageWholeBuilt(hosted, StorageStoreRef{Mode: StorageModeIsland, GenesisSha256: hosted.GenesisSha256}) == nil {
 		t.Error("a move down to no named holder has a run")
+	}
+}
+
+// A log whose sequencer answers a release as the test says.
+type testLogReleaser struct {
+	ConfigProjectionReader
+	release func(tip *bridge.AuthPin) (*bridge.AuthPin, error)
+}
+
+func (self *testLogReleaser) PostConfigRelease(ctx context.Context, tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+	return self.release(tip)
+}
+
+// A move asks its own store first: one that does not take the log's run leaves the source sequencing it, to be given
+// back, and once the source has stopped no failure to write the run gives the store back.
+func TestStorageWholeStopsNoLogItsStoreRefuses(t *testing.T) {
+	net := newStorageJoinTestNet(t, "network of a held store", "owner")
+	ctx, networkId := t.Context(), net.networkId
+	device := newStorageJoinTestDevice(t, networkId, net.owner)
+	device.sidecar.clock = &identityTestClock{current: time.UnixMilli(net.timeMs)}
+	setTestStorageMode(t, device.sidecar, StorageModeIsland, net.owner.sidecarId)
+	component := newTestStorageComponent(t, device.sidecar, false)
+	component.Opened(&SidecarStoreEnv{NetworkId: networkId, Log: device.sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the island did not open")
+	}
+	sequencer := service.ConfigSequencer()
+	run, err := verifyConfigAdoptRun(sequencer.settings.Verifier, net.signedGenesis, net.entries, maps.Clone(net.source.rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.descended = true
+	if err := sequencer.WriteRun(ctx, networkId, run); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	whole := &storageWholeDown{
+		service: service,
+		source:  StorageStoreRef{Mode: StorageModeHosted},
+		log: &testLogReleaser{release: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+			asked += 1
+			return tip, nil
+		}},
+	}
+	if _, err := sequencer.StopMoved(ctx, networkId, NewId()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := whole.askRelease(ctx, run); !errors.Is(err, errStorageWholeNotTaken) || !storageWholeRunRefused(err) || asked != 0 {
+		t.Fatalf("a log this device's store refuses was stopped %d times: %v", asked, err)
+	}
+	if err := whole.writeReleased(ctx, run); !configLogMoved(err) || storageWholeRunRefused(err) {
+		t.Fatalf("a released run not written here gives the store back: %v", err)
+	}
+	if err := sequencer.ContinueMoved(ctx, networkId); err != nil {
+		t.Fatal(err)
+	}
+	if tip, err := whole.askRelease(ctx, run); err != nil || asked != 1 || !proto.Equal(tip, run.Tip()) {
+		t.Fatalf("a log this device's store takes was stopped %d times at %v: %v", asked, tip, err)
+	}
+}
+
+// On Pro api goes on with the log up to its stop (QD-1933): a log that moved on under the move is read again and
+// stopped at its new tip, one refused at the tip it still ends at is not taken, and an answer that did not say leaves
+// the next run to ask again.
+func TestStorageWholeStopsALogThatWentOnUnderTheMove(t *testing.T) {
+	net := newStorageJoinTestNet(t, "hosted network", "owner")
+	first := &ConfigAdoptedRun{state: net.log.State()}
+	net.createRepo("made meanwhile")
+	second := &ConfigAdoptedRun{state: net.log.State()}
+	if proto.Equal(first.Tip(), second.Tip()) {
+		t.Fatal("the log did not go on")
+	}
+	refusal := &SidecarApiError{Status: http.StatusForbidden, Code: "config_refused"}
+	unclear := &SidecarApiError{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+	for name, test := range map[string]struct {
+		reads    []*ConfigAdoptedRun
+		stop     func(tip *bridge.AuthPin) (*bridge.AuthPin, error)
+		taken    *ConfigAdoptedRun
+		wantErr  error
+		askCount int
+	}{
+		"went on": {
+			reads: []*ConfigAdoptedRun{first, second}, taken: second, askCount: 2,
+			stop: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+				if !proto.Equal(tip, second.Tip()) {
+					return nil, refusal
+				}
+				return tip, nil
+			},
+		},
+		"refused where it ends": {
+			reads: []*ConfigAdoptedRun{first, first}, wantErr: errStorageWholeNotReleased, askCount: 1,
+			stop: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) { return nil, refusal },
+		},
+		"no answer": {
+			reads: []*ConfigAdoptedRun{first}, wantErr: unclear, askCount: 1,
+			stop: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) { return nil, unclear },
+		},
+		"another tip answered": {
+			reads: []*ConfigAdoptedRun{first}, wantErr: errStorageWholeNotReleased, askCount: 1,
+			stop: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) { return second.Tip(), nil },
+		},
+		"held here already": {reads: []*ConfigAdoptedRun{nil}},
+	} {
+		readCount, askCount := 0, 0
+		run, err := storageWholeStop(t.Context(), func(_ context.Context, run *ConfigAdoptedRun) (*bridge.AuthPin, error) {
+			askCount += 1
+			return test.stop(run.Tip())
+		}, func() (*ConfigAdoptedRun, error) {
+			readCount += 1
+			return test.reads[readCount-1], nil
+		})
+		if run != test.taken || !errors.Is(err, test.wantErr) || readCount != len(test.reads) || askCount != test.askCount {
+			t.Errorf("%s: %v, %v after %d reads and %d stops asked", name, run, err, readCount, askCount)
+		}
 	}
 }

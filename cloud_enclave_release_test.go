@@ -26,7 +26,6 @@ import (
 	sevabi "github.com/google/go-sev-guest/abi"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/sidecartest/shieldedvtpm"
 )
 
 // A world's collateral client standing in for one with no cache, and the endorsements Google's stand-in publishes, by
@@ -50,7 +49,7 @@ type testCloudReleaseWorld struct {
 	*testCloudEnclaveWorld
 	machineType  string
 	google       *testGceVtpm
-	vtpm         *shieldedvtpm.Vtpm
+	vtpm         ShieldedVtpmForTest
 	release      *testCloudRelease
 	measurements *CloudReleaseMeasurements
 	asked        []string
@@ -143,7 +142,7 @@ func (self *testCloudReleaseWorld) answer(t *testing.T) *protocol.EnclaveEvidenc
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(self.vtpm.Extends()) == 0 {
+		if len(self.vtpm.GuestExtends()) == 0 {
 			self.vtpm.Extend(attestGceVtpmBindingPcr, sha256.Sum256(keysSha256[:]))
 		}
 		answer.VtpmQuote, err = quoteEnclaveGceVtpm(self.vtpm, self.verify.nonce, DefaultEnclaveGuestCloudSettings(), DefaultEnclaveFormatSettings())

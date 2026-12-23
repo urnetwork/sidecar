@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -25,13 +27,23 @@ func TestProgramTemplateEvalRoom(t *testing.T) {
 	sandbox := newProgramTemplateSandbox(NewHarnessProcessContainerForTest(t, t.TempDir()), nil, settings, "")
 	tree := map[string]string{"AGENTS.md": "Run make.\n", "api/a.go": "one\n", "run.sh": "#!/bin/sh\necho ran\n"}
 	modes := &programTemplateTree{entries: map[string]EvsGitRawEntry{"run.sh": {CanonMode: EvsGitModeExecutable}}}
-	rooms := []*programTemplateRoom{}
-	for slot := range 2 {
-		room, err := sandbox.openRoom(ctx, NewId(), slot, tree, modes, map[string]string{"CI": "true"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		rooms = append(rooms, room)
+	// what the suites fetched is in every room, and what they built of the merged commits in none
+	home := path.Join(sandbox.root, "home")
+	prepare := fmt.Sprintf("mkdir -p %[1]s/.cache/go-build %[1]s/go/pkg/mod && echo solved > %[1]s/.cache/go-build/a && echo fetched > %[1]s/go/pkg/mod/b", home)
+	if outcome, err := sandbox.exec(ctx, &programTemplateCommand{argv: []string{"bash", "-c", prepare}, limit: 1 << 16}); err != nil || outcome.exitCode != 0 {
+		t.Fatalf("no home: %+v, %v", outcome, err)
+	}
+	// the rooms of a batch are opened at the same time
+	rooms, errs := make([]*programTemplateRoom, 2), make([]error, 2)
+	var opens sync.WaitGroup
+	for slot := range rooms {
+		opens.Go(func() {
+			rooms[slot], errs[slot] = sandbox.openRoom(ctx, NewId(), slot, tree, modes, map[string]string{"CI": "true"})
+		})
+	}
+	opens.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
 	}
 	one, two := rooms[0], rooms[1]
 	if one.name == two.name || one.userId == two.userId || one.guest == two.guest {
@@ -55,6 +67,21 @@ func TestProgramTemplateEvalRoom(t *testing.T) {
 	}
 	if output, exit := run(two, "cat api/a.go"); exit != 0 || output != "one\n" {
 		t.Fatalf("the second room holds %q, %d", output, exit)
+	}
+	if output, exit := run(two, `cat "$HOME/go/pkg/mod/b" && ls -A "$HOME/.cache"`); exit != 0 || output != "fetched\n" {
+		t.Fatalf("the second room's home holds %q, %d", output, exit)
+	}
+	// what is graded in between leaves nothing for a later room
+	run(nil, fmt.Sprintf("echo answer > %s/left", home))
+	later, err := sandbox.openRoom(ctx, NewId(), 2, tree, modes, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if output, _ := run(later, `ls -A "$HOME"; ls -A "$HOME/go/pkg/mod"`); strings.Contains(output, "left") || strings.Contains(output, "kept") || !strings.HasSuffix(output, "b\n") {
+		t.Fatalf("a later room's home holds %q", output)
+	}
+	if _, err := sandbox.closeRoom(ctx, later); err != nil {
+		t.Fatal(err)
 	}
 	// a host the machine itself reaches is out of a room's
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -107,8 +134,13 @@ func TestProgramTemplateEvalRoomProved(t *testing.T) {
 	if !slices.Contains(argv, "--net") || !slices.Contains(argv, "--mount") || !slices.Equal(argv[len(argv)-7:], []string{"/workspace", "/workspace/ur-template-1", "room-3", "52001", "bash", "-c", "make"}) {
 		t.Fatalf("the room is entered by %q", argv)
 	}
+	// what any user may write to is each command's own, and the image's own files take nothing once all of it is laid
+	script := argv[slices.Index(argv, "-c")+1]
+	if hides, seals := strings.Index(script, "for hidden in /tmp /var/tmp /dev/shm /dev/mqueue "), strings.Index(script, "mount -o remount,bind,ro /\n"); hides < 0 || seals < strings.LastIndex(script, "mount -t") || seals < strings.LastIndex(script, "mount --move") {
+		t.Fatalf("a room leaves something for the next: %s", script)
+	}
 	zero := strings.Repeat("0", 16) + "\n"
-	if want := "52001\nlo\n--\nbin\nroom-3\ntools\n--\nur-template-1\n--\n" + zero + zero + zero + "1\n"; room.sealed() != want {
+	if want := "52001\nlo\n--\nbin\nroom-3\ntools\n--\nur-template-1\n--\nro\n--\n" + zero + zero + zero + "1\n"; room.sealed() != want {
 		t.Fatalf("a room is taken for one that says %q", room.sealed())
 	}
 }
@@ -129,13 +161,19 @@ func TestProgramTemplateEvalHostedReport(t *testing.T) {
 	run := &programTemplateNativeRun{programTemplateNativeGuest: programTemplateNativeGuest{native: &programTemplateNative{repositories: open(store)}, place: place, sandbox: &programTemplateSandbox{}}}
 	run.checkout.Scope.Base = head.String()
 	ref := &ProgramTemplateEvalRef{Rule: "AGENTS.md", Words: "helps: +14 points", File: templateEvalFolder + "agents.json"}
+	older := *ref
 	for _, text := range []string{`{"format":1}`, `{"format":1,"rule":"AGENTS.md"}`} {
 		if commit, err := run.EvalKeep(t.Context(), map[string]string{ref.File: text}, "Report on AGENTS.md"); err != nil || commit != "" {
 			t.Fatalf("the report was kept in commit %q: %v", commit, err)
 		}
+		older, ref.Sha256 = *ref, sha256.Sum256([]byte(text))
 		if got, err := open(store).report(t.Context(), place, ref); err != nil || got != text {
 			t.Fatalf("after a restart the report reads %q, want %q: %v", got, text, err)
 		}
+	}
+	// a run that measured the rule again and hasn't ended leaves the record's report in words
+	if text, err := open(store).report(t.Context(), place, &older); text != "" || !errors.Is(err, ErrProgramTemplateUnavailable) || !strings.Contains(err.Error(), "AGENTS.md: helps: +14 points") {
+		t.Fatalf("a report that was replaced reads %q: %v", text, err)
 	}
 	if len(host.contents) != before {
 		t.Fatal("a report reached the host")

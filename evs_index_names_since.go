@@ -11,8 +11,8 @@
 //	bounds    EvsSettings.NamePushCount and NameChangeCount: past either the answer is incomplete, holding the newest
 //	          pushes, and its reader says "indexing"
 //
-// Every name, version and time comes from the ref's verified head: the log says only where to look. Names stay on the
-// device (I-13).
+// Every name, version and time comes from the ref's verified head: the log says only where to look, and one that leaves
+// a version out is refused, since a find would miss that push and say nothing. Names stay on the device (I-13).
 
 package sidecar
 
@@ -28,6 +28,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// The log lacks a version between the partition and the verified head.
+var errEvsNamesLogGap = fmt.Errorf("%w: a log that leaves out a version of a ref's names", ErrEvsChainBroken)
+
 // What one push past the partition changed, as its verified record names it.
 type evsNamesPush struct {
 	// The epoch its paths' tokens are of.
@@ -36,8 +39,24 @@ type evsNamesPush struct {
 	tainted bool
 	outside bool
 	paths   []EvsTokenPath
-	// Whether each made its path anew, in paths' order, rather than writing over a version of it.
+	// Whether each made its path anew, in paths' order, rather than writing over a version of it, and whether it took
+	// the path away, with all below it.
 	created []bool
+	removed []bool
+}
+
+// What one reading of the names past a partition takes.
+type evsNamesRead struct {
+	// The pushes in (after, through], but those covered says the partition holds; nil for none.
+	after   uint64
+	through uint64
+	covered func(version uint64, signer Id) bool
+	// The most pushes, and the most changes of them; 0 takes every one.
+	pushCount   int
+	changeCount int
+	// Leaves out a name that a push after through wrote over, as a writer folds in no more than it says it holds. A find
+	// answers for the head it read, and starts over instead.
+	below bool
 }
 
 // The answer for one ref at one head.
@@ -67,6 +86,19 @@ type evsNamesToken struct {
 	// A push changed the path itself, not only one below it; one made it anew.
 	changed bool
 	created bool
+	// The path's name, once a listing showed it standing.
+	name string
+}
+
+// What stands at a token path below it, nil for none.
+func (self *evsNamesToken) at(tokenPath EvsTokenPath) *evsNamesToken {
+	at := self
+	for _, token := range tokenPath {
+		if at = at.children[token]; at == nil {
+			return nil
+		}
+	}
+	return at
 }
 
 // Whether a name the partition holds is gone from a directory that was read: it, or a directory above it, no longer
@@ -102,9 +134,22 @@ func (self *EvsRepo) namesSince(ctx context.Context, refId Id, refKey []byte, af
 		return held.answer, nil
 	}
 	settings := self.client.settings
+	out, err := self.readNamesPast(ctx, refId, refKey, held, &evsNamesRead{
+		after: after, through: through, covered: covered, pushCount: max(1, settings.NamePushCount), changeCount: max(1, settings.NameChangeCount),
+	})
+	if err != nil {
+		return nil, err
+	}
+	held.answer = out
+	return out, nil
+}
+
+// One reading of the names past a partition, over the pushes held already has.
+func (self *EvsRepo) readNamesPast(ctx context.Context, refId Id, refKey []byte, held *evsNamesSinceRef, args *evsNamesRead) (*evsNamesSince, error) {
+	after, through := args.after, args.through
 	out := &evsNamesSince{after: after, through: through, complete: true, created: map[string]bool{}, standing: map[string]map[string]protocol.EvsEntryKind{}}
 	first := after + 1
-	if count := uint64(max(0, settings.NamePushCount)); count < through-after {
+	if count := uint64(args.pushCount); 0 < count && count < through-after {
 		first, out.complete = through-count+1, false
 	}
 	for version := range held.pushes {
@@ -112,7 +157,7 @@ func (self *EvsRepo) namesSince(ctx context.Context, refId Id, refKey []byte, af
 			delete(held.pushes, version)
 		}
 	}
-	pushes, complete, err := self.namesPushes(ctx, refId, held.pushes, first, through, covered)
+	pushes, complete, err := self.namesPushes(ctx, refId, held.pushes, first, args)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +182,7 @@ func (self *EvsRepo) namesSince(ctx context.Context, refId Id, refKey []byte, af
 	for batch := range slices.Chunk(names, DefaultEvsFormatSettings().ReadMaxPathCount) {
 		files, err := self.namesStanding(ctx, refId, refKey, batch, func(_ *evsReadResult, verified *EvsVerifiedPath) (*evsNamesPush, error) {
 			push := pushes[verified.CommitVersion]
-			if push == nil && through < verified.CommitVersion {
+			if push == nil && through < verified.CommitVersion && !args.below {
 				// another push landed under the read, whose provenance nothing here has read
 				return nil, errEvsIndexMoved
 			}
@@ -149,7 +194,6 @@ func (self *EvsRepo) namesSince(ctx context.Context, refId Id, refKey []byte, af
 		}
 		out.files = append(out.files, files...)
 	}
-	held.answer = out
 	return out, nil
 }
 
@@ -176,20 +220,18 @@ func (self *evsNamesSince) identity(old *FileName, file *FileName) Id {
 	return old.FileId
 }
 
-// The pushes in [first, through] that change a name and are not covered, by version, the newest within the change
-// bound, and whether that is all of them. held keeps each one's record for the next read.
-func (self *EvsRepo) namesPushes(ctx context.Context, refId Id, held map[uint64]*evsNamesPush, first uint64, through uint64, covered func(version uint64, signer Id) bool) (map[uint64]*evsNamesPush, bool, error) {
-	pushes := map[uint64]*evsNamesPush{}
+// The ref's statements in [first, through] from evs's log, newest first, each verified, until visit answers false. A log
+// that leaves a version out is refused: a reader would miss that push and say nothing.
+func (self *EvsRepo) eachLogged(ctx context.Context, refId Id, first uint64, through uint64, visit func(signer Id, statement *EvsVerifiedStatement) (bool, error)) error {
 	if through < first {
-		return pushes, true, nil
+		return nil
 	}
 	logged, err := self.client.readLog(ctx, self.repoId, refId, first, through)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
-	complete := true
-	changeCount := 0
-	unread := []*EvsVerifiedStatement{}
+	// the version the log has to hold next
+	next := through
 	// a merged ref's statements at or below its EvsMoved are proven together, before any payload is read
 	boundary := self.client.MovedBoundary(self.repoId, refId)
 	movedSha256s := map[uint64][sha256.Size]byte{}
@@ -198,34 +240,63 @@ func (self *EvsRepo) namesPushes(ctx context.Context, refId Id, held map[uint64]
 		if version < first || through < version {
 			continue
 		}
+		if version != next {
+			return errEvsNamesLogGap
+		}
+		next -= 1
 		statement, err := self.client.verifier.verifyWalked(ctx, sent.GetStatement(), self.repoId, refId, version, boundary)
 		if err != nil {
-			return nil, false, err
+			return err
 		}
 		if statement.movedUnjudged {
 			movedSha256s[version] = statement.Sha256
 		}
 		signer, err := IdFromBytes(statement.Push.GetSignerSidecarId())
 		if err != nil {
-			return nil, false, fmt.Errorf("%w: its signer", ErrEvsStatementRefused)
+			return fmt.Errorf("%w: its signer", ErrEvsStatementRefused)
 		}
-		if covered != nil && covered(version, signer) {
-			continue
+		further, err := visit(signer, &EvsVerifiedStatement{Version: version, Statement: statement})
+		if err != nil {
+			return err
 		}
-		if changeCount += max(int(statement.Push.GetChangeCount()), len(statement.Changes)); self.client.settings.NameChangeCount < changeCount {
-			complete = false
+		if !further {
+			first = version
 			break
+		}
+	}
+	if first <= next {
+		return errEvsNamesLogGap
+	}
+	return self.client.verifier.vouchMovedStatements(ctx, boundary, movedSha256s)
+}
+
+// The pushes in [first, args.through] that change a name and are not covered, by version, the newest within the change
+// bound, and whether that is all of them. held keeps each one's record for the next read.
+func (self *EvsRepo) namesPushes(ctx context.Context, refId Id, held map[uint64]*evsNamesPush, first uint64, args *evsNamesRead) (map[uint64]*evsNamesPush, bool, error) {
+	pushes := map[uint64]*evsNamesPush{}
+	complete := true
+	changeCount := 0
+	unread := []*EvsVerifiedStatement{}
+	if err := self.eachLogged(ctx, refId, first, args.through, func(signer Id, statement *EvsVerifiedStatement) (bool, error) {
+		version := statement.Version
+		if args.covered != nil && args.covered(version, signer) {
+			return true, nil
+		}
+		changeCount += max(int(statement.Statement.Push.GetChangeCount()), len(statement.Statement.Changes))
+		if 0 < args.changeCount && args.changeCount < changeCount {
+			complete = false
+			return false, nil
 		}
 		if held[version] != nil {
 			pushes[version] = held[version]
 		} else {
-			unread = append(unread, &EvsVerifiedStatement{Version: version, Statement: statement})
+			unread = append(unread, statement)
 		}
-	}
-	if err := self.client.verifier.vouchMovedStatements(ctx, boundary, movedSha256s); err != nil {
+		return true, nil
+	}); err != nil {
 		return nil, false, err
 	}
-	head := &EvsVerifiedHead{RepoId: self.repoId, RefId: refId, Version: through}
+	head := &EvsVerifiedHead{RepoId: self.repoId, RefId: refId, Version: args.through}
 	for batch := range slices.Chunk(unread, DefaultEvsFormatSettings().ReadMaxPathCount) {
 		payloads, err := self.pushPayloads(ctx, head, batch)
 		if err != nil {
@@ -302,6 +373,7 @@ func (self *EvsRepo) namesPush(ctx context.Context, head *EvsVerifiedHead, state
 	if err := content.EachChange(func(change *EvsCheckedChange) error {
 		push.paths = append(push.paths, change.TokenPath)
 		push.created = append(push.created, change.WritesEntry() && change.Change.GetBaseEntryVersion() == 0)
+		push.removed = append(push.removed, !change.WritesEntry())
 		return nil
 	}); err != nil {
 		return nil, err
@@ -360,6 +432,7 @@ func (self *EvsRepo) namesUnder(ctx context.Context, refId Id, keys *evsReadKeys
 				token = tokenPath.Last()
 			}
 			if child := root.children[token]; child != nil {
+				child.name = strings.TrimPrefix(directory+"/"+name, "/")
 				changed, created = changed || child.changed, created || child.created
 				if len(child.children) != 0 {
 					below[epoch] = child

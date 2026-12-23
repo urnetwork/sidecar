@@ -35,6 +35,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -107,6 +108,7 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 	}
 	access.Source, access.Destination = whole.from, whole.to
 	access.Repos, access.HandOver, access.Arrive = whole.repos, whole.handOver, whole.arrive
+	access.Administer = sidecar.administerWholeRepo
 	return access, nil
 }
 
@@ -129,7 +131,19 @@ func (self *Sidecar) storageWholeRepos(ctx context.Context) ([]*SidecarMigration
 	if identity == nil || state == nil {
 		return nil, ErrSidecarActNoAuthority
 	}
-	return storageMigrationWholeReposFrom(state, identity.SidecarId, self.clock.Now())
+	return self.storageWholeReposOf(state, identity.SidecarId)
+}
+
+// Has this device join repoId's admins in the log of the store in use, for a move its person confirmed: that log takes
+// it of a config writer, and in an owner-bound repo of a consented device of its owner, alone (§8.8's RepoAdmin row).
+func (self *Sidecar) administerWholeRepo(ctx context.Context, repoId Id) error {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return ErrSidecarNoIdentity
+	}
+	return self.ConfirmedStatements(nil)(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+		RepoId: repoId.Bytes(), SidecarId: identity.SidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	})
 }
 
 // Hands the held log to api (the file header's log, back and unclear rows). Safe to run again at any point.
@@ -318,16 +332,19 @@ func (self *storageWholeAccess) arrive(ctx context.Context, migrationId Id, repo
 
 // This device's clients take the destination, and the component closes the store it held.
 func (self *storageWholeAccess) switchStores(ctx context.Context) error {
-	return self.sidecar.switchWholeStore(self.destination)
+	return self.sidecar.switchWholeStore(ctx, self.destination)
 }
 
-// This device's clients take a whole move's destination, and the component opens or closes the store it holds.
-func (self *Sidecar) switchWholeStore(destination StorageStoreRef) error {
+// This device's clients take a whole move's destination, and the component opens or closes the store it holds. ctx is
+// the run's, for which this is the last act on a store.
+func (self *Sidecar) switchWholeStore(ctx context.Context, destination StorageStoreRef) error {
 	if _, err := self.CompleteStoreMoveTo(destination); err != nil {
 		// the tier moved meanwhile, or the selection was not kept: the content stands at its destination
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
 	if component := self.storageComponent(); component != nil {
+		// a run another device drives came through the store that closes here, whose close waits for the route's jobs
+		leaveStorageMigrateDriverRoute(ctx)
 		component.reconcile()
 	}
 	self.StorageChanged()

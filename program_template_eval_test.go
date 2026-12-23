@@ -10,6 +10,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -262,5 +263,122 @@ func TestProgramTemplateEvalPowerPlans(t *testing.T) {
 	clustered := templateMinimumEffect(cell, plan.tasks, pilot)
 	if clustered.conservative || clustered.points != 33 || templateMinimumEffect(cell, plan.tasks, nil).minimum <= 1 {
 		t.Fatalf("wrong clustered bound %+v", clustered)
+	}
+}
+
+// A worker whose rooms open, and whose agents work, only once all of their batch have begun to.
+type testTemplateEvalBarrier struct {
+	batch                    int
+	admits, works            sync.WaitGroup
+	stateLock                sync.Mutex
+	admitted, worked, graded int
+	misordered               bool
+	refuse                   error
+}
+
+func (self *testTemplateEvalBarrier) Batch() int { return self.batch }
+
+func (self *testTemplateEvalBarrier) count(count *int, ordered func() bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	*count++
+	self.misordered = self.misordered || !ordered()
+}
+
+func (self *testTemplateEvalBarrier) Admit(ctx context.Context, task ProgramEvalTask) (ProgramEvalSnapshot, error) {
+	self.admits.Done()
+	self.admits.Wait()
+	self.count(&self.admitted, func() bool { return self.worked == 0 })
+	return ProgramEvalSnapshot{Guest: NewId(), BaseCommit: task.BaseCommit, DependenciesReady: true, RemoteRemoved: true, LaterHistoryRemoved: true, Egress: "none", Tainted: true}, self.refuse
+}
+
+func (self *testTemplateEvalBarrier) Work(ctx context.Context, snapshot ProgramEvalSnapshot, name, text string) error {
+	self.works.Done()
+	self.works.Wait()
+	self.count(&self.worked, func() bool { return self.admitted == self.batch && self.graded == 0 })
+	return nil
+}
+
+func (self *testTemplateEvalBarrier) Grade(ctx context.Context, snapshot ProgramEvalSnapshot) (PickerCounts, error) {
+	self.count(&self.graded, func() bool { return self.worked == self.batch })
+	return PickerCounts{Worker: PickerUsage{Tokens: PickerClasses{Fresh: 1}, ActiveMs: 1}, ElapsedMs: 1}, nil
+}
+
+// The rooms of a batch open together, its agents work together once every room is proved, and none is graded before all
+// have stopped. A room that isn't proved starts no agent.
+func TestProgramTemplateEvalBatchTogether(t *testing.T) {
+	refused := errors.New("no room")
+	for _, refuse := range []error{nil, refused} {
+		worker := &testTemplateEvalBarrier{batch: 4, refuse: refuse}
+		worker.admits.Add(4)
+		worker.works.Add(4)
+		done := make(chan error, 1)
+		go func() {
+			_, err := templateEvalRuns(t.Context(), worker, []string{"", "written"}, []ProgramEvalTask{{Name: "task", BaseCommit: "base"}}, 2, map[Id]bool{})
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, refuse) {
+				t.Fatalf("the batch ended with %v, want %v", err, refuse)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("a batch takes its rooms or its agents one after another")
+		}
+		if worker.misordered || worker.admitted != 4 || refuse == nil && (worker.worked != 4 || worker.graded != 4) || refuse != nil && worker.worked != 0 {
+			t.Fatalf("%d rooms, %d agents and %d grades, out of order: %v", worker.admitted, worker.worked, worker.graded, worker.misordered)
+		}
+	}
+}
+
+// A task's base commit is read once for all the runs on it, however many ask, and what is held stays within one tree's
+// bound.
+func TestProgramTemplateEvalTreesHeld(t *testing.T) {
+	trees := &programTemplateEvalTrees{}
+	reads := map[string]int{}
+	at := func(commit string, byteCount int64) {
+		t.Helper()
+		tree, err := trees.at(commit, 100, func() (*programTemplateEvalTree, error) {
+			reads[commit]++
+			return &programTemplateEvalTree{at: commit, byteCount: byteCount}, nil
+		})
+		if err != nil || tree.at != commit || trees.last() != tree {
+			t.Fatalf("%s reads as %+v: %v", commit, tree, err)
+		}
+	}
+	if trees.last() != nil {
+		t.Fatal("a commit is held before one was read")
+	}
+	var asks sync.WaitGroup
+	for range 8 {
+		asks.Go(func() {
+			if _, err := trees.at("a", 100, func() (*programTemplateEvalTree, error) {
+				reads["a"]++
+				return &programTemplateEvalTree{at: "a", byteCount: 40}, nil
+			}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	asks.Wait()
+	at("b", 40)
+	at("a", 40)
+	if reads["a"] != 1 || reads["b"] != 1 {
+		t.Fatalf("commits that fit were read again: %v", reads)
+	}
+	// b was asked for longest ago
+	at("c", 40)
+	at("a", 40)
+	at("b", 40)
+	if reads["a"] != 1 || reads["b"] != 2 {
+		t.Fatalf("the reads are %v", reads)
+	}
+	at("whole", 500)
+	at("whole", 500)
+	if reads["whole"] != 1 || len(trees.held) != 1 {
+		t.Fatalf("a tree past the bound was read %d times, with %d held", reads["whole"], len(trees.held))
+	}
+	if _, err := trees.at("gone", 100, func() (*programTemplateEvalTree, error) { return nil, context.Canceled }); !errors.Is(err, context.Canceled) || trees.last().at != "whole" {
+		t.Fatalf("a commit that couldn't be read is held: %v", err)
 	}
 }

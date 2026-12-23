@@ -23,7 +23,7 @@ func (self *RecordEvsStreams) initialVersions(ctx context.Context, direct Record
 // The caller owns a successful replay. On failure the caller receives no cursor and no partial data.
 func (self *RecordEvsStreams) stageInitialVersions(ctx context.Context, logId Id, writer Id) (recordInitialVersions, error) {
 	stage := newRecordInitialReplay(self.store)
-	_, err := self.readStreamTo(ctx, recordStreamKey{repoId: logId, writerSidecarId: writer}, 0, nil, nil, stage)
+	_, err := self.readStreamTo(ctx, recordStreamKey{repoId: logId, writerSidecarId: writer}, 0, nil, nil, stage, nil)
 	if err != nil {
 		return nil, recordMergeCloseError(err, stage.close())
 	}

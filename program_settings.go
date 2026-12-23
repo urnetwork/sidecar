@@ -366,9 +366,12 @@ type ProgramImportKeeperSettings struct {
 	WakingInterval time.Duration
 	// The most one import's checks take beside a restore, which has a bound of its own.
 	CheckTimeout time.Duration
+	// The longest pause between two tries at a pull request whose person can still decide it. The first is CheckInterval,
+	// and each after it twice the one before.
+	PullRetryMaxWait time.Duration
 }
 
 // The defaults: a minute, small beside the least idle stop, five.
 func DefaultProgramImportKeeperSettings() *ProgramImportKeeperSettings {
-	return &ProgramImportKeeperSettings{CheckInterval: time.Minute, WakingInterval: 5 * time.Second, CheckTimeout: time.Minute}
+	return &ProgramImportKeeperSettings{CheckInterval: time.Minute, WakingInterval: 5 * time.Second, CheckTimeout: time.Minute, PullRetryMaxWait: time.Hour}
 }

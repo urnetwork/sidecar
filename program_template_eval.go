@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -92,6 +93,8 @@ type templateEvalPlan struct {
 	rates   PickerRates
 	worker  PickerPrice
 	mentor  PickerPrice
+	// The most mined tasks it takes, 0 for the settings' default.
+	taskMaxCount int
 	// Set by evaluate: each arm's runs in the tasks' order, and every guest they used.
 	runs [][]templateEvalRun
 	seen map[Id]bool
@@ -154,10 +157,10 @@ func (self *templateEvalPlan) prepare(cell templateEvalCell, examples []template
 	}
 	seen = map[string]bool{}
 	var tasks []ProgramEvalTask
-	mined := 0
+	mined, limit := 0, cmp.Or(self.taskMaxCount, DefaultProgramTemplateEvalSettings().TaskMaxCount)
 	for _, example := range examples {
 		if !example.manual {
-			if !example.merged || !example.failedBefore || !example.passedAfter || mined >= templateEvalMinedTasks {
+			if !example.merged || !example.failedBefore || !example.passedAfter || mined >= limit {
 				continue
 			}
 			mined++
@@ -215,8 +218,33 @@ type templateEvalRun struct {
 	counts   PickerCounts
 }
 
+// Takes the step of every run of a batch at the same time, and answers the first error, which stops the others.
+func templateEvalBatch(ctx context.Context, first, last int, step func(ctx context.Context, at int) error) error {
+	stepping, stop := context.WithCancel(ctx)
+	defer stop()
+	errs := make([]error, last-first)
+	var steps sync.WaitGroup
+	for at := first; at < last; at++ {
+		steps.Go(func() {
+			if errs[at-first] = step(stepping, at); errs[at-first] != nil {
+				stop()
+			}
+		})
+	}
+	steps.Wait()
+	// the first to fail stopped the others, whose own errors say only that
+	var failed error
+	for _, err := range errs {
+		if err != nil && (failed == nil || errors.Is(failed, context.Canceled)) {
+			failed = err
+		}
+	}
+	return failed
+}
+
 // Runs every arm on every task the asked times, each from a guest of its own, and answers them by arm, then by task and
-// repetition. seen holds the guests already used.
+// repetition. seen holds the guests already used. The guests of a batch are made at the same time and its agents work
+// at the same time, none before every guest of the batch is proved.
 func templateEvalRuns(ctx context.Context, worker templateEvalWorker, arms []string, tasks []ProgramEvalTask, repeats int, seen map[Id]bool) ([][]templateEvalRun, error) {
 	batch := 1
 	if wide, ok := worker.(templateEvalBatchWorker); ok {
@@ -229,42 +257,27 @@ func templateEvalRuns(ctx context.Context, worker templateEvalWorker, arms []str
 	}
 	for first := 0; first < len(arms)*count; first += batch {
 		last := min(first+batch, len(arms)*count)
-		for at := first; at < last; at++ {
+		if err := templateEvalBatch(ctx, first, last, func(ctx context.Context, at int) error {
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return err
 			}
-			task := tasks[at%count/repeats]
-			snapshot, err := worker.Admit(ctx, task)
-			if err != nil {
-				return nil, err
-			}
-			if snapshot.Admit(task) != nil || seen[snapshot.Guest] {
+			var err error
+			runs[at/count][at%count].snapshot, err = worker.Admit(ctx, tasks[at%count/repeats])
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		for at := first; at < last; at++ {
+			snapshot := runs[at/count][at%count].snapshot
+			if snapshot.Admit(tasks[at%count/repeats]) != nil || seen[snapshot.Guest] {
 				return nil, ErrProgramEvalEvidence
 			}
 			seen[snapshot.Guest] = true
-			runs[at/count][at%count].snapshot = snapshot
 		}
-		working, stop := context.WithCancel(ctx)
-		errs := make([]error, last-first)
-		var work sync.WaitGroup
-		for at := first; at < last; at++ {
-			work.Go(func() {
-				if errs[at-first] = worker.Work(working, runs[at/count][at%count].snapshot, tasks[at%count/repeats].Name, arms[at/count]); errs[at-first] != nil {
-					stop()
-				}
-			})
-		}
-		work.Wait()
-		stop()
-		// the first to fail stopped the others, whose own errors say only that
-		var failed error
-		for _, err := range errs {
-			if err != nil && (failed == nil || errors.Is(failed, context.Canceled)) {
-				failed = err
-			}
-		}
-		if failed != nil {
-			return nil, failed
+		if err := templateEvalBatch(ctx, first, last, func(ctx context.Context, at int) error {
+			return worker.Work(ctx, runs[at/count][at%count].snapshot, tasks[at%count/repeats].Name, arms[at/count])
+		}); err != nil {
+			return nil, err
 		}
 		for at := first; at < last; at++ {
 			run := &runs[at/count][at%count]
@@ -368,7 +381,8 @@ func (self *ProgramTemplateEvalReport) cluster(tasks []ProgramEvalTask) {
 		self.Verdict = "helps"
 	case self.High < 0:
 		self.Verdict = "hurts"
-	case rule.Metrics.Success > 0 && baseline.Metrics.Success > 0 && rule.Metrics.NanoUsdPerPass > baseline.Metrics.NanoUsdPerPass:
+	case self.Low <= 0 && rule.Metrics.Success > 0 && baseline.Metrics.Success > 0 && rule.Metrics.NanoUsdPerPass > baseline.Metrics.NanoUsdPerPass:
+		// a gain that was detected, however small or near its wordings' spread, is something for the money
 		self.Verdict = "costs more for nothing"
 	}
 }

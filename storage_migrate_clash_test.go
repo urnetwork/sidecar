@@ -159,6 +159,8 @@ type storageClashTestConfig struct {
 	stateLock sync.Mutex
 	configs   map[Id]*StorageConfigState
 	signed    []*StorageConfigState
+	// another writer's save, which lands once between a plan's read and its sign
+	meanwhile func()
 }
 
 func (self *storageClashTestConfig) ReadConfig(ctx context.Context, repo *EvsRepo, maxByteCount int64) (*StorageConfigState, error) {
@@ -173,10 +175,17 @@ func (self *storageClashTestConfig) ReadConfig(ctx context.Context, repo *EvsRep
 	return &StorageConfigState{Policy: []byte("{}")}, nil
 }
 
-// Records what it signs, and makes it the destination's config, as the config writer's save would.
-func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination *EvsRepo, policy []byte, names []*StorageConfigName) error {
+// Records what it signs, and makes it the destination's config, as the config writer's save would, over held alone.
+func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination *EvsRepo, held []byte, policy []byte, names []*StorageConfigName) error {
+	if meanwhile := self.meanwhile; meanwhile != nil {
+		self.meanwhile = nil
+		meanwhile()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if config := self.configs[destination.repoId]; config != nil && !bytes.Equal(config.Policy, held) {
+		return errors.Join(errStorageMigrateSourcePending, ErrAclSaveStale)
+	}
 	self.signed = append(self.signed, &StorageConfigState{Policy: bytes.Clone(policy), Names: slices.Clone(names)})
 	next := &StorageConfigState{Policy: bytes.Clone(policy)}
 	if held := self.configs[destination.repoId]; held != nil {
@@ -2303,6 +2312,30 @@ func TestStorageMigrateClashSameIdResumePreservesRepeatedContent(t *testing.T) {
 	result, err = storageMigrateReplay(t.Context(), args)
 	if err != nil || result.Written != 0 {
 		t.Fatalf("resuming after all versions were written: %+v, %v", result, err)
+	}
+}
+
+// A store that is away as the run opens it leaves the move paused and says why, and the resume with it back goes on.
+func TestStorageMigrateStoreAwayAsTheRunOpensPauses(t *testing.T) {
+	test := newStorageClashTest(t)
+	test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+	test.heldRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes")
+	engine := test.engine()
+	test.propose(engine)
+	client := engine.args.Client
+	engine.args.Client = func(context.Context, StorageStoreRef) (*EvsClient, error) {
+		return nil, fmt.Errorf("open the store: %w", &EvsHolderOfflineError{HolderId: test.pixel, Holder: "nas", Err: errors.New("no listener")})
+	}
+	migration, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed)
+	if _, offline := EvsHolderOfflineOf(err); !offline || migration.State != SidecarMigrationPaused || migration.Error == "" {
+		t.Fatalf("a start with the store away: %+v, %v", migration, err)
+	}
+	if kept, err := engine.Get(test.migrationId); err != nil || kept.State != SidecarMigrationPaused || kept.Error != migration.Error {
+		t.Fatalf("the record of it: %+v, %v", kept, err)
+	}
+	engine.args.Client = client
+	if migration, err := engine.Resume(t.Context(), test.migrationId, SidecarActConfirmed); !errors.Is(err, ErrStorageClashOpen) || migration.State != SidecarMigrationClashed {
+		t.Fatalf("the resume with the store back: %+v, %v", migration, err)
 	}
 }
 

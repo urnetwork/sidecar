@@ -178,3 +178,29 @@ func TestProgramImportBranchRefusals(t *testing.T) {
 		}
 	}
 }
+
+// A harness signs its own credit with the model's name, which changes with every model. It goes by the harness's word and
+// the address the harness signs with, together: a person of that name, or at an address of theirs, keeps their credit.
+func TestProgramImportAttribution(t *testing.T) {
+	models := []string{"Qwen3.8 27B"}
+	for line, credits := range map[string]bool{
+		"Co-Authored-By: Claude <bot@example.org>":                                     true,
+		"Co-Authored-By: Claude Opus 4.5 <noreply@anthropic.com>":                      true,
+		"co-authored-by: Claude Code (Sonnet 4.5, 1M context) <NoReply@anthropic.com>": true,
+		"Co-authored-by: Codex CLI <noreply@openai.com>":                               true,
+		"Co-authored-by: GPT-5-Codex <noreply@openai.com>":                             true,
+		"Co-authored-by: Qwen3.8 27B <model@example.org>":                              true,
+		"🤖 Generated with [Claude Code](https://claude.example)":                       true,
+		"Co-Authored-By: Claude Jones <cj@example.org>":                                false,
+		"Co-Authored-By: Claude Opus <claude.opus@example.org>":                        false,
+		"Co-Authored-By: Dana <noreply@anthropic.com>":                                 false,
+		"Co-Authored-By: Claudette <noreply@anthropic.com>":                            false,
+		"Co-Authored-By: Marc <marc@example.org>":                                      false,
+		"Reviewed-By: Claude Opus 4.5 <noreply@anthropic.com>":                         false,
+	} {
+		kept, err := importStripAttribution("Add rate limits\n\n"+line+"\n", models)
+		if err != nil || strings.Contains(kept, line) == credits {
+			t.Errorf("%q: kept %q, %v", line, kept, err)
+		}
+	}
+}

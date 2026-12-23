@@ -268,7 +268,8 @@ func TestStoreDesignationMovesToAnOwnersOwnDeviceAlone(t *testing.T) {
 func TestStoreDesignationEndsTheOldHoldersStore(t *testing.T) {
 	network, mail := protocol.IndexerScope_INDEXER_SCOPE_NETWORK, protocol.IndexerService_INDEXER_SERVICE_MAIL
 	for name, services := range map[string][]protocol.IndexerService{"a store alone": nil, "a store and mail": {mail}} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			sidecar, actAuthority, deltaApi := newActTestSidecar(t)
 			key := testConfigSealKey(1)
 			t.Cleanup(sidecar.InstallConfigKeys(&testConfigKeys{key: key}))
@@ -318,6 +319,6 @@ func TestStoreDesignationEndsTheOldHoldersStore(t *testing.T) {
 					t.Errorf("the old holder's services: %v, %v", opened, err)
 				}
 			}
-		})
+		}()
 	}
 }

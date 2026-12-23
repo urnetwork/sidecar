@@ -105,6 +105,9 @@ type ConfigSequencerHooks struct {
 	// A zero holder names api's local_store answer. A nonzero holder names a
 	// completed handoff and is included in local_store_moved.
 	Moved func(Id) (holder Id, moved bool)
+	// Judges each try at an entry's create right before it is sent, after every other check of the append, and answers
+	// the context it is sent with. An error sends nothing; a *ConfigSequencerError is the append's answer as it is.
+	Admit func(context.Context, Id) (context.Context, error)
 	// Test fixtures can stop the writer after a durable step and reopen it.
 	Barrier func(context.Context, string, Id, uint64) error
 	// A test fixture may simulate a sequencer withholding an entry.
@@ -183,6 +186,9 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		resolved.Verifier = defaults.Verifier
 	}
 	verifier := *resolved.Verifier
+	if verifier.copiedFrom == nil {
+		verifier.copiedFrom = resolved.Verifier
+	}
 	verifier.BridgeBodyJudge = nil
 	if verifier.Recovery != nil {
 		recovery := *verifier.Recovery
@@ -203,6 +209,13 @@ func NewConfigSequencer(cluster BlobCluster, settings *ConfigSequencerSettings, 
 		sequencer.hooks = *hooks
 	}
 	return sequencer
+}
+
+// A sequencer over the same store and under the same rules that has read nothing, with no hooks: it reads a half-written
+// run that this one's checkpoint waits to finish, and a run it verified is this one's to write.
+func (self *ConfigSequencer) Unread() *ConfigSequencer {
+	settings := self.settings
+	return NewConfigSequencer(self.cluster, &settings, nil)
 }
 
 // An active writer or waiter keeps its slot through eviction. Only an idle
@@ -909,6 +922,10 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 		testHookBarrier("config_sequencer.put.after", id.String())
 		barrierErr := self.barrier(ctx, "put.after", id, n)
 		if err != nil {
+			var refused *ConfigSequencerError
+			if errors.As(err, &refused) {
+				return nil, err
+			}
 			return nil, configSequencerUnavailable(tip, err)
 		}
 		if barrierErr != nil {
@@ -952,8 +969,14 @@ func (self *ConfigSequencer) create(ctx context.Context, id Id, key string, body
 	}
 	for range attempts {
 		putCtx := ctx
+		if !immutable && self.hooks.Admit != nil {
+			var err error
+			if putCtx, err = self.hooks.Admit(ctx, id); err != nil {
+				return nil, err
+			}
+		}
 		if self.hooks.PutContext != nil {
-			putCtx = self.hooks.PutContext(ctx, id, key, size)
+			putCtx = self.hooks.PutContext(putCtx, id, key, size)
 		}
 		_, err := self.cluster.PutIfNoneMatch(putCtx, key, body, options)
 		if err == nil {
@@ -1236,7 +1259,10 @@ func (self *ConfigSequencer) ReadEntries(ctx context.Context, id Id, after uint6
 // One page, held whole: the Genesis when after is 0, then entries in position
 // order until the page's entry or byte limit, a hidden or just-pruned entry,
 // or the end. authorize, when set, first judges the caller against the
-// caught-up state. A base's rows the store no longer holds are left out.
+// caught-up state. A base's rows the store no longer holds are left out. The
+// tip is the last entry's; with nothing past after it is the entry there, as a
+// holder's route names it (planRead), and none where the log ends before it, so
+// a caller tells a log it holds whole from one that lacks what it holds.
 func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) error) (*ConfigProjection, error) {
 	network, err := self.acquire(ctx, id)
 	if err != nil {
@@ -1308,6 +1334,15 @@ func (self *ConfigSequencer) read(ctx context.Context, id Id, after uint64, with
 	})
 	if err != nil {
 		return nil, err
+	}
+	if after != 0 && len(projection.Entries) == 0 && !projection.More {
+		held, err := self.entry(ctx, id, after)
+		if err != nil && !errors.Is(err, ErrBlobNotFound) {
+			return nil, err
+		}
+		if err == nil {
+			projection.Tip = held.pin
+		}
 	}
 	return projection, nil
 }

@@ -31,6 +31,8 @@ type templateEvalTestRooms struct {
 	// The checks of every tree, and those before the first agent worked.
 	checks, mined int
 	kept          map[string]string
+	// Whether every commit's suite reads the rule's file, as a repository's own check of its documents does.
+	readsRule bool
 }
 
 var _ templateEvalRooms = (*templateEvalTestRooms)(nil)
@@ -40,12 +42,24 @@ func (self *templateEvalTestRooms) EvalTree(ctx context.Context, commit string) 
 	return files, ctx.Err()
 }
 
-func (self *templateEvalTestRooms) EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+func (self *templateEvalTestRooms) EvalCheck(ctx context.Context, modes templateEvalModes, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	if !check.Whole || pin == (ProgramSha256{}) || env["DO_NOT_TRACK"] != "1" {
 		self.t.Errorf("a check ran as %+v", check)
 	}
 	self.checks++
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// the hidden tests are laid out where no agent's room is left
+		if len(self.trees) != 0 {
+			self.t.Errorf("a suite ran with %d rooms open", len(self.trees))
+		}
+	}()
 	exit, output := 0, strings.Builder{}
+	if self.readsRule && tree["AGENTS.md"] != "Run make.\n" {
+		// the suite stops at a document that isn't as it was
+		tree = map[string]string{}
+	}
 	for name, passed := range templateEvalTestSuites(tree) {
 		name, action := strings.ReplaceAll(name, "/", "."), "pass"
 		if !passed {
@@ -221,7 +235,7 @@ func (self *templateEvaluation) runForTest(t *testing.T) (*ProgramTemplateRunRes
 
 // What the app shows of the outcome's report of rule, computed again from the file the branch holds.
 func (self *templateEvalTestRooms) view(outcome *ProgramTemplateRunResult, rule string, settings *ProgramSettings) (*ProgramTemplateReportView, error) {
-	ref := templateEvalAsked(outcome.Reports, rule)
+	ref := templateEvalAsked(outcome.Reports, rule, nil)
 	if ref == nil {
 		return nil, ErrProgramTemplateUnavailable
 	}
@@ -303,6 +317,7 @@ func TestProgramTemplateEvaluationMeasuresARule(t *testing.T) {
 		"the rule":    func(next *templateEvaluation) { next.files["AGENTS.md"] = "Run make all.\n" },
 		"the model":   func(next *templateEvaluation) { next.cell.Model = "other" },
 		"the version": func(next *templateEvaluation) { next.cell.CliVersion = "1.5" },
+		"a setting":   func(next *templateEvaluation) { next.cell.Settings = ProgramSha256{2} },
 		"the month": func(next *templateEvaluation) {
 			next.clock.(*templateTestClock).Advance(32 * 24 * time.Hour)
 		},
@@ -314,6 +329,74 @@ func TestProgramTemplateEvaluationMeasuresARule(t *testing.T) {
 	gone := again(func(next *templateEvaluation) { delete(next.files, "AGENTS.md") })
 	if len(gone.Reports) != 0 || gone.State != ProgramTemplateRunQuiet {
 		t.Fatalf("a repository without its rule keeps %+v", gone)
+	}
+}
+
+// An arm says what its agent reads and nothing of how its work is graded: a suite that reads the rule's file finds it as
+// the pull request's base has it. What an agent itself wrote there is its work, and is graded as it left it.
+func TestProgramTemplateEvaluationGradesTheWorkAlone(t *testing.T) {
+	evaluation, rooms, agents := newTemplateEvalTest(t, 9, map[string]string{"AGENTS.md": "Run make.\n"})
+	rooms.readsRule = true
+	agents.solves = func(string, int) bool { return true }
+	outcome, _, err := evaluation.runForTest(t)
+	if err != nil || len(outcome.Reports) != 1 {
+		t.Fatalf("the run came to %+v: %v", outcome, err)
+	}
+	view, err := rooms.view(outcome, "AGENTS.md", evaluation.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, arm := range view.Report.Arms {
+		if arm.Metrics.Success != 1 {
+			t.Errorf("an arm whose agents all solved their tasks is graded %+v", arm)
+		}
+	}
+	base := map[string]string{"AGENTS.md": "Run make.\n", "a.go": "one\n"}
+	for name, row := range map[string]struct {
+		left templateEvalLeft
+		want string
+	}{
+		"the arm's text":     {left: templateEvalLeft{tree: map[string]string{"AGENTS.md": "Reworded.\n"}, content: "Reworded.\n", stands: true}, want: "Run make.\n"},
+		"no rule":            {left: templateEvalLeft{tree: map[string]string{}}, want: "Run make.\n"},
+		"the agent's own":    {left: templateEvalLeft{tree: map[string]string{"AGENTS.md": "Mine.\n"}, content: "Reworded.\n", stands: true}, want: "Mine.\n"},
+		"the agent's first":  {left: templateEvalLeft{tree: map[string]string{"AGENTS.md": "Mine.\n"}}, want: "Mine.\n"},
+		"the agent's remove": {left: templateEvalLeft{tree: map[string]string{}, content: "Reworded.\n", stands: true}, want: ""},
+	} {
+		if got := row.left.graded("AGENTS.md", base)["AGENTS.md"]; got != row.want {
+			t.Errorf("%s is graded with %q", name, got)
+		}
+	}
+}
+
+// What a run holds of its agents' words is what a drafting model may read: of the rule as written, and only with drafts.
+func TestProgramTemplateEvaluationHoldsNoUnreadWords(t *testing.T) {
+	for _, drafts := range []bool{false, true} {
+		evaluation, _, agents := newTemplateEvalTest(t, 1, map[string]string{"AGENTS.md": "Run make.\n"})
+		if drafts {
+			evaluation.drafts = &ProgramTemplateDraftQuote{Model: "drafter", Label: "A1", ExtraNanoUsd: 1}
+		}
+		work := &templateEvalWork{evaluation: evaluation, rule: &templateEvalRule{path: "AGENTS.md", text: "Run make.\n"}, rooms: map[Id]*programTemplateRoom{}, attempts: map[Id]*templateEvalAttempt{}, left: map[Id]*templateEvalLeft{}}
+		tasks, _, err := evaluation.history.evalTasks(t.Context(), evaluation.base, nil, evaluation, evaluation.settings.templateEval())
+		if err != nil || len(tasks) != 1 {
+			t.Fatalf("mined %d tasks: %v", len(tasks), err)
+		}
+		evaluation.tasks[tasks[0].task.Name] = tasks[0]
+		for _, text := range []string{"", "Run make.\n", "Reworded.\n"} {
+			snapshot, err := work.Admit(t.Context(), tasks[0].task)
+			if err == nil {
+				err = work.Work(t.Context(), snapshot, tasks[0].task.Name, text)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			attempt := work.attempts[snapshot.Guest]
+			if held := attempt.trajectory != "" || attempt.output != ""; held != (drafts && text == "Run make.\n") {
+				t.Errorf("with drafts %t, the run of %q holds %q and %q", drafts, text, attempt.trajectory, attempt.output)
+			}
+		}
+		if agents.works != 3 {
+			t.Fatalf("%d agents worked", agents.works)
+		}
 	}
 }
 
@@ -362,6 +445,15 @@ func TestProgramTemplateEvaluationProposesARemoval(t *testing.T) {
 	}
 	if view, err := rooms.view(outcome, "AGENTS.md#Style", evaluation.settings); err != nil || view.Report.Verdict != "costs more for nothing" {
 		t.Fatalf("the app shows %+v: %v", view, err)
+	}
+
+	// a gain that was detected is something for the money, though another wording has none of it
+	gains, _, agents := newTemplateEvalTest(t, 36, map[string]string{"AGENTS.md": "Tabs.\n"})
+	agents.solves = func(rule string, module int) bool { return strings.HasPrefix(rule, "Tabs.") || module%2 == 0 }
+	agents.tokens = func(rule string) int64 { return int64(100 + 900*min(len(rule), 1)) }
+	outcome, proposals, err = gains.runForTest(t)
+	if err != nil || len(proposals) != 0 || outcome.Reports[0].Verdict != "no detectable difference" {
+		t.Fatalf("a gain of 50 points at ten times the price came to %+v with %d proposals: %v", outcome, len(proposals), err)
 	}
 
 	few, _, agents := newTemplateEvalTest(t, 8, map[string]string{"AGENTS.md": "Tabs.\n"})
@@ -490,6 +582,35 @@ func TestProgramTemplateEvaluationStops(t *testing.T) {
 	if err != nil || len(outcome.Reports) != 1 || len(rooms.kept) != 1 || len(outcome.Notes) != 1 || outcome.Notes[0].Text != "1 of 2 rules were not measured: "+stop.text {
 		t.Fatalf("a model lost after the first rule came to %+v: %v", outcome, err)
 	}
+	// a runner that stops in the middle has the finished reports kept, but for one whose pull request nobody saw yet
+	for _, proposes := range []bool{false, true} {
+		evaluation, _, agents := newTemplateEvalTest(t, 9, map[string]string{"AGENTS.md": "Run make.\n", "web/AGENTS.md": "# Tabs\n"})
+		if agents.solves = func(rule string, module int) bool { return true }; proposes {
+			agents.tokens = func(rule string) int64 { return int64(100 + 50*min(len(rule), 1)) }
+		}
+		var held []*ProgramTemplateRunResult
+		evaluation.keeps = func(result *ProgramTemplateRunResult) error {
+			if raw, err := result.encode(evaluation.settings); err != nil || programTemplateRunResult(raw, evaluation.settings) == nil {
+				t.Errorf("no record holds %+v: %v", result, err)
+			}
+			held = append(held, result)
+			return nil
+		}
+		outcome, proposals, err := evaluation.runForTest(t)
+		if err != nil || len(outcome.Reports) != 2 || len(proposals) != 2 && proposes || len(proposals) != 0 && !proposes {
+			t.Fatalf("two rules came to %+v with %d proposals: %v", outcome, len(proposals), err)
+		}
+		if proposes {
+			if len(held) != 0 {
+				t.Fatalf("a report whose change nobody saw is kept in %+v", held[0])
+			}
+			continue
+		}
+		if len(held) != 2 || len(held[0].Reports) != 1 || held[0].Reports[0] != outcome.Reports[0] || held[0].NanoUsd != 8100 || len(held[0].Notes) != 1 ||
+			held[0].Notes[0].Text != "1 of 2 rules were not measured: its enclave stopped before the run ended" || len(held[1].Reports) != 2 || len(held[1].Notes) != 0 {
+			t.Fatalf("the runner keeps %+v", held)
+		}
+	}
 	// what ends the drafts leaves the rule's own report
 	for name, row := range map[string]struct {
 		draft string
@@ -515,7 +636,7 @@ func TestProgramTemplateEvalExcerpt(t *testing.T) {
 		text  string
 		limit int
 		want  string
-	}{{"short", 10, "short"}, {"", 10, "(nothing)"}, {"ééééééééééééééé", 13, "é\n[cut]\né"}, {"a\x00b", 10, "ab"}, {"abcdefghij", 4, "\n[cut]\n"}} {
+	}{{text: "short", limit: 10, want: "short"}, {text: "", limit: 10, want: "(nothing)"}, {text: "ééééééééééééééé", limit: 13, want: "é\n[cut]\né"}, {text: "a\x00b", limit: 10, want: "ab"}, {text: "abcdefghij", limit: 4, want: "\n[cut]\n"}} {
 		if got := templateEvalExcerpt(row.text, row.limit); got != row.want {
 			t.Errorf("%q within %d reads %q", row.text, row.limit, got)
 		}

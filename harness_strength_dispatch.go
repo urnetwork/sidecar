@@ -100,13 +100,7 @@ func (self *harnessAgent) checkRenderedToolBudget(selection *InferCatalogResolut
 	}) {
 		return nil
 	}
-	var tokens int64
-	for _, byteCount := range request.harnessSkillSectionByteCounts {
-		tokens += harnessEstimateTokens(settings, byteCount)
-	}
-	for _, tool := range request.Tools {
-		tokens += harnessEstimateTokens(settings, len(tool.Name)+len(tool.Description)+len(tool.Schema))
-	}
+	tokens := harnessRenderedToolTokens(settings, request.Tools, request.harnessSkillSectionByteCounts)
 	if budget := harnessToolBudget(settings, selection.Entry); budget < tokens {
 		return harnessSelectionRefusal(selection, "the run's tools and skill take %d tokens, past the model's tool budget of %d", tokens, budget)
 	}

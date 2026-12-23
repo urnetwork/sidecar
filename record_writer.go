@@ -1761,9 +1761,7 @@ func (self *recordWriter) load() error {
 				if err != nil {
 					continue
 				}
-				if recordKindSendsAtOnce(header.Kind()) {
-					queue.flushThroughSeq = max(queue.flushThroughSeq, entry.Seq)
-				}
+				queue.markKindWithLock(header.Kind(), entry.Seq)
 				// the journal keeps the entry's bytes; its kind says its body goes apart, and rides
 				entry.BodyApart = header.Kind().BodyApart()
 				if entry.BodyApart {

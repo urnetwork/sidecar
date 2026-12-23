@@ -187,11 +187,19 @@ type SidecarMigrationRepo struct {
 	// A mail repo, which a downgrade's whole move takes first (storage_migrate_whole.go).
 	Mail bool `json:"mail,omitempty"`
 	// The admin check: whether this device can move the repo, and a device that can where it cannot.
-	Admin         bool                 `json:"admin"`
-	AdminDeviceId *Id                  `json:"admin_device_id,omitempty"`
-	Step          SidecarMigrationStep `json:"step"`
+	Admin         bool `json:"admin"`
+	AdminDeviceId *Id  `json:"admin_device_id,omitempty"`
+	// A whole move's repo this device cannot move, whose log would take it among the repo's admins by its own statement,
+	// and one of those bound to its own member, which every device of theirs reads and writes already, as the proposal
+	// named it to the person: a vault, say.
+	Joins bool                 `json:"joins,omitempty"`
+	Own   bool                 `json:"own,omitempty"`
+	Step  SidecarMigrationStep `json:"step"`
 	// A merge's signed ref boundaries are durable at the destination, so a resume can repeat activation.
 	BoundaryFiled bool `json:"boundary_filed,omitempty"`
+	// The person's answer that this device joins the repo's admins in the source's log, recorded before it is filed and
+	// taken back where the log refuses it.
+	Take bool `json:"take,omitempty"`
 	// The source's verified ref inventory and carried GroupForm, recorded before publication.
 	ActivationDigest []byte `json:"activation_digest,omitempty"`
 	// The exact protected source cut that authorized verification and the later free.
@@ -205,6 +213,16 @@ type SidecarMigrationRepo struct {
 	Error       string `json:"error,omitempty"`
 }
 
+// Whether this device moves the repo without a question: it is an admin of it, or joins the admins of its own member's.
+func (self *SidecarMigrationRepo) Movable() bool {
+	return self.Admin || self.Own
+}
+
+// Whether the start of the move makes this device an admin of the repo, which the person is shown before it.
+func (self *SidecarMigrationRepo) JoinsAdmins() bool {
+	return self.Own && !self.Admin && !self.Finished()
+}
+
 // Whether a repo was freed and its key deliveries finished, or it was left at the source.
 func (self *SidecarMigrationRepo) Finished() bool {
 	return self.Step == SidecarMigrationStepFreed || self.Step == SidecarMigrationStepSkipped
@@ -216,8 +234,8 @@ func (self *SidecarMigrationRepo) canDeliverWithoutSource() bool {
 }
 
 // What stops a migration until the person resolves it (§18's SidecarMigrationClash): a detected clash, which carries
-// its id, choices and answer, or one a repo's run raised (no_admin, mismatch, no_room, refused), which carries neither and
-// which Resolve answers by repo with retry or skip.
+// its id, choices and answer, or one a repo's run raised (no_admin, mismatch, no_room, refused), which carries no id and
+// no answer and which Resolve answers by repo with retry or skip, or with take where its choices offer it.
 type SidecarMigrationClash struct {
 	ClashId *Id    `json:"clash_id,omitempty"`
 	RepoId  Id     `json:"repo_id"`
@@ -244,6 +262,15 @@ type SidecarMigrationClash struct {
 	Reviewed    bool                       `json:"reviewed,omitempty"`
 	// Why an answer's effect reopened the clash: a merge that refused, its choice taken away.
 	Error string `json:"error,omitempty"`
+}
+
+// The answers the clash takes: a detected one's own choices, and a raised one's retry and skip, then what the run that
+// raised it offers beside them.
+func (self *SidecarMigrationClash) Answers() []SidecarMigrationResolution {
+	if self.ClashId != nil {
+		return slices.Clone(self.Choices)
+	}
+	return append([]SidecarMigrationResolution{SidecarMigrationRetry, SidecarMigrationSkip}, self.Choices...)
 }
 
 // Whether the clash waits for an answer: a raised one until Resolve takes it away, a detected one until answered, and
@@ -273,6 +300,9 @@ const (
 	SidecarMigrationRetry SidecarMigrationResolution = "retry"
 	// Leave the repo in the source: never cut over, never freed.
 	SidecarMigrationSkip SidecarMigrationResolution = "skip"
+	// A whole move's no_admin alone: this device joins the repo's admins in the source's log, where that log lets it,
+	// and moves the repo.
+	SidecarMigrationTake SidecarMigrationResolution = "take"
 	// A detected clash's: move the repo whole beside the destination's under keep both's name, or write its content
 	// into the destination's repo by kind (§11.12).
 	SidecarMigrationKeepBoth SidecarMigrationResolution = "keep-both"
@@ -412,6 +442,11 @@ func (self *SidecarMigration) clash(clashId Id) *SidecarMigrationClash {
 		}
 	}
 	return nil
+}
+
+// Whether the inventory waits for the person's review, when they may leave repos out of the move.
+func (self *SidecarMigration) awaitsReview() bool {
+	return self.State == SidecarMigrationPaused && self.NeedsReview && !self.Reviewed
 }
 
 // Whether a clash waits for an answer.
@@ -770,13 +805,12 @@ func (self *Sidecar) storageMigrationRoom(ref StorageStoreRef) int64 {
 		}
 		return storageMigrateHostedRoom(limits)
 	case StorageModeIsland, StorageModeNetwork:
-		identity := self.currentIdentity()
-		if identity == nil || ref.HolderId == nil || *ref.HolderId != identity.SidecarId {
+		if ref.HolderId == nil {
 			return -1
 		}
 		state := self.StorageStatus()
-		if !state.HolderThis || !state.HolderReachable {
-			// the store this device holds is not the one in use, or its service has not answered
+		if state.HolderId == nil || *state.HolderId != *ref.HolderId || !state.HolderReachable {
+			// not the store in use, or its holder's service has not answered
 			return -1
 		}
 		return storageMigrateHeldRoom(state.StoreBytes, state.CapBytes, state.DiskBytes, state.FreeBytes, self.storageSettings().ReserveByteCount)
@@ -841,6 +875,7 @@ func (self *StorageMigrationEngine) List() ([]*SidecarMigration, error) {
 	migrations := self.migrationSnapshot()
 	for i, migration := range migrations {
 		migrations[i] = migration.clone()
+		self.recountRoom(migrations[i])
 	}
 	return migrations, nil
 }
@@ -864,12 +899,48 @@ func (self *StorageMigrationEngine) Get(migrationId Id) (*SidecarMigration, erro
 		return nil, err
 	}
 	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	migration, ok := self.byId[migrationId]
+	held, ok := self.byId[migrationId]
+	self.stateLock.Unlock()
 	if !ok {
 		return nil, ErrStorageMigrationUnknown
 	}
-	return migration.clone(), nil
+	// the engine replaces whole records at save, so held never changes
+	migration := held.clone()
+	self.recountRoom(migration)
+	return migration, nil
+}
+
+// Reads the destination's room again into the copy of a record whose review waits: the person may make room there, or
+// leave repos out, before they approve it.
+func (self *StorageMigrationEngine) recountRoom(migration *SidecarMigration) {
+	if self.args.Room == nil || migration.Destination == nil || !migration.awaitsReview() {
+		return
+	}
+	if roomByteCount, err := self.args.Room(context.Background(), *migration.Destination); err == nil {
+		migration.RoomByteCount = roomByteCount
+	}
+}
+
+// Leaves a repo out of a move whose review waits (skip), or takes it in again (retry), and counts what moves.
+func (self *SidecarMigration) pickRepo(repoId Id, resolution SidecarMigrationResolution) error {
+	repo := self.repo(repoId)
+	if repo == nil {
+		return ErrStorageMigrationUnknown
+	}
+	if self.Whole && repo.Kind == protocol.RepoKind_REPO_KIND_CONFIG {
+		return fmt.Errorf("%w: a whole move takes the network's settings", ErrStorageClashChoice)
+	}
+	switch {
+	case resolution == SidecarMigrationSkip && repo.Step == SidecarMigrationStepInventoried:
+		repo.Step = SidecarMigrationStepSkipped
+		self.ByteCount -= repo.ByteCount
+	case resolution == SidecarMigrationRetry && repo.Step == SidecarMigrationStepSkipped:
+		repo.Step = SidecarMigrationStepInventoried
+		self.ByteCount += repo.ByteCount
+	case resolution != SidecarMigrationSkip && resolution != SidecarMigrationRetry:
+		return fmt.Errorf("%w: %q before the move starts", ErrStorageClashChoice, resolution)
+	}
+	return nil
 }
 
 // What a pending migration is proposed with: the source, the stores the person may choose and why.
@@ -1054,7 +1125,10 @@ func storageMigrateCheckHolders(source StorageStoreRef, destination StorageStore
 
 // Resolves a clash on repoId. A detected clash takes resolution as its answer (keep-both, merge or skip, one of its
 // choices), as ResolveClash does; a clash a repo's run raised takes retry, which runs the repo's move again from its
-// start, or skip, which leaves it in the source. Once no clash stands the migration runs again.
+// start, or skip, which leaves it in the source, or take, where it is offered. Once no clash stands the migration runs
+// again. While the inventory waits for its review, skip leaves a repo that clashes with nothing out of the move, to fit
+// the room or because the person picks what moves (DESIGN-UI ST7; D-UI-5), and retry takes it in again; nothing runs
+// until the review is approved.
 func (self *StorageMigrationEngine) Resolve(ctx context.Context, migrationId Id, repoId Id, resolution SidecarMigrationResolution, origin SidecarActOrigin) (*SidecarMigration, error) {
 	if err := storageMigrateConfirmed(origin); err != nil {
 		return nil, err
@@ -1069,11 +1143,17 @@ func (self *StorageMigrationEngine) Resolve(ctx context.Context, migrationId Id,
 		return nil, err
 	}
 	// a clash the repo's run raised is answered as T19's, even where a detected clash of the repo stands answered
-	raised := slices.ContainsFunc(migration.Clashes, func(clash *SidecarMigrationClash) bool {
+	raised := slices.IndexFunc(migration.Clashes, func(clash *SidecarMigrationClash) bool {
 		return clash.ClashId == nil && clash.RepoId == repoId
 	})
-	if clash := migration.clashOfRepo(repoId); clash != nil && !raised {
+	if clash := migration.clashOfRepo(repoId); clash != nil && raised < 0 {
 		return self.answerClaimed(ctx, migration, clash, resolution)
+	}
+	if migration.awaitsReview() {
+		if err := migration.pickRepo(repoId, resolution); err != nil {
+			return nil, err
+		}
+		return migration, self.save(migration)
 	}
 	if migration.State != SidecarMigrationClashed {
 		return nil, fmt.Errorf("%w: %s", ErrStorageMigrationState, migration.State)
@@ -1090,6 +1170,11 @@ func (self *StorageMigrationEngine) Resolve(ctx context.Context, migrationId Id,
 		repo.ListenerMergeApplied = false
 	case SidecarMigrationSkip:
 		repo.Step = SidecarMigrationStepSkipped
+	case SidecarMigrationTake:
+		if raised < 0 || !slices.Contains(migration.Clashes[raised].Choices, SidecarMigrationTake) {
+			return nil, fmt.Errorf("%w: %q is not offered", ErrStorageClashChoice, resolution)
+		}
+		repo.Step, repo.Take = SidecarMigrationStepNone, true
 	default:
 		return nil, fmt.Errorf("%w: resolution %q", errInvalidSettings, resolution)
 	}
@@ -1316,6 +1401,11 @@ func (self *StorageMigrationEngine) runClaimed(ctx context.Context, migration *S
 		return self.wholeUnopened(migration, err)
 	}
 	if err != nil {
+		if ctx.Err() == nil && storageMigrateWholeRetryable(err) {
+			// a store whose holder is away as the run opens it stops the run as one that leaves in its middle does
+			migration.State, migration.Error = SidecarMigrationPaused, err.Error()
+			return migration.clone(), errors.Join(err, self.save(migration))
+		}
 		return migration, err
 	}
 	if run.mergeAccess != nil && run.mergeAccess.Close != nil {
@@ -1756,7 +1846,11 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 			if errors.As(err, &clash) || errors.As(err, &reopened) || ctx.Err() != nil {
 				return err
 			}
-			return fmt.Errorf("repo %s, toward %s: %w", repo.RepoId, next, err)
+			err = fmt.Errorf("repo %s, toward %s: %w", repo.RepoId, next, err)
+			if storageMigrateRoomRefusal(err) {
+				return self.waitForRoom(ctx, repo, err)
+			}
+			return err
 		}
 		repo.Step = next
 		if next == SidecarMigrationStepMerged && repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
@@ -1775,6 +1869,28 @@ func (self *storageMigrationRun) moveRepo(ctx context.Context, repo *SidecarMigr
 		}
 	}
 	return nil
+}
+
+// Whether a store refused what a move writes for want of room: its cap, its disk's reserve or the plan's storage.
+func storageMigrateRoomRefusal(err error) bool {
+	return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT)
+}
+
+// The destination ran out of room under a repo's copy: nothing of the repo was freed, so it waits as a clash, which a
+// retry copies again once there is room and a skip leaves where it is, while the other repos go on. A merge's source
+// the cut stopped takes writes again meanwhile; a whole move's went with its log.
+func (self *storageMigrationRun) waitForRoom(ctx context.Context, repo *SidecarMigrationRepo, cause error) error {
+	if self.whole == nil && storageMigrateSourceCut(repo.Step) {
+		repo.Step = SidecarMigrationStepReopening
+		if err := self.save(); err != nil {
+			return err
+		}
+		if err := self.restoreReopenedSource(ctx, repo); err != nil {
+			return err
+		}
+	}
+	return &storageMigrateClashError{reason: SidecarMigrationClashNoRoom, err: cause}
 }
 
 // The barrier after a step, "" for none.

@@ -233,6 +233,7 @@ func (self *ProgramSettings) readImport(ctx context.Context, clock Clock, read f
 	}
 }
 
+// One read of the installed list, which InstalledPacks makes again where an import moved under it.
 func (self *ProgramSettings) installedPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	items, err := self.savedPacks(ctx, name)
 	if err != nil {
@@ -263,10 +264,47 @@ type programImportRemovedHost interface {
 	removedImport(ctx context.Context, name string) (*ProgramImportReference, error)
 }
 
+// One branch an import pushed for its person, or the pull request opened from it (§43.17, T57).
+type ProgramImportBranchRow struct {
+	Repository string `json:"repository"`
+	Branch     string `json:"branch"`
+	// The host's name for the pull request, as "#12", empty for a branch that has none.
+	PullRequest string `json:"pull_request,omitempty"`
+	// As its row in Left open has it: open, finishing, finished or gone unmerged.
+	State string `json:"state"`
+	// Brings the branch to a clone of the person's own ("Get the branch"), empty once the work is over.
+	Fetch string `json:"fetch,omitempty"`
+}
+
+// What the import of that name pushed. Only the personal service holds it. Rows beside an error are what this device
+// holds of them.
+type programImportBranchHost interface {
+	importBranches(ctx context.Context, name string) ([]ProgramImportBranchRow, error)
+}
+
 // What the person reads: the installed imports, each with its setup's log, and the setups under way or failed (§43.9). By
-// name, once an import is removed, the record that says so (§43.16). Every act on an installed import keeps reading
-// InstalledPacks, so a removed row has no controls and a failed setup its Retry alone.
+// name, its branches and pull requests too, and once an import is removed, the record that says so, whose branches stay
+// (§43.16). Every act on an installed import keeps reading InstalledPacks, so a removed row has no controls and a failed
+// setup its Retry alone.
 func (self *ProgramSettings) ShownPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
+	rows, err := self.shownPacks(ctx, name)
+	if err != nil || name == "" || len(rows) == 0 {
+		return rows, err
+	}
+	host, ok := self.ImportHost.(programImportBranchHost)
+	if !ok {
+		return rows, nil
+	}
+	// the page stands without them: a vault out of reach hides nothing else of the import
+	branches, err := host.importBranches(ctx, name)
+	for _, row := range rows {
+		row.Branches, row.BranchesUnread = branches, err != nil
+	}
+	return rows, ctx.Err()
+}
+
+// ShownPacks' rows without their branches and pull requests.
+func (self *ProgramSettings) shownPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	rows, err := self.InstalledPacks(ctx, name)
 	if err != nil && (name == "" || !errors.Is(err, ErrProgramNotFound)) {
 		return nil, err

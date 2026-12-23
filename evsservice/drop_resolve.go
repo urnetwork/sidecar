@@ -288,8 +288,8 @@ func (self *dropRefReader) statementAt(version uint64, entry *sidecar.EvsWindowE
 	return self.source.statementOf(entry, statementBytes)
 }
 
-// The changes of the push at version on tokenPath or on a directory holding it, each writing one with its entry
-// version (RecordPushSource.ChangesAt).
+// The change of the push at version on tokenPath, one that writes it with its entry version, and its removals of a
+// directory holding it (RecordPushSource.ChangesAt).
 func (self *dropRefReader) changesAt(version uint64, entry *sidecar.EvsWindowEntry, tokenPath sidecar.EvsTokenPath) ([]*EvsCommittedChange, error) {
 	if err := self.readRecordOf(version, entry); err != nil {
 		return nil, err

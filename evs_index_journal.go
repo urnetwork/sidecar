@@ -74,9 +74,25 @@ type indexJournalDocument struct {
 	remove  bool
 	// A ref DELETE's ref tombstone: key is the ref_id.
 	refTombstone bool
+	// The path with every chunk of it, which a build enters as it stands at the pin, from the text, if this unit's push
+	// is still the one that changed it last: what a git push journals, whose version is the push's word alone.
+	whole bool
+	// The push made the path anew, whatever stood there before.
+	created bool
+	// A build has published a whole path already, and whether its text is none, for the names, which go out with the last
+	// of the unit.
+	done   bool
+	binary bool
 	// A put's key set and row as extraction gave them; nil once the bound stripped them.
 	keys indexKeySet
 	row  *indexRow
+}
+
+// The path a push moved a file from, by the committer's rename detection, and its last version there.
+type indexJournalMove struct {
+	From          string `json:"from"`
+	Version       uint64 `json:"version"`
+	CommitVersion uint64 `json:"commit_version"`
 }
 
 // One unit: what a committed content version owes the index.
@@ -93,6 +109,8 @@ type indexJournalUnit struct {
 	// The index epoch the journal had seen when the unit was journaled: work begun there.
 	epoch     uint64
 	documents []*indexJournalDocument
+	// Where each file the push moved was, by its new path; nil for none.
+	moves map[string]*indexJournalMove
 }
 
 // The head of a unit file.
@@ -106,6 +124,8 @@ type indexJournalUnitWire struct {
 	Stripped     bool                       `json:"stripped,omitempty"`
 	Epoch        uint64                     `json:"epoch,omitempty"`
 	Documents    []indexJournalDocumentWire `json:"documents"`
+
+	Moves map[string]*indexJournalMove `json:"moves,omitempty"`
 }
 
 // A document in a unit file's head; a put's entry follows the head unless the unit is stripped.
@@ -116,6 +136,10 @@ type indexJournalDocumentWire struct {
 	Version      uint64 `json:"version"`
 	Remove       bool   `json:"remove,omitempty"`
 	RefTombstone bool   `json:"ref_tombstone,omitempty"`
+	Whole        bool   `json:"whole,omitempty"`
+	Created      bool   `json:"created,omitempty"`
+	Done         bool   `json:"done,omitempty"`
+	Binary       bool   `json:"binary,omitempty"`
 }
 
 // One repo's journal. Construct with newIndexJournal.
@@ -216,7 +240,7 @@ func (self *IndexJournal) encode(unit *indexJournalUnit) ([]byte, error) {
 	wire := indexJournalUnitWire{
 		Format: indexJournalFormat, RefId: hex.EncodeToString(unit.refId[:]), Version: unit.version,
 		SignedTimeMs: unit.signedTimeMs, State: string(unit.state), Stripped: unit.stripped, Epoch: unit.epoch,
-		Documents: []indexJournalDocumentWire{},
+		Documents: []indexJournalDocumentWire{}, Moves: unit.moves,
 	}
 	if unit.pushId != (Id{}) {
 		wire.PushId = hex.EncodeToString(unit.pushId[:])
@@ -225,9 +249,9 @@ func (self *IndexJournal) encode(unit *indexJournalUnit) ([]byte, error) {
 	for _, document := range unit.documents {
 		wire.Documents = append(wire.Documents, indexJournalDocumentWire{
 			Key: hex.EncodeToString(document.key[:]), Name: document.name, Chunk: document.chunk, Version: document.version,
-			Remove: document.remove, RefTombstone: document.refTombstone,
+			Remove: document.remove, RefTombstone: document.refTombstone, Whole: document.whole, Created: document.created, Done: document.done, Binary: document.binary,
 		})
-		if unit.stripped || document.remove || document.refTombstone {
+		if unit.stripped || document.remove || document.refTombstone || document.whole {
 			continue
 		}
 		entry := &indexEntry{kind: indexEntryFull, key: document.key, version: document.version, row: document.row, keys: document.keys}
@@ -266,7 +290,7 @@ func (self *IndexJournal) decode(seq uint64, file []byte) (*indexJournalUnit, er
 	}
 	unit := &indexJournalUnit{
 		seq: seq, refId: refId, version: wire.Version, signedTimeMs: wire.SignedTimeMs,
-		state: indexJournalState(wire.State), stripped: wire.Stripped, epoch: wire.Epoch,
+		state: indexJournalState(wire.State), stripped: wire.Stripped, epoch: wire.Epoch, moves: wire.Moves,
 	}
 	if unit.state != indexJournalCommitted && unit.state != indexJournalSent {
 		return nil, errIndexJournalUndecodable
@@ -284,9 +308,10 @@ func (self *IndexJournal) decode(seq uint64, file []byte) (*indexJournalUnit, er
 		}
 		document := &indexJournalDocument{
 			key: [indexIdByteCount]byte(key), name: documentWire.Name, chunk: documentWire.Chunk, version: documentWire.Version,
-			remove: documentWire.Remove, refTombstone: documentWire.RefTombstone,
+			remove: documentWire.Remove, refTombstone: documentWire.RefTombstone, whole: documentWire.Whole, created: documentWire.Created,
+			done: documentWire.Done, binary: documentWire.Binary,
 		}
-		if !unit.stripped && !document.remove && !document.refTombstone {
+		if !unit.stripped && !document.remove && !document.refTombstone && !document.whole {
 			if len(tail) < 4 || len(tail) < 4+int(binary.BigEndian.Uint32(tail)) {
 				return nil, errIndexJournalUndecodable
 			}
@@ -488,6 +513,28 @@ func (self *IndexJournal) removeListed(listed func(document *indexJournalDocumen
 			return true, self.store.Remove(self.name(unit.seq))
 		}
 		unit.documents = kept
+		return true, self.write(unit)
+	})
+}
+
+// A push carried some of what the units of seqs owe: the whole paths whose keys done holds, those binaries names no text.
+// The units stay until a push says that the index holds their versions.
+func (self *IndexJournal) published(seqs []uint64, done map[[indexIdByteCount]byte]bool, binaries map[string]bool) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.eachWithLock(func(unit *indexJournalUnit) (bool, error) {
+		if !slices.Contains(seqs, unit.seq) {
+			return true, nil
+		}
+		changed := false
+		for _, document := range unit.documents {
+			if document.whole && !document.done && done[document.key] {
+				document.done, document.binary, changed = true, binaries[document.name], true
+			}
+		}
+		if !changed {
+			return true, nil
+		}
 		return true, self.write(unit)
 	})
 }

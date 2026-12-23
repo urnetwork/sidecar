@@ -219,6 +219,9 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 			self.runHosts && (cmd.Type != HarnessRpcHosts || explicit != nil || watch != nil || len(cmd.fields) != 0)) {
 		return nil, ErrHarnessRpcRefused
 	}
+	if self.runLaunch && cmd.Type == HarnessRpcLaunchAgent && sshLaunchWasTaken(self.codec.link) {
+		return nil, ErrHarnessRpcRefused
+	}
 	if join := sshJoinedRun(self.codec.link); join != (Id{}) {
 		check := *cmd
 		check.Origin = self.codec.Header().Origin
@@ -246,7 +249,7 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-self.closed:
-		return nil, ErrHarnessRpcClosed
+		return nil, &harnessRemoteUnsent{err: ErrHarnessRpcClosed}
 	case self.busy <- struct{}{}:
 		defer func() { <-self.busy }()
 	}
@@ -257,7 +260,11 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 		return nil, ErrHarnessRpcRefused
 	}
 	if err := self.refusal(ctx, self.codec.Mode()); err != nil {
+		ended := self.down()
 		self.fail(err)
+		if ended {
+			return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
+		}
 		return nil, ErrHarnessRpcRefused
 	}
 	stop := context.AfterFunc(ctx, func() { self.Close() })
@@ -268,6 +275,10 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 			if link, ok := self.codec.link.(*sshDeviceLink); ok && link.grant.local.core != nil && link.grant.local.core.log != nil {
 				link.grant.local.core.log.Warningf("[harness]a person's text for an agent on another device was not sent: %v", err)
 			}
+			var unsent *harnessRemoteUnsent
+			if errors.As(err, &unsent) {
+				return nil, &harnessRemoteUnsent{err: ErrHarnessRpcRefused}
+			}
 			return nil, ErrHarnessRpcRefused
 		}
 		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok || !self.allowed(ctx) {
@@ -277,6 +288,9 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	response, err := self.exchange(ctx, cmd)
 	if err != nil {
 		return nil, err
+	}
+	if self.runLaunch && cmd.Type == HarnessRpcLaunchAgent && response.Success {
+		sshLaunchTaken(self.codec.link)
 	}
 	refused := self.refusal(ctx, self.codec.Mode())
 	if !stop() || refused != nil {

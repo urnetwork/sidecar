@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func sidecarHttpBuildContext() build.Context {
@@ -443,7 +444,12 @@ func TestHttpLegPassesInAWorker(t *testing.T) {
 
 	// these two read the source tree, which a Worker has no file system for
 	skip := "^(TestHookFilesSplitOnTag|TestHooksEmptyWithoutTag)$"
-	output, err := runInWorkerHarness(t, wasmPath, "-test.v", "-test.count=1", "-test.skip", skip)
+	args := []string{"-test.v", "-test.count=1", "-test.skip", skip}
+	// the leg ends half a minute before go test's own limit, naming the test it was at, and leaves no node running
+	if deadline, ok := t.Deadline(); ok {
+		args = append(args, "-test.timeout="+max(time.Second, time.Until(deadline)-30*time.Second).String())
+	}
+	output, err := runInWorkerHarness(t, wasmPath, args...)
 	if err != nil {
 		t.Fatalf("the leg's tests failed: %v\n%s", err, output)
 	}

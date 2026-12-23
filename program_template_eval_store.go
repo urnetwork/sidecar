@@ -161,12 +161,17 @@ func (self *ProgramStanding) templateEvalRecord(ctx context.Context, program, sc
 	return view.history.templateReports(head, &self.program), proposed, nil
 }
 
-// Which of the reports a reader asked for: a rule's, or with no rule the one that asks something of the person, then
-// the newest.
-func templateEvalAsked(reports []ProgramTemplateEvalRef, rule string) *ProgramTemplateEvalRef {
+// Which of the reports a reader asked for: a rule's, or with no rule the newest that asks something of the person, by its
+// verdict or by a change in the open pull request, then the newest.
+func templateEvalAsked(reports []ProgramTemplateEvalRef, rule string, proposed *ProgramTemplateRunDelivery) *ProgramTemplateEvalRef {
 	var found *ProgramTemplateEvalRef
+	asks := func(ref *ProgramTemplateEvalRef) bool {
+		return proposed.status() != nil && slices.ContainsFunc(proposed.Findings, func(finding ProgramTemplateDeliveredFinding) bool {
+			return finding.Place == templateEvalPlace(ref.Rule, ref.RuleSha256)
+		})
+	}
 	weight := func(ref *ProgramTemplateEvalRef) int64 {
-		if ref.Verdict == "hurts" || ref.Verdict == "costs more for nothing" {
+		if ref.Verdict == "hurts" || ref.Verdict == "costs more for nothing" || asks(ref) {
 			return math.MaxInt64/2 + ref.AtMillis
 		}
 		return ref.AtMillis
@@ -198,7 +203,7 @@ func (self *programTemplateNative) ReadTemplateReport(ctx context.Context, scope
 	if err != nil {
 		return nil, err
 	}
-	ref := templateEvalAsked(reports, scope.Rule)
+	ref := templateEvalAsked(reports, scope.Rule, proposed)
 	if ref == nil {
 		return nil, templateRefusal(ErrProgramTemplateUnavailable, "The eval suite has no report of this rule yet.")
 	}
@@ -280,7 +285,14 @@ func (self *programTemplateRepositories) report(ctx context.Context, place progr
 	}
 	defer reader.Close()
 	raw, err := io.ReadAll(io.LimitReader(reader, int64(self.settings.templateEval().ReportMaxByteCount)+1))
-	return string(raw), err
+	if err != nil {
+		return "", err
+	}
+	if ProgramSha256(sha256.Sum256(raw)) != ref.Sha256 {
+		// the newest one alone is kept, from before its run's end is in the record
+		return "", templateRefusal(ErrProgramTemplateUnavailable, "The agents' enclave has measured this rule again since, and that run's end isn't recorded yet. In words: %s: %s", ref.Rule, ref.Words)
+	}
+	return string(raw), nil
 }
 
 // One file of a commit that a template's own branch on evs holds.

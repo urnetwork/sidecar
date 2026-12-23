@@ -77,10 +77,11 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 				}
 				return repos, nil
 			},
-			Rename: self.storageMigrationRename(destinationGenesis), SourceLabel: self.storageMigrationSourceLabel(source),
+			Rename: self.storageMigrationRename(destinationGenesis), SourceLabel: self.storageMigrationSourceLabel(ctx, source, nil),
 		}
 		groups := &StorageMigrateGkmCarryArgs{
 			Destination: target.Gkm, SourceGenesis: sourceGenesis, DestinationGenesis: destinationGenesis,
+			CatchUp: target.catchUpKeys,
 		}
 		if sourceNeeded {
 			old, err := self.openStorageMigrationStore(ctx, source, true)
@@ -88,7 +89,7 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 				target.Close()
 				return nil, err
 			}
-			access.Source = old.Evs
+			access.Source, access.SourceLabel = old.Evs, self.storageMigrationSourceLabel(ctx, source, old)
 			access.Close = func() {
 				old.Close()
 				target.Close()

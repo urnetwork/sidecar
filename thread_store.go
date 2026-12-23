@@ -224,6 +224,15 @@ func (self *ThreadStore) Settings() *ThreadSettings {
 	return self.settings
 }
 
+// Calls arrived as entries reach this device's copy of the person's vault, its own among them.
+func (self *threadRecordLog) arrivals(arrived func()) (func(), error) {
+	vaultId, err := self.vault()
+	if err != nil {
+		return nil, err
+	}
+	return self.record.writer.boundStreams().Subscribe(vaultId, func(Id) { arrived() }), nil
+}
+
 // Calls listener with each version this store writes, outside every lock; the returned function removes it.
 func (self *ThreadStore) AddListener(listener func(*ThreadVersion)) func() {
 	self.stateLock.Lock()
@@ -248,13 +257,14 @@ func (self *threadRecordLog) vault() (Id, error) {
 	return vaultId, nil
 }
 
-// The key of the time past which a context's reads of the threads no longer wait for the vault.
+// The key of the time past which a context's reads of the threads no longer wait for the vault, on the machine's clock
+// as a context's own deadline is.
 type threadSyncDeadline struct{}
 
 // ctx for the reads a run waits on: from RunSyncTimeout on, they go by the threads this device holds, as they do with
 // the vault out of reach, so a slow store holds up neither the run's end nor the person's next message (D-PAR-10).
 func threadRunContext(ctx context.Context, settings *ThreadSettings) context.Context {
-	return context.WithValue(ctx, threadSyncDeadline{}, time.Now().Add(settings.RunSyncTimeout))
+	return context.WithValue(ctx, threadSyncDeadline{}, RealClock{}.Now().Add(settings.RunSyncTimeout))
 }
 
 // Every thread's newest version, by thread id. A vault this device cannot reach now reads what it holds, and the

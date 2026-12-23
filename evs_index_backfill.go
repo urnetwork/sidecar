@@ -56,22 +56,6 @@ var (
 	errIndexBackfillerArgs = errors.New("index backfiller without its store, settings, writer, ref key or content refs")
 )
 
-// The backfiller's own times and counts. The push life is the format's (IndexFormatSettings).
-type IndexBackfillSettings struct {
-	// How long after its commit a push no rule counts indexed waits before a backfill takes it: 10 min (BackfillAge;
-	// §11.14's coverage row), long enough for its committer's own companion push. Non-positive takes every unindexed
-	// push at once.
-	BackfillAge time.Duration
-	// Builds of one backfill, the first included, before it gives up on the refusals it rebuilds after: 8, a reading.
-	// Non-positive is one.
-	AttemptCount int
-}
-
-// The backfiller's defaults, a fresh value each call.
-func DefaultIndexBackfillSettings() *IndexBackfillSettings {
-	return &IndexBackfillSettings{BackfillAge: 10 * time.Minute, AttemptCount: 8}
-}
-
 // What a record log's backfill asks of its run cards (DESIGN-DETAILS 15.2.8 and 15.2.9): SEARCH-M10-28's fold
 // (IndexRecordLog). Nil on every other ref. erasureSet is the index's erasure set at the push's base, nil for none,
 // which with the ERASEs the log holds says which entries are erased at epoch (15.2.2).
@@ -141,6 +125,8 @@ type IndexBackfiller struct {
 	// The index epoch at which this device last read the log's erasure ref for its cards, and whether it has.
 	cardEpoch     uint64
 	cardEpochRead bool
+	// The version of a file-mode ref through which no push past its names partition changed a name.
+	namesFloor uint64
 }
 
 var _ indexBackfiller = (*IndexBackfiller)(nil)
@@ -181,6 +167,8 @@ type indexBackfillRef struct {
 	h uint64
 	// The entries the push carries for the ref.
 	entryCount int
+	// The build stopped short of what is due (IndexBackfillSettings.BuildVersionCount and BuildChangeCount).
+	limited bool
 }
 
 // What one Backfill did.
@@ -192,14 +180,24 @@ type indexBackfillOutcome struct {
 	events []SidecarEvent
 	// Builds, the committed one included.
 	attempts int
+	// The last push left due pushes to another.
+	more bool
 }
 
-// The schedule's call (indexer_search.go): the rewrites of every due DROP (evs_index_drop.go), then one backfill of
-// every due content ref.
+// The schedule's call (indexer_search.go): the rewrites of every due DROP (evs_index_drop.go), then a backfill of every
+// due content ref, then of a file-mode ref's names (evs_index_names_backfill.go).
 func (self *IndexBackfiller) Backfill(ctx context.Context) error {
 	_, dropErr := self.backfillDrops(ctx)
-	_, err := self.backfill(ctx)
-	return errors.Join(dropErr, err)
+	for {
+		outcome, err := self.backfill(ctx)
+		if err != nil {
+			return errors.Join(dropErr, err)
+		}
+		if !outcome.more {
+			break
+		}
+	}
+	return errors.Join(dropErr, self.backfillNames(ctx))
 }
 
 // The barrier key of this ref: <repo>:<ref>, an opaque id with no slash (testhook.go; I-13).
@@ -268,7 +266,7 @@ func (self *IndexBackfiller) attempt(ctx context.Context, outcome *indexBackfill
 		return false, err
 	}
 	outcome.events = view.events()
-	outcome.refs = nil
+	outcome.refs, outcome.more = nil, false
 	if view.erasureSetUnreadable {
 		return false, errIndexErasureSetUnreadable
 	}
@@ -302,6 +300,7 @@ func (self *IndexBackfiller) attempt(ctx context.Context, outcome *indexBackfill
 			return false, err
 		}
 		outcome.refs = append(outcome.refs, ref)
+		outcome.more = outcome.more || ref.limited
 	}
 	if len(build.pending) == 0 && len(build.rows) == 0 {
 		for _, ref := range outcome.refs {
@@ -342,6 +341,18 @@ func (self *IndexBackfiller) attempt(ctx context.Context, outcome *indexBackfill
 			return false, indexRerunCollected(err)
 		}
 	}
+	if len(build.folds) != 0 {
+		// the names of the same pushes, which a reader looks for in the partition once the horizon says so
+		padKey, err := self.args.padKey(ctx)
+		if err != nil {
+			return false, err
+		}
+		names, removed, err := view.foldNames(ctx, self.args.refKey, build.folds, normalizer, padKey)
+		if err != nil {
+			return false, indexRerunCollected(err)
+		}
+		files, removals = append(files, names...), append(removals, removed...)
+	}
 	testHookBarrier("evs.index.backfill.built", self.barrierKey())
 
 	// 6: sent within the push's life
@@ -380,6 +391,8 @@ type indexBackfillBuild struct {
 	// The entries the push carries, and the coverage rows it raises.
 	pending []*indexPendingDocument
 	rows    []*protocol.IndexCoverage
+	// What the push folds into the names partition.
+	folds []*indexNamesFold
 }
 
 // What one content ref gives the push: its pin, its coverage, h, and its entries and rows added to the build's.
@@ -407,6 +420,13 @@ func (self *indexBackfillBuild) refWork(ctx context.Context, content indexConten
 		// every push of the stream is this writer's, so its own row reaches them as a horizon would
 		_, writerRows := indexCoverageRows(self.root, refId)
 		floor = max(floor, writerRows[args.writer])
+	}
+	named, _ := content.(indexNamedContent)
+	if named != nil {
+		horizon, _ := indexCoverageRows(self.root, refId)
+		if limit := uint64(max(0, self.backfiller.settings.BuildVersionCount)); limit != 0 && max(horizon, floor)+limit < ref.pin {
+			ref.pin, ref.limited = max(horizon, floor)+limit, true
+		}
 	}
 	coverage, err := indexCoverageOf(ctx, &indexCoverageArgs{
 		view:       view,
@@ -444,6 +464,16 @@ func (self *indexBackfillBuild) refWork(ctx context.Context, content indexConten
 		return due
 	}
 	due := dueThrough(h)
+	if limit := self.backfiller.settings.BuildChangeCount; named != nil && 0 < limit {
+		changeCount := 0
+		for index, counted := range due {
+			if changeCount += len(counted.push.changes); limit < changeCount && 0 < index {
+				h, ref.limited = counted.push.version-1, true
+				due = due[:index]
+				break
+			}
+		}
+	}
 	if len(due) == 0 {
 		return ref, nil
 	}
@@ -489,10 +519,16 @@ func (self *indexBackfillBuild) refWork(ctx context.Context, content indexConten
 		paths = append(paths, path)
 	}
 	slices.Sort(paths)
+	binaries := map[string]bool{}
 	for _, path := range paths {
 		state, err := content.State(ctx, path, ref.pin)
 		if err != nil {
 			return nil, err
+		}
+		if named != nil {
+			if binaries[path], err = indexContentBinary(state, view.settings); err != nil {
+				return nil, err
+			}
 		}
 		if state.version == 0 || h < state.commitVersion {
 			// never stood, or changed again after h: left to that change's own entry
@@ -511,8 +547,8 @@ func (self *indexBackfillBuild) refWork(ctx context.Context, content indexConten
 		}
 	}
 	// a ref DELETE gives a ref tombstone on ur/index, the newest of the due ones
+	deleted := uint64(0)
 	if view.companion {
-		deleted := uint64(0)
 		for _, counted := range due {
 			if counted.push.deletesRef {
 				deleted = counted.push.version
@@ -523,6 +559,20 @@ func (self *indexBackfillBuild) refWork(ctx context.Context, content indexConten
 			copy(key[:], refId.Bytes())
 			self.pending = append(self.pending, &indexPendingDocument{kind: indexEntryRefTombstone, key: key, version: deleted})
 		}
+	}
+	if view.companion && named != nil && args.padKey != nil && args.repoKind == protocol.RepoKind_REPO_KIND_GENERAL {
+		versions := map[uint64]bool{}
+		for _, counted := range coverage.pushes {
+			if counted.push.version <= h && counted.count != indexPushCovered {
+				versions[counted.push.version] = true
+			}
+		}
+		fold, err := indexNamesFoldOf(ctx, content, named, args.refKey, versions, deleted != 0)
+		if err != nil {
+			return nil, err
+		}
+		fold.binaries = binaries
+		self.folds = append(self.folds, fold)
 	}
 	// a record log's cards of the runs the due versions touched, folded at the push's epoch, the erasure ref read above
 	// (15.2.9)

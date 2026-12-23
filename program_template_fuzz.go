@@ -312,7 +312,7 @@ func (self *templateRun) fuzz(ctx context.Context, row int) (*templateMachineRep
 		remaining := self.settings.TemplateFuzzRunTimeout - self.fuzzed
 		if deadline, ok := ctx.Deadline(); ok {
 			// half of what is left stays for the fix and its checks
-			remaining = min(remaining, time.Until(deadline)/2)
+			remaining = min(remaining, deadline.Sub(RealClock{}.Now())/2)
 		}
 		budget := self.settings.templateFuzzBudget(remaining, len(targets))
 		if budget < time.Second {

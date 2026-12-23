@@ -724,9 +724,11 @@ type RecordCoverageRow struct {
 	// The run's finds and the files opened from it, counted; nil for none.
 	Files *RunFileCounts
 	// What it met of the person's secrets and asked them for, counted; nil for none, and in a team record's row.
-	Private  *RunPrivateCounts
-	FirstSeq uint64
-	LastSeq  uint64
+	Private *RunPrivateCounts
+	// The version of the redaction rules it was sealed under (§37.5), 0 where its writer named none.
+	RulesVersion uint32
+	FirstSeq     uint64
+	LastSeq      uint64
 	// The newest coverage entry is no older than the run's last event (RECORD.md section 4.3's re-open row).
 	Ended bool
 	// No coverage entry yet: the run is open.
@@ -867,6 +869,7 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 					row.Gaps = slices.Clone(coverage.GetGaps())
 					row.Files = runFileCountsOf(coverage.GetFiles())
 					row.Private = runPrivateCountsOf(coverage.GetPrivate())
+					row.RulesVersion = coverage.GetRulesVersion()
 					row.FirstSeq = coverage.GetFirstSeq()
 					row.LastSeq = coverage.GetLastSeq()
 				}

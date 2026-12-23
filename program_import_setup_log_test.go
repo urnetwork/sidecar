@@ -285,9 +285,9 @@ func TestProgramImportSetupFailures(t *testing.T) {
 		code string
 		why  string
 	}{
-		{"start", said, "start", ""}, {"fetch", ErrProgramImportChanged, "source", ErrProgramImportChanged.Error()}, {"fetch", said, "source", ""},
-		{"setup", errors.Join(ErrProgramImportSetupFailed, said), "setup", ""}, {"install", ErrProgramImportNoDriver, "install", "This enclave's release cannot run an import's harness."},
-		{"snapshot", ErrProgramImportSnapshotSize, "snapshot", "The installed import is too large to keep."}, {"ready", said, "install", ""},
+		{step: "start", err: said, code: "start", why: ""}, {step: "fetch", err: ErrProgramImportChanged, code: "source", why: ErrProgramImportChanged.Error()}, {step: "fetch", err: said, code: "source", why: ""},
+		{step: "setup", err: errors.Join(ErrProgramImportSetupFailed, said), code: "setup", why: ""}, {step: "install", err: ErrProgramImportNoDriver, code: "install", why: "This enclave's release cannot run an import's harness."},
+		{step: "snapshot", err: ErrProgramImportSnapshotSize, code: "snapshot", why: "The installed import is too large to keep."}, {step: "ready", err: said, code: "install", why: ""},
 	} {
 		code, why := importSetupFailure(sample.step, sample.err)
 		if step, sentence := importFailure(code); code != sample.code || why != sample.why || step == "" || sentence == "" || strings.Contains(why, "said") {

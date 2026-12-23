@@ -13,8 +13,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -439,23 +441,32 @@ func TestHookOversizeSendsSizeAlone(t *testing.T) {
 	}
 }
 
-// Grok Build's beforeMCPExecution retains its local permission answer when the daemon is absent.
+// Grok Build's beforeMCPExecution keeps its local permission answer when the daemon is absent: ask for an outward tool of
+// ur's by the catalog in the binary (§16.7), and nothing for mail_send, which files its own request for approval.
 func TestHookCursorAsksWithoutDaemon(t *testing.T) {
 	directory := shortTestDirectory(t)
-	const payload = `{"conversation_id":"c1","hook_event_name":"beforeMCPExecution","workspace_roots":["/tmp/sidecartest/project"],"tool_name":"mail_send","tool_input":"{}","command":"/tmp/sidecartest/bin/ur mcp"}`
+	const payload = `{"conversation_id":"c1","hook_event_name":"beforeMCPExecution","workspace_roots":["/tmp/sidecartest/project"],"tool_name":"%s","tool_input":"{}","command":"/tmp/sidecartest/bin/ur mcp"}`
+	outward := mcp.McpOutwardToolNames()
+	if !slices.Contains(outward, "tls_publish") {
+		t.Fatalf("tls_publish is not among ur's outward tools %q", outward)
+	}
 	for _, fixture := range []struct {
+		tool string
 		args []string
 		exit int
+		want string
 	}{
-		{args: []string{"grok"}, exit: urExitOk},
-		{args: []string{"grok", "--required"}, exit: urExitHookRequired},
+		{tool: "tls_publish", args: []string{"grok"}, exit: urExitOk, want: "{\"permission\":\"ask\"}\n"},
+		{tool: "tls_publish", args: []string{"grok", "--required"}, exit: urExitHookRequired, want: "{\"permission\":\"ask\"}\n"},
+		{tool: "mail_send", args: []string{"grok"}, exit: urExitOk},
+		{tool: "mail_send", args: []string{"grok", "--required"}, exit: urExitHookRequired},
 	} {
 		cli, stdout, _ := newTestHookCli(t, filepath.Join(directory, "s"))
-		if code := awaitTestHook(t, runTestHook(t.Context(), cli, payload, fixture.args...)); code != fixture.exit {
-			t.Fatalf("%v exited %d, want %d", fixture.args, code, fixture.exit)
+		if code := awaitTestHook(t, runTestHook(t.Context(), cli, fmt.Sprintf(payload, fixture.tool), fixture.args...)); code != fixture.exit {
+			t.Fatalf("%s: %v exited %d, want %d", fixture.tool, fixture.args, code, fixture.exit)
 		}
-		if stdout.String() != "{\"permission\":\"ask\"}\n" {
-			t.Errorf("%v wrote stdout %q", fixture.args, stdout.String())
+		if stdout.String() != fixture.want {
+			t.Errorf("%s: %v wrote stdout %q, want %q", fixture.tool, fixture.args, stdout.String(), fixture.want)
 		}
 	}
 }

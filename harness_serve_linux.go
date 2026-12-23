@@ -131,7 +131,7 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 	}, nil
 }
 
-// TakeOverImportCards is TakeOverCards for an import's enclave (§43.7): the import's agent keeps its name and its threads
+// As TakeOverCards, for an import's enclave (§43.7): the import's agent keeps its name and its threads
 // from one start to the next, which a new incarnation would else register beside its own old card. No former run of it
 // opens again, since a start brings back what the person approved and no conversation.
 func (self *EnclaveSshBinding) TakeOverImportCards(ctx context.Context) error {

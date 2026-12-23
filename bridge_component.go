@@ -16,7 +16,9 @@
 //	          CompileDelay, at most one each CompileMinInterval, retried at CompileRetryInterval doubling to
 //	          CompileRetryMaxInterval after an error, which changes nothing but an alarm; a result goes to SetState
 //	          with the log run from its base through its pin, and a compile that captured a lower pin than the state
-//	          in force is dropped by the posture whole
+//	          in force is dropped by the posture whole. A save's new base stands before this device has read its rules'
+//	          ports and prefixes, so the compile waits for them, at most DetailTimeout, while the state in force keeps
+//	          its flows; and one that ran without them runs again once they are read (detailWaits)
 //	attach    per client generation (12.2.5's gate): the NAT with the hook in its settings, never installed after;
 //	          the catch-up, every entry above the sink's state pin replayed with its denials, waiting for the client's
 //	          follow where its store lagged the posture's and alarming catch_up_waiting after CatchUpAlarmTimeout; a
@@ -116,6 +118,9 @@ type BridgeComponentSettings struct {
 	// The first retry after a compile's error, doubling to CompileRetryMaxInterval: 5 s to 5 min.
 	CompileRetryInterval    time.Duration
 	CompileRetryMaxInterval time.Duration
+	// The longest a compile waits for the ports and prefixes of a new base's rules, from the first base that left it
+	// waiting, before it runs closed without them: 3 s, so a device still acts on a change within 5 s of it.
+	DetailTimeout time.Duration
 	// How long a start's catch-up waits for the client's follow to reach the posture's pin before it alarms
 	// catch_up_waiting: 30 s. It waits on after the alarm; the provider is never built before the catch-up.
 	CatchUpAlarmTimeout time.Duration
@@ -156,6 +161,7 @@ func DefaultBridgeComponentSettings() *BridgeComponentSettings {
 		CompileMinInterval:          1 * time.Second,
 		CompileRetryInterval:        5 * time.Second,
 		CompileRetryMaxInterval:     5 * time.Minute,
+		DetailTimeout:               3 * time.Second,
 		CatchUpAlarmTimeout:         30 * time.Second,
 		WindowDelegationMaxLifetime: 168 * time.Hour,
 		BindingRefreshInterval:      6 * time.Hour,
@@ -184,6 +190,8 @@ type BridgeComponentArgs struct {
 	RepoKeyAt func(generation uint64) *EvsRepoKey
 	// AclFollower's local policy, nil with no document or before it compiles.
 	AclLocal func() *AclLocalPolicy
+	// Closed once AclLocal answers another policy. With nil no compile waits for one, and the next compile reads it.
+	AclLocalChanged func() <-chan struct{}
 	// Devices selected by name in the person's model settings, nil for none.
 	ModelExitIds func(context.Context) []Id
 	// Takes every advertiser's subnet routes in force at each state the component compiles that the device role then
@@ -280,6 +288,12 @@ type BridgeComponent struct {
 	shareTables *BridgeShareTableView
 	// The Community reach worker and cache, when the daemon provides island pairing.
 	paired *bridgeComponentPaired
+	// run's own: the local policy the last compile read and whether it held that state's detail; whether the wanted
+	// compile waits for the detail, and until when, zero before a base left one waiting
+	compiledLocal *AclLocalPolicy
+	compiledWhole bool
+	detailWaiting bool
+	detailUntil   time.Time
 
 	stateLock sync.Mutex
 	// the entries the callback read on the follower's goroutine, oldest first, which run takes
@@ -754,6 +768,11 @@ func (self *BridgeComponent) run() {
 	// select takes any of its ready cases at random: a case taken as the component closed reads as the end
 	for self.ctx.Err() == nil {
 		_, tipChanged := self.tip.Get()
+		// taken before a compile reads the policy, so an install meanwhile is not missed
+		var detailChanged <-chan struct{}
+		if self.args.AclLocal != nil && self.args.AclLocalChanged != nil {
+			detailChanged = self.args.AclLocalChanged()
+		}
 		var reads []*BridgeConfigEntry
 		func() {
 			self.stateLock.Lock()
@@ -775,7 +794,9 @@ func (self *BridgeComponent) run() {
 		if self.compileWanted {
 			due := self.compileDueAt()
 			if !due.After(self.clock.Now()) {
-				self.compileNow()
+				if !self.detailWaits() {
+					self.compileNow()
+				}
 				continue
 			}
 			compileAt = ClockAfterAt(self.clock, due)
@@ -785,6 +806,11 @@ func (self *BridgeComponent) run() {
 		case work := <-self.requests:
 			work()
 		case <-tipChanged:
+		case <-detailChanged:
+			if local := self.args.AclLocal(); local != nil && local != self.compiledLocal {
+				self.detailWaiting = false
+				self.wantCompileAt(self.clock.Now())
+			}
 		case at := <-self.modelExitsChanged:
 			self.wantCompileAt(at)
 		case at := <-self.nameZonesChanged:
@@ -832,10 +858,43 @@ func (self *BridgeComponent) wantCompileAt(at time.Time) {
 	}
 }
 
+// Whether the wanted compile waits for the detail of the newest state's rules: their ports and prefixes, which this
+// device reads after the base that carries the rules is in force. A compile without them drops every row that needs
+// one, and so ended the flows of each rule a save left alone. The state in force stays meanwhile, for DetailTimeout at
+// most, and a denial is still handed at once. A device whose last compile had no detail either, as one that holds no
+// config key, waits for none. On run's goroutine.
+func (self *BridgeComponent) detailWaits() bool {
+	log := self.args.Config.Log()
+	if log == nil || self.args.AclLocal == nil || self.args.AclLocalChanged == nil || !self.compiledWhole {
+		return false
+	}
+	state := log.State()
+	if state == nil || bridgeDetailHeld(state, self.args.AclLocal()) {
+		self.detailUntil = time.Time{}
+		return false
+	}
+	now := self.clock.Now()
+	if self.detailUntil.IsZero() {
+		self.detailUntil = now.Add(self.settings.DetailTimeout)
+	}
+	self.detailWaiting = now.Before(self.detailUntil)
+	return self.detailWaiting
+}
+
+// Whether local holds the ports and prefixes of every rule of state's base that a bridge compiles, true with no
+// document, whose rules every device holds. A state whose rows do not build waits for nothing.
+func bridgeDetailHeld(state *ConfigState, local *AclLocalPolicy) bool {
+	acl, err := state.Acl()
+	return err != nil || !acl.HasDocument() || acl.reachDetailHeld(local)
+}
+
 // When the wanted compile may start: CompileDelay after it was wanted, CompileMinInterval after the last one started,
-// and no sooner than a retry's wait. On run's goroutine.
+// and no sooner than a retry's wait or the wait for the rules' detail. On run's goroutine.
 func (self *BridgeComponent) compileDueAt() time.Time {
 	due := self.compileWantedAt.Add(self.settings.CompileDelay)
+	if self.detailWaiting {
+		due = laterTime(due, self.detailUntil)
+	}
 	due = laterTime(due, self.compileLastAt.Add(self.settings.CompileMinInterval))
 	return laterTime(due, self.compileRetryAt)
 }
@@ -1011,6 +1070,7 @@ func (self *BridgeComponent) openRows() func(rowsSha256 []byte) (io.ReadCloser, 
 // or its failure counted (wantCompileAt), so a retry waits from the failure. On run's goroutine.
 func (self *BridgeComponent) compileNow() {
 	self.compileWanted = false
+	self.detailWaiting = false
 	self.compileLastAt = self.clock.Now()
 	// what follows the compile is dated by a reading taken once, just before its outcome is first shown
 	var outcomeAt time.Time
@@ -1120,6 +1180,7 @@ func (self *BridgeComponent) compileNow() {
 			}
 		}
 		self.block, self.blockRecord = compiled.Block, compiled.BlockRecord
+		self.compiledLocal, self.compiledWhole, self.detailUntil = aclLocal, bridgeDetailHeld(state, aclLocal), time.Time{}
 		func() {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()

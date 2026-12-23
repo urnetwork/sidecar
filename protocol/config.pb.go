@@ -1946,12 +1946,15 @@ func (x *VersioningRule) GetVersioning() VersioningMode {
 // writer creates it with the repo, and only config writers' heads change it (§8.8). It rides heads only,
 // carries no header, and no server reads it: evs holds the head as ciphertext (§7.9). previous_key and
 // rotated_at_ms are set from a rotation until the first writer head at or after rotated_at_ms + 10 min,
-// which clears both.
+// which clears both. What a rotation covered stays, so no later head rotates again for a holder who left
+// before current_key was made.
 type SocketKeyFile struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CurrentKey    []byte                 `protobuf:"bytes,1,opt,name=current_key,json=currentKey,proto3" json:"current_key,omitempty"`       // 32 B
 	PreviousKey   []byte                 `protobuf:"bytes,2,opt,name=previous_key,json=previousKey,proto3" json:"previous_key,omitempty"`    // 32 B during a rotation's overlap, else empty
 	RotatedAtMs   int64                  `protobuf:"varint,3,opt,name=rotated_at_ms,json=rotatedAtMs,proto3" json:"rotated_at_ms,omitempty"` // the rotating head's time, with previous_key, else 0
+	CoveredN      uint64                 `protobuf:"varint,4,opt,name=covered_n,json=coveredN,proto3" json:"covered_n,omitempty"`            // the log position the newest rotation stood at; 0 before the first
+	CoveredMs     int64                  `protobuf:"varint,5,opt,name=covered_ms,json=coveredMs,proto3" json:"covered_ms,omitempty"`         // the newest rotation's rotated_at_ms, kept past the overlap; 0 before the first
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2003,6 +2006,20 @@ func (x *SocketKeyFile) GetPreviousKey() []byte {
 func (x *SocketKeyFile) GetRotatedAtMs() int64 {
 	if x != nil {
 		return x.RotatedAtMs
+	}
+	return 0
+}
+
+func (x *SocketKeyFile) GetCoveredN() uint64 {
+	if x != nil {
+		return x.CoveredN
+	}
+	return 0
+}
+
+func (x *SocketKeyFile) GetCoveredMs() int64 {
+	if x != nil {
+		return x.CoveredMs
 	}
 	return 0
 }
@@ -2228,11 +2245,11 @@ func (x *RecoveryVeto) GetProposalId() []byte {
 type ConfigRecord struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Id    []byte                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"` // SHA-256 of the Signed's signed bytes for a STATEMENT (StatementId) or a
-	// BASE; empty for a TICK
+	//   BASE; empty for a TICK
 	N      uint64 `protobuf:"varint,2,opt,name=n,proto3" json:"n,omitempty"`                         // the carrying entry's position
 	TimeMs int64  `protobuf:"varint,3,opt,name=time_ms,json=timeMs,proto3" json:"time_ms,omitempty"` // the carrying entry's time
 	Kind   uint32 `protobuf:"varint,4,opt,name=kind,proto3" json:"kind,omitempty"`                   // AuthEntry.kind: 1 BASE, its body the Signed ProjectionHeader; 2 STATEMENT;
-	// 3 TICK
+	//   3 TICK
 	Body          []byte `protobuf:"bytes,5,opt,name=body,proto3" json:"body,omitempty"` // AuthEntry.body verbatim
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4010,12 +4027,15 @@ const file_protocol_config_proto_rawDesc = "" +
 	"\x10size_above_bytes\x18\x04 \x01(\x04R\x0esizeAboveBytes\x12A\n" +
 	"\n" +
 	"versioning\x18\x05 \x01(\x0e2!.urnetwork.sidecar.VersioningModeR\n" +
-	"versioning\"w\n" +
+	"versioning\"\xb3\x01\n" +
 	"\rSocketKeyFile\x12\x1f\n" +
 	"\vcurrent_key\x18\x01 \x01(\fR\n" +
 	"currentKey\x12!\n" +
 	"\fprevious_key\x18\x02 \x01(\fR\vpreviousKey\x12\"\n" +
-	"\rrotated_at_ms\x18\x03 \x01(\x03R\vrotatedAtMs\"J\n" +
+	"\rrotated_at_ms\x18\x03 \x01(\x03R\vrotatedAtMs\x12\x1b\n" +
+	"\tcovered_n\x18\x04 \x01(\x04R\bcoveredN\x12\x1d\n" +
+	"\n" +
+	"covered_ms\x18\x05 \x01(\x03R\tcoveredMs\"J\n" +
 	"\x0fVersioningRules\x127\n" +
 	"\x05rules\x18\x01 \x03(\v2!.urnetwork.sidecar.VersioningRuleR\x05rules\"\x94\x01\n" +
 	"\x11AuthorityProposal\x12:\n" +

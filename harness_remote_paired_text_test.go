@@ -58,7 +58,7 @@ func TestHarnessPersonTextReachesAPairedDevicesAgent(t *testing.T) {
 	}
 	defer session.Close()
 	for _, text := range []struct{ operation, text string }{
-		{HarnessRpcSteer, "read the lease first"}, {HarnessRpcFollowUp, "then file it"},
+		{operation: HarnessRpcSteer, text: "read the lease first"}, {operation: HarnessRpcFollowUp, text: "then file it"},
 	} {
 		if _, err := session.ManageAgent(ctx, paired.agent.id, text.operation, text.text); err != nil {
 			t.Fatalf("%s: %v", text.operation, err)

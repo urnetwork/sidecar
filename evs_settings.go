@@ -244,6 +244,9 @@ type EvsSettings struct {
 	NamePushCount int
 	// The paths those pushes change, at most, in one reading: 4,096.
 	NameChangeCount int
+	// The newest buckets of ur/index whose slots a find of a git-mode ref reads for what the index holds of it: 2, so a
+	// month's first days still show the month before. Non-positive reads none and takes the ref's log from its start.
+	NameCoverageBucketCount int
 	// The names a client keeps decoded in memory, over all its refs, so that a find reads a ref's partition again only
 	// once the ref or its index moved: 250,000, a phone's or a browser's 20,000. A ref of more is read at every find.
 	NamesHeldCount int
@@ -374,6 +377,9 @@ type EvsSettings struct {
 	// Retries from a fresh head when a versionless file is replaced during ReadHead or an index changes during
 	// IndexStatus. Default 3. Zero leaves each read with one attempt.
 	ReadReplacedRestartCount int
+	// The most bytes of a segment between two records small files read together lie in that are asked for with them,
+	// 64 KiB, evs's own block of a segment. Non-positive asks for each apart.
+	ReadJoinGapByteCount int64
 	// How many times a read whose head another read of the same client raised the pin past while it was in flight,
 	// and which the pin store cannot place on the pinned history, is read again, fresh, before it answers
 	// ErrEvsReadStale: 4. Each read again asks at the pin then, which only a further overlapping raise passes again.
@@ -581,6 +587,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LookHeldByteCount:        8 * 1024 * 1024,
 		NamePushCount:            256,
 		NameChangeCount:          4096,
+		NameCoverageBucketCount:  2,
 		NamesHeldCount:           250_000,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
@@ -634,6 +641,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LookupVersionCount:             10000,
 		MaxFormat:                      2,
 		ReadReplacedRestartCount:       3,
+		ReadJoinGapByteCount:           64 * 1024,
 		ReadStaleRetryCount:            4,
 		PinChainCount:                  1024,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,

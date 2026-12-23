@@ -485,12 +485,9 @@ func (self *Ingest) redactor(network McpNetwork) (*sidecar.Redactor, error) {
 
 // text redacted, each match a redaction gap on the run and a read of the harness's own model's. The run's lock is held.
 func (self *Ingest) redact(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, text []byte) []byte {
-	redacted, matches := redactor.RedactAt(&sidecar.RedactWhere{RunId: &run.runId, Place: "attached_harness"}, text)
+	redacted, matches := redactor.RedactSentAt(&sidecar.RedactWhere{RunId: &run.runId, Place: "attached_harness"}, text, self.readersWithLock(run)...)
 	for range matches {
 		self.gap(ctx, run.network, run.networkId, run.runId, sidecar.RecordCoverageGapRedaction)
-	}
-	if len(matches) != 0 {
-		self.noteReadWithLock(run, redactor, text)
 	}
 	return redacted
 }

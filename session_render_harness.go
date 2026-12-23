@@ -205,6 +205,16 @@ func sessionHarnessSystem(items []*SessionRenderItem) (string, []*InferTool, []i
 				sectionTexts[name] = text
 			}
 		}
+		if raw := message.Field(harnessPiToolsRemovedMember); raw != nil {
+			removed := []string{}
+			if err := json.Unmarshal(raw, &removed); err != nil {
+				return "", nil, nil, fmt.Errorf("%w: the tools a system message takes back: %v", ErrSessionRenderRefused, err)
+			}
+			for _, name := range removed {
+				delete(toolsByName, name)
+			}
+			toolNames = slices.DeleteFunc(toolNames, func(name string) bool { return toolsByName[name] == nil })
+		}
 		if raw := message.Field("toolsAdded"); raw != nil {
 			added := []*HarnessPiTool{}
 			if err := json.Unmarshal(raw, &added); err != nil {

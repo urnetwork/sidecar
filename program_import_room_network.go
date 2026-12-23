@@ -213,7 +213,7 @@ func (self *programImportGate) accept(listener net.Listener, slots chan struct{}
 // Answers the questions of one connection, each behind its length (RFC 1035 4.2.2).
 func (self *programImportGate) answerStream(conn net.Conn) {
 	for {
-		conn.SetDeadline(time.Now().Add(self.settings.QueryTimeout))
+		conn.SetDeadline(RealClock{}.Now().Add(self.settings.QueryTimeout))
 		var size [2]byte
 		if _, err := io.ReadFull(conn, size[:]); err != nil {
 			return

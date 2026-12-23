@@ -13,6 +13,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar"
@@ -101,6 +102,17 @@ func TestPromptProgramRecordedAtStartAndActs(t *testing.T) {
 	}
 
 	host.prompt(agent, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, "Make it shorter")
+	// the child's end wakes its parent, whose turn on it ends before the person writes again (D-PAR-6)
+	heard := make(chan struct{}, 1)
+	unsubscribe := agent.Subscribe(func(event *sidecar.HarnessEvent) {
+		if event.Type == sidecar.HarnessEventAgentEnd {
+			select {
+			case heard <- struct{}{}:
+			default:
+			}
+		}
+	})
+	defer unsubscribe()
 	child, err := host.harness.Launch(t.Context(), agent.Id(), &sidecar.HarnessLaunchSpec{
 		Name: "editor", Model: testProgramModel, Instructions: "Proofread the announcement.",
 	})
@@ -108,6 +120,12 @@ func TestPromptProgramRecordedAtStartAndActs(t *testing.T) {
 		t.Fatal(err)
 	}
 	host.idle(child)
+	select {
+	case <-heard:
+	case <-time.After(sidecar.ScaledForTest(60 * time.Second)):
+		t.Fatal("the child's end woke no turn of its parent")
+	}
+	host.idle(agent)
 	if versions := host.versionsOf(program); len(versions) != 1 {
 		t.Fatalf("a later prompt and a launch left %d versions", len(versions))
 	}

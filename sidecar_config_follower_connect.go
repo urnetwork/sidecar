@@ -24,19 +24,43 @@ func (self *Sidecar) attachConfigFollower(follower *SidecarConfigFollower) (func
 		}
 		return nil, err
 	}
+	remove := removeFollower
+	if follower.args.HeadCheckClients != nil && self.ridesPageCarrier() {
+		// a page's replica attaches no evs component, which keeps a native member's hints stream
+		_, evs := follower.args.HeadCheckClients()
+		removeStoreHints, err := self.AddComponent(&pageStoreHints{client: evs})
+		if err != nil {
+			if witness != nil {
+				witness.close()
+			}
+			removeFollower()
+			return nil, err
+		}
+		remove = func() {
+			removeStoreHints()
+			removeFollower()
+		}
+	}
 	if witness == nil {
-		return removeFollower, nil
+		return remove, nil
 	}
 	removeWitness, err := self.AddComponent(&nativeStoreHeadCheck{witness: witness})
 	if err != nil {
 		witness.close()
-		removeFollower()
+		remove()
 		return nil, err
 	}
 	return func() {
 		removeWitness()
-		removeFollower()
+		remove()
 	}, nil
+}
+
+// Whether this is a browser page's Worker, whose connections ride C4's WebSocket carrier (ApplyPageConnect). Its
+// platform may stand behind the Worker's own, so the carrier tells and not the platform's type.
+func (self *Sidecar) ridesPageCarrier() bool {
+	connectSettings := self.settings.Connect
+	return connectSettings != nil && connectSettings.ClientStrategySettings != nil && connectSettings.ClientStrategySettings.WebSocketCarrier != nil
 }
 
 // A native host uses the same store-bound witness as the page Worker's connect leg, for every store.

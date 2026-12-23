@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -278,8 +279,6 @@ func (self *testAntigravityComputer) choices(count int) []string {
 	self.t.Helper()
 	ctx, cancel := context.WithTimeout(self.t.Context(), 30*time.Second)
 	defer cancel()
-	poll := time.NewTicker(20 * time.Millisecond)
-	defer poll.Stop()
 	for {
 		frames, err := self.antigravity.Frames("")
 		if err != nil {
@@ -308,7 +307,8 @@ func (self *testAntigravityComputer) choices(count int) []string {
 			return choices
 		}
 		select {
-		case <-poll.C:
+		default:
+			runtime.Gosched()
 		case <-ctx.Done():
 			self.t.Fatalf("Antigravity was answered %v, want %d answers", choices, count)
 		}

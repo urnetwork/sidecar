@@ -53,11 +53,13 @@ type FileEditorSettings struct {
 	NoticeSyncTimeout time.Duration
 	// Versions of a file looked through for such a save. Default 16.
 	NoticeVersionCount int
+	// How long a name of the person's own editor a card shows.
+	OpenInByteCount int
 }
 
 // The limits set by §39.14 to §39.17.
 func DefaultFileEditorSettings() *FileEditorSettings {
-	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, CardLeadTierCount: 2, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096, NoticeSyncTimeout: 2 * time.Second, NoticeVersionCount: 16}
+	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, CardLeadTierCount: 2, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096, NoticeSyncTimeout: 2 * time.Second, NoticeVersionCount: 16, OpenInByteCount: 64}
 }
 
 // Only editable, valid utf-8 can be written back.
@@ -68,7 +70,9 @@ type fileEditorText struct {
 	text   string
 	reason string
 	// The media type of a file that is no text at all, such as an image, which only its card shows.
-	kind    string
+	kind string
+	// Whether the editor can't take the bytes at all: no text, or text in another encoding.
+	foreign bool
 	mark    string
 	endings []string
 	newline string
@@ -96,7 +100,7 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 		content = content[3:]
 	}
 	if order != nil {
-		out.reason = "Not UTF-8: can't be edited here yet"
+		out.reason, out.foreign = "Not UTF-8: can't be edited here yet", true
 		content = content[2:]
 		if len(content)%2 != 0 {
 			return out
@@ -108,7 +112,7 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 		content = []byte(string(utf16.Decode(units)))
 	}
 	if bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
-		out.reason = "Not UTF-8: can't be edited here yet"
+		out.reason, out.foreign = "Not UTF-8: can't be edited here yet", true
 		// a kind known by its signature is no text in some other encoding
 		if kind, _, _ := strings.Cut(http.DetectContentType(content), ";"); !strings.HasPrefix(kind, "text/") && kind != "application/octet-stream" {
 			out.kind, out.reason = kind, "Can't be edited here yet"

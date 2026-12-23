@@ -350,6 +350,7 @@ func (self *MailImapStore) Folders(ctx context.Context) ([]*MailImapFolder, erro
 	return folders, nil
 }
 
+// The folder of that name as its sessions share it, made at its first use.
 func (self *MailImapStore) folder(name string) *mailImapFolderKept {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -523,6 +524,44 @@ func (self *MailImapStore) Body(ctx context.Context, message *MailImapMessage) (
 		return nil, err
 	}
 	return raw, nil
+}
+
+// Whether bodies can be read together.
+func (self *MailImapStore) readsTogether() bool {
+	_, ok := self.mailbox.(mailStoreTogether)
+	return ok
+}
+
+// Bodies read together, those of the mailbox itself in as few reads as its store takes, one call after another.
+type mailImapTogether struct {
+	store    *MailImapStore
+	together mailTogether
+}
+
+// A reader of bodies together, which the caller closes: for a store that readsTogether.
+func (self *MailImapStore) together() *mailImapTogether {
+	return &mailImapTogether{store: self, together: self.mailbox.(mailStoreTogether).together()}
+}
+
+// Body for each of messages.
+func (self *mailImapTogether) bodies(ctx context.Context, messages []*MailImapMessage) ([]*Blob, []error) {
+	store := self.store
+	raws, errs := make([]*Blob, len(messages)), make([]error, len(messages))
+	indexes, paths := []int{}, []string{}
+	for index, message := range messages {
+		if tombstoned, err := store.uids.Tombstoned(message.Key); err == nil && !tombstoned && message.Key.RepoId == store.mailboxId {
+			indexes, paths = append(indexes, index), append(paths, MailMessagePath(message.Key.Month, message.Key.Id))
+		}
+	}
+	for at, raw := range self.together.read(ctx, paths, int64(store.settings.BodyMaxByteCount)) {
+		raws[indexes[at]] = raw
+	}
+	for index, message := range messages {
+		if raws[index] == nil {
+			raws[index], errs[index] = store.Body(ctx, message)
+		}
+	}
+	return raws, errs
 }
 
 // One flag change a client stores.

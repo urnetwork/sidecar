@@ -73,6 +73,10 @@ func defaultCurveUses() map[string]curveUse {
 			row: "presence",
 			why: "a FIDO authenticator's presence key, a P-256 point",
 		},
+		"client_key_listing.go ed25519": {
+			row: "session",
+			why: "this device's own ClientKey, compared with the platform's listing of it and published again: connect's own ClientKey proof, on which nothing rests alone",
+		},
 		"cloud_aws_link.go p-256": {
 			row: "stack-device",
 			why: "refuses a stack's device CA unless its key is P-256, the device key's curve (QD-1540)",
@@ -92,6 +96,10 @@ func defaultCurveUses() map[string]curveUse {
 		"computeservice/provider_engy.go ed25519": {
 			row: "vendors",
 			why: "engy's receipt keys, the provider's own",
+		},
+		"computeservice/provider_form_testhooks.go ed25519": {
+			row: "vendors",
+			why: "a stand-in provider's receipt key, the provider's own, in a build with sidecar_testhooks alone",
 		},
 		"config_admin_command.go ed25519": {
 			row: "tokens",
@@ -124,6 +132,10 @@ func defaultCurveUses() map[string]curveUse {
 		"device/bridge_rules.go ed25519": {
 			row: "session",
 			why: "a bridge rule's ClientKey's size: connect's own ClientKey proof, on which nothing rests alone",
+		},
+		"enclave_broker_source.go ed25519": {
+			row: "ssh-host",
+			why: "an enclave incarnation's ssh-ed25519 host key, read from its server's handshake to be registered: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
 		"enclave_daemon.go ed25519": {
 			row: "ssh-host",
@@ -180,6 +192,10 @@ func defaultCurveUses() map[string]curveUse {
 		"infer_provider_engy.go ed25519": {
 			row: "vendors",
 			why: "an engy receipt's signature, the provider's own",
+		},
+		"infer_provider_form_testhooks.go ed25519": {
+			row: "vendors",
+			why: "a stand-in provider's receipt signature, the provider's own, in a build with sidecar_testhooks alone",
 		},
 		"infer_tee_seller.go ed25519": {
 			row: curveUseRestsOnNothing,

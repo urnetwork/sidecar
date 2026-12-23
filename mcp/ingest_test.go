@@ -972,8 +972,8 @@ func TestIngestOnRecordStreams(t *testing.T) {
 		}
 		if kind == sidecar.RecordKindCoverage {
 			coverage = &protocol.Coverage{}
-			if err := proto.Unmarshal(entry.Body, coverage); err != nil {
-				t.Fatal(err)
+			if err := proto.Unmarshal(entry.Body, coverage); err != nil || coverage.GetRulesVersion() != sidecar.ScrubRulesVersion {
+				t.Fatalf("the coverage names version %d of the rules: %v", coverage.GetRulesVersion(), err)
 			}
 			continue
 		}

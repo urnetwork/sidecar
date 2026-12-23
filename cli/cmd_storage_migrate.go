@@ -15,7 +15,9 @@
 //	                           again (ST11)
 //	ur storage migrate --resolve=<clash> <choice>
 //	                           one clash answered: a detected clash by its id with keep-both, merge or skip among its
-//	                           choices, or one a repo's run raised by its repo id with retry or skip
+//	                           choices, or one a repo's run raised by its repo id with retry or skip,
+//	                           or with take where this device may join the repo's admins and move it. Before a move whose
+//	                           review waits starts, a repo by its id with skip is left out of it, and with retry goes along
 //	ur storage migrate pause|resume
 //	                           the migration that runs paused at its next barrier, or the one paused going on (ST10)
 //
@@ -192,7 +194,7 @@ func runUrStorageMigrate(ctx context.Context, cli *urCli, network string, resolv
 	switch {
 	case resolve != "":
 		if choice == "" {
-			return errors.New("ur storage migrate --resolve=<clash> takes its answer: keep-both, merge or skip, or retry or skip for a repo's")
+			return errors.New("ur storage migrate --resolve=<clash> takes its answer: keep-both, merge or skip, or retry, skip or take for a repo's")
 		}
 		return wizard.resolveOne(ctx, resolve, choice)
 	case choice == urStorageMigratePause:
@@ -521,8 +523,47 @@ func (self *urStorageWizard) resolveOne(ctx context.Context, clashName string, c
 			self.cli.printf("%s\n", urStorageProgressLine(answered))
 			return nil
 		}
+		if repo := urStorageRepoInReview(migration, clashName); repo != nil {
+			return self.pickOne(ctx, migration, repo, choice)
+		}
 	}
 	return fmt.Errorf("no migration has an open clash %s: ur storage migrate lists them", clashName)
+}
+
+// The repo named by its id in a migration whose review of what moves waits, nil for none.
+func urStorageRepoInReview(migration *sidecar.DaemonStorageMigration, repoName string) *sidecar.DaemonStorageMigrationRepo {
+	if migration.State != string(sidecar.SidecarMigrationPaused) || !migration.NeedsReview || migration.Reviewed {
+		return nil
+	}
+	for _, repo := range migration.Repos {
+		if repo.RepoId.String() == repoName {
+			return repo
+		}
+	}
+	return nil
+}
+
+// Leaves repo out of a move not yet started, or takes it in again, after the person's yes, and prints what moves now.
+func (self *urStorageWizard) pickOne(ctx context.Context, migration *sidecar.DaemonStorageMigration, repo *sidecar.DaemonStorageMigrationRepo, choice string) error {
+	question := ""
+	switch sidecar.SidecarMigrationResolution(choice) {
+	case sidecar.SidecarMigrationSkip:
+		question = fmt.Sprintf("Leave %s where it is?", urStorageRepoName(repo))
+	case sidecar.SidecarMigrationRetry:
+		question = fmt.Sprintf("Take %s along?", urStorageRepoName(repo))
+	default:
+		return fmt.Errorf("%s offers skip or retry before the move starts, not %q", urStorageRepoName(repo), choice)
+	}
+	picked, err := self.ask(ctx, question, sidecar.DaemonMethodStorageMigrate, &sidecar.DaemonStorageMigrateParams{
+		Network: self.network, Migration: migration.MigrationId.String(), Clash: repo.RepoId.String(), Choice: choice,
+	})
+	if err != nil || picked == nil {
+		return err
+	}
+	for _, line := range urStorageWhatMovesLines(picked) {
+		self.cli.printf("%s\n", line)
+	}
+	return nil
 }
 
 // pause: each migration whose act runs, paused at its next barrier after the person's yes.
@@ -719,10 +760,19 @@ func urStorageWhatMovesLines(migration *sidecar.DaemonStorageMigration) []string
 		to = []string{urStorageStoreText(*migration.Destination)}
 	}
 	lines := []string{fmt.Sprintf("what moves (%s): from %s to %s", migration.Reason, urStorageStoreText(migration.Source), strings.Join(to, " or "))}
+	short := 0 <= migration.RoomByteCount && migration.RoomByteCount < migration.ByteCount
 	for _, repo := range migration.Repos {
 		line := fmt.Sprintf("  %s, %s", urStorageRepoName(repo), urStorageSizeText(repo.ByteCount))
+		if repo.Step == string(sidecar.SidecarMigrationStepSkipped) {
+			line += ", which stays where it is"
+		} else if short {
+			line += ", " + repo.RepoId.String()
+		}
 		if repo.Vault {
 			line += ", a vault's history"
+		}
+		if repo.JoinsAdmins {
+			line += ", another of your devices made it: the move makes this one an admin of it too, for good"
 		}
 		if !repo.Admin {
 			line += ", which this device cannot move"
@@ -735,8 +785,8 @@ func urStorageWhatMovesLines(migration *sidecar.DaemonStorageMigration) []string
 	total := "total: " + urStorageSizeText(migration.ByteCount)
 	if 0 <= migration.RoomByteCount {
 		total += " of " + urStorageSizeText(migration.RoomByteCount) + " room there"
-		if migration.RoomByteCount < migration.ByteCount {
-			total += ": it does not fit, so skip some of it or choose another store"
+		if short {
+			total += ": it does not fit, so make room there, or leave a repo out with ur storage migrate --resolve=<its id> skip"
 		}
 	}
 	if 0 < migration.EstimateMs {
@@ -854,6 +904,8 @@ func urStorageChoiceText(migration *sidecar.DaemonStorageMigration, clash *sidec
 		return fmt.Sprintf("%s: %s stays only on %s until you move or delete it there", choice, name, source)
 	case string(sidecar.SidecarMigrationRetry):
 		return choice + ": its move runs again from its start"
+	case string(sidecar.SidecarMigrationTake):
+		return choice + ": this device becomes one of its admins, for good, and moves it"
 	}
 	return choice
 }

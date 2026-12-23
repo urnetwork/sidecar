@@ -22,6 +22,8 @@ type testUrAttachedFiles struct {
 	// Whether the host answers, and what the terminal is told of it.
 	away         bool
 	reconnecting bool
+	// What a command is answered with, nil for none.
+	dropped error
 }
 
 func (self *testUrAttachedFiles) Call(_ context.Context, method string, params any, confirmed bool, result any) error {
@@ -38,6 +40,9 @@ func (self *testUrAttachedFiles) Call(_ context.Context, method string, params a
 		return sidecar.ErrHarnessRpcRefused
 	}
 	switch {
+	case p.Operation == "command" && self.dropped != nil:
+		self.calls = append(self.calls, "command failed")
+		return self.dropped
 	case p.Operation == "manage" && p.View == self.view:
 		reply.Agents = []sidecar.HarnessManageAgent{self.row}
 	case p.Operation == "attach":
@@ -123,5 +128,30 @@ func TestUrHarnessAttachOpensTheAgentsFile(t *testing.T) {
 	daemon.calls = nil
 	if remote.leaveFiles(t.Context()); len(daemon.calls) != 0 {
 		t.Errorf("a terminal that holds no session let %q go", daemon.calls)
+	}
+}
+
+// A line typed after the link to the agent's host ended, before a poll could say so, is told as not sent, and the
+// terminal stays attached. A refusal still ends it.
+func TestUrHarnessAttachKeepsALineItsHostCannotTake(t *testing.T) {
+	cli, _, errOut := newTestUrCli("unreachable")
+	daemon := &testUrAttachedFiles{t: t, view: sidecar.NewId().String(), row: sidecar.HarnessManageAgent{Id: sidecar.NewId(), Run: sidecar.NewId(), Name: "builder"}}
+	view := &urHarnessView{cli: cli, person: true, json: true, network: "example", agent: &sidecar.HarnessAgentReply{Agent: daemon.row.Id.String(), Run: daemon.row.Run.String()}}
+	remote := &urHarnessAttach{view: view, name: "enclave:build1", client: daemon, handle: daemon.view}
+	for _, dropped := range []error{sidecar.ErrHarnessRemoteReconnecting, &sidecar.DaemonRpcError{Code: 1, Message: sidecar.ErrHarnessRemoteReconnecting.Error()}} {
+		daemon.dropped, daemon.calls = dropped, nil
+		errOut.Reset()
+		tty := &testUrHarnessTty{lines: make(chan string, 2)}
+		tty.lines <- "Go on."
+		tty.lines <- "/quit"
+		if err := remote.run(t.Context(), tty); err != nil || !slices.Equal(daemon.calls, []string{"command failed"}) || !strings.Contains(errOut.String(), urHarnessNotSent) || view.running {
+			t.Errorf("a line its host could not take: %v after %q, and the terminal said %q", err, daemon.calls, errOut.String())
+		}
+	}
+	daemon.dropped = sidecar.ErrHarnessRpcRefused
+	tty := &testUrHarnessTty{lines: make(chan string, 1)}
+	tty.lines <- "Go on."
+	if err := remote.run(t.Context(), tty); !errors.Is(err, sidecar.ErrHarnessRpcRefused) {
+		t.Errorf("a refused line: %v", err)
 	}
 }

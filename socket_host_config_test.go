@@ -48,7 +48,7 @@ func TestHostedSocketsFollowVerifiedKeyRotation(t *testing.T) {
 		}
 	}
 	initial := sidecar.NewSocketKeyFile()
-	rotated, err := sidecar.RotateSocketKeyFile(initial, world.net.Clock().Now().UnixMilli())
+	rotated, err := sidecar.RotateSocketKeyFile(initial, network.Tip().GetVersion(), world.net.Clock().Now().UnixMilli())
 	if err != nil {
 		t.Fatal(err)
 	}

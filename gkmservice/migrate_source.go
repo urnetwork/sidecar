@@ -2,8 +2,8 @@
 // the source's side of a whole move's key copy, for a source the mover does not hold, the hosted store of a downgrade.
 // The destination's side is migrate.go's POST. Admin on the repo, only while repo/ is moving under the migration named,
 // read past the cache, and with rev/ read, since an admin's token otherwise shows it no other reader's wrap. A write
-// admitted under the cached active state may land for RepoCacheMaxTtl after the cut, so until then the route answers
-// 503 with the time left: what it serves no longer changes.
+// admitted under the cached active state may land until MigrateSourceSettleTimeout after the cut, so until then the
+// route answers 503 with the time left: what it serves no longer changes.
 //
 //	(neither)          the stopped repo as the mover holds it to: its id, state, migration and moved GKM floor, an
 //	                   EvsRepoObject of those fields alone
@@ -87,7 +87,7 @@ func (self *GkmEngine) serveMigrateSource(request *GkmRequest) {
 		request.Forbidden()
 		return
 	}
-	if settled := time.UnixMilli(repo.GetStateMs()).Add(self.settings.RepoCacheMaxTtl); request.Now().Before(settled) {
+	if settled := time.UnixMilli(repo.GetStateMs()).Add(self.settings.MigrateSourceSettleTimeout); request.Now().Before(settled) {
 		request.retryAfter = settled.Sub(request.Now())
 		request.Unavailable()
 		return

@@ -277,6 +277,8 @@ type GkmApi struct {
 	// whether batchScopes hold an r, rw or admin scope, which a call on no repo presents: what the ReaderKey upkeep
 	// waits on after an upload that found none (accessScopes); set under stateLock with batchScopes
 	accessScopesHeld *MonitorValue[bool]
+	// how many stores the client was pointed at since it was built, which the ReaderKey upkeep reads (storeMoves)
+	storeMoveCount *MonitorValue[int]
 	// whether batchScopes are an unconfirmed state's (SetUnconfirmedRepoScopes), which no verified state gives yet
 	scopesUnconfirmed bool
 }
@@ -307,6 +309,7 @@ func NewGkmApi(args *GkmApiArgs) (*GkmApi, error) {
 		repoIdBatches:      map[Id]int{},
 		repoIdRoles:        map[Id]string{},
 		accessScopesHeld:   NewMonitorValue(false),
+		storeMoveCount:     NewMonitorValue(0),
 	}
 	if args.PeerAuthenticated {
 		api.endpoint.Store(&gkmApiEndpoint{baseUrl: args.GkmUrl, transport: args.Transport, peerAuthenticated: true})
@@ -359,7 +362,14 @@ func (self *GkmApi) SetStoreEndpoint(endpoint StorageEndpoint) error {
 		baseUrl: endpoint.Url, transport: endpoint.Transport, serviceToken: serviceToken,
 		forgetServiceToken: GkmForgetServiceTokenFunction(endpoint.ForgetToken), peerAuthenticated: endpoint.PeerAuthenticated,
 	})
+	self.storeMoveCount.Update(func(count int) int { return count + 1 })
 	return nil
+}
+
+// How many stores the client was pointed at since it was built (SetStoreEndpoint), and a channel closed at the next:
+// what the key upkeep waits on, since a new store's gkm may hold none of this device's records.
+func (self *GkmApi) storeMoves() (count int, changed <-chan struct{}) {
+	return self.storeMoveCount.Get()
 }
 
 // Replaces the scopes the client's state gives it, which its calls present in batches of at most 64: what the state

@@ -217,27 +217,30 @@ func (self *mailRemoteCall) searchMessages(ctx context.Context, args *MailSearch
 	return page, nil
 }
 
-// One message this device kept: its row, and the words of it a search reads.
+// One message this device kept: its row, and which of the search's words were found in it.
 type mailSearchKept struct {
 	message MailInboxMessage
 	// a page's row, which a flag's change replaces, beside a read's, which stays
 	listed bool
-	text   string
+	found  []bool
 }
 
-// The search of what cache holds: the rows of the pages and the messages this device read.
+// The search of what cache holds: the rows of the pages and the messages this device read. The cache is far larger than
+// a phone's memory should hold, so one reply is open at a time and only its rows and the words found in it are kept.
 func (self *MailClient) searchKept(ctx context.Context, cache *MailRemoteCache, args *MailSearchArgs) (*MailSearchPage, error) {
+	words := strings.Fields(strings.ToLower(args.Text))
 	kept := map[string]*mailSearchKept{}
 	take := func(message *MailInboxMessage, listed bool, text string) {
-		words := strings.Join([]string{message.From, message.Subject, message.Address, message.Snippet, text}, "\n")
 		held := kept[message.Id]
 		if held == nil {
-			kept[message.Id] = &mailSearchKept{message: *message, listed: listed, text: words}
-			return
-		}
-		held.text += "\n" + words
-		if listed && !held.listed {
+			held = &mailSearchKept{message: *message, listed: listed, found: make([]bool, len(words))}
+			kept[message.Id] = held
+		} else if listed && !held.listed {
 			held.message, held.listed = *message, true
+		}
+		texts := strings.ToLower(strings.Join([]string{message.From, message.Subject, message.Address, message.Snippet, text}, "\n"))
+		for index, word := range words {
+			held.found[index] = held.found[index] || strings.Contains(texts, word)
 		}
 	}
 	err := cache.Each(ctx, []string{MailRemoteCallListSelected, MailRemoteCallReadMessage}, func(call string, reply *MailRemoteReply) error {
@@ -267,14 +270,11 @@ func (self *MailClient) searchKept(ctx context.Context, cache *MailRemoteCache, 
 	if err != nil {
 		return nil, err
 	}
-	words := strings.Fields(strings.ToLower(args.Text))
 	page := &MailSearchPage{Messages: []*MailSearchMessage{}, Kept: true}
 	for _, held := range kept {
 		at := time.UnixMilli(int64(held.message.TimeMillis))
-		text := strings.ToLower(held.text)
-		missing := func(word string) bool { return !strings.Contains(text, word) }
 		if (held.message.Spam && !args.IncludeSpam) || (held.message.Trash && !args.IncludeTrash) ||
-			(!args.Since.IsZero() && at.Before(args.Since)) || (!args.Until.IsZero() && at.After(args.Until)) || slices.ContainsFunc(words, missing) {
+			(!args.Since.IsZero() && at.Before(args.Since)) || (!args.Until.IsZero() && at.After(args.Until)) || slices.Contains(held.found, false) {
 			continue
 		}
 		page.Messages = append(page.Messages, &MailSearchMessage{MailInboxMessage: held.message, Match: MailSearchMatchConfirmed})

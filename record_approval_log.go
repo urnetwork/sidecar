@@ -224,8 +224,11 @@ func (self *RecordApprovals) FileCancel(ctx context.Context, logId Id, storedSig
 	return self.fileAnswer(ctx, logId, recordIdOf(cancel.GetApprovalId()), RecordKindApprovalCancel, RecordSourceApprover, storedSigned, nil)
 }
 
-// A decision or cancel into logId, the log its request is in: this device's own vault, or the team record, where it
-// goes alone.
+// A decision or cancel beside its request, which logId holds: into this device's own vault, copied to any team record, or
+// into the team record alone for a request only that holds. A member's device that reads both can see the team record's
+// copy of its member's own request before the vault's, since each log takes its push apart: its answer still goes by the
+// vault, where the requester waits for it and where the request is listed until it stands (the file header's decision
+// row).
 func (self *RecordApprovals) fileAnswer(ctx context.Context, logId Id, approvalId Id, kind RecordKind, source RecordSource, storedSigned []byte, runId *Id) (*RecordEntryRef, error) {
 	teamRecordId, _ := recordTeamLogs(self.writer.auth())
 	inTeam := teamRecordId != nil && *teamRecordId == logId
@@ -241,9 +244,15 @@ func (self *RecordApprovals) fileAnswer(ctx context.Context, logId Id, approvalI
 	if err := self.reader.Sync(ctx, logId); err != nil {
 		return nil, err
 	}
-	_, request, ok := self.requestEntry(logId, approvalId)
+	entry, request, ok := self.requestEntry(logId, approvalId)
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrRecordApprovalUnknown, approvalId)
+	}
+	vaultId, teamOnly := logId, false
+	if inTeam {
+		held := false
+		vaultId, held = self.requestVault(entry, request)
+		teamOnly = !held
 	}
 	draft := &RecordDraft{
 		Kind:       kind,
@@ -252,17 +261,47 @@ func (self *RecordApprovals) fileAnswer(ctx context.Context, logId Id, approvalI
 		NoSession:  runId == nil,
 		ActionId:   bytes.Clone(request.GetActionId()),
 		StoredBody: storedSigned,
-		TeamOnly:   inTeam,
+		TeamOnly:   teamOnly,
 	}
 	ref, err := self.appendOne(draft)
 	if err != nil {
 		return nil, err
 	}
 	// the request's notice in the vault: rewritten at a decision, removed at a cancel, once this entry lands
-	if holder := self.notices.Load(); holder != nil && !inTeam && !ref.Spooled && ref.LogId == logId {
+	if holder := self.notices.Load(); holder != nil && !teamOnly && !ref.Spooled && ref.LogId == vaultId {
 		holder.noter.noteAnswer(ref, approvalId, kind)
 	}
 	return ref, nil
+}
+
+// This device's vault, and whether the request the team record's entry holds is that vault's too: its writer is of this
+// device's own member and it names no other approver, so FileRequest filed it by the vault and the team record repeats
+// it, whether or not the vault's copy was read here yet.
+func (self *RecordApprovals) requestVault(entry *RecordReadEntry, request *protocol.ApprovalRequest) (Id, bool) {
+	auth := self.writer.auth()
+	memberId, ok := auth.Member(self.writer.sidecarId)
+	if !ok {
+		return Id{}, false
+	}
+	writerId := recordIdOf(entry.Header.Header.GetWriterSidecarId())
+	authorId, ok := auth.Member(writerId)
+	if !ok {
+		authorId, ok = auth.Sponsor(writerId)
+	}
+	if !ok || authorId != memberId {
+		return Id{}, false
+	}
+	for _, approver := range request.GetApprovers() {
+		if !bytes.Equal(approver, memberId[:]) {
+			return Id{}, false
+		}
+	}
+	route, err := self.route()
+	if err != nil {
+		// this device writes nothing into the vault: the team record is where its answer can go
+		return Id{}, false
+	}
+	return route.logId, true
 }
 
 // Files an automatic decision and the request it decides in the requester's route of its author's vault (the file

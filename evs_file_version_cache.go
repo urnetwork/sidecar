@@ -40,11 +40,13 @@ type evsFileVersionCache struct {
 	count int
 }
 
+// One ref's files at the head they were read under.
 type evsFileVersionCacheRef struct {
 	head  evsFileVersionHead
 	files map[string]evsFileVersion
 }
 
+// An empty cache.
 func newEvsFileVersionCache() *evsFileVersionCache {
 	return &evsFileVersionCache{refs: map[[2]Id]*evsFileVersionCacheRef{}}
 }

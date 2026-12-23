@@ -373,7 +373,8 @@ func TestStorageRecoverHoldsTheLogUntilTheDevicesCarryIt(t *testing.T) {
 func TestStorageRecoverFinishesAloneAtTheExportsTip(t *testing.T) {
 	ctx := context.Background()
 	for name, raised := range map[string]bool{"no other device": false, "a later position shown": true} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, name)()
 			loss := newStorageRecoverTestLoss(t)
 			destination := newStorageExportTestBackend(t, loss.store.clock, nil)
 			recoveryId := sidecar.NewId()
@@ -424,7 +425,7 @@ func TestStorageRecoverFinishesAloneAtTheExportsTip(t *testing.T) {
 			if err != nil || pin.GetVersion() != loss.store.tip.GetVersion()+1 {
 				t.Fatalf("the store did not continue the export's log: %v %v", pin, err)
 			}
-		})
+		}()
 	}
 }
 

@@ -8,7 +8,8 @@
 // and each one an earlier store of this device still waits to move out of. The config repo, the directory and the
 // listeners are the network's own bookkeeping, which a new store writes again, so the review leaves them out, and so it
 // does a vault this device's store holds nothing of: an app makes its member's vault by itself. It also counts the
-// changes this device has not sent yet. The act names the review it confirms and is refused where the
+// changes this device has not sent yet, and names each shared inbox whose keys nobody else is known to hold, having
+// handed them on to whoever still lacks them (config_inbox_keys.go). The act names the review it confirms and is refused where the
 // device would lose something else by then, so nobody confirms a loss they were not shown.
 
 package sidecar
@@ -40,6 +41,9 @@ type SidecarLogoutReview struct {
 	SidecarId Id `json:"sidecar_id"`
 	// By repo id. A person moves or exports them first, or loses them.
 	OnlyCopies []SidecarLogoutRepo `json:"only_copies"`
+	// The shared inboxes this device reads whose keys may go with it, by repo id. A person waits until somebody else
+	// reads the inbox, or loses its mail for everyone.
+	Inboxes []*InboxKeys `json:"inboxes,omitempty"`
 	// Changes written here and not yet delivered to the network's store.
 	Queued int `json:"queued"`
 	// Names this review to LogoutReviewed.
@@ -55,7 +59,7 @@ type SidecarLogoutArgs struct {
 	HarnessAncestor bool
 }
 
-// What signing this device out of its network would lose now. It changes nothing. ErrSidecarDevicesPrecondition while
+// What signing this device out of its network would lose now. It changes nothing but the keys it hands on. ErrSidecarDevicesPrecondition while
 // the Sidecar is locked or not enrolled, and ErrSidecarActNoAuthority before it has verified its network, since the
 // repos it holds are not known then.
 func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
@@ -87,6 +91,7 @@ func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
 	review := &SidecarLogoutReview{
 		NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, Queued: status.Queued,
 		OnlyCopies: logoutOnlyCopies(identity.SidecarId, status, kinds, migrations, self.logoutVaultEmpty),
+		Inboxes:    self.logoutInboxes(state, identity.SidecarId),
 	}
 	review.ReviewSha256 = review.digest(identity.Generation)
 	return review, nil
@@ -106,6 +111,39 @@ func (self *Sidecar) LogoutReviewed(ctx context.Context, args *SidecarLogoutArgs
 		return ErrSidecarLogoutReviewStale
 	}
 	return self.Logout(ctx)
+}
+
+// The shared inboxes sidecarId, this device, reads whose keys may go with it, once it handed them on.
+func (self *Sidecar) logoutInboxes(state *ConfigState, sidecarId Id) []*InboxKeys {
+	handOn := func() func(ctx context.Context, repoId Id) (bool, error) {
+		self.revokePlans.stateLock.Lock()
+		defer self.revokePlans.stateLock.Unlock()
+		return self.revokePlans.inboxKeyHandOn
+	}()
+	if handOn == nil {
+		handOn = self.handOnInboxKey
+	}
+	leaving := state.inboxesLosingDevices([]Id{sidecarId}, nil, Id{})
+	if len(leaving) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(self.ctx, self.inboxKeyWait())
+	defer cancel()
+	inboxes := []*InboxKeys{}
+	for _, inbox := range leaving {
+		if inbox.Keys == InboxKeysOthers {
+			handed, err := handOn(ctx, inbox.RepoId)
+			if handed {
+				continue
+			}
+			if err != nil {
+				self.log.Infof("[identity]the keys of the shared inbox %s were not handed on: %s", inbox.RepoId, err)
+			}
+			inbox.Keys = InboxKeysUnhanded
+		}
+		inboxes = append(inboxes, inbox)
+	}
+	return inboxes
 }
 
 // Whether this device's store in use lists no object of a vault, so no statement of any of its refs either. False
@@ -198,6 +236,10 @@ func (self *SidecarLogoutReview) digest(generation int64) string {
 	digest.Write([]byte{waiting})
 	for _, repo := range self.OnlyCopies {
 		digest.Write(repo.RepoId.Bytes())
+	}
+	for _, inbox := range self.Inboxes {
+		digest.Write([]byte("\x00inbox\x00" + inbox.Keys))
+		digest.Write(inbox.RepoId.Bytes())
 	}
 	return hex.EncodeToString(digest.Sum(nil))
 }

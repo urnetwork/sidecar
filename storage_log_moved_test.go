@@ -106,7 +106,17 @@ func TestConfigLogHandedToApiIsTakenBack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	api := sidecartest.NewConfigLogFixtureSequencer(clock, blobs(), &sidecartest.ConfigLogMemoryControl{}, nil)
+	// as api's, its verifier runs the spend check, and finds the keys its rows name by hash for each network apart
+	apiSettings := sidecar.DefaultConfigSequencerSettings()
+	apiSettings.Clock = clock
+	apiSettings.Verifier = sidecar.ConfigLogSettingsWithSpendCheck(apiSettings.Verifier)
+	apiSettings.SigningKeyFetcher = func(sidecar.Id) sidecar.SigningKeyFetcher { return nil }
+	apiBlobs := blobs()
+	api := sidecar.NewConfigSequencer(apiBlobs, apiSettings, nil)
+	handed, err = api.VerifyConfigHandoff(fixture.Projection.SignedGenesis, fixture.Projection.Entries, fixture.Projection.Rows, fixture.Pushes)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := api.WriteRun(ctx, id, handed); err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +127,12 @@ func TestConfigLogHandedToApiIsTakenBack(t *testing.T) {
 	page, err := api.Read(ctx, id, 0)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// a reader that holds the whole log reads that it does, and one that holds more than api reads no tip
+	for after, want := range map[uint64]*bridge.AuthPin{later.GetVersion(): later, later.GetVersion() + 1: nil} {
+		if held, err := api.Read(ctx, id, after); err != nil || len(held.Entries) != 0 || held.More || !proto.Equal(held.Tip, want) {
+			t.Fatalf("the page past %d ends at %v: %v", after, held, err)
+		}
 	}
 	run, err := sidecar.VerifyConfigHandoff(page.SignedGenesis, page.Entries, page.Rows, fixture.Pushes)
 	if err != nil {
@@ -151,15 +167,26 @@ func TestConfigLogHandedToApiIsTakenBack(t *testing.T) {
 	if err != nil || past.Pin != nil || len(past.Entries) != 1 {
 		t.Fatalf("what follows api's tip: %+v, %v", past, err)
 	}
-	var continued *sidecar.ConfigAdoptedRun
-	if err := api.WithNetwork(ctx, id, func(log *sidecar.ConfigLog) error {
-		continued, err = log.VerifyContinuation(past.Entries, past.Rows, nil)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	continuation := func(verifier *sidecar.ConfigSequencer) (continued *sidecar.ConfigAdoptedRun) {
+		t.Helper()
+		if err := verifier.WithNetwork(ctx, id, func(log *sidecar.ConfigLog) (err error) {
+			continued, err = log.VerifyContinuation(past.Entries, past.Rows, nil)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return continued
 	}
-	if err := api.WriteRun(ctx, id, continued); err != nil {
-		t.Fatal(err)
+	// a run verified under other settings, whose spend check may be another, is not this sequencer's to write
+	otherSettings := *apiSettings
+	otherSettings.Verifier = sidecar.ConfigLogSettingsWithSpendCheck(nil)
+	if err := api.WriteRun(ctx, id, continuation(sidecar.NewConfigSequencer(apiBlobs, &otherSettings, nil))); !errors.Is(err, sidecar.ErrConfigAdoptDisagrees) {
+		t.Fatalf("a run verified under other settings: %v", err)
+	}
+	for _, verifier := range []*sidecar.ConfigSequencer{api, api.Unread()} {
+		if err := api.WriteRun(ctx, id, continuation(verifier)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := back.ContinueMoved(ctx, id); err != nil {
 		t.Fatal(err)
@@ -287,8 +314,14 @@ func TestConfigLogIsReleasedToTheDeviceThatReadIt(t *testing.T) {
 	if _, err := next().ReleaseMoved(ctx, id, oldId, back.Tip(), allowed); err != nil {
 		t.Fatal(err)
 	}
-	if err := old().TakeRunBack(ctx, id, back, sidecar.Id{}); !errors.Is(err, sidecar.ErrConfigLogMoved) {
-		t.Fatalf("a log a device holds came back as api's: %v", err)
+	if err := old().TakeRunBack(ctx, id, run, sidecar.Id{}); !errors.Is(err, sidecar.ErrConfigLogMoved) {
+		t.Fatalf("a log a device holds came back as api's at the stop itself: %v", err)
+	}
+	if err := old().CheckRunBack(ctx, id, back, nextId); err != nil {
+		t.Fatalf("the old holder does not take its log back: %v", err)
+	}
+	if moved, err := old().MovedTo(ctx, id); err != nil || moved == nil || moved.Holder != nextId {
+		t.Fatalf("asking alone took the log back: %+v, %v", moved, err)
 	}
 	if err := old().TakeRunBack(ctx, id, back, nextId); err != nil {
 		t.Fatalf("the log back at its old holder: %v", err)
@@ -298,5 +331,96 @@ func TestConfigLogIsReleasedToTheDeviceThatReadIt(t *testing.T) {
 	}
 	if _, err := next().AppendTick(ctx, id, &bridge.ApiTick{}); !errors.Is(err, sidecar.ErrConfigLogMoved) {
 		t.Fatalf("two holders sequence one log: %v", err)
+	}
+}
+
+// A log that went on through a third holder comes back to the first one, which stopped for the second: the run past
+// that stop is taken from whoever released it last, and one that ends at the stop is not.
+func TestConfigLogComesBackThroughAThirdHolder(t *testing.T) {
+	ctx := t.Context()
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	fixtureCluster, err := sidecartest.NewFakeBlobs(clock, nil, nil, nil).FirstCluster()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := sidecartest.NewConfigLogAdoptFixture(ctx, fixtureCluster, sidecartest.NewConfigLogFixtureSequencer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := fixture.World.NetworkId()
+	first := sidecartest.NewConfigLogFixtureSequencer(clock, fixtureCluster, &sidecartest.ConfigLogMemoryControl{}, nil)
+	store := func() *sidecar.ConfigSequencer {
+		cluster, err := sidecartest.NewFakeBlobs(clock, nil, nil, nil).FirstCluster()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sidecartest.NewConfigLogFixtureSequencer(clock, cluster, &sidecartest.ConfigLogMemoryControl{}, nil)
+	}
+	firstId, secondId, thirdId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	second, third := store(), store()
+	allowed := func(*sidecar.ConfigState) error { return nil }
+	// hands the log on as a move does, and answers the run handed
+	hand := func(from *sidecar.ConfigSequencer, fromId sidecar.Id, to *sidecar.ConfigSequencer, toId sidecar.Id) *sidecar.ConfigAdoptedRun {
+		t.Helper()
+		page, err := from.Read(ctx, id, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run, err := sidecar.VerifyConfigHandoff(page.SignedGenesis, page.Entries, page.Rows, fixture.Pushes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := to.CheckRunBack(ctx, id, run, fromId); err != nil {
+			t.Fatalf("the next holder does not take the log: %v", err)
+		}
+		if _, err := from.ReleaseMoved(ctx, id, toId, run.Tip(), allowed); err != nil {
+			t.Fatal(err)
+		}
+		if err := to.TakeRunBack(ctx, id, run, fromId); err != nil {
+			t.Fatalf("the next holder did not take the log: %v", err)
+		}
+		return run
+	}
+	stopped := hand(first, firstId, second, secondId)
+	for _, holder := range []*sidecar.ConfigSequencer{second, third} {
+		if holder == third {
+			hand(second, secondId, third, thirdId)
+		}
+		if _, err := holder.AppendTick(ctx, id, &bridge.ApiTick{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := first.CheckRunBack(ctx, id, stopped, thirdId); !errors.Is(err, sidecar.ErrConfigLogMoved) {
+		t.Fatalf("a run that ends at the stop came back from a third holder: %v", err)
+	}
+	last := hand(third, thirdId, first, firstId)
+	if pin, err := first.AppendTick(ctx, id, &bridge.ApiTick{}); err != nil || pin.GetVersion() != last.Tip().GetVersion()+1 {
+		t.Fatalf("the first holder went on at %v: %v", pin, err)
+	}
+
+	// and away and back again with no entry between: a store that took the log over once ends its stop all the same
+	page, err := first.Read(ctx, id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := sidecar.VerifyConfigHandoff(page.SignedGenesis, page.Entries, page.Rows, fixture.Pushes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fourth := store()
+	if err := fourth.TakeRunBack(ctx, id, run, firstId); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fourth.StopMoved(ctx, id, sidecar.Id{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := fourth.TakeRunBack(ctx, id, run, sidecar.Id{}); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := fourth.MovedTo(ctx, id); err != nil || moved != nil {
+		t.Fatalf("a log taken back with nothing added is still stopped: %+v, %v", moved, err)
+	}
+	if _, err := fourth.AppendTick(ctx, id, &bridge.ApiTick{}); err != nil {
+		t.Fatalf("a log taken back with nothing added does not go on: %v", err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -82,6 +83,44 @@ func TestDropKeyFollowsTheDepositorRule(t *testing.T) {
 	}
 	if len(depositor.alarms) != 0 {
 		t.Errorf("the depositor alarmed: %+v", depositor.alarms[0])
+	}
+}
+
+// A reader whose share ended and that may still deposit, as a mail receiver may once its member withdraws their mailbox,
+// goes on from the pin it kept over the depositors' route: gkm serves it the readers' ladder no more.
+func TestAReaderWhoseShareEndedStillDeposits(t *testing.T) {
+	world, _ := newGkmDropWorld(t)
+	receiver := world.flows[world.c]
+	if dropKey, err := receiver.client.DropKey(world.ctx, world.repoId); err != nil || dropKey.Generation != 2 {
+		t.Fatalf("a reader's deposit: %+v, %v", dropKey, err)
+	}
+	if held, _, found, err := receiver.client.TestHeldGeneration(world.repoId, 2); err != nil || !found || held == nil {
+		t.Fatalf("the reader opened no generation 2: found %t, %v", found, err)
+	}
+
+	world.drop(world.c)
+	world.repo.HoldersShrunkAt = world.nextPosition()
+	world.stateFor()
+	if _, err := world.flows[world.a].client.EnsureWritable(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	asked := len(world.store.callsOf(world.c.label))
+	dropKey, err := receiver.client.DropKey(world.ctx, world.repoId)
+	if err != nil || dropKey.Generation != 3 {
+		t.Fatalf("a deposit after the share ended: %+v, %v", dropKey, err)
+	}
+	// page after page of the depositors' route, and nothing of the readers'
+	if calls := world.store.callsOf(world.c.label)[asked:]; !slices.Equal(slices.Compact(calls), []string{"DropKeys"}) {
+		t.Errorf("the depositor asked gkm for %q", calls)
+	}
+	if _, _, pinned, err := receiver.client.TestPins(world.repoId); err != nil || pinned != 3 {
+		t.Errorf("the pin did not rise: %d %v", pinned, err)
+	}
+	if held, _, found, err := receiver.client.TestHeldGeneration(world.repoId, 3); err != nil || !found || held != nil {
+		t.Errorf("it holds generation 3's key after its share ended: found %t, %v", found, err)
+	}
+	if len(receiver.alarms) != 0 {
+		t.Errorf("it alarmed: %+v", receiver.alarms[0])
 	}
 }
 

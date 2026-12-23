@@ -36,8 +36,7 @@
 // A store move recorded on its holder is not run there: the device that takes the store runs the one it proposes to
 // itself as the log names it (storage_migrate_whole_across.go).
 //
-// Incomplete: a merge proposal lost to a restart between a join's completion and its record (the join keeps no island
-// Genesis); the retire a removal's wizard signs, which storage.designate refuses while the store is held
+// Incomplete: the retire a removal's wizard signs, which storage.designate refuses while the store is held
 // (daemon_storage_migrate.go); a lost holder's move, which is the recovery's
 // (storage_recover.go); and the removal's other devices, whose islands are built from their write queues
 // (storage_migrate_removal.go is not built).

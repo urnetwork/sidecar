@@ -14,10 +14,14 @@
 //	           (storageMigrateHostedRoom); -1 before any answer, where the limit is none, while
 //	           enforce_sidecar_limits is off (a local pre-check refuses nothing dark, quotaLocalLimit), and on Team,
 //	           whose storage_overage_max (2 TiB over the pooled storage) the answer does not carry
-//	held store this device's own: the cap its service enforces less the store's bytes, and the disk's free space less
-//	           Storage.ReserveByteCount, whichever is less (storageMigrateHeldRoom), as the service last sampled them
-//	           into Status; -1 while the service has not answered, and for a store another device holds, whose status
-//	           its holder answers over evs/store (storage-moves, M5)
+//	held store the one in use, this device's own or another's: the cap its service enforces less the store's bytes,
+//	           and the disk's free space less Storage.ReserveByteCount, whichever is less (storageMigrateHeldRoom), as
+//	           the service last sampled them, or its holder last reported them (storage_holder_status.go), into Status;
+//	           -1 while the holder has not answered, and for a store this device does not use
+//
+// While the review waits the room is read again at each reading of the record, and the person may leave repos out until
+// the rest fits (Resolve's skip; D-UI-5). A store that runs out of room under the copy stops the one repo as a no_room
+// clash, which a retry copies again and a skip leaves in its source.
 //
 // The repos (storageMigrateConfigRepos): a Sidecar's own engine proposes every repo its verified config holds but
 // the config repo, which only a whole move carries, after the log (storage_migrate_whole.go); each with this device's
@@ -30,6 +34,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -176,8 +181,12 @@ func storageMigrateListObjects(ctx context.Context, client *EvsClient, repoId Id
 				return err
 			}
 		}
-		if reply.GetAfter() == "" || reply.GetAfter() == after {
+		if reply.GetAfter() == "" {
 			return nil
+		}
+		if reply.GetAfter() <= after {
+			// never read as the list's end: a copy would leave the rest behind and free it
+			return fmt.Errorf("%w: the store's list of the repo does not go on", ErrStorageMigrateMismatch)
 		}
 		after = reply.GetAfter()
 	}

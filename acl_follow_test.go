@@ -406,11 +406,22 @@ func TestAclFollowerWithdrawsDetailsFromThePreviousHead(t *testing.T) {
 	if !proto.Equal(world.engine.Pin(), state.Pin()) || world.follower.installedLocal() != nil {
 		t.Fatal("the new rows retained the previous head's detailed policy")
 	}
+	stateChanged, detailChanged := world.follower.RulesChanged()
 	newPolicy := &AclLocalPolicy{}
 	world.follower.local.Store(&aclFollowerLocal{headSha256: [sha256.Size]byte(state.Base().GetConfigHeadSha256()), local: newPolicy})
 	world.source.applied(state)
 	if world.follower.installedLocal() != newPolicy {
 		t.Fatal("the new detail did not install at the same pin")
+	}
+	select {
+	case <-detailChanged:
+	default:
+		t.Fatal("nobody hears that the rules' ports are read")
+	}
+	select {
+	case <-stateChanged:
+		t.Fatal("the detail told of a newer state")
+	default:
 	}
 }
 
@@ -443,6 +454,8 @@ func TestMailSendWaitsForThePolicyDetail(t *testing.T) {
 	reader.fail.Store(&unavailable)
 	settings := DefaultAclSettings()
 	settings.Clock, settings.Log = followerClock, NewNoopLogger()
+	// the head's retry is then the one wait on this clock
+	settings.AckInterval = 0
 	engine := NewAclEngine(net.owner.sidecarId, nil, nil, nil)
 	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{
 		Source: &aclTestFollowSource{state: net.log.State()}, Engine: engine, Heads: reader, Settings: settings,
@@ -518,6 +531,8 @@ func TestAclFollowerAsksAgainForAHeadThatCouldNotBeRead(t *testing.T) {
 	settings := DefaultAclSettings()
 	settings.HeadRetryMinInterval, settings.HeadRetryMaxInterval = 2*time.Second, 5*time.Second
 	settings.Clock, settings.Log = clock, NewNoopLogger()
+	// the ack loop waits on the same clock after the state it installs at once, so without an interval every wait is a head's
+	settings.AckInterval = 0
 	source := &aclTestFollowSource{state: net.log.State()}
 	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{
 		Source: source, Engine: NewAclEngine(net.owner.sidecarId, nil, nil, nil), Heads: reader, Settings: settings,

@@ -395,6 +395,103 @@ func TestSessionClaimOfflineHolder(t *testing.T) {
 	}
 }
 
+// A check the store did not answer in time refuses the use it was made for, such as another device's join, and leaves
+// the lease and its run alone. The next check passes.
+func TestSessionClaimSilenceRefusesTheUseAlone(t *testing.T) {
+	runId := NewId()
+	writer, claims, _ := testSessionClaimPair(t, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	clock := claims.clock.(*harnessTestClock)
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	onRead := func(hook func(*protocol.EvsReadRequest)) {
+		writer.world.stateLock.Lock()
+		defer writer.world.stateLock.Unlock()
+		writer.world.beforeRead = hook
+	}
+	defer onRead(nil)
+
+	asked := make(chan struct{}, 1)
+	onRead(func(*protocol.EvsReadRequest) {
+		select {
+		case asked <- struct{}{}:
+			clock.Advance(claims.settings.SessionClaimTimeout)
+		default:
+		}
+	})
+	if lease.verify(ctx) {
+		t.Fatal("a store that gave no answer proved the claim")
+	}
+	select {
+	case <-asked:
+	default:
+		t.Fatal("the store was not asked")
+	}
+	if lease.ctx.Err() != nil || !lease.live() || !lease.admitsWork() {
+		t.Fatal("a store that gave no answer ended a run whose claim still stood")
+	}
+	onRead(nil)
+	if !lease.verify(ctx) {
+		t.Fatal("the claim that still stands does not pass once the store answers")
+	}
+}
+
+// A renewal that a busy device's store did not answer in time is asked again within the claim's term, so the run goes on.
+// Where no answer comes at all, the lease ends with that term.
+func TestSessionClaimAsksAgainForAnUnansweredRenewal(t *testing.T) {
+	runId := NewId()
+	writer, claims, _ := testSessionClaimPair(t, runId)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	clock, settings := claims.clock.(*harnessTestClock), claims.settings
+	lease, err := claims.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	onPush := func(hook func(*EvsStatement)) {
+		writer.server.stateLock.Lock()
+		defer writer.server.stateLock.Unlock()
+		writer.server.onPush = hook
+	}
+	defer onPush(nil)
+	tooLate := func(*EvsStatement) { clock.Advance(settings.SessionClaimTimeout) }
+	version := lease.version
+
+	// the store applies the renewal, and its answer comes too late
+	onPush(tooLate)
+	asksAgain := clock.Now().Add(settings.SessionClaimRenewAfter + 2*settings.SessionClaimTimeout)
+	clock.Advance(settings.SessionClaimRenewAfter)
+	awaitSessionExpiryTimer(t, ctx, clock, asksAgain)
+	if !lease.live() || !lease.admitsWork() {
+		t.Fatal("a renewal the store did not answer in time ended a run whose claim still stood")
+	}
+	onPush(nil)
+	clock.Advance(settings.SessionClaimTimeout)
+	if renewed := awaitSessionClaimRenewal(t, ctx, lease, version); renewed != version+2 {
+		t.Fatalf("the store holds version %d, not the unanswered renewal's %d and one more", renewed, version+1)
+	}
+
+	// no answer comes in time any more
+	onPush(tooLate)
+	asksAgain = clock.Now().Add(settings.SessionClaimRenewAfter + 2*settings.SessionClaimTimeout)
+	clock.Advance(settings.SessionClaimRenewAfter)
+	awaitSessionExpiryTimer(t, ctx, clock, asksAgain)
+	clock.Advance(settings.SessionClaimDuration)
+	select {
+	case <-lease.done:
+	case <-ctx.Done():
+		t.Fatal("a lease nothing renewed outlived its term")
+	}
+	if lease.live() {
+		t.Fatal("a lease nothing renewed still speaks for the session")
+	}
+}
+
 // Another device that still reaches the holder may take the session after the full term. The device that was away keeps
 // its run until the holder answers it, then loses it and leaves the successor's claim alone (QD-2094).
 func TestSessionClaimTakenWhileHolderAway(t *testing.T) {
@@ -633,8 +730,25 @@ func TestSessionClaimReopensOnceItsOwnClaimLapses(t *testing.T) {
 		lease.cancel()
 		<-lease.done
 
+		// the first pass comes before the device can read a claim, as a page's does while it opens
+		vaultOf := own.open
+		reads := make(chan struct{}, 1)
+		unreadable := func() (*sessionClaimVault, error) {
+			reads <- struct{}{}
+			return nil, ErrSessionClaimUnavailable
+		}
+		own.open = unreadable
 		done := make(chan error, 1)
 		go func() { done <- restart.reopenAsClaimsLapse(ctx) }()
+		// where it still can't, each wait is twice the last
+		for _, wait := range []time.Duration{own.settings.SessionClaimTimeout, 2 * own.settings.SessionClaimTimeout} {
+			<-reads
+			awaitSessionExpiryTimer(t, ctx, waits, waits.Now().Add(wait))
+			if wait != own.settings.SessionClaimTimeout {
+				own.open = vaultOf
+			}
+			waits.Advance(wait)
+		}
 		if holder == "another device" {
 			if err := <-done; !errors.Is(err, ErrSessionClaimHeld) {
 				t.Fatalf("a run another device holds was waited for: %v", err)
@@ -651,12 +765,7 @@ func TestSessionClaimReopensOnceItsOwnClaimLapses(t *testing.T) {
 		if _, open := restart.agentOf(before.Id()); open {
 			t.Fatal("the run was taken up while its claim stood")
 		}
-		vaultOf := own.open
-		reads := make(chan struct{}, 1)
-		own.open = func() (*sessionClaimVault, error) {
-			reads <- struct{}{}
-			return nil, ErrSessionClaimUnavailable
-		}
+		own.open = unreadable
 		clock.Advance(own.settings.SessionClaimDuration)
 		waits.Advance(own.settings.SessionClaimDuration)
 		<-reads

@@ -38,18 +38,21 @@ type programImportRuntimeArgs struct {
 	BillingAgentId Id `json:"billing_agent_id"`
 }
 
+// One question of the enclave's to its owner.
 type programImportAsk struct {
 	Id     uint64          `json:"id"`
 	Method string          `json:"method,omitempty"`
 	Args   json.RawMessage `json:"args,omitempty"`
 }
 
+// The owner's answer to the question of that id, or the code of its refusal.
 type programImportReply struct {
 	Id     uint64          `json:"id"`
 	Code   string          `json:"code,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"`
 }
 
+// The branch a question is about, with the run that pushed it and its tip where the question has them.
 type programImportBranchArgs struct {
 	Run    *ProgramImportExecution `json:"run,omitempty"`
 	RepoId Id                      `json:"repo_id"`
@@ -57,6 +60,7 @@ type programImportBranchArgs struct {
 	Tip    string                  `json:"tip,omitempty"`
 }
 
+// The write whose approval is used, and the digest it was approved by.
 type programImportConsumeArgs struct {
 	Write  ProgramImportWrite `json:"write"`
 	Digest ProgramSha256      `json:"digest"`
@@ -287,6 +291,7 @@ type programImportRuntimeServer struct {
 	cancels   map[uint64]context.CancelFunc
 }
 
+// Answers the enclave's questions, several at once, until the link or ctx ends; returns once none is under way.
 func (self *programImportRuntimeServer) serve(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer self.running.Wait()
@@ -330,6 +335,7 @@ func (self *programImportRuntimeServer) serve(ctx context.Context) error {
 	}
 }
 
+// Takes up question id, refusing one already open and one past AskMaxCount.
 func (self *programImportRuntimeServer) open(id uint64, cancel context.CancelFunc) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -340,6 +346,7 @@ func (self *programImportRuntimeServer) open(id uint64, cancel context.CancelFun
 	return true
 }
 
+// Ends the work on question id, if it is still open.
 func (self *programImportRuntimeServer) withdraw(id uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

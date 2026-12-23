@@ -142,8 +142,13 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			cli.printf("%s.\n", line)
 			return nil
 		}
+		signIn := false
 		if !plans.MayBuy {
-			return &urComputeRefusalError{code: "may_not_buy"}
+			if _, err := urComputeSignInNetwork(ctx, cli, options, &urComputeRefusalError{code: "may_not_buy"}); err != nil {
+				return err
+			}
+			// api asks who buys at the owner's own sign-in
+			signIn, plans.MayBuy = true, true
 		}
 		if !plans.SalesOpen {
 			return &urComputeRefusalError{code: "sales_closed"}
@@ -163,6 +168,13 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		}
 		if !confirmed {
 			return errors.New("subscription change declined")
+		}
+		if signIn {
+			command, err := sidecar.ComputeTierCommand(review)
+			if err != nil {
+				return err
+			}
+			return urComputeCheckoutSignedIn(ctx, cli, options, command, tier, review)
 		}
 		return urComputeCheckout(ctx, cli, network, &sidecar.ComputeCheckoutArgs{Tier: tier}, review)
 	}
@@ -244,6 +256,12 @@ func urComputeBuyInvoice(ctx context.Context, cli *urCli, network string, usd in
 		}
 		return err
 	}
+	printUrComputeInvoice(cli, usd, row)
+	return nil
+}
+
+// Where to send what, for usd credits.
+func printUrComputeInvoice(cli *urCli, usd int64, row *sidecar.ComputeInvoice) {
 	cli.printf("%d compute credits\n", usd)
 	cli.printf("Send %s %s on %s to %s\n", row.Amount, row.Asset, row.Network, row.Address)
 	if row.Memo != "" {
@@ -256,7 +274,6 @@ func urComputeBuyInvoice(ctx context.Context, cli *urCli, network string, usd in
 	if row.Uri != "" {
 		cli.printf("%s\n", row.Uri)
 	}
-	return nil
 }
 
 // One check before an aggregate copy to a hosted store. A move to an

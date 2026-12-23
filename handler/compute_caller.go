@@ -31,7 +31,8 @@
 // An untagged personal device can also read plans, pay-as-you-go status and its own overruns.
 // Those reads grant no access to payment setup or the person's spend view. Pro and Team keep the table above, but a Pro
 // network whose log its own devices hold (§48.11, D-TIER-11) has no projection either: its untagged device reads the
-// balance, plans and pay-as-you-go status as a Community one does (ComputeApiCaller.LocalLog), and nothing more.
+// balance, plans and pay-as-you-go status as a Community one does (ComputeApiCaller.LocalLog), and nothing more, and its
+// owner's own sign-in takes the rest, as on Community (the owner, 2026-12-22: "Same rules as Community").
 
 package handler
 
@@ -89,7 +90,8 @@ type ComputeApiCaller struct {
 	Team bool
 	// Bound only for the invoice request, after verifying the current membership.
 	CryptoInvoice func(asset string, quantity int64) (*sidecar.ComputeInvoice, error)
-	// The current personal owner authenticated with their own sign-in, which authorizes their Community spend view.
+	// The current personal owner authenticated with their own sign-in, on Community or a LocalLog network, which
+	// authorizes their spend view.
 	CommunityOwnerSignedIn bool
 }
 

@@ -116,7 +116,10 @@ func TestAnExportComesInBesideTheNetworksStore(t *testing.T) {
 // a second time. The device that holds the network's store keeps it open beside.
 func TestAnImportedStoreBecomesItsMovesSource(t *testing.T) {
 	for _, holds := range []bool{false, true} {
-		t.Run(fmt.Sprintf("holder=%t", holds), func(t *testing.T) { testImportedStoreIsItsMovesSource(t, holds) })
+		func() {
+			defer nameTestCase(t, fmt.Sprintf("holder=%t", holds))()
+			testImportedStoreIsItsMovesSource(t, holds)
+		}()
 	}
 }
 
@@ -140,6 +143,9 @@ func testImportedStoreIsItsMovesSource(t *testing.T, holds bool) {
 		Repos: []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}}, SourceExportMillis: record.StoreRestored.ExportTimeMs,
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if err := phone.sidecar.StorageRestoreGiveUp(t.Context(), SidecarActConfirmed); !errors.Is(err, ErrStorageRestoreInUse) {
+		t.Fatalf("giving up a store right behind its move's record: %v", err)
 	}
 
 	expect := func(step string) {
@@ -178,7 +184,8 @@ func TestTheHostedStoreTakesNoExportOfAnotherLog(t *testing.T) {
 	phone := newStorageRestoreTestPhoneAt(t, loss, &nasId)
 	tracker := phone.sidecar.storeTracker()
 	tracker.stateLock.Lock()
-	tracker.inUse = StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storageJoinTestGenesis(phone.own)}
+	// read, as after a run's first read of the store in use: until then storage.state's record of it answers
+	tracker.initialized, tracker.inUse = true, StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storageJoinTestGenesis(phone.own)}
 	tracker.stateLock.Unlock()
 	offer, err := phone.sidecar.StorageImport(t.Context(), loss.folder, SidecarActConfirmed)
 	if err == nil {

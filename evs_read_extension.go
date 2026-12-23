@@ -26,6 +26,9 @@ func newEvsLooks(client *EvsClient) *evsLooks {
 // No look runs here, so there is nothing to end.
 func (self *evsLooks) end() {}
 
+// The extension reads no erasures.
+type evsReadErasures func()
+
 // The extension never opens mailbox content.
 func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, content *Blob) error {
 	return nil

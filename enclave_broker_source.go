@@ -735,6 +735,7 @@ func (self *enclaveBrokerSource) revoke(ctx context.Context, target EnclaveLifec
 	return nil
 }
 
+// Signs one sidecar's revocation, and answers once this device's log holds it.
 func (self *enclaveBrokerSource) revokeOne(ctx context.Context, sidecarId Id) error {
 	_, pins, err := self.device.SignAgentAct(ctx, sidecarId, AgentActRevoke, false, 0, SidecarActConfirmed, nil)
 	if err != nil {

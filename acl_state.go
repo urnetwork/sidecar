@@ -239,6 +239,19 @@ func (self *aclRule) pairedReach() bool {
 	return self.actions != 0 && self.actions&^aclPairedActions == 0
 }
 
+// Whether local holds every dial and route rule a head wrote into these rows, and so their ports and prefixes: a local
+// policy compiled from that head holds each of its rules (AclLocalPolicy.Rules), and one of another head lacks those
+// that changed. An activated grant's are its own sealed detail's.
+func (self *AclState) reachDetailHeld(local *AclLocalPolicy) bool {
+	for index := range self.rules {
+		rule := &self.rules[index]
+		if rule.actions&aclReachActions != 0 && len(rule.row.GetSourceRuleId()) == 0 && local.Rule(rule.row.GetRuleId()) == nil {
+			return false
+		}
+	}
+	return true
+}
+
 // Whether the rule is one of the implicit document's that holds a dial or a route beside other actions, on rows with no
 // document: never an activated grant, which a paired device takes none of.
 func (self *AclState) impliedReach(rule *aclRule) bool {

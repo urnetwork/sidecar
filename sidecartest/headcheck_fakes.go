@@ -866,11 +866,12 @@ var _ sidecar.ConfigProjectionReader = (*FakeHeadCheckHolderView)(nil)
 
 // A device follower of the admission world's network reading projection: TEAM-M2-10's ConfigClient on the world's
 // clock, context, config heads and log settings, keeping its log in store (§5.9's authlog/, nil keeping nothing),
-// with a phone's retention, its pin and its newest 64 KiB. What a device of a Community store follows through its
+// with a phone's retention, its pin and as much of its newest entries and bases' rows as fit in retainedByteCount. What a device of a Community store follows through its
 // holder's log routes (D-PROTO-23), its HeadCheck's auth source. It has read nothing yet; it ends at Close or with the
 // world.
-func (self *AdmissionNet) StoreFollower(projection sidecar.ConfigProjectionReader, store sidecar.SidecarStore) (*sidecar.ConfigClient, error) {
+func (self *AdmissionNet) StoreFollower(projection sidecar.ConfigProjectionReader, store sidecar.SidecarStore, retainedByteCount int) (*sidecar.ConfigClient, error) {
 	clientSettings := sidecar.DefaultConfigClientSettings()
+	clientSettings.RetainedEntryByteCount = retainedByteCount
 	clientSettings.Log = sidecar.NewNoopLogger()
 	clientSettings.LogSettings = self.logSettings()
 	return sidecar.NewConfigClient(self.ctx, &sidecar.ConfigClientArgs{

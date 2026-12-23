@@ -351,7 +351,8 @@ deposits    to T: coalesced for DepositInterval (5 min, the slower pace owner de
             flushed at once for the approval family and at run end, sleep and exit
 spool       a locked daemon spools (§16.7) and signs at unlock, in capture order
 retry       a signed entry whose push outcome is unknown goes again with its header and sealed_body unchanged, never
-            re-signed (D-MCP-10); only a rebuilt push's slot ids may differ (§16.8)
+            re-signed (D-MCP-10); only a rebuilt push's slot ids may differ (§16.8). Each failure doubles the wait, 1 s
+            to 5 min; a person's decision or cancel starts it over and holds it to 15 s until it is in evs
 restart     every writer first replays its journal, re-sending each entry whose push outcome it does not know; a direct
             writer then takes the higher of that head and its stream's newest entry of this chain; a depositor reads no
             log, so a device restored from an old backup forks its chain, which readers alarm on
@@ -946,6 +947,8 @@ message ThreadBody {                        // thread (second pass, entry 4)
   string default_choice = 16;               // for a question, the choice the agent takes meanwhile
   bool found = 17;                          // the end check found it and the agent did not file it
   bool unverified = 18;                     // the check could not decide it
+  int64 drop_ms = 19;                       // when the person dropped it from a device that does not hold its folder,
+                                            // the drop waiting for that one (K-99); 0 for none
 }
 
 message ThreadSource {
@@ -1919,6 +1922,7 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	TeamRecordKeepDays       int           // 400 days (§16.8)
 	TeamRecordSearchableDays int           // 90 days (§16.8)
 	DepositInterval          time.Duration // 5 min (section 5.3)
+	AnswerRetryInterval      time.Duration // 15 s (section 5.3's retry row)
 	DepositByteCount         int           // 1 MiB a deposit batch (section 5.4)
 	ReadBodyByteCount        int           // 1 MiB a reader holds whole; past it a body stays in a Blob (D-RECORD-17)
 	ReadBodyWholeByteCount   int           // 2 MiB a kind with no streamed caps check is read whole

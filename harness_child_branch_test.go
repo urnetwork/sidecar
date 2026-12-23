@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -222,11 +223,10 @@ func TestHarnessWriterWaitGivesKeysUp(t *testing.T) {
 	if _, err := pool.refresh(ctx, pool.sources[sample.SidecarId], false); err != nil {
 		t.Fatal(err)
 	}
-	ticker := time.NewTicker(time.Millisecond)
-	defer ticker.Stop()
 	for claimed := false; !claimed; {
 		select {
-		case <-ticker.C:
+		default:
+			runtime.Gosched()
 			queue.stateLock.Lock()
 			claimed = launching.later != nil && slices.Equal(launching.later.earlier, []*harnessKeyClaim{merging})
 			queue.stateLock.Unlock()

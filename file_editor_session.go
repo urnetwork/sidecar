@@ -18,6 +18,9 @@ import (
 // An authorized target is unreachable. A save remains a waiting draft.
 var ErrFileHostAway = errors.New("the file's host is offline")
 
+// The file's name went in a push that the repo's index has yet to take in, which may have given it another.
+var ErrFileNamesIndexing = errors.New("the repo's newest changes are being indexed; try again in a few minutes")
+
 // The version moved after the last read. Never replay a merge over itself.
 var ErrFileVersionChanged = errors.New("the file changed again")
 
@@ -330,6 +333,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 			return nil, ErrFileVersionChanged
 		}
 	}
+	current.data = sameFileText(current.data, self.base.data)
 	sent, err := self.settle(ctx, current)
 	if err != nil {
 		return nil, err

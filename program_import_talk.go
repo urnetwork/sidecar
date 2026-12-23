@@ -7,7 +7,9 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
+	"sync/atomic"
 )
 
 // Only the local and confirmed daemon SDKs may submit these private fields.
@@ -48,6 +50,10 @@ type programImportAttachment struct {
 	request ProgramImportTalk
 	session Id
 	model   string
+	// Whether the log has why it ended.
+	told atomic.Bool
+	// ended, but for a test.
+	look func(ctx context.Context) error
 }
 
 // Derive the actual enclave name from the verified id. A name collision
@@ -81,6 +87,14 @@ func (self *programImportAttachment) matches(row HarnessManageAgent) bool {
 		row.Model == self.model && row.Parent == nil
 }
 
+// Whether a roster row is the import's agent. The roster reads the agent's signed card, whose id is the card's own and
+// not the running agent's (AgentsHarnessSkill.rememberCard), so the run its signed status names ties it to the import.
+// The opened session's own row, which has the running agent's id, is held to matches.
+func (self *programImportAttachment) listed(row HarnessManageAgent) bool {
+	return row.Id != (Id{}) && row.Name == self.request.Input && row.Run == self.session &&
+		row.Model == self.model && row.Parent == nil
+}
+
 // A signed roster can identify only one current import agent.
 func (self *programImportAttachment) observed(list *RemoteHarnessList) bool {
 	if list == nil {
@@ -99,7 +113,7 @@ func (self *programImportAttachment) observed(list *RemoteHarnessList) bool {
 			if agent.Id != self.binding.AgentId && agent.Name != self.request.Input && agent.Run != self.session {
 				continue
 			}
-			if found || !self.matches(agent) {
+			if found || !self.listed(agent) {
 				return false
 			}
 			found = true
@@ -121,17 +135,53 @@ func (self *Sidecar) importTalkState(ctx context.Context, request ProgramImportT
 // A digest and session from a previous card do not follow a replacement
 // writer. Resolve the current personal installation for each use.
 func (self *ProgramSettings) reviewedImportTalk(ctx context.Context, request ProgramImportTalk) (*programImportState, string, error) {
-	session, ok := harnessWatchId(request.Session)
-	if !ok || session.String() != request.Session || request.Input == "" || request.Review == (ProgramSha256{}) || ctx.Err() != nil {
-		return nil, "", ErrHarnessRpcRefused
-	}
-	item, state, _, err := self.currentImport(ctx, request.Input)
-	if err != nil || state == nil || item == nil || item.Reference == nil || item.Reference.Name != request.Input ||
-		item.Reference.Fields == nil || item.Reference.Fields.Model == "" || item.Live == nil || !item.Live.Talk || item.Live.TalkReview == nil ||
-		*item.Live.TalkReview != request.Review || item.Live.TalkSession != request.Session || state.session != session {
+	item, state, err := self.importTalk(ctx, request)
+	if err != nil || !item.Live.Talk || item.Live.TalkReview == nil || item.Live.TalkSession != request.Session || *item.Live.TalkReview != request.Review {
 		return nil, "", ErrHarnessRpcRefused
 	}
 	return state, item.Reference.Fields.Model, ctx.Err()
+}
+
+// The installation a conversation that request opened is still with. The card it was opened from changes with every turn
+// of the conversation itself, so its review says nothing any more, and one that moves under the read is read again.
+func (self *ProgramSettings) openedImportTalk(ctx context.Context, request ProgramImportTalk) (state *programImportState, model string, err error) {
+	host, ok := self.ImportHost.(programImportLiveHost)
+	if !ok {
+		return nil, "", ErrHarnessRpcRefused
+	}
+	err = self.readImport(ctx, host.importClock(), func() error {
+		item, read, err := self.importTalk(ctx, request)
+		if err != nil {
+			return err
+		}
+		state, model = read, item.Reference.Fields.Model
+		return nil
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	return state, model, ctx.Err()
+}
+
+// The installation of request's name, which has to run request's session now. A session asks this at every step
+// of every message, so one look reads the person's record from the store once (§43.11).
+func (self *ProgramSettings) importTalk(ctx context.Context, request ProgramImportTalk) (*ProgramImportProgress, *programImportState, error) {
+	session, ok := harnessWatchId(request.Session)
+	if !ok || session.String() != request.Session || request.Input == "" || request.Review == (ProgramSha256{}) || ctx.Err() != nil {
+		return nil, nil, ErrHarnessRpcRefused
+	}
+	look, end := withRecordSyncOnce(ctx)
+	defer end()
+	item, state, _, err := self.currentImport(look, request.Input)
+	if err != nil {
+		return nil, nil, err
+	}
+	if state == nil || item == nil || item.Reference == nil || item.Reference.Name != request.Input ||
+		item.Reference.Fields == nil || item.Reference.Fields.Model == "" || item.Live == nil || state.session != session ||
+		!state.talks {
+		return nil, nil, ErrHarnessRpcRefused
+	}
+	return item, state, nil
 }
 
 // The person cannot select the target by a guessed enclave name.
@@ -173,24 +223,80 @@ func importTalkWriter(target RemoteHarnessTarget, binding programImportBinding, 
 		target.EnclaveId == binding.EnclaveId && target.Incarnation == binding.Incarnation
 }
 
-// Revalidate the personal lease on each use, including a watched reply.
+// Whether other is the same start of the same installation: its phase and its revision alone may differ, which every turn
+// of it changes.
+func (self programImportBinding) sameStart(other programImportBinding) bool {
+	self.Phase, self.Revision = other.Phase, other.Revision
+	return self == other
+}
+
+// Revalidate the personal lease on each use, including a watched reply. It
+// holds for one start of the installation, through the turns it takes. The
+// caller learns only that it ended; the log has why, once.
 func (self *programImportAttachment) current(ctx context.Context) error {
+	look := self.look
+	if look == nil {
+		look = self.ended
+	}
+	err := look(ctx)
+	if err == nil {
+		return ctx.Err()
+	}
+	if ctx.Err() == nil && self.told.CompareAndSwap(false, true) && self.core.log != nil {
+		self.core.log.Infof("[import] the conversation with the import of enclave %s ended: %v", self.binding.EnclaveId, err)
+	}
+	return ErrHarnessRpcRefused
+}
+
+// What each frame of the conversation's links asks beside the target's own rights. A look asks the store and the
+// enclave, and one act takes many frames: it begins with a look, and nothing of the conversation is shown without one
+// (harnessRemoteControlView.call).
+func (self *programImportAttachment) standing(ctx context.Context) error {
 	if ctx.Err() != nil || !self.target.currentScope() {
 		return ErrHarnessRpcRefused
 	}
-	state, model, err := self.core.importTalkState(ctx, self.request)
-	if err != nil || state.binding != self.binding || state.session != self.session || model != self.model {
-		return ErrHarnessRpcRefused
+	return nil
+}
+
+// Opens the management link, or session's own, after one look.
+func (self *programImportAttachment) open(ctx context.Context, session Id) (*HarnessRemoteSession, error) {
+	if self.current(ctx) != nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	return self.core.openRemoteHarnessChecked(ctx, self.source, self.target, session, self.standing)
+}
+
+// Why the lease ended, nil while it holds.
+func (self *programImportAttachment) ended(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !self.target.currentScope() {
+		return errors.New("this device's scope changed")
+	}
+	settings, err := self.core.ProgramPacks()
+	if err != nil {
+		return err
+	}
+	state, model, err := settings.openedImportTalk(ctx, self.request)
+	if err != nil {
+		return err
+	}
+	if !self.binding.sameStart(state.binding) || state.session != self.session || model != self.model {
+		return errors.New("another start of it runs")
 	}
 	rows, err := self.core.sshEnclaveRoster(ctx, self.binding.MemberId)
 	if err != nil {
-		return ErrHarnessRpcRefused
+		return err
 	}
 	row, err := importEnclaveTarget(rows, self.binding)
-	if err != nil || !importTalkWriter(self.target, self.binding, row) || !self.target.currentScope() {
-		return ErrHarnessRpcRefused
+	if err != nil {
+		return err
 	}
-	return ctx.Err()
+	if !importTalkWriter(self.target, self.binding, row) || !self.target.currentScope() {
+		return errors.New("its enclave is not the one it was opened on")
+	}
+	return nil
 }
 
 // Use the shared grant checks but never share a route with an unscoped
@@ -201,7 +307,7 @@ func (self *programImportAttachment) acquire(ctx context.Context) (*HarnessManag
 		if name != self.target.Name {
 			return nil, ErrHarnessRpcRefused
 		}
-		return self.core.openRemoteHarnessChecked(ctx, self.source, self.target, Id{}, self.current)
+		return self.open(ctx, Id{})
 	}
 	return host.acquire(ctx)
 }
@@ -213,5 +319,11 @@ func (self *harnessRemoteControlView) currentPackSession(ctx context.Context) bo
 		return false
 	}
 	row, err := self.session.SessionAgent(ctx)
-	return err == nil && row != nil && self.pack.matches(*row) && self.pack.current(ctx) == nil
+	if err != nil || row == nil || !self.pack.matches(*row) {
+		if ctx.Err() == nil && self.pack.told.CompareAndSwap(false, true) && self.pack.core.log != nil {
+			self.pack.core.log.Infof("[import] the conversation with the import of enclave %s ended: its session answers for another agent, or not: %v", self.pack.binding.EnclaveId, err)
+		}
+		return false
+	}
+	return self.pack.current(ctx) == nil
 }

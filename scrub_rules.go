@@ -14,7 +14,7 @@
 // Never a candidate: placeholders and templates, vendors' documented example keys, sidecar's own markers and
 // stand-ins, a generic value that is a UUID, and PEM blocks that hold no private key, which no rule matches.
 //
-// The rules are versioned: ScrubRulesVersion names the set, and each run's coverage may name it (§37.5's versions
+// The rules are versioned: ScrubRulesVersion names the set, and each run's coverage names it (§37.5's versions
 // row). The rescan a new version starts is scrub_review.go's.
 
 package sidecar
@@ -37,9 +37,9 @@ const (
 	ScrubClassPii     ScrubClass = "pii"
 )
 
-// The version of the rule set: 2 since §37.5's generic kinds, decoding and pairs joined §16.7's subset. A version
-// number.
-const ScrubRulesVersion = 2
+// The version of the rule set: 2 since §37.5's generic kinds, decoding and pairs joined §16.7's subset, 3 since a known
+// token ends at the mark or bracket prose puts after it. A version number.
+const ScrubRulesVersion = 3
 
 // The rule ids the redactor writes beside the rules' own. Format values.
 const (

@@ -14,7 +14,8 @@
 //	           that is not read_only, never a tagged sidecar, another member's device or an agents' enclave (the plan
 //	           store's member)
 //	before     the plan on in the newest verified policy (ErrPlanOff otherwise), signing in its own way, on a network
-//	           that can keep its login (ErrPlanSigninUnkept otherwise); for Grok, the notice first (plan_signin_grok.go);
+//	           that can keep its login, waited for while the device hears whether it can (ErrPlanSigninUnkept
+//	           otherwise); for Grok, the notice first (plan_signin_grok.go);
 //	           then plan:<id> acknowledged at its current version (PlanDisclosureCheck); only then the network, by the
 //	           exit the person chose for the plan (§30.8), device unless they chose another
 //	discovery  the issuer's OIDC metadata at its origin, the plans line's issuer: its issuer on that origin, and every
@@ -240,6 +241,7 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrPlanSigninRefused, err)
 	}
+	self.store.wantDefinitions()
 	definition, policyVersion, err := self.store.Definition(args.PlanId)
 	if err != nil {
 		return nil, err
@@ -247,8 +249,8 @@ func (self *PlanSignin) start(ctx context.Context, args *PlanSigninArgs, kind st
 	if definition.SignIn.Kind != kind {
 		return nil, fmt.Errorf("%w: the plan signs in another way", ErrPlanSigninPlatform)
 	}
-	if !self.store.connections.repos.versionlessAdmitted() {
-		return nil, ErrPlanSigninUnkept
+	if err := self.store.awaitKept(ctx); err != nil {
+		return nil, err
 	}
 	if kind == PlanSignInDeviceCode && !args.NoticeAccepted {
 		// before the disclosure and before anything leaves (§30.5's step 3)

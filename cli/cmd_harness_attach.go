@@ -1,4 +1,4 @@
-// The person's controlling terminal selects an existing verified agent.
+// The person's controlling terminal selects a verified agent, or starts one (cmd_harness_attach_start.go).
 // One live daemon connection owns that view for the entire session.
 package main
 
@@ -112,13 +112,19 @@ func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	network, _ := options.String("--network")
 	raw, _ := options.Bool("--json")
+	wanted, _ := options.String("--agent")
+	model, _ := options.String("--model")
 	tty, err := cli.openTty()
 	if err != nil {
 		return fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
 	if device == "" {
-		fmt.Fprintf(tty, "Attach to an existing agent on enclave %+q, network %+q? [y/N] ", name, network)
+		if wanted == "" {
+			fmt.Fprintf(tty, "Attach to an existing agent on enclave %+q, network %+q? [y/N] ", name, network)
+		} else {
+			fmt.Fprintf(tty, "Attach to agent %+q on enclave %+q, network %+q? [y/N] ", wanted, name, network)
+		}
 		yes, err := tty.readLine()
 		if err != nil {
 			return err
@@ -154,7 +160,7 @@ func runUrHarnessAttach(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	remote.handle = result.View
 	defer remote.request(ctx, "unmanage", nil)
-	agent, err := urHarnessChooseRemote(tty, result.Agents)
+	agent, err := remote.choose(ctx, tty, result.Agents, wanted, model)
 	if err != nil {
 		return err
 	}
@@ -218,13 +224,25 @@ func (self *urHarnessAttach) run(ctx context.Context, tty urTty) error {
 			}
 			// a file's card says itself that the host is away
 			if _, opens := urHarnessOpens(text); self.reconnecting && !opens {
-				self.view.notice("Reconnecting. The line was not sent.")
-			} else if err := self.line(ctx, text); err != nil {
+				self.view.notice(urHarnessNotSent)
+			} else if err := self.line(ctx, text); urHarnessReconnects(err) {
+				// the link ended before a poll could say so; the next one does
+				self.view.notice(urHarnessNotSent)
+			} else if err != nil {
 				return err
 			}
 			next <- struct{}{}
 		}
 	}
+}
+
+// What the terminal says of a line its host could not take.
+const urHarnessNotSent = "Reconnecting. The line was not sent."
+
+// Whether err is the daemon's word that the host is dialed again and nothing was sent.
+func urHarnessReconnects(err error) bool {
+	var rpcErr *sidecar.DaemonRpcError
+	return errors.Is(err, sidecar.ErrHarnessRemoteReconnecting) || errors.As(err, &rpcErr) && rpcErr.Message == sidecar.ErrHarnessRemoteReconnecting.Error()
 }
 
 // Only these terminal commands address the selected agent. Model changes,

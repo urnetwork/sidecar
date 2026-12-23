@@ -15,6 +15,11 @@ type FileEditorCall struct {
 	Choice      string           `json:"choice,omitempty"`
 	Ticket      string           `json:"ticket,omitempty"`
 	Destination *FileDestination `json:"destination,omitempty"`
+	// The name of the person's own editor that a terminal gives the file to, for the file's card.
+	OpenIn string `json:"open_in,omitempty"`
+
+	// The terminal that asks, which the daemon knows from its connection. Never read from a request.
+	exited func() bool
 }
 
 // One result envelope for local and paired clients.
@@ -51,6 +56,9 @@ func (self *Sidecar) FileEditorCall(ctx context.Context, method string, args *Fi
 		err = self.FileDiscard(ctx, args.SessionId)
 	case "files.external", "files.written":
 		answer.Editor, err = self.fileExternal(ctx, args.SessionId, method == "files.written")
+		if err == nil && method == "files.external" {
+			self.fileOpenedIn(args.SessionId, args.OpenIn, args.exited)
+		}
 	case "files.leave":
 		err = self.FileLeave(args.SessionId)
 	case "files.export":

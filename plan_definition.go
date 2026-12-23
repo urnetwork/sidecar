@@ -323,6 +323,14 @@ func (self *PlanPolicyDefinitionSource) PlanDefinitions() (*PlanDefinitions, err
 	return definitions, err
 }
 
+// Has the device fetch newer policies from now on (ComputePolicyGate.Want): the next one may turn a plan off, or take the
+// place of one that expired.
+func (self *PlanPolicyDefinitionSource) WantPlanDefinitions() {
+	if self.gate != nil {
+		self.gate.Want()
+	}
+}
+
 // This Sidecar's plan definitions, read at each call from its newest verified policy through its remote-work gate, the
 // policy's own lifetime and clock floors and no ticket (QD-1742), each policy version's outcome written once to its
 // support log; or an error wrapping ErrComputeComponentUnavailable that says why there is none, and then no plan is

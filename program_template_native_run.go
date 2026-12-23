@@ -26,8 +26,8 @@ type programTemplateNativeRun struct {
 	usedTurns   int
 	// The run's agent, nil before its first attempt.
 	agent *programTemplateAgent
-	// The commit an evaluation read last (program_template_eval_host.go).
-	evals programTemplateEvalTree
+	// The commits an evaluation read last (program_template_eval_host.go).
+	evals programTemplateEvalTrees
 }
 
 // One whole suite's check with the pin and the environment its caller verified.

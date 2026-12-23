@@ -144,6 +144,7 @@ func LimitSentence(refusal *QuotaRefusal) string {
 	return strings.Join(sentences, " ")
 }
 
+// The refusal as the person reads it: whose limit it is, and what the plan includes.
 func (self *limitWords) sentence(refusal *QuotaRefusal) string {
 	if self.whole != "" {
 		return self.whole

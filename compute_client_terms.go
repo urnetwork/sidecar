@@ -21,6 +21,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -30,6 +31,7 @@ import (
 const (
 	computeTermsRoute       = "GET /compute/terms"
 	computeAcceptTermsRoute = "POST /compute/terms"
+	computeTermsPath        = "/compute/terms"
 )
 
 // The clauses compute_terms keeps, as the server names them: identifiers.
@@ -180,14 +182,22 @@ func (self *SidecarApi) ComputeAcceptTerms(ctx context.Context, version int64) (
 		method:    "POST",
 		url:       self.computeUrl("/compute/terms", nil),
 		bearer:    true,
-	}, &struct {
-		Clause  string `json:"clause"`
-		Version int64  `json:"version"`
-	}{Clause: ComputeTermsClauseWebSearch, Version: version}, answer)
+	}, &computeAcceptTermsArgs{Clause: ComputeTermsClauseWebSearch, Version: version}, answer)
 	if err != nil {
 		return nil, err
 	}
-	terms, err := answer.read(computeAcceptTermsRoute, self.computeSettings())
+	return answer.accepted(version, self.computeSettings())
+}
+
+// What POST /compute/terms takes.
+type computeAcceptTermsArgs struct {
+	Clause  string `json:"clause"`
+	Version int64  `json:"version"`
+}
+
+// The terms after the web search clause was accepted at version; an error for an answer that holds no such acceptance.
+func (self *computeTermsAnswer) accepted(version int64, settings *ComputeClientSettings) (*ComputeTerms, error) {
+	terms, err := self.read(computeAcceptTermsRoute, settings)
 	if err != nil {
 		return nil, err
 	}
@@ -195,6 +205,26 @@ func (self *SidecarApi) ComputeAcceptTerms(ctx context.Context, version int64) (
 		return nil, computeReplyError(computeAcceptTermsRoute, "the answer holds no acceptance of the version sent")
 	}
 	return terms, nil
+}
+
+// GET /compute/terms' answer body, read with the owner's own sign-in (compute_view_command.go), checked as the client
+// checks its own.
+func ReadComputeTerms(body []byte) (*ComputeTerms, error) {
+	answer := &computeTermsAnswer{}
+	if json.Unmarshal(body, answer) != nil {
+		return nil, computeReplyError(computeTermsRoute, "not an answer")
+	}
+	return answer.read(computeTermsRoute, DefaultComputeClientSettings())
+}
+
+// POST /compute/terms' answer body to the web search clause accepted at version with the owner's own sign-in
+// (compute_act_command.go), checked as the client checks its own.
+func ReadComputeAcceptedTerms(body []byte, version int64) (*ComputeTerms, error) {
+	answer := &computeTermsAnswer{}
+	if json.Unmarshal(body, answer) != nil {
+		return nil, computeReplyError(computeAcceptTermsRoute, "not an answer")
+	}
+	return answer.accepted(version, DefaultComputeClientSettings())
 }
 
 // The network's compute terms (§21.9): the compute terms' version, the web search clause published now, whole, and

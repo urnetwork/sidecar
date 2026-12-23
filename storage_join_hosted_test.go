@@ -140,6 +140,13 @@ func TestAnIslandJoinsTheHostedLogOfAnotherStore(t *testing.T) {
 		t.Fatalf("confirmed and not admitted: %+v", status)
 	}
 	stays("before the admission")
+	// its own store still serves it, open on its disk
+	component := newTestStorageComponent(t, device.sidecar, false)
+	device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{component}}
+	component.Opened(&SidecarStoreEnv{NetworkId: world.net.networkId, Log: device.sidecar.log})
+	if component.Service() == nil {
+		t.Fatal("the island is not open before the join")
+	}
 
 	world.net.admitDevice(world.net.owner, joiner, 0)
 	hosted.publish(world.net)
@@ -159,6 +166,11 @@ func TestAnIslandJoinsTheHostedLogOfAnotherStore(t *testing.T) {
 	if merge.Whole || merge.Reason != SidecarMigrationUpgrade || merge.State != SidecarMigrationPending || len(merge.Repos) != 1 || merge.Repos[0].RepoId != repoId ||
 		!bytes.Equal(merge.Source.GenesisSha256, islandGenesis) || len(merge.Destinations) != 1 || !storageMoveSameRef(merge.Destinations[0], inUse) {
 		t.Fatalf("the island's merge: %+v", merge)
+	}
+	// the plan's mode did not move, the store in use did: the island closes and opens again as the merge's source,
+	// where the merge finds the key service whose writes it freezes
+	if component.Service() != nil || component.heldSource(device.sidecar, merge.Source) == nil {
+		t.Fatal("the island the device left is not open as its merge's source")
 	}
 
 	// it joined once: no further look, and a restart follows the hosted log from the pin the join verified
@@ -210,7 +222,8 @@ func TestAnIslandJoinsNoHostedLogOnApisWord(t *testing.T) {
 			t.Fatalf("the store in use is %+v", inUse)
 		}
 	}
-	t.Run("a tip it does not reach", func(t *testing.T) {
+	func() {
+		defer nameTestCase(t, "a tip it does not reach")()
 		served := newStorageJoinTestStore(world.net)
 		served.publishThrough(world.net, uint64(len(world.net.entries)-1))
 		served.tip = &sidecarConfigPinReply{N: world.net.log.Pin().GetVersion(), Chain: world.net.log.Pin().GetChain()}
@@ -219,15 +232,17 @@ func TestAnIslandJoinsNoHostedLogOnApisWord(t *testing.T) {
 			t.Fatalf("%+v", status)
 		}
 		stays(t, device)
-	})
-	t.Run("another network's", func(t *testing.T) {
+	}()
+	func() {
+		defer nameTestCase(t, "another network's")()
 		device := open(t, island, newStorageJoinTestStore(newStorageJoinTestNet(t, "another network", "designating device")))
 		if status := device.pass(); len(status.Candidates) != 0 || !strings.Contains(status.ListError, "another network") {
 			t.Fatalf("%+v", status)
 		}
 		stays(t, device)
-	})
-	t.Run("declined", func(t *testing.T) {
+	}()
+	func() {
+		defer nameTestCase(t, "declined")()
 		device := open(t, island, newStorageJoinTestStore(world.net))
 		if status := device.pass(); status.Stage != StorageJoinCompare {
 			t.Fatalf("%+v", status)
@@ -243,8 +258,9 @@ func TestAnIslandJoinsNoHostedLogOnApisWord(t *testing.T) {
 		if status := device.pass(); len(status.Candidates) != 0 {
 			t.Fatalf("after the plan ended: %+v", status)
 		}
-	})
-	t.Run("paired", func(t *testing.T) {
+	}()
+	func() {
+		defer nameTestCase(t, "paired")()
 		paired := newStorageJoinTestNet(t, "joined network", "joining phone")
 		designating := world.net.owner
 		designating.memberId = paired.ownerMemberId
@@ -253,7 +269,7 @@ func TestAnIslandJoinsNoHostedLogOnApisWord(t *testing.T) {
 		if status := device.pass(); status.Joined == nil || status.Joined.ConfirmedBy != StorageJoinConfirmedPaired || !storageRefHosted(device.inUse()) {
 			t.Fatalf("%+v", status)
 		}
-	})
+	}()
 }
 
 // An engine that records and reaches no store.

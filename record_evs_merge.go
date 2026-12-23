@@ -502,7 +502,7 @@ func (self *RecordEvsStreams) ReadMerged(ctx context.Context, repoId Id, ingeste
 		return nil, fmt.Errorf("%w: a merge stream of no migration", ErrRecordDraftInvalid)
 	}
 	key := recordStreamKey{repoId: repoId, writerSidecarId: ingesterSidecarId, migrationId: migrationId}
-	versions, err := self.readStreamTo(ctx, key, afterVersion, nil, nil, nil)
+	versions, err := self.readStreamTo(ctx, key, afterVersion, nil, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}

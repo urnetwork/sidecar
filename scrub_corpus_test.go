@@ -8,9 +8,8 @@ import (
 	"bytes"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
-
-	"github.com/urnetwork/sidecar/sidecartest/scrubcorpus"
 )
 
 // A baseline marker from the clear positive must also appear when the
@@ -51,7 +50,7 @@ func TestScrubRuleCorpus(t *testing.T) {
 			return
 		}
 		stats := count(rule)
-		for form, data := range scrubcorpus.Forms(text) {
+		for form, data := range corpus.Forms(text) {
 			stats.caseCount += 1
 			redacted, _ := redactor.Redact(data)
 			if !bytes.Contains(redacted, marker) || bytes.Contains(redacted, []byte(text[start:end])) {
@@ -73,7 +72,7 @@ func TestScrubRuleCorpus(t *testing.T) {
 	}
 	benignCount := 0
 	for i, text := range corpus.Negatives {
-		for form, data := range scrubcorpus.Forms(text) {
+		for form, data := range corpus.Forms(text) {
 			benignCount += 1
 			_, matches := redactor.Redact(data)
 			for _, match := range matches {
@@ -89,5 +88,42 @@ func TestScrubRuleCorpus(t *testing.T) {
 		if stats.falsePositiveCount > corpus.FalsePositiveCap {
 			t.Errorf("rule %s exceeded the false positive cap", rule)
 		}
+	}
+}
+
+// A token of a known format is found whatever a sentence puts after it, and is the same value there: a comma, a closing
+// bracket or quote, a mark at the sentence's end, or an escape of JSON text. One that goes on is another word.
+func TestScrubKnownTokenEndsInProse(t *testing.T) {
+	corpus, redactor := loadRedactTestCorpus(t), newTestRedactor(t)
+	taken := func(text, token string) (rule string, exact bool) {
+		matches := redactor.Scan([]byte(text))
+		if len(matches) != 1 {
+			return "", false
+		}
+		return matches[0].Rule, text[matches[0].Start:matches[0].End] == token
+	}
+	rules := map[string]bool{}
+	for index, specimen := range corpus.Positives {
+		text, start, end := expandRedactTestText(t, specimen.Text, uint64(index)+1)
+		token := text[start:end]
+		// a value known only by the name before it is an assignment's
+		if rule, exact := taken("Use "+token+" today", token); !exact || rule != specimen.Rule {
+			continue
+		}
+		rules[specimen.Rule] = true
+		for _, after := range []string{", then deploy", ") today", "] today", "}", ">", "</b>", "|", "&x=1", ".", ". Then deploy", "...", "?", "!", ".)", ".\"",
+			": it is new", "\\n then", "\\\" then", "\\t then", "\u201d then", "\u3002", "**"} {
+			if rule, exact := taken("Use "+token+after, token); !exact || rule != specimen.Rule {
+				t.Errorf("a %s before %q is found as %q, its own value %v", specimen.Rule, after, rule, exact)
+			}
+		}
+	}
+	for _, rule := range []string{"jwt", "npm-access-token", "anthropic-api-key", "stripe-access-token", "gcp-api-key"} {
+		if !rules[rule] {
+			t.Errorf("no %s was tried", rule)
+		}
+	}
+	if matches := redactor.Scan([]byte("npm_" + strings.Repeat("a1b2", 9) + ".tgz")); len(matches) != 0 {
+		t.Errorf("a file's name is taken for a token: %+v", matches)
 	}
 }

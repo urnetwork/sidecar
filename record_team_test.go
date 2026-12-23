@@ -924,3 +924,63 @@ func TestRecordTeamOwnersRequestIsListedOnce(t *testing.T) {
 		t.Errorf("her laptop reads no decision: %v", err)
 	}
 }
+
+// The two logs take their pushes apart, so her phone can read the team record's copy of her own request before the
+// vault's and answer that one. The answer still goes by the vault, where her laptop waits for it: filed in the team
+// record alone it reached no requester, and the vault's request stood on the phone for good (TestE2eUserNet2). An
+// approver's answer to a request the vault never holds stays in the team record.
+func TestRecordTeamOwnersAnswerToTheTeamRecordsCopyGoesByHerVault(t *testing.T) {
+	for _, answer := range []sidecar.RecordKind{sidecar.RecordKindApprovalDecision, sidecar.RecordKindApprovalCancel} {
+		world := newTestTeamWorld(t)
+		owners := func() *testRecordDevice {
+			device := world.device(true)
+			repo := world.fixture.Repos[world.teamRecordId]
+			repo.Readers, repo.Writers = append(repo.Readers, device.sidecarId), append(repo.Writers, device.sidecarId)
+			if err := world.streams.Grant(world.teamRecordId, device.sidecarId, sidecartest.RecordStreamsScope{Read: true, Write: true}); err != nil {
+				t.Fatal(err)
+			}
+			return device
+		}
+		laptop, phone := owners(), owners()
+		world.publish()
+		laptopRecord, phoneRecord := laptop.open(), phone.open()
+		request := testRecordParsedRequest(t, world.approvalRequest(laptop, testRecordDnsSet(t, "198.51.100.7").Bytes, "set it", nil))
+		if _, err := laptopRecord.Approvals().FileRequest(request); err != nil {
+			t.Fatal(err)
+		}
+		// the team record takes the laptop's push, and the vault does not yet
+		laptop.tap.setRepoRefused(world.vaultId, true)
+		if err := laptopRecord.Flush(t.Context()); err == nil {
+			t.Fatal("the vault took a push it refuses")
+		}
+		pending, err := phoneRecord.Approvals().Pending(t.Context())
+		if err != nil || len(pending) != 1 || pending[0].LogId != world.teamRecordId || pending[0].Request == nil {
+			t.Fatalf("her phone lists %d requests before the vault holds one, %v", len(pending), err)
+		}
+		if answer == sidecar.RecordKindApprovalDecision {
+			_, err = phoneRecord.Approvals().FileDecision(t.Context(), pending[0].LogId, phone.decide(pending[0].Request), nil)
+		} else {
+			_, err = phoneRecord.Approvals().FileCancel(t.Context(), pending[0].LogId, phone.cancel(pending[0].Request))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := phoneRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		laptop.tap.setRepoRefused(world.vaultId, false)
+		if err := laptopRecord.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if pending, err := phoneRecord.Approvals().Pending(t.Context()); err != nil || len(pending) != 0 {
+			t.Errorf("after her answer by %s: %d pending, %v", answer, len(pending), err)
+		}
+		_, err = laptopRecord.Approvals().Decision(t.Context(), request.ApprovalId())
+		if answer == sidecar.RecordKindApprovalDecision && err != nil {
+			t.Errorf("her laptop reads no decision: %v", err)
+		}
+		if answer == sidecar.RecordKindApprovalCancel && !errors.Is(err, sidecar.ErrRecordApprovalCancelled) {
+			t.Errorf("her laptop reads no cancel: %v", err)
+		}
+	}
+}

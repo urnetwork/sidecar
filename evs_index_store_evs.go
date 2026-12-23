@@ -217,6 +217,33 @@ func (self *indexEvsStore) fileVersions(ctx context.Context, refId Id, paths []s
 	return files, indexHeadOfEvs(result.head), nil
 }
 
+// The paths in each of directories at the ref's head, read at once, none of one that is not there; and that head.
+func (self *indexEvsStore) childPaths(ctx context.Context, refId Id, directories []string) ([]string, *indexRefHead, error) {
+	result, err := self.repo.read(ctx, refId, directories, 0, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer result.objects.close()
+	if err := self.repo.client.preDecrypt(ctx, self.repo.repoId, refId, nil); err != nil {
+		return nil, nil, err
+	}
+	children := []string{}
+	for index, verified := range result.replies {
+		if verified.Entry == nil || verified.Removal != nil || verified.Absent ||
+			verified.Entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY) {
+			continue
+		}
+		rows, err := self.repo.openListing(ctx, result, index)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, row := range rows {
+			children = append(children, directories[index]+"/"+string(row.name))
+		}
+	}
+	return children, indexHeadOfEvs(result.head), nil
+}
+
 // The sealed fields of a verified entry version: its size, its mode and its digest.
 func (self *indexEvsStore) openFields(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*protocol.EvsSealedFields, error) {
 	entry := verified.Entry
@@ -417,7 +444,25 @@ func (self *indexEvsStore) Commit(ctx context.Context, push *indexPush) (*indexC
 	if len(writes) == 0 {
 		return nil, fmt.Errorf("%w: an index push of nothing", ErrEvsWriteInvalid)
 	}
+	if push.exact {
+		refId, err := self.refId(ctx)
+		if err != nil {
+			return nil, err
+		}
+		head, err := self.repo.readHeadAlone(ctx, refId, true)
+		if err != nil {
+			return nil, err
+		}
+		if !head.Head.GetSupportsExactHead() {
+			// an evs that would commit it anywhere
+			return nil, errEvsIndexExactUnsupported
+		}
+		extras.flags, extras.exactVersion = uint32(protocol.EvsPushFlag_EVS_PUSH_EXACT_HEAD), push.baseVersion
+	}
 	result, err := self.repo.writePaths(ctx, &EvsWritePathsArgs{RefName: self.refName, Writes: writes}, extras)
+	if errors.Is(err, errEvsExactHeadMoved) || push.exact && IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_BASE_STALE) {
+		return nil, errors.Join(&indexRefusal{kind: indexRefusalConflict}, err)
+	}
 	if err != nil {
 		return nil, indexRefusalOfEvs(err)
 	}

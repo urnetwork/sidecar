@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -891,7 +892,9 @@ func TestASwitchedOffRowReportsWhatItWouldFailOn(t *testing.T) {
 }
 
 // A quoted first-party path here would be rewritten by the release's sed, and a fixture or table
-// would then name a module nothing provides, so make check at release would fail on its own tests.
+// would then name a module nothing provides, so make check at release would fail on its own tests. An
+// import is rewritten with the module it names, so the one that may stand is of a table under
+// sidecartest/ that itself imports nothing of ours: the rules then link none of what they judge.
 func TestNoQuotedFirstPartyPathHere(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
@@ -903,10 +906,50 @@ func TestNoQuotedFirstPartyPathHere(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if location := pattern.FindIndex(data); location != nil {
-			t.Errorf("%s holds a quoted first-party path at byte %d", file, location[0])
+		syntax, err := parser.ParseFile(token.NewFileSet(), file, data, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		imports := map[int]bool{}
+		for _, spec := range syntax.Imports {
+			importPath, err := strconv.Unquote(spec.Path.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if name, ok := strings.CutPrefix(importPath, sidecarBasePath+"/sidecartest/"); ok && importsNothingFirstParty(t, filepath.Join("..", "sidecartest", name)) {
+				imports[int(spec.Path.Pos())-1] = true
+			}
+		}
+		for _, location := range pattern.FindAllIndex(data, -1) {
+			if !imports[location[0]] {
+				t.Errorf("%s holds a quoted first-party path at byte %d", file, location[0])
+			}
 		}
 	}
+}
+
+// Whether the package in directory imports nothing of ours, its tests aside.
+func importsNothingFirstParty(t *testing.T, directory string) bool {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(directory, "*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("%s holds no Go file: %v", directory, err)
+	}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		syntax, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, spec := range syntax.Imports {
+			if strings.HasPrefix(spec.Path.Value, `"`+urnetworkPrefix) || strings.HasPrefix(spec.Path.Value, `"`+urfoundationPrefix) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // go test's own limit is 10 minutes a package, and smtpproof's circuit tests pass it on a loaded

@@ -27,6 +27,8 @@ type testHostedGkm struct {
 	objects     map[string][]byte
 	// what a read answers in place of the object listed
 	changed map[string][]byte
+	// what becomes of a page before it is answered, nil for nothing
+	page func(page *protocol.EvsObjectsReply)
 }
 
 func (self *testHostedGkm) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -73,6 +75,9 @@ func (self *testHostedGkm) RoundTrip(request *http.Request) (*http.Response, err
 		for _, key := range keys {
 			digest := sha256.Sum256(self.objects[key])
 			page.Objects = append(page.Objects, &protocol.EvsListedObject{Key: key, ByteCount: uint64(len(self.objects[key])), Sha256: digest[:]})
+		}
+		if self.page != nil {
+			self.page(page)
 		}
 		return reply(page)
 	}
@@ -185,5 +190,59 @@ func TestStorageHostedSourceRefusesChangedBytes(t *testing.T) {
 	cancel()
 	if _, err := source.Stat(canceled, keys[0]); err == nil {
 		t.Error("a source that did not answer read as missing")
+	}
+}
+
+// A list of the source's key objects that names more after it and does not go on is refused and never read as whole, so
+// nothing it left out is freed.
+func TestStorageHostedSourceRefusesAListThatDoesNotGoOn(t *testing.T) {
+	for name, page := range map[string]func(page *protocol.EvsObjectsReply){
+		"a page of nothing with more after it": func(page *protocol.EvsObjectsReply) {
+			page.Objects, page.After = nil, "gkm/z"
+		},
+		"a page that goes on past what it left out": func(page *protocol.EvsObjectsReply) {
+			if page.GetAfter() != "" {
+				page.After = page.GetAfter() + "z"
+			}
+		},
+	} {
+		source, gkm, _ := newTestHostedSource(t)
+		gkm.page = page
+		if err := VisitStorageGkmRepoObjects(t.Context(), source, source.repoId, func(object *StorageObject) error { return nil }); !errors.Is(err, ErrStorageMigrateMismatch) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A store's list of a repo's objects whose next page starts where the last one did, or before it, is refused and never
+// read as the list's end.
+func TestStorageMigrateListRefusesAPageThatDoesNotGoOn(t *testing.T) {
+	repoId := NewId()
+	afters := map[string]string{}
+	client := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		after := request.URL.Query().Get("after")
+		body, err := proto.Marshal(&protocol.EvsObjectsReply{Objects: []*protocol.EvsListedObject{{Key: "seg/" + after, ByteCount: 1}}, After: afters[after]})
+		if err != nil {
+			t.Error(err)
+		}
+		writer.Write(body)
+	}), newEvsTestStore(t)).client
+	list := func() (int, error) {
+		count := 0
+		err := storageMigrateListObjects(t.Context(), client, repoId, func(object *protocol.EvsListedObject) error {
+			count += 1
+			return nil
+		})
+		return count, err
+	}
+	afters[""], afters["b"] = "b", "c"
+	if count, err := list(); err != nil || count != 3 {
+		t.Fatalf("a list of three pages: %d, %v", count, err)
+	}
+	for _, back := range []string{"b", "a"} {
+		afters["b"] = back
+		if _, err := list(); !errors.Is(err, ErrStorageMigrateMismatch) {
+			t.Errorf("a page after b that goes on after %s: %v", back, err)
+		}
 	}
 }

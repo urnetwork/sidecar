@@ -89,7 +89,7 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 	if !storageMoveUpgradeTaken(identity.SidecarId, self.storageGraceOwnerDevice(), held, state) {
 		return nil, nil
 	}
-	repos, err := storageMigrationWholeReposFrom(state, identity.SidecarId, self.clock.Now())
+	repos, err := self.storageWholeReposOf(state, identity.SidecarId)
 	if err != nil {
 		return nil, err
 	}
@@ -151,8 +151,22 @@ func storageMoveUpgradeProposal(thisId Id, inUse StorageStoreRef, initialized bo
 	}
 }
 
+// A whole move's repos as state lists them, each under the name this device's config gives it.
+func (self *Sidecar) storageWholeReposOf(state *ConfigState, sidecarId Id) ([]*SidecarMigrationRepo, error) {
+	repos, err := storageMigrationWholeReposFrom(state, sidecarId, self.clock.Now())
+	if err != nil {
+		return nil, err
+	}
+	names, _ := self.RepoNames()
+	for _, repo := range repos {
+		repo.Name = names[repo.RepoId]
+	}
+	return repos, nil
+}
+
 // A whole move's repos: the config repo, then every other repo state names, each this device's to move where it may
-// read and administer it at that state.
+// read and administer it at that state, and what the log takes of a statement by which it joins the admins of one it
+// may not.
 func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.Time) ([]*SidecarMigrationRepo, error) {
 	repos, err := storageMigrationReposFrom(state, sidecarId, now)
 	if err != nil {
@@ -167,12 +181,29 @@ func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.T
 	}
 	for _, repo := range repos {
 		access := acl.EvsAccess(AclSidecarSubject(sidecarId), repo.RepoId, AclTokenAudienceEvs, now)
+		if row := acl.Repo(repo.RepoId); row != nil {
+			// the rows may not hold the config repo
+			repo.Kind = row.GetKind()
+		}
 		repo.Admin = access.Rights.Has(AclEvsAdmin | AclEvsRead)
 		if repo.Admin {
 			repo.AdminDeviceId = nil
+			continue
 		}
+		repo.Joins = acl.takesRepoAdmin(sidecarId, repo.RepoId, state.Pin().GetVersion()+1, now)
+		repo.Own = repo.Joins && access.Rights.Has(AclEvsRead) && acl.repos[repo.RepoId].ownerBound()
 	}
 	return repos, nil
+}
+
+// Whether the log would take sidecarId's own statement at position n that it joins repoId's admins (§8.8's RepoAdmin
+// row).
+func (self *AclState) takesRepoAdmin(sidecarId Id, repoId Id, n uint64, now time.Time) bool {
+	_, err := self.checkRepoAdmin(&AclStatement{
+		Type: bridge.SignedType_SIGNED_REPO_ADMIN, Signers: []ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: sidecarId}},
+		N: n, TimeMs: now.UnixMilli(),
+	}, &protocol.RepoAdmin{RepoId: repoId.Bytes(), SidecarId: sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD})
+	return err == nil
 }
 
 // The store of another device's this device still uses though the tier names the hosted one, and how long its holder
@@ -238,12 +269,14 @@ func (self *Sidecar) hostedConfigServed(ctx context.Context, signedGenesis []byt
 	if err != nil {
 		return false, err
 	}
-	client, err := self.storageMigrationClient(ctx, StorageStoreRef{Mode: StorageModeHosted})
-	if err != nil {
+	handle := self.StoreHandle(StorageStoreRef{Mode: StorageModeHosted})
+	if err := handle.Err(); err != nil {
 		return false, err
 	}
-	defer client.Close()
-	err = client.http.callMessage(ctx, &evsCall{
+	// calls of its own: an app that starts with no log kept has no evs client before a store that answers gives it one
+	calls := &evsHttp{settings: self.settings.Evs, clock: self.clock}
+	calls.setEndpoint(handle.Evs())
+	err = calls.callMessage(ctx, &evsCall{
 		route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId) + "/refs",
 		repoId: repoId, role: evsScopeRead, retry: true,
 	}, &protocol.EvsRefsReply{})

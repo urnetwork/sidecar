@@ -40,6 +40,7 @@ var (
 	errMailImapNotSupported = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeCannot, Text: "Folders follow the mailbox; mail arrives only by deposit"}
 	errMailImapNoFolder     = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeNonExistent, Text: "No such folder"}
 	errMailImapUnavailable  = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeUnavailable, Text: "The mailbox cannot be read now"}
+	errMailImapSomeUnread   = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeUnavailable, Text: "Some of the messages cannot be read now, try again"}
 	errMailImapFlagRefused  = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeCannot, Text: "Only \\Seen, \\Flagged and \\Deleted are kept, and nothing here erases"}
 	errMailImapReadOnly     = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeCannot, Text: "The folder was opened read-only"}
 	errMailImapReplaced     = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeAuthenticationFailed, Text: "The mail credential was replaced; sign in with the new one"}
@@ -625,7 +626,9 @@ func (self *mailImapSession) markSeenWithLock(messages []*MailImapMessage, optio
 }
 
 // See imapserver.Session. A message whose bytes cannot be read, its keys gone among the reasons, is left out of the
-// answer rather than answered from anything kept (§2.18).
+// answer rather than answered from anything kept (§2.18). Where it is lost for good the answer ends OK, so no program
+// asks for it for ever (mailImapBodyLost); where a later read may give it the answer ends NO after the messages that
+// were read, since a program takes one an OK leaves out as gone (RFC 9051 §6.4.5).
 func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet, options *imap.FetchOptions) error {
 	self.commandLock.Lock()
 	defer self.commandLock.Unlock()
@@ -660,6 +663,7 @@ func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet
 		bodies = newMailImapBodies(self.server, store, messages)
 		defer bodies.Close()
 	}
+	unread := false
 	for index, message := range messages {
 		if changed := seen[message.Uid]; changed != nil {
 			message = changed
@@ -672,6 +676,7 @@ func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet
 			}
 			var err error
 			if raw, err = bodies.Take(index); err != nil {
+				unread = unread || !mailImapBodyLost(message.Key.RepoId != bodies.store.mailboxId, err)
 				continue
 			}
 		}
@@ -683,11 +688,30 @@ func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet
 			return err
 		}
 	}
+	if unread {
+		return errMailImapSomeUnread
+	}
 	return nil
 }
 
-// The bodies one FETCH answers, read a few ahead of the one it writes (MailImapServerSettings.FetchAheadCount). For the
-// one goroutine that answers.
+// Whether err, a body's, stands however often the message is asked for: it was purged, removed or its key erased, it is
+// past the bound, what is stored of it is no message's bytes, or it is a group's whose repo this device reads no more.
+// Any other error, a store away, an object the store misses for now or a key still on its way, may be gone at the next
+// read.
+func mailImapBodyLost(ofGroup bool, err error) bool {
+	for _, lost := range []error{
+		ErrMailImapMessagePurged, ErrMailStoreTooLarge, ErrEvsPathAbsent, ErrEvsErased,
+		ErrEvsSealInvalid, ErrEvsRecordInvalid, ErrEvsSegmentInvalid, ErrEvsEntryRefused,
+	} {
+		if errors.Is(err, lost) {
+			return true
+		}
+	}
+	return ofGroup && evsScopeRefused(err)
+}
+
+// The bodies one FETCH answers, small ones read together and a few reads ahead of the one it writes
+// (MailImapServerSettings.FetchAheadCount, FetchTogetherCount). For the one goroutine that answers.
 type mailImapBodies struct {
 	server   *MailImapServer
 	store    *MailImapStore
@@ -695,19 +719,25 @@ type mailImapBodies struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	reads    sync.WaitGroup
-	// the reads begun and not taken yet, in the messages' order, and the bytes their entries say they hold
-	pending      []*mailImapBody
+	// the reads begun whose messages are not all taken yet, in the messages' order, the messages of theirs not taken yet,
+	// and the bytes these messages' entries say they hold
+	pending      []*mailImapBodyRead
+	pendingCount int
 	pendingBytes int64
+	// what reads the small ones, from the first such read on, and the last such read begun, which the next one follows
+	together *mailImapTogether
+	last     *mailImapBodyRead
 }
 
-// One body as its read leaves it.
-type mailImapBody struct {
-	byteCount int64
-	done      chan struct{}
-	raw       *Blob
-	err       error
+// One read, and what it leaves for each of its messages not taken yet.
+type mailImapBodyRead struct {
+	messages []*MailImapMessage
+	done     chan struct{}
+	raws     []*Blob
+	errs     []error
 }
 
+// Reads the bodies of messages in order, until close or the server's end.
 func newMailImapBodies(server *MailImapServer, store *MailImapStore, messages []*MailImapMessage) *mailImapBodies {
 	ctx, cancel := context.WithCancel(server.ctx)
 	return &mailImapBodies{server: server, store: store, messages: messages, ctx: ctx, cancel: cancel}
@@ -715,29 +745,73 @@ func newMailImapBodies(server *MailImapServer, store *MailImapStore, messages []
 
 // The body of the message at index, which the caller closes: index rises by one at each call.
 func (self *mailImapBodies) Take(index int) (*Blob, error) {
-	for next := index + len(self.pending); next < len(self.messages); next += 1 {
-		byteCount := int64(min(self.messages[next].Size(), math.MaxInt64))
+	for next := index + self.pendingCount; next < len(self.messages); next = index + self.pendingCount {
+		messages, byteCount := self.next(next)
 		if index < next && (self.server.settings.FetchAheadCount <= len(self.pending) || self.server.settings.FetchAheadByteCount-self.pendingBytes < byteCount) {
 			break
 		}
-		self.begin(self.messages[next], byteCount)
+		self.begin(messages, byteCount)
 	}
-	body := self.pending[0]
-	self.pending = self.pending[1:]
-	self.pendingBytes -= body.byteCount
-	<-body.done
-	return body.raw, body.err
+	read := self.pending[0]
+	<-read.done
+	raw, err := read.raws[0], read.errs[0]
+	self.pendingCount -= 1
+	self.pendingBytes -= mailImapBodyByteCount(read.messages[0])
+	read.messages, read.raws, read.errs = read.messages[1:], read.raws[1:], read.errs[1:]
+	if len(read.messages) == 0 {
+		self.pending = self.pending[1:]
+	}
+	return raw, err
 }
 
-func (self *mailImapBodies) begin(message *MailImapMessage, byteCount int64) {
-	body := &mailImapBody{byteCount: byteCount, done: make(chan struct{})}
-	self.pending = append(self.pending, body)
+// The messages from index on that one read takes, and their bytes: the first, and where it is small the small ones
+// right after it.
+func (self *mailImapBodies) next(index int) ([]*MailImapMessage, int64) {
+	settings := self.server.settings
+	count, byteCount := 1, mailImapBodyByteCount(self.messages[index])
+	if byteCount <= settings.FetchTogetherByteCount && self.store.readsTogether() {
+		for ; count < settings.FetchTogetherCount && index+count < len(self.messages); count += 1 {
+			more := mailImapBodyByteCount(self.messages[index+count])
+			if settings.FetchTogetherByteCount < more {
+				break
+			}
+			byteCount += more
+		}
+	}
+	return self.messages[index : index+count], byteCount
+}
+
+// A message's size, held to what a byte count can say.
+func mailImapBodyByteCount(message *MailImapMessage) int64 {
+	return int64(min(message.Size(), math.MaxInt64))
+}
+
+// Starts one read of messages, a group of small ones after the group before it, since those share one reader.
+func (self *mailImapBodies) begin(messages []*MailImapMessage, byteCount int64) {
+	read := &mailImapBodyRead{messages: messages, done: make(chan struct{})}
+	self.pending = append(self.pending, read)
+	self.pendingCount += len(messages)
 	self.pendingBytes += byteCount
+	var before *mailImapBodyRead
+	if 1 < len(messages) {
+		if self.together == nil {
+			self.together = self.store.together()
+		}
+		before, self.last = self.last, read
+	}
 	self.reads.Go(func() {
-		defer close(body.done)
+		defer close(read.done)
+		if before != nil {
+			<-before.done
+		}
 		ctx, done := self.server.commandContextOf(self.ctx)
 		defer done()
-		body.raw, body.err = self.store.Body(ctx, message)
+		if len(messages) == 1 {
+			raw, err := self.store.Body(ctx, messages[0])
+			read.raws, read.errs = []*Blob{raw}, []error{err}
+			return
+		}
+		read.raws, read.errs = self.together.bodies(ctx, messages)
 	})
 }
 
@@ -745,12 +819,17 @@ func (self *mailImapBodies) begin(message *MailImapMessage, byteCount int64) {
 func (self *mailImapBodies) Close() {
 	self.cancel()
 	self.reads.Wait()
-	for _, body := range self.pending {
-		if body.raw != nil {
-			body.raw.Close()
+	for _, read := range self.pending {
+		for _, raw := range read.raws {
+			if raw != nil {
+				raw.Close()
+			}
 		}
 	}
-	self.pending = nil
+	self.pending, self.pendingCount, self.pendingBytes = nil, 0, 0
+	if self.together != nil {
+		self.together.together.close()
+	}
 }
 
 // One message's FETCH response: its bytes, where the items ask for them, read from raw at offsets, never held whole

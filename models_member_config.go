@@ -198,6 +198,8 @@ type MemberHarnessConfigArgs struct {
 	Alarm func(alarm *RecordAlarm)
 	// What ends a read ReadKept no longer waits for, which goes on without its caller. Nil ends each with its caller.
 	Lifetime context.Context
+	// What ReadKept's wait for the vault is measured on. Nil is real time.
+	Clock Clock
 	// Nil is DefaultModelsKeySettings.
 	Settings *ModelsKeySettings
 }
@@ -279,6 +281,7 @@ func (self *MemberHarnessConfigRead) Key(path ...string) (json.RawMessage, bool)
 type MemberHarnessConfig struct {
 	args     *MemberHarnessConfigArgs
 	settings *ModelsKeySettings
+	clock    Clock
 
 	stateLock sync.Mutex
 	// the pushes whose versions were alarmed on, each once
@@ -337,7 +340,7 @@ func NewMemberHarnessConfig(args *MemberHarnessConfigArgs) (*MemberHarnessConfig
 	if settings == nil {
 		settings = DefaultModelsKeySettings()
 	}
-	return &MemberHarnessConfig{args: args, settings: settings, alarmedPushIds: map[Id]bool{},
+	return &MemberHarnessConfig{args: args, settings: settings, clock: clockOrReal(args.Clock), alarmedPushIds: map[Id]bool{},
 		keptFiles: map[memberHarnessConfigFile]*memberHarnessConfigKept{}}, nil
 }
 
@@ -444,7 +447,7 @@ func (self *MemberHarnessConfig) readKeptFileAt(ctx context.Context, place *memb
 	if self.args.Lifetime != nil {
 		stopLifetime = context.AfterFunc(self.args.Lifetime, cancel)
 	}
-	call := &memberHarnessConfigReading{began: time.Now(), done: make(chan struct{}), err: ErrHarnessConfigUnavailable}
+	call := &memberHarnessConfigReading{began: self.clock.Now(), done: make(chan struct{}), err: ErrHarnessConfigUnavailable}
 	go connect.HandleError(func() {
 		defer cancel()
 		defer stopLifetime()
@@ -455,8 +458,6 @@ func (self *MemberHarnessConfig) readKeptFileAt(ctx context.Context, place *memb
 		}
 	})
 	if self.args.Lifetime == nil || !self.isSlow() {
-		wait := time.NewTimer(self.settings.ConfigReadWaitTimeout)
-		defer wait.Stop()
 		select {
 		case <-call.done:
 			if kept != nil && call.err != nil && harnessStoreAway(call.err) {
@@ -465,7 +466,7 @@ func (self *MemberHarnessConfig) readKeptFileAt(ctx context.Context, place *memb
 			return call.read, call.err
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-wait.C:
+		case <-self.clock.After(self.settings.ConfigReadWaitTimeout):
 		}
 	}
 	if self.args.Lifetime == nil {
@@ -533,7 +534,7 @@ func (self *MemberHarnessConfig) leaveReading(file memberHarnessConfigFile, call
 func (self *MemberHarnessConfig) endReading(file memberHarnessConfigFile, call *memberHarnessConfigReading) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	call.ended, self.slow = true, self.settings.ConfigReadWaitTimeout <= time.Since(call.began)
+	call.ended, self.slow = true, self.settings.ConfigReadWaitTimeout <= self.clock.Now().Sub(call.began)
 	if call.late {
 		self.keptOf(file).lateCount -= 1
 	}

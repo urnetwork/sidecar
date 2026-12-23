@@ -2,8 +2,8 @@
 
 // One scheduled run of the eval suite (DESIGN-COMPUTE §31.14.1, §41.19), from the repository's rules to its reports:
 //
-//	due      a rule is measured where its text, the model or sidecar's version changed since its last report, and once
-//	         a month. A run with nothing due starts no agent and reads no history
+//	due      a rule is measured where its text, the model, sidecar's version or the evaluation's settings changed since
+//	         its last report, and once a month. A run with nothing due starts no agent and reads no history
 //	tasks    program_template_eval_mine.go's, proven before anyone is asked for money
 //	price    every arm's runs and the drafts' at one run's expected price. What the schedule's month can't hold waits.
 //	         One request, kind 21, asks for a total past the run's budget, with the tasks, the runs and the smallest
@@ -34,8 +34,9 @@ import (
 // What an evaluation needs of its run's enclave. The answers are for the run's own checkout, rechecked at each call.
 type templateEvalRooms interface {
 	EvalTree(ctx context.Context, commit string) (map[string]string, error)
-	// One whole suite over a tree, with the files' modes of the commit read last.
-	EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error)
+	// One whole suite over a tree.
+	EvalCheck(ctx context.Context, modes templateEvalModes, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error)
+	// EvalRoom, EvalWrite and EvalLeft of different rooms may run at the same time. The others have one caller at a time.
 	EvalRoom(ctx context.Context, guest Id, slot int, commit string, env map[string]string) (*programTemplateRoom, error)
 	EvalWrite(ctx context.Context, room *programTemplateRoom, file, text string, stands bool) error
 	// The tree an agent left, and its room gone.
@@ -97,6 +98,9 @@ type templateEvaluation struct {
 	drafts *ProgramTemplateDraftQuote
 	// What the schedule's record has of earlier reports.
 	reports []ProgramTemplateEvalRef
+	// Keeps on the runner what the run came to so far, nil for nowhere. Where the runner stops before the run's end, its
+	// next look at its schedules records that.
+	keeps func(*ProgramTemplateRunResult) error
 
 	tasks map[string]*templateEvalTask
 	env   map[string]string
@@ -139,7 +143,7 @@ func (self *templateEvaluation) EvalTree(ctx context.Context, commit string) (ma
 
 // See templateEvalSource. A suite that ends without a report, or past its time, passes nothing. A container or a tool
 // that isn't there is no answer about the tests.
-func (self *templateEvaluation) EvalSuites(ctx context.Context, tree map[string]string) (map[string]bool, error) {
+func (self *templateEvaluation) EvalSuites(ctx context.Context, modes templateEvalModes, tree map[string]string) (map[string]bool, error) {
 	tests := map[string]bool{}
 	for _, check := range self.run.checks {
 		if !check.Whole {
@@ -148,7 +152,7 @@ func (self *templateEvaluation) EvalSuites(ctx context.Context, tree map[string]
 		output, exit, err := func() ([]byte, int, error) {
 			checking, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second)
 			defer cancel()
-			return self.rooms.EvalCheck(checking, tree, check, self.run.pins[templateToolKey(check.Tool, check.Version)], self.env)
+			return self.rooms.EvalCheck(checking, modes, tree, check, self.run.pins[templateToolKey(check.Tool, check.Version)], self.env)
 		}()
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
@@ -186,6 +190,9 @@ func (self *templateEvaluation) due(rules []templateEvalRule, now time.Time) []t
 		}
 		last := &self.reports[at]
 		preview := ProgramTemplateEvalPreview{Path: rule.path, RuleSha256: sha256.Sum256([]byte(rule.text)), Model: self.cell.Model, CliVersion: self.cell.CliVersion}
+		if last.Settings != self.cell.Settings || last.Runs != self.cell.Runs {
+			return false
+		}
 		return !preview.due(ProgramTemplateEvalPreview{Path: rule.path, RuleSha256: last.RuleSha256, Model: last.Model, CliVersion: last.CliVersion}, time.UnixMilli(last.AtMillis), now)
 	})
 }
@@ -294,6 +301,30 @@ type templateEvalWork struct {
 	stateLock sync.Mutex
 	rooms     map[Id]*programTemplateRoom
 	attempts  map[Id]*templateEvalAttempt
+	// What an agent left, until it is graded, nil for a tree that no repository's checks take.
+	left map[Id]*templateEvalLeft
+}
+
+// The tree of a finished run, and what its arm had laid in the rule's file.
+type templateEvalLeft struct {
+	tree    map[string]string
+	content string
+	stands  bool
+}
+
+// The tree as it is graded: the rule's file as the task's base commit has it, unless the agent itself changed it. An arm
+// says what its agent reads, and a test that reads the file must not tell the arms apart.
+func (self *templateEvalLeft) graded(file string, base map[string]string) map[string]string {
+	if content, stands := self.tree[file]; stands != self.stands || content != self.content {
+		return self.tree
+	}
+	tree := maps.Clone(self.tree)
+	if content, stands := base[file]; stands {
+		tree[file] = content
+	} else {
+		delete(tree, file)
+	}
+	return tree
 }
 
 var _ templateEvalBatchWorker = (*templateEvalWork)(nil)
@@ -309,82 +340,94 @@ func (self *templateEvalWork) Admit(ctx context.Context, task ProgramEvalTask) (
 		return ProgramEvalSnapshot{}, ErrProgramEvalEvidence
 	}
 	guest := NewId()
-	room, err := self.evaluation.rooms.EvalRoom(ctx, guest, self.slots%self.Batch(), task.BaseCommit, self.evaluation.env)
+	slot := func() int {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.slots++
+		return (self.slots - 1) % self.Batch()
+	}()
+	room, err := self.evaluation.rooms.EvalRoom(ctx, guest, slot, task.BaseCommit, self.evaluation.env)
 	if err != nil {
 		return ProgramEvalSnapshot{}, err
 	}
-	self.slots++
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.rooms[guest] = room
 	return ProgramEvalSnapshot{Guest: guest, BaseCommit: task.BaseCommit, DependenciesReady: true, RemoteRemoved: true, LaterHistoryRemoved: true, Egress: "none", Tainted: true}, nil
 }
 
-// Lays the arm's text where the rule stands and has an agent work. Rooms are made one at a time, and agents work at
-// the same time.
+// Lays the arm's text where the rule stands, has an agent work and takes what it left out of its room, which goes.
 func (self *templateEvalWork) Work(ctx context.Context, snapshot ProgramEvalSnapshot, task, text string) error {
-	room, err := func() (*programTemplateRoom, error) {
+	room := func() *programTemplateRoom {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		room := self.rooms[snapshot.Guest]
-		content, stands := self.rule.with(text)
-		return room, self.evaluation.rooms.EvalWrite(ctx, room, self.rule.path, content, stands)
+		delete(self.rooms, snapshot.Guest)
+		return room
 	}()
-	if err != nil {
+	if room == nil {
+		return ErrProgramEvalEvidence
+	}
+	content, stands := self.rule.with(text)
+	if err := self.evaluation.rooms.EvalWrite(ctx, room, self.rule.path, content, stands); err != nil {
 		return err
 	}
 	attempt, err := self.evaluation.agents.Work(ctx, room, self.rule.name(), text, self.evaluation.tasks[task].text)
 	if err != nil {
 		return err
 	}
+	left, err := self.evaluation.rooms.EvalLeft(ctx, room)
+	var refusal *programTemplateRefusal
+	unread := errors.Is(err, ErrProgramInvalid) || errors.As(err, &refusal) && !refusal.passing
+	if err != nil && (!unread || ctx.Err() != nil) {
+		return err
+	}
+	if self.evaluation.drafts == nil || text != self.rule.text {
+		// only a drafting model reads what an agent said and did, and only of the rule as written
+		attempt.trajectory, attempt.output = "", ""
+	}
+	if !stands {
+		content = ""
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.attempts[snapshot.Guest] = attempt
+	if !unread {
+		self.left[snapshot.Guest] = &templateEvalLeft{tree: left, content: content, stands: stands}
+	}
 	return nil
 }
 
 // Grades what the agent left, once every agent of its batch has stopped.
 func (self *templateEvalWork) Grade(ctx context.Context, snapshot ProgramEvalSnapshot) (PickerCounts, error) {
-	room, attempt := self.rooms[snapshot.Guest], self.attempts[snapshot.Guest]
-	delete(self.rooms, snapshot.Guest)
-	if room == nil || attempt == nil {
+	attempt := self.attempts[snapshot.Guest]
+	left := self.left[snapshot.Guest]
+	delete(self.left, snapshot.Guest)
+	at := slices.IndexFunc(self.evaluation.order(), func(task *templateEvalTask) bool { return task.task.BaseCommit == snapshot.BaseCommit })
+	if attempt == nil || at < 0 {
 		return PickerCounts{}, ErrProgramEvalEvidence
 	}
-	at := slices.IndexFunc(self.evaluation.order(), func(task *templateEvalTask) bool { return task.task.BaseCommit == snapshot.BaseCommit })
-	left, err := self.evaluation.rooms.EvalLeft(ctx, room)
-	var refusal *programTemplateRefusal
-	unread := errors.Is(err, ErrProgramInvalid) || errors.As(err, &refusal) && !refusal.passing
-	if at < 0 || err != nil && (!unread || ctx.Err() != nil) {
-		return PickerCounts{}, cmp.Or(err, ErrProgramEvalEvidence)
-	}
 	counts := PickerCounts{Worker: attempt.usage, ElapsedMs: max(attempt.elapsed.Milliseconds(), 1)}
-	if unread {
+	if left == nil {
 		// the agent left more or other files than a repository's checks take
-		return counts, nil
+		return counts, ctx.Err()
 	}
-	if same, err := self.unchanged(ctx, snapshot.BaseCommit, left); err != nil || same {
-		return counts, err
+	base, err := self.evaluation.EvalTree(ctx, snapshot.BaseCommit)
+	if err != nil {
+		return PickerCounts{}, err
 	}
-	if counts.Passed, err = self.evaluation.order()[at].grade(ctx, self.evaluation, left); err != nil {
+	tree := left.graded(self.rule.path, base)
+	if maps.Equal(tree, base) {
+		// it left the base commit as it was, and a task is one whose tests that commit was seen to fail
+		return counts, ctx.Err()
+	}
+	if counts.Passed, err = self.evaluation.order()[at].grade(ctx, self.evaluation, tree); err != nil {
 		return PickerCounts{}, err
 	}
 	if counts.Passed {
 		counts.Useful = PickerUseful{Tokens: attempt.usage.Tokens, Calls: attempt.calls, ActiveMs: attempt.usage.ActiveMs}
 	}
 	return counts, nil
-}
-
-// Whether an agent left its task's base commit as it was but for the arm's own text. It failed then, with no suite run
-// again to say so: a task is one whose tests the base commit was seen to fail.
-func (self *templateEvalWork) unchanged(ctx context.Context, commit string, left map[string]string) (bool, error) {
-	base, err := self.evaluation.EvalTree(ctx, commit)
-	if err != nil {
-		return false, err
-	}
-	others := func(tree map[string]string) map[string]string {
-		tree = maps.Clone(tree)
-		delete(tree, self.rule.path)
-		return tree
-	}
-	return maps.Equal(others(base), others(left)), nil
 }
 
 // Every task, in one order.
@@ -421,11 +464,11 @@ func (self *templateEvaluation) measure(ctx context.Context, rule *templateEvalR
 		examples = append(examples, templateEvalExample{task: task.task, merged: true, failedBefore: true, passedAfter: true, manual: task.manual})
 	}
 	pilot := self.pilot(rule)
-	plan := &templateEvalPlan{preview: ProgramTemplateEvalPreview{Path: rule.path}, arms: arms, rates: self.rates, worker: self.price}
+	plan := &templateEvalPlan{preview: ProgramTemplateEvalPreview{Path: rule.path}, arms: arms, rates: self.rates, worker: self.price, taskMaxCount: self.settings.templateEval().TaskMaxCount}
 	if err := plan.prepare(self.cell, examples, pilot, self.settings.EvalMargin, self.perRun); err != nil {
 		return nil, err
 	}
-	work := &templateEvalWork{evaluation: self, rule: rule, rooms: map[Id]*programTemplateRoom{}, attempts: map[Id]*templateEvalAttempt{}}
+	work := &templateEvalWork{evaluation: self, rule: rule, rooms: map[Id]*programTemplateRoom{}, attempts: map[Id]*templateEvalAttempt{}, left: map[Id]*templateEvalLeft{}}
 	// the one request for the whole evaluation came before
 	report, err := plan.evaluate(ctx, work, math.MaxUint64, nil)
 	if err != nil {
@@ -510,6 +553,11 @@ func (self *templateEvaluation) draft(ctx context.Context, plan *templateEvalPla
 			continue
 		}
 		raw, err := json.MarshalIndent(report, "", "  ")
+		if err == nil && self.settings.templateEval().QuoteMaxByteCount < len(raw) {
+			// the change itself has a long draft's text
+			report.ProposedRule = ""
+			raw, err = json.MarshalIndent(report, "", "  ")
+		}
 		if err != nil {
 			return err
 		}
@@ -554,6 +602,21 @@ func (self *templateEvaluation) cost(tasks, rewordings int) uint64 {
 		cost += self.drafts.ExtraNanoUsd
 	}
 	return cost
+}
+
+// The reports with a rule's newest one in the place of the one before.
+func templateEvalReplaced(reports []ProgramTemplateEvalRef, ref *ProgramTemplateEvalRef) []ProgramTemplateEvalRef {
+	reports = slices.DeleteFunc(slices.Clone(reports), func(report ProgramTemplateEvalRef) bool { return report.Rule == ref.Rule })
+	return append(reports, *ref)
+}
+
+// What a run says of the rules it measured.
+func templateEvalMeasuredWords(measured []ProgramTemplateEvalRef) string {
+	words := []string{}
+	for _, ref := range measured {
+		words = append(words, ref.Rule+" "+ref.Words)
+	}
+	return strings.Join(words, "; ")
 }
 
 // See the file header. The result's reports are what the schedule's record holds from here on, whatever came of the run.
@@ -614,6 +677,8 @@ func (self *templateEvaluation) evaluate(ctx context.Context) (*ProgramTemplateR
 		return outcome, nil, nil
 	}
 	proposals, measured := []templateEvalProposal{}, []ProgramTemplateEvalRef{}
+	// what stands without the pull request that this run ends with
+	settled, settledReports := []ProgramTemplateEvalRef{}, slices.Clone(outcome.Reports)
 	for i := range due {
 		rule := &due[i]
 		if _, _, err = self.run.meter(ctx); err != nil {
@@ -631,21 +696,31 @@ func (self *templateEvaluation) evaluate(ctx context.Context) (*ProgramTemplateR
 		if ref, err = self.keep(ctx, rule, result.stored, now); err != nil {
 			break
 		}
-		outcome.Reports = slices.DeleteFunc(outcome.Reports, func(report ProgramTemplateEvalRef) bool { return report.Rule == ref.Rule })
-		outcome.Reports = append(outcome.Reports, *ref)
+		outcome.Reports = templateEvalReplaced(outcome.Reports, ref)
 		measured, proposals = append(measured, *ref), append(proposals, result.proposals...)
 		if err = ended; err != nil {
 			break
+		}
+		if len(result.proposals) != 0 {
+			// a report that asks for a change counts once that change is made: kept alone, its rule wouldn't be due, and
+			// nobody would be asked
+			continue
+		}
+		settled, settledReports = append(settled, *ref), templateEvalReplaced(settledReports, ref)
+		if self.keeps != nil {
+			so := outcome.clone()
+			so.Reports, so.State, so.NanoUsd, so.Words = settledReports, ProgramTemplateRunPassed, self.agents.Spent(), self.name+": "+templateEvalMeasuredWords(settled)
+			if left := len(due) - len(settled); left != 0 {
+				so.Notes = append(so.Notes, ProgramTemplateRunNote{Kind: ProgramTemplateNoteUnmeasured, Text: fmt.Sprintf("%d of %d rules were not measured: %s", left, len(due), programRunCutOff)})
+			}
+			// where a runner can't keep it, the reports are in the run's own end alone
+			_ = self.keeps(&so)
 		}
 	}
 	outcome.NanoUsd = self.agents.Spent()
 	if len(measured) != 0 {
 		outcome.State = ProgramTemplateRunPassed
-		words := []string{}
-		for _, ref := range measured {
-			words = append(words, ref.Rule+" "+ref.Words)
-		}
-		say(strings.Join(words, "; "))
+		say(templateEvalMeasuredWords(measured))
 	}
 	if err != nil {
 		if len(measured) == 0 {
@@ -687,7 +762,7 @@ func (self *templateEvaluation) afford(ctx context.Context, due []templateEvalRu
 		return due[:fits], waits, ctx.Err()
 	}
 	arms := 2 + rewordings
-	rules := due[0].name()
+	rules := templateDeliveryLine(due[0].name(), 200)
 	if fits != 1 {
 		rules = fmt.Sprintf("%d rules", fits)
 	}

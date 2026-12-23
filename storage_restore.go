@@ -126,7 +126,13 @@ func (self *storageComponent) restoreExport(ctx context.Context, offer *StorageI
 	_, err = RestoreStorageRecovery(ctx, &StorageRecoverRestoreArgs{
 		Backend: backend, Offer: offer, RecoveryId: restored.RecoveryId, Origin: origin,
 		Barrier: func(barrier StorageRecoverBarrier, recoveryId Id) error {
-			testHookBarrier("storage_restore."+string(barrier), recoveryId.String())
+			// each under its own name, which the barriers' inventory reads
+			switch barrier {
+			case StorageRecoverBarrierRecord:
+				testHookBarrier("storage_restore.record", recoveryId.String())
+			case StorageRecoverBarrierRestore:
+				testHookBarrier("storage_restore.restore", recoveryId.String())
+			}
 			return nil
 		},
 	})
@@ -168,6 +174,13 @@ func (self *Sidecar) StorageRestoreGiveUp(ctx context.Context, origin SidecarAct
 		return ErrStorageRestoreAbsent
 	case self.storageRestoredInUse(record) || join.transition != nil && join.transition.candidate.restored:
 		return ErrStorageRestoreInUse
+	case record.StoreRestored.Merge:
+		// a kill can fall between the move's record and storage.state's: the store is that move's source from the first
+		if proposed, err := self.importProposed(record.StoreRestored); err != nil {
+			return err
+		} else if proposed {
+			return ErrStorageRestoreInUse
+		}
 	}
 	component.closeRestoredInLock()
 	storageFs, err := component.storesFs()

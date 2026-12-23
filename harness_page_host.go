@@ -119,6 +119,10 @@ type HarnessPageHostArgs struct {
 	// The page Worker's continuer over its record's session reader and this Harness (Sidecar.SessionContinue), read
 	// at each harness_continue; nil answers harness_continue unavailable.
 	Continue func() (*SessionContinue, error)
+	// Files what this browser's record still holds before harness_continue reads the run, so that a chat whose tab was
+	// lost goes on with the last words that tab kept (DESIGN-COMPUTE §24.7). Nil files nothing; an error is logged, and
+	// the run is read as it is filed.
+	File func(ctx context.Context) error
 	// The current member and its roster are resolved in the Worker.
 	Remote     HarnessPageRemote
 	RemoteList func(context.Context) (*RemoteHarnessList, error)
@@ -136,6 +140,7 @@ type HarnessPageHost struct {
 	port       HarnessPagePort
 	settings   *HarnessSettings
 	continues  func() (*SessionContinue, error)
+	file       func(ctx context.Context) error
 	remote     HarnessPageRemote
 	remoteList func(context.Context) (*RemoteHarnessList, error)
 	picker     func(ctx context.Context, task string, showAll bool) (*InferPicker, error)
@@ -163,6 +168,7 @@ func NewHarnessPageHost(args *HarnessPageHostArgs) (*HarnessPageHost, error) {
 		port:       args.Port,
 		settings:   args.Harness.Settings(),
 		continues:  args.Continue,
+		file:       args.File,
 		remoteList: args.RemoteList,
 		remote:     args.Remote,
 		picker:     args.Picker,
@@ -572,6 +578,11 @@ func (self *HarnessPageHost) continueRun(ctx context.Context, request *harnessPa
 	continues, err := self.continues()
 	if err != nil {
 		return nil, err
+	}
+	if self.file != nil {
+		if err := self.file(ctx); err != nil && self.harness.log.V(1).Enabled() {
+			self.harness.log.Infof("[harness]the page's record is not filed whole before a continue: %v", err)
+		}
 	}
 	continued, err := continues.Continue(ctx, &SessionContinueSpec{RunId: runId, At: request.At, Act: SessionContinueAct(request.Act),
 		Model: request.Model, Name: request.Name})

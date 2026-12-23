@@ -70,7 +70,8 @@ func TestHarnessWaitRowsOfACall(t *testing.T) {
 			})
 		}, err: ErrEnclaveLaunchPending},
 	} {
-		t.Run(row, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, row)()
 			record, err := testCallWait(t, row, pause, test.wait)
 			if record == nil || record.Ended != HarnessWaitDeadline {
 				t.Fatalf("the run showed %+v", record)
@@ -78,7 +79,7 @@ func TestHarnessWaitRowsOfACall(t *testing.T) {
 			if !errors.Is(err, test.err) {
 				t.Fatalf("at the deadline %v, want %v", err, test.err)
 			}
-		})
+		}()
 	}
 }
 

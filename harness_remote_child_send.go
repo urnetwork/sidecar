@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
@@ -19,8 +20,14 @@ import (
 // Pin actual settings and service reach for the receiving incarnation.
 // No caller-supplied machine or egress string can supply this view.
 func (self *Sidecar) childReach(ctx context.Context, target RemoteHarnessTarget) (*harnessCrossingView, error) {
+	return self.childReachWhile(ctx, target, target.currentScope)
+}
+
+// childReach while the target holds: under one configuration for a request,
+// and past it for an agent already started (RemoteHarnessTarget.standing).
+func (self *Sidecar) childReachWhile(ctx context.Context, target RemoteHarnessTarget, holds func() bool) (*harnessCrossingView, error) {
 	store, err := self.EnclaveSettingsStore()
-	if err != nil || store == nil || target.scope == nil || !target.currentScope() {
+	if err != nil || store == nil || target.scope == nil || !holds() {
 		return nil, ErrHarnessRpcRefused
 	}
 	place, err := store.place()
@@ -37,7 +44,7 @@ func (self *Sidecar) childReach(ctx context.Context, target RemoteHarnessTarget)
 	}
 	view, err := sponsorCrossingView(self, read, target.MemberId, state, self.clock.Now())
 	if err != nil || view.guest != target.writer || view.enclave.Incarnation != target.Incarnation || "enclave:"+view.enclave.Name != target.Name ||
-		!target.currentScope() {
+		!holds() {
 		return nil, ErrHarnessRpcRefused
 	}
 	return view, nil
@@ -104,15 +111,31 @@ type harnessChildGrant struct {
 
 // A changed reach, settings writer or ACL pin always needs a new request.
 func (self *harnessChildGrant) current(ctx context.Context) bool {
+	return self.reaches(ctx, false)
+}
+
+// Whether the agent that was started may go on. The request was bound to one
+// configuration, and the work outlives it, as on a device: an agent that
+// writes its first message makes its own repo, a statement in the network's
+// log. The enclave, its settings and what it reaches must still be the same.
+func (self *harnessChildGrant) stands(ctx context.Context) bool {
+	return self.reaches(ctx, true)
+}
+
+// See current and stands.
+func (self *harnessChildGrant) reaches(ctx context.Context, started bool) bool {
 	if !self.target.standing() || self.parent.isClosed() {
 		return false
 	}
 	if self.target.EnclaveId == (Id{}) {
 		return self.target.DeviceId != (Id{}) && self.target.DeviceId == self.target.writer
 	}
-	fresh, err := self.owner.childReach(ctx, self.target)
-	return err == nil && fresh.read.Version == self.reach.read.Version && fresh.read.WriterSidecarId == self.reach.read.WriterSidecarId &&
-		fresh.mode == self.reach.mode && fresh.dials == self.reach.dials && proto.Equal(fresh.pin, self.reach.pin) && proto.Equal(fresh.enclave, self.reach.enclave)
+	holds := self.target.currentScope
+	if started {
+		holds = self.target.standing
+	}
+	fresh, err := self.owner.childReachWhile(ctx, self.target, holds)
+	return err == nil && (started || proto.Equal(fresh.pin, self.reach.pin)) && fresh.sameReach(self.reach)
 }
 
 // The launch as its approver sees it, held to this daemon's credentials as they are now.
@@ -162,6 +185,10 @@ func (self *harnessChildGrant) prepare(ctx context.Context) error {
 	outcome, err := self.parent.run.Authorize(ctx, &HarnessAuthorizeRequest{Kind: SidecarActionTaintedSend, Action: self.action, PolicyRisk: SidecarRiskNormal,
 		AgentAskedRisk: SidecarRiskNormal, Uses: 1, Effect: self})
 	if err != nil || outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !self.released.Load() || !self.current(ctx) {
+		if ctx.Err() == nil && !self.current(ctx) {
+			// for this device's log: an approval holds for the enclave and the configuration its card was made at
+			return fmt.Errorf("%w: the enclave or the network's configuration changed while a person decided", ErrHarnessRpcRefused)
+		}
 		return ErrHarnessRpcRefused
 	}
 	return ctx.Err()

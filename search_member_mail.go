@@ -155,6 +155,18 @@ func (self *memberSearchSource) syncsMail(state *ConfigState, acl *AclState, rep
 	return self.servedMail(repo) != nil || state.enclaveMailboxSeat(acl, self.record.writer.sidecarId, repo, now.UnixMilli())
 }
 
+// Whether repo is a mailbox its owner let this device, the network's indexer enclave, into (DESIGN-COMPUTE 11.10). A
+// member's device reads its mailbox's main ref for the member's mail, which pins it. The enclave has no mail to read
+// there, so nothing but search asks it for the ref.
+func (self *memberSearchSource) seatedMailbox(repo *SearchScopeRepo) bool {
+	state := self.state()
+	if state == nil || repo.Kind != protocol.RepoKind_REPO_KIND_MAILBOX {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && state.enclaveMailboxSeat(acl, self.record.writer.sidecarId, repo.RepoId, self.host.running.clock.Now().UnixMilli())
+}
+
 // Search joins only the current bound member's flags and reads them from RAM.
 func (self *memberSearchSource) MailFlags(ctx context.Context, repo Id, month MailYearMonth, message Id) (*SearchMailFlags, bool, error) {
 	join := self.mailJoin()

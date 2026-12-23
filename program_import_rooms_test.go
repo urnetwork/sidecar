@@ -313,8 +313,12 @@ func newImportRoomsTestWorld(t *testing.T) *importRoomsTestWorld {
 	enclaveId, networkId, deviceId := NewId(), testNetworkId, NewId()
 	self := &importRoomsTestWorld{
 		t: t, ctx: t.Context(), driver: &importRoomTestDriver{}, vault: &importRoomTestVault{files: map[string][]byte{}}, running: true, mine: true,
-		programs: map[string]func(string, *EnclaveContainerExec) int{},
-		target:   EnclaveLifecycleTarget{EnclaveId: enclaveId, SidecarId: NewId(), Incarnation: 1},
+		// ur install, which writes sidecar's hooks into the harness's own settings
+		programs: map[string]func(string, *EnclaveContainerExec) int{"ur": func(root string, spec *EnclaveContainerExec) int {
+			os.MkdirAll(filepath.Join(root, "home/agent/.claude"), 0o755)
+			return boolCode(os.WriteFile(filepath.Join(root, "home/agent/.claude/settings.json"), []byte(`{"gateway":true,"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/usr/local/bin/ur hook claude"}]}]}}`), 0o600) == nil)
+		}},
+		target: EnclaveLifecycleTarget{EnclaveId: enclaveId, SidecarId: NewId(), Incarnation: 1},
 		claim: programImportClaim{
 			networkId: networkId, deviceId: deviceId, memberId: NewId(), enclaveId: enclaveId, agentId: NewId(), effectKey: ProgramSha256{1},
 			image: ProgramSha256{2}, name: "sketch", vaultId: NewId(),
@@ -518,10 +522,7 @@ func TestProgramImportRoomsSetup(t *testing.T) {
 		data, _ := io.ReadAll(conn)
 		return boolCode(os.WriteFile(filepath.Join(root, "home/agent/tool"), data, 0o600) == nil)
 	}
-	world.programs["ur"] = func(root string, spec *EnclaveContainerExec) int {
-		os.MkdirAll(filepath.Join(root, "home/agent/.claude"), 0o755)
-		return boolCode(os.WriteFile(filepath.Join(root, "home/agent/.claude/settings.json"), []byte(`{"gateway":true}`), 0o600) == nil)
-	}
+
 	guest, err := world.reserve().setupGuest(world.ctx, world.target)
 	if err != nil {
 		t.Fatal(err)
@@ -547,7 +548,7 @@ func TestProgramImportRoomsSetup(t *testing.T) {
 		t.Fatal(world.ran)
 	}
 	if world.text("home/agent/.claude/skills/draw/SKILL.md") != world.text("work/pack/skills/draw/SKILL.md") || strings.Contains(world.text("home/agent/.claude.json"), "paint") ||
-		world.text("etc/claude-code/managed-settings.json") != `{"allowManagedHooksOnly":true}` || !strings.Contains(world.text("etc/passwd"), "agent:x:1000:1000") {
+		world.text("etc/claude-code/managed-settings.json") != `{"allowManagedHooksOnly":true,"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"/usr/local/bin/ur hook claude"}]}]}}` || !strings.Contains(world.text("etc/passwd"), "agent:x:1000:1000") {
 		t.Fatal("the installed files")
 	}
 	config, err := guest.Configuration(world.ctx)
@@ -718,8 +719,8 @@ func TestProgramImportRoomsUnreadVault(t *testing.T) {
 		err  error
 		want string
 	}{
-		{errors.New("dial tcp: no route to host"), "start"}, {ErrEvsHolderOffline, "start"}, {&os.PathError{Op: "write", Path: "archive", Err: syscall.ENOSPC}, "start"},
-		{ErrEvsPathAbsent, "snapshot"}, {fmt.Errorf("%w: a record cut short", ErrEvsSealInvalid), "snapshot"}, {ErrEvsErased, "snapshot"}, {ErrEvsObjectMissing, "snapshot"},
+		{err: errors.New("dial tcp: no route to host"), want: "start"}, {err: ErrEvsHolderOffline, want: "start"}, {err: &os.PathError{Op: "write", Path: "archive", Err: syscall.ENOSPC}, want: "start"},
+		{err: ErrEvsPathAbsent, want: "snapshot"}, {err: fmt.Errorf("%w: a record cut short", ErrEvsSealInvalid), want: "snapshot"}, {err: ErrEvsErased, want: "snapshot"}, {err: ErrEvsObjectMissing, want: "snapshot"},
 	} {
 		world := newImportRoomsTestWorld(t)
 		snapshot, _ := world.get()

@@ -212,6 +212,22 @@ func TestUrStorageKeepBothSaysWhichRepoIsRenamed(t *testing.T) {
 	}
 }
 
+// The wizard names each repo whose admins the move makes this device join before it asks for the start, and no other.
+func TestUrStorageMigrateSaysWhichReposItJoins(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	migration := scene.migration(sidecar.SidecarMigrationPending, false, "", "")
+	migration.Repos[1].JoinsAdmins = true
+	joins := []string{}
+	for _, line := range urStorageWhatMovesLines(migration) {
+		if strings.Contains(line, "makes this one an admin of it") {
+			joins = append(joins, line)
+		}
+	}
+	if len(joins) != 1 || !strings.HasPrefix(joins[0], "  vault, 1 MiB, a vault's history, another of your devices made it: the move makes this one an admin of it too, for good") {
+		t.Fatalf("the repos the start joins: %q", joins)
+	}
+}
+
 // The wizard on the terminal: what moves, the destination chosen by its number, Continue; the first clash by its
 // number in D-UI-5's order with only its choices, answered by its word; the second with its one choice; moving
 // followed through the events; done with what each clash became, what stayed and the readmit list. Each act is a
@@ -377,6 +393,44 @@ func TestUrStorageMigrateResolveAnswersOneClash(t *testing.T) {
 		t.Errorf("params %s", acts[0].params)
 	}
 	if !strings.Contains(tty.written.String(), "Answer vault with skip") || !strings.Contains(stdout.String(), "clash: 0 of 2 repos") {
+		t.Errorf("tty %q, stdout %q", tty.written.String(), stdout.String())
+	}
+}
+
+// A move that does not fit says which ids may stay, and --resolve with one leaves that repo out of it.
+func TestUrStorageMigrateLeavesOutARepo(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	short := scene.migration(sidecar.SidecarMigrationPaused, false, "inventoried", "inventoried")
+	short.NeedsReview, short.Reviewed, short.RoomByteCount = true, false, short.ByteCount-1
+	left := scene.migration(sidecar.SidecarMigrationPaused, false, "skipped", "inventoried")
+	left.NeedsReview, left.Reviewed = true, false
+	repoId := short.Repos[0].RepoId.String()
+	migrations := &testUrMigrations{
+		lists: [][]*sidecar.DaemonStorageMigration{{short}},
+		acts:  []*sidecar.DaemonStorageMigrateReply{{Migration: left}},
+	}
+	daemon := startTestMigrationsDaemon(t, migrations)
+	cli, stdout, _, _ := newTestMigrateUrCli(daemon.socketPath, "n")
+	cli.main(context.Background(), []string{"ur", "storage", "migrate"})
+	if words := stdout.String(); !strings.Contains(words, ", "+repoId+"\n") || !strings.Contains(words, "--resolve=<its id> skip") {
+		t.Errorf("a move that does not fit reads %q", words)
+	}
+	cli, _, _, stderr := newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate", "--resolve=" + repoId, "merge"}); code == urExitOk || stderr.Len() == 0 {
+		t.Errorf("a repo that clashes with nothing was merged: exit %d, %q", code, stderr.String())
+	}
+	cli, stdout, tty, stderr := newTestMigrateUrCli(daemon.socketPath, "y")
+	if code := cli.main(context.Background(), []string{"ur", "storage", "migrate", "--resolve=" + repoId, "skip"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	acts := migrations.actsTaken()
+	if len(acts) != 1 || !acts[0].confirmed {
+		t.Fatalf("acts %+v", acts)
+	}
+	if params := testUrParams(t, acts[0]); params["clash"] != repoId || params["choice"] != "skip" || params["migration"] != scene.migrationId.String() {
+		t.Errorf("params %s", acts[0].params)
+	}
+	if !strings.Contains(tty.written.String(), "Leave ") || !strings.Contains(stdout.String(), ", which stays where it is") {
 		t.Errorf("tty %q, stdout %q", tty.written.String(), stdout.String())
 	}
 }
