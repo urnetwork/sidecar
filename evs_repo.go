@@ -418,6 +418,9 @@ type EvsImportArgs struct {
 	// Ends the unfinished import of Dir, Ref and Target: its helper refs deleted, its record and source ref dropped,
 	// the target left at the cut it reached.
 	Abandon bool
+	// Dir is an export a storage merge made of a repo of another store, whose git-lfs objects the merge carries by
+	// themselves: outside the format2 gate the import goes on without them, where a person's own repository is refused.
+	StoreExport bool
 }
 
 // What an import did: its id, the pushes it sent, the target's tip at its end, and each helper ref it made, in the

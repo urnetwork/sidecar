@@ -1,8 +1,8 @@
 //go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
 
 // An import's git-lfs objects while the device does not know its network's format2 gate, as when its network has just
-// come back: the import waits for the gate and uploads them, or ends with the reason and no push, and never finishes
-// without them.
+// come back, or knows it to be closed: the import waits for the gate and uploads them, or ends with the reason and no
+// push, and never finishes without them.
 
 package sidecar
 
@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -39,20 +41,37 @@ func newEvsTestLfsImport(t *testing.T, knownFrom int) *evsTestLfsImport {
 	content := []byte("a large object")
 	pointer, oid := evsTestLfsPointerOf(content)
 	writer.server.know(EvsLfsPath(oid))
-	email := publisher.email
-	publisher.email = "someone@example.invalid"
-	tip := publisher.commit(map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer})
-	publisher.email = email
+	tip := publisher.foreignCommit(map[string]string{".gitattributes": "*.bin filter=lfs\n", "big.bin": pointer})
 	self := &evsTestLfsImport{publisher: publisher, dir: publisher.sourceRepository(tip), content: content, oid: oid, tip: tip, knownFrom: knownFrom}
-	client := writer.test.client
+	self.setGate(func() (bool, bool) {
+		known := 0 <= self.knownFrom && self.knownFrom <= self.askedCount
+		return known, known
+	})
+	return self
+}
+
+// A commit by someone whose own repository this is.
+func (self *evsTestPublisher) foreignCommit(files map[string]string) EvsGitOid {
+	email := self.email
+	self.email = "someone@example.invalid"
+	defer func() { self.email = email }()
+	return self.commit(files)
+}
+
+// Has the client ask gate for the network's gate, each time counted.
+func (self *evsTestLfsImport) setGate(gate func() (admitted bool, known bool)) {
+	client := self.publisher.writer.test.client
 	client.stateLock.Lock()
 	defer client.stateLock.Unlock()
 	client.format2Source = func() (bool, bool) {
 		self.askedCount += 1
-		known := 0 <= self.knownFrom && self.knownFrom <= self.askedCount
-		return known, known
+		return gate()
 	}
-	return self
+}
+
+// The network is known to be outside the gate.
+func (self *evsTestLfsImport) closeGate() {
+	self.setGate(func() (bool, bool) { return false, true })
 }
 
 // Puts the object where git-lfs keeps it in the source.
@@ -119,4 +138,102 @@ func TestEvsLocalImportRefusesAnLfsObjectNoStoreHolds(t *testing.T) {
 	importing.giveSourceObject(t)
 	result, err = importing.run()
 	importing.checkWhole(t, result, err)
+}
+
+// Outside the gate no store takes the object, so the import is refused with its reason before anything is sent, and
+// leaves no unfinished import: the source holds the only copy, and its owner may take the object out of it instead. The
+// same command imports it whole once the network has the store.
+func TestEvsLocalImportRefusesLfsObjectsOutsideTheGate(t *testing.T) {
+	importing := newEvsTestLfsImport(t, 0)
+	importing.giveSourceObject(t)
+	importing.closeGate()
+	result, err := importing.run()
+	if !errors.Is(err, ErrEvsImportRefused) || !errors.Is(err, ErrEvsFormatUnsupported) ||
+		!strings.Contains(err.Error(), "needs 1 git-lfs object(s)") || !strings.Contains(err.Error(), "keep the source") || strings.Contains(err.Error(), "big.bin") {
+		t.Fatalf("an import whose object no store takes: %v", err)
+	}
+	if posted := len(importing.publisher.writer.server.postedStatements); 0 < len(result.PushIds) || posted != 0 {
+		t.Fatalf("the refused import sent %d statements, %d pushes", posted, len(result.PushIds))
+	}
+	if result, err := importing.publisher.writer.repo.Import(context.Background(), &EvsImportArgs{Dir: importing.dir, Abandon: true}); !errors.Is(err, ErrEvsImportRefused) {
+		t.Fatalf("the refused import stayed unfinished: %+v %v", result, err)
+	}
+	importing.setGate(func() (bool, bool) { return true, true })
+	result, err = importing.run()
+	importing.checkWhole(t, result, err)
+}
+
+// An import begun while the gate was unknown, and refused once it is known to be closed, stays resumable.
+func TestEvsLocalImportResumedOutsideTheGateIsRefused(t *testing.T) {
+	importing := newEvsTestLfsImport(t, -1)
+	importing.giveSourceObject(t)
+	if _, err := importing.run(); !errors.Is(err, ErrEvsFormat2GateUnknown) {
+		t.Fatalf("an import whose gate stays unknown: %v", err)
+	}
+	importing.closeGate()
+	if result, err := importing.run(); !errors.Is(err, ErrEvsFormatUnsupported) || 0 < len(result.PushIds) {
+		t.Fatalf("the import resumed outside the gate: %+v %v", result, err)
+	}
+	if _, err := importing.publisher.writer.repo.Import(context.Background(), &EvsImportArgs{Dir: importing.dir, Abandon: true}); err != nil {
+		t.Fatalf("abandon the import: %v", err)
+	}
+}
+
+// The gate that opens while the import waits for it stores the object, as one open from the start does.
+func TestEvsLocalImportTakesTheGateThatOpensDuringTheWait(t *testing.T) {
+	importing := newEvsTestLfsImport(t, 0)
+	importing.giveSourceObject(t)
+	importing.setGate(func() (bool, bool) { return 3 <= importing.askedCount, 3 <= importing.askedCount })
+	result, err := importing.run()
+	importing.checkWhole(t, result, err)
+	if importing.askedCount < 3 {
+		t.Fatalf("the gate was asked %d times", importing.askedCount)
+	}
+}
+
+// Without such objects an import needs no gate: outside it, and while it is unknown, it goes on at once. So does one
+// into a locked repo, whose versioned objects its readers take, and a storage merge's, which carries them by itself.
+func TestEvsLocalImportOutsideTheGateGoesOn(t *testing.T) {
+	for name, gate := range map[string]func() (bool, bool){
+		"closed":  func() (bool, bool) { return false, true },
+		"unknown": func() (bool, bool) { return false, false },
+	} {
+		publisher, _ := newEvsTestImporter(t)
+		tip := publisher.foreignCommit(map[string]string{"notes.md": "Plain text.\n"})
+		client := publisher.writer.test.client
+		started := client.clock.Now()
+		func() {
+			client.stateLock.Lock()
+			defer client.stateLock.Unlock()
+			client.format2Source = gate
+		}()
+		result, err := publisher.writer.repo.Import(context.Background(), &EvsImportArgs{Dir: publisher.sourceRepository(tip)})
+		if err != nil || result.Tip != tip {
+			t.Fatalf("%s: an import without git-lfs objects: %+v %v", name, result, err)
+		}
+		if waited := client.clock.Now().Sub(started); client.settings.ReadRetryWait <= waited {
+			t.Fatalf("%s: an import without git-lfs objects waited %v", name, waited)
+		}
+	}
+
+	merging := newEvsTestLfsImport(t, 0)
+	merging.closeGate()
+	result, err := merging.publisher.writer.repo.Import(context.Background(), &EvsImportArgs{Dir: merging.dir, StoreExport: true})
+	if err != nil || result.Tip != merging.tip {
+		t.Fatalf("a storage merge's import outside the gate: %+v %v", result, err)
+	}
+
+	locked := newEvsTestLfsImport(t, 0)
+	locked.giveSourceObject(t)
+	locked.closeGate()
+	config := locked.publisher.writer.world.config
+	func() {
+		config.stateLock.Lock()
+		defer config.stateLock.Unlock()
+		repo := proto.Clone(config.repo).(*protocol.AclRepo)
+		repo.Lock = protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED
+		config.repo = repo
+	}()
+	result, err = locked.run()
+	locked.checkWhole(t, result, err)
 }

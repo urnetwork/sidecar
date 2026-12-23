@@ -187,7 +187,7 @@ func storageMergeGit(ctx context.Context, args *StorageMergeArgs, refName []byte
 			return nil
 		}
 	}
-	_, err = args.Destination.Import(ctx, &EvsImportArgs{Dir: sourceDir, Ref: gitRef, Target: target})
+	_, err = args.Destination.Import(ctx, &EvsImportArgs{Dir: sourceDir, Ref: gitRef, Target: target, StoreExport: true})
 	if errors.Is(err, ErrEvsImportRefused) || errors.Is(err, ErrEvsNotBuilt) {
 		return fmt.Errorf("%w: %w", ErrStorageMergeRefused, err)
 	}
