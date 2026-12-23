@@ -1254,12 +1254,12 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
   </div>
   <div class="s-foot"></div>
 </div></div>
-<p class="note"><b>Notes.</b> The page follows mmm/outbound/PLAN.md Q-SVC-1 to Q-SVC-8, from the owner's request in UI-18. Services are paid add-ons, each under its own contract, and Team includes none (Q-SVC-1). Each contract has a written scope and one fixed price, half at signing and half when an agreed pass-or-fail check passes, with no hourly billing; no price is shown, since prices are quoted per contract and published only after the first five (Q-SVC-2). The five services are Q-SVC-3's, each offered once the feature it relies on has shipped; hosting comes in the first release, with "Sign in with URnetwork" opened to people outside the team (Q-SVC-4; the owner). "Wherever they are" is Q-SVC-6's "global": the team's own machines, and exits from servers it runs, with no URnetwork regions, dedicated addresses or data residency. The install inquiry claims no install bundle (Q-SVC-7). Our people never join a customer's network (Q-SVC-5). The support line is Q-OB-21's. The check, the runbook and the list of what our servers see are the guided setup's (Q-SVC-10). The Embed section is today's page word for word (mmm/ur.io/react/src/pages/Services.jsx; en.json's <span class="mono">services</span> keys), under today's hero heading and line. The form keeps the page's address and <span class="mono">POST /services/contact-sales</span>; its type selector and team fields need a server change, and "Build URnetwork into my product" keeps today's fields (monthly active users and the monthly data budget). No competitor is named, and the header gets no Services link yet.</p>
+<p class="note"><b>Notes.</b> The page follows mmm/outbound/PLAN.md Q-SVC-1 to Q-SVC-8, from the owner's request in UI-18. Services are paid add-ons, each under its own contract, and Team includes none (Q-SVC-1). Each contract has a written scope and one fixed price, half at signing and half when an agreed pass-or-fail check passes, with no hourly billing; no price is shown, since prices are quoted per contract and published only after the first five (Q-SVC-2). The five services are Q-SVC-3's, each offered once the feature it relies on has shipped; hosting comes in the first release, with "Sign in with URnetwork" opened to people outside the team (Q-SVC-4; the owner). "Wherever they are" is Q-SVC-6's "global": the team's own machines, and exits from servers it runs, with no URnetwork regions, dedicated addresses or data residency. The install inquiry claims no install bundle (Q-SVC-7). Our people never join a customer's network (Q-SVC-5). The support line is Q-OB-21's. The check, the runbook and the list of what our servers see are the guided setup's (Q-SVC-10). The Embed section is today's page word for word (mmm/ur.io/react/src/pages/Services.jsx; en.json's <span class="mono">services</span> keys), under today's hero heading and line. The form keeps the page's address and <span class="mono">POST /services/contact-sales</span>; its type selector and team fields need a server change, which goes live before the page (DESIGN-UI.md D-UI-103), and "Build URnetwork into my product" alone keeps today's fields (monthly active users and the monthly data budget). No competitor is named, and the header gets no Services link yet.</p>
 </section>
 
 <!-- ============================== CLI PAGE ============================== -->
 <section class="gal" id="w-cli">
-<header><h2>CLI page · ur.io/cli</h2><p>Get more from your AI (UI-33): the headline and the owner's nine points, the first with the model picker's number, projected until the bench measures it, and the second with none (Q-UI-109, CO-90; COMPUTE §40.16); the install box; the technical features as boxes, as README.md's Services are, each pointing to its docs; how admins give a team the CLI; and at the bottom the way into the docs, where the commands live (UI-2).</p></header>
+<header><h2>CLI page · ur.io/cli</h2><p>Get more from your AI (UI-33): the headline and the owner's nine points, the first with the model picker's number, projected until the bench measures it, and the second with none (Q-UI-109, CO-90; COMPUTE §40.16); the install box; the technical features as boxes, as README.md's Services are, each pointing to its docs; how admins give a team the CLI; and at the bottom the way into the docs, where the commands live (UI-2). This is the finished page: the number, "Zero waits", "No work left behind" and "Secrets stay secret" stay off it until they are proven (DESIGN-UI.md D-UI-105).</p></header>
 <div class="browser"><div class="bar"><i></i><i></i><i></i><span class="url"><svg class="i"><use href="#i-lock"/></svg>ur.io/cli</span><span class="sp"></span></div>
 <div class="site">
   <div class="s-head" data-on="cli"></div>
@@ -1274,7 +1274,7 @@ footer.end{max-width:1180px;margin:0 auto;padding:0 24px 60px;color:var(--muted)
 <pre>curl -fsSL https://ur.io/app/install.sh | sh
 ur setup</pre>
         </div>
-        <p class="under">install.sh checks both release signatures before it installs anything. Prefer a package? Find the .pkg, .deb, .rpm and .zip in the <a href="#w-install">install guide</a>.</p>
+        <p class="under">install.sh checks the release's RSA signature and every file's checksum before it installs anything. Prefer a package? Find the .pkg, .deb, .rpm and .zip in the <a href="#w-install">install guide</a>.</p>
       </div>
     </div>
     <div class="s-sec">
@@ -1284,7 +1284,7 @@ ur setup</pre>
         <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-route"/></svg></span><div class="lab" style="color:var(--s-mag)">No lock-in</div><h3>Zero lock-in</h3><p>Mix and match any model and coordinate across machines, including private inference in verified hardware.</p></div>
         <div class="fc"><span class="fic yel"><svg class="i"><use href="#i-lock"/></svg></span><div class="lab" style="color:var(--s-yel)">Privacy</div><h3>Zero extra charge for privacy</h3><p>End-to-end encryption tools built in: file storage, email, private models.</p></div>
         <div class="fc"><span class="fic coral"><svg class="i"><use href="#i-globe"/></svg></span><div class="lab" style="color:#ff8a7a">Speed</div><h3>Instant results</h3><p>Continuously deploy and support users, from your own machines to a public HTTPS name.</p></div>
-        <div class="fc"><span class="fic lime"><svg class="i"><use href="#i-note"/></svg></span><div class="lab" style="color:var(--s-lime)">Records</div><h3>Full audit trail</h3><p>Every action is logged in your encrypted storage for review and compliance.</p></div>
+        <div class="fc"><span class="fic lime"><svg class="i"><use href="#i-note"/></svg></span><div class="lab" style="color:var(--s-lime)">Records</div><h3>Full audit trail</h3><p>Runs, changes and approvals are logged in your encrypted storage for review and compliance.</p></div>
         <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-clock"/></svg></span><div class="lab" style="color:var(--s-mag)">On time</div><h3>Zero waits</h3><p>Maximum parallel scheduler keeps deliveries on time.</p></div>
         <div class="fc"><span class="fic blue"><svg class="i"><use href="#i-branch"/></svg></span><div class="lab" style="color:var(--s-blue)">Follow-through</div><h3>No work left behind</h3><p>Open questions and unmerged work stay in view until you finish or drop them.</p></div>
         <div class="fc"><span class="fic coral"><svg class="i"><use href="#i-key"/></svg></span><div class="lab" style="color:#ff8a7a">Secrets</div><h3>Secrets stay secret</h3><p>Sensitive info you type goes straight to the tool, never to the model, and is redacted from your locally encrypted history.</p></div>
@@ -1299,7 +1299,7 @@ ur setup</pre>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px"><span class="lab" style="color:var(--s-ink);min-width:230px">Models</span><span class="fc" style="padding:8px 14px;border-radius:999px">OpenAI</span><span class="fc" style="padding:8px 14px;border-radius:999px">Grok</span><span class="fc" style="padding:8px 14px;border-radius:999px">Antigravity</span><span class="fc" style="padding:8px 14px;border-radius:999px">Claude*</span><span class="s-lead" style="font-size:13px;margin:0">* API plans only</span></div>
         </details>
         <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px"><span class="lab" style="color:var(--s-ink);min-width:230px">Enclaves</span><span class="fc" style="padding:8px 14px;border-radius:999px">AWS</span><span class="fc" style="padding:8px 14px;border-radius:999px">GCP</span></div>
-        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px"><span class="lab" style="color:var(--s-ink);min-width:230px">Private decentralized infrastructure</span><span class="fc" style="padding:8px 14px;border-radius:999px">Cathedral · confidential enclaves</span><span class="fc" style="padding:8px 14px;border-radius:999px">engy · decentralized inference</span></div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px"><span class="lab" style="color:var(--s-ink);min-width:230px">Private decentralized infrastructure</span><span class="fc" style="padding:8px 14px;border-radius:999px">Cathedral · enclaves</span><span class="fc" style="padding:8px 14px;border-radius:999px">engy · decentralized inference</span><span class="s-lead" style="font-size:13px;margin:0">Cathedral: URnetwork and Cathedral can run commands inside.</span></div>
       </div>
     </div>
     <div class="s-sec">
@@ -1411,7 +1411,7 @@ ur setup</pre>
 <h1>Install ur</h1>
 <nav class="install-links" aria-label="Install guide"><a href="#install-linux">Linux</a><a href="#install-packages">Packages</a><a href="#install-update">Update</a><a href="#install-remove">Uninstall</a><a href="#w-cli">Back to CLI</a></nav>
 <h2 id="install-linux">Linux</h2>
-<p>Run the installer as yourself. It checks both release signatures against the pinned RSA-4096 and ML-DSA-87 keys, then installs the command and the engine together.</p>
+<p>Run the installer as yourself. It checks the release's RSA signature against the pinned key and every file's checksum, prints the fingerprints of both release keys for you to compare, then installs the command and the engine together.</p>
 <pre>curl -fsSL https://ur.io/app/install.sh | sh
 ur setup</pre>
 <h2 id="install-packages">Packages</h2>
@@ -1482,9 +1482,9 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
       <p class="s-lead">Not a promise to look away: the parts of URnetwork that carry your mail never hold a key that opens it.</p>
       <div class="fgrid">
         <div class="fc"><span class="fic lime"><svg class="i"><use href="#i-lock"/></svg></span><h3>Fully encrypted</h3><p>Every message is sealed on your device before it's stored, and it stays sealed wherever it's kept. Our servers never hold a key that opens it.</p></div>
-        <div class="fc"><span class="fic blue"><svg class="i"><use href="#i-server"/></svg></span><h3>Your device is the mail server</h3><p>The sender's connection ends on your phone, your computer or your own secure enclave, never on our servers. Your device checks the sender, files the message and seals it.</p></div>
+        <div class="fc"><span class="fic blue"><svg class="i"><use href="#i-server"/></svg></span><h3>Your device is the mail server</h3><p>The sender's encrypted session ends on your phone, your computer or your own secure enclave, never on our servers. Our edge passes it on and sees the sending server, your network's name, the time and the size. Your device checks the sender, files the message and seals it.</p></div>
         <div class="fc"><span class="fic yel"><svg class="i"><use href="#i-search"/></svg></span><h3>Full search</h3><p>Search every inbox and category at once, typos and partial words included. Recent mail answers on your phone; older mail is searched on your indexer and the answer comes back sealed to you.</p></div>
-        <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-key"/></svg></span><h3>A password manager, built in</h3><p>Each category has its own address and inbox, and keeps a password, a passkey and a one-time code for each site that uses it. Make Burner your password manager to fill them anywhere. Rotate a password, or the address itself, in one tap; the old one stays in the notes with its date, and the mail stays in the inbox.</p></div>
+        <div class="fc"><span class="fic mag"><svg class="i"><use href="#i-key"/></svg></span><h3>A password manager, built in</h3><p>Each category has its own address and inbox, and keeps a password, a passkey and a one-time code for each site that uses it. On Android, Burner fills them in once you turn that on. On iPhone and iPad you copy passwords and codes from the app. Rotate a password and the old one stays in the notes with its date. Rotate the address and a new one takes over, while the old one goes on receiving until it ends.</p></div>
       </div>
     </div>
     <div class="s-sec">
@@ -1492,7 +1492,7 @@ irm https://ur.io/app/uninstall.ps1 | iex</pre>
       <p class="s-lead">The same internet mail everyone uses, with the decryption moved to your side of the line.</p>
       <div class="flow">
         <div class="node"><div class="k">Sender</div><b>Their mail server</b><span>Sends to your ur.network address over TLS, as to any address.</span></div>
-        <div class="node edge"><div class="k">URnetwork</div><b>The mail edge</b><span>Sees which host the mail is for and sealed bytes. Holds no key and keeps no message.</span></div>
+        <div class="node edge"><div class="k">URnetwork</div><b>The mail edge</b><span>Passes sealed bytes on. Sees the sending server, your network's name, the time and the size. Holds no key and keeps no message.</span></div>
         <div class="node you"><div class="k">You</div><b>Your device or indexer</b><span>The TLS session ends here. It checks the sender, files the message and seals it to you.</span></div>
         <div class="node you"><div class="k">You</div><b>Your phone and computers</b><span>Read, search and reply. Every stored copy stays sealed.</span></div>
       </div>
@@ -1788,9 +1788,10 @@ FAIL  3 of 20 runs</pre></div>
     <span class="s-kick blue">Studio · Visitors pay if they choose</span>
     <h3>Sign in to docs.<wbr>studio.<wbr>ur.network</h3>
     <p>Studio changed hands 26 days ago. Check that you recognize the network before continuing.</p>
-    <p>The site will learn your account, network ID and name, and which client you use to sign in.</p>
+    <p>The site will learn your account ID, and your network’s ID and name.</p>
     <label><input type="checkbox"><span>Pay for your own data on docs.<wbr>studio.<wbr>ur.network</span></label>
-    <p class="sc-note">If you agree, your data balance pays for traffic to and from this site while you’re connected. Closing the page stops charges. Revoke permission in Connected apps. If you decline or your balance runs out, the site pays.</p>
+    <p class="sc-note"><b>Who pays</b> Your network, from its data balance.<br><b>How much</b> All traffic to and from this site while you’re connected. There is no limit. Close the page to stop it.<br><b>To whom</b> URnetwork, for carrying the traffic. Studio receives nothing.<br><b>How long</b> Each time you visit, until you end this permission in Connected apps, in the URnetwork app.</p>
+    <p class="sc-note">If you don’t agree, or your balance runs out, the site pays.</p>
     <button type="button" class="s-btn">Sign in</button> <button class="sc-cancel" type="button">Cancel</button>
     <output>Studio pays for your traffic.</output>
     <p><a href="ui-app.html#n6">Report this name</a></p>
@@ -1798,9 +1799,10 @@ FAIL  3 of 20 runs</pre></div>
   <article class="sc-case" id="w-consent-required">
     <span class="s-kick blue">Studio · Visitors pay</span>
     <h3>Sign in to media.<wbr>studio.<wbr>ur.network</h3>
-    <p>This site receives your account, network ID and name, and the client signing in.</p>
+    <p>The site will learn your account ID, and your network’s ID and name.</p>
     <label><input type="checkbox"><span>Pay for your own data on media.<wbr>studio.<wbr>ur.network · Required</span></label>
-    <p class="sc-note">Your data balance pays for traffic in both directions while connected. Close the page to stop charges. Revoke permission in Connected apps. You need to agree to enter.</p>
+    <p class="sc-note"><b>Who pays</b> Your network, from its data balance.<br><b>How much</b> All traffic to and from this site while you’re connected. There is no limit. Close the page to stop it.<br><b>To whom</b> URnetwork, for carrying the traffic. Studio receives nothing.<br><b>How long</b> Each time you visit, until you end this permission in Connected apps, in the URnetwork app.</p>
+    <p class="sc-note">You need to agree to enter.</p>
     <button type="button" class="s-btn" disabled>Sign in and pay for my data</button> <button class="sc-cancel" type="button">Cancel</button>
     <output data-consent-state>Agree to pay to continue.</output>
     <details><summary>When your balance is empty</summary><p>Add data before entering this site.</p><span class="s-btn">Top up</span></details>
@@ -1809,7 +1811,7 @@ FAIL  3 of 20 runs</pre></div>
   <article class="sc-case" id="w-consent-off">
     <span class="s-kick blue">Studio · Site pays</span>
     <h3>Sign in to forum.<wbr>studio.<wbr>ur.network</h3>
-    <p>The site will receive your account, network ID and name, and which client you sign in with. Studio pays for your traffic.</p>
+    <p>The site will learn your account ID, and your network’s ID and name. Studio pays for your traffic.</p>
     <button type="button" class="s-btn">Sign in</button> <button class="sc-cancel" type="button">Cancel</button>
     <output>Studio pays for your traffic.</output>
     <p><a href="ui-app.html#n6">Report this name</a></p>
@@ -2036,7 +2038,7 @@ FAIL  3 of 20 runs</pre></div>
     </div>
   </div>
   <i class="home"></i>
-</div></div><figcaption><b><span class="id">M3</span>The web app on a phone</b>ur.io/app has no phone layout. Any of its addresses, ur.io/app/burner among them, shows this page on a phone and sends people to the app's store, or opens the app where it's installed (UI-7).</figcaption></figure>
+</div></div><figcaption><b><span class="id">M3</span>The web app on a phone</b>ur.io/app has no phone layout. Any of its addresses, ur.io/app/burner among them, shows this page on a phone and sends people to the app's store, or opens the app where it's installed (UI-7). The platform decides, never the window's width (DESIGN-UI.md D-UI-106).</figcaption></figure>
 </div>
 </section>
 <section class="qs" id="questions">
