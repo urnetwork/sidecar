@@ -75,11 +75,17 @@ type HarnessUiRequest struct {
 	Placeholder string
 	// A dialog's timeout in milliseconds, past which it reads cancelled, as Pi's auto-resolve; 0 for none.
 	TimeoutMs int64
+	// What a question of the Harness's own is about, and its facts (harness_ui_purpose.go); none for a tool's.
+	Purpose HarnessUiPurpose
+	Facts   *HarnessUiFacts
 	// A disclosure's id and version, the only text its request carries.
 	DisclosureId      string
 	DisclosureVersion uint32
 	// A connect's request body, CONN's (§25.7).
 	Connect json.RawMessage
+	// What a delivery review's question asks about, as fields (T70). Nil for any other request, and where the title
+	// alone holds it whole.
+	Review *DeliveryReviewCard
 }
 
 // The request in Pi's member order. A disclosure's carries its id, method, disclosure id and version alone.
@@ -107,10 +113,19 @@ func (self *HarnessUiRequest) object() harnessPiObject {
 	if 0 < self.TimeoutMs {
 		object.set("timeout", self.TimeoutMs)
 	}
+	if self.Purpose != "" {
+		object.set("purpose", self.Purpose)
+	}
+	if self.Facts != nil {
+		object.set("facts", self.Facts)
+	}
 	if self.Connect != nil {
 		if compacted, err := harnessPiCompact(self.Connect); err == nil {
 			object.setRaw("connect", compacted)
 		}
+	}
+	if self.Review != nil {
+		object.set("review", self.Review)
 	}
 	return object
 }
@@ -132,12 +147,21 @@ func (self *HarnessUiRequest) UnmarshalJSON(data []byte) error {
 		Title:        object.str("title"),
 		Message:      object.str("message"),
 		Placeholder:  object.str("placeholder"),
+		Purpose:      HarnessUiPurpose(object.str("purpose")),
 		DisclosureId: object.str("disclosureId"),
 		Connect:      object.get("connect"),
 	}
 	object.decode("options", &request.Options)
 	object.decode("timeout", &request.TimeoutMs)
+	if !object.decode("facts", &request.Facts) {
+		// none, or not of a kind this build reads: the title and the message have the words
+		request.Facts = nil
+	}
 	object.decode("disclosureVersion", &request.DisclosureVersion)
+	if !object.decode("review", &request.Review) {
+		// none, or not one this build reads: the title has the words
+		request.Review = nil
+	}
 	*self = request
 	return nil
 }

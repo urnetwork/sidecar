@@ -6163,7 +6163,7 @@ ImportStepUploadTime       18 h     and one whose content would take longer to u
 ImportHelperCount          64       helper refs one import may make
 ImportHelperDepth          8        helper refs nested one inside another
 ConflictBranchCount        64       conflict branches a ref may have before its sync stops
-GcMinInterval              24 h     between two git gc runs of one mount
+GcMinInterval              24 h     between two upkeep runs of one mount's store (8.2.11)
 ```
 
 #### 8.2.3 What a push carries
@@ -6817,7 +6817,7 @@ P_r   the publish lock of ref r (per mount, in memory): held by whoever builds a
       device's pushes to one ref take turns, so the second of two sibling pushes answers from the local ref
 L_r   the apply lock of ref r (EvsRefLocks, as landed): held for local state only: EvsGitRef, the journal file,
       the tips log and `git update-ref`; never across a request to evs or a wait
-M     the mount's upkeep lock: shared by every receive session, replay flush and publish; exclusive for git gc
+M     the mount's upkeep lock: shared by every receive session, replay flush and publish; exclusive for the store's upkeep (8.2.11)
 order M (shared), then P_r, then L_r; L_r is never held while taking P_r or waiting on evs;
       two refs' locks are never held together: a transaction touches one ref
 sync  takes L_r only, so it never waits on a push, and a push never waits on sync but for one local write
@@ -6913,7 +6913,7 @@ stopped   went on: until then a writer may re-create it at a pin below the set a
 
 #### 8.2.11 The bare repository's upkeep
 
-`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`. Force and delete are evs's to judge, by §11.8's table. The daemon runs `git gc --quiet --prune=2.weeks.ago` itself, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
+`EvsMounts.Add` sets, beside what it sets today: `transfer.hideRefs refs/ur`, `gc.auto 0`, `receive.autogc false`, `transfer.fsckObjects false`, `receive.denyNonFastForwards false`, `receive.denyDeletes false`, `core.logAllRefUpdates false`. Force and delete are evs's to judge, by §11.8's table. The bare repository is the device's store of its repo, which `ur git` worktrees borrow (DESIGN-COMPUTE §52.2), so the daemon never runs `git gc` on it: git's own prune knows nothing of those worktrees. The daemon runs the store's upkeep instead, holding M exclusively, at most once per `GcMinInterval`, when `git count-objects -v` shows over 2,000 loose objects or 50 packs, or when two or more packs are of 4 MiB or more, as a large clone leaves them. For large packs alone it joins them and drops nothing. The upkeep packs with the system git's `pack-objects`, and drops an object older than two weeks only when no ref here and no root of a registered worktree reaches it. If it can't read one of those roots, it drops nothing. It ends with `git pack-refs --all --prune`. A store another process holds is left for the next turn. What must outlive a prune is reachable: evs's tips through `refs/ur/evs/`, queued commits through their local refs, conflict branches, an import's source through `refs/ur/import/`. What is not, the objects of a push that was refused or of a replay that stopped, is younger than two weeks or is fetched again. At a start, with no git child alive, the daemon deletes every `*.lock` under the bare repository's `refs/` and its `packed-refs.lock`; while running, a lock older than `GitCommandTimeout` plus a minute is deleted before a retry.
 
 ### 8.3 Invariants and why they hold
 
@@ -7045,7 +7045,7 @@ evs                   entry folds for about 100,000 to 300,000 paths in all (eac
 
 The same history in git's own pack is about a tenth of that: evs seals records uncompressed (§11.6), so its bytes are the diffs' and the first versions' plaintext. That ratio is format 1's and not this section's to change.
 
-On the reading side a device's first sync of that ref fetches the same 8.2 GiB, rebuilds about ten trees a commit, and writes undeltified packs: by estimate 13 GiB in the bare repository before its first `git gc` and 2 GiB after. Its memory is 8.2.7's: the tree cache, the pending chunk and one commit's changes.
+On the reading side a device's first sync of that ref fetches the same 8.2 GiB, rebuilds about ten trees a commit, and writes undeltified packs: by estimate 13 GiB in the bare repository before its first upkeep (8.2.11) and 2 GiB after. Its memory is 8.2.7's: the tree cache, the pending chunk and one commit's changes.
 
 A push's hard limits, checked before anything is sent: 1,024 parts; 1,048,576 entry writes; 16 sources; §11.19's directory bounds on the tip's tree. A history with one first-parent step past a push's bounds, about a million commits merged at once, is imported through a helper ref the import makes for the merged side (8.2.6; QD-604).
 
@@ -7341,7 +7341,7 @@ locks     a publish lock per ref serializes one device's pushes to it and is hel
           lock, so receive-pack and sync never race on a ref and neither waits on evs for the other
 ```
 
-**§11.11, after "Refs".** Add: "The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon keeps each ref's tip as evs holds it, and runs no automatic gc: the daemon runs `git gc` itself, at most daily."
+**§11.11, after "Refs".** Add: "The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon keeps each ref's tip as evs holds it, and runs no automatic gc." The daemon's own upkeep is 8.2.11's (DESIGN-COMPUTE §52.2).
 
 **§11.12, Export.** After "git-mode refs with their original oids" add: "rebuilt from each push's sealed commits, raw trees, tags and history blobs, replaying a push's sources first; a version a replaying reader refuses is reported and skipped to the ref's next DELETE".
 
@@ -7521,6 +7521,10 @@ Settings, in the client's `EvsSettings` unless marked evs:
 EpochFreshFor            5 s     a new name is tokenized only on a head verified this recently
 ReadEpochCount           8       token paths per path in one read request
 ListingCacheCount        256
+ReadShareByteCount       16 MiB  verified files and push records kept in memory for a client's later reads, in all, 0
+                                 for none (2 MiB on mobile, as iOS and Android builds set, 4 MiB on a browser Worker;
+                                 DESIGN-COMPUTE §53.4)
+ReadShareValueByteCount  1 MiB   the largest file kept, or read once for many callers (256 KiB on mobile)
 MapperSpread             10 min  the random delay of a mapper that did not rotate
 MapperBatchedLead        2 h     a batched epoch is mapped this long before due_by_ms
 MapPartFillByteCount     7 MiB   a part is closed at this size (1 MiB on mobile, as iOS and Android builds set,

@@ -420,9 +420,9 @@ type testStalledMailStore struct {
 }
 
 // See mailStore.
-func (self *testStalledMailStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
+func (self *testStalledMailStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
 	if !strings.HasPrefix(path, mailMessageFamily+"/") {
-		return self.mailStore.Read(ctx, path, maxByteCount)
+		return self.mailStore.ReadBlob(ctx, path, maxByteCount)
 	}
 	self.reading <- struct{}{}
 	<-ctx.Done()

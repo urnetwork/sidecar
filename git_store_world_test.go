@@ -1,0 +1,552 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !windows
+
+// The device's store under the worktrees that borrow it, on evsgit's world and read back by stock git (DESIGN-COMPUTE
+// §52.2; CO-181, D-JJ-1, R-JJ-1, R-JJ-6): what many agents of one repo cost a device (JJ-1, JJ-10, JJ-11), that
+// a branch forced over on another device takes nothing a worktree stands on (JJ-3), and that a worktree from before
+// the store gives it its history at its next command that writes (JJ-12).
+
+package sidecar_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math/rand/v2"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
+	"github.com/urnetwork/sidecar/sidecartest/evsgit"
+)
+
+// A world whose bundled device mounts nothing, as a phone and an agent's host mount nothing. adjust changes the devices'
+// git settings, nil for the defaults.
+func newGitStoreWorld(t *testing.T, adjust func(settings *sidecar.GitSettings)) (*evsgit.World, *evsgit.Device, *evsgit.Device) {
+	t.Helper()
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := evsgit.DefaultWorldSettings()
+	settings.HookCommand = []string{binary, "-test.run=^TestGitHookHelperProcess$", "--"}
+	settings.Git = sidecar.DefaultGitSettings()
+	if adjust != nil {
+		adjust(settings.Git)
+	}
+	world := evsgit.NewWorld(t, settings)
+	return world, world.Device("writer", nil), world.Device("bundled", &evsgit.DeviceSettings{NoLocalTier: true})
+}
+
+// The bare repository the run's worktree borrows, as its own file names it.
+func (self *gitStoreRun) store() string {
+	self.t.Helper()
+	content, err := os.ReadFile(filepath.Join(self.dir, ".git/objects/info/alternates"))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return filepath.Dir(strings.TrimSpace(string(content)))
+}
+
+// The bytes of every file under directory.
+func gitDirectoryByteCount(t *testing.T, directory string) int64 {
+	t.Helper()
+	byteCount := int64(0)
+	if err := filepath.WalkDir(directory, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		byteCount += info.Size()
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return byteCount
+}
+
+// Writes commitCount commits of committer onto dir's HEAD with stock git's fast-import, each changing a line of one of
+// fileCount source files, as a repository grows.
+func gitGrowHistory(t *testing.T, dir string, committer string, commitCount int, fileCount int) {
+	t.Helper()
+	random := rand.New(rand.NewPCG(1, 2))
+	word := func() string { return strconv.FormatUint(random.Uint64N(1<<24), 36) }
+	files := make([][]string, fileCount)
+	for at := range files {
+		for range 60 {
+			files[at] = append(files[at], strings.Join([]string{word(), word(), word(), word(), word(), word()}, " "))
+		}
+	}
+	stream := &bytes.Buffer{}
+	write := func(at int) {
+		content := strings.Join(files[at], "\n") + "\n"
+		fmt.Fprintf(stream, "M 100644 inline src/part%02d/file%03d.txt\ndata %d\n%s\n", at%16, at, len(content), content)
+	}
+	for at := range commitCount {
+		message := fmt.Sprintf("change %d %s", at, word())
+		fmt.Fprintf(stream, "commit refs/heads/grown\nmark :%d\ncommitter %s %d +0000\ndata %d\n%s\n", at+1, committer, 1700000000+at*60, len(message), message)
+		if at == 0 {
+			for file := range files {
+				write(file)
+			}
+			continue
+		}
+		file := random.IntN(fileCount)
+		files[file][random.IntN(len(files[file]))] = word() + " " + word() + " " + word()
+		write(file)
+	}
+	command := exec.Command("git", "fast-import", "--quiet")
+	command.Dir, command.Stdin = dir, stream
+	command.Env = []string{"HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "PATH=" + os.Getenv("PATH")}
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("fast-import: %v: %s", err, out)
+	}
+}
+
+// Pushes dir's grown branch to main.
+func gitPushGrown(t *testing.T, writer *evsgit.Device, commitCount int, fileCount int) string {
+	t.Helper()
+	dir := writer.Clone()
+	committer := strings.TrimSpace(writer.MustGit(dir, "config", "committer.name")) + " <" + strings.TrimSpace(writer.MustGit(dir, "config", "committer.email")) + ">"
+	gitGrowHistory(t, dir, committer, commitCount, fileCount)
+	writer.MustGit(dir, "checkout", "-q", "-B", "main", "grown")
+	if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the push: %s", out)
+	}
+	return dir
+}
+
+// The bytes of stock git's one pack of all of dir's history, its index beside it.
+func gitStockPackedByteCount(t *testing.T, dir string) int64 {
+	t.Helper()
+	packed := filepath.Join(t.TempDir(), "packed.git")
+	gitStock(t, dir, "clone", "-q", "--bare", "--no-local", ".", packed)
+	gitStock(t, packed, "gc", "-q", "--prune=now")
+	return gitDirectoryByteCount(t, filepath.Join(packed, "objects"))
+}
+
+// JJ-1, JJ-10 and JJ-11: five writer agents on a repo of 10,000 commits hold at most 1.2 times one packed clone and
+// what they changed, no path that makes a worktree adds a twentieth of the packed history, the store this process
+// packed is at most half as large again as git's own packing, and stock git's fsck passes in it and in each worktree.
+func TestStoreHoldsManyWorktreesOnce(t *testing.T) {
+	commitCount, fileCount := 10000, 400
+	if testing.Short() {
+		commitCount = 1000
+	}
+	world, writer, bundled := newGitStoreWorld(t, nil)
+	source := gitPushGrown(t, writer, commitCount, fileCount)
+	stockByteCount := gitStockPackedByteCount(t, source)
+
+	runs := []*gitStoreRun{}
+	for at := range 5 {
+		run := newGitStoreRun(t, bundled)
+		run.run("clone", gitWorldUrl(world))
+		run.write("src/part00/file000.txt", fmt.Sprintf("agent %d\n", at))
+		run.run("commit", "-a", "-m", fmt.Sprintf("agent %d", at))
+		runs = append(runs, run)
+	}
+	store := runs[0].store()
+	for _, run := range runs {
+		if run.store() != store {
+			t.Fatalf("one worktree borrows %s, another %s", store, run.store())
+		}
+	}
+	if err := bundled.Client.UpkeepGitStores(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	storeByteCount := gitDirectoryByteCount(t, filepath.Join(store, "objects"))
+	ownByteCount := int64(0)
+	for _, run := range runs {
+		byteCount := gitDirectoryByteCount(t, filepath.Join(run.dir, ".git"))
+		ownByteCount += byteCount
+		if stockByteCount/20 < byteCount {
+			t.Errorf("a worktree adds %d bytes to a packed history of %d", byteCount, stockByteCount)
+		}
+		if out := gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling"); strings.TrimSpace(out) != "" {
+			t.Errorf("stock git's fsck in a worktree: %s", out)
+		}
+		if count := strings.TrimSpace(gitStock(t, run.dir, "rev-list", "--count", "HEAD")); count != strconv.Itoa(commitCount+1) {
+			t.Errorf("a worktree's history is %s commits", count)
+		}
+	}
+	gitStock(t, store, "fsck", "--full", "--strict", "--no-dangling")
+	t.Logf("%d commits: git's own packing %d bytes, the store %d, five worktrees' own %d", commitCount, stockByteCount, storeByteCount, ownByteCount)
+	if stockByteCount*3/2 < storeByteCount {
+		t.Errorf("the store is %d bytes, git's own packing %d", storeByteCount, stockByteCount)
+	}
+	if stockByteCount*6/5 < storeByteCount+ownByteCount {
+		t.Errorf("five worktrees and the store are %d bytes, one packed clone %d", storeByteCount+ownByteCount, stockByteCount)
+	}
+
+	sparse := newGitStoreRun(t, bundled)
+	sparse.run("clone", gitWorldUrl(world), "--sparse", "src/part01")
+	if sparse.store() != store {
+		t.Fatal("a sparse clone borrows another store")
+	}
+	if byteCount := gitDirectoryByteCount(t, filepath.Join(sparse.dir, ".git")); stockByteCount/20 < byteCount {
+		t.Errorf("a sparse clone adds %d bytes to a packed history of %d", byteCount, stockByteCount)
+	}
+}
+
+// JJ-3: a branch forced over on another device, then a prune with the clock past every age, takes nothing a worktree
+// stands on, whether that worktree fetched the new tip or not, and takes what no worktree reaches once those that did
+// are gone.
+func TestStoreKeepsForcedOverHistory(t *testing.T) {
+	clock := sidecartest.NewFakeClock(time.Now())
+	pruneAge := time.Duration(0)
+	world, writer, bundled := newGitStoreWorld(t, func(settings *sidecar.GitSettings) {
+		settings.Clock = clock
+		settings.StoreLoosePackCount = 4
+		pruneAge = settings.StorePruneAge + settings.StorePruneInterval + settings.StoreForgetAge
+	})
+	dir := writer.Clone()
+	base := writer.Commit(dir, "base", map[string]*string{"README": evsgit.Text("base\n")})
+	writer.Commit(dir, "taken over", map[string]*string{"gone.txt": evsgit.Text("only the forced-over history holds this\n")})
+	if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the push: %s", out)
+	}
+	over := strings.TrimSpace(writer.MustGit(dir, "rev-parse", "HEAD"))
+	blob := strings.TrimSpace(writer.MustGit(dir, "rev-parse", "HEAD:gone.txt"))
+	still, moved := newGitStoreRun(t, bundled), newGitStoreRun(t, bundled)
+	for _, run := range []*gitStoreRun{still, moved} {
+		run.run("clone", gitWorldUrl(world))
+	}
+	upkeep := func() {
+		t.Helper()
+		// the first look marks a new store, the second is past every age
+		for range 2 {
+			if err := bundled.Client.UpkeepGitStores(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			clock.Advance(pruneAge)
+		}
+	}
+	upkeep()
+	writer.MustGit(dir, "reset", "-q", "--hard", strings.TrimSpace(base))
+	writer.Commit(dir, "in its place", map[string]*string{"kept.txt": evsgit.Text("kept\n")})
+	if out, ok := writer.Push(dir, "--force", "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the forced push: %s", out)
+	}
+	moved.run("fetch")
+	upkeep()
+	store := still.store()
+	for _, run := range []*gitStoreRun{still, moved} {
+		if head := strings.TrimSpace(gitStock(t, run.dir, "rev-parse", "HEAD")); head != over {
+			t.Fatalf("a worktree's HEAD is %s, want %s", head, over)
+		}
+		gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
+		if content := gitStock(t, run.dir, "cat-file", "blob", blob); content != "only the forced-over history holds this\n" {
+			t.Fatalf("the forced-over file reads %q", content)
+		}
+		if shown := run.run("show", "HEAD:gone.txt").Stdout; shown != "only the forced-over history holds this\n" {
+			t.Fatalf("ur git shows the forced-over file as %q", shown)
+		}
+	}
+	for _, run := range []*gitStoreRun{still, moved} {
+		if err := os.RemoveAll(run.dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	upkeep()
+	if _, err := os.Stat(store); err == nil {
+		if held := gitStock(t, store, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"); held != "" {
+			t.Fatalf("the store keeps, with no worktree left:\n%s", held)
+		}
+	}
+	last := newGitStoreRun(t, bundled)
+	last.run("clone", gitWorldUrl(world))
+	gitStock(t, last.dir, "fsck", "--full", "--strict", "--no-dangling")
+}
+
+// JJ-12: a worktree cloned before the store, with a commit no push carried, keeps its log and status through its next
+// commit, after which what was pushed is in the store alone and what was not is the worktree's own.
+func TestStoreTakesAnOlderWorktree(t *testing.T) {
+	world, writer, bundled := newGitStoreWorld(t, nil)
+	dir := writer.Clone()
+	for at := range 4 {
+		writer.Commit(dir, fmt.Sprintf("change %d", at), map[string]*string{"a.txt": evsgit.Text(fmt.Sprintf("a %d\n", at)), "dir/b.txt": evsgit.Text(fmt.Sprintf("b %d\n", at))})
+	}
+	if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the push: %s", out)
+	}
+	pushed := strings.Fields(writer.MustGit(dir, "rev-list", "--objects", "--no-object-names", "HEAD"))
+	run := newGitStoreRun(t, bundled)
+	borrowing := run.connect
+	run.connect = func(ctx context.Context, remote *sidecar.GitRemoteUrl) (*sidecar.GitEvsArgs, error) {
+		args, err := borrowing(ctx, remote)
+		if err == nil {
+			args.Directory = ""
+		}
+		return args, err
+	}
+	run.run("clone", gitWorldUrl(world))
+	run.write("mine.txt", "unpushed\n")
+	run.run("add", "mine.txt")
+	run.run("commit", "-m", "unpushed")
+	own := func() []string {
+		t.Helper()
+		oids := []string{}
+		names, err := filepath.Glob(filepath.Join(run.dir, ".git/objects/??/*"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			oids = append(oids, filepath.Base(filepath.Dir(name))+filepath.Base(name))
+		}
+		slices.Sort(oids)
+		return oids
+	}
+	if _, err := os.Stat(filepath.Join(run.dir, ".git/objects/info/alternates")); !os.IsNotExist(err) {
+		t.Fatalf("the older worktree borrows: %v", err)
+	}
+	for _, oid := range pushed {
+		if !slices.Contains(own(), oid) {
+			t.Fatalf("the older worktree lacks %s", oid)
+		}
+	}
+	run.write("later.txt", "not added\n")
+	log, status := gitStock(t, run.dir, "log", "--format=%H %s"), run.run("status", "-s").Stdout
+	unpushed := strings.Fields(gitStock(t, run.dir, "rev-list", "--objects", "--no-object-names", "HEAD", "--not", "origin/main"))
+
+	run.connect = borrowing
+	if after := run.run("log", "--format=%H %s").Stdout; after != log {
+		t.Fatalf("the log reads\n%s\nwant\n%s", after, log)
+	}
+	run.write("mine.txt", "unpushed, again\n")
+	run.run("commit", "-a", "-m", "after")
+	unpushed = append(unpushed, strings.Fields(gitStock(t, run.dir, "rev-list", "--objects", "--no-object-names", "HEAD", "--not", "HEAD^"))...)
+	store := run.store()
+	inStore := strings.Fields(gitStock(t, store, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"))
+	held := own()
+	for _, oid := range pushed {
+		if !slices.Contains(inStore, oid) || slices.Contains(held, oid) {
+			t.Errorf("%s, pushed: in the store %v, the worktree's own %v", oid, slices.Contains(inStore, oid), slices.Contains(held, oid))
+		}
+	}
+	for _, oid := range unpushed {
+		if slices.Contains(inStore, oid) || !slices.Contains(held, oid) {
+			t.Errorf("%s, unpushed: in the store %v, the worktree's own %v", oid, slices.Contains(inStore, oid), slices.Contains(held, oid))
+		}
+	}
+	if after := gitStock(t, run.dir, "log", "--format=%H %s"); !strings.HasSuffix(after, "\n"+log) || strings.Count(after, "\n") != strings.Count(log, "\n")+1 {
+		t.Fatalf("the log after the commit reads\n%s\nwant one commit over\n%s", after, log)
+	}
+	if after := run.run("status", "-s").Stdout; after != status {
+		t.Fatalf("the status reads %q, want %q", after, status)
+	}
+	gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
+	if run.calls != 0 {
+		t.Fatal("a member's own untainted history tainted the run")
+	}
+	if out := run.run("push", "origin", "main"); out.ExitCode != 0 {
+		t.Fatal("the push")
+	}
+	if own := own(); len(own) != 0 {
+		t.Errorf("the worktree keeps %v once all is pushed", own)
+	}
+}
+
+// Q-JJ-8: a clone on a phone holds every commit and tree and the contents its checkout writes, fetches an older one when
+// it is first read, and holds everything of a repo the person keeps offline; stock git, which reads no promise, still
+// finds the tip whole.
+func TestPhoneCloneFetchesOldContentsWhenRead(t *testing.T) {
+	world, writer, bundled := newGitStoreWorld(t, nil)
+	dir := writer.Clone()
+	for at := range 3 {
+		writer.Commit(dir, fmt.Sprintf("change %d", at), map[string]*string{"a.txt": evsgit.Text(fmt.Sprintf("a, as change %d left it\n", at))})
+	}
+	if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the push: %s", out)
+	}
+	objects := strings.Fields(writer.MustGit(dir, "rev-list", "--objects", "--no-object-names", "HEAD"))
+	old := strings.TrimSpace(writer.MustGit(dir, "rev-parse", "HEAD~2:a.txt"))
+	older := strings.TrimSpace(writer.MustGit(dir, "rev-parse", "HEAD~1:a.txt"))
+	phone := newGitStoreRun(t, bundled)
+	phone.settings.CloneLazy = true
+	phone.run("clone", gitWorldUrl(world))
+	inStore := func(run *gitStoreRun) []string {
+		t.Helper()
+		return strings.Fields(gitStock(t, run.store(), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"))
+	}
+	held := inStore(phone)
+	for _, oid := range objects {
+		if want := oid != old && oid != older; slices.Contains(held, oid) != want {
+			t.Fatalf("after the clone %s is held %v, want %v", oid, !want, want)
+		}
+	}
+	if content, err := os.ReadFile(filepath.Join(phone.dir, "a.txt")); err != nil || string(content) != "a, as change 2 left it\n" {
+		t.Fatalf("the worktree holds %q, %v", content, err)
+	}
+	if count := strings.Count(phone.run("log", "--format=%H").Stdout, "\n"); count != 3 {
+		t.Fatalf("the log is %d commits", count)
+	}
+	if status := phone.run("status", "-s").Stdout; status != "" {
+		t.Fatalf("the status reads %q", status)
+	}
+	if shown := phone.run("show", "HEAD~2:a.txt").Stdout; shown != "a, as change 0 left it\n" {
+		t.Fatalf("the older file reads %q", shown)
+	}
+	if held := inStore(phone); slices.Contains(held, older) {
+		t.Fatal("reading one older file fetched another")
+	}
+	if phone.calls != 0 {
+		t.Fatal("a member's own untainted history tainted the run")
+	}
+
+	if err := bundled.Client.SetCacheKeepOffline(world.RepoId(), true); err != nil {
+		t.Fatal(err)
+	}
+	kept := newGitStoreRun(t, bundled)
+	kept.settings.CloneLazy = true
+	kept.run("clone", gitWorldUrl(world))
+	held = inStore(kept)
+	for _, oid := range objects {
+		if !slices.Contains(held, oid) {
+			t.Fatalf("a repo kept offline lacks %s", oid)
+		}
+	}
+}
+
+// A mount's bare repository is the store of its repo, and its sync engine's upkeep keeps what a worktree that borrows it
+// stands on: once every object is past the prune's age, what nothing reaches is gone and the history a branch forced
+// over is not, since the worktree is on it.
+func TestMountUpkeepKeepsItsBorrowers(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := evsgit.DefaultWorldSettings()
+	settings.HookCommand = []string{binary, "-test.run=^TestGitHookHelperProcess$", "--"}
+	world := evsgit.NewWorld(t, settings)
+	tight := sidecar.DefaultEvsSettings()
+	tight.GcMinInterval, tight.GcPruneAge = time.Nanosecond, time.Hour
+	tight.GcLooseObjectCount, tight.GcPackCount = 1, 1
+	// the engine looks after each round, so the rounds come without end
+	tight.SyncResyncInterval = 20 * time.Millisecond
+	writer, bundled := world.Device("writer", nil), world.Device("bundled", &evsgit.DeviceSettings{Client: tight})
+	dir := writer.Clone()
+	base := writer.Commit(dir, "base", map[string]*string{"README": evsgit.Text("base\n")})
+	over := writer.Commit(dir, "taken over", map[string]*string{"gone.txt": evsgit.Text("only the forced-over history holds this\n")})
+	if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("the push: %s", out)
+	}
+	run := newGitStoreRun(t, bundled)
+	run.run("clone", gitWorldUrl(world))
+	if store, err := filepath.EvalSymlinks(run.store()); err != nil || gitWorldRealPath(t, bundled.Mount.BareDir) != store {
+		t.Fatalf("the worktree borrows %s, the mount is at %s: %v", store, bundled.Mount.BareDir, err)
+	}
+	writer.MustGit(dir, "reset", "-q", "--hard", base)
+	for at := range 3 {
+		writer.Commit(dir, fmt.Sprintf("in its place %d", at), map[string]*string{"kept.txt": evsgit.Text(fmt.Sprintf("kept %d\n", at))})
+		if out, ok := writer.Push(dir, "--force", "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatalf("the forced push: %s", out)
+		}
+		if err := bundled.Replay("main"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	objects := filepath.Join(bundled.Mount.BareDir, "objects")
+	old := time.Now().Add(-2 * tight.GcPruneAge)
+	strays := []string{}
+	deadline := time.Now().Add(time.Minute)
+	for at := 0; ; at += 1 {
+		if at%8 == 0 {
+			// two objects nothing reaches, past the count that has the engine look
+			for _, name := range []string{"one", "other"} {
+				stray := filepath.Join(t.TempDir(), name)
+				if err := os.WriteFile(stray, []byte(fmt.Sprintf("%s stray %d", name, at)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				strays = append(strays, strings.TrimSpace(gitStock(t, bundled.Mount.BareDir, "hash-object", "-w", stray)))
+			}
+		}
+		if err := filepath.WalkDir(objects, func(name string, entry fs.DirEntry, err error) error {
+			if err == nil && !entry.IsDir() {
+				err = os.Chtimes(name, old, old)
+			}
+			if errors.Is(err, fs.ErrNotExist) {
+				// packed or pruned meanwhile
+				return nil
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		held := gitStock(t, bundled.Mount.BareDir, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)")
+		if !slices.ContainsFunc(strays, func(stray string) bool { return strings.Contains(held, stray) }) {
+			break
+		}
+		if deadline.Before(time.Now()) {
+			t.Fatal("the mount's upkeep never pruned what nothing reaches")
+		}
+	}
+	gitStock(t, bundled.Mount.BareDir, "fsck", "--full", "--strict", "--no-dangling")
+	gitStock(t, run.dir, "fsck", "--full", "--strict", "--no-dangling")
+	if head := strings.TrimSpace(gitStock(t, run.dir, "rev-parse", "HEAD")); head != over {
+		t.Fatalf("the worktree's HEAD is %s, want %s", head, over)
+	}
+	if shown := run.run("show", "HEAD:gone.txt").Stdout; shown != "only the forced-over history holds this\n" {
+		t.Fatalf("ur git shows the forced-over file as %q", shown)
+	}
+}
+
+// A mount whose packs are few, but as large as a clone's, has them joined by its next look: the default count of packs
+// is never passed here.
+func TestMountJoinsLargePacks(t *testing.T) {
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := evsgit.DefaultWorldSettings()
+	settings.HookCommand = []string{binary, "-test.run=^TestGitHookHelperProcess$", "--"}
+	settings.Git = sidecar.DefaultGitSettings()
+	settings.Git.StoreJoinByteCount = 1
+	world := evsgit.NewWorld(t, settings)
+	quick := sidecar.DefaultEvsSettings()
+	quick.GcMinInterval, quick.SyncResyncInterval = time.Nanosecond, 20*time.Millisecond
+	writer, reader := world.Device("writer", nil), world.Device("reader", &evsgit.DeviceSettings{Client: quick})
+	dir, tip := writer.Clone(), ""
+	for at := range 4 {
+		tip = writer.Commit(dir, fmt.Sprintf("commit %d", at), map[string]*string{"file.txt": evsgit.Text(fmt.Sprintf("version %d\n", at))})
+		if out, ok := writer.Push(dir, "origin", "HEAD:refs/heads/main"); !ok {
+			t.Fatalf("the push: %s", out)
+		}
+		if err := reader.Replay("main"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(time.Minute); ; {
+		held := gitStock(t, reader.Mount.BareDir, "count-objects", "-v")
+		if strings.Contains(held, "\npacks: 1\n") {
+			break
+		}
+		if deadline.Before(time.Now()) {
+			t.Fatalf("the packs were never joined:\n%s", held)
+		}
+	}
+	gitStock(t, reader.Mount.BareDir, "fsck", "--full", "--strict", "--no-dangling")
+	if count := strings.TrimSpace(gitStock(t, reader.Mount.BareDir, "rev-list", "--count", tip)); count != "4" {
+		t.Fatalf("%s commits stand", count)
+	}
+}
+
+// A path with every link in it followed.
+func gitWorldRealPath(t *testing.T, name string) string {
+	t.Helper()
+	real, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return real
+}

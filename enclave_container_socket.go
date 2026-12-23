@@ -27,6 +27,9 @@
 //	           its dispatch to after its answer's taint, and a call holds it shared from before its forwarding to
 //	           after its answer's taint (an MCP call to its answer, or its cancellation), so no call of a harness
 //	           acts in a run its hook opened before that run's taint is written
+//	bounds     hooks and short commands count apart from MCP sessions, which stay open as long as a harness runs, so
+//	           a harness for each of many agents never leaves a hook without a place; a session past its own bound
+//	           is refused, an MCP one with "busy"
 //	inbox      evs_write and evs_delete under inbox/ are refused here (§20.4), by SKILL's guard where it is wired and
 //	           for every repo until then, the closed side
 //	secrets    no key, token or link secret crosses it but the gateway's hour-long tokens (IC-11): control answers
@@ -66,6 +69,7 @@ const (
 	enclaveContainerSocketRefusedCode   = -32008
 	enclaveContainerSocketClaimError    = "claim"
 	enclaveContainerSocketTaintError    = "taint"
+	enclaveContainerSocketBusyError     = "busy"
 	enclaveContainerSocketCallerRefused = "caller"
 )
 
@@ -308,9 +312,12 @@ type EnclaveContainerSocket struct {
 	processes  ProcessTable
 	log        Logger
 
-	stateLock    sync.Mutex
+	stateLock sync.Mutex
+	// the hooks and short commands open, with the sessions that have not named their mode
 	sessionCount int
-	harnessLocks map[ProcessIdentity]*enclaveContainerHarnessLock
+	// the MCP sessions open
+	mcpSessionCount int
+	harnessLocks    map[ProcessIdentity]*enclaveContainerHarnessLock
 	// called when a call or hook waits for its harness's lock, a test's seam
 	onLockWait func(harness ProcessIdentity)
 }
@@ -426,12 +433,9 @@ func (self *EnclaveContainerSocket) Serve(ctx context.Context, listener net.List
 			conn.Close()
 			continue
 		}
+		place := &enclaveContainerSessionPlace{socket: self}
 		waitGroup.Go(func() {
-			defer func() {
-				self.stateLock.Lock()
-				defer self.stateLock.Unlock()
-				self.sessionCount -= 1
-			}()
+			defer place.leave()
 			sessionCtx, sessionCancel := context.WithCancel(serveCtx)
 			defer sessionCancel()
 			go func() {
@@ -439,11 +443,42 @@ func (self *EnclaveContainerSocket) Serve(ctx context.Context, listener net.List
 				<-sessionCtx.Done()
 				conn.Close()
 			}()
-			if err := self.serveConn(sessionCtx, conn); err != nil && self.log.V(1).Enabled() {
+			if err := self.serveConn(sessionCtx, conn, place); err != nil && self.log.V(1).Enabled() {
 				self.log.Infof("[enclave]a container socket session ended: %s", err)
 			}
 		})
 	}
+}
+
+// Where one admitted session counts: among the hooks and short commands until its hello names mcp, then among the MCP
+// sessions, so relays that stay open for hours leave the hooks' places free (DESIGN-THIRD-PASS.md 53.6).
+type enclaveContainerSessionPlace struct {
+	socket *EnclaveContainerSocket
+	mcp    bool
+}
+
+// Moves the session to the MCP sessions, false when McpSessionCount are open.
+func (self *enclaveContainerSessionPlace) enterMcp() bool {
+	self.socket.stateLock.Lock()
+	defer self.socket.stateLock.Unlock()
+	if self.socket.settings.McpSessionCount <= self.socket.mcpSessionCount {
+		return false
+	}
+	self.socket.sessionCount -= 1
+	self.socket.mcpSessionCount += 1
+	self.mcp = true
+	return true
+}
+
+// Gives the session's place back, wherever it counts.
+func (self *enclaveContainerSessionPlace) leave() {
+	self.socket.stateLock.Lock()
+	defer self.socket.stateLock.Unlock()
+	if self.mcp {
+		self.socket.mcpSessionCount -= 1
+		return
+	}
+	self.socket.sessionCount -= 1
 }
 
 // Binds conn's caller by its peer credentials: refused unless it runs in the container under a uid the container
@@ -574,8 +609,8 @@ func (self *EnclaveContainerSocket) lockWaitHook() func(harness ProcessIdentity)
 	return self.onLockWait
 }
 
-// One session: the caller bound, its hello read and checked, its runs tainted, then its mode served.
-func (self *EnclaveContainerSocket) serveConn(ctx context.Context, conn net.Conn) error {
+// One session, admitted at place: the caller bound, its hello read and checked, its runs tainted, then its mode served.
+func (self *EnclaveContainerSocket) serveConn(ctx context.Context, conn net.Conn, place *enclaveContainerSessionPlace) error {
 	caller, err := self.bind(conn)
 	if err != nil {
 		self.log.Warningf("[enclave]the container socket refused a caller: %s", err)
@@ -606,6 +641,11 @@ func (self *EnclaveContainerSocket) serveConn(ctx context.Context, conn net.Conn
 	if hello.Pid != 0 && hello.Pid != int64(caller.NamespacePid) {
 		answer(enclaveContainerSocketClaimError)
 		return fmt.Errorf("%w: a hello naming another process", ErrEnclaveContainerCaller)
+	}
+	if hello.Mode == DaemonModeMcp && !place.enterMcp() {
+		self.log.Warningf("[enclave]the container socket refused an MCP session past %d", self.settings.McpSessionCount)
+		answer(enclaveContainerSocketBusyError)
+		return fmt.Errorf("%w: %d MCP sessions are open", ErrDaemonHello, self.settings.McpSessionCount)
 	}
 	// the daemon reads the caller as it sees it, never its word
 	hello.fromContainer = true

@@ -943,7 +943,7 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	if runtime.GOARCH != "wasm" && nativeRouter && router != nil && nativeJournal && journal.recorder != nil &&
 		journal.recorder.harness.Load() == self.harness && self.harness.observer != nil {
 		receipt = &harnessTurnReceipt{journal: journal, runId: runId, agentId: agentId}
-		request, err = journal.renderTurn(args, receipt)
+		request, err = journal.renderTurn(ctx, args, receipt)
 	} else {
 		request, err = self.harness.journal.Render(ctx, args)
 	}
@@ -1224,7 +1224,7 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage) {
 		marks = harnessMarkAll
 	}
 	node := &HarnessJournalNode{names: self.workspaceNames(), RunId: self.run.Id(), AgentId: self.id, Entry: entry, Tainted: self.run.Tainted(), Marks: marks}
-	if err := self.harness.journal.Journal(context.Background(), node); err != nil {
+	if err := self.appendNode(context.Background(), node); err != nil {
 		self.harness.log.Warningf("[harness]a failed call's output did not journal: %v", err)
 	}
 }

@@ -40,9 +40,18 @@ type FetchSettings struct {
 	// How long a window's userspace stack waits for its link to take a packet before it drops it and its TCP sends
 	// again (connect's IpMux send timeout). 5 s, the bridge links'. Positive.
 	EgressSendTimeout time.Duration
-	// The sessions, each one window, one egress holds at once; a session past them is refused egress_busy, never
-	// queued. 16, past §22.4's 5 fetches a second with the other callers beside them. Positive.
+	// The windows one egress holds at once for every caller but model calls. A session past them waits its turn
+	// (DeviceLimit), then is refused egress_busy. 16, past §22.4's 5 fetches a second with the other callers beside
+	// them. Positive.
 	EgressWindowMaxCount int
+	// The model calls' windows, apart from those and waited for alike, since a call holds its window for its whole stream
+	// (DESIGN-COMPUTE §53.7). 200, one for each agent a desktop runs: measured 2026-12-22, a window that streams one
+	// call holds 2.4 MiB and its carrier's budget is 0.5 MiB more, so all of them hold 0.6 GiB. 16 on a phone and in a
+	// browser. Positive.
+	EgressModelWindowMaxCount int
+	// How long a window kept for a connection, a calendar link or a run stays open after its last session: 90 s
+	// (DESIGN-THIRD-PASS §53.6), sooner where a call waits for a window. 0 closes it with its last session.
+	EgressWindowIdleTimeout time.Duration
 	// The addresses one lookup may answer before the whole answer is refused: 64, far past any site's. Positive.
 	EgressResolveMaxAddressCount int
 	// A name's bytes at most, and one label's: 253 and 63, RFC 1035's (2.3.4) in text form. Positive.
@@ -115,9 +124,9 @@ type FetchSettings struct {
 	// The run cache (§22.4's Cache row): a URL fetched in the same run within this answers from memory, so reading on
 	// with start fetches nothing. 5 min.
 	RunCacheTimeout time.Duration
-	// The pages the run cache holds at once, across every run, and their bytes in all, past either of which the page
-	// fetched longest ago goes; a page larger than the bytes is not kept: 64 and 32 MiB. Positive.
-	RunCacheMaxCount     int
+	// The bytes of the pages the run cache holds at once, across every run, past which the page fetched longest ago
+	// goes; a page larger than them is not kept: 32 MiB, which governs however many pages they are (DESIGN-THIRD-PASS
+	// §53.4). Positive.
 	RunCacheMaxByteCount int64
 
 	// The rates (§22.4's Rates row), per agent unless the policy sets its own.
@@ -131,6 +140,9 @@ type FetchSettings struct {
 	// second.
 	DeviceFetchSecondMaxCount int
 	DeviceFetchWindow         time.Duration
+	// How a fetch waits at the device's rate, and a session for a window (DESIGN-THIRD-PASS §53.6). Nil takes
+	// DefaultDeviceLimitSettings.
+	DeviceLimit *DeviceLimitSettings
 
 	// The listed-URL rule once a run is tainted (§22.5).
 
@@ -163,6 +175,14 @@ type FetchSettings struct {
 	EnclaveDirect *ServiceEgressSettings
 }
 
+// The model calls' windows by leg (EgressModelWindowMaxCount).
+func defaultEgressModelWindowMaxCount() int {
+	if sidecarSettingsLeg == sidecarLegDesktop {
+		return 200
+	}
+	return 16
+}
+
 // The component's defaults, the only place one is set.
 func DefaultFetchSettings() *FetchSettings {
 	return &FetchSettings{
@@ -171,6 +191,8 @@ func DefaultFetchSettings() *FetchSettings {
 		EgressDialTimeout:            10 * time.Second,
 		EgressSendTimeout:            5 * time.Second,
 		EgressWindowMaxCount:         16,
+		EgressModelWindowMaxCount:    defaultEgressModelWindowMaxCount(),
+		EgressWindowIdleTimeout:      90 * time.Second,
 		EgressResolveMaxAddressCount: 64,
 		EgressNameMaxByteCount:       253,
 		EgressLabelMaxByteCount:      63,
@@ -206,7 +228,6 @@ func DefaultFetchSettings() *FetchSettings {
 		RobotsKeptMaxByteCount:    4 * 1024 * 1024,
 
 		RunCacheTimeout:      5 * time.Minute,
-		RunCacheMaxCount:     64,
 		RunCacheMaxByteCount: 32 * 1024 * 1024,
 
 		RunFetchMaxCount:          60,
@@ -214,6 +235,7 @@ func DefaultFetchSettings() *FetchSettings {
 		AgentFetchWindow:          time.Minute,
 		DeviceFetchSecondMaxCount: 5,
 		DeviceFetchWindow:         time.Second,
+		DeviceLimit:               DefaultDeviceLimitSettings(),
 
 		TaintedTurnFetchMaxCount: 10,
 		TaintedPageLinkMaxCount:  16,
@@ -242,7 +264,7 @@ func (self *FetchSettings) validateEgress() error {
 	if !self.EgressExitAddressesWire.Valid() {
 		return errors.New("fetch settings: no limits for an exit's own addresses")
 	}
-	if self.EgressWindowMaxCount <= 0 || self.EgressResolveMaxAddressCount <= 0 || self.EgressNameMaxByteCount <= 0 ||
+	if self.EgressWindowMaxCount <= 0 || self.EgressModelWindowMaxCount <= 0 || self.EgressWindowIdleTimeout < 0 || self.EgressResolveMaxAddressCount <= 0 || self.EgressNameMaxByteCount <= 0 ||
 		self.EgressLabelMaxByteCount <= 0 {
 		return errors.New("fetch settings: an egress count that is not positive")
 	}
@@ -274,7 +296,7 @@ func (self *FetchSettings) validateFetch() error {
 		self.RobotsPatternMaxByteCount <= 0 || self.RobotsSiteMaxCount <= 0 || self.RobotsKeptMaxByteCount <= 0 {
 		return errors.New("fetch settings: a robots.txt bound that is not positive")
 	}
-	if self.RunCacheTimeout <= 0 || self.RunCacheMaxCount <= 0 || self.RunCacheMaxByteCount <= 0 {
+	if self.RunCacheTimeout <= 0 || self.RunCacheMaxByteCount <= 0 {
 		return errors.New("fetch settings: a run cache bound that is not positive")
 	}
 	if self.DeviceFetchSecondMaxCount <= 0 || self.DeviceFetchWindow <= 0 {

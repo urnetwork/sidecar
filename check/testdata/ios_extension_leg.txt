@@ -93,6 +93,7 @@ bridge_statement_rules.go
 clock.go
 clock_at.go
 codec_envelope.go
+compute_config_names_none.go
 config_admit.go
 config_agent_plan.go
 config_apply.go
@@ -250,6 +251,7 @@ id.go
 identity_act.go
 identity_act_stale.go
 identity_admission.go
+identity_admission_signing.go
 identity_alarms.go
 identity_anchor.go
 identity_approvals.go
@@ -354,6 +356,7 @@ record_redact_entropy.go
 record_redact_rules.go
 record_route.go
 record_run.go
+record_run_index.go
 record_seal.go
 record_seam.go
 record_slot.go
@@ -361,6 +364,7 @@ record_spool.go
 record_spool_locked.go
 record_team.go
 record_verify.go
+record_verify_ahead.go
 record_verify_packet.go
 record_writer.go
 record_writer_extension.go
@@ -409,6 +413,7 @@ settings_connect.go
 settings_leg_ios.go
 settings_leg_other.go
 settings_mcp.go
+settings_signature_check_extension.go
 settings_storage.go
 settings_validate.go
 sidecar.go
@@ -433,10 +438,13 @@ smtp_settings.go
 socket_key_ring.go
 socket_name.go
 state_backend.go
+state_batch.go
 state_class.go
 state_dir.go
+state_document.go
 state_json.go
 state_log.go
+state_network_log.go
 state_seal.go
 state_store.go
 storage_component_none.go

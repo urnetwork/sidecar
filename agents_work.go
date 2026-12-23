@@ -55,6 +55,23 @@ func (self AgentWorkState) finished() bool {
 	return self == AgentWorkDone || self == AgentWorkFailed || self == AgentWorkSkipped
 }
 
+// How soon the person should know of it, the least first.
+func (self AgentWorkState) urgency() int {
+	switch self {
+	case AgentWorkFailed:
+		return 0
+	case AgentWorkBlocked:
+		return 1
+	case AgentWorkDoing:
+		return 2
+	case AgentWorkTodo:
+		return 3
+	case AgentWorkDone:
+		return 4
+	}
+	return 5
+}
+
 // An itemless batch can report counts larger than an item list can hold.
 type AgentWorkCount struct {
 	Done  int64  `json:"done"`
@@ -852,10 +869,22 @@ type agentWorkItemQuery struct {
 	State  AgentWorkState
 	Search string
 	Cursor string
+	// Over 0, the page also has the whole of the matching items as at most this many cells.
+	Cells int
+}
+
+// A cell of the strip over a step's matching items: a run of them in id order, as even as the others.
+type agentWorkItemCell struct {
+	// The most urgent state among its items.
+	State AgentWorkState `json:"state"`
+	Count int            `json:"count"`
+	// The page that starts with its first item, empty for the first page.
+	Cursor string `json:"cursor,omitempty"`
 }
 
 // One page of matching items, accompanied by the totals for the whole step.
 type agentWorkItemPage struct {
+	Cells     []agentWorkItemCell            `json:"cells,omitempty"`
 	Deadlines map[string]HarnessItemDeadline `json:"deadlines,omitempty"`
 	Summary   *agentWorkItemSummary          `json:"summary"`
 	Items     []AgentWorkItem                `json:"items"`
@@ -906,6 +935,10 @@ func (self *HarnessRun) workItemPage(query agentWorkItemQuery, now time.Time, se
 		}
 	}
 	slices.Sort(itemIds)
+	// no more cells than a page has items, so they cost no more than one
+	if cellCount := min(query.Cells, len(itemIds), settings.ItemPageCount); 0 < cellCount {
+		page.Cells = list.cellsWithLock(itemIds, cellCount, prefix)
+	}
 	if after != "" {
 		index, found := slices.BinarySearch(itemIds, after)
 		if !found {
@@ -927,4 +960,22 @@ func (self *HarnessRun) workItemPage(query agentWorkItemQuery, now time.Time, se
 		page.Cursor = prefix + itemIds[count-1]
 	}
 	return page, nil
+}
+
+// The items of these ids, in their order, as count cells. A cursor names the item before its page.
+func (self *agentWorkItemList) cellsWithLock(itemIds []string, count int, cursorPrefix string) []agentWorkItemCell {
+	cells := make([]agentWorkItemCell, count)
+	for i := range cells {
+		start, end := i*len(itemIds)/count, (i+1)*len(itemIds)/count
+		cells[i].Count = end - start
+		if 0 < start {
+			cells[i].Cursor = cursorPrefix + itemIds[start-1]
+		}
+		for _, id := range itemIds[start:end] {
+			if state := self.idItems[id].State; cells[i].State == "" || state.urgency() < cells[i].State.urgency() {
+				cells[i].State = state
+			}
+		}
+	}
+	return cells
 }

@@ -815,6 +815,8 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 	if err := adopter.adopt(work.path); err != nil {
 		return nil, err
 	}
+	// the new run holds the path itself from its first node
+	defer adopter.releaseAdopted(work.path)
 	continuation := &HarnessContinuation{
 		effect:      work.effect,
 		ParentRunId: work.tip.runId, ParentNodeId: work.tip.key, PreviousModel: plan.PreviousModel,
@@ -866,27 +868,44 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 // A Harness journal that renders another run's nodes once it holds them: the session journal's.
 type harnessJournalAdopter interface {
 	adopt(path []*sessionContinueNode) error
+	releaseAdopted(path []*sessionContinueNode)
 	continuationRecorder() *harnessRecorder
 }
 
 var _ harnessJournalAdopter = (*harnessSessionJournal)(nil)
 
 // Takes a continuation's path into the journal, so the new run's renders cross into it: each node as read, its entry
-// and its recorded item, parts and chain, held in memory for the process's life. A node the journal holds already
-// stays as it is. A part not held is held as omitted, so a call that carries its marker reads inexact, its reference
-// in request_sha256 unchanged.
+// and its recorded item, parts and chain, held until releaseAdopted. A node the journal holds already stays as it is. A
+// part not held is held as omitted, so a call that carries its marker reads inexact, its reference in request_sha256
+// unchanged.
 func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, runId := range sessionContinueRunIds(path) {
+			self.runWithLock(runId).adoptionCount += 1
+		}
+	}()
+	if err := self.adoptNodes(path); err != nil {
+		self.releaseAdopted(path)
+		return err
+	}
+	return nil
+}
+
+// Puts the path's nodes in their runs, each run inheriting the path before it.
+func (self *harnessSessionJournal) adoptNodes(path []*sessionContinueNode) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	for _, node := range path {
+	adopted := make([]*harnessSessionNode, 0, len(path))
+	for i, node := range path {
 		nodeId, ok := node.read.NodeId()
 		if !ok {
 			return fmt.Errorf("%w: a node not held", ErrSessionContinueRefused)
 		}
-		sessionRun, ok := self.runs[node.runId]
-		if !ok {
-			sessionRun = &harnessSessionRun{keyNodes: map[string]*harnessSessionNode{}}
-			self.runs[node.runId] = sessionRun
+		sessionRun := self.runs[node.runId]
+		if 0 < i && path[i-1].runId != node.runId && sessionRun.inherited == nil {
+			sessionRun.inherited = harnessInheritedNodes(adopted)
 		}
 		untrustedAccounting := node.read.untrustedAccounting || node.itemNode.untrustedAccounting
 		if held, exists := sessionRun.keyNodes[node.key]; exists {
@@ -896,8 +915,17 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 			if held.node.untrustedAccounting != untrustedAccounting {
 				updated := *held.node
 				updated.untrustedAccounting = untrustedAccounting
-				sessionRun.keyNodes[node.key] = &harnessSessionNode{node: &updated, journaled: held.journaled}
+				replaced := &harnessSessionNode{node: &updated, journaled: held.journaled, textSha256: held.textSha256}
+				replaced.shape.Store(held.shape.Load())
+				sessionRun.keyNodes[node.key] = replaced
+				sessionRun.replaced = true
+				for _, heir := range self.runs {
+					if heir.inherited[node.key] == held {
+						heir.inherited[node.key], heir.replaced = replaced, true
+					}
+				}
 			}
+			adopted = append(adopted, sessionRun.keyNodes[node.key])
 			continue
 		}
 		body := node.read.Body
@@ -922,6 +950,7 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 				untrustedAccounting: untrustedAccounting},
 			journaled: journaled,
 		}
+		adopted = append(adopted, sessionRun.keyNodes[node.key])
 	}
 	return nil
 }
@@ -946,16 +975,16 @@ func (self *harnessSessionJournal) continuationRecorder() *harnessRecorder {
 // (RECORD.md section 4.3 as Appendix D amends it), at its start, so an erasure of that run finds it.
 func (self *harnessRecorder) continued(ctx context.Context, runId Id, agentId Id, model string, continuesRunId Id, continuesEntryId Id) {
 	label, _ := self.agentOf(agentId)
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	run := self.runWithLock(runId, agentId)
-	if run.model == "" {
-		run.model = model
-	}
-	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: &protocol.ContextBody{
-		Stage: 2, Harness: harnessRecordHarness, HarnessVersion: self.args.Version, AgentLabel: label, Model: run.model,
-		ContinuesRunId: continuesRunId.Bytes(), ContinuesEntryId: continuesEntryId.Bytes(),
-	}})
+	self.enqueue(runId, agentId, func(run *harnessRecordRun) {
+		if run.model == "" {
+			run.model = model
+		}
+		self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindContext, Body: &protocol.ContextBody{
+			Stage: 2, Harness: harnessRecordHarness, HarnessVersion: self.args.Version, AgentLabel: label, Model: run.model,
+			ContinuesRunId: continuesRunId.Bytes(), ContinuesEntryId: continuesEntryId.Bytes(),
+		}})
+	})
+	self.wait(ctx, runId)
 }
 
 // What a host that builds its own Harness over a session journal wires (an app's test host, a test): the Harness's

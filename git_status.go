@@ -237,27 +237,8 @@ func (self *GitRepository) statusUpstream(ctx context.Context, status *GitStatus
 
 // The commits a reaches that b does not, and b's that a does not.
 func (self *GitRepository) aheadBehind(ctx context.Context, a EvsGitOid, b EvsGitOid) (int, int, error) {
-	walker := newGitPushSource(self.objects)
-	fromA, err := walker.closure(ctx, a)
-	if err != nil {
-		return 0, 0, err
-	}
-	fromB, err := walker.closure(ctx, b)
-	if err != nil {
-		return 0, 0, err
-	}
-	ahead, behind := 0, 0
-	for oid := range fromA {
-		if !fromB[oid] {
-			ahead += 1
-		}
-	}
-	for oid := range fromB {
-		if !fromA[oid] {
-			behind += 1
-		}
-	}
-	return ahead, behind, nil
+	ahead, behind, err := gitHistoryApart(ctx, newGitPushSource(self.objects), []EvsGitOid{a}, []EvsGitOid{b}, true, self.settings.HistorySlopCount)
+	return len(ahead), len(behind), err
 }
 
 // The untracked files, in path order: a directory holding no tracked path shown once, `dir/`, where it holds any

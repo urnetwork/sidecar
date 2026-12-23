@@ -374,6 +374,84 @@ func (self *osStoreBackend) RemoveTemp() error {
 	return nil
 }
 
+// See SidecarStoreLogBackend.
+func (self *osStoreBackend) WriteUnsynced(storePath string, content []byte) error {
+	osPath, err := self.osPath(storePath)
+	if err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(self.tempDirectory, "write-")
+	if err != nil {
+		return storeFault(err)
+	}
+	_, err = file.Write(content)
+	if err := errors.Join(err, file.Close()); err != nil {
+		os.Remove(file.Name())
+		return storeFault(err)
+	}
+	// keeps a directory removal out from between the two
+	osStoreDirectoryNamespace.stateLock.RLock()
+	defer osStoreDirectoryNamespace.stateLock.RUnlock()
+	err = os.Rename(file.Name(), osPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		// the first file of its directory
+		if err = os.MkdirAll(filepath.Dir(osPath), osBackendDirectoryMode); err == nil {
+			err = os.Rename(file.Name(), osPath)
+		}
+	}
+	if err != nil {
+		os.Remove(file.Name())
+		return storeFault(err)
+	}
+	return nil
+}
+
+// See SidecarStoreLogBackend. Files first, then each directory once, up to the state's own.
+func (self *osStoreBackend) SyncFiles(storePaths []string) error {
+	directories := map[string]bool{}
+	for _, storePath := range storePaths {
+		osPath, err := self.osPath(storePath)
+		if err != nil {
+			return err
+		}
+		if err := syncOsFile(osPath); err != nil {
+			return err
+		}
+		for directory := filepath.Dir(osPath); !directories[directory]; directory = filepath.Dir(directory) {
+			directories[directory] = true
+			if directory == self.directory {
+				break
+			}
+		}
+	}
+	for directory := range directories {
+		if err := self.directorySync(directory); err != nil {
+			if _, statErr := os.Lstat(directory); errors.Is(statErr, fs.ErrNotExist) {
+				// nothing under it, and its parent is synced here too
+				continue
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// fsyncs the file at path, which a removed one needs none of. Windows flushes only through a handle that may write.
+func syncOsFile(path string) error {
+	file, err := os.OpenFile(path, os.O_RDWR, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return storeFault(err)
+	}
+	defer file.Close()
+	if err := file.Sync(); err != nil {
+		return storeFault(err)
+	}
+	return nil
+}
+
 // Publishes a durable path's directories before opening its appender. O_EXCL settles which opener
 // made the file.
 func (self *osStoreBackend) OpenAppend(storePath string) (SidecarStoreBackendAppendFile, bool, error) {

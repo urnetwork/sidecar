@@ -96,7 +96,7 @@ func urHarnessRunsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
-	return []*sidecar.DaemonMethod{
+	methods := []*sidecar.DaemonMethod{
 		{
 			Name: sidecar.HarnessDaemonMethodRuns,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -131,6 +131,7 @@ func urHarnessRunsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 	}
+	return append(methods, sidecar.HarnessSessionPageDaemonMethods(runs.harnessRunsUnderHarness)...)
 }
 
 // A byte count as a person reads it.

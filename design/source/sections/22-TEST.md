@@ -2478,7 +2478,7 @@ FS-77  §11,18 an ios32 and an Android surrogate cell and a page Worker, each ho
               an ERASE: the deleted message is in no search until all is fetched again
               (DESIGN-DETAILS.md section 7); the search stays within §18.4's budgets, all
               encrypted on disk and one 64 KiB frame decrypted at a time; the page Worker
-              keeps all within 128 MiB a network, two ur.io tabs relaying to the Web Lock's
+              keeps all within 128 MiB a person, their two ur.io tabs relaying to the Web Lock's
               holder, and the quick burner keeps its buckets in memory only; an erasure hint
               drops the erased document from every cached block before the next search; the
               page Worker's conditions come from the key-origin frame, so a
@@ -3638,10 +3638,12 @@ FS-141 §18    the migration bar, the sync status and the wizard (owner decision
               holder reachability and pending migration bytes equal the oracle's, and ur
               storage status prints the same; the storage screen names the holder, says "Your
               data lives on your devices, and in your phone's encrypted backup with Apple or
-              Google if backup is on." (owner decision 816's answer 16), offers the export and
-              says what Pro keeps, in DESIGN-UI.md's words; the CLI at M2, its network-store
-              cases and the sync status at M5, desktop, iOS, Android and the extension's
-              native companion at M8, and ur.io's page Worker from M13a, when it holds a store
+              Google if backup is on." (owner decision 816's answer 16), its second half only
+              on a phone whose backup holds the island (owner decision 1122), offers the
+              export and says what Pro keeps, in DESIGN-UI.md's words; the CLI at M2, its
+              network-store cases and the sync status at M5, desktop, iOS, Android and the
+              extension's native companion at M8, and ur.io's page Worker from M13a, when it
+              holds a store
 FS-142 §7,11  an indexer enclave as the store indexer (owner decision 816's answers 11 and 12; FI-10,31,   T2+T3  M8-out;
               DESIGN-COMPUTE.md's D-ENC-19 and EPC-10), against a fake provider adapter whose  32,33              others at
               volume outlives incarnations, from M8 on the customer's cloud, whose persistent                     their gates
@@ -3911,6 +3913,7 @@ Beyond the schedules:
 ### 22.9 Conformance and platform budgets
 
 - **git** (2.34, Ubuntu 22.04's, https://ubuntuupdates.org/package/core/jammy/main/base/git; 2.43, Ubuntu 24.04's and Claude Code cloud's; latest; Windows, Xcode; go-git, JGit, libgit2; OpenSSH): through the local tier, and `git-remote-ur` without a prior mount, oids equal a reference; stock non-fast-forward errors, sibling pushes from one base giving one; `git push --atomic` fails before any write; a two-ref push reports per-ref statuses; a daemon killed between the remote commit and update-ref reconciles from its journal; foreign new commits refused, signed imports accepted; a sha256 repository refused, naming it, before any evs write (owner decision 249).
+- **jj** (the current release and the two before it, 0.48.0, 0.47.1 and 0.46.0 on 2026-12-23; Linux, macOS, Windows; git 2.42 and newer beside it): through `git-remote-ur`, a clone, a commit, a push, an amend, a second push and a fetch, the second device's `git log` showing each commit and its change id; a push before `ur jj setup` refused with jj's two commands, and landing after it; an amended change on a shared ref refused for a non-admin; an unnamed change listed by the scan for unmerged work (DESIGN-COMPUTE §52.3, §52.5).
 - **git-lfs** (3.x as Ubuntu 22.04 and 24.04 ship it, and the latest; `lfs.standalonetransferagent`; `GIT_LFS_SKIP_SMUDGE`): FS-73's flows with stock clients, whose T3 test runs in server's evshost (owner decision 548), pointer files byte-exact and export's oids equal to git's, its tip check included over http, ssh and `git-remote-ur`, with no skip option set and with `--no-verify` and `GIT_LFS_SKIP_PUSH`.
 - **Restore** (darwin on APFS; linux on ext4, xfs and an NFS mount; windows on NTFS; a FAT volume on each; symlinks on each, Windows with and without the symlink privilege): FS-115's apply through each volume's no-replace rename, its hard-link fallback, and `unsupported` where it has neither, with Windows's in-use refusal.
 - **File clusters** (D-OPS-20's in-house MinIO build, every cluster, each build, upgrade and new cluster; D-OPS-4): stale conditions refused with a host or quorum lost (§11.3); §19.6's deadline and settle rules, by FS-114's late-drive cases: a request past its x-ur-deadline-ms, sent late by the clock rule's margin (sidecartest/blobsuite's `Settle.LateBy`, 200 ms by default; owner decision 545), refused where it takes its key's lock, no drive commit begun past it, and a PUT or DELETE whose drive commits are held after their checks past the 30 s drive timeout, its coordinator killed, taking effect before the next request on its key or never, the newer acknowledged state surviving release and a full heal, since a removal marker's collection deletes unconditionally (owner decision 148), as from v1 do the versionless purge's and the marker collection's kind-5 and slot DELETEs and a drop job's DELETEs; the lag from a cancel to a write's last drive answer, measured and reported, which no margin relies on; no heal resurrects a deleted object or spreads a version fewer than a read quorum of drives hold; read-after-write consistency, and a LIST answered whole or 503 (owner decision 226); a read answering 404 only on a read quorum's absence: a DriveMiss'd object with two hosts down reads 503, and while a host reconnects every host serves it or answers 503, never 404 (owner decision 511); checksums; ranged GET; Delete, and a DELETE naming its object's LastModified refused 412 for a newer one (owner decision 225); no lifecycle rule set on either bucket; one pool per cluster (FS-63); and the build's govulncheck rule over its shipped leg, which accepts no advisory (owner decision 727).

@@ -30,10 +30,13 @@ type ThreadReview struct {
 
 // Name is the visible group label. Repository values, titles, source text and paths are untrusted text.
 type ThreadReviewGroup struct {
-	Backlog string             `json:"backlog,omitempty"`
-	Kind    string             `json:"kind"`
-	Name    string             `json:"name"`
-	Rows    []*ThreadReviewRow `json:"rows"`
+	Backlog string `json:"backlog,omitempty"`
+	// the folder or repository of a repository group, and the program it was worked on in
+	Repository string             `json:"repository,omitempty"`
+	ProgramId  string             `json:"programId,omitempty"`
+	Kind       string             `json:"kind"`
+	Name       string             `json:"name"`
+	Rows       []*ThreadReviewRow `json:"rows"`
 }
 
 // The revision, not the displayed label, identifies the content a person reviewed. Live requests own their
@@ -43,11 +46,14 @@ type ThreadReviewRow struct {
 	SourceRunId   string `json:"sourceRunId,omitempty"`
 	SourceAgentId string `json:"sourceAgentId,omitempty"`
 	HarnessThreadView
-	Revision           string                  `json:"revision"`
-	Source             string                  `json:"source"`
-	AgeMillis          int64                   `json:"ageMillis"`
-	Amber              bool                    `json:"amber"`
-	ClosedMillis       int64                   `json:"closedMillis,omitempty"`
+	Revision     string           `json:"revision"`
+	Source       string           `json:"source"`
+	From         ThreadReviewFrom `json:"from"`
+	AgeMillis    int64            `json:"ageMillis"`
+	Amber        bool             `json:"amber"`
+	ClosedMillis int64            `json:"closedMillis,omitempty"`
+	// what closed it, one of threadEvidenceNames, beside Closed's words
+	Evidence           string                  `json:"evidence,omitempty"`
 	RestoreUntilMillis int64                   `json:"restoreUntilMillis,omitempty"`
 	Device             string                  `json:"device,omitempty"`
 	Question           *HarnessQuestionRequest `json:"question,omitempty"`
@@ -83,12 +89,51 @@ func threadReviewSource(source ThreadSource) string {
 	return ""
 }
 
+// Where an item comes from, in parts an app words and names (T35): a run and its agent, a session and its harness, or a
+// folder.
+type ThreadReviewFrom struct {
+	Kind    string `json:"kind,omitempty"`
+	RunId   string `json:"runId,omitempty"`
+	AgentId string `json:"agentId,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Session string `json:"session,omitempty"`
+	Folder  string `json:"folder,omitempty"`
+}
+
+// What closed an item, by name: an app words it.
+var threadEvidenceNames = map[ThreadEvidence]string{
+	ThreadEvidenceAnswer: "answered", ThreadEvidenceWithdrawn: "withdrawn", ThreadEvidenceNextMessage: "next_message",
+	ThreadEvidenceReachable: "merged", ThreadEvidenceMergedPullRequest: "pull_request_merged", ThreadEvidencePatchIds: "merged",
+	ThreadEvidenceDiffPatchId: "merged", ThreadEvidencePushed: "pushed", ThreadEvidenceSettled: "settled", ThreadEvidenceDropped: "dropped",
+	ThreadEvidenceFinished: "finished", ThreadEvidenceCleared: "cleared",
+}
+
+// See ThreadReviewFrom.
+func threadReviewFrom(source ThreadSource) ThreadReviewFrom {
+	switch source.Kind {
+	case ThreadSourceRun:
+		from := ThreadReviewFrom{Kind: "run"}
+		if source.RunId != nil {
+			from.RunId = source.RunId.String()
+		}
+		if source.AgentId != nil {
+			from.AgentId = source.AgentId.String()
+		}
+		return from
+	case ThreadSourceSession:
+		return ThreadReviewFrom{Kind: "session", Harness: source.Harness, Session: source.Session}
+	case ThreadSourceFolder:
+		return ThreadReviewFrom{Kind: "folder", Folder: source.Folder}
+	}
+	return ThreadReviewFrom{}
+}
+
 // The read-only projection of one version. Expired history remains in the record, outside the review.
 func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *ThreadReviewRow {
 	t := v.Thread
 	row := &ThreadReviewRow{
 		HarnessThreadView: *harnessThreadViewRuns(v, threadReviewId), Revision: threadReviewId(v.EntryId),
-		Source: threadReviewSource(t.Source), AgeMillis: t.Age(now).Milliseconds(), Amber: t.Amber(now, settings),
+		Source: threadReviewSource(t.Source), From: threadReviewFrom(t.Source), AgeMillis: t.Age(now).Milliseconds(), Amber: t.Amber(now, settings),
 	}
 	if t.Kind == ThreadKindWork && t.Found && !t.Unverified && !v.Forked && !v.Flagged && !v.Pending && t.State.Counted() &&
 		t.Source.Kind == ThreadSourceRun && t.Source.RunId != nil && *t.Source.RunId != (Id{}) && t.Source.AgentId != nil && *t.Source.AgentId != (Id{}) {
@@ -103,6 +148,7 @@ func threadReviewOf(v *ThreadVersion, now time.Time, settings *ThreadSettings) *
 			return nil
 		}
 		row.ClosedMillis = t.Close.AtMillis
+		row.Evidence = threadEvidenceNames[t.Close.Evidence]
 		closed := time.UnixMilli(row.ClosedMillis)
 		if now.Before(closed) {
 			return nil
@@ -155,6 +201,7 @@ func threadReviewForPrograms(records []*ThreadVersion, questions []*HarnessQuest
 			HarnessThreadView: HarnessThreadView{Id: id, Kind: "question", What: "waiting", Title: request.Questions[0].Question,
 				State: "open", WaitsOn: "person", OpenedMs: request.AskedAt.UnixMilli(), ActivityMs: request.AskedAt.UnixMilli(), Untrusted: request.Tainted},
 			Revision: id, Source: "Run " + threadReviewId(request.RunId), Question: request,
+			From:      ThreadReviewFrom{Kind: "run", RunId: request.RunId.String(), AgentId: request.AgentId.String()},
 			AgeMillis: age.Milliseconds(), Amber: age > settings.AmberAfter,
 		})
 		review.Questions++
@@ -209,15 +256,15 @@ func threadReviewForPrograms(records []*ThreadVersion, questions []*HarnessQuest
 			waiting.Rows = append(waiting.Rows, row)
 			continue
 		}
-		label := name
+		label, folder, programId := name, name, ""
 		if t.Source.RunId != nil && t.Kind == ThreadKindWork && t.Source.Kind == ThreadSourceRun {
 			if id := programs[*t.Source.RunId]; id != (Id{}) {
-				label = "Program " + threadReviewId(id) + " · " + name
+				label, programId = "Program "+threadReviewId(id)+" · "+name, id.String()
 				name = "\x00" + threadReviewId(id) + "\x00" + name
 			}
 		}
 		if folders[name] == nil {
-			folders[name] = &ThreadReviewGroup{Kind: "repository", Name: label}
+			folders[name] = &ThreadReviewGroup{Kind: "repository", Name: label, Repository: folder, ProgramId: programId}
 		}
 		folders[name].Rows = append(folders[name].Rows, row)
 	}

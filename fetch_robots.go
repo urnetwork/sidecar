@@ -5,11 +5,12 @@
 // page when a person's agent asks, as a browser does, not as a crawler; a site refuses it by name.
 //
 //	read      once per site a RobotsKeepTimeout, a site being a scheme, host and port, through the fetch's own session
-//	          and checks (FetchClient's readRobots); one read of a site at a time, a second fetch of it waiting for the
-//	          first's and reading again only where that one kept nothing
+//	          and checks (FetchClient's readRobots) and within FetchTimeout; one read of a site at a time, every fetch
+//	          of it that comes meanwhile waiting for that one's answer (WorkJoin, DESIGN-THIRD-PASS §53.4)
 //	answer    2xx: its first RobotsMaxByteCount bytes parsed by RFC 9309's rules and kept; 4xx: no rules, kept; 5xx, a
-//	          redirect past the count, or a read that fails, through the egress's checks among them: this fetch is
-//	          refused robots_unavailable and nothing is kept, so the next fetch asks again (fail closed)
+//	          redirect past the count, or a read that fails, through the egress's checks among them: this fetch, and
+//	          each one waiting with it, is refused robots_unavailable and nothing is kept, so the next fetch asks again
+//	          (fail closed)
 //	parse     groups as RFC 9309 2.1 draws them, one or more user-agent lines then their rules, a group's product
 //	          token the leading letters, hyphens and underscores of its value, case folded; every group naming
 //	          ur-fetch is combined into one, and every other group is ignored, *'s among them; a rule with an empty
@@ -29,6 +30,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -43,14 +45,14 @@ type FetchRobotsRead func(ctx context.Context, robotsUrl *url.URL) (status int, 
 type FetchRobots struct {
 	settings *FetchSettings
 	clock    Clock
+	// the reads in flight, by site
+	siteReads *WorkJoin[string, *FetchRobotsRules]
 
 	stateLock sync.Mutex
 	// what each site's robots.txt said, by its key
 	siteKeeps map[string]*fetchRobotsKeep
 	// the bytes every kept site's patterns hold
 	keptByteCount int64
-	// a read in flight per site, closed when it ends
-	siteReads map[string]chan struct{}
 	// reads made, by site: a test's count
 	readCount int
 }
@@ -73,77 +75,87 @@ func NewFetchRobots(settings *FetchSettings, clock Clock) *FetchRobots {
 		settings:  settings,
 		clock:     clock,
 		siteKeeps: map[string]*fetchRobotsKeep{},
-		siteReads: map[string]chan struct{}{},
+		siteReads: NewWorkJoin[string, *FetchRobotsRules](),
 	}
 }
 
 // Nil where target's site lets ur-fetch take its path, reading the site's robots.txt by read where none is kept;
-// robots_disallowed where a group naming ur-fetch disallows it, robots_unavailable where it could not be read.
-func (self *FetchRobots) Check(ctx context.Context, target *url.URL, read FetchRobotsRead) error {
+// robots_disallowed where a group naming ur-fetch disallows it, robots_unavailable where it could not be read. done, nil
+// for none, is called once read is no longer used, which may be after Check returns: a read others wait for goes on
+// when its own caller has given up.
+func (self *FetchRobots) Check(ctx context.Context, target *url.URL, read FetchRobotsRead, done func()) error {
+	if done == nil {
+		done = func() {}
+	}
 	key := fetchRobotsSiteKey(target)
 	path := fetchRobotsPath(target)
-	for {
-		rules, wait := self.lookup(key)
-		if rules != nil {
-			return fetchRobotsVerdict(rules, path)
-		}
-		if wait == nil {
-			// this fetch reads the site's robots.txt
-			break
-		}
-		select {
-		case <-wait:
-		case <-ctx.Done():
-			return fetchRefusal(FetchCodeRobotsUnavailable, ctx.Err(), "robots.txt was still being read")
-		}
+	if rules := self.kept(key); rules != nil {
+		done()
+		return fetchRobotsVerdict(rules, path)
 	}
-	defer self.endRead(key)
-	robotsUrl := &url.URL{Scheme: target.Scheme, Host: target.Host, Path: "/robots.txt"}
-	status, body, err := read(ctx, robotsUrl)
+	rules, first, err := self.siteReads.Do(ctx, key, func(ctx context.Context) (*FetchRobotsRules, error) {
+		defer done()
+		if rules := self.kept(key); rules != nil {
+			// a read ended since this fetch looked
+			return rules, nil
+		}
+		return self.read(ctx, key, &url.URL{Scheme: target.Scheme, Host: target.Host, Path: "/robots.txt"}, read)
+	})
+	if !first {
+		done()
+	}
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return fetchRefusal(FetchCodeRobotsUnavailable, ctx.Err(), "robots.txt was still being read")
+	case err != nil:
+		// a refusal of its own for each fetch, since a fetch marks its own (fetchSentRefusal)
+		return fetchRefusal(FetchCodeRobotsUnavailable, err, "robots.txt could not be read")
+	}
+	return fetchRobotsVerdict(rules, path)
+}
+
+// Reads key's robots.txt at robotsUrl within FetchTimeout, and keeps what it says; an error keeps nothing.
+func (self *FetchRobots) read(ctx context.Context, key string, robotsUrl *url.URL, read FetchRobotsRead) (*FetchRobotsRules, error) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.readCount += 1
+	}()
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := self.clock.AfterFunc(self.settings.FetchTimeout, cancel)
+	defer stop()
+	status, body, err := read(readCtx, robotsUrl)
 	var rules *FetchRobotsRules
 	switch {
 	case err != nil:
-		return fetchRefusal(FetchCodeRobotsUnavailable, err, "robots.txt could not be read")
+		return nil, err
 	case 200 <= status && status < 300:
 		rules = ParseFetchRobotsRules(body, self.settings)
 	case 400 <= status && status < 500:
 		// no robots.txt: no rules
 		rules = &FetchRobotsRules{}
 	default:
-		return fetchRefusal(FetchCodeRobotsUnavailable, nil, "robots.txt answered %d", status)
+		return nil, fmt.Errorf("it answered %d", status)
 	}
 	self.keep(key, rules)
-	return fetchRobotsVerdict(rules, path)
+	return rules, nil
 }
 
-// The rules kept for key while fresh; else, where another fetch reads key's robots.txt, a channel closed when it ends;
-// else neither, and the caller now reads it, ending with endRead.
-func (self *FetchRobots) lookup(key string) (*FetchRobotsRules, chan struct{}) {
+// The rules kept for key while fresh, else nil.
+func (self *FetchRobots) kept(key string) *FetchRobotsRules {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if keep := self.siteKeeps[key]; keep != nil {
-		if now.Sub(keep.readAt) < self.settings.RobotsKeepTimeout {
-			return keep.rules, nil
-		}
+	keep := self.siteKeeps[key]
+	if keep == nil {
+		return nil
+	}
+	if self.settings.RobotsKeepTimeout <= now.Sub(keep.readAt) {
 		self.removeWithLock(key)
+		return nil
 	}
-	if wait := self.siteReads[key]; wait != nil {
-		return nil, wait
-	}
-	self.siteReads[key] = make(chan struct{})
-	self.readCount += 1
-	return nil, nil
-}
-
-// Ends the caller's read of key, waking whoever waits on it.
-func (self *FetchRobots) endRead(key string) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if wait := self.siteReads[key]; wait != nil {
-		close(wait)
-		delete(self.siteReads, key)
-	}
+	return keep.rules
 }
 
 // Keeps key's rules from now, the sites read longest ago going while past either bound.

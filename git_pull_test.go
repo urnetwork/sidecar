@@ -30,7 +30,7 @@ func gitWorldPorcelain(t *testing.T, device *evsgit.Device) *gitPorcelain {
 		t: t, dir: dir, fileSystem: fileSystem, settings: settings,
 		committer: &sidecar.GitCommitter{ClientId: device.ClientId, Name: device.Label},
 		connect: func(ctx context.Context, remote *sidecar.GitRemoteUrl) (*sidecar.GitEvsArgs, error) {
-			return &sidecar.GitEvsArgs{Evs: device.Client, Taint: func(ctx context.Context) error { return nil }}, nil
+			return &sidecar.GitEvsArgs{Evs: device.Client, Directory: dir, Taint: func(ctx context.Context) error { return nil }}, nil
 		},
 	}
 }

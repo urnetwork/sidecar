@@ -1,8 +1,10 @@
 //go:build !ios_extension
 
-// A confirmed loss retains one network outside the live tree. A process that stops after the move
-// still reads its old network record as lost. Once sidecar.json drops that record, the retained
-// tree waits for a new enrollment. The enrollment's own commit authorizes removal.
+// A confirmed loss retains one network outside the live tree, for the person whose it is alone: the
+// receipt names them before anything moves, and only they enroll the new device. A process that stops
+// before the old record is dropped still reads the loss, and the same person's next confirmation goes
+// on from the receipt. Once sidecar.json drops that record, the retained tree waits for a new
+// enrollment. The enrollment's own commit authorizes removal.
 
 package sidecar
 
@@ -52,20 +54,22 @@ func (self *SidecarInstance) resetStartOverCandidate(networkId Id) error {
 	return self.removeTreeWithLock(networkDirectoryPath(networkId) + "/")
 }
 
-// Rechecks the one-network loss and caller's last checks before replacing the record with the
-// receipt. A lost instance unlock key cannot confirm that an individual network's keychain is lost.
-func (self *SidecarInstance) confirmNewNetworkDevice(networkId Id, check func() error) (Id, error) {
+// Rechecks the one-network loss, whose sidecar it is and the caller's last checks before replacing the
+// record with the receipt. A lost instance unlock key cannot confirm that an individual network's
+// keychain is lost.
+func (self *SidecarInstance) confirmNewNetworkDevice(networkId Id, signIn SidecarSignIn, check func() error) (Id, error) {
 	var oldSidecarId Id
 	err := self.withNetworkRecordChange(networkId, func() error {
 		var err error
-		oldSidecarId, err = self.confirmNewNetworkDeviceWithLock(networkId, check)
+		oldSidecarId, err = self.confirmNewNetworkDeviceWithLock(networkId, signIn, check)
 		return err
 	})
 	return oldSidecarId, err
 }
 
-// Verifies the recorded loss and durably moves its files before dropping the record.
-func (self *SidecarInstance) confirmNewNetworkDeviceWithLock(networkId Id, check func() error) (Id, error) {
+// Verifies the recorded loss, writes the receipt with its person, durably moves the files and only then
+// drops the record.
+func (self *SidecarInstance) confirmNewNetworkDeviceWithLock(networkId Id, signIn SidecarSignIn, check func() error) (Id, error) {
 	if err := check(); err != nil {
 		return Id{}, err
 	}
@@ -97,13 +101,29 @@ func (self *SidecarInstance) confirmNewNetworkDeviceWithLock(networkId Id, check
 	if !ok {
 		return Id{}, ErrSidecarStartOverStore
 	}
-	if _, ok := self.retainedStartOverNetwork(networkId); ok {
+	owner, ok := self.recordedOwner(networkId)
+	if !ok || !owner.isPersonOf(signIn) {
+		return Id{}, ErrSidecarOtherMember
+	}
+	retained, ok := self.retainedStartOverNetwork(networkId)
+	if ok && retained.ReplacementCommitted {
 		return Id{}, ErrSidecarStartOverPending
 	}
-	retained := sidecarRetainedNetwork{
-		NetworkId:        networkId,
-		OldSidecarId:     document.NetworkRecords[index].SidecarId,
-		RetainedAtMillis: self.now().UnixMilli(),
+	if !ok {
+		retained = sidecarRetainedNetwork{
+			NetworkId:        networkId,
+			OldSidecarId:     document.NetworkRecords[index].SidecarId,
+			RetainedAtMillis: self.now().UnixMilli(),
+			MemberId:         signIn.MemberId,
+		}
+		confirmed := document.clone()
+		// a record that named nobody names the person its own client just proved
+		confirmed.NetworkRecords[index].MemberId = signIn.MemberId
+		confirmed.RetainedNetworks = append(confirmed.RetainedNetworks, retained)
+		if err := self.writeStartOverDocumentWithLock(confirmed, check); err != nil {
+			return Id{}, err
+		}
+		document = confirmed
 	}
 	if err := check(); err != nil {
 		return Id{}, err
@@ -114,7 +134,6 @@ func (self *SidecarInstance) confirmNewNetworkDeviceWithLock(networkId Id, check
 	self.forgetWrap(keychainWrapPath(networkId))
 	next := document.clone()
 	next.NetworkRecords = slices.Delete(next.NetworkRecords, index, index+1)
-	next.RetainedNetworks = append(next.RetainedNetworks, retained)
 	if err := self.writeStartOverDocumentWithLock(next, check); err != nil {
 		return Id{}, err
 	}
@@ -150,7 +169,7 @@ func (self *SidecarInstance) writeStartOverDocumentWithLock(document *sidecarSta
 	}
 	if err := self.backend.SyncDirectory(stateJsonPath); err != nil {
 		self.setDocument(nil)
-		self.lockWithLock()
+		self.lockWithLock(false)
 		return self.settle(SidecarInstanceFailed, fmt.Errorf("%w: %w", ErrSidecarStartOverCommitPending, err))
 	}
 	self.setDocument(document)

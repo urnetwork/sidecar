@@ -393,9 +393,12 @@ func (self *ServiceComponent) dispatch(ctx context.Context, effect *serviceWrite
 	if err != nil {
 		return nil, serviceNotDone(err)
 	}
-	if err := self.admit(effect.env, judgment.call, true); err != nil {
+	device, err := self.admit(ctx, effect.env, judgment.call)
+	if err != nil {
 		return nil, serviceNotDone(err)
 	}
+	defer device.end()
+	ctx = device.context(ctx)
 	if err := self.entries.Begin(effectKey); err != nil {
 		return nil, serviceNotDone(serviceRefusal(ServiceCodeRefused, err, "this device cannot keep the approved call's record"))
 	}

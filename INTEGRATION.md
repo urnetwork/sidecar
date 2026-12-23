@@ -208,6 +208,7 @@ This document refers to it rather than repeating it.
   loops (CO-114, CO-117), which gate the second pass instead (section 10.7). HIMP-12 gates version 0 at M14.
   TIER-1 to TIER-30 and CACHE-1 to CACHE-8, CACHE-10 to CACHE-12 and CACHE-17 to CACHE-25 also gate version 0.
   IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass.
+  JJ-1 to JJ-12, MANY-1 to MANY-12, MANY-14 and LONG-1 to LONG-4 gate the third pass.
 - **Integration handoff (2026-12-05).** The last coverage audit verified exact-selector passes for 105 of the
   previous 124 planned cases and stock runner qualification for 78 of 176 variants. The current plan adds 12
   cases and revises some existing expectations. Audit the current plan against the merged source and rerun the
@@ -1056,6 +1057,11 @@ Entry 28 adds SCOPE-1 to SCOPE-15. These synthetic cases gate the second pass al
 Entry 29 adds ATTACH-1 to ATTACH-17. These synthetic cases gate the second pass alone.
 
 Entry 30 adds NOTICE-1 to NOTICE-14. These synthetic cases gate the second pass alone.
+
+The third pass (DESIGN-THIRD-PASS.md, folded on 2026-12-23) adds JJ-1 to JJ-12, MANY-1 to MANY-12, MANY-14 and
+LONG-1 to LONG-4. Unlike the rest of this section they are the module's own Go tests, run by the shards and not by the
+`stack` runner, so 10.7's leg-runs and hours do not count them. Each entry names the functions that hold it. MANY-13
+(200 agents for 10 minutes) has no test, so it has no entry here.
 
 ### 10.1 What a test is, and is not
 
@@ -2060,13 +2066,42 @@ parentheses.
 | [NOTICE-5](#notice-5) | Evidence and setup metrics identify no host | P0 | second pass, on M14 | stack (local metrics registry and scripted relay) |
 | [NOTICE-6](#notice-6) | The last daily row and the last operation govern cleanup | P0 | second pass, on M12a | stack (transactional ledger fixture and test clock) |
 | [NOTICE-7](#notice-7) | Removal, personal deletion and Team deletion have different effects | P0 | second pass, on M6 | stack (local Team and identity fixtures) |
-| [NOTICE-8](#notice-8) | The Android shell and forwarding have separate controls | P0 | second pass, on M6 | stack (scripted Android navigation and fake SDK) |
+| [NOTICE-8](#notice-8) | The Android shell and forwarding have separate controls | P0 | second pass, on M6 | stack (scripted navigation on each platform and fake SDK) |
 | [NOTICE-9](#notice-9) | An Android fill ends with the operating system request | P0 | second pass, on M9 | stack (test fill service and local vault) |
 | [NOTICE-10](#notice-10) | The support acknowledgment follows the whole signed version | P0 | second pass, on M13a | stack (two policy fixtures and a local composer) |
 | [NOTICE-11](#notice-11) | Mail links ask first and Trash remains reachable | P1 | second pass, on M9 | stack (scripted message viewer and local clock) |
 | [NOTICE-12](#notice-12) | The approval screen says when Send takes effect | P0 | second pass, on M9 | stack (scripted Outbox and two devices) |
 | [NOTICE-13](#notice-13) | Withheld mail cannot be found by searching for the secret | P0 | second pass, on M13a | stack (synthetic local and served search) |
 | [NOTICE-14](#notice-14) | Search waits once and preserves a cursor across unchanged sync | P1 | second pass, on M10 | stack (controlled search views and clock) |
+| [JJ-1](#jj-1) | Five agents, one history | P0 | third pass, on M13a | package tests |
+| [JJ-2](#jj-2) | A shared store hides no taint | P0 | third pass, on M13a | package tests |
+| [JJ-3](#jj-3) | A prune never breaks a borrower | P0 | third pass, on M13a | package tests |
+| [JJ-4](#jj-4) | An executed drop leaves the git store alone | P0 | third pass, on M13a | package tests |
+| [JJ-5](#jj-5) | Stock jj's round trip | P0 | third pass, on M13a | T2 (real jj, each supported release the host holds) |
+| [JJ-6](#jj-6) | The committer rule, in jj | P1 | third pass, on M13a | T2 (real jj) |
+| [JJ-7](#jj-7) | Shared refs stay protected | P1 | third pass, on M13a | T2 (real jj) |
+| [JJ-8](#jj-8) | No jj work is missed | P0 | third pass, on M13a | T2 (real jj) and package tests |
+| [JJ-9](#jj-9) | git keeps a jj user's change | P1 | third pass, on M13a | package tests |
+| [JJ-10](#jj-10) | Packs without a system git | P1 | third pass, on M13a | package tests |
+| [JJ-11](#jj-11) | Every `ur git` path shares | P0 | third pass, on M13a | package tests |
+| [JJ-12](#jj-12) | An old worktree gets the savings | P1 | third pass, on M13a | package tests |
+| [MANY-1](#many-1) | Writers share a sync | P0 | third pass, on M11 | package tests |
+| [MANY-2](#many-2) | A power cut at every step of the log | P0 | third pass, on M11 | package tests |
+| [MANY-3](#many-3) | One slow disk write | P0 | third pass, on M11 | package tests |
+| [MANY-4](#many-4) | One read, each run's trust its own | P0 | third pass, on M11 | package tests |
+| [MANY-5](#many-5) | Your own push is seen | P0 | third pass, on M11 | package tests |
+| [MANY-6](#many-6) | Ten reads, one download | P1 | third pass, on M11 | package tests |
+| [MANY-7](#many-7) | A burst past the limit waits | P1 | third pass, on M13a | package tests |
+| [MANY-8](#many-8) | One token refresh | P0 | third pass, on M13b | package tests |
+| [MANY-9](#many-9) | Writes don't count the workspace | P1 | third pass, on M11 | package tests |
+| [MANY-10](#many-10) | `status` on a long history | P1 | third pass, on M13a | package tests |
+| [MANY-11](#many-11) | An unchanged checkout reads no files | P1 | third pass, on M13a | package tests |
+| [MANY-12](#many-12) | Closed runs are freed | P1 | third pass, on M11 | package tests |
+| [MANY-14](#many-14) | A tainted run's limits don't grow | P0 | third pass, on M13b | package tests |
+| [LONG-1](#long-1) | A slow view loses no text | P0 | third pass, on M11 | package tests |
+| [LONG-2](#long-2) | Text costs its own size | P1 | third pass, on M11 | package tests |
+| [LONG-3](#long-3) | Older text comes a page at a time | P0 | third pass, on M11 | package tests |
+| [LONG-4](#long-4) | Erased text leaves every copy | P0 | third pass, on M11 | package tests |
 
 ### 10.5 The map: every use case, and its tests
 
@@ -2296,6 +2331,12 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | CO-143 | Cathedral rooms as offered and command access disclosed before enabling a login | [DEC-9](#dec-9) |
 | CO-144 | First-release choices for compute, mail and support | [SCOPE-1](#scope-1), [SCOPE-2](#scope-2), [SCOPE-3](#scope-3), [SCOPE-4](#scope-4), [SCOPE-5](#scope-5), [SCOPE-6](#scope-6), [SCOPE-7](#scope-7), [SCOPE-8](#scope-8), [SCOPE-9](#scope-9), [SCOPE-10](#scope-10), [SCOPE-11](#scope-11), [SCOPE-12](#scope-12), [SCOPE-13](#scope-13), [SCOPE-14](#scope-14), [SCOPE-15](#scope-15) |
 | CO-145 | Launch disclosures, team accounts and Android mail | [NOTICE-1](#notice-1), [NOTICE-2](#notice-2), [NOTICE-3](#notice-3), [NOTICE-4](#notice-4), [NOTICE-5](#notice-5), [NOTICE-6](#notice-6), [NOTICE-7](#notice-7), [NOTICE-8](#notice-8), [NOTICE-9](#notice-9), [NOTICE-10](#notice-10), [NOTICE-11](#notice-11), [NOTICE-12](#notice-12), [NOTICE-13](#notice-13), [NOTICE-14](#notice-14) |
+| CO-180 | jj evaluated, and stock jj supported beside git | [JJ-5](#jj-5), [JJ-6](#jj-6), [JJ-7](#jj-7), [JJ-8](#jj-8) |
+| CO-181 | `ur git` keeps a repo's history once on a device, for every worktree | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12) |
+| CO-182 | The bundled tools do shared work once, and wait at a limit | [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12) |
+| CO-183 | 200 agents on one desktop, and one run may use them all | [MANY-14](#many-14) |
+| CO-187 | Long threads in real time, their older text read from the session in EVS | [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
+| CO-188 | The recommended answers stand until the owner says otherwise | [JJ-5](#jj-5), [JJ-6](#jj-6), [MANY-7](#many-7) |
 
 **DESIGN-UI, the owner's statements.**
 
@@ -2386,6 +2427,23 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-83 | Remove the negative score label | [TIER-20](#tier-20) |
 | UI-84 | Explain what compute credits buy | [TIER-18](#tier-18) |
 | UI-85 | Local and private model use cases | [TIER-20](#tier-20) |
+| UI-86 | One rule in every app for when the five tabs appear, and they stay while the server can't be reached | [NOTICE-8](#notice-8) |
+| UI-87 | Network, Earnings, Settings and Developer in the Account list, the same 11 rows on phones and desktops | [NOTICE-8](#notice-8) |
+| UI-88 | A guest account signs in first, and its purchase then goes on | [PAY-1](#pay-1) |
+| UI-89 | Windows, Linux and Mac use the desktop's own tighter list sizing | [NOTICE-8](#notice-8) |
+| UI-90 | Burner: an unlock for passwords, codes and notes alone, a new password shown, an inbox deleted, a lost key replaced on its own | [MAIL-2](#mail-2), [MAIL-3](#mail-3), [SITE-4](#site-4), [MAILDNS-9](#maildns-9) |
+| UI-104 | Every app has the same sidecar screens, Android first | [SITE-3](#site-3), [START-1](#start-1) |
+| UI-105 | One view controller in Go for each screen, opened from the Sidecar, on ur.io in the page Worker | [SITE-3](#site-3) |
+| UI-106 | A long session shows in real time, its older text read back from EVS | [REC-1](#rec-1), [BOT-4](#bot-4), [BOT-5](#bot-5) |
+| UI-107 | A phone's sidecar is paused for five minutes when the person leaves the app | [LIFE-7](#life-7) |
+| UI-108 | The desktop apps finish an approved send, compare cloud regions, set up another device's mail store, and show passwords with an unlock each time | [NOTICE-12](#notice-12), [HOME-9](#home-9), [SITE-4](#site-4) |
+| UI-109 | No Refuse yet, Bridge listening at once, the store's own price for a Team seat, and no word of a backup a phone doesn't have | [TEAM-3](#team-3), [NET-6](#net-6), [PAY-6](#pay-6), [HOME-11](#home-11) |
+| UI-110 | A phone says that it can't move its storage yet | [HOME-4](#home-4) |
+| UI-111 | Settings in four titled groups, and one page for both disclosure lists | [SITE-3](#site-3) |
+| UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
+| UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
+| UI-114 | Support: one status line an item, Rate URnetwork as a link, a short conversation by the message field | [HELP-1](#help-1) |
+| UI-115 | The recommended answer to every open question, marked "taken" in DESIGN-UI.md (D-UI-15 to D-UI-57) | [SITE-3](#site-3), [NOTICE-8](#notice-8) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
@@ -3142,6 +3200,9 @@ itself (10.1).
 | Android shell, forwarding and fill | [NOTICE-8](#notice-8), [NOTICE-9](#notice-9) |
 | Support acknowledgment and mail actions | [NOTICE-10](#notice-10), [NOTICE-11](#notice-11), [NOTICE-12](#notice-12) |
 | Sign-in mail and search cursors | [NOTICE-13](#notice-13), [NOTICE-14](#notice-14) |
+| Git history and jj on a device | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-5](#jj-5), [JJ-8](#jj-8), [JJ-11](#jj-11) |
+| Many agents at once | [MANY-3](#many-3), [MANY-4](#many-4), [MANY-7](#many-7), [MANY-10](#many-10), [MANY-14](#many-14) |
+| Long threads | [LONG-1](#long-1), [LONG-3](#long-3), [LONG-4](#long-4) |
 
 ### 10.7 Order, cadence and gates
 
@@ -3166,6 +3227,7 @@ features a test needs, P0 before P1 before P2:
 | 6 | M14 to M16: enclaves, GPU enclaves and scale | **P0** [ENC-1](#enc-1), [SAFE-4](#safe-4), [TIER-9](#tier-9), [TIER-10](#tier-10), [TIER-11](#tier-11), [TIER-12](#tier-12); **P1** [BOT-5](#bot-5), [ENC-2](#enc-2), [ENC-3](#enc-3), [ENC-4](#enc-4), [ENC-7](#enc-7), [HIMP-12](#himp-12); **P2** [BOT-12](#bot-12) |
 | 7 | Days in the life, once their parts pass; then the live legs | [DAY-1](#day-1), [DAY-2](#day-2), [DAY-3](#day-3), [DAY-4](#day-4) |
 | 8 | The second pass, after version 0 (DESIGN-COMPUTE §4.3.1, §6.6.1, §31.14.1, §34 to §47, §49 and §50, and DESIGN §15.9.1 and §15.9.2), each on the part it names: entry 1's PAR first, then entry 3's DUE, then entry 4's THR, then entry 6's SCRUB and HUMAN, then entry 8's INST, then entry 9's FILE and OPEN, then entry 11's MAILDNS, then entry 12's PICK, then entry 13's TMPL, then entry 14's HSTR, then entry 15's IMP, then entry 16's OVR, then entry 17's UPD-12, then entry 18's GPLAN, then entry 19's BW, then entry 20's FL, then entry 21's TEE, then entry 22's HIMP, then entry 24's IREV, then entry 25's CACHE, then entry 26's DEC, then entry 27's MERGE, then entry 28's SCOPE, then entry 29's ATTACH, then entry 30's NOTICE | PAR: **P0** [PAR-1](#par-1), [PAR-3](#par-3), [PAR-12](#par-12); **P1** [PAR-2](#par-2), [PAR-4](#par-4), [PAR-5](#par-5), [PAR-6](#par-6), [PAR-7](#par-7), [PAR-8](#par-8), [PAR-9](#par-9), [PAR-11](#par-11), [PAR-13](#par-13), [PAR-14](#par-14), [PAR-15](#par-15), [PAR-16](#par-16), [PAR-17](#par-17); **P2** [PAR-10](#par-10). Then DUE: **P0** [DUE-3](#due-3), [DUE-4](#due-4), [DUE-9](#due-9), [DUE-15](#due-15), [DUE-18](#due-18), [DUE-22](#due-22), [DUE-27](#due-27); **P1** [DUE-1](#due-1), [DUE-2](#due-2), [DUE-5](#due-5), [DUE-6](#due-6), [DUE-7](#due-7), [DUE-8](#due-8), [DUE-10](#due-10), [DUE-11](#due-11), [DUE-12](#due-12), [DUE-14](#due-14), [DUE-16](#due-16), [DUE-17](#due-17), [DUE-19](#due-19), [DUE-20](#due-20), [DUE-21](#due-21), [DUE-23](#due-23), [DUE-24](#due-24), [DUE-25](#due-25), [DUE-26](#due-26), [DUE-28](#due-28), [DUE-29](#due-29); **P2** [DUE-13](#due-13), [DUE-30](#due-30). Then THR: **P0** [THR-1](#thr-1), [THR-4](#thr-4), [THR-7](#thr-7), [THR-8](#thr-8), [THR-10](#thr-10), [THR-12](#thr-12), [THR-13](#thr-13), [THR-16](#thr-16); **P1** [THR-2](#thr-2), [THR-3](#thr-3), [THR-5](#thr-5), [THR-6](#thr-6), [THR-9](#thr-9), [THR-11](#thr-11), [THR-14](#thr-14), [THR-15](#thr-15), [THR-17](#thr-17). Then SCRUB: **P0** [SCRUB-2](#scrub-2), [SCRUB-3](#scrub-3), [SCRUB-4](#scrub-4), [SCRUB-6](#scrub-6), [SCRUB-7](#scrub-7), [SCRUB-9](#scrub-9), [SCRUB-18](#scrub-18); **P1** [SCRUB-1](#scrub-1), [SCRUB-5](#scrub-5), [SCRUB-8](#scrub-8), [SCRUB-10](#scrub-10), [SCRUB-11](#scrub-11), [SCRUB-12](#scrub-12), [SCRUB-13](#scrub-13), [SCRUB-14](#scrub-14), [SCRUB-15](#scrub-15), [SCRUB-16](#scrub-16), [SCRUB-17](#scrub-17). Then HUMAN: **P0** [HUMAN-1](#human-1), [HUMAN-5](#human-5), [HUMAN-8](#human-8), [HUMAN-10](#human-10); **P1** [HUMAN-2](#human-2), [HUMAN-3](#human-3), [HUMAN-4](#human-4), [HUMAN-6](#human-6), [HUMAN-7](#human-7), [HUMAN-9](#human-9). Then INST: **P0** [INST-1](#inst-1), [INST-3](#inst-3), [INST-5](#inst-5), [INST-8](#inst-8), [INST-11](#inst-11), [INST-13](#inst-13), [INST-14](#inst-14), [INST-17](#inst-17), [INST-22](#inst-22), [INST-26](#inst-26); **P1** [INST-2](#inst-2), [INST-4](#inst-4), [INST-6](#inst-6), [INST-7](#inst-7), [INST-9](#inst-9), [INST-10](#inst-10), [INST-12](#inst-12), [INST-15](#inst-15), [INST-16](#inst-16), [INST-18](#inst-18), [INST-19](#inst-19), [INST-21](#inst-21), [INST-23](#inst-23), [INST-24](#inst-24), [INST-25](#inst-25), [INST-27](#inst-27); **P2** [INST-20](#inst-20). Then FILE: **P0** [FILE-1](#file-1), [FILE-3](#file-3), [FILE-4](#file-4), [FILE-6](#file-6), [FILE-11](#file-11); **P1** [FILE-2](#file-2), [FILE-5](#file-5), [FILE-7](#file-7), [FILE-8](#file-8), [FILE-9](#file-9), [FILE-10](#file-10). Then OPEN: **P0** [OPEN-1](#open-1), [OPEN-3](#open-3), [OPEN-4](#open-4), [OPEN-6](#open-6), [OPEN-7](#open-7), [OPEN-8](#open-8); **P1** [OPEN-2](#open-2), [OPEN-5](#open-5), [OPEN-9](#open-9), [OPEN-10](#open-10), [OPEN-11](#open-11). Then MAILDNS: **P0** [MAILDNS-2](#maildns-2), [MAILDNS-3](#maildns-3), [MAILDNS-6](#maildns-6), [MAILDNS-8](#maildns-8), [MAILDNS-9](#maildns-9), [MAILDNS-10](#maildns-10), [MAILDNS-14](#maildns-14), [MAILDNS-15](#maildns-15), [MAILDNS-18](#maildns-18), [MAILDNS-20](#maildns-20), [MAILDNS-21](#maildns-21); **P1** [MAILDNS-1](#maildns-1), [MAILDNS-4](#maildns-4), [MAILDNS-5](#maildns-5), [MAILDNS-7](#maildns-7), [MAILDNS-11](#maildns-11), [MAILDNS-12](#maildns-12), [MAILDNS-13](#maildns-13), [MAILDNS-16](#maildns-16), [MAILDNS-17](#maildns-17), [MAILDNS-19](#maildns-19), [MAILDNS-22](#maildns-22), [MAILDNS-23](#maildns-23). Then PICK: **P0** [PICK-1](#pick-1), [PICK-2](#pick-2), [PICK-4](#pick-4), [PICK-6](#pick-6), [PICK-7](#pick-7), [PICK-8](#pick-8), [PICK-9](#pick-9), [PICK-10](#pick-10), [PICK-14](#pick-14), [PICK-18](#pick-18); **P1** [PICK-3](#pick-3), [PICK-5](#pick-5), [PICK-11](#pick-11), [PICK-12](#pick-12), [PICK-13](#pick-13), [PICK-15](#pick-15), [PICK-16](#pick-16), [PICK-17](#pick-17). Then TMPL: **P0** [TMPL-1](#tmpl-1), [TMPL-2](#tmpl-2), [TMPL-3](#tmpl-3), [TMPL-4](#tmpl-4), [TMPL-5](#tmpl-5), [TMPL-6](#tmpl-6), [TMPL-7](#tmpl-7); **P1** [TMPL-8](#tmpl-8), [TMPL-9](#tmpl-9), [TMPL-10](#tmpl-10), [TMPL-11](#tmpl-11), [TMPL-12](#tmpl-12), [TMPL-13](#tmpl-13), [TMPL-14](#tmpl-14), [TMPL-15](#tmpl-15), [TMPL-16](#tmpl-16), [TMPL-17](#tmpl-17), [TMPL-18](#tmpl-18), [TMPL-19](#tmpl-19). Then HSTR: **P0** [HSTR-1](#hstr-1), [HSTR-3](#hstr-3), [HSTR-4](#hstr-4), [HSTR-7](#hstr-7), [HSTR-8](#hstr-8), [HSTR-10](#hstr-10), [HSTR-13](#hstr-13), [HSTR-16](#hstr-16), [HSTR-17](#hstr-17), [HSTR-18](#hstr-18); **P1** [HSTR-2](#hstr-2), [HSTR-5](#hstr-5), [HSTR-6](#hstr-6), [HSTR-9](#hstr-9), [HSTR-11](#hstr-11), [HSTR-12](#hstr-12), [HSTR-14](#hstr-14), [HSTR-15](#hstr-15), [HSTR-19](#hstr-19). Then IMP: **P0** [IMP-1](#imp-1), [IMP-2](#imp-2), [IMP-4](#imp-4), [IMP-6](#imp-6), [IMP-7](#imp-7), [IMP-8](#imp-8), [IMP-9](#imp-9), [IMP-10](#imp-10), [IMP-13](#imp-13), [IMP-16](#imp-16), [IMP-20](#imp-20), [IMP-21](#imp-21); **P1** [IMP-3](#imp-3), [IMP-5](#imp-5), [IMP-11](#imp-11), [IMP-12](#imp-12), [IMP-14](#imp-14), [IMP-15](#imp-15), [IMP-17](#imp-17), [IMP-18](#imp-18), [IMP-19](#imp-19), [IMP-22](#imp-22), [IMP-23](#imp-23). Then OVR: **P0** [OVR-1](#ovr-1), [OVR-2](#ovr-2), [OVR-3](#ovr-3), [OVR-4](#ovr-4), [OVR-5](#ovr-5), [OVR-7](#ovr-7), [OVR-8](#ovr-8); **P1** [OVR-6](#ovr-6), [OVR-9](#ovr-9), [OVR-10](#ovr-10). Then UPD: **P1** [UPD-12](#upd-12). Then GPLAN: **P0** [GPLAN-1](#gplan-1), [GPLAN-2](#gplan-2), [GPLAN-3](#gplan-3), [GPLAN-6](#gplan-6); **P1** [GPLAN-4](#gplan-4), [GPLAN-5](#gplan-5), [GPLAN-7](#gplan-7), [GPLAN-8](#gplan-8), [GPLAN-9](#gplan-9), [GPLAN-10](#gplan-10). Then BW: **P0** [BW-1](#bw-1), [BW-2](#bw-2), [BW-3](#bw-3), [BW-4](#bw-4), [BW-6](#bw-6), [BW-8](#bw-8), [BW-10](#bw-10), [BW-13](#bw-13); **P1** [BW-5](#bw-5), [BW-7](#bw-7), [BW-9](#bw-9), [BW-11](#bw-11), [BW-14](#bw-14), [BW-15](#bw-15), [BW-16](#bw-16); **P2** [BW-12](#bw-12). Then FL: **P0** [FL-1](#fl-1), [FL-2](#fl-2), [FL-4](#fl-4); **P1** [FL-3](#fl-3), [FL-5](#fl-5), [FL-6](#fl-6), [FL-8](#fl-8); **P2** [FL-10](#fl-10). Then TEE: **P0** [TEE-1](#tee-1), [TEE-2](#tee-2), [TEE-3](#tee-3), [TEE-4](#tee-4), [TEE-5](#tee-5), [TEE-6](#tee-6), [TEE-7](#tee-7), [TEE-8](#tee-8), [TEE-10](#tee-10), [TEE-11](#tee-11); **P1** [TEE-9](#tee-9), [TEE-12](#tee-12), [TEE-13](#tee-13), [TEE-14](#tee-14). Then HIMP: **P0** [HIMP-1](#himp-1), [HIMP-3](#himp-3), [HIMP-4](#himp-4), [HIMP-5](#himp-5), [HIMP-7](#himp-7), [HIMP-8](#himp-8), [HIMP-14](#himp-14); **P1** [HIMP-2](#himp-2), [HIMP-6](#himp-6), [HIMP-9](#himp-9), [HIMP-10](#himp-10), [HIMP-11](#himp-11); **P2** [HIMP-13](#himp-13); IREV: **P0** [IREV-1](#irev-1), [IREV-2](#irev-2), [IREV-3](#irev-3), [IREV-4](#irev-4), [IREV-6](#irev-6), [IREV-7](#irev-7), [IREV-8](#irev-8); **P1** [IREV-5](#irev-5), [IREV-9](#irev-9), [IREV-10](#irev-10), [IREV-11](#irev-11); **P2** [IREV-12](#irev-12); CACHE: **P1** [CACHE-9](#cache-9), [CACHE-13](#cache-13), [CACHE-14](#cache-14), [CACHE-15](#cache-15); **P2** [CACHE-16](#cache-16). Then DEC: **P0** [DEC-1](#dec-1), [DEC-2](#dec-2), [DEC-4](#dec-4), [DEC-5](#dec-5), [DEC-6](#dec-6), [DEC-7](#dec-7), [DEC-9](#dec-9), [DEC-10](#dec-10), [DEC-12](#dec-12), [DEC-13](#dec-13), [DEC-14](#dec-14); **P1** [DEC-3](#dec-3), [DEC-8](#dec-8), [DEC-11](#dec-11), [DEC-15](#dec-15), [DEC-16](#dec-16). Then MERGE: **P0** [MERGE-1](#merge-1), [MERGE-2](#merge-2), [MERGE-3](#merge-3), [MERGE-5](#merge-5), [MERGE-6](#merge-6), [MERGE-7](#merge-7), [MERGE-8](#merge-8), [MERGE-9](#merge-9), [MERGE-11](#merge-11), [MERGE-12](#merge-12), [MERGE-13](#merge-13), [MERGE-14](#merge-14), [MERGE-15](#merge-15), [MERGE-16](#merge-16); **P1** [MERGE-4](#merge-4), [MERGE-10](#merge-10), [MERGE-17](#merge-17); SCOPE: **P0** [SCOPE-1](#scope-1), [SCOPE-2](#scope-2), [SCOPE-3](#scope-3), [SCOPE-4](#scope-4), [SCOPE-7](#scope-7), [SCOPE-8](#scope-8), [SCOPE-9](#scope-9), [SCOPE-11](#scope-11), [SCOPE-12](#scope-12), [SCOPE-14](#scope-14); **P1** [SCOPE-5](#scope-5), [SCOPE-6](#scope-6), [SCOPE-10](#scope-10), [SCOPE-13](#scope-13), [SCOPE-15](#scope-15); ATTACH: **P0** [ATTACH-1](#attach-1), [ATTACH-3](#attach-3), [ATTACH-5](#attach-5), [ATTACH-6](#attach-6), [ATTACH-7](#attach-7), [ATTACH-8](#attach-8), [ATTACH-10](#attach-10), [ATTACH-12](#attach-12), [ATTACH-13](#attach-13), [ATTACH-14](#attach-14), [ATTACH-16](#attach-16); **P1** [ATTACH-2](#attach-2), [ATTACH-4](#attach-4), [ATTACH-9](#attach-9), [ATTACH-11](#attach-11), [ATTACH-15](#attach-15), [ATTACH-17](#attach-17); NOTICE: **P0** [NOTICE-2](#notice-2), [NOTICE-3](#notice-3), [NOTICE-4](#notice-4), [NOTICE-5](#notice-5), [NOTICE-6](#notice-6), [NOTICE-7](#notice-7), [NOTICE-8](#notice-8), [NOTICE-9](#notice-9), [NOTICE-10](#notice-10), [NOTICE-12](#notice-12), [NOTICE-13](#notice-13); **P1** [NOTICE-1](#notice-1), [NOTICE-11](#notice-11), [NOTICE-14](#notice-14) |
+| 9 | The third pass (DESIGN-COMPUTE §52, §53, §7.6, §24.5): the store and stock jj, then many agents and long sessions | [JJ-1](#jj-1), [JJ-2](#jj-2), [JJ-3](#jj-3), [JJ-4](#jj-4), [JJ-5](#jj-5), [JJ-6](#jj-6), [JJ-7](#jj-7), [JJ-8](#jj-8), [JJ-9](#jj-9), [JJ-10](#jj-10), [JJ-11](#jj-11), [JJ-12](#jj-12), [MANY-1](#many-1), [MANY-2](#many-2), [MANY-3](#many-3), [MANY-4](#many-4), [MANY-5](#many-5), [MANY-6](#many-6), [MANY-7](#many-7), [MANY-8](#many-8), [MANY-9](#many-9), [MANY-10](#many-10), [MANY-11](#many-11), [MANY-12](#many-12), [MANY-14](#many-14), [LONG-1](#long-1), [LONG-2](#long-2), [LONG-3](#long-3), [LONG-4](#long-4) |
 
 Where a test says "X at M8" or "Y at M13a", its first milestone carries the part it can, and the rest joins when that
 milestone lands. A test enters `scheduled-tests.txt` when its first milestone's part passes. The tests that Appendix
@@ -3195,6 +3257,7 @@ and fewer once the first runs measure real times.
   TEE-1 to TEE-14, HIMP-1 to HIMP-11, HIMP-13 and HIMP-14, IREV-1 to IREV-12, CACHE-9 and CACHE-13 to CACHE-16, DEC-1 to DEC-16, and MERGE-1 to MERGE-17, SCOPE-1 to SCOPE-15, ATTACH-1 to ATTACH-17, NOTICE-1 to NOTICE-14 gate the second pass alone, by the same rule: neither
   version 0 nor a milestone's exit waits on them. The milestone each names after "second pass" is the part it builds
   on, and wave 8 orders them.
+- JJ-1 to JJ-12, MANY-1 to MANY-12, MANY-14 and LONG-1 to LONG-4 gate the third pass alone.
 - TEEP-1 to TEEP-11 gate version 0 with the rest: entry 10 is built before the merge, since version 0 waits for one
   provider of models in verified hardware (the next point). Their live legs, Partner P's and Chutes', hold only that
   provider's models.
@@ -3826,7 +3889,8 @@ devices claim to hold the store: only the one the signed config names is used.
 
 *P0 · M5; phones and the extension at M8, ur.io at M13a · stack (store, hosted) · from L5, L11, UI-24, D816*
 
-A person moves their data between devices or into the plan's storage, resolves what collides, and loses nothing.
+A person moves their data between devices or into the plan's storage, resolves what collides, and loses nothing. Until
+phones can move their own storage, the phone's part is one sentence and no Move button (DESIGN-UI.md UI-110).
 
 **Who:** sam, a phone's island and a NAS's store that share repo names, settings, addresses and a mailbox.
 
@@ -4042,7 +4106,8 @@ On the free plan a person's rules hold because their own devices enforce them.
 
 *P2 · M8 · stack (island) · from L13, UI-24, D816*
 
-A person restores a new phone from its ordinary iCloud or Google backup, and their island comes with it.
+A person restores a new phone from its ordinary iCloud or Google backup, and their island comes with it. No app puts the
+island there yet, and until one does its storage screen says nothing of a backup (DESIGN-UI.md UI-109).
 
 **Who:** sam, a phone whose island is in its OS backup, a new phone.
 
@@ -5772,7 +5837,7 @@ outside: a fake of OpenAI's API.
 ##### PAY-1. Buy credit, and see where it went
 
 *P0 · M12a; direct models at M12b, search at M13b, enclaves at M14 · stack; live (Stripe test mode, the App Store
-sandbox's test notice) · from CO-3, CO-22, CF-4, CO-118, CO-120*
+sandbox's test notice) · from CO-3, CO-22, CF-4, CO-118, CO-120, UI-88*
 
 A person buys compute in the store or on the web, uses models, agents and enclaves, and sees exactly where it went.
 
@@ -5793,7 +5858,8 @@ A person buys compute in the store or on the web, uses models, agents and enclav
   returned, and names only labels the device can resolve.
 
 **Also:** A purchase for a closed network. A chargeback reverses, suspends and lapses promotions. A charge settles
-across midnight and across a database failover. The Play phone offers the plan, never credits.
+across midnight and across a database failover. The Play phone offers the plan, never credits. A guest account buys a
+plan: it adds a sign-in first, and the same purchase then goes on and credits once (UI-88).
 
 *Uses* sdk: `Compute` (Balance, Tiers, StorePurchase, Subscribe, BuyCredits, Spend); CLI: `ur compute status`,
 `ur compute buy`, `ur compute spend`, `ur compute charges`, `ur compute statement`; MCP: `compute_spend`,
@@ -7342,6 +7408,10 @@ UI-47, CO-77, CO-89, CO-108*
 A developer opens ur.io/cli and reads how sidecar gets more from their AI, its one number labeled projected until the
 bench measures it, then follows a box to the docs.
 
+The page holds back its number, "Zero waits", "No work left behind" and "Secrets stay secret", each by a switch of its
+own, until they are proven (DESIGN-UI.md D-UI-105). This test turns the switches on, and also checks that a point whose
+switch is off doesn't show.
+
 **Who:** a visitor's browser, ur.io from the stack, the stack release's projections file, the bench's published
 results (none, then one).
 
@@ -7929,8 +7999,8 @@ waits rather than fails.
 5. In a second run the lead launches three children and, with nothing else to do, calls `agent_wait` on them with
    `any`: it returns the first to end. It then calls `agent_wait` with `all` and no timeout while one child runs on:
    at 10 minutes it returns the two ended so far, and the last answer arrives as a message.
-6. The lead launches 40 children at once: those past the run's backstop of 32 agents at work wait, each a `wait` with
-   cause `agent`, shown queued in the agent tree, and start as others end; none is refused.
+6. With the run's backstop set to 32 agents at work (a desktop's own is 200, DESIGN-COMPUTE §34.8), the lead launches
+   40 children at once: those past it wait, each a `wait` with cause `agent`, shown queued in the agent tree, and start as others end; none is refused.
 
 **Holds**
 
@@ -8875,7 +8945,7 @@ Where ready work exceeds capacity, pass-1 work starts first, later work waits as
 work run only in idle capacity and are preempted for pass 1, and quick calls keep their own short queue.
 
 **Who:** dana (laptop), a lead agent on a scripted model whose plan has 36 pass-1 children and 10 later ones ready at
-once, under the run's backstop of 32 agents at work.
+once, under a run's backstop set to 32 agents at work (a desktop's own is 200, DESIGN-COMPUTE §34.8).
 
 1. The lead launches all 46: pass-1 children take every free place, and those past the backstop wait with the 10 later
    ones, each a `wait` with cause `agent`, shown queued in the agent tree.
@@ -9079,8 +9149,8 @@ and an agent there with a test suite of 200 shards and a build.
    32 tokens, and a tool that doesn't speak the protocol starts with its parallelism set from the tokens it holds.
 4. The source raises a memory-pressure signal: admission stops at once, and the youngest shard is stopped and queued
    again; when it clears, shards start again.
-5. The agent launches 500 children at once: the run's backstop holds, 32 agents at work or half the hosts' logical
-   cores, whichever is larger, those past it waiting with cause `agent`.
+5. The agent launches 500 children at once: the run's backstop holds, 200 agents at work on a desktop, and elsewhere 32
+   or half the hosts' logical cores, whichever is larger, those past it waiting with cause `agent`.
 
 **Holds**
 
@@ -22462,13 +22532,16 @@ model that caches by itself.
 
 ##### NOTICE-8. The Android shell and forwarding have separate controls
 
-*P0 · second pass, on M6 · stack (scripted Android navigation and fake SDK) · from QD-1707, QD-1720*
+*P0 · second pass, on M6 · stack (scripted navigation on each platform and fake SDK) · from QD-1707, QD-1720, UI-86, UI-87, UI-89*
 
 **Who** — A person opening the app before setup, after setup and while forwarding is enabled.
 
 1. Start closed. Verify the four tabs and Feedback, no app Sidecar and no setup key or file. Only the debug fixture offers the manual switch.
 2. Change the SDK availability answer. Inspect the five titled tabs, the Account destinations and honest unavailable states. No screen switch enables forwarding.
 3. After the device prerequisites are present, close the app gate on a configured device. Keep its forwarding state subject to the SDK’s independent switch.
+4. Run steps 1 and 2 on Windows, Linux, Apple and ur.io/app, each with the tabs it has today. Once open, restart with the server out of reach: the five tabs stay, each section says that it is offline, and what is saved on the device opens. A no hides them at once, and signing out forgets the yes (UI-86).
+5. Open Account in every app. Phones and desktops list the same 11 rows, with Network, Earnings, Settings and Developer below the account’s own (UI-87).
+6. Resize the desktop window around 680 beside the tabs. List and page stand side by side from there, the page at least 400 wide, and one shows at a time below it. Rows are 48 high there and 56 on a phone, and both grow with the text size (UI-89).
 
 <a id="notice-9"></a>
 
@@ -22537,6 +22610,302 @@ model that caches by itself.
 
 1. Pause a no-change sync during a read. Resume it. Check scan results and the next page. Repeat with an erasure or a lost read in scope and check the cursor ends.
 2. Delay the built index, Team directory and remote result checks together. Finish within the shared budget and check coverage. Exceed it and report the gap without spending a fresh budget per source.
+
+#### JJ. jj beside git, and one packed store per repo (third pass)
+
+<a id="jj-1"></a>
+
+##### JJ-1. Five agents, one history
+
+*P0 · third pass, on M13a · package tests · from CO-181, R-JJ-1, D-JJ-1*
+
+**It holds when** — Five worktrees made by `ur git clone` of one repo borrow one store. The store and the five worktrees' own files take at most 1.2 times stock git's one pack of the history, and each worktree adds under a twentieth of it. Stock git's `fsck` passes in the store and in every worktree. The history is 10,000 commits, and 1,000 in Go's short mode. The full size has passed on Linux, without the race detector.
+
+*In* git_store_world_test.go: `TestStoreHoldsManyWorktreesOnce`.
+
+<a id="jj-2"></a>
+
+##### JJ-2. A shared store hides no taint
+
+*P0 · third pass, on M13a · package tests · from CO-181, R-JJ-3, D-JJ-2, I-9*
+
+**It holds when** — One run fetches an outsider's push and is tainted. A second run fetches the same push, already in the store, and is tainted before its first byte. A third names one of its objects by id and is tainted before the answer. A fetch taints before the worktree's refs move.
+
+*In* git_store_taint_test.go: `TestStoreHeldPushTaintsEachFetch`, `TestStoreObjectNamedByOidTaintsFirst`; git_fetch_barrier_test.go: `TestFetchTaintBarrierPrecedesWorktree`.
+
+<a id="jj-3"></a>
+
+##### JJ-3. A prune never breaks a borrower
+
+*P0 · third pass, on M13a · package tests · from CO-181, R-JJ-1*
+
+**It holds when** — A branch a worktree stands on is forced over on another device, and the store is pruned with the clock past every age. The worktree still reads every object, whether or not it fetched the new tip, and once no worktree reaches them they go. One root the prune can't read ends it with nothing taken. A mount's own upkeep keeps what a borrowing worktree reaches, and an upkeep stopped at any step loses nothing.
+
+*In* git_store_world_test.go: `TestStoreKeepsForcedOverHistory`, `TestMountUpkeepKeepsItsBorrowers`; git_store_test.go: `TestStorePruneKeepsWhatItCannotProveUnreached`, `TestStoreUpkeepStopsAnywhere`; git_store_barrier_test.go: `TestStoreHistoryStandsAtEveryStep`.
+
+<a id="jj-4"></a>
+
+##### JJ-4. An executed drop leaves the git store alone
+
+*P0 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
+
+**It holds when** — A drop is executed on a device whose store and worktrees hold live history with the same bytes. Every object is still there and every worktree still reads it: a drop is made on a file-mode ref, and the store holds none (DESIGN-COMPUTE §52.2).
+
+*In* git_store_test.go: `TestExecutedDropLeavesGitAlone`.
+
+<a id="jj-5"></a>
+
+##### JJ-5. Stock jj's round trip
+
+*P0 · third pass, on M13a · T2 (real jj, each supported release the host holds) · from CO-180, R-JJ-2, D-JJ-3*
+
+**It holds when** — Real jj clones, commits, pushes, amends, pushes again and fetches through a device's local tier. The second device's `git log` shows each commit and its change id. `ur mount add --jj` makes such a clone.
+
+*In* sidecartest/evs_jj_test.go: `TestEvsJjRoundTrip`, `TestEvsJjClone`.
+
+<a id="jj-6"></a>
+
+##### JJ-6. The committer rule, in jj
+
+*P1 · third pass, on M13a · T2 (real jj) · from CO-180, D-JJ-3; owner decision 81*
+
+**It holds when** — A push before `ur jj setup` is refused with jj's two commands, and the same change lands after it, its author unchanged. Setup refuses a git older than 2.42 and a repo that requires git-lfs objects.
+
+*In* sidecartest/evs_jj_test.go: `TestEvsJjPushBeforeAndAfterSetup`, `TestEvsJjSetupRefusesAnOldGit`, `TestEvsJjSetupRefusesGitLfs`; cli/cmd_jj_test.go: `TestUrJjSetup`.
+
+<a id="jj-7"></a>
+
+##### JJ-7. Shared refs stay protected
+
+*P1 · third pass, on M13a · T2 (real jj) · from CO-180; DESIGN §11.8*
+
+**It holds when** — A change on `main` that a non-admin amended and pushed again is refused, and lands on their own ref.
+
+*In* sidecartest/evs_jj_test.go: `TestEvsJjAmendedPushToMain`.
+
+<a id="jj-8"></a>
+
+##### JJ-8. No jj work is missed
+
+*P0 · third pass, on M13a · T2 (real jj) and package tests · from CO-72, R-JJ-4, D-JJ-5*
+
+**It holds when** — An unnamed change is listed as open work in a workspace with git beside it and in one without, and so are files jj has not recorded. A jj state the scan can't read says so, and is never passed over. The scan writes nothing.
+
+*In* sidecartest/evs_jj_scan_test.go: `TestEvsJjOpenWork`; thread_jj_test.go: `TestThreadScanJjListsEveryChangeNoRemoteHolds`, `TestThreadScanJjListsFilesNotRecorded`, `TestThreadScanJjUnknownFormatIsSaid`.
+
+<a id="jj-9"></a>
+
+##### JJ-9. git keeps a jj user's change
+
+*P1 · third pass, on M13a · package tests · from R-JJ-5, D-JJ-6*
+
+**It holds when** — `ur git commit --amend` on a commit jj wrote keeps its change id and its other extra headers, as stock git's amend does, and drops its signature.
+
+*In* git_commit_test.go: `TestAmendKeepsExtraHeaders`.
+
+<a id="jj-10"></a>
+
+##### JJ-10. Packs without a system git
+
+*P1 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
+
+**It holds when** — What our own writer packs passes stock git's `index-pack --strict` and `fsck`, and is at most 1.5 times git's own packing. A damaged pack is refused. A pack built by four workers passes the same checks, and the search for deltas stays within its budget of memory. The packs a large clone leaves are one after the next upkeep, and a hundred small fetches are not written again and again. A fetch that meets a full disk or is cancelled leaves nothing half written. A killed one's files go at the next command that writes, the next upkeep or the client's start.
+
+*In* git_pack_test.go: `TestPackWrittenPassesStockGit`, `TestPackReadMatchesStockGit`, `TestPackDamageIsRefused`; git_store_spool_test.go: `TestStorePacksInParts`, `TestStorePackingHoldsItsBudget`, `TestStoreJoinsAFetchOfManyPacks`, `TestStoreSmallFetchesAreNotWrittenAgainAndAgain`, `TestStoreSpoolGoesWithItsCommand`, `TestStoreSpoolOfAKilledProcess`; git_store_world_test.go: `TestMountJoinsLargePacks`.
+
+<a id="jj-11"></a>
+
+##### JJ-11. Every `ur git` path shares
+
+*P0 · third pass, on M13a · package tests · from CO-181, R-JJ-6*
+
+**It holds when** — A clone, a sparse clone, a child agent's worktree and the agents of one container each borrow a store and keep no second copy of the pushed history. A linked worktree shares its repository's store and its untrusted mark.
+
+*In* git_store_world_test.go: `TestStoreHoldsManyWorktreesOnce`; harness_child_branch_test.go: `TestHarnessWriterBranchBorrowsStore`; git_container_store_test.go: `TestContainerStoreHoldsHistoryOnce`; git_worktree_command_test.go: `TestWorktreeSharesMarkAndStore`.
+
+<a id="jj-12"></a>
+
+##### JJ-12. An old worktree gets the savings
+
+*P1 · third pass, on M13a · package tests · from CO-181, R-JJ-6*
+
+**It holds when** — A worktree cloned before the store, with a commit no push carried, reads as before through its next commit. What was pushed is then in the store alone, and what was not is the worktree's own.
+
+*In* git_store_world_test.go: `TestStoreTakesAnOlderWorktree`.
+
+#### MANY. The bundled tools under many agents (third pass)
+
+<a id="many-1"></a>
+
+##### MANY-1. Writers share a sync
+
+*P0 · third pass, on M11 · package tests · from CO-182, R-MANY-1, D-MANY-1*
+
+**It holds when** — 199 writers append to a network's log while a sync runs, and one more sync covers them all. After a power cut each one's file is there. Appends go on during a checkpoint's sync and are as durable as the rest. It holds for the log alone: 200 agents that record tool calls at once join it when the record uses the log (DESIGN-COMPUTE §53.12).
+
+*In* state_network_log_test.go: `TestNetworkLogWritersShareASync`, `TestNetworkLogConcurrentWritersSurviveACut`, `TestNetworkLogCheckpointLetsAppendsGoOn`.
+
+<a id="many-2"></a>
+
+##### MANY-2. A power cut at every step of the log
+
+*P0 · third pass, on M11 · package tests · from CO-182, R-MANY-6, D-MANY-1*
+
+**It holds when** — The power is cut at every step of an append, a sync, a checkpoint and a replay, for the log, for the EVS pins and read records, and for the budget ledger. After the restart everything a caller was told is durable is there. Damage before the log's end is an error, never its end. The record's chains and the session journal join it when they use the log.
+
+*In* state_network_log_test.go: `TestNetworkLogSurvivesACutAtEveryStep`, `TestNetworkLogSurvivesACutDuringItsReplay`, `TestNetworkLogDamageIsNeverTheEndOfTheLog`; state_network_log_os_test.go: `TestNetworkLogOnDiskSurvivesAKillAtEveryStep`; evs_pin_log_test.go: `TestEvsPinLogSurvivesACutAtEveryStep`; budget_ledger_log_test.go: `TestBudgetLedgerSurvivesACutAtEveryStep`.
+
+<a id="many-3"></a>
+
+##### MANY-3. One slow disk write
+
+*P0 · third pass, on M11 · package tests · from CO-182, R-MANY-1, D-MANY-6*
+
+**It holds when** — One run's recorder is held at its write, once at each kind of entry it writes. Another run streams its text and ends meanwhile, and the held run sends no call before what the call follows is recorded. A full queue makes its own run wait and drops nothing, and a close records what is queued first.
+
+*In* harness_record_queue_test.go: `TestHarnessSlowRecordHoldsOnlyItsRun`, `TestHarnessFullRecordQueueWaits`, `TestHarnessCloseRecordsItsQueue`.
+
+<a id="many-4"></a>
+
+##### MANY-4. One read, each run's trust its own
+
+*P0 · third pass, on M11 · package tests · from CO-182, R-MANY-3, D-MANY-2*
+
+**It holds when** — A run the receipt gate allows and one it refuses ask for one file at once. One download happens. The first is tainted as it would be alone, and the second learns nothing.
+
+*In* evs_read_join_harness_test.go: `TestHarnessEvsReadsShareADownloadAndNoTrust`; evs_read_join_test.go: `TestEvsARefusedCallerLearnsNothingFromASharedRead`; evs_read_join_erased_test.go: `TestEvsAnErasedVersionIsNeverShared`.
+
+<a id="many-5"></a>
+
+##### MANY-5. Your own push is seen
+
+*P0 · third pass, on M11 · package tests · from CO-182, D-MANY-2; §32.4*
+
+**It holds when** — A read answered before this device's push is still on its way when the device reads again. The second read returns the push. So does one begun after a notice of another device's push, while the readers one notice wakes make one request. A read that asks for fresh joins nothing.
+
+*In* evs_read_join_test.go: `TestEvsAReadAfterAnOwnPushNeverJoinsAnEarlierOne`, `TestEvsAReadAfterANoticeNeverJoinsAnEarlierOne`, `TestEvsReadersWokenByOneNoticeMakeOneRequest`, `TestEvsAFreshReadJoinsNothing`; evs_component_notice_test.go: `TestEvsComponentTakesANoticeBeforeItsQueueDoes`.
+
+<a id="many-6"></a>
+
+##### MANY-6. Ten reads, one download
+
+*P1 · third pass, on M11 · package tests · from CO-182, R-MANY-2*
+
+**It holds when** — Ten reads of one file at once make one request for its path and head and one for its content, which is opened once. No caller is worse off for sharing: beside a request that gets no answer it asks for itself after 2 s, a caller that gives up ends no other's read, and a write's plan keeps its own tries.
+
+*In* evs_read_join_test.go: `TestEvsTenReadsAtOnceMakeOneDownload`, `TestEvsNoReadIsHeldToAnothersSilentRequest`, `TestEvsACallerThatGivesUpEndsNoOthersRead`, `TestEvsAWritesPlanOutlastsTheReadItJoined`; cli/daemon_evs_reads_beside_test.go: `TestDaemonReadIsServedBesideOneThatGetsNoAnswer`, `TestDaemonWriteRidesOutAnOutageBesideAnotherRead`.
+
+<a id="many-7"></a>
+
+##### MANY-7. A burst past the limit waits
+
+*P1 · third pass, on M13a · package tests · from CO-182, R-MANY-4, D-MANY-3*
+
+**It holds when** — Thirty fetches at once all succeed, none waiting past half its time. With the limit held shut, those past it are refused, each with a time of its own to try again, and the run's count stays where it was.
+
+*In* fetch_tool_limits_test.go: `TestWebFetchesPastTheRateAllSucceed`, `TestWebFetchRefusedAtTheRateCountsNothing`, `TestWebFetchRefusedAWindowCountsNothing`; device_limit_test.go: `TestDeviceLimitTurns`.
+
+<a id="many-8"></a>
+
+##### MANY-8. One token refresh
+
+*P0 · third pass, on M13b · package tests · from CO-182, D-MANY-2; §25.7*
+
+**It holds when** — Ten calls are refused with one token. One refresh is made, and the connection stays connected. A 401 that comes after a newer token is held uses that one.
+
+*In* oauth_client_test.go: `TestRefreshOnceForManyRefused`, `TestRefresh401AfterNewerToken`.
+
+<a id="many-9"></a>
+
+##### MANY-9. Writes don't count the workspace
+
+*P1 · third pass, on M11 · package tests · from CO-182, R-MANY-5, D-MANY-4*
+
+**It holds when** — With 2,000 files present, 100 edits and the git commands between them read no tree: bytes laid behind the running total stay unseen. The cap still refuses the edit that passes it, once a fresh count has found them.
+
+*In* harness_workspace_usage_test.go: `TestWorkspaceEditsWalkNothing`, `TestWorkspaceReadsTheTreeAgain`.
+
+<a id="many-10"></a>
+
+##### MANY-10. `status` on a long history
+
+*P1 · third pass, on M13a · package tests · from CO-182, R-MANY-5, D-MANY-5*
+
+**It holds when** — On 10,000 commits, with either side one or a few commits ahead, `status` and `merge` open fewer than 50 objects, and each walk's answer equals the whole graph's. The commit-graph stock git reads is the one it would write, and walks and merge bases agree with stock git's when it lacks recent commits, is whole or is absent.
+
+*In* git_history_walk_test.go: `TestCommandsReadTheCommitsApart`, `TestHistoryWalksStopNearTheFork`, `TestHistoryWalksMatchTheWholeGraph`; git_commit_graph_test.go: `TestCommitGraphMatchesStockGit`, `TestCommitGraphBehindWalksAlike`.
+
+<a id="many-11"></a>
+
+##### MANY-11. An unchanged checkout reads no files
+
+*P1 · third pass, on M13a · package tests · from CO-182, R-MANY-5, D-MANY-5*
+
+**It holds when** — Between two branches that differ in one file, each command that checks a tree out opens at most that file and those changed since the index was written. A change made in the index's own tick is still found.
+
+*In* git_checkout_time_test.go: `TestCheckoutHashesChangedFilesAlone`, `TestCheckoutFindsARacyChange`.
+
+<a id="many-12"></a>
+
+##### MANY-12. Closed runs are freed
+
+*P1 · third pass, on M11 · package tests · from CO-182, R-MANY-1, D-MANY-6*
+
+**It holds when** — After 200 runs open and close one after another, the journal and the recorder hold none of them, and the record holds each one's entries. A run that continues a closed one still sends the whole path.
+
+*In* harness_run_forget_test.go: `TestHarnessClosedRunsAreFreed`, `TestHarnessContinuationOutlivesTheRunsItContinues`.
+
+<a id="many-14"></a>
+
+##### MANY-14. A tainted run's limits don't grow
+
+*P0 · third pass, on M13b · package tests · from CO-183, D-MANY-7; §53.7*
+
+**It holds when** — A tainted run counted at 200 agents at work is refused its 51st service read, as a run with one agent is, while an untainted run's allowances grow past 8 agents. The test sets the count; it starts no 200 agents.
+
+*In* harness_run_allowance_test.go: `TestRunAllowanceTaintedReadsNeverGrow`, `TestRunAllowanceGrowsPastEightAgents`.
+
+#### LONG. Long sessions: live text in full, older text from the session (third pass)
+
+<a id="long-1"></a>
+
+##### LONG-1. A slow view loses no text
+
+*P0 · third pass, on M11 · package tests · from CO-187; §7.6*
+
+**It holds when** — A view that stands still while an answer is written finds the whole text, in order, as a few events. Past its bound it is told it fell behind, and goes on from where it stopped.
+
+*In* harness_event_queue_test.go: `TestHarnessSlowSubscriberLosesNoText`, `TestHarnessSubscriberToldWhenItFellBehind`, `TestHarnessViewLogReadsOnFromAnyPlace`.
+
+<a id="long-2"></a>
+
+##### LONG-2. Text costs its own size
+
+*P1 · third pass, on M11 · package tests · from CO-187; §7.6*
+
+**It holds when** — Adding a piece of text to an answer costs that piece, whatever stands before it, and a page of a session costs the page, whatever the run's length.
+
+*In* harness_event_queue_test.go: `TestHarnessViewLogDeltaCostIsTheDeltas`, `TestHarnessBatcherJoinsAtEachDeltasCost`; session_page_test.go: `TestSessionPageCostIsThePages`.
+
+<a id="long-3"></a>
+
+##### LONG-3. Older text comes a page at a time
+
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §24.6*
+
+**It holds when** — A device pages back through its own run with no request, fetches another device's run a page alone, and checks each node as a whole read does. A large part is read by range. Only the person's own app may ask.
+
+*In* session_page_test.go: `TestSessionPageOwnRunFromThisDevice`, `TestSessionPageFetchesAPageAlone`, `TestSessionPageChecksWhatOpenChecks`, `TestSessionPartReadsByRange`; session_page_daemon_test.go: `TestSessionPageDaemonMethodsAnswerThePersonsAppAlone`.
+
+<a id="long-4"></a>
+
+##### LONG-4. Erased text leaves every copy
+
+*P0 · third pass, on M11 · package tests · from CO-187; §24.5, §37.9*
+
+**It holds when** — An erased entry keeps its place in the page with no text, and the device's own copy of it goes. The copy stays within its bound, the runs used longest ago going first.
+
+*In* session_page_test.go: `TestSessionPageErasedTextLeavesEveryCopy`, `TestSessionCopyKeepsWithinItsBound`.
 
 ## 11. Build targets (2026-12-16)
 

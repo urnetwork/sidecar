@@ -298,15 +298,7 @@ func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings 
 		if err != nil || !answer.Credited || period == nil {
 			return err
 		}
-		monthly, err := model.ComputeAutoRenewGetInTx(env, ctx, tx, request.NetworkId, model.ComputeAutoRenewModeMonthly, true)
-		if err != nil {
-			return err
-		}
-		if monthly != nil && monthly.Enabled && (monthly.StripeSubscriptionId == nil || *monthly.StripeSubscriptionId != period.MarketRef) {
-			// Another subscription owns the network's tier.
-			return nil
-		}
-		return computeTierChangeInTx(env, ctx, tx, settings, period, now)
+		return computePlanPeriodInTx(env, ctx, tx, settings, period, now)
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {
 		return nil, err

@@ -10,9 +10,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +26,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -151,14 +157,47 @@ func (self *testUrComputer) kill(signal syscall.Signal) {
 	}
 }
 
-// Waits until count processes of this computer's run.
+// Waits for the processes of this computer's past count to end. At least count run: a start answers once its daemon does.
 func (self *testUrComputer) awaitProcessCount(count int) {
 	self.t.Helper()
-	for end := time.Now().Add(urTestTimeout); len(self.pids()) != count; time.Sleep(5 * time.Millisecond) {
-		if end.Before(time.Now()) {
-			self.t.Fatalf("%d processes run, not %d", len(self.pids()), count)
+	end := time.Now().Add(urTestTimeout)
+	for {
+		pids := self.pids()
+		if len(pids) == count {
+			return
+		}
+		remaining := int(time.Until(end).Milliseconds())
+		if len(pids) < count || remaining <= 0 {
+			self.t.Fatalf("%d processes run, not %d", len(pids), count)
+		}
+		if err := awaitProcessEnd(pids, remaining); err != nil {
+			self.t.Fatal(err)
 		}
 	}
+}
+
+// Waits until one of pids has ended, for at most timeoutMilliseconds.
+func awaitProcessEnd(pids []int, timeoutMilliseconds int) error {
+	fds := []unix.PollFd{}
+	defer func() {
+		for _, fd := range fds {
+			unix.Close(int(fd.Fd))
+		}
+	}()
+	for _, pid := range pids {
+		fd, err := unix.PidfdOpen(pid, 0)
+		if errors.Is(err, unix.ESRCH) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		fds = append(fds, unix.PollFd{Fd: int32(fd), Events: unix.POLLIN})
+	}
+	if _, err := unix.Poll(fds, timeoutMilliseconds); err != nil && !errors.Is(err, unix.EINTR) {
+		return err
+	}
+	return nil
 }
 
 const (
@@ -288,11 +327,12 @@ func TestAppDaemonThroughTheAppsUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	computer.install(testAppPath)
-	// twenty looks at the path, and the idle timeout twice over
-	time.Sleep(time.Second)
+	// the daemon looks at the path at each of these calls too
+	for range 20 {
+		computer.mustAppDaemon(path, testAppNewVersion, "look", testAppNewVersion,
+			urAppDaemonAnswer{Result: urAppDaemonOtherVersion, UrVersion: testAppNewVersion, DaemonVersion: testAppOldVersion, Restart: true})
+	}
 	computer.awaitProcessCount(1)
-	computer.mustAppDaemon(path, testAppNewVersion, "look", testAppNewVersion,
-		urAppDaemonAnswer{Result: urAppDaemonOtherVersion, UrVersion: testAppNewVersion, DaemonVersion: testAppOldVersion, Restart: true})
 	session.Close()
 	computer.awaitProcessCount(0)
 	computer.mustAppDaemon(path, testAppNewVersion, "start", testAppNewVersion, urAppDaemonAnswer{Result: urAppDaemonRunning, UrVersion: testAppNewVersion})
@@ -300,4 +340,76 @@ func TestAppDaemonThroughTheAppsUpdate(t *testing.T) {
 	computer.install(testAppPath)
 	computer.awaitProcessCount(0)
 	computer.mustAppDaemon(path, testAppOldVersion, "start", testAppOldVersion, urAppDaemonAnswer{Result: urAppDaemonRunning, UrVersion: testAppOldVersion})
+}
+
+// What is in directory and below: each file's mode and content's hash.
+func testUrTree(t *testing.T, directory string) map[string]string {
+	t.Helper()
+	tree := map[string]string{}
+	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		tree[path] = info.Mode().String()
+		if info.Mode().IsRegular() {
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			tree[path] += fmt.Sprintf(" %x", sha256.Sum256(content))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+// An older package put back over a newer release's state in a format it does not know: at that release's own path, and by
+// the person's word, it says so, starts nothing and changes nothing. The newer release put back goes on.
+func TestAppDaemonLeavesAStateItCannotRead(t *testing.T) {
+	computer := newTestUrComputer(t)
+	path := computer.install(testAppPath)
+	running := urAppDaemonAnswer{Result: urAppDaemonRunning, UrVersion: testAppNewVersion}
+	computer.mustAppDaemon(path, testAppNewVersion, "start", testAppNewVersion, running)
+	computer.kill(syscall.SIGTERM)
+	computer.awaitProcessCount(0)
+	state := filepath.Join(computer.root, "home", ".local", "state", "ur", "default")
+	release, err := readUrDaemonRelease(state)
+	if err != nil || release == nil || release.Format != urDaemonStateFormat {
+		t.Fatalf("the record: %+v, %v", release, err)
+	}
+	release.Format += 1
+	if err := writeUrDaemonRelease(state, release); err != nil {
+		t.Fatal(err)
+	}
+	before := testUrTree(t, state)
+
+	computer.install(testAppPath)
+	computer.mustAppDaemon(path, testAppOldVersion, "start", testAppOldVersion,
+		urAppDaemonAnswer{Result: urAppDaemonNewerState, UrVersion: testAppOldVersion, DaemonVersion: testAppNewVersion})
+	for _, args := range [][]string{{"status"}, {"daemon"}, {"daemon", "--allow-older"}} {
+		ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+		output, err := computer.command(ctx, path, testAppOldVersion, args...).CombinedOutput()
+		cancel()
+		if err == nil || !strings.Contains(string(output), "cannot read what it wrote: nothing was changed; install ur "+testAppNewVersion) {
+			t.Errorf("an older ur %v: %v, %s", args, err, output)
+		}
+	}
+	computer.awaitProcessCount(0)
+	if after := testUrTree(t, state); !maps.Equal(before, after) {
+		t.Fatalf("an older ur changed the state: %v, was %v", after, before)
+	}
+
+	release.Format = urDaemonStateFormat
+	if err := writeUrDaemonRelease(state, release); err != nil {
+		t.Fatal(err)
+	}
+	computer.install(testAppPath)
+	computer.mustAppDaemon(path, testAppNewVersion, "start", testAppNewVersion, running)
 }

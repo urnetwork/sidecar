@@ -12,6 +12,8 @@
 //	         retained buckets go, as at an ERASE, since no rewrite reaches a file the ref no longer lists, the index file
 //	         versions the DROP's rewrites replaced go with their derived data, and the local layer's entries of listed
 //	         versions go, its sealed copy written again
+//	git      untouched: a DROP goes to a file-mode ref, whose content never enters the repo's git store or a worktree,
+//	         so equal bytes there are live history's or a person's own work, which Live does not know
 //	holders  every decrypted copy kept elsewhere, through the holders registered with AddDropHolder: §16.7's restore
 //	         points (MCP-M10-01's restore_drop.go, since the root cannot import mcp/), mail and record caches
 //	keep     statements and served entry versions are never among what a drop names here, and an id or content a version

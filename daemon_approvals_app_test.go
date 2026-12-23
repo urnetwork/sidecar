@@ -9,6 +9,7 @@ package sidecar
 // the method does not take are refused.
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -81,6 +82,9 @@ func TestApprovalsAppMethodsDecideAsTheRemoteRow(t *testing.T) {
 				t.Errorf("the daemon's own request: %+v", item)
 			}
 		case other.ApprovalId():
+			if item.RunId == nil || !bytes.Equal(item.RunId.Bytes(), other.Request.GetRunId()) || item.AgentId != nil || item.Tainted {
+				t.Errorf("who asks: %+v", item)
+			}
 			if *item.SidecarId != world.requesterId || item.Channel != "device" || !slices.Equal(item.Decisions, []string{SidecarDecisionApprove, SidecarDecisionDeny}) {
 				t.Errorf("another sidecar's request: %+v", item)
 			}

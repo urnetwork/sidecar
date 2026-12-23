@@ -438,6 +438,10 @@ type EvsExportedRef struct {
 	// exported trees leave out (DESIGN-DETAILS 16.2.5); none when every change is followed. The ref is not stopped: a
 	// file-mode push keeps the changes its rules allow.
 	Ignored []*EvsExportRefusal
+	// Whether a mailbox's saved logins were left out of the ref's versions, and how many stand at its newest one
+	// (evs_export_logins.go).
+	LoginsLeftOut bool
+	Logins        int
 }
 
 // A git-mode version export refused, and why: never skipped in silence.
@@ -465,6 +469,10 @@ type EvsMountInfo struct {
 // Imports a git repository's history as descending pushes, each under its own signed EvsImport (DESIGN-DETAILS
 // 8.2.6), through the mount registry's local tier: a client with none, head mode's among them, refuses.
 func (self *EvsRepo) Import(ctx context.Context, args *EvsImportArgs) (*EvsImportResult, error) {
+	mailbox, err := self.isMailbox()
+	if mailbox {
+		return nil, ErrEvsMailboxImport
+	}
 	importer := func() evsLocalImporter {
 		self.client.stateLock.Lock()
 		defer self.client.stateLock.Unlock()
@@ -473,6 +481,10 @@ func (self *EvsRepo) Import(ctx context.Context, args *EvsImportArgs) (*EvsImpor
 	}()
 	if importer == nil {
 		return nil, fmt.Errorf("%w: this client has no mount registry to import through", ErrEvsNotBuilt)
+	}
+	if err != nil {
+		// a kind that isn't known yet may be a mailbox's
+		return nil, err
 	}
 	return importer.importRepo(ctx, self, args)
 }

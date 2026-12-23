@@ -90,13 +90,7 @@ func (self *harnessAgent) reviewPreview(request *HarnessAuthorizeRequest) (strin
 	if !card.Whole() || card.KindName == "" || len(card.Fields) == 0 {
 		return "", ErrHarnessReviewBlocked
 	}
-	body := struct {
-		Kind     string                    `json:"kind"`
-		Fields   []*ApprovalRenderField    `json:"fields"`
-		Sections []*ApprovalComputeSection `json:"sections,omitempty"`
-		Subject  string                    `json:"subject,omitempty"`
-		Text     string                    `json:"text,omitempty"`
-	}{Kind: card.KindName, Fields: card.Fields}
+	body := &deliveryReviewPreview{Kind: card.KindName, Fields: card.Fields}
 	if request.Kind == SidecarActionMail {
 		// ApprovalRender intentionally excludes an agent's summary and
 		// the possibly truncated preview. Only the daemon's own immutable
@@ -296,16 +290,15 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 	}
 	if agent.harness.ui.Attached(agent.run.Id()) {
 		// A selection can never become a standing approval.
-		verdict, err := json.Marshal(self.last.Verdict)
+		title, card, err := harnessReviewQuestion(self.last, previews)
 		if err != nil {
 			return block()
 		}
-		title := "Didn't pass review. " + ApprovalPrintable(string(verdict)) + "\n" + strings.Join(previews, "\n")
 		options := []string{"Stop", "Send anyway"}
 		if !self.retried && agent.amplifier.attempts < agent.harness.settings.CheckAttemptCount {
 			options = append(options, "Retry")
 		}
-		response, err := agent.harness.ui.Ask(ctx, agent.run.Id(), agent.id, &HarnessUiRequest{Id: harnessReviewPromptPrefix + NewId().String(), Method: HarnessUiSelect, Title: title, Options: options})
+		response, err := agent.harness.ui.Ask(ctx, agent.run.Id(), agent.id, &HarnessUiRequest{Id: harnessReviewPromptPrefix + NewId().String(), Method: HarnessUiSelect, Title: title, Options: options, Review: card})
 		if err != nil || response == nil || response.Cancelled || response.Value == nil || !slices.Contains(options, *response.Value) {
 			return block()
 		}

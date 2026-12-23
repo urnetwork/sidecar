@@ -8,7 +8,11 @@
 //	          head as any reader does, and the merge carries what it verified: each entry once, by leaf, from the
 //	          stream holding its first copy, read again for its bytes and its slot's row; and each deposit no
 //	          ingester has consumed, judged by steps 2 to 6 of section 5.4 at the source's state as the source's
-//	          ingester would judge it, a leaf a stream holds already, or an entry an erasure names, left out as there
+//	          ingester would judge it, a leaf a stream holds already, or an entry an erasure names, left out as there.
+//	          One this device cannot judge stands there as it does for the ingester, and the merge refuses, naming its
+//	          device, while that device holds a right in the source; once it holds none, the merge goes on without its
+//	          standing deposits, counted for it in the result and alarmed (deposit_unjudged), so no device that
+//	          deposits at a pin nobody retains keeps a vault from merging
 //	order     every entry from the source in time order: by time_millis, writer, then seq, each writer's in seq order
 //	          whatever its clock did, so its chain deposits as it was written
 //	deposit   each entry keeps its bytes, its signature and its chain: the RecordEntry as stored with its slot fields
@@ -137,6 +141,16 @@ type RecordVaultMergeResult struct {
 	Refused int
 	// The merge stream's head its EvsMoved names, 0 for a merge that filed nothing.
 	Version uint64
+	// What this run left standing in the source, by depositor: of devices that hold no right there now, at pins this
+	// device cannot judge.
+	Unjudged []*RecordMergeUnjudged
+}
+
+// The deposits of one device a vault's merge left standing in its source.
+type RecordMergeUnjudged struct {
+	SidecarId    Id
+	DepositCount int
+	EntryCount   int
 }
 
 // One view lent to a batch. Only its slot is owned, nil for a header alone.
@@ -739,7 +753,8 @@ func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordM
 	carried := self.newLeafSet()
 	defer func() { err = recordMergeCloseError(err, carried.close()) }()
 	for _, ref := range refs {
-		err := args.Source.ReadDeposits(ctx, args.SourceLogId, ref.SidecarId, func(deposit *RecordStreamDepositVersion) error {
+		unjudged := &RecordMergeUnjudged{SidecarId: ref.SidecarId}
+		err := args.Source.ReadDeposits(ctx, args.SourceLogId, ref.SidecarId, nil, func(deposit *RecordStreamDepositVersion) error {
 			entries, err := RecordDepositBatchParse(deposit.Batch, self.settings.DepositByteCount)
 			if errors.Is(err, ErrRecordDepositInvalid) {
 				// the source's ingester consumes it unrecorded
@@ -749,16 +764,29 @@ func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordM
 				return err
 			}
 			defer recordMergeClearDeposits(entries)
-			pinView, err := sourceAuth.At(deposit.AuthPin)
+			right, err := recordDepositRightOf(sourceAuth, args.SourceLogId, ref.SidecarId, deposit, self.settings)
 			if errors.Is(err, ErrRecordAuthAhead) {
 				return self.refuse("a source deposit whose pin the source's state has not reached")
 			}
+			if err != nil && !errors.Is(err, ErrRecordAuthNotRetained) {
+				// the state did not read, which another run may
+				return fmt.Errorf("record: a vault's merge: device %s's source deposit: %w", ref.SidecarId, err)
+			}
+			if err != nil && (sourceAuth.Deposits(args.SourceLogId, ref.SidecarId) || sourceAuth.Writes(args.SourceLogId, ref.SidecarId)) {
+				// it stands in the source, which this merge closes: carried by none, it would go with it
+				return self.refuse("device %s has a source deposit this device cannot judge: %s", ref.SidecarId, err)
+			}
 			if err != nil {
-				// the source's ingester refuses it
+				unjudged.DepositCount += 1
+				unjudged.EntryCount += len(entries)
+				return nil
+			}
+			if right.view == nil {
+				// off the source's chain: the source's ingester refuses it
 				return nil
 			}
 			for _, entry := range entries {
-				header, verdict, _ := recordJudgeDeposited(sourceAuth, pinView, args.SourceLogId, ref.SidecarId, deposit, entry, self.settings)
+				header, verdict, _ := recordJudgeDeposited(right, args.SourceLogId, ref.SidecarId, deposit, entry)
 				if verdict == recordDepositKept {
 					return fmt.Errorf("record: a vault's merge: a source deposit that did not read")
 				}
@@ -795,6 +823,12 @@ func (self *recordVaultMerge) carryDeposits(ctx context.Context, source *recordM
 		})
 		if err != nil {
 			return err
+		}
+		if 0 < unjudged.DepositCount {
+			self.result.Unjudged = append(self.result.Unjudged, unjudged)
+			if args.Alarm != nil {
+				args.Alarm(&RecordAlarm{Reason: SidecarRecordAlarmDepositUnjudged, LogId: args.SourceLogId, SidecarId: &unjudged.SidecarId})
+			}
 		}
 	}
 	return nil

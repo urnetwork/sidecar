@@ -13,8 +13,9 @@
 // --auto-spawned is the relay's: such a daemon exits when idle. --unit is its unit's (install-daemon), and never
 // idles out; neither does a daemon a person runs by hand. On a Linux release each runs the person's daily update check,
 // and once ur update puts another release at ur's stable path it restarts at its idle minute (daemon_update.go).
-// A ur older than the one that last ran the instance refuses to, except at that one's path or with --allow-older
-// (daemon_release.go). --app-ur names the app's installed ur that this one is a copy of (app_daemon_copy.go).
+// A ur older than the one that last ran the instance refuses to, except at that one's path or with --allow-older, and
+// even there where it cannot read what that one wrote (daemon_release.go). --app-ur names the app's installed ur that
+// this one is a copy of (app_daemon_copy.go).
 // --ephemeral keeps everything in memory, for an ephemeral enrollment (§5.6). --port sets the first port of the local
 // services and --listen the addresses they bind, every interface otherwise (owner decision 84; plan-CORE-cli-ui-missing
 // #6). Service urls come from §18.9's host table, the one copy of those names (QD-119), and every dial goes through
@@ -319,6 +320,11 @@ func (self *urDaemonNetwork) lock() {
 	self.instance.Lock()
 }
 
+// An auth key of another member than the enrolled sidecar's. ur logout deletes that person's keys here, so it is named,
+// never done for this one.
+var errUrOtherMember = errors.New("this computer is set up for another person of the network, or under a tag: " +
+	"sign that one out first with ur logout, which deletes its keys here")
+
 // Enrolls credential: into the hosted network named, re-enrolling it; else, with no network named, into the only
 // hosted network when it waits to re-enroll, and otherwise as a further network through the unenrolled Sidecar, which
 // then joins the registry under the network its enrollment names. A further enrollment whose key is for a network
@@ -350,6 +356,9 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		}
 	}
 	if err := target.Enroll(ctx, credential); err != nil {
+		if errors.Is(err, sidecar.ErrSidecarOtherMember) {
+			return 0, errUrOtherMember
+		}
 		return 0, err
 	}
 	if further {
@@ -667,6 +676,13 @@ func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.Mc
 
 // Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
+	// last, once this daemon has closed all it held: what starts the next where the app is to run in the background
+	var signIn *urDaemonSignIn
+	defer func() {
+		if runErr == nil && ctx.Err() == nil {
+			signIn.ended(ctx)
+		}
+	}()
 	evsReadExtension, err := urEvsReadOption(cli.settings, options)
 	if err != nil {
 		return err
@@ -1101,6 +1117,16 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		daemon.Close()
 		return err
 	}
+	// the app's "Keep running in the background" (app_daemon_sign_in.go)
+	if !ephemeral {
+		signIn = newUrDaemonSignIn(cli, daemon.SetIdleExit, network, unit, autoSpawned, log)
+		for _, method := range signIn.methods() {
+			if err := daemon.RegisterMethod(method); err != nil {
+				daemon.Close()
+				return err
+			}
+		}
+	}
 	// the MCP bridge tools file and forward through the bridges ur bridge's methods use (MCP-M4-01)
 	if bridges := network.sharedDaemonBridges(); bridges != nil {
 		mcpServer.SetBridges(bridges)
@@ -1121,7 +1147,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// DESIGN-COMPUTE §45.10's daily check, and §45.8's restart at the idle minute once ur update put another release at
 	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
-	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, unit, autoSpawned, ephemeral, appUr, log)
+	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, signIn, unit, autoSpawned, ephemeral, appUr, log)
 	defer update.stop()
 	// an interrupt or a terminate ends the run, which Accept alone would not see
 	stopOnSignal := context.AfterFunc(ctx, daemon.Close)

@@ -197,7 +197,7 @@ func (self *ModelEgressDialer) open(ctx context.Context, request *modelEgressReq
 // allowing any DNS lookup or connection to leave by it.
 func (self *ModelEgressDialer) attempt(ctx context.Context, request *modelEgressRequest, dialer ServiceEgressDialer, selector string) (ServiceEgressDialSession, error) {
 	kind, target, _ := request.choice.parts()
-	args := &ServiceEgressDialArgs{}
+	args := &ServiceEgressDialArgs{Model: true}
 	switch kind {
 	case "device":
 		args.Egress = AclComputeEgressDirect
@@ -219,7 +219,7 @@ func (self *ModelEgressDialer) attempt(ctx context.Context, request *modelEgress
 	}
 	session, err := dialer.Session(ctx, args)
 	if err != nil && len(args.Exclude) > 0 && ctx.Err() == nil {
-		session, err = dialer.Session(ctx, &ServiceEgressDialArgs{Egress: AclComputeEgressAuto, RequiredCountry: target})
+		session, err = dialer.Session(ctx, &ServiceEgressDialArgs{Egress: AclComputeEgressAuto, RequiredCountry: target, Model: true})
 	}
 	if err != nil {
 		return nil, err

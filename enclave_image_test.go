@@ -107,12 +107,22 @@ func TestEnclaveImageDefinitionLint(t *testing.T) {
 		t.Fatal("the guest enables io_uring")
 	}
 
+	// The container's jj is held to the recipe's own pin before it is unpacked (DESIGN-THIRD-PASS.md 52.3);
+	// TestEvsJjImagePin holds the pin to the newest release tested.
+	lock := read("jj.lock")
+	const releases = "https://github.com/jj-vcs/jj/releases/download/"
+	if !regexp.MustCompile(`^version=[0-9.]+\nurl=` + regexp.QuoteMeta(releases) + `v[0-9.]+/jj-v[0-9.]+-x86_64-unknown-linux-musl\.tar\.gz\nsha256=[0-9a-f]{64}\n$`).MatchString(lock) {
+		t.Errorf("the jj pin is not a release's archive and digest: %q", lock)
+	}
+	requires("build.sh", script, `"$(sed -n 's/^sha256=//p' "$recipe/jj.lock")"`, `sha256sum --check --strict "$work/jj.sha256"`,
+		`"$container/usr/local/bin/jj"`, `"$container/usr/share/doc/jj/LICENSE"`)
+
 	// HIMP-12: the image carries no PiG (DESIGN-SECOND-PASS entry 22, D-HIMP-7, D-HIMP-20). Its staged inputs are ur, the
-	// Rust toolchain, the kernel package and the two package locks alone, no pin is left, and no file of the recipe or
-	// of the containers' definitions, the package lists among them, names it.
+	// Rust toolchain, jj's archive, the kernel package and the two package locks alone, no pin of PiG is left, and no
+	// file of the recipe or of the containers' definitions, the package lists among them, names it.
 	requires("build.sh", script,
-		"for artifact in ur rust-toolchain.tar linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do",
-		`test "$(wc -l < "$staged/artifacts.sha256")" -eq 5`)
+		"for artifact in ur rust-toolchain.tar jj.tar.gz linux-image-ur-enclave.deb guest.packages.lock container.packages.lock; do",
+		`test "$(wc -l < "$staged/artifacts.sha256")" -eq 6`)
 	if _, err := os.Stat(filepath.Join("enclave/image", "pig.lock")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the image still pins PiG: %v", err)
 	}

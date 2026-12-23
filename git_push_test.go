@@ -10,6 +10,7 @@ package sidecar_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -539,14 +540,27 @@ func TestJournalResolvesAfterKill(t *testing.T) {
 	}
 }
 
-// The repository opened again on its worktree, as after a restart, connected to the device's evs.
+// The repository opened again on its worktree, as after a restart, connected to the device's evs and to the store it
+// borrows.
 func gitReopen(t *testing.T, repository *sidecar.GitRepository, device *evsgit.Device) *sidecar.GitRepository {
 	t.Helper()
 	reopened, err := sidecar.OpenGitRepository(t.Context(), &sidecar.GitOpenArgs{FileSystem: repository.FileSystem()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.Connect(&sidecar.GitEvsArgs{Evs: device.Client, Taint: func(ctx context.Context) error { return nil }}); err != nil {
+	borrowed := struct {
+		Directory string `json:"directory"`
+	}{}
+	file, err := repository.FileSystem().Open(".git/ur/store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := json.NewDecoder(file).Decode(&borrowed); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reopened.Close() })
+	if err := reopened.Connect(&sidecar.GitEvsArgs{Evs: device.Client, Directory: borrowed.Directory, Taint: func(ctx context.Context) error { return nil }}); err != nil {
 		t.Fatal(err)
 	}
 	return reopened

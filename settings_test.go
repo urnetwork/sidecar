@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -52,6 +53,10 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				PassAttemptCount:      5,
 				PassAttemptInterval:   10 * time.Minute,
 				AutoLockTimeout:       settings.KeychainSettings.AutoLockTimeout,
+				// §53.2 names the log and no size, so this is a reading
+				LogCheckpointByteCount:  16 * 1024 * 1024,
+				DocumentChangeByteCount: 64 * 1024,
+				DocumentChangeCount:     256,
 			},
 		},
 		// §16.4; the burst is a reading
@@ -234,6 +239,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				ReadBodyWholeByteCount:     2 * 1024 * 1024,
 				ReadAgentVersion2ByteCount: 8*1024*1024 + 64*1024,
 				ReadAgentFieldByteCount:    64 * 1024,
+				SignatureCheckCount:        max(1, runtime.NumCPU()/2),
 				TimeSkewTimeout:            10 * time.Minute,
 				ChainGapTimeout:            1 * time.Hour,
 				CardInterval:               5 * time.Minute,
@@ -455,6 +461,7 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		t.Errorf("AutoLockTimeout %v", settings.KeychainSettings.AutoLockTimeout)
 	}
 	wantLocal := SidecarLocalSettings{
+		AppGroupLookInterval:   time.Minute,
 		IdleExitTimeout:        10 * time.Minute,
 		RequestByteCount:       4 * 1024 * 1024,
 		RequestTimeout:         30 * time.Second,

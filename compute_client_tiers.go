@@ -96,19 +96,12 @@ func (self *ComputeClient) Tiers(ctx context.Context) (*ComputeTiers, error) {
 	return answer, nil
 }
 
-// Open a Stripe subscription or change it in place. An existing store
-// subscription is managed in the same store, never via a second checkout.
+// Open a Stripe subscription or change it in place. A plan another store
+// bills doesn't stop it: api adds that plan's paid days to this one (§48.6).
 func (self *ComputeClient) Subscribe(ctx context.Context, tier string) (*ComputeCheckout, error) {
 	level, ok := ParseComputeTier(tier)
 	if !ok {
 		return nil, computeArgsError(computeCheckoutRoute, "unknown tier")
-	}
-	tiers, err := self.Tiers(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if tiers.Period != nil && tiers.Period.Market != "stripe" {
-		return nil, &SidecarApiError{Route: computeCheckoutRoute, Status: http.StatusConflict, Code: "manage_in_store"}
 	}
 	return self.Checkout(ctx, &ComputeCheckoutArgs{Tier: level})
 }
@@ -160,7 +153,8 @@ func computeFieldsWithNull(body []byte, nullable string, keys ...string) (map[st
 }
 
 // Match the display fields to the reviewed purchase.
-// A refusal carries only its structured code and an optional wait time.
+// A refusal carries only its structured code, an optional wait time and the
+// most that can be bought now.
 // Never pass through raw daemon JSON or a decoder's copy of a field name.
 func ReadComputeInvoice(body []byte, asset string, quantity int64) (*ComputeInvoice, error) {
 	route := "POST /compute/credits/crypto"
@@ -173,16 +167,18 @@ func ReadComputeInvoice(body []byte, asset string, quantity int64) (*ComputeInvo
 		if len(fields) != 1 {
 			return nil, invalid
 		}
-		refusal, ok := computeUniqueFields(raw, "code", "retry_after_ms")
+		refusal, ok := computeUniqueFields(raw, "code", "retry_after_ms", "max_nano_usd")
 		if !ok {
 			return nil, invalid
 		}
 		code := sidecarApiCodeOf(refusal["code"])
 		var wait uint32
-		if code == "" || refusal["retry_after_ms"] != nil && json.Unmarshal(refusal["retry_after_ms"], &wait) != nil {
+		var most int64
+		if code == "" || refusal["retry_after_ms"] != nil && json.Unmarshal(refusal["retry_after_ms"], &wait) != nil ||
+			refusal["max_nano_usd"] != nil && (json.Unmarshal(refusal["max_nano_usd"], &most) != nil || most < 0) {
 			return nil, invalid
 		}
-		return nil, &SidecarApiError{Route: route, Code: code, RetryAfterMs: wait}
+		return nil, &SidecarApiError{Route: route, Code: code, RetryAfterMs: wait, MaxNanoUsd: most}
 	}
 	answer := &ComputeInvoice{}
 	if json.Unmarshal(body, answer) != nil || answer.Asset != asset || answer.Quantity != quantity || quantity <= 0 ||

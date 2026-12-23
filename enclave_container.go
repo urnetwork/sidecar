@@ -18,7 +18,8 @@
 //	boundary   a seccomp filter over the runtime's own (enclave_container_seccomp.go): no nested user namespaces,
 //	           io_uring off, BPF off; the kernel's unprivileged BPF and io_uring switched off as well, which Start
 //	           checks before anything runs; cgroup limits on memory, CPU and tasks in a scope of its own, leaving
-//	           the daemon its share; the OOM killer taking the container before the daemon
+//	           the daemon its share, and on each command's memory and CPU beneath it (enclave_container_limits.go);
+//	           the OOM killer taking the container before the daemon
 //	network    nothing in the enclave's namespaces takes input from a veth but the daemon's DNS port: that and the
 //	           source rule are the host firewall's (EnclaveContainerFirewall, ENC-M14-11's EnclaveHostFirewall), and
 //	           Start refuses to run a container with no firewall to admit its veth, before the veth can carry a
@@ -138,6 +139,14 @@ type EnclaveContainerRoleSettings struct {
 	// The most tasks, processes and threads, its scope holds (systemd's TasksMax=): the agents' 8192, past a
 	// parallel build's, and the editor's 2048, past an editor's server. Non-positive sets none.
 	TasksMax int
+	// The CPU weight of each command Exec starts, in a cgroup of its own, against the scope's other commands
+	// (cpu.weight, up to 10000): 100 for every one alike, so a build with a hundred processes gets the share a hook
+	// does. Non-positive sets none.
+	ExecCpuWeight int
+	// The memory ceiling of each command Exec starts, as a percentage of its scope's (memory.max): the agents' 50, so
+	// a build that runs away leaves the other agents half, and the editor's 75, its commands being one person's. At
+	// most 100. Non-positive sets none.
+	ExecMemoryMaxPercent int
 	// The OOM score adjustment its processes start with: 500, so under memory pressure the kernel takes the
 	// container's processes before the daemon's. The kernel's range, -1000 to 1000, which nspawn holds it to.
 	OomScoreAdjust int
@@ -227,28 +236,32 @@ func DefaultEnclaveContainerSettings() *EnclaveContainerSettings {
 		StartPollInterval:         100 * time.Millisecond,
 		StopTimeout:               30 * time.Second,
 		Agents: &EnclaveContainerRoleSettings{
-			MachineName:      "ur-agents",
-			UidBase:          0x00080000,
-			UidCount:         0x00010000,
-			HostPrefix:       netip.MustParsePrefix("10.88.0.1/30"),
-			ContainerAddress: netip.MustParseAddr("10.88.0.2"),
-			MemoryMaxPercent: 75,
-			CpuWeight:        50,
-			TasksMax:         8192,
-			OomScoreAdjust:   500,
-			Devices:          []string{},
+			MachineName:          "ur-agents",
+			UidBase:              0x00080000,
+			UidCount:             0x00010000,
+			HostPrefix:           netip.MustParsePrefix("10.88.0.1/30"),
+			ContainerAddress:     netip.MustParseAddr("10.88.0.2"),
+			MemoryMaxPercent:     75,
+			CpuWeight:            50,
+			TasksMax:             8192,
+			ExecCpuWeight:        100,
+			ExecMemoryMaxPercent: 50,
+			OomScoreAdjust:       500,
+			Devices:              []string{},
 		},
 		Edit: &EnclaveContainerRoleSettings{
-			MachineName:      "ur-edit",
-			UidBase:          0x00090000,
-			UidCount:         0x00010000,
-			HostPrefix:       netip.MustParsePrefix("10.88.0.5/30"),
-			ContainerAddress: netip.MustParseAddr("10.88.0.6"),
-			MemoryMaxPercent: 25,
-			CpuWeight:        25,
-			TasksMax:         2048,
-			OomScoreAdjust:   500,
-			Devices:          []string{},
+			MachineName:          "ur-edit",
+			UidBase:              0x00090000,
+			UidCount:             0x00010000,
+			HostPrefix:           netip.MustParsePrefix("10.88.0.5/30"),
+			ContainerAddress:     netip.MustParseAddr("10.88.0.6"),
+			MemoryMaxPercent:     25,
+			CpuWeight:            25,
+			TasksMax:             2048,
+			ExecCpuWeight:        100,
+			ExecMemoryMaxPercent: 75,
+			OomScoreAdjust:       500,
+			Devices:              []string{},
 		},
 		Socket: DefaultEnclaveContainerSocketSettings(),
 	}
@@ -261,17 +274,22 @@ type EnclaveContainerSocketSettings struct {
 	Path string
 	// Where the socket appears in the agents' container: the bound directory, holding it under its own name.
 	MountPath string
-	// How many sessions may be open at once: 64, past every harness, relay and hook the agents run at once. One past
-	// it is refused. Positive.
+	// How many hooks and short commands may be open at once: 64, past what the agents run in one moment, since each
+	// ends with its answer. A session counts here until its hello names its mode. One past it is refused. Positive.
 	SessionCount int
+	// How many MCP sessions may be open at once, apart from SessionCount: 256, past the 200 agents the design's runs
+	// measured, since every agent's relay holds one for as long as its harness runs. One past it is refused, and
+	// hooks still pass. Positive.
+	McpSessionCount int
 }
 
 // The design's values.
 func DefaultEnclaveContainerSocketSettings() *EnclaveContainerSocketSettings {
 	return &EnclaveContainerSocketSettings{
-		Path:         "/run/ur/container/ur.sock",
-		MountPath:    "/run/ur/ur.sock",
-		SessionCount: 64,
+		Path:            "/run/ur/container/ur.sock",
+		MountPath:       "/run/ur/ur.sock",
+		SessionCount:    64,
+		McpSessionCount: 256,
 	}
 }
 
@@ -283,8 +301,8 @@ func (self *EnclaveContainerSocketSettings) check() error {
 	if path.Dir(self.Path) == "/" || path.Dir(self.MountPath) == "/" {
 		return fmt.Errorf("%w: the container socket needs a directory of its own", ErrEnclaveContainerSettings)
 	}
-	if self.SessionCount <= 0 {
-		return fmt.Errorf("%w: the container socket's session count", ErrEnclaveContainerSettings)
+	if self.SessionCount <= 0 || self.McpSessionCount <= 0 {
+		return fmt.Errorf("%w: the container socket's session counts", ErrEnclaveContainerSettings)
 	}
 	return nil
 }
@@ -378,6 +396,9 @@ func (self *EnclaveContainerSettings) check() error {
 			role.HostPrefix.Masked().Addr() == role.ContainerAddress {
 			return fail("%s's veth addresses", role.MachineName)
 		}
+		if enclaveCgroupCpuWeightMax < role.ExecCpuWeight || 100 < role.ExecMemoryMaxPercent {
+			return fail("%s's limits of one command", role.MachineName)
+		}
 		for _, device := range role.Devices {
 			if !enclaveContainerPathOk(device) || !strings.HasPrefix(device, "/dev/") || enclaveContainerTeePath(device) {
 				return fail("%s's device %q", role.MachineName, device)
@@ -459,6 +480,8 @@ type EnclaveContainerPlan struct {
 	// The cgroup directory each Exec'd process gets a leaf of its own beneath: beside the runtime's, under the
 	// scope's limits.
 	ExecCgroupPath string
+	// What each of them may take of the scope's.
+	ExecLimits     *EnclaveContainerExecLimits
 	OomScoreAdjust int
 	// The system calls the runtime's own filter drops beside its default (nspawn's --system-call-filter=~).
 	DeniedSystemCalls []string
@@ -511,6 +534,7 @@ func NewEnclaveContainerPlan(settings *EnclaveContainerSettings, role EnclaveCon
 		ScopeName:      roleSettings.MachineName + ".scope",
 		SliceName:      settings.SliceName,
 		OomScoreAdjust: roleSettings.OomScoreAdjust,
+		ExecLimits:     &EnclaveContainerExecLimits{CpuWeight: roleSettings.ExecCpuWeight, MemoryMaxPercent: roleSettings.ExecMemoryMaxPercent},
 		// nspawn's default allows io_uring (its @aio) and userfaultfd; the shim's filter drops them too, and more
 		DeniedSystemCalls: []string{"io_uring_setup", "io_uring_enter", "io_uring_register", "userfaultfd"},
 		InitArgv:          []string{settings.SeccompShimMountPath, "--", settings.InitPath},
@@ -684,9 +708,11 @@ type EnclaveContainerCommand struct {
 	CgroupPath string
 	// Whether the system makes the process its own leaf beneath CgroupPath and starts it in it: an Exec's.
 	CgroupLeaf bool
-	Stdin      io.Reader
-	Stdout     io.Writer
-	Stderr     io.Writer
+	// What the leaf may take, written before the process starts in it. Nil is no limit of its own.
+	Limits *EnclaveContainerExecLimits
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
 }
 
 // A process the system started. Safe for concurrent use; Wait is called once.
@@ -717,7 +743,8 @@ type EnclaveContainerSystem interface {
 	Start(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error)
 	// The container's first process, its pid as the daemon sees it, once it runs; 0 with no error until then.
 	Leader(plan *EnclaveContainerPlan) (int, error)
-	// Makes the Exec cgroup beside the runtime's, under the scope's limits, once the scope exists.
+	// Makes the Exec cgroup beside the runtime's, under the scope's limits, once the scope exists, and readies it for
+	// each command's own (ExecLimits).
 	PrepareExecCgroup(plan *EnclaveContainerPlan) error
 	// Configures the veth's two ends once the first process runs: the host end's address and its reverse-path
 	// filter, the container end's address and its default route through the host end, both up.

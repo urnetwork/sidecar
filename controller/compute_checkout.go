@@ -28,9 +28,6 @@ const (
 	ComputeCheckoutRefusalDailyLimit ComputeCheckoutRefusal = "daily_limit"
 	// A part of the request auto-renew (BAL-M12-11) builds: a compute tier, or the card threshold top-up saves.
 	ComputeCheckoutRefusalNotBuilt ComputeCheckoutRefusal = "not_built"
-	// The network's compute tier renews through a store, where it is changed (§48.6: "Change Compute Pro in the App
-	// Store on Dana's iPhone"): Stripe sells it no second tier.
-	ComputeCheckoutRefusalStoreTier ComputeCheckoutRefusal = "store_tier"
 )
 
 var (
@@ -68,6 +65,17 @@ type ComputeCheckoutAnswer struct {
 	// The network's tier on Stripe moved to the one asked for on its own subscription, which Stripe prorates (§48.6,
 	// D-BAL-8): no session to open, the change made.
 	Changed bool
+	// Beside balance_cap and daily_limit: the most §48.7 sells that the limits let through now, on its steps, which the
+	// device fills in; zero for none, and then when a day's or week's limit lets one through again, nil for the cap's.
+	MaxNanoUsd int64
+	RetryTime  *time.Time
+}
+
+// The refusal of a purchase past limits, with what they let through.
+func computeCheckoutLimited(settings *model.ComputeLedgerSettings, limits *ComputePurchaseAnswer) *ComputeCheckoutAnswer {
+	return &ComputeCheckoutAnswer{
+		Refusal: ComputeCheckoutRefusal(limits.Code()), MaxNanoUsd: limits.MaxSoldNanoUsd(settings), RetryTime: limits.RetryTime(settings),
+	}
 }
 
 // One Checkout session the host makes (§9.5, §9.11).
@@ -274,7 +282,7 @@ func ComputeCheckout(env operator.Env, ctx context.Context, settings *model.Comp
 		return nil, err
 	}
 	if !limits.Allowed {
-		return &ComputeCheckoutAnswer{Refusal: ComputeCheckoutRefusal(limits.Code())}, nil
+		return computeCheckoutLimited(settings, limits), nil
 	}
 	first, err := computeFirstPurchase(env, ctx, request.NetworkId)
 	if err != nil {

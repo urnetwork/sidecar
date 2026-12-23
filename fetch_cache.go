@@ -6,8 +6,9 @@
 //
 //	key     the run and the URL as §22.5 lists it (FetchNormalizeUrl): scheme and host case, a default port and a
 //	        fragment do not tell two URLs apart, the path and query do
-//	bounds  RunCacheMaxCount pages and RunCacheMaxByteCount bytes across every run, the page fetched longest ago going
-//	        first; a page larger than the bytes is not kept, and is fetched again
+//	bounds  RunCacheMaxByteCount bytes across every run, and no count of pages, so many agents' small pages all stay
+//	        (DESIGN-THIRD-PASS §53.4); the page fetched longest ago goes first, and a page larger than the bytes is not
+//	        kept, and is fetched again
 //	read    a hit hands back the page as it was kept, which the caller reads and must not change; a hit fetches
 //	        nothing and counts toward no rate
 //
@@ -16,9 +17,14 @@
 package sidecar
 
 import (
+	"container/list"
 	"sync"
 	"time"
 )
+
+// What a page takes in memory beside its text, and each heading, link, cell and value of it: its headers, pointers and
+// places in a list or a map, a reading.
+const fetchedPagePartByteCount = 64
 
 // See the file header.
 type FetchRunCache struct {
@@ -26,7 +32,9 @@ type FetchRunCache struct {
 	clock    Clock
 
 	stateLock sync.Mutex
-	keyPages  map[fetchRunCacheKey]*fetchRunCachePage
+	keyPages  map[fetchRunCacheKey]*list.Element
+	// every kept page, a *fetchRunCachePage each, the one fetched longest ago first
+	pages     *list.List
 	byteCount int64
 }
 
@@ -38,6 +46,7 @@ type fetchRunCacheKey struct {
 
 // One kept page, and when it was fetched.
 type fetchRunCachePage struct {
+	key       fetchRunCacheKey
 	page      *FetchedPage
 	fetchedAt time.Time
 	byteCount int64
@@ -51,7 +60,7 @@ func NewFetchRunCache(settings *FetchSettings, clock Clock) *FetchRunCache {
 	if clock == nil {
 		clock = RealClock{}
 	}
-	return &FetchRunCache{settings: settings, clock: clock, keyPages: map[fetchRunCacheKey]*fetchRunCachePage{}}
+	return &FetchRunCache{settings: settings, clock: clock, keyPages: map[fetchRunCacheKey]*list.Element{}, pages: list.New()}
 }
 
 // runId's page for rawUrl fetched within RunCacheTimeout, and true; false for none.
@@ -68,7 +77,7 @@ func (self *FetchRunCache) Get(runId Id, rawUrl string) (*FetchedPage, bool) {
 	if kept == nil {
 		return nil, false
 	}
-	return kept.page, true
+	return kept.Value.(*fetchRunCachePage).page, true
 }
 
 // Keeps page as runId's for rawUrl from now, unless it is larger than the cache holds.
@@ -87,18 +96,10 @@ func (self *FetchRunCache) Put(runId Id, rawUrl string, page *FetchedPage) {
 	if self.settings.RunCacheMaxByteCount < byteCount {
 		return
 	}
-	for 0 < len(self.keyPages) && (self.settings.RunCacheMaxCount <= len(self.keyPages) ||
-		self.settings.RunCacheMaxByteCount < self.byteCount+byteCount) {
-		var oldestKey fetchRunCacheKey
-		var oldest *fetchRunCachePage
-		for pageKey, kept := range self.keyPages {
-			if oldest == nil || kept.fetchedAt.Before(oldest.fetchedAt) {
-				oldestKey, oldest = pageKey, kept
-			}
-		}
-		self.removeWithLock(oldestKey)
+	for self.settings.RunCacheMaxByteCount < self.byteCount+byteCount {
+		self.removeWithLock(self.pages.Front().Value.(*fetchRunCachePage).key)
 	}
-	self.keyPages[key] = &fetchRunCachePage{page: page, fetchedAt: now, byteCount: byteCount}
+	self.keyPages[key] = self.pages.PushBack(&fetchRunCachePage{key: key, page: page, fetchedAt: now, byteCount: byteCount})
 	self.byteCount += byteCount
 }
 
@@ -122,27 +123,32 @@ func (self *FetchRunCache) Kept() (int, int64) {
 
 // Drops every page fetched RunCacheTimeout or more before now.
 func (self *FetchRunCache) expireWithLock(now time.Time) {
-	for key, kept := range self.keyPages {
-		if self.settings.RunCacheTimeout <= now.Sub(kept.fetchedAt) {
-			self.removeWithLock(key)
+	for oldest := self.pages.Front(); oldest != nil; oldest = self.pages.Front() {
+		kept := oldest.Value.(*fetchRunCachePage)
+		if now.Sub(kept.fetchedAt) < self.settings.RunCacheTimeout {
+			return
 		}
+		self.removeWithLock(kept.key)
 	}
 }
 
 // Drops key's page, if any.
 func (self *FetchRunCache) removeWithLock(key fetchRunCacheKey) {
 	if kept := self.keyPages[key]; kept != nil {
-		self.byteCount -= kept.byteCount
+		self.byteCount -= kept.Value.(*fetchRunCachePage).byteCount
+		self.pages.Remove(kept)
 		delete(self.keyPages, key)
 	}
 }
 
-// What a page holds in bytes, as the cache counts it: every string it carries, and data's values as they read.
+// What a page holds in bytes, as the cache counts it: every string it carries, data's values as they read, and
+// fetchedPagePartByteCount for each part of it.
 func fetchedPageByteCount(page *FetchedPage) int64 {
 	byteCount := int64(len(page.Url) + len(page.FinalUrl) + len(page.ContentType) + len(page.SniffedType) +
 		len(page.Title) + len(page.Description) + len(page.SiteName) + len(page.Byline) + len(page.Published) +
 		len(page.Modified) + len(page.Language) + len(page.Canonical) + len(page.Text) + len(page.Render) +
 		len(page.Notice))
+	byteCount += int64(1+len(page.Outline)+len(page.Links)+len(page.Tables)+len(page.Media)) * fetchedPagePartByteCount
 	for _, heading := range page.Outline {
 		byteCount += int64(len(heading.Text))
 	}
@@ -152,11 +158,11 @@ func fetchedPageByteCount(page *FetchedPage) int64 {
 	for _, table := range page.Tables {
 		byteCount += int64(len(table.Caption))
 		for _, cell := range table.Header {
-			byteCount += int64(len(cell))
+			byteCount += int64(len(cell) + fetchedPagePartByteCount)
 		}
 		for _, row := range table.Rows {
 			for _, cell := range row {
-				byteCount += int64(len(cell))
+				byteCount += int64(len(cell) + fetchedPagePartByteCount)
 			}
 		}
 	}
@@ -169,11 +175,12 @@ func fetchedPageByteCount(page *FetchedPage) int64 {
 	return byteCount
 }
 
-// What a page's structured data holds in bytes: its strings, every nested value's among them.
+// What a page's structured data holds in bytes: its strings, every nested value's among them, and each value's own part.
 func fetchDataByteCount(data *FetchData) int64 {
 	byteCount := int64(0)
 	var count func(value any)
 	count = func(value any) {
+		byteCount += fetchedPagePartByteCount
 		switch typed := value.(type) {
 		case string:
 			byteCount += int64(len(typed))

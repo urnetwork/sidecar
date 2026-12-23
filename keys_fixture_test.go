@@ -235,6 +235,9 @@ func readBackend(t *testing.T, backend SidecarStoreBackend, path string) []byte 
 	return content
 }
 
+// Whose enrollTestNetwork's networks are.
+var testEnrolledSignIn = SidecarSignIn{MemberId: Id{0xa1}, ClientId: Id{0xc1}}
+
 // One enrolled network, as CORE-M1-09 leaves it.
 func enrollTestNetwork(t *testing.T, instance *SidecarInstance, networkId Id) *keychain {
 	t.Helper()
@@ -250,6 +253,7 @@ func enrollTestNetwork(t *testing.T, instance *SidecarInstance, networkId Id) *k
 		ClientId:          NewId(),
 		SidecarId:         NewId(),
 		ConnectInstanceId: NewId(),
+		MemberId:          testEnrolledSignIn.MemberId,
 	})
 	if err != nil {
 		t.Fatal(err)

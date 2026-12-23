@@ -50,7 +50,7 @@ type EvsSettings struct {
 	// and the verifier's decoded objects make the operation's live memory a separate measure.
 	CatchUpByteCount int64
 	// The per-path read records a head reader keeps for one network, least recently used out
-	// (g0-recheck-0-head-reader-read-paths#1): 16,384.
+	// (g0-recheck-0-head-reader-read-paths#1): 65,536 (DESIGN-COMPUTE §53.7).
 	HeadReadRecordCount int
 	// The in-memory bytes the blobs of one operation share, a read's, a plan's, a push's or an export's (BlobBudget;
 	// owner decision 814), a delta base's among them: 1 MiB (§11.7). Past it a blob goes to the sealed local store, so
@@ -200,6 +200,10 @@ type EvsSettings struct {
 	// The largest file kept or read once for many callers: 1 MiB, four times what evs_read gives an agent at once, and
 	// 256 KiB on a phone. A larger one is read alone, so its bytes stay in the read's own budget.
 	ReadShareValueByteCount int64 `settings:"zero"`
+	// How long a caller waits for a read another caller has in flight while evs sends nothing of its answer, before it
+	// asks for itself: 2 s, longer than evs ordinarily takes to begin an answer, and little beside RequestTimeout, which
+	// a request with no answer takes.
+	ReadJoinTimeout time.Duration
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration
 	// And raises it again for the same ref and due generation at most this often: 24 h (DESIGN-DETAILS 9.2.8).
@@ -439,7 +443,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LogReplyMaxByteCount:     5 * 1024 * 1024,
 		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
-		HeadReadRecordCount:      16384,
+		HeadReadRecordCount:      65536,
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,
@@ -492,6 +496,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ListingCacheCount:        256,
 		ReadShareByteCount:       16 * 1024 * 1024,
 		ReadShareValueByteCount:  1024 * 1024,
+		ReadJoinTimeout:          2 * time.Second,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
