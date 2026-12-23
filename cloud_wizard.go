@@ -666,9 +666,14 @@ func (self *cloudCreateRun) mintInvite(ctx context.Context, record *CloudStackRe
 	if err != nil {
 		return err
 	}
-	self.invite.erase()
 	now := self.wizard.args.Now()
-	self.invite = &cloudInvite{text: text, expiresAt: now.Add(settings.InviteLifetime)}
+	waiting, err := HoldWait(&HarnessWait{Row: "K-48", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall,
+		On: "the cloud VM to enroll", Deadline: now.Add(settings.InviteLifetime)}, now)
+	if err != nil {
+		return err
+	}
+	self.invite.erase()
+	self.invite = &cloudInvite{text: text, expiresAt: waiting.Deadline}
 	record.InviteCount += 1
 	record.InviteExpiresMs = self.invite.expiresAt.UnixMilli()
 	return nil

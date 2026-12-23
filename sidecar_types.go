@@ -119,6 +119,8 @@ type Sidecar struct {
 	// Forwarding's setup for the app's VPN component, which a host installs (bridge_setup_forward.go). Held as any, as
 	// search is: the forwarding leg sets up nothing.
 	forwardingSetup atomic.Value
+	// Told when a VPN component may lack something of this role's (AddForwardingCallback).
+	forwardingCallbacks CallbackList[func()]
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value

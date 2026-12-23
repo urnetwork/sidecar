@@ -565,8 +565,21 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		return nil, false, serviceRefusal(ServiceCodeRefused, err, "human-only input was not approved")
 	}
 	defer clear(filled)
-	callCtx, timedOut, end := serviceCallContext(ctx, self.settings.CallTimeout, self.clock)
-	defer end()
+	wait := &HarnessWait{Row: "K-78", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the answer of " + call.Host, Deadline: self.clock.Now().Add(self.settings.CallTimeout)}
+	left := false
+	answer, err := waitForWork(ctx, self.clock, wait, func(callCtx context.Context) (*serviceAnswer, error) {
+		answer, sent, err := self.sendWithin(callCtx, ctx, wait.Deadline, session, call, target, access, filled, values)
+		left = sent
+		return answer, err
+	})
+	return answer, left, err
+}
+
+// The request and its answer within callCtx, which ends at deadline or with ctx, the caller's. An answer at the deadline
+// is late, whether or not callCtx has ended yet.
+func (self *ServiceComponent) sendWithin(callCtx context.Context, ctx context.Context, deadline time.Time, session *ServiceEgressSession, call *ServiceCall,
+	target *url.URL, access *ConnectionAccess, filled []byte, values *humanValues) (*serviceAnswer, bool, error) {
 	var sent atomic.Bool
 	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{
 		// from here a byte of the request may be on the wire
@@ -594,7 +607,7 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case timedOut():
+		case callCtx.Err() != nil || !self.clock.Now().Before(deadline):
 			return serviceRefusal(ServiceCodeTimeout, err, "no answer within %s", self.settings.CallTimeout)
 		}
 		return err

@@ -122,6 +122,10 @@ func (self *harnessSshExec) RunTier(call *HarnessCall, args []byte) string {
 	if call == nil || call.agent == nil || call.agent.lifeCtx == nil {
 		return HarnessToolTierOutward
 	}
+	if sshExecAsksPerson(args) {
+		// its dialog's Submit is the person's approval of the whole call (§37.16)
+		return HarnessToolTierWrite
+	}
 	if call.run != nil && !call.run.scheduleRestricted && !call.run.Tainted() {
 		return HarnessToolTierWrite
 	}
@@ -154,6 +158,9 @@ func (self *harnessSshExec) Execute(ctx context.Context, id string, args []byte,
 	}
 	if call.commandResult != nil && call.tier == HarnessToolTierOutward {
 		return call.commandResult(ctx, call.outcome)
+	}
+	if call.tier == HarnessToolTierWrite && sshExecAsksPerson(args) {
+		return self.private(ctx, call, args)
 	}
 	if call.tier != HarnessToolTierWrite || call.outcome != nil {
 		return nil, ErrHarnessToolUngated

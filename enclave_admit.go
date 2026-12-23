@@ -279,12 +279,18 @@ func (self *EnclaveAdmitter) proposeAdmission(ctx context.Context, args *Enclave
 	}
 	proposalId := act.proposalId(0)
 	notAfter := time.UnixMilli(act.statements[0].notAfterMs)
+	waiting, err := HoldWait(&HarnessWait{Row: "K-46", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall,
+		On:       fmt.Sprintf("an Owner's, Admin's or IT admin's device cosigns proposal %s", hex.EncodeToString(proposalId)),
+		Deadline: notAfter}, clockOrReal(self.args.Sidecar.clock).Now())
+	if err != nil {
+		return nil, err
+	}
 	admission := &EnclaveAdmission{
 		ProposalId: proposalId,
 		NotAfter:   notAfter,
-		Waiting: fmt.Sprintf("self_admit is off: enclave %s's incarnation %s is admitted once an Owner's, Admin's or IT admin's device cosigns proposal %s, before %s",
-			hex.EncodeToString(place.enclaveId.Bytes()), hex.EncodeToString(args.SidecarId.Bytes()), hex.EncodeToString(proposalId),
-			notAfter.UTC().Format(time.RFC3339)),
+		Waiting: fmt.Sprintf("self_admit is off: enclave %s's incarnation %s is admitted once %s, before %s",
+			hex.EncodeToString(place.enclaveId.Bytes()), hex.EncodeToString(args.SidecarId.Bytes()), waiting.On,
+			waiting.Deadline.UTC().Format(time.RFC3339)),
 	}
 	if _, err := act.Run(ctx, args.Check); err != nil {
 		if errors.Is(err, ErrSidecarActPending) {
