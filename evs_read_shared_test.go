@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -130,6 +131,26 @@ func (self *evsTestClient) countReads(handler http.Handler) *evsTestReadCounts {
 	return counts
 }
 
+// A push by a tainted run, whose sealed metadata says so.
+func (self *evsTestWorld) pushTainted(t *testing.T, changes ...*evsTestChange) uint64 {
+	t.Helper()
+	sealed, err := EvsSealMetadata(evsTestKeys(t, self.repoId, self.generation).manifest, &protocol.EvsSealedMetadata{
+		Provenance: &protocol.EvsProvenance{Tainted: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.nextMetadata = sealed
+	return self.push(changes...)
+}
+
+// One read of path as evs_read asks for it.
+func evsTestSharedRead(ctx context.Context, repo *EvsRepo, args *EvsReadArgs) ([]byte, *EvsFileInfo, error) {
+	out := &bytes.Buffer{}
+	info, err := repo.ReadHead(ctx, args, out)
+	return out.Bytes(), info, err
+}
+
 // evs_list with settings reads each child's setting once a head (B4): the same listing at the same head asks for the
 // directory alone, a push that moves the head reads them again, and what one caller does to its answer reaches no
 // other.
@@ -217,5 +238,58 @@ func TestEvsAKeptListingStillAsksTheReceiptGate(t *testing.T) {
 	reader.client.SetPreDecrypt(func(context.Context, Id, Id, [][]byte) error { return ErrEvsReceiptGate })
 	if listing, err := repo.List(t.Context(), &EvsReadArgs{Path: "docs"}); !errors.Is(err, ErrEvsReceiptGate) || listing != nil {
 		t.Fatalf("a kept listing past a closed gate: %+v %v", listing, err)
+	}
+}
+
+// A push's record is asked for once, and its signer's checks run on every use: a signature that does not hold alarms
+// at each, and a signer whose write right the state no longer shows gets nothing from what is kept, answered as with
+// nothing shared.
+func TestEvsAKeptPushRecordIsCheckedAtEveryUse(t *testing.T) {
+	refusals := []string{}
+	for _, shared := range []bool{true, false} {
+		writer := newEvsTestWriter(t)
+		agent := newEvsTestAgent(t, writer.world.signer, "kept", writer.test.clock.Now().Add(time.Hour))
+		writer.test.client.args.SignProvenance = agent.signer(true)
+		writer.server.know("a.md")
+		if _, err := writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{AgentId: &agent.agentId, Tainted: true, Writes: []*EvsPathWrite{
+			{Path: "a.md", Content: bytes.NewReader([]byte("an agent's words"))},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		reader := writer.provenanceReader(t, "kept reader")
+		counts := reader.countReads(writer.server)
+		if !shared {
+			reader.client.sharing = nil
+		}
+		repo := reader.client.Repo(writer.world.repoId)
+		args := &EvsReadArgs{Path: "a.md", Provenance: true}
+		pushReads := 0
+		for use := 1; use <= 3; use += 1 {
+			_, info, err := evsTestSharedRead(t.Context(), repo, args)
+			if err != nil || info.Provenance == nil || !info.Provenance.Refused || !info.Provenance.Tainted {
+				t.Fatalf("shared %t, use %d: %+v %v", shared, use, info, err)
+			}
+			if alarms := len(reader.eventsOf(SidecarEventEvsAlarm)); alarms != use {
+				t.Errorf("shared %t, use %d: %d alarms", shared, use, alarms)
+			}
+			// each caller's answer is its own to change
+			info.Provenance.Refused, info.Provenance.Tainted = false, false
+			pushReads += counts.take()[evsTestReadsPush]
+		}
+		if want := map[bool]int{true: 1, false: 3}[shared]; pushReads != want {
+			t.Errorf("shared %t: %d push reads for three uses, not %d", shared, pushReads, want)
+		}
+		config := writer.world.config
+		config.stateLock.Lock()
+		config.writers = nil
+		config.stateLock.Unlock()
+		content, info, err := evsTestSharedRead(t.Context(), repo, &EvsReadArgs{Path: "a.md", Provenance: true, Fresh: true})
+		if err == nil || info != nil || len(content) != 0 {
+			t.Fatalf("shared %t, the signer revoked: %q %+v %v", shared, content, info, err)
+		}
+		refusals = append(refusals, err.Error())
+	}
+	if refusals[0] != refusals[1] {
+		t.Errorf("the revoked signer's refusal is %q from what is kept, else %q", refusals[0], refusals[1])
 	}
 }

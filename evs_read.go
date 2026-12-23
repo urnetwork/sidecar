@@ -212,6 +212,19 @@ type evsProvenanceReadFunction func(ctx context.Context, repo *EvsRepo, result *
 // the forwarding role's legs, where a read gives no provenance. Written only by init.
 var evsProvenanceRead evsProvenanceReadFunction
 
+// What one client's reads do once and share (evs_read_shared.go; DESIGN-THIRD-PASS §53.4). Every method answers a caller
+// that has passed its own gates, and holds what it answers to none of them.
+type evsReadSharing interface {
+	// The sealed metadata of a verified statement's push, which read reads from its record and checks. Nobody writes it.
+	pushMetadata(ctx context.Context, repo *EvsRepo, refId Id, statement *EvsVerifiedStatement, read func(ctx context.Context) ([]byte, error)) ([]byte, error)
+	// Drops what is kept and keeps nothing more.
+	close()
+}
+
+// Makes a client's sharing, nil on the ios_extension legs, where each read works alone: a deliberate seam
+// (check/legs_closure_test.go's iosExtensionLegSeams). Written only by init.
+var newEvsReadSharing func(client *EvsClient) evsReadSharing
+
 // Keeps a verified read with the chain it used, under the cache context captured before the read started.
 type evsReadCacheFunction func(
 	ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo,
