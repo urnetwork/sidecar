@@ -21,6 +21,8 @@ var ErrMemberDeviceScopeUnavailable = errors.New("the opening member's verified 
 // An opaque enrollment proof for an app's other-device review. Each read proves the same enrollment at one current
 // config state that a follow's terminal page covered.
 type MemberDeviceScope struct {
+	// the member scope of the opening and of each later read
+	capture   memberTeamScopeCapture
 	opening   *MemberTeamScope
 	memberId  Id
 	admission memberDeviceAdmission
@@ -52,7 +54,12 @@ func memberDeviceAdmissionOf(state *ConfigState, sidecarId, memberId Id) (member
 // Proves the caller's expected network, member and acting sidecar against the active committed enrollment and its
 // signed admission, at a state a follow's terminal page covered.
 func (self *Sidecar) CaptureMemberDeviceScope(ctx context.Context, networkId, memberId, actingSidecarId Id) (*MemberDeviceScope, error) {
-	opening, err := self.CaptureMemberTeamScope(ctx, memberId)
+	return captureMemberDeviceScopeFrom(ctx, self.CaptureMemberTeamScope, networkId, memberId, actingSidecarId)
+}
+
+// CaptureMemberDeviceScope over the member scope capture reads, at the opening and at each later read.
+func captureMemberDeviceScopeFrom(ctx context.Context, capture memberTeamScopeCapture, networkId, memberId, actingSidecarId Id) (*MemberDeviceScope, error) {
+	opening, err := capture(ctx, memberId)
 	if err != nil {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
@@ -63,7 +70,7 @@ func (self *Sidecar) CaptureMemberDeviceScope(ctx context.Context, networkId, me
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
 	return &MemberDeviceScope{
-		opening: opening, memberId: memberId, admission: admission,
+		capture: capture, opening: opening, memberId: memberId, admission: admission,
 		pin: opening.state.Pin(), log: opening.log,
 	}, nil
 }
@@ -210,7 +217,7 @@ func (self *MemberDeviceScope) read(ctx context.Context) (*MemberTeamScope, erro
 	if self.Retired() {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}
-	current, err := self.opening.host.CaptureMemberTeamScope(ctx, self.memberId)
+	current, err := self.capture(ctx, self.memberId)
 	if err != nil || ctx.Err() != nil || !self.advance(current) {
 		return nil, ErrMemberDeviceScopeUnavailable
 	}

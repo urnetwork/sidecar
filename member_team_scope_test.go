@@ -136,15 +136,15 @@ func TestMemberTeamScopeSaysBusyForAHeldLock(t *testing.T) {
 		name string
 		lock sync.Locker
 	}{
-		{"enrollment", &core.enrollLock},
-		{"member replica", &core.memberReplicaLock},
-		{"sidecar", &core.stateLock},
-		{"authorities", &core.authorities.stateLock},
-		{"instance", &core.instance.stateLock},
-		{"instance operation", &core.instance.operationLock},
-		{"keychain writer", &scope.keychain.persistLock},
-		{"follower", &replica.follower.stateLock},
-		{"follower state", &replica.follower.state.stateLock},
+		{name: "enrollment", lock: &core.enrollLock},
+		{name: "member replica", lock: &core.memberReplicaLock},
+		{name: "sidecar", lock: &core.stateLock},
+		{name: "authorities", lock: &core.authorities.stateLock},
+		{name: "instance", lock: &core.instance.stateLock},
+		{name: "instance operation", lock: &core.instance.operationLock},
+		{name: "keychain writer", lock: &scope.keychain.persistLock},
+		{name: "follower", lock: &replica.follower.stateLock},
+		{name: "follower state", lock: &replica.follower.state.stateLock},
 	} {
 		held.lock.Lock()
 		result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId)
