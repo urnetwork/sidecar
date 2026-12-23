@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -133,4 +134,60 @@ func TestCheckoutClonesOnlyWhatIsTheBlob(t *testing.T) {
 	third, thirdFiles := open()
 	newWorktree(thirdFiles, third)
 	holds(third)
+}
+
+// A worktree of an agent's workspace clones too: the clone counts against the workspace's cap as a write does, one past
+// it leaves nothing, and its name is published.
+func TestWorkspaceClonesWithinItsCap(t *testing.T) {
+	workspace := newHarnessTestWorkspace(t, 4096)
+	from := filepath.Join(t.TempDir(), "source.txt")
+	if err := os.WriteFile(from, []byte(strings.Repeat("ten bytes\n", 300)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileSystem, closeFileSystem, err := newGitWorkspaceFileSystem(workspace, "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloner, ok := fileSystem.(gitFileCloner)
+	if !ok {
+		t.Fatal("a workspace's worktree clones nothing")
+	}
+	clone := func(name string) (bool, error) {
+		t.Helper()
+		source, err := os.Open(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer source.Close()
+		return cloner.cloneFile(source, name, 0o644, 3000)
+	}
+	holds := func(want int64) {
+		t.Helper()
+		if used, err := workspace.Usage(); err != nil || used != want {
+			t.Fatalf("the workspace holds %d bytes, not %d: %v", used, want, err)
+		}
+	}
+	tree := fileSystem.(*gitWorkspaceFileSystem)
+	host := tree.GitFileSystem
+	tree.GitFileSystem = &gitTestCloningFileSystem{GitFileSystem: host}
+	if cloned, err := clone("first.txt"); err != nil || !cloned {
+		t.Fatalf("cloned %v: %v", cloned, err)
+	}
+	holds(3000)
+	// this host's file system, which takes the bytes before it asks for the clone
+	tree.GitFileSystem = host
+	if cloned, err := clone("second.txt"); cloned || !errors.Is(err, ErrGitWorkspaceFull) {
+		t.Fatalf("a clone past the cap: %v, %v", cloned, err)
+	}
+	if _, err := fileSystem.Lstat("second.txt"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a refused clone left a file: %v", err)
+	}
+	holds(3000)
+	if err := closeFileSystem(); err != nil {
+		t.Fatal(err)
+	}
+	names := workspace.names.snapshot().paths
+	if row := names["repo/first.txt"]; row == nil || row.file.Size != 3000 || names["repo/second.txt"] != nil {
+		t.Fatalf("the names hold %+v for the clone", row)
+	}
 }

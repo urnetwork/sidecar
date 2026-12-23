@@ -216,9 +216,28 @@ func (self *MailClient) OneTimeCodes(ctx context.Context, since time.Time) ([]*M
 		if err != nil {
 			return nil, err
 		}
-		return remote.oneTimeCodes(ctx, since)
+		return remote.oneTimeCodes(ctx, since, false)
 	}
 	return self.oneTimeCodes(ctx, since, true)
+}
+
+// The codes that arrived by mail since then, newest first, and none that a login makes itself: what an app shows with no
+// unlock (DESIGN-UI.md B1, UI-90). The vault is not opened for it, and a receiver that answers more is not believed.
+func (self *MailClient) MailedOneTimeCodes(ctx context.Context, since time.Time) ([]*MailOneTimeCode, error) {
+	remote, err := self.remoteFor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if remote == nil {
+		return self.oneTimeCodes(ctx, since, false)
+	}
+	codes, err := remote.oneTimeCodes(ctx, since, true)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(codes, func(code *MailOneTimeCode) bool {
+		return code == nil || code.Source != MailOneTimeCodeMail
+	}), nil
 }
 
 // The codes for since on, newest first, the vault's TOTP among them only where vault is true: a paired device that is
@@ -400,13 +419,13 @@ func (self *mailRemoteCall) vaultAct(ctx context.Context, call string, request a
 	return reply.Close()
 }
 
-// The one-time codes as the receiver computes them for now (MailClient.OneTimeCodes), never cached: while the
-// receiver is away they answer EVS_HOLDER_OFFLINE.
-func (self *mailRemoteCall) oneTimeCodes(ctx context.Context, since time.Time) ([]*MailOneTimeCode, error) {
+// The one-time codes as the receiver computes them for now (MailClient.OneTimeCodes), or the mailed ones alone
+// (MailClient.MailedOneTimeCodes), never cached: while the receiver is away they answer EVS_HOLDER_OFFLINE.
+func (self *mailRemoteCall) oneTimeCodes(ctx context.Context, since time.Time, mailedOnly bool) ([]*MailOneTimeCode, error) {
 	if err := self.awayError(); err != nil {
 		return nil, err
 	}
-	request, err := mailRemoteJson(&mailRemoteCodesRequest{SinceMillis: since.UnixMilli()})
+	request, err := mailRemoteJson(&mailRemoteCodesRequest{SinceMillis: since.UnixMilli(), MailedOnly: mailedOnly})
 	if err != nil {
 		return nil, err
 	}
