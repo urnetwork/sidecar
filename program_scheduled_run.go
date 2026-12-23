@@ -509,6 +509,6 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 // still starts it: it is skipped then.
 func programScheduleLate(due time.Time, window time.Duration, now time.Time) bool {
 	wait, err := HoldWait(&HarnessWait{Row: "K-84", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsRun, On: "its device to be on",
-		Deadline: time.UnixMilli(due.Add(window).UnixMilli() + 1), Default: "skipped"}, due)
+		Deadline: time.UnixMilli(due.Add(window).UnixMilli() + 1)}, due)
 	return err != nil || wait.Over(now)
 }

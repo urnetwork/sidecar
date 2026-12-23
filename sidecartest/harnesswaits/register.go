@@ -357,6 +357,8 @@ func readCall(at string, literal *ast.CompositeLit) *Call {
 		case "Deadline":
 			call.HasDeadline = true
 		case "Default":
+			// one the code computes can't be read here, and Harness.Wait refuses any but the row's own
+			call.Default = "words the code computes"
 			if literal, ok := field.Value.(*ast.BasicLit); ok {
 				call.Default, _ = strconv.Unquote(literal.Value)
 			}

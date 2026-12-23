@@ -173,7 +173,7 @@ func (self *ProgramImportSession) Begin(ctx context.Context, person bool) error 
 	}
 	started := false
 	wait := &HarnessWait{Row: "K-123", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the import to start again",
-		Deadline: self.clock.Now().Add(self.wakeTimeout), Default: "the message isn't sent"}
+		Deadline: self.clock.Now().Add(self.wakeTimeout)}
 	_, err = waitForWork(ctx, self.clock, wait, func(ctx context.Context) (struct{}, error) {
 		if err := self.runtime.Start(ctx, self.id); err != nil {
 			return struct{}{}, err
