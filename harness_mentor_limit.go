@@ -17,9 +17,43 @@ const (
 	PlanLimitPaidMentor  = "choose a paid mentor"
 )
 
-// The choices a limited mentor offers.
-func planLimitMentorOptions() []string {
-	return []string{PlanLimitWait, PlanLimitLocalMentor, PlanLimitPaidMentor}
+// The choices the person has now: to wait, and each kind of stand-in this device and the run's pairing allow.
+func (self *harnessAgent) planLimitMentorOptions(ctx context.Context) []string {
+	options := []string{PlanLimitWait}
+	catalog, err := self.harness.router.Catalog(ctx)
+	if err != nil {
+		return options
+	}
+	if name := self.localStandIn(catalog); name != "" {
+		options = append(options, PlanLimitLocalMentor)
+	}
+	offered, err := self.paidStandIns(ctx)
+	if err == nil && len(planLimitPaidChoices(catalog, offered)) != 0 {
+		options = append(options, PlanLimitPaidMentor)
+	}
+	return options
+}
+
+// The local model this device would run, "" where it has none or the worker is that model.
+func (self *harnessAgent) localStandIn(catalog *InferCatalog) string {
+	name, _ := catalog.Recommended()
+	if name == self.currentModel() {
+		return ""
+	}
+	return name
+}
+
+// Which priced models may stand in for the run's mentor. A price list shows no label, so it offers only what the person's
+// pairing already lets read the run.
+func (self *harnessAgent) paidStandIns(ctx context.Context) (func(name string, entry *InferCatalogEntry) bool, error) {
+	worker, err := self.harness.modelEntry(ctx, self.currentModel())
+	if err != nil {
+		return nil, err
+	}
+	limited := self.pairedMentor()
+	return func(name string, entry *InferCatalogEntry) bool {
+		return name != worker.Name && name != limited && (entry.Label == worker.Entry.Label || self.spec.MentorLabelAcknowledged)
+	}, nil
 }
 
 // The open question about a limited mentor, which its prompt's end closes.
@@ -31,30 +65,37 @@ type harnessMentorAsk struct {
 // Takes a plan's refusal of a consult, told once for each reset. It never holds the caller.
 func (self *harnessAgent) mentorLimited(failure *InferError, delivery bool) {
 	limit := &PlanLimit{Plan: failure.Reason, ResetAtMs: failure.RetryAtMs, Wait: failure.planWait}
-	// a schedule's models are the ones the person approved, and a run no one watches can't ask
-	asks := !limit.Wait && self.run.schedule == nil && self.harness.ui.Attached(self.run.Id())
-	told, ask, ctx := func() (bool, *harnessMentorAsk, context.Context) {
+	told := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.mentor.consults = max(0, self.mentor.consults-1)
 		if delivery {
 			self.mentor.delivered = false
 		}
-		if self.mentor.limitedUntilMs == limit.ResetAtMs {
-			return true, nil, nil
-		}
+		told := self.mentor.limitedUntilMs == limit.ResetAtMs
 		self.mentor.limitedUntilMs = limit.ResetAtMs
-		if !asks || self.mentor.ask != nil {
-			return false, nil, nil
-		}
-		ctx, cancel := context.WithCancel(self.workContext(self.lifeCtx))
-		self.mentor.ask = &harnessMentorAsk{cancel: cancel, done: make(chan struct{})}
-		return false, self.mentor.ask, ctx
+		return told
 	}()
 	if told {
 		return
 	}
-	self.emit(newHarnessMentorLimitEvent(limit))
+	options := self.planLimitMentorOptions(self.workContext(self.lifeCtx))
+	self.emit(newHarnessMentorLimitEvent(limit, options))
+	// a schedule's models are the ones the person approved, a run no one watches can't ask, and waiting alone is no choice
+	if limit.Wait || self.run.schedule != nil || !self.harness.ui.Attached(self.run.Id()) || len(options) == 1 {
+		return
+	}
+	ask, ctx := func() (*harnessMentorAsk, context.Context) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// the prompt may have ended, or another limit's question be open
+		if self.mentor.ask != nil || self.mentor.limitedUntilMs != limit.ResetAtMs {
+			return nil, nil
+		}
+		ctx, cancel := context.WithCancel(self.workContext(self.lifeCtx))
+		self.mentor.ask = &harnessMentorAsk{cancel: cancel, done: make(chan struct{})}
+		return self.mentor.ask, ctx
+	}()
 	if ask == nil {
 		return
 	}
@@ -68,17 +109,17 @@ func (self *harnessAgent) mentorLimited(failure *InferError, delivery bool) {
 			}
 		}()
 		defer ask.cancel()
-		if err := self.askLimitedMentor(ctx, failure); err != nil && ctx.Err() == nil {
+		if err := self.askLimitedMentor(ctx, failure, options); err != nil && ctx.Err() == nil {
 			self.harness.log.Warningf("[harness]a limited mentor was not replaced: %v", err)
 		}
 	}()
 }
 
 // Asks what the mentor does until its plan's reset, and pairs the model the person picks in its place.
-func (self *harnessAgent) askLimitedMentor(ctx context.Context, failure *InferError) error {
+func (self *harnessAgent) askLimitedMentor(ctx context.Context, failure *InferError, options []string) error {
 	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{waitRow: "K-89", waitCall: "mentor",
 		Method: HarnessUiSelect, Title: "Mentor plan limit", Message: failure.Message + " The agent goes on without its mentor.",
-		Options: planLimitMentorOptions()})
+		Options: options})
 	if err != nil {
 		return err
 	}
@@ -91,22 +132,18 @@ func (self *harnessAgent) askLimitedMentor(ctx context.Context, failure *InferEr
 		if err != nil {
 			return err
 		}
-		name, entry := catalog.Recommended()
-		if entry == nil {
-			return errors.New("no local model is recommended for this device")
+		name := self.localStandIn(catalog)
+		if name == "" {
+			return errors.New("no local model can stand in on this device")
 		}
 		return self.standInMentor(ctx, name, failure)
 	case PlanLimitPaidMentor:
-		worker, err := self.harness.modelEntry(ctx, self.currentModel())
+		offered, err := self.paidStandIns(ctx)
 		if err != nil {
 			return err
 		}
-		limited := self.pairedMentor()
-		// a price list shows no label, so it offers only what the person's pairing already lets read the run
 		name, err := self.askPaidModel(ctx, &HarnessUiRequest{waitRow: "K-89", waitCall: "mentor", Method: HarnessUiSelect,
-			Title: "Paid mentor for this run"}, func(name string, entry *InferCatalogEntry) bool {
-			return name != worker.Name && name != limited && (entry.Label == worker.Entry.Label || self.spec.MentorLabelAcknowledged)
-		})
+			Title: "Paid mentor for this run"}, offered)
 		if err != nil || name == "" {
 			return err
 		}
@@ -137,7 +174,7 @@ func (self *harnessAgent) standInMentor(ctx context.Context, name string, failur
 		self.mentor.standIn = mentor.Name
 	}()
 	self.harness.openRunMentorUpdate(self)
-	stood := newHarnessMentorLimitEvent(&PlanLimit{Plan: failure.Reason, ResetAtMs: failure.RetryAtMs})
+	stood := newHarnessMentorLimitEvent(&PlanLimit{Plan: failure.Reason, ResetAtMs: failure.RetryAtMs}, []string{})
 	stood.fields.set("standIn", mentor.Name)
 	self.emit(stood)
 	return nil

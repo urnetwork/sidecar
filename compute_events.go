@@ -30,6 +30,8 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -242,12 +244,82 @@ type computeEnclaveNamer interface {
 	computeEnclaveName(ctx context.Context, enclaveId Id) (string, error)
 }
 
-// Raises compute_needed for an enclave whose next month the balance can't reserve, once for that month (§48.13). Only a
-// device of the enclave's sponsor can name it, so no other member's device raises it. A name that does not read, or a
-// prompt muted by Not now, is tried again at the next read.
+// A host whose sealed store outlives this client.
+type computeStoreHost interface {
+	// See Sidecar.LocalStore.
+	LocalStore() SidecarStore
+}
+
+// Where a device keeps the months it raised, by enclave, never sent.
+const computeMonthsRaisedName = "compute-months"
+
+// The file's directory, nil with a host that keeps none.
+func (self *ComputeClient) monthsStore() (SidecarStore, error) {
+	host, ok := self.host.(computeStoreHost)
+	if !ok {
+		return nil, nil
+	}
+	return host.LocalStore().Directory(computeMonthsRaisedName, computeMonthsRaisedName)
+}
+
+// Whether the months this device raised before it last started are read: not while its store is locked. A file that does
+// not read is as none, so its months are raised again and not lost.
+func (self *ComputeClient) readMonthsRaised() bool {
+	self.stateLock.Lock()
+	read := self.monthsRaised != nil
+	self.stateLock.Unlock()
+	if read {
+		return true
+	}
+	raised := map[string]int64{}
+	store, err := self.monthsStore()
+	if err == nil && store != nil {
+		_, err = aclPrefixReadStoreJson(store, computeMonthsRaisedName, &raised)
+	}
+	if errors.Is(err, ErrSidecarStoreLocked) {
+		return false
+	}
+	if err != nil {
+		self.log.Warningf("[compute]the months raised before do not read: %v", err)
+	}
+	if err != nil || raised == nil {
+		raised = map[string]int64{}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.monthsRaised = raised
+	return true
+}
+
+// Keeps month as raised, here and past a restart.
+func (self *ComputeClient) keepMonthRaised(month *ComputeMonthDue) {
+	data, err := func() ([]byte, error) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.monthsRaised[month.EnclaveId.String()] = month.PeriodEndMs
+		return json.Marshal(self.monthsRaised)
+	}()
+	var store SidecarStore
+	if err == nil {
+		store, err = self.monthsStore()
+	}
+	if err == nil && store != nil {
+		err = aclPrefixWriteStoreFile(store, computeMonthsRaisedName, data)
+	}
+	if err != nil {
+		self.log.Warningf("[compute]a month raised is not kept past a restart: %v", err)
+	}
+}
+
+// Raises compute_needed for an enclave whose next month the balance can't reserve, once for that month (§48.13), and not
+// again after a restart. Only a device of the enclave's sponsor can name it, so no other member's device raises it. A name
+// that does not read, or a prompt muted by Not now, is tried again at the next read.
 func (self *ComputeClient) raiseMonthsDue(ctx context.Context, balance *ComputeBalance) {
 	namer, ok := self.host.(computeEnclaveNamer)
 	if !ok {
+		return
+	}
+	if len(balance.MonthsDue) == 0 || !self.readMonthsRaised() {
 		return
 	}
 	for _, month := range balance.MonthsDue {
@@ -260,12 +332,7 @@ func (self *ComputeClient) raiseMonthsDue(ctx context.Context, balance *ComputeB
 		if !self.raiseNeeded(ComputeActionEnclave) {
 			continue
 		}
-		self.stateLock.Lock()
-		if self.monthsRaised == nil {
-			self.monthsRaised = map[Id]int64{}
-		}
-		self.monthsRaised[month.EnclaveId] = month.PeriodEndMs
-		self.stateLock.Unlock()
+		self.keepMonthRaised(month)
 	}
 }
 
@@ -273,7 +340,7 @@ func (self *ComputeClient) raiseMonthsDue(ctx context.Context, balance *ComputeB
 func (self *ComputeClient) monthRaised(month *ComputeMonthDue) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.monthsRaised[month.EnclaveId] == month.PeriodEndMs
+	return self.monthsRaised[month.EnclaveId.String()] == month.PeriodEndMs
 }
 
 // Silence just this kind of action until a day after Not now.
