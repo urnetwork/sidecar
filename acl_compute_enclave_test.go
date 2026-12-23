@@ -31,7 +31,8 @@ func newTestAclEnclaveTeam(t *testing.T) *testAclEnclaveTeam {
 	self.laptop = world.device("builder laptop", self.builder)
 	self.enclave = world.id("enclave")
 	self.incarnation = self.admit("incarnation 1")
-	world.tag("enclave")
+	// the network's own name for the tag every enclave's admission carries
+	world.tags.Atoms = append(world.tags.Atoms, &protocol.ConfigAtomName{Name: "enclave", AtomId: EnclaveTagAtom().Bytes()})
 	world.tag("printer")
 	world.setPolicy(t, strings.Replace(testAclComputeDocument, `"group:builders"`, `"user:builder@example.com"`, 1))
 	return self
