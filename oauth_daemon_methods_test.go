@@ -5,6 +5,7 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -162,6 +163,7 @@ func TestDaemonConnectionRefusalCodes(t *testing.T) {
 		{err: ErrConnectDeclined, code: DaemonConnectionCodeDeclined},
 		{err: ErrConnectFlowExpired, code: DaemonConnectionCodeExpired},
 		{err: ErrConnectRedirect, code: DaemonConnectionCodeRedirect},
+		{err: fmt.Errorf("%w: another nonce", ErrConnectIdToken), code: DaemonConnectionCodeRedirect},
 		{err: ErrConnectionRefused, code: DaemonConnectionCodeRefused},
 		{err: ErrConnectRefused, code: DaemonConnectionCodeRefused},
 		{err: ErrConnectionInvalid, code: DaemonConnectionCodeInvalid},

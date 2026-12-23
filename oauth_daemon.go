@@ -869,7 +869,7 @@ func ConnectionRefusalCode(err error) string {
 		return DaemonConnectionCodeDeclined
 	case errors.Is(err, ErrConnectFlowExpired), errors.Is(err, ErrConnectFlowSpent):
 		return DaemonConnectionCodeExpired
-	case errors.Is(err, ErrConnectRedirect):
+	case errors.Is(err, ErrConnectRedirect), errors.Is(err, ErrConnectIdToken):
 		return DaemonConnectionCodeRedirect
 	case errors.Is(err, ErrConnectionRefused), errors.Is(err, ErrConnectRefused), errors.Is(err, ErrPlanSigninRefused):
 		return DaemonConnectionCodeRefused

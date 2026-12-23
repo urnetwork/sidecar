@@ -103,7 +103,7 @@ func urConnectionRefusalFix(refusal *sidecar.DaemonConnectionRefusal) string {
 	case sidecar.DaemonConnectionCodeExpired:
 		return "the sign-in took longer than it may: run ur connect again"
 	case sidecar.DaemonConnectionCodeRedirect:
-		return "the provider's redirect was not this sign-in's: nothing was connected"
+		return "the provider's answer was not this sign-in's: nothing was connected"
 	case sidecar.ComputeDisclosureCodeRequired:
 		return fmt.Sprintf("%s version %d (%s): the person acknowledges it with ur disclosures ack %s at a terminal, or in the app",
 			sidecar.HarnessSanitizeLine(refusal.Disclosure), refusal.Version, sidecar.HarnessSanitizeLine(refusal.Summary),
