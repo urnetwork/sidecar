@@ -26,6 +26,9 @@
 //	           table. A mode it cannot apply, or a step that fails, leaves no default route and the table dropping.
 //	           The plan is web fetch's WebFetchEnclaveEgress too, so the daemon's fetches leave as its agents' traffic
 //	           does (fetch_enclave.go)
+//	start      a direct ends with the incarnation its approval named: the write that names the next one takes it, and
+//	           its effect key, out of the settings file (endDirect), and a daemon opens one only from a file that names
+//	           its own incarnation last, so no machine leaves by its provider's address on an approval given for another
 //
 // Under auto, connect's providers carry a non-network source only to ports from 1024 up but a few, and below 1024 to a
 // few named ones, so git over SSH to port 22 fails while HTTPS works (connect/ip_security_cfaa.go); the disclosure and
@@ -60,6 +63,15 @@ var (
 	// A mode was filed and the enclave's settings did not take it: the enclave opens no further than they allow.
 	ErrEnclaveEgressNotRecorded = errors.New("the enclave's egress mode was filed and its settings did not take it; file it again")
 )
+
+// Whether the file's newest incarnation is sidecarId's.
+func (self *EnclaveSettingsFile) newestIncarnationIs(sidecarId Id) bool {
+	if len(self.Incarnations) == 0 {
+		return false
+	}
+	last := self.Incarnations[len(self.Incarnations)-1]
+	return last != nil && last.SidecarId != nil && *last.SidecarId == sidecarId
+}
 
 // The egress's settings (QD-702).
 type EnclaveEgressSettings struct {
@@ -183,6 +195,24 @@ func enclaveEgressStateIn(specs []*BridgeLedgerEgress, enclaveId Id, incarnation
 		state.RequireDefaultEgress = true
 	}
 	return state
+}
+
+// The mode a next incarnation of an enclave whose settings hold mode is started with (§11.8, §11.11): the same one, but
+// auto, every subject's default, for direct, whose approval named the incarnation before it. The start's own approval
+// names the mode it answers.
+func enclaveEgressAtStart(mode string) string {
+	if EnclaveEgressMode(mode) == EnclaveEgressDirect {
+		return string(EnclaveEgressAuto)
+	}
+	return mode
+}
+
+// Takes a direct and its approval's effect key out of the file, as the write that records a next incarnation does. The
+// one before it, where it still runs, leaves direct with it, which narrows.
+func (self *EnclaveSettingsFile) endDirect() {
+	if EnclaveEgressMode(self.Egress) == EnclaveEgressDirect {
+		self.Egress, self.EgressOffEffectKey = enclaveEgressAtStart(self.Egress), ""
+	}
 }
 
 // The enclave's egress from spec, the one in force (enclaveEgressSpecOf, nil for none), and file, the sponsor's

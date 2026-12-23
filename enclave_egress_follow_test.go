@@ -158,7 +158,15 @@ func TestEnclaveEgressFollowerClosesOnAnyFailure(t *testing.T) {
 	test.pass(t, "under the network's none", none, false)
 	test.specs = nil
 	test.file.Egress, test.file.EgressOffEffectKey = string(direct), hex.EncodeToString(make([]byte, 32))
+	test.file.Incarnations = []*EnclaveProvisionState{{Incarnation: 1, SidecarId: &incarnationId}}
 	test.pass(t, "with an approved direct", direct, false)
+	next := NewId()
+	test.file.Incarnations = append(test.file.Incarnations, &EnclaveProvisionState{Incarnation: 2, SidecarId: &next})
+	test.pass(t, "with a direct of another incarnation", none, true)
+	test.file.Incarnations = nil
+	test.pass(t, "with a direct of no incarnation", none, true)
+	test.file.Incarnations = []*EnclaveProvisionState{{Incarnation: 1, SidecarId: &incarnationId}}
+	test.pass(t, "with its own direct again", direct, false)
 	test.fileErr = errors.New("the vault went away")
 	test.pass(t, "with a direct that no longer reads", none, true)
 

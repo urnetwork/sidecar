@@ -268,7 +268,7 @@ func (self *EnclaveProvisioner) prepare(ctx context.Context, review EnclaveLaunc
 		file = &EnclaveSettingsFile{Version: enclaveSettingsVersion, EnclaveId: review.EnclaveId, Name: review.Name, Shape: review.Shape,
 			Role: review.Role, Provider: review.Provider, Egress: review.Egress}
 	} else {
-		if file == nil || len(file.Incarnations) == 0 || file.Name != review.Name || file.Provider != review.Provider || file.Role != review.Role || file.Egress != review.Egress || file.Shape != review.Shape || file.Label != "" {
+		if file == nil || len(file.Incarnations) == 0 || file.Name != review.Name || file.Provider != review.Provider || file.Role != review.Role || enclaveEgressAtStart(file.Egress) != review.Egress || file.Shape != review.Shape || file.Label != "" {
 			return nil, ErrEnclaveSettingsConflict
 		}
 		previous := file.Incarnations[len(file.Incarnations)-1]
@@ -282,6 +282,8 @@ func (self *EnclaveProvisioner) prepare(ctx context.Context, review EnclaveLaunc
 			tries = previous.Tries + 1
 		}
 	}
+	// every write from here on names this incarnation, whose machine a direct's approval never named (§11.8)
+	file.endDirect()
 	compute, err := self.client.computeClient()
 	if err != nil {
 		return nil, err

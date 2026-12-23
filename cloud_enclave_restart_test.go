@@ -89,6 +89,17 @@ func TestCloudEnclaveRestartIsTheNextIncarnation(t *testing.T) {
 		world := newTestCloudEnclaveDaemonWorld(t, role)
 		first := world.finished(t, kind)
 		posted, invites := len(world.posted(t)), world.minter.count()
+		if kind == CloudKindAgentsEnclave {
+			// its sponsor approved a direct for the incarnation that runs
+			read, err := world.files.Read(t.Context(), *first.EnclaveId)
+			if err != nil || read.File == nil {
+				t.Fatalf("the member's file %+v, %v", read, err)
+			}
+			read.File.Egress, read.File.EgressOffEffectKey = string(EnclaveEgressDirect), strings.Repeat("5e", 32)
+			if _, err := world.files.Write(t.Context(), read, read.File); err != nil {
+				t.Fatal(err)
+			}
+		}
 
 		world.enrollNext(t, "second "+kind)
 		restarted, err := world.currentWizard().Restart(t.Context(), first.StackId)
@@ -146,6 +157,9 @@ func TestCloudEnclaveRestartIsTheNextIncarnation(t *testing.T) {
 		if last := read.File.Incarnations[1]; last.Incarnation != 2 || last.Step != EnclaveStepRunning || *last.SidecarId != world.enrolled.SidecarId ||
 			read.File.Name != first.Name {
 			t.Fatalf("the member's file's last incarnation %+v", last)
+		}
+		if read.File.Egress != string(EnclaveEgressAuto) || read.File.EgressOffEffectKey != "" {
+			t.Fatalf("the direct outlived its incarnation: %s, %q", read.File.Egress, read.File.EgressOffEffectKey)
 		}
 	}
 }

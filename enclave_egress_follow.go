@@ -11,6 +11,8 @@
 //	closed    a read that fails, a file that is not there or a mode that does not apply leaves none in force, at once,
 //	          and the pass runs again RetryInterval later; a mode that stood is not kept on a read that failed, since
 //	          what could not be read may be the move to none
+//	direct    opens from a file alone that names this incarnation last: an older version still served says what was
+//	          approved for the one before, so none stands until the newer one arrives (§11.8)
 //	indexer   the network's indexer enclave reads no member's settings file, so none of it can say whether it was made
 //	          with none: it opens for a row that names an exit alone, and is none without one
 //	when      at once, at each Wake (the config moved, or what the bridge enforces did) and every FollowInterval, for a
@@ -182,6 +184,9 @@ func (self *EnclaveEgressFollower) read(ctx context.Context) (*EnclaveEgressStat
 	}
 	if file == nil {
 		return nil, fmt.Errorf("%w: the sponsor's settings hold no file for this enclave", ErrEnclaveEgressNotApplied)
+	}
+	if EnclaveEgressMode(file.Egress) == EnclaveEgressDirect && !file.newestIncarnationIs(self.args.IncarnationId) {
+		return nil, fmt.Errorf("%w: the settings' direct is another incarnation's", ErrEnclaveEgressNotApplied)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
