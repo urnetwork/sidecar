@@ -116,7 +116,7 @@ func providerKeyDefaultEffort(efforts []InferEffort) InferEffort {
 }
 
 // base with the rows of the person's keys, or of slug's alone where slug is not empty. Of two keys for one slug the
-// store's first is the one that is used. Rows that don't join leave base as it is.
+// store's first is the one that is used. A row that doesn't join is left out.
 func providerKeyJoin(base *InferCatalog, keys []*ProviderKeyEntry, slug string, settings *ProviderKeySettings) *InferCatalog {
 	joined := map[string]bool{}
 	for _, entry := range keys {
@@ -128,10 +128,26 @@ func providerKeyJoin(base *InferCatalog, keys []*ProviderKeyEntry, slug string, 
 		if len(rows) == 0 {
 			continue
 		}
-		if catalog, err := newInferCatalog(slices.Concat(base.entries, rows), base.device, base.localUnavailable, base.settings); err == nil {
-			catalog.remoteUnavailable = base.remoteUnavailable
+		if catalog := base.withKeyRows(rows); catalog != nil {
 			base = catalog
+			continue
+		}
+		// one row that doesn't join takes no other with it
+		for _, row := range rows {
+			if catalog := base.withKeyRows([]*InferCatalogEntry{row}); catalog != nil {
+				base = catalog
+			}
 		}
 	}
 	return base
+}
+
+// The catalog with rows beside its own entries, nil where one of them has a name that is taken.
+func (self *InferCatalog) withKeyRows(rows []*InferCatalogEntry) *InferCatalog {
+	catalog, err := newInferCatalog(slices.Concat(self.entries, rows), self.device, self.localUnavailable, self.settings)
+	if err != nil {
+		return nil
+	}
+	catalog.remoteUnavailable = self.remoteUnavailable
+	return catalog
 }

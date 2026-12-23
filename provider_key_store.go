@@ -994,10 +994,13 @@ func newSidecarProviderKeyStore(sidecar *Sidecar) (*ProviderKeyStore, error) {
 		Repos:           &connectionSidecarRepos{deviceSealSidecarStore: deviceSealSidecarStore{sidecar: sidecar}},
 		ServiceHosts:    providerKeyServiceHosts(sidecar.settings),
 		PrivateSuffixes: (&sidecarEgressSidecarNetwork{sidecar: sidecar}).PrivateSuffixes,
-		Admit:           sidecar.providerKeyAdmit,
-		Egress:          sidecar.providerKeyEgress,
-		Clock:           sidecar.clock,
-		Log:             sidecar.log,
+		Defaults: func(source *ProviderKeySource) []*ProviderKeyModel {
+			return providerKeyDefaultModels(source.Provider, clockOrReal(sidecar.clock).Now(), DefaultProviderKeySettings())
+		},
+		Admit:  sidecar.providerKeyAdmit,
+		Egress: sidecar.providerKeyEgress,
+		Clock:  sidecar.clock,
+		Log:    sidecar.log,
 		Poke: func() {
 			if keeper, err := sidecar.DeviceSealKeeper(); err == nil {
 				keeper.Poke()

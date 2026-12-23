@@ -43,6 +43,8 @@ type ProviderKeySettings struct {
 	// A response's headers: at most 64 KiB, as a fetch's.
 	HeaderMaxByteCount int
 
+	// The context an unknown model is taken to have: 32,768 tokens, marked as assumed (§56.2).
+	WindowAssumed int64
 	// The most tokens one answer may take where neither the request, the provider nor the person said: 8,192, a quarter of
 	// the window an unknown model is taken to have.
 	MaxOutputAssumed int
@@ -87,6 +89,7 @@ func DefaultProviderKeySettings() *ProviderKeySettings {
 		CheckPageMaxCount:      8,
 		HeaderMaxByteCount:     64 * 1024,
 
+		WindowAssumed:                   32_768,
 		MaxOutputAssumed:                8192,
 		AnswerEventMaxByteCount:         8 * 1024 * 1024,
 		AnswerMaxByteCount:              64 * 1024 * 1024,
