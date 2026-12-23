@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"reflect"
 )
 
@@ -155,7 +156,47 @@ func (self *ProgramStanding) TemplateChecks(ctx context.Context, id Id) (*Progra
 	if err != nil {
 		return nil, err
 	}
-	return review.checks(ctx, id)
+	view, err := review.checks(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	last, delivered, proposed, err := self.templateLastResult(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	view.Last = last
+	if view.Open == nil {
+		view.Open = delivered.status()
+	}
+	if view.Changes == nil {
+		view.Changes = proposed.status()
+	}
+	return view, nil
+}
+
+// The last finished run's result and where the program's own two pull requests,
+// the fix's and that of its changes to checks, stood last, from the program's own schedule in the person's vault. A
+// schedule that can't be proved shows neither.
+func (self *ProgramStanding) templateLastResult(ctx context.Context, id Id) (*ProgramTemplateRunResult, *ProgramTemplateRunDelivery, *ProgramTemplateRunDelivery, error) {
+	record, store, err := self.open()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	view, err := readProgramScheduleView(ctx, record, store)
+	if errors.Is(err, ErrProgramStandingHistoryUnproved) {
+		return nil, nil, nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var last *programScheduleVersion
+	for _, head := range view.history.heads {
+		if recordIdOf(head.body.GetProgramId()) == id && (last == nil || last.body.GetLastTimeMillis() < head.body.GetLastTimeMillis()) {
+			last = head
+		}
+	}
+	proposed, _ := view.history.templateProposed(last, &self.program)
+	return view.history.templateResult(last, &self.program), view.history.templateDelivered(last, &self.program), proposed, nil
 }
 
 // Recheck the vault after loading the host's privately stored detail.

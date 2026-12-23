@@ -51,10 +51,10 @@ type ScrubSettings struct {
 	// The names whose values the exact kind matches, by suffix, uppercase: _TOKEN, _KEY, _SECRET and _PASSWORD
 	// (§37.5's exact row).
 	ExactVariableSuffixes []string
-	// Whether a new value is sealed as written until the person answers, as the owner chose (CO-75): false until the
-	// history rewrite (§37.9, track scrub-history-rewrite) can take a value out of what was sealed, so meanwhile a
-	// new value is sealed as its marker and still asked about, failing closed; the live check sends it as written
-	// either way, as CO-75 has it (question scrub-redactor-live-check-keep-until-answered).
+	// Whether a new value is sealed as written until the person answers, as the owner chose (CO-75): false still, so a
+	// new value is sealed as its marker and asked about, failing closed. The history rewrite that can take a value out
+	// of what was sealed is built (§37.9, scrub_rewrite.go), and turning this on is a release's decision; the live check
+	// sends a new value as written either way, as CO-75 has it (question scrub-redactor-live-check-keep-until-answered).
 	KeepNewValuesUntilAnswered bool
 	// The most detached local entries a history preview reads at once.
 	HistoryPageCount int
@@ -68,6 +68,16 @@ type ScrubSettings struct {
 	ShareInterval time.Duration
 	// How soon a pass that could not read or write the vault or the key is tried again: 30 s.
 	ShareRetryTimeout time.Duration
+	// The most entries of the vault one erasure of the history rewrite takes: 64 (§37.9, scrub_rewrite.go).
+	RewriteBatchCount int
+	// The most of the vault's bodies the rewrite copies at once: 8.
+	RewriteBodyCount int
+	// How long the rewrite of a redaction is left to the device before this one in turn: 10 minutes, so a decision's own
+	// device, or the first of the vault's admins, does it alone while it is there.
+	RewriteTakeoverTimeout time.Duration
+	// How far before the last finished scan of history the next one reads again: 1 hour, past any skew between the
+	// clocks that stamped the two.
+	RewriteScanOverlapTimeout time.Duration
 	// The most entries the list keeps: 65,536, a bound on its file; a value met past it is asked about and redacted
 	// at seal, failing closed, and never remembered.
 	ListEntryCount int
@@ -105,6 +115,10 @@ func DefaultScrubSettings() *ScrubSettings {
 		ShareVersionCount:          256,
 		ShareInterval:              10 * time.Minute,
 		ShareRetryTimeout:          30 * time.Second,
+		RewriteBatchCount:          64,
+		RewriteBodyCount:           8,
+		RewriteTakeoverTimeout:     10 * time.Minute,
+		RewriteScanOverlapTimeout:  time.Hour,
 		ListEntryCount:             65536,
 		ListByteCount:              32 * 1024 * 1024,
 		SeenAgainCount:             16,
@@ -161,6 +175,9 @@ func (self *ScrubSettings) validate() error {
 	}
 	if self.ShareVersionCount <= 0 || self.ShareInterval <= 0 || self.ShareRetryTimeout <= 0 {
 		return fmt.Errorf("%w: sharing the list needs a version a pass and times to wait", errInvalidSettings)
+	}
+	if self.RewriteBatchCount <= 0 || self.RewriteBodyCount <= 0 || self.RewriteTakeoverTimeout <= 0 || self.RewriteScanOverlapTimeout < 0 {
+		return fmt.Errorf("%w: a history rewrite needs an entry a batch and a time to wait", errInvalidSettings)
 	}
 	if self.ListEntryCount <= 0 || self.ListByteCount <= 0 {
 		return fmt.Errorf("%w: the list needs room for an entry", errInvalidSettings)

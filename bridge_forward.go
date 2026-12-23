@@ -1011,11 +1011,12 @@ func (self *Forwarder) start() {
 	if err != nil {
 		self.log.Warningf("[forward]%s the last compile's record did not read: %v", self.args.NetworkId, err)
 	}
-	// A previous build could compile unsigned paired reach data. Its digest
-	// distinguishes that state from both hosted and the verified empty set.
-	if compiled != nil && len(compiled.CommunityPairedDigest) != 0 &&
-		!slices.Equal(compiled.CommunityPairedDigest, forwarderCommunityPairedDigest(true, nil)) {
-		compiled = nil
+	// A compile over other paired answers than the ones kept is no record of the state in force: a previous build
+	// could compile answers nothing had signed, and a kill can fall between a page and its compile.
+	if compiled != nil && len(compiled.CommunityPairedDigest) != 0 {
+		if digest, err := self.args.Community.pairedDigest(); err != nil || !slices.Equal(compiled.CommunityPairedDigest, digest) {
+			compiled = nil
+		}
 	}
 	tip, err := self.records.tip()
 	if err != nil {

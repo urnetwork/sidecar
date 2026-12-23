@@ -31,7 +31,9 @@ type testUrMailClient struct {
 	displayNames []string
 	members      []string
 	enables      int
-	disables     int
+	// the enables that chose this device as the receiver
+	chosen   int
+	disables int
 	// what filed the last enable's statements
 	filed sidecar.EvsFileStatementFunction
 	// an approval every create and remove waits on, while set
@@ -45,6 +47,16 @@ func (self *testUrMailClient) EnableFiledBy(ctx context.Context, fileStatement s
 	self.enables += 1
 	self.filed = fileStatement
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
+}
+
+func (self *testUrMailClient) ChooseReceiverFiledBy(ctx context.Context, origin sidecar.SidecarActOrigin, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error) {
+	if origin != sidecar.SidecarActConfirmed {
+		return nil, sidecar.ErrMailReceiverChoice
+	}
+	self.stateLock.Lock()
+	self.chosen += 1
+	self.stateLock.Unlock()
+	return self.EnableFiledBy(ctx, fileStatement)
 }
 
 func (self *testUrMailClient) Disable(ctx context.Context) error {
@@ -264,11 +276,18 @@ func TestUrMailEnableFilesByThePersonsYes(t *testing.T) {
 	cli, _, _ := newTestUrCli(daemon.socketPath)
 	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
 	ctx := context.Background()
-	if code := cli.main(ctx, []string{"ur", "mail", "enable", "--network=acme"}); code != urExitOk || client.enables != 1 || client.filed == nil {
+	if code := cli.main(ctx, []string{"ur", "mail", "enable", "--network=acme"}); code != urExitOk || client.enables != 1 || client.filed == nil || client.chosen != 0 {
 		t.Fatalf("enable: exit %d, %d enables", code, client.enables)
 	}
 	if err := client.filed(ctx, bridge.SignedType_SIGNED_REPO_CREATE, nil); err != nil || !slices.Equal(target.filedOn, []string{"acme"}) {
 		t.Fatalf("the statements went to %q: %v", target.filedOn, err)
+	}
+	// --here chooses this device as the receiver, by the same yes and under its own question
+	client.filed = nil
+	tty := &testTty{lines: []string{"yes"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(ctx, []string{"ur", "mail", "enable", "--here", "--network=acme"}); code != urExitOk || client.chosen != 1 || client.filed == nil {
+		t.Fatalf("enable --here: exit %d, %d choices", code, client.chosen)
 	}
 }
 

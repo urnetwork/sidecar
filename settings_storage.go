@@ -142,6 +142,12 @@ type SidecarStoragePairingSettings struct {
 	// 30 s, HolderRetryInterval's default: the wait between tries of an unpairing's hand-off to the peer, which
 	// retries until it lands.
 	UnpairRetryInterval time.Duration
+	// 24 h: how long a paired device's SSH key is taken after that device last stated it. Every reach exchange states
+	// it again, so a key it revoked while the two could not talk is taken no longer than this.
+	PairedSshKeyMaxAge time.Duration
+	// 6 h: how old the kept time of a paired device's SSH key may be before the same key, stated again, is written
+	// again. Each reach exchange states it, and a keychain write for each would be one a paired device every refresh.
+	PairedSshKeyKeepInterval time.Duration
 }
 
 // Store migrations' settings (storage-migrate-engine).
@@ -218,6 +224,9 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			PairingOpenTimeout:  5 * time.Minute,
 			EndedRetention:      7 * 24 * time.Hour,
 			UnpairRetryInterval: 30 * time.Second,
+			PairedSshKeyMaxAge:  24 * time.Hour,
+
+			PairedSshKeyKeepInterval: 6 * time.Hour,
 		},
 		Migrate: &SidecarStorageMigrateSettings{
 			CopyRoundCount:            3,

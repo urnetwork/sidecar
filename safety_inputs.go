@@ -547,6 +547,14 @@ func (self *SafetyInputs) RunInputs(runId Id) *SafetyRunInputs {
 	return snapshot
 }
 
+// Whether an input of runId's still waits for its score.
+func (self *SafetyInputs) awaitsScore(runId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state, ok := self.runIdStates[runId]
+	return ok && state.pendingCount != 0
+}
+
 // Waits until none of runId's inputs waits for its score, or ctx ends; ctx's error then.
 func (self *SafetyInputs) Wait(ctx context.Context, runId Id) error {
 	for {

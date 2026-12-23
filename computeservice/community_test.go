@@ -314,7 +314,7 @@ func TestAuthorizeCommunityCallerTakesTheDefaults(t *testing.T) {
 		t.Fatalf("%d holds, %d open", len(holds), openCount)
 	}
 	hold := holds[0]
-	if hold.MemberId == nil || *hold.MemberId != ownerId || hold.Tagged || hold.PolicyNamesBudgets ||
+	if hold.MemberId == nil || *hold.MemberId != ownerId || hold.Tagged || len(hold.PolicyBudgets) != 0 ||
 		hold.NetworkId != world.fixture.networkId || hold.SidecarId != world.fixture.sidecarId {
 		t.Fatalf("the Community hold %+v", hold)
 	}
@@ -388,9 +388,9 @@ func TestSearchAdmitCommunityCallerTakesTheDefaults(t *testing.T) {
 		Community: true,
 	}
 	fixture.authState.admit(community)
-	dayMax, policyBudgets, refusal := broker.engine.SearchAdmission().checkCaller(fixture.ctx, community, fixture.clock.Now())
-	if dayMax != 0 || policyBudgets || refusal != nil {
-		t.Fatalf("the Community caller's state: day max %d, policy budgets %v, %+v", dayMax, policyBudgets, refusal)
+	dayMax, refusal := broker.engine.SearchAdmission().checkCaller(fixture.ctx, community, fixture.clock.Now())
+	if dayMax != 0 || refusal != nil {
+		t.Fatalf("the Community caller's state: day max %d, %+v", dayMax, refusal)
 	}
 	if recorder := serve("community"); recorder.Code != http.StatusOK {
 		t.Fatalf("the Community search: %d %s", recorder.Code, recorder.Body.String())
@@ -399,7 +399,7 @@ func TestSearchAdmitCommunityCallerTakesTheDefaults(t *testing.T) {
 	if len(holds) != 1 {
 		t.Fatalf("%d holds", len(holds))
 	}
-	if hold := holds[0]; hold.MemberId == nil || *hold.MemberId != ownerId || hold.Tagged || hold.PolicyNamesBudgets ||
+	if hold := holds[0]; hold.MemberId == nil || *hold.MemberId != ownerId || hold.Tagged || len(hold.PolicyBudgets) != 0 ||
 		hold.SidecarId != fixture.sidecarId || hold.NetworkId != fixture.networkId {
 		t.Fatalf("the Community hold %+v", hold)
 	}
