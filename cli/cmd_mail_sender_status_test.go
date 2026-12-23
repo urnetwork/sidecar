@@ -71,3 +71,16 @@ func TestUrMailStatusReplyCarriesTheSender(t *testing.T) {
 		}
 	}
 }
+
+// The daemon's reply and ur mail status tell the member of an indexer enclave that reads their incoming mail
+// (DESIGN-COMPUTE §11.10).
+func TestUrMailStatusTellsOfTheIndexerEnclave(t *testing.T) {
+	notice := &sidecar.MailIndexerNotice{EnclaveId: sidecar.NewId(), SetUpBy: sidecar.NewId(), SetUpByName: "ana@studio.example", Provider: "cathedral",
+		Disclosure: "A synthetic line.", MailAccess: "It reads each member's new mail."}
+	reply := urMailStatusReplyOf(&sidecar.MailClientStatus{Enabled: true, IndexerNotice: notice})
+	if lines := formatUrMailStatus(reply); reply.IndexerNotice != notice || !slices.ContainsFunc(lines, func(line string) bool {
+		return strings.HasPrefix(line, "note:") && strings.Contains(line, notice.MailAccess) && strings.Contains(line, notice.Disclosure) && strings.Contains(line, notice.SetUpByName)
+	}) {
+		t.Errorf("the lines %q", lines)
+	}
+}

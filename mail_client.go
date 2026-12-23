@@ -114,6 +114,8 @@ type MailBinding struct {
 	Config func() (*ConfigState, error)
 	// Opens a designation's sealed services; nil opens none, so the designations are unknown (mail_indexer.go).
 	IndexerServices MailIndexerServices
+	// What this device tells of the network's indexer enclave (MailClientStatus.IndexerNotice); nil tells nothing.
+	IndexerNotice func(ctx context.Context) (*MailIndexerNotice, error)
 	// The network's Team scopes in the verified state (mail_scope.go); nil knows none, so every scope deposit alarms.
 	Scopes MailScopeSource
 	// Raises an event on the Sidecar, mail_receiver_alarm's; nil only logs it.
@@ -266,6 +268,49 @@ type MailClientStatus struct {
 	MailIndexerKnown bool
 	// §15.6's prompt while mail is on and no mail indexer stands; empty once one does, or where that cannot be told.
 	Prompt string
+	// What this device tells its person of an indexer enclave that reads the network's incoming mail, nil without one
+	// (DESIGN-COMPUTE §11.10; Q-ENC-10). It is this device's own reading, never the receiver's word.
+	IndexerNotice *MailIndexerNotice
+}
+
+// The network's indexer enclave as each member's device tells of it, from its designation on, which is before it takes
+// any mail. ur mail status and the sdk give it as it is.
+type MailIndexerNotice struct {
+	EnclaveId Id `json:"enclave_id"`
+	// The device that set it up, its member, and the name the network's configuration gives them, empty for none.
+	SetUpBy       Id     `json:"set_up_by"`
+	SetUpByMember *Id    `json:"set_up_by_member,omitempty"`
+	SetUpByName   string `json:"set_up_by_name,omitempty"`
+	// When it was designated, and from when it may take the network's mail.
+	DesignatedMillis int64 `json:"designated_ms"`
+	ReadsFromMillis  int64 `json:"reads_from_ms"`
+	// Who runs the machine and that provider's disclosure line, both empty while they cannot be read.
+	Provider   string `json:"provider,omitempty"`
+	Disclosure string `json:"disclosure,omitempty"`
+	// What it reads.
+	MailAccess string `json:"mail_access"`
+}
+
+// The notice as one line of text: what the enclave reads, who set it up and where, from when, and who may read along.
+func (self *MailIndexerNotice) Text() string {
+	by := self.SetUpByName
+	if by == "" && self.SetUpByMember != nil {
+		by = "member " + self.SetUpByMember.String()
+	}
+	device := "device " + self.SetUpBy.String()
+	if by != "" {
+		device = by + " on " + device
+	}
+	at := "at a provider that cannot be read now"
+	if self.Provider != "" {
+		at = "at " + self.Provider
+	}
+	text := fmt.Sprintf("An indexer in an enclave %s was set up by %s and may take the network's mail from %s. %s", at, device,
+		time.UnixMilli(self.ReadsFromMillis).UTC().Format("2006-01-02 15:04 UTC"), self.MailAccess)
+	if self.Disclosure != "" {
+		text += " " + self.Disclosure
+	}
+	return text
 }
 
 // What NewMailClient builds on.
@@ -1384,7 +1429,12 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 			return nil, err
 		}
 		// the receiver's word on the network's mail, its own receiver and sender among it
-		return remote.status(ctx)
+		status, err := remote.status(ctx)
+		if err != nil {
+			return nil, err
+		}
+		status.IndexerNotice = self.indexerNotice(ctx)
+		return status, nil
 	}
 	status := &MailClientStatus{}
 	binding := func() *MailBinding {
@@ -1413,7 +1463,26 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 	if status.Enabled && status.MailIndexerKnown && !status.MailIndexer {
 		status.Prompt = MailIndexerPrompt
 	}
+	status.IndexerNotice = self.indexerNotice(ctx)
 	return status, nil
+}
+
+// See MailClientStatus.IndexerNotice. One that cannot be made now is logged: the status says the rest.
+func (self *MailClient) indexerNotice(ctx context.Context) *MailIndexerNotice {
+	binding := func() *MailBinding {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.binding
+	}()
+	if binding == nil || binding.IndexerNotice == nil {
+		return nil
+	}
+	notice, err := binding.IndexerNotice(ctx)
+	if err != nil {
+		self.log.Infof("[mail]what this device tells of the network's indexer enclave cannot be read: %v", err)
+		return nil
+	}
+	return notice
 }
 
 // The check of the message Send would make of args (§14.5's Check, §18.5's CheckSend; QD-1122): per recipient domain

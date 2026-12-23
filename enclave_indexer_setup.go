@@ -231,7 +231,9 @@ type EnclaveIndexerNotice struct {
 }
 
 // The provider and its disclosure must be resolved by the reader for this
-// exact enclave id. Retiring the signed designation removes its notice.
+// exact enclave id. Where they cannot be read now they are left empty: the
+// member is told at once all the same, and of who runs it at a later read.
+// Retiring the signed designation removes its notice.
 func (self *ConfigState) IndexerNotice(now time.Time, settings *EnclaveSettings, services MailIndexerServices,
 	disclosure func(enclaveId Id) (provider string, line string, err error)) (*EnclaveIndexerNotice, error) {
 	if self == nil || settings == nil || settings.IndexerTeamReceptionDelay <= 0 || services == nil || disclosure == nil {
@@ -253,11 +255,8 @@ func (self *ConfigState) IndexerNotice(now time.Time, settings *EnclaveSettings,
 		return nil, nil
 	}
 	provider, line, err := disclosure(indexer.EnclaveId)
-	if err != nil {
-		return nil, err
-	}
-	if provider == "" || line == "" {
-		return nil, ErrEnclaveIndexerUnavailable
+	if err != nil || provider == "" || line == "" {
+		provider, line = "", ""
 	}
 	return &EnclaveIndexerNotice{
 		EnclaveId: indexer.EnclaveId, SignerId: indexer.Signer,
