@@ -20,6 +20,9 @@
 //	                                          recent UTC days, by provider, model, enclave or member, or by agent for
 //	                                          the recent days alone
 //
+// On Community, charges, statement and spend read with the owner's own sign-in, allowed for that one read in the browser,
+// or with --device on another one (cmd_compute_sign_in.go).
+//
 // One command, compute, whose usage is its subcommands', each registered through registerUrComputeSubcommand from its
 // own file at init, so BAL-M13-03 adds terms in a file of its own. A refusal the server answers with a code prints the
 // code and its fix, never a message the server wrote. Amounts print to the cent, "< $0.01" below one; the days are
@@ -150,8 +153,8 @@ func init() {
 		{words: []string{"plan"}, usage: "  ur compute plan [<tier>] [--prices] [--json] [--network=<net>]", run: runUrComputePlan},
 		{words: []string{"paygo"}, usage: "  ur compute paygo [--json] [--network=<net>]", run: runUrComputePaygo},
 		{words: []string{"redeem"}, usage: "  ur compute redeem <code> [--network=<net>]", run: runUrComputeRedeem},
-		{words: []string{"charges"}, usage: "  ur compute charges [--cursor=<cursor>] [--json] [--network=<net>]", run: runUrComputeCharges},
-		{words: []string{"statement"}, usage: "  ur compute statement --month=<month> [--json] [--network=<net>]", run: runUrComputeStatement},
+		{words: []string{"charges"}, usage: "  ur compute charges [--cursor=<cursor>] [--json] [--device] [--network=<net>]", run: runUrComputeCharges},
+		{words: []string{"statement"}, usage: "  ur compute statement --month=<month> [--json] [--device] [--network=<net>]", run: runUrComputeStatement},
 		{words: []string{"refund"}, usage: "  ur compute refund <lot> [--network=<net>]", run: runUrComputeRefund},
 		{words: []string{"budget"}, usage: "  ur compute budget [ls] [--json] [--network=<net>]", run: runUrComputeBudget},
 		{
@@ -160,7 +163,7 @@ func init() {
 				"  ur compute budget raise --grant=<grant> (--day=<usd> | --month=<usd> | --run=<usd>) [--network=<net>]",
 			run: runUrComputeBudgetRaise,
 		},
-		{words: []string{"spend"}, usage: "  ur compute spend [--by=<dim>] [--json] [--network=<net>]", run: runUrComputeSpend},
+		{words: []string{"spend"}, usage: "  ur compute spend [--by=<dim>] [--json] [--device] [--network=<net>]", run: runUrComputeSpend},
 	} {
 		registerUrComputeSubcommand(subcommand)
 	}
@@ -510,7 +513,10 @@ func runUrComputeRedeem(ctx context.Context, cli *urCli, options docopt.Opts) er
 func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	view := &sidecar.ComputeChargesView{}
 	params := &sidecar.DaemonComputeChargesParams{Network: urOptionString(options, "--network"), Cursor: urOptionString(options, "--cursor")}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCharges, params, false, view); err != nil {
+	if err := callUrComputeView(ctx, cli, options, sidecar.DaemonMethodComputeCharges, params, &params.Answer,
+		func(networkId sidecar.Id) (*sidecar.AdminCommand, error) {
+			return sidecar.ComputeChargesCommand(networkId, params.Cursor)
+		}, view); err != nil {
 		return err
 	}
 	if on, _ := options["--json"].(bool); on {
@@ -538,7 +544,10 @@ func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) e
 func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	view := &sidecar.ComputeStatementView{}
 	params := &sidecar.DaemonComputeStatementParams{Network: urOptionString(options, "--network"), Month: urOptionString(options, "--month")}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeStatement, params, false, view); err != nil {
+	if err := callUrComputeView(ctx, cli, options, sidecar.DaemonMethodComputeStatement, params, &params.Answer,
+		func(networkId sidecar.Id) (*sidecar.AdminCommand, error) {
+			return sidecar.ComputeStatementCommand(networkId, params.Month)
+		}, view); err != nil {
 		return err
 	}
 	if on, _ := options["--json"].(bool); on {
@@ -718,12 +727,16 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 
 // §9.13's spend view: see the file header.
 func runUrComputeSpend(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	by := urOptionString(options, "--by")
-	if _, err := sidecar.ParseComputeSpendBy(by); err != nil {
+	by, err := sidecar.ParseComputeSpendBy(urOptionString(options, "--by"))
+	if err != nil {
 		return fmt.Errorf("--by is provider, model, enclave, member or agent")
 	}
 	view := &sidecar.ComputeSpendView{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeSpend, &sidecar.DaemonComputeSpendParams{Network: urOptionString(options, "--network"), By: by}, false, view); err != nil {
+	params := &sidecar.DaemonComputeSpendParams{Network: urOptionString(options, "--network"), By: string(by)}
+	if err := callUrComputeView(ctx, cli, options, sidecar.DaemonMethodComputeSpend, params, &params.Answer,
+		func(networkId sidecar.Id) (*sidecar.AdminCommand, error) {
+			return sidecar.ComputeSpendCommand(networkId, by)
+		}, view); err != nil {
 		return err
 	}
 	if on, _ := options["--json"].(bool); on {
