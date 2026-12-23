@@ -19,6 +19,7 @@ func programImportLayerAttributes() []string {
 	return []string{"trusted.overlay.opaque", "trusted.overlay.redirect", "trusted.overlay.metacopy", "security.capability"}
 }
 
+// The owner of a layer's file, whether it is a whiteout, and the inode of one with several names.
 func programImportLayerStatOf(info fs.FileInfo) (*programImportLayerStat, error) {
 	raw, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
@@ -32,6 +33,7 @@ func programImportLayerStatOf(info fs.FileInfo) (*programImportLayerStat, error)
 	return stat, nil
 }
 
+// The extended attributes a layer may carry that name has, as an archive names them.
 func programImportLayerXattrs(layer *os.Root, name string) (map[string]string, error) {
 	file, err := layer.Open(name)
 	if err != nil {
@@ -52,6 +54,7 @@ func programImportLayerXattrs(layer *os.Root, name string) (map[string]string, e
 	return records, nil
 }
 
+// Sets one extended attribute a layer may carry, and refuses any other.
 func programImportLayerSetXattr(layer *os.Root, name, attribute, value string) error {
 	for _, known := range programImportLayerAttributes() {
 		if attribute != known {
@@ -75,6 +78,7 @@ func programImportLayerChown(layer *os.Root, name string, uid, gid int) error {
 	return layer.Lchown(name, uid, gid)
 }
 
+// Makes the overlay's mark that name is removed.
 func programImportLayerWhiteout(layer *os.Root, name string) error {
 	folder, err := layer.Open(path.Dir(name))
 	if err != nil {

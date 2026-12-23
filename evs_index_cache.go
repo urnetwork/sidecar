@@ -39,6 +39,7 @@ type evsIndexCache struct {
 	loads     map[evsIndexCacheKey]*evsIndexCacheLoad
 }
 
+// One loaded index: the newest a ref has here, its size, and when a search last used it.
 type evsIndexCacheEntry struct {
 	key       evsIndexCacheKey
 	value     any
@@ -54,6 +55,7 @@ type evsIndexCacheLoad struct {
 	forgotten bool
 }
 
+// An empty cache, whose entries age on clock.
 func newEvsIndexCache(clock Clock) *evsIndexCache {
 	return &evsIndexCache{clock: clock, entries: map[[2]Id]*evsIndexCacheEntry{}, loads: map[evsIndexCacheKey]*evsIndexCacheLoad{}}
 }
@@ -85,12 +87,13 @@ func (self *evsIndexCache) get(ctx context.Context, key evsIndexCacheKey, maxByt
 	return value
 }
 
-// The index kept for key, nil when none is.
-func (self *evsIndexCache) held(key evsIndexCacheKey) any {
+// The index kept for a content head under a signed configuration, nil when none is. It is the last one a search read,
+// whatever the head of a ref the index has to itself, which nobody can ask for with the store out of reach.
+func (self *evsIndexCache) held(content evsFileVersionHead, policy string) any {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	entry := self.entries[key.ref()]
-	if entry == nil || entry.key != key {
+	entry := self.entries[evsIndexCacheKey{content: content}.ref()]
+	if entry == nil || entry.key.content != content || entry.key.policy != policy {
 		return nil
 	}
 	entry.usedAt = self.clock.Now()
@@ -170,6 +173,7 @@ func (self *evsIndexCache) forget(repoId Id) {
 	}
 }
 
+// Forgets what is held for ref. The caller holds the lock.
 func (self *evsIndexCache) dropWithLock(ref [2]Id) {
 	if entry := self.entries[ref]; entry != nil {
 		self.byteCount -= entry.byteCount
@@ -177,6 +181,7 @@ func (self *evsIndexCache) dropWithLock(ref [2]Id) {
 	}
 }
 
+// The repo and ref the content is of, by which one entry is kept.
 func (self evsIndexCacheKey) ref() [2]Id {
 	return [2]Id{self.content.repoId, self.content.refId}
 }

@@ -138,6 +138,7 @@ func ComputeStatementCommand(networkId Id, month string) (*AdminCommand, error) 
 // An answer handed in by a caller that is not its person at their own terminal.
 var errComputeViewAnswer = errors.New("only the person hands in what their own sign-in read")
 
+// Where a context carries a sign-in answer the person handed in.
 type computeViewAnswerKey struct{}
 
 // The answer api gave the person's own sign-in for route.

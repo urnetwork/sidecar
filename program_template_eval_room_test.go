@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -25,13 +26,17 @@ func TestProgramTemplateEvalRoom(t *testing.T) {
 	sandbox := newProgramTemplateSandbox(NewHarnessProcessContainerForTest(t, t.TempDir()), nil, settings, "")
 	tree := map[string]string{"AGENTS.md": "Run make.\n", "api/a.go": "one\n", "run.sh": "#!/bin/sh\necho ran\n"}
 	modes := &programTemplateTree{entries: map[string]EvsGitRawEntry{"run.sh": {CanonMode: EvsGitModeExecutable}}}
-	rooms := []*programTemplateRoom{}
-	for slot := range 2 {
-		room, err := sandbox.openRoom(ctx, NewId(), slot, tree, modes, map[string]string{"CI": "true"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		rooms = append(rooms, room)
+	// the rooms of a batch are opened at the same time
+	rooms, errs := make([]*programTemplateRoom, 2), make([]error, 2)
+	var opens sync.WaitGroup
+	for slot := range rooms {
+		opens.Go(func() {
+			rooms[slot], errs[slot] = sandbox.openRoom(ctx, NewId(), slot, tree, modes, map[string]string{"CI": "true"})
+		})
+	}
+	opens.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
 	}
 	one, two := rooms[0], rooms[1]
 	if one.name == two.name || one.userId == two.userId || one.guest == two.guest {

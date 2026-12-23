@@ -44,6 +44,7 @@ type programImportSetupTrack struct {
 // Names the setup's *programImportSetupTrack in its context.
 type programImportTrackKey struct{}
 
+// Moves the setup to phase, and tells who follows it.
 func (self *programImportSetupTrack) enter(phase string) {
 	if self == nil {
 		return

@@ -217,11 +217,11 @@ func TestMailBlockReasonNamesNobody(t *testing.T) {
 func TestMailBlockWaitTakesOffWhatThePassTook(t *testing.T) {
 	began := time.Unix(1700000000, 0)
 	for _, c := range []struct{ wait, took, want time.Duration }{
-		{0, time.Minute, 0},
-		{time.Minute, 0, time.Minute},
-		{time.Minute, 20 * time.Second, 40 * time.Second},
-		{time.Minute, time.Minute, time.Millisecond},
-		{time.Minute, time.Hour, time.Millisecond},
+		{wait: 0, took: time.Minute, want: 0},
+		{wait: time.Minute, took: 0, want: time.Minute},
+		{wait: time.Minute, took: 20 * time.Second, want: 40 * time.Second},
+		{wait: time.Minute, took: time.Minute, want: time.Millisecond},
+		{wait: time.Minute, took: time.Hour, want: time.Millisecond},
 	} {
 		if wait := mailBlockWait(c.wait, began, began.Add(c.took)); wait != c.want {
 			t.Errorf("a pass of %s that asked for %s waits %s, not %s", c.took, c.wait, wait, c.want)

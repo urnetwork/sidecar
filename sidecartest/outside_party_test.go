@@ -208,13 +208,15 @@ func TestOutsidePartyDown(t *testing.T) {
 		t.Fatalf("answered %d, %v", status, err)
 	}
 	party.SetDown(true)
+	// a POST on the first call's connection fails with no new one where the client has yet to see that it was closed
+	client.CloseIdleConnections()
 	if _, _, err := testOutsidePost(t.Context(), client, "https://party.example/", ""); err == nil {
 		t.Fatal("a party that is down answered by name")
 	}
 	if _, _, err := testOutsidePost(t.Context(), http.DefaultClient, "http://"+party.PlainAddress()+"/", ""); err == nil {
 		t.Fatal("a party that is down answered at its address")
 	}
-	if party.RefusedConnectionCount() < 2 || len(party.Calls()) != 1 {
+	if party.RefusedConnectionCount() != 2 || len(party.Calls()) != 1 {
 		t.Fatalf("%d connections refused, %d calls", party.RefusedConnectionCount(), len(party.Calls()))
 	}
 	party.SetDown(false)

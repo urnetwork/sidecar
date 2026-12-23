@@ -169,7 +169,7 @@ var (
 		return nil
 	}
 	computeApiMaySeeFromConsentedDevice = func(caller *ComputeApiCaller) *ComputeApiRefusal {
-		if caller.Community && caller.Credential == ComputeApiCredentialNetwork && caller.CommunityOwnerSignedIn &&
+		if (caller.Community || caller.LocalLog) && caller.Credential == ComputeApiCredentialNetwork && caller.CommunityOwnerSignedIn &&
 			caller.MemberId != nil && caller.Role == bridge.MemberRole_MEMBER_ROLE_OWNER {
 			return computeApiMaySee(caller)
 		}

@@ -350,7 +350,8 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	return nil
 }
 
-// Generates the approved workspace's trust and hook entries inside this container alone.
+// Generates the approved workspace's trust and the pack's hook entries inside this container alone. The import's room adds
+// sidecar's own hooks, before the pack's, once `ur install` has written them (ProgramImportHookPlacing).
 func (self *importCheckout) trust(harness string, install *ProgramImportInstall) (map[string]string, error) {
 	hooks, folders := map[string]json.RawMessage{}, map[string]string{}
 	for _, item := range install.Items {
@@ -385,7 +386,9 @@ func (self *importCheckout) trust(harness string, install *ProgramImportInstall)
 					if err != nil {
 						return nil, err
 					}
-					managedHooks[event] = append(managedHooks[event], rooted)
+					if rooted != nil {
+						managedHooks[event] = append(managedHooks[event], rooted)
+					}
 				}
 			}
 		}
@@ -406,30 +409,59 @@ func (self *importCheckout) trust(harness string, install *ProgramImportInstall)
 	}
 }
 
-// Claude Code names a plugin's folder only to the hooks it loads from the plugin itself, so a hook moved to the managed
-// settings carries its folder in the pack. $CLAUDE_PROJECT_DIR is the import's workspace in every hook.
-func claudeManagedHook(entry json.RawMessage, folder string) (json.RawMessage, error) {
-	decoder := json.NewDecoder(bytes.NewReader(entry))
+// A pack's hook group as it is placed, each command given to place, or nil where nothing of it is left: an entry that is
+// ur's own step is left out, since sidecar's runs once, as `ur install` wrote it.
+func importPackHook(entry json.RawMessage, place func(hook map[string]any, command string)) (json.RawMessage, error) {
+	decoder := json.NewDecoder(strings.NewReader(string(entry)))
 	decoder.UseNumber()
 	var group map[string]any
 	if err := decoder.Decode(&group); err != nil || group == nil {
 		return nil, ErrProgramImportTree
 	}
-	folder = path.Join(programImportPackFolder, folder)
-	hooks, _ := group["hooks"].([]any)
+	hooks, listed := group["hooks"].([]any)
+	placed := []any{}
 	for _, value := range hooks {
 		hook, ok := value.(map[string]any)
 		if !ok {
 			return nil, ErrProgramImportTree
 		}
-		command, ok := hook["command"].(string)
-		if !ok {
-			continue
+		if command, ok := hook["command"].(string); ok {
+			words := []string{importShellQuote(command)}
+			args, exec := hook["args"].([]any)
+			for _, arg := range args {
+				text, _ := arg.(string)
+				words = append(words, importShellQuote(text))
+			}
+			if HarnessUrCommand(command) || exec && HarnessUrCommand(strings.Join(words, " ")) {
+				continue
+			}
+			place(hook, command)
 		}
+		placed = append(placed, hook)
+	}
+	if listed {
+		if len(hooks) != 0 && len(placed) == 0 {
+			return nil, nil
+		}
+		group["hooks"] = placed
+	}
+	return json.Marshal(group)
+}
+
+// Text as one word of a POSIX shell command.
+func importShellQuote(text string) string {
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
+}
+
+// Claude Code names a plugin's folder only to the hooks it loads from the plugin itself, so a hook moved to the managed
+// settings carries its folder in the pack. $CLAUDE_PROJECT_DIR is the import's workspace in every hook.
+func claudeManagedHook(entry json.RawMessage, folder string) (json.RawMessage, error) {
+	folder = path.Join(programImportPackFolder, folder)
+	return importPackHook(entry, func(hook map[string]any, command string) {
 		args, exec := hook["args"].([]any)
 		if !exec {
-			hook["command"] = `export CLAUDE_PLUGIN_ROOT="$CLAUDE_PROJECT_DIR"/'` + strings.ReplaceAll(folder, "'", `'\''`) + "'; " + command
-			continue
+			hook["command"] = `export CLAUDE_PLUGIN_ROOT="$CLAUDE_PROJECT_DIR"/` + importShellQuote(folder) + "; " + command
+			return
 		}
 		// started with no shell, where Claude Code fills in the project's folder itself
 		root := strings.NewReplacer("${CLAUDE_PLUGIN_ROOT}", "${CLAUDE_PROJECT_DIR}/"+folder)
@@ -439,8 +471,7 @@ func claudeManagedHook(entry json.RawMessage, folder string) (json.RawMessage, e
 				args[index] = root.Replace(text)
 			}
 		}
-	}
-	return json.Marshal(group)
+	})
 }
 
 // The sealed inventory covers every changed settings and trust file, including setup's writes.

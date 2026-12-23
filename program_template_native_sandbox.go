@@ -26,6 +26,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -39,7 +40,10 @@ type programTemplateSandbox struct {
 	made       bool
 	closed     bool
 	checks     int
-	rooms      int
+
+	// guards rooms, and the making of the directory where rooms are opened at the same time
+	roomLock sync.Mutex
+	rooms    int
 }
 
 // What one program in the container is started with.

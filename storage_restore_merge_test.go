@@ -178,7 +178,8 @@ func TestTheHostedStoreTakesNoExportOfAnotherLog(t *testing.T) {
 	phone := newStorageRestoreTestPhoneAt(t, loss, &nasId)
 	tracker := phone.sidecar.storeTracker()
 	tracker.stateLock.Lock()
-	tracker.inUse = StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storageJoinTestGenesis(phone.own)}
+	// read, as after a run's first read of the store in use: until then storage.state's record of it answers
+	tracker.initialized, tracker.inUse = true, StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: storageJoinTestGenesis(phone.own)}
 	tracker.stateLock.Unlock()
 	offer, err := phone.sidecar.StorageImport(t.Context(), loss.folder, SidecarActConfirmed)
 	if err == nil {

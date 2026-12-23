@@ -11,14 +11,16 @@
 //	        which only the store in use advances
 //	when    before the clients first need them, and again as the migration refreshes the source, while the device's
 //	        own pin still names the group the copy names: a device whose source is still in use rotates there
-//	never   over a generation the copy holds, across a group's change, or for a repo this device has no key of, whose
-//	        move waits as for any key it lacks
+//	never   over a generation the copy holds with its key, across a group's change, or for a repo this device has no
+//	        key of, whose move waits as for any key it lacks
 //
 // A merge into a repo the destination has already (storage_migrate_merge.go) reads and writes that repo, so its
 // clients take the same copy of that one repo, from what this device holds of it as a device of the store it uses. A
 // destination that is the store it uses gives its clients the config repo's keys so too: a device that recovered by its
 // words has them, and no other device may live to deliver them. Its other repos wait for that merge, since one still
-// moving is held here under the source's group.
+// moving is held here under the source's group. Once moved, this device's own clients take the destination's group and
+// often rotate it first, a generation they wrap to no one but the others, so a key delivery of the carry that waits
+// takes the copy of that repo too (storage_migrate_gkm_carry.go).
 //
 // The copy stays in the network's sealed keychain, under the store's own migration namespace.
 
@@ -124,8 +126,20 @@ func (self *storageMigrationSourceKeys) copyRepo(ctx context.Context, repoId Id)
 	if err != nil {
 		return err
 	}
-	if copied != nil && (copied.groupId != pins.groupId || pins.generation <= copied.generation) {
-		return nil
+	if copied != nil {
+		if copied.groupId != pins.groupId || pins.generation < copied.generation {
+			return nil
+		}
+		if pins.generation == copied.generation {
+			// the clients may have taken the newest generation from the store without its key
+			newest, err := storageMigrationHeldGeneration(self.scoped, repoId, copied.generation)
+			if err != nil {
+				return err
+			}
+			if newest != nil && newest.key != nil {
+				return nil
+			}
+		}
 	}
 	if err := self.copyGenerations(ctx, repoId, pins.generation); err != nil {
 		return err
@@ -139,7 +153,11 @@ func (self *storageMigrationSourceKeys) copyRepo(ctx context.Context, repoId Id)
 	case !errors.Is(err, ErrSidecarStoreAbsent):
 		return err
 	}
-	moved := &gkmRepoPins{groupId: pins.groupId, generation: pins.generation, commitment: bytes.Clone(pins.commitment)}
+	moved := &gkmRepoPins{}
+	if copied != nil {
+		*moved = *copied
+	}
+	moved.groupId, moved.generation, moved.commitment = pins.groupId, pins.generation, bytes.Clone(pins.commitment)
 	return self.scoped.Put(gkmRepoRecordName(repoId, "pins"), moved.encode())
 }
 

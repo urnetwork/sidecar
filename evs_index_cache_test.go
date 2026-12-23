@@ -35,13 +35,17 @@ func TestEvsIndexCacheKeepsAHeadsIndex(t *testing.T) {
 	get(first, 40)
 	get(first, 40)
 	check("two searches of one head", 1, 40)
-	if cache.held(first) != any(uint64(1)) || cache.held(keyAt(repoId, 2)) != nil || cache.held(keyAt(otherId, 1)) != nil {
+	held := func(key evsIndexCacheKey) any { return cache.held(key.content, key.policy) }
+	if held(first) != any(uint64(1)) || held(keyAt(repoId, 2)) != nil || held(keyAt(otherId, 1)) != nil {
 		t.Fatal("with the store away the index held is not the one kept")
 	}
 	judged := first
 	judged.policy = "another policy"
 	get(judged, 40)
 	check("another policy", 2, 40)
+	if held(first) != nil || held(judged) != any(uint64(1)) {
+		t.Fatal("with the store away the index held is one judged under another policy")
+	}
 	get(keyAt(repoId, 2), 50)
 	check("a newer head", 3, 50)
 	get(first, 40)
@@ -51,6 +55,14 @@ func TestEvsIndexCacheKeepsAHeadsIndex(t *testing.T) {
 	clock.advance(time.Second)
 	get(keyAt(otherId, 1), 60)
 	check("a second repo, past the bound", 5, 60)
+	apart := keyAt(evsTestId("a repo git pushes to"), 1)
+	apart.index = evsFileVersionHead{repoId: apart.content.repoId, refId: evsTestId("its index's ref"), version: 9}
+	get(apart, 10)
+	if held(apart) != any(uint64(1)) {
+		t.Fatal("with the store away an index in a ref of its own is not found by the content it speaks for")
+	}
+	cache.forget(apart.content.repoId)
+	loads -= 1
 	get(keyAt(repoId, 3), 101)
 	get(keyAt(repoId, 3), 101)
 	check("an index past the bound", 7, 60)

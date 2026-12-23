@@ -261,6 +261,83 @@ func TestStorageMigrateKeysDeliveryGkmRefusesWaits(t *testing.T) {
 	}
 }
 
+// The first device to use a moved repo rotates it, often the mover itself by its own clients of the store, before the
+// carry's deliveries end (D-KEYS-29): gkm then takes deliveries of that generation alone, whose rotator wraps none to
+// itself, so the carry's client waits on every run, until it takes this device's own keys of the repo.
+func TestStorageMigrateKeysDeliverAfterTheDevicesOwnRotation(t *testing.T) {
+	world := newGkmReformWorld(t)
+	a := world.flows[world.a]
+	d := world.flow(world.admit("d", sidecar.NewId()))
+	world.grant(false, d.gkmWorldDevice)
+	view := world.stateFor()
+	sourceGenesis, genesis := sha256.Sum256([]byte("source carry genesis")), sha256.Sum256([]byte("destination carry genesis"))
+	secrets := newGkmFakeSecrets()
+	catchUps := 0
+	catchUp := func(ctx context.Context, repoId sidecar.Id) error {
+		catchUps++
+		names, err := a.secrets.List("")
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			value, err := a.secrets.Get(name)
+			if err != nil {
+				return err
+			}
+			if err := secrets.Put(name, value); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// the carry's client holds the generations the form moved
+	if err := catchUp(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	carried, err := sidecar.NewGkmGroupClient(&sidecar.GkmGroupClientArgs{
+		SidecarId: a.id, Api: world.store.api("carry", a.id), Sign: a.signer.Sign, Secrets: secrets, Clock: world.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	carried.AuthAdvanced(&migrateKeysAuthView{GkmAuthView: view, genesis: genesis})
+	if key, err := a.client.RotateRepo(world.ctx, world.repoId); err != nil || key.Generation() != 3 {
+		t.Fatalf("the device's own rotation: %v", err)
+	}
+
+	holder := sidecar.GkmHolder{Kind: sidecar.GkmHolderLeaf, Id: d.id.Bytes()}
+	args := &sidecar.StorageMigrateGkmCarryArgs{Destination: carried, SourceGenesis: sourceGenesis, DestinationGenesis: genesis}
+	alone, err := sidecar.NewStorageMigrateVerifiedGkmKeys(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := alone.Deliver(world.ctx, world.repoId, holder); !errors.Is(err, sidecar.ErrStorageMigrateKeysWaits) {
+			t.Fatalf("a delivery of a generation the client holds no key of: %v", err)
+		}
+	}
+	catchUps = 0
+	args.CatchUp = catchUp
+	caughtUp, err := sidecar.NewStorageMigrateVerifiedGkmKeys(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := caughtUp.Deliver(world.ctx, world.repoId, holder); err != nil {
+			t.Fatalf("a delivery once the client holds the device's own keys: %v", err)
+		}
+	}
+	if catchUps != 1 {
+		t.Fatalf("%d catch-ups for one wait", catchUps)
+	}
+	if err := d.client.SyncRepo(world.ctx, world.repoId); err != nil {
+		t.Fatalf("d takes its delivery: %v", err)
+	}
+	if key, _, found, err := d.client.TestHeldGeneration(world.repoId, 3); err != nil || !found || key == nil {
+		t.Fatalf("a holder of the moved repo holds no key of its newest generation: %v", err)
+	}
+}
+
 func TestStorageMigrateKeysCarryOverGkm(t *testing.T) {
 	world := newGkmReformWorld(t)
 	a := world.flows[world.a]

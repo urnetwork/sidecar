@@ -85,13 +85,22 @@ func (self *configRecordAuth) AdmitsSessionEnclave(sidecarId Id, enclaveId Id, s
 	return standing && ok && admission.Agents && admission.MemberId == sponsorId && admission.EnclaveTagId == EnclaveIdTagAtom(enclaveId)
 }
 
+// Refuses an enclave for a continuation. The person is told no more than that, so the log keeps which check it was, in
+// fixed words.
+func (self *SessionContinue) refuseEnclave(why string) error {
+	if self.harness != nil && self.harness.log != nil {
+		self.harness.log.Infof("[harness]no continuation in an enclave: %s", why)
+	}
+	return ErrSessionContinueEnclave
+}
+
 // Both devices must still be admitted to the same member's vault.
 // The caller is the link's authenticated device, never a field of the plan.
 func (self *SessionContinue) checkTarget(target SessionEnclaveTarget, caller Id) error {
 	if target.Role != "agents" || target.Name == "" || target.EnclaveId == (Id{}) ||
 		target.SidecarId == (Id{}) || target.SponsorId == (Id{}) || target.Incarnation == 0 ||
 		!slices.Contains(EnclaveEgressModes, target.Egress) || caller == (Id{}) || caller == target.SidecarId {
-		return ErrSessionContinueEnclave
+		return self.refuseEnclave("its settings name no agents' enclave")
 	}
 	vault, err := self.reader.VaultId()
 	if err != nil {
@@ -99,16 +108,20 @@ func (self *SessionContinue) checkTarget(target SessionEnclaveTarget, caller Id)
 	}
 	auth := self.reader.record.writer.auth()
 	if auth == nil {
-		return ErrSessionContinueEnclave
+		return self.refuseEnclave("no verified roster")
 	}
 	member, ok := auth.Member(caller)
 	if !ok || member != target.SponsorId || !auth.Consented(vault, caller) || !auth.Reads(vault, caller) {
-		return ErrSessionContinueEnclave
+		return self.refuseEnclave("the asking device is no consented device of its sponsor's")
 	}
+	// the enclave's admission is its consent: a tagged device holds no other, and reads its sponsor's vault by the grant
+	// its admission makes (DESIGN-COMPUTE 11.4)
 	admission, ok := auth.(sessionEnclaveAdmission)
-	if !ok || !admission.AdmitsSessionEnclave(target.SidecarId, target.EnclaveId, member) ||
-		!auth.Consented(vault, target.SidecarId) || !auth.Reads(vault, target.SidecarId) {
-		return ErrSessionContinueEnclave
+	if !ok || !admission.AdmitsSessionEnclave(target.SidecarId, target.EnclaveId, member) {
+		return self.refuseEnclave("it is not admitted for its sponsor")
+	}
+	if !auth.Reads(vault, target.SidecarId) {
+		return self.refuseEnclave("it does not read its sponsor's vault")
 	}
 	return nil
 }
@@ -116,7 +129,7 @@ func (self *SessionContinue) checkTarget(target SessionEnclaveTarget, caller Id)
 // The local plan and route, pinned to the same incarnation throughout this decision.
 func (self *SessionContinue) previewEnclave(ctx context.Context, spec *SessionContinueSpec) (*SessionContinuePlan, SessionEnclaveLink, error) {
 	if self.harness == nil || self.harness.profile() != HarnessProfileLocal {
-		return nil, nil, ErrSessionContinueEnclave
+		return nil, nil, self.refuseEnclave("this harness is no device's own")
 	}
 	link := self.harness.sessionEnclaveLink()
 	if link == nil {
@@ -125,14 +138,14 @@ func (self *SessionContinue) previewEnclave(ctx context.Context, spec *SessionCo
 		}
 	}
 	if link == nil {
-		return nil, nil, ErrSessionContinueEnclave
+		return nil, nil, self.refuseEnclave("no link to an enclave")
 	}
 	target, err := link.LocalTarget(ctx, spec.Enclave)
 	if err != nil {
 		return nil, nil, err
 	}
 	if target.Name != spec.Enclave {
-		return nil, nil, ErrSessionContinueEnclave
+		return nil, nil, self.refuseEnclave("its settings hold another name")
 	}
 	if err := self.checkTarget(target, self.reader.record.writer.sidecarId); err != nil {
 		return nil, nil, err

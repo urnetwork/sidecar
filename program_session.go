@@ -176,11 +176,13 @@ type programRecordBehindError struct {
 	read, highest, pinned uint64
 }
 
+// How far the writer's record was read here, beside where it ends.
 func (self *programRecordBehindError) Error() string {
 	return fmt.Sprintf("%s: its writer's record is read to entry %d of %d here, pinned at %d, forked %t, the last sync whole %t",
 		ErrProgramRunUnavailable, self.read, self.highest, self.pinned, self.forked, self.complete)
 }
 
+// A run whose record is behind is unavailable.
 func (self *programRecordBehindError) Unwrap() error { return ErrProgramRunUnavailable }
 
 // QD-2074 also checks a remote parent in this member's authenticated

@@ -116,6 +116,35 @@ func TestComputeCommunityRightsByCredential(t *testing.T) {
 	}
 }
 
+// The owner of a Pro network whose own devices hold its log signs in themself for what api cannot tell a device for
+// (the owner, 2026-12-22: "Same rules as Community"): the spend view, a purchase, an invoice, a redemption and a refund.
+// The same credential without the owner's sign-in keeps an API key's rights, and the plan sheet tells the device alone
+// that the owner's sign-in is taken.
+func TestComputeLocalLogOwnerSignsIn(t *testing.T) {
+	owner := testComputeCommunityOwner()
+	owner.Community, owner.LocalLog = false, true
+	apiKey := testComputeCommunityOwner()
+	apiKey.Community, apiKey.LocalLog, apiKey.CommunityOwnerSignedIn = false, true, false
+	for _, c := range []struct {
+		method string
+		path   string
+		apiKey bool
+	}{
+		{method: http.MethodGet, path: "/compute/spend"}, {method: http.MethodPost, path: "/compute/credits/crypto"},
+		{method: http.MethodGet, path: "/compute/charges", apiKey: true}, {method: http.MethodGet, path: "/compute/statement", apiKey: true},
+		{method: http.MethodPost, path: "/compute/checkout", apiKey: true}, {method: http.MethodPost, path: "/compute/promo/redeem", apiKey: true},
+		{method: http.MethodPost, path: "/compute/refund", apiKey: true},
+	} {
+		route := testComputeApiRoute(t, c.method, c.path)
+		if refusal := route.authorize(owner); refusal != nil {
+			t.Errorf("the owner's sign-in at %s: %+v", c.path, refusal)
+		}
+		if allowed := route.authorize(apiKey) == nil; allowed != c.apiKey {
+			t.Errorf("an API key at %s: allowed %v", c.path, allowed)
+		}
+	}
+}
+
 // A Pro network whose own devices hold its log has no projection either. Its untagged device reads the balance, the
 // plans, which mark Pro, and the pay as you go state, and nothing else; a tagged one reads no plan.
 func TestComputeLocalLogRightsByCredential(t *testing.T) {

@@ -217,7 +217,8 @@ type EvsSettings struct {
 	// The format's bound on the epochs one read names a path in (EvsFormatSettings.ReadPathMaxEpochCount), which a
 	// read keeps to whatever ReadEpochCount says.
 	ReadPathMaxEpochCount int
-	// The verified listings a client keeps in memory for lookups, by ref, directory and head version: 256.
+	// The verified listings a client keeps in memory for lookups and searches, by ref, directory and head version, a
+	// search visiting every directory of a repo: 2,048.
 	ListingCacheCount int
 	// The checked provenances of pushes a client keeps in memory, by ref and statement, so that opening many files of
 	// one push reads its record once: 1,024.
@@ -431,6 +432,9 @@ type EvsSettings struct {
 	// cuts, 256, both as mail's erasures read them (MailEraseSettings).
 	FileEraseTextGrowthFactor int
 	FileEraseDocumentMaxCount int
+	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
+	// not yet: 30 s.
+	FileEraseGateWaitTimeout time.Duration
 	// Between tries of a file erasure this device has not finished (evs_file_erase_journal.go), a CUT's that a ref's full
 	// erasure set made wait among them: 10 min, doubling after each that fails to 6 h, so one that keeps failing files
 	// at most four of a day's dry runs. 0 runs none by itself.
@@ -569,7 +573,7 @@ func DefaultEvsSettings() *EvsSettings {
 		PathEpochDueWait:         10 * time.Second,
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
-		ListingCacheCount:        256,
+		ListingCacheCount:        2048,
 		ProvenanceCacheCount:     1024,
 		FileVersionCacheCount:    65536,
 		LookHeldByteCount:        8 * 1024 * 1024,
@@ -648,6 +652,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FileErasePreviewKeepCount:      16,
 		FileEraseTextGrowthFactor:      4,
 		FileEraseDocumentMaxCount:      256,
+		FileEraseGateWaitTimeout:       30 * time.Second,
 		FileEraseRetryInterval:         10 * time.Minute,
 		FileEraseRetryMaxWait:          6 * time.Hour,
 		HolderStatementCount:           512,

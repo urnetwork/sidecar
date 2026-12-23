@@ -20,8 +20,9 @@
 //	                                          recent UTC days, by provider, model, enclave or member, or by agent for
 //	                                          the recent days alone
 //
-// On Community, charges, statement and spend read with the owner's own sign-in, allowed for that one read in the browser,
-// or with --device on another one (cmd_compute_sign_in.go).
+// On Community, and on a Pro network whose log is on its own devices, charges, statement, spend, buy, plan <tier>, redeem
+// and refund take the owner's own sign-in, allowed for that one command in the browser, or with --device on another one
+// (cmd_compute_sign_in.go).
 //
 // One command, compute, whose usage is its subcommands', each registered through registerUrComputeSubcommand from its
 // own file at init, so BAL-M13-03 adds terms in a file of its own. A refusal the server answers with a code prints the
@@ -36,9 +37,11 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,14 +151,14 @@ func init() {
 	registerUrCommand(urComputeCommand)
 	for _, subcommand := range []*urComputeSubcommand{
 		{words: []string{"status"}, usage: "  ur compute status [--json] [--network=<net>]", run: runUrComputeStatus},
-		{words: []string{"buy"}, usage: "  ur compute buy <usd> [--crypto=<coin>] [--network=<net>]\n" +
-			"  ur compute buy --tier=<tier> [--network=<net>]", run: runUrComputeBuy},
-		{words: []string{"plan"}, usage: "  ur compute plan [<tier>] [--prices] [--json] [--network=<net>]", run: runUrComputePlan},
+		{words: []string{"buy"}, usage: "  ur compute buy <usd> [--crypto=<coin>] [--device] [--network=<net>]\n" +
+			"  ur compute buy --tier=<tier> [--device] [--network=<net>]", run: runUrComputeBuy},
+		{words: []string{"plan"}, usage: "  ur compute plan [<tier>] [--prices] [--json] [--device] [--network=<net>]", run: runUrComputePlan},
 		{words: []string{"paygo"}, usage: "  ur compute paygo [--json] [--network=<net>]", run: runUrComputePaygo},
-		{words: []string{"redeem"}, usage: "  ur compute redeem <code> [--network=<net>]", run: runUrComputeRedeem},
+		{words: []string{"redeem"}, usage: "  ur compute redeem <code> [--device] [--network=<net>]", run: runUrComputeRedeem},
 		{words: []string{"charges"}, usage: "  ur compute charges [--cursor=<cursor>] [--json] [--device] [--network=<net>]", run: runUrComputeCharges},
 		{words: []string{"statement"}, usage: "  ur compute statement --month=<month> [--json] [--device] [--network=<net>]", run: runUrComputeStatement},
-		{words: []string{"refund"}, usage: "  ur compute refund <lot> [--network=<net>]", run: runUrComputeRefund},
+		{words: []string{"refund"}, usage: "  ur compute refund <lot> [--device] [--network=<net>]", run: runUrComputeRefund},
 		{words: []string{"budget"}, usage: "  ur compute budget [ls] [--json] [--network=<net>]", run: runUrComputeBudget},
 		{
 			words: []string{"budget", "raise"},
@@ -224,6 +227,8 @@ func urComputeRefusalFix(code string) string {
 		return "the request did not take the route's form: check the command's arguments"
 	case "internal":
 		return "the server failed: try again later"
+	case "plan_changed":
+		return "the plan's price, or the plan it replaces, changed since you confirmed: nothing was charged; run it again and read it"
 	case "sales_closed":
 		return "credits go on sale once something your network may use can spend them (Q-BAL-13)"
 	case "code_unknown":
@@ -409,7 +414,7 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if word := urOptionString(options, "--tier"); word != "" {
 		// Older scripts use buy --tier. Keep the same store and role
 		// checks as the plan command on every subscription.
-		return runUrComputePlan(ctx, cli, docopt.Opts{"<tier>": word, "--network": network})
+		return runUrComputePlan(ctx, cli, docopt.Opts{"<tier>": word, "--network": network, "--device": options["--device"]})
 	}
 	credits, err := parseUrComputeCredits(urOptionString(options, "<usd>"))
 	if err != nil {
@@ -431,11 +436,17 @@ func runUrComputeBuy(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
 		return err
 	}
+	var signInNetworkId *sidecar.Id
 	if !balance.MayBuy {
-		return &urComputeRefusalError{code: "may_not_buy"}
+		if signInNetworkId, err = urComputeSignInNetwork(ctx, cli, options, &urComputeRefusalError{code: "may_not_buy"}); err != nil {
+			return err
+		}
 	}
 	if !balance.SalesOpen {
 		return &urComputeRefusalError{code: "sales_closed"}
+	}
+	if signInNetworkId != nil {
+		return urComputeBuySignedIn(ctx, cli, options, *signInNetworkId, args.Credits, urOptionString(options, "--crypto"))
 	}
 	if asset := urOptionString(options, "--crypto"); asset != "" {
 		return urComputeBuyInvoice(ctx, cli, network, args.Credits, asset)
@@ -449,15 +460,21 @@ func urComputeCheckout(ctx context.Context, cli *urCli, network string, args *si
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeCheckout, &sidecar.DaemonComputeCheckoutParams{Network: network, ComputeCheckoutArgs: *args, Review: review}, review != nil, checkout); err != nil {
 		return err
 	}
+	printUrComputeCheckout(cli, checkout, args.Tier, review)
+	return nil
+}
+
+// Prints checkout, tier 0 for credits, and opens its url.
+func printUrComputeCheckout(cli *urCli, checkout *sidecar.ComputeCheckout, tier sidecar.ComputeTier, review *sidecar.ComputeTierReview) {
 	if checkout.Changed {
 		if review != nil {
 			if line := review.RenewalLine(); line != "" {
 				cli.printf("changed    %s\n", line)
-				return nil
+				return
 			}
 		}
-		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", args.Tier.Name())
-		return nil
+		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", tier.Name())
+		return
 	}
 	cli.printf("checkout   %s\n", checkout.Url)
 	if !checkout.ExpireTime.IsZero() {
@@ -466,7 +483,6 @@ func urComputeCheckout(ctx context.Context, cli *urCli, network string, args *si
 	if err := urComputeOpenBrowser(checkout.Url); err != nil {
 		cli.printf("open the url above in a browser: %s\n", err)
 	}
-	return nil
 }
 
 // A promotion code, confirmed on /dev/tty: see the file header.
@@ -501,8 +517,22 @@ func runUrComputeRedeem(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return errors.New("not confirmed: nothing was redeemed")
 	}
 	redemption := &sidecar.ComputeRedemption{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeRedeem, &sidecar.DaemonComputeRedeemParams{Network: urOptionString(options, "--network"), Code: code}, true, redemption); err != nil {
-		return err
+	if refused := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeRedeem, &sidecar.DaemonComputeRedeemParams{Network: urOptionString(options, "--network"), Code: code}, true, redemption); refused != nil {
+		networkId, err := urComputeSignInNetwork(ctx, cli, options, refused)
+		if err != nil {
+			return err
+		}
+		command, opening, err := sidecar.ComputeRedeemCommand(*networkId, code, rand.Reader)
+		if err != nil {
+			return err
+		}
+		body, err := urComputeActSignedIn(ctx, cli, options, command, http.Header{sidecar.ComputePromoOpeningHeader: []string{opening}})
+		if err != nil {
+			return err
+		}
+		if redemption, err = sidecar.ReadComputeRedemption(body); err != nil {
+			return err
+		}
 	}
 	cli.printf("redeemed   %s of promotional credit, lot %s\n", sidecar.ComputeMoneyText(redemption.CreditNanoUsd), redemption.LotId)
 	cli.printf("lapses     %s; it pays for inference and enclaves, never web search\n", redemption.ExpireTime.UTC().Format(time.RFC3339))
@@ -617,8 +647,22 @@ func runUrComputeRefund(ctx context.Context, cli *urCli, options docopt.Opts) er
 		return errors.New("not confirmed: nothing was refunded")
 	}
 	refund := &sidecar.ComputeRefund{}
-	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeRefund, &sidecar.DaemonComputeRefundParams{Network: urOptionString(options, "--network"), LotId: &lotId}, true, refund); err != nil {
-		return err
+	if refused := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeRefund, &sidecar.DaemonComputeRefundParams{Network: urOptionString(options, "--network"), LotId: &lotId}, true, refund); refused != nil {
+		networkId, err := urComputeSignInNetwork(ctx, cli, options, refused)
+		if err != nil {
+			return err
+		}
+		command, err := sidecar.ComputeRefundCommand(*networkId, lotId)
+		if err != nil {
+			return err
+		}
+		body, err := urComputeActSignedIn(ctx, cli, options, command, nil)
+		if err != nil {
+			return err
+		}
+		if refund, err = sidecar.ReadComputeRefund(body, lotId); err != nil {
+			return err
+		}
 	}
 	cli.printf("refunded   %s of lot %s to its card\n", sidecar.ComputeMoneyText(refund.RefundedNanoUsd), refund.LotId)
 	return nil

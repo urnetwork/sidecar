@@ -36,6 +36,7 @@ type templateEvalRooms interface {
 	EvalTree(ctx context.Context, commit string) (map[string]string, error)
 	// One whole suite over a tree, with the files' modes of the commit read last.
 	EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error)
+	// EvalRoom, EvalWrite and EvalLeft of different rooms may run at the same time. The others have one caller at a time.
 	EvalRoom(ctx context.Context, guest Id, slot int, commit string, env map[string]string) (*programTemplateRoom, error)
 	EvalWrite(ctx context.Context, room *programTemplateRoom, file, text string, stands bool) error
 	// The tree an agent left, and its room gone.
@@ -294,6 +295,8 @@ type templateEvalWork struct {
 	stateLock sync.Mutex
 	rooms     map[Id]*programTemplateRoom
 	attempts  map[Id]*templateEvalAttempt
+	// What an agent left, until it is graded. A tree no repository's checks take is not in it.
+	left map[Id]map[string]string
 }
 
 var _ templateEvalBatchWorker = (*templateEvalWork)(nil)
@@ -309,60 +312,75 @@ func (self *templateEvalWork) Admit(ctx context.Context, task ProgramEvalTask) (
 		return ProgramEvalSnapshot{}, ErrProgramEvalEvidence
 	}
 	guest := NewId()
-	room, err := self.evaluation.rooms.EvalRoom(ctx, guest, self.slots%self.Batch(), task.BaseCommit, self.evaluation.env)
+	slot := func() int {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.slots++
+		return (self.slots - 1) % self.Batch()
+	}()
+	room, err := self.evaluation.rooms.EvalRoom(ctx, guest, slot, task.BaseCommit, self.evaluation.env)
 	if err != nil {
 		return ProgramEvalSnapshot{}, err
 	}
-	self.slots++
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	self.rooms[guest] = room
 	return ProgramEvalSnapshot{Guest: guest, BaseCommit: task.BaseCommit, DependenciesReady: true, RemoteRemoved: true, LaterHistoryRemoved: true, Egress: "none", Tainted: true}, nil
 }
 
-// Lays the arm's text where the rule stands and has an agent work. Rooms are made one at a time, and agents work at
-// the same time.
+// Lays the arm's text where the rule stands, has an agent work and takes what it left out of its room, which goes.
 func (self *templateEvalWork) Work(ctx context.Context, snapshot ProgramEvalSnapshot, task, text string) error {
-	room, err := func() (*programTemplateRoom, error) {
+	room := func() *programTemplateRoom {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		room := self.rooms[snapshot.Guest]
-		content, stands := self.rule.with(text)
-		return room, self.evaluation.rooms.EvalWrite(ctx, room, self.rule.path, content, stands)
+		delete(self.rooms, snapshot.Guest)
+		return room
 	}()
-	if err != nil {
+	if room == nil {
+		return ErrProgramEvalEvidence
+	}
+	content, stands := self.rule.with(text)
+	if err := self.evaluation.rooms.EvalWrite(ctx, room, self.rule.path, content, stands); err != nil {
 		return err
 	}
 	attempt, err := self.evaluation.agents.Work(ctx, room, self.rule.name(), text, self.evaluation.tasks[task].text)
 	if err != nil {
 		return err
 	}
+	left, err := self.evaluation.rooms.EvalLeft(ctx, room)
+	var refusal *programTemplateRefusal
+	unread := errors.Is(err, ErrProgramInvalid) || errors.As(err, &refusal) && !refusal.passing
+	if err != nil && (!unread || ctx.Err() != nil) {
+		return err
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.attempts[snapshot.Guest] = attempt
+	if !unread {
+		self.left[snapshot.Guest] = left
+	}
 	return nil
 }
 
 // Grades what the agent left, once every agent of its batch has stopped.
 func (self *templateEvalWork) Grade(ctx context.Context, snapshot ProgramEvalSnapshot) (PickerCounts, error) {
-	room, attempt := self.rooms[snapshot.Guest], self.attempts[snapshot.Guest]
-	delete(self.rooms, snapshot.Guest)
-	if room == nil || attempt == nil {
+	attempt := self.attempts[snapshot.Guest]
+	left, read := self.left[snapshot.Guest]
+	delete(self.left, snapshot.Guest)
+	at := slices.IndexFunc(self.evaluation.order(), func(task *templateEvalTask) bool { return task.task.BaseCommit == snapshot.BaseCommit })
+	if attempt == nil || at < 0 {
 		return PickerCounts{}, ErrProgramEvalEvidence
 	}
-	at := slices.IndexFunc(self.evaluation.order(), func(task *templateEvalTask) bool { return task.task.BaseCommit == snapshot.BaseCommit })
-	left, err := self.evaluation.rooms.EvalLeft(ctx, room)
-	var refusal *programTemplateRefusal
-	unread := errors.Is(err, ErrProgramInvalid) || errors.As(err, &refusal) && !refusal.passing
-	if at < 0 || err != nil && (!unread || ctx.Err() != nil) {
-		return PickerCounts{}, cmp.Or(err, ErrProgramEvalEvidence)
-	}
 	counts := PickerCounts{Worker: attempt.usage, ElapsedMs: max(attempt.elapsed.Milliseconds(), 1)}
-	if unread {
+	if !read {
 		// the agent left more or other files than a repository's checks take
-		return counts, nil
+		return counts, ctx.Err()
 	}
 	if same, err := self.unchanged(ctx, snapshot.BaseCommit, left); err != nil || same {
 		return counts, err
 	}
+	var err error
 	if counts.Passed, err = self.evaluation.order()[at].grade(ctx, self.evaluation, left); err != nil {
 		return PickerCounts{}, err
 	}
@@ -425,7 +443,7 @@ func (self *templateEvaluation) measure(ctx context.Context, rule *templateEvalR
 	if err := plan.prepare(self.cell, examples, pilot, self.settings.EvalMargin, self.perRun); err != nil {
 		return nil, err
 	}
-	work := &templateEvalWork{evaluation: self, rule: rule, rooms: map[Id]*programTemplateRoom{}, attempts: map[Id]*templateEvalAttempt{}}
+	work := &templateEvalWork{evaluation: self, rule: rule, rooms: map[Id]*programTemplateRoom{}, attempts: map[Id]*templateEvalAttempt{}, left: map[Id]map[string]string{}}
 	// the one request for the whole evaluation came before
 	report, err := plan.evaluate(ctx, work, math.MaxUint64, nil)
 	if err != nil {

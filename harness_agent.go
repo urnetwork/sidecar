@@ -423,6 +423,9 @@ type HarnessContinuation struct {
 	ParentRunId  Id
 	ParentNodeId string
 	Nodes        []*HarnessPiEntry
+	// The system messages in force at the node, oldest first, which the new run's own patch: what it declares beside its
+	// own tools, and takes back where its model holds less (harness_continue_tools.go).
+	Systems      []*HarnessPiEntry
 	TaintReasons []RunTaintReason
 	Marks        HarnessMark
 	// Automatic approvals ended in the continued run, so they start ended in this one (§27.8's run_flagged).
@@ -853,6 +856,13 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 	// the whole start is prepared and its system messages checked before even the link is written: a last declaration
 	// that cannot fit in a redacted item leaves no child root without its system
 	entries := harnessPiSystemEntries(parentId, sections, toolRuns, now)
+	if continuation != nil {
+		removed, emptied := harnessContinuedTakeBack(self.harness.settings, continuation.Systems, entries, head.tools, sections,
+			harnessToolBudget(self.harness.settings, resolution.Entry))
+		if 0 < len(removed)+len(emptied) {
+			entries = harnessPiSystemEntries(parentId, append(sections, emptied...), toolRuns, now, removed...)
+		}
+	}
 	if continuation != nil && continuation.effect != nil {
 		if self.spec.Profile != HarnessProfileEnclave || len(entries) == 0 || !validContinuationEffectKey(continuation.effect) ||
 			entries[0].object.set("continuationEffectKey", hex.EncodeToString(continuation.effect)) != nil {
@@ -938,14 +948,19 @@ func (self *harnessAgent) checkSystemEntries(entries []*HarnessPiEntry, continue
 	return nil
 }
 
-// Builds the system message with sections and the first tool run, followed by messages that add the remaining tools.
-func harnessPiSystemEntries(parentId string, sections []*HarnessPiSection, runs [][]*HarnessPiTool, now time.Time) []*HarnessPiEntry {
+// Builds the system message with sections, the names of the tools it takes back and the first tool run, followed by
+// messages that add the remaining tools.
+func harnessPiSystemEntries(parentId string, sections []*HarnessPiSection, runs [][]*HarnessPiTool, now time.Time, removed ...string) []*HarnessPiEntry {
 	entries := make([]*HarnessPiEntry, 0, len(runs))
 	for _, tools := range runs {
-		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, NewHarnessPiSystemMessage(sections, tools, now.UnixMilli()))
+		message := NewHarnessPiSystemMessage(sections, tools, now.UnixMilli())
+		if 0 < len(removed) {
+			message.object.set(harnessPiToolsRemovedMember, removed)
+		}
+		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), parentId, now, message)
 		entries = append(entries, entry)
 		parentId = entry.Id()
-		sections = nil
+		sections, removed = nil, nil
 	}
 	return entries
 }
@@ -1133,7 +1148,7 @@ type harnessQueued struct {
 	// takes the item back (harness_child_delivery.go).
 	answers *harnessAgentWaitTarget
 	// the child on another host whose end this item tells
-	remote *HarnessRemoteChild
+	remote harnessRemoteReference
 	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
 	// The decided call whose result text tells, for the check of the prompt that hears it (§31.7); nil for a call that

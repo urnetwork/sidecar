@@ -36,10 +36,12 @@ type sshEnclaveRefusedError struct {
 	cause error
 }
 
+// What the person reads: the enclave that refused, and its reason.
 func (self *sshEnclaveRefusedError) Error() string {
 	return fmt.Sprintf("%v: enclave %s: %s", ErrSshCommandRefused, self.name, self.proof)
 }
 
+// Reads as a refused command, and as its cause.
 func (self *sshEnclaveRefusedError) Unwrap() []error {
 	return []error{ErrSshCommandRefused, self.cause}
 }

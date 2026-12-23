@@ -34,6 +34,7 @@ func (self *EvsRepo) together(refName []byte) *evsTogether {
 	return &evsTogether{repo: self, refName: refName, keptRanges: map[string]bool{}}
 }
 
+// Lets go of the segments held between reads.
 func (self *evsTogether) close() {
 	self.segments.close()
 	self.segments = nil

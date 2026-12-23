@@ -69,8 +69,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/urnetwork/connect"
-
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -241,8 +239,8 @@ type AclEngine struct {
 	// installs serialize here; checks never take it
 	stateLock sync.Mutex
 	installed atomic.Pointer[aclEngineInstall]
-	// told of each install
-	installWake *connect.Monitor
+	// how many installs there were, told of each
+	installWake *MonitorValue[uint64]
 	// the subnet routes in force the bridge compile last answered, nil before the first InstallRoutes
 	servedRoutes atomic.Pointer[aclEngineServedRoutes]
 }
@@ -256,7 +254,7 @@ func NewAclEngine(sidecarId Id, states AclEngineStates, alarm func(alarm AclEngi
 	if alarm == nil {
 		alarm = func(alarm AclEngineAlarm) {}
 	}
-	return &AclEngine{settings: settings, sidecarId: sidecarId, states: states, alarm: alarm, installWake: connect.NewMonitor()}
+	return &AclEngine{settings: settings, sidecarId: sidecarId, states: states, alarm: alarm, installWake: NewMonitorValue[uint64](0)}
 }
 
 // Swaps in a state and its local policy, refusing a lower pin or a second A_n at the installed n, which keeps the
@@ -302,7 +300,7 @@ func (self *AclEngine) InstallWithGrants(state *AclState, local *AclLocalPolicy,
 		}
 		testHookBarrier("acl_engine.install.before", self.sidecarId.String())
 		self.installed.Store(next)
-		self.installWake.NotifyAll()
+		self.installWake.Update(func(installs uint64) uint64 { return installs + 1 })
 		testHookBarrier("acl_engine.install.after", self.sidecarId.String())
 		return nil
 	}()
@@ -438,7 +436,7 @@ func (self *AclEngine) WaitPosition(ctx context.Context, position uint64) bool {
 		if position <= self.Pin().GetVersion() {
 			return true
 		}
-		installed := self.installWake.NotifyChannel()
+		_, installed := self.installWake.Get()
 		if position <= self.Pin().GetVersion() {
 			return true
 		}

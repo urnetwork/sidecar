@@ -74,6 +74,18 @@ func (self *StorageMigrationStoreClients) copyHeldKeys(ctx context.Context, repo
 	return keys.copyRepos(ctx, []Id{repoId})
 }
 
+// Reads the store's log to its tip, and brings what this device's own clients hold of one repo of the store it uses,
+// for a delivery that waits (storage_migrate_gkm_carry.go).
+func (self *StorageMigrationStoreClients) catchUpKeys(ctx context.Context, repoId Id) error {
+	if _, err := self.Refresh(ctx); err != nil {
+		return err
+	}
+	if self.configKeys == nil {
+		return nil
+	}
+	return self.copyHeldKeys(ctx, repoId)
+}
+
 // Stops the config follower and releases the store's client scope once.
 func (self *StorageMigrationStoreClients) Close() {
 	self.closeOnce.Do(func() {

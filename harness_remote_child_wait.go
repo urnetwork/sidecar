@@ -6,8 +6,6 @@ package sidecar
 
 import (
 	"context"
-	"fmt"
-	"slices"
 	"time"
 )
 
@@ -48,9 +46,7 @@ func (self *harnessAgent) remoteWait(ctx context.Context, call *HarnessCall, chi
 	if !settled {
 		return harnessAgentResult(out, HarnessToolTrusted)
 	}
-	if remote, ok := child.(*HarnessRemoteChild); ok {
-		defer self.takeBackRemote(remote)
-	}
+	defer child.takeBack(self)
 	out, origin := remoteChildEnd(ctx, child)
 	if origin == nil {
 		return harnessAgentResult(out, HarnessToolTrusted)
@@ -69,56 +65,4 @@ func remoteChildEnd(ctx context.Context, child harnessRemoteReference) (*harness
 	}
 	out.StopReason, out.Message = HarnessStopEnded, text
 	return out, origin
-}
-
-// Tells this agent that a child it launched on another host ended, as tellParent does for a child here (D-PAR-6). A
-// child its parent stopped, or that went with its parent's own stop, was answered there.
-func (self *harnessAgent) hearRemoteChild(child *HarnessRemoteChild) error {
-	if !self.harness.settings.PushChildAnswers || !self.controls.PushChildAnswers.enabled(true) || child.wasStopped() {
-		return nil
-	}
-	ctx := self.lifeCtx
-	if ctx == nil || ctx.Err() != nil {
-		return nil
-	}
-	child.tellLock.Lock()
-	defer child.tellLock.Unlock()
-	if child.told {
-		return nil
-	}
-	heading := "Child answer"
-	out, origin := remoteChildEnd(ctx, child)
-	if origin == nil {
-		heading, origin = harnessChildNoAnswer, HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
-	}
-	text, err := harnessJsonOf(out)
-	if err != nil {
-		return err
-	}
-	return self.deliverWake(ctx, &harnessQueued{wake: true, origin: origin, text: fmt.Sprintf("%s\n%s", heading, text), remote: child})
-}
-
-// agent_wait returned how the child ended, so the message that says the same is taken back, or never sent.
-func (self *harnessAgent) takeBackRemote(child *HarnessRemoteChild) {
-	child.tellLock.Lock()
-	defer child.tellLock.Unlock()
-	child.told = true
-	taken := func() bool {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		before := len(self.steering)
-		self.steering = slices.DeleteFunc(self.steering, func(item *harnessQueued) bool { return item.remote == child })
-		return len(self.steering) != before
-	}()
-	if taken {
-		steering, followUps := self.queues()
-		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
-	}
-}
-
-// Whether its parent ended it.
-func (self *HarnessRemoteChild) wasStopped() bool {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.stopped
 }

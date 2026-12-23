@@ -179,3 +179,34 @@ func TestEnclaveDialsReadsDialAndListenerRules(t *testing.T) {
 		}
 	}
 }
+
+// ENC-2. An agent started in an enclave makes its own repo with its first message, which moves the configuration's pin and
+// nothing the person's device started it under. Another setting, incarnation or reach ends it.
+func TestStartedChildKeepsItsReachPastAnotherPin(t *testing.T) {
+	enclaveId, writer := NewId(), NewId()
+	view := func(mutate func(view *harnessCrossingView)) *harnessCrossingView {
+		view := &harnessCrossingView{read: &EnclaveSettingsRead{Version: 3}, mode: EnclaveEgressAuto,
+			pin: &bridge.AuthPin{Version: 40}, enclave: &protocol.EnclaveFields{EnclaveId: enclaveId.Bytes(), Name: "build1", Incarnation: 1}}
+		view.read.WriterSidecarId = writer
+		if mutate != nil {
+			mutate(view)
+		}
+		return view
+	}
+	started := view(nil)
+	if !view(func(view *harnessCrossingView) { view.pin = &bridge.AuthPin{Version: 41} }).sameReach(started) {
+		t.Error("another statement in the network's log changed the reach")
+	}
+	for what, mutate := range map[string]func(view *harnessCrossingView){
+		"settings":    func(view *harnessCrossingView) { view.read.Version = 4 },
+		"writer":      func(view *harnessCrossingView) { view.read.WriterSidecarId = NewId() },
+		"egress":      func(view *harnessCrossingView) { view.mode = EnclaveEgressDirect },
+		"dials":       func(view *harnessCrossingView) { view.dials = true },
+		"incarnation": func(view *harnessCrossingView) { view.enclave.Incarnation = 2 },
+		"no settings": func(view *harnessCrossingView) { view.read = nil },
+	} {
+		if view(mutate).sameReach(started) {
+			t.Errorf("another %s kept the reach", what)
+		}
+	}
+}

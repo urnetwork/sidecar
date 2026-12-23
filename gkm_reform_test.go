@@ -260,6 +260,10 @@ func TestAVaultReformedByItsOwnersDeviceKeepsEveryReader(t *testing.T) {
 		if err != nil || groupId != newGroupId || epoch != 0 || generation < 2 {
 			t.Fatalf("%s after adopting the re-form: epoch %d, generation %d, %v", device.label, epoch, generation, err)
 		}
+		// the loss took its ReaderKey too, which no holder can seal a late delivery without
+		if flow.readerKeyCheckCount != 1 {
+			t.Errorf("%s had gkm's copy of its ReaderKey checked %d times", device.label, flow.readerKeyCheckCount)
+		}
 		joined, err := flow.client.JoinWelcomes(world.ctx)
 		if err != nil || !slices.Contains(joined, world.repoId) {
 			t.Fatalf("%s joins the re-formed group: %v", device.label, err)

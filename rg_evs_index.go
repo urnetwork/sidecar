@@ -63,48 +63,48 @@ func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, versio
 	}
 	content := newIndexEvsStore(self, ref, false)
 	content.searchMetadata = true
-	store := newIndexEvsStore(self, ref, false)
-	indexId, indexVersion := refId, version
 	contentHead := (*evsFileVersionHead)(nil)
 	if pin, found, err := self.client.pins.Pin(self.repoId, refId); err == nil && found && pin.Version == version {
 		contentHead = &evsFileVersionHead{repoId: self.repoId, refId: refId, version: version, chain: pin.Chain}
 	}
-	indexHead := contentHead
-	if git {
-		store = newIndexEvsStore(self, nil, true)
-		indexId, err = store.refId(ctx)
-		if err != nil {
-			return nil
-		}
-		head, err := store.Head(ctx)
-		if err != nil {
-			return nil
-		}
-		indexVersion = head.version
-		indexHead = &evsFileVersionHead{repoId: self.repoId, refId: indexId, version: head.version, chain: head.chain}
-	}
 	settings := DefaultIndexFormatSettings()
-	read := func() *indexMergeWinners {
-		return rgMergedIndex(ctx, &indexViewArgs{store: store, repoId: self.repoId, refId: indexId, refVersion: indexVersion, repoKind: row.GetKind(), companion: git, isAdmin: admin, settings: settings})
-	}
+	policy := self.searchPolicy()
 	winners := (*indexMergeWinners)(nil)
-	if policy := self.searchPolicy(); contentHead == nil || policy == "" {
-		if !away {
-			winners = read()
+	if away {
+		if contentHead != nil && policy != "" {
+			winners, _ = self.client.searchIndexes.held(*contentHead, policy).(*indexMergeWinners)
 		}
-	} else if key := (evsIndexCacheKey{content: *contentHead, index: *indexHead, policy: policy}); away {
-		winners, _ = self.client.searchIndexes.held(key).(*indexMergeWinners)
 	} else {
-		limits := self.client.settings
-		kept := self.client.searchIndexes.get(ctx, key, limits.SearchIndexCacheByteCount, limits.SearchIndexKeepTimeout,
-			func() (any, int64) {
-				winners := read()
-				if winners == nil {
-					return nil, 0
-				}
-				return winners, winners.byteCount()
-			})
-		winners, _ = kept.(*indexMergeWinners)
+		store, indexId, indexVersion, indexHead := newIndexEvsStore(self, ref, false), refId, version, contentHead
+		if git {
+			store = newIndexEvsStore(self, nil, true)
+			if indexId, err = store.refId(ctx); err != nil {
+				return nil
+			}
+			head, err := store.Head(ctx)
+			if err != nil {
+				return nil
+			}
+			indexVersion = head.version
+			indexHead = &evsFileVersionHead{repoId: self.repoId, refId: indexId, version: head.version, chain: head.chain}
+		}
+		read := func() *indexMergeWinners {
+			return rgMergedIndex(ctx, &indexViewArgs{store: store, repoId: self.repoId, refId: indexId, refVersion: indexVersion, repoKind: row.GetKind(), companion: git, isAdmin: admin, settings: settings})
+		}
+		if contentHead == nil || policy == "" {
+			winners = read()
+		} else {
+			limits := self.client.settings
+			kept := self.client.searchIndexes.get(ctx, evsIndexCacheKey{content: *contentHead, index: *indexHead, policy: policy},
+				limits.SearchIndexCacheByteCount, limits.SearchIndexKeepTimeout, func() (any, int64) {
+					winners := read()
+					if winners == nil {
+						return nil, 0
+					}
+					return winners, winners.byteCount()
+				})
+			winners, _ = kept.(*indexMergeWinners)
+		}
 	}
 	if winners == nil {
 		return nil

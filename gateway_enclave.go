@@ -249,6 +249,8 @@ func (self *Sidecar) restoreContainerGrant(ctx context.Context, harness string) 
 	return restoreGatewayContainerGrant(ctx, self, harness)
 }
 
+// Makes the container grant of a harness again, for the models the sponsor's settings name now and the agent already
+// registered.
 func restoreGatewayContainerGrant(ctx context.Context, network gatewayContainerNetwork, harness string) error {
 	_, names, _, err := gatewayContainerSelection(ctx, network, harness)
 	if err != nil {

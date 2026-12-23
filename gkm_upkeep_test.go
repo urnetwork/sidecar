@@ -376,13 +376,152 @@ func TestGkmUpkeepSelfCheckRaisesKeyChangedForAForeignKey(t *testing.T) {
 	if len(fixture.events) != 1 || fixture.events[0].Kind != SidecarEventKeyChanged || !bytes.Equal(fixture.events[0].Evidence[0], foreignDigest) {
 		t.Fatalf("events %+v", fixture.events)
 	}
-	// gkm lost it: the next pass sends the current one again
+	// gkm lost it: the self-check's own pass sends the current one again
 	fixture.api.served = nil
 	fixture.clock.Advance(24 * time.Hour)
 	fixture.pass()
-	fixture.pass()
 	if len(fixture.api.readerKeys) != 2 || !bytes.Equal(fixture.api.readerKeys[0].GetBody(), fixture.api.readerKeys[1].GetBody()) {
 		t.Errorf("after gkm lost it: %d uploads", len(fixture.api.readerKeys))
+	}
+}
+
+// A gkm that no longer serves a key it took has lost this device's records, or is a new store's (§7.9): the daily check
+// sends the key and a full set of KeyPackages in its own pass.
+func TestGkmUpkeepSendsItsKeysAgainWhereTheCheckMissesThem(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture.pass()
+	fixture.clock.Advance(24 * time.Hour)
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 1 || len(fixture.api.keyPackageUploads) != 1 {
+		t.Fatalf("while gkm serves the key: %d ReaderKeys, %d KeyPackage uploads", len(fixture.api.readerKeys), len(fixture.api.keyPackageUploads))
+	}
+	fixture.api.servedSet, fixture.api.served = true, nil
+	fixture.clock.Advance(24 * time.Hour)
+	fixture.pass()
+	fixture.requireSentTwice()
+}
+
+// The key and the full set of KeyPackages each went up twice, the same key both times.
+func (self *gkmUpkeepFixture) requireSentTwice() {
+	self.t.Helper()
+	if len(self.api.readerKeys) != 2 || !bytes.Equal(self.api.readerKeys[0].GetBody(), self.api.readerKeys[1].GetBody()) {
+		self.t.Fatalf("%d ReaderKeys sent, or another key", len(self.api.readerKeys))
+	}
+	if len(self.api.keyPackageUploads) != 2 || len(self.api.keyPackageUploads[1]) != len(self.api.keyPackageUploads[0]) {
+		self.t.Fatalf("%d KeyPackage uploads, or not a full set", len(self.api.keyPackageUploads))
+	}
+}
+
+// An api whose store can change, which may not answer its first reads there.
+type gkmTestMovingApi struct {
+	*gkmTestUpkeepApi
+	moves *MonitorValue[int]
+	// what the next self-check reads answer, in order
+	readRefusals chan error
+}
+
+func (self *gkmTestMovingApi) storeMoves() (int, <-chan struct{}) {
+	return self.moves.Get()
+}
+
+func (self *gkmTestMovingApi) ReaderKey(ctx context.Context, sidecarId Id) (*bridge.Signed, error) {
+	select {
+	case err := <-self.readRefusals:
+		return nil, err
+	default:
+		return self.gkmTestUpkeepApi.ReaderKey(ctx, sidecarId)
+	}
+}
+
+// The network's store moves while a device runs (§7.9), and the new one's gkm holds none of the device's records: the
+// move itself starts the check, one the new store does not answer is tried again as an upload is, a second later, and
+// the key, the KeyPackages and the ack go up then, so a delivery to this device, a merged repo's or a rotation's, waits
+// neither for the next pass nor for the next day.
+func TestGkmUpkeepSendsItsKeysToANewStoreAtOnce(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture.ackGroups = []*GkmAckGroup{{RepoId: NewId(), GroupId: NewId(), Epoch: 3}}
+	api := &gkmTestMovingApi{gkmTestUpkeepApi: fixture.api, moves: NewMonitorValue(0), readRefusals: make(chan error, 1)}
+	fixture.upkeep.args.Api = api
+	start := fixture.clock.Now()
+	fixture.run()
+	awaitGkmUpkeepPasses(fixture.upkeep, 0)
+	sent := func() (readerKeys int, keyPackages int, acks int) {
+		api.stateLock.Lock()
+		defer api.stateLock.Unlock()
+		return len(api.readerKeys), len(api.keyPackageUploads), len(api.acks)
+	}
+	if readerKeys, keyPackages, acks := sent(); readerKeys != 1 || keyPackages != 1 || acks != 1 {
+		t.Fatalf("at the first store: %d ReaderKeys, %d KeyPackage uploads, %d acks", readerKeys, keyPackages, acks)
+	}
+
+	func() {
+		api.stateLock.Lock()
+		defer api.stateLock.Unlock()
+		api.servedSet, api.served = true, nil
+	}()
+	api.readRefusals <- &GkmError{Status: http.StatusServiceUnavailable}
+	api.moves.Set(1)
+	awaitGkmUpkeepPasses(fixture.upkeep, 1)
+	if readerKeys, keyPackages, acks := sent(); readerKeys != 1 || keyPackages != 1 || acks != 1 {
+		t.Fatalf("before the new store answers: %d ReaderKeys, %d KeyPackage uploads, %d acks", readerKeys, keyPackages, acks)
+	}
+	awaitGkmTestArmed(fixture.clock, time.Second)
+	fixture.clock.Advance(time.Second)
+	awaitGkmUpkeepPasses(fixture.upkeep, 2)
+	fixture.upkeep.Close()
+	fixture.requireSentTwice()
+	if _, _, acks := sent(); acks != 2 {
+		t.Errorf("%d acks once the new store answers", acks)
+	}
+	if now := fixture.clock.Now(); !now.Equal(start.Add(time.Second)) {
+		t.Errorf("the clock moved to %s", now)
+	}
+}
+
+// A re-formed group means that gkm may have lost the ReaderKeys with it: the check asked for reads gkm's copy within the
+// day of the last one, and the same pass sends the current key again where it is gone. Until gkm answers, no late ask
+// may name the key; one that gkm still serves is not sent again; and a check gkm refused is tried again as an upload is.
+func TestGkmUpkeepSendsTheReaderKeyAgainThatASiteLossTook(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.pass()
+	digest := fixture.upkeep.CurrentReaderKeySha256()
+	if digest == nil {
+		t.Fatal("the first pass sent no ReaderKey")
+	}
+	fixture.pass()
+	if fixture.api.selfCheckReadCount != 1 {
+		t.Fatalf("%d checks within a day that nobody asked for", fixture.api.selfCheckReadCount)
+	}
+
+	fixture.upkeep.CheckReaderKey()
+	if fixture.upkeep.CurrentReaderKeySha256() != nil {
+		t.Error("a late ask may name a key that gkm may have lost")
+	}
+	fixture.pass()
+	if fixture.api.selfCheckReadCount != 2 || len(fixture.api.readerKeys) != 1 {
+		t.Errorf("a key gkm still serves: %d checks, %d uploads", fixture.api.selfCheckReadCount, len(fixture.api.readerKeys))
+	}
+	if !bytes.Equal(fixture.upkeep.CurrentReaderKeySha256(), digest) {
+		t.Error("the key gkm confirmed is not the current one")
+	}
+
+	fixture.api.servedSet = true
+	fixture.api.readerKeyErr = &GkmError{Status: http.StatusServiceUnavailable}
+	fixture.upkeep.CheckReaderKey()
+	fixture.pass()
+	if retry := fixture.readerKeyRetry(); retry == nil || fixture.upkeep.CurrentReaderKeySha256() != nil {
+		t.Errorf("after the refused upload of the lost key: retry %+v", retry)
+	}
+	fixture.api.readerKeyErr = nil
+	fixture.upkeep.retryReaderKey(context.Background())
+	if len(fixture.api.readerKeys) != 2 || !bytes.Equal(fixture.api.readerKeys[0].GetBody(), fixture.api.readerKeys[1].GetBody()) {
+		t.Fatalf("after gkm lost it: %d uploads", len(fixture.api.readerKeys))
+	}
+	if !bytes.Equal(fixture.upkeep.CurrentReaderKeySha256(), digest) || fixture.readerKeyRetry() != nil {
+		t.Error("the key sent again is not the current one, or a retry is still due")
+	}
+	if len(fixture.events) != 0 {
+		t.Errorf("events %+v", fixture.events)
 	}
 }
 

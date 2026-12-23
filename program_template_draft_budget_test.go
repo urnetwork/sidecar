@@ -9,8 +9,8 @@ import "testing"
 // as an eval suite's does under the default budgets. A quote that no approval could carry is refused.
 func TestProgramTemplateDraftBudget(t *testing.T) {
 	for _, limits := range []struct{ month, ceiling, extra, run uint64 }{
-		{12, 12, 7, 12}, {20, 20, 7, 12}, {11, 12, 7, 11}, {12, 11, 7, 11}, {40, 5, 4, 5}, {40, 5, 5, 5},
-		{40, 5, 6, 0}, {6, 40, 7, 0}, {40, 4, 1, 0}, {12, 12, 1<<64 - 1, 0},
+		{month: 12, ceiling: 12, extra: 7, run: 12}, {month: 20, ceiling: 20, extra: 7, run: 12}, {month: 11, ceiling: 12, extra: 7, run: 11}, {month: 12, ceiling: 11, extra: 7, run: 11}, {month: 40, ceiling: 5, extra: 4, run: 5}, {month: 40, ceiling: 5, extra: 5, run: 5},
+		{month: 40, ceiling: 5, extra: 6, run: 0}, {month: 6, ceiling: 40, extra: 7, run: 0}, {month: 40, ceiling: 4, extra: 1, run: 0}, {month: 12, ceiling: 12, extra: 1<<64 - 1, run: 0},
 	} {
 		quote := &ProgramTemplateDraftQuote{Model: "fixture", Label: "A1", ExtraNanoUsd: limits.extra}
 		preview := ProgramTemplatePreview{RunNanoUsd: 5, MonthNanoUsd: limits.month}

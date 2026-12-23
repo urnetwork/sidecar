@@ -209,6 +209,7 @@ type enclaveStopExplainer interface {
 
 var _ enclaveStopExplainer = (*EnclaveProvisioner)(nil)
 
+// The cause of the stop view shows, as the stop reader finds it.
 func (self *EnclaveProvisioner) explainStop(ctx context.Context, enclaveId Id, incarnation uint64, view *protocol.EnclaveView) EnclaveStopCause {
 	return self.stops.Stop(ctx, enclaveId, incarnation, view).Cause
 }

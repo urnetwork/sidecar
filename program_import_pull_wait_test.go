@@ -90,7 +90,7 @@ func (self *testImportPullWorld) runtime() *programImportRuntime {
 
 // What the import's push of its branch as it stands comes to.
 func (self *testImportPullWorld) push() string {
-	return self.runtime().propose(self.t.Context(), &testImportPullRepository{self}, &programImportPushed{execution: self.execution, repoId: self.repoId, branch: self.held.Branch, tip: self.tip()})
+	return self.runtime().propose(self.t.Context(), &testImportPullRepository{testImportPullWorld: self}, &programImportPushed{execution: self.execution, repoId: self.repoId, branch: self.held.Branch, tip: self.tip()})
 }
 
 // The import commits once more on its branch, as its clone has it after a fetch.
@@ -127,7 +127,7 @@ func (self *testImportPullWorld) pass() error {
 		if err != nil {
 			return err
 		}
-		return self.runtime().resume(ctx, &testImportPullRepository{self}, &programImportPushed{execution: self.execution, repoId: self.repoId, branch: proposal.Branch, tip: head}, request)
+		return self.runtime().resume(ctx, &testImportPullRepository{testImportPullWorld: self}, &programImportPushed{execution: self.execution, repoId: self.repoId, branch: proposal.Branch, tip: head}, request)
 	})
 }
 

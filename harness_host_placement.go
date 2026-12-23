@@ -423,9 +423,18 @@ func (self *HarnessHostPool) chooseWithLock(request *harnessHostRequest, now tim
 	return nil, false, errHarnessNoHost
 }
 
-// Choose the first request that fits on this host. A larger head of queue
-// cannot prevent another host or a smaller request from making progress.
+// Whether the requests before this one take the room it needs on this host.
+// A larger head of queue cannot prevent another host or a smaller request
+// from making progress, and calls that ask at once and all fit wait for none
+// of each other. Optional work leaves the room to whoever asked before it.
 func (self *HarnessHostPool) aheadWithLock(request *harnessHostRequest, host *harnessHost, now time.Time) bool {
+	// what each one before it is about to hold
+	var taken []*harnessHostLease
+	defer func() {
+		for _, lease := range taken {
+			delete(host.active, lease)
+		}
+	}()
 	for _, other := range self.queue {
 		if other == request {
 			break
@@ -435,10 +444,20 @@ func (self *HarnessHostPool) aheadWithLock(request *harnessHostRequest, host *ha
 		}
 		fit, _, err := self.chooseWithLock(other, now)
 		if err == nil && fit.resource == "" && fit.host == host {
-			return true
+			if request.work.optional {
+				return true
+			}
+			lease := &harnessHostLease{admitted: now, pool: self, host: host, request: other, memory: fit.memory, cpu: fit.cpu, volume: fit.volume,
+				firstPending: other.work.localEngine && other.work.rank == harnessHostFirst}
+			host.active[lease] = true
+			taken = append(taken, lease)
 		}
 	}
-	return false
+	if len(taken) == 0 {
+		return false
+	}
+	fit, _, err := self.chooseWithLock(request, now)
+	return err != nil || fit.resource != "" || fit.host != host
 }
 
 // Whether a source's last sample is too old to admit work, and whether its
@@ -567,7 +586,7 @@ type harnessHostAnswer struct {
 	lease    *harnessHostLease
 	on       string
 	locality bool
-	// There is room, and a request ahead of this one takes it.
+	// There is room, and the requests ahead of this one take it.
 	behind  bool
 	changed <-chan struct{}
 }
@@ -633,6 +652,8 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 			}
 		}
 		host.active[lease] = true
+		// it holds its room now, and is not also ahead of who still asks
+		pool.queue = slices.DeleteFunc(pool.queue, func(item *harnessHostRequest) bool { return item == request })
 		pool.stateLock.Unlock()
 		for _, stop := range yield {
 			stop()

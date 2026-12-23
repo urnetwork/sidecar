@@ -46,6 +46,8 @@ type gkmFlowDevice struct {
 	// whether a restart hands the client the log's tip as a joining device's follower does before it stands,
 	// unconfirmed, the world's repo its config repo (QD-817), rather than as a verified state
 	unconfirmed bool
+	// checks of gkm's copy of the ReaderKey its client asked for
+	readerKeyCheckCount int
 }
 
 type gkmFlowWorld struct {
@@ -158,6 +160,7 @@ func (self *gkmFlowDevice) restart() {
 			return privateKey, nil
 		},
 		ReaderKeySha256: func() []byte { return self.readerKeySha256 },
+		CheckReaderKey:  func() { self.readerKeyCheckCount += 1 },
 		DelegationPrivateKey: func() (hpke.PrivateKey, error) {
 			if self.delegationPrivateKey == nil {
 				return nil, sidecar.ErrGkmKeyMissing

@@ -1417,3 +1417,51 @@ func TestShardLayoutReopensTheShard(t *testing.T) {
 		}
 	}
 }
+
+// The inversion of many documents holds each key's documents in docid order, as gathering them key by key does, and
+// allocates for its lists, not for its documents: a push into a large repo inverts millions of postings.
+func TestIndexInvertPostings(t *testing.T) {
+	const documentCount, keyCount = 4096, 64
+	random := rand.New(rand.NewSource(14))
+	documents := make([]*indexShardDocument, documentCount)
+	docIds := map[uint32][]uint32{}
+	for docId := range documents {
+		documents[docId] = &indexShardDocument{}
+		for key := range uint32(keyCount) {
+			// some documents hold no key
+			if docId%7 == 0 || random.Intn(4) != 0 {
+				continue
+			}
+			if key == keyCount-1 {
+				// the largest key there is
+				key = 1<<24 - 1
+			}
+			documents[docId].keys = append(documents[docId].keys, key)
+			docIds[key] = append(docIds[key], uint32(docId))
+		}
+	}
+	keys, postings := indexInvertPostings(documents)
+	if len(keys) != len(docIds) {
+		t.Fatalf("inverted to %d keys, want %d", len(keys), len(docIds))
+	}
+	for index, key := range keys {
+		if 0 < index && key.key <= keys[index-1].key {
+			t.Fatalf("key %d follows key %d", key.key, keys[index-1].key)
+		}
+		want, bitset := indexAppendList(nil, docIds[key.key], documentCount)
+		if key.documentCount != uint64(len(docIds[key.key])) || key.bitset != bitset || key.listByteCount != uint64(len(want)) ||
+			!bytes.HasPrefix(postings, want) {
+			t.Fatalf("key %d inverted to %+v, not to the list of its %d documents", key.key, key, len(docIds[key.key]))
+		}
+		postings = postings[len(want):]
+	}
+	if len(postings) != 0 {
+		t.Errorf("%d bytes follow the last list", len(postings))
+	}
+	if keys, postings := indexInvertPostings(nil); len(keys) != 0 || len(postings) != 0 {
+		t.Errorf("no documents inverted to %d keys and %d bytes", len(keys), len(postings))
+	}
+	if allocated := testing.AllocsPerRun(1, func() { indexInvertPostings(documents) }); documentCount/4 < allocated {
+		t.Errorf("inverting %d documents of %d keys allocated %.0f times", documentCount, keyCount, allocated)
+	}
+}

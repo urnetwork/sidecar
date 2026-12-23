@@ -146,6 +146,9 @@ func TestEvsMemberRequiresScopedConsent(t *testing.T) {
 		if got := acl.EvsMember(incarnationId, memberId, aclTestNow); got != c.want {
 			t.Errorf("%s: evs membership %t, want %t", c.name, got, c.want)
 		}
+		if acl.ConsentedFor(incarnationId, memberId) {
+			t.Errorf("%s: the tagged incarnation counts as a consented device", c.name)
+		}
 		rights := acl.EvsAccess(AclSidecarSubject(incarnationId), vaultId, AclTokenAudienceEvs, aclTestNow).Rights
 		if acl.HoldsSponsorVault(incarnationId, aclTestNow) != c.want ||
 			rights.Has(AclEvsRead) != c.want || rights.Has(AclEvsWrite) != c.want || rights.Has(AclEvsAdmin) {

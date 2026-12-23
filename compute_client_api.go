@@ -916,33 +916,51 @@ func (self *SidecarApi) ComputeCheckout(ctx context.Context, args *ComputeChecko
 	return self.computeCheckoutSend(ctx, settings, &purchase)
 }
 
-// Sends a checked checkout and reads its answer: a session's url and expiry, or a tier changed in place.
+// Sends a checked checkout and reads its answer.
 func (self *SidecarApi) computeCheckoutSend(ctx context.Context, settings *ComputeClientSettings, args *ComputeCheckoutArgs) (*ComputeCheckout, error) {
-	answer := struct {
-		Url          *string `json:"url"`
-		ExpireTimeMs *int64  `json:"expire_time_ms"`
-		Changed      bool    `json:"changed"`
-	}{}
+	answer := &computeCheckoutAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computeCheckoutRoute,
 		operation: "compute_checkout",
 		method:    "POST",
 		url:       self.computeUrl("/compute/checkout", nil),
 		bearer:    true,
-	}, args, &answer)
+	}, args, answer)
 	if err != nil {
 		return nil, err
 	}
-	if answer.Changed && args.Tier != 0 && answer.Url == nil {
+	return answer.checkout(settings, args.Tier)
+}
+
+// What api answers a checkout, a field nil where the answer left it out.
+type computeCheckoutAnswer struct {
+	Url          *string `json:"url"`
+	ExpireTimeMs *int64  `json:"expire_time_ms"`
+	Changed      bool    `json:"changed"`
+}
+
+// A session's url and expiry, or tier, 0 for credits, changed in place.
+func (self *computeCheckoutAnswer) checkout(settings *ComputeClientSettings, tier ComputeTier) (*ComputeCheckout, error) {
+	if self.Changed && tier != 0 && self.Url == nil {
 		return &ComputeCheckout{Changed: true}, nil
 	}
-	if answer.Url == nil || answer.ExpireTimeMs == nil || *answer.ExpireTimeMs <= 0 {
+	if self.Url == nil || self.ExpireTimeMs == nil || *self.ExpireTimeMs <= 0 {
 		return nil, computeReplyError(computeCheckoutRoute, "no url or expiry")
 	}
-	if !computeCheckoutUrlValid(*answer.Url, settings) {
+	if !computeCheckoutUrlValid(*self.Url, settings) {
 		return nil, computeReplyError(computeCheckoutRoute, "a url that is not Checkout's")
 	}
-	return &ComputeCheckout{Url: *answer.Url, ExpireTime: computeTimeOf(*answer.ExpireTimeMs)}, nil
+	return &ComputeCheckout{Url: *self.Url, ExpireTime: computeTimeOf(*self.ExpireTimeMs)}, nil
+}
+
+// What api answered a checkout the person's own sign-in ran (compute_act_command.go), held to the checks of one the
+// device sent; tier is 0 for credits.
+func ReadComputeCheckout(body []byte, tier ComputeTier) (*ComputeCheckout, error) {
+	answer := &computeCheckoutAnswer{}
+	if json.Unmarshal(body, answer) != nil {
+		return nil, computeReplyError(computeCheckoutRoute, "not an answer")
+	}
+	return answer.checkout(DefaultComputeClientSettings(), tier)
 }
 
 // Read the legacy renewal status through the balance route.
@@ -1524,24 +1542,41 @@ func (self *SidecarApi) ComputeRefund(ctx context.Context, lotId Id) (*ComputeRe
 	if lotId == (Id{}) {
 		return nil, computeArgsError(computeRefundRoute, "no lot")
 	}
-	answer := struct {
-		LotId           *Id    `json:"lot_id"`
-		RefundedNanoUsd *int64 `json:"refunded_nano_usd"`
-	}{}
+	answer := &computeRefundAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computeRefundRoute,
 		operation: "compute_refund",
 		method:    "POST",
 		url:       self.computeUrl("/compute/refund", nil),
 		bearer:    true,
-	}, map[string]Id{"lot_id": lotId}, &answer)
+	}, map[string]Id{"lot_id": lotId}, answer)
 	if err != nil {
 		return nil, err
 	}
-	if answer.LotId == nil || *answer.LotId != lotId || answer.RefundedNanoUsd == nil || *answer.RefundedNanoUsd < 0 {
+	return answer.refund(lotId)
+}
+
+// What api answers a refund, a field nil where the answer left it out.
+type computeRefundAnswer struct {
+	LotId           *Id    `json:"lot_id"`
+	RefundedNanoUsd *int64 `json:"refunded_nano_usd"`
+}
+
+// The refund of lotId, an error for another lot's or one with no amount.
+func (self *computeRefundAnswer) refund(lotId Id) (*ComputeRefund, error) {
+	if self.LotId == nil || *self.LotId != lotId || self.RefundedNanoUsd == nil || *self.RefundedNanoUsd < 0 {
 		return nil, computeReplyError(computeRefundRoute, "another lot, or no refunded amount")
 	}
-	return &ComputeRefund{LotId: lotId, RefundedNanoUsd: *answer.RefundedNanoUsd}, nil
+	return &ComputeRefund{LotId: lotId, RefundedNanoUsd: *self.RefundedNanoUsd}, nil
+}
+
+// What api answered a refund of lotId the person's own sign-in ran (compute_act_command.go).
+func ReadComputeRefund(body []byte, lotId Id) (*ComputeRefund, error) {
+	answer := &computeRefundAnswer{}
+	if json.Unmarshal(body, answer) != nil {
+		return nil, computeReplyError(computeRefundRoute, "not an answer")
+	}
+	return answer.refund(lotId)
 }
 
 // Whether code is a promotion code's form (§9.11): letters and digits, within the settings' bounds.
@@ -1567,30 +1602,47 @@ func (self *SidecarApi) ComputePromoRedeem(ctx context.Context, code string) (*C
 		return nil, computeArgsError(computePromoRedeemRoute, "a code is %d to %d letters and digits",
 			self.computeSettings().PromoCodeMinCharacterCount, self.computeSettings().PromoCodeMaxCharacterCount)
 	}
-	answer := struct {
-		LotId         *Id    `json:"lot_id"`
-		CreditNanoUsd *int64 `json:"credit_nano_usd"`
-		ExpireTimeMs  *int64 `json:"expire_time_ms"`
-	}{}
+	answer := &computeRedemptionAnswer{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computePromoRedeemRoute,
 		operation: "compute_promo_redeem",
 		method:    "POST",
 		url:       self.computeUrl("/compute/promo/redeem", nil),
 		bearer:    true,
-	}, map[string]string{"code": code}, &answer)
+	}, map[string]string{"code": code}, answer)
 	if err != nil {
 		return nil, err
 	}
-	if answer.LotId == nil || *answer.LotId == (Id{}) || answer.CreditNanoUsd == nil || *answer.CreditNanoUsd <= 0 ||
-		answer.ExpireTimeMs == nil || *answer.ExpireTimeMs <= 0 {
+	return answer.redemption()
+}
+
+// What api answers a redeemed code, a field nil where the answer left it out.
+type computeRedemptionAnswer struct {
+	LotId         *Id    `json:"lot_id"`
+	CreditNanoUsd *int64 `json:"credit_nano_usd"`
+	ExpireTimeMs  *int64 `json:"expire_time_ms"`
+}
+
+// The credit the code gave, an error for an answer without its lot, amount or expiry.
+func (self *computeRedemptionAnswer) redemption() (*ComputeRedemption, error) {
+	if self.LotId == nil || *self.LotId == (Id{}) || self.CreditNanoUsd == nil || *self.CreditNanoUsd <= 0 ||
+		self.ExpireTimeMs == nil || *self.ExpireTimeMs <= 0 {
 		return nil, computeReplyError(computePromoRedeemRoute, "no lot, credit or expiry")
 	}
 	return &ComputeRedemption{
-		LotId:         *answer.LotId,
-		CreditNanoUsd: *answer.CreditNanoUsd,
-		ExpireTime:    computeTimeOf(*answer.ExpireTimeMs),
+		LotId:         *self.LotId,
+		CreditNanoUsd: *self.CreditNanoUsd,
+		ExpireTime:    computeTimeOf(*self.ExpireTimeMs),
 	}, nil
+}
+
+// What api answered a redemption the person's own sign-in ran (compute_act_command.go).
+func ReadComputeRedemption(body []byte) (*ComputeRedemption, error) {
+	answer := &computeRedemptionAnswer{}
+	if json.Unmarshal(body, answer) != nil {
+		return nil, computeReplyError(computePromoRedeemRoute, "not an answer")
+	}
+	return answer.redemption()
 }
 
 // The API or paid broker refusal a device can act on. An operator pause carries no balance.

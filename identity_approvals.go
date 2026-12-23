@@ -206,10 +206,12 @@ func sidecarSelfAdmits(authority SidecarAuthority) bool {
 // ErrSidecarAdmissionAdmin, which its caller also reads as the ErrSidecarApprovalAuthority it is a case of.
 type sidecarAdmissionAdminError struct{}
 
+// What the person reads: who can approve the device, and how.
 func (self *sidecarAdmissionAdminError) Error() string {
 	return "this network lets in a new device only with an Owner's or an Admin's approval: ask one of them to approve it on their device, by the same number"
 }
 
+// Reads as the plain refusal of authority too.
 func (self *sidecarAdmissionAdminError) Is(target error) bool {
 	return target == ErrSidecarApprovalAuthority
 }

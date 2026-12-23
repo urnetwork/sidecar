@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/urnetwork/sidecar/sidecartest/scrubcorpus"
 )
 
 // A baseline marker from the clear positive must also appear when the
@@ -52,7 +50,7 @@ func TestScrubRuleCorpus(t *testing.T) {
 			return
 		}
 		stats := count(rule)
-		for form, data := range scrubcorpus.Forms(text) {
+		for form, data := range corpus.Forms(text) {
 			stats.caseCount += 1
 			redacted, _ := redactor.Redact(data)
 			if !bytes.Contains(redacted, marker) || bytes.Contains(redacted, []byte(text[start:end])) {
@@ -74,7 +72,7 @@ func TestScrubRuleCorpus(t *testing.T) {
 	}
 	benignCount := 0
 	for i, text := range corpus.Negatives {
-		for form, data := range scrubcorpus.Forms(text) {
+		for form, data := range corpus.Forms(text) {
 			benignCount += 1
 			_, matches := redactor.Redact(data)
 			for _, match := range matches {
@@ -106,10 +104,7 @@ func TestScrubKnownTokenEndsInProse(t *testing.T) {
 	}
 	rules := map[string]bool{}
 	for index, specimen := range corpus.Positives {
-		text, start, end, err := scrubcorpus.Expand(specimen.Text, uint64(index)+1)
-		if err != nil {
-			t.Fatal(err)
-		}
+		text, start, end := expandRedactTestText(t, specimen.Text, uint64(index)+1)
 		token := text[start:end]
 		// a value known only by the name before it is an assignment's
 		if rule, exact := taken("Use "+token+" today", token); !exact || rule != specimen.Rule {

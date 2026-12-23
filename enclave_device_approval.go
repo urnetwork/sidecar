@@ -19,10 +19,12 @@ type enclaveApprovalUnavailableError struct {
 	cause error
 }
 
+// What the person reads: the computer asks, and this app approves.
 func (self *enclaveApprovalUnavailableError) Error() string {
 	return "this app can't ask for this approval itself; do this on your computer, and approve it here"
 }
 
+// Why this app could not ask.
 func (self *enclaveApprovalUnavailableError) Unwrap() error {
 	return self.cause
 }
