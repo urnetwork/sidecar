@@ -44,6 +44,9 @@ var (
 	ErrMailAdminInboxAuthority = errors.New("mail repos: the admin inbox is the network's Owner's or Admins' to make")
 	// The Team's one admin inbox is deleted. A second is never made (§8.8), so it is restored or stays gone.
 	ErrMailAdminInboxDeleted = errors.New("mail repos: the network's admin inbox is deleted")
+
+	// A Team scope's zone holds no admin address: the Team's own is the network's one.
+	errMailAdminInboxScope = fmt.Errorf("%w: a Team scope has no admin inbox", ErrMailReposInvalid)
 )
 
 // What a Team's directory announces the admin inbox under, and what its sealed journal is kept under.
@@ -66,10 +69,10 @@ const (
 
 // A network's admin inbox as this device sees it.
 type MailAdminInbox struct {
-	// admin@<net>.<root>.
+	// admin@<net>.<root>, "" in a Team scope's zone, which has none.
 	Address string
 	State   MailAdminInboxState
-	// The repo its mail goes to: the Owner's mailbox or the Team's admin inbox. The zero id while none stands.
+	// The repo its mail goes to: the Owner's mailbox or the Team's admin inbox. The zero id while no reader takes it.
 	RepoId Id
 	// This device reads its mail.
 	Reads bool
@@ -128,7 +131,7 @@ func mailAdminRecordName(config *MailConfig) (*mailConfigName, MailZone, error) 
 	}
 	if zone.Scope != "" {
 		// a Team scope's addresses are its member's own (§15.8's Scoped row)
-		return nil, MailZone{}, fmt.Errorf("%w: a Team scope has no admin inbox", ErrMailReposInvalid)
+		return nil, MailZone{}, errMailAdminInboxScope
 	}
 	name, ok := mailConfigAddressName(zone, mailAdminLocalParts[0]+"@"+zone.Domain())
 	if !ok {
@@ -147,7 +150,10 @@ func (self *MailRepos) AdminInbox(ctx context.Context, config *MailConfig) (*Mai
 		return nil, err
 	}
 	name, zone, err := mailAdminRecordName(config)
-	if err != nil {
+	switch {
+	case errors.Is(err, errMailAdminInboxScope):
+		return &MailAdminInbox{State: MailAdminInboxAbsent}, nil
+	case err != nil:
 		return nil, err
 	}
 	replay, err := config.refresh(ctx, name)
@@ -156,11 +162,11 @@ func (self *MailRepos) AdminInbox(ctx context.Context, config *MailConfig) (*Mai
 	}
 	inbox := &MailAdminInbox{Address: mailAdminLocalParts[0] + "@" + zone.Domain(), State: MailAdminInboxAbsent}
 	repoId, found := state.NetworkMailKeyRepo()
-	if found {
-		inbox.RepoId = repoId
-	}
 	lookup := config.lookupOf(name, replay.record)
 	taken := lookup.Known && lookup.Kind == protocol.MailAddressKind_MAIL_ADDRESS_ADMIN
+	if taken {
+		inbox.RepoId = lookup.MailboxRepoId
+	}
 	reached := found && taken && lookup.MailboxRepoId == repoId
 	// whether the record that stands elsewhere is this device's to remove
 	movable := replay.record == nil || lookup.Known && lookup.MailboxRepoId == repoId || config.mayChange(replay.record.mailboxRepoId)
@@ -174,7 +180,7 @@ func (self *MailRepos) AdminInbox(ctx context.Context, config *MailConfig) (*Mai
 		inbox.MayCreate = inbox.State != MailAdminInboxStanding && movable && self.ownerAdminMailbox(state) == nil
 		return inbox, nil
 	}
-	adminRepoId, repo, made := mailAdminInboxRepo(state)
+	_, repo, made := mailAdminInboxRepo(state)
 	switch {
 	case reached && self.teamAdminInboxWhole(state, repo):
 		inbox.State = MailAdminInboxStanding
@@ -182,9 +188,6 @@ func (self *MailRepos) AdminInbox(ctx context.Context, config *MailConfig) (*Mai
 		inbox.State = MailAdminInboxUnfinished
 	}
 	deleted := made && !mailRepoStands(repo)
-	if made && !deleted {
-		inbox.RepoId = adminRepoId
-	}
 	inbox.MayCreate = inbox.State != MailAdminInboxStanding && movable && !deleted && self.teamAdminInboxMaker(state)
 	return inbox, nil
 }
