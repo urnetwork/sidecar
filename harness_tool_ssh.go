@@ -5,9 +5,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"strings"
 )
 
 // Resolve a native agent that is still in this Harness under exactly
@@ -118,53 +116,6 @@ func (self *harnessSshExec) prepareInput(ctx context.Context, call *HarnessCall,
 	return tools.prepareSshExec(ctx, self.Name(), in, sshExecProgress(update), native)
 }
 
-// A command with a stand-in is one text that the enclave runs under the Harness's default limit (§37.16).
-var errSshExecPrivate = errors.New("a command with a stand-in takes no stdin, cwd or timeout of its own; write what it needs into the command")
-
-// Whether args name a command with a stand-in, which the enclave's private runner alone takes.
-func sshExecAsksPerson(args []byte) bool {
-	var in SshExecInput
-	return json.Unmarshal(args, &in) == nil && strings.ContainsAny(in.Command, humanOpen+humanClose)
-}
-
-// Runs a command with stand-ins in the person's own enclave through the runner ur bash uses (§37.16), on no other path.
-// The dialog opens on this device, whose Harness makes the call (QD-2000), and its Submit is the call's approval. The
-// call is parked until then.
-func (self *harnessSshExec) private(ctx context.Context, call *HarnessCall, args []byte) (*HarnessToolResult, error) {
-	var in SshExecInput
-	if !sshControlFields(args, &in, "host", "command", "stdin", "cwd", "timeout") || !enclaveLaunchWord(in.Host) {
-		return nil, ErrSshCommandRefused
-	}
-	if in.Stdin != "" || in.Cwd != "" || in.Timeout != nil {
-		return nil, errSshExecPrivate
-	}
-	tools, err := self.harness.enclaveCall(ctx, call)
-	if err != nil {
-		return nil, &harnessSshHostError{host: in.Host, err: err}
-	}
-	input := tools.core.humanInputProvider()
-	if !input.ready() {
-		return nil, ErrHumanInputUnavailable
-	}
-	call.run.humanInput.Store(input)
-	host, ok := tools.core.host.(HumanEnclaveHost)
-	if !ok {
-		host = &humanEnclaveDevice{core: tools.core, harness: tools}
-	}
-	out, err := input.bash(ctx, host, in.Host, HumanInputRequest{RunId: call.run.Id(), AgentId: call.agentId, Tool: self.Name(), Call: in.Command, Tainted: true})
-	if errors.Is(err, ErrHumanInputEnclave) {
-		return nil, &harnessSshHostError{host: in.Host, err: err}
-	}
-	if err != nil {
-		return nil, err
-	}
-	raw, err := json.Marshal(&SshExecResult{Stdout: out.Stdout, Stderr: out.Stderr, ExitCode: uint32(out.ExitCode), Truncated: out.Truncated, TimedOut: out.TimedOut})
-	if err != nil {
-		return nil, err
-	}
-	return &HarnessToolResult{Text: string(raw), Details: raw, Trust: HarnessToolUntrusted, commandTainted: call.run}, nil
-}
-
 // A failed read cannot authorize a write. Outward rechecks the same
 // role and gives the caller the specific refusal before any spend.
 func (self *harnessSshExec) RunTier(call *HarnessCall, args []byte) string {
@@ -208,11 +159,11 @@ func (self *harnessSshExec) Execute(ctx context.Context, id string, args []byte,
 	if call.commandResult != nil && call.tier == HarnessToolTierOutward {
 		return call.commandResult(ctx, call.outcome)
 	}
+	if call.tier == HarnessToolTierWrite && sshExecAsksPerson(args) {
+		return self.private(ctx, call, args)
+	}
 	if call.tier != HarnessToolTierWrite || call.outcome != nil {
 		return nil, ErrHarnessToolUngated
-	}
-	if sshExecAsksPerson(args) {
-		return self.private(ctx, call, args)
 	}
 	cmd, err := self.prepare(ctx, call, args, update)
 	if err != nil {
