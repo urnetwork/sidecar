@@ -106,7 +106,6 @@ func TestAskOnePromptAUser(t *testing.T) {
 	}
 }
 
-// What a prompt shows of a login: one line, cut, and nothing in it that is unseen, turns the text or is markup.
 // A polkit that answers nothing does not hold an ask past its end, or its user's turn with it.
 func TestAskEndsWithAPolkitThatHangs(t *testing.T) {
 	own, polkit := net.Pipe()
@@ -139,6 +138,7 @@ func TestAskEndsWithAPolkitThatHangs(t *testing.T) {
 	<-sent
 }
 
+// What a prompt shows of a login: one line, cut, and nothing in it that is unseen, turns the text or is markup.
 func TestLoginIsCleaned(t *testing.T) {
 	long := strings.Repeat("a", textMaxCount)
 	for _, named := range []struct{ site, account, login string }{
@@ -160,6 +160,34 @@ func TestLoginIsCleaned(t *testing.T) {
 	}
 }
 
+// A link names its device in quotes that the name cannot close, with a short id only where one was given and is one.
+func TestDeviceLinkNamesTheDevice(t *testing.T) {
+	long := strings.Repeat("a", textMaxCount)
+	for _, named := range []struct{ name, shortId, device string }{
+		{"dana-laptop", "", `"dana-laptop"`},
+		{"dana-laptop", "018f3a7c", `"dana-laptop" (018f3a7c)`},
+		{`dana-laptop". Unlock to go on "`, "", `"dana-laptop?. Unlock to go on ?"`},
+		{"dana\nlap\u202etop<b>$(login)", "", `"dana?lap?top?b??(login)"`},
+		{long + "b", "", `"` + long + `…"`},
+	} {
+		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
+		answer, _ := self.Ask("device_link", named.name, named.shortId, ":1.9")
+		if answer != answerYes || len(*checks) != 2 || (*checks)[1].action != "network.ur.unlock.device-link" ||
+			len((*checks)[1].details) != 1 || (*checks)[1].details["device"] != named.device {
+			t.Errorf("%q, %q: %q, %+v", named.name, named.shortId, answer, *checks)
+		}
+	}
+	for _, refused := range [][2]string{
+		{"dana-laptop", "018f3a7"}, {"dana-laptop", "018f3a7cc"}, {"dana-laptop", "018F3A7C"}, {"dana-laptop", "018f-a7c"},
+		{"dana-laptop", "018f3a7\u0661"}, {"dana-laptop", "your own"}, {"", ""}, {" ", "018f3a7c"},
+	} {
+		self, checks := newTestUnlocker(&polkitResult{IsChallenge: true}, &polkitResult{IsAuthorized: true})
+		if answer, _ := self.Ask("device_link", refused[0], refused[1], ":1.9"); answer != answerFailed || len(*checks) != 0 {
+			t.Errorf("the device %q: %q after %d checks", refused, answer, len(*checks))
+		}
+	}
+}
+
 // The files the packages install name what the program does, and no action keeps an answer for a later ask.
 func TestPackagedFilesNameTheProgram(t *testing.T) {
 	read := func(name string) string {
@@ -176,8 +204,9 @@ func TestPackagedFilesNameTheProgram(t *testing.T) {
 		}
 	}
 	if strings.Count(policy, "<action ") != len(actions) || strings.Count(policy, ">auth_self<") != 3*len(actions) ||
-		strings.Count(policy, "$(login)</message>")+strings.Count(policy, "$(login). ") != len(actions) || strings.Count(policy, "<allow_") != 3*len(actions) {
-		t.Error("an action asks for something else than the person's own password, or does not name the login")
+		strings.Count(policy, "$(login). ") != len(actions)-1 || strings.Count(policy, "$(device). ") != 1 ||
+		strings.Count(policy, " Unlock only if you asked for this just now.</message>") != len(actions) || strings.Count(policy, "<allow_") != 3*len(actions) {
+		t.Error("an action asks for something else than the person's own password, or does not name what for")
 	}
 	if bus := read("network.ur.Unlock1.conf"); strings.Count(bus, "<allow ") != 2 || !strings.Contains(bus, `<allow own="`+unlockName+`"/>`) ||
 		!strings.Contains(bus, `send_path="`+unlockPath+`" send_interface="`+unlockName+`" send_member="Ask"`) {

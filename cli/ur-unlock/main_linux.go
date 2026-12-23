@@ -1,12 +1,16 @@
 // ur-unlock: the one part of URnetwork's desktop packages for Linux that ur needs root for (§15.8; owner decision
 // 1102). polkit shows a text of the asker's in its password prompt only for root, so ur, which runs as the person,
-// cannot say there which saved login it wants to show. This program asks polkit for it and answers yes, no, or why
-// nobody was asked. It never sees a password: the desktop's own dialog takes it and polkit checks it.
+// cannot say there which saved login it wants to show, or to which device it links. This program asks polkit for it and
+// answers yes, no, or why nobody was asked. It never sees a password: the desktop's own dialog takes it and polkit
+// checks it.
 //
-//	the ask      Ask(field, site, account) on the system bus, field being password, code or notes. The caller is who
-//	             the bus says it is, never who the message says, and polkit asks that caller's own user for that
-//	             user's own password (auth_self, kept for no later ask)
-//	the text     site and account alone, cleaned and cut (clean): the words around them are the policy file's
+//	the ask      Ask(purpose, name, detail) on the system bus. purpose is one of actions: a saved login's password,
+//	             code, notes, passkey (a sign-in with it) or passkey_new, whose name is the site and detail the
+//	             account, or device_link, whose name is the device's and detail its short id or empty. The caller is who
+//	             the bus says it is, never who the message says, and polkit asks that caller's own user for that user's
+//	             own password (auth_self, kept for no later ask)
+//	the text     name and detail alone, cleaned and cut (clean), and a short id only as one: the words around them are
+//	             the policy file's
 //	an end       a caller that leaves the bus takes its prompt with it, which polkit sees to, and AskTimeout ends any
 //	one each     a user has one prompt open here at a time, so no program of one user keeps another's from opening
 //	nothing else no option, no file, no state that outlives an ask, no log. The bus starts it, and it ends IdleTimeout
@@ -43,7 +47,7 @@ const (
 	// How long polkit gets to answer that it took a prompt back. One that hangs holds nobody's turn longer.
 	cancelTimeout = 5 * time.Second
 
-	// The most characters of a site or an account that a prompt shows.
+	// The most characters of a site, an account or a device's name that a prompt shows.
 	textMaxCount = 80
 
 	polkitName      = "org.freedesktop.PolicyKit1"
@@ -68,11 +72,17 @@ const (
 	answerFailed = "failed"
 )
 
-// The fields, each with its action in network.ur.unlock.policy, whose message has the words.
+// A link to another device of the person. Every other purpose is a saved login's.
+const purposeDeviceLink = "device_link"
+
+// The purposes, each with its action in network.ur.unlock.policy, whose message has the words.
 var actions = map[string]string{
-	"password": "network.ur.unlock.password",
-	"code":     "network.ur.unlock.code",
-	"notes":    "network.ur.unlock.notes",
+	"password":        "network.ur.unlock.password",
+	"code":            "network.ur.unlock.code",
+	"notes":           "network.ur.unlock.notes",
+	"passkey":         "network.ur.unlock.passkey",
+	"passkey_new":     "network.ur.unlock.passkey-new",
+	purposeDeviceLink: "network.ur.unlock.device-link",
 }
 
 // polkit's answer (CheckAuthorization).
@@ -97,11 +107,18 @@ type unlocker struct {
 	ended chan struct{}
 }
 
-// Asks the caller's user for their password to show field of the login site and account name.
-func (self *unlocker) Ask(field string, site string, account string, caller dbus.Sender) (string, *dbus.Error) {
-	action, ok := actions[field]
+// Asks the caller's user for their password, for purpose and what name and detail say.
+func (self *unlocker) Ask(purpose string, name string, detail string, caller dbus.Sender) (string, *dbus.Error) {
+	action, ok := actions[purpose]
 	if !ok {
 		return answerFailed, nil
+	}
+	details := map[string]string{"login": login(name, detail)}
+	if purpose == purposeDeviceLink {
+		if clean(name) == "" || detail != "" && !isShortId(detail) {
+			return answerFailed, nil
+		}
+		details = map[string]string{"device": device(name, detail)}
 	}
 	user, err := self.user(string(caller))
 	if err != nil {
@@ -123,7 +140,7 @@ func (self *unlocker) Ask(field string, site string, account string, caller dbus
 	case !result.IsChallenge:
 		return answerNo, nil
 	}
-	result, err = self.check(ctx, string(caller), action, map[string]string{"login": login(site, account)}, polkitAsk)
+	result, err = self.check(ctx, string(caller), action, details, polkitAsk)
 	switch {
 	case err != nil:
 		return answerFailed, nil
@@ -176,6 +193,21 @@ func login(site string, account string) string {
 		return account
 	}
 	return "?"
+}
+
+// The device as the prompt names it: "dana-laptop" in quotes, no quote inside them, and its short id beside it where the
+// person has another of that name.
+func device(name string, shortId string) string {
+	name = "\"" + strings.ReplaceAll(clean(name), "\"", "?") + "\""
+	if shortId != "" {
+		name += " (" + shortId + ")"
+	}
+	return name
+}
+
+// Whether text is a short id: eight lowercase hexadecimal digits.
+func isShortId(text string) bool {
+	return len(text) == 8 && strings.Trim(text, "0123456789abcdef") == ""
 }
 
 // text on one line of at most textMaxCount characters. A character that shows nothing, ends the line, turns the
