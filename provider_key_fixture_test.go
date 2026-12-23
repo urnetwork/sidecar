@@ -34,7 +34,8 @@ const (
 	testProviderKeyCanary      = "sk-ant-api03-canary-own-key-0123456789abcdefABCDEF-WXYZ"
 	testProviderKeyCanaryNext  = "sk-ant-api03-second-own-key-9876543210fedcbaFEDCBA-QRST"
 	testProviderKeyCanaryThief = "sk-ant-api03-thieves-own-key-5555555555aaaaaBBBBB-MNOP"
-	testProviderKeyCanaryWork  = "canary-work-address-key-44444444"
+	testProviderKeyCanaryWork  = "canary-4f7Qm2Zr9Kx8Lb3Vt6Np5Hd1"
+	testProviderKeyCanaryWork2 = "canary-8s3Wc6Yj1Gu7Ee4Rt9Mv2Xk5"
 )
 
 // An address no host has, which the public check passes.
@@ -343,7 +344,7 @@ func newTestProviderKeyWorld(t testing.TB, args *testProviderKeyDeviceArgs) (*te
 	desktop, laptop := device(), device()
 	t.Cleanup(func() {
 		for _, content := range world.everything() {
-			for _, canary := range []string{testProviderKeyCanary, testProviderKeyCanaryNext, testProviderKeyCanaryThief, testProviderKeyCanaryWork} {
+			for _, canary := range []string{testProviderKeyCanary, testProviderKeyCanaryNext, testProviderKeyCanaryThief, testProviderKeyCanaryWork, testProviderKeyCanaryWork2} {
 				if bytes.Contains(content, []byte(canary)) {
 					t.Errorf("a key stands in the clear in a file")
 				}

@@ -183,7 +183,9 @@ func TestProviderKeyViewStates(t *testing.T) {
 	model := testProviderKeyModel("claude-known", nil)
 	world, member, desktop, laptop := newTestProviderKeyWorld(t, &testProviderKeyDeviceArgs{defaults: []*ProviderKeyModel{model}})
 	ctx := t.Context()
-	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
+	args := testProviderKeySave(testProviderKeyCanary)
+	args.Choices = &ProviderKeyChoices{LimitNanoUsd: 20_000_000_000, Models: []*ProviderKeyModel{model}}
+	entry := desktop.save(t, args)
 	view := func(device *testProviderKeyDevice) *ProviderKeyView {
 		t.Helper()
 		entry, err := device.keys.Get(ctx, "anthropickey")

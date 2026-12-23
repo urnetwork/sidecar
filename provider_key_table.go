@@ -1,12 +1,17 @@
 //go:build !ios_extension && !sidecar_http
 
 // What the release knows of the labs' models that their own lists leave out (DESIGN-THIRD-PASS §56.2, §56.6; D-OWN-3):
-// prices, and for OpenAI the window, the longest answer and the efforts. Each figure was read on the provider's own page
+// prices, and for OpenAI the window, the longest answer and the efforts too. Each figure was read on the provider's own page
 // on providerKeyTableDay:
 //
-//	Anthropic   https://platform.claude.com/docs/en/about-claude/pricing
+//	Anthropic   https://platform.claude.com/docs/en/about-claude/pricing, .../docs/en/models/overview and
+//	            .../docs/en/build-with-claude/effort
 //	OpenAI      https://developers.openai.com/api/docs/models and https://developers.openai.com/api/docs/pricing
-//	Google      https://aistudio.google.com/docs/pricing and, for the efforts, https://aistudio.google.com/docs/openai
+//	Google      https://aistudio.google.com/docs/pricing, .../docs/models and, for the efforts, .../docs/openai
+//	xAI         https://docs.grok.com/developers/models and .../developers/model-capabilities/text/reasoning
+//
+// The labs' newest have their windows and efforts here too, though the lists of Anthropic, Google and xAI say them: they
+// are what counts where no list is at hand, after a removed device's choices (ProviderKeyChoices.strictest).
 //
 // A row holds for its id and for that id's dated versions. A price that changes on a day already announced has a row for
 // each time, by From. A model that is in neither the list nor the table keeps what is unknown unknown: nothing is
@@ -43,36 +48,51 @@ type providerKeyTableRow struct {
 	maxOutput int64
 	efforts   []InferEffort
 	images    bool
+	// Anthropic's: thinks as much as the effort asks
+	adaptive bool
 	// ticked when a key is connected: the labs' newest (§56.5), best first
 	newest int
 }
 
-// The efforts OpenAI's page gives its current models, with and without none.
+// The efforts the labs' pages give their current models.
 var (
+	// Anthropic's, and OpenAI's with and without none
+	providerKeyEffortsAnthropic = providerKeyEffortsOpenAi
 	providerKeyEffortsOpenAi    = []InferEffort{InferEffortLow, InferEffortMedium, InferEffortHigh, InferEffortXhigh, InferEffortMax}
 	providerKeyEffortsOpenAiOff = []InferEffort{InferEffortOff, InferEffortLow, InferEffortMedium, InferEffortHigh, InferEffortXhigh, InferEffortMax}
 	// Google's compatible API takes these for each Gemini from 3 on, and more for some
 	providerKeyEffortsGemini = []InferEffort{InferEffortLow, InferEffortMedium, InferEffortHigh}
+	providerKeyEffortsXai    = []InferEffort{InferEffortLow, InferEffortMedium, InferEffortHigh, InferEffortXhigh}
 )
 
 var providerKeyTable = []*providerKeyTableRow{
-	{provider: ProviderKeyAnthropic, id: "claude-fable-5-2", prices: [4]int64{8_000, 200, 10_000, 40_000}, newest: 1},
+	{
+		provider: ProviderKeyAnthropic, id: "claude-fable-5-2", prices: [4]int64{8_000, 200, 10_000, 40_000},
+		window: 1_000_000, maxOutput: 128_000, efforts: providerKeyEffortsAnthropic, images: true, adaptive: true, newest: 1,
+	},
 	{provider: ProviderKeyAnthropic, id: "claude-fable-5-1", prices: [4]int64{10_000, 250, 12_500, 50_000}},
 	{provider: ProviderKeyAnthropic, id: "claude-fable-5", prices: [4]int64{10_000, 1_000, 12_500, 50_000}},
-	{provider: ProviderKeyAnthropic, id: "claude-opus-5-6", prices: [4]int64{4_000, 200, 5_000, 20_000}, newest: 2},
+	{
+		provider: ProviderKeyAnthropic, id: "claude-opus-5-6", prices: [4]int64{4_000, 200, 5_000, 20_000},
+		window: 1_000_000, maxOutput: 128_000, efforts: providerKeyEffortsAnthropic, images: true, adaptive: true, newest: 2,
+	},
 	{provider: ProviderKeyAnthropic, id: "claude-opus-5-5", prices: [4]int64{4_000, 200, 5_000, 20_000}},
 	{provider: ProviderKeyAnthropic, id: "claude-opus-5", prices: [4]int64{5_000, 500, 6_250, 25_000}},
 	{provider: ProviderKeyAnthropic, id: "claude-opus-4-8", prices: [4]int64{5_000, 500, 6_250, 25_000}},
 	{provider: ProviderKeyAnthropic, id: "claude-opus-4-7", prices: [4]int64{5_000, 500, 6_250, 25_000}},
 	{provider: ProviderKeyAnthropic, id: "claude-opus-4-6", prices: [4]int64{5_000, 500, 6_250, 25_000}},
 	{provider: ProviderKeyAnthropic, id: "claude-opus-4-5", prices: [4]int64{5_000, 500, 6_250, 25_000}},
-	{provider: ProviderKeyAnthropic, id: "claude-sonnet-5-6", prices: [4]int64{2_000, 100, 2_500, 10_000}, newest: 3},
+	{
+		provider: ProviderKeyAnthropic, id: "claude-sonnet-5-6", prices: [4]int64{2_000, 100, 2_500, 10_000},
+		window: 1_000_000, maxOutput: 128_000, efforts: providerKeyEffortsAnthropic, images: true, adaptive: true, newest: 3,
+	},
 	{provider: ProviderKeyAnthropic, id: "claude-sonnet-5-5", prices: [4]int64{2_000, 100, 2_500, 10_000}},
 	{provider: ProviderKeyAnthropic, id: "claude-sonnet-5", prices: [4]int64{2_000, 200, 2_500, 10_000}},
 	{provider: ProviderKeyAnthropic, id: "claude-sonnet-4-6", prices: [4]int64{3_000, 300, 3_750, 15_000}},
 	{
 		provider: ProviderKeyAnthropic, id: "claude-haiku-5-5", prices: [4]int64{100, 10, 125, 500},
-		aboveTokens: 100_000, above: [4]int64{500, 50, 625, 2_500}, newest: 4,
+		aboveTokens: 100_000, above: [4]int64{500, 50, 625, 2_500},
+		window: 1_000_000, maxOutput: 128_000, efforts: providerKeyEffortsAnthropic, images: true, adaptive: true, newest: 4,
 	},
 	{provider: ProviderKeyAnthropic, id: "claude-haiku-4-5", prices: [4]int64{1_000, 100, 1_250, 5_000}},
 
@@ -98,12 +118,38 @@ var providerKeyTable = []*providerKeyTableRow{
 		window: 1_050_000, maxOutput: 128_000, efforts: providerKeyEffortsOpenAiOff, images: true, newest: 4,
 	},
 
-	{provider: ProviderKeyGemini, id: "gemini-4-carbon", prices: [4]int64{4_000, 200, 4_000, 20_000}, efforts: providerKeyEffortsGemini, newest: 1},
-	{provider: ProviderKeyGemini, id: "gemini-4-carbon", from: "2027-01-12", prices: [4]int64{4_000, 200, 5_000, 20_000}, efforts: providerKeyEffortsGemini, newest: 1},
-	{provider: ProviderKeyGemini, id: "gemini-4-neon", prices: [4]int64{3_000, 150, 3_000, 15_000}, efforts: append(slices.Clone(providerKeyEffortsGemini), InferEffortXhigh), newest: 2},
-	{provider: ProviderKeyGemini, id: "gemini-4-neon", from: "2027-01-12", prices: [4]int64{3_000, 150, 3_750, 15_000}, efforts: append(slices.Clone(providerKeyEffortsGemini), InferEffortXhigh), newest: 2},
-	{provider: ProviderKeyGemini, id: "gemini-4-hydrogen", prices: [4]int64{1_500, 75, 1_500, 7_500}, efforts: append(slices.Clone(providerKeyEffortsGemini), InferEffortXhigh), newest: 3},
-	{provider: ProviderKeyGemini, id: "gemini-4-hydrogen", from: "2027-01-12", prices: [4]int64{1_500, 75, 1_875, 7_500}, efforts: append(slices.Clone(providerKeyEffortsGemini), InferEffortXhigh), newest: 3},
+	{
+		provider: ProviderKeyGemini, id: "gemini-4-carbon", prices: [4]int64{4_000, 200, 4_000, 20_000},
+		window: 1_048_576, maxOutput: 65_536, efforts: providerKeyEffortsGemini, images: true, newest: 1,
+	},
+	{
+		provider: ProviderKeyGemini, id: "gemini-4-carbon", from: "2027-01-12", prices: [4]int64{4_000, 200, 5_000, 20_000},
+		window: 1_048_576, maxOutput: 65_536, efforts: providerKeyEffortsGemini, images: true, newest: 1,
+	},
+	{
+		provider: ProviderKeyGemini, id: "gemini-4-neon", prices: [4]int64{3_000, 150, 3_000, 15_000},
+		window: 1_048_576, maxOutput: 65_536, efforts: append(slices.Clone(providerKeyEffortsGemini), InferEffortXhigh), images: true, newest: 2,
+	},
+	{
+		provider: ProviderKeyGemini, id: "gemini-4-neon", from: "2027-01-12", prices: [4]int64{3_000, 150, 3_750, 15_000},
+		window: 1_048_576, maxOutput: 65_536, efforts: append(slices.Clone(providerKeyEffortsGemini), InferEffortXhigh), images: true, newest: 2,
+	},
+	{
+		provider: ProviderKeyGemini, id: "gemini-4-hydrogen", prices: [4]int64{1_500, 75, 1_500, 7_500},
+		window: 1_048_576, maxOutput: 65_536, efforts: append(slices.Clone(providerKeyEffortsGemini), InferEffortXhigh), images: true, newest: 3,
+	},
+	{
+		provider: ProviderKeyGemini, id: "gemini-4-hydrogen", from: "2027-01-12", prices: [4]int64{1_500, 75, 1_875, 7_500},
+		window: 1_048_576, maxOutput: 65_536, efforts: append(slices.Clone(providerKeyEffortsGemini), InferEffortXhigh), images: true, newest: 3,
+	},
+
+	// its list has the price that counts. The long prices hold from 200,000 tokens of input on, and what it stores is
+	// billed as input
+	{
+		provider: ProviderKeyXai, id: "grok-4.7", prices: [4]int64{2_000, 500, 2_000, 6_000},
+		aboveTokens: 199_999, above: [4]int64{4_000, 1_000, 4_000, 12_000},
+		window: 500_000, efforts: providerKeyEffortsXai, newest: 1,
+	},
 }
 
 // The row of provider's model id on day, nil for none: the row for the id itself, or for the id with a date after it,

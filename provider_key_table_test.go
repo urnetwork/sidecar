@@ -93,7 +93,7 @@ func TestProviderKeyTableCompletes(t *testing.T) {
 			t.Errorf("Google's on %s: %+v", day, gemini.Price)
 		}
 	}
-	// xAI and OpenRouter price their own, so the table never speaks for them
+	// a row is of its own provider alone
 	for _, provider := range []string{ProviderKeyXai, ProviderKeyOpenRouter, ProviderKeyCustom} {
 		if row := providerKeyTableRowOf(provider, "gpt-6-luna", "2026-12-23"); row != nil {
 			t.Errorf("%s: %+v", provider, row)

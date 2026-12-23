@@ -113,9 +113,9 @@ func TestProviderKeyLeavesADeviceThatIsAnEnclave(t *testing.T) {
 func TestProviderKeyOfARemovedDeviceNeverCounts(t *testing.T) {
 	world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
 	ctx := t.Context()
-	entry := laptop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryThief))
+	entry := laptop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryWork2))
 	testProviderKeyShare(t, entry.RepoId, laptop, desktop)
-	if key, err := desktop.openKey(t, entry.RepoId); err != nil || key != testProviderKeyCanaryThief {
+	if key, err := desktop.openKey(t, entry.RepoId); err != nil || key != testProviderKeyCanaryWork2 {
 		t.Fatalf("before the removal: %q %v", key, err)
 	}
 	// the desktop has written the record since, which says nothing about who typed the key
@@ -137,11 +137,11 @@ func TestProviderKeyOfARemovedDeviceNeverCounts(t *testing.T) {
 	if _, err := desktop.keys.CheckSaved(ctx, entry.RepoId); !errors.Is(err, ErrProviderKeyTypeAgain) {
 		t.Errorf("a removed device's key was checked: %v", err)
 	}
-	again := desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanary))
+	again := desktop.save(t, testProviderKeySaveAddress("work", "https://models.acme-hosting.com/v1", testProviderKeyCanaryWork))
 	if again.RepoId != entry.RepoId || again.TypeAgain || again.SourceSidecarId != desktop.id {
 		t.Errorf("typed again: %+v", again)
 	}
-	if key, err := desktop.openKey(t, entry.RepoId); err != nil || key != testProviderKeyCanary {
+	if key, err := desktop.openKey(t, entry.RepoId); err != nil || key != testProviderKeyCanaryWork {
 		t.Errorf("typed again, it opens %q: %v", key, err)
 	}
 	record, err := parseProviderKeyRecord(world.file(entry.RepoId, providerKeyFileName))

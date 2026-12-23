@@ -61,7 +61,7 @@ func providerKeyDefaultModels(provider string, now time.Time, settings *Provider
 	slices.SortStableFunc(rows, func(a *providerKeyTableRow, b *providerKeyTableRow) int { return a.newest - b.newest })
 	models := []*ProviderKeyModel{}
 	for _, row := range rows {
-		if model, err := PickProviderKeyModel(provider, &ProviderKeyListed{Id: row.id, Fit: ProviderKeyFitUnknown}, models, now, settings); err == nil {
+		if model, err := PickProviderKeyModel(provider, &ProviderKeyListed{Id: row.id, Adaptive: row.adaptive, Fit: ProviderKeyFitUnknown}, models, now, settings); err == nil {
 			models = append(models, model)
 		}
 	}

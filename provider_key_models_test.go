@@ -27,7 +27,7 @@ func TestProviderKeyCatalogRows(t *testing.T) {
 	unpriced := testProviderKeyModel("qwen3-8-27b", nil)
 	unpriced.Window, unpriced.WindowAssumed, unpriced.MaxOutput, unpriced.Efforts = 32_768, true, 0, nil
 	anthropic := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyAnthropic}, "anthropickey", priced)
-	address := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.example/v1"}, "workkey", unpriced)
+	address := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.com/v1"}, "workkey", unpriced)
 	catalog, err := newInferCatalog([]*InferCatalogEntry{testInferRemoteEntry("engy", "claude-opus-5-5", ComputeLabelNone, InferEffortHigh)}, nil, "", infer)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestProviderKeyCatalogRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry = resolved.Entry
-	if entry.DisclosureId() != "key:custom" || entry.Key.Reader != "models.example" || !entry.Key.WindowAssumed || entry.ContextWindow != 32_768 ||
+	if entry.DisclosureId() != "key:custom" || entry.Key.Reader != "models.acme-hosting.com" || !entry.Key.WindowAssumed || entry.ContextWindow != 32_768 ||
 		entry.MaxOutput <= 0 || entry.ContextWindow < entry.MaxOutput {
 		t.Errorf("the address's entry %+v, %+v", entry, entry.Key)
 	}
@@ -124,7 +124,7 @@ func TestProviderKeyPickerGroup(t *testing.T) {
 	}
 	catalog := providerKeyJoin(base, []*ProviderKeyEntry{
 		testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyAnthropic}, "anthropickey", testProviderKeyModel("claude-opus-5-5", price)),
-		testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.example/v1"}, "workkey", testProviderKeyModel("qwen3-8-27b", nil)),
+		testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.com/v1"}, "workkey", testProviderKeyModel("qwen3-8-27b", nil)),
 	}, "", settings)
 	listing := InferModelsListingOf(catalog, nil, nil, nil)
 	if len(listing.Entries) != 2 || listing.Recommended != "" || listing.Entries[0].Signed || listing.Entries[0].Key == nil || listing.Entries[0].Key.Price == nil {
@@ -149,7 +149,7 @@ func TestProviderKeyPickerGroup(t *testing.T) {
 	}
 	for id, want := range map[string][2]string{
 		"anthropickey-claude-opus-5-5-high": {"Anthropic sees it", "On your Anthropic key · $4 in / $20 out per M"},
-		"workkey-qwen3-8-27b-high":          {"models.example sees it", `On your "work" key · price unknown`},
+		"workkey-qwen3-8-27b-high":          {"models.acme-hosting.com sees it", `On your "work" key · price unknown`},
 	} {
 		row := view.Entry(id)
 		if row == nil || row.Privacy != want[0] || row.Price != want[1] || row.Tag.Display != "" || row.Tag.Recommended || row.SuggestedMentor != nil || slices.Contains(view.Recommendations, id) {

@@ -41,7 +41,7 @@ func TestProviderKeyPickNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.example/v1"}, "workkey", picked...)
+	entry := testProviderKeyListed(&ProviderKeySource{Provider: ProviderKeyCustom, Label: "work", Address: "https://models.acme-hosting.com/v1"}, "workkey", picked...)
 	if catalog := base.withKeyRows(entry.catalogEntries(settings, base.settings)); catalog == nil || len(catalog.entries) != len(picked) {
 		t.Errorf("the picked models don't stand in one catalog: %+v", catalog)
 	}
@@ -86,7 +86,7 @@ func TestProviderKeyDefaultModels(t *testing.T) {
 		}
 		ids := map[string]bool{}
 		for _, model := range models {
-			if ids[model.Id] || model.Price == nil || model.WindowAssumed {
+			if ids[model.Id] || model.Price == nil || model.WindowAssumed || len(model.Efforts) == 0 || model.Adaptive != (provider == ProviderKeyAnthropic) {
 				t.Errorf("%s: %s twice, or with something assumed: %+v", provider, model.Id, model)
 			}
 			ids[model.Id] = true
