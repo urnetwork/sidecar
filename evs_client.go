@@ -211,6 +211,8 @@ type EvsClient struct {
 	writeHook EvsWritePlanHook
 	// what reads do once and share (evs_read_shared.go), nil where each works alone
 	sharing evsReadSharing
+	// follows the executed drops of what this device holds (evs_drop_follow.go), nil where no host is bound
+	dropFollow evsDropFollow
 	// a guard every plan passes after the inbox refusal (evs_plan.go's SetWriteGuard), nil for none
 	writeGuard EvsWriteGuard
 	// whether the network is in §19.11's format2 gate, from the composition's core state (evs_format_client.go); nil

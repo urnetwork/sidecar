@@ -224,8 +224,26 @@ type evsReadSharing interface {
 	content(ctx context.Context, repo *EvsRepo, result *evsReadResult, verified *EvsVerifiedPath, fields *protocol.EvsSealedFields, fileId Id) (*Blob, EvsGitOid, bool, error)
 	// The sealed metadata of a verified statement's push, which read reads from its record and checks. Nobody writes it.
 	pushMetadata(ctx context.Context, repo *EvsRepo, refId Id, statement *EvsVerifiedStatement, read func(ctx context.Context) ([]byte, error)) ([]byte, error)
+	// Drops what is kept.
+	forget()
 	// Drops what is kept and keeps nothing more.
 	close()
+}
+
+// What follows the executed drops of the repos this device holds content of (evs_drop_follow.go), which a host bound to
+// the client starts: none on the ios_extension legs, which bind no host.
+type evsDropFollow interface {
+	// The client read a head from its store. It never waits.
+	read()
+	// The client closes.
+	stop()
+}
+
+// The client's, nil for none.
+func (self *EvsClient) dropFollower() evsDropFollow {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.dropFollow
 }
 
 // Makes a client's sharing, nil on the ios_extension legs, where each read works alone: a deliberate seam

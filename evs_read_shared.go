@@ -110,6 +110,11 @@ func newEvsReadShares(client *EvsClient) *evsReadShares {
 	}
 }
 
+// Drops what is kept, as an executed drop does (evs_drop_follow.go).
+func (self *evsReadShares) forget() {
+	self.kept.drop()
+}
+
 // Ends the watch and drops what is kept. A read after it still joins, and keeps nothing.
 func (self *evsReadShares) close() {
 	cancel := func() context.CancelFunc {

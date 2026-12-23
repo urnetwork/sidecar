@@ -871,12 +871,7 @@ func (self *evsMirrorCache) checkMirrorDrops(
 		return err
 	}
 	epoch := max(1, contentStatement.Push.GetPathEpoch())
-	tokenPathIn := func(at uint64) (EvsTokenPath, error) {
-		if at == epoch && len(cached.changePath) != 0 {
-			return ParseEvsChangedTokenPath(cached.changePath)
-		}
-		return keys.tokenPathIn(ctx, names, at)
-	}
+	tokenPathIn := cached.tokenPathIn(ctx, keys, names, epoch)
 	for entry, err := range index.entries {
 		if err != nil {
 			return err

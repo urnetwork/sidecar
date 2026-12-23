@@ -392,6 +392,12 @@ type EvsSettings struct {
 	// A read whose reply left out a drop body the reader lacks is read again at most DropBodyReadCount times, 4, its
 	// missing body first each time (10.2.3's reply size).
 	DropBodyReadCount int
+	// A device with no full mirror looks for executed drops behind its own reads (evs_drop_follow.go): a repo's once each
+	// DropFollowInterval, 24 h, 0 never; again after DropFollowRetryInterval, 1 h, where a pass left something, which is
+	// also the soonest it asks a repo twice; and at most DropFollowCount drops a pass, 16.
+	DropFollowInterval      time.Duration
+	DropFollowRetryInterval time.Duration
+	DropFollowCount         int
 	// `ur status` names at most StatusPathCount versioned paths whose history holds most of a ref's storage, 5
 	// (evs_storage_status.go).
 	StatusPathCount int
@@ -562,6 +568,9 @@ func DefaultEvsSettings() *EvsSettings {
 		DropCancelMargin:               60 * time.Second,
 		DropBodyKeepByteCount:          4 * 1024 * 1024,
 		DropBodyReadCount:              4,
+		DropFollowInterval:             24 * time.Hour,
+		DropFollowRetryInterval:        time.Hour,
+		DropFollowCount:                16,
 		StatusPathCount:                5,
 		CacheByteCount:                 DefaultSidecarStorageSettings().CacheByteCount,
 		CachePageCount:                 256,
