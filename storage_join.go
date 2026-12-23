@@ -331,10 +331,11 @@ type storageJoin struct {
 	// a join completing: the holder source names its holder while InUse moves to it, and the status shows it joined
 	// only once InUse moved, so whoever reads a join's status reads InUse at the store joined (storageJoinComplete)
 	completing *StorageJoinCandidate
-	// the mode and holder the last pass read, so a change reconciles once
-	observed     bool
-	observedMode StorageMode
-	observedId   *Id
+	// the mode and holder the last pass read, and whether the hosted store was in use, so a change reconciles once
+	observed       bool
+	observedMode   StorageMode
+	observedId     *Id
+	observedHosted bool
 }
 
 var (
@@ -1065,15 +1066,20 @@ func (self *storageJoin) resetRetry() {
 }
 
 // Reads the mode and holder StorageMode gives, and where they moved since the last pass re-reads Current and has the
-// storage component open or close the store it holds: a designation of this device, a join, a move or a removal.
+// storage component open or close the store it holds: a designation of this device, a join, a move or a removal. A join
+// of the hosted log moves neither, since the plan's mode came first, so the store in use is read beside them: the
+// island it leaves closes, and opens again as its merge's source.
 func (self *Sidecar) storageJoinObserve() {
 	mode, holderId, _ := self.storageModeAndHolder()
+	inUse, initialized := self.storageJoinInUse()
+	hosted := initialized && storageRefHosted(inUse)
 	join := self.storageJoin()
 	join.stateLock.Lock()
 	first := !join.observed
 	moved := first || join.observedMode != mode || (join.observedId == nil) != (holderId == nil) ||
-		(holderId != nil && *join.observedId != *holderId)
+		(holderId != nil && *join.observedId != *holderId) || join.observedHosted != hosted
 	join.observed = true
+	join.observedHosted = hosted
 	join.observedMode = mode
 	join.observedId = holderId
 	join.stateLock.Unlock()
