@@ -183,7 +183,7 @@ func TestSearchMcpDocumentRanges(t *testing.T) {
 	current := true
 	bind := func() []byte {
 		t.Helper()
-		page.delivery = searchMcpBind(page, running, networkId, sessionId, func() bool { return current })
+		page.delivery = searchMcpBind(page, page.mcpHits(), running, networkId, sessionId, func() bool { return current })
 		raw, err := json.Marshal(page)
 		if err != nil || page.delivery == nil {
 			t.Fatalf("bind the original result: %v", err)

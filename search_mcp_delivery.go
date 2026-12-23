@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
-// A search includes an opaque 16-byte doc_key. Its public hex encoding can look like a high-entropy assignment
-// to a field called "key". QD-2160 recognizes only those bytes of a verified local search, before matches merge.
+// A search or search_agents answer includes an opaque 16-byte doc_key a hit. Its public hex encoding can look like a
+// high-entropy assignment to a field called "key". QD-2160 recognizes only those bytes of a verified local search,
+// before matches merge.
 package sidecar
 
 import (
@@ -13,13 +14,21 @@ import (
 
 // Bound to this result object, its original encoding and the engine that verified it. None of this crosses the wire.
 type searchMcpDelivery struct {
-	result    *SearchToolResult
+	// The pointer the tool answered with: a *SearchToolResult or a *SearchAgentsToolResult.
+	result    any
 	running   *Sidecar
 	networkId Id
 	sessionId Id
 	digest    [sha256.Size]byte
 	keyRanges map[[2]int]bool
 	current   func() bool
+}
+
+// One hits array of an answer: the exact bytes the encoding has before its first hit, from the last array's last hit
+// or the answer's start, and its hits in order.
+type searchMcpHits struct {
+	before []byte
+	hits   []*SearchToolHit
 }
 
 // Each identifier must still open the same signed version under the query's live scope.
@@ -100,10 +109,16 @@ func searchMcpHeldIndex(engine *SearchEngine, ref *searchOpenedRef) bool {
 }
 
 // Only the member's actual local search engine can attach proof. A replacement, a scan of an unindexed ref,
-// a withheld result or an indexer's answer keeps the ordinary whole-response check.
-func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStream, result *SearchToolResult, views []SearchHit) *searchMcpDelivery {
-	if self.allowRepo == nil || env.Admit == nil || env.Session == (Id{}) || stream.session != env.Session || stream.engine != self.engine ||
-		len(views) == 0 || len(views) != len(result.Hits) {
+// a withheld result or an indexer's answer keeps the ordinary whole-response check. arrays are the answer's hits as it
+// encodes them, and views the engine's own hits they were made from, in the same order: one hit no proof covers leaves
+// the whole answer to that check.
+func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStream, result any, arrays []searchMcpHits, coverage []*SearchToolCoverage, views []SearchHit) *searchMcpDelivery {
+	hits := []*SearchToolHit{}
+	for _, array := range arrays {
+		hits = append(hits, array.hits...)
+	}
+	if self.allowRepo == nil || env.Admit == nil || env.Session == (Id{}) || stream == nil || stream.session != env.Session || stream.engine != self.engine ||
+		len(views) == 0 || len(views) != len(hits) {
 		return nil
 	}
 	source, ok := self.engine.args.Scope.(*memberSearchSource)
@@ -127,9 +142,9 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 	documents := make([]searchMcpDocument, 0, len(views))
 	for index := range views {
 		view := &views[index]
-		hit := result.Hits[index]
+		hit := hits[index]
 		pin := pins[[2]Id{view.Repo, view.Ref}]
-		if !searchMcpConfirmed(view, hit, result.Coverage, pin) || hit.Network != self.networkId.String() ||
+		if !searchMcpConfirmed(view, hit, coverage, pin) || hit.Network != self.networkId.String() ||
 			hit.HitId != self.engine.cursors.hitId(sessionId, view) {
 			return nil
 		}
@@ -164,7 +179,7 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 		}
 		return searchMcpCurrent(source.syncer, documents) && !stream.scopeEnded()
 	}
-	return searchMcpBind(result, running, self.networkId, sessionId, current)
+	return searchMcpBind(result, arrays, running, self.networkId, sessionId, current)
 }
 
 // The source comes from the verified search view. No field in the result is evidence on its own.
@@ -189,59 +204,117 @@ func searchMcpConfirmed(view *SearchHit, hit *SearchToolHit, coverage []*SearchT
 	return covered
 }
 
-// Walk the canonical hits array in order, locating the typed document object in its own hit. Require an exact
+// A search's one array of hits.
+func (self *SearchToolResult) mcpHits() []searchMcpHits {
+	return []searchMcpHits{{before: []byte(`{"hits":[`), hits: self.Hits}}
+}
+
+// Each group's newest hits, the last field of its group. What stands before them is the group as it encodes without
+// them, so a text another agent wrote there is matched as text and can never be read as a hit. Nil where a group has no
+// hits.
+func (self *SearchAgentsToolResult) mcpHits() []searchMcpHits {
+	arrays := make([]searchMcpHits, 0, len(self.Groups))
+	between := `{"groups":[`
+	for _, group := range self.Groups {
+		if group == nil || len(group.Top) == 0 {
+			return nil
+		}
+		head := *group
+		head.Top = nil
+		data, err := json.Marshal(&head)
+		if err != nil {
+			return nil
+		}
+		before := append([]byte(between), bytes.TrimSuffix(data, []byte("}"))...)
+		arrays = append(arrays, searchMcpHits{before: append(before, `,"top":[`...), hits: group.Top})
+		between = `]},`
+	}
+	return arrays
+}
+
+// The engine's own views of the hits the groups show, in their order. None where a group holds a hit withheld or not
+// trusted, shown or not: its runs and claims come from every hit, so they can name that one's document too.
+func searchMcpAgentViews(groups []*SearchGroup) []SearchHit {
+	views := []SearchHit{}
+	for _, group := range groups {
+		if group.Stub || !group.Trust.shown() {
+			return nil
+		}
+		views = append(views, group.Top...)
+	}
+	return views
+}
+
+// Walk the answer's hits arrays in order, locating the typed document object in its own hit. Require an exact
 // layout and unique positions. An encoding change falls back to screening every assignment.
-func searchMcpBind(result *SearchToolResult, running *Sidecar, networkId Id, sessionId Id, current func() bool) *searchMcpDelivery {
+func searchMcpBind(result any, arrays []searchMcpHits, running *Sidecar, networkId Id, sessionId Id, current func() bool) *searchMcpDelivery {
 	data, err := json.Marshal(result)
-	const prefix = `{"hits":[`
-	if err != nil || !bytes.HasPrefix(data, []byte(prefix)) || len(result.Hits) == 0 {
+	if err != nil || len(arrays) == 0 {
 		return nil
 	}
-	offset := len(prefix)
+	offset := 0
 	keyRanges := map[[2]int]bool{}
-	for index, hit := range result.Hits {
-		if hit == nil {
+	for _, array := range arrays {
+		if len(array.hits) == 0 || !bytes.HasPrefix(data[offset:], array.before) {
 			return nil
 		}
-		if index != 0 {
-			if offset >= len(data) || data[offset] != ',' {
+		offset += len(array.before)
+		for index, hit := range array.hits {
+			if hit == nil {
 				return nil
 			}
-			offset++
+			if index != 0 {
+				if offset >= len(data) || data[offset] != ',' {
+					return nil
+				}
+				offset++
+			}
+			row, err := json.Marshal(hit)
+			if err != nil || !bytes.HasPrefix(data[offset:], row) {
+				return nil
+			}
+			doc, err := json.Marshal(hit.Doc)
+			key, decodeErr := hex.DecodeString(hit.Doc.Key)
+			if decodeErr != nil || len(key) != indexIdByteCount || hex.EncodeToString(key) != hit.Doc.Key {
+				return nil
+			}
+			if err != nil || !bytes.HasSuffix(doc, []byte(`"key":"`+hit.Doc.Key+`"}`)) {
+				return nil
+			}
+			field := append([]byte(`"doc":`), doc...)
+			if bytes.Count(row, field) != 1 {
+				return nil
+			}
+			end := offset + bytes.Index(row, field) + len(field) - len(`"}`)
+			keyRanges[[2]int{end - len(hit.Doc.Key), end}] = true
+			offset += len(row)
 		}
-		row, err := json.Marshal(hit)
-		if err != nil || !bytes.HasPrefix(data[offset:], row) {
+		if offset >= len(data) || data[offset] != ']' {
 			return nil
 		}
-		doc, err := json.Marshal(hit.Doc)
-		key, decodeErr := hex.DecodeString(hit.Doc.Key)
-		if decodeErr != nil || len(key) != indexIdByteCount || hex.EncodeToString(key) != hit.Doc.Key {
-			return nil
-		}
-		if err != nil || !bytes.HasSuffix(doc, []byte(`"key":"`+hit.Doc.Key+`"}`)) {
-			return nil
-		}
-		field := append([]byte(`"doc":`), doc...)
-		if bytes.Count(row, field) != 1 {
-			return nil
-		}
-		end := offset + bytes.Index(row, field) + len(field) - len(`"}`)
-		keyRanges[[2]int{end - len(hit.Doc.Key), end}] = true
-		offset += len(row)
 	}
 	return &searchMcpDelivery{result: result, running: running, networkId: networkId, sessionId: sessionId,
 		digest: sha256.Sum256(data), keyRanges: keyRanges, current: current}
 }
 
+// See searchMcpDelivery.verified.
+func (self *SearchToolResult) VerifiedSearchDocumentKeys(running *Sidecar, networkId Id, sessionId Id, data []byte, matcher *SecretMatcher) bool {
+	return self != nil && self.delivery.verified(self, running, networkId, sessionId, data, matcher)
+}
+
+// See searchMcpDelivery.verified.
+func (self *SearchAgentsToolResult) VerifiedSearchDocumentKeys(running *Sidecar, networkId Id, sessionId Id, data []byte, matcher *SecretMatcher) bool {
+	return self != nil && self.delivery.verified(self, running, networkId, sessionId, data, matcher)
+}
+
 // Verifies the complete original result before delivery. Exact credentials are always refused, even when
 // coincident with the entire identifier. Every other token rule still sees every original byte.
-func (self *SearchToolResult) VerifiedSearchDocumentKeys(running *Sidecar, networkId Id, sessionId Id, data []byte, matcher *SecretMatcher) bool {
-	if self == nil || self.delivery == nil || running == nil || networkId == (Id{}) || sessionId == (Id{}) || matcher == nil {
+func (self *searchMcpDelivery) verified(result any, running *Sidecar, networkId Id, sessionId Id, data []byte, matcher *SecretMatcher) bool {
+	if self == nil || running == nil || networkId == (Id{}) || sessionId == (Id{}) || matcher == nil {
 		return false
 	}
-	proof := self.delivery
-	if proof.result != self || proof.running != running || proof.networkId != networkId || proof.sessionId != sessionId ||
-		proof.digest != sha256.Sum256(data) || proof.current == nil || len(proof.keyRanges) == 0 {
+	if self.result != result || self.running != running || self.networkId != networkId || self.sessionId != sessionId ||
+		self.digest != sha256.Sum256(data) || self.current == nil || len(self.keyRanges) == 0 {
 		return false
 	}
 	for _, form := range matcher.forms {
@@ -249,6 +322,6 @@ func (self *SearchToolResult) VerifiedSearchDocumentKeys(running *Sidecar, netwo
 			return false
 		}
 	}
-	matches, _ := redactMatchesIn(data, false, proof.keyRanges)
-	return len(matches) == 0 && proof.current()
+	matches, _ := redactMatchesIn(data, false, self.keyRanges)
+	return len(matches) == 0 && self.current()
 }
