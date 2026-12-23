@@ -6821,7 +6821,10 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
   redact    redaction treats the whole string as an auth key's bundle (7.8)
   issue     an Owner's or Admin's approval-capable device makes the fragment for the bearer api answered, and keeps
             the join secret and the invite's role under member-invite/<invite_id> in its keychain until it admits a
-            device by the invite, or 30 days past the invite's end; no other device can make the link
+            device by the invite, or 30 days past the invite's end; no other device can make the link. ur admin
+            members invite prints it once, made by the computer's own daemon, and an app's Team screen gets it from
+            its core or its daemon. Where that device makes none, the invite stands at api and its bearer is given
+            alone, which joins in an app, and ur says why
   accept    ur login --invite, or ur setup --invite, refuses a link with no fragment and opens the browser sign-in at
             <the authorization address>#invite=<bearer>: the bearer alone, after the #, so no request line, server
             log or Referer holds it. The page offers it only beside ur-cli's own sign-in command and only after a
