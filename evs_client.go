@@ -232,6 +232,8 @@ type EvsClient struct {
 	searchIndexes *evsIndexCache
 	// holds one while this device files a Team's directory or team record (lockTeamRepos)
 	teamRepoFiling chan struct{}
+	// the reads its searches make at once, each made by one of them (evs_shared_read.go), under their own lock
+	sharedReads *evsSharedReads
 	// the text of the files its reads showed, for its searches (evs_search_text.go), under its own lock
 	searchTexts *evsSearchTexts
 	// the receipt gate, nil for the default that refuses (evs_read.go)
@@ -332,6 +334,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 		fileVersions:   newEvsFileVersionCache(),
 		searchIndexes:  newEvsIndexCache(clock),
 		searchTexts:    newEvsSearchTexts(clock),
+		sharedReads:    newEvsSharedReads(),
 		repoIdMirrors:  map[Id]*EvsMirrorStore{},
 		teamRepoFiling: make(chan struct{}, 1),
 	}
