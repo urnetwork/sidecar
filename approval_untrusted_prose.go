@@ -6,7 +6,8 @@
 // Hindi need the joiners, and an emoji is often several characters held together by one. So a sentence keeps
 //
 //	joiners    U+200C and U+200D, only where RFC 5892's CONTEXTJ rules let a word have one: after a virama, or, for
-//	           U+200C, between letters that join as Arabic's do. Never between Latin, Greek, Cyrillic or digits
+//	           U+200C, between letters that join as Arabic's do. Never between Latin, Greek, Cyrillic or digits, nor
+//	           between two scripts
 //	emoji      U+200D between two pictographs, and U+FE0E or U+FE0F right after one or in a keycap
 //
 // and has everything else as the full rule writes it. No more than two empty lines in a row stay, there and in a preview:
@@ -93,6 +94,23 @@ func approvalWordAround(before string, after string) (string, string) {
 	return before, after
 }
 
+// Whether the letter that ends word is of the same script as the one that starts next, marks apart. A word that ends
+// at the joiner has no other script after it.
+func approvalOneScript(word string, next string) bool {
+	next = strings.TrimLeftFunc(next, unicode.IsMark)
+	if next == "" {
+		return true
+	}
+	last, _ := utf8.DecodeLastRuneInString(strings.TrimRightFunc(word, unicode.IsMark))
+	first, _ := utf8.DecodeRuneInString(next)
+	for _, script := range unicode.Scripts {
+		if unicode.Is(script, last) {
+			return unicode.Is(script, first)
+		}
+	}
+	return false
+}
+
 // Whether a sentence keeps joiner, U+200C or U+200D or a selector, between before and after: see the file header.
 func approvalProseKeeps(before string, joiner rune, after string) bool {
 	switch joiner {
@@ -113,6 +131,10 @@ func approvalProseKeeps(before string, joiner rune, after string) bool {
 	start, end := approvalWordAround(before, after)
 	// a word starts with its letter, never with a mark
 	if first, _ := utf8.DecodeRuneInString(start); start == "" || unicode.IsMark(first) {
+		return false
+	}
+	// idna asks for a joining letter before the joiner and takes any letter after it
+	if !approvalOneScript(start, end) {
 		return false
 	}
 	_, err := approvalJoiners.ToUnicode(start + string(joiner) + end)

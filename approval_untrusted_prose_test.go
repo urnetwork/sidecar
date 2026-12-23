@@ -20,6 +20,8 @@ func TestApprovalUntrustedProse(t *testing.T) {
 		{"\u0915\u094d\u200d\u0937", "\u0915\u094d\u200d\u0937"},
 		{"\u0930\u093e\u091c\u094d\u200c\u092f", "\u0930\u093e\u091c\u094d\u200c\u092f"},
 		{"\u0dc1\u0dca\u200d\u0dbb\u0dd3", "\u0dc1\u0dca\u200d\u0dbb\u0dd3"},
+		// Malayalam: at the end of the word
+		{"\u0d05\u0d35\u0d28\u0d4d\u200d", "\u0d05\u0d35\u0d28\u0d4d\u200d"},
 		// emoji: a programmer, a family, a burning heart, a skin tone, a keycap, a sign
 		{"\U0001f469\u200d\U0001f4bb", "\U0001f469\u200d\U0001f4bb"},
 		{"\U0001f468\u200d\U0001f469\u200d\U0001f467", "\U0001f468\u200d\U0001f469\u200d\U0001f467"},
@@ -38,6 +40,8 @@ func TestApprovalUntrustedProse(t *testing.T) {
 		{"\u200cyes", `\u{200C}yes`},
 		{"\u0645\u06cc\u200cpal", "\u0645\u06cc\\u{200C}pal"},
 		{"\u0645\u06cc\u200c", "\u0645\u06cc\\u{200C}"},
+		{"\u0915\u094d\u200dpal", "\u0915\u094d\\u{200D}pal"},
+		{"\u0915\u094d\u200c\u0645", "\u0915\u094d\\u{200C}\u0645"},
 		{"\u0645\u06cc\u200c\u200c\u062e", "\u0645\u06cc\\u{200C}\\u{200C}\u062e"},
 		{"\u2764\ufe0f\ufe0f", "\u2764\ufe0f\\u{FE0F}"},
 		{"\U0001f469\u200d", "\U0001f469\\u{200D}"},
