@@ -739,6 +739,11 @@ func TestConfigClientKeepsItsLogBesideTheStoreItMovedTo(t *testing.T) {
 	// with nothing kept and the heads away it stands nowhere, and says what stopped it
 	world.store = newTestConfigClientStore()
 	func() {
+		world.projection.stateLock.Lock()
+		defer world.projection.stateLock.Unlock()
+		world.projection.withheldFrom = 0
+	}()
+	func() {
 		world.heads.stateLock.Lock()
 		defer world.heads.stateLock.Unlock()
 		world.heads.away = true
