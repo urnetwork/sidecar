@@ -147,10 +147,12 @@ func TestEnclaveCutOffAfterItsReportIsFinished(t *testing.T) {
 // not ended, a broker that does not answer and one that holds no such enclave revoke nothing.
 func TestEnclaveIncarnationWhoseRoomEndedIsRevoked(t *testing.T) {
 	for name, change := range map[string]func(test *testEnclaveCutOff){
-		"running":              func(test *testEnclaveCutOff) {},
-		"joining":              func(test *testEnclaveCutOff) { test.view.State = protocol.EnclaveState_ENCLAVE_STATE_JOINING },
-		"stopping":             func(test *testEnclaveCutOff) { test.view.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPING },
-		"another incarnation":  func(test *testEnclaveCutOff) { test.view.State, test.view.Incarnation = protocol.EnclaveState_ENCLAVE_STATE_FAILED, 2 },
+		"running":  func(test *testEnclaveCutOff) {},
+		"joining":  func(test *testEnclaveCutOff) { test.view.State = protocol.EnclaveState_ENCLAVE_STATE_JOINING },
+		"stopping": func(test *testEnclaveCutOff) { test.view.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPING },
+		"another incarnation": func(test *testEnclaveCutOff) {
+			test.view.State, test.view.Incarnation = protocol.EnclaveState_ENCLAVE_STATE_FAILED, 2
+		},
 		"a broker that's away": func(test *testEnclaveCutOff) { test.away = errors.New("the synthetic broker is away") },
 		"no such enclave":      func(test *testEnclaveCutOff) { test.refused = http.StatusNotFound },
 	} {
