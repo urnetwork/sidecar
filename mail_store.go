@@ -47,6 +47,8 @@
 //	         under mailQueuedVersionBit, which a writer's IfVersion carries back to name the change, and a queued removal
 //	         reads absent. Every other read asks not to wait (EvsReadArgs.NoWait): what the cache cannot answer while the
 //	         holder is away answers EVS_HOLDER_OFFLINE at once
+//	shown    a list of a person's mail and a message he opens read this device's own waiting changes too
+//	         (mailShownStore): what he sent or marked while the holder is away shows at once
 //	list     a listing away from the holder is evs's from the cache (evs_list_offline.go; QD-1886): the listing this
 //	         device verified at the newest head, with its own waiting changes over it, for every reader but the two
 //	         the holder row names. A write held to what it showed meets PATH_CONFLICT at delivery
@@ -365,6 +367,8 @@ type mailEvsStore struct {
 	settings *MailStoreSettings
 	// The outbox's store (mailOutboxStore): the file header's write and read rows.
 	outbox bool
+	// A store a person's mail is shown from (mailShownStore): the file header's shown row.
+	shown bool
 	// On one send's private copy only, seal its conflict retry before publishing the waiting change.
 	beforeQueue func(queueId Id, source evsCacheStoreRef) error
 }
@@ -389,6 +393,19 @@ func mailOutboxStore(store mailStore) mailStore {
 	return &outbox
 }
 
+// store as a person's mail is shown from: a *mailEvsStore's copy that reads a path's own waiting change first, as its
+// listings do, and any other path as store does, waiting for a holder that is away; any other store as it is. Nothing is
+// written through it.
+func mailShownStore(store mailStore) mailStore {
+	evs, ok := store.(*mailEvsStore)
+	if !ok || evs.shown {
+		return store
+	}
+	shown := *evs
+	shown.shown = true
+	return &shown
+}
+
 // ReadHead's verified newest version, held to maxByteCount.
 func (self *mailEvsStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
 	return self.read(ctx, path, maxByteCount, false)
@@ -402,7 +419,7 @@ func (self *mailEvsStore) readFresh(ctx context.Context, path string, maxByteCou
 // The bounded file read, with or without the EVS head cache: the outbox's answers a queued change first and never waits
 // (the file header's read row).
 func (self *mailEvsStore) read(ctx context.Context, path string, maxByteCount int, fresh bool) ([]byte, uint64, error) {
-	if self.outbox && !fresh {
+	if (self.outbox || self.shown) && !fresh {
 		content, version, queued, err := self.readQueued(path, int64(maxByteCount))
 		if queued {
 			if err != nil {
@@ -436,7 +453,7 @@ func (self *mailEvsStore) ReadBlob(ctx context.Context, path string, maxByteCoun
 
 // A fresh read bypasses both the queued change and the head cache.
 func (self *mailEvsStore) readBlob(ctx context.Context, path string, maxByteCount int64, fresh bool) (*Blob, uint64, error) {
-	if self.outbox && !fresh {
+	if (self.outbox || self.shown) && !fresh {
 		content, version, queued, err := self.readQueued(path, maxByteCount)
 		if queued {
 			return content, version, err
