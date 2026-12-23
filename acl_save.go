@@ -136,6 +136,8 @@ type AclSavePreview struct {
 	// The rules and requests rules added and removed, by id.
 	RulesAdded   []Id
 	RulesRemoved []Id
+	// What a changed programs.share does to the programs already shared (ProgramsShareChange), "" for none.
+	ProgramsShare string
 }
 
 // One repo's readers before and after.
@@ -596,9 +598,11 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 		Resolutions []AclSaveResolution
 		Added       int
 		Removed     int
+		// absent from a save that changes no programs.share, whose digest stays as it was
+		ProgramsShare string `json:",omitempty"`
 	}{
 		Readers: preview.Readers, Unseated: preview.Unseated, Resolutions: preview.Resolutions,
-		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved),
+		Added: len(preview.RulesAdded), Removed: len(preview.RulesRemoved), ProgramsShare: preview.ProgramsShare,
 	})
 	if err != nil {
 		return [sha256.Size]byte{}, err
@@ -608,7 +612,7 @@ func aclSaveDigest(base *ConfigHead, planned *ConfigHead, preview *AclSavePrevie
 }
 
 // The preview: readers before and after each repo, unseatable repos, resolve rows new or changed, rules added and
-// removed.
+// removed, and what a changed programs.share does.
 func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve *protocol.ConfigResolution, resolve *protocol.ConfigResolution) (*AclSavePreview, error) {
 	preview := &AclSavePreview{}
 	before, err := input.State.Acl()
@@ -619,6 +623,7 @@ func aclSavePreview(input *AclSaveInput, rows *protocol.AclRows, previousResolve
 	if err != nil {
 		return nil, err
 	}
+	preview.ProgramsShare = ProgramsShareChange(ProgramsShareOfRows(before.ComputeRows()), ProgramsShareOfRows(rows.GetComputeRows()))
 	repoIds := map[Id]bool{}
 	for _, repos := range [][]*protocol.AclRepo{before.Rows().GetRepos(), rows.GetRepos()} {
 		for _, repo := range repos {

@@ -192,6 +192,8 @@ type urAclPlanReply struct {
 	Resolutions  []*urAclResolution   `json:"resolutions,omitempty"`
 	RulesAdded   []string             `json:"rules_added,omitempty"`
 	RulesRemoved []string             `json:"rules_removed,omitempty"`
+	// what a changed programs.share does to the programs already shared
+	ProgramsShare string `json:"programs_share,omitempty"`
 }
 
 // Ids as text.
@@ -226,6 +228,7 @@ func urAclPlanReplyOf(plan *sidecar.AclSavePlan) *urAclPlanReply {
 		reply.Resolutions = append(reply.Resolutions, row)
 	}
 	reply.RulesAdded, reply.RulesRemoved = urAclIds(preview.RulesAdded), urAclIds(preview.RulesRemoved)
+	reply.ProgramsShare = preview.ProgramsShare
 	return reply
 }
 
@@ -470,6 +473,9 @@ func (self *urCli) printAclPlan(reply *urAclPlanReply) {
 		}
 	}
 	self.printf("%d rules added, %d removed\n", len(reply.RulesAdded), len(reply.RulesRemoved))
+	if reply.ProgramsShare != "" {
+		self.printf("programs.share: %s\n", reply.ProgramsShare)
+	}
 }
 
 // ur acl push: a person on a terminal, a config writer's preview, a yes, then the save of exactly that preview.

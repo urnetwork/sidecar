@@ -150,6 +150,21 @@ func TestAclPushNeedsATerminalAndAWriter(t *testing.T) {
 		t.Fatalf("a yes: exit %d, saves %d", code, len(target.saved))
 	}
 
+	if strings.Contains(stdout.String(), "programs.share") {
+		t.Errorf("a save that changes no programs.share names it: %q", stdout.String())
+	}
+
+	// what a changed programs.share does to the links already out stands above the question
+	target.plan = &sidecar.AclSavePlan{Tests: plan.Tests, Preview: &sidecar.AclSavePreview{ProgramsShare: "synthetic change"}, Digest: plan.Digest}
+	stdout.Reset()
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"n"}}, nil }
+	if code := cli.main(context.Background(), []string{"ur", "acl", "push", path}); code != urExitOk || len(target.saved) != 1 ||
+		!strings.Contains(stdout.String(), "programs.share: synthetic change\n") {
+		t.Errorf("a changed programs.share: exit %d, %q", code, stdout.String())
+	}
+	target.plan = plan
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+
 	target.planErr = sidecar.ErrConfigWriterNotWriter
 	stderr.Reset()
 	if code := cli.main(context.Background(), []string{"ur", "acl", "push", path}); code != urExitFailed || len(target.saved) != 1 ||
