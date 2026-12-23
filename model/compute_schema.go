@@ -42,6 +42,8 @@
 //	compute_reserve           credit set aside: an enclave's month (kind 1, §48.13) or a network's storage retention
 //	                          (kind 2, §48.11), one storage row a network by compute_reserve_storage (compute-4)
 //	compute_paygo             a network's pay as you go (§48.9; compute-6)
+//	compute_other_plan        a network's compute subscriptions beside its plan, their paid days, how far the plan is
+//	                          moved past them, and their renewals turned off (§48.6; compute-6), the last steps
 //
 // Then entry 23's 2026-12-16 amendment (§48.7, D-TIER-39, CO-140; tier-credit-expiry), a step after compute_paygo:
 //
@@ -95,7 +97,8 @@ func ComputeChargePartitionStatement(day time.Time) string {
 // MG-C1's ledger part, in order: what CSRV's group registration takes (CONTRACTS C-30). The direct-call mismatch
 // record's steps (QD-1476), compute_charge's overrun column (QD-1713), entries 23's and 25's steps, then entry 23's
 // credit expiry, x402 lookup, storage warnings and metered billing. The direct provider decisions and reservation
-// details (§44) follow metered billing, then the receipt for retained storage deletion (QD-1898).
+// details (§44) follow metered billing, then the receipt for retained storage deletion (QD-1898) and the other plans
+// (§48.6).
 func ComputeLedgerMigrations() []*operator.Migration {
 	steps := []*operator.Migration{
 		{
@@ -545,7 +548,8 @@ func ComputeLedgerMigrations() []*operator.Migration {
 	steps = append(steps, computeStorageSuspendMigrations()...)
 	steps = append(steps, computePaygoMigrations()...)
 	steps = append(steps, computeOverrunMigrations()...)
-	return append(steps, computeStorageDeleteMigrations()...)
+	steps = append(steps, computeStorageDeleteMigrations()...)
+	return append(steps, computeOtherPlanMigrations()...)
 }
 
 // The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct

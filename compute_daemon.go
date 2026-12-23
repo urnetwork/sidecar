@@ -159,6 +159,8 @@ type DaemonComputeBudgetRaiseParams struct {
 type DaemonComputeRefusal struct {
 	Code         string `json:"code"`
 	RetryAfterMs uint32 `json:"retry_after_ms,omitempty"`
+	// For a purchase past a limit, the most that can be bought now.
+	MaxNanoUsd int64 `json:"max_nano_usd,omitempty"`
 }
 
 // The reply of a call api refused with a code.
@@ -229,7 +231,7 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 	answer := func(result any, err error) (any, error) {
 		var apiErr *SidecarApiError
 		if errors.As(err, &apiErr) && apiErr.Code != "" {
-			return &DaemonComputeRefusalReply{Refusal: &DaemonComputeRefusal{Code: apiErr.Code, RetryAfterMs: apiErr.RetryAfterMs}}, nil
+			return &DaemonComputeRefusalReply{Refusal: &DaemonComputeRefusal{Code: apiErr.Code, RetryAfterMs: apiErr.RetryAfterMs, MaxNanoUsd: apiErr.MaxNanoUsd}}, nil
 		}
 		if err != nil {
 			return nil, err

@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The request is only an enum. Its sender cannot name a recipient or
@@ -95,5 +97,34 @@ func TestComputeTiersSellerReservesAndAverageGrant(t *testing.T) {
 	data, err = json.Marshal(public)
 	if err != nil || bytes.Contains(data, []byte("enclave_offers")) || bytes.Contains(data, []byte("hippius")) {
 		t.Fatalf("private seller leaked: %s, %v", data, err)
+	}
+}
+
+// Send request takes a member's own device and the member signed in on ur.io, and nobody a credential alone names.
+func TestComputeRequestCallers(t *testing.T) {
+	var route *ComputeApiRoute
+	for _, next := range ComputeApiRoutes(nil) {
+		if next.Method == http.MethodPost && next.Path == "/compute/request" {
+			route = next
+		}
+	}
+	device := testComputeMemberDevice(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	web := *device
+	web.Credential, web.SidecarId, web.WebSignedIn = ComputeApiCredentialNetwork, nil, true
+	apiKey, unnamed, tagged := web, web, *device
+	apiKey.WebSignedIn = false
+	unnamed.MemberId = nil
+	tagged.Tagged = true
+	for _, test := range []struct {
+		name   string
+		caller *ComputeApiCaller
+		may    bool
+	}{
+		{"a member's device", device, true}, {"signed in on the web", &web, true}, {"an API key", &apiKey, false},
+		{"a login that names no member", &unnamed, false}, {"a tagged device", &tagged, false},
+	} {
+		if (route.authorize(test.caller) == nil) != test.may {
+			t.Errorf("%s: may request %t", test.name, !test.may)
+		}
 	}
 }
