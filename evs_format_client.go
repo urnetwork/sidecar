@@ -102,7 +102,13 @@ func (self *Sidecar) matchesEvsIdentity(client *EvsClient) bool {
 func (self *Sidecar) evsFormat2Gate(client *EvsClient) (bool, bool) {
 	generation := self.runningGeneration()
 	if generation == nil || generation.ctx.Err() != nil || self.instance.stateError() != nil ||
-		generation.networkId != client.NetworkId() || self.lifecycleState() != SidecarStateOnline {
+		generation.networkId != client.NetworkId() {
+		return false, false
+	}
+	inUseHeld, reachesHeld := self.storeInUseHeld(), !client.ReachesHostedStore()
+	// api's gates are those a device online holds, but a held store's are its holder's: an island takes its device's
+	// writes, and a NAS those of a device beside it, with no internet at all
+	if state := self.lifecycleState(); state != SidecarStateOnline && (state != SidecarStateOffline || !inUseHeld) {
 		return false, false
 	}
 	identity := client.args.Identity()
@@ -124,7 +130,6 @@ func (self *Sidecar) evsFormat2Gate(client *EvsClient) (bool, bool) {
 		!self.admittedBy(config.Authority()) {
 		return false, false
 	}
-	inUseHeld, reachesHeld := self.storeInUseHeld(), !client.ReachesHostedStore()
 	heldAdmits, heldKnown := self.storageSettings().Format2, true
 	if inUseHeld && !heldAdmits {
 		held, known := self.heldStoreFormat2()
