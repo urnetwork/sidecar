@@ -17148,6 +17148,9 @@ ur.io     the same, its page Worker a full member device (CO-48), its names inde
           admitted device, or a tab that does not hold the network, is refused; that device reads its network's
           label from api as `ur daemon` and the apps do (DESIGN §12.5), so a `ur://` name reads the same on
           each device, and a page that is no member's device reads none
+          each device, and a page that is no member's device reads none; a repo another device made is found
+          once the page has read the log entry that made it, at once by the hint over its platform socket
+          (C4), and only at its hourly read where the environment's `connect.yml` names no `browser_origins`
 console   `/open`, cards as text, Enter as 39.15 has it, ur's editor as a takeover, and its conflicts (CN15 to
           CN17)
 shell     `ur open` and `ur find`
