@@ -3,7 +3,9 @@
 //
 //	every sidecar   its pin and its newest entries' verbatim bytes up to 64 KiB, a base as its header, which every
 //	                entry is, so it serves HeadCheckProof (PROTO-M2-03) and a restart reads the rest from api, never
-//	                landing below the pin
+//	                landing below the pin. Beside them the rows of its newest bases, within the same bytes: where they
+//	                fit and the entries reach back to the newest base, a restart with its store away, as a phone's
+//	                whose holder sleeps, stands as the full tail's does, and reads what it cached (D-EVS-76)
 //	full tail       a member device on §18.4's desktop and CLI hosts (ConfigClientSettings.RetainFullTail): every
 //	                entry from the retention point and the rows of the current and previous bases, from which a restart
 //	                stands again with no read, its newest base's head taken as verified before
@@ -32,6 +34,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -97,6 +100,25 @@ type configClientRecoveryRecord struct {
 	Body     []byte            `json:"body"`
 }
 
+// The rows of the current base and then of the previous one, as many of the two as fit in maxByteCount, oldest first.
+func (self *ConfigLog) newestBaseRows(maxByteCount int) [][]byte {
+	state := self.State()
+	kept := [][]byte{}
+	for _, base := range []*configBase{state.base, state.previousBase} {
+		if base == nil || len(base.header.GetRowsSha256()) != sha256.Size {
+			break
+		}
+		rows, held := self.baseRows[[sha256.Size]byte(base.header.GetRowsSha256())]
+		if !held || maxByteCount < len(rows) {
+			break
+		}
+		maxByteCount -= len(rows)
+		kept = append(kept, rows)
+	}
+	slices.Reverse(kept)
+	return kept
+}
+
 // Writes what the log keeps now to authlog/, a joining device's rows-only log while no log is confirmed. No store keeps
 // nothing.
 func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) error {
@@ -132,6 +154,7 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 			first -= 1
 			byteCount += len(log.kept[first].entryBytes)
 		}
+		document.Rows = log.newestBaseRows(self.settings.RetainedEntryByteCount)
 	}
 	// The applying goroutine holds followLock through the save. It can
 	// borrow the immutable retained bytes while writing each value.

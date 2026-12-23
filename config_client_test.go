@@ -767,11 +767,16 @@ func TestConfigClientKeepsItsLogBesideTheStoreItMovedTo(t *testing.T) {
 	}
 }
 
-// A desktop whose store is away when it starts stands on the log it kept (§7.9's retain row): its log still begins at
+// A device whose store is away when it starts stands on the log it kept (§7.9's retain row): its log still begins at
 // entry 1 after several bases, whose older heads it cannot read and whose oldest rows it no longer keeps, and its
-// newest base's head is the one it verified before. The store back, it follows on from there.
+// newest base's head is the one it verified before. The store back, it follows on from there. So does a phone, whose
+// holder sleeps while its app is opened again, on the rows its bytes have room for.
 func TestConfigClientRestartStandsWithItsStoreAway(t *testing.T) {
-	for _, baseCount := range []int{1, 2, 3} {
+	for _, kind := range []struct {
+		baseCount int
+		phone     bool
+	}{{baseCount: 1}, {baseCount: 2}, {baseCount: 3}, {baseCount: 1, phone: true}, {baseCount: 2, phone: true}, {baseCount: 3, phone: true}} {
+		baseCount := kind.baseCount
 		world := newTestConfigClientWorld(t)
 		net := world.net
 		for i := range baseCount {
@@ -780,9 +785,9 @@ func TestConfigClientRestartStandsWithItsStoreAway(t *testing.T) {
 		}
 		net.admitMember(net.owner, testConfigId("tail"), bridge.MemberRole_MEMBER_ROLE_MEMBER)
 		world.publish()
-		desktop := DefaultConfigClientSettings()
-		desktop.RetainFullTail = true
-		client := world.client(desktop)
+		settings := DefaultConfigClientSettings()
+		settings.RetainFullTail = !kind.phone
+		client := world.client(settings)
 		kept := world.caughtUp(client)
 		client.Close()
 
@@ -792,10 +797,10 @@ func TestConfigClientRestartStandsWithItsStoreAway(t *testing.T) {
 			world.heads.away = isAway
 		}
 		away(true)
-		restarted := world.client(desktop)
+		restarted := world.client(settings)
 		state := restarted.State()
 		if state == nil {
-			t.Fatalf("%d bases: a desktop with its store away stands on nothing", baseCount)
+			t.Fatalf("%d bases, a phone %t: a device with its store away stands on nothing", baseCount, kind.phone)
 		}
 		testConfigStatesEqual(t, state, kept)
 		away(false)
@@ -809,7 +814,8 @@ func TestConfigClientRestartStandsWithItsStoreAway(t *testing.T) {
 }
 
 // §7.9's retain row: a phone keeps its newest entries by bytes, never by count (an entry is about 3.6 KB with double
-// signatures; owner decision 821), 1 MiB by default, a desktop every entry from the retention point and its bases' rows.
+// signatures; owner decision 821), 1 MiB by default, and the rows of its bases that fit in as many, a desktop every entry
+// from the retention point and its bases' rows.
 func TestConfigClientRetentionBounds(t *testing.T) {
 	world := newTestConfigClientWorld(t)
 	net := world.net
@@ -846,10 +852,17 @@ func TestConfigClientRetentionBounds(t *testing.T) {
 			byteCount += len(entry)
 		}
 		kept := len(document.Entries)
+		rows := all.Rows
+		if budget < len(rows[0]) {
+			rows = nil
+		}
+		if !slices.EqualFunc(document.Rows, rows, bytes.Equal) {
+			t.Errorf("budget %d: a phone kept %d rows, want %d of %d bytes", budget, len(document.Rows), len(rows), len(all.Rows[0]))
+		}
 		// the newest entries, within the budget, and the next older one would pass it
-		if kept == 0 || budget < byteCount || len(document.Rows) != 0 || !slices.EqualFunc(document.Entries, all.Entries[len(all.Entries)-kept:], bytes.Equal) ||
+		if kept == 0 || budget < byteCount || !slices.EqualFunc(document.Entries, all.Entries[len(all.Entries)-kept:], bytes.Equal) ||
 			(kept < len(all.Entries) && byteCount+len(all.Entries[len(all.Entries)-kept-1]) <= budget) {
-			t.Errorf("budget %d: a phone kept %d entries, %d bytes, %d rows", budget, kept, byteCount, len(document.Rows))
+			t.Errorf("budget %d: a phone kept %d entries, %d bytes", budget, kept, byteCount)
 		}
 		if budget < allByteCount && kept == len(all.Entries) || allByteCount <= budget && kept != len(all.Entries) {
 			t.Errorf("budget %d of %d: a phone kept %d entries of %d", budget, allByteCount, kept, len(all.Entries))
