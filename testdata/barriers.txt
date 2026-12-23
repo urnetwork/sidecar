@@ -488,6 +488,7 @@ barrier evs.head.cas.before evsservice/head.go
 barrier evs.head.read.after evsservice/head.go
 barrier evs.head.read.before evsservice/head.go
 barrier evs.index.backfill.built evs_index_backfill.go
+barrier evs.index.backfill.names evs_index_names_backfill.go
 barrier evs.index.backfill.pushed evs_index_backfill.go
 barrier evs.index.build.built evs_index_build.go
 barrier evs.index.build.locked evs_index_build.go
