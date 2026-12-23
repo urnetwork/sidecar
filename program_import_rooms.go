@@ -678,7 +678,9 @@ func (self *ProgramImportRooms) importGuest(ctx context.Context, target EnclaveL
 	return self.client(ctx, target, record)
 }
 
-// See programImportLiveProvider.
+// See programImportLiveProvider. The message that woke the import waits for this (Appendix K's K-123), at most as long as
+// the room may take to answer and a step may last. A run whose send woke it can be at its limit meanwhile: the enclave
+// already runs on the person's word, so the restore still finishes.
 func (self *ProgramImportRooms) importRestore(ctx context.Context, target EnclaveLifecycleTarget, snapshot ProgramSha256) (ProgramSha256, error) {
 	record, err := self.installed(target)
 	if err != nil {
@@ -688,13 +690,24 @@ func (self *ProgramImportRooms) importRestore(ctx context.Context, target Enclav
 	if !ok || record.Snapshot != snapshot.String() {
 		return ProgramSha256{}, ErrProgramImportChanged
 	}
+	clock := clockOrReal(self.args.clock)
+	wait := &HarnessWait{Row: "K-123", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the import's enclave to start with its files",
+		Deadline: clock.Now().Add(self.settings.ReachTimeout + self.settings.StepTimeout)}
+	return waitForWork(context.WithValue(ctx, harnessPastRunLimitKey{}, true), clock, wait, func(ctx context.Context) (ProgramSha256, error) {
+		return self.restore(ctx, target, record, snapshot, seal)
+	})
+}
+
+// Has the room of target unpack and check the snapshot of record.
+func (self *ProgramImportRooms) restore(ctx context.Context, target EnclaveLifecycleTarget, record *programImportRoomRecord, snapshot ProgramSha256,
+	seal ProgramSha256) (ProgramSha256, error) {
 	if _, err := self.reach(ctx, target); err != nil {
 		return ProgramSha256{}, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, self.settings.StepTimeout)
 	defer cancel()
 	result := &programImportSnapshotResult{}
-	err = self.call(ctx, target, programImportOpRestore, &programImportRestoreArgs{
+	err := self.call(ctx, target, programImportOpRestore, &programImportRestoreArgs{
 		VaultId: record.VaultId, Path: programImportSnapshotPath(record.EnclaveId), Snapshot: snapshot, Seal: seal, Start: record.Start,
 	}, nil, nil, 0, result)
 	return result.Snapshot, err
