@@ -142,6 +142,101 @@ func TestModelEgressPlanKeepsOneExit(t *testing.T) {
 	}
 }
 
+// One login serves a page and a computer of a person whose choice is device. The page's calls leave by auto and keep one
+// exit in the login, the computer's leave by itself, and neither writes over what the other reads there (§30.8).
+func TestPlanExitOfAPageAndAComputer(t *testing.T) {
+	_, _, _, desktop := newTestPlanWorld(t)
+	ctx := t.Context()
+	if _, err := desktop.plans.Save(ctx, testPlanGrokSave("example-refresh", "example-access", testPlanHostIdDesktop)); err != nil {
+		t.Fatal(err)
+	}
+	id := NewId()
+	// a call from one of the two, up to the lookup its window refuses, and the login after it
+	call := func(route *testModelRoute, page bool) *ConnectionEntry {
+		t.Helper()
+		renewer, err := newPlanRenewer(&planRenewerArgs{
+			Store: desktop.plans, Page: page, Clock: &testModelExitClock{now: time.UnixMilli(1_790_000_000_000)},
+			Notes: func() (SidecarStore, error) { return nil, errors.New("no renewal is due") },
+			Http: func(context.Context, string, ModelEgress) (*http.Client, error) {
+				return nil, errors.New("no renewal is due")
+			},
+			Choice: func(context.Context, string) (ModelEgress, error) { return ModelEgressDevice, nil },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		access, err := renewer.PlanToken(ctx, PlanIdGrok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		access.Clear()
+		client, err := newModelPlanClient(ctx, desktop.plans, route.dialer(), PlanIdGrok, access.Egress, page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://issuer.device.example/token", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		attempts := route.attempts
+		if _, err := client.Transport.RoundTrip(request); !errors.Is(err, ErrPlanRefused) || route.attempts != attempts+1 {
+			t.Fatalf("a call in a page %t: %v after %d windows", page, err, route.attempts-attempts)
+		}
+		entry, err := desktop.plans.Get(ctx, PlanIdGrok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	pageRoute := &testModelRoute{t: t, mode: AclComputeEgressAuto, window: &testModelWindow{id: id, country: "ca"}}
+	computerRoute := &testModelRoute{t: t, mode: AclComputeEgressDirect, window: &testModelWindow{}}
+	first := call(pageRoute, true)
+	if first.Connection.Plan.Egress != ModelEgressDevice || first.Connection.Exit == nil || first.Connection.Exit.ClientId != id {
+		t.Fatalf("the login after the page's first call: %s, exit %+v", first.Connection.Plan.Egress, first.Connection.Exit)
+	}
+	// every later window of the page's must be of the exit it kept
+	pageRoute.id = id
+	for range 2 {
+		if entry := call(computerRoute, false); entry.Version != first.Version {
+			t.Fatal("the computer's call wrote the login")
+		}
+		if entry := call(pageRoute, true); entry.Version != first.Version {
+			t.Fatal("the page's next call wrote the login")
+		}
+	}
+}
+
+// A person's models key, as a Sidecar reads it from its harness's container.
+type testPlanChoiceKey struct {
+	HarnessContainer
+	data string
+}
+
+// See enclaveInferenceSettings.
+func (self *testPlanChoiceKey) sponsorConfig(context.Context) (*MemberHarnessConfigRead, error) {
+	object, err := parseHarnessConfig([]byte(self.data), DefaultModelsKeySettings())
+	return &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceFile, data: []byte(self.data), object: object}, err
+}
+
+// What a login stores is the person's own choice on every leg, so in a page too device is stored as device.
+func TestPlanExitStoredAsThePersonChose(t *testing.T) {
+	for _, test := range []struct {
+		data string
+		want ModelEgress
+	}{
+		{data: `{"version": 1, "models": {}}`, want: ModelEgressDevice},
+		{data: `{"version": 1, "models": {"egress": {"grok": "device"}}}`, want: ModelEgressDevice},
+		{data: `{"version": 1, "models": {"egress": {"grok": "auto:ca"}}}`, want: "auto:ca"},
+	} {
+		sidecar := &Sidecar{settings: &SidecarSettings{
+			Harness: &HarnessSettings{container: &testPlanChoiceKey{data: test.data}}, ModelsKey: DefaultModelsKeySettings(), Infer: DefaultInferSettings(),
+		}}
+		if choice, err := sidecar.modelPlanChoice(t.Context(), PlanIdGrok); err != nil || choice != test.want {
+			t.Fatalf("%s is stored as %q: %v", test.data, choice, err)
+		}
+	}
+}
+
 // Neither local work nor an unavailable enclave opens any window.
 func TestModelEgressLocalSendsNothing(t *testing.T) {
 	route := &testModelRoute{t: t}
