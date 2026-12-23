@@ -64,8 +64,11 @@ type enclaveKeyStand struct {
 	due bool
 }
 
-// A relay on clock; nil settings take the defaults.
+// A relay on clock, nil for the machine's own; nil settings take the defaults.
 func NewEnclaveKeyRelay(clock Clock, settings *EnclaveKeyRelaySettings) *EnclaveKeyRelay {
+	if clock == nil {
+		clock = RealClock{}
+	}
 	if settings == nil {
 		settings = DefaultEnclaveKeyRelaySettings()
 	}
