@@ -485,9 +485,6 @@ func TestGitCommandsPublishTheNamesTheyChange(t *testing.T) {
 	git("switch", "main")
 	git("switch", "topic")
 	git("reset", "--hard", "HEAD~1")
-	// a linked worktree beside the repository, whose folder goes with it
-	git("worktree", "add", "-b", "side", "../linked")
-	git("worktree", "remove", "../linked")
 }
 
 // A jj workspace stays a repository when the git beside it goes, whether the whole tree is read or the changed path

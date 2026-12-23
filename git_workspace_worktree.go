@@ -82,7 +82,6 @@ func openGitWorkspaceWorktree(workspace *harnessWorkspace, name string) (*gitOpe
 			if err := workspace.root.Remove(harnessWorkspaceHostName(held)); err != nil {
 				return err
 			}
-			// the worktree was closed, and its names read, while its folder still stood
 			return workspace.refreshNames(map[string]bool{held: true})
 		},
 	}, nil

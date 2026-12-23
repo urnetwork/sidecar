@@ -125,7 +125,7 @@ func (self *gitWorkspaceFileSystem) Create(name string, perm fs.FileMode, exclus
 	return &gitWorkspaceFile{GitFile: file, workspace: self.workspace}, nil
 }
 
-// See gitFileCloner. The cap counts a clone as a write of its bytes, though its blocks are shared.
+// See gitFileCloner.
 func (self *gitWorkspaceFileSystem) cloneFile(source *os.File, name string, perm fs.FileMode, byteCount int64) (bool, error) {
 	cloner, ok := self.GitFileSystem.(gitFileCloner)
 	if !ok {
