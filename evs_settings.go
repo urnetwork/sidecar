@@ -127,6 +127,12 @@ type EvsSettings struct {
 	// How long a per-ref daemon lock waits before it gives up: 3 min, the hook's own bound (§11.11's journal row).
 	RefLockTimeout time.Duration
 
+	// How long a git session that names its repo by the config's name waits until this device holds the config, which a
+	// daemon that has just started is still opening, and how often it looks: 20 s, as long as ur mount waits for the
+	// same, and 100 ms.
+	GitNamesWaitTimeout  time.Duration
+	GitNamesPollInterval time.Duration
+
 	// DESIGN-DETAILS 8.2.2's receive and sync settings (evs_local_receive.go, evs_local_sync.go). The time an update
 	// may spend waiting on evs to take what it refused for now (429, PATH_EPOCH_DUE, a lease), and on
 	// P_r, before git hears `ng <ref> busy` or `remote outcome pending`: 3 min, the hook's own bound.
@@ -526,6 +532,8 @@ func DefaultEvsSettings() *EvsSettings {
 		SegmentWholeByteCount:    256 * 1024,
 		GitCommandTimeout:        5 * time.Minute,
 		RefLockTimeout:           3 * time.Minute,
+		GitNamesWaitTimeout:      20 * time.Second,
+		GitNamesPollInterval:     100 * time.Millisecond,
 		ReceiveWaitTimeout:       3 * time.Minute,
 		ReceiveBlobMaxByteCount:  EvsFileMaxByteCount,
 		ReceivePublishTimeout:    30 * time.Minute,

@@ -237,7 +237,8 @@ type ConfigClientSettings struct {
 	RetainedEntryByteCount int
 	// Whether this device keeps every entry's verbatim bytes from the retention point, about two fold spans, and the
 	// rows of its current and previous bases: member devices on §18.4's desktop and CLI hosts. False keeps the 1 MiB
-	// and its pin, and a restart reads the rest from api, held to that pin.
+	// and its pin, with the newest bases' rows that fit in as many bytes, and a restart reads the rest from api, held to
+	// that pin, or stands on what it kept while its store is away.
 	RetainFullTail bool
 	// The log's own tunables; nil for DefaultConfigLogSettings.
 	LogSettings *ConfigLogSettings

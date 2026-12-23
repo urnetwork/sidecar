@@ -210,6 +210,13 @@ func (self *mailErasedView) refresh(ctx context.Context, erasures func(ctx conte
 	return fresh, nil
 }
 
+// The erasure ref's version the view read through.
+func (self *mailErasedView) readThrough() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.through
+}
+
 // Whether the view holds every ERASE up to the erasure ref's version learned: what stands for a read of the ref while
 // its holder is away. A view that never reached the ref's head holds none.
 func (self *mailErasedView) holdsThrough(learned uint64) bool {

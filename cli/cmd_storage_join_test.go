@@ -133,6 +133,23 @@ func TestUrStorageJoinComparesThenWaitsForTheAdmission(t *testing.T) {
 	}
 }
 
+// The network's hosted storage is joined the same way, named as that, and the device is told what it kept itself waits.
+func TestUrStorageJoinNamesTheHostedStorage(t *testing.T) {
+	founder := sidecar.NewId()
+	join := &testUrStorageJoin{reply: urStorageJoinReply{SidecarId: sidecar.NewId(), Candidates: []*urStorageJoinCandidate{
+		{Holder: founder, SafetyNumber: strings.Repeat("1", 60), Hosted: true}}}}
+	join.next = func(reply *urStorageJoinReply) {
+		if len(join.joins) != 0 {
+			reply.Joined, reply.Hosted = &founder, true
+		}
+	}
+	exit, screen, output := runTestUrStorageJoin(t, join.start(t), "yes", "storage", "join")
+	if exit != urExitOk || !strings.Contains(screen, "the network's hosted storage, which device "+founder.String()) ||
+		!strings.Contains(output, "uses the network's hosted storage") || !strings.Contains(output, "ur storage migrate") {
+		t.Fatalf("exit %d: %q %q", exit, screen, output)
+	}
+}
+
 // A device paired with the store's device is asked nothing and sends no word: its admission alone completes the join.
 func TestUrStorageJoinPairedDeviceComparesNothing(t *testing.T) {
 	holder := sidecar.NewId()

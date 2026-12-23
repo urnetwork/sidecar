@@ -117,6 +117,8 @@ type FileFindResult struct {
 	// For a run's count of its finds: the first result's name tier, and whether a link from history served a result.
 	tier   uint32
 	linked bool
+	// How many tiers the first result's name is ahead of the next result, or of no match at all where it is alone.
+	lead int
 }
 
 // The matches as a person or an agent reads them, one a line with why it matched. The hidden and ignored ones stand
@@ -1014,8 +1016,11 @@ func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSet
 	}
 	out := &FileFindResult{Files: []*FileFindMatch{}, Hidden: found.hidden, Ignored: found.ignored, Withheld: found.withheld}
 	for index, rank := range found.ranks {
-		if index == 0 {
-			out.tier = uint32(rank.nameTier)
+		switch index {
+		case 0:
+			out.tier, out.lead = uint32(rank.nameTier), rank.nameTier
+		case 1:
+			out.lead -= rank.tier
 		}
 		out.linked = out.linked || rank.history
 		out.Files = append(out.Files, rank.match)

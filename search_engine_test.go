@@ -983,6 +983,9 @@ func TestSearchEngineDropCacheSyncsAgain(t *testing.T) {
 		if len(hits) != 0 || len(progress.Excluded) != 1 || progress.Excluded[0].Reason != SearchExcludedUnbuilt {
 			t.Fatalf("a search between the drop and the next round found %v, excluding %+v", testHitPaths(hits), progress.Excluded)
 		}
+		if status, err := world.engine.Status(&repoId); err != nil || len(status.Excluded) != 1 || status.Excluded[0].Reason != SearchExcludedUnbuilt {
+			t.Fatalf("the status between the drop and the next round is %+v, %v", status, err)
+		}
 		world.sync.round(t)
 		if len(world.sync.source.fetched()) == fetched {
 			t.Fatal("the round after a drop fetched nothing")

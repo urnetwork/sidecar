@@ -10,6 +10,7 @@ import (
 	"fmt"
 	mathrand "math/rand/v2"
 	"net/netip"
+	"strings"
 	"sync"
 	"testing"
 
@@ -498,6 +499,7 @@ func TestARefusedShareShowsItsReasonToTheSharingNetwork(t *testing.T) {
 		{name: "two /17s", prefixes: []string{"192.168.0.0/17", "192.168.128.0/17"}, status: BridgeShareAcceptStatusRefusedNoSpace, reason: ErrBridgeShareNoSpace, index: 1},
 	} {
 		sharing := newTestBridgeShareWorldOf(t, true, "the sharing network")
+		sharing.withSharesRule()
 		accepting := newTestBridgeShareWorldOf(t, true, "the accepting network")
 		routes := newTestBridgeShareServer(Id{})
 		sharing.filer.args.Share.Api = &testBridgeShareSide{server: routes, caller: sharing.net.networkId}
@@ -675,6 +677,7 @@ func TestAcceptPostsTheSameCompletionAfterAKill(t *testing.T) {
 // agent, a member, and a target that is no admitted sidecar are refused before anything is posted.
 func TestInviteSealsItsTargetsAndKeepsItsKey(t *testing.T) {
 	world := newTestBridgeShareWorld(t, true)
+	world.withSharesRule()
 	ctx := context.Background()
 	request := &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
 		{Host: world.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
@@ -753,18 +756,83 @@ func TestInviteSealsItsTargetsAndKeepsItsKey(t *testing.T) {
 	}
 }
 
+// A policy that could grant the hosts to no other network refuses the invite with the reason, before a code is made or
+// anything is posted: the other network's admin would else accept a share that no activation can grant (§8.11). A rule
+// naming one network lets an invite go out, since nobody knows yet who accepts; the activation asks for that network.
+func TestAnInviteThePolicyCanGrantNobodyIsRefused(t *testing.T) {
+	ctx := context.Background()
+	other := testConfigId("the other network")
+	named := func(rows *protocol.AclRows, rule *protocol.AclRequestRule, networkId Id) {
+		atom := AclDerivedAtom(AclDerivedAtomNetwork, networkId.Bytes()).Bytes()
+		rows.Atoms = append(rows.Atoms, &protocol.AclAtom{Atom: atom, NetworkIds: [][]byte{networkId.Bytes()}})
+		rule.SrcAtoms = [][]byte{atom}
+	}
+	for _, each := range []struct {
+		name    string
+		change  func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule)
+		invites bool
+	}{
+		{name: "no requests rule"},
+		{name: "a rule for the network's own members", change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+			rule.SrcAtoms = [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()}
+		}},
+		{name: "a rule that gives no dial", change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+			rule.Actions = []uint32{uint32(protocol.AclAction_ACL_ACTION_ROUTE)}
+		}},
+		{name: "a rule to other devices", change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+			rule.Targets = []*protocol.AclTarget{{SidecarId: testConfigId("another host").Bytes()}}
+		}},
+		{name: "a rule for this network alone", change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+			named(rows, rule, world.net.networkId)
+		}},
+		{name: "a rule for any network", invites: true, change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {}},
+		{name: "a rule for one other network", invites: true, change: func(world *testBridgeShareWorld, rows *protocol.AclRows, rule *protocol.AclRequestRule) {
+			named(rows, rule, other)
+		}},
+	} {
+		world := newTestBridgeShareWorld(t, true)
+		if each.change != nil {
+			world.withRequestsRule(func(rows *protocol.AclRows, rule *protocol.AclRequestRule) { each.change(world, rows, rule) })
+		}
+		invite, err := world.filer.Invite(ctx, world.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+			{Host: world.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
+		}})
+		if each.invites {
+			if err != nil || len(world.server.rows) != 1 {
+				t.Errorf("%s: %v, %d shares", each.name, err, len(world.server.rows))
+			}
+			continue
+		}
+		if invite != nil || !errors.Is(err, ErrBridgeFileRefused) || !errors.Is(err, ErrAclRequestNoMatch) ||
+			!strings.Contains(err.Error(), "no requests rule from network:* or another network to these devices") {
+			t.Errorf("%s: %v", each.name, err)
+		}
+		if len(world.server.rows) != 0 {
+			t.Errorf("%s: the refused invite was posted", each.name)
+		}
+	}
+}
+
 // Adds the requests rule a share's inbound grant is asked under: any network's reach to a member's devices, which an
 // admin approves; and has the world's gate approve as the owner.
 func (self *testBridgeShareWorld) withSharesRule() {
 	self.t.Helper()
+	self.withRequestsRule(func(rows *protocol.AclRows, rule *protocol.AclRequestRule) {})
+}
+
+// withSharesRule with what change makes of the rule, and of the rows it is added to.
+func (self *testBridgeShareWorld) withRequestsRule(change func(rows *protocol.AclRows, rule *protocol.AclRequestRule)) {
+	self.t.Helper()
 	self.net.withAclRows(func(rows *protocol.AclRows) {
-		rows.Requests = append(rows.Requests, &protocol.AclRequestRule{
+		rule := &protocol.AclRequestRule{
 			RuleId:        testConfigId("bridge share rule").Bytes(),
 			SrcAtoms:      [][]byte{aclNetworkWildcardAtom().Bytes()},
 			Targets:       []*protocol.AclTarget{aclAutogroupTarget(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)},
 			Actions:       []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
 			ApproverAtoms: [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN).Bytes()},
-		})
+		}
+		change(rows, rule)
+		rows.Requests = append(rows.Requests, rule)
 	})
 	// the rows changed the head the base names
 	self.testBridgeFileWorld.heads.reader = newTestConfigHeadReader(self.net)

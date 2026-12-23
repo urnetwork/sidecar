@@ -197,7 +197,7 @@ func (self *harnessAgent) bindEnclaveRun(ctx context.Context) error {
 		Tainted: self.run.Tainted(), Marks: marks,
 		Restricted: self.run.scheduleRestricted || self.restrictedProgram || self.reader != nil || self.step != nil ||
 			self.enclaveDir != "" || self.programPlans != nil || spec.Reviewer != nil || spec.programStart ||
-			spec.continuousProgram || spec.programWindow != 0 || spec.programItemWindow != 0 ||
+			spec.continuousProgram || spec.programWindow != 0 || spec.programItemWindow != 0 || self.programQuestionTimeout != 0 ||
 			spec.ReviewerDisclosure != nil || spec.laterStep || len(self.paths) != 0,
 	}
 	limit := lease.claims.settings.SessionEnclaveRunByteCount

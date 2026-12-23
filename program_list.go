@@ -376,8 +376,9 @@ type ProgramPage struct {
 	// Present when the owner enabled refined runs for this program.
 	Refinement *ProgramRefineView `json:"refinement,omitempty"`
 	// Elapsed seconds, from the signed definition.
-	DeadlineSeconds     uint64 `json:"deadline_seconds,omitempty"`
-	ItemDeadlineSeconds uint64 `json:"item_deadline_seconds,omitempty"`
+	DeadlineSeconds        uint64 `json:"deadline_seconds,omitempty"`
+	ItemDeadlineSeconds    uint64 `json:"item_deadline_seconds,omitempty"`
+	QuestionTimeoutSeconds uint64 `json:"question_timeout_seconds,omitempty"`
 	// The saved choice, only when this member can edit the program on its host.
 	Pick *ProgramPick `json:"pick,omitempty"`
 	// One row per open problem of this program, including unattended runs.
@@ -930,10 +931,11 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 	agents := self.liveAgents(read)
 	openEnded := program.DeclaredWork != nil && program.DeclaredWork.OpenEnded
 	page := &ProgramPage{
-		OpenEnded:           &openEnded,
-		DeadlineSeconds:     uint64(program.Deadline / time.Second),
-		ItemDeadlineSeconds: uint64(program.ItemDeadline / time.Second),
-		Program:             self.row(read, version, agents), Description: program.Description, Entry: program.Entry,
+		OpenEnded:              &openEnded,
+		DeadlineSeconds:        uint64(program.Deadline / time.Second),
+		ItemDeadlineSeconds:    uint64(program.ItemDeadline / time.Second),
+		QuestionTimeoutSeconds: uint64(program.QuestionTimeout / time.Second),
+		Program:                self.row(read, version, agents), Description: program.Description, Entry: program.Entry,
 		Nodes: []*ProgramPageNode{}, Edges: []ProgramEdge{}, Inputs: []ProgramInput{},
 		Runs: []*ProgramPageRun{}, Schedule: read.schedules[id], Shares: []*ProgramListShare{},
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,

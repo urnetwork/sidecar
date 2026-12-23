@@ -37,6 +37,9 @@ func TestProgramImportMonthlyCharges(t *testing.T) {
 	if err != nil || b.BillingAgentId != c.BillingAgentId.String() || b.SpentNanoUsd != s.approved || b.LimitNanoUsd != s.approved {
 		t.Fatal(b, err)
 	}
+	if !b.reached() {
+		t.Fatal("an import at its budget goes on between two turns")
+	}
 	raise := &protocol.BudgetFields{AgentId: NewId().Bytes(), Period: 2, Current: s.approved, Amount: s.approved + 1}
 	c.Raises = []*protocol.BudgetFields{raise}
 	if err := s.Begin(ctx, true); !errors.Is(err, ErrProgramImportChanged) {
@@ -56,7 +59,13 @@ func TestProgramImportMonthlyCharges(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Finish()
+	if b, err = c.budget(f.Now(), s.id, s.snapshot, s.approved); err != nil || b.reached() {
+		t.Fatal("a raised budget is still reached", b, err)
+	}
 	c.HeldNanoUsd = 1
+	if c.admits(b) || b.reached() {
+		t.Fatal("what a call holds refuses the next one and stops no import")
+	}
 	if err := s.Begin(ctx, true); !errors.Is(err, ErrProgramImportBudget) || s.Phase() != "stopped" {
 		t.Fatal("an existing reservation was lost", err, s.Phase())
 	}

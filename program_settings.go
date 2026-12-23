@@ -23,6 +23,9 @@ type ProgramSettings struct {
 	ImportReadRetryWait time.Duration
 	// How the device looks after its imports between two acts of its person. Nil for the defaults.
 	ImportKeeper *ProgramImportKeeperSettings
+	// How the device reaches its imports' enclaves, and which of its imports' setups it keeps. Nil for the defaults.
+	ImportRooms  *ProgramImportRoomsSettings
+	ImportSetups *ProgramImportSetupSettings
 	// Eval-suite runs per arm and task (§41.19), at least three.
 	EvalRunCount int
 	// Smallest paired benefit required for a draft, expressed as a fraction.
@@ -237,6 +240,8 @@ func DefaultProgramSettings() *ProgramSettings {
 		ImportReadRetryWindow:      10 * time.Second,
 		ImportReadRetryWait:        250 * time.Millisecond,
 		ImportKeeper:               DefaultProgramImportKeeperSettings(),
+		ImportRooms:                DefaultProgramImportRoomsSettings(),
+		ImportSetups:               DefaultProgramImportSetupSettings(),
 		EvalRunCount:               3,
 		EvalMargin:                 0.02,
 		EvalDraftByteCount:         64 * 1024,

@@ -301,8 +301,8 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		generation.leg.start()
 	}
 	// what was pending at the start goes again, the same bytes, on the new generation's token (§5.6's sign row); one
-	// still pending waits for the next start or a caller's PostPendingStatements, but for the device's own admission by a
-	// pre-approved key, which goes again until the log answers it (repostBundleAdmission)
+	// api leaves unanswered goes again until it lands (retryPendingStatements), and the device's own admission by a
+	// pre-approved key until the log answers it (repostBundleAdmission)
 	repostKey := args.identity.SidecarId.String()
 	go func() {
 		defer close(generation.admissionDone)
@@ -323,6 +323,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		}
 		if err != nil && generationCtx.Err() == nil {
 			self.log.Infof("[identity]pending statements stay pending: %s", err)
+			self.retryPendingStatements(err)
 		}
 		testHookBarrier("sidecar.generation.repost.after", repostKey)
 	}()

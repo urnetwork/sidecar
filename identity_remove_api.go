@@ -37,7 +37,6 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -65,15 +64,6 @@ type sidecarPendingRemove struct {
 	signed []byte
 	// set for §7.10's stale revocation, which each post re-checks
 	stale *sidecarStaleRevocation
-}
-
-// The removals' retry loop, one at a time (Sidecar.apiRemovalRetry).
-type sidecarApiRemovalRetry struct {
-	stateLock sync.Mutex
-	// closed as the running loop ends; nil while none runs
-	running chan struct{}
-	// whether a post left a record unanswered while the loop ran, so it goes round once more
-	again bool
 }
 
 // Whether a statement of signedType with body removes a client at api on Community: a SidecarRevoke but `unpaired`, a
@@ -353,54 +343,10 @@ func (self *SidecarSettings) pendingRemoveRetryInterval() time.Duration {
 // Posts the pending removes again every retry interval until none stays, or the Sidecar's context ends: one loop at a
 // time, a call while one runs sending it round once more. On the Sidecar's clock, so a test moves it.
 func (self *Sidecar) retryPendingRemoves() {
-	ctx := self.ctx
-	if ctx == nil {
-		return
-	}
-	state := &self.apiRemovalRetry
-	state.stateLock.Lock()
-	if state.running != nil {
-		state.again = true
-		state.stateLock.Unlock()
-		return
-	}
-	running := make(chan struct{})
-	state.running = running
-	state.again = false
-	state.stateLock.Unlock()
-	// Ends the loop, unless it is to go round once more: with nothing left, a call since the last round asked for
-	// another. The check and the end are one hold of the lock, so a call never finds the loop running once the loop
-	// has decided to end, and a record that call left is never stranded.
-	end := func(force bool) bool {
-		state.stateLock.Lock()
-		defer state.stateLock.Unlock()
-		if !force && state.again {
-			state.again = false
-			return false
-		}
-		state.running = nil
-		state.again = false
-		close(running)
-		return true
-	}
-	go func() {
-		for {
-			select {
-			case <-ctx.Done():
-				end(true)
-				return
-			case <-self.clock.After(self.settings.pendingRemoveRetryInterval()):
-			}
-			left, err := self.postPendingRemoves(ctx)
-			if errors.Is(err, ErrSidecarNoIdentity) {
-				end(true)
-				return
-			}
-			if left == 0 && err == nil && end(false) {
-				return
-			}
-		}
-	}()
+	self.apiRemovalRetry.start(self, self.settings.pendingRemoveRetryInterval(), func(ctx context.Context) (bool, error) {
+		left, err := self.postPendingRemoves(ctx)
+		return left != 0, err
+	})
 }
 
 // Takes back the records of removes an act kept and then failed, so none goes to api.

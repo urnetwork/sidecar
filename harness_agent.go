@@ -191,8 +191,12 @@ type harnessAgent struct {
 	pickWarningShown bool
 	// Exact personal choices, inherited by a program’s children.
 	programPlans map[string]string
+	// The program's own Program.QuestionTimeout, inherited by its children: zero where it names none.
+	programQuestionTimeout time.Duration
 	// Pending person edits, guarded by stateLock.
 	fileNotices map[fileIdentity]*fileAgentNotice
+	// The person's saves on their other devices (file_open_notice_device.go), guarded by stateLock.
+	fileDeviceSaves fileDeviceSaves
 	// Active in the program's entry agent alone. Never copied into a manifest or a continuation.
 	refinement        *InferCatalogResolution
 	refinementStarted bool
@@ -475,7 +479,8 @@ type harnessAgentStart struct {
 	remoteParent        AgentName
 	remoteGroup         *Id
 	// Present only on a program’s checked entry.
-	programPlans map[string]string
+	programPlans           map[string]string
+	programQuestionTimeout time.Duration
 	// Set by the program runner only after checking consent against the live catalog.
 	refinement        *InferCatalogResolution
 	restrictedProgram bool
@@ -529,9 +534,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	default:
 		return nil, fmt.Errorf("%w: hedge must be auto, on or off", ErrHarnessSpecInvalid)
 	}
-	personal := start.programPlans
+	personal, questionTimeout := start.programPlans, start.programQuestionTimeout
 	if start.parent != nil {
-		personal = start.parent.programPlans
+		personal, questionTimeout = start.parent.programPlans, start.parent.programQuestionTimeout
 	}
 	if ProgramPlanModel(spec.Model) && (personal != nil || start.parent != nil || spec.Program != nil) && personal[spec.Name] != spec.Model {
 		return nil, ErrProgramPlanChoice
@@ -718,8 +723,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		cardMentor:   spec.Parent == nil && spec.Program == nil,
 		name:         name,
 		spec:         &specCopy,
-		programPlans: personal,
-		programWork:  start.programWork, programWorkApproved: start.programWorkApproved,
+		programPlans: personal, programQuestionTimeout: questionTimeout,
+		programWork: start.programWork, programWorkApproved: start.programWorkApproved,
 		profile:   profile,
 		run:       run,
 		workspace: workspaceRef.workspace, workspaceRef: workspaceRef,
