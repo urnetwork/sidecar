@@ -303,6 +303,35 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 	}
 }
 
+// A store's records say its log is one the network's own devices hold only while api's last answer was its local_store
+// marker: never before api answered, on a network api serves, once api serves the log, or once it refused the client.
+func TestAForwarderStoreIsHeldLocallyOnlyByApisMarker(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	held := func(want bool, when string) {
+		t.Helper()
+		if local, err := ForwarderStoreHeldLocally(world.forwardStore); err != nil || local != want {
+			t.Errorf("%s the store is held locally: %t, %v", when, local, err)
+		}
+	}
+	held(false, "before any answer")
+	api := &testForwarderLocalStoreApi{}
+	feed := newTestForwarderCommunity(t, world, api).feed
+	held(true, "after the marker")
+	for _, answer := range []struct {
+		mode string
+		want bool
+	}{
+		{forwarderCommunityModeRefused, false},
+		{forwarderCommunityModeOn, true},
+		{forwarderCommunityModeHosted, false},
+	} {
+		if err := feed.setMode(answer.mode); err != nil {
+			t.Fatal(err)
+		}
+		held(answer.want, "after "+answer.mode)
+	}
+}
+
 // A page that does not hold is refused whole, and nothing of it is kept: past the page's bound, another genesis than
 // the anchor's, an entry of another network, a gap, a break in the chain, an entry 1 off the anchored genesis, a base
 // without its rows, rows no base names, a gkm statement or frame of a kind the feed does not know, a paired device
