@@ -29,6 +29,9 @@ type RemoteHarnessView struct {
 	State string `json:"state"`
 	// Whether this device may attach under the current rule.
 	Reach string `json:"reach"`
+	// The Sidecar inside an enclave, once its admission is verified: a session that it holds names it by this. Empty for a
+	// device, whose Id has it.
+	SidecarId string `json:"sidecar_id,omitempty"`
 }
 
 // The expected member's other devices with a live SSH key, from one verified config, in sidecar id order. It
