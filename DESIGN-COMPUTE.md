@@ -22394,6 +22394,8 @@ One helper joins identical work in flight, by key (`WorkJoin`). The first caller
 | Calendar file | link | Kept parsed for its 15 minutes; calls that need it at once wait for one read |
 | Mail body | message | Parsed once and kept 2 minutes, after the erasure check, which every call makes. All bodies share one device limit of 32 MiB, reads in flight counted |
 
+**A shared read is never worse than one's own.** This holds for EVS heads, files and push records. A caller joins only work that evs has sent something of within the last 2 s (`EvsSettings.ReadJoinTimeout`), counted from its start, and leaves it once nothing has come for that long. It then asks for itself, once, with its own deadline and its own number of tries, while the request it left goes on for the others. The first caller's cancel ends its own wait alone. A failure is shared only where it is evs's judgment of the request, a 4xx other than 401 and 429; after any other the caller asks for itself. Until 2026-12-23 a read beside one that got no answer, as when the device had just changed networks, waited until that request timed out.
+
 **How much is kept.** EVS files and push records share `EvsSettings.ReadShareByteCount`, 16 MiB on a desktop, 4 in a page Worker, 2 on a phone, and at most `ReadShareValueByteCount` each, 1 MiB, 256 KiB on a phone; 0 shares nothing. They are one client's, in memory, and go at a lock or a close. On a hosted store that memory is all there is, since the sealed disk cache is Community's alone (owner decision 816). Where a device holds the store, the disk cache is filled as well. Two processes on one device share nothing in memory.
 
 ### 53.5 The workspace and `ur git`

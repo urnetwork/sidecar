@@ -22787,9 +22787,9 @@ model that caches by itself.
 
 *P1 · third pass, on M11 · package tests · from CO-182, R-MANY-2*
 
-**It holds when** — Ten reads of one file at once make one request for its path and head and one for its content, which is opened once.
+**It holds when** — Ten reads of one file at once make one request for its path and head and one for its content, which is opened once. No caller is worse off for sharing: beside a request that gets no answer it asks for itself after 2 s, a caller that gives up ends no other's read, and a write's plan keeps its own tries.
 
-*In* evs_read_join_test.go: `TestEvsTenReadsAtOnceMakeOneDownload`.
+*In* evs_read_join_test.go: `TestEvsTenReadsAtOnceMakeOneDownload`, `TestEvsNoReadIsHeldToAnothersSilentRequest`, `TestEvsACallerThatGivesUpEndsNoOthersRead`, `TestEvsAWritesPlanOutlastsTheReadItJoined`; cli/daemon_evs_reads_beside_test.go: `TestDaemonReadIsServedBesideOneThatGetsNoAnswer`, `TestDaemonWriteRidesOutAnOutageBesideAnotherRead`.
 
 <a id="many-7"></a>
 
