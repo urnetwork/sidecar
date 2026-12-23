@@ -19,7 +19,7 @@ func TestUrProgramChecks(t *testing.T) {
 	program, entry, finding, stale := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	view := &sidecar.ProgramTemplateChecksView{ProgramId: program, EntryId: entry,
 		Rows: []sidecar.ProgramTemplateCheckView{
-			{Language: "Go", Tool: "gocritic", State: "paused", CanResume: true,
+			{Language: "Go", Tool: "gocritic", State: "paused", CanResume: true, Waits: "your Resume",
 				Health: sidecar.ProgramTemplateCheckHealth{Rule: "Go/gocritic", Reported: 25, ActedOn: 9, NotUseful: 3, Measured: true, Paused: true}},
 			{Language: "Go", Tool: "staticcheck", State: "failing", Fixed: 2, Left: 2, NanoUsdPerFix: 40_000_000,
 				Health: sidecar.ProgramTemplateCheckHealth{Rule: "Go/staticcheck", Reported: 4},
@@ -86,7 +86,7 @@ func TestUrProgramChecks(t *testing.T) {
 			t.Fatalf("%s: %d %s", named, code, stderr.String())
 		}
 		for _, line := range []string{
-			"Go/gocritic  Paused: 3 of 25 not useful  0 fixed, 0 left  acted on 9 of 25\n",
+			"Go/gocritic  Paused: 3 of 25 not useful  0 fixed, 0 left  acted on 9 of 25  waits for your Resume\n",
 			"Go/staticcheck  failing  2 fixed, 2 left  $0.04 a fix\n",
 			"  " + finding.String() + "  SA4006  queue.go:12  never used",
 			"Fast loop  p90 8m30s, within its budget of 10m0s\n",

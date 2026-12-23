@@ -19,11 +19,12 @@
 //
 // A network whose log lives in a local store, Community's (D-ACL-26, owner decision 816), has no log at api: the
 // projection route answers it 409 with api's positive marker, {"code": "local_store"} (storage-community-api), which
-// api gives non-evs gate callers for a Community network and for one in a downgrade's grace (question
-// storage-plan-gates-in-grace). The marker alone opens nothing: the source answers ErrAclGateLocalStore only where the
-// tier fact, CommunityTier, says Community too, so a misanswer on a Pro or Team network fails the load, and the gate
-// stays at its last state or not ready, as before. With no CommunityTier every marker fails the load, the closed
-// direction.
+// api gives non-evs gate callers for a Community network, for one in a downgrade's grace (question
+// storage-plan-gates-in-grace) and for a paid one whose log is its own devices', Pro's with no compute plan or an
+// upgrade's before its adoption (D-TEAM-38). The marker alone opens nothing: the source answers ErrAclGateLocalStore
+// only where the plan fact, CommunityTier, says that Community's rules reach the network too, so a misanswer on a
+// network whose log api holds, a compute plan's or a Team's, fails the load, and the gate stays at its last state or
+// not ready, as before. With no CommunityTier every marker fails the load, the closed direction.
 //
 // Safe for concurrent use.
 
@@ -58,8 +59,9 @@ const AclGateApiLocalStoreCode = "local_store"
 // api answered its local-store marker; Genesis and Entries hold it to the tier fact.
 var errAclGateApiLocalMarker = errors.New("acl gate api source: api's local_store marker")
 
-// Whether the network's tier is Community, the tier fact a gate holds beside api's marker (§20.5's NetworkTierOf as
-// the host reads it). An error fails the load.
+// Whether the network's log is its own devices', the plan fact a gate holds beside api's marker, as the host reads it
+// from api's own rows or QuotaLimits: on Community, on Pro whose store is its own devices' (the owner, 2026-12-22), and
+// before an upgrade's first migration. An error fails the load.
 type AclGateCommunityTierFunc func(ctx context.Context, networkId Id) (community bool, err error)
 
 // The source holds no bearer, so it sends nothing.
@@ -184,8 +186,9 @@ func (self *AclGateApiSource) Rows(ctx context.Context, networkId Id, rowsSha256
 	return rows, nil
 }
 
-// err, but for api's local_store marker: ErrAclGateLocalStore where the tier fact says Community, else a reply that
-// does not hold, so a misanswer for a Pro or Team network fails the load and opens nothing.
+// err, but for api's local_store marker: ErrAclGateLocalStore where the plan fact says that the network's log is its own
+// devices', else a reply that does not hold, so a misanswer for a network whose log api holds fails the load and opens
+// nothing.
 func (self *AclGateApiSource) confirmLocal(ctx context.Context, networkId Id, err error) error {
 	if !errors.Is(err, errAclGateApiLocalMarker) {
 		return err
@@ -198,7 +201,7 @@ func (self *AclGateApiSource) confirmLocal(ctx context.Context, networkId Id, er
 		return fmt.Errorf("acl gate api source: the tier fact: %w", tierErr)
 	}
 	if !community {
-		return fmt.Errorf("%w: a local_store marker for a network whose tier is not Community", ErrAclGateApiReply)
+		return fmt.Errorf("%w: a local_store marker for a network whose plan puts its log at api", ErrAclGateApiReply)
 	}
 	return ErrAclGateLocalStore
 }

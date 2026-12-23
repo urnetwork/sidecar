@@ -587,7 +587,10 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 				prior.State = ProgramTemplateDeliveryReady
 			}
 			self.checks(ctx, prior)
-			self.ready(ctx, prior)
+			if prior.Base == self.base {
+				self.ready(ctx, prior)
+			}
+			// a draft behind the default branch stays one until CI passes on its update, since no mark is ever taken back
 			self.prior = prior
 		}
 	} else if self.state != nil {

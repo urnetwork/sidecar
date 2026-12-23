@@ -43,7 +43,7 @@ func (self *storageMigrationRun) rename(ctx context.Context, repo *SidecarMigrat
 		rename = nil
 		if names := self.mergeAccess.Rename; names != nil {
 			rename = func(ctx context.Context, migrationId Id, destination StorageStoreRef, repoId Id, name string) error {
-				return names(ctx, map[Id]string{repoId: name})
+				return names(ctx, clash.keptNames())
 			}
 		}
 	}

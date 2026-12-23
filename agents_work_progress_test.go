@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 func TestAgentWorkProgressCountsTerminalAndPartialSteps(t *testing.T) {
@@ -971,5 +973,86 @@ func TestHarnessMeasuredProgressPublishesEtaChangesAroundPersonWait(t *testing.T
 	releaseReply()
 	if err := agent.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An agent that ended its turn with a parked call goes on once the person decides, so its bar hasn't ended meanwhile.
+func TestHarnessMeasuredProgressGoesOnWhileACallIsParked(t *testing.T) {
+	approval := newHarnessApprovalWorld(t, nil)
+	request := approval.request(t)
+	held := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "held", tier: HarnessToolTierOutward,
+		outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil }}}, false, HarnessProfileLocal)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{held.Name: held, AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]},
+		&HarnessArgs{Gate: approval.gate, Approvals: approval.approvals})
+	approval.gate.runs = world.runs
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
+		`{"goal":"Send the note","steps":[{"id":"send","title":"Send it","state":"doing"}]}`}),
+		harnessToolsCall([3]string{"send", held.Name, "{}"}), harnessTextCall("waiting"), harnessTextCall("not sent"))
+	harnessPromptIdle(t, agent, "send a note")
+	started := log.until(t, HarnessEventCallParked)
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := world.harness.RunWork(agent.id, agent.Run().Id())
+	if err != nil || waiting.Busy != AgentStateWaiting || waiting.NeedsYou != 1 || waiting.Progress.Ended != nil || waiting.Progress.Open != 1 {
+		t.Fatalf("the run that waits for its person reads %+v, %v", waiting, err)
+	}
+
+	approval.approvals.decide(started[len(started)-1].ParkedCall().ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusDenied)
+	log.until(t, HarnessEventCallResumed)
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	progress, err := world.harness.WorkProgress(agent.id, agent.Run().Id())
+	if err != nil || progress.Ended == nil || *progress.Ended != AgentWorkOutcomeEnded {
+		t.Fatalf("the run that ended after the decision reads %+v, %v", progress, err)
+	}
+}
+
+// A parked call that leaves without waking its agent ends the bar that waited for it, and one that wakes it doesn't.
+func TestAgentWorkProgressEndsWithItsLastParkedCall(t *testing.T) {
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	agentId, plan := testConfigId("agent"), &agentWorkSnapshot{}
+	end := func(activity *agentWorkActivity, stopReason string) bool {
+		return activity.endProgress(agentId, true, plan, stopReason, false, false, at)
+	}
+	activity := &agentWorkActivity{}
+	activity.addParked(agentId, 1)
+	activity.addParked(agentId, 1)
+	if end(activity, HarnessStopEnded) {
+		t.Fatal("the bar ended with two parked calls")
+	}
+	activity.addParked(agentId, -1)
+	if end(activity, "") {
+		t.Fatal("the bar ended with a parked call left")
+	}
+	activity.addParked(agentId, -1)
+	activity.setRunning(agentId, true)
+	if end(activity, "") {
+		t.Fatal("the bar ended although the call's answer woke the agent")
+	}
+	activity.setRunning(agentId, false)
+	if !end(activity, "") {
+		t.Fatal("the bar goes on with nothing left that could wake the agent")
+	}
+
+	stopped := &agentWorkActivity{}
+	stopped.addParked(agentId, 1)
+	if !end(stopped, HarnessStopAborted) {
+		t.Fatal("the bar of a run the person stopped waits for a parked call")
+	}
+}
+
+// A status written for a new plan calls an idle agent what every other status calls it.
+func TestAgentsMeasuredStateNamesAnIdleAgent(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	if state, activity := agentsMeasuredState(agent); state != AgentStateIdle || activity != "idle" {
+		t.Fatalf("an idle agent reads %s, %q", state, activity)
 	}
 }

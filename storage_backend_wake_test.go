@@ -13,6 +13,7 @@ package sidecar_test
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
@@ -232,6 +234,103 @@ func TestStorageWakeSleepingPhoneIsAskedForByItsSidecar(t *testing.T) {
 	}
 	if stats, _ := world.wake.Stats(); stats.PendingCount != 0 || stats.ItemCount != 1 {
 		t.Fatalf("an open stream was woken: %+v", stats)
+	}
+}
+
+// A phone the system suspends closes nothing: the hint its standing stream took goes to api once the stream is lost, and
+// an older one, one of a stream that closed, and one a new stream carries go nowhere.
+func TestStorageWakeAsksForWhatALostStreamTook(t *testing.T) {
+	api := &storageWakeTestApi{}
+	world := storageWakeTestNew(t, api, nil)
+	networkId := sidecar.NewId()
+	leased := func(context.Context, sidecar.Id, sidecar.Id) bool { return true }
+	open := func(peer *sidecar.StoragePeer) *sidecar.StorageHintStream {
+		t.Helper()
+		stream, err := world.push.OpenStream(peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stream
+	}
+	hint := func(peer *sidecar.StoragePeer, topic string, version uint64) {
+		t.Helper()
+		if err := world.push.HintEvs(t.Context(), []connect.Id{connect.Id(peer.ClientId)}, storageTestHint(topic, version, ""),
+			map[sidecar.Id]sidecar.Id{peer.ClientId: peer.SidecarId}, leased); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phone, closed, back := storageTestAdmittedPeer(networkId), storageTestAdmittedPeer(networkId), storageTestAdmittedPeer(networkId)
+	phoneStream, closedStream, backStream := open(phone), open(closed), open(back)
+	old, topic := sidecar.PushTopicEvs(sidecar.NewId()), sidecar.PushTopicEvs(sidecar.NewId())
+	hint(phone, old, 3)
+	world.clock.Advance(2 * time.Minute)
+	for _, peer := range []*sidecar.StoragePeer{phone, closed, back} {
+		hint(peer, topic, 4)
+		hint(peer, topic, 5)
+	}
+	if stats, _ := world.wake.Stats(); stats.PendingCount != 0 {
+		t.Fatalf("an open stream was woken: %+v", stats)
+	}
+	world.clock.Advance(45 * time.Second)
+	open(back)
+	backStream.Lose()
+	closedStream.Close()
+	phoneStream.Lose()
+	world.sendBatch(t, 1)
+	want := sidecar.SidecarHintItem{SidecarId: phone.SidecarId, Topic: topic, Version: "5", Kind: "EVS_HEAD_CHANGED"}
+	if items := api.call(t, 0); len(items) != 1 || *items[0] != want {
+		t.Fatalf("api was asked for %+v, want %+v", items, want)
+	}
+}
+
+// The store's service tells a stream its device closed from one that failed under it, whose last hint goes to api.
+func TestStorageServiceWakesForAStreamThatFailed(t *testing.T) {
+	for _, closed := range []bool{true, false} {
+		api := &storageWakeTestApi{}
+		world := storageWakeTestNew(t, api, nil)
+		served := newStorageServiceTestWorld()
+		service := served.open(t, &storageServiceTestEngines{})
+		push := sidecar.NewStorageWakePush(service.Push(), world.wake, nil)
+		peer := served.ownPeer()
+		client, server := net.Pipe()
+		defer client.Close()
+		done := make(chan error, 1)
+		go func() { done <- service.ServeStream(t.Context(), server, peer) }()
+		header := sidecar.StoreOpenHeader(protocol.StoreOpenKind_STORE_OPEN_HINTS)
+		if _, err := client.Write(header[:]); err != nil {
+			t.Fatal(err)
+		}
+		reader := sidecar.NewStorageHintReader(client, 64*1024)
+		next := func() *sidecar.StorageHintFrame {
+			t.Helper()
+			frame, err := reader.Next()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return frame
+		}
+		for !next().Reset.GetComplete() {
+		}
+		topic := sidecar.PushTopicEvs(sidecar.NewId())
+		if err := push.HintEvs(t.Context(), []connect.Id{connect.Id(peer.ClientId)}, storageTestHint(topic, 7, ""),
+			map[sidecar.Id]sidecar.Id{peer.ClientId: peer.SidecarId}, func(context.Context, sidecar.Id, sidecar.Id) bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		if frame := next(); frame.Hint.GetTopic() != topic {
+			t.Fatalf("the stream carries %+v", frame)
+		}
+		if closed {
+			client.Close()
+		} else {
+			// as the socket's end does once the peer was silent too long
+			server.Close()
+		}
+		if err := <-done; err == nil {
+			t.Fatal("the stream ended without an error")
+		}
+		if stats, _ := world.wake.Stats(); (stats.PendingCount == 0) != closed {
+			t.Errorf("a stream its device closed (%t) left %d wakes waiting", closed, stats.PendingCount)
+		}
 	}
 }
 

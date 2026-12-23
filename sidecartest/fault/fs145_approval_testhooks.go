@@ -97,8 +97,8 @@ func fs145ApproveCreate(ctx context.Context, world *fs145World, params *sidecar.
 	return stackId, nil
 }
 
-// The restart of name's running enclave waits for a kind 19 request of its own, which names the next incarnation of the
-// same enclave, while the one that runs is left alone. The requester cannot decide it; the phone does.
+// The restart of name's enclave waits for a kind 19 request of its own, which names the next incarnation of the same
+// enclave, while the one that runs is left alone, and one the person stopped stays down and revoked. The requester cannot decide it; the phone does.
 func fs145ApproveRestart(ctx context.Context, world *fs145World, name string, status *sidecar.CloudStackStatus) error {
 	return fs145DecideRestart(ctx, world, name, status, true)
 }
@@ -111,7 +111,8 @@ func fs145DecideRestart(ctx context.Context, world *fs145World, name string, sta
 		record.SidecarId != nil || record.InviteCount != 0 || record.ApprovalId == nil || record.EnclaveId == nil || record.Resources == nil {
 		return fmt.Errorf("%s's restart does not wait for its approval: %+v, %+v", name, status, record)
 	}
-	if vm := world.world.EnclaveVm(record.StackId); vm == nil || vm.Ended || vm.SidecarId != record.Prior.SidecarId || !world.world.Admitted(vm.SidecarId) {
+	stopped := world.wasStopped(record.StackId)
+	if vm := world.world.EnclaveVm(record.StackId); vm == nil || vm.Ended != stopped || vm.SidecarId != record.Prior.SidecarId || world.world.Admitted(vm.SidecarId) == stopped {
 		return fmt.Errorf("%s was touched before its restart was approved: %+v", name, vm)
 	}
 	approvals := world.approvals

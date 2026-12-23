@@ -844,14 +844,16 @@ type SidecarErasure struct {
 	ObjectsLeft int64
 	// Their closure bytes.
 	BytesLeft int64
-	// The last 429's retry_after_ms. Zero when none waits.
+	// The last 429's retry_after_ms, or this device's next try of a file erasure it has not finished. Zero when none
+	// waits.
 	NextTry time.Time
 	// §11.13's bound from BytesLeft, the allowance and the turns. Zero below the limit. A file erasure by history's is
 	// the latest its deletions start.
 	Finish time.Time
 	// The file it erased as this device names it, empty for an erasure of anything else. Never logged (I-13).
 	Path string
-	// When its newest ERASE, or its DROP, was signed, and by which sidecar. Zero in an event.
+	// When its newest ERASE, or its DROP, was signed, and by which sidecar. Zero in an event; the time is zero too for a
+	// file erasure of this device's that has destroyed nothing yet, whose holders are not derived.
 	ErasedAt        time.Time
 	EraserSidecarId Id
 	// Whether Holders was derived: false in an event, and where evs did not serve what it rests on, which says nothing

@@ -230,6 +230,9 @@ type SidecarMigrationClash struct {
 	// keep-both, merge, skip, as the kind offers them (storage_migrate_clash.go), and keep both's display name.
 	Choices      []SidecarMigrationResolution `json:"choices,omitempty"`
 	KeepBothName string                       `json:"keep_both_name,omitempty"`
+	// Keep both gives that name to the destination's repo and leaves the source's its own, where the destination is a
+	// store an export brought back: its copy is the one named for the export's date.
+	KeepBothHeld bool `json:"keep_both_held,omitempty"`
 	// "" until answered, recorded before its effect.
 	Choice SidecarMigrationResolution `json:"choice,omitempty"`
 	// Its place in D-UI-5's order, from 1: what the wizard's "2 of 5" counts.
@@ -305,6 +308,8 @@ type SidecarMigration struct {
 	Detected bool `json:"detected,omitempty"`
 	// An export's date where the source is one (an import's), which keep both's name gives: "(export 20 Nov)".
 	SourceExportMillis int64 `json:"source_export_millis,omitempty"`
+	// The date of the export that brought the destination back, 0 for any other: keep both names its copy by it.
+	DestinationExportMillis int64 `json:"destination_export_millis,omitempty"`
 	// A whole move (storage_migrate_whole.go): the store with its log and config into a destination with no log of
 	// its own, which continues the source's Genesis.
 	Whole bool `json:"whole,omitempty"`
@@ -478,6 +483,8 @@ type StorageMigrationMergeAccess struct {
 	// the source's with it, unasked.
 	ConfigRepos func(ctx context.Context) (source Id, destination Id, err error)
 	Config      StorageConfigMergeSeam
+	// The merge of a member's vault over these two stores (storage_migrate_merge_vault.go); nil offers none.
+	MergeVault StorageMergeFunc
 	// Releases the store clients if this access opened them for the migration.
 	Close func()
 }
@@ -875,12 +882,16 @@ type StorageMigrationProposal struct {
 	Repos []*SidecarMigrationRepo
 	// An import's: when its export was made, which keep both's name gives (D-UI-5).
 	SourceExportMillis int64
+	// When the export that brought the destination back was made (storage_restore.go), 0 for any other destination.
+	DestinationExportMillis int64
 	// Counts each repo's objects and bytes in the source before the record is kept, so the bar shows what waits before
 	// anyone starts the move (§11.13.1's bar row; 0 bytes: no bar). The run's inventory counts them again.
 	Count bool
 	// With Count, leaves out each vault the source lists no object of, so no statement either: an app makes its
 	// member's vault by itself, and one nobody has put anything in is neither moved nor asked about. A proposal of
-	// nothing else is not recorded. Only for a merge, since a whole move carries the store as it is.
+	// nothing else, or of nothing but the list of what each device listens on, whose devices write their own again in
+	// the destination (listeners_merge.go), is not recorded. Only for a merge, since a whole move carries the store as
+	// it is.
 	LeaveEmptyVaults bool
 }
 
@@ -926,14 +937,15 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 		if repos, err = self.countRepos(ctx, proposal.Source, repos, proposal.LeaveEmptyVaults && !whole); err != nil {
 			return nil, err
 		}
-		if proposal.LeaveEmptyVaults && !whole && len(repos) == 0 {
+		if proposal.LeaveEmptyVaults && !whole &&
+			!slices.ContainsFunc(repos, func(repo *SidecarMigrationRepo) bool { return repo.Kind != protocol.RepoKind_REPO_KIND_LISTENERS }) {
 			return nil, nil
 		}
 	}
 	migration := &SidecarMigration{
 		MigrationId: proposal.MigrationId, Reason: proposal.Reason, State: SidecarMigrationPending,
 		Source: proposal.Source.clone(), Destinations: storageMigrateCloneStores(proposal.Destinations), RoomByteCount: -1,
-		SourceExportMillis: proposal.SourceExportMillis, Whole: whole,
+		SourceExportMillis: proposal.SourceExportMillis, DestinationExportMillis: proposal.DestinationExportMillis, Whole: whole,
 	}
 	for _, repo := range repos {
 		copied := repo.clone()
@@ -1817,7 +1829,9 @@ func (self *storageMigrationRun) repoStep(ctx context.Context, repo *SidecarMigr
 	case storageMigrateRouteMerge, storageMigrateRoutePrefix, storageMigrateRouteExtends:
 		// A saved protected arrival cannot resume through the ordinary logical merge's cut or free, nor one into
 		// another log without the stores that check its release.
-		across := self.mergeAccess != nil && route == storageMigrateRouteMerge && storageMigrateMergesAcross(storageMigrateMergeKind(repo))
+		mergeKind := storageMigrateMergeKind(repo)
+		across := self.mergeAccess != nil && self.mergeAccess.Repos != nil && route == storageMigrateRouteMerge && storageMigrateMergesAcross(mergeKind) &&
+			(mergeKind != protocol.RepoKind_REPO_KIND_VAULT || self.mergeOf(mergeKind) != nil)
 		if !across && (self.mergeAccess != nil || repo.SourceCutId != nil) || repo.GrantsRefiled || repo.BoundaryFiled || len(repo.ActivationDigest) != 0 {
 			return repo.Step, fmt.Errorf("%w: merging into an existing repo needs a verified source release", ErrStorageMigrationIncomplete)
 		}

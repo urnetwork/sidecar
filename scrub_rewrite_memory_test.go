@@ -201,7 +201,8 @@ func (self *testScrubMemoryWorld) opens() map[uint64]string {
 }
 
 // SCRUB-4: a redacted value leaves the person's memory and every older version of it, the notes stay with the marker in
-// its place, and a pass with nothing new writes and opens nothing.
+// its place, and a pass with nothing new writes and opens nothing, and still names the note the value was in: the first
+// pass on the device that decided comes before it may say anything.
 func TestRedactionRewriteOfTheMemory(t *testing.T) {
 	world := newTestScrubMemoryWorld(t)
 	held := world.note("the back door takes " + testScrubMemoryValue)
@@ -221,7 +222,7 @@ func TestRedactionRewriteOfTheMemory(t *testing.T) {
 		t.Fatalf("%d CLOSUREs and %d ERASEs", world.vault.closureCount, world.vault.eraseCount)
 	}
 	reads := world.vault.data.contentReads.Load()
-	if result, err := world.pass(); err != nil || len(result.places) != 0 || world.vault.data.newest() != newest || world.vault.data.contentReads.Load() != reads {
+	if result, err := world.pass(); err != nil || len(result.places[id]) != 1 || !result.places[id][held] || world.vault.data.newest() != newest || world.vault.data.contentReads.Load() != reads {
 		t.Fatalf("a pass with nothing new came to %+v, %v", result, err)
 	}
 
@@ -233,7 +234,7 @@ func TestRedactionRewriteOfTheMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.storage.project = project
-	if result, err = world.pass(); err != nil || len(result.places[id]) != 1 || !result.places[id][late.Id] || world.vault.closureCount != 2 || world.vault.eraseCount != 2 {
+	if result, err = world.pass(); err != nil || len(result.places[id]) != 2 || !result.places[id][late.Id] || world.vault.closureCount != 2 || world.vault.eraseCount != 2 {
 		t.Fatalf("the later note's pass came to %+v, %v", result, err)
 	}
 	for version, text := range world.opens() {

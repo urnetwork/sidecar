@@ -11,7 +11,7 @@
 //	         approval, so no request spends two uses on one action or reads another action's result
 //	subject  field 43's agent_id: the agent whose budgets rise, or the requesting sidecar's own id, its device's
 //	         budgets and its $50 ceiling (D-CACL-6: "raised the same way, by its subject"); a raise naming another
-//	         sidecar or a member of the network is refused, since kind 21 lifts the defaults a device's calls count to
+//	         sidecar, a member or the network itself is refused, since kind 21 lifts the defaults a call counts to
 //	         and never a member's or the network's policy budget; none, a gateway grant's raise, its grant sealed, is
 //	         kept for the device alone (controller's file header)
 //	spend    §16.6's spend check at server time on the caller's verified state, its own clock allowing no skew, only
@@ -62,7 +62,7 @@ const computeBudgetRaiseActionVersion = 5
 
 // The reasons a budget raise's approval_refused names, beside the spend check's own codes (sidecar.SpendRefusalCode).
 const (
-	// The raise names another sidecar or a member of the network, whose budgets no kind 21 lifts.
+	// The raise names another sidecar, a member of the network or the network itself, whose budgets no kind 21 lifts.
 	computeBudgetRaiseReasonSubject = "subject"
 	// The network is Community's, whose budgets the broker does not read: its devices' compute block raises them
 	// (QD-1544).
@@ -148,7 +148,8 @@ type computeBudgetRaiseConfig interface {
 }
 
 // The subject the raise lifts at the broker, nil for one only the device applies (a gateway grant's), or the refusal
-// of a subject no raise lifts: another sidecar or a member of the caller's network, config's.
+// of a subject no raise lifts: another sidecar or a member of the caller's network, config's, and the network, whose
+// budget holds every caller (§16.4).
 func computeBudgetRaiseSubject(caller *ComputeCaller, config computeBudgetRaiseConfig, budget *protocol.BudgetFields) (*sidecar.Id, *ComputeRefusal) {
 	if len(budget.GetAgentId()) == 0 {
 		return nil, nil
@@ -160,7 +161,7 @@ func computeBudgetRaiseSubject(caller *ComputeCaller, config computeBudgetRaiseC
 	if subjectId == caller.SidecarId {
 		return &subjectId, nil
 	}
-	if subjectId == caller.MemberId || config.SidecarRow(subjectId) != nil || config.Member(subjectId) != nil {
+	if subjectId == caller.NetworkId || subjectId == caller.MemberId || config.SidecarRow(subjectId) != nil || config.Member(subjectId) != nil {
 		return nil, &ComputeRefusal{Code: ComputeRefusalApprovalRefused, Reason: computeBudgetRaiseReasonSubject}
 	}
 	return &subjectId, nil

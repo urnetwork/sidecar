@@ -136,12 +136,35 @@ func (self *programImportRuntime) verified(ctx context.Context) (*programImportS
 // An idle, stopped or unbound agent never inherits the previous turn.
 func (self *programImportRuntime) CurrentImportRun(ctx context.Context) (*ProgramImportExecution, error) {
 	state, err := self.verified(ctx)
-	if err != nil || state.session == (Id{}) || state.runId == (Id{}) || state.binding.Phase != "running" {
+	if err != nil {
 		return nil, ErrProgramImportHeld
 	}
-	b := state.binding
-	return &ProgramImportExecution{NetworkId: self.owner.networkId, MemberId: b.MemberId, ProgramId: b.ProgramId, EntryId: b.EntryId,
-		EnclaveId: b.EnclaveId, AgentId: b.AgentId, Incarnation: b.Incarnation, RunId: state.runId, Tainted: true}, nil
+	return state.execution(self.owner.networkId, true)
+}
+
+// The run an import is in. What the import does itself needs it at work; what its person decides about work it pushed
+// needs only that this run still stands, since they decide after the turn that made it as well as during it (§43.12).
+func (self *programImportState) execution(networkId Id, atWork bool) (*ProgramImportExecution, error) {
+	b := self.binding
+	if self.session == (Id{}) || self.runId == (Id{}) || !b.awake() || atWork && b.Phase != "running" {
+		return nil, ErrProgramImportHeld
+	}
+	return &ProgramImportExecution{NetworkId: networkId, MemberId: b.MemberId, ProgramId: b.ProgramId, EntryId: b.EntryId,
+		EnclaveId: b.EnclaveId, AgentId: b.AgentId, Incarnation: b.Incarnation, RunId: self.runId, Tainted: true}, nil
+}
+
+// Whether the import runs, at rest or at work.
+func (self programImportBinding) awake() bool {
+	return self.Phase == "ready" || self.Phase == "running"
+}
+
+// Whether both are of one start of one installation. Only what a turn changes as it begins or ends may differ.
+func (self programImportBinding) sameStart(other programImportBinding) bool {
+	if !self.awake() || !other.awake() {
+		return false
+	}
+	self.Phase, self.Revision = other.Phase, other.Revision
+	return self == other
 }
 
 // See ProgramImportWriteHost. The settings, the guest's egress in force and the rules are read again at each call, so an

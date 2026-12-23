@@ -10,6 +10,9 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
@@ -147,7 +150,8 @@ func newEdgePoolTestSettings(count int) *EdgeClientPoolSettings {
 
 func TestDefaultEdgeClientPoolSettings(t *testing.T) {
 	settings := DefaultEdgeClientPoolSettings()
-	if settings.ClientCount != 4 || settings.MemoryBudgetByteCount != 192*1024*1024 || settings.AuthRetryInterval.Seconds() != 5 || settings.CloseTimeout.Seconds() != 10 {
+	if settings.ClientCount != 4 || settings.MemoryBudgetByteCount != 192*1024*1024 || settings.AuthRetryInterval.Seconds() != 5 || settings.CloseTimeout.Seconds() != 10 ||
+		settings.CloseReportTimeout.Seconds() != 5 {
 		t.Errorf("settings %+v", settings)
 	}
 	if settings.Protocol == nil || settings.ClientSettings == nil || settings.ClientStrategySettings == nil || settings.PlatformTransportSettings == nil {
@@ -271,6 +275,11 @@ func TestNewEdgeClientPoolFailsClosed(t *testing.T) {
 	if _, err := NewEdgeClientPool(t.Context(), &EdgeClientPoolArgs{Source: newEdgePoolTestSource(1), Platform: newEdgePoolTestPlatform(), Settings: zero}); !errors.Is(err, ErrEdgeClientPool) {
 		t.Errorf("no clients: %v", err)
 	}
+	unreported := newEdgePoolTestSettings(1)
+	unreported.CloseReportTimeout = 0
+	if _, err := NewEdgeClientPool(t.Context(), &EdgeClientPoolArgs{Source: newEdgePoolTestSource(1), Platform: newEdgePoolTestPlatform(), Settings: unreported}); !errors.Is(err, ErrEdgeClientPool) {
+		t.Errorf("no bound for the close reports: %v", err)
+	}
 	// the source fails the second index: the first client is closed, and no pool is left
 	failing := newEdgePoolTestSource(2)
 	failing.errs[1] = errors.New("synthetic source failure")
@@ -341,5 +350,62 @@ func TestEdgeClientPoolAsksTheSourceAgainWhenAuthorizationCloses(t *testing.T) {
 	}
 	if opened[0].Auth.InstanceId == opened[1].Auth.InstanceId {
 		t.Errorf("two clients share an instance id")
+	}
+}
+
+// A pool's platform whose clients report to api as they end, by the strategy the pool gave them and under no context of
+// their own, as connect's contract manager reports the contracts of a closed client.
+type edgePoolReportTestPlatform struct {
+	*edgePoolTestPlatform
+	reports chan error
+}
+
+func (self *edgePoolReportTestPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
+	client, err := self.edgePoolTestPlatform.OpenClient(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	closeClient := client.CloseAndWait
+	client.CloseAndWait = func(closeCtx context.Context) error {
+		err := closeClient(closeCtx)
+		_, reportErr := connect.HttpPostWithStrategyRaw(context.Background(), args.ClientStrategy, "http://api.example"+closeReportTestPath, []byte("{}"), args.Auth.ByJwt)
+		self.reports <- reportErr
+		return err
+	}
+	return client, nil
+}
+
+// An edge's clients reach api as the pool ends, whether by Close or by the end of the context it was given first: the
+// reports of the contracts they close bill the bytes they relayed.
+func TestEdgeClientPoolCloseLetsTheClientsReport(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte("{}"))
+	}))
+	defer server.Close()
+	for _, ends := range []bool{false, true} {
+		settings := newEdgePoolTestSettings(2)
+		settings.ClientStrategySettings.ConnectSettings.DialContextSettings = &connect.DialContextSettings{
+			DialContext: func(ctx context.Context, network string, addr string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, "tcp", server.Listener.Addr().String())
+			},
+		}
+		platform := &edgePoolReportTestPlatform{edgePoolTestPlatform: newEdgePoolTestPlatform(), reports: make(chan error, settings.ClientCount)}
+		ctx, cancel := context.WithCancel(t.Context())
+		pool, err := NewEdgeClientPool(ctx, &EdgeClientPoolArgs{Source: newEdgePoolTestSource(settings.ClientCount), Platform: platform, Settings: settings})
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if ends {
+			cancel()
+		}
+		pool.Close()
+		cancel()
+		for range settings.ClientCount {
+			if err := <-platform.reports; err != nil {
+				t.Errorf("a closing client's report, the pool's context ended first %t: %v", ends, err)
+			}
+		}
 	}
 }

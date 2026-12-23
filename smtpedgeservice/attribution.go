@@ -128,6 +128,7 @@ type SmtpAttribution struct {
 	store    SmtpEdgeStore
 	lookups  SmtpReportLookups
 	settings *SmtpEdgeSettings
+	clock    sidecar.Clock
 	verifier *SmtpDkimVerifier
 	// The X-UR-Ref keys a medium join verifies under: the edge's, which the block mounts from vault. None
 	// leaves every report that carries an X-UR-Ref dropped, the closed direction.
@@ -144,6 +145,9 @@ func NewSmtpAttribution(store SmtpEdgeStore, lookups SmtpReportLookups, settings
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
+	if clock == nil {
+		clock = sidecar.RealClock{}
+	}
 	keys := []*SmtpXUrRefKey{}
 	for _, key := range settings.XUrRefKeys {
 		if key == nil {
@@ -156,6 +160,7 @@ func NewSmtpAttribution(store SmtpEdgeStore, lookups SmtpReportLookups, settings
 		store:      store,
 		lookups:    lookups,
 		settings:   settings,
+		clock:      clock,
 		verifier:   NewSmtpDkimVerifier(settings, nil, lookups, clock),
 		xUrRefKeys: keys,
 	}, nil
@@ -401,6 +406,11 @@ func (self *SmtpAttribution) Join(ctx context.Context, report *SmtpArfReport) (*
 // Received hop's address within the window of its time; an X-UR-Ref the message carries must name that same send. Every other report joins nothing, with no medium and no low: those rest on a verified loop's word, and
 // here anyone with an account may be the reporter. The result is never nil. An error is a store or key read that did
 // not answer, after which a retry may join.
+//
+// The edge writes its send log in batches, so a person who reports a message as it comes in is ahead of its record. A
+// report a network signed, whose send is not there and which was received within the window of now, is looked up again
+// each ReportJoinRetryInterval until a batch has passed, and only then joins nothing: its device is told the report went
+// and sends no other.
 func (self *SmtpAttribution) JoinSigned(ctx context.Context, headerBlock []byte) (*SmtpJoinResult, error) {
 	testHookBarrier("smtpedge.join_signed.before", "")
 	defer testHookBarrier("smtpedge.join_signed.after", "")
@@ -434,44 +444,64 @@ func (self *SmtpAttribution) JoinSigned(ctx context.Context, headerBlock []byte)
 		return nil, err
 	}
 	temporary := false
-	signed := false
+	signed := []*SmtpDkimResult{}
 	for _, signature := range signatures {
 		if signature.Result == SmtpDkimResultTempError {
 			temporary = true
 		}
-		if signature.Result != SmtpDkimResultPass || signature.NetworkId == (sidecar.Id{}) {
-			continue
+		if signature.Result == SmtpDkimResultPass && signature.NetworkId != (sidecar.Id{}) {
+			signed = append(signed, signature)
 		}
-		signed = true
-		sends, err := self.sendsAt(ctx, &SmtpJoinKey{SendId: sendId, NetworkId: signature.NetworkId, MessageIdHash: messageIdHash, SendingAddress: received}, headers.ReceivedTime)
-		if errors.Is(err, errSmtpJoinTooWide) {
-			continue
+	}
+	look := func() (*SmtpJoinResult, error) {
+		for _, signature := range signed {
+			sends, err := self.sendsAt(ctx, &SmtpJoinKey{SendId: sendId, NetworkId: signature.NetworkId, MessageIdHash: messageIdHash, SendingAddress: received}, headers.ReceivedTime)
+			if errors.Is(err, errSmtpJoinTooWide) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if len(sends) == 0 {
+				continue
+			}
+			return &SmtpJoinResult{
+				Confidence:    SmtpConfidenceHigh,
+				NetworkId:     signature.NetworkId,
+				Label:         smtpReportLabel(self.settings, headers.FromDomain),
+				Domain:        headers.FromDomain,
+				DkimDomain:    signature.Domain,
+				DkimSelector:  signature.Selector,
+				DkimResult:    signature.Result,
+				MessageIdHash: messageIdHash,
+				XUrRef:        headers.XUrRef,
+				FeedbackId:    headers.FeedbackId,
+				Send:          sends[0],
+			}, nil
 		}
-		if err != nil {
-			return nil, err
-		}
-		if len(sends) == 0 {
-			continue
-		}
-		return &SmtpJoinResult{
-			Confidence:    SmtpConfidenceHigh,
-			NetworkId:     signature.NetworkId,
-			Label:         smtpReportLabel(self.settings, headers.FromDomain),
-			Domain:        headers.FromDomain,
-			DkimDomain:    signature.Domain,
-			DkimSelector:  signature.Selector,
-			DkimResult:    signature.Result,
-			MessageIdHash: messageIdHash,
-			XUrRef:        headers.XUrRef,
-			FeedbackId:    headers.FeedbackId,
-			Send:          sends[0],
-		}, nil
+		return nil, nil
+	}
+	joined, err := look()
+	if joined != nil || err != nil {
+		return joined, err
 	}
 	if temporary {
 		return nil, errors.New("smtp join: a DKIM key read did not answer")
 	}
-	if !signed {
+	if len(signed) == 0 {
 		return drop(SmtpJoinDropUnsigned)
+	}
+	if self.clock.Now().Sub(headers.ReceivedTime).Abs() <= self.settings.ReportJoinWindow {
+		for waited := time.Duration(0); waited <= self.settings.SendBatchInterval; waited += self.settings.ReportJoinRetryInterval {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-self.clock.After(self.settings.ReportJoinRetryInterval):
+			}
+			if joined, err := look(); joined != nil || err != nil {
+				return joined, err
+			}
+		}
 	}
 	return drop(SmtpJoinDropUnjoined)
 }

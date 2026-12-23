@@ -239,7 +239,7 @@ func programExportCreated(ctx context.Context, store *ProgramStore, vaultId Id, 
 		}
 		entries := map[Id]*RecordReadEntry{}
 		for _, entry := range log.ordered {
-			if entry.Kind() == RecordKindProgram && entry.State == RecordEntryLive {
+			if entry.Kind() == RecordKindProgram && (entry.State == RecordEntryLive || entry.State == RecordEntryRedacted) {
 				entries[entry.EntryId] = entry
 			}
 		}

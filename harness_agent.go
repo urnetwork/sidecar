@@ -335,6 +335,10 @@ type harnessAgent struct {
 	step   *harnessStepReceipt
 	// The plan's step this agent was launched for, nil for any other agent.
 	place *harnessStepPlace
+	// How often the agent was told to stop, and what ends the moves of its
+	// plan's steps that are under way (harness_host_move.go).
+	stopCount int
+	moves     map[*harnessStepPlace]context.CancelFunc
 	// What a later child has written in its parent's folder, for its undo.
 	changes harnessChildChanges
 	depth   int
@@ -1121,6 +1125,8 @@ type harnessQueued struct {
 	// never ran.
 	decided *harnessCallResult
 	wake    bool
+	// the person's own words, their answer to a question, which start the run's clock again once its time is up
+	person bool
 	// a wake that opens a prompt of its own once no work remains, rather than joining the turn that runs
 	followUp bool
 	// When a steer or follow-up came for a running agent, zero for any other item. The run may have read its queues for
@@ -1476,6 +1482,10 @@ func (self *harnessAgent) Abort() {
 	for _, child := range self.remoteChildren {
 		child.Cancel()
 	}
+	self.stopCount++
+	for _, cancel := range self.moves {
+		cancel()
+	}
 	if self.cancelRun != nil {
 		self.cancelRun()
 	}
@@ -1728,6 +1738,7 @@ type harnessInput struct {
 	calendar  *calendarParkedDelivery
 	requested time.Time
 	wake      bool
+	person    bool
 	job       string
 	step      *harnessStepReceipt
 	decisions []HarnessQuestionDecision

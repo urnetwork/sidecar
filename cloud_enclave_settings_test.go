@@ -88,7 +88,7 @@ func TestCloudEnclaveSettingsAreKeptInTheMembersVault(t *testing.T) {
 	if _, err := sshEnclaveFromSettings(file, target, DefaultEnclaveFormatSettings()); err != nil {
 		t.Fatalf("a device cannot open the enclave as its harness: %v", err)
 	}
-	cards, err := world.files.summaries(t.Context(), "build1", "en", nil, nil)
+	cards, err := world.files.summaries(t.Context(), "build1", "en", nil, nil, nil)
 	if err != nil || len(cards) != 1 || cards[0].Label != file.Label || cards[0].Badge != "Google Cloud" {
 		t.Fatalf("the enclave's card: %+v, %v", cards, err)
 	}

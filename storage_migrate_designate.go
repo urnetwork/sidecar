@@ -150,7 +150,7 @@ func storageMoveIslandMergeProposal(thisId Id, inUse StorageStoreRef, initialize
 // Records this device's island's merge into the store destination names, which its join, or an export's return, is
 // completing (the file header's join row). Nil where nothing is due: no engine (no storage on this Sidecar), no island
 // of this device's in use or its log not verified, the island's own store, or an island with no repos but a vault that
-// holds nothing.
+// holds nothing and the listeners' list.
 func (self *Sidecar) proposeIslandMerge(ctx context.Context, destination StorageStoreRef) error {
 	identity := self.currentIdentity()
 	engine := self.StorageMigrations()
@@ -175,6 +175,9 @@ func (self *Sidecar) proposeIslandMerge(ctx context.Context, destination Storage
 	}
 	// counted while this device still reads its island: once joined it no longer does
 	proposal.Repos, proposal.Count, proposal.LeaveEmptyVaults = repos, self.EvsClient() != nil, true
+	if record, err := self.storageStateRecord(); err == nil && record.StoreRestored != nil && bytes.Equal(record.StoreRestored.GenesisSha256, destination.GenesisSha256) {
+		proposal.DestinationExportMillis = record.StoreRestored.ExportTimeMs
+	}
 	_, err = storageMoveProposeOnce(ctx, engine, proposal, false)
 	return err
 }

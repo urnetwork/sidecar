@@ -874,6 +874,50 @@ func TestStorageMigrateClashClaimsAnswerThroughCheckpoint(t *testing.T) {
 	}
 }
 
+// A repo created in the source that never got its first key, as an app's when its device joins the destination right
+// then, holds nothing to move: the others move without it, and a merge of it alone is done.
+func TestStorageMigrateLeavesAnUnkeyedRepoOut(t *testing.T) {
+	for _, alone := range []bool{false, true} {
+		test := newStorageClashTest(t)
+		unkeyed := []*SidecarMigrationRepo{
+			test.sourceRepo("letters", protocol.RepoKind_REPO_KIND_GENERAL, "letters", 0),
+			test.sourceRepo("drafts", protocol.RepoKind_REPO_KIND_GENERAL, "drafts", 0),
+		}
+		var notes *SidecarMigrationRepo
+		if !alone {
+			notes = test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+			test.heldRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes")
+		}
+		test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if slices.ContainsFunc(unkeyed, func(repo *SidecarMigrationRepo) bool {
+				return strings.Contains(request.URL.Path, evsUrlId(repo.RepoId))
+			}) {
+				evsTestRefuse(writer, &evsTestRefusal{
+					status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
+				})
+				return
+			}
+			test.source.ServeHTTP(writer, request)
+		}), newEvsTestStore(t)).client
+		engine := test.engine()
+		test.propose(engine)
+		if alone {
+			if done, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed); err != nil || done.State != SidecarMigrationDone || len(done.Repos) != 0 {
+				t.Fatalf("a merge of unkeyed repos alone: %v, %v", done, err)
+			}
+			continue
+		}
+		migration := test.startClashed(engine)
+		if len(migration.Repos) != 1 || migration.Repos[0].RepoId != notes.RepoId {
+			t.Fatalf("the merge names %d repos beside the one that holds something", len(migration.Repos)-1)
+		}
+		done, err := engine.ResolveClash(t.Context(), *storageClashTestClashOf(t, migration, notes).ClashId, string(SidecarMigrationSkip), SidecarActConfirmed)
+		if err != nil || done.State != SidecarMigrationDone {
+			t.Fatalf("the merge beside unkeyed repos: %v, %v", done, err)
+		}
+	}
+}
+
 func TestStorageMigrateClashDestinationSelectionKeepsTrustedRefs(t *testing.T) {
 	test := newStorageClashTest(t)
 	engine := test.engine()
@@ -1020,8 +1064,9 @@ func TestStorageMigrateClashCrossLogRequiresVerifiedRelease(t *testing.T) {
 }
 
 // Two logs name a member's mailbox, its addresses and its vault each their own: each pair meets as one clash, whose
-// kinds are read from the logs' own rows. The mail and the addresses may merge, the vault stays, and nothing of the
-// source goes before the destination's log and repo answer with what the merge wrote.
+// kinds are read from the logs' own rows. The mail and the addresses may merge, the vault where the migration's stores
+// bind its merge and only there, and nothing of the source goes before the destination's log and repo answer with what
+// the merge wrote.
 func TestStorageMigrateClashMergesBetweenTwoLogs(t *testing.T) {
 	test := newStorageClashTest(t)
 	mailbox := test.sourceRepo("mailbox", protocol.RepoKind_REPO_KIND_MAILBOX, "", 10)
@@ -1141,10 +1186,38 @@ func TestStorageMigrateClashMergesBetweenTwoLogs(t *testing.T) {
 	if err := step(SidecarMigrationStepFreed); err != nil || test.source.states[evsUrlId(mailbox.RepoId)] != protocol.EvsRepoState_EVS_REPO_MOVED {
 		t.Fatalf("the source's release: %v", err)
 	}
-	// a choice no kind across two logs has: nothing is cut
+	// a vault's merge these stores bind none of, one registered for a single log aside: nothing is cut
 	migration.clashOfRepo(vault.RepoId).Choice = merge
 	if _, err := run.repoStep(t.Context(), vault, run.routeOf(vault)); !errors.Is(err, ErrStorageMigrationIncomplete) || len(test.source.callsOf(vault.RepoId)) != 0 {
 		t.Fatalf("a vault's merge into another log: %v", err)
+	}
+	rowOf(test.destinationClient, test.held[2].RepoId).OwnerMemberId = member.Bytes()
+	vaultInto := []Id{}
+	run.mergeAccess.MergeVault = func(ctx context.Context, args *StorageMergeArgs) (*StorageMergeResult, error) {
+		vaultInto = append(vaultInto, args.Destination.RepoId())
+		return &StorageMergeResult{Written: 1}, nil
+	}
+	moved := &SidecarMigrationRepo{RepoId: vault.RepoId}
+	bound := &storageMigrationRun{engine: run.engine, migration: &SidecarMigration{MigrationId: test.migrationId, Source: migration.Source,
+		Destination: migration.Destination, Repos: []*SidecarMigrationRepo{moved}},
+		source: run.source, destination: run.destination, mergeAccess: run.mergeAccess}
+	if err := bound.detect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	clash := storageClashTestClashOf(t, bound.migration, moved)
+	if !slices.Equal(clash.Choices, []SidecarMigrationResolution{merge, skip}) {
+		t.Fatalf("a bound vault merge offers %v", clash.Choices)
+	}
+	clash.Choice = merge
+	for _, want := range []SidecarMigrationStep{SidecarMigrationStepCut, SidecarMigrationStepMerged, SidecarMigrationStepFreed} {
+		next, err := bound.repoStep(t.Context(), moved, bound.routeOf(moved))
+		if err != nil || next != want {
+			t.Fatalf("the vault went to %s, not %s: %v", next, want, err)
+		}
+		moved.Step = next
+	}
+	if !slices.Equal(vaultInto, []Id{test.held[2].RepoId}) || test.source.states[evsUrlId(vault.RepoId)] != protocol.EvsRepoState_EVS_REPO_MOVED {
+		t.Fatalf("the vault merged into %v, its source %s", vaultInto, test.source.states[evsUrlId(vault.RepoId)])
 	}
 }
 
@@ -1246,6 +1319,28 @@ func TestStorageMigrateClashByNameBetweenTwoLogs(t *testing.T) {
 	// keep both's own step names its repo through the same seam
 	if err := run.rename(t.Context(), run.migration.repo(notes.RepoId)); err != nil || len(signed) != 2 || !maps.Equal(signed[1], map[Id]string{notes.RepoId: "notes (Pixel)"}) {
 		t.Fatalf("the kept repo's rename: %v, %v", signed, err)
+	}
+
+	// into a store an export brought back, that store's repo is the one named for the export and the other keeps its name
+	restored := runOf(rename)
+	restored.migration.DestinationExportMillis = time.Date(2026, time.November, 20, 15, 4, 5, 0, time.UTC).UnixMilli()
+	if err := errors.Join(restored.readSourceNames(t.Context()), restored.detect(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	if clash := storageClashTestClashOf(t, restored.migration, notes); clash.KeepBothName != "notes (export 20 Nov)" || !clash.KeepBothHeld {
+		t.Fatalf("beside an export's copy: %+v", clash)
+	}
+	restored.migration.clashOfRepo(notes.RepoId).Choice = keepBoth
+	restored.migration.clashOfRepo(code.RepoId).Choice = skip
+	signed = nil
+	if err := errors.Join(restored.carryNames(t.Context()), restored.rename(t.Context(), restored.migration.repo(notes.RepoId))); err != nil {
+		t.Fatal(err)
+	}
+	both := map[Id]string{notes.RepoId: "notes", held.RepoId: "notes (export 20 Nov)"}
+	carried := map[Id]string{photos.RepoId: "photos", ledger.RepoId: "ledger"}
+	maps.Copy(carried, both)
+	if len(signed) != 2 || !maps.Equal(signed[0], carried) || !maps.Equal(signed[1], both) {
+		t.Fatalf("the names signed beside an export's copy: %v", signed)
 	}
 
 	// a device that may not sign the destination's settings is offered no keep both, and moves its repos unnamed

@@ -200,6 +200,8 @@ type MailVault struct {
 	// zero before the first.
 	addressEntryIds  map[string][]Id
 	addressIndexTime time.Time
+	// Block Wizard's decisions as the last whole read left them; nil before the first and without consent.
+	heldBlocks *mailBlockHeld
 }
 
 // The vault of args.Repo's mailbox.

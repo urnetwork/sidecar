@@ -75,6 +75,9 @@ func (self *MailClient) ReceiverCoverage(ctx context.Context) (MailCoverage, err
 			config = nil
 		}
 	}
+	if 0 < len(self.enclaveReceivers(config, binding.IndexerServices)) {
+		return MailCoverageIndexer, nil
+	}
 	return mailCoverageOf(state, config, self.sidecarId, binding.IndexerServices, self.clock.Now()), nil
 }
 

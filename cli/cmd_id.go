@@ -142,6 +142,19 @@ func urIdRequireGroupRepoClient(client urMailClient) (urIdGroupRepoClient, error
 	return groups, nil
 }
 
+var _ urMailClient = (*sidecar.MailClientFiledBy)(nil)
+var _ urIdGroupClient = (*sidecar.MailClientFiledBy)(nil)
+var _ urIdGroupRepoClient = (*sidecar.MailClientFiledBy)(nil)
+
+// The daemon's mail client for one confirmed command, its group writes filed by statements: a daemon's evs client files
+// nothing by itself.
+func urMailClientFiledBy(client urMailClient, statements sidecar.EvsFileStatementFunction) urMailClient {
+	if mail, ok := client.(*sidecar.MailClient); ok && statements != nil {
+		return mail.FiledBy(statements)
+	}
+	return client
+}
+
 // One group as id.groups lists it.
 type urIdGroup struct {
 	Address string      `json:"address"`
@@ -222,6 +235,14 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		client, err := mail.mailClient(params.Network)
 		return client, params, err
 	}
+	// the client for a confirmed group command, whose person's yes files what its writes sign
+	confirmed := func(client urMailClient, network string) (urMailClient, error) {
+		statements, err := urMailStatements(target, network)
+		if err != nil {
+			return nil, err
+		}
+		return urMailClientFiledBy(client, statements), nil
+	}
 	return []*sidecar.DaemonMethod{
 		{
 			Name: urMethodIdCreate,
@@ -243,6 +264,9 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				client, params, err := client(call)
 				if err != nil {
+					return nil, err
+				}
+				if client, err = confirmed(client, params.Network); err != nil {
 					return nil, err
 				}
 				displayName := params.DisplayName
@@ -272,6 +296,9 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if client, err = confirmed(client, params.Network); err != nil {
+					return nil, err
+				}
 				if params.MemberId == nil {
 					return nil, errors.New("no member id")
 				}
@@ -295,6 +322,9 @@ func urIdMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				client, params, err := groupWriteClient(call)
 				if err != nil {
+					return nil, err
+				}
+				if client, err = confirmed(client, params.Network); err != nil {
 					return nil, err
 				}
 				if params.MemberId == nil {
