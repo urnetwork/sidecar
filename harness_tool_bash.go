@@ -175,7 +175,8 @@ func (self *harnessBashTool) Execute(ctx context.Context, callId string, args []
 			HumanInput() *HumanInput
 		})
 		if !ok {
-			return nil, ErrHumanInputEnclave
+			// an enclave has no dialog of its own, and a call's dialog goes to no other device (QD-2000)
+			return nil, ErrHumanInputUnavailable
 		}
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()

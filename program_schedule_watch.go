@@ -74,6 +74,8 @@ func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programS
 		case <-ctx.Done():
 		}
 	}
+	// a template's first run comes before any occurrence of its trigger (§41.7)
+	self.installFirst(ctx, id, send)
 	err := self.watchSchedule(ctx, id, watch.changes, func(result ProgramScheduleResult, err error) bool {
 		ended := result.Outcome == ProgramScheduleStopped || result.Outcome == ProgramSchedulePausedTimeout
 		if ctx.Err() != nil || err != nil && !ended {

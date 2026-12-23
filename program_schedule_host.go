@@ -169,6 +169,10 @@ func (self *programScheduleComponent) watch(generation *programScheduleGeneratio
 	if !current() {
 		return
 	}
+	// A template approved while this daemon was down is filed now.
+	if standing, err := self.local.ProgramStanding(); err == nil {
+		standing.filings.follow()
+	}
 	run := func(ctx context.Context, start *ProgramScheduledStart) error {
 		if !current() {
 			return ErrProgramScheduleRefused

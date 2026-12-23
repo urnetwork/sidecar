@@ -178,6 +178,9 @@ func (self *EnclaveClient) provisionHost(device *Sidecar) error {
 	if err != nil {
 		return err
 	}
+	if source, err = programImportRoomsAround(device, source); err != nil {
+		return err
+	}
 	remove, err := device.InstallEnclaveProvisioner(source, controls)
 	if err != nil {
 		return err
