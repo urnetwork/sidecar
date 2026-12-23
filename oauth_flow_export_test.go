@@ -69,6 +69,23 @@ func (self *ConnectWorldForTest) Advance(timeout time.Duration) {
 	self.world.clock.Advance(timeout)
 }
 
+// How many waits have been set on the world's clock.
+func (self *ConnectWorldForTest) WaitCount() int {
+	return self.world.clock.waitCount.Value()
+}
+
+// Blocks until a wait past the clock's first count is set for timeout from now.
+func (self *ConnectWorldForTest) AwaitWait(count int, timeout time.Duration) {
+	at := self.world.clock.Now().Add(timeout)
+	for {
+		set, notify := self.world.clock.waitAt(count, at)
+		if set {
+			return
+		}
+		<-notify
+	}
+}
+
 // The egress every device's calls take.
 func (self *ConnectWorldForTest) SetEgress(egress *ServiceEgress) {
 	self.stateLock.Lock()

@@ -18,10 +18,10 @@
 // one moves or renames is ErrThreadJjFormat, which the scan shows as a repository it can't check.
 //
 // The files are whoever made the repository's, so they are read as hostile: each is a regular file read up to
-// JjFileByteCount, inside an os.Root, so no link leaves the folder it is in. The two names that may lead elsewhere are
-// held to a rule each: another workspace is read only where it and the repository name each other, and a git directory
-// only inside the main workspace. A repository over a git directory kept elsewhere (jj git init --git-repo), or one
-// whose workspace also holds a git repository of its own, is ErrThreadJjFormat.
+// JjFileByteCount, inside an os.Root, so no link leaves the folder it is in, and what its lists may name is counted. The
+// two names that may lead elsewhere are held to a rule each: another workspace is read only where it and the repository
+// name each other, and a git directory only inside the main workspace. A repository over a git directory kept elsewhere
+// (jj git init --git-repo), or one whose workspace also holds a git repository of its own, is ErrThreadJjFormat.
 
 package sidecar
 
@@ -29,6 +29,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -81,15 +82,24 @@ type threadJjWorkspace struct {
 	commit *EvsGitOid
 }
 
-// The operation log's newest view, or the union of several where commands ran at once.
+// The operation log's newest view, or the union of several where commands ran at once. One of several may name a commit
+// another did, so its lists may repeat one.
 type threadJjView struct {
 	heads         []EvsGitOid
 	workingCopies map[string]EvsGitOid
-	// Each local bookmark's commits, more than one where it is conflicted.
+	// Each local bookmark's commits, different ones where it is conflicted.
 	bookmarks map[string][]EvsGitOid
 	// The bookmarks and tags of every remote.
 	remotes []GitRef
 	tags    []EvsGitOid
+	// The bytes the remotes' bookmarks may still take, each counted as git's packed-refs would write it. A view names a
+	// remote or a bookmark once for many refs, so the file's own bound is not theirs.
+	refByteCount int64
+}
+
+// A view of nothing, whose remotes' bookmarks may take refByteCount.
+func newThreadJjView(refByteCount int64) *threadJjView {
+	return &threadJjView{workingCopies: map[string]EvsGitOid{}, bookmarks: map[string][]EvsGitOid{}, refByteCount: refByteCount}
 }
 
 // Whether the main workspace's `.git` holds the commits, so git's own commands work there.
@@ -182,7 +192,7 @@ func openThreadJj(workspacePath string, settings *ThreadScanSettings) (*threadJj
 
 // The folder of the main workspace: the one asked for, or the one its `.jj/repo` file names.
 func threadJjMainPath(workspacePath string, settings *ThreadScanSettings) (string, error) {
-	workspace, err := os.OpenRoot(workspacePath)
+	workspace, err := threadOpenFolder(workspacePath)
 	if err != nil {
 		return "", err
 	}
@@ -280,27 +290,35 @@ func (self *threadJjReader) readView() (*threadJjView, error) {
 	if err := self.checkType("op_heads", threadJjOperationHeadType); err != nil {
 		return nil, err
 	}
-	directory, err := self.root.Open(threadJjName + "/repo/op_heads/heads")
+	const headsName = threadJjName + "/repo/op_heads/heads"
+	if info, err := self.root.Lstat(headsName); err != nil || !info.IsDir() {
+		return nil, errors.Join(fmt.Errorf("%w: no operations", ErrThreadJjFormat), err)
+	}
+	directory, err := self.root.Open(headsName)
 	if err != nil {
 		return nil, err
 	}
 	defer directory.Close()
-	names, err := directory.Readdirnames(-1)
-	if err != nil {
+	// each operation, the store's lock file, and one more to tell that there are more
+	names, err := directory.Readdirnames(self.settings.JjHeadCount + 2)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
+	names = slices.DeleteFunc(names, func(name string) bool {
+		// jj's own reader passes over what is no id too
+		return name == "lock"
+	})
+	if self.settings.JjHeadCount < len(names) {
+		return nil, fmt.Errorf("%w: more than %d operations at once", ErrThreadJjFormat, self.settings.JjHeadCount)
+	}
 	slices.Sort(names)
-	view := &threadJjView{workingCopies: map[string]EvsGitOid{}, bookmarks: map[string][]EvsGitOid{}}
+	view := newThreadJjView(self.settings.Git.PackedRefsByteCount)
 	operationCount := 0
 	for _, name := range names {
 		if _, ok := threadJjOperationId(name); !ok {
-			// the store's lock file, as jj's own reader passes over what is no id
 			continue
 		}
 		operationCount += 1
-		if self.settings.JjOperationHeadCount < operationCount {
-			return nil, fmt.Errorf("%w: more than %d operations at once", ErrThreadJjFormat, self.settings.JjOperationHeadCount)
-		}
 		content, err := self.read("op_store/operations/"+name, self.settings.JjFileByteCount)
 		if err != nil {
 			return nil, err
@@ -361,6 +379,9 @@ func (self *threadJjReader) readWorkspaces(mainPath string, view *threadJjView) 
 		}
 		return workspace
 	}
+	if self.settings.WorktreeCount < len(paths) {
+		return nil, fmt.Errorf("%w: more than %d workspaces", ErrThreadJjFormat, self.settings.WorktreeCount)
+	}
 	workspaces := []*threadJjWorkspace{workspace(name, mainPath)}
 	repoPath := filepath.Join(mainPath, threadJjName, "repo")
 	repoInfo, err := os.Lstat(repoPath)
@@ -371,9 +392,6 @@ func (self *threadJjReader) readWorkspaces(mainPath string, view *threadJjView) 
 		path := threadJjPath(repoPath, []byte(paths[name]))
 		if path == mainPath {
 			continue
-		}
-		if self.settings.WorktreeCount <= len(workspaces) {
-			return nil, fmt.Errorf("%w: more than %d workspaces", ErrThreadJjFormat, self.settings.WorktreeCount)
 		}
 		main, err := threadJjMainPath(path, self.settings)
 		if err != nil {
@@ -473,7 +491,7 @@ func (self *threadJjView) add(content []byte) error {
 			// a visible head
 			headCount += 1
 			oid, named, err := threadJjCommit(value)
-			if err == nil && named && !slices.Contains(self.heads, oid) {
+			if err == nil && named {
 				self.heads = append(self.heads, oid)
 			}
 			return err
@@ -552,13 +570,11 @@ func (self *threadJjView) addBookmark(content []byte) error {
 	if err != nil {
 		return err
 	}
-	for _, oid := range targets {
-		if !slices.Contains(self.bookmarks[name], oid) {
-			self.bookmarks[name] = append(self.bookmarks[name], oid)
-		}
-	}
+	self.bookmarks[name] = append(self.bookmarks[name], targets...)
 	for _, remote := range remotes {
-		self.addRemoteBookmark(remote.remote, name, remote.targets)
+		if err := self.addRemoteBookmark(remote.remote, name, remote.targets); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -606,8 +622,8 @@ func (self *threadJjView) addRemote(content []byte) error {
 	for _, ref := range refs {
 		if ref.tag {
 			self.tags = append(self.tags, ref.targets...)
-		} else {
-			self.addRemoteBookmark(remote, ref.name, ref.targets)
+		} else if err := self.addRemoteBookmark(remote, ref.name, ref.targets); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -615,14 +631,24 @@ func (self *threadJjView) addRemote(content []byte) error {
 
 // Keeps a remote's bookmark as git's ref for it. A name no git ref could have is passed over, so what it holds is
 // listed rather than missed.
-func (self *threadJjView) addRemoteBookmark(remote string, name string, targets []EvsGitOid) {
-	refName := "refs/remotes/" + remote + "/" + name
-	if remote == threadJjGitRemote || GitCheckRefName(refName) != nil {
-		return
+func (self *threadJjView) addRemoteBookmark(remote string, name string, targets []EvsGitOid) error {
+	if remote == threadJjGitRemote || len(targets) == 0 {
+		return nil
+	}
+	const prefix = "refs/remotes/"
+	// a packed-refs line: the id, a space, the name and a newline
+	self.refByteCount -= int64(len(targets)) * int64(2*len(EvsGitOid{})+len(" "+prefix+"/"+"\n")+len(remote)+len(name))
+	if self.refByteCount < 0 {
+		return fmt.Errorf("%w: more remote bookmarks than git's packed-refs may hold", ErrThreadJjFormat)
+	}
+	refName := prefix + remote + "/" + name
+	if GitCheckRefName(refName) != nil {
+		return nil
 	}
 	for _, oid := range targets {
 		self.remotes = append(self.remotes, GitRef{Name: refName, Oid: oid})
 	}
+	return nil
 }
 
 // The commits a RefTarget points to: one, or each side of a conflict.

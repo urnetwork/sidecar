@@ -436,10 +436,13 @@ func (self *DeviceLimit) wait(ctx context.Context, waiter *deviceWaiter, until t
 	}
 }
 
-// Takes waiter out of line: its place where it was given one meanwhile, else nil.
+// Takes waiter out of line: its place where it was given one meanwhile, else nil. A rate's places that have come free by
+// now are given out first, whether or not the clock has said so yet, so no call is refused beside a free place.
 func (self *DeviceLimit) leave(waiter *deviceWaiter) *DevicePlace {
+	now := self.clock.Now()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.serveWithLock(now)
 	if waiter.place != nil {
 		return waiter.place
 	}

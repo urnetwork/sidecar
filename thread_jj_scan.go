@@ -47,7 +47,9 @@ func threadJjUnreadable(repository string, worktree string, settings *ThreadSett
 func (self *threadJjView) branches() []GitRef {
 	branches := []GitRef{}
 	for _, name := range slices.Sorted(maps.Keys(self.bookmarks)) {
-		if targets := self.bookmarks[name]; len(targets) == 1 && GitCheckRefName(GitBranchPrefix+name) == nil {
+		targets := self.bookmarks[name]
+		conflicted := slices.ContainsFunc(targets, func(oid EvsGitOid) bool { return oid != targets[0] })
+		if 0 < len(targets) && !conflicted && GitCheckRefName(GitBranchPrefix+name) == nil {
 			branches = append(branches, GitRef{Name: GitBranchPrefix + name, Oid: targets[0]})
 		}
 	}
