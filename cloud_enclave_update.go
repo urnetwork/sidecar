@@ -111,11 +111,9 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 	if err := mover.MoveReady(record.Resources); err != nil {
 		return nil, err
 	}
-	if err := self.args.Enclaves.checkMachine(record.Cloud, record.MachineType); err != nil {
-		return nil, err
-	}
 	bootstrap, nonce, err := self.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
-		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId, Incarnation: record.incarnation() + 1,
+		Cloud: record.Cloud, Cpu: cloudEnclaveCpu(record), Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId,
+		Incarnation: record.incarnation() + 1,
 	})
 	if err != nil {
 		return nil, cloudBootstrapRefusal(err)
