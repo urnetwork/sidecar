@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -96,7 +97,7 @@ func TestEnclaveInputWatchCountsWhatOutlivesTheMove(t *testing.T) {
 		})
 		follow.follower.args.Input = watch
 		follow.pass(t, name, EnclaveEgressAuto, false)
-		container, system, _ := newEnclaveContainerTest(t)
+		container, system, _ := newEnclaveContainerTest(t, DefaultEnclaveContainerSettings().StartPollInterval)
 		watch.watchContainer(container)
 		looks := 0
 		container.system = &testEnclaveIdleSystem{enclaveContainerTestSystem: system, idle: func() (bool, error) {
@@ -135,7 +136,7 @@ func TestEnclaveInputWatchCountsWhatOutlivesTheMove(t *testing.T) {
 // A read that fails closes the egress under a command that runs, which then counts as one that outlived a move to none.
 func TestEnclaveInputWatchCountsAFailedReadsNone(t *testing.T) {
 	follow := newTestEnclaveEgressFollow(t, NewId(), NewId(), false)
-	container, _, _ := newEnclaveContainerTest(t)
+	container, _, _ := newEnclaveContainerTest(t, DefaultEnclaveContainerSettings().StartPollInterval)
 	if err := container.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -182,6 +183,31 @@ func TestEnclaveContainerExecMarksItsWatch(t *testing.T) {
 	exec()
 	if report := watch.Report(); report != testOfflineInputTaken {
 		t.Errorf("%s after a command that the move to none overtook", report)
+	}
+}
+
+// So is a private one, which runs beside the container as a user of its own: a person's values are input as well. One
+// the container refuses begins nothing and is no mark.
+func TestEnclaveContainerExecPrivateMarksItsWatch(t *testing.T) {
+	watch := NewEnclaveInputWatch(func() (EnclaveEgressMode, error) { return EnclaveEgressNone, nil })
+	container, plain, _ := newEnclaveContainerTest(t, DefaultEnclaveContainerSettings().StartPollInterval)
+	container.system, container.input = &enclaveContainerPrivateTestSystem{enclaveContainerTestSystem: plain}, watch
+	if err := container.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer container.Stop(context.Background())
+	var output bytes.Buffer
+	if _, err := container.ExecPrivate(t.Context(), &EnclaveContainerPrivate{Stdout: &output, Stderr: &output}); !errors.Is(err, ErrEnclaveContainerRefused) {
+		t.Fatalf("a private command with no program: %v", err)
+	}
+	if report := watch.Report(); report != testOfflineInputNone {
+		t.Fatalf("%s after a refused command", report)
+	}
+	if _, err := container.ExecPrivate(t.Context(), &EnclaveContainerPrivate{Argv: []string{"/bin/fixture"}, Stdout: &output, Stderr: &output}); err != nil {
+		t.Fatal(err)
+	}
+	if report := watch.Report(); report != testOfflineInputTaken {
+		t.Errorf("%s after a private command at none", report)
 	}
 }
 
