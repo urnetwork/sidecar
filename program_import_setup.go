@@ -62,7 +62,9 @@ type ProgramImportInstall struct {
 	RuntimeHosts []string
 	Environment  map[string]string
 	Items        []ProgramImportItem
-	Trust        map[string]string
+	// What the review holds and the person left off or could not turn on, which no plugin's own installer may bring.
+	Off   []ProgramImportItem
+	Trust map[string]string
 }
 
 // A failed phase stays visible and is never reported ready.
@@ -215,7 +217,7 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	for _, entry := range fields.Env {
 		env[entry.Name] = entry.Value
 	}
-	network := &ProgramImportNetwork{resolver: enclave, check: enclave.AddressCheck(), allowed: slices.Clone(fields.SetupHosts), lookups: map[string]*importLookup{}}
+	network := &ProgramImportNetwork{resolver: enclave, check: enclave.AddressCheck(), allowed: slices.Clone(fields.SetupHosts), lookups: map[string]*importLookup{}, usageMaxCount: DefaultProgramImportSettings().UsageMaxCount}
 	if network.check == nil {
 		return ErrProgramImportTree
 	}
@@ -233,6 +235,7 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	}
 	for _, item := range review.Items {
 		if !item.Enabled {
+			install.Off = append(install.Off, item)
 			continue
 		}
 		if item.Kind == "setup" {
