@@ -292,7 +292,7 @@ The Hippius launch target is superseded by entry 28 item 4 (QD-1632, QD-1633, QD
 
 > UI-115 (2026-12-23): the owner's standing answer, quoted once as CO-185 in [DESIGN-COMPUTE.md](DESIGN-COMPUTE.md)'s owner statements: every question takes its recommended answer until the owner says otherwise. Said to the coordinator, who had been asking the open questions one at a time. It settles every question that was still open here as it was recommended (Q-UI-120, Q-UI-121, Q-UI-123, Q-UI-124, Q-UI-126, Q-UI-127, Q-UI-129). The owner didn't look at each of these, so they are marked "taken" below, not decided, and any of them can be changed.
 
-> UI-116 (2026-12-23, that evening): "PLease prompt open items one at a time." Said to the coordinator. Open items that are the owner's to settle, such as a change to an earlier answer, a push, money, accounts or another company, are put to the owner one at a time again. Small working choices still take the recommended answer and are reported; that division is the coordinator's reading, not the owner's words. What is marked "taken" stays taken, and can still be changed.
+> **That evening (2026-12-23), on UI-115:** "PLease prompt open items one at a time." Said to the coordinator. Open items that are the owner's to settle, such as a change to an earlier answer, a push, money, accounts or another company, are put to the owner one at a time again. Small working choices still take the recommended answer and are reported; that division is the coordinator's reading, not the owner's words. What is marked "taken" stays taken, and can still be changed.
 
 ## How to read
 
