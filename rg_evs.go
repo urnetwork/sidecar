@@ -412,6 +412,11 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 	if !ref.repo.Allow(string(ref.ref), full) {
 		return rgWalkRead{}, errRgWalkWithheld
 	}
+	// A head that moved also takes the index from the search, so the next file may be one it would have ruled out: start
+	// over before a body is fetched for an answer that is dropped.
+	if err := ref.checkFrame(); err != nil {
+		return rgWalkRead{}, &rgWalkSourceError{cause: err}
+	}
 	sink := &rgEvsGuardedBuffer{harnessLimitedBuffer: harnessLimitedBuffer{limit: limit}, ref: ref, path: full}
 	info, err := ref.repo.Reader.ReadHead(ctx, &EvsReadArgs{RefName: ref.ref, Path: full, NoWait: true, MaxByteCount: limit, Provenance: true}, sink)
 	read := rgWalkRead{byteCount: int64(sink.buffer.Len())}
