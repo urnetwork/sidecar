@@ -63,6 +63,14 @@ type EnclaveRoomImagePin struct {
 	// When the image's profile ends, ms since the epoch: an incarnation's admission ends with it. Zero with an empty
 	// payload root.
 	ExpiresMs int64 `json:"expires_ms,omitempty"`
+	// What the image has for imports (§43.7). Nil for an image no import may start from.
+	Imports *EnclaveRoomImportsPin `json:"imports,omitempty"`
+}
+
+// What a room image that hosts imports holds itself.
+type EnclaveRoomImportsPin struct {
+	// The names of its own skills, which no pack may take, in order. Never null: an image with none says so.
+	Skills []string `json:"skills"`
 }
 
 // The image a device makes a new room of at nowMs: the first the policy lists, in its authors' order, that says its
@@ -169,6 +177,17 @@ func (self *EnclaveCathedralPins) check(settings *AttestSettings) error {
 		if image.ExpiresMs < 0 || (image.PayloadRootSha256 == "") != (image.ExpiresMs == 0) || image.PayloadRootSha256 != "" &&
 			(!computePolicyHex(image.PayloadRootSha256, sha256.Size) || strings.Trim(image.PayloadRootSha256, "0") == "") {
 			return errors.New("cathedral has a room image whose payload_root_sha256 and expires_ms are not both there in their form")
+		}
+		if image.Imports != nil {
+			// a device offers no import of an image it can make no room of
+			if image.PayloadRootSha256 == "" || image.Imports.Skills == nil {
+				return errors.New("cathedral has a room image whose imports lack its payload root or its skills")
+			}
+			for j, name := range image.Imports.Skills {
+				if !word(name) || 0 < j && name <= image.Imports.Skills[j-1] {
+					return errors.New("cathedral has a room image whose skills are not names in order, each once")
+				}
+			}
 		}
 		if slices.ContainsFunc(self.RoomImages[:i], func(earlier *EnclaveRoomImagePin) bool { return earlier.Version == image.Version }) {
 			return errors.New("cathedral pins one room image version twice")

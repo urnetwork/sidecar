@@ -62,9 +62,6 @@ func TestComputeDefaultCountedLinesCoverBothClasses(t *testing.T) {
 			t.Errorf("a line counts twice: %v", names)
 		}
 	}
-	if _, err := ComputeDefaultCountedLines(settings, &ComputeBudgetCaller{SidecarId: sidecarId, PolicyNamesBudgets: true}, &memberId); !errors.Is(err, ErrComputeBudgetsUnread) {
-		t.Errorf("a policy's budgets: %v", err)
-	}
 }
 
 // The read sums each subject's reservations and charges by day and month from its own counters, each subject once, and

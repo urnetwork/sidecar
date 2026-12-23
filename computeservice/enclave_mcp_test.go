@@ -875,11 +875,11 @@ func TestMcpEnclaveFollowsAnIncarnationStartedBesideIt(t *testing.T) {
 	// and a replacement, of the enclave it leaves behind
 	agent := newTestMcpEnclaveScene(t)
 	predecessor := agent.agentEnclave()
+	successor := agent.successor()
 	if _, err := agent.orchestrator.Stop(t.Context(), predecessor); err != nil {
 		t.Fatal(err)
 	}
 	predecessor, _ = agent.restart(predecessor)
-	successor := agent.successor()
 	agent.requireLive(predecessor, successor)
 	if _, err := agent.broker.Replaced(t.Context(), successor.NetworkId, successor.EnclaveId); err != nil {
 		t.Fatal(err)
@@ -950,7 +950,7 @@ func TestMcpEnclaveSuccessorThatEndedIsReplaced(t *testing.T) {
 			t.Fatalf("%s: the row names %+v, %v", label, row, err)
 		}
 		// one that starts keeps its place
-		other, otherLaunch := scene.successorLaunch()
+		_, otherLaunch := scene.successorLaunch()
 		if _, err := scene.broker.Successor(t.Context(), scene.runningCaller(), otherLaunch, sidecar.NewId()); !errors.Is(err, ErrMcpEnclaveExists) {
 			t.Fatalf("%s: a second successor beside one that starts: %v", label, err)
 		}

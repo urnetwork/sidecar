@@ -139,6 +139,7 @@ func (self *ComputeEngine) teeRouteBroker(ctx context.Context, caller *ComputeCa
 	}
 	operations := newComputeTeeOperations(self, db, install)
 	operations.incarnationIds = incarnationIds
+	operations.policyBudgets = computePolicyBudgets(caller, self.clock.Now())
 	admission := &computeTeeAdmission{engine: self, caller: caller, installation: install, policy: policy, route: route}
 	broker, err := self.teeBroker(admission, adapter, operations)
 	if err != nil || !broker.account.account().valid() {
