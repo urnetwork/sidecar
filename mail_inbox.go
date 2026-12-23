@@ -110,18 +110,6 @@ func ParseMailFolder(word string, label string) (MailFolder, error) {
 	return folder, nil
 }
 
-// A message as a list names it.
-type MailMessageRef struct {
-	// Its IndexEntry's month, a group message's own for a group message.
-	Month MailYearMonth
-	Id    Id
-}
-
-// <yyyymm>/<message id>, the id mail_list and the apps name a message by.
-func (self MailMessageRef) String() string {
-	return self.Month.String() + "/" + self.Id.String()
-}
-
 // The message an id names, <yyyymm>/<message id>; ErrMailClientInvalid for anything else.
 func ParseMailMessageRef(text string) (MailMessageRef, error) {
 	monthText, idText, ok := strings.Cut(text, "/")
