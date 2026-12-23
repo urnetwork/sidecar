@@ -321,8 +321,17 @@ func (self *googlePlanTurn) permission(title string) (bool, error) {
 		return false, err
 	}
 	self.machine.args.Notify(self.device, event)
-	origin, allow, err := self.machine.args.Ask(self.ctx, self.device, event)
-	if err != nil || origin != SidecarActConfirmed || self.ctx.Err() != nil {
+	type reply struct {
+		origin SidecarActOrigin
+		allow  bool
+	}
+	wait := &HarnessWait{Row: "K-130", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsRun, On: "your answer to Antigravity's permission prompt"}
+	answered, err := waitForWork(self.ctx, self.machine.clock, wait, func(ctx context.Context) (reply, error) {
+		origin, allow, err := self.machine.args.Ask(ctx, self.device, event)
+		return reply{origin: origin, allow: allow}, err
+	})
+	allow := answered.allow
+	if err != nil || answered.origin != SidecarActConfirmed || self.ctx.Err() != nil {
 		return false, ErrGooglePlanPermission
 	}
 	if _, err := self.machine.checkTask(self.ctx, self.device, &self.task); err != nil {
@@ -380,10 +389,11 @@ func (self *GooglePlanMachine) Run(ctx context.Context, device Id, task *GoogleP
 	case <-turn.slot:
 	default:
 		self.args.Notify(device, turn.event("queued", self.args.Host))
-		select {
-		case <-run.Done():
+		wait := &HarnessWait{Row: "K-131", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "a running run's end on this computer"}
+		if err := WaitRegistered(run, self.clock, wait, turn.slot, nil); run.Err() != nil {
 			return nil, run.Err()
-		case <-turn.slot:
+		} else if err != nil {
+			return nil, err
 		}
 	}
 	grant, err = self.checkTask(run, device, &turn.task)

@@ -506,7 +506,7 @@ func (self sessionSearchSnapshot) readRun(ctx context.Context, reader *RecordRea
 			EntryId: entry.EntryId, Header: entry.Header, State: entry.State,
 			Flagged: entry.Flagged, BodyInvalid: entry.BodyInvalid,
 		}
-		if entry.State == RecordEntryLive && !entry.BodyInvalid && !entry.BodyGeneric &&
+		if entry.State.worded() && !entry.BodyInvalid && !entry.BodyGeneric &&
 			entry.Kind() != RecordKindModelCall && retention.allows(entry) {
 			body, err := sessionSearchBody(entry, remaining)
 			if err != nil {

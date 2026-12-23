@@ -6,7 +6,8 @@
 // value goes, which the call itself and ur's own dialog say, and never anything a view could answer by.
 //
 // An answer is on record before its call can use it, and an answer that does not record fills nothing. The entry stands
-// beside the run, off the path the model reads.
+// beside the run, off the path the model reads: a session entry of an agent's run, and a hook_event entry, source
+// observed, in an attached harness's, whose calls wait at the dialog itself (recordHeldHumanInput).
 
 package sidecar
 
@@ -18,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The event's type, and its record entry's customType.
@@ -50,6 +53,8 @@ const (
 	harnessHumanWhyExpired = "expired"
 	// The person answered, and the call was no longer the one they saw, or was refused before it took the answer.
 	harnessHumanWhyChanged = "changed"
+	// The call that waited at the dialog, its run, or the device's own standing to ask ended before the person answered.
+	harnessHumanWhyEnded = "ended"
 )
 
 // One stand-in of the call, in the order the person was asked, with how it was filled once it was.
@@ -130,13 +135,14 @@ func harnessHumanInputEntry(entry *HarnessPiEntry) bool {
 
 // Records how every stand-in of the call was filled, before the call can use a value. fields are the call's own, afresh
 // what the dialog asked in place of one saved for another destination, and standIns the ones the person was asked for.
-// A caller outside a run's agent has no record here.
-func (self *HarnessCall) humanFilled(ctx context.Context, request *HumanInputRequest, fields []HumanInputField,
+// call is nil for one with no agent of ur's, whose run HumanInputSettings.Record keeps it beside.
+func (self *HumanInput) recordFilled(ctx context.Context, call *HarnessCall, request *HumanInputRequest, fields []HumanInputField,
 	afresh map[HumanInputField]HumanInputField, standIns []HumanInputField) error {
-	if self == nil || self.agent == nil {
-		return nil
+	clock, callId := self.settings.Clock, ""
+	if call != nil && call.agent != nil {
+		clock, callId = call.agent.harness.clock, call.toolCallId
 	}
-	input := newHarnessHumanInput(HarnessHumanInputAnswered, self.toolCallId, request, self.agent.harness.clock.Now())
+	input := newHarnessHumanInput(HarnessHumanInputAnswered, callId, request, clock.Now())
 	input.Fields = []*HarnessHumanInputField{}
 	for _, field := range fields {
 		shown := field
@@ -151,7 +157,52 @@ func (self *HarnessCall) humanFilled(ctx context.Context, request *HumanInputReq
 		}
 		input.Fields = append(input.Fields, &HarnessHumanInputField{Filled: filled})
 	}
-	return self.agent.recordHumanInput(ctx, input)
+	if call != nil && call.agent != nil {
+		return call.agent.recordHumanInput(ctx, input)
+	}
+	if self.settings.Record == nil || request.Own {
+		return nil
+	}
+	return self.settings.Record(ctx, request.AgentId, input)
+}
+
+// Records that a held call's stand-ins were not filled, as humanDeclined does a parked one's. The caller logs nothing of
+// it, so Record does.
+func (self *HumanInput) recordUnfilled(ctx context.Context, request *HumanInputRequest, why string) {
+	if self.settings.Record == nil || request.Own {
+		return
+	}
+	input := newHarnessHumanInput(HarnessHumanInputDeclined, "", request, self.settings.Clock.Now())
+	input.Why = why
+	// a caller that left was still asked
+	_ = self.settings.Record(context.WithoutCancel(ctx), request.AgentId, input)
+}
+
+// Seals input beside the run it names, an attached harness's: a hook_event entry of the daemon's own, source observed,
+// which the member's vault alone holds. A run whose harness sent no hook may have no file here, and has its entry too.
+func (self *Sidecar) recordHeldHumanInput(ctx context.Context, agentId Id, input *HarnessHumanInput) error {
+	err := func() error {
+		record, err := self.Record()
+		if err != nil {
+			return err
+		}
+		payload, err := json.Marshal(input)
+		if err != nil {
+			return err
+		}
+		runId := input.RunId
+		draft := &RecordDraft{Kind: RecordKindHookEvent, Source: RecordSourceObserved, RunId: &runId, TimeMillis: input.At.UnixMilli(),
+			Body: &protocol.HookEventBody{Event: string(HarnessEventHumanInput), Payload: payload}}
+		if agentId != (Id{}) {
+			draft.AgentId = &agentId
+		}
+		_, err = record.Writer().Append(draft)
+		return err
+	}()
+	if err != nil {
+		self.log.Warningf("[human]a private input was not recorded: %v", err)
+	}
+	return err
 }
 
 // Records that entry's stand-ins were not filled. The call never ran either way, so a record that fails is logged.

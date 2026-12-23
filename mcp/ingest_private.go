@@ -18,7 +18,7 @@ import (
 // A network that counts what its runs met of its person's secrets (*sidecar.Sidecar).
 type ingestPrivateNetwork interface {
 	RunPrivateCounts(runId sidecar.Id) *sidecar.RunPrivateCounts
-	WatchRedactionAnswers(answered func(runIds []sidecar.Id)) (follow func(), end func())
+	WatchPrivateCounts(answered func(runIds []sidecar.Id)) (follow func(), end func())
 }
 
 var _ ingestPrivateNetwork = (*sidecar.Sidecar)(nil)
@@ -61,7 +61,7 @@ func (self *ingestAnswers) follow(ingest *Ingest, run *ingestRun) {
 		watch := self.watches[networkId]
 		if watch == nil {
 			watch = &ingestAnswerWatch{}
-			watch.follow, watch.end = network.WatchRedactionAnswers(func(runIds []sidecar.Id) {
+			watch.follow, watch.end = network.WatchPrivateCounts(func(runIds []sidecar.Id) {
 				ingest.answered(context.Background(), networkId, runIds)
 			})
 			if self.watches == nil {

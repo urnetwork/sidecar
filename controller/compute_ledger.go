@@ -73,8 +73,8 @@ type ComputeBudgetSubjects struct {
 	MemberId  *operator.Id
 }
 
-// The budget lines an operation's subjects count to, as the broker resolves them for a call: CACL's resolver (C§16.4)
-// once it lands, §16.5's defaults (model.ComputeDefaultBudgetLines) until then. A settlement whose hold is gone counts
+// The budget lines an operation's subjects count to, every one a call's hold carries, whatever the network's policy caps
+// (computeservice's computeCountedBudgets). A settlement whose hold is gone counts
 // its charge to them, and a rebuild re-resolves every open and settled row's lines and every booked day's subjects with
 // them (BAL-M12-04). Calls and searches have lines; an enclave's kinds have none.
 type ComputeBudgetLines func(ctx context.Context, subjects *ComputeBudgetSubjects) ([]*model.ComputeBudgetLine, error)

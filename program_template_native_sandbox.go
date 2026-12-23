@@ -1,12 +1,13 @@
 //go:build !ios_extension && !sidecar_http
 
-// A template's checkout in the agents' container (DESIGN-COMPUTE §41.10, §41.23). Each install and each run has a new
+// A template's checkout in the agents' container (DESIGN-COMPUTE §41.10, §41.29). Each install and each run has a new
 // directory there, removed as it closes:
 //
 //	bin     the release's pinned commands, first on every check's PATH
 //	tools   the artifacts they come from, unpacked by the daemon, never by the container
 //	tree    the checkout an agent works in and an install's files are read back from
 //	check   a copy of one tree for one check, gone with it, so nothing a check writes is a change of the repository's
+//	room    one measured agent's own tree, home and scratch (program_template_eval_room.go)
 //
 // The daemon decides which command runs, with which environment and in which copy. What comes back is bytes: the check's
 // report and its exit code, read outside the container.
@@ -38,6 +39,7 @@ type programTemplateSandbox struct {
 	made       bool
 	closed     bool
 	checks     int
+	rooms      int
 }
 
 // What one program in the container is started with.
@@ -51,6 +53,8 @@ type programTemplateCommand struct {
 	// error stream is dropped: it may quote the repository, and no reader takes a finding from it.
 	stdout io.Writer
 	limit  int
+	// The measured agent's room it runs in, with the room's own directory and environment, nil for the checkout's.
+	room *programTemplateRoom
 }
 
 // A sandbox of its own directory. Nothing is made in the container before the first use.
@@ -87,6 +91,9 @@ func (self *programTemplateSandbox) exec(ctx context.Context, command *programTe
 	process := &harnessEnclaveProcess{stop: make(chan struct{}), completed: make(chan struct{}),
 		stdout: harnessEnclaveStream{byteCount: command.limit}}
 	spec := &EnclaveContainerExec{User: "root", Argv: command.argv, Env: env, Dir: path.Join(self.root, command.dir), Stdin: command.stdin, Stdout: &process.stdout, Stderr: &process.stderr}
+	if command.room != nil {
+		spec.Argv, spec.Env, spec.Dir = command.room.argv(command.argv), command.room.env, self.root
+	}
 	if !self.made {
 		spec.Dir = ""
 	}
@@ -310,6 +317,9 @@ func templateReadArchive(reader io.Reader, settings *ProgramSettings) (map[strin
 // The files a check's tool writes its report to instead of its output: one path, or a pattern of find's for a tool that
 // writes one for each suite. Both empty for a tool that prints it.
 func templateCheckReport(check *ProgramTemplateCheck) (file string, pattern string) {
+	if check.Report != "" {
+		return check.Report, ""
+	}
 	switch check.Tool {
 	case "StrykerJS":
 		return "reports/mutation/mutation.json", ""
@@ -366,12 +376,19 @@ func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]s
 			err = removeErr
 		}
 	}()
-	found, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: []string{"sh", "-c", `command -v -- "$1" >/dev/null`, "sh", check.Command[0]}})
-	if err != nil {
-		return nil, 0, err
-	}
-	if found.exitCode != 0 {
-		return nil, 0, &exec.Error{Name: check.Command[0], Err: exec.ErrNotFound}
+	asked := map[string]bool{}
+	for _, command := range slices.Concat(check.Setup, [][]string{check.Command}) {
+		if asked[command[0]] {
+			continue
+		}
+		asked[command[0]] = true
+		found, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: []string{"sh", "-c", `command -v -- "$1" >/dev/null`, "sh", command[0]}})
+		if err != nil {
+			return nil, 0, err
+		}
+		if found.exitCode != 0 {
+			return nil, 0, &exec.Error{Name: command[0], Err: exec.ErrNotFound}
+		}
 	}
 	if file != "" && path.Dir(file) != "." {
 		if _, err := self.must(ctx, &programTemplateCommand{dir: dir, argv: []string{"mkdir", "-p", "--", path.Dir(file)}}); err != nil {
@@ -379,6 +396,16 @@ func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]s
 		}
 	}
 	limit := self.settings.TemplateOutputMaxByteCount
+	for _, command := range check.Setup {
+		// the row's own commands before the one whose output is read (§41.16); one that fails left nothing to read
+		outcome, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: slices.Clone(command), env: env, limit: limit})
+		if err != nil {
+			return nil, 0, err
+		}
+		if outcome.exitCode != 0 {
+			return nil, 0, errTemplateReport
+		}
+	}
 	outcome, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: slices.Clone(check.Command), env: env, limit: limit})
 	if err != nil {
 		return nil, 0, err

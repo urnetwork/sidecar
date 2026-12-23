@@ -195,7 +195,8 @@ ur bridge activate <share_id>                      show an accepted share, then 
 - The listing shows pinned and unpinned counts, what the bridge waits on, a block another network on this host
   shares, and local addresses carved out of the block (§17.17). Rules and forwards are named by their ids.
 - `expose` refuses a subnet wider than a /8, the widest private range, before it asks anybody: `0.0.0.0/0` alone, this
-  host's exit, is how the rest of the internet is offered.
+  host's exit, is how the rest of the internet is offered. It also refuses TCP port 22 of this host's address, which its
+  daemon answers itself for `ur ssh`: another port may lead to the computer's own SSH server, as `:2222=127.0.0.1:22`.
 - Without an active grant, `expose` and `forward` print `ur approve <id>` and wait, asking the daemon again until
   the decision lands; a wait that runs out exits 1 and the same command picks the decision up later (§16.6).
 - A forward listens on every interface unless a local ip or `--listen` narrows it, and then serves every host that
@@ -244,6 +245,7 @@ copy lands.
 
 ```text
 ur id create <name> [--network=<net>]                  <name>@<net>.<root>, into this member's mailbox
+ur id admin-create [--network=<net>]                   the network's admin@, postmaster@ and abuse@
 ur id group-create <name> [--private] [--network=<net>]
 ur id group-add <group> <member_id> [--network=<net>]
 ur id group-rm <group> <member_id> [--network=<net>]  the member out of the group's record, its reader grant revoked
@@ -254,6 +256,10 @@ ur id rm <name> [--network=<net>]
 - `create` and `rm` are outward actions (I-8): each passes §5.4's gate first. While a person's decision is awaited the
   command prints `ur approve <id>` for another approval-capable device and exits 1; it runs once it is run again
   after the approval.
+- `admin-create` asks on /dev/tty first, then waits for `ur approve` as `create` does. It is the owner's on a personal
+  network, into their mailbox, and an owner's or admin's in a Team, into one inbox that every owner and admin reads. Run
+  again it finishes one cut short, moves a personal network's to its Team, and ends the way in of a device whose person
+  is an admin no longer.
 - `group-create`, `group-add` and `group-rm` ask on /dev/tty first. A group's repo stores each message once. The
   signed creation marks the inbox and grants deposit to the devices that may run the network's receiver: a Team's
   mail indexers, or on a personal network the member's devices (QD-1177). Members join with `group-add` (§16.11), and
@@ -267,6 +273,9 @@ ur id rm <name> [--network=<net>]
 ```text
 ur mail enable [--network=<net>]    asks on /dev/tty, then turns mail on: mailcfg, this member's mailbox, then
                                     POST /mail/enable
+ur mail enable --here               asks on /dev/tty, then makes this device a Community network's receiver with a new
+                                    mailbox in its store, once the device that received is gone; refused while another
+                                    device still receives
 ur mail disable [--network=<net>]   asks on /dev/tty, then turns mail off: the network's addresses take no mail, its
                                     messages stay
 ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer

@@ -113,11 +113,8 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		if request.Tainted {
 			warning = "This run read outside content. Check where this goes.\n"
 		}
-		agent := request.AgentId.String()
-		if request.AgentName != "" {
-			agent = fmt.Sprintf("%q (%s)", request.AgentName, agent)
-		}
-		title = fmt.Sprintf("%sYour agent %s asks for %q (%s)\nTask %q\nCall %q\nDestination %q %s", warning, agent, field.Label, field.Kind, request.Task, request.Call, dest.Origin, dest.Warning)
+		title = fmt.Sprintf("%s%s asks for %q (%s)\n%s\nCall %q\nDestination %q %s", warning, urHarnessHumanAsker(request), field.Label, field.Kind,
+			urHarnessHumanTask(request), request.Call, dest.Origin, dest.Warning)
 		if dest.ConnectionId != (sidecar.Id{}) {
 			title += fmt.Sprintf("\nConnection %s", dest.ConnectionId)
 		}
@@ -211,7 +208,10 @@ func (self *urHarnessConsoleInputView) privateKey(event *urHarnessConsoleInputEv
 		if field.Saved || field.Kind == "code" {
 			break
 		}
-		choices := []string{"", sidecar.HumanInputUseRun}
+		choices := []string{""}
+		if edit.request.CanUseForRun(field) {
+			choices = append(choices, sidecar.HumanInputUseRun)
+		}
 		if edit.request.CanSave(field) {
 			choices = append(choices, sidecar.HumanInputSave)
 		}

@@ -5,9 +5,9 @@
 // none.
 //
 //	marks     a run's taint, a file its Harness opens in the agents' container, a command begun in any container of the
-//	          incarnation's, an import's setup among them (EnclaveContainer.Exec), and a root session's outside them each
-//	          count as input where the firewall holds none, or cannot say what it holds. A command is marked before it
-//	          starts and again once it did, so one that starts as the mode moves is seen
+//	          incarnation's, an import's setup and a person's private one among them (Exec, ExecPrivate), and a root
+//	          session's outside them each count as input where the firewall holds none, or cannot say what it holds. A
+//	          command is marked before it starts and again once it did, so one that starts as the mode moves is seen
 //	survivors a command begun before the move to none that still runs then can read a tool's answer or its own input at
 //	          any time after, so it counts too. Its cgroup says whether one runs; a container that cannot say counts as
 //	          one where one does

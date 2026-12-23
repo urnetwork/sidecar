@@ -74,6 +74,8 @@ func TestSupportFilesAreApprovedWhereEachIsShown(t *testing.T) {
 	identity := world.sidecar.currentIdentity()
 	request := world.put(identity.SidecarId, testSupportFilesAction(t, files), "")
 	key, keyId := addTestPresenceKey(t, world.authority)
+	// this device's member registered it, as an own request's approval takes
+	world.authority.liveKeys[len(world.authority.liveKeys)-1].MemberId = world.memberId.Bytes()
 	seen := []byte{}
 	decide := func(decision *SidecarRequestDecision) error {
 		return world.approver.Decide(t.Context(), request.ApprovalId(), decision, SidecarActConfirmed, testPresenceCheck(t, key, keyId, &seen))
@@ -207,6 +209,35 @@ func TestSupportFilesOnAPageAreDeniedAlone(t *testing.T) {
 	view, err := channel.Pending(t.Context(), "")
 	if err != nil || len(view.Items) != 1 || slices.Contains(view.Items[0].Decisions, SidecarDecisionApprove) || !strings.Contains(view.Items[0].Text, "not shown in a browser") {
 		t.Fatalf("the page's card: %+v, %v", view, err)
+	}
+}
+
+// A file changed between the check that lets the message's body leave and its own post stays on the device.
+func TestSupportApprovedFileIsHeldToItsHashAsItLeaves(t *testing.T) {
+	world := newTestSupportWorld(t)
+	args := world.harnessArgs("the build log is attached", testSupportCleanRun("f"))
+	args.Files = []*SupportFile{{Name: "build.log", Data: []byte("step 3 failed\n")}, {Name: "notes.txt", Data: []byte("second\n")}}
+	result, err := world.send(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.service.onEntry = func() {
+		store, err := world.client.supportStore()
+		if err == nil {
+			err = supportWriteStoreFile(store, supportOutboxName(result.ClientRef, ".2"), []byte("another\n"))
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	world.host.approved = true
+	world.pass()
+	world.pass()
+	if want := []string{result.ClientRef + "-1"}; len(world.service.snapshot()) != 1 || !slices.Equal(world.service.attachments, want) {
+		t.Fatalf("%d posts, the files %v, not %v", len(world.service.snapshot()), world.service.attachments, want)
+	}
+	if outbox := world.outbox(); len(outbox) != 1 || outbox[0].State != supportPageOutboxNotSent {
+		t.Fatalf("the outbox: %+v", outbox)
 	}
 }
 

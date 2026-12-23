@@ -19,6 +19,9 @@ import (
 // The control method shared by the native CLI and paired SDK.
 const HumanBashMethod = "human.bash"
 
+// The tool a dialog names for a command of no run, as one the person typed at their own terminal is.
+const HumanBashOwnTool = "ur bash"
+
 // A command with no stand-in, sent from another surface than the person's
 // own terminal, which shows them nothing to approve.
 var ErrHumanBashConfirm = errors.New("this command asks for nothing in ur's dialog, so confirm it in a terminal on that device: run it there with ur bash")
@@ -162,6 +165,11 @@ func (self *HumanInput) bash(ctx context.Context, host HumanEnclaveHost, enclave
 		}
 		defer values.close()
 	}
+	native, isNative := HarnessCallFromContext(ctx)
+	if isNative {
+		// the result is looked at once more before the model has it (§37.22)
+		native.givenPrivate(values)
+	}
 	if ctx.Err() != nil || session.Destination() != destination {
 		return nil, ErrHumanInputEnclave
 	}
@@ -180,6 +188,11 @@ func (self *HumanInput) bash(ctx context.Context, host HumanEnclaveHost, enclave
 		stdout, stderr = values.uncut(stdout), values.uncut(stderr)
 	}
 	result.Stdout, result.Stderr = string(values.mask(stdout)), string(values.mask(stderr))
+	if !isNative {
+		out, errOut := &HarnessToolResult{Text: result.Stdout}, &HarnessToolResult{Text: result.Stderr}
+		self.withoutPrivate(ctx, &request, values, nil, out, errOut)
+		result.Stdout, result.Stderr = out.Text, errOut.Text
+	}
 	return result, nil
 }
 
@@ -197,13 +210,13 @@ func (self *Sidecar) HumanBash(ctx context.Context, params *HumanBashParams, run
 		return nil, ErrHumanInputEnclave
 	}
 	input := self.humanInputProvider()
-	tool := "enclave_exec"
+	tool, own := "enclave_exec", false
 	if runId == (Id{}) {
 		runId = NewId()
-		tool = "ur bash"
+		tool, own = HumanBashOwnTool, true
 		defer input.EndRun(runId)
 	}
-	request := HumanInputRequest{RunId: runId, AgentId: agentId, Tool: tool, Call: params.Command, Tainted: true}
+	request := HumanInputRequest{RunId: runId, AgentId: agentId, Tool: tool, Call: params.Command, Tainted: true, Own: own}
 	if found, err := humanStandIns(params.Command); err == nil && len(found) != 0 && agentId != (Id{}) {
 		request.AgentName = self.humanAgentName(ctx, runId, agentId)
 	}

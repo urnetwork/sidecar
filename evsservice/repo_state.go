@@ -249,6 +249,28 @@ func decideArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
 	}
 }
 
+// A store's whole return into the tombstone it left (QD-1559; place.go): moved under another migration turns whole
+// arriving under migrationId, keeping the generation floor it moved with, which the arrival's source is held to.
+func decideWholeArriveAgain(migrationId sidecar.Id, at time.Time) repoDecide {
+	return func(read *EvsRepoRead) (*protocol.EvsRepoObject, error) {
+		object := read.Object
+		sameMigration := bytes.Equal(object.GetMigrationId(), migrationId.Bytes())
+		switch {
+		case sidecar.EvsRepoWholeArrival(object.GetState()) && sameMigration:
+			return nil, nil
+		case object.GetState() == protocol.EvsRepoState_EVS_REPO_MOVED && !sameMigration:
+			next := cloneEvsRepoObject(object)
+			next.State = protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING
+			next.MigrationId = migrationId.Bytes()
+			next.MovedTo = protocol.EvsStoreMode_EVS_STORE_MODE_UNSPECIFIED
+			next.MigrationSourceCut = nil
+			next.StateMs = at.UnixMilli()
+			return next, nil
+		}
+		return nil, newEvsRepoRefusal(protocol.EvsRefusalCode_EVS_REFUSAL_REPO_PLACED, "repo/ %s is no tombstone to arrive in", object.GetState())
+	}
+}
+
 // DELETE's decision (§11.12's delete and refused rows) on the projection's newest RepoDelete, which the route has held
 // to its own now: an active repo goes to deleted{its id, its entry's time and signer}, or with now straight to
 // shredding{its id, at}; a deleted one under a newer RepoDelete{now} to shredding; the deletion repo/

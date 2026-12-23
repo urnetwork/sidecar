@@ -263,8 +263,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 			},
 			TakeOverCards: func(ctx context.Context) error {
 				if imported.Load() {
-					// its one agent is the import's, which no device hands over
-					return ctx.Err()
+					return sshBinding.TakeOverImportCards(ctx)
 				}
 				return sshBinding.TakeOverCards(ctx)
 			},
@@ -480,8 +479,10 @@ func newUrEnclaveBridgeNetwork(wire *urBridgeWire, running *sidecar.Sidecar, fol
 		wire.close()
 		return nil, sidecar.ErrSidecarNoIdentity
 	}
+	filerSettings := sidecar.DefaultBridgeFilerSettings()
+	filerSettings.DeviceSshPort = wire.deviceSshPort
 	filer, err := sidecar.NewBridgeFiler(&sidecar.BridgeFilerArgs{
-		Sidecar: running, Config: client, Heads: follower.Heads(), AclLocal: follower.AclLocal,
+		Sidecar: running, Config: client, Heads: follower.Heads(), AclLocal: follower.AclLocal, Settings: filerSettings,
 	})
 	if err != nil {
 		wire.close()

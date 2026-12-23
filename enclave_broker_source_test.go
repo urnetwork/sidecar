@@ -80,6 +80,7 @@ func newTestEnclaveBrokerSource(t *testing.T) *testEnclaveBrokerSource {
 			return test.seen, nil
 		},
 		state: func() (*ConfigState, error) { return net.log.State(), nil },
+		tier:  func(context.Context) (string, error) { return "", nil },
 		settings: func(ctx context.Context, id Id) (*EnclaveSettingsRead, error) {
 			return &EnclaveSettingsRead{EnclaveId: id, File: test.file}, nil
 		},
@@ -146,7 +147,7 @@ func TestEnclaveBrokerSourceOffersOnlyAPinnedRoom(t *testing.T) {
 }
 
 // §11.5: the quote is the catalog's row for the chosen machine alone. A start follows only the stopped or failed
-// incarnation before it, and the indexer and a store are refused.
+// incarnation before it. With no way to an indexer's key the indexer is refused, and a store always is.
 func TestEnclaveBrokerSourceQuote(t *testing.T) {
 	test := newTestEnclaveBrokerSource(t)
 	ctx := t.Context()
@@ -483,8 +484,8 @@ func TestEnclaveRemovalDecisionTakesNoRun(t *testing.T) {
 			t.Errorf("a run's removal: %v", err)
 		}
 	}
-	// the person's own passes to the approval gate, which this device has none of
-	if decision, err := test.Decide(t.Context(), plan.Bytes); decision != nil || !errors.Is(err, ErrApprovalNoState) {
+	// the person's own passes to the approval gate, which this device has none of, and it says where to go
+	if decision, err := test.Decide(t.Context(), plan.Bytes); decision != nil || !errors.Is(err, ErrApprovalNoState) || !strings.Contains(err.Error(), "on your computer") {
 		t.Errorf("the person's removal: %v", err)
 	}
 }

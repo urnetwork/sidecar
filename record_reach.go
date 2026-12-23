@@ -24,7 +24,10 @@
 //	            that lives only in memory and is drawn anew each VisitorKeyInterval, so no stored byte holds a
 //	            visitor's address, and once an interval's key is gone no one can compute that interval's hashes again
 //	relays      one string a relay or edge in the path, "<host> <ip> <operator>", each part a token with no space or
-//	            control character and "-" where it is not known; a receipt names each relay once
+//	            control character and "-" where it is not known; a receipt names each relay once. Only a send and a
+//	            receive name any, the mail host at the other end of the endpoint's own TLS; every other endpoint proves
+//	            none, so a note of its kind that names one is refused, and a reader says of a receipt with none that no
+//	            relay is known, never that none was crossed
 //
 // Safe for concurrent use. Note holds stateLock only over the map, so an endpoint's send path never waits on an append:
 // appends run on the flush timer's goroutine, under appendLock and never stateLock, and in Note's own goroutine only
@@ -52,6 +55,9 @@ import (
 
 	"github.com/urnetwork/sidecar/protocol"
 )
+
+// What every surface says of a receipt that names no relay: its endpoint proved none, whatever the path crossed.
+const RecordReachNoRelayNote = "no relay is known"
 
 // A relay part a receipt does not know, which the relay string carries in its place.
 const recordReachRelayUnknown = "-"
@@ -137,7 +143,7 @@ type RecordReachNote struct {
 	// What this note adds since the endpoint's last for this grant and peer.
 	StreamCount uint64
 	ByteCount   uint64
-	// Each relay or edge the path crossed.
+	// Each relay or edge the endpoint proved, on a send or a receive alone.
 	Relays []RecordReachRelay
 	// When the grant ends, Unix milliseconds, 0 for no end the endpoint knows: its receipt flushes then.
 	GrantEndMillis int64
@@ -385,6 +391,8 @@ func (self *RecordReach) checkWithLock(note *RecordReachNote, now time.Time) (re
 		return key, nil, nil, fmt.Errorf("%w: %d peer ids", ErrRecordReachNoteInvalid, len(note.Peers))
 	case self.settings.RelayCount < len(note.Relays) && 0 < len(note.Relays):
 		return key, nil, nil, fmt.Errorf("%w: %d relays", ErrRecordReachNoteInvalid, len(note.Relays))
+	case 0 < len(note.Relays) && !note.Kind.ProvesRelay():
+		return key, nil, nil, fmt.Errorf("%w: a relay its endpoint does not prove", ErrRecordReachNoteInvalid)
 	case note.GrantEndMillis < 0:
 		return key, nil, nil, fmt.Errorf("%w: a grant ending before 1970", ErrRecordReachNoteInvalid)
 	}

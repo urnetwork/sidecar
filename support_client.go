@@ -1432,7 +1432,12 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 		forgetRefusedSupportToken(self.currentSources().Tokens, err)
 		result := supportServiceResultOf(err)
 		attempts := item.Attempts + 1
-		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || self.settings.RetryWindow <= now.Sub(item.windowStart())
+		held, waitErr := HoldWait(&HarnessWait{Row: "K-82", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the feedback service",
+			Deadline: item.windowStart().Add(self.settings.RetryWindow)}, item.windowStart())
+		if waitErr != nil {
+			return
+		}
+		givenUp := !supportServiceRetryable(err) && SupportRefusalOf(err) != SupportRefusalNoHost || held.Over(now)
 		self.log.Event(SupportLogCodeSupportPostFailed, SupportLogFieldPostResult(result), SupportLogFieldAttempts(int64(attempts)))
 		if givenUp && item.Auto != nil {
 			// nobody waits for it, so it is dropped and no one is told (FEEDBACK-SYSTEM.md section 11)
@@ -1493,6 +1498,10 @@ func (self *SupportClient) post(owner supportWriteOwner, item *supportOutboxItem
 
 // Posts a message's bundle and files, each under the message's client_ref and its place.
 func (self *SupportClient) postAttachments(owner supportWriteOwner, token string, entry string, item *supportOutboxItem) error {
+	approved, err := supportApprovedFiles(item)
+	if err != nil {
+		return err
+	}
 	for index := 0; index <= item.FileCount; index += 1 {
 		if index == 0 && !item.Logs {
 			continue
@@ -1503,6 +1512,10 @@ func (self *SupportClient) postAttachments(owner supportWriteOwner, token string
 		}
 		contentType := "application/gzip"
 		if 0 < index {
+			// the bytes that leave are the bytes approved, whatever was read before the body left
+			if 0 < len(approved) && !supportFileIsApproved(data, approved[index-1]) {
+				return errSupportApprovedFileRefused
+			}
 			contentType = map[uint32]string{
 				supportFileTypeText: "text/plain; charset=utf-8", supportFileTypePng: "image/png", supportFileTypeJpeg: "image/jpeg",
 			}[item.FileTypes[index-1]]

@@ -87,9 +87,15 @@ func (self *SidecarConfigFollower) bindRecord(config *ConfigClient) (func(), err
 	if err != nil || removeRecord == nil {
 		return nil, err
 	}
+	stopIndex, err := self.sidecar.bindRecordIndex(self.ctx, record, evs)
+	if err != nil {
+		removeRecord()
+		return nil, err
+	}
 	removeEntries := config.AddEntryCallback(func(*SidecarAuthorityEntry) { record.writer.signal() })
 	return func() {
 		removeEntries()
+		stopIndex()
 		removeRecord()
 	}, nil
 }

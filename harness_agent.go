@@ -70,6 +70,8 @@ type HarnessAgentSpec struct {
 	SingleAttempt bool
 	// Set only by a native launch, never taken from an agent or user command.
 	attemptDir string
+	// Whether the agent only helps on idle cores, set the same way (harness_deadline_idle.go).
+	helps bool
 	// The clone a later item's child works in, set the same way (harness_deadline_beside.go).
 	itemDir string
 	// auto (the default) hedges only while a person attends the run.
@@ -200,18 +202,20 @@ type harnessAgent struct {
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery
-	reader            *harnessReaderSchema
-	parkedWorkers     sync.WaitGroup
-	paths             []string
-	harness           *Harness
-	id                Id
-	statusCardId      Id
-	name              string
-	spec              *HarnessAgentSpec
-	profile           HarnessProfile
-	run               *HarnessRun
-	workspace         *harnessWorkspace
-	workspaceRef      *harnessWorkspaceRef
+	// What helps the open first pass on idle cores, nil where nothing does.
+	idleHelp      atomic.Pointer[harnessIdleHelp]
+	reader        *harnessReaderSchema
+	parkedWorkers sync.WaitGroup
+	paths         []string
+	harness       *Harness
+	id            Id
+	statusCardId  Id
+	name          string
+	spec          *HarnessAgentSpec
+	profile       HarnessProfile
+	run           *HarnessRun
+	workspace     *harnessWorkspace
+	workspaceRef  *harnessWorkspaceRef
 	// What a helper read of the workspace while the agent waited for its model (harness_host_help.go).
 	readAhead    harnessReadAhead
 	branches     []harnessChildBranch
@@ -298,7 +302,10 @@ type harnessAgent struct {
 	// Set by the first enclave prompt and retained for subsequent checks.
 	environmentRead bool
 	repositoryTest  string
-	enclaveDir      string
+	// Set for a template's run alone, before its first prompt: the facts its situation note opens with. The runner
+	// checks its finished work, so the Harness's own check of an answer is off (DESIGN-COMPUTE §41.8).
+	template   *harnessTemplateTask
+	enclaveDir string
 	// Authenticated person messages, protected by stateLock.
 	memory         harnessMemoryPrompt
 	planning       harnessPlanning
@@ -359,6 +366,8 @@ type harnessAgent struct {
 	lastStopReason string
 	// The disclosure the last stop named, empty for any other stop.
 	lastDisclosureStop string
+	// The model call's refusal the last stop came from, nil for any other stop.
+	lastFailure *InferError
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -476,6 +485,10 @@ type harnessAgentStart struct {
 	depth        int
 	taintReasons []RunTaintReason
 	marks        HarnessMark
+	// A template's run, whose own checks decide it (program_template_agent.go).
+	template *harnessTemplateTask
+	// Declares no tool, whatever the approval and the spec allow.
+	toolless bool
 	// the child's root link, its parent's run and the node it launched from
 	link *HarnessPiLink
 	// what the child takes from its parent's head, read at the launch (harness_cache_affinity.go)
@@ -529,6 +542,12 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	ctx = scheduled.modelContext(ctx, spec.Model)
 	toolCeiling := scheduled.ceiling(spec.Tools)
+	if start.toolless {
+		if scheduled == nil {
+			return nil, ErrProgramScheduleRefused
+		}
+		toolCeiling = []string{}
+	}
 	// the enclave profile runs only in an enclave's Harness, outside the agents' container (harness_container.go)
 	profile, err := self.agentProfile(spec.Profile)
 	if err != nil {
@@ -711,6 +730,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		depth:             max(start.depth, 1),
 		filedProgram:      newPromptProgram || start.parent != nil && start.parent.filedProgram,
 	}
+	agent.template = start.template
 	for _, name := range head.tools.names {
 		if _, _, held := toolSet.tool(name); !held {
 			agent.headExtra = append(agent.headExtra, name)
@@ -1339,6 +1359,8 @@ func (self *harnessAgent) endRun() {
 	if self.run != nil && self.run.schedule != nil {
 		var outcome error
 		switch {
+		case self.template.isMeasured():
+			// the evaluation reads why it stopped, and no end of one is the schedule's (§41.19)
 		case stopped == HarnessStopCheckFailed && failed != nil:
 			outcome = self.run.schedule.failedDelivery(self, failed)
 		case stopped == HarnessStopDisclosureRequired && self.parent != nil:

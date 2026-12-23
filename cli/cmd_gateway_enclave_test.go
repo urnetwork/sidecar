@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -134,8 +135,15 @@ func TestContainerGatewayInstallDefaultsCodex(t *testing.T) {
 		if err != nil {
 			t.Fatalf("an install with the default %t: %v", makeDefault, err)
 		}
-		if named := strings.Contains(plan.Diff(), "+model_provider = "); named != makeDefault {
-			t.Errorf("with the default %t the preview names the provider %t:\n%s", makeDefault, named, plan.Diff())
+		// the gateway's own profile always names it; Codex's config names it for every command
+		index := slices.IndexFunc(plan.Files, func(file *mcp.HarnessFilePlan) bool {
+			return strings.HasSuffix(filepath.ToSlash(file.Path), "/.codex/config.toml")
+		})
+		if index < 0 {
+			t.Fatalf("an install with the default %t leaves Codex's config alone", makeDefault)
+		}
+		if named := strings.Contains("\n"+string(plan.Files[index].After), "\nmodel_provider = "); named != makeDefault {
+			t.Errorf("with the default %t Codex's config names the provider %t:\n%s", makeDefault, named, plan.Files[index].After)
 		}
 		plan.Close()
 	}

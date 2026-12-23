@@ -392,6 +392,8 @@ type CaseRecordEntry struct {
 	// What it records: a run, an approval, a receipt, an erasure.
 	Kind string
 	Key  string
+	// Whose it is, where a record may hold one for each on its own time: a member's vault. Empty is the record's own.
+	Of string
 	// Checks the entry's evidence: its signature, its proof, its counted statement. nil is an entry with none, which
 	// is a finding.
 	Verify func(ctx context.Context) error
@@ -430,7 +432,8 @@ func (self *CaseRecord) Holds(kind string, key string) {
 }
 
 // One entry of kind may be there or not, whoever made it, for reason: what a device writes on its own time, which a
-// short case ends before. A second one is a finding, and so is one whose evidence does not verify.
+// short case ends before. A second one of the same person's is a finding, and so is one whose evidence does not verify.
+// An entry that the case states with Holds stays one it must hold.
 func (self *CaseRecord) MayHold(kind string, reason string) {
 	var err error
 	if strings.TrimSpace(kind) == "" || strings.TrimSpace(reason) == "" {
@@ -509,10 +512,12 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 			continue
 		}
 		names := []string{}
+		took := map[[2]string]bool{}
 		for _, entry := range entries {
-			if reason, ok := mayReasons[entry.Kind]; ok {
+			of := [2]string{entry.Kind, entry.Of}
+			if reason, ok := mayReasons[entry.Kind]; ok && !took[of] && !slices.Contains(wantNames, entry.name()) {
 				// one, and the next is held to the case like any other
-				delete(mayReasons, entry.Kind)
+				took[of] = true
 				reading.Note("on its own time, "+entry.name(), reason)
 			} else {
 				names = append(names, entry.name())

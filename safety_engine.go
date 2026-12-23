@@ -24,6 +24,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 )
@@ -198,9 +199,12 @@ func (self *SafetyEngineScorer) classify(ctx context.Context, handle int64, batc
 		self.release(helper, false)
 		return nil, err
 	}
-	result := &inferEngineClassifyResult{}
-	timedOut, err := self.call(ctx, helper, self.settings.DecisionTimeout, inferEngineMethodClassify,
-		&inferEngineClassifyParams{Handle: helperHandle, Windows: json.RawMessage(windowsJson)}, result)
+	result, err := waitForWork(ctx, self.clock, safetyDecisionWait(self.clock, self.settings.DecisionTimeout), func(ctx context.Context) (*inferEngineClassifyResult, error) {
+		result := &inferEngineClassifyResult{}
+		return result, helper.process.Call(ctx, inferEngineMethodClassify,
+			&inferEngineClassifyParams{Handle: helperHandle, Windows: json.RawMessage(windowsJson)}, result)
+	})
+	timedOut := errors.Is(err, ErrHarnessWaitDeadline)
 	var logits []SafetyLogits
 	if err == nil {
 		logits, err = parseSafetyLogitsJson(result.Logits, len(batch))

@@ -214,6 +214,14 @@ type importRoomsTestWorld struct {
 	setups   []*importRoomTestContainer
 	// Whether the calling device is the import's person's.
 	mine bool
+	// The agents the enclave's calls were to be charged to, and what binding one answers.
+	billed  []Id
+	billing error
+}
+
+func (self *importRoomsTestWorld) bill(agentId Id) error {
+	self.billed = append(self.billed, agentId)
+	return self.billing
 }
 
 func newImportRoomsTestWorld(t *testing.T) *importRoomsTestWorld {
@@ -306,7 +314,9 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 			}
 			return container(), &EnclaveDaemonService{Done: make(chan struct{}), Close: func() {}}, nil
 		},
-		Driver: self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
+		Refused: func(op string, err error) { self.t.Logf("the room refused %s: %v", op, err) },
+		Driver:  self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
+		Billing: func(agentId Id) error { return self.bill(agentId) },
 		ReadVault: func(ctx context.Context, vaultId Id, path string, out io.Writer) error {
 			return self.vault.read(ctx, vaultId, path, 0, out)
 		},
@@ -629,6 +639,10 @@ func TestProgramImportRoomsStrangers(t *testing.T) {
 		if err := world.rooms.call(world.ctx, target, programImportOpObserve, struct{}{}, nil, nil, 0, observed); !errors.Is(err, ErrProgramImportChanged) {
 			t.Fatal(err)
 		}
+		// a refusal reaches a caller that is still sending
+		if err := world.rooms.call(world.ctx, target, programImportOpSetup, struct{}{}, bytes.NewReader(make([]byte, 1<<20)), nil, 0, nil); !errors.Is(err, ErrProgramImportChanged) {
+			t.Fatal("with a body", err)
+		}
 	}
 	for _, incoming := range []*StreamIncoming{
 		nil, {Target: programImportRoomTarget}, {Target: "ur/other", Peer: &SubprotocolPeerIdentity{SidecarId: NewId()}},
@@ -668,10 +682,19 @@ func TestProgramImportRoomsRuntime(t *testing.T) {
 	if err := world.rooms.bindImportPayments(world.ctx, binding, payments); err != nil {
 		t.Fatal(err)
 	}
+	// no link stands, and so no turn starts, where the enclave's calls cannot be charged to the import's own agent
+	world.billing = ErrProgramImportBilling
+	if err := world.rooms.bindImportRuntime(world.ctx, binding, settings); err == nil {
+		t.Fatal("a runtime was bound without the import's billing agent")
+	}
+	world.billing = nil
 	for range 2 {
 		if err := world.rooms.bindImportRuntime(world.ctx, binding, settings); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if !slices.Equal(world.billed, []Id{world.claim.agentId, world.claim.agentId}) {
+		t.Fatal("the enclave's calls were charged to", world.billed)
 	}
 	bound := member.ProgramImportWrites()
 	if bound == nil || bound.host == nil || bound.name != "sketch" || bound.entryId != entryId || bound.programId != programId || bound.enclaveId != world.target.EnclaveId {

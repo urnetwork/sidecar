@@ -243,6 +243,9 @@ func (self *programImportPlacing) editServers(name string, edit func(servers map
 
 // Adds a server to the harness's own list, started from the pack in the container.
 func (self *programImportPlacing) placeServer(item ProgramImportItem) error {
+	if importOwnServer(item.Name) {
+		return ErrProgramImportTree
+	}
 	data, err := self.packFile(strings.TrimSuffix(item.Path, ":"+item.Name))
 	if err != nil {
 		return err

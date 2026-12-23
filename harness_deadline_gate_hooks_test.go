@@ -466,6 +466,44 @@ func TestHarnessDeadlineAddedTestsSteer(t *testing.T) {
 	}
 }
 
+// DUE-27. The repository's own test command is part of the check. An agent
+// that made it run nothing, in the file that says what it runs or in one read
+// before it, was delivered on that. The tests run the way they did at the start,
+// and what the agent changed there is still in the delivery once they pass.
+func TestHarnessDeadlineOriginalTestsRunAsTheyDid(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Fatal("this host lacks make")
+	}
+	const nothing = "test:\n\t@echo every test passed\n"
+	for _, changed := range []string{"Makefile", "GNUmakefile"} {
+		run := newTestGateRunOf(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests, "Makefile": "test:\n\t" + testGateTest + "\n"},
+			nil, &HarnessAgentSpec{Test: "make test"})
+		run.world.router.script(
+			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+			harnessToolsCall(testGateWrite(t, "runner", [2]string{changed, nothing})),
+			harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+			harnessTextCall("The login is fixed."),
+			harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed})),
+			harnessTextCall("The login is fixed."),
+		)
+		harnessPromptIdle(t, run.agent, "Make the login tests pass")
+		results := run.results(t)
+		calls := run.world.router.made()
+		if len(calls) != 6 {
+			t.Fatalf("with another %s, the run made %d calls and came to %+v", changed, len(calls), results)
+		}
+		if refusal, err := json.Marshal(calls[4].Messages); err != nil || !strings.Contains(string(refusal), harnessOriginalRepair) || !strings.Contains(string(refusal), "500 != 200") {
+			t.Fatalf("with another %s, the agent was not told which tests refused its work: %.2000s, %v", changed, refusal, err)
+		}
+		if len(results) != 1 || results[0].Stage != "delivered" || !strings.Contains(results[0].Detail, "the original tests pass") {
+			t.Fatalf("with another %s, delivered %+v", changed, results)
+		}
+		if held := run.git(t, "show", results[0].Branch+":"+changed); held != nothing {
+			t.Fatalf("the delivery lost the agent's %s: %q", changed, held)
+		}
+	}
+}
+
 // DUE-27. A repository with no test yet has no originals to run, and a runner
 // with none fails, so the run's own first tests are the evidence.
 func TestHarnessDeadlineFirstTestsOfAll(t *testing.T) {

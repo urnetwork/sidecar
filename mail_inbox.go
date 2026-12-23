@@ -205,7 +205,10 @@ type MailInboxMessage struct {
 	Archived bool `json:"archived"`
 	// The labels set: sent, spam, not-spam, archive and the person's own, sorted.
 	Labels []string `json:"labels"`
-	Spam   bool     `json:"spam"`
+	// The person's report of it as spam was sent, to URnetwork's spam controls or its sender's provider (B20,
+	// mail_spam_report.go).
+	Reported bool `json:"reported,omitempty"`
+	Spam     bool `json:"spam"`
 	// Why it is spam (MailInboxSpamReason...), "" for a message that is not.
 	SpamReason string `json:"spam_reason,omitempty"`
 	// spam_score, parts per thousand: how sure the filter was.
@@ -428,7 +431,8 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		Flagged:         flags.Flagged,
 		Trash:           flags.Trash,
 		Archived:        flags.HasLabel(MailLabelArchive),
-		Labels:          append([]string{}, flags.Labels...),
+		Labels:          mailInboxLabels(flags),
+		Reported:        flags.HasLabel(MailLabelReported) || flags.HasLabel(MailLabelReportedProvider),
 		Spam:            viewEntry.Spam,
 		SpamScore:       entry.GetSpamScore(),
 		Trust:           string(MailTrustMember),
@@ -470,6 +474,17 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		}
 	}
 	return message
+}
+
+// The labels a message's reader is shown: every one set but the reports' own, which Reported says.
+func mailInboxLabels(flags *MailFlags) []string {
+	labels := []string{}
+	for _, label := range flags.Labels {
+		if label != MailLabelReported && label != MailLabelReportedProvider {
+			labels = append(labels, label)
+		}
+	}
+	return labels
 }
 
 // One page of a folder of the messages selection takes (the file header's select row): args' folder, label, cursor

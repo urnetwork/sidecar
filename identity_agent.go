@@ -516,6 +516,17 @@ func sidecarAgentRevoked(secrets SidecarSecrets, agentId Id) (bool, error) {
 	return record.revoked, nil
 }
 
+// sidecarAgentRevoked's answer for this sidecar's own keychain.ur, taking turns with AgentRevoke.
+func (self *Sidecar) agentRevoked(agentId Id) (bool, error) {
+	self.agentSubkeyLock.Lock()
+	defer self.agentSubkeyLock.Unlock()
+	secrets, _, err := self.agentSubkeySecrets()
+	if err != nil {
+		return false, err
+	}
+	return sidecarAgentRevoked(secrets, agentId)
+}
+
 // The label's agent_id in this sidecar (§5.5, owner decision 470): the one its registration in keychain.ur names, or a
 // new random Id, kept there before it is answered, at the label's first ask and once AgentRevoke tombstoned the one it
 // named, a new registration being a new agent_id (QD-232). So every session of one label names one agent, across a
