@@ -301,6 +301,7 @@ func (self *harnessDaemonWorkWatch) offer(update *HarnessWorkUpdate) {
 	}
 }
 
+// The newest report kept.
 func (self *harnessDaemonWorkWatch) offered() *HarnessWorkUpdate {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

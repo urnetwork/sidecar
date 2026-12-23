@@ -11,10 +11,12 @@ import "context"
 // The control method an app's areas come from.
 const DaemonMethodAreas = "areas"
 
+// areas' params.
 type daemonAreasParams struct {
 	Network string `json:"network,omitempty"`
 }
 
+// The control method, which cli/cmd_areas.go registers on ur daemon.
 func DaemonAreasMethod() *DaemonMethod {
 	return &DaemonMethod{
 		Name:    DaemonMethodAreas,
