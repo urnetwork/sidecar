@@ -7336,3 +7336,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - What stays: nothing is tuned on the held-out tasks, in `bench/check/`. Whoever rewrites a skill's description doesn't read `bench/openings/judge/`, a model included.
     - Cost: tasks in the open can be trained on, so a good result on them alone proves little. A report names its tasks' version and date. A tuned setting is also tried on tasks written after it was made, and those then join `bench/check/`. How many is not settled yet.
     - In the repository so far (2026-12-23): the opening requests. The tasks to tune on and the held-out ones are still to be written.
+
+1138. **Does the web app send a person on a computer to the desktop app?**
+    - Statement: “when on mac, the user can still use the web app. the app should suggest to install the desktop app, but allow the user to use the web app if they don't want the desktop. there should be a "remember my choice" to stop asking about using the desktop app and accep tthe previous choice” (2026-12-23). Asked whether Windows and Linux do the same, the owner chose “Yes, all three”.
+    - Answer: It suggests the desktop app on Mac, Windows and Linux, and can still be used there. “Remember my choice” ends the question, and the last answer holds from then on.
+    - It adds to UI-7, by which a computer gets the web app and a phone the apps. Phones are unchanged.
+    - Not built (2026-12-23). DESIGN-UI.md holds the page and its words.
