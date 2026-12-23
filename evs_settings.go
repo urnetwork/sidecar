@@ -110,6 +110,9 @@ type EvsSettings struct {
 	ImportHelperCount int
 	// How deep one helper ref may nest inside another: 8 (QD-604).
 	ImportHelperDepth int
+	// How long an import waits to know whether the network stores git-lfs objects, which a device does not while it comes
+	// back online: 1 min.
+	ImportGateWaitTimeout time.Duration
 	// The most of a segment a read fetches whole: 256 KiB (§11.9's rounds row); a larger one is read by
 	// 64 KiB-aligned ranges.
 	SegmentWholeByteCount int64
@@ -497,6 +500,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportStepPartCount:      960,
 		ImportStepPostTime:       20 * time.Minute,
 		ImportStepUploadTime:     18 * time.Hour,
+		ImportGateWaitTimeout:    1 * time.Minute,
 		ImportHelperCount:        64,
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
