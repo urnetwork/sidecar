@@ -60,6 +60,9 @@ func TestMobileEvsSettingsMatchDesign(t *testing.T) {
 	want.MapUploadCount = 2
 	want.MapperMobile = true
 	want.SubscribeBackground = false
+	want.NamesCacheByteCount = 32 * 1024 * 1024
+	want.NamesCacheWhere = "on this phone"
+	want.HolderStatementCount = 128
 	if *settings != *want {
 		t.Errorf("%+v, want %+v", *settings, *want)
 	}
@@ -85,12 +88,15 @@ func TestWorkerEvsSettingsMatchDesign(t *testing.T) {
 	settings := DefaultEvsSettings()
 	ApplyWorkerEvsSettings(settings)
 
-	// the defaults with one upload at a time written over them, so a value this leaves alone or one it should not touch
-	// both fail
+	// the defaults with one upload at a time, a names cache in bytes and fewer of a ref's statements read for an
+	// erasure's holders written over them, so a value this leaves alone or one it should not touch both fail
 	want := DefaultEvsSettings()
 	want.UploadConcurrency = 1
 	want.PartConcurrency = 1
 	want.MapUploadCount = 1
+	want.NamesCacheByteCount = 32 * 1024 * 1024
+	want.NamesCacheWhere = "in this browser"
+	want.HolderStatementCount = 128
 	if *settings != *want {
 		t.Errorf("%+v, want %+v", *settings, *want)
 	}

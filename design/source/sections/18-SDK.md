@@ -324,7 +324,17 @@ func (self *SidecarEvs) Erasures(repoId *Id, callback SidecarErasuresCallback) /
 	// sets list or this device runs, as a SidecarErasure (§5.4): any reader sees fenced, done or stalled, and the
 	// eraser's device, or one that may finish it (§11.12's reconcile row), also its rekey objects and bytes left,
 	// its next try and its finish by §11.13's wait row, so an app shows one message's erasure across a UTC day
-	// and a restart
+	// and a restart; each with when and by which device, a file's with its path, the devices that may still hold a
+	// copy and, beside every such list, the words that a copy made outside UR cannot be known (§11.12's holders row)
+// Erase one file (§11.12's file row): a repo admin's act in the app's UI, by D-SDK-29's check while no lock stands
+func (self *SidecarEvs) FileErasePreview(repoId *Id, path string, callback SidecarFileErasePreviewCallback)
+	// changes nothing: the versions it destroys, the bytes the store deletes a day later or keeps sealed, the
+	// devices that keep a copy until they sync, the path and word the person types, preview_id
+func (self *SidecarEvs) EraseFile(repoId *Id, previewId *Id, confirmPath string, confirmWord string,
+	callback SidecarFileErasedCallback)
+	// what the person typed, as typed: refused EVS_ERASE_CONFIRM unless both are the preview's, and EVS_ERASE_STALE
+	// where the file changed since, nothing erased; answers the erasure's SidecarErasure; EVS_ERASE_UNFINISHED: the
+	// file is removed and its versions stand, erasing the path again finishing it
 // Storage (owner decision 816; D-SDK-33, D-SDK-34): a Community network's store is local, held by this device (its
 // island) or by the store indexer (the network store, §11.13.1); a Pro or Team network's is hosted. A remote-mode
 // Sidecar calls §5.8's storage method for each call below, so a desktop app shows and drives its daemon's, the
@@ -335,6 +345,10 @@ func (self *SidecarStorage) SetCap(byteCount int64, callback SidecarResultCallba
 	// it holds, now or later: 0 none, the default; past it the holder refuses pushes that add payload as §20.7's
 	// over-limit list does, maintenance, erasure, closure and config pushes passing, and deletes nothing; the
 	// person's act; remote: storage.cap, confirmed
+func (self *SidecarStorage) SetFormat2(on bool, purge bool, drop bool, callback SidecarResultCallback) // whether the
+	// store this device holds takes storage format 2 (§11.13.1's Format 2 table), off until the person who holds it
+	// turns it on; on alone deletes nothing, and purge and drop delete for good, so the app asks first and names each;
+	// the call says the whole choice; the person's act, never an agent's; remote: storage.format2, confirmed
 func (self *SidecarStorage) SetCacheCap(byteCount int64, callback SidecarResultCallback) // this device's cache of a
 	// store another device holds, Community's alone (§11.11): 0 none, -1 the host class's default (18.4); a lower cap
 	// evicts clean, unpinned content

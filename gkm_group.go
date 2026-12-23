@@ -135,6 +135,10 @@ type GkmGroupClientArgs struct {
 	// The private key of a ReaderKey this sidecar signed, by its key's digest: GkmUpkeep.ReaderPrivateKey. Nil opens
 	// no delivery.
 	ReaderPrivateKey func(keySha256 []byte) (hpke.PrivateKey, error)
+	// The reader key of the Delegation that admitted this sidecar, which its pre-approved auth key's bundle left in the
+	// keychain (§10.5's covered row; identity_bundle.go): what opens that Delegation's wraps. ErrGkmKeyMissing where none
+	// is kept. Nil reads by ReaderWraps alone.
+	DelegationPrivateKey func() (hpke.PrivateKey, error)
 	// The digest of this sidecar's current ReaderKey, which a late ask wants a delivery to. Nil asks for none.
 	ReaderKeySha256 func() []byte
 	// Asks the ReaderKey upkeep for a pass now (GkmUpkeep.Refresh), which uploads the current ReaderKey where gkm does
@@ -543,6 +547,7 @@ type gkmFlowLock struct {
 	holder chan struct{}
 }
 
+// The lock's one place, made at its first use, so that a zero lock works.
 func (self *gkmFlowLock) place() chan struct{} {
 	self.once.Do(func() { self.holder = make(chan struct{}, 1) })
 	return self.holder

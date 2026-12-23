@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // §13.10's publish on a fake of what it runs on: the gate, the grant filer, the certificate, the listener and its
 // front. The target is a loopback listener on a port the kernel picks.

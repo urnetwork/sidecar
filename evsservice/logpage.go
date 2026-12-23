@@ -462,7 +462,7 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 		return behind(err)
 	}
 	if !request.Deadline.IsZero() && !self.clock.Now().Before(request.Deadline) {
-		return behind(ErrEvsFoldDeferred)
+		return behind(fmt.Errorf("%w: the page is past its deadline", ErrEvsFoldDeferred))
 	}
 	price, err := self.priceTable.Price(WriteOperation{Kind: WriteOperationCreate, ObjectByteCount: int64(len(logPage.Bytes)), Count: 1})
 	if err != nil {
@@ -481,7 +481,7 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 		return behind(err)
 	}
 	if !ok {
-		return behind(ErrEvsFoldDeferred)
+		return behind(fmt.Errorf("%w: no P2 budget now for the page", ErrEvsFoldDeferred))
 	}
 	defer grant.Close()
 	writeCtx := grant.Context()

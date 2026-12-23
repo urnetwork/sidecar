@@ -50,9 +50,11 @@ type ProgramScheduler struct {
 	// A delayed wake may never claim its replacement.
 	vault      Id
 	activation Id
-	Standing   *ProgramStanding
-	Clock      Clock
-	RunnerId   Id
+	// The run this schedule holds at its start (program_schedule_pause.go). A watch's timers alone hold one.
+	hold     *programScheduleHold
+	Standing *ProgramStanding
+	Clock    Clock
+	RunnerId Id
 	// Recheck the active device, host leg and Community reach on each wake.
 	Eligible func(context.Context, Id) error
 	// Read the committed decision and return the exact canonical kind 29 bytes.
@@ -250,16 +252,27 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 	if start.Verdict == ProgramStandingUnproved {
 		return Id{}, start.refused(ErrProgramStandingHistoryUnproved)
 	}
+	if start.Verdict == ProgramStandingChanged {
+		return Id{}, start.refused(errProgramScheduleChanged)
+	}
 	if start.Verdict != ProgramStandingProceed || start.Scope == nil || start.Version == nil {
 		return Id{}, start.refused(ErrProgramScheduleRefused)
 	}
 	return head.entryId, nil
 }
 
+// Whether a schedule's catch-up and pause windows are ones this device runs under.
+func (self *ProgramSettings) scheduleWindows(body *protocol.ProgramScheduleBody) bool {
+	catchUp := time.Duration(body.GetCatchUpMinutes()) * time.Minute
+	pause := time.Duration(body.GetPauseLimitMinutes()) * time.Minute
+	return self.CatchUpMin <= catchUp && catchUp <= self.CatchUpMax && self.PauseLimitMin <= pause && pause <= self.PauseLimitMax
+}
+
 // Recompute the due time from verified history. Calls on the same device
 // serialize this read and the signed claim with every program publication.
 // The returned body belongs to the immutable view, outside the lock.
-func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected Id) (*ProgramScheduleResult, *programScheduleVersion, error) {
+// A run held at its start is claimed as the due one, with stopped the one whose pause limit passed (K-85).
+func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected Id, stopped bool) (*ProgramScheduleResult, *programScheduleVersion, error) {
 	record, store, err := self.openRunner()
 	if err != nil {
 		return nil, nil, err
@@ -286,6 +299,16 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	}
 	now := clockOrReal(self.Clock).Now()
 	times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(body.GetLastTimeMillis()), now)
+	// a run held at its start came due before the approval that starts it now
+	held := self.held(body)
+	if held != nil && !stopped && !now.Before(held.deadline) {
+		// approved only after its pause limit: it starts no more
+		self.hold.CompareAndSwap(held, nil)
+		held = nil
+	}
+	if held != nil && times.due.IsZero() {
+		times.due = held.due
+	}
 	result := &ProgramScheduleResult{Due: times.due, Next: times.next, Missed: times.missed}
 	if times.due.IsZero() {
 		return result, nil, nil
@@ -297,13 +320,12 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if err != nil {
 		return nil, nil, err
 	}
-	catchUp := time.Duration(body.GetCatchUpMinutes()) * time.Minute
-	pause := time.Duration(body.GetPauseLimitMinutes()) * time.Minute
-	if catchUp < settings.CatchUpMin || catchUp > settings.CatchUpMax || pause < settings.PauseLimitMin || pause > settings.PauseLimitMax {
+	if !settings.scheduleWindows(body) {
 		return nil, nil, ErrProgramScheduleRefused
 	}
+	catchUp := time.Duration(body.GetCatchUpMinutes()) * time.Minute
 	switch {
-	case now.UnixMilli() > times.due.Add(max(catchUp, settings.ScheduleStartGrace)).UnixMilli():
+	case held == nil && programScheduleLate(times.due, max(catchUp, settings.ScheduleStartGrace), now):
 		result.Outcome = ProgramScheduleSkippedLate
 	default:
 		result.Outcome = outcome
@@ -313,6 +335,9 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	}
 	if err := view.write(ctx, head, result); err != nil {
 		return nil, nil, err
+	}
+	if held != nil {
+		self.hold.CompareAndSwap(held, nil)
 	}
 	return result, activation, nil
 }
@@ -436,7 +461,7 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 	var activation *programScheduleVersion
 	err = programScheduleSettle(ctx, func() error {
 		var err error
-		result, activation, err = self.claim(ctx, scheduleId, expected)
+		result, activation, err = self.claim(ctx, scheduleId, expected, false)
 		return err
 	})
 	if err != nil || result.Outcome != ProgramScheduleRunning {
@@ -485,4 +510,12 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 		result.Outcome = ProgramScheduleStopped
 	}
 	return result, errors.Join(err, self.finish(ctx, scheduleId, result))
+}
+
+// Whether a run due while this device was off waited for it past its catch-up window (K-84), whose last millisecond
+// still starts it: it is skipped then.
+func programScheduleLate(due time.Time, window time.Duration, now time.Time) bool {
+	wait, err := HoldWait(&HarnessWait{Row: "K-84", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsRun, On: "its device to be on",
+		Deadline: time.UnixMilli(due.Add(window).UnixMilli() + 1)}, due)
+	return err != nil || wait.Over(now)
 }

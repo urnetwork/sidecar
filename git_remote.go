@@ -65,3 +65,18 @@ func ParseGitRemoteUrl(url string) (*GitRemoteUrl, error) {
 func (self *GitRemoteUrl) String() string {
 	return gitRemoteScheme + self.Network + "/id:" + self.RepoId.String()
 }
+
+// The command that brings branch of remote, a ur:// remote's text, to a clone of a person's own ("Get the branch",
+// DESIGN-COMPUTE §43.12), or "" where a name in it is no branch or remote, or would mean anything else to a shell.
+func gitFetchCommand(remote string, branch string) string {
+	name, found := strings.CutPrefix(remote, gitRemoteScheme)
+	if !found || name == "" || strings.HasPrefix(name, "-") || GitCheckRefName(GitBranchPrefix+branch) != nil {
+		return ""
+	}
+	for _, r := range name + branch {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("/.-_:", r)) {
+			return ""
+		}
+	}
+	return "git fetch " + remote + " " + GitBranchPrefix + branch
+}

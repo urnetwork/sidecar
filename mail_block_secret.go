@@ -314,8 +314,27 @@ func mailBlockDigest(key []byte, senders []mailBlockSender, readers []mailBlockR
 	return digest.Sum(nil)
 }
 
-// Rotates on departure, conditionally writes the versionless file and updates local delivery.
+// Brings the receivers' set to the mailbox's decisions. Done publishes, and so does each pass of each of her devices, so
+// two may write at once: the one that lost takes the decisions and the set as the other left them and goes again.
 func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBook) error {
+	return publishMailBlockBook(ctx, book, func(book *mailBlockBook) error { return self.publishMailBlocksOnce(ctx, book) })
+}
+
+// Runs publish, and again with the decisions read anew after each write that lost, up to the vault's WriteRetryCount.
+func publishMailBlockBook(ctx context.Context, book *mailBlockBook, publish func(book *mailBlockBook) error) error {
+	for attempt := 0; ; attempt++ {
+		err := publish(book)
+		if err == nil || !errors.Is(err, errDeviceSealConflict) && !errors.Is(err, ErrMailStoreConflict) || book.vault.settings.WriteRetryCount <= attempt {
+			return err
+		}
+		if book, err = book.vault.blockBook(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// Rotates on departure, conditionally writes the versionless file and updates local delivery.
+func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlockBook) error {
 	mailbox, err := self.mailboxId()
 	if err != nil {
 		return err
@@ -401,6 +420,13 @@ func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBo
 			return nil
 		}
 	}
+	// The decisions as they stand now that the set's version is read. A choice finished before this is in them, and one
+	// finished after it is published by a write that follows this one or makes it lose, so no set drops a new block.
+	if book, err = book.vault.blockBook(ctx); err != nil {
+		return err
+	}
+	senders = book.blocks()
+	digest = mailBlockDigest(key, senders, readers)
 	version := write.IfVersion + 1
 	set, err := newMailBlockSet(self.settings.Vault.blockSettings(), mailbox, key, version, senders)
 	if err != nil {
@@ -420,6 +446,10 @@ func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBo
 		if err := self.blocks.install(set); err != nil {
 			return err
 		}
+	}
+	if slices.ContainsFunc(devices, func(device Id) bool { return device != self.sidecarId }) {
+		// each of the others refuses by the set it has until it loads this one
+		self.sidecar.noteHeldWait(&HarnessWait{Row: "K-135", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "a receiver to load the newest blocks"})
 	}
 	publication.KeyDigest = keyDigest[:]
 	publication.Digest = digest

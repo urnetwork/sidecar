@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/go-tpm/tpm2/transport"
+	"github.com/google/go-tpm/tpm2/transport/linuxtpm"
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/proto"
 
@@ -106,6 +108,8 @@ func runUrEnclaveCloudGuest(ctx context.Context, cli *urCli, state *urEnclaveBoo
 	metadata := &sidecar.EnclaveCloudMetadata{Cloud: boot.cloud, Settings: options, Formats: enclave.Formats,
 		Client: urEnclaveMetadataClient(boot.cloud, options, urEnclaveMarkedMetadata(enclave.Firewall.TransportMark))}
 	source := &urEnclaveCloudSource{cloud: boot.cloud, metadata: metadata, image: boot.image}
+	// the Shielded VM's vTPM, which only a Google SEV-SNP boot opens
+	vtpm := sidecar.NewEnclaveGuestVtpmDevice(func() (transport.TPMCloser, error) { return linuxtpm.Open(options.VtpmDevicePath) })
 	var guestId sidecar.Id
 	var remove func()
 	var volume *sidecar.EnclaveCloudStore
@@ -131,7 +135,7 @@ func runUrEnclaveCloudGuest(ctx context.Context, cli *urCli, state *urEnclaveBoo
 	guest, err := sidecar.NewEnclaveGuestCloud(&sidecar.EnclaveGuestCloudArgs{
 		Settings: enclave.Guest, Cloud: options, Image: boot.image, Launch: source, Quoter: boot.quoter,
 		Firewall: state.Firewall, TunInterface: urTunDeviceName(cli.instance, defaultUrTunSettings().DeviceNameByteCount),
-		Scratch: scratch, Log: settings.Log, Clock: settings.Clock,
+		Scratch: scratch, Log: settings.Log, Clock: settings.Clock, GcpVtpm: vtpm,
 		Console: func(framed []byte) error { return console.frames(ctx, framed) },
 		Enroll: func(ctx context.Context, credential *sidecar.SidecarEnrollCredential) error {
 			if source.bootstrap == nil || state.Sidecar != nil || credential == nil || credential.AttestedKeys == nil || credential.Anchor == nil ||

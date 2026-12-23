@@ -28,6 +28,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -94,7 +95,7 @@ func (self *agentsHarnessInboxes) startWithLock() error {
 	if client == nil {
 		return ErrAgentToolsUnavailable
 	}
-	watch, err := client.Watch(context.Background(), &AgentWatchArgs{AgentsNow: self.names, Delivery: self, Limited: self.limited})
+	watch, err := client.Watch(context.Background(), &AgentWatchArgs{AgentsNow: self.names, Delivery: self, Limited: self.limited, Held: self.held})
 	if err != nil {
 		return err
 	}
@@ -216,6 +217,15 @@ func (self *agentsHarnessInboxes) limited(name AgentName, refusal AgentWakeRefus
 		return
 	}
 	agent.setInboxWait(agentWakeLimitActivity(refusal))
+}
+
+// The agent's status says that a message from outside waits for its person, which nothing else would tell them.
+func (self *agentsHarnessInboxes) held(name AgentName, waits []*HarnessWaitRecord) {
+	agent := self.agent(name)
+	if agent == nil || !slices.ContainsFunc(waits, func(wait *HarnessWaitRecord) bool { return wait.Row == "K-63" }) {
+		return
+	}
+	agent.setInboxWait("Messages wait for you: from outside your devices and agents")
 }
 
 // The agent's measured status, which its writer reads again as it writes, is what holds the reason.

@@ -244,12 +244,9 @@ func supportReadResultOf(item *supportItem, after uint32) *SupportReadResult {
 		if message.Seq <= after || (message.Reply && message.Text == "") {
 			continue
 		}
-		from := message.Agent
-		switch {
-		case message.Reply:
+		from := message.sender()
+		if message.Reply {
 			from = "support"
-		case message.Agent == "":
-			from = "you"
 		}
 		result.Messages = append(result.Messages, &SupportReadMessage{
 			Seq: message.Seq, From: from, Tier: message.Tier, Text: message.Text, Millis: message.Millis, Reply: message.Reply,

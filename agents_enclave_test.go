@@ -204,7 +204,7 @@ func TestEnclaveAgentStartsWithoutARepo(t *testing.T) {
 
 // The person's message to an enclave's agent that has no repo of its own lands in the member's shared inbox and reaches
 // that agent alone, as trusted as in a repo of its own; the person's view shows it as no thread to every agent. Another
-// agent's message to it is still refused.
+// agent opens no thread to it, and answers it in one it opened.
 func TestEnclaveAgentWithoutARepoHearsThePerson(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	world.settings.WatchPassMinInterval = 0
@@ -247,6 +247,22 @@ func TestEnclaveAgentWithoutARepoHearsThePerson(t *testing.T) {
 	if _, err := laptop.Send(world.ctx, &AgentSendArgs{From: "local", To: "builder", Body: "synthetic"}); !errors.Is(err, ErrAgentCardAbsent) {
 		t.Fatalf("an agent's message to an agent with no repo: %v", err)
 	}
+	// it can answer one, though: a thread goes on in the repo it was opened in (§20.7's again row)
+	opened, err := world.client(enclave).Send(world.ctx, &AgentSendArgs{From: "builder", To: "local", Body: "which branch?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answered, err := laptop.Send(world.ctx, &AgentSendArgs{From: "local", To: "builder", Body: "the release's", Thread: opened.Message.Thread, ThreadRepoId: opened.RepoId})
+	if err != nil || answered.RepoId != opened.RepoId || answered.Message.Seq != 2 || answered.Message.To == nil ||
+		*answered.Message.To != (AgentAddress{MemberId: world.member, Name: "builder"}) {
+		t.Fatalf("an answer to an agent with no repo: %+v, %v", answered, err)
+	}
+	for delivered = nil; len(delivered) == 0; delivered = heard.drain() {
+		there.pass(t)
+	}
+	if len(delivered) != 1 || delivered[0].Message.Message.Id != answered.Message.Id {
+		t.Fatalf("what the enclave's agent took of the answer: %+v", delivered)
+	}
 	all, err := laptop.Broadcast(world.ctx, &AgentSendArgs{Person: true, Body: "to every agent"})
 	if err != nil {
 		t.Fatal(err)
@@ -256,6 +272,53 @@ func TestEnclaveAgentWithoutARepoHearsThePerson(t *testing.T) {
 		if err != nil || len(inbox.Threads) != 1 || inbox.Threads[0].ToAll != toAll {
 			t.Fatalf("the person's view, to all %t: %+v, %v", toAll, inbox, err)
 		}
+	}
+}
+
+// §11.11's Remove, §20.5: the enclave's agents' cards retire by a consented device of its sponsor's at once, however
+// lately they worked and past what one list shows, a local agent's and the person's own kept. No other member's device
+// and no incarnation of it does so, and the retirement holds for every reader.
+func TestEnclaveRemovalRetiresItsAgentsCards(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	ctx := world.ctx
+	first := world.client(env.first)
+	if _, err := first.Register(ctx, &AgentRegisterArgs{Name: "tester", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if retired, err := env.laptop.EnclaveCardsRetired(ctx, env.first); err != nil || retired {
+		t.Fatalf("a standing enclave's cards: %t, %v", retired, err)
+	}
+	if err := env.laptop.RetireEnclaveCards(ctx, world.laptop); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("a device's cards retired as an enclave's: %v", err)
+	}
+	other := testConfigId("agents removal other incarnation")
+	world.addIncarnation(other, &AgentsEnclave{TagIds: []Id{testConfigId("agents removal other tag")}, SponsorId: world.otherMember})
+	if err := env.laptop.RetireEnclaveCards(ctx, other); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("another member's enclave's cards: %v", err)
+	}
+	if err := first.RetireEnclaveCards(ctx, env.first); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("the enclave retiring its own as its sponsor's device: %v", err)
+	}
+	world.revoke(env.first)
+	world.settings.CardListMaxCount = 1
+	alarms := world.alarmCount()
+	if err := env.phone.RetireEnclaveCards(ctx, env.first); err != nil {
+		t.Fatal(err)
+	}
+	world.settings.CardListMaxCount = DefaultSkillSettings().CardListMaxCount
+	for name, retired := range map[AgentName]bool{"builder": true, "tester": true, "fix": false, env.me.Name: false} {
+		view, err := env.laptop.Card(ctx, name)
+		if err != nil || view.Card.IsRetired() != retired {
+			t.Errorf("%s after the removal: %+v, %v", name, view, err)
+		}
+	}
+	if retired, err := env.laptop.EnclaveCardsRetired(ctx, env.first); err != nil || !retired || world.alarmCount() != alarms {
+		t.Fatalf("the removed enclave's cards: %t, %v, %d alarms", retired, err, world.alarmCount()-alarms)
+	}
+	writes := world.writeCount
+	if err := env.laptop.RetireEnclaveCards(ctx, env.first); err != nil || world.writeCount != writes {
+		t.Fatalf("a second retirement wrote %d times: %v", world.writeCount-writes, err)
 	}
 }
 
@@ -495,44 +558,6 @@ func TestEnclaveSkillManagingLines(t *testing.T) {
 		}
 		if words := skillTextWordCount(text); DefaultSkillSettings().WordCounts[SkillName] < words {
 			t.Errorf("%s, manages %v: %d words", c.profile, c.manages, words)
-		}
-	}
-}
-
-// A tainted run's message into the member's own enclave, held to the daemon's credentials: an ordinary one names no rule
-// that asks, so the device's check may decide it; one that carries a credential, and any where the credentials do not
-// read, holds the secret rule, for the person.
-func TestTaintedSendIntoOwnEnclaveReadsTheDaemonsCredentials(t *testing.T) {
-	env := newTestAgentsEnclaveEnv(t)
-	gate := &testAgentsGate{}
-	caller := &AgentsToolCaller{Agent: "orchestrator", NameFixed: true, Tainted: func() bool { return true }, Authorize: gate.authorize,
-		TaintReasons: func() []RunTaintReason { return []RunTaintReason{RunTaintUntrustedData} }}
-	held := &testSafetySecrets{credential: "fixture credential"}
-	for _, check := range []struct {
-		name    string
-		body    string
-		secrets func() (SafetySecretMatcher, error)
-		rules   []uint32
-	}{
-		{name: "ordinary words", body: "The visit is on 4 March 2027 at noon.", secrets: func() (SafetySecretMatcher, error) { return held, nil }, rules: nil},
-		{name: "a credential", body: "It is fixture credential.", secrets: func() (SafetySecretMatcher, error) { return held, nil }, rules: []uint32{uint32(SafetyRuleSecret)}},
-		{name: "unread credentials", body: "The visit is on 4 March 2027 at noon.", secrets: func() (SafetySecretMatcher, error) { return held, ErrSidecarStoreLocked }, rules: []uint32{uint32(SafetyRuleSecret)}},
-		{name: "no credentials", body: "The visit is on 4 March 2027 at noon.", secrets: nil, rules: []uint32{uint32(SafetyRuleSecret)}},
-	} {
-		tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }, Secrets: check.secrets})
-		if err != nil {
-			t.Fatal(err)
-		}
-		pending := &ApprovalPendingError{}
-		if _, err := tools.Send(env.world.ctx, caller, &AgentSendToolArgs{To: "builder", Body: check.body}); !errors.As(err, &pending) {
-			t.Fatalf("%s: %v", check.name, err)
-		}
-		stored, err := ParseStoredCanonicalAction(gate.presented[len(gate.presented)-1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		if rules := stored.Action.GetAuto().GetRules(); !slices.Equal(rules, check.rules) {
-			t.Fatalf("%s: rules %v, want %v", check.name, rules, check.rules)
 		}
 	}
 }

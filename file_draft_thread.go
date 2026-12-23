@@ -1,8 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
-// Drop and Restore of an editor's draft in the review (§36.12, §36.13, §39.16). The thread never carries the draft's
-// text, so the decision is made on the sealed draft, which closes or reopens its own thread. Finish has no act of its
-// own here: the draft opens in the editor, and its Save finishes it.
+// Finish, Drop and Restore of an editor's draft in the review (§36.12, §36.13, §39.16). The thread never carries the
+// draft's text, so the decision is made on the sealed draft, which closes or reopens its own thread.
 package sidecar
 
 import (
@@ -17,6 +16,21 @@ type fileDraftReview struct {
 	settings *FileEditorSettings
 	// Withdraws this device's waiting save of a draft.
 	forget func(Id)
+	// Saves a draft on the file at a path, with the editor's conflict check.
+	save func(ctx context.Context, id Id, path string) error
+}
+
+// Saves the draft as the file's new version, which closes its thread. Changes that need the person's choice leave both
+// the draft and its thread as they were.
+func (self *fileDraftReview) finish(ctx context.Context, thread *Thread) error {
+	checkpoint, err := self.checkpoint(ctx, thread)
+	if err != nil {
+		return err
+	}
+	if checkpoint.body.DroppedMillis != 0 {
+		return ErrFileDraftChanged
+	}
+	return self.save(ctx, thread.Id, thread.Where.Paths[0])
 }
 
 // Reopens a dropped draft inside its window, with its edit as it was, and its thread with it.
@@ -66,10 +80,15 @@ func (self *fileDraftReview) checkpoint(ctx context.Context, thread *Thread) (*f
 	return &fileDraftCheckpoint{id: thread.Id, version: version, vault: self.vault, clock: self.clock, body: body, filed: true}, nil
 }
 
-// What Drop and Restore of a draft say before the person confirms.
+// What Finish, Drop and Restore of a draft say before the person confirms.
 func (self *Harness) previewDraft(decision *threadDecision, choice *ThreadChoice) error {
 	threads, ok := self.threads.store.(*harnessSidecarThreads)
-	if !ok || choice.Verb == ThreadFinish {
+	if !ok {
+		return ErrThreadNeedsOwner
+	}
+	if t := decision.version.Thread; choice.Verb == ThreadFinish &&
+		(decision.version.Flagged || !t.isEditorDraft() || !fileNameRooted(t.Where.Paths[0])) {
+		// a session's own name for a file means nothing outside that session
 		return ErrThreadNeedsOwner
 	}
 	drafts, err := threads.sidecar.personDrafts(DefaultFileEditorSettings())
@@ -80,9 +99,13 @@ func (self *Harness) previewDraft(decision *threadDecision, choice *ThreadChoice
 	if err != nil {
 		return err
 	}
-	decision.draft = &fileDraftReview{vault: vault, clock: threads.sidecar.clock, settings: drafts.settings, forget: threads.sidecar.forgetSave}
+	decision.draft = &fileDraftReview{vault: vault, clock: threads.sidecar.clock, settings: drafts.settings, forget: threads.sidecar.forgetSave,
+		save: threads.sidecar.finishFileDraft}
 	line := "Discard these unsaved changes. The file keeps its saved version. Restore within 30 days."
-	if choice.Verb == ThreadRestore {
+	switch choice.Verb {
+	case ThreadFinish:
+		line = "Save these changes as the file's new version. If the file changed too, both changes are kept, or you choose."
+	case ThreadRestore:
 		line = "Reopen this draft. The file changes only when you save it."
 	}
 	decision.preview.Lines = append(decision.preview.Lines, line)

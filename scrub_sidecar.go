@@ -88,6 +88,8 @@ func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
 	if err != nil {
 		return nil, err
 	}
+	// a state that does not read leaves them out: the list itself still stands
+	view.Stores, _ = self.acceptedStores()
 	runs, err := self.Runs()
 	if err != nil {
 		// the ids still say which run each is
@@ -219,6 +221,7 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if !record.writer.auth().Reads(route.logId, record.writer.sidecarId) {
 		return nil, ErrRecordNotReader
 	}
+	preview.NeverLeft = preview.NeverLeft && preview.PlacesCounted
 	return preview, nil
 }
 
@@ -281,6 +284,30 @@ func (self *RedactionPreview) fileWarnings(value []byte, list *RedactionList, re
 	slices.Sort(self.FileRepositories)
 }
 
+// The person's answers (RedactionList.Decide), and for the ones that redact, each file an attached harness keeps itself
+// that holds a value (§37.13). A search that fails or runs out of time never undoes an answer.
+func (self *Sidecar) DecideRedactions(ctx context.Context, decisions []*RedactionDecision) (*RedactionDecided, error) {
+	if !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	decided, err := list.Decide(decisions)
+	if err != nil {
+		return nil, err
+	}
+	redacted := []string{}
+	for i, decision := range decisions {
+		if decision.Answer == RedactionAnswerRedact {
+			redacted = append(redacted, decided.EntryIds[i])
+		}
+	}
+	decided.Stores = self.decidedStores(ctx, redacted)
+	return decided, nil
+}
+
 // Apply the owner's confirmed value even when some history is unavailable.
 // A later local preview can add warnings but cannot roll back that decision.
 func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionDecided, error) {
@@ -299,6 +326,28 @@ func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionD
 		decided.FileRepositories = preview.FileRepositories
 		decided.Caveats = preview.Caveats
 		decided.Exports = preview.Exports
+		decided.NeverLeft = preview.NeverLeft
 	}
+	decided.Stores = self.decidedStores(ctx, decided.EntryIds)
 	return decided, nil
+}
+
+// Text an app drew earlier as it may draw it now, each value the person's list redacts as its marker (§37.11): what an
+// app asks for the text it holds when a redaction event reaches it. Nothing of text is kept.
+func (self *Sidecar) RedactedDisplay(text []byte) (*RedactionDisplay, error) {
+	if !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	masked, err := list.RedactedDisplay(text)
+	if err != nil {
+		return nil, err
+	}
+	if masked == nil {
+		masked = text
+	}
+	return &RedactionDisplay{Text: string(masked)}, nil
 }

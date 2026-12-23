@@ -47,6 +47,7 @@ func (self *harnessAgent) recordOutcome(result *harnessCallResult) {
 		return
 	}
 	self.amplifier.readback.add(result.readback)
+	self.summaryFacts.completed(result.writtenPath, result.executed)
 	if result.writtenPath != "" {
 		if self.amplifier.files == nil {
 			self.amplifier.files = map[string]bool{}
@@ -336,7 +337,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 	guard := &self.amplifier
 	guard.checks = self.outcome(ctx, message.Text())
 	refused := ""
-	if self.delivery.checkout != nil && guard.checks.status != "failed" {
+	if self.delivery.checkout != nil && guard.checks.status != "failed" && !self.checkoutUntouched(ctx) {
 		// The edited copy of a test that done names passed. The run ends on
 		// the test the person's run started with.
 		checks := harnessOutcome{status: "failed", detail: "The checkout could not be read for the original tests."}
@@ -369,12 +370,12 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 			return self.reviewer.delivery(ctx, message.Text(), nil, messages)
 		}
 		if evidence := self.rubricEvidence(message.Text()); evidence != "" {
-			// one grader call for the first pass and the run's result (§42.13)
-			grade := self.gradedPass()
-			if grade == nil {
-				grade = self.grade(ctx, message.Text(), evidence, guard.checks)
+			if grade := self.gradedPass(); grade != nil {
+				// one grader call for the first pass and the run's result (§42.13)
+				guard.checks = self.withGrade(guard.checks, grade)
+			} else {
+				guard.checks = self.judge(ctx, message.Text(), evidence)
 			}
-			guard.checks = self.withGrade(guard.checks, grade)
 			if ctx.Err() != nil {
 				return false, self.aborted()
 			}

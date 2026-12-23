@@ -5,6 +5,7 @@
 //	ur redactions [--network=<net>]
 //	ur redactions (redact | keep) <entry>... [--network=<net>]
 //	ur redactions drop <ask> [--network=<net>]
+//	ur redactions stores <entry>... [--network=<net>]
 //
 // ur redact with no argument reads the string from /dev/tty with echo off, so it never reaches the shell's history
 // file; with one, it warns that the shell may keep it. It shows what the list will do, asks once, then the string joins
@@ -14,7 +15,8 @@
 // ur redactions lists the open questions, each run's card ("2 new secrets in run …: redact them from history?") with
 // its values masked, then every entry and its decision; redact and keep answer for entries named by 8 or more
 // characters of their ids, and drop closes a question keeping its values as written. Each change is asked on the
-// terminal.
+// terminal. After a redaction, and with stores for one made before, each file an attached harness keeps itself that
+// holds the value is named and asked about (cmd_redact_stores.go).
 //
 // Only the person redacts: the daemon refuses every one of these from a process with a harness among its ancestors,
 // and no agent tool, MCP tool or classifier reaches them.
@@ -38,7 +40,8 @@ const urRedactUsage = "  ur redact [<string>] [--network=<net>]"
 
 const urRedactionsUsage = "  ur redactions [--network=<net>]\n" +
 	"  ur redactions (redact | keep) <entry>... [--network=<net>]\n" +
-	"  ur redactions drop <ask> [--network=<net>]"
+	"  ur redactions drop <ask> [--network=<net>]\n" +
+	"  ur redactions stores <entry>... [--network=<net>]"
 
 // Register both terminal actions with their matching local daemon methods.
 func init() {
@@ -75,6 +78,9 @@ func urRedactionsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 	return sidecar.RedactionsDaemonMethods(redactions.redactionsUnderHarness)
 }
+
+// What stands where the caveats would for a string that only this person's devices and local models met (§37.10's token row).
+const urRedactionNeverLeft = "It never left your devices in the clear."
 
 // The warning a string in argv gets (§37.12's reads row).
 const urRedactArgvWarning = "Your shell may keep this in its history file"
@@ -132,10 +138,13 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 		sent[line] = true
 		cli.printf("%s\n", line)
 	}
+	if preview.NeverLeft {
+		cli.printf("%s\n", urRedactionNeverLeft)
+	}
 	question := fmt.Sprintf("Redact this %d-character string wherever it is met from now on?", preview.Length)
 	switch {
 	case preview.Listed == sidecar.RedactionStateRedact:
-		cli.printf("It is on your redaction list already, as redact.\n")
+		cli.printf("It is on your redaction list already, as redact. To look for it in connected harnesses' own files, run ur redactions stores with its entry from ur redactions.\n")
 		return nil
 	case preview.Listed == sidecar.RedactionStateKept:
 		question = fmt.Sprintf("You kept this %d-character string. Redact it from now on instead?", preview.Length)
@@ -181,7 +190,7 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if decided.HistoryRewritePending {
 		cli.printf("Earlier history has not been rewritten.\n")
 	}
-	return nil
+	return urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
 }
 
 // One earlier copy as its disclosure entry names it. The record holds no file's name.
@@ -200,6 +209,9 @@ func urRedactionExport(export sidecar.RedactionExport) string {
 func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
 	switch {
+	case urOptionBool(options, "stores"):
+		// asks until every file is read
+		return urRedactionStores(ctx, cli, network, urOptionStrings(options, "<entry>"), &sidecar.RedactionStoresView{})
 	case urOptionBool(options, "drop"):
 		ask := urOptionString(options, "<ask>")
 		confirmed, err := confirmOnTty(cli, fmt.Sprintf("Drop the question %s, keeping its values as written, kept by you?", ask))
@@ -242,10 +254,18 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 			cli.printf(", closing %s", strings.Join(decided.ClosedAskIds, ", "))
 		}
 		cli.printf("\n")
+		// Several values may have gone to one destination.
+		sent := map[string]bool{}
+		for _, caveat := range decided.Caveats {
+			if line := urRedactionCaveat(caveat); !sent[line] {
+				sent[line] = true
+				cli.printf("%s\n", line)
+			}
+		}
 		if decided.HistoryRewritePending {
 			cli.printf("Redacted from now on. Earlier history has not been rewritten.\n")
 		}
-		return nil
+		return urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
 	}
 	view := &sidecar.RedactionListView{}
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodList, &sidecar.RedactionsListParams{Network: network}, false, view); err != nil {
@@ -298,6 +318,9 @@ func printUrRedactions(cli *urCli, view *sidecar.RedactionListView) {
 	for _, entry := range view.Entries {
 		cli.printf("  %s\n", urRedactionLine(view, entry))
 	}
+	for _, store := range view.Stores {
+		cli.printf("%s\n", urRedactionStoreLine(store))
+	}
 }
 
 // One entry as the person reads it: its id's first 12 characters, kind, state, surroundings masked, a vendor token's
@@ -337,22 +360,39 @@ func urRedactionLine(view *sidecar.RedactionListView, entry *sidecar.RedactionEn
 	return line
 }
 
-// Quotes destination names before printing them on a terminal.
+// Quotes destination names before printing them on a terminal. A push takes the stronger advice: this device cannot tell a
+// public remote from a private one without asking it, and what a public one holds is found in seconds.
 func urRedactionCaveat(caveat sidecar.RedactionCaveat) string {
 	sent := caveat.Sent
-	verb := "Sent to"
+	verb, rotate := "Sent to", "Rotate it."
 	if caveat.Possible {
 		verb = "May have been sent to"
-	} else if sent.Kind == "push" {
-		verb = "Pushed to"
 	}
 	label := ""
-	if sent.Kind == "model" && sent.Label == "none" {
+	if sent.Kind == sidecar.RedactionSentToModel && sent.Label == "none" {
 		label = " (no TEE)"
 	}
-	line := fmt.Sprintf("%s %q %q%s on %s. %s", verb, sent.Provider, sent.Model, label, time.UnixMilli(sent.AtMs).UTC().Format(time.RFC3339), caveat.Notice)
+	where := fmt.Sprintf("%s %q %q%s", verb, sent.Provider, sent.Model, label)
+	switch sent.Kind {
+	case sidecar.RedactionSentToPush:
+		where, rotate = fmt.Sprintf("Pushed to %q", sent.Provider), "Rotate it now."
+	case sidecar.RedactionSentToHarness:
+		company := ""
+		if sent.Provider != "" {
+			company = fmt.Sprintf("%q, ", sent.Provider)
+		}
+		where = fmt.Sprintf("Read by %q's model (%sno TEE)", sent.Model, company)
+	case sidecar.RedactionSentToSync:
+		where = fmt.Sprintf("Synced by %q to your %q account", sent.Model, sent.Provider)
+		if caveat.Possible {
+			where = fmt.Sprintf("May have been synced by %q to your %q account", sent.Model, sent.Provider)
+		}
+	case sidecar.RedactionSentToFeedback:
+		where = fmt.Sprintf("%s %q with %q's feedback command", verb, sent.Provider, sent.Model)
+	}
+	line := fmt.Sprintf("%s on %s. %s", where, time.UnixMilli(sent.AtMs).UTC().Format(time.RFC3339), caveat.Notice)
 	if caveat.Rotate {
-		line += " Rotate it."
+		line += " " + rotate
 	}
 	return line
 }

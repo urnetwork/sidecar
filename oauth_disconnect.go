@@ -22,7 +22,8 @@
 //	            which costs the person one replacement, never one left working. Begin begins the sign-in first, so whatever
 //	            refuses it leaves the tokens standing; then ends every token the record holds at the provider, the lost
 //	            device having held them all, and takes each but this platform's out of the record (DropTokens), so their
-//	            platforms' devices make the connection usable again (Use on this device) rather than find a token ended; at
+//	            platforms' devices make the connection usable again (Use on this device) rather than find a token ended. A
+//	            platform the record holds no token of replaces it all the same, its sign-in's token its entry's first; at
 //	            Microsoft, which ends no single token, answers the pages where the person removes the app first; and hands
 //	            back the sign-in as the same account, whose token is written as its entry's next generation once its iss and
 //	            sub are the record's, else account_mismatch with nothing written. A token that could not be ended ends
@@ -52,8 +53,9 @@ import (
 )
 
 var (
-	// A calendar link the person was not shown names the connection: show what goes again (Plan).
-	ErrConnectionDisconnectChanged = errors.New("a calendar link that was not shown names the connection")
+	// A calendar link the person was not shown names the connection, or, for a Leave, a connection or a login stands that they
+	// were not shown: show what goes again (Plan).
+	ErrConnectionDisconnectChanged = errors.New("a calendar link or a login that was not shown would go too")
 	// A token of the connection was not ended at its provider.
 	ErrConnectionNotRevoked = errors.New("a token of the connection was not ended at its provider")
 )
@@ -744,9 +746,11 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 		connector.emit(NewConnectionEvent(ConnectionEventReplaced, connection))
 		return &ConnectionReplacing{Revoked: revoked, Usable: used.Usable}, nil
 	}
-	token := connection.TokenFor(me.Platform)
-	if token == nil {
-		return nil, serviceRefusal(ServiceCodeConnectOnDevice, nil, "this device's platform holds no token of the connection: replace it on a device whose platform does, or make it usable here")
+	// any consented device replaces the connection, whichever platform made it (D-CONN-12, QD-1659): with no token of this
+	// platform to write over, every token ends and leaves the record, and the sign-in writes this platform's first
+	keep := ""
+	if token := connection.TokenFor(me.Platform); token != nil {
+		keep = token.ClientId
 	}
 	flow, err := connector.Begin(ctx, &ConnectArgs{Origin: args.Origin, Purpose: ConnectPurposeReplace, RepoId: args.RepoId, AndroidScheme: args.AndroidScheme})
 	if err != nil {
@@ -755,7 +759,7 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 	replacing := &ConnectionReplacing{Revoked: []*ConnectionTokenRevocation{}, Flow: flow}
 	if definition.Revocation.Kind == ServiceRevocationNone {
 		replacing.Pages = connectionRevokePages(definition)
-	} else if replacing.Revoked, err = self.end(ctx, client, store, revokeArgs, definition, token.ClientId); err != nil {
+	} else if replacing.Revoked, err = self.end(ctx, client, store, revokeArgs, definition, keep); err != nil {
 		flow.Close()
 		return nil, err
 	}
@@ -769,8 +773,8 @@ func (self *ConnectionReplace) Begin(ctx context.Context, args *ConnectionReplac
 }
 
 // Ends every token of args' connection at the provider, the device holding each (QD-1659), keep's client's last, and
-// takes each but keep's out of the record (see the file header's Replace row): what came of each, up to one that was not
-// ended, ErrConnectionNotRevoked then, those ended before it taken out all the same.
+// takes each but keep's, every one where keep is empty, out of the record (see the file header's Replace row): what came of
+// each, up to one that was not ended, ErrConnectionNotRevoked then, those ended before it taken out all the same.
 func (self *ConnectionReplace) end(ctx context.Context, client *ConnectionClient, store *ConnectionStore, args *connectionRevokeArgs, definition *ServiceDefinition, keep string) ([]*ConnectionTokenRevocation, error) {
 	tokens := slices.Clone(args.Connection.Tokens)
 	slices.SortStableFunc(tokens, func(a *ConnectionTokenEntry, b *ConnectionTokenEntry) int {

@@ -41,10 +41,17 @@ type SidecarStorageSettings struct {
 	// App hosts: true, the default: a phone's island rides its iCloud or Google backup, sealed objects only, its keys
 	// kept out (§5.9's backup; §11.13.1's backup row); the person's switch in storage settings persists over it.
 	OsBackup bool
-	// Whether a store this host holds takes storage format 2 (§11.6) and this host's clients write it to a held store,
-	// as §19.11's format2 gate decides for the hosted one: false, the default, until the owner turns it on. A device and
-	// the holder of its network's store take the same value: a store whose own is false refuses the push.
+	// Whether a store this host holds takes storage format 2 (§11.6), as §19.11's format2 gate decides for the hosted
+	// one: false, the default. The person who holds the store turns it on over this with `ur storage format2`, kept in
+	// storage.state (SetStorageFormat2), and every device of the network follows what its holder's answers say
+	// (storage_format2.go). True also has this host's clients write format 2 to whichever held store they reach: a store
+	// whose own is off refuses the push.
 	Format2 bool
+	// Whether the store this host holds deletes replaced versionless content (§11.13's purge) and dropped history
+	// (§11.13's drops), as §19.11's purge and drop modes decide for the hosted one: false, the default, observes and
+	// deletes nothing. The same command turns each on, in words of its own.
+	Format2Purge bool
+	Format2Drop  bool
 
 	// The hints a held store sends and a device takes over evs/store's kind 2 (§6.8, §9.9): storage-socket-hints and
 	// storage-hints-wake fill it.
@@ -59,6 +66,10 @@ type SidecarStorageSettings struct {
 	Queue *SidecarStorageQueueSettings
 	// The storage component's own (storage-daemon-core): its status events and its cached limits.
 	Device *SidecarStorageDeviceSettings
+
+	// The clock a held store's log takes its entries' times and ends its recovery windows by, nil, the only value a
+	// release has, for the device's own: a test's (SetLogClockForTest).
+	logClock Clock
 }
 
 // The hints' settings beyond the router's wire limits, which the root's StorageHintRouterSettings keeps: a held
@@ -141,6 +152,9 @@ type SidecarStorageMigrateSettings struct {
 	CopyRangeByteCount int64
 	// 4 MiB/s: the inventory's time estimate's rate (§11.13.1's inventory row).
 	EstimateByteRate int64
+	// 1 min: how long a proposed move's count of its repos in their source may take, which the bar shows
+	// (StorageMigrationProposal.Count).
+	ProposalCountTimeout time.Duration
 	// 64 KiB: the largest request the migration driver's route on a held store takes (storage_migrate_remote.go).
 	DriverRequestMaxByteCount int64
 	// 16 MiB: the largest answer a driver reads from that route, every migration's record with its repos and clashes.
@@ -209,6 +223,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			CopyRoundCount:            3,
 			CopyRangeByteCount:        1024 * 1024,
 			EstimateByteRate:          4 * 1024 * 1024,
+			ProposalCountTimeout:      1 * time.Minute,
 			DriverRequestMaxByteCount: 64 * 1024,
 			DriverAnswerMaxByteCount:  16 * 1024 * 1024,
 		},

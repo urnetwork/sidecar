@@ -112,7 +112,7 @@ func (self *Sidecar) followTokenSource(ctx context.Context, source SidecarTokenS
 		if byJwt == self.sidecarApi.currentByJwt() {
 			return
 		}
-		testHookSecret("by_jwt", []byte(byJwt))
+		testHookSecret("by_client_jwt", []byte(byJwt))
 		if err := persist(byJwt); err != nil {
 			self.log.Warningf("[token]a host token was not re-sealed, and is not installed: %s", err)
 			return

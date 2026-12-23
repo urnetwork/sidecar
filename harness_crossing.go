@@ -26,6 +26,16 @@ func (self *HarnessRun) crossingRole() harnessCrossingRole {
 	return role
 }
 
+// Tells the role of an agents' enclave that this run takes untrusted input, before the taint is written.
+func (self *HarnessRun) noteTaint() {
+	if self == nil || self.harness == nil {
+		return
+	}
+	if role, ok := self.harness.container.(interface{ noteTaint() }); ok {
+		role.noteTaint()
+	}
+}
+
 // Only an exact dispatched call may use an approval. No authority passes
 // to a different agent's run through a child, continuation or message.
 func (self *HarnessRun) validCrossingCall(call *HarnessCall) bool {

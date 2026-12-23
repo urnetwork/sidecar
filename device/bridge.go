@@ -99,6 +99,9 @@ type Bridge struct {
 	localReach atomic.Pointer[bridgeLocalReach]
 	// The reach restriction last incorporated in the compiled hook and DNS zone, under operationLock.
 	adoptedLocalReach *bridgeLocalReach
+	// The mode a measured enclave's daemon opened (SetEnclaveEgress), unspecified while it holds the egress closed;
+	// under operationLock.
+	enclaveEgress bridge.BridgeEgressMode
 	// when the hook's state was last published; under operationLock
 	publishedAt time.Time
 	// under operationLock: this device's local addresses, nil while unknown (SetLocalAddresses); each link entry's

@@ -50,7 +50,7 @@ func (self *RedactionEntry) Caveats() []RedactionCaveat {
 	for _, sent := range self.SentTo {
 		notice := "Redaction cannot recall this copy."
 		switch sent.Kind {
-		case "model":
+		case RedactionSentToModel:
 			// The wire labels are shared with legs that omit inference.
 			switch sent.Label {
 			case "local", "A1", "A2":
@@ -60,10 +60,14 @@ func (self *RedactionEntry) Caveats() []RedactionCaveat {
 			default:
 				notice = "Redaction cannot remove it from the provider's logs."
 			}
-		case "push":
+		case RedactionSentToHarness:
+			notice = "Redaction cannot remove it from the provider's logs."
+		case RedactionSentToPush:
 			notice = "A push may have left copies in other clones."
+		case RedactionSentToSync, RedactionSentToFeedback:
+			notice = "Redaction cannot remove it there."
 		}
-		result = append(result, RedactionCaveat{Sent: sent, Notice: notice, Rotate: self.Class == ScrubClassVendor || self.Class == ScrubClassAlways})
+		result = append(result, RedactionCaveat{Possible: sent.Possible, Sent: sent, Notice: notice, Rotate: self.Class == ScrubClassVendor || self.Class == ScrubClassAlways})
 	}
 	return result
 }
@@ -121,6 +125,9 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 	runs := map[string]bool{}
 	complete := true
 	scan := func(entry *RecordReadEntry) {
+		if entry.Kind().privateRedaction() {
+			return
+		}
 		if entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
 			complete = false
 			return
@@ -219,5 +226,6 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 	self.PlacesCounted = complete
 	self.PlaceCount = len(hits)
 	self.RunCount = len(runs)
+	self.NeverLeft = complete && len(hits) != 0 && len(self.Exports) == 0 && len(self.Caveats) == 0 && !reads.unsettled()
 	return nil
 }
