@@ -7701,6 +7701,9 @@ entry 0   proj/<network_id>/00000000000000000000/_ holds the Signed Genesis byte
           written If-None-Match and kept for the network's life: retention never deletes n = 0; GET
           /network/config/projection?after=0 returns genesis beside the entries, to unadmitted clients too,
           and answers 503 while entry 1 exists without entry 0 (§2.8 api-7)
+page tip  each page names its newest entry's (n, A_n) as its tip, and one with nothing after the position asked
+          names the entry at that position, none where the log ends before it: a reader that must hold the whole
+          log, as a merge into the store does (§11.13.1), tells the two apart
 exchange  issues repo:<config_repo_id>:admin from base 1 to that sidecar, then the only config writer, which
           creates the repo (§11.12), forms the group from its draft, the repo activating once generation 1's
           deliveries stand (§10.7's KF1), and then pushes the head; a race's loser is admitted
