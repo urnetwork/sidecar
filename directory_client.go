@@ -526,6 +526,7 @@ func (self *DirectoryClient) setSyncOnAsk(on bool) {
 	self.syncOnAsk = on
 }
 
+// Whether what a person asks is synced for first, since no loop syncs this client.
 func (self *DirectoryClient) syncsOnAsk() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

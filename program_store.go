@@ -168,9 +168,21 @@ func (self *ProgramStore) putProgramVersion(ctx context.Context, args *ProgramPu
 	return self.put(ctx, args, nil)
 }
 
-// An optional review checks the current member and newest signed predecessor under
-// the program writer lock, immediately before the append at the captured journal head.
+// Checks and writes a version, all of it again where another entry of this writer's, as one of a run at work, took the
+// head between the check and the write: nothing was signed then, and a person's act isn't refused for it. Every repeat
+// follows an entry that did get in.
 func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review func(Id) error) (*RecordEntryRef, error) {
+	for {
+		ref, err := self.putAtHead(ctx, args, review)
+		if !errors.Is(err, errRecordHeadChanged) || ctx.Err() != nil {
+			return ref, err
+		}
+	}
+}
+
+// One check and one write, at the head the check read. An optional review checks the current member and newest signed
+// predecessor under the program writer lock, immediately before the append at the captured journal head.
+func (self *ProgramStore) putAtHead(ctx context.Context, args *ProgramPutArgs, review func(Id) error) (*RecordEntryRef, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

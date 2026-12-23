@@ -137,12 +137,12 @@ func TestProgramImportVersionInASnapshotInHand(t *testing.T) {
 		ref  *ProgramImportReference
 		view *ProgramDefinitionSnapshot
 	}{
-		"no snapshot":            {ref, nil},
-		"an empty snapshot":      {ref, &ProgramDefinitionSnapshot{}},
-		"another enclave":        {moved, view},
-		"two of the name":        {ref, twice},
-		"one nobody approved":    {ref, &ProgramDefinitionSnapshot{Versions: []*ProgramVersion{&device}}},
-		"a version that is torn": {ref, &ProgramDefinitionSnapshot{Versions: []*ProgramVersion{nil}}},
+		"no snapshot":            {ref: ref, view: nil},
+		"an empty snapshot":      {ref: ref, view: &ProgramDefinitionSnapshot{}},
+		"another enclave":        {ref: moved, view: view},
+		"two of the name":        {ref: ref, view: twice},
+		"one nobody approved":    {ref: ref, view: &ProgramDefinitionSnapshot{Versions: []*ProgramVersion{&device}}},
+		"a version that is torn": {ref: ref, view: &ProgramDefinitionSnapshot{Versions: []*ProgramVersion{nil}}},
 	} {
 		if version, err := each.ref.versionIn(each.view); version != nil || !errors.Is(err, ErrProgramImportChanged) {
 			t.Errorf("%s: %+v, %v", name, version, err)

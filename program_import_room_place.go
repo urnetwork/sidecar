@@ -206,6 +206,7 @@ func (self *programImportPlacing) placeSkill(ctx context.Context, item ProgramIm
 	return self.files.own(link, true)
 }
 
+// A file of the sealed pack, which must be there.
 func (self *programImportPlacing) packFile(name string) ([]byte, error) {
 	data, err := self.files.read(path.Join(self.pack, name), 8<<20)
 	if err == nil && data == nil {
@@ -292,7 +293,7 @@ func programImportCodexServer(name string, definition json.RawMessage) ([]byte, 
 	}
 	table := &strings.Builder{}
 	fmt.Fprintf(table, "\n[mcp_servers.%s]\n", programImportTomlString(name))
-	for _, field := range []struct{ key, value string }{{"command", server.Command}, {"cwd", server.Cwd}, {"url", server.Url}} {
+	for _, field := range []struct{ key, value string }{{key: "command", value: server.Command}, {key: "cwd", value: server.Cwd}, {key: "url", value: server.Url}} {
 		if field.value != "" {
 			fmt.Fprintf(table, "%s = %s\n", field.key, programImportTomlString(field.value))
 		}
@@ -307,7 +308,7 @@ func programImportCodexServer(name string, definition json.RawMessage) ([]byte, 
 	for _, field := range []struct {
 		key    string
 		values map[string]string
-	}{{"env", server.Env}, {"http_headers", server.Headers}} {
+	}{{key: "env", values: server.Env}, {key: "http_headers", values: server.Headers}} {
 		if len(field.values) == 0 {
 			continue
 		}

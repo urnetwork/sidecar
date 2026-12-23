@@ -201,10 +201,10 @@ func TestHarnessHostsClassTarget(t *testing.T) {
 		targets map[HarnessHostClass]float64
 		held    []string
 	}{
-		{nil, nil},
-		{map[HarnessHostClass]float64{HarnessHostEnclave: .50}, []string{"enclave"}},
-		{map[HarnessHostClass]float64{HarnessHostPhone: .60}, []string{"other device"}},
-		{map[HarnessHostClass]float64{HarnessHostDesktop: .60, HarnessHostPhone: .90, HarnessHostEnclave: 1}, []string{"desktop", "other device"}},
+		{targets: nil, held: nil},
+		{targets: map[HarnessHostClass]float64{HarnessHostEnclave: .50}, held: []string{"enclave"}},
+		{targets: map[HarnessHostClass]float64{HarnessHostPhone: .60}, held: []string{"other device"}},
+		{targets: map[HarnessHostClass]float64{HarnessHostDesktop: .60, HarnessHostPhone: .90, HarnessHostEnclave: 1}, held: []string{"desktop", "other device"}},
 	} {
 		for name, resource := range fits(test.targets) {
 			want := ""

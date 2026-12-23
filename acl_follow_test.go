@@ -443,6 +443,8 @@ func TestMailSendWaitsForThePolicyDetail(t *testing.T) {
 	reader.fail.Store(&unavailable)
 	settings := DefaultAclSettings()
 	settings.Clock, settings.Log = followerClock, NewNoopLogger()
+	// the head's retry is then the one wait on this clock
+	settings.AckInterval = 0
 	engine := NewAclEngine(net.owner.sidecarId, nil, nil, nil)
 	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{
 		Source: &aclTestFollowSource{state: net.log.State()}, Engine: engine, Heads: reader, Settings: settings,
@@ -518,6 +520,8 @@ func TestAclFollowerAsksAgainForAHeadThatCouldNotBeRead(t *testing.T) {
 	settings := DefaultAclSettings()
 	settings.HeadRetryMinInterval, settings.HeadRetryMaxInterval = 2*time.Second, 5*time.Second
 	settings.Clock, settings.Log = clock, NewNoopLogger()
+	// the ack loop waits on the same clock after the state it installs at once, so without an interval every wait is a head's
+	settings.AckInterval = 0
 	source := &aclTestFollowSource{state: net.log.State()}
 	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{
 		Source: source, Engine: NewAclEngine(net.owner.sidecarId, nil, nil, nil), Heads: reader, Settings: settings,

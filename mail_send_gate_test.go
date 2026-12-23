@@ -281,11 +281,11 @@ func TestMailSubmitSendDeclaresItsOwnMessageId(t *testing.T) {
 	_, domain, _ := strings.Cut(testMailSendFrom, "@")
 	const text = "\r\nDinner at eight.\r\n"
 	for index, row := range []struct{ named, kept string }{
-		{"Message-ID: <client-1@laptop.example>\r\nSubject: Plans 0\r\n", "Subject: Plans 0\r\n"},
-		{"Subject: Plans 1\r\nmessage-id:\r\n <client-1@laptop.example>\r\nX-Client: a\nMessage-ID: <second@laptop.example>\r\n", "Subject: Plans 1\r\nX-Client: a\n"},
-		{"Subject: Plans 2\r\n", "Subject: Plans 2\r\n"},
+		{named: "Message-ID: <client-1@laptop.example>\r\nSubject: Plans 0\r\n", kept: "Subject: Plans 0\r\n"},
+		{named: "Subject: Plans 1\r\nmessage-id:\r\n <client-1@laptop.example>\r\nX-Client: a\nMessage-ID: <second@laptop.example>\r\n", kept: "Subject: Plans 1\r\nX-Client: a\n"},
+		{named: "Subject: Plans 2\r\n", kept: "Subject: Plans 2\r\n"},
 		// another send's id is nobody's to claim
-		{"Message-ID: <" + MailOutboxMessageId(NewId(), domain) + ">\r\nSubject: Plans 3\r\n", "Subject: Plans 3\r\n"},
+		{named: "Message-ID: <" + MailOutboxMessageId(NewId(), domain) + ">\r\nSubject: Plans 3\r\n", kept: "Subject: Plans 3\r\n"},
 	} {
 		head := "From: " + testMailSendFrom + "\r\nTo: someone@outside.example\r\n"
 		submission := &MailSubmitArgs{Message: []byte(head + row.named + text), Recipients: []string{"someone@outside.example"}}

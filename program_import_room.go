@@ -259,6 +259,7 @@ func (self *ProgramImportRoom) Serve(conn net.Conn, authorized func() bool) erro
 	return nil
 }
 
+// Answers one call on conn, and closes it. authorized is asked before the call and again before its answer goes out.
 func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 	defer conn.Close()
 	ctx, cancel := context.WithCancel(self.ctx)
@@ -339,6 +340,7 @@ type programImportRoomBody struct {
 	file *os.File
 }
 
+// Closes the file and removes it.
 func (self *programImportRoomBody) close() {
 	name := self.file.Name()
 	self.file.Close()
@@ -366,6 +368,7 @@ func (self *ProgramImportRoom) body(link *programImportRoomLink) (*programImport
 	return body, nil
 }
 
+// A new file of the room's own scratch folder.
 func (self *ProgramImportRoom) scratch() (*os.File, error) {
 	if err := os.MkdirAll(self.args.ScratchPath, 0o700); err != nil {
 		return nil, err
@@ -403,6 +406,7 @@ func (self *ProgramImportRoom) operate(ctx context.Context, call *programImportR
 	return nil, ErrProgramImportUnavailable
 }
 
+// What to read: a host's addresses, a commit's archive or an address' content, up to Limit.
 type programImportReadArgs struct {
 	Host       string `json:"host,omitempty"`
 	Repository string `json:"repository,omitempty"`
@@ -411,6 +415,7 @@ type programImportReadArgs struct {
 	Limit      int64  `json:"limit,omitempty"`
 }
 
+// What a read answers beside its bytes.
 type programImportReadResult struct {
 	Addresses []netip.Addr `json:"addresses,omitempty"`
 	Root      string       `json:"root,omitempty"`
@@ -442,6 +447,7 @@ func (self *ProgramImportRoom) read(ctx context.Context, call *programImportRoom
 	return result, err
 }
 
+// A setup to run: its script, the hosts it may reach, its environment and the tools to install.
 type programImportSetupArgs struct {
 	Script      string                `json:"script,omitempty"`
 	Hosts       []string              `json:"hosts,omitempty"`
@@ -449,6 +455,7 @@ type programImportSetupArgs struct {
 	Tools       []ProgramFeaturedTool `json:"tools,omitempty"`
 }
 
+// What the setup reached, and the tools it left installed.
 type programImportSetupResult struct {
 	Usage     []ProgramImportUsage `json:"usage,omitempty"`
 	Installed []ProgramSha256      `json:"installed,omitempty"`
@@ -465,6 +472,7 @@ func (self *ProgramImportRoom) enter(from, to string) error {
 	return nil
 }
 
+// Leaves the room in its failed phase, where it takes no further step of a setup.
 func (self *ProgramImportRoom) failed() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -592,6 +600,7 @@ func (self *programImportRoomStep) run(ctx context.Context, argv ...string) erro
 	return self.runIn(ctx, self.folder, argv...)
 }
 
+// Runs argv in folder and discards its output, killed as ctx ends.
 func (self *programImportRoomStep) runIn(ctx context.Context, folder string, argv ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -655,6 +664,7 @@ func (self *programImportRoomStep) installTools(ctx context.Context, files *prog
 	return installed, files.root.RemoveAll(path.Join(programImportStateFolder, "tools"))
 }
 
+// What to place: the harness' start, the items on and off, the trust the person gave and the egress.
 type programImportInstallArgs struct {
 	Start  *programImportRoomStart `json:"start"`
 	Items  []ProgramImportItem     `json:"items,omitempty"`
@@ -694,6 +704,7 @@ func (self *ProgramImportRoom) install(ctx context.Context, raw json.RawMessage)
 	return struct{}{}, ctx.Err()
 }
 
+// Gives the harness its home, remakes the administrator's folders and places the reviewed items in them.
 func (self *ProgramImportRoom) placeInstall(ctx context.Context, files *programImportRoomFiles, step *programImportRoomStep, args *programImportInstallArgs) error {
 	// What setup wrote in the harness's home is the harness's from now on. The pack stays root's.
 	root := &programImportRoomStep{container: step.container, user: "root", folder: "/", environment: step.environment}
@@ -807,6 +818,7 @@ func (self *ProgramImportRoom) configuration(ctx context.Context) (map[string][]
 	return files.configuration(ctx, programImportWorkspace)
 }
 
+// The placed configuration, as an archive.
 func (self *ProgramImportRoom) configurationReply(ctx context.Context, reply *programImportRoomReply) (any, error) {
 	config, err := self.configuration(ctx)
 	if err != nil {
@@ -832,10 +844,12 @@ func (self *ProgramImportRoom) sealed(ctx context.Context, seal ProgramSha256) e
 	return nil
 }
 
+// The seal the snapshot is taken under.
 type programImportSnapshotArgs struct {
 	Seal ProgramSha256 `json:"seal"`
 }
 
+// A snapshot's digest and size.
 type programImportSnapshotResult struct {
 	Snapshot  ProgramSha256 `json:"snapshot"`
 	ByteCount int64         `json:"byte_count"`
@@ -884,6 +898,7 @@ func (self *ProgramImportRoom) pack(ctx context.Context, raw json.RawMessage, re
 	return result, self.drive(ctx)
 }
 
+// Where the snapshot is kept, the digest and seal it must have, and the harness' start.
 type programImportRestoreArgs struct {
 	VaultId  Id                      `json:"vault_id"`
 	Path     string                  `json:"path"`
@@ -1039,6 +1054,7 @@ type programImportRoomObservation struct {
 	IdleMillis *int64 `json:"idle_millis,omitempty"`
 }
 
+// The room's phase, and what it holds now.
 func (self *ProgramImportRoom) observe(ctx context.Context) (*programImportRoomObservation, error) {
 	egress := self.args.Egress()
 	var holds map[string]uint64

@@ -85,11 +85,11 @@ func TestMailUnsubscribeOnApprovalRefusesWhatChanged(t *testing.T) {
 		step string
 		want error
 	}{
-		{"destination", ErrMailUnsubscribeTarget},
-		{"another message", ErrApprovalRefused},
-		{"policy", ErrSidecarGateDenied},
-		{"denied", ErrApprovalDenied},
-		{"withdrawn", ErrApprovalCancelled},
+		{step: "destination", want: ErrMailUnsubscribeTarget},
+		{step: "another message", want: ErrApprovalRefused},
+		{step: "policy", want: ErrSidecarGateDenied},
+		{step: "denied", want: ErrApprovalDenied},
+		{step: "withdrawn", want: ErrApprovalCancelled},
 	} {
 		host, list, ref := newTestMailUnsubscribeHost(t)
 		client, world := host.mail.client, host.world

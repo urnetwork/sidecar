@@ -119,6 +119,7 @@ type inferTeeAdmission struct {
 	assignments *inferTeeAssignments
 }
 
+// An admission of scope that starts at state.
 func newInferTeeAdmission(scope *inferTeeScope, state *inferTeeAdmissionState) *inferTeeAdmission {
 	pointer := new(atomic.Pointer[inferTeeAdmissionState])
 	pointer.Store(state)

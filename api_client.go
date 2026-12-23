@@ -174,6 +174,7 @@ func (self *SidecarApi) hostedLogStopped() bool {
 	return self.logStopped
 }
 
+// Notes whether api's log of the network is stopped, which logStopped keeps.
 func (self *SidecarApi) setHostedLogStopped(stopped bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

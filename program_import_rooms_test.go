@@ -719,8 +719,8 @@ func TestProgramImportRoomsUnreadVault(t *testing.T) {
 		err  error
 		want string
 	}{
-		{errors.New("dial tcp: no route to host"), "start"}, {ErrEvsHolderOffline, "start"}, {&os.PathError{Op: "write", Path: "archive", Err: syscall.ENOSPC}, "start"},
-		{ErrEvsPathAbsent, "snapshot"}, {fmt.Errorf("%w: a record cut short", ErrEvsSealInvalid), "snapshot"}, {ErrEvsErased, "snapshot"}, {ErrEvsObjectMissing, "snapshot"},
+		{err: errors.New("dial tcp: no route to host"), want: "start"}, {err: ErrEvsHolderOffline, want: "start"}, {err: &os.PathError{Op: "write", Path: "archive", Err: syscall.ENOSPC}, want: "start"},
+		{err: ErrEvsPathAbsent, want: "snapshot"}, {err: fmt.Errorf("%w: a record cut short", ErrEvsSealInvalid), want: "snapshot"}, {err: ErrEvsErased, want: "snapshot"}, {err: ErrEvsObjectMissing, want: "snapshot"},
 	} {
 		world := newImportRoomsTestWorld(t)
 		snapshot, _ := world.get()

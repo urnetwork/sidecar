@@ -55,7 +55,7 @@ func TestProgramTemplateEvalProofAge(t *testing.T) {
 	defer cancel()
 	run, tools := testTemplateRepair("clean")
 	target := ProgramTemplateCheckout{Scope: ProgramTemplateRunScope{RunId: NewId()}, Template: "evals", Revision: NewId()}
-	guest := &templateEvalProofGuest{&testTemplateCheckGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}}}
+	guest := &templateEvalProofGuest{testTemplateCheckGuest: &testTemplateCheckGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}}}
 	clock := &templateEvalProofClock{now: time.UnixMilli(1_790_000_000_000)}
 	proofs, withdrawn := 0, false
 	work := &programTemplateRun{private: guest, guard: &run.guard, clock: clock,

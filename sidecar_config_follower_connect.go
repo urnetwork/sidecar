@@ -24,6 +24,19 @@ func (self *Sidecar) attachConfigFollower(follower *SidecarConfigFollower) (func
 		}
 		return nil, err
 	}
+	if page && follower.args.HeadCheckClients != nil {
+		// a page's replica attaches no evs component, which keeps a native member's hints stream
+		_, evs := follower.args.HeadCheckClients()
+		removeStoreHints, err := self.AddComponent(&pageStoreHints{client: evs})
+		if err != nil {
+			removeFollower()
+			return nil, err
+		}
+		return func() {
+			removeStoreHints()
+			removeFollower()
+		}, nil
+	}
 	if witness == nil {
 		return removeFollower, nil
 	}

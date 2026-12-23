@@ -207,7 +207,6 @@ func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool
 	if view.head.chain != head.chain || view.erasureSetUnreadable || view.newerFormat {
 		return nil, ErrEvsIndexExcluded
 	}
-	indexOff := view.writeRoot().off()
 	key, err := self.client.args.Gkm.CurrentRepoKey(ctx, self.repoId)
 	if err != nil {
 		return nil, err
@@ -216,16 +215,31 @@ func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool
 	if err != nil {
 		return nil, err
 	}
-	names, after, covered := map[[indexIdByteCount]byte]*FileName(nil), uint64(0), (func(uint64, Id) bool)(nil)
-	if !indexOff {
-		// with the index off no writer keeps the partition, and what may be left of one says nothing: the ref's own
-		// pushes hold every name then
-		if _, names, err = view.readNames(ctx, refKey); err != nil {
+	if view.writeRoot().off() {
+		// no writer keeps the partition, so the names come from the ref's own directories
+		files, err := self.namesListed(ctx, refId, refKey, contentVersion)
+		if errors.Is(err, ErrEvsOverlayBase) {
+			return self.heldFileNames(refId, "index off")
+		}
+		if err != nil {
 			return nil, err
 		}
-		after = view.namesThrough()
+		if state, err = self.client.verifier.config(); err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(auth, state.Pin().GetChain()) {
+			return nil, errFileNamesPolicyMoved
+		}
+		out := &FileNames{HeadVersion: contentVersion, RepoId: self.repoId, RefId: refId, Files: files}
+		self.cacheFileNames(out, contentHead, store.refId, head, auth)
+		return out, nil
 	}
-	if git && !indexOff {
+	_, names, err := view.readNames(ctx, refKey)
+	if err != nil {
+		return nil, err
+	}
+	after, covered := view.namesThrough(), (func(uint64, Id) bool)(nil)
+	if git {
 		// the companion commits on its own ref, and says in its rows what it holds of this one
 		horizon, writers := indexCoverageRows(view.writeRoot(), refId)
 		after = horizon
@@ -237,12 +251,8 @@ func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool
 	}
 	out := &FileNames{HeadVersion: contentVersion, RepoId: self.repoId, RefId: refId}
 	if !since.complete {
-		reason := "indexing"
-		if indexOff {
-			reason = "index off"
-		}
-		if indexOff || view.writeRoot().namesManifestFile == nil {
-			if out, err = self.heldFileNames(refId, reason); err != nil {
+		if view.writeRoot().namesManifestFile == nil {
+			if out, err = self.heldFileNames(refId, "indexing"); err != nil {
 				return nil, err
 			}
 		} else {

@@ -34,12 +34,12 @@
     "transcript": true
   },
   {
-    "file": "04-beforeMCPExecution-mail_send.json",
+    "file": "04-beforeMCPExecution-dns_set.json",
     "kind": "pre_tool_use",
     "harness_event": "beforeMCPExecution",
     "session_id": "conf-cursor-0001",
     "tool_kind": "mcp",
-    "tool_name": "mail_send",
+    "tool_name": "dns_set",
     "tool_server": "ur",
     "input_hashed": true,
     "cwd": "/work/project",
@@ -47,12 +47,12 @@
     "transcript": true
   },
   {
-    "file": "05-afterMCPExecution-mail_send.json",
+    "file": "05-afterMCPExecution-dns_set.json",
     "kind": "post_tool_use",
     "harness_event": "afterMCPExecution",
     "session_id": "conf-cursor-0001",
     "tool_kind": "mcp",
-    "tool_name": "mail_send",
+    "tool_name": "dns_set",
     "tool_server": "ur",
     "input_hashed": true,
     "cwd": "/work/project",

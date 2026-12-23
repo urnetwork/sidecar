@@ -61,8 +61,8 @@ func TestProgramImportSealFollowsLinks(t *testing.T) {
 		sealed  bool
 		content string
 	}{
-		{"opt/pack/draw/SKILL.md", true, "Draw something else."}, {"opt/pack/draw/parts/more.md", true, "Less."}, {"opt/pack/paint/SKILL.md", true, "Paint it black."},
-		{"opt/pack/later", true, "Now."}, {"opt/pack/other.md", false, "Another."}, {"home/agent/history", false, "A turn."},
+		{name: "opt/pack/draw/SKILL.md", sealed: true, content: "Draw something else."}, {name: "opt/pack/draw/parts/more.md", sealed: true, content: "Less."}, {name: "opt/pack/paint/SKILL.md", sealed: true, content: "Paint it black."},
+		{name: "opt/pack/later", sealed: true, content: "Now."}, {name: "opt/pack/other.md", sealed: false, content: "Another."}, {name: "home/agent/history", sealed: false, content: "A turn."},
 	} {
 		if err := os.WriteFile(filepath.Join(folder, change.name), []byte(change.content), 0o644); err != nil {
 			t.Fatal(err)
@@ -130,10 +130,10 @@ func TestProgramImportPlacesBesidePlugins(t *testing.T) {
 		items  []ProgramImportItem
 		placed []string
 	}{
-		{[]ProgramImportItem{plugin("paint", "plugins/paint"), skill("plugins/paint/skills/one"), skill("plugins/paintbox/skills/two"), skill("skills/three")}, []string{"three", "two"}},
-		{[]ProgramImportItem{plugin("paint", "."), skill("skills/one"), skill(".claude/skills/two")}, []string{"two"}},
-		{[]ProgramImportItem{plugin("paint", "packages/paint"), skill("packages/paint/skills/one")}, []string{}},
-		{[]ProgramImportItem{skill("plugins/paint/skills/one")}, []string{"one"}},
+		{items: []ProgramImportItem{plugin("paint", "plugins/paint"), skill("plugins/paint/skills/one"), skill("plugins/paintbox/skills/two"), skill("skills/three")}, placed: []string{"three", "two"}},
+		{items: []ProgramImportItem{plugin("paint", "."), skill("skills/one"), skill(".claude/skills/two")}, placed: []string{"two"}},
+		{items: []ProgramImportItem{plugin("paint", "packages/paint"), skill("packages/paint/skills/one")}, placed: []string{}},
+		{items: []ProgramImportItem{skill("plugins/paint/skills/one")}, placed: []string{"one"}},
 	} {
 		pack := map[string]string{}
 		for _, item := range test.items {

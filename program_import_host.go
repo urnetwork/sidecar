@@ -233,6 +233,7 @@ func (self *ProgramSettings) readImport(ctx context.Context, clock Clock, read f
 	}
 }
 
+// One read of the installed list, which InstalledPacks makes again where an import moved under it.
 func (self *ProgramSettings) installedPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	items, err := self.savedPacks(ctx, name)
 	if err != nil {
@@ -302,6 +303,7 @@ func (self *ProgramSettings) ShownPacks(ctx context.Context, name string) ([]*Pr
 	return rows, ctx.Err()
 }
 
+// ShownPacks' rows without their branches and pull requests.
 func (self *ProgramSettings) shownPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	rows, err := self.InstalledPacks(ctx, name)
 	if err != nil && (name == "" || !errors.Is(err, ErrProgramNotFound)) {

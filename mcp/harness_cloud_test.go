@@ -56,6 +56,8 @@ var testCloudEnvironmentReaders = []string{
 	"daemon_socket_unix.go",
 	// the enclave's seccomp shim, which passes its whole environment on to the program it execs, reading no variable
 	"enclave_container_linux.go",
+	// the same shim of a private command (HUMAN-5; DESIGN-COMPUTE 37.16), whose values come on descriptors instead
+	"enclave_container_private_linux.go",
 	// a test binary's stand-in for the agents' container, which reads PATH alone for the commands it starts
 	"harness_container_process_testhooks.go",
 	"identity_host_stores.go",

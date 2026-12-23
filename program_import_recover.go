@@ -241,6 +241,8 @@ func (self *programImportOwner) recoverImports(ctx context.Context, items []*Pro
 	return errors.Join(append(failures, self.settleSetups(items))...)
 }
 
+// Settles one enclave by what was left of its import: a setup cut off is undone, one its record names gets its receipt
+// again, and one no record names is stopped.
 func (self *programImportOwner) recoverRoom(ctx context.Context, rooms programImportKeptRooms, items []*ProgramImportProgress, record *programImportRoomRecord, left programImportLeft) error {
 	switch left {
 	case programImportLeftSetup:
@@ -377,6 +379,7 @@ func (self *programImportLiveRegistry) halted(enclaveId Id) bool {
 	return self.haltedEnclaveIds[enclaveId]
 }
 
+// Notes that this process stopped an enclave no signed record names.
 func (self *programImportLiveRegistry) halt(enclaveId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

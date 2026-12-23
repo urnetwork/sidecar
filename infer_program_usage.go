@@ -142,6 +142,7 @@ func (self *inferProgramUsageBook) count(call *InferCall, usage *InferUsage) {
 	}
 }
 
+// Adds one call's usage to its run's. A file that does not read is started again.
 func (self *inferProgramUsageBook) add(runId Id, use inferProgramUse, usage *InferUsage) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -14,10 +14,12 @@ import (
 	"io"
 )
 
+// Where the vault keeps an import's snapshot.
 func programImportSnapshotPath(enclaveId Id) string {
 	return "imports/" + enclaveId.String() + "/snapshot.tar.zst"
 }
 
+// Where the vault keeps an import's pack.
 func programImportPackPath(enclaveId Id) string {
 	return "imports/" + enclaveId.String() + "/pack.tar.gz"
 }
@@ -37,6 +39,7 @@ type programImportMemberVault struct {
 	client func() *EvsClient
 }
 
+// The member's vault repo, refused while no client serves it.
 func (self *programImportMemberVault) repo(vaultId Id) (*EvsRepo, error) {
 	client := self.client()
 	if client == nil || vaultId == (Id{}) {
@@ -45,6 +48,7 @@ func (self *programImportMemberVault) repo(vaultId Id) (*EvsRepo, error) {
 	return client.Repo(vaultId), nil
 }
 
+// Writes a file of an import's, with no older version kept where the format lets that be said.
 func (self *programImportMemberVault) write(ctx context.Context, vaultId Id, path string, content io.Reader, size int64) error {
 	repo, err := self.repo(vaultId)
 	if err != nil {
@@ -66,6 +70,7 @@ func (self *programImportMemberVault) write(ctx context.Context, vaultId Id, pat
 	return nil
 }
 
+// Writes the file's newest version to out, up to limit bytes.
 func (self *programImportMemberVault) read(ctx context.Context, vaultId Id, path string, limit int64, out io.Writer) error {
 	repo, err := self.repo(vaultId)
 	if err != nil {
@@ -75,6 +80,7 @@ func (self *programImportMemberVault) read(ctx context.Context, vaultId Id, path
 	return err
 }
 
+// Removes the files; one that is gone already is no failure.
 func (self *programImportMemberVault) erase(ctx context.Context, vaultId Id, paths ...string) error {
 	repo, err := self.repo(vaultId)
 	if err != nil {

@@ -947,6 +947,8 @@ message ThreadBody {                        // thread (second pass, entry 4)
   string default_choice = 16;               // for a question, the choice the agent takes meanwhile
   bool found = 17;                          // the end check found it and the agent did not file it
   bool unverified = 18;                     // the check could not decide it
+  int64 drop_ms = 19;                       // when the person dropped it from a device that does not hold its folder,
+                                            // the drop waiting for that one (K-99); 0 for none
 }
 
 message ThreadSource {

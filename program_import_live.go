@@ -270,6 +270,7 @@ func importMoved(what string, err error) error {
 	return &programImportMovedError{what: what, err: err}
 }
 
+// What the person reads: what changed, and to read the page again.
 func (self *programImportMovedError) Error() string {
 	text := "The import changed while its page was read (" + self.what + "). Read it again."
 	if self.err != nil && !errors.Is(self.err, ErrProgramImportChanged) {
@@ -278,6 +279,7 @@ func (self *programImportMovedError) Error() string {
 	return text
 }
 
+// Reads as a changed import, and as its cause where one is known.
 func (self *programImportMovedError) Unwrap() []error {
 	if self.err == nil {
 		return []error{ErrProgramImportChanged}

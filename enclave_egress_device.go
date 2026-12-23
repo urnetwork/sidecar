@@ -78,6 +78,7 @@ func NewEnclaveDeviceEgress(args *EnclaveDeviceEgressArgs) (*EnclaveDeviceEgress
 	return newEnclaveDeviceEgress(args, filer, store)
 }
 
+// The device's egress over store, refused without a view of the enclaves; nil settings take the defaults.
 func newEnclaveDeviceEgress(args *EnclaveDeviceEgressArgs, filer *BridgeFiler, store EnclaveEgressSettingsStore) (*EnclaveDeviceEgress, error) {
 	if args.View == nil {
 		return nil, ErrEnclaveSettingsUnavailable

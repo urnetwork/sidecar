@@ -29,10 +29,10 @@ func TestEvsMirrorHostKeepsTheNewestTimeADeviceSigned(t *testing.T) {
 		at   time.Time
 		want time.Time
 	}{
-		{"a push weeks old, read as this device starts", now.Add(-21 * 24 * time.Hour), now.Add(-21 * 24 * time.Hour)},
-		{"a newer one", now.Add(-time.Hour), now.Add(-time.Hour)},
-		{"an older one of another ref, read after it", now.Add(-48 * time.Hour), now.Add(-time.Hour)},
-		{"one by a clock ahead of this device's", now.Add(time.Hour), now},
+		{what: "a push weeks old, read as this device starts", at: now.Add(-21 * 24 * time.Hour), want: now.Add(-21 * 24 * time.Hour)},
+		{what: "a newer one", at: now.Add(-time.Hour), want: now.Add(-time.Hour)},
+		{what: "an older one of another ref, read after it", at: now.Add(-48 * time.Hour), want: now.Add(-time.Hour)},
+		{what: "one by a clock ahead of this device's", at: now.Add(time.Hour), want: now},
 	} {
 		host.changed(hosted, &EvsRepoChange{RefId: refId, Version: uint64(i + 1), SignerSidecarId: indexerId, SignedAt: signed.at})
 		if at, seen := host.SeenAt(indexerId); !seen || !at.Equal(signed.want) {

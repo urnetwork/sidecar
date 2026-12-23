@@ -62,31 +62,6 @@ func (self *testSessionEnclave) reopen(t *testing.T) {
 	self.receiver = receiver
 }
 
-// A synthetic signed roster. The target is fixed independently of the route the link reports.
-type testSessionEnclaveAuth struct {
-	sidecar.RecordAuthView
-	target sidecar.SessionEnclaveTarget
-	unread *atomic.Bool
-}
-
-// Only the one admitted agents' device may receive runs.
-func (self *testSessionEnclaveAuth) AdmitsSessionEnclave(device sidecar.Id, enclave sidecar.Id, sponsor sidecar.Id) bool {
-	return self.target.SidecarId == device && self.target.EnclaveId == enclave && self.target.SponsorId == sponsor
-}
-
-// A tagged device is no consented device of its sponsor's, as the live roster answers for every enclave.
-func (self *testSessionEnclaveAuth) Consented(repoId sidecar.Id, device sidecar.Id) bool {
-	return device != self.target.SidecarId && self.RecordAuthView.Consented(repoId, device)
-}
-
-// The enclave reads its sponsor's vault by its admission, until the grant ends.
-func (self *testSessionEnclaveAuth) Reads(repoId sidecar.Id, device sidecar.Id) bool {
-	if device == self.target.SidecarId && self.unread != nil && self.unread.Load() {
-		return false
-	}
-	return self.RecordAuthView.Reads(repoId, device)
-}
-
 // A device with an admitted agents' enclave. Only the local roster knows its incarnation.
 func newTestSessionEnclave(t *testing.T, world *testRecordWorld) *testSessionEnclave {
 	t.Helper()
@@ -99,7 +74,7 @@ func newTestSessionEnclave(t *testing.T, world *testRecordWorld) *testSessionEnc
 	admitted := pair.target
 	for _, device := range []*testSessionHarnessHost{pair.sender, pair.host} {
 		device.record.Bind(nil, func() sidecar.RecordAuthView {
-			return &testSessionEnclaveAuth{RecordAuthView: world.auth.Tip(), target: admitted, unread: &pair.unread}
+			return sidecar.SessionEnclaveAuthForTest(world.auth.Tip(), world.vaultId, admitted, &pair.unread)
 		})
 	}
 	pair.reopen(t)

@@ -1055,6 +1055,7 @@ message MailRecipientApproval { string alias = 1; string recipient = 2; bytes de
 message SmtpOutboxEntry {
   bytes effect_key = 1; bytes message_sha256 = 2; string sender = 3; repeated string recipients = 4;
   uint32 flags = 5; repeated string tl4_domains = 6; uint64 create_time_ms = 7; uint64 approval_not_after = 8;
+  uint64 send_before_ms = 9;
 }
 // §14.5's modes, numbered as SmtpProof.mode, and its outcomes, in the order written; §15.7's or/ row, one file a send.
 enum MailSendMode { MAIL_SEND_MODE_UNSPECIFIED = 0; MAIL_SEND_BDAT = 1; MAIL_SEND_DATA = 2; }

@@ -45,6 +45,7 @@ type programImportLayerWriter struct {
 	limit int64
 }
 
+// Writes on while the whole stays within the limit.
 func (self *programImportLayerWriter) Write(p []byte) (int, error) {
 	if self.limit-self.count < int64(len(p)) {
 		return 0, ErrProgramImportSnapshotSize
@@ -60,12 +61,14 @@ type programImportDigest struct {
 	hash hash.Hash
 }
 
+// Writes to out what is written to it, up to limit bytes, and hashes that.
 func newProgramImportDigest(out io.Writer, limit int64) *programImportDigest {
 	digest := &programImportDigest{hash: sha256.New()}
 	digest.programImportLayerWriter = programImportLayerWriter{out: io.MultiWriter(out, digest.hash), limit: limit}
 	return digest
 }
 
+// The digest of what was written.
 func (self *programImportDigest) sum() ProgramSha256 { return ProgramSha256(self.hash.Sum(nil)) }
 
 // Packs layer to out and answers the archive's SHA-256 and size. Of the folders in transient only the folder is packed.
