@@ -14170,13 +14170,16 @@ wider     the run's whole test, configured or the repository's, runs on a copy o
 compete   attempts start only at a step whose call waits for a key, once for each step, where §31.11's own
           conditions hold: a model the bench found gaining, the budget for every attempt, and the person's
           switch on; the agent's own work is the first of the 2 to 4 attempts the bench set, so one fewer
-          child starts; each works in its own copy and leaves the 10% of 35.20
+          child starts; each works in its own copy and leaves the 10% of 35.20; since each has a share of all
+          the budget has left, one step's attempts are under way at a time where a run budget binds; a run
+          woken with its first pass still open keeps count of its tests and of the steps attempted
 ranked    both rank behind the first pass's checks and ahead of later work, as the order says: they take idle
           room before a later item that is ready for it, stop none that runs, and where the first pass needs
           cores later work gives its own back first; at serious heat neither runs (35.19)
 kept      once all of a step's attempts have ended, the first in the order they started that passed the whole
-          test is kept, and none that changed or removed a test or changed how the tests run; its change goes
-          into the files only while they are what it started from and no call holds their keys; if they have
+          test is kept, and none that changed or removed a test, changed how the tests run or added a file
+          that runs before them (35.7); its change goes whole or not at all into the files, only while they
+          are what it started from and no call holds their keys; if they have
           changed, the agent's own work stands and the agent is shown the change as untrusted text; when the
           step is done, or the first pass is delivered or out of time, attempts left over end unused; every
           attempt's cost shows on the meter and the run's result

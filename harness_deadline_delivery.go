@@ -54,7 +54,9 @@ type harnessDelivery struct {
 	beside []*harnessLaterItem
 	ended  []*harnessLaterItem
 	// The steps of the items that were tried and not kept.
-	dropped  map[string]bool
+	dropped map[string]bool
+	// What idle cores did for the open first pass, while no turn of it is under way.
+	idle     harnessIdleCounts
 	results  []HarnessPassResult
 	notified bool
 	// What the last partial delivery held, by digest.
