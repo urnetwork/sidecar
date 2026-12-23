@@ -4,9 +4,13 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -108,5 +112,52 @@ func TestProgramImportRemakesManagedFolder(t *testing.T) {
 	files, _ = testImportRoomFiles(t, map[string]string{"home/agent/own/keep": "Kept."}, map[string]string{"etc": "home/agent/own"})
 	if err := files.remake(programImportManagedFolder); !errors.Is(err, ErrProgramImportInstallFailed) {
 		t.Fatal("the managed settings were put through a link", err)
+	}
+}
+
+// A plugin that is on brings its own folder's items and the skills of its skills folder. An item of another plugin whose
+// name only begins alike, and a skill the harness does not load as the plugin's, are placed as their own.
+func TestProgramImportPlacesBesidePlugins(t *testing.T) {
+	skill := func(folder string) ProgramImportItem {
+		return ProgramImportItem{Path: folder + "/SKILL.md", Name: path.Base(folder), Kind: "skill", Folder: folder, Enabled: true}
+	}
+	plugin := func(name, folder string) ProgramImportItem {
+		return ProgramImportItem{Path: name, Name: name + "@market", Kind: "plugin", Folder: folder, Enabled: true}
+	}
+	for _, test := range []struct {
+		items  []ProgramImportItem
+		placed []string
+	}{
+		{[]ProgramImportItem{plugin("paint", "plugins/paint"), skill("plugins/paint/skills/one"), skill("plugins/paintbox/skills/two"), skill("skills/three")}, []string{"three", "two"}},
+		{[]ProgramImportItem{plugin("paint", "."), skill("skills/one"), skill(".claude/skills/two")}, []string{"two"}},
+		{[]ProgramImportItem{plugin("paint", "packages/paint"), skill("packages/paint/skills/one")}, []string{}},
+		{[]ProgramImportItem{skill("plugins/paint/skills/one")}, []string{"one"}},
+	} {
+		pack := map[string]string{}
+		for _, item := range test.items {
+			if item.Kind == "skill" {
+				pack["work/pack/"+item.Path] = "---\nname: " + item.Name + "\n---\n"
+			}
+		}
+		pack["work/pack/README.md"] = "A pack."
+		files, folder := testImportRoomFiles(t, pack, nil)
+		installs := []string{}
+		placing := &programImportPlacing{files: files, harness: "claude", pack: "work/pack", request: &ProgramImportInstall{Workspace: "/work", Items: test.items},
+			run: func(ctx context.Context, argv ...string) error {
+				installs = append(installs, strings.Join(argv, " "))
+				return nil
+			}}
+		if err := placing.place(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		placed := []string{}
+		if entries, err := os.ReadDir(filepath.Join(folder, "home/agent/.agents/skills")); err == nil {
+			for _, entry := range entries {
+				placed = append(placed, entry.Name())
+			}
+		}
+		if !slices.Equal(placed, test.placed) || (len(installs) != 0) != (test.items[0].Kind == "plugin") {
+			t.Errorf("of %+v were placed %v, want %v; %v", test.items, placed, test.placed, installs)
+		}
 	}
 }
