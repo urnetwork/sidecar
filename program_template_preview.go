@@ -37,6 +37,8 @@ type ProgramTemplateRequest struct {
 	Zone          string `json:"zone,omitempty"`
 	Update        bool   `json:"update,omitempty"`
 	PreviewSha256 string `json:"preview_sha256,omitempty"`
+	// Installs again what stopped before its branch, under an approval of its own (program_template_again.go).
+	Again bool `json:"again,omitempty"`
 }
 
 // The trusted base and runner at the time of preview. Only the text of known configuration
@@ -490,19 +492,8 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 		}
 		// An approval can survive a restart. Rebuild its diff against the same
 		// predecessor after the selected draft has already reached the vault.
-		choice := previous.Program.Template.Selection
-		if choice.Update && request.PreviewSha256 != "" && request.PreviewSha256 == choice.PreviewSha256 {
-			view, err := store.standingView(ctx, previous.Program.Id)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			if previous.Replaces == nil || !view.complete || view.current == nil || view.current.EntryId != previous.EntryId {
-				return nil, nil, nil, ErrProgramVersionConflict
-			}
-			previous = view.versions[*previous.Replaces]
-			if previous == nil || previous.Program.Template == nil || previous.Program.Template.Selection == nil || previous.Program.Template.Id != request.Template || previous.Program.Template.Selection.Repository != repository {
-				return nil, nil, nil, ErrProgramVersionConflict
-			}
+		if previous, err = self.templateUpdated(ctx, store, previous, request); err != nil {
+			return nil, nil, nil, err
 		}
 		if !previous.Program.matchesTemplateOrigin() {
 			view, err := store.standingView(ctx, previous.Program.Id)

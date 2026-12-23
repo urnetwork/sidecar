@@ -17,6 +17,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -55,6 +56,12 @@ type programTemplateInstallClaim struct {
 type programTemplateInstallEnd struct {
 	entry   Id
 	program Id
+	// What the person chose, which no later change of the program's words or reviewer moves: the preview, and the ended
+	// install this one comes after.
+	preview string
+	after   Id
+	// The later approvals that only changed the installed program.
+	changes []Id
 	// The program's name, as its record's words begin.
 	name       string
 	schedule   Id
@@ -98,6 +105,12 @@ func (self *programScheduleHistory) templateInstalls(head *programScheduleVersio
 		v := chain[i]
 		if previous == nil || !bytes.Equal(previous.GetApprovalId(), v.body.GetApprovalId()) {
 			current = templateInstallOf(v, versions)
+			if index := slices.IndexFunc(installs, func(installed *programTemplateInstallEnd) bool {
+				return installed.delivered() && current.asks(installed)
+			}); 0 <= index {
+				installs[index].changes = append(installs[index].changes, v.entryId)
+				current = nil
+			}
 			if current != nil {
 				installs = append(installs, current)
 			}
@@ -126,6 +139,16 @@ func (self *programScheduleHistory) templateInstalls(head *programScheduleVersio
 	return installs
 }
 
+// Whether both ask for the same install.
+func (self *programTemplateInstallEnd) asks(other *programTemplateInstallEnd) bool {
+	return self != nil && self.program == other.program && self.release == other.release && self.preview == other.preview && self.after == other.after
+}
+
+// Whether the install ended with its branch. One that the person didn't approve on a git host has none.
+func (self *programTemplateInstallEnd) delivered() bool {
+	return self.outcome == ProgramScheduleCompleted && (self.record == nil || self.record.Pull != "")
+}
+
 // The install an activation asks for, nil where it is no template's or only changes an installed one's drafts.
 func templateInstallOf(activation *programScheduleVersion, versions map[Id]*ProgramVersion) *programTemplateInstallEnd {
 	for _, version := range versions {
@@ -143,7 +166,7 @@ func templateInstallOf(activation *programScheduleVersion, versions map[Id]*Prog
 			return nil
 		}
 		install := &programTemplateInstallEnd{entry: activation.entryId, program: program.Id, name: program.Name, schedule: selected.ScheduleId, repository: selected.Repository,
-			release: program.Template.Sha256, branch: program.Template.Prefix + "install"}
+			release: program.Template.Sha256, branch: program.Template.Prefix + "install", preview: selected.PreviewSha256, after: selected.after()}
 		if selected.Update {
 			install.branch = program.Template.Prefix + "update"
 		}
@@ -195,7 +218,7 @@ func (self *ProgramStanding) templateInstallState(ctx context.Context, schedule,
 		return nil, err
 	}
 	for _, install := range installs {
-		if install.entry == entry {
+		if install.entry == entry || slices.Contains(install.changes, entry) {
 			return install, nil
 		}
 	}

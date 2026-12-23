@@ -102,6 +102,10 @@ type ProgramTemplateSelection struct {
 	Files         []string `json:"files"`
 	PreviewSha256 string   `json:"preview_sha256"`
 	Update        bool     `json:"update"`
+	// The program's version that an update is measured against.
+	From *Id `json:"from,omitempty"`
+	// The schedule entry of the first run that ended without its branch, which the person installs again after.
+	After *Id `json:"after,omitempty"`
 }
 
 // Rejects archive traversal and aliases into a checkout's own control files.
