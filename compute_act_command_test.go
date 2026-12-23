@@ -41,16 +41,16 @@ func TestComputeActCommandNamesItsNetworkAndAct(t *testing.T) {
 	}
 	id := networkId.String()
 	for _, c := range []struct{ path, body string }{
-		{"/compute/checkout", ``}, {"/compute/checkout", `null`}, {"/compute/checkout", `{"credits":"35"}`},
-		{"/compute/checkout", `{"network":"` + id + `"}`}, {"/compute/checkout", `{"credits":35,"network":"` + id + `"}`},
-		{"/compute/checkout", `{"credits":"12","network":"` + id + `"}`}, {"/compute/checkout", `{"credits":"035","network":"` + id + `"}`},
-		{"/compute/checkout", `{"credits":"35", "network":"` + id + `"}`}, {"/compute/checkout", `{"network":"` + id + `","tier":"pro"}`},
-		{"/compute/checkout", `{"credits":"35","month_nano_usd":"1","network":"` + id + `","network_plan":"community","tier":"pro"}`},
-		{"/compute/checkout", `{"auto_renew":"monthly","credits":"35","network":"` + id + `"}`},
-		{"/compute/credits/crypto", `{"asset":"synthetic","network":"` + id + `","quantity":"5"}`},
-		{"/compute/refund", `{"lot_id":"` + (Id{}).String() + `","network":"` + id + `"}`}, {"/compute/refund", `{"credits":"35","network":"` + id + `"}`},
-		{"/compute/promo/redeem", `{"code":"SYNTHETIC2026","network":"` + id + `"}`}, {"/compute/promo/redeem", `{"code_commitment":"AAAA","network":"` + id + `"}`},
-		{"/compute/spend", `{"credits":"35","network":"` + id + `"}`},
+		{path: "/compute/checkout", body: ``}, {path: "/compute/checkout", body: `null`}, {path: "/compute/checkout", body: `{"credits":"35"}`},
+		{path: "/compute/checkout", body: `{"network":"` + id + `"}`}, {path: "/compute/checkout", body: `{"credits":35,"network":"` + id + `"}`},
+		{path: "/compute/checkout", body: `{"credits":"12","network":"` + id + `"}`}, {path: "/compute/checkout", body: `{"credits":"035","network":"` + id + `"}`},
+		{path: "/compute/checkout", body: `{"credits":"35", "network":"` + id + `"}`}, {path: "/compute/checkout", body: `{"network":"` + id + `","tier":"pro"}`},
+		{path: "/compute/checkout", body: `{"credits":"35","month_nano_usd":"1","network":"` + id + `","network_plan":"community","tier":"pro"}`},
+		{path: "/compute/checkout", body: `{"auto_renew":"monthly","credits":"35","network":"` + id + `"}`},
+		{path: "/compute/credits/crypto", body: `{"asset":"synthetic","network":"` + id + `","quantity":"5"}`},
+		{path: "/compute/refund", body: `{"lot_id":"` + (Id{}).String() + `","network":"` + id + `"}`}, {path: "/compute/refund", body: `{"credits":"35","network":"` + id + `"}`},
+		{path: "/compute/promo/redeem", body: `{"code":"SYNTHETIC2026","network":"` + id + `"}`}, {path: "/compute/promo/redeem", body: `{"code_commitment":"AAAA","network":"` + id + `"}`},
+		{path: "/compute/spend", body: `{"credits":"35","network":"` + id + `"}`},
 	} {
 		if act, err := ParseComputeActCommand(c.path, []byte(c.body)); !errors.Is(err, ErrComputeActCommand) {
 			t.Errorf("%s %s was read as %+v: %v", c.path, c.body, act, err)

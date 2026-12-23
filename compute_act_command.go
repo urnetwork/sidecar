@@ -140,6 +140,7 @@ func ComputeRedeemCommand(networkId Id, code string, random io.Reader) (command 
 	return command, base64.RawURLEncoding.EncodeToString(nonce) + "." + code, nil
 }
 
+// The commitment to code under nonce, which a redemption's command carries in the code's place.
 func computePromoCommitment(nonce []byte, code string) string {
 	digest := sha256.New()
 	digest.Write([]byte(computePromoCommitmentLabel))

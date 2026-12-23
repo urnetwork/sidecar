@@ -51,6 +51,10 @@ func TestFs140LogBelowThePinIsRefusedAsARollback(t *testing.T) {
 	fs140Run(t, Fs140Rollback)
 }
 
+func TestFs140LogBelowThePinMovesNoDeviceThatKeptItsLog(t *testing.T) {
+	fs140Run(t, Fs140RollbackKeptLog)
+}
+
 func TestFs140IslandComparesNoOtherLog(t *testing.T) {
 	fs140Run(t, Fs140Island)
 }

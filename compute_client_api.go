@@ -932,6 +932,7 @@ func (self *SidecarApi) computeCheckoutSend(ctx context.Context, settings *Compu
 	return answer.checkout(settings, args.Tier)
 }
 
+// What api answers a checkout, a field nil where the answer left it out.
 type computeCheckoutAnswer struct {
 	Url          *string `json:"url"`
 	ExpireTimeMs *int64  `json:"expire_time_ms"`
@@ -1555,11 +1556,13 @@ func (self *SidecarApi) ComputeRefund(ctx context.Context, lotId Id) (*ComputeRe
 	return answer.refund(lotId)
 }
 
+// What api answers a refund, a field nil where the answer left it out.
 type computeRefundAnswer struct {
 	LotId           *Id    `json:"lot_id"`
 	RefundedNanoUsd *int64 `json:"refunded_nano_usd"`
 }
 
+// The refund of lotId, an error for another lot's or one with no amount.
 func (self *computeRefundAnswer) refund(lotId Id) (*ComputeRefund, error) {
 	if self.LotId == nil || *self.LotId != lotId || self.RefundedNanoUsd == nil || *self.RefundedNanoUsd < 0 {
 		return nil, computeReplyError(computeRefundRoute, "another lot, or no refunded amount")
@@ -1613,12 +1616,14 @@ func (self *SidecarApi) ComputePromoRedeem(ctx context.Context, code string) (*C
 	return answer.redemption()
 }
 
+// What api answers a redeemed code, a field nil where the answer left it out.
 type computeRedemptionAnswer struct {
 	LotId         *Id    `json:"lot_id"`
 	CreditNanoUsd *int64 `json:"credit_nano_usd"`
 	ExpireTimeMs  *int64 `json:"expire_time_ms"`
 }
 
+// The credit the code gave, an error for an answer without its lot, amount or expiry.
 func (self *computeRedemptionAnswer) redemption() (*ComputeRedemption, error) {
 	if self.LotId == nil || *self.LotId == (Id{}) || self.CreditNanoUsd == nil || *self.CreditNanoUsd <= 0 ||
 		self.ExpireTimeMs == nil || *self.ExpireTimeMs <= 0 {

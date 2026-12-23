@@ -448,6 +448,7 @@ func importPackHook(entry json.RawMessage, place func(hook map[string]any, comma
 	return json.Marshal(group)
 }
 
+// Text as one word of a POSIX shell command.
 func importShellQuote(text string) string {
 	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }

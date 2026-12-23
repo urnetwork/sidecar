@@ -624,6 +624,10 @@ func (self *HarnessRpcCodec) writeRecord(encoded []byte, event *HarnessEvent) er
 	if err == nil && count != len(data) {
 		err = io.ErrShortWrite
 	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) {
+		// the other end closed the link, which is its orderly end whether a read or a write meets it first
+		return self.end(ErrHarnessRpcClosed)
+	}
 	if err != nil {
 		return self.end(fmt.Errorf("%w: %w", ErrHarnessRpcClosed, err))
 	}
