@@ -7972,8 +7972,8 @@ waits rather than fails.
 5. In a second run the lead launches three children and, with nothing else to do, calls `agent_wait` on them with
    `any`: it returns the first to end. It then calls `agent_wait` with `all` and no timeout while one child runs on:
    at 10 minutes it returns the two ended so far, and the last answer arrives as a message.
-6. The lead launches 40 children at once: those past the run's backstop of 32 agents at work wait, each a `wait` with
-   cause `agent`, shown queued in the agent tree, and start as others end; none is refused.
+6. With the run's backstop set to 32 agents at work (a desktop's own is 200, DESIGN-COMPUTE §34.8), the lead launches
+   40 children at once: those past it wait, each a `wait` with cause `agent`, shown queued in the agent tree, and start as others end; none is refused.
 
 **Holds**
 
@@ -8918,7 +8918,7 @@ Where ready work exceeds capacity, pass-1 work starts first, later work waits as
 work run only in idle capacity and are preempted for pass 1, and quick calls keep their own short queue.
 
 **Who:** dana (laptop), a lead agent on a scripted model whose plan has 36 pass-1 children and 10 later ones ready at
-once, under the run's backstop of 32 agents at work.
+once, under a run's backstop set to 32 agents at work (a desktop's own is 200, DESIGN-COMPUTE §34.8).
 
 1. The lead launches all 46: pass-1 children take every free place, and those past the backstop wait with the 10 later
    ones, each a `wait` with cause `agent`, shown queued in the agent tree.
@@ -9122,8 +9122,8 @@ and an agent there with a test suite of 200 shards and a build.
    32 tokens, and a tool that doesn't speak the protocol starts with its parallelism set from the tokens it holds.
 4. The source raises a memory-pressure signal: admission stops at once, and the youngest shard is stopped and queued
    again; when it clears, shards start again.
-5. The agent launches 500 children at once: the run's backstop holds, 32 agents at work or half the hosts' logical
-   cores, whichever is larger, those past it waiting with cause `agent`.
+5. The agent launches 500 children at once: the run's backstop holds, 200 agents at work on a desktop, and elsewhere 32
+   or half the hosts' logical cores, whichever is larger, those past it waiting with cause `agent`.
 
 **Holds**
 

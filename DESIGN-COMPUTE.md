@@ -13940,7 +13940,7 @@ It never scores a run against the agent's own estimate, which taught a model to 
 
 **D-DUE-15 (proposed).** Every host the Harness may place work on reports its physical and logical cores and load, memory, storage space and throughput, accelerators, power and thermal state every 5 s while a run is active, over the attach link's management mode, its latest kept as its host status in the person's vault; a hyper-thread counts as a fraction of a core; no server sees it (35.14). *Why:* R-DUE-8; CO-70; Hyper-Threading.
 
-**D-DUE-16 (proposed).** Work is admitted by CPU, memory and storage together: memory the hard limit, kept at 10% headroom with no memory pressure, each kind admitted by its measured peak per 5-minute window plus 15%, the largest over the past hour, never a declared figure, and an unmeasured kind with a wider margin; CPU soft, the 95% target where the scheduler stops starting work, each kind counted by its average; storage room plus 10%, workspace copies at their measured size, and unpacking within the volume's bandwidth; a jobserver in GNU make's protocol caps the threads across tools; the OS's memory-pressure signal brakes admission at once; writer children with their own copies stay under 0.75 of a host's cores and under 24; on a host serving a local model, each pass-1 call's speed comes before total output; work that doesn't fit waits with cause `host`, never blocking the queue; §34's 8 jobs and 32 agents become backstops raised by the hosts' cores (35.15). *Why:* R-DUE-8; CO-70: "utilize maximum resources"; DRF, Borg, VenusRL, Autopilot, Kubernetes VPA, SWE-MiniSandbox, SWE-bench, Late but Valuable, AIOS.
+**D-DUE-16 (proposed).** Work is admitted by CPU, memory and storage together: memory the hard limit, kept at 10% headroom with no memory pressure, each kind admitted by its measured peak per 5-minute window plus 15%, the largest over the past hour, never a declared figure, and an unmeasured kind with a wider margin; CPU soft, the 95% target where the scheduler stops starting work, each kind counted by its average; storage room plus 10%, workspace copies at their measured size, and unpacking within the volume's bandwidth; a jobserver in GNU make's protocol caps the threads across tools; the OS's memory-pressure signal brakes admission at once; writer children with their own copies stay under 0.75 of a host's cores and under 24; on a host serving a local model, each pass-1 call's speed comes before total output; work that doesn't fit waits with cause `host`, never blocking the queue; §34's 8 jobs and 32 agents become backstops raised by the hosts' cores (35.15), the agents' 200 on a desktop since the third pass (D-MANY-7). *Why:* R-DUE-8; CO-70: "utilize maximum resources"; DRF, Borg, VenusRL, Autopilot, Kubernetes VPA, SWE-MiniSandbox, SWE-bench, Late but Valuable, AIOS.
 
 **D-DUE-17 (proposed).** Work goes to the host with capacity by the cost of moving its data, hosts holding the workspace, packages and caches first, waiting up to 5 s for such a host; the first pass's serial steps go to the fastest cores and hosts; work past one host spreads to another; placement keeps within profiles and §7.8's gates and off a device on low battery or throttled; a new enclave is only proposed, with its cost and the time it saves, and stays the person's kind 19 (35.16). *Why:* R-DUE-8; Q-DUE-11; Borg, Autellix, Mesos, Hill & Marty, SWE-MiniSandbox.
 
@@ -22286,15 +22286,17 @@ version   while a log may stand, sidecar.json carries version 2, which an older 
           that lack their last writes. An orderly close puts version 1 back
 ```
 
-**Who uses it.** EVS pins and read records, the budget ledger, record chains, session nodes and their state, and ingest state. **Who keeps its own sync:** bodies over 1 MiB and what a record pins, the files a log entry was ingested from, exports, vault files, restore points, run files and their taint, the capture spool, keychain files, and the budget ledger's two private formats. Js/wasm has no log: its store has no sync to share.
+**Who uses it.** EVS pins and read records and the budget ledger today; record chains, session nodes and their state, and ingest state once their code is joined (53.12). **Who keeps its own sync:** bodies over 1 MiB and what a record pins, the files a log entry was ingested from, exports, vault files, restore points, run files and their taint, the capture spool, keychain files, and the budget ledger's two private formats. Js/wasm has no log: its store has no sync to share.
 
 **A limit of the format.** Damage to the last synced batch can't be told from a torn tail, so it is dropped as one.
 
-**The hook's answer** (Q-MANY-5). `ur hook` answers once the event's taint and the holds of its paths are durable, and the entry follows, in the run's order (`Ingest.HookAnswersFirst`). The answer waits for the entry where something needs it: at a session's first event and its start, at a prompt or a question to the person, in a mode that asks the person nothing, at a tool's end where the harness does not name its calls before they run, where the network's Team requires the record or its settings aren't known, and past 256 captures under way. Each PreToolUse waits for the run's entries before it, so no tool changes a file under the scan of the one before.
+**The hook's answer** (Q-MANY-5; not yet joined). `ur hook` answers once the event's taint and the holds of its paths are durable, and the entry follows, in the run's order (`Ingest.HookAnswersFirst`). The answer waits for the entry where something needs it: at a session's first event and its start, at a prompt or a question to the person, in a mode that asks the person nothing, at a tool's end where the harness does not name its calls before they run, where the network's Team requires the record or its settings aren't known, and past 256 captures under way. Each PreToolUse waits for the run's entries before it, so no tool changes a file under the scan of the one before.
 
 The storage servers already commit in groups (owner decision 140). This is the same idea on the device.
 
 ### 53.3 No agent waits for another's events
+
+Built on a branch of its own, and not yet joined (53.12).
 
 - **Events.** Each run has its own ordered queue to the recorder, 64 entries long, and the event path only adds to it. A full queue makes that run wait, and nothing is dropped. Each agent has an emit lock of its own. A model call still waits for its own context to be synced (IC-19), and so do an answer told, a tool's start, a turn's end and the run's end.
 - **Slots.** Parked calls and jobs hold no place among the agents at work, and nor does an agent waiting for a person (§34.6).
@@ -22352,6 +22354,8 @@ On a desktop with 10 cores and 64 GB, on a repo of this one's size:
 | Read records | 16,384 a network | 65,536 (`HeadReadRecordCount`), in order of use, so no read sorts |
 | A run's shared allowances | 60 fetches, 50 searches, 300 service calls and 200 mail reads for each agent | The same figures for a whole run of up to 8 agents, then an eighth more for each one past 8, at the run's highest count: at 200, 1,500 fetches and 1,250 searches, about $15 of searches, still within the run's budget and the network's daily cap. **A tainted run's limits, such as 50 service reads, don't grow**, since they limit what a hijacked run can take |
 | Fetches a device | 5 a second | Kept, with waiting (53.6). It is raised only if the bench shows agents waiting on it |
+
+The rows for agents at work, model windows and views are built on a branch not yet joined (53.12); until it is, §34.8's old backstop holds in the running code.
 
 The allowances were counted for each agent before, where the design had said a run, so a run of 2 to 8 agents has less than it had. A streaming window holds about 2.4 MiB of memory (53.12), so 200 at once hold about 0.6 GiB with their connections.
 
@@ -22431,10 +22435,10 @@ The owner decided Q-MANY-1, Q-MANY-7 and Q-MANY-8. The rest were built with the 
 
 | What | Before | After |
 |---|---|---|
-| Syncs for one tool call, one agent | 6 | 1 |
+| Syncs for one tool call, one agent (code not yet joined) | 6 | 1 |
 | Syncs for an EVS read whose head is where its pin is | 4 | 0 |
 | Bytes written for 20 budget holds, 200 held | 3,222,063 | 19,533 |
-| Syncs for 200 agents with 20 tool calls each | 24,000 | 230 that a caller waits for, and 9,153 in checkpoints that nobody waits for |
+| Syncs for 200 agents with 20 tool calls each (code not yet joined) | 24,000 | 230 that a caller waits for, and 9,153 in checkpoints that nobody waits for |
 | Requests for ten reads of one file at once | 30 | 3 |
 | Requests to list 130 files with their settings again | 4 | 1 |
 | Index tables a second search opens | 14 | 0 |
