@@ -22465,7 +22465,7 @@ The owner decided Q-MANY-1, Q-MANY-7 and Q-MANY-8. The rest are taken with the a
 | Syncs for one tool call, one agent (code not yet joined) | 6 | 1 |
 | Syncs for an EVS read whose head is where its pin is | 4 | 0 |
 | Bytes written for 20 budget holds, 200 held | 3,222,063 | 19,533 |
-| Syncs for 200 agents with 20 tool calls each (code not yet joined) | 24,000 | 230 that a caller waits for, and 9,153 in checkpoints that nobody waits for |
+| Syncs for 200 agents with 20 tool calls each (code not yet joined) | 24,000 | 230 that a caller waits for, or 49 on a slower disk, since writers share a sync only while one is running; and 12,209 in checkpoints that nobody waits for |
 | Requests for ten reads of one file at once | 30 | 3 |
 | Requests to list 130 files with their settings again | 4 | 1 |
 | Index tables a second search opens | 14 | 0 |
@@ -22475,7 +22475,7 @@ The owner decided Q-MANY-1, Q-MANY-7 and Q-MANY-8. The rest are taken with the a
 | Rendering a call at 5,000 nodes, compacted in place | 6.0 s | 3.8 ms |
 | A window's memory, idle and with one call streaming | | 0.7 MiB and 2.4 MiB |
 
-A checkpoint still syncs each file once. So the syncs a caller waits for fell to about 1% of the old count, and all syncs to about 39%.
+A checkpoint still syncs each file once, about 3 for each tool call. So the syncs a caller waits for fell to 1% of the old count or less, and all syncs to about half. Both are counts on a test disk in memory.
 
 **Not done on 2026-12-23:**
 
