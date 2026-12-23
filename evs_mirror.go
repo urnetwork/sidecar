@@ -103,13 +103,10 @@ type EvsMirrorSettings struct {
 	ReadRangeByteCount int64
 	// The missing objects the state names, the rest only counted. 256. Positive.
 	MissingNameCount int
-	// How long after its window a drop evs no longer lists is taken as executed: evs lists one 30 d after it ends, and
-	// one cancelled or refused for the repo's life, so an entry absent past this ended by executing. 30 days. Positive.
+	// How long after its window, by evs's clock, a drop evs no longer lists is taken as done: evs lists one 30 d after
+	// it ends, one cancelled or refused for the repo's life, and every other until it ends. evs is then asked whether
+	// its content is gone. 30 days. Positive.
 	DropUnlistedAge time.Duration
-	// How long after the mirror first held a drop a sync must list the heads to apply it: evs takes a push it validated
-	// against a head from before the drop, naming what the drop lists, for 12 min after the drop's commit, and the mirror
-	// must hold such a push to keep what it names. 15 min. Positive.
-	DropCiteBound time.Duration
 }
 
 // §11.13's 1 h and 7 days, and the request bounds evs holds a read to.
@@ -122,7 +119,6 @@ func DefaultEvsMirrorSettings() *EvsMirrorSettings {
 		ReadRangeByteCount: EvsReadMaxRangeByteCount,
 		MissingNameCount:   256,
 		DropUnlistedAge:    30 * 24 * time.Hour,
-		DropCiteBound:      15 * time.Minute,
 	}
 }
 
@@ -144,7 +140,7 @@ func NewEvsMirror(client *EvsClient, repoId Id, settings *EvsMirrorSettings) (*E
 		settings = DefaultEvsMirrorSettings()
 	}
 	switch {
-	case settings.HeadLag <= 0 || settings.CheckMaxAge <= 0 || settings.DropUnlistedAge <= 0 || settings.DropCiteBound <= 0:
+	case settings.HeadLag <= 0 || settings.CheckMaxAge <= 0 || settings.DropUnlistedAge <= 0:
 		return nil, fmt.Errorf("%w: a mirror's lag and ages are positive", errInvalidSettings)
 	case settings.ReadObjectCount <= 0 || settings.ReadRangeCount <= 0 || settings.ReadRangeByteCount <= 0 || settings.MissingNameCount <= 0:
 		return nil, fmt.Errorf("%w: a mirror's read bounds are positive", errInvalidSettings)
@@ -308,10 +304,18 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	listedAt := self.client.clock.Now()
+	// evs's word on the drops held, before the heads it speaks of are listed, both by one store (applyDrops)
+	_, asked := self.client.http.selection(ctx)
+	dropTable, err := self.askDrops(ctx, state.PendingDrops)
+	if err != nil {
+		return nil, err
+	}
 	heads, endpoint, err := self.listHeadsFrom(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if _, listed := self.client.http.selection(ctx); listed != asked {
+		dropTable = nil
 	}
 	// each ref's read in flight until its raise, so another raise meanwhile keeps the chains that place its head
 	for _, head := range heads {
@@ -338,7 +342,7 @@ func (self *EvsMirror) Sync(ctx context.Context) (*EvsMirrorSyncResult, error) {
 		staleSlotIds:   staleSlotIds,
 		keyGenerations: keyGenerations,
 		erasedThrough:  state.ErasedThrough,
-		listedAt:       listedAt,
+		dropTable:      dropTable,
 		drops:          state.PendingDrops,
 	}
 	// a generation gkm gave no key for at an earlier sync is asked again, so a key still missing stays named
@@ -452,9 +456,10 @@ type evsMirrorRun struct {
 	staleSlotIds   map[string]bool
 	keyGenerations map[uint64]bool
 	erasedThrough  uint64
-	// just before the sync listed the heads, and the DROPs held whose apply has not run (evs_mirror_format2.go)
-	listedAt time.Time
-	drops    []*EvsMirrorDrop
+	// the DROPs held whose apply has not run, and what evs said of them before the sync listed the heads, nil where it
+	// was not asked or gave no answer (evs_mirror_format2.go)
+	drops     []*EvsMirrorDrop
+	dropTable *evsDropTable
 	// format 2, per ref: the segments evs did not serve whose versions the walk's end judges, the newest version the
 	// walk held the records of that changes each token path, and whether the ref's head was read again
 	pending map[Id][]*evsMirrorPending
