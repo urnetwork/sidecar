@@ -75,6 +75,9 @@ func AclComputeRecordSave(ctx context.Context, writer *ConfigWriter, base *Confi
 		if current == nil || !proto.Equal(state.Pin(), current.Pin()) {
 			return nil, fmt.Errorf("%w: the signed network state changed", ErrAclSaveStale)
 		}
+		if err := CheckAclPolicyWriter(current, writer.args.SidecarId); err != nil {
+			return nil, err
+		}
 		for _, path := range []string{ConfigHeadPolicyPath, ConfigHeadComputePath} {
 			if !head.sameFile(base, path) {
 				return nil, fmt.Errorf("%w: its %s file changed", ErrAclSaveStale, path)
