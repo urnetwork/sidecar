@@ -104,14 +104,15 @@ func mailBlockPublicInbox(domain string) bool {
 
 // The hard exclusions precede the list/spam filter. A receipt, even one
 // without a list header, protects every message from its address and keeps
-// the organization from becoming the target of a domain block.
+// the organization from becoming the target of a domain block. Each phrase tells of something that happened to the person:
+// one that asks for money, "payment due", is as much a swindler's, whose card must show.
 func mailBlockSensitive(subject, snippet string) bool {
 	text := strings.ToLower(subject + " " + snippet)
 	for _, word := range []string{
-		"receipt", "order confirmation", "order confirmed", "your order", "order #", "order no.", "refund",
-		"invoice", "billing", "your bill", "bill is ready", "bill is due", "amount due", "payment due", "payment received", "payment confirmation", "statement",
-		"delivery", "delivered", "shipped", "your parcel", "your package", "tracking number",
-		"security alert", "sign-in", "new sign in", "new login", "new device", "unusual activity", "verification code", "password reset", "password was changed",
+		"receipt", "order confirmation", "order confirmed", "your order", "order #", "order no.",
+		"invoice", "billing", "your bill", "bill is ready", "payment confirmation", "statement",
+		"delivery", "shipped", "your parcel", "your package", "tracking number",
+		"security alert", "sign-in", "new sign in", "new login", "verification code", "password reset", "password was changed",
 	} {
 		if strings.Contains(text, word) {
 			return true
