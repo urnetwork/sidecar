@@ -1,6 +1,6 @@
 // What the evs work a device does beside its reads and pushes holds itself to: §11.13's full mirrors (evs_mirror.go,
-// evs_mirror_host.go). SidecarSettings names them on every leg, and the forwarding leg links neither file, so they
-// stand here.
+// evs_mirror_host.go) and the index files pushed beside a record log (record_index.go, evs_index_record_content.go).
+// SidecarSettings names both on every leg, and the forwarding leg links no file of either, so they stand here.
 
 package sidecar
 
@@ -64,4 +64,29 @@ func DefaultEvsMirrorHostSettings() *EvsMirrorHostSettings {
 		RetryMinWait:  1 * time.Minute,
 		RetryMaxWait:  15 * time.Minute,
 	}
+}
+
+// What bounds one build of a stream's own index push.
+type IndexRecordContentSettings struct {
+	// The runs one build folds: 64, a reading, a day's runs of a busy device. Non-positive takes every run at once.
+	BuildRunCount int
+}
+
+// The defaults, a fresh value each call.
+func DefaultIndexRecordContentSettings() *IndexRecordContentSettings {
+	return &IndexRecordContentSettings{BuildRunCount: 64}
+}
+
+// What the host holds itself to beside SidecarRecordSettings.CardInterval.
+type RecordIndexSettings struct {
+	// Each build's own bounds.
+	Content *IndexRecordContentSettings
+	// The runs one log remembers as already begun: 4,096, a reading. Past it all are forgotten, which costs one push at
+	// once for each run that goes on. Positive.
+	RunCount int
+}
+
+// The defaults, a fresh value each call.
+func DefaultRecordIndexSettings() *RecordIndexSettings {
+	return &RecordIndexSettings{Content: DefaultIndexRecordContentSettings(), RunCount: 4096}
 }
