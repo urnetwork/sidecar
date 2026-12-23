@@ -649,7 +649,7 @@ func TestProgramImportRoomsRestoreWithoutGrant(t *testing.T) {
 	snapshot, _ := world.get()
 	world.room.Close()
 	world.start(2)
-	world.grantError = ErrGatewayGrantInvalid
+	world.grantError = ErrHarnessConfigUnavailable
 	if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); err == nil || len(world.driver.starts) != 1 || len(world.grants) != 1 {
 		t.Fatal(err, len(world.driver.starts), world.grants)
 	}
