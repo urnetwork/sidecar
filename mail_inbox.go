@@ -31,9 +31,9 @@
 //	         that one. This device's running ingestor scores with the s/model it read until it is made again, as after
 //	         another device's teach
 //
-// On a Community device whose store holds no mail repos, read, unread and flags are the receiver's through remote
-// mail where this device is paired with it, and MAIL_ON_RECEIVER where it is not (mail_remote.go); a selection through
-// remote mail is storage-mail-remote-apps', refused until then.
+// On a Community device whose store holds no mail repos, select, read, unread and flags are the receiver's through
+// remote mail where this device is paired with it, and MAIL_ON_RECEIVER where it is not (mail_remote.go; §15.4,
+// D-MAIL-19). A selection is then the receiver's own: its categories and its member's All inboxes.
 //
 // No MCP tool or hook flags mail (Q-MAILCAL-4): ur daemon's method for the flags is a Confirm one, whose confirmation
 // a same-user process can still forge, owner decision 47's disclosed residual. Nothing here logs an address, a subject
@@ -468,8 +468,7 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		if err != nil {
 			return nil, err
 		}
-		// the apps' selections through remote mail are storage-mail-remote-apps'; until then, refused unread
-		return nil, fmt.Errorf("%w: a selection through remote mail", ErrMailRemoteRefused)
+		return remote.listSelected(ctx, selection, args)
 	}
 	if selection == nil {
 		selection = &MailInboxSelect{}
@@ -858,6 +857,42 @@ func (self *MailClient) SetMessageFlags(ctx context.Context, refs []MailMessageR
 		result.Taught += 1
 	}
 	return result, nil
+}
+
+// list_selected's request (mail_remote_wire.go's shapes), here beside MailInboxSelect, which the page Worker's leg
+// lacks: list's own, naming no address, and what the page takes.
+type mailRemoteListSelectedRequest struct {
+	mailRemoteListRequest
+	Addresses    []string `json:"addresses,omitempty"`
+	BurnerLabels []string `json:"burner_labels,omitempty"`
+	Inboxes      bool     `json:"inboxes,omitempty"`
+}
+
+// The selection the request names.
+func (self *mailRemoteListSelectedRequest) selection() *MailInboxSelect {
+	return &MailInboxSelect{Addresses: self.Addresses, BurnerLabels: self.BurnerLabels, Inboxes: self.Inboxes}
+}
+
+// One page of a selection, through the receiver, which selects and pages as it does for its own apps.
+func (self *mailRemoteCall) listSelected(ctx context.Context, selection *MailInboxSelect, args *MailListArgs) (*MailInboxPage, error) {
+	request := &mailRemoteListSelectedRequest{mailRemoteListRequest: *mailRemoteListRequestOf("", args)}
+	if selection != nil {
+		request.Addresses, request.BurnerLabels, request.Inboxes = selection.Addresses, selection.BurnerLabels, selection.Inboxes
+	}
+	reply, err := self.read(ctx, MailRemoteCallListSelected, request, "")
+	if err != nil {
+		return nil, err
+	}
+	page := &MailInboxPage{}
+	if err := mailRemoteReplyInto(reply, page); err != nil {
+		return nil, err
+	}
+	for _, message := range page.Messages {
+		if message == nil {
+			return nil, fmt.Errorf("%w: an empty message", ErrMailRemoteRefused)
+		}
+	}
+	return page, nil
 }
 
 // One message as ReadMessage answers it, through the receiver: its JSON, the text from the body.
