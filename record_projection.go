@@ -689,7 +689,7 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 			}
 		}
 		if !row.Stub && row.Fields == nil {
-			row.Fields = recordExportBodyFields(row.Kind, pick.entry.Body)
+			row.Fields = recordQueryBodyFields(row.Kind, pick.entry.Body)
 		}
 		page.Rows = append(page.Rows, row)
 	}
@@ -746,6 +746,35 @@ type RecordCoveragePage struct {
 	NextCursor string
 	Stale      bool
 	Tainted    bool
+}
+
+// The public ids and hashes record_query leaves out of a body. Beside such a name the result's check (I-7) takes their
+// hex for a credential and refuses the whole page: a team's log that was turned on, whose log_settings names its keys,
+// could not be read at all (TEAM-8). The export and the log's own checks still hold them.
+var recordQueryLeftOut = []string{"credential_ref", "effect_key", "key_sha256", "note_mldsa_public_key", "note_public_key", "socket_token"}
+
+// An entry's body as record_query shows it: the export's fields, but recordQueryLeftOut's.
+func recordQueryBodyFields(kind RecordKind, body []byte) map[string]any {
+	fields := recordExportBodyFields(kind, body)
+	recordQueryLeaveOut(fields)
+	return fields
+}
+
+// Takes recordQueryLeftOut's fields out of value and what it holds.
+func recordQueryLeaveOut(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		for _, name := range recordQueryLeftOut {
+			delete(typed, name)
+		}
+		for _, held := range typed {
+			recordQueryLeaveOut(held)
+		}
+	case []any:
+		for _, held := range typed {
+			recordQueryLeaveOut(held)
+		}
+	}
 }
 
 // The logs run_coverage and approval_status read: the vault and the team record, those of names when any are named,
