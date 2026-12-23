@@ -2,6 +2,7 @@ package sidecartest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -377,6 +378,64 @@ func TestBlockingLetsAnotherActorRun(t *testing.T) {
 	awaitEnded(t, writerB)
 	if !slices.Equal(order, []string{"a-before", "b", "a-after"}) {
 		t.Errorf("order %v", order)
+	}
+}
+
+// A goroutine an Action starts and waits for goes on as the Action: a barrier it passes is the actor's, and as it gives
+// the baton up another actor runs and hands it back. One of another actor's, or one beside the first, goes on for
+// nobody.
+func TestContinueGoesOnAsTheActionThatWaits(t *testing.T) {
+	driver, table := newBarrierFixture(t, nil)
+	other := table.Actor(t.Context(), "writerB")
+	writerA := driver.Start(table.Actor(t.Context(), "writerA"), func() error {
+		ctx := table.Lookup("writerA").Context()
+		done := make(chan error, 1)
+		go func() {
+			if driver.Continue(other.Context(), func() {}) || driver.Continue(t.Context(), func() {}) {
+				done <- errors.New("went on for an actor whose Action does not hold the baton")
+				return
+			}
+			served := ""
+			ran := driver.Continue(ctx, func() {
+				beside := make(chan bool)
+				go func() { beside <- driver.Continue(ctx, func() {}) }()
+				if <-beside {
+					done <- errors.New("two goroutines went on for one Action")
+				}
+				driver.Hit("evs.step", "asks")
+				run := driver.Start(other, func() error {
+					driver.Hit("evs.step", "serves")
+					served = driver.CurrentActor()
+					return nil
+				})
+				driver.Blocking(func() { <-run.Ended() })
+				driver.Hit("evs.step", "answered")
+			})
+			if !ran || served != "writerB" || driver.CurrentActor() != "" {
+				done <- fmt.Errorf("went on %t, served by %q, then as %q", ran, served, driver.CurrentActor())
+				return
+			}
+			done <- nil
+		}()
+		err := <-done
+		driver.Hit("evs.step", "goes_on")
+		return err
+	})
+	awaitEnded(t, writerA)
+	if err := writerA.Err(); err != nil {
+		t.Error(err)
+	}
+	want := []string{
+		"ran writerA",
+		"passed writerA evs.step@asks",
+		"ran writerB",
+		"passed writerB evs.step@serves",
+		"ran writerA",
+		"passed writerA evs.step@answered",
+		"passed writerA evs.step@goes_on",
+	}
+	if lines := traceLines(driver.Trace()); !slices.Equal(lines, want) {
+		t.Errorf("trace %q", lines)
 	}
 }
 
