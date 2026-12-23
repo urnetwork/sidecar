@@ -21,6 +21,8 @@ type testAttachedCodexPeer struct {
 	events       []AttachedCodexEvent
 	refuseModels bool
 	uncertain    bool
+	// Whether its connection is gone, which the next poll meets.
+	lost bool
 	// Runs as the pass reads its next event.
 	polled func()
 }
@@ -34,6 +36,9 @@ func (self *testAttachedCodexPeer) Settings(ctx context.Context) (AttachedCodexS
 func (self *testAttachedCodexPeer) Poll(ctx context.Context) (*AttachedCodexEvent, error) {
 	if self.polled != nil {
 		self.polled()
+	}
+	if self.lost {
+		return nil, errors.New("synthetic disconnect")
 	}
 	if len(self.events) == 0 {
 		return nil, ctx.Err()
@@ -185,5 +190,42 @@ func TestAttachedCodexDeliveryUncertain(t *testing.T) {
 	if d.host.sessions["session"] != nil || len(queue.sent) != 0 || len(d.origins) != 1 || !d.card(t).finished() ||
 		!slices.Equal(peer.methods, []string{"model/list", "turn/start"}) || peer.params[1]["model"] != nil || peer.params[1]["effort"] != nil {
 		t.Fatal("unconfirmed handoff reached another path", peer.methods)
+	}
+}
+
+// A transport lost under a running turn ends that run, and the one that waited
+// behind it is refused, so neither asker waits on a session that is over.
+func TestAttachedCodexDeliveryLost(t *testing.T) {
+	d, peer, queue := testAttachedCodexHost(t, true)
+	ctx := t.Context()
+	poll := func() { d.host.pollDelivery(ctx, d.host.sessions["session"]) }
+	poll()
+	poll()
+	if len(d.origins) != 1 {
+		t.Fatal("the first run did not start", peer.methods)
+	}
+	worked := d.sent
+	waited, err := d.sender.postPerson(ctx, "fix", nil, &AgentAttachedRun{Op: "request", Offer: agentCardIdText(d.local.place.sidecarId) + "/session",
+		Model: "harness/codex/selected", Effort: "ultra", Task: "read the project again", WhenBusy: "queue"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	poll()
+	if held := d.host.sessions["session"].tasks; len(held) != 2 {
+		t.Fatalf("the session holds %d runs, not the running one and the one behind it", len(held))
+	}
+	peer.lost = true
+	poll()
+	if d.host.sessions["session"] != nil || len(d.host.ended) != 0 || len(queue.sent) != 0 || len(d.origins) != 1 {
+		t.Fatalf("the lost session stands %t, %d ends wait, %d runs went to the queue, %d started",
+			d.host.sessions["session"] != nil, len(d.host.ended), len(queue.sent), len(d.origins))
+	}
+	d.sent = worked
+	if card := d.card(t); !card.finished() || card.Stopped != "delivery_unknown" {
+		t.Errorf("the running run reads %+v", card)
+	}
+	d.sent = waited
+	if card := d.card(t); card.State != "failed" || card.Reason != "session_closed: The session closed before it reached this task." {
+		t.Errorf("the waiting run reads %+v", card)
 	}
 }
