@@ -103,9 +103,14 @@ func harnessCrossingParked(message *HarnessPiMessage, call *HarnessPiToolCall) b
 		parked.Id != (Id{}) && parked.CallId == call.Id && parked.ToolName == call.Name
 }
 
-// Whether entry is the run's opening or a note the Harness wrote of its own, which holds no result a tool answered: it
-// counts as a node alone. A compaction's summary, the problems of a program and what a check of the workspace found do.
+// Whether entry holds no result a tool answered, and so counts as a node alone: the run's opening, a note the Harness
+// wrote of its own, or a change of model or effort or a count of usage, of which the model reads nothing. A
+// compaction's summary, the problems of a program and what a check of the workspace found may hold one.
 func harnessCrossingNote(entry *HarnessPiEntry) bool {
+	switch entry.Type() {
+	case HarnessPiEntryModelChange, HarnessPiEntryThinkingLevelChange, HarnessPiEntryUsage:
+		return true
+	}
 	return slices.ContainsFunc([]string{harnessOpeningCustomType, harnessSituationCustomType, harnessGraphReminderCustomType, harnessBatchReminderCustomType,
 		harnessDeadlineCustomType, harnessGuardCustomType}, func(customType string) bool { return harnessIsCustomMessageOf(entry, customType) })
 }
@@ -186,7 +191,7 @@ func harnessContextFields(work *sessionContinueWork, act uint32) (*protocol.Cont
 		}
 		msg := node.entry.Message()
 		if msg == nil {
-			return refuse("its context holds an entry that is no message, " + harnessCrossingNamed(node.entry.object.str("customType")))
+			return refuse(fmt.Sprintf("its context holds a %s entry, %s", node.entry.Type(), harnessCrossingNamed(node.entry.object.str("customType"))))
 		}
 		switch msg.Role() {
 		case HarnessPiRoleToolResult:

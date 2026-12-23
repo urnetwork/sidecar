@@ -265,10 +265,9 @@ func TestHarnessPrivateCrossingCountsAParkedCalendarWrite(t *testing.T) {
 // The notes the Harness writes of its own keep no crossing from its person. What may hold an earlier result does.
 func TestHarnessPrivateCrossingCountsTheHarnessNotes(t *testing.T) {
 	run, role, _ := newTestHarnessCrossing(t)
-	with := func(customType string) (*protocol.ContextFields, error) {
+	holding := func(entry *HarnessPiEntry) (*protocol.ContextFields, error) {
 		work := testHarnessCrossingWork(t, run, role.view.guest)
 		plan, tip := work.plan, work.tip
-		entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), "", time.Unix(1, 0), customType, "synthetic note", false)
 		item, err := entry.Json()
 		if err != nil {
 			t.Fatal(err)
@@ -280,6 +279,28 @@ func TestHarnessPrivateCrossingCountsTheHarnessNotes(t *testing.T) {
 		work.context = append(slices.Clone(work.context[:len(work.context)-1]), &sessionContinueNode{runId: run.Id(), entry: entry, read: read, itemNode: read}, tip)
 		fields, _, err := harnessCrossingContext(work)
 		return fields, err
+	}
+	with := func(customType string) (*protocol.ContextFields, error) {
+		return holding(NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), "", time.Unix(1, 0), customType, "synthetic note", false))
+	}
+	id, at := NewHarnessPiEntryId(), time.Unix(1, 0)
+	for _, entry := range []*HarnessPiEntry{
+		NewHarnessPiModelChangeEntry(id, "", at, &HarnessPiModelChange{Provider: "local", ModelId: "synthetic"}),
+		NewHarnessPiThinkingLevelChangeEntry(id, "", at, "high"),
+		NewHarnessPiUsageEntry(id, "", at, "synthetic", "local", "synthetic", &HarnessPiUsage{}),
+	} {
+		if fields, err := holding(entry); err != nil || fields.Nodes != 6 || fields.CalendarEvents != 2 || fields.MailMessages != 1 {
+			t.Errorf("a context with a %s counted %+v, %v", entry.Type(), fields, err)
+		}
+	}
+	for _, entry := range []*HarnessPiEntry{
+		NewHarnessPiCustomEntry(id, "", at, harnessContextEditCustomType, nil),
+		NewHarnessPiLinkEntry(id, "", at, &HarnessPiLink{To: "child", AgentId: NewId(), RunId: NewId()}),
+	} {
+		if fields, err := holding(entry); !errors.Is(err, ErrConnectionPrivateContainer) || fields != nil ||
+			!strings.Contains(err.Error(), string(entry.Type())) {
+			t.Errorf("a context with a %s counted %+v, %v", entry.Type(), fields, err)
+		}
 	}
 	for _, customType := range []string{harnessOpeningCustomType, harnessSituationCustomType, harnessGraphReminderCustomType, harnessBatchReminderCustomType,
 		harnessDeadlineCustomType, harnessGuardCustomType} {
