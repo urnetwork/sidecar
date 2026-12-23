@@ -14,8 +14,8 @@ import (
 )
 
 // The small files of one push come in one read of their paths and one of their records and keys, each with the content
-// it has by itself, and are read again as they then stand. A large file, one that is gone, and one past the bound are
-// left to a read of their own.
+// it has by itself, and are read again as they then stand, their segment kept. A large file, one that is gone, and one
+// past the bound are left to a read of their own.
 func TestEvsReadsSmallFilesTogether(t *testing.T) {
 	world := newEvsStreamsWorld(t, 0)
 	month := sidecar.MailYearMonth(202611)
@@ -50,7 +50,9 @@ func TestEvsReadsSmallFilesTogether(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := world.readCount()
-	together, err := repo.ReadTogetherForTest(t.Context(), paths, 8000)
+	reader := sidecar.NewEvsTogetherForTest(repo)
+	defer reader.Close()
+	together, err := reader.Read(t.Context(), paths, 8000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,12 +76,21 @@ func TestEvsReadsSmallFilesTogether(t *testing.T) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	together, err = repo.ReadTogetherForTest(t.Context(), paths[:3], 8000)
+	held := reader.Segments()
+	together, err = reader.Read(t.Context(), paths[:3], 8000)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(together[0], changed) || together[1] != nil || !bytes.Equal(together[2], content(3)) {
 		t.Errorf("after a push the files read %.40q", together)
+	}
+	// the push's segment came once
+	kept := false
+	for name, blob := range reader.Segments() {
+		kept = kept || held[name] == blob
+	}
+	if !kept {
+		t.Errorf("of the %d segment ranges the first read brought none is kept", len(held))
 	}
 	if _, err := repo.ReadHead(t.Context(), &sidecar.EvsReadArgs{Path: paths[1]}, io.Discard); !errors.Is(err, sidecar.ErrEvsPathAbsent) {
 		t.Errorf("the removed file: %v", err)

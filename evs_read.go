@@ -536,9 +536,10 @@ type evsReadResult struct {
 	mailSegment   bool
 	exportPath    string
 	// set only by a read of several files together (evs_read_together.go): the repo's erasures as one look read them for
-	// all of its files, nil for a look of the file's own, and the slots its cache has kept already
-	erasures  evsReadErasures
-	keptSlots map[string]bool
+	// all of its files, nil for a look of the file's own, and the segment ranges and slots its cache has kept already
+	erasures   evsReadErasures
+	keptRanges map[string]bool
+	keptSlots  map[string]bool
 	// set only by ReadHead and ReadVersion (EvsReadArgs.MaxByteCount): a file past it by its sealed size is refused
 	// before its chain is read, 0 for any size
 	maxByteCount int64

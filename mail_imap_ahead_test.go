@@ -334,12 +334,21 @@ func TestMailImapReadsAGroupsFolderEachTime(t *testing.T) {
 // The store of a test, which reads bodies together too and keeps what each read took.
 type testMailImapTogetherStore struct {
 	*testMailImapMovingStore
-	togethers [][]string
+	togethers  [][]string
+	closeCount int
 	// the paths it leaves to a read of their own
 	alone map[string]bool
 }
 
-func (self *testMailImapTogetherStore) readTogether(ctx context.Context, paths []string, maxByteCount int64) []*Blob {
+func (self *testMailImapTogetherStore) together() mailTogether {
+	return self
+}
+
+func (self *testMailImapTogetherStore) close() {
+	self.set(func() { self.closeCount += 1 })
+}
+
+func (self *testMailImapTogetherStore) read(ctx context.Context, paths []string, maxByteCount int64) []*Blob {
 	self.set(func() { self.togethers = append(self.togethers, paths) })
 	blobs := make([]*Blob, len(paths))
 	for index, path := range paths {
@@ -399,13 +408,16 @@ func TestMailImapFetchReadsSmallMessagesTogether(t *testing.T) {
 				}
 			}
 			taken, want := [][]string{}, [][]string{}
-			moving.set(func() { taken = append(taken, together.togethers...) })
-			slices.SortFunc(taken, func(a []string, b []string) int { return slices.Index(paths, a[0]) - slices.Index(paths, b[0]) })
+			closeCount := 0
+			moving.set(func() { taken, closeCount = append(taken, together.togethers...), together.closeCount })
 			for _, bounds := range each.want {
 				want = append(want, paths[bounds[0]:bounds[1]])
 			}
 			if fmt.Sprint(taken) != fmt.Sprint(want) {
 				t.Errorf("the reads took %v, not %v", taken, want)
+			}
+			if closed := closeCount == 1; closed != (0 < len(want)) {
+				t.Errorf("%d readers were closed", closeCount)
 			}
 		})
 	}

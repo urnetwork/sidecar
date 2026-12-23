@@ -30,6 +30,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -269,16 +270,17 @@ func (self *evsReadObjects) keepSegments(chain []*protocol.EvsLocator) {
 // version's reader adds is the given set's own.
 func (self *evsReadObjects) of(entry *protocol.EvsEntryVersion) *evsReadObjects {
 	named := map[string]bool{}
-	for _, locator := range entry.GetChain() {
-		named[fmt.Sprintf("%s/%d", hex.EncodeToString(locator.GetId()), locator.GetOffset())] = true
-		named[fmt.Sprintf("%s/0", hex.EncodeToString(locator.GetId()))] = true
-	}
 	for _, slotId := range entry.GetSlotIds() {
 		named[hex.EncodeToString(slotId)] = true
 	}
 	one := newEvsReadObjectsWithin(self.client, self.budget)
 	for key, blob := range self.objects {
-		if named[key.id] || named[fmt.Sprintf("%s/%d", key.id, key.offset)] {
+		if named[key.id] || key.kind == protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT && slices.ContainsFunc(entry.GetChain(), func(locator *protocol.EvsLocator) bool {
+			// the segment's header, or the record or a part of it
+			through := int64(key.offset) + blob.Size()
+			return hex.EncodeToString(locator.GetId()) == key.id &&
+				(key.offset == 0 || int64(locator.GetOffset()) < through && int64(key.offset) < int64(locator.GetOffset())+int64(locator.GetLength()))
+		}) {
 			one.objects[key] = blob
 		}
 	}
@@ -405,6 +407,28 @@ func (self *evsReadMissing) add(objects *evsReadObjects, entry *protocol.EvsEntr
 		self.slotIds = append(self.slotIds, slotId)
 	}
 	return nil
+}
+
+// Asks for ranges of one segment less than gapByteCount apart as one, whose bytes then hold what lies between: evs sends
+// each range in whole blocks, so records of one block asked for apart come with the block each.
+func (self *evsReadMissing) join(gapByteCount int64) {
+	slices.SortFunc(self.ranges, func(a *protocol.EvsReadRange, b *protocol.EvsReadRange) int {
+		return cmp.Or(bytes.Compare(a.GetSegmentId(), b.GetSegmentId()), cmp.Compare(a.GetOffset(), b.GetOffset()))
+	})
+	joined := []*protocol.EvsReadRange{}
+	for _, next := range self.ranges {
+		if 0 < len(joined) {
+			last := joined[len(joined)-1]
+			through, nextThrough := int64(last.GetOffset())+int64(last.GetLength()), int64(next.GetOffset())+int64(next.GetLength())
+			joinedByteCount := max(through, nextThrough) - int64(last.GetOffset())
+			if bytes.Equal(last.GetSegmentId(), next.GetSegmentId()) && int64(next.GetOffset())-through < gapByteCount && joinedByteCount <= EvsReadMaxRangeByteCount {
+				last.Length = uint32(joinedByteCount)
+				continue
+			}
+		}
+		joined = append(joined, next)
+	}
+	self.ranges = joined
 }
 
 // Fetches missing into result's objects, its rounds naming named beside their ranges. chain is the versionless version's

@@ -368,6 +368,9 @@ type EvsSettings struct {
 	// Retries from a fresh head when a versionless file is replaced during ReadHead or an index changes during
 	// IndexStatus. Default 3. Zero leaves each read with one attempt.
 	ReadReplacedRestartCount int
+	// The most bytes of a segment between two records small files read together lie in that are asked for with them,
+	// 64 KiB, evs's own block of a segment. Non-positive asks for each apart.
+	ReadJoinGapByteCount int64
 	// How many times a read whose head another read of the same client raised the pin past while it was in flight,
 	// and which the pin store cannot place on the pinned history, is read again, fresh, before it answers
 	// ErrEvsReadStale: 4. Each read again asks at the pin then, which only a further overlapping raise passes again.
@@ -622,6 +625,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LookupVersionCount:             10000,
 		MaxFormat:                      2,
 		ReadReplacedRestartCount:       3,
+		ReadJoinGapByteCount:           64 * 1024,
 		ReadStaleRetryCount:            4,
 		PinChainCount:                  1024,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,

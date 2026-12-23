@@ -6,22 +6,45 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// What readTogether releases of paths, nil for one it leaves to a read of its own.
-func (self *EvsRepo) ReadTogetherForTest(ctx context.Context, paths []string, maxByteCount int64) ([][]byte, error) {
+// A reader of small files for the world's tests in sidecar_test.
+type EvsTogetherForTest struct {
+	*evsTogether
+}
+
+func NewEvsTogetherForTest(repo *EvsRepo) *EvsTogetherForTest {
+	return &EvsTogetherForTest{repo.together(nil)}
+}
+
+// What a read of paths releases, nil for one it leaves to a read of its own.
+func (self *EvsTogetherForTest) Read(ctx context.Context, paths []string, maxByteCount int64) ([][]byte, error) {
 	contents := make([][]byte, len(paths))
-	err := self.readTogether(ctx, nil, paths, maxByteCount, func(index int, release func(out io.Writer) (*EvsFileInfo, error)) {
+	err := self.read(ctx, paths, maxByteCount, func(index int, release func(out io.Writer) (*EvsFileInfo, error)) {
 		content := &bytes.Buffer{}
 		if info, err := release(content); err == nil && info.Path == paths[index] {
 			contents[index] = content.Bytes()
 		}
 	})
 	return contents, err
+}
+
+// The segment ranges it holds, each by its place and its blob.
+func (self *EvsTogetherForTest) Segments() map[string]*Blob {
+	held := map[string]*Blob{}
+	for key, blob := range self.segments.objects {
+		held[fmt.Sprintf("%d/%s/%d", key.kind, key.id, key.offset)] = blob
+	}
+	return held
+}
+
+func (self *EvsTogetherForTest) Close() {
+	self.close()
 }
 
 // Messages read together are held to the erasures their one look showed.

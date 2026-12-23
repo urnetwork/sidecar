@@ -1606,11 +1606,24 @@ func (self *EvsClient) cacheRead(
 				continue
 			}
 			name := evsCacheRangeName(objectId, key.offset, blob.Size())
+			if result.keptRanges[name] {
+				// kept with an earlier file of this reader's
+				if held, err := cache.heldWithLock(repoId, name); err != nil {
+					return err
+				} else if held {
+					cached.objects = append(cached.objects, name)
+					touched = append(touched, name)
+					continue
+				}
+			}
 			entry := &evsCacheEntry{kind: evsCacheRange, name: name, byteCount: blob.Size(), pins: objectPins}
 			if err := cache.putWithLock(repoId, entry, now, func(writer io.Writer) error {
 				return evsCacheCopy(writer, blob.Reader(), blob.Size())
 			}); err != nil {
 				return err
+			}
+			if result.keptRanges != nil {
+				result.keptRanges[name] = true
 			}
 			cached.objects = append(cached.objects, name)
 		case protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT:
