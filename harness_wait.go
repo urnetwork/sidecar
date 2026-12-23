@@ -117,6 +117,8 @@ type HarnessWait struct {
 	// answers goes on with this same wait, and nil ends it. A queue that
 	// wakes every waiter thus shows each of them one wait, not one per wake.
 	again func() <-chan struct{}
+	// Made by work that is itself waited for: that wait's time holds this one's, so the meter counts it there alone.
+	within bool
 	// Called once the wait stands, its start told and its deadline set: it starts
 	// the work the wait is for, so the start is never told after the end.
 	begin func()
@@ -152,6 +154,8 @@ type HarnessWaitRecord struct {
 	// At its end: how it ended and how long it took.
 	Ended      HarnessWaitEnd `json:"ended,omitempty"`
 	DurationMs int64          `json:"duration_ms"`
+	// See HarnessWait.
+	within bool
 }
 
 // A run's waits for its meter and card (§34.12): its time waiting so far by cause, closed waits only, and the waits
@@ -403,7 +407,7 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	started := self.clock.Now()
 	record := &HarnessWaitRecord{Phase: HarnessWaitPhaseStart, Row: checked.Row, Cause: checked.Cause, On: checked.On,
 		Holds: checked.Holds, Deadline: checked.Deadline, Default: checked.Default, RunId: checked.RunId,
-		CallId: checked.CallId, Started: started}
+		CallId: checked.CallId, Started: started, within: checked.within}
 	// Keep this exact entry through close, even if its agent is retired.
 	var activity *agentWorkActivity
 	// A run limit interrupts a session refresh or cache renewal. The
@@ -515,6 +519,9 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	end.Ended = ended
 	elapsed := max(self.clock.Now().Sub(started), 0)
 	end.DurationMs = elapsed.Milliseconds()
+	if end.within {
+		elapsed = 0
+	}
 	if self.waits != nil {
 		self.waits.close(&end, elapsed, self.settings.WaitRunCount)
 		if activity != nil {

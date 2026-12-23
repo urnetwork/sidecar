@@ -74,6 +74,42 @@ func TestHarnessWaitOutsideServesItsCall(t *testing.T) {
 	}
 }
 
+// Work that waits inside its own wait, as a fetch does for its exit, is shown twice and counted once: the run's meter sums
+// its causes, open and closed, and a second is a second.
+func TestHarnessWaitWithinWorkCountsOnce(t *testing.T) {
+	var world *harnessTestWorld
+	entered, left := make(chan struct{}), make(chan struct{})
+	tools := map[string]*HarnessToolSpec{
+		"read": harnessLoopTool("read", "", HarnessToolTierRead, func(ctx context.Context, args []byte) (*HarnessToolResult, error) {
+			waitForWork(ctx, world.clock, testOutsideWait(world.clock), func(ctx context.Context) (struct{}, error) {
+				exit := &HarnessWait{Row: "K-77", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "the connection's exit",
+					Deadline: world.clock.Now().Add(20 * time.Second)}
+				return waitForWork(ctx, world.clock, exit, func(ctx context.Context) (struct{}, error) {
+					close(entered)
+					<-left
+					return struct{}{}, nil
+				})
+			})
+			return &HarnessToolResult{Text: "read", Trust: HarnessToolTrusted}, nil
+		}),
+	}
+	world = newHarnessTestWorld(t, nil, tools, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"first", "read", `{"path":"a"}`}), harnessTextCall("done"))
+	harnessPromptIdle(t, agent, "read it")
+	<-entered
+	world.clock.Advance(10 * time.Second)
+	open := agent.parallelMeter(world.clock.Now()).Waits
+	close(left)
+	log.until(t, HarnessEventAgentSettled)
+	closed := world.harness.RunWaits(agent.Run().Id()).ByCause
+	if open[HarnessWaitProvider] != 10_000 || open[HarnessWaitDevice] != 0 ||
+		closed[HarnessWaitProvider] < 10*time.Second || closed[HarnessWaitDevice] != 0 {
+		t.Fatalf("ten seconds count as %v while open and %v after", open, closed)
+	}
+}
+
 // A change of what a wait watches that comes just before the wait begins ends it no more than one during it: it begins
 // on the channel it is given next. A planned restart of the gateway else cuts the call it waits for (K-43).
 func TestHarnessWaitAsksAgainBeforeItBegins(t *testing.T) {

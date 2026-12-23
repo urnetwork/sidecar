@@ -40,12 +40,16 @@ func WaitRegistered(ctx context.Context, clock Clock, w *HarnessWait, ready <-ch
 	owner, waiter := harnessWaiterOf(ctx, clock)
 	bound := *w
 	bound.RunId, bound.AgentId, bound.CallId = waiter.RunId, waiter.AgentId, waiter.CallId
+	bound.within = ctx.Value(harnessWaitedWorkKey{}) != nil
 	if clock = clockOrReal(clock); !bound.Deadline.IsZero() && owner.clock != clock {
 		// a part of the device with a clock of its own keeps the length of its wait on the run's
 		bound.Deadline = owner.clock.Now().Add(bound.Deadline.Sub(clock.Now()))
 	}
 	return owner.Wait(ctx, &bound, ready, atDeadline)
 }
+
+// Marks the context of work a wait stands for.
+type harnessWaitedWorkKey struct{}
 
 // waitForWork does work as the wait w, for a request whose answer is the whole wait: work starts once the wait stands,
 // and its context ends at w's deadline, at the run's, or with ctx. It answers what work answered: work the deadline cut
@@ -73,7 +77,7 @@ func waitForWork[T any](ctx context.Context, clock Clock, w *HarnessWait, work f
 					fault = recover()
 				}
 			}()
-			answer, workErr = work(workCtx)
+			answer, workErr = work(context.WithValue(workCtx, harnessWaitedWorkKey{}, true))
 			returned = true
 		}()
 	}
