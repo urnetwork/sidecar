@@ -3,7 +3,8 @@
 // The member's side of a first run that starts by itself (DESIGN-COMPUTE §41.7, §41.29). The device that asked for a
 // template's approval waits for the answer and then files the approved schedule, as the person's second press would. It
 // decides nothing: only the exact action the person approved is spent, once, and anything that changed since leaves the
-// approval unused for the person to look at again.
+// approval unused for the person to look at again. So does a schedule they turned off or narrowed: no approval of an
+// update turns it on by itself, and their own press does.
 package sidecar
 
 import (
@@ -146,7 +147,14 @@ func (self *ProgramStanding) fileApproved(ctx context.Context, approvalId Id, ca
 	if !bytes.Equal(review.Action.Bytes, canonical) {
 		return ErrProgramStandingNotCovered
 	}
-	review.pending = approvalId
+	schedules, err := self.scheduleView(ctx)
+	if err != nil {
+		return err
+	}
+	if schedules.history.heads[approval.Schedule.ScheduleId].withdrawn() {
+		return ErrProgramStandingNotCovered
+	}
+	review.pending, review.unattended = approvalId, true
 	_, err = self.File(ctx, review)
 	return err
 }

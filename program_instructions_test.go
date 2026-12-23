@@ -111,4 +111,11 @@ func TestProgramInstructionsEdit(t *testing.T) {
 	if now, err := list.TrustReview(ctx, id); err != nil || now.Agents[1].Instructions != "" || now.Agents[0].Instructions != "Draft it in two paragraphs.\n" {
 		t.Fatalf("the instructions read %+v %v", now, err)
 	}
+
+	// what an import tells its agents is its publisher's
+	world.store.versions[id].Program.Kind = ProgramKindImport
+	puts, published := world.store.putCount(), change(func(made *ProgramInstructionsChange) { made.Version = world.store.versions[id].EntryId })
+	if result, err := list.SetInstructions(ctx, id, published, true); result != nil || !errors.Is(err, ErrProgramInvalid) || world.store.putCount() != puts {
+		t.Fatalf("an import's text was edited: %+v %v", result, err)
+	}
 }

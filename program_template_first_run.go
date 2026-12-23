@@ -77,7 +77,7 @@ type programTemplateInstallEnd struct {
 
 // What the provider reads of the member's signed history.
 type programTemplateInstalls interface {
-	// The newest finished install of a release under a schedule, nil for none.
+	// The newest install of a release under a schedule that ended with its branch, nil for none.
 	templateInstallEnd(ctx context.Context, program, schedule Id, release string) (*programTemplateInstallEnd, error)
 	// How the install of one approved entry stands.
 	templateInstallState(ctx context.Context, schedule, entry Id) (*programTemplateInstallEnd, error)
@@ -175,14 +175,19 @@ func templateInstallOf(activation *programScheduleVersion, versions map[Id]*Prog
 	return nil
 }
 
-// The installs of one schedule of the member's, from this device's verified view.
-func (self *ProgramStanding) templateScheduleInstalls(ctx context.Context, schedule Id) ([]*programTemplateInstallEnd, error) {
+// The member's schedules as this device's verified view has them.
+func (self *ProgramStanding) scheduleView(ctx context.Context) (*programScheduleView, error) {
 	record, store, err := self.open()
 	if err != nil {
 		return nil, err
 	}
 	store.scheduleReader = record.writer.sidecarId
-	view, err := readProgramScheduleView(ctx, record, store)
+	return readProgramScheduleView(ctx, record, store)
+}
+
+// The installs of one schedule of the member's, from this device's verified view.
+func (self *ProgramStanding) templateScheduleInstalls(ctx context.Context, schedule Id) ([]*programTemplateInstallEnd, error) {
+	view, err := self.scheduleView(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +195,7 @@ func (self *ProgramStanding) templateScheduleInstalls(ctx context.Context, sched
 	if head == nil {
 		return nil, nil
 	}
-	programs, err := store.standingView(ctx, recordIdOf(head.body.GetProgramId()))
+	programs, err := view.store.standingView(ctx, recordIdOf(head.body.GetProgramId()))
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +209,7 @@ func (self *ProgramStanding) templateInstallEnd(ctx context.Context, program, sc
 		return nil, err
 	}
 	for i := len(installs) - 1; i >= 0; i-- {
-		if end := installs[i]; end.program == program && end.release == release && end.outcome == ProgramScheduleCompleted {
+		if end := installs[i]; end.program == program && end.release == release && end.delivered() {
 			return end, nil
 		}
 	}
@@ -396,7 +401,21 @@ func (self *ProgramScheduler) installTemplate(ctx context.Context, scheduleId Id
 		result.Outcome = ProgramScheduleStopped
 	}
 	result.Template = templateInstallOutcome(installs[len(installs)-1].name, record, err)
-	return result, errors.Join(err, self.finish(ctx, scheduleId, result))
+	return result, errors.Join(err, self.endInstall(ctx, scheduleId, result))
+}
+
+// Writes the install's end, again while the vault can't be reached, within the settings' tries. Until it is written the
+// claim holds back every run of the program, and nothing but the daemon's next start would take it up again.
+func (self *ProgramScheduler) endInstall(ctx context.Context, scheduleId Id, result *ProgramScheduleResult) error {
+	for try := 1; ; try++ {
+		err := self.finish(ctx, scheduleId, result)
+		if err == nil || try >= self.Standing.program.TemplateInstallTryCount || !self.readsAgain(ctx, err) {
+			return err
+		}
+		if err := self.waitAgain(ctx); err != nil {
+			return err
+		}
+	}
 }
 
 // The claim as the provider and the host get it.
@@ -455,28 +474,42 @@ func templateInstallOutcome(name string, record *ProgramTemplateInstallRecord, e
 // The install within its time, tried again where only the way to something failed. What a repository on a git host still
 // needs then, the person's answer or its CI, has a time of its own and holds no checkout (§41.12).
 func (self *ProgramScheduler) runInstall(parent context.Context, scheduleId Id, claim *programTemplateInstallClaim) (*ProgramTemplateInstallRecord, error) {
-	settings := &self.Standing.program
 	install := func() error {
-		ctx, cancel := context.WithTimeout(context.WithValue(parent, programTemplateInstallKey{}, claim), settings.TemplateInstallTimeout)
+		ctx, cancel := context.WithTimeout(context.WithValue(parent, programTemplateInstallKey{}, claim), self.Standing.program.TemplateInstallTimeout)
 		defer cancel()
-		for try := 1; ; try++ {
+		return self.tryInstall(ctx, func() error {
 			_, err := self.Standing.ResumeTemplate(ctx, scheduleId, claim.entry)
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			var refusal *programTemplateRefusal
-			if err == nil || try >= settings.TemplateInstallTryCount || !errors.As(err, &refusal) || !refusal.passing {
-				return err
-			}
-			if err := self.waitAgain(ctx); err != nil {
-				return err
-			}
-		}
+			return err
+		})
 	}
 	if err := install(); err != nil {
 		return nil, err
 	}
-	return claim.delivered.finish(parent, self.Clock)
+	var record *ProgramTemplateInstallRecord
+	err := self.tryInstall(parent, func() (err error) {
+		record, err = claim.delivered.finish(parent, self.Clock)
+		return err
+	})
+	return record, err
+}
+
+// Does one step of an install, again while only the way to something failed or the vault moved as it was read, within the
+// settings' tries.
+func (self *ProgramScheduler) tryInstall(ctx context.Context, step func() error) error {
+	for try := 1; ; try++ {
+		err := step()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var refusal *programTemplateRefusal
+		passing := errors.As(err, &refusal) && refusal.passing || refusal == nil && errors.Is(err, ErrProgramStandingHistoryUnproved)
+		if err == nil || !passing || try >= self.Standing.program.TemplateInstallTryCount {
+			return err
+		}
+		if err := self.waitAgain(ctx); err != nil {
+			return err
+		}
+	}
 }
 
 // Waits the interval after which a failed read is tried again.

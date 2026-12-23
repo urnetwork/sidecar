@@ -101,7 +101,11 @@ func (self *urTemplateConsole) file(ctx context.Context, view *urHarnessView) {
 	switch {
 	case result.Pending != "":
 		self.message = "Waiting for approval " + sidecar.HarnessSanitizeLine(result.Pending)
-	case result.Parked:
+	case result.Words != "":
+		self.message = sidecar.HarnessSanitizeLine(result.Words)
+	case result.Running:
+		self.message = "Approved. The first run is on its way."
+	case result.Parked && result.Pull == "":
 		self.message = "Waiting for review. Nothing pushed."
 	default:
 		self.message = "Program " + result.Program.String() + " · " + sidecar.HarnessSanitizeLine(result.Branch)

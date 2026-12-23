@@ -18079,7 +18079,7 @@ The install is the person's act, never an agent's (Q-PROG-8): no tool and no MCP
 
 For evals, only the person’s separate `draft_model` selects a drafting recipient. Drafts start off. Show the additional maximum cost per run for drafting and held-out comparisons, the model, its label and its own required disclosure. Bind that `drafts` quote and choice to the preview, installed version and kind 29. A worker, reviewer, imported program or earlier acknowledgment conveys no drafting consent. Recheck the offer and recipient against current authority at confirmation and use. Check both budgets without integer wrap, including both reviewer holds for every agent. A changed or unavailable input requires fresh proof. Keep the configured size limits for requests, actions and text.
 
-**The first run starts by itself (2026-12-22).** The approval is the only act. The device that asked for it files the kind 59 entry once the approval is there, and does so only when a fresh review of the same request gives byte for byte the action the person approved; anything that changed since leaves that approval unused, and the person previews again. The runner sees the filed schedule and does the install under one signed claim, as 41.29 says. No device of the person's does any of it, and a repeated request, a restart or a second device starts nothing more.
+**The first run starts by itself (2026-12-22).** The approval is the only act. The device that asked for it files the kind 59 entry once the approval is there, and does so only when a fresh review of the same request gives byte for byte the action the person approved; anything that changed since leaves that approval unused, and the person previews again. A schedule the person turned off or narrowed is such a change: no approval that comes after turns it on by itself, whenever it was asked for, and only their own second press does (29.10). The runner sees the filed schedule and does the install under one signed claim, as 41.29 says. No device of the person's does any of it, and a repeated request, a restart or a second device starts nothing more.
 
 **A person's Run (QD-2149, TMPL-19).** Run on an installed template's page, `ur program run <template>` or the SDK's `Run` starts one run now. It takes no input and no deadline.
 
@@ -18769,7 +18769,7 @@ branch      `ur/<template>/install` and `ur/<template>/...` in EVS, never anothe
             never written through
 ```
 
-**The install.** Only the daemon in the approved enclave does it, as the runner of the filed schedule. It writes a kind 59 version that claims the run, whose id is computed from the approved entry, so that one approval has one install however often the daemon starts. It ends the claim as completed or stopped. That signed end is the one proof that a template is installed; the branch's trailers only repeat it for a person reading the commit. A daemon that stops in between takes the same claim up again. A host that can't be reached is tried again within `TemplateInstallTryCount`; any other refusal ends the install, and another try needs the person's approval again. The install takes none of the trigger's own occurrences. A device that asked waits `TemplateInstallWaitTimeout` for the end and then answers `running`.
+**The install.** Only the daemon in the approved enclave does it, as the runner of the filed schedule. It writes a kind 59 version that claims the run, whose id is computed from the approved entry, so that one approval has one install however often the daemon starts. It ends the claim as completed or stopped. That signed end is the one proof that a template is installed; the branch's trailers only repeat it for a person reading the commit. On a git host an end that names no pull request installed nothing. A daemon that stops in between takes the same claim up again. A host that can't be reached is tried again within `TemplateInstallTryCount`; any other refusal ends the install, and another try needs the person's approval again. The install takes none of the trigger's own occurrences. A device that asked waits `TemplateInstallWaitTimeout` for the end and then answers `running`.
 
 **Installing again.** One approval is one install, so what stopped, or was declined on a git host, starts again only by the person's own word, `again` in the request and `--again` at a terminal, once they saw why it left no branch. That files the current preview as a new version of the same program on the same schedule. The version names the schedule entry it comes after, which makes its approval another one, and saying it twice files one request. Without the word the answer is why the last one stopped. An install or update that nobody approved yet gives way to a newer preview in the same manner, and the older request can't be used any more. An update stays measured against the version its preview compared with, however often it is filed. A later approval that only changes the installed program's words or its reviewer installs nothing.
 
@@ -18790,12 +18790,21 @@ kept        a run's branch nobody has answered for stays sealed on the runner, a
             the next run starts over
 install     the first run builds `ur/<template>/install` as one commit dated by its claim, pushes it and opens its draft
             under the kind 29 approval, inside the checkout's time. A restart finds or makes the same commit. A branch
-            of that name with any other head is never moved: the person deletes it first
+            of that name with any other head is never moved: the person deletes it first. The approval names the
+            connection the branch leaves by, and no other one serves the install
 parked      an install that changes a file its preview didn't list, and every update's "Changes checks:", asks the
             person once the checkout is closed (kind 26, §29.10), naming those files, for the schedule's pause limit.
             The card shows what the first `UnlistedMaxCount` unlisted files change, line by line, in at most
-            `DifferenceMaxByteCount` bytes. One that holds a secret of the member's is not asked for and stays here.
-            Unanswered or declined, nothing is pushed and the record says so; the person installs or updates again
+            `DifferenceMaxByteCount` bytes. Unanswered or declined, nothing is pushed and the record says so; the person
+            installs or updates again, and until then neither the schedule nor their own Run starts a run
+secret      each file an install would push is read whole, listed or not, and past what the card shows. One that holds a
+            secret its approved commit doesn't hold in that file stops the install, which names the file, asks nobody
+            and pushes nothing
+again       a runner that stops in the middle takes the install up again and does nothing twice. A question it asked is
+            not asked again: a no stays a no, and a yes is spent once, also where the connection was lost in the middle
+            of it. A pull request that the install opened is its own whatever the person did with it meanwhile, merged,
+            closed, its branch deleted or a commit added: it is found by its words and its commit, and none of it is
+            pushed again
 ready       both drafts are marked ready where CI passes within `CiWaitTimeout`, as a run's is (41.12), and else stay
             drafts for the person, since no later run takes an install's pull request up
 record      the runner's signed end holds the branch, the findings and the pull request's number. The commit and the
