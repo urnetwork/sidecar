@@ -13112,6 +13112,9 @@ writes    a command writes when it redirects output, pipes into a command that w
           keys, and its workspace otherwise; any other command not on the read-only list writes its workspace
 none      a call to a remote service that changes nothing the run shares: web_search, web_fetch, models_list,
           compute_balance, listeners_list
+turn      ask_person, work_plan, work_items, tools_load and context_edit change their own turn alone: no key, so
+          none waits for a job or for another agent of the workspace, and a question that waits for the person holds
+          nobody up; a batch with one of them runs in call order
 unknown   a tool that names no keys, such as one a skill brings, writes every key
 nest      keys nest: a write to workspace:<dir> conflicts with any file: or repo: key under that directory,
           and a write to repo:<root> with any file: key under its root; a write to a file: key conflicts with
