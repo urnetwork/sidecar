@@ -114,7 +114,7 @@ func TestMailBlockClaimLapsesOnlyAtHolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.decisions[key].due(now.Add(10*time.Minute - time.Millisecond)) {
+	if next.decisions[key].due(second.vault.sidecarId, now.Add(10*time.Minute-time.Millisecond)) {
 		t.Fatal("claim expired early")
 	}
 	takeover, err := next.claim(ctx, next.decisions[key], now.Add(10*time.Minute))
@@ -183,7 +183,7 @@ func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
 		t.Fatalf("retry job %v", err)
 	}
 	for _, job := range book.decisions {
-		if job.blocked() || len(job.ApprovedHash) != 32 || job.FirstAttempt != now.UnixMilli() || job.due(now) {
+		if job.blocked() || len(job.ApprovedHash) != 32 || job.FirstAttempt != now.UnixMilli() || job.due(world.client.sidecarId, now) {
 			t.Fatalf("incorrect standalone job %+v", job)
 		}
 		list.answer(200)
@@ -345,8 +345,16 @@ func TestMailBlockApprovalWaitsWithoutDelayingTheBlock(t *testing.T) {
 		}
 		return book.decisions[key]
 	}
-	if job := advance(); job.State != "approval" || job.FirstAttempt != 0 || len(list.taken()) != 0 {
-		t.Fatalf("waiting %+v", job)
+	asked := advance()
+	if asked.State != "approval" || asked.FirstAttempt != 0 || len(list.taken()) != 0 {
+		t.Fatalf("waiting %+v", asked)
+	}
+	// Her yes will be to this device's request, so her other device leaves the job to it, and asks her itself only once
+	// this one has been gone for a claim's time.
+	settings, other := client.settings.Vault.blockSettings(), NewId()
+	retry, lapse := clock.Now().Add(settings.RetryInterval), clock.Now().Add(settings.ClaimTimeout)
+	if !asked.due(client.sidecarId, retry) || asked.due(other, retry) || asked.due(other, lapse.Add(-time.Millisecond)) || !asked.due(other, lapse) {
+		t.Fatalf("the job that waits for her yes is not its own device's: %+v", asked)
 	}
 	world.gate.pending = false
 	clock.now = clock.now.Add(time.Minute)
@@ -428,7 +436,7 @@ func TestMailBlockDeniedApprovalIsFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := book.decisions[key]
-	if job.State != "failed" || book.history().Entries[0].Failure != "approval" || !job.blocked() || job.FirstAttempt != 0 || job.due(now.Add(time.Hour)) || len(list.taken()) != 0 {
+	if job.State != "failed" || book.history().Entries[0].Failure != "approval" || !job.blocked() || job.FirstAttempt != 0 || job.due(client.sidecarId, now.Add(time.Hour)) || len(list.taken()) != 0 {
 		t.Fatalf("denied job %+v", job)
 	}
 }
