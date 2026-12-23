@@ -32,8 +32,16 @@ func TestHarnessEventsNameTheirSessionEntries(t *testing.T) {
 		event.Decode("untrusted", &untrusted)
 		message := event.Message()
 		node := world.journal.node(agent.Run().Id(), entry)
-		if node == nil || seen[entry] || node.Entry.Message().Role() != message.Role() || node.Entry.Message().Text() != message.Text() {
+		if node == nil || seen[entry] {
 			t.Fatalf("a %s message names the entry %q", message.Role(), entry)
+		}
+		if held := node.Entry.Message(); held == nil {
+			// the harness's own words, which the session holds as an entry of their type
+			if message.Role() != HarnessPiRoleCustom || node.Entry.Type() != HarnessPiEntryCustomMessage || node.Entry.object.str("content") != message.object.str("content") {
+				t.Fatalf("a %s message names an entry of type %s", message.Role(), node.Entry.Type())
+			}
+		} else if held.Role() != message.Role() || held.Text() != message.Text() {
+			t.Fatalf("a %s message names the entry of a %s message", message.Role(), held.Role())
 		}
 		if untrusted != node.Untrusted || untrusted != (message.Role() == HarnessPiRoleToolResult) {
 			t.Errorf("a %s message says untrusted %t", message.Role(), untrusted)
@@ -41,7 +49,7 @@ func TestHarnessEventsNameTheirSessionEntries(t *testing.T) {
 		seen[entry] = true
 		roles[message.Role()]++
 	}
-	if roles[HarnessPiRoleUser] != 1 || roles[HarnessPiRoleAssistant] != 2 || roles[HarnessPiRoleToolResult] != 1 {
+	if roles[HarnessPiRoleCustom] == 0 || roles[HarnessPiRoleUser] != 1 || roles[HarnessPiRoleAssistant] != 2 || roles[HarnessPiRoleToolResult] != 1 {
 		t.Fatalf("the messages ended: %v", roles)
 	}
 	if err := agent.Compact(t.Context(), ""); err != nil {

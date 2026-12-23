@@ -913,7 +913,7 @@ func (self *harnessAgent) journalMessageOf(ctx context.Context, message *Harness
 	if err := self.journalNode(ctx, entry, nil, untrusted, sender, tool); err != nil {
 		return nil, err
 	}
-	message.entryId, message.entryUntrusted = entry.Id(), untrusted
+	message.journaledAs(entry, untrusted)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

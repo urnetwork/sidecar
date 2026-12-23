@@ -198,6 +198,12 @@ type HarnessPiMessage struct {
 	entryUntrusted bool
 }
 
+// The message, which entry holds in the session, for its events to name it there (NewHarnessMessageEndEvent).
+func (self *HarnessPiMessage) journaledAs(entry *HarnessPiEntry, untrusted bool) *HarnessPiMessage {
+	self.entryId, self.entryUntrusted = entry.Id(), untrusted
+	return self
+}
+
 // A user message: content a string, or blocks where there are images (the text first).
 func NewHarnessPiUserMessage(text string, images []*HarnessPiBlock, timestampMs int64) *HarnessPiMessage {
 	message := &HarnessPiMessage{}

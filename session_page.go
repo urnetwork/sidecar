@@ -114,7 +114,8 @@ type SessionPageNode struct {
 	SessionPagePosition
 	TimeMillis int64            `json:"time_ms"`
 	State      RecordEntryState `json:"state"`
-	// Flagged by its writer, and untrusted for whatever reason SessionReadNode.Untrusted gives.
+	// Flagged by its writer, and untrusted: for the reasons SessionReadNode.Untrusted gives, or by the item's own word
+	// that text from outside the member's hands is in it (SessionHarnessEntryWithTrust).
 	Flagged   bool `json:"flagged,omitempty"`
 	Untrusted bool `json:"untrusted,omitempty"`
 	// What the checks found against it, its text then left out.
@@ -1286,6 +1287,9 @@ func sessionPageNodeOf(view *SessionRunView, node *SessionReadNode) *SessionPage
 		return pageNode
 	}
 	pageNode.Item = named.Body.GetItem()
+	if untrusted, _ := sessionHarnessItemTrust(pageNode.Item); untrusted {
+		pageNode.Untrusted = true
+	}
 	if named != node {
 		pageNode.PartsFrom = &SessionPagePosition{Seq: named.Seq, EntryId: named.EntryId}
 	}

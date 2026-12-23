@@ -15,6 +15,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 	"sync"
@@ -94,10 +95,13 @@ func (self *HarnessEventBatcher) interval() time.Duration {
 	return time.Second / time.Duration(self.settings.EventRate)
 }
 
-// Whether event is a delta the batcher may hold: a text, thinking or tool call delta.
+// Whether event is a delta the batcher may hold: a text, thinking or tool call delta. The nested event is only to be read.
 func harnessEventIsDelta(event *HarnessEvent) (*HarnessAssistantMessageEvent, bool) {
 	if event.Type != HarnessEventMessageUpdate {
 		return nil, false
+	}
+	if delta := event.delta; delta != nil && bytes.Equal(delta.encoded, event.fields.get("assistantMessageEvent")) {
+		return delta.nested, true
 	}
 	nested := event.AssistantMessageEvent()
 	if nested == nil {

@@ -375,6 +375,16 @@ type harnessViewStart struct {
 	started  bool
 	running  bool
 	standing []json.RawMessage
+	// the newest plan any event told, in the turn too, nil for none
+	work json.RawMessage
+}
+
+// Whether a view may read the agent's events: one of the daemon, or a thread that watches it.
+func (self *harnessViewLog) watches(agentId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ring, ok := self.agentRings[agentId]
+	return self.keepsAll || ok && 0 < ring.threadCount
 }
 
 // Opens a thread of the agent, whose events are kept from its start on until closeThread.
@@ -424,6 +434,9 @@ func (self *harnessViewRing) start() *harnessViewStart {
 	slices.SortFunc(standing, func(a *harnessViewStanding, b *harnessViewStanding) int { return cmp.Compare(a.seq, b.seq) })
 	for _, event := range standing {
 		start.standing = append(start.standing, event.json)
+	}
+	if work := self.standing[string(HarnessEventWorkUpdate)]; work != nil {
+		start.work = work.json
 	}
 	return start
 }
