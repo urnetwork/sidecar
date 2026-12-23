@@ -83,6 +83,86 @@ func testFileEditorHost(t *testing.T) (*Sidecar, *harnessWorkspace, Id) {
 	return core, workspace, agentId
 }
 
+// OPEN-9. An agent told of one save that has not read the file since is told of the next one from the version it last
+// read, with the diff, each once. Once it read the file again, the diff starts there.
+func TestFileSaveAfterAToldOneIsDiffedFromTheLastRead(t *testing.T) {
+	core, workspace, agentId := testFileEditorHost(t)
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	world.router.script(harnessTextCall("Ready."))
+	opened := world.agent(t, nil)
+	harnessPromptIdle(t, opened, "Wait for me.")
+	world.harness.stateLock.Lock()
+	agent := world.harness.agents[opened.Id()]
+	world.harness.stateLock.Unlock()
+	harness, err := core.Harness()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the device's session is the running agent's: what is filed for one is delivered by the other
+	host := harness.agents[agentId]
+	host.fileNotices = map[fileIdentity]*fileAgentNotice{}
+	agent.stateLock.Lock()
+	agent.fileNotices = host.fileNotices
+	agent.stateLock.Unlock()
+
+	const name = "notes.md"
+	caller, receiver, _ := newTestHarnessRpcSession(t, testHarnessPersonHeader(), HarnessRpcModeSession, DefaultHarnessSettings())
+	detach, err := core.AttachFileSession("demo", &testFileSessionLink{caller: caller, receiver: receiver, handle: core.FileSessionHandler(agentId)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(detach)
+	target, err := core.fileRouteTarget(fileSaveRoute{Host: "demo"}, name, DefaultFileEditorSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := target.read(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := func() {
+		link := proto.CloneOf(version.link)
+		link.Who, link.Kind, link.AgentId = 2, 2, agentId.Bytes()
+		workspace.names.remember("", []fileWords{{text: "read the note"}}, []*protocol.FileLink{link}, core.clock.Now(), false, false)
+	}
+	reads()
+	told := func() []string {
+		agent.stateLock.Lock()
+		defer agent.stateLock.Unlock()
+		lines := []string{}
+		for _, node := range agent.contextNodes {
+			if line, err := node.entry.Json(); err == nil && bytes.Contains(line, []byte("The person saved "+name)) {
+				lines = append(lines, string(line))
+			}
+		}
+		return lines
+	}
+	for index, step := range []struct {
+		text  string
+		diff  string
+		reads bool
+	}{{text: "first", diff: `-before+first`}, {text: "second", diff: `-before+second`, reads: true}, {text: "third", diff: `-second+third`}} {
+		if version, err = target.save(t.Context(), version, []byte(step.text)); err != nil {
+			t.Fatal(err)
+		}
+		// the agent of the running harness opens the file by the device's session
+		harness.agents[agent.id] = host
+		for range 2 {
+			if err := agent.deliverFileNotices(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		delete(harness.agents, agent.id)
+		lines := told()
+		if len(lines) != index+1 || !strings.Contains(lines[index], ": +1 −1 lines. ") || !strings.Contains(lines[index], step.diff) {
+			t.Fatalf("after the save of %q the agent was told %q", step.text, lines)
+		}
+		if step.reads {
+			reads()
+		}
+	}
+}
+
 // A person can save the exact file read. A stale save cannot replace
 // another writer's bytes. Reusing a host label cannot revive the old link.
 func TestFileEditorAttachedWorkspace(t *testing.T) {
