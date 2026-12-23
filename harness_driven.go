@@ -366,6 +366,11 @@ func (self *HarnessDriven) Commands() map[string]string {
 	return commands
 }
 
+// Whether the conversation is open on a device of the person's now.
+func (self *HarnessDriven) Attached() bool {
+	return self.harness.ui.Attached(self.agent.run.Id())
+}
+
 // Closes once the harness is gone for good.
 func (self *HarnessDriven) Done() <-chan struct{} {
 	return self.done
