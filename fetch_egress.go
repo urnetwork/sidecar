@@ -245,6 +245,8 @@ type SidecarEgressSessionArgs struct {
 	Avoid *Id
 	// Under auto, choosing: avoid the exit the egress's last choosing session left by, as Avoid does.
 	Fresh bool
+	// A model call's, which holds its window for its whole stream: one of the model calls' own windows (§53.7).
+	Model bool
 }
 
 // Opens a session: one window, ready once its link names its exit. Refusals are *SidecarEgressErrors.
@@ -269,7 +271,7 @@ func (self *SidecarEgress) Session(ctx context.Context, args *SidecarEgressSessi
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "an egress mode this build does not take")
 	}
 	// a slot held while the window opens, so the bound counts sessions opening too
-	slot := &SidecarEgressSession{}
+	slot := &SidecarEgressSession{model: args.Model}
 	if err := self.take(slot); err != nil {
 		return nil, err
 	}
@@ -304,8 +306,18 @@ func (self *SidecarEgress) take(session *SidecarEgressSession) error {
 	if self.ctx.Err() != nil {
 		return sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the egress has closed")
 	}
-	if self.settings.EgressWindowMaxCount <= len(self.sessions) {
-		return sidecarEgressRefusal(SidecarEgressCodeBusy, nil, "the egress holds %d sessions", len(self.sessions))
+	// a model call's window is never one the tools' calls wait for, nor theirs one of its
+	maxCount, count := self.settings.EgressWindowMaxCount, 0
+	if session.model {
+		maxCount = self.settings.EgressModelWindowMaxCount
+	}
+	for held := range self.sessions {
+		if held.model == session.model {
+			count += 1
+		}
+	}
+	if maxCount <= count {
+		return sidecarEgressRefusal(SidecarEgressCodeBusy, nil, "the egress holds %d such sessions", count)
 	}
 	self.sessions[session] = true
 	return nil
@@ -350,6 +362,7 @@ func (self *SidecarEgress) open(ctx context.Context, mode AclComputeEgress, args
 	session := &SidecarEgressSession{
 		egress:   self,
 		mode:     mode,
+		model:    args.Model,
 		check:    check,
 		suffixes: slices.Clone(suffixes),
 	}
@@ -578,8 +591,10 @@ func (self *SidecarEgress) windowResolverSettings() *connect.DnsResolverSettings
 
 // One window of the egress (the file header). Resolve and DialPinned may run concurrently.
 type SidecarEgressSession struct {
-	egress   *SidecarEgress
-	mode     AclComputeEgress
+	egress *SidecarEgress
+	mode   AclComputeEgress
+	// one of the model calls' windows
+	model    bool
 	check    *EgressAddressCheck
 	suffixes []string
 	window   *sidecarEgressWindow

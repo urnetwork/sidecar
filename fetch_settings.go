@@ -43,6 +43,10 @@ type FetchSettings struct {
 	// The sessions, each one window, one egress holds at once; a session past them is refused egress_busy, never
 	// queued. 16, past §22.4's 5 fetches a second with the other callers beside them. Positive.
 	EgressWindowMaxCount int
+	// The model calls' sessions, apart from those: a call holds its window for its whole stream (DESIGN-COMPUTE §53.7).
+	// 200, one for each agent a desktop runs: measured 2026-12-22, a window that streams one call holds 2.4 MiB and its
+	// carrier's budget is 0.5 MiB more, so all of them hold 0.6 GiB. 16 on a phone and in a browser. Positive.
+	EgressModelWindowMaxCount int
 	// The addresses one lookup may answer before the whole answer is refused: 64, far past any site's. Positive.
 	EgressResolveMaxAddressCount int
 	// A name's bytes at most, and one label's: 253 and 63, RFC 1035's (2.3.4) in text form. Positive.
@@ -163,6 +167,14 @@ type FetchSettings struct {
 	EnclaveDirect *ServiceEgressSettings
 }
 
+// The model calls' windows by leg (EgressModelWindowMaxCount).
+func defaultEgressModelWindowMaxCount() int {
+	if sidecarSettingsLeg == sidecarLegDesktop {
+		return 200
+	}
+	return 16
+}
+
 // The component's defaults, the only place one is set.
 func DefaultFetchSettings() *FetchSettings {
 	return &FetchSettings{
@@ -171,6 +183,7 @@ func DefaultFetchSettings() *FetchSettings {
 		EgressDialTimeout:            10 * time.Second,
 		EgressSendTimeout:            5 * time.Second,
 		EgressWindowMaxCount:         16,
+		EgressModelWindowMaxCount:    defaultEgressModelWindowMaxCount(),
 		EgressResolveMaxAddressCount: 64,
 		EgressNameMaxByteCount:       253,
 		EgressLabelMaxByteCount:      63,
@@ -242,7 +255,7 @@ func (self *FetchSettings) validateEgress() error {
 	if !self.EgressExitAddressesWire.Valid() {
 		return errors.New("fetch settings: no limits for an exit's own addresses")
 	}
-	if self.EgressWindowMaxCount <= 0 || self.EgressResolveMaxAddressCount <= 0 || self.EgressNameMaxByteCount <= 0 ||
+	if self.EgressWindowMaxCount <= 0 || self.EgressModelWindowMaxCount <= 0 || self.EgressResolveMaxAddressCount <= 0 || self.EgressNameMaxByteCount <= 0 ||
 		self.EgressLabelMaxByteCount <= 0 {
 		return errors.New("fetch settings: an egress count that is not positive")
 	}

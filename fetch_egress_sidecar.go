@@ -361,6 +361,7 @@ func (self *sidecarServiceEgressDialer) Session(ctx context.Context, args *Servi
 		Exit:     args.Exit,
 		ClientId: args.ClientId,
 		Exclude:  args.Exclude,
+		Model:    args.Model,
 	})
 	if err != nil {
 		return nil, sidecarServiceEgressError(err)
