@@ -55,9 +55,11 @@ type PrivacyCaptureSettings struct {
 	// How many items a scan reads at once, each on a processor of its own: at most 8, for the views of each are held while
 	// it is read.
 	ScanItemConcurrency int
-	// How many bytes the items a scan reads at once may have together, a stream counted as the most it keeps for its
-	// views unless its length is known: 128 MiB. A larger item is read alone.
+	// How many bytes the items a scan reads at once may have together: 128 MiB. A larger item is read alone.
 	ScanItemsByteCount int64
+	// How much of a stream of unknown length is read before it counts as the most a scan keeps of one for its views: 1
+	// MiB, which it counts as until then. Most objects and keys end within it.
+	ScanProbeByteCount int64
 }
 
 // A new instance on every call.
@@ -70,6 +72,7 @@ func DefaultPrivacyCaptureSettings() *PrivacyCaptureSettings {
 		ChunkByteCount:       1024,
 		ScanItemConcurrency:  min(runtime.GOMAXPROCS(0), 8),
 		ScanItemsByteCount:   128 * 1024 * 1024,
+		ScanProbeByteCount:   1024 * 1024,
 	}
 }
 
@@ -158,7 +161,7 @@ type PrivacyItem struct {
 // The body of an item that is not a stream.
 func (self *PrivacyItem) heldBody() []byte {
 	if self.chunked != nil {
-		return self.chunked.bytes()
+		return self.chunked.bytes(nil)
 	}
 	return self.Body
 }
@@ -253,7 +256,8 @@ type PrivacyCapture struct {
 	settledFindings   []*PrivacyFinding
 	// where each client's connections to the exchange came from
 	exchangeAddresses map[connect.Id][]netip.Addr
-	// built from needles when Scan first needs it, and again when needles change
+	// built from needles when Scan first needs it, and given those added since at the next, or built again where another
+	// scan still reads it
 	matcher            *privacyMatcher
 	matcherNeedleCount int
 	// forms the scanner leaves out, which only the self-test's mutants set (leak_test.go)
@@ -476,6 +480,8 @@ type PrivacyScanReport struct {
 	ClassItemCounts map[PrivacyClass]int
 	// Where the capture stood, for ScanSince. Nil for a scan of items alone.
 	Mark *PrivacyMark
+	// How much was read of the items so far, and how much more was not read again (HoldChunks).
+	ReadByteCount, RepeatedByteCount int64
 }
 
 // Every needle found where it must not be, and every secret refused. Zero findings is the pass
@@ -520,6 +526,7 @@ func (self *PrivacyCapture) scanHeld(items []*PrivacyItem, from *PrivacyMark, no
 	report := &PrivacyScanReport{Findings: append(refusals[from.ruleFindingCount:], findings...), ClassItemCounts: classItemCounts, Mark: now}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	report.ReadByteCount, report.RepeatedByteCount = self.matcher.readByteCount.Load(), self.matcher.repeatedByteCount.Load()
 	now.settledFrameCount, now.settledFindingCount = self.settledFrameCount, len(self.settledFindings)
 	report.Findings = append(report.Findings, self.settledFindings[from.settledFindingCount:]...)
 	if settled := self.settledFrameCount - from.settledFrameCount; 0 < settled {
@@ -552,14 +559,23 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.matcher == nil || self.matcherNeedleCount != len(self.needles) {
+		switch {
+		case self.matcher == nil, self.matcherNeedleCount != len(self.needles) && 0 < self.matcher.scanCount:
 			self.matcher = newPrivacyMatcher(self.needles, self.withoutForms, self.settings.SecretMinByteCount)
-			self.matcherNeedleCount = len(self.needles)
+		case self.matcherNeedleCount != len(self.needles):
+			self.matcher.add(self.needles[self.matcherNeedleCount:])
 		}
+		self.matcherNeedleCount = len(self.needles)
 		matcher = self.matcher
+		matcher.scanCount++
 		refusals = slices.Clone(self.ruleFindings)
 		declarations = slices.Clone(self.declarations)
 		credentialRules = slices.Clone(self.credentialRules)
+	}()
+	defer func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		matcher.scanCount--
 	}()
 	classItemCounts = map[PrivacyClass]int{}
 	declared := func(item *PrivacyItem, finding *PrivacyFinding) bool {
@@ -581,8 +597,13 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 			for at := int(taken.Add(1)) - 1; at < len(items); at = int(taken.Add(1)) - 1 {
 				if items[at].Class != PrivacyClassMx4Input {
 					func() {
-						defer budget.take(matcher.itemByteCount(items[at]))()
-						itemFindings[at] = matcher.scanItem(items[at])
+						release := budget.take(matcher.itemByteCount(items[at], self.settings.ScanProbeByteCount))
+						defer func() { release() }()
+						itemFindings[at] = matcher.scanItem(items[at], self.settings.ScanProbeByteCount, func() {
+							// given back first, so that no two wait for what the other has
+							release()
+							release = budget.take(int64(matcher.decode.MaxViewByteCount))
+						})
 					}()
 				}
 			}

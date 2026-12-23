@@ -2,7 +2,8 @@
 // pushes is answered every one of their statements again, so a case with hundreds of agents in one repo is answered
 // gigabytes of the same few megabytes. PrivacyCapture.HoldChunks cuts each response body where its own content says, so
 // that the same bytes are cut the same way wherever they stand in a body, and holds each chunk once. A scan puts each
-// body together again and reads all of it, as it reads a body held whole.
+// body together again and opens its views as it does a body's that is held whole. The body itself it looks through but
+// for the chunks that followed each other in a body before, where they held nothing (privacyCleanChunks).
 //
 // Safe for concurrent use.
 
@@ -11,7 +12,9 @@ package sidecartest
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"math"
+	"slices"
 	"sync"
 )
 
@@ -35,20 +38,30 @@ type privacyChunks struct {
 	byteCount int
 
 	stateLock sync.Mutex
-	held      map[[sha256.Size]byte][]byte
+	places    map[[sha256.Size]byte]uint32
+	// each chunk at its place; one is only ever added
+	held [][]byte
 }
 
-// A body as the chunks it is made of, in order.
+// The chunks held so far, by their places.
+func (self *privacyChunks) all() [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.held
+}
+
+// A body as the places of the chunks it is made of, in order.
 type privacyChunkedBody struct {
-	chunks    [][]byte
+	chunks    *privacyChunks
+	places    []uint32
 	byteCount int
 }
 
-// The body, put together anew.
-func (self *privacyChunkedBody) bytes() []byte {
-	body := make([]byte, 0, self.byteCount)
-	for _, chunk := range self.chunks {
-		body = append(body, chunk...)
+// The body, put together in buffer's room or anew.
+func (self *privacyChunkedBody) bytes(buffer []byte) []byte {
+	body, held := slices.Grow(buffer[:0], self.byteCount), self.chunks.all()
+	for _, place := range self.places {
+		body = append(body, held[place]...)
 	}
 	return body
 }
@@ -69,25 +82,111 @@ func (self *privacyChunks) firstByteCount(body []byte) int {
 
 // body as chunks, those not held yet copied, so that body itself is let go.
 func (self *privacyChunks) hold(body []byte) *privacyChunkedBody {
-	chunked := &privacyChunkedBody{byteCount: len(body)}
+	chunked := &privacyChunkedBody{chunks: self, places: make([]uint32, 0, len(body)/self.byteCount+1), byteCount: len(body)}
 	for 0 < len(body) {
 		byteCount := self.firstByteCount(body)
-		chunked.chunks = append(chunked.chunks, self.chunk(body[:byteCount]))
+		chunked.places = append(chunked.places, self.chunk(body[:byteCount]))
 		body = body[byteCount:]
 	}
 	return chunked
 }
 
-func (self *privacyChunks) chunk(body []byte) []byte {
+func (self *privacyChunks) chunk(body []byte) uint32 {
 	key := sha256.Sum256(body)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	held, ok := self.held[key]
+	place, ok := self.places[key]
 	if !ok {
-		held = bytes.Clone(body)
-		self.held[key] = held
+		place = uint32(len(self.held))
+		self.places[key], self.held = place, append(self.held, bytes.Clone(body))
 	}
-	return held
+	return place
+}
+
+// What a matcher read of the bodies held by chunks and found nothing in, for the keys it looks for: hundreds of answers
+// of the same few megabytes are read once. Safe for concurrent use.
+type privacyCleanChunks struct {
+	stateLock sync.RWMutex
+	// whose places these are, nil before the first body
+	chunks *privacyChunks
+	// a chunk and those after it that hold the rest of what may start in it, by their places
+	windows map[string]struct{}
+	// whole bodies, in which no view held anything either
+	bodies map[[sha256.Size]byte]struct{}
+}
+
+func newPrivacyCleanChunks() *privacyCleanChunks {
+	return &privacyCleanChunks{windows: map[string]struct{}{}, bodies: map[[sha256.Size]byte]struct{}{}}
+}
+
+func privacyPlacesKey(key []byte, places []uint32) []byte {
+	for _, place := range places {
+		key = binary.LittleEndian.AppendUint32(key, place)
+	}
+	return key
+}
+
+// Whether the whole body was read before, and the key it is kept by. ok is false for a body of another capture's chunks.
+func (self *privacyCleanChunks) body(chunked *privacyChunkedBody) (key [sha256.Size]byte, read bool, ok bool) {
+	key = sha256.Sum256(privacyPlacesKey(make([]byte, 0, 4*len(chunked.places)), chunked.places))
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.chunks == nil {
+		self.chunks = chunked.chunks
+	}
+	if self.chunks != chunked.chunks {
+		return key, false, false
+	}
+	_, read = self.bodies[key]
+	return key, read, true
+}
+
+func (self *privacyCleanChunks) addBody(key [sha256.Size]byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.bodies[key] = struct{}{}
+}
+
+// One chunk of a body: where it stands, how long it is, and the chunks from it on that hold all that may start in it.
+type privacyChunkWindow struct {
+	at, byteCount int
+	places        []uint32
+}
+
+// The chunks of a body that were not yet read before those that follow them here. afterByteCount is how much after a
+// chunk may belong to what starts in it.
+func (self *privacyCleanChunks) unread(chunked *privacyChunkedBody, afterByteCount int) []privacyChunkWindow {
+	var unread []privacyChunkWindow
+	var key []byte
+	held := chunked.chunks.all()
+	self.stateLock.RLock()
+	defer self.stateLock.RUnlock()
+	at, last, after := 0, 0, 0
+	for first, place := range chunked.places {
+		if last <= first {
+			last, after = first+1, 0
+		} else {
+			after -= len(held[place])
+		}
+		for last < len(chunked.places) && after < afterByteCount {
+			after += len(held[chunked.places[last]])
+			last++
+		}
+		key = privacyPlacesKey(key[:0], chunked.places[first:last])
+		if _, ok := self.windows[string(key)]; !ok {
+			unread = append(unread, privacyChunkWindow{at: at, byteCount: len(held[place]), places: chunked.places[first:last]})
+		}
+		at += len(held[place])
+	}
+	return unread
+}
+
+func (self *privacyCleanChunks) addWindows(windows []privacyChunkWindow) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, window := range windows {
+		self.windows[string(privacyPlacesKey(nil, window.places))] = struct{}{}
+	}
 }
 
 // Holds each response body from here on by its chunks, a chunk that stands in several bodies once. Off unless a case
@@ -96,7 +195,7 @@ func (self *PrivacyCapture) HoldChunks() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.chunks == nil {
-		self.chunks = &privacyChunks{byteCount: self.settings.ChunkByteCount, held: map[[sha256.Size]byte][]byte{}}
+		self.chunks = &privacyChunks{byteCount: self.settings.ChunkByteCount, places: map[[sha256.Size]byte]uint32{}}
 	}
 }
 

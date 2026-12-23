@@ -68,4 +68,15 @@ func TestPrivacyChunksHoldOnceWhatAServerRepeats(t *testing.T) {
 	if want, got := found(whole), found(chunked); len(want) == 0 || len(want)%49 != 0 || !slices.Equal(want, got) {
 		t.Errorf("the scan of the chunked bodies found the key %d times, of the whole ones %d, in 49 answers that hold it", len(got), len(want))
 	}
+	// what followed the same in an answer before is not read again, but where the key stands
+	if read := chunked.matcher.readByteCount.Load(); int64(answerByteCount/5) < read || whole.matcher.readByteCount.Load() != int64(answerByteCount+len("short")) {
+		t.Errorf("%d bytes read of %d answered from statements of %d", read, answerByteCount, statementByteCount)
+	}
+	// and is again once a key it may hold is looked for
+	for _, capture := range []*PrivacyCapture{whole, chunked} {
+		capture.AddSecret("a later key", statements[60][1000:1032])
+	}
+	if want, got := found(whole), found(chunked); !slices.ContainsFunc(want, func(finding PrivacyFinding) bool { return finding.Needle == "a later key" }) || !slices.Equal(want, got) {
+		t.Errorf("with a later key the chunked bodies hold %d findings, the whole ones %d", len(got), len(want))
+	}
 }
