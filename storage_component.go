@@ -226,8 +226,13 @@ func (self *storageComponent) limitsAnswered() {
 	if grace != nil {
 		grace.Check()
 	}
+	if open {
+		if err := self.sidecar.followStoreUpgrade(context.Background()); err != nil {
+			self.sidecar.log.Warningf("[storage]the store's move was not followed: %s", err)
+		}
+	}
 	if _, confined := self.fs.(storageIndexerVolume); !confined && open && self.holdsStores() {
-		// the proposal reads only this device's verified state and its sealed records
+		// the proposal reads this device's verified state and its sealed records, and before an upgrade's asks api for a log
 		if _, err := self.sidecar.ProposeStorageMoves(context.Background()); err != nil {
 			self.sidecar.log.Warningf("[storage]the designated move was not recorded: %s", err)
 		}
