@@ -19,6 +19,7 @@ import (
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
+	"encoding/binary"
 	"encoding/hex"
 	"io"
 	"sync"
@@ -81,6 +82,34 @@ func readHeaderlessPrivacyView(readers *sync.Pool, field []byte, settings *priva
 		return nil, false
 	}
 	return readPrivacyView(reader, settings, false)
+}
+
+// Whether field, read as a brotli stream, starts with an uncompressed block longer than the field, so that it's none:
+// every fifth body or so of random bytes reads as one of up to 16 MiB, for which a decoder takes a buffer of that size
+// before it misses the bytes. RFC 7932's stream header and meta-block header (9.1, 9.2), at most 35 bits from the lowest.
+func brotliBlockPastEnd(field []byte) bool {
+	var head [8]byte
+	copy(head[:], field)
+	bits, bitCount := binary.LittleEndian.Uint64(head[:]), 0
+	take := func(count int) uint64 {
+		value := bits & (1<<count - 1)
+		bits >>= count
+		bitCount += count
+		return value
+	}
+	// WBITS, whose value matters to a decoder alone
+	if take(1) == 1 && take(3) == 0 {
+		take(3)
+	}
+	last := take(1) == 1
+	nibbleCount := 4 + int(take(2))
+	if last || nibbleCount == 7 {
+		// no last block is uncompressed, and three is a block of metadata
+		return false
+	}
+	blockByteCount := int(take(4*nibbleCount)) + 1
+	uncompressed := take(1) == 1
+	return uncompressed && len(field)-(bitCount+7)/8 < blockByteCount
 }
 
 // Reads what reader decodes, to the bound. ok when it decoded cleanly, or, if partial is allowed, when
@@ -181,8 +210,10 @@ func openPrivacyViews(body []byte, settings *privacyDecodeSettings, opened func(
 		field := body[start:]
 		view, ok := readHeaderlessPrivacyView(&privacyDeflateReaders, field, settings)
 		add("deflate", view, ok)
-		view, ok = readHeaderlessPrivacyView(&privacyBrotliReaders, field, settings)
-		add("brotli", view, ok)
+		if !brotliBlockPastEnd(field) {
+			view, ok = readHeaderlessPrivacyView(&privacyBrotliReaders, field, settings)
+			add("brotli", view, ok)
+		}
 	}
 	view, changes, ok := decodeQuotedPrintable(body)
 	addEscapes("quoted-printable", view, changes, ok)
