@@ -342,7 +342,7 @@ func TestEnclaveContainerSetupPlan(t *testing.T) {
 	if err := container.Stop(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if noted := system.noted(); !slices.Equal(noted, []string{"kernel", "root", "start", "leader", "cgroup", "open root", "terminate", "release"}) {
+	if noted := system.noted(); !slices.Equal(noted, []string{"kernel", "root", "start", "leader", "cgroup", "open root", "terminate", "kill", "release"}) {
 		t.Fatal(noted)
 	}
 }
