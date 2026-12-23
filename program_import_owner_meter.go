@@ -114,8 +114,11 @@ func (self *programImportOwner) installation(ctx context.Context, entryId, encla
 	}
 	proof := &programDefinitionView{}
 	history, complete, err := self.store.readProgramHistory(ctx, self.scope.vaultId, nil, proof)
-	if err != nil || !complete || proof.log == nil || proof.revision != view.Cursor.revision {
+	if err != nil || !complete || proof.log == nil {
 		return nil, ErrProgramImportChanged
+	}
+	if proof.revision != view.Cursor.revision {
+		return nil, importMoved("its record", nil)
 	}
 	v, ids, err := importLineage(history, selected.EntryId)
 	if err != nil {

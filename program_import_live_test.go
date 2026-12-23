@@ -180,6 +180,16 @@ func TestProgramPackFailedRetry(t *testing.T) {
 type importMovingFixture struct {
 	*importLiveFixture
 	moves, looks int
+	// How many reads of the installed list find it changed as it was read, as one published meanwhile leaves it.
+	lists int
+}
+
+func (self *importMovingFixture) ListImports(ctx context.Context) ([]*ProgramImportProgress, error) {
+	if 0 < self.lists {
+		self.lists--
+		return nil, importMoved("the person's imports", nil)
+	}
+	return self.importLiveFixture.ListImports(ctx)
 }
 
 func (self *importMovingFixture) importState(ctx context.Context, entry Id) (*programImportState, error) {
@@ -196,22 +206,23 @@ func (self *importMovingFixture) importState(ctx context.Context, entry Id) (*pr
 func TestProgramPackReadAgain(t *testing.T) {
 	const changed = "The import changed while its page was read (1 of its calls hold a charge, then 0 of its calls hold a charge). Read it again."
 	for name, test := range map[string]struct {
-		moves, looks, tries int
-		window              time.Duration
-		reads               bool
+		moves, lists, looks, again, tries int
+		window                            time.Duration
+		reads                             bool
 	}{
-		"still":         {looks: 2, tries: 3, window: time.Second, reads: true},
-		"moves once":    {moves: 1, looks: 4, tries: 3, window: time.Second, reads: true},
-		"always moves":  {moves: 99, looks: 6, tries: 3, window: time.Second},
-		"read once":     {moves: 1, looks: 2, window: time.Second},
-		"no time to go": {moves: 1, looks: 2, tries: 3},
+		"still":          {looks: 2, tries: 3, window: time.Second, reads: true},
+		"moves once":     {moves: 1, looks: 4, again: 1, tries: 3, window: time.Second, reads: true},
+		"list and entry": {moves: 1, lists: 1, looks: 4, again: 2, tries: 3, window: time.Second, reads: true},
+		"always moves":   {moves: 99, looks: 6, again: 2, tries: 3, window: time.Second},
+		"read once":      {moves: 1, looks: 2, window: time.Second},
+		"no time to go":  {moves: 1, looks: 2, tries: 3},
 	} {
 		settings, live := testImportLive(t, nil)
-		host, rereads := &importMovingFixture{importLiveFixture: live, moves: test.moves}, 0
+		host, rereads := &importMovingFixture{importLiveFixture: live, moves: test.moves, lists: test.lists}, 0
 		settings.ImportHost, settings.ImportReadTryMaxCount, settings.ImportReadRetryWindow = host, test.tries, test.window
 		settings.importReread = func(err error) { rereads++ }
 		rows, err := settings.InstalledPacks(t.Context(), "")
-		if host.looks != test.looks || rereads != test.looks/2-1 {
+		if host.looks != test.looks || rereads != test.again {
 			t.Errorf("%s: %d looks and %d reads again", name, host.looks, rereads)
 		}
 		if test.reads && (err != nil || len(rows) != 1 || rows[0].Phase != "ready" || !rows[0].Live.Talk) {
