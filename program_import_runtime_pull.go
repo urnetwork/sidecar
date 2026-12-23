@@ -40,6 +40,8 @@ type programImportGrant struct {
 	pushed  atomic.Bool
 	sent    atomic.Bool
 	result  []byte
+	// The pull request the host had open from the branch at the last read, "" for none.
+	opened string
 }
 
 // A key distinct from the approval gate's own context.
@@ -200,16 +202,31 @@ func (self *programImportDraft) head() EvsGitOid {
 }
 
 // Reject a version that is not installed any more, or a newly protected destination, before every effect. The import may
-// be at rest or stopped: its person decides when they come to the card.
+// be at rest or stopped: its person decides when they come to the card. The proof reads the person's record from the
+// store, so a delivery takes one right before each thing it does, the yes it spends, the push, the draft and the
+// branch's row, and asks standing between them (§43.12).
 func (self *programImportDraft) current(ctx context.Context) error {
-	protection, err := self.repo.protection(ctx, self.branch)
-	if err != nil || protection.blocked(self.execution.NetworkId, self.repoId, self.branch) {
-		return errProgramPullParked
-	}
-	if self.runtime.installed(ctx) != nil {
+	if self.standing(ctx) != nil || self.runtime.installed(ctx) != nil {
 		return errProgramPullParked
 	}
 	return ctx.Err()
+}
+
+// What of current asks the store nothing.
+func (self *programImportDraft) standing(ctx context.Context) error {
+	protection, err := self.repo.protection(ctx, self.branch)
+	if err != nil || protection.blocked(self.execution.NetworkId, self.repoId, self.branch) || self.runtime.standing(ctx) != nil {
+		return errProgramPullParked
+	}
+	return ctx.Err()
+}
+
+// The delivery of this draft that ctx is in, nil outside one.
+func (self *programImportDraft) delivery(ctx context.Context) *programImportGrant {
+	if grant, _ := ctx.Value(programImportGrantKey{}).(*programImportGrant); grant != nil && grant.draft == self {
+		return grant
+	}
+	return nil
 }
 
 // Stage exactly the verified unpublished range. No historical or imported
@@ -266,10 +283,15 @@ func (self *programImportDraft) service(ctx context.Context, call ServiceCall) (
 }
 
 // Reconcile the remote head, unpublished history and connection against
-// the local signed installation and the reviewed service call.
+// the local signed installation and the reviewed service call. A delivery's
+// own reads change nothing, and the installation is proved before each of its acts.
 func (self *programImportDraft) Read(ctx context.Context, p programPullProposal) (*programPullView, error) {
+	current, grant := self.current, self.delivery(ctx)
+	if grant != nil {
+		current = self.standing
+	}
 	if p.Branch != self.branch || p.Run != self.execution.RunId || p.Program != self.execution.ProgramId ||
-		p.ImportEntry != self.execution.EntryId.String() || p.ImportName != self.runtime.ref.Name || self.current(ctx) != nil {
+		p.ImportEntry != self.execution.EntryId.String() || p.ImportName != self.runtime.ref.Name || current(ctx) != nil {
 		return nil, errProgramPullParked
 	}
 	view, err := self.repo.read(ctx, p.clone())
@@ -280,20 +302,24 @@ func (self *programImportDraft) Read(ctx context.Context, p programPullProposal)
 	if _, err := self.service(ctx, copy.Draft); err != nil {
 		return nil, errProgramPullParked
 	}
+	if grant != nil {
+		grant.opened = copy.OpenPull
+	}
 	return &copy, nil
 }
 
-// The returned value never grants permission to send outside Run.
+// The returned value never grants permission to send outside Run. It does nothing itself:
+// Push and Send prove the installation again, each right before what it does.
 func (self *programImportDraft) Permit(ctx context.Context, id Id) (*programPullPermit, error) {
-	if self.request == nil || id != self.request.ApprovalId() || self.current(ctx) != nil {
+	if self.request == nil || id != self.request.ApprovalId() || self.standing(ctx) != nil {
 		return nil, errProgramPullParked
 	}
 	if finished := self.completed.Load(); finished != nil {
 		copy := *finished
 		return &copy, nil
 	}
-	grant, _ := ctx.Value(programImportGrantKey{}).(*programImportGrant)
-	if grant == nil || grant.draft != self || !self.runtime.owner.importClock().Now().Before(grant.expires) {
+	grant := self.delivery(ctx)
+	if grant == nil || !self.runtime.owner.importClock().Now().Before(grant.expires) {
 		return nil, errProgramPullParked
 	}
 	permit := grant.permit
@@ -302,8 +328,8 @@ func (self *programImportDraft) Permit(ctx context.Context, id Id) (*programPull
 
 // Compare-and-swap exactly once, never force and never retry on uncertainty.
 func (self *programImportDraft) Push(ctx context.Context, p programPullProposal, permit programPullPermit) error {
-	grant, _ := ctx.Value(programImportGrantKey{}).(*programImportGrant)
-	if grant == nil || grant.draft != self || grant.permit != permit || p.Request != permit.Request ||
+	grant := self.delivery(ctx)
+	if grant == nil || grant.permit != permit || p.Request != permit.Request ||
 		p.NewHead != self.review.proposal.NewHead || p.Branch != self.branch || p.OldHead != "" || self.current(ctx) != nil ||
 		!self.runtime.owner.importClock().Now().Before(grant.expires) || !grant.pushed.CompareAndSwap(false, true) {
 		return errProgramPullParked
@@ -314,8 +340,8 @@ func (self *programImportDraft) Push(ctx context.Context, p programPullProposal,
 // The member's ordinary dispatcher owns the durable effect key, token
 // lifetime, policy recheck and exactly one draft request.
 func (self *programImportDraft) Send(ctx context.Context, call ServiceCall, permit programPullPermit) error {
-	grant, _ := ctx.Value(programImportGrantKey{}).(*programImportGrant)
-	if grant == nil || grant.draft != self || grant.permit != permit || call != self.review.call {
+	grant := self.delivery(ctx)
+	if grant == nil || grant.permit != permit || call != self.review.call {
 		return errProgramPullParked
 	}
 	if !grant.pushed.Load() {
@@ -347,20 +373,24 @@ func (self *programImportOwner) authorizeImportPull(ctx context.Context, draft *
 		self != draft.runtime.owner && !self.sameDevice(ctx, draft.runtime.owner) {
 		return errProgramPullParked
 	}
-	current := func(ctx context.Context) error {
-		if !self.live.pullWaits(draft) || draft.current(ctx) != nil {
-			return errProgramPullParked
+	waiting := func(check func(ctx context.Context) error) func(ctx context.Context) error {
+		return func(ctx context.Context) error {
+			if !self.live.pullWaits(draft) || check(ctx) != nil {
+				return errProgramPullParked
+			}
+			return ctx.Err()
 		}
-		return ctx.Err()
 	}
-	if current(ctx) != nil {
+	standing := waiting(draft.standing)
+	if standing(ctx) != nil {
 		return errProgramPullParked
 	}
 	action, err := importPersonalAction(draft.request.Action, draft.execution, draft.request.Request.GetSummary())
 	if err != nil {
 		return err
 	}
-	effect := &programImportRuntimeEffect{request: draft.request, current: current, joint: draft.review.digest}
+	// the last proof before the yes is spent is spend's own, and the delivery begins with standing
+	effect := &programImportRuntimeEffect{request: draft.request, current: waiting(draft.current), standing: standing, joint: draft.review.digest}
 	effect.deliver = func(ctx context.Context, permit programPullPermit) ([]byte, error) {
 		grant := &programImportGrant{draft: draft, permit: permit, expires: effect.expires}
 		if err := draft.review.deliver(context.WithValue(ctx, programImportGrantKey{}, grant), draft); err != nil {
@@ -371,7 +401,7 @@ func (self *programImportOwner) authorizeImportPull(ctx context.Context, draft *
 			grant.result = []byte("{}")
 		}
 		draft.completed.Store(&permit)
-		draft.filePull(ctx)
+		draft.filePull(ctx, grant.opened)
 		return grant.result, nil
 	}
 	return draft.runtime.spend(ctx, action, effect)
