@@ -3102,7 +3102,7 @@ A Harness run is a run in the sidecar product's record, recorded natively rather
 
 **Holding a session (QD-1759).** One harness at a time runs the agent. Others may join to watch and add prompts. A claim is a sealed record in the session’s own repo. The harness renews its lease while it holds the session. The lease ends shortly after renewals stop. The harness settings contain the lease duration and set its default. Any device with access can see who holds it. A competing claim is refused and the refusal names the holder. Add `claimed_by` only after the lease is implemented. A claim changes no existing rule about which device may resume the original run.
 
-**Going on without a network. Decided, not built (taken under CO-188, 2026-12-23); it carries out R-HARN-13 and amends QD-2094.** Today a session ends at its next step once its claim can't be read or renewed, 30 to 90 seconds after the network goes, and none starts without it. That is on purpose: QD-2094 keeps two devices from working on one session. The new rule keeps that guard in two other ways: each run is written only by the device that started it, and what would act outside waits for the claim, with one exception below. So a session that the person works on, on their own device, starts and goes on while the store doesn't answer. A look at the claim has one of four answers:
+**Going on without a network. Decided, not built ([owner decision 1142](DESIGN.md#od-1142), taken under CO-188, 2026-12-23); it carries out R-HARN-13 and amends QD-2094.** Today a session ends at its next step once its claim can't be read or renewed, 30 to 90 seconds after the network goes, and none starts without it. That is on purpose: QD-2094 keeps two devices from working on one session. The new rule keeps that guard in two other ways: each run is written only by the device that started it, and what would act outside waits for the claim, with one exception below. So a session that the person works on, on their own device, starts and goes on while the store doesn't answer. A look at the claim has one of four answers:
 
 | Answer | What it is | What follows |
 |---|---|---|
@@ -3121,7 +3121,7 @@ A Harness run is a run in the sidecar product's record, recorded natively rather
 - **What the device keeps for it.** One file: a sealed copy of the member's settings file (16.4) as the device last verified it, bound to the member, the vault, the store and the version. Only the standing instructions of a start and a model on the device use it, and only offline. Today both read the file from the vault, so they fail without a network. A copy older than a version this device has verified is refused, and so is a start on a device that never read the file. A model anywhere else needs the file read now, and the offline model list says of it that it needs a connection. Signing out or leaving the network deletes the copy, and no backup of a phone holds it. A credential, a grant or a policy that needs a fresh read needs one here too.
 - **Unchanged:** an enclave's session, a scheduled run's and an attached one's stop when their claim can't be confirmed (QD-2094).
 
-**Giving up an idle session. Decided, not built (taken under CO-188, 2026-12-23); it amends QD-2094.** Today a device holds a session, idle or not, until the agent is closed, so one left open on a laptop can't be continued on the phone. The new rule:
+**Giving up an idle session. Decided, not built ([owner decision 1142](DESIGN.md#od-1142), taken under CO-188, 2026-12-23); it amends QD-2094.** Today a device holds a session, idle or not, until the agent is closed, so one left open on a laptop can't be continued on the phone. The new rule:
 
 - **Held** while it works: a turn, a job, a child agent, an open question, prompt or approval, a parked call, or a message not yet taken. Held too while another device is joined (QD-2098).
 - **Given up** after one idle minute, and at once when the app goes to the background, the page is hidden or `ur` closes. That needs a network and every entry of the run in the vault; otherwise the claim lapses by itself at the end of its term. The agent stays open on its screen.
@@ -11927,8 +11927,11 @@ admit       the bench's checkers on the 20 held-out tasks, by §42.9's rule: pai
             admits anything, a proposer's or the composer's included
 ship        in the next signed policy or release manifest, under the release's signatures (owner decisions
             821 and 822); a change admitted for one family reaches another only once the bench measures it there
-record      every session, candidate, probe, verdict and admission, kept with the bench's tasks (§18.1): the
-            search record, which later passes read, Harness2's library kept for URnetwork's own tasks
+record      every session, candidate, probe, verdict and admission: the search record, which later passes
+            read, Harness2's library kept for URnetwork's own tasks. It stays out of git, unlike the tasks
+            (§18.1). Each verdict is published with its numbers, the tasks' version, the settings compared,
+            the model, the number of runs and the commit, so that anyone can repeat it (taken under CO-188,
+            2026-12-23)
 ```
 
 Candidates run in the bench's own build of `ur`, which takes a candidate's surface from the bench's test policy and manifest, signed with the bench's key. That build never ships: a released `ur` takes its prompts, descriptions, packs and settings only from the signed policy and the release's manifest ([owner decision 821](DESIGN.md#od-821)).
@@ -24501,7 +24504,7 @@ Every Q- item, 663 in all, each answered (CO-14). An answer stands as the design
 | Harness search | URnetwork's search for harness changes on the bench's tasks: two scoped proposers, a probe of each candidate, a composition and each part's attribution, a change admitted only by the bench's checkers on held-out tasks (§31.14, §31.14.1) |
 | Pinned set | what no improvement loop may edit: approvals, taint, the classifier, the redactor, budgets, the record, the checks, the untrusted-text rule, labels and disclosures, the weak harness's word cap and the strength rule, checked by hash before a candidate runs (§31.14.1; IC-44) |
 | Refined run | a run of a program whose owner turned refining on: a reference run and two edited copies, probed in copies of the workspace that act on nothing, a composition, then the kept run, which acts, tainted; its edits that run's alone (§31.14.1) |
-| Search record | the bench's record of every session, candidate, probe, verdict and admission of its harness search, which later passes read (§31.14.1) |
+| Search record | the bench's record of every session, candidate, probe, verdict and admission of its harness search, which later passes read; it stays out of git, and each verdict is published (§31.14.1) |
 | Draft | in the eval suite, an edit of a person's rule or skill that a model they picked wrote from part of their repository's history, measured on the rest and offered as a pull request (§41.19, §31.14.1) |
 | Store (a repo's, on a device) | one packed copy of a repo's pushed history that every `ur git` worktree of it on the device borrows; for a mounted repo, the daemon's bare repository (§52.2) |
 | Borrow | to read a store's objects without holding a copy; the worktree keeps only its own refs, index and unpushed objects (§52.2) |
