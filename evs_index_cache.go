@@ -7,7 +7,8 @@
 //	head     an answer holds for one head of the ref and of its index, under one signed policy: any other loads anew, and
 //	         a newer head's displaces it
 //	erasure  a deletion of what this device's search holds of a repo takes its indexes here too (memberSearchHost)
-//	idle     EvsSettings.SearchIndexKeepTimeout after its last search it goes
+//	idle     EvsSettings.SearchIndexKeepTimeout after its last search it goes. Until then it also answers with the store
+//	         out of reach, when no index can be read
 //	bound    past EvsSettings.SearchIndexCacheByteCount the least recently searched go first, and one larger than that is
 //	         never kept
 
@@ -82,6 +83,18 @@ func (self *evsIndexCache) get(ctx context.Context, key evsIndexCacheKey, maxByt
 	defer func() { self.leave(key, value, byteCount, maxByteCount, keep) }()
 	value, byteCount = load()
 	return value
+}
+
+// The index kept for key, nil when none is.
+func (self *evsIndexCache) held(key evsIndexCacheKey) any {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entry := self.entries[key.ref()]
+	if entry == nil || entry.key != key {
+		return nil
+	}
+	entry.usedAt = self.clock.Now()
+	return entry.value
 }
 
 // The value held for key, or the load under way for it; both nil where the caller is to load, which leave ends.

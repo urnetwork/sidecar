@@ -35,6 +35,9 @@ func TestEvsIndexCacheKeepsAHeadsIndex(t *testing.T) {
 	get(first, 40)
 	get(first, 40)
 	check("two searches of one head", 1, 40)
+	if cache.held(first) != any(uint64(1)) || cache.held(keyAt(repoId, 2)) != nil || cache.held(keyAt(otherId, 1)) != nil {
+		t.Fatal("with the store away the index held is not the one kept")
+	}
 	judged := first
 	judged.policy = "another policy"
 	get(judged, 40)

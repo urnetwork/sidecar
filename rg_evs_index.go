@@ -41,8 +41,10 @@ type rgIndexVerdict struct {
 }
 
 // A ref may have an independent index on ur/index. The content version
-// below always belongs to the selected ref, never the companion.
-func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, version uint64, query *SearchQuery, git bool) *rgIndexCandidates {
+// below always belongs to the selected ref, never the companion. With the store out of reach, away, it is the index an
+// earlier search of the same head left (evs_index_cache.go) or none: the files it rules out were never read, so this
+// device holds no copy of them to search instead.
+func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, version uint64, query *SearchQuery, git bool, away bool) *rgIndexCandidates {
 	row, err := self.repoRow()
 	if err != nil || row.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || AclRepoIsInbox(row) || len(row.GetPrefixRules()) != 0 {
 		return nil
@@ -87,10 +89,14 @@ func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, versio
 	}
 	winners := (*indexMergeWinners)(nil)
 	if policy := self.searchPolicy(); contentHead == nil || policy == "" {
-		winners = read()
+		if !away {
+			winners = read()
+		}
+	} else if key := (evsIndexCacheKey{content: *contentHead, index: *indexHead, policy: policy}); away {
+		winners, _ = self.client.searchIndexes.held(key).(*indexMergeWinners)
 	} else {
 		limits := self.client.settings
-		kept := self.client.searchIndexes.get(ctx, evsIndexCacheKey{content: *contentHead, index: *indexHead, policy: policy}, limits.SearchIndexCacheByteCount, limits.SearchIndexKeepTimeout,
+		kept := self.client.searchIndexes.get(ctx, key, limits.SearchIndexCacheByteCount, limits.SearchIndexKeepTimeout,
 			func() (any, int64) {
 				winners := read()
 				if winners == nil {

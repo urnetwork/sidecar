@@ -214,7 +214,8 @@ type EvsSettings struct {
 	// of one run ask evs once which files an index still speaks for: 65,536.
 	FileVersionCacheCount int
 	// The merged indexes a client keeps in memory, each ref's at its newest head searched, so that a run's next search
-	// reads no shard again: 32 MiB of them, each for 5 minutes after its last search.
+	// reads no shard again, nor any at all once the store is out of reach: 32 MiB of them, each for an hour after its
+	// last search.
 	SearchIndexCacheByteCount int64
 	SearchIndexKeepTimeout    time.Duration
 	// The pushes past a ref's names partition a find reads, the newest first, and a writer folds in: 256. Zero reads
@@ -551,7 +552,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FileVersionCacheCount:    65536,
 
 		SearchIndexCacheByteCount: 32 << 20,
-		SearchIndexKeepTimeout:    5 * time.Minute,
+		SearchIndexKeepTimeout:    time.Hour,
 
 		NamePushCount:       256,
 		NameChangeCount:     4096,
