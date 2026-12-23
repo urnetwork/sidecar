@@ -172,7 +172,7 @@ A design-records pass that folds a deferral adds its entry here in the same chan
 
 - **Deferred.** A release log, named in §2.19's Later row and nowhere else in DESIGN.md. It has no requirement, D- item, task or FS row.
 - **Why.** DESIGN.md gives no reason beyond the Later row.
-- **Launch instead.** A release is promoted: both holders of the offline two-person Ed25519 key sign its `SHA256SUMS`, and `install.sh` checks that signature before it installs (§4.10; owner decision 264).
+- **Launch instead.** A release is promoted, its `SHA256SUMS` signed, and `install.sh` checks the signature before it installs (§4.10; owner decision 264). The two keys that sign the apps' releases will sign it, and a person confirms each release (owner decision 1149; not built).
 - **Lost.** A public record of every promoted release. A signed release offered to one host and to no one else leaves no trace that others can find.
 - **Dark in code.** Nothing is built.
 - **Held.** Nothing: no task or track waits on it.

@@ -52,7 +52,7 @@ The research behind it is in two reports: [design/reports/Bittensor TEE inferenc
 
 ## Owner statements
 
-The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 to CO-85 2026-12-07, and for CO-86 to CO-96 2026-12-08, and for CO-98 to CO-107 2026-12-09, and for CO-108 to CO-111 2026-12-10, and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-137 2026-12-15, and for CO-138 to CO-140 2026-12-16, for CO-180 to CO-183 and CO-187 2026-12-22, and for CO-188 2026-12-23, in the order given. CO-184 to CO-186 are quoted in [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md)'s entry 3, which is not folded yet. CO-97 is dated 2026-12-08. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
+The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-49 2026-11-25, for CO-50 and CO-51 2026-11-30, for CO-52 2026-12-01, for CO-53 to CO-55 2026-12-03, and for CO-56 to CO-63 2026-12-04, and for CO-64 to CO-66 2026-12-05, and for CO-67 to CO-71 2026-12-06, and for CO-72 to CO-85 2026-12-07, and for CO-86 to CO-96 2026-12-08, and for CO-98 to CO-107 2026-12-09, and for CO-108 to CO-111 2026-12-10, and for CO-112 to CO-117 2026-12-11, and for CO-118 to CO-137 2026-12-15, and for CO-138 to CO-140 2026-12-16, for CO-180 to CO-183 and CO-187 2026-12-22, and for CO-188 and CO-192 2026-12-23, in the order given. CO-184 to CO-186 are quoted in [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md)'s entry 3, and CO-189 and CO-190 in its entries 4 and 5, none of them folded yet. CO-191, git hosts outside URnetwork ([owner decision 1146](DESIGN.md#od-1146)), comes with its own entry there. CO-97 is dated 2026-12-08. They bind this document as the owner directive and owner rules bind DESIGN.md. A design-records fold enters them in design/source/owner/DECISIONS.md as numbered owner decisions after the last one there, citing the CO number.
 
 | # | The owner's words (verbatim, trimmed only where marked) | Binds |
 |---|---|---|
@@ -201,6 +201,7 @@ The owner's words, 2026-11-23, for CO-45 and CO-46 2026-11-24, for CO-47 to CO-4
 | CO-183 | "Save all changes for the third pass. The third pass will start soon."; then, asked how many agents one desktop must carry, "200", and that one run may use them all (Q-MANY-7, Q-MANY-8) | §34.8, §35.15, §53.7; MANY-14 |
 | CO-187 | "Review the performance of the bot harness for long session text and make sure that it is real time. Older session text can be loaded from the session in evs, it does not need to be stored in memory" | §7.6, §7.7, §24.5, §24.6; LONG-1 to LONG-4 |
 | CO-188 | "Accept the default/recommended answer to all questions until i say otherwise." (2026-12-23) | §52.7, §52.8, §53.9, §53.10; Appendices A, B and G; DESIGN-UI.md UI-115, with the owner's word of the same evening that open items are asked one at a time |
+| CO-192 | "We need to add the sidecar/cli/ur to the build/all/run.sh and publish signed updates to the sidecar repo in factury/release . THe `ur update` should check the releases on the sidecar repo"; then, asked which keys sign them, "The app releases' keys" (2026-12-23) | §45.1, §5.4; DESIGN.md §4.10 ([owner decision 1149](DESIGN.md#od-1149)); not built |
 | CO-143 | “Enclaves are not gated. We have two providers at merge. Just reword to what we have.” For Cathedral, “As offered today”. For its mail indexer, “Allow it, with the disclosure”. “USD key at launch, gamma later (Recommended)”, “Pay per use first (Recommended)”, “Public terms for now” and “Accept them all (Recommended)” (27 November 2026, Q-OB-35 and Q-CATH-2 through Q-CATH-13). | DESIGN-COMPUTE §§2.6, 4.4, 4.7, 11 and 19, DESIGN-UI B10 and §30.12. |
 | CO-144 | First-release simplification review of 2 December 2026. The table below preserves each answer under its own QD number. | §§4–7, 10–12, 15–16, 18–20, 23–25 and 27–29, Appendix F and SCOPE-1 through SCOPE-15 |
 | CO-145 | “i think we should just lock in version 1 with what we have, and defer these until a future version” The version 1 scope of 2 December 2026 follows CA-181 and QD-1697. | §§6.5, 15 and 19 and Appendix H |
@@ -1843,6 +1844,8 @@ NVIDIA GPU (SPDM evidence, Hopper and Blackwell)
 **Codenames** (CO-83). A provider the design names by a codename until it agrees to be named, Partner P today, has its lines in the staging policy alone. The production signer keeps a list of codenames, "Partner P" and `partner-p` today, and refuses to sign a policy whose provider line, disclosure text in any locale, model name or catalog entry holds one, naming it; each release's strings are scanned for them too (§18). A rename puts the provider's name and slug in their place once it agrees (D-TEEP-7).
 
 The policy is one JSON document, `compute-policy.json`, signed under its own namespace, `ur-compute-policy`, by the **compute-policy key**: two of its four named holders sign each version on hardware tokens, and the release key, the offline two-person key that signs `SHA256SUMS` (DESIGN §2.6, §4.10), certifies that key for this namespace alone, for a year. Devices still pin one root, the release key, and check the certificate's namespace and expiry; no release signature can pass for a policy or the reverse; and the release ceremony stays rare while the policy changes about weekly, as providers roll images and texts change (Q-ATTEST-4). §14.10 gives the signing cadence and the rota.
+
+**The offline key now has this work alone (2026-12-23).** It was never made. [Owner decision 1149](DESIGN.md#od-1149) gives its work on `ur`'s releases to the two keys that sign the apps' releases, and says nothing about this certificate, so the certificate stays with an offline key as designed. Whether it should is a separate question to the owner. No build pins that key yet, so every build refuses every compute policy until it exists.
 
 ```text
 version        a counter; a device accepts only a higher one, and never one older than its own release's copy
@@ -19743,6 +19746,8 @@ The owner chose a self-updater for Linux: "`ur` checks the signed SHA256SUMS fil
 
 It doesn't design an updater for macOS or Windows, which `ur update` only checks for (45.5; Q-UPD-13), apt or yum repositories, which stay Later (DESIGN-DEFER.md), or a release log, which stays Later too (DESIGN §2.19).
 
+**Changing ([owner decision 1149](DESIGN.md#od-1149), CO-192; not built, 2026-12-23).** `ur`'s signed releases move to the sidecar repository, and `ur update` looks for them there. The two keys that sign the apps' releases sign them, an Ed25519 key kept in a file and an ML-DSA-87 key in the chip of the Mac that makes the releases, and both signatures are required. They replace the two offline two-person keys, for the cloud images' sums too, and one person with that Mac can release alone. The rest of this section still describes the statement on ur.io, the two offline keys and the key statements that change them (45.3, 45.7). The tool that lets the api serve a release's local models (§6.5) checks the old offline key's signature, so it has to change with them, or no release's models are served.
+
 ### 45.2 Requirements
 
 | Id | Requirement | Source |
@@ -20084,7 +20089,7 @@ ur update [--check] [--dry-run] [--yes] [--restart now] [--rollback] [--daily on
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Both release keys are misused, so a harmful release reaches every `ur` that updates | low | very high | two offline two-person keys, both needed; the preview names the version and the release notes before the yes; key statements for a change (45.7) |
+| Both release keys are misused, so a harmful release reaches every `ur` that updates | low | very high | two offline two-person keys, both needed; the preview names the version and the release notes before the yes; key statements for a change (45.7). With the apps' release keys in their place, both still needed, one person with the release Mac can do it alone (45.1; not built) |
 | ur.io holds a newer release back, or replays an older statement | low | high | the floor; the expiry, 60 days at most, then `ur` says so (45.7) |
 | A release breaks `ur` | medium | high | promotion only after its tests; the self-test before the switch; the release before kept; `ur update --rollback` (45.8) |
 | An update is cut off between steps | low | medium | one rename switches; the next `ur update` cleans up first; `ur doctor` names it (45.8, 45.13) |

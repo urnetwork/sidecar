@@ -927,7 +927,9 @@ Their gates move onto the critical path, and none goes away:
 **Other owner items that touch testing:**
 
 - Counsel confirms the broker's refused regions (QD-1439) before M12's exit.
-- There is no `RELEASE-KEY.pub` yet, so M11's exit waits on the release-key ceremony.
+- There is no `RELEASE-KEY.pub` yet, so M11's exit waits on the release-key ceremony. Owner decision 1149 has the
+  apps' release keys sign `ur`'s releases instead, so that ceremony is for the compute policy's certificate alone
+  (DESIGN-COMPUTE.md §5.4).
 - `server/controller/gamma_chain.go` exists only on server's `main`. The owner has yet to say whether it comes to
   `sidecar` by a merge or is rebuilt for GAMMA's tracks.
 - The owner's disclosure review covers QD-1440's generic wording of `connect:custom`.

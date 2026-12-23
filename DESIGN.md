@@ -4461,7 +4461,7 @@ fixture    the tags, operator-core's among them, served through GOPROXY=file:// 
 
 ### 4.10 CLI distribution
 
-**Changing ([owner decision 1149](#od-1149), 2026-12-23; not built).** `ur`'s signed releases move to the sidecar repository, where `ur update` will look for them, and the keys that sign the apps' releases sign them. This section, 4.12 and DESIGN-COMPUTE.md §45 still describe the release tree on ur.io and the two offline keys.
+**Changing ([owner decision 1149](#od-1149), 2026-12-23; not built).** `ur`'s signed releases move to the sidecar repository, where `ur update` will look for them. The two keys that sign the apps' releases sign them, an Ed25519 key kept in a file and an ML-DSA-87 key in the chip of the Mac that makes the releases, and `ur` requires both signatures. They replace the two offline two-person keys, for the cloud images' sums too. What that gives up: one person with that Mac can release alone. This section, 4.12 and DESIGN-COMPUTE.md §45 still describe the release tree on ur.io and the two offline keys. The key that certifies the compute-policy key isn't one of them (DESIGN-COMPUTE.md §5.4).
 
 **Release paths (QD-1588, QD-1593).** The UI owner moves the page, release tree, release key, install script, hosts list, SMTP proof keys and web tests in one release window with their build paths. Keep the signed-out destination from DESIGN-UI. Warp owns the label and service text changes. See §19.5 W10 for the web app redirect.
 
