@@ -85,8 +85,10 @@ type storageIndexerVolume interface {
 
 // The component.
 type storageComponent struct {
-	volumeLock sync.Mutex
-	sidecar    *Sidecar
+	// held while the store opens or closes by the mode: the run loop's Opened and each generation's limits answers come
+	// on goroutines of their own, and a second one would find the store's lock taken by the first's
+	reconcileLock sync.Mutex
+	sidecar       *Sidecar
 	// nil on a host that set none: the limits half alone runs
 	engines SidecarStorageEngines
 	fs      StorageFs
@@ -208,6 +210,9 @@ func (self *storageComponent) Opened(env *SidecarStoreEnv) {
 	self.stateLock.Lock()
 	self.networkId = &networkId
 	self.stateLock.Unlock()
+	// before the first limits answer, which can come ahead of the join's first pass: with no holder source the network
+	// store's holder would read itself as an island, and close and reopen the store under its clients
+	self.sidecar.installStorageJoinHolder()
 	migrations := self.sidecar.StorageMigrations()
 	self.openGrace()
 	self.reconcile()
@@ -333,11 +338,9 @@ func (self *storageComponent) Service() *StorageService {
 // Opens the store the mode says this device holds, or closes the one it no longer does, and sets restricted sessions
 // by the mode. A host with no engines sets restricted sessions alone: it holds no store to open or close.
 func (self *storageComponent) reconcile() {
+	self.reconcileLock.Lock()
+	defer self.reconcileLock.Unlock()
 	_, confined := self.fs.(storageIndexerVolume)
-	if confined {
-		self.volumeLock.Lock()
-		defer self.volumeLock.Unlock()
-	}
 	self.stateLock.Lock()
 	networkId := self.networkId
 	closed := self.closed
