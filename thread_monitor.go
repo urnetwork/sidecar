@@ -17,8 +17,12 @@ import (
 	"time"
 )
 
-// A directory that the scanner must not walk.
-var ErrThreadFolderRefused = errors.New("choose one folder below the disk root, other than the home folder")
+var (
+	// A directory that the scanner must not walk.
+	ErrThreadFolderRefused = errors.New("choose one folder below the disk root, other than the home folder")
+	// A Drop of work in a folder the person never added, which no removal reaches.
+	ErrThreadFolderUnwatched = errors.New("work is removed only from folders you added: add this folder, then drop it")
+)
 
 // An attached session's last activity from the trusted local hook. The last assistant message must
 // come from the recorded transcript. A harness without such a transcript supplies no message.
