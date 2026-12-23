@@ -148,6 +148,9 @@ type ApprovalComputeRenderArgs struct {
 	// What an import's model costs by this device's own catalog, in words; empty where it lists no such model. The
 	// signed action names the model and no price of it.
 	ImportPrice string
+	// The installed import a kind 22's enclave belongs to, by the name in the person's own vault; empty for any other
+	// enclave, and on a device that can't read it. The signed action never names an import, since the broker reads it.
+	ImportName string
 	// Nil reads DefaultApprovalComputeRenderSettings().
 	Settings *ApprovalComputeRenderSettings
 	// The reason this device's check journaled for the request's ask (§27.6's number), with RunningDevice set where
@@ -430,7 +433,10 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 	}
 	renderer.kindChecks(request, args.Disclosures)
 	render.Compute.Auto = SafetyAskCardOf(request, args.AutoReason, args.RunningDevice)
-	render.Meaning = renderer.meaning(args.Detail, args.ImportPrice)
+	render.Meaning = renderer.meaning(args)
+	if request.Request.GetVersion() == approvalRequestVersion3 {
+		render.Meaning = "Approving sends this request. " + render.Meaning
+	}
 	if approvalScheduledScope(action) {
 		render.Meaning = "This action needs your approval under the program’s schedule. " + render.Meaning
 	}
@@ -490,7 +496,8 @@ func (self *approvalComputeRenderer) kindChecks(request *StoredApprovalRequest, 
 		self.withhold(approvalComputeCalendarCardsWithheld)
 	case SidecarActionSupportSend:
 		if 0 < len(action.GetSupport().GetFiles()) {
-			self.withhold("a message's files are shown whole only by the support conversation's card")
+			// the file cards (approval_compute_support_files.go) replace this where the device holds the files
+			self.withhold(approvalComputeSupportFilesWithheld)
 		}
 	case SidecarActionDeliveryReview:
 		if _, err := parseDeliveryReviewAction(action.GetDeviceAction()); err != nil {
@@ -511,8 +518,8 @@ func (self *approvalComputeRenderer) named(path string, otherwise string) string
 }
 
 // What approving the action allows, in words around its daemon-built fields, never from an agent's text (§16.3).
-func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDetail5, importPrice string) string {
-	action := self.action
+func (self *approvalComputeRenderer) meaning(args *ApprovalComputeRenderArgs) string {
+	action, detail := self.action, args.Detail
 	enclave := action.GetEnclave()
 	enclaveName := func() string {
 		if enclave.GetName() != "" {
@@ -562,8 +569,8 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		}
 		if fields := detail.GetImport(); fields != nil {
 			model := "This device can't read its model's price"
-			if importPrice != "" {
-				model = "Its model costs " + importPrice
+			if args.ImportPrice != "" {
+				model = "Its model costs " + args.ImportPrice
 			}
 			meaning += fmt.Sprintf(". The import has a monthly budget of %s. Nothing while stopped. %s. %s", approvalComputeUsd(fields.BudgetMonth), model, strings.TrimSuffix(importReach(fields.Egress), "."))
 		}
@@ -593,8 +600,12 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		return fmt.Sprintf("Raise %s to %s %s, from %s", whose, approvalComputeUsd(budget.GetAmount()), period,
 			approvalComputeUsd(budget.GetCurrent()))
 	case SidecarActionEnclaveDelete:
-		return fmt.Sprintf("Remove %s (label %s): its running incarnation is revoked and its machine destroyed with everything on it, its settings are erased and its cards retired",
+		meaning := fmt.Sprintf("Remove %s (label %s): its running incarnation is revoked and its machine destroyed with everything on it, its settings are erased and its cards retired",
 			enclaveName(), self.named("enclave.label", "none"))
+		if args.ImportName != "" {
+			meaning += ". It runs your import " + ApprovalUntrustedText(args.ImportName) + ". " + strings.TrimSuffix(importRemovalLine, ".")
+		}
+		return meaning
 	case SidecarActionFetchUnlistedUrl:
 		if approvalScheduledScope(action) {
 			return fmt.Sprintf("Fetch %s at host %s", self.named("url", ""), self.named("url.host", self.named("host", "")))

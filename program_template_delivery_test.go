@@ -1,0 +1,469 @@
+//go:build !ios_extension && !sidecar_http
+
+// A template's delivery against a git host in memory: one pull request at a time, the program's own alone, kept in
+// EVS where nobody answers, and never ready while red.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// A host that answers as its fields say and notes what reached it.
+type templateTestHost struct {
+	target   string
+	branches map[string]string
+	pulls    map[string]templateHostPull
+	answer   error
+	checks   []func() (int, bool, bool, error)
+	asked    []*templateDeliverArgs
+	readied  []string
+	noReady  bool
+	down     bool
+}
+
+var _ templatePublishHost = (*templateTestHost)(nil)
+
+func (self *templateTestHost) State(ctx context.Context) (*templateHostState, error) {
+	if self.down {
+		return nil, errors.New("out of reach")
+	}
+	return &templateHostState{Target: "main", TargetHead: self.target, Account: "dana@example.com"}, nil
+}
+
+func (self *templateTestHost) Pull(ctx context.Context, number string) (*templateHostPull, error) {
+	if pull, open := self.pulls[number]; open {
+		return &pull, nil
+	}
+	return nil, nil
+}
+
+func (self *templateTestHost) Head(ctx context.Context, branch string) (string, error) {
+	return self.branches[branch], nil
+}
+
+func (self *templateTestHost) Deliver(ctx context.Context, args *templateDeliverArgs) (*templateDelivered, error) {
+	self.asked = append(self.asked, args)
+	if self.answer != nil {
+		return nil, self.answer
+	}
+	proposal := args.proposal
+	if self.branches[proposal.Branch] != proposal.OldHead {
+		return nil, errProgramPullParked
+	}
+	number := proposal.Pull
+	draft := true
+	if number == "" {
+		number = fmt.Sprint(len(self.pulls) + 1)
+	} else {
+		draft = self.pulls[number].Draft
+	}
+	self.branches[proposal.Branch] = proposal.NewHead
+	self.pulls[number] = templateHostPull{Branch: proposal.Branch, Head: proposal.NewHead, Draft: draft}
+	return &templateDelivered{Pull: number, Request: NewId()}, nil
+}
+
+func (self *templateTestHost) Checks(ctx context.Context, head string) (int, bool, bool, error) {
+	if len(self.checks) == 0 {
+		return 0, false, true, nil
+	}
+	next := self.checks[0]
+	if 1 < len(self.checks) {
+		self.checks = self.checks[1:]
+	}
+	return next()
+}
+
+func (self *templateTestHost) Ready(ctx context.Context, delivery *ProgramTemplateRunDelivery) error {
+	if self.noReady {
+		return errTemplateNoHost
+	}
+	self.readied = append(self.readied, delivery.Head)
+	pull := self.pulls[delivery.Pull]
+	pull.Draft = false
+	self.pulls[delivery.Pull] = pull
+	return nil
+}
+
+func templateTestChecks(failed int, going, found bool) func() (int, bool, bool, error) {
+	return func() (int, bool, bool, error) { return failed, going, found, nil }
+}
+
+// A clock its waits move: a delivery waits only between two looks at CI, so After passes that time at once. The
+// package's own tests cannot use sidecartest's clock, which imports this package.
+type templateTestClock struct {
+	RealClock
+	stateLock sync.Mutex
+	now       time.Time
+}
+
+func (self *templateTestClock) Now() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.now
+}
+
+func (self *templateTestClock) Advance(by time.Duration) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.now = self.now.Add(by)
+}
+
+func (self *templateTestClock) After(timeout time.Duration) <-chan time.Time {
+	self.Advance(timeout)
+	fired := make(chan time.Time, 1)
+	fired <- self.Now()
+	return fired
+}
+
+// One schedule's runs over one repository and one host, a week apart.
+type templateTestDelivery struct {
+	repository *templateTestRepository
+	host       *templateTestHost
+	clock      *templateTestClock
+	files      map[string]string
+	base       string
+	last       *ProgramTemplateRunDelivery
+	// what the next run's own review says of its work
+	review *HarnessReview
+}
+
+func newTemplateTestDelivery(t *testing.T) *templateTestDelivery {
+	t.Helper()
+	self := &templateTestDelivery{repository: newTemplateTestRepository(), files: templateTestTree(),
+		host:  &templateTestHost{branches: map[string]string{}, pulls: map[string]templateHostPull{}},
+		clock: &templateTestClock{now: time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)}}
+	self.base = self.repository.commit(t, self.files)
+	return self
+}
+
+func (self *templateTestDelivery) run() *templateDelivery {
+	settings := DefaultProgramTemplateDeliverySettings()
+	return &templateDelivery{settings: settings, clock: self.clock, words: templateDeliveryWords{name: "Guardrails", version: "1.0.0", sha256: "ab", why: "Findings shrink.",
+		checks: []string{"golangci-lint: passed"}, left: 3, summary: "Handled the errors.\n# not a heading `x` @dana"},
+		prefix: "ur/guardrails/", repository: "acme/api", program: NewId(), run: NewId(), connection: NewId(), clientId: NewId(), base: self.base,
+		prior: self.last.clone(), objects: &templateObjects{guest: self.repository, settings: settings}, host: self.host,
+		current: func(ctx context.Context) error { return ctx.Err() }}
+}
+
+// main moves on by change.
+func (self *templateTestDelivery) advance(t *testing.T, change map[string]string) {
+	t.Helper()
+	self.files = maps.Clone(self.files)
+	maps.Copy(self.files, change)
+	self.base = self.repository.commit(t, self.files, self.base)
+	self.clock.Advance(7 * 24 * time.Hour)
+}
+
+// One run that writes edit over the tree it starts from.
+func (self *templateTestDelivery) deliver(t *testing.T, edit map[string]string, findings ...ProgramTemplateDeliveredFinding) (*ProgramTemplateRunDelivery, error) {
+	t.Helper()
+	ctx, delivery := context.Background(), self.run()
+	start, held, err := delivery.start(ctx, self.files, func(name string) bool { return name == "run.sh" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held != nil {
+		self.last = held
+		return held, nil
+	}
+	if start == nil {
+		start = self.files
+	}
+	candidate := maps.Clone(start)
+	maps.Copy(candidate, edit)
+	delivery.review = self.review
+	kept, err := delivery.keep(ctx, candidate, findings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.State == ProgramTemplateDeliveryKept && kept.Pull != "" {
+		t.Fatalf("a kept branch with pull request %q", kept.Pull)
+	}
+	result, err := delivery.propose(ctx, kept)
+	if !result.valid() {
+		t.Fatalf("the record would refuse %+v", result)
+	}
+	self.last = result
+	return result, err
+}
+
+func templateTestFinding(place string) ProgramTemplateDeliveredFinding {
+	return ProgramTemplateDeliveredFinding{Check: "errcheck", Rule: "errcheck", Place: place, Text: "Error return value is not checked"}
+}
+
+func TestTemplateDeliveryOpensOneDraftAndMarksItReady(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	result, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"), templateTestFinding("api/user.go:2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.State != ProgramTemplateDeliveryReady || result.Pull != "1" || result.Branch != "ur/guardrails/20261214" || result.Ci != ProgramTemplateCiPassing ||
+		result.Head != world.host.branches[result.Branch] || len(result.Unpushed) != 0 || result.Request == nil || !slices.Equal(world.host.readied, []string{result.Head}) {
+		t.Fatalf("the delivery is %+v", result)
+	}
+	asked := world.host.asked[0]
+	if asked.line != "Open pull request: Guardrails, 2 fixes in acme/api" || asked.proposal.Title != "Guardrails: 2 fixes" || asked.proposal.Target != "main" ||
+		!slices.Equal(asked.proposal.Files, []string{"api/user.go"}) || !slices.Equal(asked.proposal.Commits, []string{result.Head}) {
+		t.Fatalf("the person was asked %q for %+v", asked.line, asked.proposal)
+	}
+	body := asked.proposal.Body
+	for _, want := range []string{"Guardrails 1.0.0, SHA-256 ab\n", "- `errcheck` at `api/user.go:2`: `Error return value is not checked`\n", "- golangci-lint: passed\n",
+		"## The agent's summary\n\n`Handled the errors. # not a heading 'x' @dana`\n"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("the description lacks %q:\n%s", want, body)
+		}
+	}
+}
+
+func TestTemplateDeliveryAddsToItsOpenPullRequest(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	world.host.checks = []func() (int, bool, bool, error){templateTestChecks(1, false, true)}
+	first, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil || first.State != ProgramTemplateDeliveryDraft || first.CiText() != "CI failing: 1" || len(world.host.readied) != 0 {
+		t.Fatalf("a red pull request is %+v, %v", first, err)
+	}
+	world.advance(t, map[string]string{"web/page.ts": "newer\n"})
+	world.host.checks = nil
+	second, err := world.deliver(t, map[string]string{"api/item.go": "fixed\n"}, templateTestFinding("api/item.go:1"))
+	if err != nil || second.Pull != first.Pull || second.Branch != first.Branch || len(world.host.pulls) != 1 || len(second.Findings) != 2 || second.State != ProgramTemplateDeliveryReady {
+		t.Fatalf("the second run delivers %+v, %v", second, err)
+	}
+	if asked := world.host.asked[1]; asked.proposal.OldHead != first.Head || asked.proposal.Pull != first.Pull || asked.line != "Update pull request: Guardrails, 2 fixes in acme/api" {
+		t.Fatalf("the update asks %q for %+v", asked.line, asked.proposal)
+	}
+	held, _ := world.repository.read(t, second.Head)
+	if want := map[string]string{"run.sh": world.files["run.sh"], "api/user.go": "fixed\n", "api/item.go": "fixed\n", "web/page.ts": "newer\n"}; !maps.Equal(held, want) {
+		t.Fatalf("the branch holds %v", held)
+	}
+	// merged: the next run opens a new one
+	merged := world.host.pulls[first.Pull]
+	merged.Closed, merged.Merged = true, true
+	world.host.pulls[first.Pull] = merged
+	world.advance(t, held)
+	third, err := world.deliver(t, map[string]string{"web/page.ts": "fixed\n"}, templateTestFinding("web/page.ts:1"))
+	if err != nil || third.Branch != "ur/guardrails/20261228" || third.Pull == first.Pull || len(third.Findings) != 1 || world.host.asked[2].proposal.Pull != "" {
+		t.Fatalf("after a merge the run delivers %+v, %v", third, err)
+	}
+}
+
+func TestTemplateDeliveryKeepsWhatNobodyAnswered(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	world.host.answer = errTemplateUnanswered
+	first, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if !errors.Is(err, ErrProgramSchedulePausedTimeout) || first.State != ProgramTemplateDeliveryKept || first.Reason != ProgramTemplateDeliveryUnanswered ||
+		world.repository.refs[first.Branch] != first.Head || len(world.host.branches) != 0 {
+		t.Fatalf("an unanswered delivery is %+v, %v", first, err)
+	}
+	world.host.answer = nil
+	world.advance(t, map[string]string{"web/page.ts": "newer\n"})
+	second, err := world.deliver(t, map[string]string{"api/item.go": "fixed\n"}, templateTestFinding("api/item.go:1"))
+	if err != nil || second.Branch != first.Branch || second.Pull == "" || len(second.Findings) != 2 {
+		t.Fatalf("the run after takes up %+v, %v", second, err)
+	}
+	if proposal := world.host.asked[1].proposal; proposal.OldHead != "" || !slices.Equal(proposal.Commits, []string{first.Head, second.Head}) {
+		t.Fatalf("the push carries %v from %q", proposal.Commits, proposal.OldHead)
+	}
+	// a "no" is an answer: the next run starts anew
+	world = newTemplateTestDelivery(t)
+	world.host.answer = errTemplateDeclined
+	refused, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil || refused.Reason != ProgramTemplateDeliveryDeclined || refused.State != ProgramTemplateDeliveryKept {
+		t.Fatalf("a declined delivery is %+v, %v", refused, err)
+	}
+	world.host.answer = nil
+	again, err := world.deliver(t, map[string]string{"api/item.go": "fixed\n"}, templateTestFinding("api/item.go:1"))
+	if err != nil || again.Branch == refused.Branch || len(again.Findings) != 1 {
+		t.Fatalf("after a no the run delivers %+v, %v", again, err)
+	}
+}
+
+// A run that ended between keeping its branch and recording it leaves the branch further on than the record says.
+func TestTemplateDeliveryStandsBesideAnUnrecordedBranch(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	first, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrecorded := world.repository.commit(t, templateTestTree(), first.Head)
+	world.repository.refs[first.Branch] = unrecorded
+	for week, place := range []string{"api/item.go", "web/page.ts"} {
+		world.advance(t, nil)
+		next, err := world.deliver(t, map[string]string{place: "fixed\n"}, templateTestFinding(place+":1"))
+		if err != nil || next.Pull != first.Pull || next.Branch != first.Branch || len(world.host.pulls) != 1 || len(next.Findings) != 2+week ||
+			!strings.HasPrefix(next.Kept, "ur/guardrails/20261221-") || world.repository.refs[next.Kept] != next.Head || world.repository.refs[first.Branch] != unrecorded {
+			t.Fatalf("week %d delivers %+v, %v", week+2, next, err)
+		}
+	}
+	// a branch nobody asked for yet is only the member's, so its new name is the pull request's too
+	world = newTemplateTestDelivery(t)
+	world.repository.refs["ur/guardrails/20261214"] = unrecorded
+	fresh, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil || fresh.Kept != "" || !strings.HasPrefix(fresh.Branch, "ur/guardrails/20261214-") || world.host.branches[fresh.Branch] != fresh.Head {
+		t.Fatalf("beside an unrecorded branch: %+v, %v", fresh, err)
+	}
+}
+
+func TestTemplateDeliveryLeavesAnothersWorkAlone(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	first, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs := world.repository.commit(t, templateTestTree(), first.Head)
+	world.host.branches[first.Branch] = theirs
+	world.host.pulls[first.Pull] = templateHostPull{Branch: first.Branch, Head: theirs}
+	world.advance(t, nil)
+	held, err := world.deliver(t, map[string]string{"api/item.go": "fixed\n"}, templateTestFinding("api/item.go:1"))
+	if err != nil || held.Reason != ProgramTemplateDeliveryTheirs || len(world.host.asked) != 1 || world.host.branches[first.Branch] != theirs {
+		t.Fatalf("a branch with another's commits: %+v, %v", held, err)
+	}
+	// main changed the same line another way
+	world = newTemplateTestDelivery(t)
+	if first, err = world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1")); err != nil {
+		t.Fatal(err)
+	}
+	world.advance(t, map[string]string{"api/user.go": "other\n"})
+	if held, err = world.deliver(t, nil); err != nil || held.Reason != ProgramTemplateDeliveryConflict || held.Pull != first.Pull || len(world.host.asked) != 1 {
+		t.Fatalf("a conflict: %+v, %v", held, err)
+	}
+	// main has the fix by now: the person closes it
+	world = newTemplateTestDelivery(t)
+	if first, err = world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1")); err != nil {
+		t.Fatal(err)
+	}
+	world.advance(t, map[string]string{"api/user.go": "fixed\n"})
+	if held, err = world.deliver(t, nil); err != nil || held.Reason != ProgramTemplateDeliveryEmpty || !strings.Contains(held.words(), "pull request 1 has nothing left to change, so close it") {
+		t.Fatalf("nothing left: %+v, %v", held, err)
+	}
+}
+
+func TestTemplateDeliveryWaitsForCiAndNoLonger(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	world.host.checks = []func() (int, bool, bool, error){templateTestChecks(0, true, true)}
+	result, _ := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	settings := DefaultProgramTemplateDeliverySettings()
+	if result.State != ProgramTemplateDeliveryDraft || result.CiText() != "CI didn't finish" || len(world.host.readied) != 0 {
+		t.Fatalf("CI that never ends leaves %+v", result)
+	}
+	if waited := world.clock.Now().Sub(time.Date(2026, 12, 14, 6, 0, 0, 0, time.UTC)); waited < settings.CiWaitTimeout || settings.CiWaitTimeout+settings.CiPollInterval < waited {
+		t.Fatalf("the run waited %s", waited)
+	}
+	// the next run finds it passed, though it adds nothing
+	world.host.checks = nil
+	next := world.run()
+	if _, held, err := next.start(context.Background(), world.files, func(string) bool { return false }); err != nil || held != nil ||
+		next.prior.State != ProgramTemplateDeliveryReady || next.behind() || len(world.host.readied) != 1 {
+		t.Fatalf("the next look: %+v, %+v, %v", next.prior, held, err)
+	}
+}
+
+// CI passed on a draft that main has left behind: the mark waits for CI on the update, which turns it red.
+func TestTemplateDeliveryMarksNoDraftItMustUpdate(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	world.host.checks = []func() (int, bool, bool, error){templateTestChecks(0, true, true)}
+	first, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil || first.State != ProgramTemplateDeliveryDraft {
+		t.Fatalf("the first run: %+v, %v", first, err)
+	}
+	world.advance(t, map[string]string{"README.md": "newer\n"})
+	world.host.checks = []func() (int, bool, bool, error){templateTestChecks(0, false, true), templateTestChecks(1, false, true)}
+	red, err := world.deliver(t, nil)
+	if err != nil || red.State != ProgramTemplateDeliveryDraft || red.CiText() != "CI failing: 1" || red.Head == first.Head || len(world.host.readied) != 0 {
+		t.Fatalf("a red update: %+v, marked %q, %v", red, world.host.readied, err)
+	}
+	world.advance(t, map[string]string{"README.md": "mended\n"})
+	world.host.checks = nil
+	if green, err := world.deliver(t, nil); err != nil || green.State != ProgramTemplateDeliveryReady || !slices.Equal(world.host.readied, []string{green.Head}) {
+		t.Fatalf("a mended update: %+v, marked %q, %v", green, world.host.readied, err)
+	}
+}
+
+// A host whose second look at CI gets no answer.
+type templateTestHungHost struct {
+	*templateTestHost
+	looked int
+}
+
+func (self *templateTestHungHost) Checks(ctx context.Context, head string) (int, bool, bool, error) {
+	if self.looked++; self.looked == 1 {
+		return 0, true, true, nil
+	}
+	<-ctx.Done()
+	return 0, false, false, ctx.Err()
+}
+
+// The wait for CI is its row's (K-116): at the limit it ends a look the host never answers too, and the draft stays one.
+func TestTemplateDeliveryEndsALookAtCiAtTheLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	world, clock := newTemplateTestDelivery(t), newHarnessTestClock()
+	delivery := world.run()
+	host := &templateTestHungHost{templateTestHost: world.host}
+	delivery.clock, delivery.host = clock, host
+	result := &ProgramTemplateRunDelivery{State: ProgramTemplateDeliveryDraft, Pull: "1", Head: "ab"}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		delivery.watch(ctx, result)
+	}()
+	// the limit's timer and the next look's
+	if err := clock.AwaitTimers(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	clock.Advance(delivery.settings.CiPollInterval)
+	clock.Advance(delivery.settings.CiWaitTimeout)
+	<-done
+	if ctx.Err() != nil || result.State != ProgramTemplateDeliveryDraft || result.CiText() != "CI didn't finish" || len(world.host.readied) != 0 || clock.TimerCount() != 0 {
+		t.Fatalf("at the limit: %+v, %d timers, %v", result, clock.TimerCount(), ctx.Err())
+	}
+}
+
+// A pull request that has all it may hold waits for its review, and the template's further fixes with it (K-118).
+func TestTemplateDeliverySaysAFullPullRequestWaitsForItsReview(t *testing.T) {
+	full := &ProgramTemplateRunDelivery{State: ProgramTemplateDeliveryReady, Reason: ProgramTemplateDeliveryFull, Pull: "7"}
+	if text := full.words(); text != "pull request 7 has all it may hold, and the rest waits for its review" {
+		t.Fatalf("the person reads %q", text)
+	}
+}
+
+func TestTemplateDeliveryStaysSmall(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	delivery := world.run()
+	if _, _, err := delivery.start(context.Background(), world.files, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	many := slices.Repeat([]ProgramTemplateDeliveredFinding{templateTestFinding("api/user.go:1")}, 21)
+	candidate := maps.Clone(world.files)
+	candidate["api/user.go"] = "fixed\n"
+	if _, err := delivery.keep(context.Background(), candidate, many); !errors.Is(err, ErrProgramInvalid) || world.repository.kept != 0 {
+		t.Fatalf("21 findings: %v", err)
+	}
+	candidate["api/user.go"] = strings.Repeat("line\n", 401)
+	if _, err := delivery.keep(context.Background(), candidate, many[:1]); !errors.Is(err, ErrProgramInvalid) || world.repository.kept != 0 {
+		t.Fatalf("401 lines: %v", err)
+	}
+	// a host out of reach or no connection leaves the work in EVS
+	world.host.down = true
+	if result, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, many[0]); err != nil || result.State != ProgramTemplateDeliveryKept || result.Reason != ProgramTemplateDeliveryUncertain || world.repository.kept != 1 {
+		t.Fatalf("a host out of reach: %+v, %v", result, err)
+	}
+}
+
+func TestTemplateDeliveredFindingReadsRuleAndPlace(t *testing.T) {
+	lint := ProgramTemplateCheck{Tool: "golangci-lint", Reader: "golangci"}
+	got := templateDeliveredFinding(lint, `{"FromLinter":"errcheck","Text":"Error `+"`x`"+` is not\nchecked","Pos":{"Filename":"api/user.go","Line":42}}`)
+	if got.Rule != "errcheck" || got.Place != "api/user.go:42" || got.Text != "Error 'x' is not checked" {
+		t.Fatalf("golangci-lint's finding reads %+v", got)
+	}
+	if got := templateDeliveredFinding(ProgramTemplateCheck{Tool: "tsc", Reader: "tsc"}, "web/page.ts:7:3 TS2322"); got.Rule != "TS2322" || got.Place != "web/page.ts:7" {
+		t.Fatalf("a line of text reads %+v", got)
+	}
+}

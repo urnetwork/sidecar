@@ -280,6 +280,18 @@ func TestADelegationsSignerWritesItsDwraps(t *testing.T) {
 	if err != nil || !verdict.Passed() || key == nil || key.Generation() != 1 {
 		t.Errorf("the Delegation's use of its dwrap: %v %+v %v", key, verdict, err)
 	}
+	// a repo of the log this device followed before, whose keys it still holds, holds nothing up
+	name := func(repoId sidecar.Id) string { return hex.EncodeToString(repoId.Bytes()) + "/pins" }
+	pins, err := a.secrets.Get(name(world.repoId))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.secrets.Put(name(sidecar.NewId()), pins); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.client.DeliverDelegationWraps(world.ctx, delegationId[:]); err != nil {
+		t.Errorf("dwraps beside a repo of another log: %v", err)
+	}
 	if err := a.client.DeliverDelegationWraps(world.ctx, []byte("short")); !errors.Is(err, sidecar.ErrGkmMalformed) {
 		t.Errorf("a delegation id of the wrong size: %v", err)
 	}

@@ -24,6 +24,10 @@ import (
 	"google.golang.org/protobuf/runtime/protoimpl"
 )
 
+// The method every `ur hook` calls, mcp.McpHookMethod, which that package registers: the one a hook of another version
+// of ur reaches (DaemonHello.otherVersion).
+const daemonHookMethod = "hook.event"
+
 // A control method an area registers (§5.8): what it is called, whether it acts on one network and whether it needs
 // a person's confirmation.
 type DaemonMethod struct {
@@ -236,6 +240,10 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 			id = json.RawMessage("null")
 		}
 		return answer(daemonRpcInvalidRequest, "invalid request")
+	}
+	if hello.otherVersion && request.Method != daemonHookMethod {
+		// between an update and the daemon's restart the new release's hooks tell their events, and that is all of it
+		return answer(DaemonRpcFailedPrecondition, "this daemon runs another version of ur, whose hooks reach "+daemonHookMethod+" alone")
 	}
 	method, ok := self.method(request.Method)
 	if !ok {

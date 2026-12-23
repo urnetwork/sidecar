@@ -34,6 +34,8 @@ type testEnclaveVaultVersion struct {
 	signer  Id
 	removed bool
 	data    []byte
+	// the log position its push names
+	authPosition uint64
 }
 
 // A vault of paths, each with its versions oldest first, as an EvsRepo serves them: History newest first and whole,
@@ -78,7 +80,7 @@ func (self *testEnclaveVault) History(ctx context.Context, args *EvsReadArgs) (*
 	for i := len(versions) - 1; 0 <= i; i -= 1 {
 		version := versions[i]
 		history.Versions = append(history.Versions, &EvsHistoryVersion{
-			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed,
+			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed, AuthPosition: version.authPosition,
 		})
 	}
 	return history, nil
@@ -230,6 +232,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"IndexerTeamReceptionDelay": {settings.IndexerTeamReceptionDelay, 24 * time.Hour},
 		"ReadinessPollInterval":     {settings.ReadinessPollInterval, 5 * time.Second},
 		"ReadinessPollTimeout":      {settings.ReadinessPollTimeout, 30 * time.Second},
+		"EvidencePollTimeout":       {settings.EvidencePollTimeout, 25 * time.Second},
 		"ReplacedEndTimeout":        {settings.ReplacedEndTimeout, 5 * time.Minute},
 		"AuthKeyDuration":           {settings.AuthKeyDuration, 15 * time.Minute},
 	}

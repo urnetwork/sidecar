@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -32,6 +33,10 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 			remaining[templateFindingKey(finding)]++
 		}
 		for _, finding := range before.findings {
+			if index < len(self.observations) {
+				// an earlier attempt's work may have fixed it
+				self.observations[index].Fixed = false
+			}
 			if index >= len(self.observations) || self.observations[index].Rule != templateFindingCheck(check, finding) {
 				return errTemplateReport
 			}
@@ -145,6 +150,36 @@ func (preview *ProgramTemplatePreview) addSuite(repo *ProgramTemplateRepository)
 	preview.Checks = append(preview.Checks, suite.Checks...)
 }
 
+// A sweep leaves the code as its formatter would (§41.18). The formatters are guardrails' rows for what this repository
+// uses, from the same release, and like the suite they hold the work back and find nothing of the sweep's own.
+func (preview *ProgramTemplatePreview) addFormatters(repo *ProgramTemplateRepository) {
+	guardrails := releaseTemplate("guardrails")
+	if guardrails == nil {
+		return
+	}
+	template := *guardrails.Template
+	template.Checks = nil
+	for _, check := range guardrails.Template.Checks {
+		if check.Reader != "paths" && check.Reader != "format-diff" && check.When != "biome-format" && check.Tool != "SwiftFormat" {
+			continue
+		}
+		check.Command = slices.Clone(check.Command)
+		for i, word := range check.Command {
+			// a report goes beside the installed template's own files
+			check.Command[i] = strings.ReplaceAll(word, ".ur/guardrails/", ".ur/dead-code/")
+		}
+		template.Checks = append(template.Checks, check)
+	}
+	formatters := preview.addPins(&template, repo)
+	if preview.suites == nil {
+		preview.suites = map[string]bool{}
+	}
+	for _, check := range formatters.Checks {
+		preview.suites[templateCheckName(check)] = true
+	}
+	preview.Checks = append(preview.Checks, formatters.Checks...)
+}
+
 // Finds another template's checks for this repository, and pins their tools
 // with the preview's own.
 func (preview *ProgramTemplatePreview) addPins(template *ProgramTemplate, repo *ProgramTemplateRepository) *ProgramTemplatePreview {
@@ -179,9 +214,17 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 		paths[key] = true
 	}
 	preview := &ProgramTemplatePreview{}
+	repo = repo.withInstalledPins(template, self.program.TemplateToolPlatform)
 	preview.detectChecks(template, repo)
 	preview.addSuite(repo)
-	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 || len(preview.MissingPins) != 0 {
+	if template.Id == "dead-code" {
+		preview.addFormatters(repo)
+	}
+	if len(preview.MissingPins) != 0 {
+		// the suite's or a formatter's, which the install's own preview doesn't list
+		return nil, fmt.Errorf("%w: this release pins no build of %s", ErrProgramTemplateUnavailable, strings.Join(preview.MissingPins, ", "))
+	}
+	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 {
 		return nil, ErrProgramTemplateUnavailable
 	}
 	quote, err := self.quoteDrafts(repo, template.Id, template.Selection.DraftModel)
@@ -214,16 +257,36 @@ func (self *ProgramScheduler) templateDeadline(ctx context.Context, start *Progr
 	case err == nil && standing.Deadline != nil:
 		limit = time.Duration(standing.Deadline.DefaultMinutes) * time.Minute
 	}
+	if start.Version != nil && start.Version.Program != nil && start.Version.Program.Template != nil && start.Version.Program.Template.Id == "evals" {
+		// hundreds of agents' runs, whose number the approval's budget bounds (§41.19)
+		limit = max(limit, self.Standing.program.templateEval().Timeout)
+	}
 	if limit <= 0 {
 		return time.Time{}, ErrProgramStandingNotCovered
 	}
 	return clockOrReal(self.Clock).Now().Add(limit), ctx.Err()
 }
 
+// One run of the checks, and what it came to for the schedule's record (§41.8).
+// A run that ends before its first check still says so.
+func (self *ProgramScheduler) runTemplateChecks(ctx context.Context, start *ProgramScheduledStart) error {
+	if self == nil || start == nil || start.Version == nil || start.Version.Program == nil {
+		return ErrProgramScheduleRefused
+	}
+	clock := clockOrReal(self.Clock)
+	began := clock.Now()
+	err := self.startTemplateChecks(ctx, start)
+	if start.result == nil {
+		start.result = templateRunOutcome(start.Version.Program.Name, nil, err)
+	}
+	start.result.Millis = clock.Now().Sub(began).Milliseconds()
+	return err
+}
+
 // Detect the current repository again. Load only the checks from the
 // installed release, pins supplied by the release reader, and privately
 // verified health. Lost authority keeps the work in its private tree.
-func (self *ProgramScheduler) runTemplateChecks(ctx context.Context, start *ProgramScheduledStart) error {
+func (self *ProgramScheduler) startTemplateChecks(ctx context.Context, start *ProgramScheduledStart) error {
 	program, err := self.checkTemplateStart(ctx, start)
 	if err != nil {
 		return err
@@ -232,6 +295,8 @@ func (self *ProgramScheduler) runTemplateChecks(ctx context.Context, start *Prog
 	if err != nil {
 		return err
 	}
+	// the wait for the person's tap is the pause limit's and not the work's
+	asking := ctx
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	settings := &self.Standing.program
@@ -243,7 +308,9 @@ func (self *ProgramScheduler) runTemplateChecks(ctx context.Context, start *Prog
 	}
 	template := program.Template
 	selected := template.Selection
-	repo, err := settings.TemplateHost.TemplateRepository(ctx, selected.Repository, template.Task)
+	// The commit is main's as the run starts. The model and the runner stay the approval's.
+	approved := &programTemplateApproved{Model: selected.Model, RunnerId: self.RunnerId, Runner: start.Approval.Schedule.RunnerName}
+	repo, err := settings.TemplateHost.TemplateRepository(approved.bind(ctx), selected.Repository, template.Task)
 	if err != nil {
 		return err
 	}
@@ -255,11 +322,25 @@ func (self *ProgramScheduler) runTemplateChecks(ctx context.Context, start *Prog
 	if err != nil {
 		return err
 	}
-	return settings.runTemplateWorkspace(ctx, start, repo, preview,
+	if start.delivery, err = self.templateDelivery(ctx, start, repo); err != nil {
+		return err
+	}
+	if start.answers, err = self.templateAnswers(ctx, start); err != nil {
+		return err
+	}
+	err = settings.runTemplateWorkspace(ctx, start, repo, preview,
 		func(ctx context.Context) error { return self.currentTemplate(ctx, start) },
 		func(ctx context.Context, changes []templateObservation) (Id, error) {
 			return self.observeTemplateChecks(ctx, start, changes)
 		})
+	if err != nil {
+		if start.result != nil && start.result.State == ProgramTemplateRunFailed && start.result.Changes != nil {
+			// the run failed whatever the person says of what it proposes about its checks
+			err = errors.Join(err, start.finishTemplate(asking))
+		}
+		return err
+	}
+	return start.finishTemplate(asking)
 }
 
 // Only the scheduler supplies these two closures. No claims come from the
@@ -310,9 +391,9 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 			err = closeErr
 		}
 	}()
-	run := &templateRun{settings: self, approval: start.Approval, template: program.Template, health: start.Version.health,
+	run := &templateRun{settings: self, day: templateRunDay(start.Due), approval: start.Approval, template: program.Template, health: start.Version.health,
 		work: work, checks: slices.Clone(preview.Checks), suites: maps.Clone(preview.suites), pins: maps.Clone(preview.ToolPins),
-		instructions: program.Agents[0].Spec.Instructions,
+		instructions: program.Agents[0].Spec.Instructions, answers: start.answers,
 		recheck: func(ctx context.Context) (uint64, int, error) {
 			if err := current(ctx); err != nil {
 				return 0, 0, err
@@ -330,18 +411,53 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	if err != nil {
 		return err
 	}
-	run.cell = base.Cell
+	run.cell, run.commit = base.Cell, scope.Base
+	if source, ok := work.(interface{ history() templateObjectReader }); ok {
+		run.objects = source.history()
+	}
+	if program.Template.Id == "evals" {
+		// it measures rules and fixes nothing, so it has reports in place of findings (§41.19)
+		return self.runTemplateEvaluation(ctx, start, run, work)
+	}
 	run.evidence = run.cell.Measurement()
+	// the default branch's own tree, whichever branch the run starts from
+	main := maps.Clone(run.guard.base)
+	run.main = main
+	if start.delivery != nil {
+		held, err := start.delivery.begin(ctx, run, work)
+		if err != nil {
+			return err
+		}
+		if held != nil {
+			start.result = held
+			return nil
+		}
+	}
 	result, err := run.run(ctx)
+	outcome := templateRunOutcome(program.Name, result, err)
+	start.result = outcome
+	outcome.spent(run.opened, run.remaining)
 	if err != nil {
+		if result != nil && result.ended {
+			// what no attempt could fix may still be a check to change, and the run fails either way
+			if changed := start.changes.changed(ctx, run, work, result, main, outcome); changed != nil {
+				err = errors.Join(err, changed)
+			}
+		}
 		return err
 	}
+	defer func() {
+		if err != nil {
+			outcome.unkept(program.Name)
+		}
+	}()
 	if _, _, err := run.meter(ctx); err != nil {
 		return err
 	}
 	var observed Id
-	if len(result.observations) > 0 {
-		observed, err = observe(ctx, result.observations)
+	observations := slices.Concat(start.delivery.outcomes(start.Version.health), result.observations)
+	if len(observations) > 0 {
+		observed, err = observe(ctx, observations)
 		if err != nil {
 			return err
 		}
@@ -358,5 +474,17 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 		review.Revisions[finding.Rule] = templateRuleRevision(program.Template, revisions, finding.Rule)
 	}
 	review.ObservedEntryId = observed
-	return work.Retain(ctx, scope, review)
+	review.Result = *outcome
+	review.Written = result.written
+	if err := work.Retain(ctx, scope, review); err != nil {
+		return err
+	}
+	if start.delivery == nil {
+		return nil
+	}
+	start.delivery.observed = observed
+	if err := start.delivery.retained(ctx, run, result, outcome); err != nil {
+		return err
+	}
+	return start.changes.changed(ctx, run, work, result, main, outcome)
 }

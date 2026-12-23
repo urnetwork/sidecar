@@ -185,6 +185,12 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 			if client == nil {
 				return Id{}, ErrAgentsUnavailable
 			}
+			if args.FileStatement == nil && sidecar.standsAsAgentsEnclave() {
+				// an enclave files its own agents' RepoCreate and nothing else unasked (enclave_agent_repo.go)
+				enclaveArgs := *args
+				enclaveArgs.FileStatement = sidecar.fileEnclaveAgentRepo
+				args = &enclaveArgs
+			}
 			repo, err := client.CreateRepo(ctx, args)
 			if repo == nil {
 				return Id{}, err
@@ -458,6 +464,17 @@ func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, inc
 
 // The names cards/ holds, sorted: each file <name>.json whose name is one, at most CardListMaxCount.
 func (self *AgentsClient) cardNames(ctx context.Context, place *agentsPlace) ([]AgentName, error) {
+	names, err := self.allCardNames(ctx, place)
+	if err != nil {
+		return nil, err
+	}
+	names = names[:min(len(names), max(self.settings.CardListMaxCount, 1))]
+	slices.Sort(names)
+	return names, nil
+}
+
+// Every name cards/ holds, in the listing's order.
+func (self *AgentsClient) allCardNames(ctx context.Context, place *agentsPlace) ([]AgentName, error) {
 	listing, err := place.agentsRepo.List(ctx, &EvsReadArgs{Path: agentCardDirectory})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil, nil
@@ -476,11 +493,7 @@ func (self *AgentsClient) cardNames(ctx context.Context, place *agentsPlace) ([]
 			continue
 		}
 		names = append(names, name)
-		if self.settings.CardListMaxCount <= len(names) {
-			break
-		}
 	}
-	slices.Sort(names)
 	return names, nil
 }
 
@@ -516,8 +529,8 @@ func (self *AgentsClient) agentRepoRead(place *agentsPlace, name AgentName, read
 }
 
 // Where the person's message to name lands, cardRepo the repo its standing card names: AgentRepo's, or the member's agents
-// repo, addressed to the agent, where neither the card nor an ancestor's names one, as an enclave's agent's while the
-// network's log takes no repo from an enclave. The shared inbox holds messages to one agent as well (§20.7's to row), and
+// repo, addressed to the agent, where neither the card nor an ancestor's names one, as an enclave's agent's until a device
+// of its sponsor has formed its repo's group (§16.6). The shared inbox holds messages to one agent as well (§20.7's to row), and
 // every agent's watch reads it. An agent's own message is not sent there: only a broadcast's check lets a tainted run
 // write where every agent reads (§7.8).
 func (self *AgentsClient) personMessageRepo(ctx context.Context, place *agentsPlace, name AgentName, cardRepo Id) (Id, error) {
@@ -563,6 +576,24 @@ func (self *AgentsClient) Retire(ctx context.Context, name AgentName) (*AgentCar
 	if err != nil {
 		return nil, err
 	}
+	return self.retireAt(ctx, place, name, func(read *AgentCardRead) error {
+		if agentCardWriter(place.authority, place.memberId, read.Card, place.sidecarId) {
+			return nil
+		}
+		idle, err := self.idle(ctx, place, read)
+		if err != nil {
+			return err
+		}
+		if !idle || !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
+			return fmt.Errorf("%w: %s", ErrAgentsNotWriter, name)
+		}
+		return nil
+	})
+}
+
+// Retires the card at name in place, setting retired and nothing else, where may passes the card as it reads now, asked
+// again after each write another landed before.
+func (self *AgentsClient) retireAt(ctx context.Context, place *agentsPlace, name AgentName, may func(read *AgentCardRead) error) (*AgentCardView, error) {
 	for range max(self.settings.CardWriteAttemptCount, 1) {
 		read, err := self.readCard(ctx, place, name)
 		if err != nil {
@@ -574,15 +605,8 @@ func (self *AgentsClient) Retire(ctx context.Context, name AgentName) (*AgentCar
 		if read.Card.IsRetired() {
 			return self.view(read), nil
 		}
-		ownWriter := agentCardWriter(place.authority, place.memberId, read.Card, place.sidecarId)
-		if !ownWriter {
-			idle, err := self.idle(ctx, place, read)
-			if err != nil {
-				return nil, err
-			}
-			if !idle || !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
-				return nil, fmt.Errorf("%w: %s", ErrAgentsNotWriter, name)
-			}
+		if err := may(read); err != nil {
+			return nil, err
 		}
 		retired := *read.Card
 		retired.Retired = self.clock.Now()

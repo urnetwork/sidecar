@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 package sidecar
 
@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -55,7 +56,7 @@ func TestEnclaveRoomBootIdentity(t *testing.T) {
 		client := newTestEnclaveClient(t, testEnclaveClientBrokerUrl, &testComputeCredentials{tokens: []string{"synthetic-room-token"}}, func(r *http.Request) (*http.Response, error) {
 			return testEnclaveClientReply(http.StatusOK, computeServiceProtobufContentType, body), nil
 		})
-		result, err := client.roomKeys(t.Context(), testEnclaveClientId, nonce, 0)
+		result, err := client.roomKeys(t.Context(), testEnclaveClientId, nonce)
 		if change != "" {
 			if result != nil || !errors.Is(err, ErrEnclaveEvidenceInvalid) {
 				t.Fatalf("accepted %s boot response: %v", change, err)
@@ -192,39 +193,109 @@ func TestEnclaveProvisionHostRequiresCurrentBindings(t *testing.T) {
 	}
 }
 
-// The request for a booting room's keys outlasts the broker's wait for them, which is longer than any one request's bound:
-// the broker takes one nonce for a room, so a request cut short can't be made again (ATTACH-16).
-func TestEnclaveRoomKeysRequestOutlastsTheBoot(t *testing.T) {
-	hold := DefaultEnclaveSettings().AttestingTimeout
-	if hold <= DefaultInferSettings().ComputeServiceRequestTimeout {
-		t.Fatalf("a room's %s to boot is within one request's bound", hold)
+// A room may boot for longer than one request may take, so the device asks the broker for the same nonce until the room
+// answers, at once where the broker held the ask and paced where it did not, and leaves a broker that never ends it
+// (ATTACH-16).
+func TestEnclaveRoomKeysAreAskedForUntilTheRoomAnswers(t *testing.T) {
+	keys, _ := testEnclaveKeys(t)
+	full := bridge.TestSigningKey("enclave-slow-room-public").PublicKey()
+	hash := bridge.SigningKeyHash(full)
+	keys.IdentityPublicKey = hash[:]
+	expected := &protocol.EnclaveEvidenceAnswer{Keys: keys, IdentityPublicKey: full}
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(expected)
+	if err != nil {
+		t.Fatal(err)
 	}
-	asked := errors.New("asked")
+	settings := DefaultEnclaveSettings()
+	if request := DefaultInferSettings().ComputeServiceRequestTimeout; request <= settings.EvidencePollTimeout || settings.AttestingTimeout <= request {
+		t.Fatalf("an ask is held %s and a room boots for %s, about a request's bound of %s", settings.EvidencePollTimeout, settings.AttestingTimeout, request)
+	}
+	nonce := bytes.Repeat([]byte{0x5c}, settings.Formats.NonceByteCount)
 	for _, c := range []struct {
 		name string
-		hold time.Duration
-		call func(ctx context.Context, client *EnclaveClient) error
+		// the asks the broker answers empty before the room's answer, 0 for a room that never gives one
+		pending int
+		held    time.Duration
+		asks    int
 	}{
-		{name: "the room's keys", hold: hold, call: func(ctx context.Context, client *EnclaveClient) error {
-			_, err := client.roomKeys(ctx, testEnclaveClientId, bytes.Repeat([]byte{0x5c}, client.formats.NonceByteCount), hold)
-			return err
-		}},
-		{name: "any other read", call: func(ctx context.Context, client *EnclaveClient) error {
-			_, err := client.Get(ctx, testEnclaveClientId)
-			return err
-		}},
+		{name: "a slow room", pending: 5, held: settings.EvidencePollTimeout, asks: 6},
+		{name: "a broker that holds nothing", pending: 3, asks: 4},
+		{name: "a broker that never ends it", held: settings.EvidencePollTimeout, asks: int(settings.AttestingTimeout/settings.EvidencePollTimeout) + 1},
 	} {
-		start, bound := time.Now(), time.Time{}
+		clock := newTokenTestClock()
+		targets := []string{}
 		client := newTestEnclaveClient(t, testEnclaveClientBrokerUrl, &testComputeCredentials{tokens: []string{"synthetic-room-token"}}, func(request *http.Request) (*http.Response, error) {
-			bound, _ = request.Context().Deadline()
-			return nil, asked
+			targets = append(targets, request.URL.String())
+			if 0 < c.pending && c.pending < len(targets) {
+				return testEnclaveClientReply(http.StatusOK, computeServiceProtobufContentType, body), nil
+			}
+			clock.Advance(c.held)
+			return testEnclaveClientReply(http.StatusOK, computeServiceProtobufContentType, nil), nil
 		})
-		if err := c.call(t.Context(), client); err == nil {
-			t.Fatalf("%s answered", c.name)
+		type outcome struct {
+			answer *protocol.EnclaveEvidenceAnswer
+			err    error
 		}
-		least, most := start.Add(c.hold), time.Now().Add(c.hold+DefaultInferSettings().ComputeServiceRequestTimeout)
-		if !bound.After(least) || bound.After(most) {
-			t.Errorf("%s is bound to %s from its start, not to its hold of %s and a request's own", c.name, bound.Sub(start), c.hold)
+		done := make(chan outcome, 1)
+		go func() {
+			answer, err := client.awaitRoomKeys(t.Context(), testEnclaveClientId, nonce, clock, settings)
+			done <- outcome{answer: answer, err: err}
+		}()
+		if c.held == 0 {
+			for pause := range c.pending {
+				if waits := clock.awaitArmed(t, pause+1); waits != settings.ReadinessPollInterval {
+					t.Errorf("%s was asked again after %s", c.name, waits)
+				}
+				clock.Advance(settings.ReadinessPollInterval)
+			}
 		}
+		ended := <-done
+		if c.pending == 0 && !errors.Is(ended.err, ErrEnclaveEvidencePending) || c.pending != 0 && (ended.err != nil || !proto.Equal(ended.answer, expected)) {
+			t.Errorf("%s ended with %v, %v", c.name, ended.answer, ended.err)
+		}
+		if len(targets) != c.asks || len(slices.Compact(slices.Clone(targets))) != 1 {
+			t.Errorf("%s was asked %d times, not %d for one nonce: %v", c.name, len(targets), c.asks, targets)
+		}
+	}
+}
+
+// The key client of a launching device: the repos it was asked to make writable, and its answer.
+type testEnclaveConfigKeys struct {
+	GkmClient
+	err     error
+	repoIds []Id
+}
+
+func (self *testEnclaveConfigKeys) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	self.repoIds = append(self.repoIds, repoId)
+	return nil, self.err
+}
+
+// §11.7 step 5: the launching device turns the config key a stopped incarnation's revocation retired, before it admits
+// the next, which cannot. A key service that is away does not stop the launch, an ended launch does stop.
+func TestEnclaveLaunchTurnsTheConfigKeyBeforeItAdmits(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	device := newTestEnclaveDaemonSidecar(net.testConfigNet, net.sponsorDevice)
+	keys := &testEnclaveConfigKeys{GkmClient: newGkmRefusingClient()}
+	follower := device.ConfigFollower()
+	follower.args = &SidecarConfigFollowerArgs{Gkm: keys}
+	host := &EnclaveProvisioner{device: device}
+	configRepoId, err := IdFromBytes(follower.Client().State().Genesis().GetConfigRepoId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := host.turnConfigKey(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		keys.err = ErrGkmUnavailable
+	}
+	if !slices.Equal(keys.repoIds, []Id{configRepoId, configRepoId}) {
+		t.Fatalf("the launch made %v writable, not the config repo %s", keys.repoIds, configRepoId)
+	}
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if err := host.turnConfigKey(ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("an ended launch: %v", err)
 	}
 }

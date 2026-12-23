@@ -18,6 +18,7 @@ type testPlacedChild struct {
 	parent   *harnessAgent
 	check    func(context.Context, *harnessAgent, string) (string, error)
 	finish   func()
+	held     func()
 	read     func()
 	canceled chan struct{}
 }
@@ -28,8 +29,14 @@ func (self *testPlacedChild) Checked() bool { return true }
 // Only the placement's cancellation callback owns this channel.
 func (self *testPlacedChild) Cancel() { close(self.canceled) }
 
+// A step that moves cancels it, and this fake has no link to close.
+func (self *testPlacedChild) end() { self.Cancel() }
+
 // The test drives completion independently from the turn.
 func (self *testPlacedChild) onDone(settled func()) { self.finish = settled }
+
+// Keep what hears that the host has no room for the child.
+func (self *testPlacedChild) onHeld(held func()) { self.held = held }
 
 // Simulate a change to the authenticated session during the reply.
 func (self *testPlacedChild) parentAnswer(ctx context.Context) (*HarnessOrigin, string, error) {
@@ -95,7 +102,7 @@ func testHarnessPortableStep(t *testing.T) (*harnessAgent, *testPlacedChild, *bo
 			t.Fatalf("moved pinned step %v", pinned)
 		}
 	}
-	if placed, err := agent.placeStep(ctx, receipt, step, spec); err != nil || !placed || child.finish == nil || len(pool.hosts[source.SidecarId].active) != 1 {
+	if placed, err := agent.placeStep(ctx, &harnessStepPlace{receipt: receipt, step: step, spec: spec}); err != nil || !placed || child.finish == nil || len(pool.hosts[source.SidecarId].active) != 1 {
 		t.Fatalf("placement failed: placed=%v err=%v", placed, err)
 	}
 	return agent, child, &allowed
@@ -340,7 +347,7 @@ func TestHarnessHostsWaitingStepStaysOnceTainted(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		placed, err := agent.placeStep(agent.lifeCtx, receipt, step, spec)
+		placed, err := agent.placeStep(agent.lifeCtx, &harnessStepPlace{receipt: receipt, step: step, spec: spec})
 		done <- outcome{placed: placed, err: err}
 	}()
 	bound := time.After(5 * time.Second)

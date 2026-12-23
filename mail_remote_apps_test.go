@@ -266,8 +266,14 @@ func TestMailRemoteAppsVaultCodesGroupsAndPeople(t *testing.T) {
 	if _, err := device.CreateGroup(ctx, &MailCreateGroupArgs{LocalPart: "team", Confirmed: true}); !errors.Is(err, ErrMailRemoteGroupAddress) {
 		t.Fatalf("E's group creation: %v", err)
 	}
+	if _, err := device.CreateAdminInbox(ctx, &MailCreateAdminInboxArgs{Confirmed: true}, nil); !errors.Is(err, ErrMailRemoteAdminInbox) {
+		t.Fatalf("E's admin inbox: %v", err)
+	}
 	if len(pair.link.calls) != calls || len(pair.paired.gate.actions) != actions {
-		t.Fatalf("E's refused group creation asked R %v or reserved %d uses", pair.link.calls[calls:], len(pair.paired.gate.actions)-actions)
+		t.Fatalf("E's refused group or admin inbox asked R %v or reserved %d uses", pair.link.calls[calls:], len(pair.paired.gate.actions)-actions)
+	}
+	if inbox, err := device.AdminInbox(ctx); err != nil || inbox.State != MailAdminInboxAbsent || inbox.MayCreate {
+		t.Fatalf("E's reading of the admin inbox: %+v, %v", inbox, err)
 	}
 }
 

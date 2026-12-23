@@ -69,6 +69,26 @@ func TestRemoteHarnessesTargetsShareCurrentScope(t *testing.T) {
 			t.Fatal("a check of a busy scope answered while it was busy, or refused it afterwards")
 		}
 	}
+	// DUE-24. A run reads its instructions while the scope is checked, as for each link that opens. The read waits for
+	// the check and is not refused.
+	allowed := make(chan bool, 1)
+	if err := a.scope.withCurrent(func() error {
+		go func() {
+			unlock, ok := core.lockEnrollCheck()
+			if ok {
+				unlock()
+			}
+			allowed <- ok
+		}()
+		select {
+		case <-allowed:
+			return errors.New("the read did not wait for the check")
+		case <-time.After(50 * time.Millisecond):
+			return nil
+		}
+	}); err != nil || !<-allowed {
+		t.Fatal("a read during a check of the scope was refused", err)
+	}
 	// DUE-16 to DUE-20. A new repo moves the configuration, as an agent's own does when its host starts it. That takes no
 	// device's right to reach that host away, so its links go on. A new device or a revoked key ends every copy.
 	pinned := a.scope.state

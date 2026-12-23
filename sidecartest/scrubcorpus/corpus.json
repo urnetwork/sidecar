@@ -7,6 +7,8 @@
     {"rule": "jwt", "text": "Authorization: Bearer «ey{alnum:30}.ey{alnum:60}.{b64url:43}»\n"},
     {"rule": "ur-authkey", "text": "ur connect --token «ur-authkey-{b32lower:26}-{b32lower:52}»\n"},
     {"rule": "ur-authkey", "text": "pre-approved: «ur-authkey-{b32lower:26}-{b32lower:52}#{b64url:180}» done"},
+    {"rule": "ur-invite", "text": "ur setup --invite '«ur-invite-{b32lower:26}-{b32lower:52}#{b64url:204}»'\n"},
+    {"rule": "ur-invite", "text": "https://ur.example/oauth/authorize?x=1#invite=«ur-invite-{b32lower:26}-{b32lower:52}»\n"},
     {"rule": "urn-api-key", "text": "legacy key «urn_{upper:52}» in the env"},
     {"rule": "ur-oauth-secret", "text": "client ur-oauth-ci, secret «ur_sk_{b64url:43}»\n"},
     {"rule": "aws-access-token", "text": "aws_access_key_id = «AKIA{b32:16}»\n"},

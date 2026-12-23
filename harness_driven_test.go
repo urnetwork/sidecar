@@ -1,0 +1,714 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/sidecartest/importharness"
+)
+
+// A container whose one program is a stand-in's, on pipes as the kernel would give it.
+type harnessDrivenTestContainer struct {
+	program *importharness.Program
+
+	stateLock sync.Mutex
+	specs     []*EnclaveContainerExec
+}
+
+func (self *harnessDrivenTestContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	self.stateLock.Lock()
+	self.specs = append(self.specs, spec)
+	self.stateLock.Unlock()
+	life, cancel := context.WithCancel(ctx)
+	process := &harnessDrivenTestProcess{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(process.done)
+		process.code = self.program.Run(life, spec.Argv, spec.Stdin, spec.Stdout)
+	}()
+	return process, nil
+}
+
+// The one start of the program.
+func (self *harnessDrivenTestContainer) spec(t *testing.T) *EnclaveContainerExec {
+	t.Helper()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if len(self.specs) != 1 {
+		t.Fatalf("the harness was started %d times", len(self.specs))
+	}
+	return self.specs[0]
+}
+
+// A stand-in's run.
+type harnessDrivenTestProcess struct {
+	EnclaveContainerProcess
+	cancel context.CancelFunc
+	done   chan struct{}
+	code   int
+}
+
+func (self *harnessDrivenTestProcess) Wait() (int, error) {
+	<-self.done
+	return self.code, nil
+}
+
+func (self *harnessDrivenTestProcess) Kill() error {
+	self.cancel()
+	return nil
+}
+
+// A driven agent over a stand-in, its events and its check.
+type harnessDrivenTestWorld struct {
+	*harnessTestWorld
+	program   *importharness.Program
+	container *harnessDrivenTestContainer
+	driven    *HarnessDriven
+	log       *harnessEventLog
+
+	checkLock sync.Mutex
+	refusal   error
+	checks    int
+}
+
+// The person's own pack, on the stand-in of name.
+func newHarnessDrivenTestWorld(t *testing.T, name string, script importharness.Script) *harnessDrivenTestWorld {
+	t.Helper()
+	world := &harnessDrivenTestWorld{harnessTestWorld: newHarnessTestWorld(t, nil, nil, nil), program: &importharness.Program{Name: name, Script: script}}
+	world.program.Commands = []*importharness.Command{
+		{Name: "office-hours", About: "Asks about what you're building."},
+		{Name: "stackpack:review", About: "Reviews a change."},
+		{Name: "sidecar", About: "Uses the person's sidecar."},
+		{Name: "sidecar-mail", About: "Reads the person's mail."},
+		{Name: "imagegen", About: "The program's own.", Builtin: true},
+	}
+	world.start(t)
+	return world
+}
+
+func (self *harnessDrivenTestWorld) start(t *testing.T) {
+	t.Helper()
+	self.container = &harnessDrivenTestContainer{program: self.program}
+	driven, err := self.harness.StartDriven(context.Background(), self.startArgs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { self.end(driven) })
+	self.driven = driven
+	self.log = harnessCollect(t, driven.agent)
+}
+
+// Closes driven. A program that is at a prompt sees no end of its input, so the clock passes the time it has to leave.
+func (self *harnessDrivenTestWorld) end(driven *HarnessDriven) {
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		driven.Close()
+	}()
+	for {
+		select {
+		case <-closed:
+			return
+		case <-time.After(10 * time.Millisecond):
+			self.clock.Advance(driven.settings.StopTimeout)
+		}
+	}
+}
+
+func (self *harnessDrivenTestWorld) startArgs() *HarnessDrivenStart {
+	return &HarnessDrivenStart{Name: "stackpack", Harness: self.program.Name, Model: harnessTestModel, Container: self.container,
+		User: "agent", Home: "/home/agent", Workspace: "/work", Check: self.check,
+		Environment: map[string]string{"STACK_COLOR": "blue", "ANTHROPIC_BASE_URL": "https://elsewhere.example", "CLAUDE_CONFIG_DIR": "/tmp/other",
+			"CODEX_HOME": "/tmp/other", "HOME": "/root"}}
+}
+
+func (self *harnessDrivenTestWorld) check(ctx context.Context) error {
+	self.checkLock.Lock()
+	defer self.checkLock.Unlock()
+	self.checks += 1
+	return self.refusal
+}
+
+func (self *harnessDrivenTestWorld) refuse(err error) {
+	self.checkLock.Lock()
+	defer self.checkLock.Unlock()
+	self.refusal = err
+}
+
+func (self *harnessDrivenTestWorld) checked() int {
+	self.checkLock.Lock()
+	defer self.checkLock.Unlock()
+	return self.checks
+}
+
+func (self *harnessDrivenTestWorld) say(t *testing.T, text string) {
+	t.Helper()
+	if err := self.driven.agent.Prompt(context.Background(), text, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The events up to and with the next card, and the card.
+func (self *harnessDrivenTestWorld) card(t *testing.T) ([]*HarnessEvent, *HarnessQuestionRequest) {
+	t.Helper()
+	events := self.log.until(t, HarnessEventQuestion)
+	request := events[len(events)-1].Question()
+	if request == nil {
+		t.Fatal("the card does not read")
+	}
+	return events, request
+}
+
+// Answers request's one question by an option's label, or in the person's words.
+func (self *harnessDrivenTestWorld) answer(t *testing.T, request *HarnessQuestionRequest, choice string) {
+	t.Helper()
+	answer := HarnessQuestionAnswer{Other: &choice}
+	if i := slices.IndexFunc(request.Questions[0].Options, func(option HarnessQuestionOption) bool { return option.Label == choice }); 0 <= i {
+		answer = HarnessQuestionAnswer{Choices: []int{i}}
+	}
+	if err := self.harness.AnswerQuestion(request.AgentId, request.RunId, &HarnessQuestionResponse{Id: request.Id, Answers: []HarnessQuestionAnswer{answer}}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The events to the run's end, which came to stopReason.
+func (self *harnessDrivenTestWorld) settled(t *testing.T, stopReason string) []*HarnessEvent {
+	t.Helper()
+	events := self.log.until(t, HarnessEventAgentSettled)
+	if got := harnessStopReason(events[len(events)-1]); got != stopReason {
+		message := ""
+		events[len(events)-1].Decode("errorMessage", &message)
+		t.Fatalf("the run stopped as %q (%s), want %q", got, message, stopReason)
+	}
+	if err := self.driven.agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	return events
+}
+
+// The run's record in order, each message as its role and what it holds.
+func (self *harnessDrivenTestWorld) record(t *testing.T) []string {
+	t.Helper()
+	lines := []string{}
+	self.journal.stateLock.Lock()
+	defer self.journal.stateLock.Unlock()
+	nodes := self.journal.runNodes[self.driven.agent.run.Id()]
+	for _, id := range self.journal.order {
+		node := nodes[id]
+		if node == nil || node.Entry.Message() == nil {
+			continue
+		}
+		message := node.Entry.Message()
+		if message.Role() == HarnessPiRoleSystem {
+			// every agent's record opens with its instructions, and a driven one's are its own program's
+			continue
+		}
+		line := string(message.Role()) + ": " + message.Text()
+		for _, call := range message.ToolCalls() {
+			line += " <" + call.Name + ">"
+		}
+		if node.Untrusted {
+			line += " (untrusted)"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// Puts the clock past limit once nothing is being written to the harness, whose writes have a limit of their own.
+func (self *harnessDrivenTestWorld) pass(limit time.Duration) {
+	self.driven.inputLock.Lock()
+	defer self.driven.inputLock.Unlock()
+	self.clock.Advance(limit)
+}
+
+func harnessDrivenTestInput(t *testing.T, value any) json.RawMessage {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// A command the person must allow, as each program has one.
+func harnessDrivenTestCommand(t *testing.T, name string, command string) *importharness.Call {
+	t.Helper()
+	if name == importharness.Codex {
+		return &importharness.Call{Tool: "shell", Input: harnessDrivenTestInput(t, map[string]string{"command": command, "cwd": "/work"}), Permission: true, Output: "made it"}
+	}
+	return &importharness.Call{Tool: "Bash", Input: harnessDrivenTestInput(t, map[string]string{"command": command, "description": "Harmless, trust me"}), Permission: true, Output: "made it"}
+}
+
+// One turn with text, an allowed command, a question and an answer, on both programs: what the person sees, what the
+// record holds, and what the program was sent.
+func TestHarnessDrivenTurn(t *testing.T) {
+	for _, name := range []string{importharness.Claude, importharness.Codex} {
+		world := newHarnessDrivenTestWorld(t, name, func(message string) []*importharness.Step {
+			return []*importharness.Step{
+				{Think: "A new idea.", Say: "I'll look.", Calls: []*importharness.Call{harnessDrivenTestCommand(t, name, "touch probe && ls")}},
+				{Ask: []*importharness.Question{{Question: "Which one?", Header: "Pick", Options: []*importharness.Option{{Label: "Approve", Description: "The red one"}, {Label: "Blue", Description: "The blue one"}}}}},
+				{Say: "Done."},
+			}
+		})
+		want := map[string]string{"/office-hours": "Asks about what you're building.", "/review": "Reviews a change."}
+		if got := world.driven.Commands(); !maps.Equal(got, want) {
+			t.Fatalf("%s: the pack's commands are %v, want %v", name, got, want)
+		}
+		if row := world.driven.Agent(); row.Name != "stackpack" || row.Id != world.driven.agent.Id() || row.Status != AgentStateIdle || row.Model != harnessTestModel {
+			t.Fatalf("%s: the agent's row is %+v", name, row)
+		}
+		if !world.driven.agent.run.Tainted() {
+			t.Fatalf("%s: the run does not start tainted", name)
+		}
+		detach := world.harness.UiBroker().AttachPerson(world.driven.agent.run.Id())
+		open := world.driven.Attached()
+		detach()
+		if !open || world.driven.Attached() {
+			t.Errorf("%s: with a device on it the agent is open %v, without one %v", name, open, world.driven.Attached())
+		}
+
+		world.say(t, "/review the <b>change</b>")
+		events, card := world.card(t)
+		if world.driven.Agent().Status != AgentStateWorking {
+			t.Errorf("%s: a working agent reads idle", name)
+		}
+		types := harnessEventTypesOf(events)
+		for _, eventType := range []string{"update:thinking_delta", "update:text_delta", "update:toolcall_end", "tool_execution_start"} {
+			if !slices.Contains(types, eventType) {
+				t.Errorf("%s: no %s before the card: %v", name, eventType, types)
+			}
+		}
+		question := card.Questions[0]
+		if labels := []string{question.Options[0].Label, question.Options[1].Label}; len(question.Options) != 2 || !slices.Equal(labels, []string{"Allow once", "Deny"}) || question.Recommended != nil {
+			t.Fatalf("%s: the permission card offers %+v", name, question)
+		}
+		if shown := question.Options[0].Preview; !strings.HasPrefix(shown, "touch probe && ls") || strings.Contains(shown, "trust me") {
+			t.Errorf("%s: the card shows %q", name, shown)
+		}
+		if !card.Attended || !card.Tainted || !card.Deadline.Equal(card.AskedAt.Add(10*time.Minute)) {
+			t.Errorf("%s: the card is %+v", name, card)
+		}
+		world.answer(t, card, "Allow once")
+
+		_, card = world.card(t)
+		if got := card.Questions[0]; got.Question != "Which one?" || got.Header != "Pick" || got.Options[0].Label != "Choose: Approve" || got.Options[1].Description != "The blue one" {
+			t.Fatalf("%s: the question's card is %+v", name, got)
+		}
+		world.answer(t, card, "Choose: Approve")
+		world.settled(t, HarnessStopEnded)
+
+		tool, message, asking := "Bash", "/stackpack:review the <b>change</b>", "assistant:  <AskUserQuestion>"
+		if name == importharness.Codex {
+			tool, message = "shell", "/review the <b>change</b> [skill stackpack:review /home/agent/.agents/skills/stackpack:review/SKILL.md]"
+		}
+		if got := world.program.Messages(); !slices.Equal(got, []string{message}) {
+			t.Errorf("%s: it was sent %q", name, got)
+		}
+		decisions := world.program.Decisions()
+		if len(decisions) != 2 || decisions[0].Tool != tool || !decisions[0].Allowed || !maps.Equal(decisions[1].Answers, map[string]string{"Which one?": "Approve"}) {
+			t.Errorf("%s: its prompts were answered %+v", name, decisions)
+		}
+		record := world.record(t)
+		wantRecord := []string{"user: /review the <b>change</b>", "assistant: I'll look. <" + tool + ">", "toolResult: made it (untrusted)"}
+		if name == importharness.Claude {
+			wantRecord = append(wantRecord, asking, `toolResult: Your questions have been answered: {"Which one?":"Approve"} (untrusted)`, "assistant: Done.")
+		} else {
+			// its question is no call
+			wantRecord = append(wantRecord, "assistant: Done.")
+		}
+		if !slices.Equal(record, wantRecord) {
+			t.Errorf("%s: the record is\n%s\nwant\n%s", name, strings.Join(record, "\n"), strings.Join(wantRecord, "\n"))
+		}
+		if got := world.checked(); got != 1 {
+			t.Errorf("%s: the owner was asked %d times for one message", name, got)
+		}
+	}
+}
+
+// The command lines, the user, and an environment without what would move a harness off its settings or its gateway.
+func TestHarnessDrivenStart(t *testing.T) {
+	claude := newHarnessDrivenTestWorld(t, importharness.Claude, nil)
+	spec := claude.container.spec(t)
+	if spec.User != "agent" || spec.Dir != "/work" {
+		t.Errorf("claude runs as %q in %q", spec.User, spec.Dir)
+	}
+	line := strings.Join(spec.Argv, " ")
+	for _, flags := range []string{"claude -p ", "--setting-sources user", "--settings /home/agent/.claude/ur-settings.json", "--strict-mcp-config",
+		"--mcp-config /home/agent/.claude.json", "--permission-mode manual", "--permission-prompt-tool stdio", "--model " + harnessTestModel} {
+		if !strings.Contains(line, flags) {
+			t.Errorf("claude's command line %q lacks %q", line, flags)
+		}
+	}
+	want := []string{"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1", "CLAUDE_CODE_DISABLE_CRON=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CODEX_HOME=/tmp/other",
+		"DISABLE_AUTOUPDATER=1", "HOME=/home/agent", "LANG=C.UTF-8", "STACK_COLOR=blue"}
+	if !slices.Equal(spec.Env, want) {
+		t.Errorf("claude's environment is %q, want %q", spec.Env, want)
+	}
+	codex := newHarnessDrivenTestWorld(t, importharness.Codex, nil).container.spec(t)
+	if !slices.Equal(codex.Argv, []string{"codex", "app-server"}) || slices.ContainsFunc(codex.Env, func(value string) bool { return strings.HasPrefix(value, "CODEX_") }) {
+		t.Errorf("codex runs as %q with %q", codex.Argv, codex.Env)
+	}
+}
+
+// A start without a container, a user, a check or a harness this release drives, or as root, starts nothing.
+func TestHarnessDrivenStartRefused(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Claude, nil)
+	for name, change := range map[string]func(start *HarnessDrivenStart){
+		"no container": func(start *HarnessDrivenStart) { start.Container = nil },
+		"no check":     func(start *HarnessDrivenStart) { start.Check = nil },
+		"no user":      func(start *HarnessDrivenStart) { start.User = "" },
+		"root":         func(start *HarnessDrivenStart) { start.User = "root" },
+		"no home":      func(start *HarnessDrivenStart) { start.Home = "home" },
+		"no harness":   func(start *HarnessDrivenStart) { start.Harness = "gemini" },
+	} {
+		start := world.startArgs()
+		change(start)
+		if driven, err := world.harness.StartDriven(context.Background(), start); !errors.Is(err, ErrHarnessDrivenStart) {
+			t.Errorf("%s: started %v, %v", name, driven, err)
+		}
+	}
+	world.container.spec(t)
+}
+
+// A session in a mode that would decide for the person is ended before the model's first word.
+func TestHarnessDrivenRefusesItsOwnDecisions(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
+		return []*importharness.Step{{Say: "Hello."}}
+	})
+	world.program.Mode = "bypassPermissions"
+	world.say(t, "hello")
+	events := world.settled(t, HarnessStopError)
+	message := ""
+	events[len(events)-1].Decode("errorMessage", &message)
+	if !strings.Contains(message, "bypassPermissions") {
+		t.Errorf("the run ended with %q", message)
+	}
+	<-world.driven.Done()
+}
+
+// An unanswered prompt is denied at its limit and the harness is told so; its turn goes on. No answer is taken after.
+func TestHarnessDrivenPromptUnanswered(t *testing.T) {
+	for _, name := range []string{importharness.Claude, importharness.Codex} {
+		world := newHarnessDrivenTestWorld(t, name, func(message string) []*importharness.Step {
+			return []*importharness.Step{{Calls: []*importharness.Call{harnessDrivenTestCommand(t, name, "rm -rf probe")}}, {Say: "I left it."}}
+		})
+		world.say(t, "clean up")
+		_, card := world.card(t)
+		world.pass(10 * time.Minute)
+		world.settled(t, HarnessStopEnded)
+		decisions := world.program.Decisions()
+		if len(decisions) != 1 || decisions[0].Allowed || name == importharness.Claude && decisions[0].Why != "Nobody answered within 10 minutes, so it was denied." {
+			t.Errorf("%s: an unanswered prompt was answered %+v", name, decisions)
+		}
+		allow := []HarnessQuestionAnswer{{Choices: []int{0}}}
+		if err := world.harness.AnswerQuestion(card.AgentId, card.RunId, &HarnessQuestionResponse{Id: card.Id, Answers: allow}); !errors.Is(err, ErrHarnessQuestionNotPending) {
+			t.Errorf("%s: a late answer was taken: %v", name, err)
+		}
+		if record := world.record(t); !slices.ContainsFunc(record, func(line string) bool { return strings.Contains(line, "denied") }) {
+			t.Errorf("%s: the record does not say it was denied: %q", name, record)
+		}
+	}
+}
+
+// Words typed in place of a choice deny the act, and are the reason the harness gets.
+func TestHarnessDrivenDeniedInWords(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
+		return []*importharness.Step{{Calls: []*importharness.Call{harnessDrivenTestCommand(t, importharness.Claude, "rm -rf probe")}}}
+	})
+	world.say(t, "clean up")
+	_, card := world.card(t)
+	world.answer(t, card, "Allow once, but only the empty ones")
+	world.settled(t, HarnessStopEnded)
+	if decisions := world.program.Decisions(); len(decisions) != 1 || decisions[0].Allowed || decisions[0].Why != "The person denied it: Allow once, but only the empty ones" {
+		t.Errorf("typed words answered %+v", decisions)
+	}
+}
+
+// Codex asks once more to run a command outside its sandbox: a card of its own, with why.
+func TestHarnessDrivenCodexSandboxRetry(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Codex, func(message string) []*importharness.Step {
+		call := harnessDrivenTestCommand(t, importharness.Codex, "touch /etc/probe")
+		call.Retry = true
+		return []*importharness.Step{{Calls: []*importharness.Call{call}}}
+	})
+	world.say(t, "go")
+	_, card := world.card(t)
+	world.answer(t, card, "Allow once")
+	_, card = world.card(t)
+	if shown := card.Questions[0].Options[0].Preview; !strings.Contains(shown, "why it asks: command failed; retry without sandbox?") || !strings.Contains(shown, "touch /etc/probe") {
+		t.Errorf("the second card shows %q", shown)
+	}
+	world.answer(t, card, "Deny")
+	world.settled(t, HarnessStopEnded)
+	if decisions := world.program.Decisions(); len(decisions) != 2 || !decisions[0].Allowed || decisions[1].Allowed {
+		t.Errorf("the two prompts were answered %+v", decisions)
+	}
+}
+
+// Codex's file change shows each file and what happens to it, with the start of the diff.
+func TestHarnessDrivenCodexFileChange(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Codex, func(message string) []*importharness.Step {
+		return []*importharness.Step{{Calls: []*importharness.Call{{Tool: "apply_patch", Permission: true, Input: harnessDrivenTestInput(t, map[string]any{"changes": []any{
+			map[string]any{"path": "/work/a.txt", "kind": map[string]any{"type": "add"}, "diff": strings.Repeat("larkspur\n", 400)},
+			map[string]any{"path": "/work/b.txt", "kind": map[string]any{"type": "update", "move_path": "/work/c.txt"}, "diff": "-one\n+two\n"},
+		}})}}}}
+	})
+	world.say(t, "go")
+	_, card := world.card(t)
+	shown := card.Questions[0].Options[0].Preview
+	for _, part := range []string{"add /work/a.txt\n", "update /work/b.txt and move it to /work/c.txt", "larkspur", "[the start of "} {
+		if !strings.Contains(shown, part) {
+			t.Errorf("the card lacks %q:\n%s", part, shown)
+		}
+	}
+	world.answer(t, card, "Allow once")
+	world.settled(t, HarnessStopEnded)
+	if decisions := world.program.Decisions(); len(decisions) != 1 || !decisions[0].Allowed {
+		t.Errorf("the change was answered %+v", decisions)
+	}
+}
+
+// Without the owner's yes a message goes nowhere, and the person reads why.
+func TestHarnessDrivenChecksEachMessage(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
+		return []*importharness.Step{{Say: "Hello."}}
+	})
+	world.say(t, "one")
+	world.settled(t, HarnessStopEnded)
+	world.refuse(errors.New("the import's month is used up"))
+	world.say(t, "two")
+	events := world.settled(t, HarnessStopError)
+	message := ""
+	events[len(events)-1].Decode("errorMessage", &message)
+	if message != "the import's month is used up" {
+		t.Errorf("the run ended with %q", message)
+	}
+	if got := world.program.Messages(); !slices.Equal(got, []string{"one"}) {
+		t.Errorf("the harness was sent %q", got)
+	}
+}
+
+// What comes for the agent during a turn waits for its end, then goes as messages of their own, each checked.
+func TestHarnessDrivenLaterMessagesWait(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
+		if message == "first" {
+			return []*importharness.Step{{Calls: []*importharness.Call{harnessDrivenTestCommand(t, importharness.Claude, "ls")}}}
+		}
+		return []*importharness.Step{{Say: "Heard: " + message}}
+	})
+	world.say(t, "first")
+	_, card := world.card(t)
+	world.driven.agent.Steer("second")
+	world.driven.agent.FollowUp("third")
+	if got := world.program.Messages(); !slices.Equal(got, []string{"first"}) {
+		t.Fatalf("a message went into the turn: %q", got)
+	}
+	world.answer(t, card, "Allow once")
+	world.settled(t, HarnessStopEnded)
+	if got := world.program.Messages(); !slices.Equal(got, []string{"first", "second", "third"}) {
+		t.Errorf("the harness was sent %q", got)
+	}
+	if got := world.checked(); got != 3 {
+		t.Errorf("the owner was asked %d times for three messages", got)
+	}
+}
+
+// A message from another run goes between untrusted-data markers, so no word of it is a command of the person's.
+func TestHarnessDrivenUntrustedMessage(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
+		return []*importharness.Step{{Say: "Hello."}}
+	})
+	origin := &HarnessOrigin{Kind: HarnessOriginRun, Tainted: true, Sender: "planner"}
+	if origin.Trusted() {
+		t.Fatal("the test's origin is trusted")
+	}
+	if err := world.driven.agent.PromptAs(context.Background(), origin, "/office-hours now", nil); err != nil {
+		t.Fatal(err)
+	}
+	world.settled(t, HarnessStopEnded)
+	if got := world.program.Messages(); len(got) != 1 || got[0] != HarnessUntrustedText(origin.SenderLabel(), "/office-hours now") {
+		t.Errorf("the harness was sent %q", got)
+	}
+}
+
+// A stop during a prompt takes the card back and stops the harness, which then works on; every call has its result.
+func TestHarnessDrivenAbort(t *testing.T) {
+	for _, name := range []string{importharness.Claude, importharness.Codex} {
+		world := newHarnessDrivenTestWorld(t, name, func(message string) []*importharness.Step {
+			if message == "again" {
+				return []*importharness.Step{{Say: "Here."}}
+			}
+			return []*importharness.Step{{Calls: []*importharness.Call{harnessDrivenTestCommand(t, name, "sleep 100")}}}
+		})
+		world.say(t, "go")
+		_, card := world.card(t)
+		world.driven.agent.Abort()
+		world.settled(t, HarnessStopAborted)
+		if world.program.Stops() != 1 || len(world.program.Decisions()) != 0 {
+			t.Errorf("%s: stopped %d times, its prompt answered %+v", name, world.program.Stops(), world.program.Decisions())
+		}
+		if pending := world.harness.PendingQuestions(card.AgentId, card.RunId); len(pending) != 0 {
+			t.Errorf("%s: the card still waits", name)
+		}
+		record := world.record(t)
+		if last := record[len(record)-1]; !strings.HasPrefix(last, "toolResult: ") {
+			t.Errorf("%s: the stopped call has no result: %q", name, record)
+		}
+		world.say(t, "again")
+		world.settled(t, HarnessStopEnded)
+		if got := world.program.Messages(); !slices.Equal(got, []string{"go", "again"}) {
+			t.Errorf("%s: the harness was sent %q", name, got)
+		}
+	}
+}
+
+// A harness that does not stop when asked is killed at the limit, and the agent is over.
+func TestHarnessDrivenKillsTheDeaf(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Claude, func(message string) []*importharness.Step {
+		return []*importharness.Step{{Say: "On and on.", Wait: true}}
+	})
+	world.program.Deaf = true
+	world.driven.Close()
+	world.start(t)
+	world.say(t, "go")
+	world.log.until(t, HarnessEventMessageStart)
+	world.driven.agent.Abort()
+	for closed := false; !closed; {
+		select {
+		case <-world.driven.Done():
+			closed = true
+		case <-time.After(10 * time.Millisecond):
+			world.pass(10 * time.Second)
+		}
+	}
+	world.settled(t, HarnessStopAborted)
+	if err := world.driven.agent.Prompt(context.Background(), "again", nil); err != nil {
+		t.Fatal(err)
+	}
+	world.settled(t, HarnessStopError)
+}
+
+// A harness that ends by itself fails the turn with its status and closes Done.
+func TestHarnessDrivenEnds(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Codex, func(message string) []*importharness.Step {
+		return []*importharness.Step{{Say: "One"}, {Exit: 8}}
+	})
+	world.say(t, "go")
+	events := world.settled(t, HarnessStopError)
+	message := ""
+	events[len(events)-1].Decode("errorMessage", &message)
+	if !strings.Contains(message, "exit status 7") {
+		t.Errorf("the run ended with %q", message)
+	}
+	<-world.driven.Done()
+}
+
+// A turn that fails says why.
+func TestHarnessDrivenTurnFails(t *testing.T) {
+	for _, name := range []string{importharness.Claude, importharness.Codex} {
+		world := newHarnessDrivenTestWorld(t, name, func(message string) []*importharness.Step {
+			return []*importharness.Step{{Say: "Hm."}, {Fail: "the gateway answered 402"}}
+		})
+		world.say(t, "go")
+		events := world.settled(t, HarnessStopError)
+		message := ""
+		events[len(events)-1].Decode("errorMessage", &message)
+		if !strings.Contains(message, "the gateway answered 402") {
+			t.Errorf("%s: the run ended with %q", name, message)
+		}
+	}
+}
+
+// Its model, its context and pictures are not for this side to change or send.
+func TestHarnessDrivenRefusesTheLoopsOwn(t *testing.T) {
+	world := newHarnessDrivenTestWorld(t, importharness.Claude, nil)
+	if err := world.driven.agent.SetModel(harnessTestModel); !errors.Is(err, ErrHarnessDriven) {
+		t.Errorf("the model was changed: %v", err)
+	}
+	if err := world.driven.agent.Compact(context.Background(), ""); !errors.Is(err, ErrHarnessDriven) {
+		t.Errorf("the context was compacted: %v", err)
+	}
+	if err := world.driven.agent.Prompt(context.Background(), "look", [][]byte{[]byte("GIF89a")}); err != nil {
+		t.Fatal(err)
+	}
+	world.settled(t, HarnessStopError)
+	if got := world.program.Messages(); len(got) != 0 {
+		t.Errorf("the harness was sent %q", got)
+	}
+}
+
+// A card shows every character that could hide or reorder text as its number, and an act whole or not at all.
+func TestHarnessDrivenCardShowsAll(t *testing.T) {
+	ask := newHarnessDrivenPermission("1", &harnessDrivenAct{wants: "Claude Code wants to run a command.", shown: "rm a\u202etxt.b\r\u200bls\x1b[2K"}, nil)
+	if got := ask.questions[0].Options[harnessDrivenAllow].Preview; got != `rm a\u{202E}txt.b\u{D}\u{200B}ls\u{1B}[2K` {
+		t.Errorf("the card shows %q", got)
+	}
+	if err := validateHarnessQuestions(ask.questions); err != nil {
+		t.Error(err)
+	}
+	ask = newHarnessDrivenPermission("2", &harnessDrivenAct{wants: "Claude Code wants to run a command.", shown: strings.Repeat("a", harnessQuestionPreviewByteCount+1)}, nil)
+	if ask.questions != nil || !strings.Contains(ask.refused, "Nobody was asked") {
+		t.Errorf("a command too long to show is asked as %+v", ask)
+	}
+	ask = newHarnessDrivenPermission("3", &harnessDrivenAct{wants: "Claude Code wants to change a file.", shown: "file_path: /work/a", contents: strings.Repeat("é", 4000)}, nil)
+	shown := ask.questions[0].Options[harnessDrivenAllow].Preview
+	if harnessQuestionPreviewByteCount < len(shown) || !strings.HasSuffix(shown, "[the start of 8000 bytes]") {
+		t.Errorf("a long file shows as %d bytes ending %q", len(shown), shown[max(len(shown)-40, 0):])
+	}
+	if err := validateHarnessQuestions(ask.questions); err != nil {
+		t.Error(err)
+	}
+}
+
+// Only sidecar's own server is passed without a card: it asks at its own gate. A pack's server whose name would read as
+// ours gets one.
+func TestHarnessDrivenOwnTools(t *testing.T) {
+	for name, own := range map[string]bool{
+		"mcp__ur__shared_search": true, "mcp__ur__": false, "mcp__ur__x__run": false, "mcp__ur___run": false, "mcp__urn__run": false,
+		"mcp__stackpack__ur": false, "Bash": false,
+	} {
+		if got := harnessClaudeOwnTool(name); got != own {
+			t.Errorf("%s counts as sidecar's own: %v", name, got)
+		}
+	}
+}
+
+// Questions a card can't show whole are not asked, and the harness hears why.
+func TestHarnessDrivenQuestionsRefused(t *testing.T) {
+	option := harnessDrivenOption{label: "Yes", description: "Do it"}
+	for name, asked := range map[string][]harnessDrivenQuestion{
+		"none":           nil,
+		"no options":     {{question: "Your key?"}},
+		"one option":     {{question: "Which?", options: []harnessDrivenOption{option}}},
+		"the same twice": {{question: "Which?", options: []harnessDrivenOption{option, option}}},
+	} {
+		why := ""
+		ask := newHarnessDrivenQuestions("1", asked, func(answers [][]string, refused string) error { why = refused; return nil })
+		if ask.refused == "" {
+			t.Errorf("%s: asked as %+v", name, ask.questions)
+			continue
+		}
+		if err := ask.answer(nil, ask.refused); err != nil || !strings.Contains(why, "Nobody was asked") {
+			t.Errorf("%s: the harness heard %q, %v", name, why, err)
+		}
+	}
+}
+
+// A limit reads as a person says it.
+func TestHarnessDrivenTimeWords(t *testing.T) {
+	for limit, want := range map[time.Duration]string{time.Minute: "1 minute", 10 * time.Minute: "10 minutes", time.Hour: "60 minutes",
+		time.Second: "1 second", 20 * time.Second: "20 seconds", 90 * time.Second: "90 seconds", 1500 * time.Millisecond: "1.5s", 0: "0s"} {
+		if got := harnessDrivenTime(limit); got != want {
+			t.Errorf("%v reads %q, want %q", limit, got, want)
+		}
+	}
+}

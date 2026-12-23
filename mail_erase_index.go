@@ -109,7 +109,25 @@ func mailErasureDocumented(messages []mailErasedMessage) bool {
 // repo, and which erasures are complete read from the repo's erasure ref, each by its newest ERASE. It reads the
 // repo's current key for K_ref.
 func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs, settings *MailEraseSettings) (*mailEraseIndex, error) {
-	store := newIndexEvsStore(repo, nil, false)
+	return eraseIndexOf(ctx, repo, nil, &eraseIndexArgs{
+		authority: args.Authority, progress: args.Progress, format: settings.IndexFormat, settings: settings.Index,
+	})
+}
+
+// What an eraser of a file-mode ref's documents asks of the ref's index: mail's, and a file erasure's
+// (evs_file_erase.go).
+type eraseIndexArgs struct {
+	// Whose settings and set versions count; nil counts none.
+	authority MailEraseAuthority
+	progress  func(erasure *SidecarErasure)
+	// Nil takes DefaultIndexFormatSettings and DefaultIndexEraseSettings.
+	format   *IndexFormatSettings
+	settings *IndexEraseSettings
+}
+
+// The index's eraser over the file-mode ref refName, nil for main: see mailNewEraseIndex.
+func eraseIndexOf(ctx context.Context, repo *EvsRepo, refName []byte, args *eraseIndexArgs) (*mailEraseIndex, error) {
+	store := newIndexEvsStore(repo, refName, false)
 	refId, err := store.refId(ctx)
 	if err != nil {
 		return nil, err
@@ -126,18 +144,18 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 	if err != nil {
 		return nil, err
 	}
-	format := settings.IndexFormat
+	format := args.format
 	if format == nil {
 		format = DefaultIndexFormatSettings()
 	}
 	repoId := repo.repoId
-	authority := args.Authority
+	authority := args.authority
 	return mailEraseIndexOver(&indexEraserArgs{
 		store: store, eraseStore: store, repoId: repoId, refId: refId, repoKind: row.GetKind(), groupInbox: AclRepoIsInbox(row),
 		isAdmin: func(file *indexFileVersion) bool {
 			return authority != nil && authority.Erases(repoId, file.signerSidecarId)
 		},
-		format: format, settings: settings.Index, eraser: repo.client.args.Identity().SidecarId,
+		format: format, settings: args.settings, eraser: repo.client.args.Identity().SidecarId,
 		complete: func(ctx context.Context, erasureIds []Id) (map[Id]bool, error) {
 			erasures, err := repo.ReadErasures(ctx, 0)
 			if err != nil {
@@ -151,7 +169,7 @@ func mailNewEraseIndex(ctx context.Context, repo *EvsRepo, args *MailEraserArgs,
 			}
 			return complete, nil
 		},
-		events: args.Progress, clock: repo.client.clock, log: repo.client.log,
+		events: args.progress, clock: repo.client.clock, log: repo.client.log,
 	}, refKey)
 }
 

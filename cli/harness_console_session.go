@@ -26,6 +26,8 @@ type urHarnessConsoleSettings struct {
 	// given on another device closes it here.
 	overrunRefresh     time.Duration
 	overrunOpenRefresh time.Duration
+	// How long after a daemon that did not list the private inputs is asked again.
+	humanRetry time.Duration
 	// Maximum UTF-8 bytes per draft, including pasted text. Nonpositive disables editing.
 	draftBytes int
 }
@@ -38,6 +40,7 @@ func defaultUrHarnessConsoleSettings() urHarnessConsoleSettings {
 		approvalRetry:      time.Second,
 		overrunRefresh:     60 * time.Second,
 		overrunOpenRefresh: 5 * time.Second,
+		humanRetry:         5 * time.Second,
 		draftBytes:         sidecar.DefaultHarnessConsoleSettings().DraftByteCount,
 	}
 }

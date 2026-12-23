@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The StoreOpen stream (§9.9; protocol/storage.proto's StoreOpenKind): every stream to a held store opens with a
 // fixed two-byte header, version u8 (1) | kind u8, and any other version or kind resets it.
@@ -26,6 +26,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"google.golang.org/protobuf/proto"
 
@@ -188,14 +189,23 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 	if err != nil {
 		return err
 	}
-	defer stream.Close()
+	var lost atomic.Bool
+	defer func() {
+		if lost.Load() {
+			stream.Lose()
+		} else {
+			stream.Close()
+		}
+	}()
 	// Closing the connection also wakes a write blocked on a slow subscriber.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	// the dialer writes nothing: a read returns only once it closed
+	// the dialer writes nothing: a read returns only once it closed, or once its silence or a failure ended the stream
 	go func() {
 		var discard [1]byte
-		_, _ = conn.Read(discard[:])
+		if _, err := conn.Read(discard[:]); err != nil && !errors.Is(err, io.EOF) && ctx.Err() == nil {
+			lost.Store(true)
+		}
 		cancel()
 	}()
 	for {
@@ -208,6 +218,9 @@ func (self *StorageService) serveHints(ctx context.Context, conn net.Conn, peer 
 			message = frame.Reset
 		}
 		if err := writeStorageHintFrame(conn, message); err != nil {
+			if ctx.Err() == nil {
+				lost.Store(true)
+			}
 			return err
 		}
 		if frame.Reset.GetComplete() {

@@ -42,8 +42,21 @@ type fakeMcpNetwork struct {
 	// the request ids the network's gateway answered (DESIGN-COMPUTE §8.9), as Sidecar.SessionGatewayHookModelCall
 	// reads them; nil while the gateway records nothing
 	gatewayRequestIds map[string]bool
+	// what each run met of the person's secrets, and who follows their answers (ingest_private_test.go)
+	privateCounts   map[sidecar.Id]*sidecar.RunPrivateCounts
+	answeredWatches map[int]func(runIds []sidecar.Id)
 	// the served set of web_search hashes (DESIGN-COMPUTE §24.9), over the store, built at its first use
 	served *sidecar.SessionServedHashes
+	// what is told of attached harnesses' own files (DESIGN-COMPUTE §37.13); nil keeps nothing
+	stores ingestStoreNetwork
+}
+
+// Tells the test's stores of a session, as Sidecar.NoteHarnessStoreSession does.
+func (self *fakeMcpNetwork) NoteHarnessStoreSession(session *sidecar.HarnessStoreSession) error {
+	if self.stores == nil {
+		return nil
+	}
+	return self.stores.NoteHarnessStoreSession(session)
 }
 
 // The network's served set, as Sidecar.SessionServedHashes builds it: over the network's store, so a restart reads it.

@@ -370,7 +370,8 @@ type RecordStreams interface {
 type RecordMergeStreams interface {
 	// Commits one deposit to this sidecar's merge ref of migrationId, as Deposit commits one to its deposit ref.
 	MergeDeposit(ctx context.Context, repoId Id, migrationId Id, deposit *RecordStreamDeposit) (*RecordStreamCommit, error)
-	// The repo's merge refs, with their versions.
+	// This sidecar's merge refs of the repo that hold a deposit, with their versions. Another's are its own to list:
+	// one driver deposits on a merge's ref, ingests it and closes, so a binding may keep it with that driver.
 	MergeRefs(ctx context.Context, repoId Id) ([]*RecordMergeHead, error)
 	// A merge ref's unconsumed deposits, each given to visit in version order, its batch lent for that visit alone,
 	// as ReadDeposits gives a deposit ref's.

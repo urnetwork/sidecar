@@ -183,6 +183,8 @@ type islandPairTestIsland struct {
 	clientId  Id
 	key       *bridge.SigningSeamKey
 	engine    *islandPairingEngine
+	// changes the deps an engine starts with, nil for none
+	onDeps func(deps *islandPairingDeps)
 
 	stateLock  sync.Mutex
 	admissions map[Id]islandPairingAdmission
@@ -274,7 +276,11 @@ func (self *islandPairTestIsland) start() {
 	if stopped != nil {
 		stopped.close()
 	}
-	engine := newIslandPairingEngine(self.deps())
+	deps := self.deps()
+	if self.onDeps != nil {
+		self.onDeps(&deps)
+	}
+	engine := newIslandPairingEngine(deps)
 	self.stateLock.Lock()
 	self.engine = engine
 	self.stateLock.Unlock()
@@ -1145,7 +1151,7 @@ func TestStoragePairUnpairHandsOffAndRetries(t *testing.T) {
 	b.offline = false
 	world.clock.advance(30 * time.Second)
 	a.await("the hand-off", func() bool {
-		return a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil && !a.engine.listed(b.sidecarId).HandOffPending
+		return a.unpairRecord(sidecarPendingUnpairPrefix, b) == nil && !a.engine.listed(t.Context(), b.sidecarId).HandOffPending
 	})
 	if listed := a.pairingOf(b); listed.HandOffPending {
 		t.Fatalf("the hand-off landed and still lists pending: %+v", listed)

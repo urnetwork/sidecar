@@ -390,8 +390,15 @@ func programDaemonMethods(daemon *Daemon, source *programDaemonSource) []*Daemon
 				if args.enclaveCaller == nil || !args.enclaveAuthorized(ctx) {
 					return nil, ErrProgramConfirmationRequired
 				}
-			} else if err := programPersonAct(ctx, call, source); err != nil {
-				return nil, err
+			} else {
+				if err := programPersonAct(ctx, call, source); err != nil {
+					return nil, err
+				}
+				// An installed template runs in its enclave without the person naming one, under the same proof.
+				args.enclaveCaller = programDaemonEnclavePermit(daemon, call, params.Network, source, args)
+				if args.enclaveCaller == nil {
+					args.enclaveCaller = func(context.Context) bool { return false }
+				}
 			}
 			if source.run == nil {
 				return nil, fmt.Errorf("%w: program runs", ErrComputeComponentUnavailable)

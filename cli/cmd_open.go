@@ -106,6 +106,10 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 			}
 			fmt.Fprintf(tty, "%s  %s\n", urSearchSafe(card.Writer), timestamp)
 		}
+		if card.Why != "" {
+			// a lone match shows no list, whose lines say why each was found (T46)
+			fmt.Fprintln(tty, urSearchSafe(card.Why))
+		}
 		for _, line := range strings.Split(card.Preview, "\n") {
 			fmt.Fprintln(tty, urSearchSafe(line))
 		}

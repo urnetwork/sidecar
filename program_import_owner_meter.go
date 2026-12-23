@@ -114,8 +114,11 @@ func (self *programImportOwner) installation(ctx context.Context, entryId, encla
 	}
 	proof := &programDefinitionView{}
 	history, complete, err := self.store.readProgramHistory(ctx, self.scope.vaultId, nil, proof)
-	if err != nil || !complete || proof.log == nil || proof.revision != view.Cursor.revision {
+	if err != nil || !complete || proof.log == nil {
 		return nil, ErrProgramImportChanged
+	}
+	if proof.revision != view.Cursor.revision {
+		return nil, importMoved("its record", nil)
 	}
 	v, ids, err := importLineage(history, selected.EntryId)
 	if err != nil {
@@ -393,9 +396,17 @@ func (self *programImportOwner) ImportCharges(ctx context.Context, enclaveId Id,
 	if err != nil {
 		return nil, err
 	}
+	// what a silent import's own calls hold is not known, so nothing more is paid from its budget
+	charges.limited = charges.limited || before.observation.silent
 	after, err := self.importFacts(ctx, receipt, charges.Period)
-	if err != nil || before.target != after.target || before.observation.revision != after.observation.revision ||
-		!maps.Equal(before.observation.holds, after.observation.holds) || self.importClock().Now().UTC().Format("2006-01") != charges.Period ||
+	if err != nil {
+		return nil, importMoved("its enclave, as its charges were read", err)
+	}
+	if before.target != after.target || before.observation.revision != after.observation.revision || before.observation.silent != after.observation.silent ||
+		!maps.Equal(before.observation.holds, after.observation.holds) {
+		return nil, importMoved(importReportMoved(before.observation.report(), after.observation.report()), nil)
+	}
+	if self.importClock().Now().UTC().Format("2006-01") != charges.Period ||
 		charges.Community != self.member.RestrictedSessions() {
 		return nil, ErrProgramImportChanged
 	}

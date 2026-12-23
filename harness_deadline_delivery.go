@@ -43,14 +43,22 @@ type harnessDelivery struct {
 	passed   map[string]bool
 	outputs  map[string][sha256.Size]byte
 	// The first pass's own outputs, and whether the later item in hand changed one of them.
-	first       map[string]bool
-	replaced    bool
-	protected   map[string][sha256.Size]byte
-	checkpoint  string
+	first      map[string]bool
+	replaced   bool
+	protected  map[string][sha256.Size]byte
+	checkpoint string
+	// The place of the agent's own item in hand, 0 for none, and its step.
 	laterActive int
 	laterStep   AgentWorkStep
-	results     []HarnessPassResult
-	notified    bool
+	// The items children work on beside it, and those whose child ended and which wait to be kept, in that order.
+	beside []*harnessLaterItem
+	ended  []*harnessLaterItem
+	// The steps of the items that were tried and not kept.
+	dropped map[string]bool
+	// What idle cores did for the open first pass, while no turn of it is under way.
+	idle     harnessIdleCounts
+	results  []HarnessPassResult
+	notified bool
 	// What the last partial delivery held, by digest.
 	partial [sha256.Size]byte
 	// The mentor's verdict on what the first pass of a file or research task delivers, nil before one.
@@ -183,6 +191,10 @@ func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 // Confirm that prior outputs and the original tests still stand. The
 // configured command is tied to the trusted spec or the repository.
 func (self *harnessAgent) deliveryChecks(ctx context.Context, report string) harnessOutcome {
+	if self.profile == HarnessProfileEnclave && self.enclaveDir == harnessAttemptSource && self.checkoutUntouched(ctx) {
+		self.delivery.checkout = nil
+		return self.outcome(ctx, report)
+	}
 	if self.delivery.checkout != nil {
 		return self.checkCheckout(ctx, report)
 	}
@@ -211,11 +223,19 @@ func (self *harnessAgent) outputFiles() (map[string][]byte, error) {
 		names[name] = true
 	}
 	maps.Copy(names, self.amplifier.files)
+	state := &self.deadline
+	state.lock.Lock()
+	base := state.base
+	state.lock.Unlock()
 	var total int64
 	for name := range names {
 		data, held, err := w.ReadFile(name, w.CapByteCount()-total)
 		if errors.Is(err, fs.ErrNotExist) && self.laterCheckout() {
 			// pruned with the change that made it, or removed by the item, which its own checks judge
+			continue
+		}
+		if _, started := base[name]; errors.Is(err, fs.ErrNotExist) && base != nil && !started && !self.amplifier.files[name] {
+			// kept after this item's copy was made
 			continue
 		}
 		if err != nil {
@@ -455,8 +475,29 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 	if plan == nil {
 		return nil, nil
 	}
+	// what children ended meanwhile is kept first, and a step that waited for it can start
+	if err := self.settleLaterItems(ctx); err != nil {
+		return nil, err
+	}
+	if err := self.startReadySteps(ctx); err != nil {
+		return nil, err
+	}
+	// each read again, since keeping an item moves the clock and a started step changes the plan
+	at = self.harness.clock.Now()
+	if reading = self.deadlineSnapshot(at); reading.Phase != "later" {
+		return nil, nil
+	}
+	if plan, _ = self.run.work.deadlinePlan(); plan == nil {
+		return nil, nil
+	}
+	// an item with a child, or one that builds on a child's, waits in its place
+	waits := func(item agentWorkLaterItem) bool {
+		return slices.ContainsFunc(plan.Steps, func(step AgentWorkStep) bool {
+			return step.Pass == AgentWorkLater && !step.State.finished() && item.isStep(step) && (step.Agent != nil || d.awaitsLater(step))
+		})
+	}
 	for {
-		item, index := self.takeLater()
+		item, index := self.takeLater(waits)
 		if index == 0 {
 			return nil, nil
 		}
@@ -464,10 +505,10 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 			continue
 		}
 		for _, step := range plan.Steps {
-			if step.Pass != AgentWorkLater || step.State.finished() || step.Agent != nil || !strings.EqualFold(step.Title, item.Text) && step.Id != item.Text {
+			if step.Pass != AgentWorkLater || step.State.finished() || step.Agent != nil || !item.isStep(step) {
 				continue
 			}
-			if self.canStartStep(step, reading, at) != nil {
+			if self.canStartStep(step, reading, at) != nil || d.needsDropped(step) {
 				continue
 			}
 			if err := self.openLaterWorkspace(ctx); err != nil {
@@ -501,11 +542,24 @@ func (self *harnessAgent) openLaterWorkspace(ctx context.Context) error {
 	if self.delivery.checkout != nil {
 		return self.openCheckout(ctx)
 	}
+	w, base, err := self.copyWorkspace(ctx)
+	if err != nil {
+		return err
+	}
+	state := &self.deadline
+	state.lock.Lock()
+	state.slice, state.base = w, base
+	state.lock.Unlock()
+	return nil
+}
+
+// Copies the run's files as they stand, with the digest of each.
+func (self *harnessAgent) copyWorkspace(ctx context.Context) (*harnessWorkspace, map[string][sha256.Size]byte, error) {
 	args := self.harness.workspaceArgs()
 	args.CapByteCount = self.workspace.CapByteCount()
 	w, err := newHarnessWorkspace(args)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	base := map[string][sha256.Size]byte{}
 	err = fs.WalkDir(self.workspace.walkFS(), ".", func(name string, item fs.DirEntry, err error) error {
@@ -531,13 +585,9 @@ func (self *harnessAgent) openLaterWorkspace(ctx context.Context) error {
 	})
 	if err != nil {
 		w.Remove()
-		return err
+		return nil, nil, err
 	}
-	state := &self.deadline
-	state.lock.Lock()
-	state.slice, state.base = w, base
-	state.lock.Unlock()
-	return nil
+	return w, base, nil
 }
 
 // Close the private candidate on every outcome, including abort and deadline.
@@ -743,6 +793,19 @@ func (self *harnessAgent) finishLater(ctx context.Context, report string, interr
 	checks := harnessOutcome{status: "failed", detail: "The item stopped before the checks could finish."}
 	d.report = report
 	if !interrupted {
+		merged, commit, err := self.settleAhead(ctx)
+		if err != nil {
+			return err
+		}
+		if !merged {
+			checks.detail = harnessLaterConflict
+			if c := d.checkout; c != nil {
+				parent := c.parent
+				defer func() { c.parent = parent }()
+				c.parent = commit
+			}
+			return self.settleLater(ctx, checks, false)
+		}
 		checks = self.deliveryChecks(ctx, report)
 	}
 	return self.settleLater(ctx, checks, d.checkout == nil || checks.status == "passed" && self.checkoutSlice(ctx))
@@ -807,6 +870,16 @@ func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome
 			result.Detail = keepErr.Error()
 		}
 	}
+	return self.recordLater(ctx, result)
+}
+
+// Records what a later item came to, and says so.
+func (self *harnessAgent) recordLater(ctx context.Context, result HarnessPassResult) error {
+	d := &self.delivery
+	if d.dropped == nil {
+		d.dropped = map[string]bool{}
+	}
+	d.dropped[d.laterStep.Id] = result.Stage != "kept"
 	if err := self.recordPass(ctx, result); err != nil {
 		return err
 	}

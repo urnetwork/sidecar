@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,63 @@ func TestEnclavePolicyLineReadsStrictly(t *testing.T) {
 	}
 	if _, err := (*ComputePolicy)(nil).CathedralPins(nil); !errors.Is(err, ErrEnclavePolicyPins) {
 		t.Errorf("no policy: %v", err)
+	}
+}
+
+// The line's image i, with its payload root and end where root is not empty.
+func testEnclaveRoomImageJson(version string, root string, expiresMs int64) string {
+	image := `{"version":"` + version + `","sha256":"` + strings.Repeat("4a", 32) + `"`
+	if root != "" {
+		image += `,"payload_root_sha256":"` + root + `","expires_ms":` + strconv.FormatInt(expiresMs, 10)
+	}
+	return image + "}"
+}
+
+// A line of images.
+func testEnclaveImagesLine(images ...string) string {
+	return `{"cathedral":{"dedicated_host":"hotel-synthetic-1","amd_chip_id":"00c41b0000000001","room_images":[` + strings.Join(images, ",") + `]}}`
+}
+
+// §5.4's Room policy, §11.7 step 2: a device makes a room of the first image the policy lists that says its payload
+// root and has not ended, and of none where the policy says neither. The two members come together, in their form.
+func TestEnclavePolicyRoomImage(t *testing.T) {
+	root, nowMs := strings.Repeat("6b", 32), testAttestNow.UnixMilli()
+	line, err := ParseEnclavePolicyLine([]byte(testEnclaveImagesLine(testEnclaveRoomImageJson("bare", "", 0),
+		testEnclaveRoomImageJson("ended", root, nowMs), testEnclaveRoomImageJson("current", root, nowMs+1),
+		testEnclaveRoomImageJson("later", root, nowMs+2))), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := line.Cathedral.RoomImage(nowMs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if image.Version != "current" || image.ProfileExpiresMs != nowMs+1 || image.PersistentVolume || image.PayloadRootSha256[0] != 0x6b {
+		t.Errorf("the image: %+v", image)
+	}
+	if _, err := line.Cathedral.RoomImage(nowMs + 2); !errors.Is(err, ErrEnclavePolicyPins) {
+		t.Errorf("every image ended: %v", err)
+	}
+	bare, err := ParseEnclavePolicyLine([]byte(testEnclavePolicyLine), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bare.Cathedral.RoomImage(nowMs); !errors.Is(err, ErrEnclavePolicyPins) {
+		t.Errorf("an image without its payload root: %v", err)
+	}
+	whole := testEnclaveRoomImageJson("v", root, nowMs)
+	for name, image := range map[string]string{
+		"a root alone":    strings.Replace(whole, `,"expires_ms":`+strconv.FormatInt(nowMs, 10), "", 1),
+		"an end alone":    strings.Replace(whole, `"payload_root_sha256":"`+root+`",`, "", 1),
+		"a short root":    strings.Replace(whole, root, root[2:], 1),
+		"a root's case":   strings.Replace(whole, root, strings.ToUpper(root), 1),
+		"a zero root":     strings.Replace(whole, root, strings.Repeat("0", 64), 1),
+		"a negative end":  strings.Replace(whole, strconv.FormatInt(nowMs, 10), "-1", 1),
+		"an end in words": strings.Replace(whole, strconv.FormatInt(nowMs, 10), `"soon"`, 1),
+	} {
+		if line, err := ParseEnclavePolicyLine([]byte(testEnclaveImagesLine(image)), nil); line != nil || !errors.Is(err, ErrEnclavePolicyPins) {
+			t.Errorf("%s: %+v, %v", name, line, err)
+		}
 	}
 }
 

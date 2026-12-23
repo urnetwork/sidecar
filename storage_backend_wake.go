@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A holder's wakes through api (D-PROTO-24, §6.8's Local stores, §18.7's Community wakes, FS-129's phone clause): a
 // subscriber whose lease is live but whose hints stream to the holder is closed, a phone whose app sleeps among them,
@@ -12,6 +12,10 @@
 //	          subscribers whose lease is live and whose stream is closed. Each attempt checks the lease and stream
 //	          again. No other topic goes this way: a sleeping
 //	          phone learns of the log, the keys and everything else at its next wake or resync, from its holder
+//	lost      a phone the system suspends closes nothing: its stream stands until its silence ends it (§6.7's keepalive),
+//	          and what the stream was given meanwhile reached nobody. So the evs hints an open stream took are kept
+//	          WakeLostStreamInterval, and go to the wake where the stream ends so, the lease and the streams checked as
+//	          for any other
 //	batch     StorageWake keeps the newest version per (repo topic, target sidecar), never lowering one, and sends
 //	          what it keeps WakeBatchInterval after the first of a batch, the oldest first, WakeItemMaxCount items a
 //	          call and never more than SidecarHintMaxItemCount, one call at a time
@@ -408,6 +412,24 @@ type StorageWakePush struct {
 	targets       *list.List
 	// evs hints for a client with no open stream that nothing had named
 	unresolvedCount uint64
+	// the newest evs hint of each topic an open stream took, of the last lostStreamInterval, at most givenMaxCount
+	given              map[storageGivenKey]*storageGiven
+	givenMaxCount      int
+	lostStreamInterval time.Duration
+}
+
+// A client and the topic of a hint its open stream took.
+type storageGivenKey struct {
+	clientId Id
+	topic    string
+}
+
+// What a wake for that hint needs, where the stream turns out lost.
+type storageGiven struct {
+	sidecarId    Id
+	hint         *ClientHint
+	hasLiveLease func(context.Context, Id, Id) bool
+	at           time.Time
 }
 
 // One client's sidecar, an element of StorageWakePush's targets.
@@ -425,12 +447,64 @@ func NewStorageWakePush(router *StorageHintRouter, wake *StorageWake, settings *
 	if settings != nil && settings.Hints != nil {
 		hints = settings.Hints
 	}
-	return &StorageWakePush{
-		router:         router,
-		wake:           wake,
-		targetMaxCount: hints.WakeTargetMaxCount,
-		clientTargets:  map[Id]*list.Element{},
-		targets:        list.New(),
+	push := &StorageWakePush{
+		router:             router,
+		wake:               wake,
+		targetMaxCount:     hints.WakeTargetMaxCount,
+		clientTargets:      map[Id]*list.Element{},
+		targets:            list.New(),
+		given:              map[storageGivenKey]*storageGiven{},
+		givenMaxCount:      hints.WakePendingMaxCount,
+		lostStreamInterval: hints.WakeLostStreamInterval,
+	}
+	if wake != nil {
+		router.setLost(push.streamLost)
+	}
+	return push
+}
+
+// Keeps hint, which clientId's open stream took, in case the stream turns out lost. Past givenMaxCount, those older than
+// lostStreamInterval gone, it is not kept.
+func (self *StorageWakePush) keepGiven(clientId Id, sidecarId Id, hint *ClientHint, hasLiveLease func(context.Context, Id, Id) bool) {
+	if self.lostStreamInterval <= 0 {
+		return
+	}
+	now := self.router.clock.Now()
+	key := storageGivenKey{clientId: clientId, topic: hint.Topic}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if _, ok := self.given[key]; !ok && self.givenMaxCount <= len(self.given) {
+		maps.DeleteFunc(self.given, func(_ storageGivenKey, given *storageGiven) bool {
+			return self.lostStreamInterval < now.Sub(given.at)
+		})
+		if self.givenMaxCount <= len(self.given) {
+			return
+		}
+	}
+	self.given[key] = &storageGiven{sidecarId: sidecarId, hint: hint, hasLiveLease: hasLiveLease, at: now}
+}
+
+// Queues a wake for each hint clientId's lost stream took of late. One a newer stream of the client's already carries in
+// its reset is dropped by queueWake, which finds that stream open.
+func (self *StorageWakePush) streamLost(clientId Id) {
+	now := self.router.clock.Now()
+	lost := func() []*storageGiven {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		lost := []*storageGiven{}
+		for key, given := range self.given {
+			if key.clientId != clientId {
+				continue
+			}
+			delete(self.given, key)
+			if now.Sub(given.at) <= self.lostStreamInterval {
+				lost = append(lost, given)
+			}
+		}
+		return lost
+	}()
+	for _, given := range lost {
+		self.queueWake(clientId, given.sidecarId, given.hint, given.hasLiveLease)
 	}
 }
 
@@ -541,7 +615,16 @@ func (self *StorageWakePush) hint(ctx context.Context, clientIds []connect.Id, h
 	if self.wake == nil || hint == nil || !ValidSidecarHintTopic(hint.Topic) {
 		return nil
 	}
-	for _, clientId := range self.router.streamlessClients(clientIds) {
+	streamless := self.router.streamlessClients(clientIds)
+	for clientId, sidecarId := range origins {
+		if slices.Contains(streamless, clientId) {
+			continue
+		}
+		self.keepGiven(clientId, sidecarId, hint, hasLiveLease)
+		// a stream that ended since the look above heard nothing of the hint just kept
+		self.queueWake(clientId, sidecarId, hint, hasLiveLease)
+	}
+	for _, clientId := range streamless {
 		if origins != nil {
 			if sidecarId, ok := origins[clientId]; ok {
 				self.queueWake(clientId, sidecarId, hint, hasLiveLease)

@@ -244,6 +244,25 @@ func (self *testUrDisplacedTty) readLine() (string, error) {
 	return self.choice, nil
 }
 
+// The console's card of a lone match says why the file was found, as each line of a list does, and nothing where nobody
+// said. Any answer but Enter leaves the file closed.
+func TestUrOpenCardSaysWhy(t *testing.T) {
+	const why = "you called it \"the Q3 budget notes\" on Dec 3, in call-notes"
+	for _, c := range []struct{ why, said string }{{why: why, said: "call-notes  \n" + why + "\nRent.\n"}, {said: "call-notes  \nRent.\n"}} {
+		tty := &testUrDisplacedTty{choice: "n"}
+		editor := &urFileEditor{tty: tty, call: func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+			return nil, errors.New("a file nobody opened was asked for")
+		}}
+		card := &sidecar.FileCard{Name: "2026-q3.md", Path: "ur://acme/finance/2026-q3.md", Location: "acme", Writer: "call-notes", Preview: "Rent.", Why: c.why}
+		if err := editor.openCard(t.Context(), nil, card, sidecar.FileOpenArgs{}, true); err != nil {
+			t.Fatal(err)
+		}
+		if shown := tty.output.String(); !strings.Contains(shown, c.said) || tty.prompts != 1 {
+			t.Errorf("the card shows %q, asked %d times", shown, tty.prompts)
+		}
+	}
+}
+
 // Absolute mounted files and relative agent workspaces are eligible in
 // place. A draft, remote host or changed path must never launch there.
 func TestUrOpenInPlace(t *testing.T) {

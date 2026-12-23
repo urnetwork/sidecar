@@ -151,7 +151,7 @@ func (self *Harness) addMentor(ctx context.Context, spec *HarnessAgentSpec, work
 			return &HarnessToolResult{Text: advice, Trust: HarnessToolTrusted}, nil
 		},
 	}
-	set.add(tool.Name(), tool, &HarnessToolSpec{Name: tool.Name(), BuiltIn: true, Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave}})
+	set.add(tool.Name(), tool, &HarnessToolSpec{Name: tool.Name(), BuiltIn: true, OfAgent: true, Profiles: []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave}})
 	if set.tokens(self.settings, skill) > harnessToolBudget(self.settings, worker.Entry) {
 		return ErrHarnessToolBudget
 	}
@@ -161,7 +161,11 @@ func (self *Harness) addMentor(ctx context.Context, spec *HarnessAgentSpec, work
 // Keep a final slot and one worst-case charge available for delivery. A
 // changed provider label must still pass the person's pairing decision.
 func (self *harnessAgent) mentorAdvice(ctx context.Context, question string, delivery bool) (string, error) {
-	return self.mentorAdviceAt(ctx, question, delivery, self.turnPoint())
+	advice, err := self.mentorAdviceAt(ctx, question+self.mentorRankAsk(), delivery, self.turnPoint())
+	if err == nil {
+		self.rankPlan(ctx, advice)
+	}
+	return advice, err
 }
 
 // A background consult reads the branch on which the worker got stuck.

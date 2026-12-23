@@ -125,7 +125,8 @@ type DirectoryRequestView struct {
 	Decisions []*DirectoryDecisionView
 	// This sidecar filed it.
 	Mine bool
-	// This device decides it now: pending, and this sidecar eligible for its target at the state now.
+	// This device decides it now: pending, this sidecar eligible for its target at the state now, and its own decision
+	// not made yet.
 	Decidable bool
 	// Past one of its requester's limits: ignored by this reader, with an over_limit alarm.
 	OverLimit bool
@@ -245,9 +246,11 @@ type DirectoryRequestsBinding struct {
 	Receipts DirectoryReceipts
 	// Opens a reach action's sealed detail (Sidecar.OpenActionDetail), for an approver's check of a worker's services;
 	// unbound, no worker request that seals one is approved.
-	Opener   CanonicalActionDetailOpener
-	Settings *DirectoryRequestSettings
-	Random   io.Reader
+	Opener CanonicalActionDetailOpener
+	// Told as this device files a reach request, which then waits for its approvers (K-80); nil for none.
+	reachFiled func()
+	Settings   *DirectoryRequestSettings
+	Random     io.Reader
 }
 
 // A request this process filed, counted toward its limits until a sync reads its entry back.
@@ -337,6 +340,7 @@ func (self *Sidecar) BindDirectoryRequests(binding *DirectoryRequestsBinding) *D
 			bound.Journal = ledger
 		}
 	}
+	bound.reachFiled = self.noteReachWait
 	if bound.Sealer == nil {
 		bound.Sealer = self
 	}
@@ -816,6 +820,9 @@ func (self *DirectoryAccessRequests) File(ctx context.Context, ask *DirectoryReq
 	testHookBarrier("directory.request.after", hookKey)
 	if err != nil {
 		return nil, err
+	}
+	if reach && binding.reachFiled != nil {
+		binding.reachFiled()
 	}
 	filed := &DirectoryRequestFiled{
 		RequestId:       requestId,
@@ -1330,7 +1337,7 @@ func (self *DirectoryAccessRequests) List(ctx context.Context, filter *Directory
 		}
 		if view.State == DirectoryRequestPending && !self.client.readOnly {
 			if decides, err := auth.Decides(view.Request, view.RequesterSidecarId, sidecarId, auth.Pin()); err == nil {
-				view.Decidable = decides
+				view.Decidable = decides && !self.answered(view.RequestId)
 			}
 		}
 		if filter.Decidable && !view.Decidable {

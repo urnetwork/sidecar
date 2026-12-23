@@ -173,17 +173,22 @@ func (self *Sidecar) keepPendingStatement(pending *sidecarPendingStatement) erro
 	if secrets == nil {
 		return ErrSidecarNoIdentity
 	}
-	id, err := pending.id()
+	return pending.keep(secrets)
+}
+
+// Writes the statement's records to the core's namespace of its network, its act's first.
+func (self *sidecarPendingStatement) keep(secrets SidecarSecrets) error {
+	id, err := self.id()
 	if err != nil {
 		return err
 	}
-	if pending.act != nil {
-		if err := secrets.Put(sidecarPendingActPrefix+id, pending.act.encode()); err != nil {
+	if self.act != nil {
+		if err := secrets.Put(sidecarPendingActPrefix+id, self.act.encode()); err != nil {
 			return err
 		}
 	}
-	record := binary.BigEndian.AppendUint64(make([]byte, 0, 8+len(pending.signed)), uint64(pending.notAfterMs))
-	return secrets.Put(sidecarPendingStatementPrefix+id, append(record, pending.signed...))
+	record := binary.BigEndian.AppendUint64(make([]byte, 0, 8+len(self.signed)), uint64(self.notAfterMs))
+	return secrets.Put(sidecarPendingStatementPrefix+id, append(record, self.signed...))
 }
 
 // Drops a statement from the pending records, then its act record.
@@ -240,10 +245,51 @@ func (self *Sidecar) pendingStatements() ([]*sidecarPendingStatement, error) {
 	return pendings, nil
 }
 
+// Whether a pending statement waits for this device's store join, whose holder alone takes it: a pre-approved key's
+// admission of a device whose store in use is not yet the one the key names (storage_join_bundle.go). Nil on a leg that
+// joins no store.
+var bundleAdmissionAwaitsStore func(self *Sidecar, pending *sidecarPendingStatement) bool
+
+// Whether pending is identity's own admission signed by a Delegation, a bundle's.
+func ownBundleAdmission(pending *sidecarPendingStatement, identity *SidecarIdentity) bool {
+	if identity == nil {
+		return false
+	}
+	signed := &bridge.Signed{}
+	if proto.Unmarshal(pending.signed, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_ADMIT ||
+		len(signed.GetSignerId()) != authKeyDelegationIdByteCount {
+		return false
+	}
+	admit := &protocol.SidecarAdmit{}
+	return proto.Unmarshal(signed.GetBody(), admit) == nil && bytes.Equal(admit.GetSidecarId(), identity.SidecarId.Bytes())
+}
+
+// Whether a post's err refuses the device's own admission for good: the log's or api's verdict on the statement. A 409 is
+// none, whatever its code: it says where or when the log takes statements (a moved tip, a log being restored, a store
+// that holds it), and nobody can sign the admission again.
+func bundleAdmissionRefused(err error) bool {
+	apiErr := &SidecarApiError{}
+	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusBadRequest)
+}
+
+// Posts a bundle's kept admission until its log answers it, for as long as a generation runs (identity_bundle.go). Nil in
+// the iOS extension, which enrolls no device by an auth key.
+var repostBundleAdmission func(self *Sidecar, ctx context.Context)
+
+// Starts the store join of a device a pre-approved key enrolled, as each generation starts: with no island log of its
+// own to install, nothing else does. Nil on a leg that joins no store.
+var resumeBundleStoreJoin func(self *Sidecar)
+
+// The statement is posted by the device's store join, not here.
+var errSidecarPendingAwaitsStore = errors.New("the auth key's admission waits for this device's store")
+
 // Posts one pending statement in its act's order: a stale revocation is re-checked first, and dropped unposted, with a
 // nil entry and no error, when its Worker holds a leaf again; one whose re-check cannot run stays pending. Else as
 // postPendingStatement.
 func (self *Sidecar) postPendingInOrder(ctx context.Context, pending *sidecarPendingStatement) (*bridge.AuthPin, error) {
+	if bundleAdmissionAwaitsStore != nil && bundleAdmissionAwaitsStore(self, pending) && self.statementTime().UnixMilli() < pending.notAfterMs {
+		return nil, errSidecarPendingAwaitsStore
+	}
 	if pending.notAfterMs <= self.statementTime().UnixMilli() {
 		// a revocation the holder's absence held past its not_after, signed again before its re-check (QD-1564)
 		renewed, err := self.renewQueuedRevocation(pending)
@@ -330,8 +376,9 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 	if err != nil {
 		apiErr := &SidecarApiError{}
 		// A local Store handoff does not refuse the statement itself. Keep the exact signed act
-		// pending until a verified route is available, without using the reply as a route.
-		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() &&
+		// pending until a verified route is available, without using the reply as a route. No 409 refuses a bundle's
+		// admission, which nobody can sign again (bundleAdmissionRefused).
+		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() && (bundleAdmissionRefused(err) || !ownBundleAdmission(pending, self.currentIdentity())) &&
 			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
 			if dropErr := self.dropPendingStatement(pending); dropErr != nil {
 				return nil, dropErr
@@ -601,6 +648,7 @@ func (self *SidecarApi) PostConfigDelta(ctx context.Context, signed []byte) (*br
 		bearer:    true,
 	}, &sidecarConfigDeltaWire{Signed: signed}, reply)
 	if err != nil {
+		self.noteHostedLogStopped(err)
 		return nil, err
 	}
 	if reply.N == 0 || len(reply.Chain) != 32 {

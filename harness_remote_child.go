@@ -31,6 +31,7 @@ type HarnessRemoteChild struct {
 	checked      bool
 	answer       string
 	listeners    []func()
+	held         func()
 }
 
 // Closing the link cancels a blocked command. No abort can be sent to
@@ -42,6 +43,13 @@ func (self *HarnessRemoteChild) Cancel() {
 	}
 	self.stateLock.Unlock()
 	self.cancel()
+}
+
+// Cancel, and return once the link is closed, with which its host stops the
+// child. No later start of the same work overlaps with this one's.
+func (self *HarnessRemoteChild) end() {
+	self.Cancel()
+	<-self.done
 }
 
 // Closed once the parent's check and the terminal result are final.
@@ -60,6 +68,25 @@ func (self *HarnessRemoteChild) onDone(settled func()) {
 	}
 	self.stateLock.Unlock()
 	settled()
+}
+
+// Hears each report that the host keeps the child waiting. Only the
+// scheduler listens, for a step it may give another host.
+func (self *HarnessRemoteChild) onHeld(held func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.held = held
+}
+
+// Passes on what the host reported. A child launched by name has no
+// listener and stays where its parent put it.
+func (self *HarnessRemoteChild) reportHeld() {
+	self.stateLock.Lock()
+	held := self.held
+	self.stateLock.Unlock()
+	if held != nil {
+		held()
+	}
 }
 
 // Neither an unfinished work item nor a successful unchecked answer
@@ -163,7 +190,7 @@ func (self *HarnessRemoteChild) readAnswer(ctx context.Context, checked bool) (*
 // are always untrusted, even for an originally untainted child (§7.10).
 func (self *HarnessRemoteChild) accept(ctx context.Context, result *harnessChildCompletion) (string, bool) {
 	parent := self.parent
-	if !result.Ended || result.Run != self.registration.Run || result.Agent != self.registration.Agent ||
+	if !result.Ended || result.Held || result.Run != self.registration.Run || result.Agent != self.registration.Agent ||
 		self.origin.Tainted && !result.Tainted || result.Marks & ^harnessMarkAll != 0 ||
 		result.Marks&self.offer.Marks != self.offer.Marks || result.Text == "" ||
 		len(result.Text) > parent.harness.settings.ResultCapByteCount || !self.current(ctx) {
@@ -213,6 +240,9 @@ func (self *HarnessRemoteChild) follow(ctx context.Context, remote *HarnessRemot
 		if result.Text != "" || result.Checked || result.Tainted || result.Marks != 0 {
 			return "", false
 		}
+		if result.Held {
+			self.reportHeld()
+		}
 		select {
 		case <-ctx.Done():
 			return "", false
@@ -248,7 +278,7 @@ func childTools(parent, asked []string) ([]string, error) {
 func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec *HarnessLaunchSpec) (*harnessChildOffer, error) {
 	if parent == nil || parent.harness != self || parent.run == nil || parent.run.schedule != nil || parent.run.scheduleRestricted || parent.spec == nil ||
 		spec == nil || spec.Intent != nil || spec.Paths != nil || spec.Workspace != "" || spec.Hedge != "" ||
-		spec.attemptDir != "" || spec.attemptTest != "" || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
+		spec.attemptDir != "" || spec.attemptTest != "" || spec.helps || spec.itemDir != "" || spec.itemFiles != nil || parent.statusCardId == (Id{}) || parent.id != parent.run.AgentId() ||
 		!parent.childWindow(self.clock.Now(), spec.Deadline) {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -411,7 +441,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	registered := child.registration
 	event := &HarnessAgentLink{ChildId: registered.Agent, Name: registered.Name, Model: offer.Model, RunId: registered.Run, Where: target.Name}
 	entry := NewHarnessPiLinkEntry(NewHarnessPiEntryId(), offer.Leaf, self.clock.Now(), &HarnessPiLink{To: "child", AgentId: registered.Agent, RunId: registered.Run, Place: target.Name})
-	if err := parent.journalWith(life, entry, nil, false, ""); err != nil {
+	if err := parent.journalChild(life, entry, spec); err != nil {
 		return nil, err
 	}
 	if !stop() || life.Err() != nil {

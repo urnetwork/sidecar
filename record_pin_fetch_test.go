@@ -260,6 +260,41 @@ func TestRecordPinFetchCallbacks(t *testing.T) {
 	}
 }
 
+// A pass over bodies filed apart is shown each one under its entry's id, here as on
+// a device with no pin session, and the reader keeps none (DESIGN-COMPUTE 37.9:
+// a phone rewrites the history its reader never fetched).
+func TestRecordPinFetchVisit(t *testing.T) {
+	host, record, streams := testPinFetch(t, StorageModeNetwork)
+	reader, logId := record.Reader(), streams.world.auth.logId
+	if reader.pinSession == nil || host.records.pinSession != reader.pinSession {
+		t.Fatal("the reader is not the enrolled one")
+	}
+	if err := reader.Sync(t.Context(), logId); err != nil {
+		t.Fatal(err)
+	}
+	wants := map[Id]bool{}
+	for _, entry := range streams.notes {
+		wants[entry.EntryId] = true
+	}
+	shown := map[Id]string{}
+	if err := reader.visitBodies(t.Context(), logId, 1, wants, func(entryId Id, body []byte) error {
+		part := &protocol.SessionBlobBody{}
+		if err := proto.Unmarshal(body, part); err != nil {
+			return err
+		}
+		shown[entryId] = string(part.GetContent())
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"first session part", "second session part"} {
+		if got := shown[streams.notes[i].EntryId]; len(shown) != 2 || got != want {
+			t.Errorf("entry %d of %d is shown %q, want %q", i, len(shown), got, want)
+		}
+	}
+	testPinFetchRows(t, reader, streams, 0, true)
+}
+
 // The encrypted source may invoke binding code on Close, after the
 // plaintext has already spilled. Observe that boundary directly.
 type testPinFetchSourceStore struct {

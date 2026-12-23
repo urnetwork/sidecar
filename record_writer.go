@@ -102,6 +102,9 @@ var (
 	// An open thread's version could not reach the person's own vault stream now (DESIGN-COMPUTE §36.5): nothing was
 	// written, and the thread is not filed.
 	ErrThreadVaultUnavailable = errors.New("open threads require the person's own vault stream")
+	// A redaction entry the owner's vault cannot take now: never spooled, since the next one names it by its entry id,
+	// and the pass that shares the list writes it again (scrub_share.go).
+	ErrRedactionVaultUnavailable = errors.New("redactions require the person's own vault stream")
 	// An entry a write-ahead act waits on did not commit in evs now: the act is refused.
 	ErrRecordNotLanded = errors.New("record entry not landed")
 	// The drain met a record no handler takes, or a draft no log takes yet: it stopped there, leaving that record and
@@ -269,6 +272,9 @@ type SidecarRecord struct {
 	ledgers   any
 	// the retention policies and their expiry (record_retention.go, which no ios_extension leg links)
 	retention any
+	// the pass that shares the person's redactions with their other devices (scrub_share.go, which no ios_extension leg
+	// links), set before the record is published: held as any, as retention is
+	sharing any
 	// one erasure at a time (record_erase.go, which no ios_extension leg links)
 	eraseLock sync.Mutex
 	// the erasures' format-2 index side and the logs a sync found that may hold a late copy (record_erase.go), made
@@ -279,6 +285,9 @@ type SidecarRecord struct {
 	// the reach receipts (record_reach.go, which no ios_extension leg links), made at the first Reach: held as any, so
 	// this file, which the forwarding leg links, names none of their types
 	reach any
+	// what pushes this device's streams' index files (record_index.go, which no ios_extension leg links), bound with
+	// the member replica: held as any, as reach is
+	indexing any
 }
 
 // The verifiable log (RECORD-M6-05): its monitor runs at each of the reader's syncs.
@@ -636,6 +645,8 @@ type recordWriter struct {
 	spoolTaint  func(id SpoolRecordId, record *SpoolRecord) error
 	spoolOther  func(id SpoolRecordId, record *SpoolRecord) error
 	commitHooks []func(logId Id)
+	// called after each push into this writer's own stream of a log, with its entries' headers (record_index.go)
+	pushed      func(logId Id, headers []*StoredRecordHeader)
 	adoptedLogs map[Id]bool
 	// keeps each committed deposit until it is consumed (record_mirror.go), the batch a source it reads during the
 	// call alone (owner decision 815); nil keeps none
@@ -788,6 +799,20 @@ func (self *recordWriter) addCommitHook(hook func(logId Id)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.commitHooks = append(self.commitHooks, hook)
+}
+
+// Sets what hears of each push into this writer's own streams, with no lock held; nil hears none.
+func (self *recordWriter) setPushedHook(pushed func(logId Id, headers []*StoredRecordHeader)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.pushed = pushed
+}
+
+// What hears of each push into this writer's own streams, nil for nobody.
+func (self *recordWriter) pushedHook() func(logId Id, headers []*StoredRecordHeader) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.pushed
 }
 
 // Wakes the push loop without waiting.
@@ -1348,6 +1373,9 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 		// a thread's next version names this one by its entry id, which a spooled draft has not got (thread_store.go)
 		return nil, ErrThreadVaultUnavailable
 	}
+	if RecordKind(draft.Kind).privateRedaction() {
+		return nil, ErrRedactionVaultUnavailable
+	}
 	if draft.bodySource != nil {
 		// the spool holds a body whole, which this one never is: its caller writes it again later (owner decision 815)
 		return nil, fmt.Errorf("%w: a %s of %d bytes", ErrRecordDraftUnspoolable, RecordKind(draft.Kind), draft.bodySource.Size())
@@ -1400,6 +1428,27 @@ func (self *recordWriter) wantVault(draft *recordSpoolDraft, err error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.vaultWanted = true
+}
+
+// Asks for this device's member's vault as a draft that waits for one does, for an approver's app, whose member's other
+// devices may have requests waiting for it and no way to file it themselves (RecordApprovals.AskVault). False where the
+// vault stands, or this device has no member.
+func (self *recordWriter) askVault() bool {
+	auth := self.auth()
+	memberId, ok := auth.Member(self.sidecarId)
+	if !ok {
+		return false
+	}
+	if _, ok := auth.Vault(memberId); ok {
+		return false
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.vaultWanted = true
+	}()
+	self.signal()
+	return true
 }
 
 // Makes the author's vault while a request or a run waits for one: section 11.12's first device with an entry to write.
@@ -1480,6 +1529,8 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrProgramJournalUnavailable)
 		} else if RecordKind(draft.Kind) == RecordKindThread {
 			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrThreadVaultUnavailable)
+		} else if RecordKind(draft.Kind).privateRedaction() {
+			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrRedactionVaultUnavailable)
 		} else {
 			routes, err = self.routesOf(draft)
 		}

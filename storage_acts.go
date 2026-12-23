@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The person's storage acts on this device (§18.5's Storage(); owner decision 816; D-CORE-22, D-SDK-33, D-SDK-34),
 // which `ur storage` reaches through the daemon's storage methods (daemon_storage.go, daemon_storage_pair.go,
@@ -310,8 +310,12 @@ func StorageActRefusal(err error) *StorageRefusalError {
 		code = StorageRefusalClashOpen
 	case errors.Is(err, ErrStorageExportInvalid):
 		code = StorageRefusalExportInvalid
-	case errors.Is(err, ErrStorageExportIncomplete):
+	case errors.Is(err, ErrStorageExportIncomplete), errors.Is(err, ErrStorageExportOwner):
 		code = StorageRefusalNotDriver
+		if errors.Is(err, ErrStorageExportOwner) {
+			// the holder's refusal says no more to a person
+			message = ErrStorageExportOwner.Error()
+		}
 	case errors.Is(err, syscall.ENOSPC):
 		// the system's error names the file
 		code, message = StorageRefusalFolder, storageRefusedDiskFull
@@ -320,7 +324,10 @@ func StorageActRefusal(err error) *StorageRefusalError {
 	case errors.Is(err, ErrStorageFolderName):
 		code = StorageRefusalFolder
 	case errors.Is(err, ErrStorageMigrationUnknown), errors.Is(err, ErrStorageMigrationState),
-		errors.Is(err, ErrStorageClashChoice), errors.Is(err, ErrStorageMigrationIncomplete), errors.Is(err, ErrStorageRefused):
+		errors.Is(err, ErrStorageClashChoice), errors.Is(err, ErrStorageMigrationIncomplete), errors.Is(err, ErrStorageRefused),
+		errors.Is(err, ErrStorageRestoreElsewhere), errors.Is(err, ErrStorageRestoreOther), errors.Is(err, ErrStorageRestoreInUse),
+		errors.Is(err, ErrStorageRestoreAbsent), errors.Is(err, ErrStorageRestoreMoving),
+		errors.Is(err, ErrStorageRestoreHere):
 		code = StorageRefusalRefused
 	default:
 		return nil

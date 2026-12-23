@@ -20,6 +20,9 @@ type EnclaveOrchestratorSettings struct {
 	// Retain the events of a removed enclave for 90 days. Sweep at most 128 enclaves in one pass.
 	RemovedRetention time.Duration
 	SweepMaxCount    int
+	// How often a batch of removed enclaves past their retention is erased: 1 hour, so 128 a pass keep up with 3,072
+	// removed enclaves a day.
+	SweepInterval time.Duration
 	// Poll the private primary for due stop intents, also following a broker restart.
 	BalanceStopInterval time.Duration
 	// How often every room is reviewed that no request will finish: 1 minute, a tenth of the shortest state timeout. A
@@ -29,6 +32,9 @@ type EnclaveOrchestratorSettings struct {
 	// signs its own revocation (§11.11, QD-1808): the minute between two of its reads and the 30 seconds it may take to
 	// sign. Zero destroys it at once.
 	StopGrace time.Duration
+	// How far apart a running room's own reads are kept as the time it was last heard from (§11.11): half the minute
+	// between two of them, so each of a room's regular reads counts and a burst writes one row. Zero keeps every read.
+	SeenInterval time.Duration
 }
 
 // Defaults for the broker, with the device settings' state and quota bounds.
@@ -41,8 +47,10 @@ func DefaultEnclaveOrchestratorSettings() *EnclaveOrchestratorSettings {
 		ProviderTimeout:     30 * time.Second,
 		RemovedRetention:    90 * 24 * time.Hour,
 		SweepMaxCount:       128,
+		SweepInterval:       time.Hour,
 		BalanceStopInterval: time.Second,
 		ReviewInterval:      time.Minute,
 		StopGrace:           guest.LivenessInterval + guest.StopTimeout,
+		SeenInterval:        guest.LivenessInterval / 2,
 	}
 }

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -89,8 +89,11 @@ func writeStorageJoinAnchor(store SidecarStore, record *storageJoinAnchorRecord)
 // Reads the saved join pin for this device and the selected network store's Genesis, if present.
 func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, error) {
 	identity := self.currentIdentity()
-	if ref.Mode != StorageModeNetwork || ref.HolderId == nil || identity == nil || *ref.HolderId == identity.SidecarId ||
-		len(ref.GenesisSha256) != sha256.Size {
+	if storageRefHosted(ref) || ref.HolderId == nil || identity == nil || len(ref.GenesisSha256) != sha256.Size {
+		return nil, nil
+	}
+	own := *ref.HolderId == identity.SidecarId
+	if !own && ref.Mode != StorageModeNetwork {
 		return nil, nil
 	}
 	store, _, err := self.storageStateStore()
@@ -119,6 +122,13 @@ func (self *Sidecar) joinedStorageAnchor(ref StorageStoreRef) (*SidecarAnchor, e
 		!bytes.Equal(record.IdentitySha256, identitySha256[:]) ||
 		!bytes.Equal(record.GenesisSha256, ref.GenesisSha256) || record.HeadVersion == 0 || len(record.HeadChain) != sha256.Size {
 		return nil, fmt.Errorf("%w: the store's join anchor does not match this device and Genesis", ErrSidecarStoreFailed)
+	}
+	if own && record.HolderId != identity.SidecarId && ref.Mode != StorageModeNetwork {
+		// a store this device joined at another holder and holds as its island by now: where it founded that log its
+		// enrollment's anchor is the one it follows
+		if enrollment, err := self.Anchor(); err != nil || bytes.Equal(enrollment.GenesisSha256, ref.GenesisSha256) {
+			return nil, err
+		}
 	}
 	return &SidecarAnchor{
 		GenesisSha256: record.GenesisSha256, Source: SidecarAnchorStoreJoin,
@@ -303,6 +313,10 @@ func newStorageJoinFloorKeeper(follower *SidecarConfigFollower, initial *Sidecar
 func (self *Sidecar) restoreSelectedStorageJoin() {
 	ref, err := self.refreshCurrentStore()
 	if err != nil {
+		return
+	}
+	if identity := self.currentIdentity(); identity == nil || ref.HolderId != nil && *ref.HolderId == identity.SidecarId {
+		// a store of its own, an export's among them, is no join
 		return
 	}
 	candidate := func() *StorageJoinCandidate {

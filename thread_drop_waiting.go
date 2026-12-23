@@ -4,6 +4,9 @@
 // what it waits for, and the device that holds the folder archives the work and then removes it when it is next online.
 // The person's sheet there could list only what the record names. So the holder goes ahead only where its own copy
 // still stands as they saw it and every file it would remove is in the archive. Otherwise it asks again (QD-2064).
+//
+// An enclave archives nothing itself (thread_container_work.go). A drop of its work that found it out of reach waits on
+// the device it was made on, which alone carries it out, once the enclave answers.
 
 package sidecar
 
@@ -48,7 +51,8 @@ func (self *threadWorkHost) carryDrops(ctx context.Context) error {
 		if err != nil {
 			return errors.Join(pending, err)
 		}
-		if *thread.Source.SidecarId != place.Holder {
+		if *thread.Source.SidecarId != place.Holder &&
+			(threadDropAsked(versions, version).WriterSidecarId != place.Holder || drops.containerOf(ctx, place, *thread.Source.SidecarId) == nil) {
 			continue
 		}
 		if syncErr != nil {
@@ -60,9 +64,8 @@ func (self *threadWorkHost) carryDrops(ctx context.Context) error {
 	return pending
 }
 
-// Carries out one drop, or asks the person again.
-func (self *threadWorkHost) carryDrop(ctx context.Context, store *ThreadStore, versions map[Id]*ThreadVersion, version *ThreadVersion) error {
-	// the version the person's own device wrote; a scan here since may have refreshed the thread
+// The version of a waiting drop that the person's own device wrote. A scan since may have refreshed the thread.
+func threadDropAsked(versions map[Id]*ThreadVersion, version *ThreadVersion) *ThreadVersion {
 	asked := version
 	for asked.Replaces != nil {
 		prior := versions[*asked.Replaces]
@@ -71,6 +74,12 @@ func (self *threadWorkHost) carryDrop(ctx context.Context, store *ThreadStore, v
 		}
 		asked = prior
 	}
+	return asked
+}
+
+// Carries out one drop, or asks the person again.
+func (self *threadWorkHost) carryDrop(ctx context.Context, store *ThreadStore, versions map[Id]*ThreadVersion, version *ThreadVersion) error {
+	asked := threadDropAsked(versions, version)
 	if version.Forked || version.Pending || !self.drops.asker(asked.WriterSidecarId) {
 		return ErrThreadReviewChanged
 	}
@@ -80,10 +89,14 @@ func (self *threadWorkHost) carryDrop(ctx context.Context, store *ThreadStore, v
 	choice := &ThreadChoice{Id: threadReviewId(version.Thread.Id), Verb: ThreadDrop}
 	decision := &threadDecision{store: store, version: version, work: &threadWorkDecision{}}
 	err := self.previewDrop(ctx, decision, choice)
+	if err == nil && decision.work.drop == nil {
+		// still out of reach
+		return errThreadContainerUnreachable
+	}
 	if err == nil {
 		for _, file := range decision.preview.Loss.Files {
 			if file.State == threadDropIgnoredState {
-				device := self.drops.deviceName(*version.Thread.Source.SidecarId)
+				device := self.drops.holderName(ctx, *version.Thread.Source.SidecarId)
 				return askDropAgain(ctx, store, version, threadTextCut(threadDropIgnored+device, store.Settings().NextMaxCharCount))
 			}
 		}
@@ -110,7 +123,7 @@ func (self *threadDrops) notice(versions []*ThreadVersion) {
 		if err != nil {
 			return
 		}
-		if *thread.Source.SidecarId != place.Holder {
+		if *thread.Source.SidecarId != place.Holder && version.WriterSidecarId != place.Holder {
 			continue
 		}
 		fresh := func() bool {
@@ -144,6 +157,15 @@ func (self *threadWorkHost) refreshDrop(ctx context.Context, decision *threadDec
 	if version.Forked || thread.What == ThreadWhatWorkspace {
 		return false
 	}
+	if held := self.containerOf(ctx, version); held != nil {
+		// its path is one of the enclave's container, which reads it itself
+		again := self.lookAgain(ctx, store, held, version)
+		if again == nil {
+			return false
+		}
+		decision.renew(again)
+		return true
+	}
 	settings := store.Settings()
 	scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: thread.Where.Repository, Settings: settings, Reader: self.reader})
 	if err != nil || scan.Unverified != nil {
@@ -161,11 +183,35 @@ func (self *threadWorkHost) refreshDrop(ctx context.Context, decision *threadDec
 		if err != nil || changed.EntryId == version.EntryId {
 			return false
 		}
-		decision.version = changed
-		decision.preview.Revision = threadReviewId(changed.EntryId)
+		decision.renew(changed)
 		return true
 	}
 	return false
+}
+
+// Goes on with version, as the sheet of a decision that found it first would: the person confirms the same words.
+func (self *threadDecision) renew(version *ThreadVersion) {
+	self.version = version
+	self.preview.Title, self.preview.Revision = version.Thread.Title, threadReviewId(version.EntryId)
+	self.preview.Untrusted = self.preview.Untrusted || version.Flagged
+}
+
+// Has the enclave read version's repository again, where the work there is no longer what the thread says and no run is
+// there whose end would say so, and answers how the thread stands since. nil where it names nothing there any more, or the
+// enclave could not look: the review then shows what does.
+func (self *threadWorkHost) lookAgain(ctx context.Context, store *ThreadStore, held *threadContainerFiles, version *ThreadVersion) *ThreadVersion {
+	if version.Forked || held.look(ctx, version.Thread) != nil {
+		return nil
+	}
+	newest, syncErr, err := store.newest(ctx)
+	if err != nil || syncErr != nil {
+		return nil
+	}
+	again := newest[version.Thread.Id]
+	if again == nil || again.Forked || !again.Thread.State.Counted() || again.EntryId == version.EntryId {
+		return nil
+	}
+	return again
 }
 
 // Leaves the thread open with why its drop did not happen. The person's own later act wins.

@@ -13,6 +13,10 @@
 //	ssh             a subject target naming the destination, the enclave's incarnation, as dial's do; its users and
 //	                check period are the device's (AclLocalSsh), which the enclave's SSH server holds a login to
 //
+// An agents' enclave's incarnation runs models and searches under its sponsor's rules (§11.4): for infer and query it
+// is read as one of its sponsor's untagged devices, and for every other action it stays the unadmitted dual row it is,
+// so it creates, administers, buys and reaches nothing by them.
+//
 // A subject hard denied, revoked, parked, suspended or past its admission, takes nothing, as every check's. listener:
 // targets are indexed here and evaluated at the host's hook (LSTN's C§26.7).
 //
@@ -112,7 +116,10 @@ func (self *AclState) ComputeAllows(subject AclSubject, target AclComputeTarget,
 		return aclDeny(AclReasonNoGrant)
 	}
 	nowMs := now.UnixMilli()
-	source := self.resolve(&subject, nowMs)
+	source, sponsored := self.agentsEnclaveSource(&subject, action, nowMs)
+	if !sponsored {
+		source = self.resolve(&subject, nowMs)
+	}
 	if source.deny != 0 {
 		return aclDeny(source.deny)
 	}
@@ -138,6 +145,32 @@ func (self *AclState) ComputeAllows(subject AclSubject, target AclComputeTarget,
 	return aclDeny(AclReasonNoGrant)
 }
 
+// An agents' enclave's incarnation in standing as a rule's source for infer and query: the atoms and roles its
+// sponsor's untagged device would hold, and none of the enclave's own tags, which stand for no person. False for every
+// other subject and action.
+func (self *AclState) agentsEnclaveSource(subject *AclSubject, action protocol.AclAction, nowMs int64) (aclResolved, bool) {
+	if action != protocol.AclAction_ACL_ACTION_INFER && action != protocol.AclAction_ACL_ACTION_QUERY {
+		return aclResolved{}, false
+	}
+	if subject.Kind != AclSubjectSidecar || subject.Deny != 0 {
+		return aclResolved{}, false
+	}
+	sponsorId, ok := self.AgentsEnclaveSponsor(subject.Id, nowMs)
+	if !ok {
+		return aclResolved{}, false
+	}
+	return aclResolved{
+		subject: subject,
+		autogroups: aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_SIDECAR) |
+			aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_NETWORK) |
+			aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER) |
+			aclRoleAutogroups(self.view.Member(sponsorId).GetRole()),
+		memberAtoms: self.memberAtoms[sponsorId],
+		owner:       sponsorId,
+		hasOwner:    true,
+	}, true
+}
+
 // Whether subject holds atomId at now: an autogroup it is in, a tag or group atom whose row names it or its member, or
 // its own derived atom; false for a subject hard denied. What a compute block's budget row binds (ComputePolicyBudgetsBinding).
 func (self *AclState) SubjectHoldsAtom(subject AclSubject, atomId Id, now time.Time) bool {
@@ -145,6 +178,34 @@ func (self *AclState) SubjectHoldsAtom(subject AclSubject, atomId Id, now time.T
 	if resolved.deny != 0 {
 		return false
 	}
+	return self.resolvedHoldsAtomId(&resolved, atomId)
+}
+
+// Whether an agents' enclave's incarnation in standing holds atomId at now as its sponsor's untagged device would
+// (agentsEnclaveSource); false for every other subject.
+func (self *AclState) agentsEnclaveSponsorHoldsAtom(subject AclSubject, atomId Id, now time.Time) bool {
+	resolved, sponsored := self.agentsEnclaveSource(&subject, protocol.AclAction_ACL_ACTION_INFER, now.UnixMilli())
+	return sponsored && self.resolvedHoldsAtomId(&resolved, atomId)
+}
+
+// Whether an agents' enclave's incarnation in standing holds atomId at now by its own tags: autogroup:tagged,
+// tag:enclave or its tag:enclave-<id>. It gives the enclave nothing, since only a budget reads it, and a budget written
+// for tagged sidecars is the enclaves' too (§16.4). False for every other subject.
+func (self *AclState) agentsEnclaveTagsHoldAtom(subject AclSubject, atomId Id, now time.Time) bool {
+	if subject.Kind != AclSubjectSidecar || subject.Deny != 0 {
+		return false
+	}
+	if _, sponsored := self.AgentsEnclaveSponsor(subject.Id, now.UnixMilli()); !sponsored {
+		return false
+	}
+	if autogroup, isAutogroup := aclAtomAutogroup(atomId); isAutogroup {
+		return autogroup == protocol.AclAutogroup_ACL_AUTOGROUP_TAGGED
+	}
+	return slices.Contains(self.sidecarState(subject.Id).facts.TagIds, atomId)
+}
+
+// Whether a resolved subject that nothing denies holds atomId.
+func (self *AclState) resolvedHoldsAtomId(resolved *aclResolved, atomId Id) bool {
 	if autogroup, isAutogroup := aclAtomAutogroup(atomId); isAutogroup {
 		bit := aclAutogroupBit(autogroup)
 		if resolved.sidecar != nil {
@@ -160,7 +221,7 @@ func (self *AclState) SubjectHoldsAtom(subject AclSubject, atomId Id, now time.T
 		_, found := slices.BinarySearch(resolved.sidecar.atoms, index)
 		return found
 	}
-	return self.holdsAtom(&resolved, index)
+	return self.holdsAtom(resolved, index)
 }
 
 // Whether rule's targets take action on target.
