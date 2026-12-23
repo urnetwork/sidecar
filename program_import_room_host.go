@@ -139,7 +139,7 @@ func (self *Sidecar) HostProgramImportRoom(ctx context.Context, args ProgramImpo
 		return err == nil && installed.self.Id == identity.SidecarId && dispatcher == self.runningSubprotocol() &&
 			self.webFetchEnclave() && modelEnclavePair(state, deviceId, identity.SidecarId, self.clock.Now())
 	}
-	args.Exits = NewProgramImportExits(self)
+	args.Exits, args.Clock = NewProgramImportExits(self), self.clock
 	args.Holds = func() map[Id]uint64 {
 		ledger, err := self.BudgetLedger()
 		if err != nil {

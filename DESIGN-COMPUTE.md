@@ -19151,6 +19151,30 @@ failed       a phase failed, or a start did: the import's page says which and wh
 
 **The snapshot.** After setup's third phase, the container's changed files, its overlay's upper layer, packed with tar and zstd and sealed in the person's vault under the import, `imports/<id>/snapshot.tar.zst`, its SHA-256 in the program record (Q-IMP-12). Each start restores it before the harness runs, checking its digest, so a wake runs exactly what the person's Get set up (IC-38). A snapshot whose digest doesn't match isn't restored: the start fails, and the import's page says why, with Retry, and Set up again, which runs setup's four phases at the same commit. It may be 2 GiB packed at most; a larger one isn't kept, and setup runs again at each start instead, its time on the wake (K-122). An update replaces it (43.16).
 
+**How the enclave hosts it** (the build's readings of 2026-12-22, each the narrowest the text above allows):
+
+- An import's enclave has the settings name `pack-<enclave id>` and the role `agents`, so the broker never learns what the person got; the person's own lists, approvals and typed names, and a run's `enclave_start`, use the import's name.
+- A device offers imports only where its launch source says which image its rooms run: the signed policy's room image pin, whose optional `skills` names the featured tools the image holds. With no pin no import is offered, and Get stays closed with its reason.
+- The daemon holds the enclave to an import's scope from its boot, refusing every write, until its settings say it is an ordinary one. Setup runs in a container of its own (43.9), which has ended before the agents' container starts.
+- The device that got the import and the enclave talk over one data-class stream a call. Only the sponsor's own untagged person device may open one, checked again as it is used, and a failure crosses as a code, never as text of the container.
+- What a turn may write, whether its month allows it and where a pushed branch goes are asked of the device over a second stream, which that device keeps open. With none open no turn starts and every write is refused; the newest replaces the one before.
+- The harness runs as the container's user `agent`, uid 1000. The pack stays root's, as do the managed settings, so a turn cannot change what the seal covers. The seal covers every file that decides what the harness loads or runs, not its transcripts or its counters.
+- A pack's setup that leaves a harness configuration of its own that sidecar cannot read whole, such as Codex's `config.toml`, is refused with that reason, never merged by guess. A plugin is installed from a copy without its items that are off.
+- An enclave whose release has no driver of the import's harness refuses the setup and the restore, with that reason, before anything of the pack runs.
+- The snapshot is packed while the container runs, without what is under `run`, `tmp`, `var/tmp`, `var/log`. The device that got the import writes it, and the approved archive of the pack, to the vault. A start checks the archive's SHA-256 before it unpacks it, and the seal over the restored files before the agent starts.
+- In the first version a snapshot over 2 GiB packed is refused, "The installed import is too large to keep.", where the text above would run setup again at each start: that would run a pack's setup with no one there to read its log.
+- Removing an import, and a Get that failed, delete the enclave's snapshot and pack, erase their keys and then read again that neither is there. A failed Get stops its machine first.
+- `hosts` as an import's own egress is refused on the review until an enclave can narrow its default to named hosts for an import; `none` and the network's default work.
+- Model calls of the room are charged under the import's billing agent, as its machine's time is.
+
+**Idle, and what the device does.** The enclave alone knows whether it is idle, and says so to the device that got the import, which stops it: the broker is never told. Idle time runs from the first look that finds neither a turn nor the person attached, so it is never counted early; the device looks once a minute, and looks again after the stop is claimed, when no turn can start any more. The stop is the person's own standing choice, which their Get approved, and is recorded as theirs. While that device is off, no turn can start in the enclave and nothing stops it but its month, the person's Stop on the Enclaves page or the broker's limits. The same look gives a room whose link ended a new one, puts an import back into an enclave that something else started, the keeper, the Enclaves page or a run its person said yes to, and stops one whose harness ended by itself, "The import's harness ended by itself.", with Retry. A start that is under way, or an enclave with nothing restored in it yet, reads `waking`.
+
+**A run's start.** `enclave_start` takes an import's name and files the kind 19 any start a tool asks for does (§16.3); once the enclave runs, the device above restores the import. A run's message to a stopped import starts nothing: it waits in its thread until the import is awake.
+
+**At the plan's limit.** A Start that 11.13's running enclaves refuse answers with the limit's own words and the Stop of the import that has been idle the longest, with that import's current review, for the person to take or leave. Nothing is stopped for them. The day's eleventh start is refused with the time it can start again.
+
+**Set up again** is offered beside Retry where the snapshot or its files are what failed, never where only the machine did. It is an update to the same commit (43.16): its own kind 19 names the same commit as the one it replaces, every value stays as approved, it runs in a new enclave at the price shown now, and the old enclave and its snapshot are deleted once the new one is ready. The month and what it spent go on. The same commit with any other change in it is refused.
+
 ### 43.8 What an import reaches in the first version
 
 The owner deferred a restricted role for the first version (CO-99, item 1; D-IMP-4). So an import's enclave is one of the person's devices, and its harness reaches through sidecar's tools what an agents' enclave's container reaches. The review, Get's card and `import:enclave`'s text say so in plain words (D-IMP-5):
@@ -19212,6 +19236,12 @@ Get's approval starts setup in the new enclave. Each phase is a step on the impo
 ```
 
 A change to any sealed file after Get, by the pack or anything else, stops the harness: "changed since import", with Update or Remove, as §38.6 reports a changed install.
+
+**The log and a failed setup's page** (the build's readings of 2026-12-22). The log has the product's own lines, one or more for each phase: what it fetched and checked, that the pack's setup ran and how it ended, each host it reached with its bytes, each host it tried that the review does not name, what `ur install` placed, the seal, the snapshot's SHA-256. What a program of the pack printed is never in it, since a pack writes what it likes. It is kept, sealed, on the device that made the Get, the newest 64 for 30 days, and `ur import show` prints it. The page shows the setup from the approval on. A setup that fails has a page of its own with the phase, the reason in the product's words, the log, its hosts and Retry; it has no enclave, no month and nothing to talk to. Retry is a Get of the same review at the price shown then, with an approval of its own. A Get the person declined, or that failed before its approval was spent, leaves no page. An update that fails leaves the installed import as it runs, with its own log.
+
+**The network in setup.** The setup container has the loopback alone. The daemon's resolver answers a name under the review's setup hosts with a loopback address of its own, and carries TCP 443 to it on to a checked public address of that name; every other name gets no address and a line in the log. No other route exists, so a pack that dials an address reaches nothing.
+
+**Codex** is configured with `ur install codex --gateway --default`, in the import's container alone: its app server takes no profile, so without it the gateway would never apply.
 
 **Why the pack's setup runs before `ur install`.** A pack's setup, when it's on, writes its own hooks and settings; `ur install` then writes sidecar's beside them and seals all of them, so the hash the person's Get approved covers the pack as it will run (IC-38).
 
