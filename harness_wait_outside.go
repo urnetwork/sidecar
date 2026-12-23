@@ -185,6 +185,12 @@ func noteStoreWait(log Logger, clock Clock) {
 	noteHeldWaitTo(log, clock, &HarnessWait{Row: "K-27", Cause: HarnessWaitStore, Holds: HarnessWaitHoldsCall, On: "the store"})
 }
 
+// What a redaction waits on while names, devices or enclaves that hold a copy, are away (§37.9, K-101): only its "done"
+// waits, and the places already rewritten read redacted.
+func redactionWaitOn(names string) string {
+	return heldWaitOn(&HarnessWait{Row: "K-101", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: names}, time.Time{})
+}
+
 // Over answers whether the wait has reached its deadline at now. One with none never does.
 func (self *HarnessWaitRecord) Over(now time.Time) bool {
 	return !self.Deadline.IsZero() && !now.Before(self.Deadline)

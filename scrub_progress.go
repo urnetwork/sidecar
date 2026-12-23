@@ -60,7 +60,7 @@ func (self *RedactionProgress) Text() string {
 		for _, holder := range self.WaitingFor {
 			names = append(names, holder.label())
 		}
-		return "Redacting: waits for " + strings.Join(names, ", ")
+		return "Redacting: waits for " + redactionWaitOn(strings.Join(names, ", "))
 	case self.LeftCount != 0:
 		return fmt.Sprintf("Redacting: %s cannot be rewritten", noun(self.LeftCount, "place"))
 	}
