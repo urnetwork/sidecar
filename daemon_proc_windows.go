@@ -14,6 +14,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// A process keeps the pid of a parent that exited, so Explorer, whose starter always has, has no parent that reads.
+const processKeepsExitedParent = true
+
 // The process of pid, from a snapshot and its handle's times.
 func systemProcess(pid int) (*ProcessInfo, error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)

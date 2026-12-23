@@ -42,6 +42,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
@@ -400,8 +401,17 @@ type EvsDropsArgs struct {
 	KnownPaths []string
 }
 
-// The repo's drops: see the file header.
-func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop, error) {
+// evs's answer on a repo's drops.
+type evsDropTable struct {
+	// Those of the last 30 days oldest first, and, by its id and state alone, each one cancelled or refused for the
+	// repo's life.
+	statuses []*protocol.EvsDropStatus
+	// evs's clock as it answered, by the answer's Date; zero where it gave none.
+	at time.Time
+}
+
+// Asks evs for the repo's drops, with its clock as it answers. A body that does not parse is ErrEvsReplyInvalid.
+func (self *EvsRepo) dropTable(ctx context.Context) (*evsDropTable, error) {
 	call := &evsCall{
 		route:  "GET /evs/v1/repos/{repo_id}/drops",
 		method: http.MethodGet,
@@ -410,8 +420,30 @@ func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop,
 		role:   evsScopeRead,
 		retry:  true,
 	}
+	response, err := self.client.http.send(ctx, call)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	body, err := readEvsResponseBody(response.Body, call.route, self.client.http.settings.ReplyMaxByteCount)
+	if err != nil {
+		return nil, err
+	}
 	reply := &protocol.EvsDropsReply{}
-	if err := self.client.http.callMessage(ctx, call, reply); err != nil {
+	if err := proto.Unmarshal(body, reply); err != nil {
+		return nil, fmt.Errorf("%w: %s: a body that does not parse", ErrEvsReplyInvalid, call.route)
+	}
+	table := &evsDropTable{statuses: reply.GetDrops()}
+	if at, err := http.ParseTime(response.Header.Get("Date")); err == nil {
+		table.at = at
+	}
+	return table, nil
+}
+
+// The repo's drops: see the file header.
+func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop, error) {
+	table, err := self.dropTable(ctx)
+	if err != nil {
 		return nil, err
 	}
 	refName := args.RefName
@@ -432,7 +464,7 @@ func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop,
 		}
 		return head, headErr
 	}
-	for _, status := range reply.GetDrops() {
+	for _, status := range table.statuses {
 		drop := &EvsDrop{Status: status}
 		drops = append(drops, drop)
 		if bytes.Equal(status.GetRefId(), refId.Bytes()) && 0 < len(args.KnownPaths) {

@@ -522,7 +522,7 @@ mark{background:rgba(237,143,255,.28);color:var(--ink);border-radius:3px;padding
       <div class="cat"><span class="ic" style="width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:var(--card-2)"><svg class="i"><use href="#i-case"/></svg></span><div class="m"><div class="t">Travel<span class="cnt">1</span></div><div class="a">trips@cedar-3317.ravenwood.ur.network</div><div class="u">skylineair.com, staylodge.com</div><div class="f"><span class="chip"><svg class="i"><use href="#i-globe"/></svg>2 sites</span><span class="chip"><svg class="i"><use href="#i-clock"/></svg>1 code</span></div></div></div>
       <div class="cat"><span class="ic" style="width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:var(--card-2)"><svg class="i"><use href="#i-game"/></svg></span><div class="m"><div class="t">Gaming</div><div class="a">play@ember-2508.ravenwood.ur.network</div><div class="u">pixelforge.gg</div><div class="f"><span class="chip"><svg class="i"><use href="#i-globe"/></svg>1 site</span><span class="chip"><svg class="i"><use href="#i-clock"/></svg>Code</span><span class="chip"><svg class="i"><use href="#i-note"/></svg>Notes</span></div></div></div>
     </div>
-    <div class="pm"><span class="ic g" style="width:34px;height:34px;border-radius:10px;display:grid;place-items:center"><svg class="i"><use href="#i-check"/></svg></span><div class="m"><div class="t">Burner fills passwords on this phone</div><div class="d">Chosen in Settings › AutoFill &amp; Passwords</div></div></div>
+    <div class="pm"><span class="ic g" style="width:34px;height:34px;border-radius:10px;display:grid;place-items:center"><svg class="i"><use href="#i-check"/></svg></span><div class="m"><div class="t">Burner fills passwords on this phone</div><div class="d">Chosen in this phone's settings. Android only</div></div></div>
   </div>
   <nav class="tabs" data-on="burner"></nav><i class="home"></i>
 </div></div>
@@ -549,7 +549,7 @@ mark{background:rgba(237,143,255,.28);color:var(--ink);border-radius:3px;padding
     </div>
     <div class="lbl">Categories</div>
     <div class="card"><div class="empty"><div class="eic"><svg class="i"><use href="#i-key"/></svg></div>A separate address for each use, each with its own password, one-time code and notes. Burn one and nothing else changes.<div class="btn s">New category</div></div></div>
-    <div class="pm"><span class="ic b" style="width:34px;height:34px;border-radius:10px;display:grid;place-items:center"><svg class="i"><use href="#i-key"/></svg></span><div class="m"><div class="t">Use Burner to fill passwords</div><div class="d">Turn it on in Settings › AutoFill &amp; Passwords</div></div><span class="cv" style="color:var(--faint)"><svg class="i" style="width:18px;height:18px"><use href="#i-chev"/></svg></span></div>
+    <div class="pm"><span class="ic b" style="width:34px;height:34px;border-radius:10px;display:grid;place-items:center"><svg class="i"><use href="#i-key"/></svg></span><div class="m"><div class="t">Use Burner to fill passwords</div><div class="d">Turn it on in this phone's settings. Android only</div></div><span class="cv" style="color:var(--faint)"><svg class="i" style="width:18px;height:18px"><use href="#i-chev"/></svg></span></div>
   </div>
   <nav class="tabs" data-on="burner"></nav><i class="home"></i>
 </div></div>
@@ -791,7 +791,7 @@ mark{background:rgba(237,143,255,.28);color:var(--ink);border-radius:3px;padding
   </div>
   <i class="home" style="background:#1c1c1c"></i>
 </div></div>
-<figcaption><b><span class="id">B8</span>Burner as the password manager</b>With Burner chosen as the phone's password provider, a sign-up form opens this sheet: a new category, with a fresh address, or an existing one, whose address the site then shares. Either way the site gets a login of its own, a passkey where the site offers one, else a strong password.<span class="src">UI-1, UI-11 · DESIGN §15.9 (autofill is app work), §18.15 · iOS AutoFill credential provider; Android autofill service; passkeys at launch (Q-UI-10, revised)</span></figcaption>
+<figcaption><b><span class="id">B8</span>Burner as the password manager</b>With Burner chosen as the phone's password provider, a sign-up form on Android opens this sheet: a new category, with a fresh address, or an existing one, whose address the site then shares. Either way the site gets a login of its own, a passkey where the site offers one, else a strong password.<span class="src">UI-1, UI-11 · DESIGN §15.9 (autofill is app work), §18.15 · Android autofill service; passkeys at launch. On iPhone, iPad and Mac a password or code is copied from Burner after the unlock (Q-UI-10, amended 2026-12-23)</span></figcaption>
 </figure>
 
 <!-- B9 add inbox -->
@@ -1355,7 +1355,7 @@ FAIL  3 of 20 runs</pre><div class="more">Show 14 more lines</div></div>
       <div class="h"><svg class="i"><use href="#i-warn"/></svg>Approval needed</div>
       <div class="w">limiter-fix wants to push a branch</div>
       <code>git push origin fix/limiter-burst</code>
-      <div class="r2"><div class="btn">Approve</div><div class="btn s">Deny</div></div>
+      <div class="r2"><div class="btn s">Deny</div><div class="btn s">Approve</div></div>
       <div class="f">Also waiting on sam-laptop. The run pauses until one of you answers.</div>
     </div>
     <div class="meta"><span class="tee ap"><svg class="i"><use href="#i-chip"/></svg>Chutes · AP: provider trusted</span><span>this run $0.04</span></div>
@@ -1430,18 +1430,18 @@ FAIL  3 of 20 runs</pre><div class="more">Show 14 more lines</div></div>
     <div class="setrow"><div class="card"><div class="row" style="min-height:48px;padding:8px 12px"><div class="m"><div class="t" style="font-size:14.5px">TEE only</div></div><span class="sw"></span></div></div><div class="card"><div class="row" style="min-height:48px;padding:8px 12px"><div class="m"><div class="t" style="font-size:14.5px">Effort</div></div><span class="v" style="color:var(--ink)">high</span><svg class="i" style="width:15px;height:15px;color:var(--muted)"><use href="#i-chevd"/></svg></div></div></div>
     <div class="lbl">Local · on this phone · free</div>
     <div class="card">
-      <div class="mdl"><div class="n">local-gemma-4-e2b-off<span class="r" style="color:var(--green)"><svg class="i"><use href="#i-check"/></svg>installed</span></div><div class="d">1.3 GB · about 18 tokens a second here · nothing leaves this phone</div></div>
-      <div class="mdl"><div class="n">local-gemma-4-e4b-off<span class="r link"><svg class="i"><use href="#i-down"/></svg>3.1 GB</span></div><div class="d">About 9 tokens a second here</div></div>
-      <div class="mdl off"><div class="n">local-gemma-4-12b-off</div><div class="d">Needs 12 GB of memory; this phone has 8</div></div>
+      <div class="mdl"><div class="n">Gemma 4 E2B<span class="r" style="color:var(--green)"><svg class="i"><use href="#i-check"/></svg>installed</span></div><div class="d mono">local-gemma-4-e2b-off</div><div class="d">1.3 GB · about 18 tokens a second here · nothing leaves this phone</div></div>
+      <div class="mdl"><div class="n">Gemma 4 E4B<span class="r link"><svg class="i"><use href="#i-down"/></svg>3.1 GB</span></div><div class="d mono">local-gemma-4-e4b-off</div><div class="d">About 9 tokens a second here</div></div>
+      <div class="mdl off"><div class="n">Gemma 4 12B</div><div class="d mono">local-gemma-4-12b-off</div><div class="d">Needs 12 GB of memory; this phone has 8</div></div>
     </div>
     <div class="lbl">TEE · on the provider's hardware</div>
     <div class="card">
-      <div class="mdl sel"><div class="n">chutes-qwen3.8-27b-tee-high<span class="r pinkt"><svg class="i"><use href="#i-check"/></svg></span></div><div class="d">$0.15 in · $0.60 out per million tokens</div><div class="cl"><span class="chip g">AP</span><span class="chip">Intel TDX · H200</span></div><div class="dl1">Chutes' TEE hardware proves the machine, not the code that reads your words, and Chutes is trusted not to attack it. <a>Read more</a></div></div>
-      <div class="mdl"><div class="n">chutes-deepseek-v3.3-tee-high</div><div class="d">$0.30 in · $1.20 out per million tokens</div><div class="cl"><span class="chip g">AP</span><span class="chip">Intel TDX · B200</span></div></div>
+      <div class="mdl sel"><div class="n">Qwen3.8 27B<span class="r pinkt"><svg class="i"><use href="#i-check"/></svg></span></div><div class="d mono">chutes-qwen3.8-27b-tee-high</div><div class="d">$0.15 in · $0.60 out per million tokens</div><div class="cl"><span class="chip g">AP</span><span class="chip">Intel TDX · H200</span></div><div class="dl1">Chutes' TEE hardware proves the machine, not the code that reads your words, and Chutes is trusted not to attack it. <a>Read more</a></div></div>
+      <div class="mdl"><div class="n">DeepSeek V3.3</div><div class="d mono">chutes-deepseek-v3.3-tee-high</div><div class="d">$0.30 in · $1.20 out per million tokens</div><div class="cl"><span class="chip g">AP</span><span class="chip">Intel TDX · B200</span></div></div>
     </div>
     <div class="lbl">Direct · not in a TEE</div>
     <div class="card">
-      <div class="mdl"><div class="n">engy-qwen3.8-235b-a22b-high</div><div class="d">$0.20 in · $0.80 out per million tokens</div><div class="cl"><span class="chip c">none: the provider can read this</span></div><div class="dl1">Asks you to read engy's disclosure before the first use. <a>Read it</a></div></div>
+      <div class="mdl"><div class="n">Qwen3.8 235B A22B</div><div class="d mono">engy-qwen3.8-235b-a22b-high</div><div class="d">$0.20 in · $0.80 out per million tokens</div><div class="cl"><span class="chip c">none: the provider can read this</span></div><div class="dl1">Asks you to read engy's disclosure before the first use. <a>Read it</a></div></div>
     </div>
     <div class="lbl">Web search</div>
     <div class="card">
@@ -1450,7 +1450,7 @@ FAIL  3 of 20 runs</pre><div class="more">Show 14 more lines</div></div>
   </div>
   <nav class="tabs" data-on="bot"></nav><i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">T4</span>Models</b>The model pill opens the catalog by mode (local, TEE, direct) with each model's full name and price per million tokens; local ones show size and speed on this device, and ones it can't run say why. Every remote model shows its label and its provider's disclosure line. Web search is listed with its price per search.<span class="src">COMPUTE §6.3 (catalog: kind, label, prices), §6.5, §16.4 (TEE only), §2.8 · the TEE wording as on ur.io's Bot page (mmm/outbound/PLAN.md Q-OB-10), the search line naming Vercel (Q-OB-18) · names and prices illustrative</span></figcaption>
+<figcaption><b><span class="id">T4</span>Models</b>The model pill opens the catalog by mode (local, TEE, direct) with each model's short name, its full name under it (Q-UI-11) and its price per million tokens; local ones show size and speed on this device, and ones it can't run say why. Every remote model shows its label and its provider's disclosure line. Web search is listed with its price per search.<span class="src">COMPUTE §6.3 (catalog: kind, label, prices), §6.5, §16.4 (TEE only), §2.8 · the TEE wording as on ur.io's Bot page (mmm/outbound/PLAN.md Q-OB-10), the search line naming Vercel (Q-OB-18) · names and prices illustrative</span></figcaption>
 </figure>
 
 <!-- T5 feed -->
@@ -3130,7 +3130,7 @@ FAIL  3 of 20 runs</pre></div>
   </div>
   <i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">BR4</span>A blocked endpoint</b>Why this phone can't reach it, which roles it holds and what they reach, and the one rule that would open it, with who else it would open it to. An admin adds the rule here; anyone else sees Request access instead, which an admin approves.<span class="src">COMPUTE §26.10 (each entry's badge names the rule that would open it) · DESIGN §8.5 (requests), §8.6</span></figcaption>
+<figcaption><b><span class="id">BR4</span>A blocked endpoint</b>Why this phone can't reach it, which roles it holds and what they reach, and the one rule that would open it, with who else it would open it to. Someone who may edit access rules adds the rule here; anyone else sees Request access instead, which names who decides: in a new Team, the device's owner.<span class="src">COMPUTE §26.10 (each entry's badge names the rule that would open it) · DESIGN §8.5 (requests), §8.6</span></figcaption>
 </figure>
 
 </div>
@@ -4279,6 +4279,7 @@ document.querySelectorAll(".cn-choices").forEach(function(group) {
 .examples .ex-view .ex-ops{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 6px}
 .examples .ex-ops span,.examples .ex-ops a{display:flex;align-items:center;justify-content:center;min-height:44px;background:var(--card-3);border-radius:24px;padding:10px 16px;font-weight:600;font-size:14px;color:var(--ink)}
 .examples .ex-ops .ex-main{background:var(--pink);color:#140d17;flex:1 1 auto}
+.examples .ex-ops .ex-line{background:transparent;box-shadow:inset 0 0 0 1.5px var(--rule-2)}
 .examples .ex-ops .ex-link{color:var(--pink);background:none}
 .examples .ex-ops .ex-delete{background:#3c1b17;color:#ffa197}
 .examples .ex-ops .ex-off{background:#282828;color:#a8a8a8}
@@ -5495,7 +5496,7 @@ Private
 <h4>Edit docs/guide/intro.md?</h4>
 <code>− Installation
 + Install and verify</code>
-<div class="ex-ops"><span>Allow once</span><span>Deny</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Allow once</span></div>
 </div>
 <p>This run waits here until you answer or stop it.</p>
 <div class="ex-ops"><span class="ex-link">Stop run</span></div>
@@ -5613,7 +5614,7 @@ Private
 <code>acme/docs · main
 32fe04a → 46aa83e
 1 commit · Edit installation guide</code>
-<div class="ex-ops"><span>Approve once</span><span>Deny</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Approve once</span></div>
 </div>
 <p>Reviewing the other examples while this waits.</p>
 </div>
@@ -5636,7 +5637,7 @@ Private
 <code>acme/docs · main
 5431bbb → 291fdb4
 1 commit · Edit installation guide</code>
-<div class="ex-ops"><span>Approve once</span><span>Deny</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Approve once</span></div>
 </div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
@@ -6304,7 +6305,7 @@ CPU 96% on 3 hosts | 1 waiting on you | 3 running | hedges 2 ($0.03)
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T1 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-amber-title">A question aged eight days</strong>The narrow version reads 5 open. Amber highlights work older than seven days that needs this person. The folder line opens the matching group.</figcaption>
+<figcaption><small>T1 · UI-45 · CO-72 · COMPUTE §36</small><strong id="threads-amber-title">A question aged eight days</strong>The narrow version reads 5 to check. Amber highlights work older than seven days that needs this person. The folder line opens the matching group.</figcaption>
 </figure>
 <figure class="ex-sheet" id="threads-today" aria-labelledby="threads-today-title">
 <div class="ex-art">
@@ -7811,7 +7812,7 @@ Theirs   Design and editorial
 <span class="ex-tag ex-selected">Local · free</span>
 <p>Most work for your money and time</p>
 <small>Stays on this device.</small>
-</div><div class="ex-row"><span>On your plans<small>Uses your ChatGPT plan</small></span><b>OpenAI</b></div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>12×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div>
+</div><div class="ex-row"><span>On your plans<small>Uses your ChatGPT plan</small></span><b>OpenAI</b></div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>local-gemma-4-e4b-off</small><small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>chutes-qwen3.8-27b-tee-high</small><small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>12×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>chutes-qwen3.8-27b-tee-high</small><small>grok-grok-4.7-high</small><small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div>
 <div class="ex-row"><span>TEE only</span><b>Off</b></div>
 <div class="ex-row"><span>Show all</span><b>Off</b></div>
 <div class="ex-ops"><a class="ex-link" href="#picker-tags">How tags work</a></div>
@@ -7836,7 +7837,7 @@ Theirs   Design and editorial
 <span class="ex-tag ex-selected">Local · free</span>
 <p>Stays on this device.</p>
 <small>2nd for Files and data · Best 36×</small>
-</div><div class="ex-row"><span>On your plans<small>Uses your ChatGPT plan</small></span><b>OpenAI</b></div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>36×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div>
+</div><div class="ex-row"><span>On your plans<small>Uses your ChatGPT plan</small></span><b>OpenAI</b></div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>local-gemma-4-e4b-off</small><small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>chutes-qwen3.8-27b-tee-high</small><small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>36×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>chutes-qwen3.8-27b-tee-high</small><small>grok-grok-4.7-high</small><small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div>
 <div class="ex-row"><span>TEE only</span><b>Off</b></div>
 <div class="ex-row"><span>Show all</span><b>Off</b></div>
 <div class="ex-ops"><a class="ex-link" href="#picker-tags">How tags work</a></div>
@@ -7858,7 +7859,7 @@ Theirs   Design and editorial
 <p>Most work for your money and time</p>
 <small>Stays on this device.</small>
 </div><div class="ex-row"><span>On your plans<small>Uses your ChatGPT plan</small></span><b>OpenAI</b></div></div>
-<div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>12×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div></div>
+<div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>local-gemma-4-e4b-off</small><small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>chutes-qwen3.8-27b-tee-high</small><small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>12×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>chutes-qwen3.8-27b-tee-high</small><small>grok-grok-4.7-high</small><small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div></div>
 </div>
 <div class="ex-row"><span>TEE only</span><b>Off</b></div>
 <div class="ex-row"><span>Show all</span><b>Off</b></div>
@@ -7884,7 +7885,7 @@ Theirs   Design and editorial
 <p>Stays on this device.</p>
 <small>2nd for Files and data · Best 36×</small>
 </div><div class="ex-row"><span>On your plans<small>Uses your ChatGPT plan</small></span><b>OpenAI</b></div></div>
-<div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>36×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div></div>
+<div><h4>On this device</h4><div class="ex-row ex-selected"><span>Gemma 4 E4B<small>local-gemma-4-e4b-off</small><small>4.8 GiB · 18 tokens/s · this device</small></span><b>Local · free</b></div><h4>In verified hardware</h4><div class="ex-row"><span>Qwen3.8 27B<small>chutes-qwen3.8-27b-tee-high</small><small>In a TEE at Chutes · AP · anonymous holder · $0.03 in / $1.25 out per M</small></span><b>36×</b></div><h4>Your plans</h4><div class="ex-row"><span>ChatGPT<small>OpenAI sees it · on your plan</small></span><b>Medium</b></div><h4>Providers that see your work</h4><div class="ex-row"><span>Qwen3.8 27B, reviewed by grok-4.7<small>chutes-qwen3.8-27b-tee-high</small><small>grok-grok-4.7-high</small><small>xAI reads the review · per token</small></span><b>20× projected</b></div><div class="ex-row"><span>In your harnesses<small>Claude Code · dana-laptop · idle</small></span><b>On your plan</b></div></div>
 </div>
 <div class="ex-row"><span>TEE only</span><b>Off</b></div>
 <div class="ex-row"><span>Show all</span><b>Off</b></div>
@@ -7899,8 +7900,8 @@ Theirs   Design and editorial
 <div class="ex-rail"><span>‹  Models</span><span>URnetwork</span></div>
 <div class="ex-view">
 <h3>For Big builds</h3>
-<div class="ex-row ex-dim"><span>Gemma 4 E4B<small>Local · free · Can’t do big builds</small></span><b>Unavailable</b></div>
-<div class="ex-row ex-dim"><span>Qwen3.8 27B<small>Below the quality gate</small></span><b>Not recommended for big builds</b></div>
+<div class="ex-row ex-dim"><span>Gemma 4 E4B<small>local-gemma-4-e4b-off</small><small>Local · free · Can’t do big builds</small></span><b>Unavailable</b></div>
+<div class="ex-row ex-dim"><span>Qwen3.8 27B<small>chutes-qwen3.8-27b-tee-high</small><small>Below the quality gate</small></span><b>Not recommended for big builds</b></div>
 <div class="ex-row"><span>On another device<small>Local · free · size and speed pending</small></span><b>No tag yet</b></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
@@ -7916,7 +7917,7 @@ Theirs   Design and editorial
 <div class="ex-row"><span>TEE only</span><b>On</b></div>
 <p>Only models on your devices and in verified hardware read your work through sidecar. Your plans aren’t used, no task goes to your own harnesses, your harnesses get your files and mail through ur only when their model calls go through ur, and your agents ask before they write to support.</p>
 <div class="ex-row"><span>Show all</span><b>On</b></div>
-<div class="ex-row ex-selected"><span>Gemma 4 E4B<small>On this device</small></span><b>Local · free</b></div>
+<div class="ex-row ex-selected"><span>Gemma 4 E4B<small>local-gemma-4-e4b-off</small><small>On this device</small></span><b>Local · free</b></div>
 <div class="ex-row"><span>Verified model<small>Verified hardware · Chutes · AP</small></span><b>36×</b></div>
 <div class="ex-row ex-dim"><span>ChatGPT<small>TEE only excludes plan routes</small></span><b>Unavailable</b></div>
 <div class="ex-row ex-dim"><span>Claude Code<small>No task to your own harnesses</small></span><b>Unavailable</b></div>
@@ -7981,9 +7982,9 @@ Theirs   Design and editorial
 <div><h4>Files and data · pair / Opus 5.5</h4><div class="ex-row"><span>Cost per solved task</span><b>$0.02 / $0.34</b></div><div class="ex-row"><span>Finished</span><b>83% / 91%</b></div><div class="ex-row"><span>Time</span><b>34 s / 17 s</b></div></div>
 </div>
 <p>Projected from published results. No measured run yet.</p>
-<div class="ex-row"><span>Qwen3.8 27B<small>Chutes · AP · anonymous holder · TEE</small></span><b>Strong harness</b></div>
-<div class="ex-row"><span>grok-4.7<small>xAI reads the review · per token</small></span><b>Strong harness</b></div>
-<div class="ex-row"><span>Gemma 4 E4B<small>Stays on this device</small></span><b>Local · free</b></div>
+<div class="ex-row"><span>Qwen3.8 27B<small>chutes-qwen3.8-27b-tee-high · Copy</small><small>Chutes · AP · anonymous holder · TEE</small></span><b>Strong harness</b></div>
+<div class="ex-row"><span>grok-4.7<small>grok-grok-4.7-high · Copy</small><small>xAI reads the review · per token</small></span><b>Strong harness</b></div>
+<div class="ex-row"><span>Gemma 4 E4B<small>local-gemma-4-e4b-off</small><small>Stays on this device</small></span><b>Local · free</b></div>
 </div>
 </div>
 <figcaption><small>T48 · UI-50 · CO-89 to CO-92</small><strong id="picker-projected-title">Projected combination</strong>Only a measured combination cites a test run. Compare a pair against the same reference and show every reader of its work.</figcaption>
@@ -8000,9 +8001,9 @@ Theirs   Design and editorial
 <div><h4>Files and data · pair / Opus 5.5</h4><div class="ex-row"><span>Cost per solved task</span><b>$0.02 / $0.34</b></div><div class="ex-row"><span>Finished</span><b>83% / 91%</b></div><div class="ex-row"><span>Time</span><b>34 s / 17 s</b></div></div>
 </div>
 <p>Dec 10 · 8 tasks × 3 rounds · results/files.json</p>
-<div class="ex-row"><span>Qwen3.8 27B<small>Chutes · AP · anonymous holder · TEE</small></span><b>Strong harness</b></div>
-<div class="ex-row"><span>grok-4.7<small>xAI reads the review · per token</small></span><b>Strong harness</b></div>
-<div class="ex-row"><span>Gemma 4 E4B<small>Stays on this device</small></span><b>Local · free</b></div>
+<div class="ex-row"><span>Qwen3.8 27B<small>chutes-qwen3.8-27b-tee-high · Copy</small><small>Chutes · AP · anonymous holder · TEE</small></span><b>Strong harness</b></div>
+<div class="ex-row"><span>grok-4.7<small>grok-grok-4.7-high · Copy</small><small>xAI reads the review · per token</small></span><b>Strong harness</b></div>
+<div class="ex-row"><span>Gemma 4 E4B<small>local-gemma-4-e4b-off</small><small>Stays on this device</small></span><b>Local · free</b></div>
 </div>
 </div>
 <figcaption><small>T48 · UI-50 · CO-89 to CO-92</small><strong id="picker-measured-title">Measured combination</strong>Only a measured combination cites a test run. Compare a pair against the same reference and show every reader of its work.</figcaption>
@@ -8013,7 +8014,7 @@ Theirs   Design and editorial
 <div class="ex-rail"><span>‹  Settings</span><span>URnetwork</span></div>
 <div class="ex-view">
 <h3>Models</h3>
-<div class="ex-row"><span>Chat<small>Uses Gemma 4 E4B, Local · free</small></span><b>Change</b></div>
+<div class="ex-row"><span>Chat<small>Uses Gemma 4 E4B, Local · free</small><small>local-gemma-4-e4b-off</small></span><b>Change</b></div>
 <div class="ex-row"><span>Quick fixes<small>Choose for this task</small></span><b>Change</b></div>
 <div class="ex-row"><span>Hard bugs<small>Choose for this task</small></span><b>Change</b></div>
 <div class="ex-row"><span>Big builds<small>Choose for this task</small></span><b>Change</b></div>
@@ -8067,7 +8068,7 @@ Theirs   Design and editorial
 <div class="ex-view">
 <h3>Daily workbook</h3>
 <div class="ex-row"><span>For<small>Files and data</small></span><b>Change</b></div>
-<div class="ex-row"><span>Qwen3.8 27B<small>In verified hardware</small></span><b>36×</b></div>
+<div class="ex-row"><span>Qwen3.8 27B<small>chutes-qwen3.8-27b-tee-high</small><small>In verified hardware</small></span><b>36×</b></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
@@ -9291,7 +9292,7 @@ DISABLE_TELEMETRY=1</code>
 <h3>gstack · Claude Code</h3>
 <p>Request from the import you’re talking to.</p>
 <code>Edit docs/release.md?</code>
-<div class="ex-ops"><span>Allow once</span><span>Deny</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Allow once</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
@@ -9674,7 +9675,7 @@ Write these changes to 3 harnesses’ files and import 2 featured skills? [y/N]<
 <div class="ex-row"><span>TEE only</span><b>On</b></div>
 <p>Only models on your devices and in verified hardware read your work through sidecar. Your plans aren’t used, no task goes to your own harnesses, your harnesses get your files and mail through ur only when their model calls go through ur, and your agents ask before they write to support.</p>
 <div class="ex-row"><span>Show all</span><b>On</b></div>
-<div class="ex-row"><span>Gemma 4 E4B<small>On this device</small></span><b>Local · free</b></div>
+<div class="ex-row"><span>Gemma 4 E4B<small>local-gemma-4-e4b-off</small><small>On this device</small></span><b>Local · free</b></div>
 <div class="ex-row ex-dim"><span>Opus 5.5 · Claude Code<small>dana-laptop · TEE only is on</small></span><b>Unavailable</b></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
@@ -9841,7 +9842,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T48 · CO-113 · COMPUTE §§4.3.1 and 6.6.1</small><strong id="seller-pick-title">Any verified seller</strong>A setting of one model, on its own page and not in the picker (D-UI-35). Start this choice off. It applies only when multiple sellers are independently verified and allowed by the policy for the chosen model.</figcaption>
+<figcaption><small>T48 · CO-113 · COMPUTE §§4.3.1 and 6.6.1</small><strong id="seller-pick-title">Any verified seller</strong>A setting of one model, on its own page and not in the picker (D-UI-35). Start this choice off. It applies only when multiple sellers are independently verified and allowed by the policy for the chosen model. The price line shows only where a run could change its seller now.</figcaption>
 </figure>
 <figure class="ex-sheet" id="seller-badge" aria-labelledby="seller-badge-title">
 <div class="ex-art">
@@ -10415,7 +10416,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <p>Set aside from your balance for this enclave alone. If it stops early, the rest comes back.</p>
 </div>
 <div class="ex-row"><span>Approval includes<small>Selected region and machine</small></span><b>Reserve $4.32</b></div>
-<div class="ex-ops"><span class="ex-main">Start and approve</span><span>Cancel</span></div>
+<div class="ex-ops"><span class="ex-main">Start and set aside $4.32</span><span>Cancel</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
@@ -10520,17 +10521,17 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <div class="ex-rail"><span>‹  Account</span><span>URnetwork</span></div>
 <div class="ex-view">
 <h3>Compute balance</h3>
-<h4>8.16 credits available</h4>
+<h4>$8.16 available</h4>
 <small>Credits expire Dec 16, 2027</small>
 <div class="ex-row"><span>Compute Pro<small>15 compute credits each month · renews Jan 14</small></span><b>Change</b></div>
 <div class="ex-row"><span>Reserved for mail-indexer<small>Until Jan 14</small></span><b>$4.32</b></div>
-<div class="ex-row"><span>Reserved for storage retention<small>For retained hosted data</small></span><b>4.93 credits</b></div>
+<div class="ex-row"><span>Reserved for storage retention<small>Stored files can stay for up to 30 days after you delete them or your balance runs out. That cost is set aside now, and comes back as you store less.</small></span><b>$4.93</b></div>
 <div class="ex-row"><span>Adding $5 as you use it<small>$35 of $200 this month</small></span><b>Manage</b></div>
 <div class="ex-ops"><a href="#plans-card">Add credits</a><span>Redeem code</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T7 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-balance-title">Plan, reserves and top-ups</strong>Separate each reserve from available credits and the pay-as-you-go cap. The web management link appears only on an eligible device.</figcaption>
+<figcaption><small>T7 · UI-54 · CO-118 · COMPUTE §48</small><strong id="plans-balance-title">Plan, reserves and top-ups</strong>Separate each reserve from the balance available and the pay-as-you-go cap. Every amount here is in dollars (D-UI-61). The web management link appears only on an eligible device.</figcaption>
 </figure>
 <figure class="ex-sheet" id="plans-burner" aria-labelledby="plans-burner-title">
 <div class="ex-art">
@@ -11205,7 +11206,7 @@ Choose a network to offer a session.</pre>
 <div class="ex-row"><span>Claude Code<small>sidecar · dana-laptop · 14</small></span></div>
 <code>Allow reading the release notes?</code>
 <p>Waiting here for your answer. Other devices have a notification.</p>
-<div class="ex-ops"><span class="ex-main">Allow</span><span>Deny</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Allow</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
@@ -11824,7 +11825,7 @@ Choose a network to offer a session.</pre>
 <h4>Release update</h4>
 <p>The release is ready for review.</p>
 <p>Approving sends these exact words once, from this address to this recipient.</p>
-<div class="ex-ops"><span class="ex-main">Approve and send</span><span>Deny</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-main">Approve and send</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
@@ -13838,7 +13839,7 @@ scan → brief · message</code>
 <div class="ex-row"><span>Size<small>4 vCPU · 16 GiB</small></span></div>
 <div class="ex-row"><span>Persistent disk<small>41 GB to move</small></span><b>100 GB</b></div>
 <p>About $31 a month at Google Cloud’s list prices, billed by Google Cloud to project sam-home.</p>
-<p>Machine, disk and egress included.</p>
+<p>For the machine and its disk. Traffic comes on top.</p>
 <div class="ex-chunk">
 <p>Google Cloud bills you directly, at its own prices. Nothing goes through URnetwork.</p>
 <p>Your Google sign-in stays on this device. URnetwork never sees it.</p>
@@ -14035,7 +14036,7 @@ scan → brief · message</code>
 <div class="ex-row"><span>Size<small>4 vCPU · 16 GiB</small></span></div>
 <div class="ex-row"><span>Persistent disk<small>41 GB to move</small></span><b>100 GB</b></div>
 <p>About $42 a month at AWS’s list prices, billed by AWS to AWS account ending 0096.</p>
-<p>Machine, disk and egress included, including the SEV-SNP charge.</p>
+<p>For the machine and its disk, with the SEV-SNP charge. Traffic comes on top.</p>
 <div class="ex-chunk">
 <p>AWS bills you directly, at its own prices. Nothing goes through URnetwork.</p>
 <p>Sign in only in the AWS console on this device. URnetwork never sees your sign-in.</p>
@@ -14468,7 +14469,7 @@ scan → brief · message</code>
 <div class="ex-row"><span>Claude Code<small>sidecar on dana-laptop</small></span></div>
 <p>This permission applies to this prompt only.</p>
 <code>Allow reading docs/release-notes.md?</code>
-<div class="ex-ops"><span class="ex-main">Allow</span><span>Deny</span></div>
+<div class="ex-ops"><span class="ex-line">Deny</span><span class="ex-line">Allow</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
@@ -15511,8 +15512,8 @@ Tagged · CI · waiting</pre>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-7</span><span class="qt">Does categories' mail show in All inboxes?</span></div><div class="qa"><b>Decided:</b> no. All inboxes shows only inboxes; each category's mail stays in that category's own inbox. Search still reaches both. <i>(Recommended was: Yes, every inbox and category, each message tagged with where it landed; any one can be taken out of All inboxes.)</i></div><div class="qr">B3, B9</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-8</span><span class="qt">Who can act on the no-indexer indicator?</span></div><div class="qa"><b>Decided, as recommended:</b> Owners and Admins get Set up; other members see the status and who to ask. Each member's own search grant is theirs to switch.</div><div class="qr">B2, B10, B11</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-9</span><span class="qt">What does the indicator offer before any enclave provider opens?</span></div><div class="qa"><b>Decided:</b> an enclave, with a chosen provider: the indexer enclave targets Hippius (subnet 75), the closest, and B10 offers it. Closing Hippius's gaps to its gate (a measured bootstrap or attested SSH setup, documented guest reports and image measurements, published terms, placement the broker doesn't choose, the external audit) is the work that ships it. <i>(Recommended was: The indicator shows as drawn, and its sheet offers only an always-on computer until a provider passes its gate (COMPUTE §11.10's Where row). No provider passes today.)</i></div><div class="qr">B10</div></div>
-  <div class="qc done"><div class="qh"><span class="qid">Q-UI-10</span><span class="qt">What does Burner fill as a password manager?</span></div><div class="qa"><b>Decided:</b> passwords, one-time codes and passkeys at launch, as an iOS AutoFill credential provider and an Android autofill service; a passkey belongs to one site.</div><div class="qr">B1, B2, B8</div></div>
-  <div class="qc done"><div class="qh"><span class="qid">Q-UI-11</span><span class="qt">The bot's four pills when names are long?</span></div><div class="qa"><b>Decided, as recommended:</b> The agent count and the balance always show in full; the harness and model pills shorten (the model to its name without provider or effort, with a TEE mark), and the full names live in their lists.</div><div class="qr">T1</div></div>
+  <div class="qc done"><div class="qh"><span class="qid">Q-UI-10</span><span class="qt">What does Burner fill as a password manager?</span></div><div class="qa"><b>Decided:</b> passwords, one-time codes and passkeys at launch, as an iOS AutoFill credential provider and an Android autofill service; a passkey belongs to one site. <b>Amended 2026-12-23</b> under the owner's standing answer: Android fills, and on iPhone, iPad and Mac a password or code is copied from Burner after the unlock.</div><div class="qr">B1, B2, B6, B8</div></div>
+  <div class="qc done"><div class="qh"><span class="qid">Q-UI-11</span><span class="qt">The bot's four pills when names are long?</span></div><div class="qa"><b>Decided, as recommended:</b> The agent count and the balance always show in full; the harness and model pills shorten (the model to its name without provider or effort, with a TEE mark), and the full names live in their lists. Drawn so: in a list the title is the short name and the full name is the quiet second line, and T48 has each full name on its own line with Copy.</div><div class="qr">T1</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-12</span><span class="qt">Which agents does the count count?</span></div><div class="qa"><b>Decided, as recommended:</b> The member's agents not retired whose status is under 15 minutes old, on every harness, with a dot while one waits on the person. The feed shows offline and retired agents when asked.</div><div class="qr">T1, T5</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-13</span><span class="qt">30 days and all time, in place of 7 days?</span></div><div class="qa"><b>Decided, as recommended:</b> Yes, everywhere: the spend screen, <span class="mono">Compute().Spend()</span> and the bot's <span class="mono">compute_spend</span> (COMPUTE R-BAL-9, §9.13, §15.4, §20.8), all time meaning since the network's first charge.</div><div class="qr">T7</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-14</span><span class="qt">A message with several @mentions?</span></div><div class="qa"><b>Decided, as recommended:</b> One message to each agent named, each in its own thread, shown once in the feed. No mention means all agents, and the label beside the input always says who receives it.</div><div class="qr">T5, T6</div></div>
@@ -15531,7 +15532,7 @@ Tagged · CI · waiting</pre>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-27</span><span class="qt">A device with several roles: which range gives its address?</span></div><div class="qa"><b>Decided, as recommended:</b> Its first role's. Changing the first role moves the device to an address in the new range; its private name stays, and the old address is held 30 days (DESIGN §17.4's tombstone). What the device may reach is the union of all its roles' rules.</div><div class="qr">TM3, BR1, BR2</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-28</span><span class="qt">How big is each range, and where does it come from?</span></div><div class="qa"><b>Decided, as recommended:</b> Carved from the block's lower /17, DESIGN's host half, outside <span class="mono">&lt;block&gt;.0.0/24</span>, which stays with the services; a /24 by default, an admin choosing up to a /20. A full range holds new devices for that role until an admin grows it. This replaces DESIGN's random host address (§17.4).</div><div class="qr">TM5, TM6</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-29</span><span class="qt">Bridge and DESIGN-COMPUTE's Listeners section?</span></div><div class="qa"><b>Decided, as recommended:</b> Bridge takes the Listeners section's place under Account (COMPUTE §15.4, §26.10) and adds addresses, roles, public TLS names, subnet routes and shared LAN devices. Listeners' rules carry over unchanged: the publishing acknowledgment, Label, Hide and each entry's badge.</div><div class="qr">BR1-BR4</div></div>
-  <div class="qc done"><div class="qh"><span class="qid">Q-UI-30</span><span class="qt">Who can open a blocked endpoint from Bridge?</span></div><div class="qa"><b>Decided, as recommended:</b> People whose role may edit access rules (Owners, Admins, Network admins, and any role given that right) add the rule in place, signed by their device; everyone else gets Request access, which an admin approves (DESIGN §8.5's requests).</div><div class="qr">BR4</div></div>
+  <div class="qc done"><div class="qh"><span class="qid">Q-UI-30</span><span class="qt">Who can open a blocked endpoint from Bridge?</span></div><div class="qa"><b>Decided, as recommended:</b> People whose role may edit access rules (Owners, Admins, Network admins, and any role given that right) add the rule in place, signed by their device; everyone else asks with Request access. Whoever the Team's access rules name for that endpoint decides, and the page names them before the person asks: in a new Team, the owner of the device, or a tagged device's sponsor. The access lasts 1 hour unless the person asks for longer, up to the rule's limit, 30 days in a new Team (DESIGN §8.5's requests, §8.6). Corrected 2026-12-23: this said that an admin approves.</div><div class="qr">BR4</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-31</span><span class="qt">Team and Bridge in a personal network?</span></div><div class="qa"><b>Decided:</b> Team offers "Create a team", which upgrades the network to the Team plan (UI-14); Bridge lists the person's own devices and their endpoints, without roles.</div><div class="qr">A1, A3</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-32</span><span class="qt">Does every agent get its own IP?</span></div><div class="qa"><b>Decided, as recommended:</b> No. An agent is reached at its harness's address unless it runs as its own sidecar, under its own OS user, container or VM (DESIGN §17.4's binding); the agent's card shows whichever applies and says which. Its email address is its own in every case (DESIGN §15.8).</div><div class="qr">T8</div></div>
   <div class="qc done"><div class="qh"><span class="qid">Q-UI-33</span><span class="qt">After a category's address is rotated (UI-6), what happens to the old one?</span></div><div class="qa"><b>Decided, as recommended:</b> It keeps receiving into the category's inbox for 30 days while sites are updated, then is burned; "Stops now" burns it at once. Its mail stays either way, and the old address goes into the notes with the date.</div><div class="qr">B6, B13, B14</div></div>
