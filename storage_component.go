@@ -518,6 +518,13 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		if err != nil {
 			return
 		}
+		// A migration can appear in both sources. Keep the larger count whichever source registered first.
+		state.Migrations = max(state.Migrations, len(status.Migrations))
+		if state.HolderId != nil && !state.HolderThis {
+			// this device gave its store to the holder and keeps it open for the rest: its figures are not the holder's,
+			// nor does it say whether that one answers
+			return
+		}
 		state.StoreBytes = status.StoreBytes
 		state.CapBytes = status.CapBytes
 		state.DiskBytes = status.DiskBytes
@@ -525,8 +532,6 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.Full = status.Full
 		format2 := service.Format2()
 		state.Format2, state.Format2Purge, state.Format2Drop = format2.On, format2.Purge, format2.Drop
-		// A migration can appear in both sources. Keep the larger count whichever source registered first.
-		state.Migrations = max(state.Migrations, len(status.Migrations))
 		state.HolderReachable = true
 	})
 	self.stateLock.Lock()
