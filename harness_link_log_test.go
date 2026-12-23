@@ -154,7 +154,8 @@ func TestHarnessLinkLogIsBounded(t *testing.T) {
 }
 
 // Events that the other device keeps to itself leave holes in the numbers, which are no gap. A link that begins again goes
-// on where the last left off, or starts the thread again from elsewhere.
+// on where the last left off, or starts the thread again from elsewhere, which every start after it says: the first may be
+// that of a thread that was hidden before it could take it.
 func TestHarnessLinkLogAcrossLinks(t *testing.T) {
 	agent := newTestLinkAgent(t, false, nil)
 	agent.log.Begin(6)
@@ -165,11 +166,14 @@ func TestHarnessLinkLogAcrossLinks(t *testing.T) {
 	if events := agent.read(6); events.Gap || !slices.Equal(testLinkSeqs(events), []uint64{10, 15}) {
 		t.Fatalf("numbers that were kept back: %+v", events)
 	}
-	agent.log.Start()
+	before := agent.log.Start().RestartCount
 	agent.log.Begin(15)
 	agent.add(HarnessEventMessageEnd, "entry", "a")
 	if events := agent.read(15); events.Gap || !slices.Equal(testLinkSeqs(events), []uint64{16}) || agent.log.Seq() != 16 {
 		t.Fatalf("a link that goes on: %+v", events)
+	}
+	if count := agent.log.Start().RestartCount; count != before {
+		t.Fatalf("a link that goes on: %d restarts after %d", count, before)
 	}
 	// one that cannot go on begins at what the other device keeps
 	agent.log.Begin(11)
@@ -180,8 +184,10 @@ func TestHarnessLinkLogAcrossLinks(t *testing.T) {
 	agent.add(HarnessEventTurnStart)
 	agent.seq = 15
 	agent.add(HarnessEventMessageEnd, "entry", "a")
-	if start := agent.log.Start(); !start.IsBroken || start.After != 11 {
-		t.Fatalf("start %+v", start)
+	for range 2 {
+		if start := agent.log.Start(); !start.IsBroken || start.After != 11 || start.RestartCount == before {
+			t.Fatalf("start %+v, after %d restarts", start, before)
+		}
 	}
 	if events := agent.read(11); events.Gap || !slices.Equal(testLinkSeqs(events), []uint64{15, 16}) {
 		t.Fatalf("its events: %+v", events)
