@@ -104,7 +104,7 @@ func TestConfigDeviceNameActs(t *testing.T) {
 
 	// an Admin's device names itself the same: the config takes it, and the network shows it after the first
 	admin := world.admitAdmin()
-	head, err := ref.prepared[0].withDeviceName(admin.sidecarId, "laptop")
+	head, err := world.head.withDeviceName(admin.sidecarId, "laptop")
 	if err != nil {
 		t.Fatal(err)
 	}
