@@ -40,6 +40,9 @@ type ThreadReconcileArgs struct {
 	// Says of one finding where it came from and why it was left, where that is not Source's to say (§36.10's children);
 	// nil for none.
 	Attribute func(thread *Thread)
+	// The newest version of each thread as the scan began, nil where nothing else changes threads beside it. A thread
+	// changed since is left to the next scan: this one may have looked before the person's Restore or Drop.
+	Before map[Id]Id
 }
 
 // What one reconcile came to.
@@ -55,6 +58,7 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 	result := &ThreadReconcileResult{}
 	scan := args.Scan
 	settings := args.Store.Settings()
+	moved := map[string]bool{}
 	if scan.Unverified == nil {
 		versions, err := args.Store.List(ctx)
 		if err != nil && !ThreadVaultUnavailable(err) {
@@ -67,6 +71,10 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 		device := threadDeviceOf(args.Store)
 		for _, version := range versions {
 			thread := version.Thread
+			if before, held := args.Before[thread.Id]; args.Before != nil && (!held || before != version.EntryId) {
+				moved[thread.Key()] = true
+				continue
+			}
 			if thread.Kind != ThreadKindWork || !thread.State.Counted() || threadRepositoryKey(thread.Where.Repository) != threadRepositoryKey(scan.Repository) ||
 				threadElsewhere(version, device) {
 				continue
@@ -122,7 +130,7 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 		if args.Attribute != nil {
 			args.Attribute(thread)
 		}
-		if args.FileIf != nil && !args.FileIf(thread) {
+		if args.FileIf != nil && !args.FileIf(thread) || moved[thread.Key()] {
 			continue
 		}
 		thread.Found = args.Found != nil && args.Found(thread.Key())
