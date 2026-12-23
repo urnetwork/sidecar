@@ -7,6 +7,7 @@ package sidecar
 // holder is afterwards. Synthetic values only.
 
 import (
+	"context"
 	"bytes"
 	"crypto/sha256"
 	"errors"
@@ -445,5 +446,53 @@ func TestAJoinedDeviceKeepsAHolderTheLogStillAdmits(t *testing.T) {
 	log.mustPost(log.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, log.revocation(world.holder, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
 	if err := checked(); err == nil {
 		t.Fatal("a revoked holder still holds the store")
+	}
+}
+
+// The place is the first call a whole move makes of the hosted store once api adopted the log, and api's gate may hold
+// none of the network's state yet, which its exchange answers 503. The place rides that out as it does a state that
+// lacks the repo; past the wait the move is to be tried again where it stands, and a refusal for good ends it at once.
+func TestWholePlaceRidesOutAGateThatHoldsNoStateYet(t *testing.T) {
+	repoId, migrationId := evsTestId("moved repo"), evsTestId("whole move")
+	unavailable, revoked := "temporarily_unavailable", "invalid_grant"
+	for _, c := range []struct {
+		name      string
+		answers   []*evsTestExchangeAnswer
+		placed    bool
+		retryable bool
+		exchanges int
+	}{
+		{name: "loads late", placed: true, exchanges: 3, answers: []*evsTestExchangeAnswer{
+			evsTestExchangeRefusal(http.StatusServiceUnavailable, unavailable), evsTestExchangeRefusal(http.StatusServiceUnavailable, unavailable),
+		}},
+		{name: "never loads", retryable: true, exchanges: 6, answers: []*evsTestExchangeAnswer{
+			evsTestExchangeRefusedForGood(http.StatusServiceUnavailable, unavailable),
+		}},
+		{name: "refused for good", exchanges: 1, answers: []*evsTestExchangeAnswer{
+			evsTestExchangeRefusedForGood(http.StatusBadRequest, revoked),
+		}},
+	} {
+		placeCount := 0
+		test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			placeCount += 1
+			writer.WriteHeader(http.StatusOK)
+		}), newEvsTestStore(t))
+		exchange := newEvsTestExchange(t, test.client, evsRepoScope(repoId, evsScopeAdmin), c.answers...)
+		// the test clock's waits end at once and leave its time alone, so each exchange first passes those before it
+		exchangeToken, waitsPassed := test.client.http.serviceToken, 0
+		test.client.http.serviceToken = func(ctx context.Context, resource string, scopes []string) (string, error) {
+			for _, wait := range test.clock.waited()[waitsPassed:] {
+				test.clock.advance(wait)
+				waitsPassed += 1
+			}
+			return exchangeToken(ctx, resource, scopes)
+		}
+		err := test.client.Repo(repoId).PlaceWholeMigration(t.Context(), migrationId)
+		if (err == nil) != c.placed || (placeCount == 1) != c.placed || exchange.count() != c.exchanges {
+			t.Errorf("%s: the place ended %v after %d exchanges and %d calls", c.name, err, exchange.count(), placeCount)
+		}
+		if err != nil && storageMigrateWholeRetryable(err) != c.retryable {
+			t.Errorf("%s: a move it stops is to be tried again: %v, want %v: %v", c.name, !c.retryable, c.retryable, err)
+		}
 	}
 }
