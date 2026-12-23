@@ -9,10 +9,13 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSearchSyncRunsRoundsEvictsAndSetsThePolicy(t *testing.T) {
@@ -46,6 +49,82 @@ func TestSearchSyncRunsRoundsEvictsAndSetsThePolicy(t *testing.T) {
 		if _, err := daemonSearchSync(context.Background(), nil, params); !errors.Is(err, ErrSearchSyncArguments) {
 			t.Errorf("%+v: %v", params, err)
 		}
+	}
+}
+
+// search.policy sets the policy SetSearchPolicy sets, runs no round and answers what is now in force; search.status
+// with device answers GetSearchStatus' one summary. Regression: the sdk sent both and the daemon served neither.
+func TestDaemonSearchPolicyAndDeviceStatus(t *testing.T) {
+	world := newSearchTestSidecar(t, nil)
+	engine := newSearchTestEngine()
+	engine.status = SearchStatus{IndexOn: true, FormatSupported: true, LatestFrom: time.UnixMilli(1766000000000), AllCachedByteCount: 4096, Uncovered: 2}
+	installSearchTestEngine(t, world.sidecar, engine)
+	methods := map[string]*DaemonMethod{}
+	for _, method := range append(DaemonSearchMethods(nil), DaemonSearchSyncMethods()...) {
+		methods[method.Name] = method
+	}
+	for _, name := range []string{DaemonMethodSearchPolicy, DaemonMethodSearchStatus} {
+		if methods[name] == nil || !methods[name].Network || methods[name].Confirm {
+			t.Fatalf("%s: %+v", name, methods[name])
+		}
+	}
+	call := func(name string, params string, adjust func(call *DaemonCall)) (any, error) {
+		call := &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Params: json.RawMessage(params), Sidecar: world.sidecar}
+		if adjust != nil {
+			adjust(call)
+		}
+		return methods[name].Handler(t.Context(), call)
+	}
+	repoId := NewId()
+	standing := world.sidecar.searchPolicy(nil)
+	named := fmt.Sprintf(`{"repo_id":%q,"policy":"never"}`, repoId.String())
+	if reply, err := call(DaemonMethodSearchPolicy, named, nil); err != nil || reply.(*DaemonSearchPolicyReply).Policy != SearchPolicyNever {
+		t.Fatalf("a repo's policy: %+v, %v", reply, err)
+	}
+	if of, every := world.sidecar.searchPolicy(&repoId), world.sidecar.searchPolicy(nil); of != SearchPolicyNever || every != standing {
+		t.Fatalf("the policies in force: %q for the repo, %q for every repo", of, every)
+	}
+	reply, err := call(DaemonMethodSearchStatus, fmt.Sprintf(`{"device":true,"repo_id":%q}`, repoId.String()), nil)
+	status, ok := reply.(*DaemonSearchDeviceStatus)
+	if err != nil || !ok || !status.IndexOn || status.Policy != SearchPolicyNever || status.LatestFromMillis != 1766000000000 ||
+		status.AllCachedThroughMillis != 0 || status.AllCachedByteCount != 4096 || status.Uncovered != 2 {
+		t.Fatalf("the device's status: %+v, %v", reply, err)
+	}
+	for _, clear := range []string{`{"policy":""}`, `{"policy":"default"}`} {
+		if _, err := call(DaemonMethodSearchPolicy, named, nil); err != nil {
+			t.Fatal(err)
+		}
+		if reply, err := call(DaemonMethodSearchPolicy, clear, nil); err != nil || reply.(*DaemonSearchPolicyReply).Policy != standing {
+			t.Fatalf("%s: %+v, %v", clear, reply, err)
+		}
+		if of := world.sidecar.searchPolicy(&repoId); of != standing {
+			t.Fatalf("%s left the repo's %q", clear, of)
+		}
+	}
+
+	// an agent's session, a session of no declared mode, an unknown policy or argument, and a call with no network
+	other := NewId()
+	for name, refused := range map[string]struct {
+		method, params string
+		adjust         func(call *DaemonCall)
+		err            error
+	}{
+		"an agent's hello":     {method: DaemonMethodSearchPolicy, params: named, adjust: func(call *DaemonCall) { call.Hello.Agent = "planner" }, err: ErrSearchPolicyRefused},
+		"an agent's session":   {method: DaemonMethodSearchPolicy, params: named, adjust: func(call *DaemonCall) { call.Hello.Mode = DaemonModeMcp }, err: ErrSearchPolicyRefused},
+		"no hello":             {method: DaemonMethodSearchPolicy, params: named, adjust: func(call *DaemonCall) { call.Hello = nil }, err: ErrSearchPolicyRefused},
+		"an unknown policy":    {method: DaemonMethodSearchPolicy, params: `{"policy":"sometimes"}`, err: ErrSearchSyncArguments},
+		"an unknown argument":  {method: DaemonMethodSearchPolicy, params: `{"policy":"never","agent":"planner"}`, err: ErrSearchSyncArguments},
+		"no arguments":         {method: DaemonMethodSearchPolicy, params: ``, err: ErrSearchSyncArguments},
+		"no network":           {method: DaemonMethodSearchPolicy, params: named, adjust: func(call *DaemonCall) { call.Sidecar = nil }, err: ErrSidecarSearchUnavailable},
+		"a list and a summary": {method: DaemonMethodSearchStatus, params: `{"device":true,"scope":"all"}`, err: ErrSearchToolArguments},
+		"a repo of no summary": {method: DaemonMethodSearchStatus, params: fmt.Sprintf(`{"repo_id":%q}`, other.String()), err: ErrSearchToolArguments},
+	} {
+		if reply, err := call(refused.method, refused.params, refused.adjust); reply != nil || !errors.Is(err, refused.err) {
+			t.Errorf("%s: %+v, %v", name, reply, err)
+		}
+	}
+	if of := world.sidecar.searchPolicy(&repoId); of != standing {
+		t.Fatalf("a refused call set %q", of)
 	}
 }
 

@@ -204,6 +204,8 @@ type EvsClient struct {
 	repoIdReservedRefs map[Id]*evsReservedRefIds
 	// where M10's index writer joins each write's plan (evs_plan.go), nil until then
 	writeHook EvsWritePlanHook
+	// what reads do once and share (evs_read_shared.go), nil where each works alone
+	sharing evsReadSharing
 	// a guard every plan passes after the inbox refusal (evs_plan.go's SetWriteGuard), nil for none
 	writeGuard EvsWriteGuard
 	// whether the network is in §19.11's format2 gate, from the composition's core state (evs_format_client.go); nil
@@ -286,6 +288,9 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 	}
 	self.verifier = newEvsVerifier(self)
 	self.subscriber = newEvsSubscriber(self)
+	if newEvsReadSharing != nil {
+		self.sharing = newEvsReadSharing(self)
+	}
 	return self, nil
 }
 

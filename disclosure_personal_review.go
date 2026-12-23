@@ -59,9 +59,10 @@ func (self *Sidecar) OpenPersonalComputeDisclosureReview(ctx context.Context, ar
 	}
 	identity := scope.owner.identity
 	// The replica keeps its admitted signing identity across child client rotation. Its active identity is the
-	// current committed enrollment used for EVS plans, including the new client ID and generation.
+	// current committed enrollment used for EVS plans, including the new client ID and generation. A daemon's owner
+	// has no replica, and the scope pins its enrollment.
 	if identity.NetworkId != args.NetworkId || identity.Generation != args.Generation ||
-		!connectionStatusIdentityMatches(identity, scope.owner.replica.activeIdentity()) {
+		(scope.owner.replica != nil && !connectionStatusIdentityMatches(identity, scope.owner.replica.activeIdentity())) {
 		return nil, nil, ErrMemberTeamScopeRefused
 	}
 	component, err := self.computeDisclosures()
@@ -102,8 +103,8 @@ func personalDisclosureVault(scope *MemberTeamScope, memberId Id) (*MemberHarnes
 	if !ok {
 		return nil, nil, ErrHarnessConfigNoVault
 	}
-	evs := scope.owner.replica.Evs()
-	if evs == nil || evs.NetworkId() != scope.NetworkId() {
+	evs := scope.evs()
+	if evs == nil {
 		return nil, nil, ErrHarnessConfigUnavailable
 	}
 	return store, &memberHarnessConfigPlace{

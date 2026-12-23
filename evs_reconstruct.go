@@ -405,9 +405,7 @@ func (self *EvsRepo) reconstructContent(ctx context.Context, result *evsReadResu
 	if err != nil {
 		return nil, nil, EvsGitOid{}, err
 	}
-	entry := verified.Entry
-	push := verified.Statement.Push
-	if len(entry.GetChain()) == 0 {
+	if len(verified.Entry.GetChain()) == 0 {
 		// a gitlink: no content, and the linked commit's oid, which EvsOpenFields held to SHA-1's 20 bytes
 		return BlobOf(nil), fields, EvsGitOid(fields.GetGitOid()), nil
 	}
@@ -415,54 +413,74 @@ func (self *EvsRepo) reconstructContent(ctx context.Context, result *evsReadResu
 		// past the read's bound by its sealed size: no record of its chain fetched or read (EvsReadArgs.MaxByteCount)
 		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: %d bytes, past %d", ErrEvsReadTooLarge, fields.GetSize(), result.maxByteCount)
 	}
-	if err := self.fetchVersionMissing(ctx, result, entry, verified); err != nil {
+	if sharing := self.client.sharing; sharing != nil && result.shares && onRecord == nil {
+		content, oid, shared, err := sharing.content(ctx, self, result, verified, fields, fileId)
+		if err != nil {
+			return nil, nil, EvsGitOid{}, err
+		}
+		if shared {
+			return content, fields, oid, nil
+		}
+	}
+	content, oid, err := self.versionContent(ctx, result, verified, fields, fileId, onRecord)
+	if err != nil {
 		return nil, nil, EvsGitOid{}, err
+	}
+	return content, fields, oid, nil
+}
+
+// reconstructContent past the caller's own gates (versionFields and the size bound): the chain fetched, opened and
+// checked against the fields. The caller closes the content.
+func (self *EvsRepo) versionContent(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, fields *protocol.EvsSealedFields, fileId Id, onRecord func(header *EvsRecordHeader, locator *protocol.EvsLocator)) (*Blob, EvsGitOid, error) {
+	entry, push := verified.Entry, verified.Statement.Push
+	if err := self.fetchVersionMissing(ctx, result, entry, verified); err != nil {
+		return nil, EvsGitOid{}, err
 	}
 	content, hashes, err := self.applyChain(ctx, result, push, entry, fileId, fields, onRecord)
 	if err != nil {
 		var gone *evsSlotKeyGoneError
 		if errors.As(err, &gone) {
 			// a key gone from its slot: erased where a committed ERASE names it, else withheld
-			return nil, nil, EvsGitOid{}, self.slotKeyGone(ctx, result, gone)
+			return nil, EvsGitOid{}, self.slotKeyGone(ctx, result, gone)
 		}
 		var missing bool
 		missing = errors.Is(err, ErrEvsObjectMissing)
 		if missing && verified.Drop != nil {
 			// a listed version's 404 reads it dropped, with no alarm (§11.7's states row)
-			return nil, nil, EvsGitOid{}, evsDroppedError(verified.Drop)
+			return nil, EvsGitOid{}, evsDroppedError(verified.Drop)
 		}
 		if missing && entry.GetVersioning() != 0 {
 			// a versionless version's 404: never an alarm before the fresh head read (§11.7's reads row)
-			return nil, nil, EvsGitOid{}, self.versionlessGone(ctx, result, verified)
+			return nil, EvsGitOid{}, self.versionlessGone(ctx, result, verified)
 		}
 		if missing {
 			self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmMissingSegment, "", nil)
 		} else if errors.Is(err, ErrEvsSealInvalid) {
 			self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
 		}
-		return nil, nil, EvsGitOid{}, err
+		return nil, EvsGitOid{}, err
 	}
 	if uint64(content.Size()) != fields.GetSize() {
 		content.Close()
 		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
-		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: content of %d bytes where its fields say %d", ErrEvsSealInvalid, content.Size(), fields.GetSize())
+		return nil, EvsGitOid{}, fmt.Errorf("%w: content of %d bytes where its fields say %d", ErrEvsSealInvalid, content.Size(), fields.GetSize())
 	}
 	// the size checked, the blob hash over it is the content's oid
 	oid := EvsGitOid(hashes.blob.Sum(nil))
 	if fields.GetOidKind() != protocol.EvsOidKind_EVS_OID_SHA1 || !bytes.Equal(oid[:], fields.GetGitOid()) {
 		content.Close()
 		self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
-		return nil, nil, EvsGitOid{}, fmt.Errorf("%w: content whose oid is not its fields'", ErrEvsSealInvalid)
+		return nil, EvsGitOid{}, fmt.Errorf("%w: content whose oid is not its fields'", ErrEvsSealInvalid)
 	}
 	if entry.GetVersioning() != 0 {
 		// a versionless version has no chain of earlier records to hold it to: its whole plaintext's SHA-256 does
 		if !bytes.Equal(hashes.content.Sum(nil), fields.GetContentSha256()) {
 			content.Close()
 			self.client.alarm(self.repoId, result.refId, SidecarEvsAlarmTamper, "", nil)
-			return nil, nil, EvsGitOid{}, fmt.Errorf("%w: content whose SHA-256 is not its fields'", ErrEvsSealInvalid)
+			return nil, EvsGitOid{}, fmt.Errorf("%w: content whose SHA-256 is not its fields'", ErrEvsSealInvalid)
 		}
 	}
-	return content, fields, oid, nil
+	return content, oid, nil
 }
 
 // A verified file version's sealed fields and file id, through every check reconstructContent makes before it fetches
