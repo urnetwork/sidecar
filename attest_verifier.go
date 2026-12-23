@@ -587,6 +587,11 @@ func (self *AttestVerifier) Verify(ctx context.Context, evidence *AttestEvidence
 	}
 	if custody != nil {
 		if proof := custody(pass, policy); proof.valid(pass, policy, now) {
+			// D-TEE-6: a custodian in an excluded place is refused by the rule, for an enclave as for inference
+			if reason := proof.refusal(); reason != "" {
+				refusal.add(AttestTeeCheckPolicy, inferTeePlaceError(reason))
+				return nil, refusal
+			}
 			pass.custody = proof
 			pass.Result.Holder = inferTeeCustodian
 			pass.Result.Custodian = proof.name + ", " + proof.place
