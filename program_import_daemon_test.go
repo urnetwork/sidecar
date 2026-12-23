@@ -40,7 +40,7 @@ func TestProgramImportDaemonMethodsServeTheSheet(t *testing.T) {
 		}
 		methods[method.Name] = method
 	}
-	if len(methods) != 4 {
+	if len(methods) != 5 {
 		t.Fatalf("methods: %v", methods)
 	}
 	call := func(method string, params any, confirmed bool, mode string) (any, error) {

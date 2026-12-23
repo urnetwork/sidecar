@@ -332,7 +332,17 @@ func programImportClaudeSealed(state []byte) ([]byte, error) {
 			sealed["project "+folder] = kept
 		}
 	}
-	return programCanonicalJson(sealed)
+	return programImportCanonicalJson(sealed)
+}
+
+// The canonical form of a value that is written and digested, and never read back. programCanonicalJson refuses one its
+// own decoding does not give back alike, as raw members and a protobuf message in it never are.
+func programImportCanonicalJson(value any) ([]byte, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, ErrProgramImportChanged
+	}
+	return CanonicalJson(raw)
 }
 
 // The digest, in hex, of a file, a link or a whole folder, nil where nothing is there.
