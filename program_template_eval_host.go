@@ -165,20 +165,44 @@ func (self *programTemplateNativeRun) EvalKeep(ctx context.Context, files map[st
 }
 
 // The run's authority for a step inside the enclave's rooms, proved at most ProofMaxAge ago. The age counts from before
-// the proof was read. Those that ask at the same time wait for one proof.
+// the proof was read. A proof is read once for all who ask meanwhile: they wait for it where the last is too old, and
+// from half its age on the first to ask reads the next, while the last still covers the others.
 func (self *programTemplateRun) evalProved(ctx context.Context) error {
-	self.proofLock.Lock()
-	defer self.proofLock.Unlock()
-	now := clockOrReal(self.clock).Now()
-	if age := now.Sub(self.proved); !self.closed && !self.proved.IsZero() && 0 <= age && age < self.settings.templateEval().ProofMaxAge {
+	covers, renews := self.evalCovered(true)
+	if covers && !renews {
 		return ctx.Err()
 	}
-	self.proved = time.Time{}
-	if err := self.current(ctx, Id{}); err != nil {
-		return err
+	self.proveLock.Lock()
+	defer self.proveLock.Unlock()
+	if !renews {
+		// another may have read one meanwhile
+		if covers, _ := self.evalCovered(false); covers {
+			return ctx.Err()
+		}
 	}
-	self.proved = now
-	return nil
+	now := clockOrReal(self.clock).Now()
+	err := self.current(ctx, Id{})
+	self.proofLock.Lock()
+	defer self.proofLock.Unlock()
+	self.proved = time.Time{}
+	if err == nil {
+		self.proved = now
+	}
+	if renews {
+		self.renewing = false
+	}
+	return err
+}
+
+// Whether the last proof covers a step now, and whether the one who asks is to read the next, if it may.
+func (self *programTemplateRun) evalCovered(mayRenew bool) (covers bool, renews bool) {
+	self.proofLock.Lock()
+	defer self.proofLock.Unlock()
+	maxAge, age := self.settings.templateEval().ProofMaxAge, clockOrReal(self.clock).Now().Sub(self.proved)
+	covers = !self.closed && !self.proved.IsZero() && 0 <= age && age < maxAge
+	renews = covers && mayRenew && maxAge/2 <= age && !self.renewing
+	self.renewing = self.renewing || renews
+	return covers, renews
 }
 
 // The opened guest's evaluation, while the run's authority stands.
