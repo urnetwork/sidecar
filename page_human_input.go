@@ -412,7 +412,7 @@ func (self *PageHumanInput) viewWithLock() *PageHumanInputView {
 	}
 	for _, field := range request.Fields {
 		view.Dialog.Fields = append(view.Dialog.Fields, PageHumanInputField{Kind: field.Kind, Label: ApprovalPrintable(field.Label),
-			Saved: field.Saved, CanUseForRun: !field.Saved && field.Kind != "code", CanSave: request.CanSave(field)})
+			Saved: field.Saved, CanUseForRun: request.CanUseForRun(field), CanSave: request.CanSave(field)})
 	}
 	return view
 }
