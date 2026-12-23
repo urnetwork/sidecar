@@ -75,6 +75,9 @@ type GitRef struct {
 type GitRefs struct {
 	fileSystem GitFileSystem
 	settings   *GitSettings
+	// Asked before a ref or HEAD is set to an object: a worktree on the device's store admits it first, since its refs
+	// say what it may read there (git_admission.go). Nil asks nothing.
+	admit func(oid EvsGitOid) error
 }
 
 // The refs of the worktree on fileSystem.
@@ -156,6 +159,11 @@ func (self *GitRefs) SetHead(head *GitHead) error {
 	content := ""
 	switch {
 	case head.Oid != nil:
+		if self.admit != nil {
+			if err := self.admit(*head.Oid); err != nil {
+				return err
+			}
+		}
 		content = head.Oid.String() + "\n"
 	case head.Symbolic != "":
 		if err := GitCheckRefName(head.Symbolic); err != nil {
@@ -187,6 +195,12 @@ func (self *GitRefs) Read(name string) (*EvsGitOid, error) {
 			return nil, err
 		}
 		content, err := gitReadFile(self.fileSystem, ".git/"+name, self.settings.RefByteCount)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if info, statErr := self.fileSystem.Lstat(".git/" + name); statErr == nil && info.IsDir() {
+				// a directory of refs is no ref
+				err = fs.ErrNotExist
+			}
+		}
 		if errors.Is(err, fs.ErrNotExist) {
 			refs, err := self.packed()
 			if err != nil {
@@ -319,6 +333,11 @@ func (self *GitRefs) Delete(name string, old *EvsGitOid) error {
 func (self *GitRefs) update(name string, oid *EvsGitOid, old *EvsGitOid, check bool) error {
 	if err := GitCheckRefName(name); err != nil {
 		return err
+	}
+	if oid != nil && self.admit != nil {
+		if err := self.admit(*oid); err != nil {
+			return err
+		}
 	}
 	file := ".git/" + name
 	if err := self.fileSystem.MkdirAll(path.Dir(file), 0o755); err != nil {

@@ -137,6 +137,8 @@ type GitWorktree struct {
 	settings   *GitSettings
 	objects    *GitObjectStore
 	habits     *GitWorktreeHabits
+	// The worktrees whose files a checkout clones, nil for none (git_file_clone.go).
+	clones *gitCloneSources
 }
 
 // The worktree on fileSystem with its probed habits.
@@ -766,9 +768,17 @@ func (self *GitWorktree) writeFile(ctx context.Context, file gitTreeFile) (*GitI
 	if err := self.fileSystem.MkdirAll(gitUrTempDirectory, 0o755); err != nil {
 		return nil, err
 	}
-	temp, out, err := gitCreateTemp(self.fileSystem, gitUrTempDirectory, perm)
-	if err != nil {
-		return nil, err
+	temp, cloned := gitUrTempDirectory+"/tmp-"+NewId().String(), false
+	if self.clones != nil {
+		if cloned, err = self.clones.clone(self.fileSystem, temp, file.path, perm, file.oid, size); err != nil {
+			return nil, err
+		}
+	}
+	var out GitFile
+	if !cloned {
+		if temp, out, err = gitCreateTemp(self.fileSystem, gitUrTempDirectory, perm); err != nil {
+			return nil, err
+		}
 	}
 	landed := false
 	defer func() {
@@ -776,13 +786,15 @@ func (self *GitWorktree) writeFile(ctx context.Context, file gitTreeFile) (*GitI
 			self.fileSystem.Remove(temp)
 		}
 	}()
-	// the reader holds the content to its oid at its end, before the rename below
-	if _, err := io.Copy(out, reader); err != nil {
-		out.Close()
-		return nil, err
-	}
-	if err := out.Close(); err != nil {
-		return nil, err
+	if !cloned {
+		// the reader holds the content to its oid at its end, before the rename below
+		if _, err := io.Copy(out, reader); err != nil {
+			out.Close()
+			return nil, err
+		}
+		if err := out.Close(); err != nil {
+			return nil, err
+		}
 	}
 	if perm&0o100 != 0 && self.habits.ExecBit {
 		if err := self.fileSystem.Chmod(temp, perm); err != nil {

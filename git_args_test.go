@@ -70,7 +70,7 @@ func TestArgsWhitelist(t *testing.T) {
 	commands := gitArgsCommandNames()
 	for _, argv := range [][]string{
 		{"rebase", "-i", "HEAD~3"}, {"cherry-pick", "abc"}, {"revert", "HEAD"}, {"bisect", "start"}, {"blame", "a.txt"},
-		{"submodule", "update"}, {"worktree", "add", "x"}, {"lfs", "pull"}, {"config", "user.name", "x"}, {"help"}, {"gc"},
+		{"submodule", "update"}, {"lfs", "pull"}, {"config", "user.name", "x"}, {"help"}, {"gc"},
 		{"am"}, {"filter-branch"}, {"hook", "run", "pre-commit"},
 	} {
 		_, err := gitParseArgs(argv)

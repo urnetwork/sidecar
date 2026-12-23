@@ -598,8 +598,17 @@ barrier gateway.call_table.lookup.after gateway_retry.go
 barrier gateway.call_table.lookup.before gateway_retry.go
 barrier gateway.kept.write.after gateway_kept.go
 barrier gateway.kept.write.before gateway_kept.go
+barrier git.admission_taint git_admission.go
+barrier git.fetch_registered git_fetch.go
 barrier git.fetch_taint git_fetch.go
 barrier git.journal_recorded git_journal.go
+barrier git.settle_registered git_borrow.go
+barrier git.settle_removed git_borrow.go
+barrier git.store_erase git_store_gc.go
+barrier git.store_index git_store.go
+barrier git.store_pack git_store.go
+barrier git.store_prune git_store_gc.go
+barrier git.store_replaced git_store_gc.go
 barrier git.worktree_write git_branch.go
 barrier git.worktree_write git_merge.go
 barrier git.worktree_write git_worktree.go
