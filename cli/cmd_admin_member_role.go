@@ -1,0 +1,416 @@
+// ur admin members role <member_id> <role>, and the other admins' yes to a change of the Team's people (§7.5, §7.9):
+//
+//	role     the change's plan from the verified log on the terminal: the role as it is and as it will be, whether it
+//	         changes the admin set, and how many admins sign. On a yes the daemon signs the AdminSet or MemberAdmit
+//	         under its presence prompt, or proposes it where k of n sign. It asks api for nothing: api mirrors the role
+//	         from the log and signs none itself
+//	approve  ur approve <proposal_id>, for a proposal that is no device's revocation (cmd_approve.go): what it does to
+//	         whose role at the newest state, who signed and until when, then this device's cosign of exactly that
+
+package main
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/docopt/docopt-go"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Their control methods.
+const (
+	urMethodAdminMemberRolePlan  = "admin.members.role_plan"
+	urMethodAdminMemberRole      = "admin.members.role"
+	urMethodAdminMemberProposals = "admin.members.proposals"
+	urMethodAdminMemberCosign    = "admin.members.cosign"
+)
+
+func init() {
+	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urAdminMemberRoleMethods)
+}
+
+// What a role change and its cosign ask of a target hosting a Sidecar.
+type urAdminMemberRolesTarget interface {
+	planMemberRole(memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error)
+	changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRoleChange, error)
+	memberProposals() ([]*sidecar.MemberProposal, error)
+	cosignMemberProposal(ctx context.Context, proposalId []byte, effect string) (*sidecar.MemberCosign, error)
+}
+
+func (self *urDaemonNetwork) planMemberRole(memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRolePlan, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	return running.PlanMemberRole(memberId, role)
+}
+
+// A confirmed control call, the person having answered on /dev/tty, under the daemon's presence prompt.
+func (self *urDaemonNetwork) changeMemberRole(ctx context.Context, memberId sidecar.Id, role bridge.MemberRole) (*sidecar.MemberRoleChange, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	return running.ChangeMemberRole(ctx, &sidecar.MemberRoleArgs{
+		MemberId: memberId, Role: role, Origin: sidecar.SidecarActConfirmed, Check: self.presenceCheck(running),
+	})
+}
+
+func (self *urDaemonNetwork) memberProposals() ([]*sidecar.MemberProposal, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	return running.MemberProposals()
+}
+
+// A confirmed control call, as changeMemberRole is.
+func (self *urDaemonNetwork) cosignMemberProposal(ctx context.Context, proposalId []byte, effect string) (*sidecar.MemberCosign, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	return running.CosignMemberProposal(ctx, &sidecar.MemberCosignArgs{
+		ProposalId: proposalId, Effect: effect, Origin: sidecar.SidecarActConfirmed, Check: self.presenceCheck(running),
+	})
+}
+
+// admin.members.role_plan's and admin.members.role's params. The role is a word, one of the seven.
+type urMemberRoleParams struct {
+	MemberId sidecar.Id `json:"member_id"`
+	Role     string     `json:"role"`
+}
+
+// The role change's plan as the method answers it.
+type urMemberRolePlanReply struct {
+	MemberId sidecar.Id `json:"member_id"`
+	Role     string     `json:"role"`
+	NewRole  string     `json:"new_role"`
+	// It changes the admin set, which Signatures of the admins sign.
+	AdminSet   bool `json:"admin_set,omitempty"`
+	Signatures int  `json:"signatures"`
+	// The Owners and Admins it leaves, and how many sign an authority statement from then on.
+	AdminCount     int `json:"admin_count"`
+	AdminThreshold int `json:"admin_threshold"`
+}
+
+// One member's role as a proposal changes it; an empty new_role removes the member.
+type urMemberRoleMove struct {
+	MemberId sidecar.Id `json:"member_id"`
+	Role     string     `json:"role"`
+	NewRole  string     `json:"new_role,omitempty"`
+}
+
+// An open change to the Team's people as the methods answer it: ids, roles and counts.
+type urMemberProposalReply struct {
+	// 64 lowercase hex.
+	ProposalId     string              `json:"proposal_id"`
+	Moves          []*urMemberRoleMove `json:"moves"`
+	AdminCount     int                 `json:"admin_count"`
+	AdminThreshold int                 `json:"admin_threshold"`
+	SignedBy       []sidecar.Id        `json:"signed_by"`
+	Signatures     int                 `json:"signatures"`
+	Windowed       bool                `json:"windowed,omitempty"`
+	ProposedAt     uint64              `json:"proposed_at"`
+	NotAfterMs     int64               `json:"not_after_ms"`
+	MaySign        bool                `json:"may_sign,omitempty"`
+	Presence       bool                `json:"presence,omitempty"`
+	// What admin.members.cosign takes back.
+	Effect string `json:"effect"`
+}
+
+// admin.members.proposals' reply.
+type urMemberProposalsReply struct {
+	Proposals []*urMemberProposalReply `json:"proposals"`
+}
+
+// admin.members.cosign's params: the proposal, and what the person was shown that it does.
+type urMemberCosignParams struct {
+	ProposalId string `json:"proposal_id"`
+	Effect     string `json:"effect"`
+}
+
+// Its reply: whether one more signature completed it, and the cosign's entry, 0 while the post's answer is lost.
+type urMemberCosignReply struct {
+	EntryVersion uint64 `json:"entry_version,omitempty"`
+	Pending      bool   `json:"pending,omitempty"`
+	Completes    bool   `json:"completes,omitempty"`
+}
+
+// A role's word, "" for none.
+func urMemberRoleWord(role bridge.MemberRole) string {
+	if role == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
+		return ""
+	}
+	return strings.ToLower(strings.TrimPrefix(role.String(), "MEMBER_ROLE_"))
+}
+
+func urMemberProposalReplyOf(proposal *sidecar.MemberProposal) *urMemberProposalReply {
+	reply := &urMemberProposalReply{
+		ProposalId: hex.EncodeToString(proposal.ProposalId), Moves: []*urMemberRoleMove{},
+		AdminCount: proposal.AdminCount, AdminThreshold: proposal.AdminThreshold,
+		SignedBy: append([]sidecar.Id{}, proposal.SignedBy...), Signatures: proposal.Signatures, Windowed: proposal.Windowed,
+		ProposedAt: proposal.ProposedAt, NotAfterMs: proposal.NotAfter.UnixMilli(),
+		MaySign: proposal.MaySign, Presence: proposal.Presence, Effect: proposal.Effect,
+	}
+	for _, move := range proposal.Moves {
+		reply.Moves = append(reply.Moves, &urMemberRoleMove{
+			MemberId: move.MemberId, Role: urMemberRoleWord(move.Role), NewRole: urMemberRoleWord(move.NewRole),
+		})
+	}
+	return reply
+}
+
+// The role methods over target, when it hosts a Sidecar.
+func urAdminMemberRoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
+	members, ok := target.(urAdminMemberRolesTarget)
+	if !ok {
+		return nil
+	}
+	roleParams := func(call *sidecar.DaemonCall) (sidecar.Id, bridge.MemberRole, error) {
+		params := &urMemberRoleParams{}
+		if err := decodeUrParams(call, params); err != nil {
+			return sidecar.Id{}, 0, err
+		}
+		role, ok := sidecar.ParseMemberRole(params.Role)
+		if !ok {
+			return sidecar.Id{}, 0, sidecar.ErrMemberRoleUnknown
+		}
+		return params.MemberId, role, nil
+	}
+	return []*sidecar.DaemonMethod{
+		{
+			Name: urMethodAdminMemberRolePlan,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				memberId, role, err := roleParams(call)
+				if err != nil {
+					return nil, err
+				}
+				plan, err := members.planMemberRole(memberId, role)
+				if err != nil {
+					return nil, err
+				}
+				return &urMemberRolePlanReply{
+					MemberId: plan.MemberId, Role: urMemberRoleWord(plan.Role), NewRole: urMemberRoleWord(plan.NewRole),
+					AdminSet: plan.AdminSet, Signatures: plan.Signatures, AdminCount: plan.AdminCount, AdminThreshold: plan.AdminThreshold,
+				}, nil
+			},
+		},
+		{
+			Name:    urMethodAdminMemberRole,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				memberId, role, err := roleParams(call)
+				if err != nil {
+					return nil, err
+				}
+				change, err := members.changeMemberRole(ctx, memberId, role)
+				// signed and kept, its post going again, is no failure: the decision is made
+				if change == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
+					return nil, err
+				}
+				return &urMemberRevokeActReply{
+					EntryVersion: change.Entry.GetVersion(), ProposalId: hex.EncodeToString(change.ProposalId), Pending: change.Pending,
+				}, nil
+			},
+		},
+		{
+			Name: urMethodAdminMemberProposals,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				proposals, err := members.memberProposals()
+				if err != nil {
+					return nil, err
+				}
+				reply := &urMemberProposalsReply{Proposals: []*urMemberProposalReply{}}
+				for _, proposal := range proposals {
+					reply.Proposals = append(reply.Proposals, urMemberProposalReplyOf(proposal))
+				}
+				return reply, nil
+			},
+		},
+		{
+			Name:    urMethodAdminMemberCosign,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMemberCosignParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				proposalId, err := hex.DecodeString(params.ProposalId)
+				if err != nil {
+					return nil, sidecar.ErrMemberProposalUnknown
+				}
+				cosign, err := members.cosignMemberProposal(ctx, proposalId, params.Effect)
+				if cosign == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
+					return nil, err
+				}
+				return &urMemberCosignReply{
+					EntryVersion: cosign.Entry.GetVersion(), Pending: cosign.Pending, Completes: cosign.Proposal.Completes(),
+				}, nil
+			},
+		},
+	}
+}
+
+// How many admins sign what comes after, as a plan and a proposal say it.
+func urMemberAdminsLine(adminCount int, adminThreshold int) string {
+	return fmt.Sprintf("  the team then has %d Owner(s) and Admin(s), and %d of them sign a change to them", adminCount, adminThreshold)
+}
+
+// The role change's plan, as the terminal shows it before the person answers.
+func urMemberRolePlanLines(plan *urMemberRolePlanReply) []string {
+	lines := []string{fmt.Sprintf("change member %s from %s to %s", plan.MemberId, plan.Role, plan.NewRole)}
+	if plan.AdminSet {
+		lines = append(lines, urMemberAdminsLine(plan.AdminCount, plan.AdminThreshold))
+	}
+	if 1 < plan.Signatures {
+		lines = append(lines, fmt.Sprintf("  it takes %d of the admins' signatures, this device's the first; the rest approve it", plan.Signatures))
+	}
+	return lines
+}
+
+// ur admin members role: the plan on the terminal, and on a yes the signature.
+func runUrAdminMemberRole(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	text, _ := options.String("<member_id>")
+	memberId, err := sidecar.ParseId(text)
+	if err != nil {
+		return fmt.Errorf("a member is its member_id: %q", text)
+	}
+	word, _ := options.String("<role>")
+	params := &urMemberRoleParams{MemberId: memberId, Role: word}
+	plan := &urMemberRolePlanReply{}
+	if err := cli.callDaemon(ctx, urMethodAdminMemberRolePlan, params, false, plan); err != nil {
+		return err
+	}
+	tty, err := cli.openTty()
+	if err != nil {
+		return fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	for _, line := range urMemberRolePlanLines(plan) {
+		fmt.Fprintln(tty, line)
+	}
+	tty.Close()
+	confirmed, err := confirmOnTty(cli, "change the role?")
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	act := &urMemberRevokeActReply{}
+	if err := cli.callDaemon(ctx, urMethodAdminMemberRole, params, true, act); err != nil {
+		return err
+	}
+	switch {
+	case act.ProposalId != "":
+		cli.printf("the change is proposed: another Owner or Admin runs ur approve %s\n", act.ProposalId)
+	case act.Pending:
+		cli.printf("signed: the network's answer was lost, so the same statement is sent again until it lands\n")
+	default:
+		cli.printf("member %s is %s, at entry %d\n", memberId, plan.NewRole, act.EntryVersion)
+	}
+	return nil
+}
+
+// What a proposal does, in one line.
+func urMemberMovesText(proposal *urMemberProposalReply) string {
+	texts := []string{}
+	for _, move := range proposal.Moves {
+		if move.NewRole == "" {
+			texts = append(texts, fmt.Sprintf("remove member %s (%s)", move.MemberId, move.Role))
+		} else {
+			texts = append(texts, fmt.Sprintf("member %s from %s to %s", move.MemberId, move.Role, move.NewRole))
+		}
+	}
+	return strings.Join(texts, ", ")
+}
+
+// The changes to the Team's people this device may sign, for ur approve's list.
+func urPendingMemberProposals(ctx context.Context, cli *urCli) ([]*urMemberProposalReply, error) {
+	reply := &urMemberProposalsReply{}
+	if err := cli.callDaemon(ctx, urMethodAdminMemberProposals, nil, false, reply); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(reply.Proposals, func(proposal *urMemberProposalReply) bool { return !proposal.MaySign }), nil
+}
+
+// A proposal's lines, as the terminal shows them before the person answers.
+func urMemberProposalLines(proposal *urMemberProposalReply) []string {
+	lines := []string{"A proposal to change the team's people: " + urMemberMovesText(proposal)}
+	if slices.ContainsFunc(proposal.Moves, func(move *urMemberRoleMove) bool { return move.NewRole == "" }) {
+		lines = append(lines, "  a removed member's devices are revoked with them")
+	}
+	lines = append(lines, urMemberAdminsLine(proposal.AdminCount, proposal.AdminThreshold))
+	signers := []string{}
+	for _, signer := range proposal.SignedBy {
+		signers = append(signers, signer.String())
+	}
+	lines = append(lines, fmt.Sprintf("  proposed at entry %d, signed so far by %s: %d of the %d it takes",
+		proposal.ProposedAt, strings.Join(signers, ", "), len(signers), proposal.Signatures))
+	if proposal.Windowed {
+		lines = append(lines, "  a recovery key signed it, so it lands no sooner than 72 hours after that")
+	}
+	lines = append(lines, fmt.Sprintf("  it expires unsigned at %s", time.UnixMilli(proposal.NotAfterMs).UTC().Format(time.RFC3339)))
+	if proposal.Presence {
+		lines = append(lines, "  the authenticator then asks for biometry, a passcode or a touch")
+	}
+	return lines
+}
+
+// ur approve <proposal_id> for a change to the Team's people; found false for an id none of them has, nothing done.
+func runUrApproveMemberProposal(ctx context.Context, cli *urCli, proposalIdText string) (found bool, err error) {
+	reply := &urMemberProposalsReply{}
+	if err := cli.callDaemon(ctx, urMethodAdminMemberProposals, nil, false, reply); err != nil {
+		return false, err
+	}
+	var proposal *urMemberProposalReply
+	for _, open := range reply.Proposals {
+		if open.ProposalId == proposalIdText {
+			proposal = open
+		}
+	}
+	if proposal == nil {
+		return false, nil
+	}
+	if !proposal.MaySign {
+		return true, sidecar.ErrMemberProposalSigner
+	}
+	tty, err := cli.openTty()
+	if err != nil {
+		return true, fmt.Errorf("%w: %w", errUrNoTty, err)
+	}
+	for _, line := range urMemberProposalLines(proposal) {
+		fmt.Fprintln(tty, line)
+	}
+	tty.Close()
+	confirmed, err := confirmOnTty(cli, "Approve the change?")
+	if err != nil {
+		return true, err
+	}
+	if !confirmed {
+		cli.printf("nothing changed\n")
+		return true, nil
+	}
+	cosigned := &urMemberCosignReply{}
+	params := &urMemberCosignParams{ProposalId: proposalIdText, Effect: proposal.Effect}
+	if err := cli.callDaemon(ctx, urMethodAdminMemberCosign, params, true, cosigned); err != nil {
+		return true, err
+	}
+	switch {
+	case cosigned.Pending:
+		cli.printf("signed: the network's answer was lost, so the same statement is sent again until it lands\n")
+	case cosigned.Completes:
+		cli.printf("proposal %s: approved at entry %d\n", proposalIdText, cosigned.EntryVersion)
+	default:
+		cli.printf("proposal %s: signed at entry %d; it still waits for another Owner or Admin\n", proposalIdText, cosigned.EntryVersion)
+	}
+	return true, nil
+}

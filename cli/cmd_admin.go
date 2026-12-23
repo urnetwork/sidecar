@@ -20,6 +20,9 @@
 //	                                            proposal its cosigns complete. Held before the server is asked for
 //	                                            anything where a shared inbox would lose its keys with the member's
 //	                                            devices, unless --lose-inboxes says to lose it
+//	ur admin members role <member_id> <role>    the role change's plan from the verified log, confirmed on /dev/tty,
+//	                                            then the statement the daemon signs, or proposes for the other admins'
+//	                                            ur approve; api is asked for nothing (cmd_admin_member_role.go)
 //	ur admin oauth-clients [list]               GET /network/oauth-clients
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
 //	ur admin oauth-clients revoke <id>          POST /network/oauth-client-revoke
@@ -120,6 +123,7 @@ var (
 			"  ur admin members [list] [--after=<after>] [--device]",
 			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--device]",
 			"  ur admin members remove <member_id> [--lose-inboxes] [--device]",
+			"  ur admin members role <member_id> <role>",
 		},
 		run: runUrAdminMembers,
 	})
@@ -282,6 +286,8 @@ func urAdminRun(ctx context.Context, cli *urCli, options docopt.Opts, command *s
 // ur admin members.
 func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	switch {
+	case urOptionBool(options, "role"):
+		return runUrAdminMemberRole(ctx, cli, options)
 	case urOptionBool(options, "invite"):
 		email, _ := options.String("<email>")
 		role, _ := options.String("--role")
@@ -394,14 +400,16 @@ func (self *urDaemonNetwork) planMemberRevoke(ctx context.Context, memberId side
 	return running.PlanMemberRemoval(ctx, memberId)
 }
 
-// A confirmed control call, the person having answered on /dev/tty. The daemon's presence prompt is §16's, so an act
-// the log covers is refused until it lands, never signed without the check.
+// A confirmed control call, the person having answered on /dev/tty, under the daemon's presence prompt where the log
+// covers the act: never signed without the check.
 func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
 	}
-	return running.RemoveMember(ctx, &sidecar.MemberRemoveArgs{MemberId: memberId, Origin: sidecar.SidecarActConfirmed, LoseInboxes: loseInboxes})
+	return running.RemoveMember(ctx, &sidecar.MemberRemoveArgs{
+		MemberId: memberId, Origin: sidecar.SidecarActConfirmed, Check: self.presenceCheck(running), LoseInboxes: loseInboxes,
+	})
 }
 
 // admin.members.plan's and admin.members.act's params.
