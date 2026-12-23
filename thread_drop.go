@@ -74,10 +74,12 @@ type threadDrops struct {
 	stateLock     sync.Mutex
 	wake          chan struct{}
 	resolve       threadArchiveResolve
-	local         threadFoldersLocal
-	clock         Clock
-	settings      *ThreadSettings
-	files         threadDropFiles
+	// has this device erase in the vault, before an archive it will have to erase is written; nil where it already does
+	admin    func(ctx context.Context) error
+	local    threadFoldersLocal
+	clock    Clock
+	settings *ThreadSettings
+	files    threadDropFiles
 	// the files of the enclave of the person's that writes as holder, nil where none does (thread_container_work.go)
 	container func(ctx context.Context, holder Id) *threadContainerFiles
 	// carries out the drops made on another device (thread_drop_waiting.go); nil where none can come
@@ -555,6 +557,11 @@ func (self *threadDrops) seal(ctx context.Context, op *threadDropDecision) error
 	for _, prev := range journals {
 		if prev.Receipt.Label.Thread == j.Receipt.Label.Thread && !prev.Receipt.Restored && prev.Phase != "retired" {
 			return ErrThreadReviewChanged
+		}
+	}
+	if self.admin != nil {
+		if err := self.admin(ctx); err != nil {
+			return err
 		}
 	}
 	j.Receipt.Label.Archive = NewId()
