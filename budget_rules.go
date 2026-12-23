@@ -228,8 +228,8 @@ func computeBudgetRowPeriods(row *protocol.AclComputeBudgetRow) []ComputeBudgetP
 }
 
 // The compute block's budget rows that bind subject at now: each whose subject atom it holds (AclState's
-// SubjectHoldsAtom), or its sponsor does where it is an agents' enclave and the row is not per subject; none where the
-// rows hold no compute block.
+// SubjectHoldsAtom), or its sponsor does where it is an agents' enclave, which holds no atom itself, and the row is not
+// per subject; none where the rows hold no compute block.
 func ComputePolicyBudgetsBinding(state *AclState, subject AclSubject, now time.Time) []*protocol.AclComputeBudgetRow {
 	binding := []*protocol.AclComputeBudgetRow{}
 	if state == nil {

@@ -18,7 +18,6 @@ import (
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -33,8 +32,9 @@ type testEnclaveCallers struct {
 	laptop    *ComputeCaller
 }
 
-// The callers of a network whose head turned features on.
-func newTestEnclaveCallers(t *testing.T, features sidecar.AuthFeature) *testEnclaveCallers {
+// The callers of a network under policy, "" the one it is made with. Its first head turned on the features under which
+// rules answer for a member's models (config_bootstrap.go).
+func newTestEnclaveCallers(t *testing.T, policy string) *testEnclaveCallers {
 	t.Helper()
 	net := sidecartest.NewNet(t.Context(), nil)
 	t.Cleanup(net.Close)
@@ -46,7 +46,12 @@ func newTestEnclaveCallers(t *testing.T, features sidecar.AuthFeature) *testEncl
 	network := sidecartest.NewAdmissionNet(t, tier)
 	t.Cleanup(network.Close)
 	sponsorId, device := network.ConsentedMember("enclave sponsor")
-	network.SetServiceSettings(&protocol.ServiceSettings{AuthFeatures: uint32(features)})
+	if state := network.State(); !state.AuthFeatureOn(sidecar.AuthFeatureEnclaves) || !state.AuthFeatureOn(sidecar.AuthFeatureComputePolicy) {
+		t.Fatal("the network was made without the enclaves' features")
+	}
+	if policy != "" {
+		network.SaveAclPolicy([]byte(policy), nil)
+	}
 	incarnation := func(label string) *sidecartest.AdmissionDevice {
 		runner := network.Device(label, sidecar.Id{})
 		tags := []sidecar.Id{sidecar.EnclaveTagAtom(), sidecar.EnclaveIdTagAtom(network.Id("restarted enclave"))}
@@ -93,9 +98,6 @@ func (self *testEnclaveCallers) serveAs(t *testing.T, fixture *computeFixture, c
 	}
 }
 
-// The features under which rules answer for a member's models.
-const testEnclaveFeatures = sidecar.AuthFeatureEnclaves | sidecar.AuthFeatureComputePolicy
-
 // Every design route by whether an enclave calls it. A route added without a decision here fails, since what an
 // enclave may call is its sponsor's money and their network's state.
 func TestComputeEnclaveCallsItsRoutesAlone(t *testing.T) {
@@ -105,7 +107,7 @@ func TestComputeEnclaveCallsItsRoutesAlone(t *testing.T) {
 		ComputeRouteSearchAuthorize: true, ComputeRouteSearchOutcomes: true, ComputeRouteBudgetRaise: true,
 		ComputeRouteEnclaveGet: true,
 	}
-	callers := newTestEnclaveCallers(t, testEnclaveFeatures)
+	callers := newTestEnclaveCallers(t, "")
 	counting := &countingComputeHandler{}
 	fixture := newComputeFixture(t, &computeFixtureOptions{handlers: countingComputeHandlers(counting), approvalGate: &fakeComputeApprovalGate{}})
 	callers.serveAs(t, fixture, callers.enclave)
@@ -159,7 +161,7 @@ func TestComputeEnclaveCallsItsRoutesAlone(t *testing.T) {
 
 // Whom a caller's charges count to, and that an enclave stays no member for everything else.
 func TestComputeCallerChargedMember(t *testing.T) {
-	callers := newTestEnclaveCallers(t, testEnclaveFeatures)
+	callers := newTestEnclaveCallers(t, "")
 	if charged := callers.enclave.ChargedMemberId(); charged == nil || *charged != callers.sponsorId {
 		t.Errorf("the enclave's charges count to %v", charged)
 	}
@@ -191,7 +193,7 @@ func TestComputeCallerChargedMember(t *testing.T) {
 
 // A direct call of an enclave is held as its sponsor's spend on its own budgets, its lost incarnation named beside it.
 func TestAuthorizeCountsAnEnclavesCallToItsSponsor(t *testing.T) {
-	callers := newTestEnclaveCallers(t, testEnclaveFeatures)
+	callers := newTestEnclaveCallers(t, "")
 	world := newTestDirectWorld(t, nil)
 	callers.serveAs(t, world.fixture, callers.enclave)
 	request := world.request(testComputeId("request-1"), "body")
@@ -209,7 +211,9 @@ func TestAuthorizeCountsAnEnclavesCallToItsSponsor(t *testing.T) {
 
 // Where no rule lets the sponsor run the model, the enclave's call is refused before anything is held or signed.
 func TestAuthorizeRefusesAnEnclaveWhatNoRuleLetsItsSponsor(t *testing.T) {
-	callers := newTestEnclaveCallers(t, sidecar.AuthFeatureEnclaves)
+	callers := newTestEnclaveCallers(t, `{"grants": [
+		{"src": ["autogroup:admin"], "dst": ["model:*"], "allow": ["infer"]},
+		{"src": ["autogroup:member"], "dst": ["autogroup:member"], "allow": ["dial"]}]}`)
 	world := newTestDirectWorld(t, nil)
 	callers.serveAs(t, world.fixture, callers.enclave)
 	requireDirectRefusal(t, world.authorize(world.request(testComputeId("request-1"), "body")), ComputeRefusalModelRefused, ComputeDirectRefusedRule)
@@ -221,7 +225,7 @@ func TestAuthorizeRefusesAnEnclaveWhatNoRuleLetsItsSponsor(t *testing.T) {
 // An enclave settles the calls it authorized and no one else's of the network, whose usage and charge a settlement
 // answers.
 func TestSettleRefusesAnEnclaveAnothersCall(t *testing.T) {
-	callers := newTestEnclaveCallers(t, testEnclaveFeatures)
+	callers := newTestEnclaveCallers(t, "")
 	world := newTestSettleWorld(t, nil)
 	callers.serveAs(t, world.fixture, callers.laptop)
 	request, answer := world.admit(testComputeId("request-laptop"), "the laptop's body", 1)
@@ -244,7 +248,7 @@ func TestSettleRefusesAnEnclaveAnothersCall(t *testing.T) {
 
 // A search of an enclave counts as its direct calls do.
 func TestSearchAdmitCountsAnEnclavesSearchToItsSponsor(t *testing.T) {
-	callers := newTestEnclaveCallers(t, testEnclaveFeatures)
+	callers := newTestEnclaveCallers(t, "")
 	fixture := newComputeSearchFixture(t, nil)
 	callers.serveAs(t, fixture.computeFixture, callers.enclave)
 	fixture.ledger.fund(fixture.networkId, 10*model.ComputeCreditNanoUsd)
@@ -267,7 +271,7 @@ func TestSearchAdmitCountsAnEnclavesSearchToItsSponsor(t *testing.T) {
 // An enclave reaches a provider's evidence host, and never a setup address, its sponsor's other enclaves' among them:
 // the allowlist is not even asked.
 func TestTunnelRefusesAnEnclaveEverySetupAddress(t *testing.T) {
-	callers := newTestEnclaveCallers(t, testEnclaveFeatures)
+	callers := newTestEnclaveCallers(t, "")
 	world := newTestTunnelWorld(t, nil)
 	callers.serveAs(t, world.fixture, callers.enclave)
 	world.allowlist.set(testTunnelSetup, &testTunnelAllowlistEntry{networkId: callers.enclave.NetworkId, enclaveId: testComputeId("enclave-1"), state: "attesting"})
