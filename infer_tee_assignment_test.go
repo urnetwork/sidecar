@@ -58,7 +58,7 @@ func newTestTeeAssignmentWorld(t *testing.T, change func(world *testTeePathWorld
 		}
 		if off {
 			return nil, &ComputeServiceError{Route: "POST /v1/infer/prepare", Status: http.StatusServiceUnavailable,
-				Code: InferErrorCapacity, Reason: inferTeeBrokerNoBeacon, RetryAfter: time.Second}
+				Code: string(InferErrorCapacity), Reason: inferTeeBrokerNoBeacon, RetryAfter: time.Second}
 		}
 		return self.relay(request, answer)
 	}
@@ -173,7 +173,7 @@ func TestTeePathTakesNoBeaconEvidenceWithoutItsOwnRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.set(true, true)
-	world.chutes.tdx.clock.Advance(time.Minute)
+	world.chutes.tdx.clock.Set(world.chutes.tdx.clock.Now().Add(time.Minute))
 	world.requireRate(t, "a device whose read is past AssignmentMaxAge")
 	world.requirePrepares(t, inferTeeNonceAuthorityDevice)
 }
