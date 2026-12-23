@@ -39,7 +39,7 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	if !ok {
 		t.Fatal("the fixture has no member")
 	}
-	target, err := core.harnessDeviceTarget(t.Context(), device)
+	target, err := core.harnessDeviceTarget(t.Context(), core.CaptureMemberTeamScope, device)
 	if err != nil || !core.deviceManagementAllowed(t.Context(), target) {
 		t.Fatalf("the device with a member replica: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestMemberTeamScopeRefusesOtherDevicesWithoutAReplica(t *testing.T) {
 	if list, err := core.RemoteHarnessListForMember(t.Context(), memberId); list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Errorf("the devices' agents: %v", err)
 	}
-	if _, err := core.harnessDeviceTarget(t.Context(), device); !errors.Is(err, ErrMemberTeamScopeRefused) {
+	if _, err := core.harnessDeviceTarget(t.Context(), core.CaptureMemberTeamScope, device); !errors.Is(err, ErrMemberTeamScopeRefused) {
 		t.Errorf("a device chosen to manage: %v", err)
 	}
 	if core.deviceManagementAllowed(t.Context(), target) {
@@ -187,7 +187,7 @@ func TestMemberTeamScopeRefusesInProcessReviewsWithoutAReplica(t *testing.T) {
 // Only the daemon's own reads name the forms that work without a member replica.
 func TestDaemonMemberScopeIsNamedByTheDaemonAlone(t *testing.T) {
 	want := map[string][]string{
-		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "member_review_daemon.go", "member_team_scope.go"},
+		"captureDaemonMemberTeamScope": {"daemon_team_read.go", "harness_remote_daemon.go", "member_review_daemon.go", "member_team_scope.go"},
 		"memberTeamFollower":           {"member_team_scope.go"},
 		"safetyApprovalSourceHere":     {"member_review_daemon.go", "safety_modes.go", "safety_modes_review.go"},
 	}

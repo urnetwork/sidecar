@@ -17,6 +17,8 @@ const HarnessDaemonMethodDeviceRead = "harness.device_read"
 
 // Native terminal device operations.
 const (
+	// All of the member's other devices and enclaves, with no selector.
+	HarnessDeviceRoster   = "device_roster"
 	HarnessDeviceSelect   = "device_select"
 	HarnessDeviceList     = "device_list"
 	HarnessDeviceManage   = "device_manage"
@@ -81,8 +83,20 @@ func (self *harnessDaemonRemote) deviceReadMethod(source *harnessDaemonSource) *
 			return nil, ErrHarnessPersonOnly
 		}
 		switch params.Operation {
+		case HarnessDeviceRoster:
+			if len(params.Body) != 0 || params.Harness != "" || params.View != "" {
+				return nil, ErrHarnessRpcRefused
+			}
+			list, err := call.Sidecar.remoteHarnessSnapshot(ctx, harnessDaemonListScope(call.Sidecar), "", false)
+			if err == nil && current() {
+				harnessDaemonListed(list)
+				return list, nil
+			}
 		case HarnessDeviceSelect, HarnessDeviceList, HarnessDevicePreview:
-			result, err := call.Sidecar.harnessDeviceOperation(ctx, call.NetworkId, nil, &params, current)
+			result, err := call.Sidecar.harnessDeviceOperation(ctx, harnessDaemonListScope(call.Sidecar), call.NetworkId, nil, &params, current)
+			if list, ok := result.(*RemoteHarnessList); ok && list != nil {
+				harnessDaemonListed(list)
+			}
 			if err == nil && current() && (params.Operation == HarnessDeviceList || self.rememberDevice(ctx, call, &params, result)) {
 				return result, nil
 			}
@@ -173,21 +187,26 @@ func (self *harnessDaemonRemote) device(ctx context.Context, call *DaemonCall, c
 	if scope == nil {
 		return nil, ErrHarnessPersonOnly
 	}
-	return call.Sidecar.harnessDeviceOperation(ctx, call.NetworkId, control, p, func() bool {
+	return call.Sidecar.harnessDeviceOperation(ctx, call.Sidecar.CaptureMemberTeamScope, call.NetworkId, control, p, func() bool {
 		return self.admitted(ctx, call) && control.owner.Err() == nil && scope.Current()
 	})
 }
 
 // Distinct read and confirmed entry points share target resolution only.
-func (self *Sidecar) harnessDeviceOperation(ctx context.Context, network Id, control *HarnessRemoteControl, p *HarnessRemoteParams, admitted func() bool) (any, error) {
+// Only a device's row, which opens no link, is read over listScope.
+func (self *Sidecar) harnessDeviceOperation(ctx context.Context, listScope memberTeamScopeCapture, network Id, control *HarnessRemoteControl, p *HarnessRemoteParams, admitted func() bool) (any, error) {
 	request, err := harnessDeviceRequest(p)
 	if err != nil {
 		return nil, err
 	}
+	capture := memberTeamScopeCapture(self.CaptureMemberTeamScope)
+	if p.Operation == HarnessDeviceList && !request.Live {
+		capture = listScope
+	}
 	if (control != nil) != (p.Operation == HarnessDeviceManage || p.Operation == HarnessDeviceContinue) || !admitted() {
 		return nil, ErrHarnessPersonOnly
 	}
-	target, err := self.harnessDeviceTarget(ctx, request.Selector)
+	target, err := self.harnessDeviceTarget(ctx, capture, request.Selector)
 	if err != nil || target.Network != network {
 		return nil, ErrRemoteHarnessUnavailable
 	}
@@ -195,7 +214,7 @@ func (self *Sidecar) harnessDeviceOperation(ctx context.Context, network Id, con
 		if !admitted() {
 			return false
 		}
-		fresh, err := self.harnessDeviceTarget(ctx, request.Selector)
+		fresh, err := self.harnessDeviceTarget(ctx, capture, request.Selector)
 		return err == nil && fresh == target
 	}
 	name := "device:" + target.Device.String()
@@ -204,7 +223,7 @@ func (self *Sidecar) harnessDeviceOperation(ctx context.Context, network Id, con
 		if request.Live && !self.deviceManagementAllowed(ctx, target) {
 			return nil, ErrHarnessRpcRefused
 		}
-		list, err := self.remoteHarnessSnapshot(ctx, name, request.Live)
+		list, err := self.remoteHarnessSnapshot(ctx, capture, name, request.Live)
 		if err != nil || len(list.Harnesses) != 1 || list.Harnesses[0].Name != target.Name ||
 			list.Harnesses[0].Id != name || list.Harnesses[0].Kind != "device" || !current() || request.Live && !self.deviceManagementAllowed(ctx, target) {
 			return nil, ErrRemoteHarnessUnavailable

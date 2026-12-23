@@ -1,5 +1,7 @@
 // ur harness ls shows only the current member's targets (§7.10). Opening
-// this view uses local observations unless the person asks for --live.
+// this view uses local observations unless the person asks for --live. The
+// whole list comes from harness.device_read, which ur daemon answers over its
+// own config follower. One enclave and --live need a member replica.
 package main
 
 import (
@@ -102,6 +104,11 @@ func runUrHarnessList(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if len(result.Harnesses) != 1 || result.Harnesses[0] == nil || result.Harnesses[0].Kind != "device" ||
 			(result.Harnesses[0].Id != "device:"+device && result.Harnesses[0].Name != device) {
 			return sidecar.ErrRemoteHarnessUnavailable
+		}
+	} else if request.Enclave == "" && !request.Live {
+		roster := &sidecar.HarnessRemoteParams{Network: request.Network, Operation: sidecar.HarnessDeviceRoster}
+		if err := cli.callDaemon(ctx, sidecar.HarnessDaemonMethodDeviceRead, roster, false, result); err != nil {
+			return err
 		}
 	} else if err := cli.callDaemon(ctx, urHarnessListMethod, request, false, result); err != nil {
 		return err

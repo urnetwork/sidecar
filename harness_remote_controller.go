@@ -233,12 +233,12 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 	if enclave != "" {
 		selected = "enclave:" + enclave
 	}
-	return self.remoteHarnessSnapshot(ctx, selected, live)
+	return self.remoteHarnessSnapshot(ctx, self.CaptureMemberTeamScope, selected, live)
 }
 
 // Apply a verified filter before any observation or live read.
-func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, selected string, live bool) (*RemoteHarnessList, error) {
-	list, targets, host, err := self.remoteHarnessList(ctx, selected)
+func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, capture memberTeamScopeCapture, selected string, live bool) (*RemoteHarnessList, error) {
+	list, targets, host, err := self.remoteHarnessListFor(ctx, capture, selected, Id{})
 	if err != nil {
 		return nil, err
 	}

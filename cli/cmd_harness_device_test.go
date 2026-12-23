@@ -25,6 +25,13 @@ type testUrDeviceReview struct {
 func (self *testUrDeviceReview) serve(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 	var params sidecar.HarnessRemoteParams
 	var request sidecar.HarnessDeviceRequest
+	if err := decodeUrParams(call, &params); err == nil && !call.Confirmed && params.Network == "example" &&
+		params.Operation == sidecar.HarnessDeviceRoster && len(params.Body) == 0 {
+		self.reads.Add(1)
+		return &sidecar.RemoteHarnessList{Harnesses: []*sidecar.RemoteHarnessListEntry{{
+			RemoteHarnessView: sidecar.RemoteHarnessView{Id: "device:" + self.review.Target.Device.String(), Kind: "device", Name: self.review.Target.Name},
+		}}}, nil
+	}
 	if decodeUrParams(call, &params) != nil || params.Network != "example" || json.Unmarshal(params.Body, &request) != nil || request.Selector != "desk" {
 		return nil, sidecar.ErrHarnessRpcRefused
 	}
@@ -83,11 +90,16 @@ func TestUrHarnessDeviceFlag(t *testing.T) {
 		!strings.Contains(stdout.String(), "device:"+host.review.Target.Device.String()) || !strings.Contains(stdout.String(), `"live":true`) {
 		t.Fatal("list", code, stdout.String(), stderr.String())
 	}
+	cli, stdout, stderr = newTestUrCli(d.socketPath)
+	if code := cli.main(t.Context(), []string{"ur", "harness", "ls", "--network=example"}); code != urExitOk ||
+		!strings.Contains(stdout.String(), "device:"+host.review.Target.Device.String()) || !strings.Contains(stdout.String(), "local view") {
+		t.Fatal("list of all", code, stdout.String(), stderr.String())
+	}
 	cli, _, stderr = newTestUrCli(d.socketPath)
 	tty := &testTty{lines: []string{"n"}}
 	cli.openTty = func() (urTty, error) { return tty, nil }
 	if code := cli.main(t.Context(), []string{"ur", "harness", "--device", "desk", "--network=example", "--plain"}); code == urExitOk ||
-		!strings.Contains(tty.written.String(), host.review.Target.Device.String()) || host.reads.Load() != 2 || host.actions.Load() != 0 {
+		!strings.Contains(tty.written.String(), host.review.Target.Device.String()) || host.reads.Load() != 3 || host.actions.Load() != 0 {
 		t.Fatal("declined attach", code, tty.written.String(), stderr.String())
 	}
 }

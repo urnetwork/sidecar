@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -71,9 +72,12 @@ type HarnessRemoteControl struct {
 	owner         context.Context
 	end           context.CancelFunc
 	core          *Sidecar
-	lock          sync.Mutex
-	closed        bool
-	views         map[Id]*harnessRemoteControlView
+	// The member scope a listing is read over: an app's own replica, or ur daemon's follower for a person's control
+	// session, which harness_remote_daemon.go alone sets. An opened view never takes it.
+	listScope memberTeamScopeCapture
+	lock      sync.Mutex
+	closed    bool
+	views     map[Id]*harnessRemoteControlView
 }
 
 // A view's requested session is independent of its shared management
@@ -112,7 +116,7 @@ func (self *Sidecar) NewHarnessRemoteControl(ctx context.Context) *HarnessRemote
 		settings = self.settings.Harness
 	}
 	life, end := context.WithCancel(ctx)
-	result := &HarnessRemoteControl{settings: settings, core: self, owner: life, end: end, views: map[Id]*harnessRemoteControlView{}}
+	result := &HarnessRemoteControl{settings: settings, core: self, listScope: self.CaptureMemberTeamScope, owner: life, end: end, views: map[Id]*harnessRemoteControlView{}}
 	context.AfterFunc(ctx, result.Close)
 	return result
 }
@@ -400,7 +404,10 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 			if !ok || member.String() != text {
 				return nil, ErrHarnessRpcRefused
 			}
-			list, err := self.core.RemoteHarnessListForMember(ctx, member)
+			list, _, _, err := self.core.remoteHarnessListFor(ctx, self.listScope, "", member)
+			if errors.Is(err, ErrMemberTeamScopeRefused) {
+				return nil, err
+			}
 			if err != nil || self.owner.Err() != nil || ctx.Err() != nil {
 				return nil, ErrHarnessRpcRefused
 			}
@@ -414,7 +421,15 @@ func (self *HarnessRemoteControl) Call(ctx context.Context, p *HarnessRemotePara
 		if p.View != "" || p.Harness != "" || !harnessRemoteBody(p.Body, &filter) {
 			return nil, ErrHarnessRpcRefused
 		}
-		list, err := self.core.RemoteHarnessSnapshot(ctx, filter.Enclave, filter.Live)
+		selected, scope := "", self.listScope
+		if filter.Enclave != "" {
+			selected = "enclave:" + filter.Enclave
+		}
+		if filter.Live {
+			// it opens a link to each device, which is no listing
+			scope = self.core.CaptureMemberTeamScope
+		}
+		list, err := self.core.remoteHarnessSnapshot(ctx, scope, selected, filter.Live)
 		if err != nil {
 			return nil, err
 		}
