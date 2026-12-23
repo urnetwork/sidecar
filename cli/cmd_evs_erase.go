@@ -290,7 +290,7 @@ func printUrEvsErasePreview(out io.Writer, preview *urEvsErasePreviewReply) {
 	}
 	fmt.Fprintf(out, "%s: %s, %d version(s), destroyed for good\n", preview.Path, standing, preview.VersionCount)
 	if preview.Route == string(sidecar.EvsFileEraseHistory) {
-		fmt.Fprintf(out, "no version is served from the erasure on; %d bytes are deleted from the store a day later, and %d bytes stay sealed and unserved until the store next compacts them\n",
+		fmt.Fprintf(out, "no version is served from a few seconds after the erasure; %d bytes are deleted from the store a day later, and %d bytes stay sealed and unserved until the store next compacts them\n",
 			preview.FreedBytes, preview.SealedBytes)
 	}
 	if 0 < len(preview.Holders) {
