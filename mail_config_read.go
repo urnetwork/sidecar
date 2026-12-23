@@ -39,6 +39,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -554,6 +555,13 @@ func (self *MailConfig) Sync(ctx context.Context) error {
 		return ctx.Err()
 	}
 	defer func() { <-self.syncToken }()
+	defer self.syncEnds.Update(func(count uint64) uint64 { return count + 1 })
+	begin := func() uint64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.syncBeginCount += 1
+		return self.syncBeginCount
+	}()
 
 	zone, _, err := self.zone()
 	if err != nil {
@@ -601,6 +609,7 @@ func (self *MailConfig) Sync(ctx context.Context) error {
 	self.burnerEntries = nextBurnerEntries
 	self.syncedZone = zone
 	self.syncedTime = now
+	self.syncedBegin = begin
 	self.synced = true
 	self.missErr = nil
 	return nil
@@ -830,32 +839,11 @@ func (self *MailConfig) Resolve(ctx context.Context, recipient MailRecipient) (*
 		return lookup, nil
 	}
 	// one Sync for the misses of an interval: the rest take the table as it is, and that Sync's error while it failed
-	due, missErr := func() (bool, error) {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		now := self.clock.Now()
-		last := self.syncedTime
-		if last.Before(self.missTime) {
-			last = self.missTime
-		}
-		if (self.synced || !self.missTime.IsZero()) && 0 < self.settings.MissRefreshInterval && now.Sub(last) < self.settings.MissRefreshInterval {
-			return false, self.missErr
-		}
-		self.missTime = now
-		return true, nil
-	}()
-	if !due {
+	wait, missErr := self.takeMissSync()
+	if 0 < wait {
 		return lookup, missErr
 	}
-	if err := self.Sync(ctx); err != nil {
-		if !synced {
-			err = fmt.Errorf("%w: %w", ErrMailConfigNotSynced, err)
-		}
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.missErr = err
-		}()
+	if err := self.syncMiss(ctx, synced); err != nil {
 		return lookup, err
 	}
 	if name, ok = self.recipientName(recipient); !ok {
@@ -863,6 +851,95 @@ func (self *MailConfig) Resolve(ctx context.Context, recipient MailRecipient) (*
 	}
 	record, _ = self.heldRecord(name)
 	return self.lookupOf(name, record), nil
+}
+
+// The interval's one Sync for a miss: 0 for the caller that takes it, which then calls syncMiss, else how long until
+// the next is due, with the last one's error while it failed.
+func (self *MailConfig) takeMissSync() (time.Duration, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	now := self.clock.Now()
+	last := self.syncedTime
+	if last.Before(self.missTime) {
+		last = self.missTime
+	}
+	if self.synced || !self.missTime.IsZero() {
+		if wait := self.settings.MissRefreshInterval - now.Sub(last); 0 < self.settings.MissRefreshInterval && 0 < wait {
+			return wait, self.missErr
+		}
+	}
+	self.missTime = now
+	return 0, nil
+}
+
+// The Sync takeMissSync gave the caller, its error kept for the interval's other misses.
+func (self *MailConfig) syncMiss(ctx context.Context, synced bool) error {
+	err := self.Sync(ctx)
+	if err == nil {
+		return nil
+	}
+	if !synced {
+		err = fmt.Errorf("%w: %w", ErrMailConfigNotSynced, err)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.missErr = err
+	return err
+}
+
+// How many Syncs have begun: what a caller notes at an event, so that resolveSince's miss is read after it.
+func (self *MailConfig) syncCount() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.syncBeginCount
+}
+
+// Resolve for an answer that lasts, as a receiver's 550 does: a recipient that is not known is unknown only by a Sync
+// begun after syncCount was noted, or by a record that says it is gone for good. A miss still starts at most one Sync
+// each MissRefreshInterval, whoever asks: the others wait for the next that is due, so a table read before a name was
+// made never refuses it. An error, that Sync's or ctx's, answers nothing about the recipient.
+func (self *MailConfig) resolveSince(ctx context.Context, recipient MailRecipient, syncCount uint64) (*MailAddressLookup, error) {
+	for {
+		_, syncEnd := self.syncEnds.Get()
+		// read before the record, which is then at least as fresh
+		syncedBegin, synced := func() (uint64, bool) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.syncedBegin, self.synced
+		}()
+		lookup := &MailAddressLookup{}
+		name, ok := self.recipientName(recipient)
+		if ok {
+			if record, _ := self.heldRecord(name); record != nil {
+				lookup = self.lookupOf(name, record)
+				if lookup.Known || record.burnedForGood(self.clock.Now()) {
+					return lookup, nil
+				}
+			}
+		} else if synced {
+			// the network's row, which no Sync reads, says it is no recipient of this mailcfg
+			return lookup, nil
+		}
+		if syncCount < syncedBegin {
+			return lookup, nil
+		}
+		wait, missErr := self.takeMissSync()
+		if 0 < wait {
+			if missErr != nil {
+				return lookup, missErr
+			}
+			select {
+			case <-ctx.Done():
+				return lookup, ctx.Err()
+			case <-syncEnd:
+			case <-self.clock.After(wait):
+			}
+			continue
+		}
+		if err := self.syncMiss(ctx, synced); err != nil {
+			return lookup, err
+		}
+	}
 }
 
 // Every address record a reader honors, by address, each Known only while policy grants its creator: what
