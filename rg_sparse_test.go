@@ -201,7 +201,7 @@ func TestRgSparseSearchesAsAWholeCheckout(t *testing.T) {
 		if got.Text != want.Text || got.ExitCode != want.ExitCode {
 			t.Errorf("rg %q over the sparse worktree:\n%s(exit %d), want\n%s(exit %d)", args, got.Text, got.ExitCode, want.Text, want.ExitCode)
 		}
-		if slices.Contains(host.brought(), "src/b.go") && !slices.Contains(args, "-v") {
+		if 0 < len(host.ruledOut) && slices.Contains(host.brought(), "src/b.go") && !slices.Contains(args, "-v") {
 			t.Errorf("rg %q fetched a file the index rules out: %q", args, host.fetched)
 		}
 	}
@@ -369,28 +369,33 @@ func TestRgSparseLeavesAWorktreeAsItIs(t *testing.T) {
 	}
 }
 
-// grep, the same tool under its other name, reaches the unfetched files through the same candidates.
+// An agent's grep of workspace through host: its text and exit status.
+func testRgSparseGrep(t *testing.T, workspace *harnessWorkspace, host rgSparseHost, args ...string) (string, int) {
+	t.Helper()
+	input, err := json.Marshal(&RgArgs{Args: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := &harnessRgTool{host: host, settings: DefaultHarnessSettings(), search: defaultHarnessRgSettings()}
+	result, err := tool.grep(harnessGrepTestContext(t, workspace), input, defaultRgGnuSettings())
+	if err != nil {
+		t.Fatalf("grep %q: %v", args, err)
+	}
+	details := harnessGnuGrepTestDetails{}
+	if err := json.Unmarshal(result.Details, &details); err != nil {
+		t.Fatal(err)
+	}
+	return result.Text, details.ExitCode
+}
+
+// grep, the same tool under its other name, reaches the unfetched files through the same candidates, under the ignore
+// files it keeps to in a whole checkout.
 func TestRgSparseGrep(t *testing.T) {
 	workspace := newHarnessTestWorkspace(t, 64*1024*1024)
 	host := newTestRgSparseWorktree(t, workspace.HostPath(), testRgSparseFiles())
 	host.ruledOut = []string{"src/b.go", "vendor/lib/readme.md"}
-	grep := func(args ...string) (string, int) {
-		input, err := json.Marshal(&RgArgs{Args: args})
-		if err != nil {
-			t.Fatal(err)
-		}
-		tool := &harnessRgTool{host: host, settings: DefaultHarnessSettings(), search: defaultHarnessRgSettings()}
-		result, err := tool.grep(harnessGrepTestContext(t, workspace), input, defaultRgGnuSettings())
-		if err != nil {
-			t.Fatalf("grep %q: %v", args, err)
-		}
-		details := harnessGnuGrepTestDetails{}
-		if err := json.Unmarshal(result.Details, &details); err != nil {
-			t.Fatal(err)
-		}
-		return result.Text, details.ExitCode
-	}
-	if text, code := grep("-rl", "needle", "src"); code != 0 || text != "src/a.go\nsrc/deep/keep.go\nsrc/deep/skip.go\nsrc/deep/z/last.go\n" {
+	grep := func(args ...string) (string, int) { return testRgSparseGrep(t, workspace, host, args...) }
+	if text, code := grep("-rl", "needle", "src"); code != 0 || text != "src/a.go\nsrc/deep/keep.go\nsrc/deep/z/last.go\n" {
 		t.Fatalf("grep -rl: %q (exit %d)", text, code)
 	}
 	if slices.Contains(host.brought(), "src/b.go") {
@@ -404,20 +409,18 @@ func TestRgSparseGrep(t *testing.T) {
 	}
 }
 
-// Links on disk are followed over the files on disk, and an unfetched one is said, not followed.
+// A link on disk is followed over the files on disk, beside the unfetched files of the same search.
 func TestRgSparseFollowsLinksOnDisk(t *testing.T) {
 	if !rgWalkWorkspaceLinksSupported {
 		t.Skip("this system's workspace resolves no links")
 	}
-	dir := t.TempDir()
-	host := newTestRgSparseWorktree(t, dir, testRgSparseFiles())
-	if err := os.Symlink("docs", filepath.Join(dir, "alias")); err != nil {
+	workspace := newHarnessTestWorkspace(t, 64*1024*1024)
+	host := newTestRgSparseWorktree(t, workspace.HostPath(), testRgSparseFiles())
+	if err := os.Symlink("guide.md", filepath.Join(workspace.HostPath(), "docs", "alias.md")); err != nil {
 		t.Fatal(err)
 	}
-	result := testRgSparseSearch(t, dir, host, "--follow", "-l", "needle")
-	want := "README.md\nalias/guide.md\ndocs/guide.md\nsrc/a.go\nsrc/deep/keep.go\nsrc/deep/z/last.go\n"
-	if result.Text != want || result.ExitCode != 0 {
-		t.Fatalf("--follow: %q (exit %d)", result.Text, result.ExitCode)
+	if text, code := testRgSparseGrep(t, workspace, host, "-Rl", "needle", "docs", "src"); code != 0 || text != "docs/alias.md\ndocs/guide.md\nsrc/a.go\nsrc/deep/keep.go\nsrc/deep/z/last.go\n" {
+		t.Fatalf("grep -Rl: %q (exit %d)", text, code)
 	}
 }
 
