@@ -559,9 +559,7 @@ func (self *EvsRepo) administers() bool {
 	if state == nil || identity == nil || state.Repo(self.repoId) == nil {
 		return true
 	}
-	return slices.ContainsFunc(state.Repo(self.repoId).GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
-		return bytes.Equal(admin.GetSidecarId(), identity.SidecarId.Bytes()) && AclRepoAdminStands(admin)
-	})
+	return EvsRepoAdminIn(state, self.repoId, identity.SidecarId)
 }
 
 // Files RepoDelete{repo_id, a new deletion_id, now} and answers the DELETE that follows it.
