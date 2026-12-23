@@ -184,6 +184,9 @@ func (self *MailClient) SetForward(ctx context.Context, args *MailSetForwardArgs
 	if args == nil {
 		return nil, ErrMailForwardAddressRefused
 	}
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return nil, err
+	}
 	row := self.networkRow()
 	if binding, _, err := self.bound(); err == nil && binding.Network != nil {
 		row = binding.Network()

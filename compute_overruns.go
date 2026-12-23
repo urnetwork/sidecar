@@ -6,8 +6,10 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -294,7 +296,7 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 		}
 		p.AnsweredByName = nil
 		if p.AnsweredBy != nil {
-			p.AnsweredByName = names.Sidecar(*p.AnsweredBy)
+			p.AnsweredByName = self.answererName(names, *p.AnsweredBy)
 		}
 	}
 	for _, item := range result.Overruns {
@@ -419,6 +421,120 @@ func (self *ComputeClient) answeredOverrun(provider string, revision int64) {
 	self.pausedProviders = slices.DeleteFunc(slices.Clone(self.pausedProviders), func(paused string) bool { return paused == provider })
 }
 
+// A host that can say whose a device of its network is.
+type computeMemberHost interface {
+	// The member the verified config admits sidecarId for, nil for a tagged device or one it does not name.
+	sidecarMember(sidecarId Id) *Id
+}
+
+// See computeMemberHost.
+func (self *Sidecar) sidecarMember(sidecarId Id) *Id {
+	authority := self.authority()
+	if authority == nil {
+		return nil
+	}
+	admission := authority.Admission(sidecarId)
+	if admission == nil || len(admission.TagIds) != 0 || admission.MemberId == (Id{}) {
+		return nil
+	}
+	memberId := admission.MemberId
+	return &memberId
+}
+
+// Who gave an answer: the person whose device signed it, as DESIGN-UI's T60 names them, or that device where the config
+// names no person for it.
+func (self *ComputeClient) answererName(names *ComputeLabeler, sidecarId Id) *ComputeDisplayName {
+	if host, ok := self.host.(computeMemberHost); ok {
+		if memberId := host.sidecarMember(sidecarId); memberId != nil {
+			if name := names.Member(memberId); name.Trust == ComputeNamePlain {
+				return name
+			}
+		}
+	}
+	return names.Sidecar(sidecarId)
+}
+
+// The UTC day each kept provider was last told of, by provider. A device that starts again reads it, so that a day has
+// one notice whatever starts it holds (D-OVR-7): a phone's app starts many times in a day.
+type computeNoticeDays struct {
+	KeptDays map[string]string `json:"kept_days"`
+}
+
+const (
+	computeNoticeStoreName = "compute-notices"
+	computeNoticeDaysName  = "overruns.json"
+)
+
+// A host that keeps this device's notices, sealed in the network's local state.
+type computeNoticeHost interface {
+	computeNoticeStore() (SidecarStore, error)
+}
+
+// See computeNoticeHost.
+func (self *Sidecar) computeNoticeStore() (SidecarStore, error) {
+	return self.LocalStore().Directory(computeNoticeStoreName, computeNoticeStoreName)
+}
+
+// The kept days of an earlier run, none on a host that keeps none. One that does not read may tell a day twice, which
+// is better than telling it never.
+func (self *ComputeClient) readKeptDays() map[string]string {
+	host, ok := self.host.(computeNoticeHost)
+	if !ok {
+		return nil
+	}
+	days, err := func() (*computeNoticeDays, error) {
+		store, err := host.computeNoticeStore()
+		if err != nil {
+			return nil, err
+		}
+		reader, err := store.Open(computeNoticeDaysName)
+		if err != nil {
+			return nil, err
+		}
+		defer reader.Close()
+		// a sealed file is whole only once its last byte has been read
+		data, err := io.ReadAll(reader)
+		if err != nil {
+			return nil, err
+		}
+		days := &computeNoticeDays{}
+		return days, json.Unmarshal(data, days)
+	}()
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil
+	}
+	if err != nil {
+		self.log.Warningf("[compute]the days of the earlier overrun notices do not read: %s", err)
+		return nil
+	}
+	return days.KeptDays
+}
+
+// Keeps the day each kept provider was last told of.
+func (self *ComputeClient) writeKeptDays(keptDays map[string]string) {
+	host, ok := self.host.(computeNoticeHost)
+	if !ok {
+		return
+	}
+	if err := func() error {
+		store, err := host.computeNoticeStore()
+		if err != nil {
+			return err
+		}
+		writer, err := store.Create(computeNoticeDaysName)
+		if err != nil {
+			return err
+		}
+		defer writer.Close()
+		if err := json.NewEncoder(writer).Encode(&computeNoticeDays{KeptDays: keptDays}); err != nil {
+			return err
+		}
+		return writer.Commit()
+	}(); err != nil {
+		self.log.Warningf("[compute]the day of an overrun notice is not kept: %s", err)
+	}
+}
+
 // One small cursor per provider, never a list of the network's calls.
 type computeOverrunNotice struct {
 	revision int64
@@ -431,17 +547,41 @@ type computeOverrunNotice struct {
 // per UTC day, whose first read after a start leaves out the days before it.
 // The event carries no account, model, agent or charge details.
 func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId Id) {
+	for _, notice := range self.overrunNoticesOf(view, networkId) {
+		self.host.emitEvent(notice)
+	}
+}
+
+// What view tells this device for the first time, with the cursors moved past it. The day of a kept provider's notice is
+// on the disk before the notice is raised, so that a run that ends between the two does not tell the day again.
+func (self *ComputeClient) overrunNoticesOf(view *ComputeOverrunsView, networkId Id) []SidecarEvent {
+	// one read's notices at a time, so that the days are kept in the order they were told
+	self.noticeLock.Lock()
+	defer self.noticeLock.Unlock()
+	started := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.overrunNetworkId == networkId
+	}()
+	var earlierDays map[string]string
+	if !started {
+		earlierDays = self.readKeptDays()
+	}
 	notices := []SidecarEvent{}
-	paused := []string{}
+	keptDays, told := map[string]string{}, false
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.overrunNetworkId != networkId {
+		if !started {
 			self.overrunNetworkId = networkId
 			self.overrunNotices = map[string]computeOverrunNotice{}
 		}
+		paused := []string{}
 		for _, p := range view.Providers {
 			last, known := self.overrunNotices[p.Provider]
+			if !known {
+				last.keptDay = earlierDays[p.Provider]
+			}
 			if p.Revision < last.revision {
 				if slices.Contains(self.pausedProviders, p.Provider) {
 					paused = append(paused, p.Provider)
@@ -464,9 +604,10 @@ func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId 
 					if p.State == "kept" {
 						day := time.UnixMilli(last.latestMs).UTC().Format(time.DateOnly)
 						if day != last.keptDay && item.SettleTimeMs > p.AnswerTimeMs {
-							// a device that starts again can't tell what it showed on an earlier day, so it says nothing of one
+							// a device that starts again tells of no earlier day it may not have told of: only of today
 							notify = known || day == self.clock.Now().UTC().Format(time.DateOnly)
 							last.keptDay = day
+							told = true
 						}
 					} else if p.Open {
 						notify = true
@@ -480,10 +621,16 @@ func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId 
 			}
 		}
 		self.pausedProviders = paused
+		for provider, last := range self.overrunNotices {
+			if last.keptDay != "" {
+				keptDays[provider] = last.keptDay
+			}
+		}
 	}()
-	for _, notice := range notices {
-		self.host.emitEvent(notice)
+	if told {
+		self.writeKeptDays(keptDays)
 	}
+	return notices
 }
 
 // A projection cached only for the currently running network. The broker

@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -79,7 +80,15 @@ func (self *testBridgeComponentWorld) portsInForce(component *BridgeComponent, n
 // rule after DetailTimeout. The compile used to run without them, dropping every flow of a rule with ports at every
 // save, and stayed without them until the log's next entry.
 func TestACompileWaitsForANewBasesPorts(t *testing.T) {
+	aclCompiler := configAclCompiler.Load()
 	world := newTestBridgeComponentWorld(t)
+	// the world's own keeps the log's rows as they are, which a saved document is compiled over
+	t.Cleanup(RegisterConfigAclCompiler(func(head *ConfigHead, rows *ConfigCompileRows) (*protocol.AclRows, error) {
+		if len(head.File(ConfigHeadPolicyPath)) == 0 {
+			return rows.AclStatements, nil
+		}
+		return (*aclCompiler)(head, rows)
+	}))
 	world.aclLocal = NewMonitorValue[*AclLocalPolicy](nil)
 	component := world.component()
 	// what the device role holds once the tip is n, handedCount states at which were handed to it
@@ -92,8 +101,7 @@ func TestACompileWaitsForANewBasesPorts(t *testing.T) {
 			})
 		}
 		if at, ports := world.portsInForce(component, n); at != wantN || !slices.Equal(ports, want) {
-			t.Fatalf("%s: the state at %d opens the ports %v, want the one at %d and %v; compiled %+v after %v", what, at, ports, wantN, want,
-				component.Compiled(), world.events.list())
+			t.Fatalf("%s: the state at %d opens the ports %v, want the one at %d and %v after %v", what, at, ports, wantN, want, world.events.list())
 		}
 	}
 	// a state names a sidecar that may dial only once its client is known

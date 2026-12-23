@@ -292,11 +292,11 @@ func (self *rgEvsRef) list(ctx context.Context, dir string) error {
 		return errRgWalkWithheld
 	}
 	args := &EvsReadArgs{RefName: self.ref, Path: name, Fresh: dir == ".", NoWait: true}
-	listing, err := (*EvsListing)(nil), error(nil)
+	var listing *EvsListing
+	var err error
 	if repo, ok := self.repo.Reader.(*EvsRepo); ok && dir != "." && !self.offline {
-		listing = repo.listingKnownAt(self.refId, self.head, name)
-	}
-	if listing == nil {
+		listing, err = repo.listAt(ctx, self.refId, self.head, args)
+	} else {
 		listing, err = self.repo.Reader.List(ctx, args)
 	}
 	if _, offline := EvsHolderOfflineOf(err); offline && args.Fresh {
