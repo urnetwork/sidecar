@@ -12,7 +12,7 @@
 //	          paired), so the calls go to it. on_receiver: neither, so every call answers *MailOnReceiverError naming
 //	          the receiver where the list shows it (the app resolves its name by client id, the CLI showing a short
 //	          sidecar id; STORAGE-814.md section 7's reading)
-//	calls     the reads (list, list_address, list_selected, read, read_message, unread, aliases, status, coverage,
+//	calls     the reads (list, list_address, list_selected, read, read_message, read_sent, read_sent_picture, unread, aliases, status, coverage,
 //	          changes, lookup) and the acts (flags, alias_create, alias_delete, send): one route each under
 //	          MailRemoteRoutePrefix (mail_remote_wire.go). The apps' calls beside them (D-SDK-41; STORAGE-814.md
 //	          T63): the burners, the vault, the one-time codes, the groups and the people, read and changed through
@@ -55,16 +55,19 @@ const (
 	MailRemoteCallListSelected = "list_selected"
 	MailRemoteCallRead         = "read"
 	MailRemoteCallReadMessage  = "read_message"
-	MailRemoteCallUnread       = "unread"
-	MailRemoteCallFlags        = "flags"
-	MailRemoteCallAliases      = "aliases"
-	MailRemoteCallAliasCreate  = "alias_create"
-	MailRemoteCallAliasDelete  = "alias_delete"
-	MailRemoteCallSend         = "send"
-	MailRemoteCallStatus       = "status"
-	MailRemoteCallCoverage     = "coverage"
-	MailRemoteCallChanges      = "changes"
-	MailRemoteCallLookup       = "lookup"
+	// A message as it was sent, and one picture that came inside it (mail_sent.go): blocks and a copy the receiver makes
+	MailRemoteCallReadSent        = "read_sent"
+	MailRemoteCallReadSentPicture = "read_sent_picture"
+	MailRemoteCallUnread          = "unread"
+	MailRemoteCallFlags           = "flags"
+	MailRemoteCallAliases         = "aliases"
+	MailRemoteCallAliasCreate     = "alias_create"
+	MailRemoteCallAliasDelete     = "alias_delete"
+	MailRemoteCallSend            = "send"
+	MailRemoteCallStatus          = "status"
+	MailRemoteCallCoverage        = "coverage"
+	MailRemoteCallChanges         = "changes"
+	MailRemoteCallLookup          = "lookup"
 	// The record an alias_delete names, read fresh before this device's gate holds the act (mailRemoteCall.deleteAlias):
 	// never cached, since an approval of a removal names the record's head as it stands
 	MailRemoteCallAliasRecord = "alias_record"
@@ -75,7 +78,7 @@ const (
 func mailRemoteCallIsRead(call string) bool {
 	switch call {
 	case MailRemoteCallList, MailRemoteCallListAddress, MailRemoteCallListSelected, MailRemoteCallRead, MailRemoteCallReadMessage,
-		MailRemoteCallUnread, MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
+		MailRemoteCallReadSent, MailRemoteCallReadSentPicture, MailRemoteCallUnread, MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
 		return true
 	}
 	return mailRemoteAppCallIsRead(call)

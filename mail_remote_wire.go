@@ -5,7 +5,8 @@
 // call's JSON, at most MailRemoteSettings.RequestMaxByteCount.
 //
 //	reply   200: a u32be length, the reply's JSON of that many bytes, at most ReplyJsonMaxByteCount, then the body
-//	        to the stream's end, at most ReplyBodyMaxByteCount: a read's message text, empty for every other call.
+//	        to the stream's end, at most ReplyBodyMaxByteCount: a read's message text, read_sent's message and
+//	        read_sent_picture's copy, empty for every other call.
 //	        The body streams on the wire: the paired device reads it into its cache's file or the result's text,
 //	        never more than the bound. The receiver writes it from the text its own read parsed, which that read
 //	        holds whole within MailSettings.ReadMaxByteCount; writing it from the message's blob through the Blobs
@@ -62,6 +63,8 @@ const (
 	mailRemoteCodeAbsent = "absent"
 	// The message is past what a read holds.
 	mailRemoteCodeTooLarge = "too_large"
+	// The receiver does not show that picture of a message (ErrMailSentPicture).
+	mailRemoteCodePicture = "picture"
 	// A send names a recipient outside the network, and neither the receiver nor the paired device proves.
 	mailRemoteCodeInternetSend = "internet_send"
 	// The receiver's send mode is not the one the call assumed (mailRemoteSendModeFor): the paired device asks again.
@@ -297,6 +300,8 @@ func mailRemoteCodeError(code string) error {
 		return fmt.Errorf("%w: %w", ErrMailViewEntryAbsent, ErrMailRemoteRefused)
 	case mailRemoteCodeTooLarge:
 		return fmt.Errorf("%w: %w", ErrMailStoreTooLarge, ErrMailRemoteRefused)
+	case mailRemoteCodePicture:
+		return fmt.Errorf("%w: %w", ErrMailSentPicture, ErrMailRemoteRefused)
 	case mailRemoteCodeInternetSend:
 		return ErrMailRemoteSendInternet
 	case mailRemoteCodeSendMode:
@@ -354,6 +359,8 @@ func mailRemoteErrorCode(err error) (int, string) {
 		return http.StatusNotFound, mailRemoteCodeAbsent
 	case errors.Is(err, ErrMailStoreTooLarge):
 		return http.StatusRequestEntityTooLarge, mailRemoteCodeTooLarge
+	case errors.Is(err, ErrMailSentPicture):
+		return http.StatusUnprocessableEntity, mailRemoteCodePicture
 	case errors.Is(err, ErrMailRemoteSendInternet):
 		return http.StatusForbidden, mailRemoteCodeInternetSend
 	case errors.Is(err, ErrMailRemoteSendModeChanged):
@@ -472,10 +479,16 @@ func (self *mailRemoteListPage) page() (*MailListPage, error) {
 	return page, nil
 }
 
-// read's and read_message's request.
+// read's, read_message's and read_sent's request.
 type mailRemoteMessageRequest struct {
 	Month MailYearMonth `json:"month"`
 	Id    Id            `json:"id"`
+}
+
+// read_sent_picture's request: a picture by its number in the message (MailSentBlock.Picture).
+type mailRemoteSentPictureRequest struct {
+	mailRemoteMessageRequest
+	Picture int `json:"picture"`
 }
 
 // read's reply beside its body, the text: MailReadResult less Text.

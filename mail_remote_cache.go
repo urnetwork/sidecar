@@ -11,7 +11,8 @@
 //
 // A key is the SHA-256 of the call's name and its request JSON, so a page, a message or a count is found by the same
 // call that fetched it and nothing in a file name shows a path, an address or a subject. A message's read is kept by
-// its <yyyymm>/<id> too, so a flags act drops just that message's reads.
+// its <yyyymm>/<id> too, so a flags act drops just that message's reads, and so does the receiver's answer that it
+// holds the message no more (an erasure).
 //
 // The cap: MailRemoteSettings.CacheByteCount, lowered to the person's storage cache cap where the host gives one
 // (CapByteCount); past it, or past CacheEntryMaxCount entries, the least recently used goes first. Every view of the
@@ -364,7 +365,8 @@ func (self *MailRemoteCache) DropViews() {
 	})
 }
 
-// Drops the reads of messages, each <yyyymm>/<id>, and every view: after a flags act on them.
+// Drops the reads of messages, each <yyyymm>/<id>, and every view: after a flags act on them, or once the receiver says
+// it holds them no more.
 func (self *MailRemoteCache) DropMessages(messages []string) {
 	self.drop(func(entry *mailRemoteCacheEntry) bool {
 		return entry.Kind != mailRemoteCacheKindMessage || slices.Contains(messages, entry.Message)

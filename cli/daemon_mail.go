@@ -27,6 +27,9 @@
 //	                     spam reason
 //	mail.read            one message (MailClient.ReadMessage): its text, headers, attachments as links, its label's
 //	                     stated basis and the address a reply goes out from
+//	mail.read_sent       the message as it was sent: its HTML as plain blocks, its links and its pictures' places
+//	                     (MailClient.ReadSent), never the HTML itself
+//	mail.read_picture    one picture that came inside it, as the core wrote it anew (MailClient.ReadSentPicture)
 //	mail.unread          the Inbox folder's unread counts by address and burner (MailClient.Unread). A plain read
 //	mail.flags           a person's changes to messages' seen, flagged and trash flags and their spam verdict
 //	                     (MailClient.SetMessageFlags): a Confirm method for a known caller outside the hosted networks'
@@ -35,7 +38,7 @@
 //	mail.inbox_settings.set  a person's change to one inbox (MailClient.SetInboxSettings)
 //	                         Both require a confirmed control call and the mailbox owner's consented device
 //
-// mail.list and mail.read are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
+// mail.list and the mail.read methods are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
 // answer holding any first taints, fsynced, each run whose harness process is the caller's ancestor, by the peer pid
 // the system reports and never one the caller writes (§5.8's control-mode reads, §16.7's pid ancestry), as
 // control-mode search does, and a caller whose process cannot be read gets none of it.
@@ -84,6 +87,8 @@ const (
 	urMethodMailCodes            = "mail.codes"
 	urMethodMailList             = "mail.list"
 	urMethodMailRead             = "mail.read"
+	urMethodMailReadSent         = "mail.read_sent"
+	urMethodMailReadPicture      = "mail.read_picture"
 	urMethodMailUnread           = "mail.unread"
 	urMethodMailFlags            = "mail.flags"
 	urMethodMailInboxSettings    = "mail.inbox_settings"
@@ -509,6 +514,8 @@ func urMailMillisOf(millis uint64) int64 {
 type urMailInboxClient interface {
 	ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error)
 	ReadMessage(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailInboxRead, error)
+	ReadSent(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailSentMessage, error)
+	ReadSentPicture(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailSentImage, error)
 	Unread(ctx context.Context) (*sidecar.MailInboxUnread, error)
 	SetMessageFlags(ctx context.Context, refs []sidecar.MailMessageRef, flags *sidecar.MailInboxFlags) (*sidecar.MailInboxFlagsResult, error)
 }
@@ -594,6 +601,26 @@ type urMailReadParams struct {
 // mail.read's reply.
 type urMailReadReply struct {
 	Message *sidecar.MailInboxRead `json:"message"`
+}
+
+// mail.read_sent's reply.
+type urMailReadSentReply struct {
+	Message *sidecar.MailSentMessage `json:"message"`
+}
+
+// mail.read_picture's params: the message, and the picture by its number in mail.read_sent's reply.
+type urMailReadPictureParams struct {
+	Network string `json:"network,omitempty"`
+	Id      string `json:"id"`
+	Picture int    `json:"picture"`
+}
+
+// mail.read_picture's reply.
+type urMailReadPictureReply struct {
+	*sidecar.MailSentImage
+	Data []byte `json:"data,omitempty"`
+	// this device never shows it: nothing else is said
+	Refused bool `json:"refused,omitempty"`
 }
 
 // A mail read which only names its network.
@@ -706,6 +733,64 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					}
 				}
 				return &urMailReadReply{Message: read}, nil
+			},
+		},
+		{
+			Name: urMethodMailReadSent,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := client(params.Network)
+				if err != nil {
+					return nil, err
+				}
+				message, err := inbox.ReadSent(ctx, ref)
+				if err != nil {
+					return nil, err
+				}
+				if message.Trust != sidecar.MailTrustMember {
+					if err := taint(ctx, call, params.Network); err != nil {
+						return nil, err
+					}
+				}
+				return &urMailReadSentReply{Message: message}, nil
+			},
+		},
+		{
+			Name: urMethodMailReadPicture,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadPictureParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := client(params.Network)
+				if err != nil {
+					return nil, err
+				}
+				image, err := inbox.ReadSentPicture(ctx, ref, params.Picture)
+				if errors.Is(err, sidecar.ErrMailSentPicture) {
+					// an answer and no failure: asking again changes nothing
+					return &urMailReadPictureReply{Refused: true}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				if image.Trust != sidecar.MailTrustMember {
+					if err := taint(ctx, call, params.Network); err != nil {
+						return nil, err
+					}
+				}
+				return &urMailReadPictureReply{MailSentImage: image, Data: image.Data}, nil
 			},
 		},
 		{

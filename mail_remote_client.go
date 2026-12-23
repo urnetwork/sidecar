@@ -155,6 +155,10 @@ func (self *mailRemoteCall) readWithFreshness(ctx context.Context, call string, 
 				return cached, false, nil
 			}
 		}
+		if errors.Is(err, ErrMailViewEntryAbsent) && message != "" && cache != nil {
+			// erased on the receiver: its text, its blocks and its pictures go here too
+			cache.DropMessages([]string{message})
+		}
 		return nil, false, err
 	}
 	if cache == nil {

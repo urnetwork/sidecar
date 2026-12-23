@@ -181,6 +181,31 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		text := read.Text
 		read.Text = ""
 		return mailRemoteServeJson(read, strings.NewReader(text))
+	case MailRemoteCallReadSent:
+		request := &mailRemoteMessageRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		message, err := self.ReadSent(ctx, MailMessageRef{Month: request.Month, Id: request.Id})
+		if err != nil {
+			return nil, nil, err
+		}
+		// its blocks as the body, since a long message passes what a reply's JSON holds
+		sent, err := mailRemoteJson(message)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(struct{}{}, bytes.NewReader(sent))
+	case MailRemoteCallReadSentPicture:
+		request := &mailRemoteSentPictureRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		image, err := self.ReadSentPicture(ctx, MailMessageRef{Month: request.Month, Id: request.Id}, request.Picture)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(image, bytes.NewReader(image.Data))
 	case MailRemoteCallUnread:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid

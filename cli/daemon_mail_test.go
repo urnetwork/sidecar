@@ -440,6 +440,22 @@ func (self *testUrMailInboxClient) ReadMessage(ctx context.Context, ref sidecar.
 	return self.read, nil
 }
 
+func (self *testUrMailInboxClient) ReadSent(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailSentMessage, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.reads = append(self.reads, ref)
+	return &sidecar.MailSentMessage{Html: true, Trust: sidecar.MailTrust(self.read.Trust), Blocks: []*sidecar.MailSentBlock{
+		{Kind: sidecar.MailSentBlockParagraph, Spans: []*sidecar.MailSentSpan{{Text: "a synthetic block"}}},
+	}}, nil
+}
+
+func (self *testUrMailInboxClient) ReadSentPicture(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailSentImage, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.reads = append(self.reads, ref)
+	return &sidecar.MailSentImage{Type: "image/png", Width: number, Height: 1, Trust: sidecar.MailTrust(self.read.Trust), Data: []byte("a synthetic picture")}, nil
+}
+
 func (self *testUrMailInboxClient) Unread(ctx context.Context) (*sidecar.MailInboxUnread, error) {
 	return self.unread, nil
 }
@@ -567,12 +583,29 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 		t.Fatalf("the read %+v, taints %v, reads %v", read.Message, target.taints, client.reads)
 	}
 
+	// the message as it was sent, and a picture of it, are the same outside mail
+	sent, picture := &urMailReadSentReply{}, &urMailReadPictureReply{}
+	if err := control.Call(ctx, urMethodMailReadSent, map[string]any{"network": "acme", "id": outside.Id}, false, sent); err != nil {
+		t.Fatal(err)
+	}
+	if err := control.Call(ctx, urMethodMailReadPicture, map[string]any{"network": "acme", "id": outside.Id, "picture": 7}, false, picture); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent.Message.Blocks) != 1 || sent.Message.Blocks[0].Spans[0].Text != "a synthetic block" || string(picture.Data) != "a synthetic picture" ||
+		picture.Width != 7 || picture.Type != "image/png" || len(target.taints) != 4 {
+		t.Fatalf("as sent %+v, a picture %+v, taints %v", sent.Message, picture, target.taints)
+	}
+
 	// a taint that fails answers nothing of the mail
 	target.taintErr = errors.New("the run store is away")
 	for _, call := range []struct {
 		method string
 		params map[string]any
-	}{{method: urMethodMailList}, {method: urMethodMailRead, params: map[string]any{"id": outside.Id}}} {
+	}{
+		{method: urMethodMailList}, {method: urMethodMailRead, params: map[string]any{"id": outside.Id}},
+		{method: urMethodMailReadSent, params: map[string]any{"id": outside.Id}},
+		{method: urMethodMailReadPicture, params: map[string]any{"id": outside.Id, "picture": 1}},
+	} {
 		raw := json.RawMessage{}
 		if err := control.Call(ctx, call.method, call.params, false, &raw); err == nil || strings.Contains(string(raw), "a synthetic") {
 			t.Errorf("%s with its taint failing answered %s, %v", call.method, raw, err)
@@ -585,7 +618,7 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 			t.Errorf("a list of %v answered", params)
 		}
 	}
-	if err := control.Call(ctx, urMethodMailRead, map[string]any{"id": "not an id"}, false, &json.RawMessage{}); err == nil || len(client.reads) != 2 {
+	if err := control.Call(ctx, urMethodMailRead, map[string]any{"id": "not an id"}, false, &json.RawMessage{}); err == nil || len(client.reads) != 6 {
 		t.Errorf("a read of no id: %v, %d reads", err, len(client.reads))
 	}
 }
