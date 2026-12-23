@@ -363,6 +363,9 @@ type enclaveHostKeyRoute struct {
 func (self *enclaveBrokerSource) hostKeyRoute(ctx context.Context) (*enclaveHostKeyRoute, error) {
 	self.device.followSshConfig(ctx)
 	local, err := self.device.sshAttachIdentity()
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, fmt.Errorf("%w: this device has made none", ErrSshDeviceKeyRefused)
+	}
 	if err != nil {
 		return nil, err
 	}
