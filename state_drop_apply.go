@@ -12,6 +12,8 @@
 //	         retained buckets go, as at an ERASE, since no rewrite reaches a file the ref no longer lists, the index file
 //	         versions the DROP's rewrites replaced go with their derived data, and the local layer's entries of listed
 //	         versions go, its sealed copy written again
+//	git      the repo's packed store and the worktrees that borrow it lose the blobs that are listed content, the packs
+//	         written once without them (DESIGN-COMPUTE §52.2; git_store_directory.go)
 //	holders  every decrypted copy kept elsewhere, through the holders registered with AddDropHolder: §16.7's restore
 //	         points (MCP-M10-01's restore_drop.go, since the root cannot import mcp/), mail and record caches
 //	keep     statements and served entry versions are never among what a drop names here, and an id or content a version
@@ -271,6 +273,7 @@ func (self *Sidecar) ApplyExecutedDrop(ctx context.Context, drop *SidecarExecute
 			applied.InlineCount += len(version.InlineRecords)
 		}
 	}
+	errs = append(errs, self.applyDropToGitStore(ctx, drop))
 	for _, holder := range self.dropsOf().list() {
 		errs = append(errs, holder.ApplyExecutedDrop(ctx, drop))
 	}

@@ -459,6 +459,9 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
+	// Where the device keeps the store of a remote's repo; a test's in place of the network's (git_tool.go).
+	gitStoreOf func(remote *GitRemoteUrl) string
+
 	tokens        harnessJobTokens
 	hosts         *HarnessHostPool
 	workspaceRate harnessVolumeRate

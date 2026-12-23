@@ -153,6 +153,30 @@ func gitDaemonRemoteNetwork(ctx context.Context, parsed *GitParsedArgs, fileSyst
 	return remote.Network
 }
 
+// Where worktree add, list and remove reach for a caller on this host: anywhere the daemon's user does, a path read
+// from the worktree the command runs in.
+func gitDaemonWorktrees(opened *gitOpenedWorktree, worktree string, fileSystemOf func(dir string) (GitFileSystem, func() error, error)) *GitWorktreeDirectories {
+	return &GitWorktreeDirectories{
+		Main: opened.mainDirectory, Own: worktree,
+		Resolve: func(name string) (string, error) {
+			if !filepath.IsAbs(name) {
+				name = filepath.Join(worktree, filepath.FromSlash(name))
+			}
+			return filepath.Clean(name), nil
+		},
+		Show: func(directory string) string { return directory },
+		Open: func(directory string, create bool) (GitFileSystem, func() error, error) {
+			if create {
+				if err := os.MkdirAll(directory, 0o755); err != nil {
+					return nil, nil, err
+				}
+			}
+			return fileSystemOf(directory)
+		},
+		Remove: os.Remove,
+	}
+}
+
 // Records one explicit transfer's final outcome. GitRun assigns exit 1 to a rejected push, including a rejected
 // tag push. Other failures share a class because the command's printed error is not a support-log field.
 func recordGitDaemonTransfer(network DaemonGitNetwork, fallback SupportLogWriter, command string, exitCode int) {
@@ -269,11 +293,12 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 				return &DaemonGitRunResult{Stderr: "fatal: ur git runs at a worktree's top directory: run it in " + worktree + "\n", ExitCode: 128}, nil
 			}
 		}
-		fileSystem, closeFileSystem, err := fileSystemOf(worktree)
+		opened, err := openGitWorktree(worktree, fileSystemOf)
 		if err != nil {
 			return nil, err
 		}
-		defer closeFileSystem()
+		defer opened.close()
+		fileSystem := opened.GitFileSystem
 		pid := 0
 		if call.Hello != nil {
 			pid = int(call.Hello.PeerPid)
@@ -307,14 +332,17 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 			if client == nil {
 				return nil, ErrGitNotConnected
 			}
-			return &GitEvsArgs{Evs: client, Taint: func(ctx context.Context) error {
+			return &GitEvsArgs{Evs: client, Directory: opened.mainDirectory, Taint: func(ctx context.Context) error {
 				if err := taint(ctx, held); err != nil {
 					return err
 				}
 				return gitMarkUntrusted(fileSystem)
 			}}, nil
 		}
-		runArgs := &GitRunArgs{FileSystem: fileSystem, Dir: worktree, Settings: settings, Args: parsed.Args, Connect: connect}
+		runArgs := &GitRunArgs{
+			FileSystem: fileSystem, Dir: worktree, Settings: settings, Args: parsed.Args, Connect: connect,
+			Worktrees: gitDaemonWorktrees(opened, worktree, fileSystemOf),
+		}
 		if network != nil {
 			if identity := network.Identity(); identity != nil {
 				name := gitDaemonCommitterName

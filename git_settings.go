@@ -131,6 +131,12 @@ type GitSettings struct {
 	// The device's packed store (§52.2; git_store.go). The largest pack index read whole: 64 MiB, some two million
 	// objects; a larger one is searched on disk.
 	PackIndexCacheByteCount int64
+	// A clone of every path leaves history's file contents to their first read, but for a repo kept offline: false, and
+	// true on a phone (Q-JJ-8).
+	CloneLazy bool
+	// The most objects of a pack an upkeep lists to join it or prune it: 16 million. A larger one is left as it stands,
+	// as one with a .keep is.
+	PackObjectCount int64
 	// The resolved objects one command keeps for the deltas that follow: 64 MiB, and 16 MiB on a phone. Non-positive
 	// keeps none.
 	PackCacheByteCount int64
@@ -147,6 +153,41 @@ type GitSettings struct {
 	PackDeltaObjectByteCount int64
 	// zlib's level in a pack: 6, git's default.
 	PackCompressionLevel int
+	// What a command adds to the store of fewer objects than this stays loose there: 100, git's unpackLimit; more are
+	// written as a pack. Non-positive packs everything.
+	StoreLooseObjectCount int
+	// The deflated bytes a fetch spools before it packs them: 64 MiB, and 16 MiB on a phone.
+	StoreSpoolByteCount int64
+	// The files of promised blobs a table keeps before a fetch joins them: 16; and the most bytes one is read whole
+	// where its file system reads no other way: 64 MiB. Non-positive never joins, and reads none whole.
+	PromisedFileCount     int
+	PromisedFileByteCount int64
+	// The worktrees of a repo whose files a checkout shares blocks with where the file system can: 4; and the smallest
+	// file it asks for: 4 KiB, a block, under which nothing is saved. Non-positive counts share with none.
+	StoreCloneSourceCount int
+	StoreCloneByteCount   int64
+	// How long a command waits for another's hold on the store, asking again each interval: 2 minutes, and 20 ms.
+	StoreLockTimeout      time.Duration
+	StoreLockPollInterval time.Duration
+	// How long after the pack directory's own time a listing of it is trusted: 2 seconds, the coarsest time a file
+	// system keeps.
+	StoreRefreshMargin time.Duration
+	// The loose objects and their bytes past which a store packs them: 2,000, and 64 MiB; and the packs past which it
+	// joins the small ones: 50. Non-positive never does.
+	StoreLoosePackCount     int
+	StoreLoosePackByteCount int64
+	StorePackCount          int
+	// How often a connected device looks at its stores for what is due: 5 minutes; non-positive never does.
+	StoreUpkeepInterval time.Duration
+	// How long an object no root reaches stays after it was written: 14 days, git's; and the time between two looks for
+	// such objects: 1 day.
+	StorePruneAge      time.Duration
+	StorePruneInterval time.Duration
+	// How long the objects of a worktree whose directory is gone stay, and a store none registers with: 30 days
+	// (Q-JJ-10).
+	StoreForgetAge time.Duration
+	// The most commits a registration walks to leave out tips another reaches: 100,000.
+	StoreTipWalkCount int
 }
 
 // The component's defaults, the only place one is set.
@@ -194,6 +235,7 @@ func DefaultGitSettings() *GitSettings {
 		ReflogByteCount: 16 * 1024 * 1024,
 
 		PackIndexCacheByteCount:  64 * 1024 * 1024,
+		PackObjectCount:          16 * 1000 * 1000,
 		PackCacheByteCount:       64 * 1024 * 1024,
 		PackReadChainCount:       4095,
 		PackTryCount:             10,
@@ -201,13 +243,32 @@ func DefaultGitSettings() *GitSettings {
 		PackWindowByteCount:      64 * 1024 * 1024,
 		PackDeltaObjectByteCount: 16 * 1024 * 1024,
 		PackCompressionLevel:     6,
+		StoreLooseObjectCount:    100,
+		StoreSpoolByteCount:      64 * 1024 * 1024,
+		PromisedFileCount:        16,
+		PromisedFileByteCount:    64 * 1024 * 1024,
+		StoreCloneSourceCount:    4,
+		StoreCloneByteCount:      4 * 1024,
+		StoreLockTimeout:         2 * time.Minute,
+		StoreLockPollInterval:    20 * time.Millisecond,
+		StoreRefreshMargin:       2 * time.Second,
+		StoreLoosePackCount:      2000,
+		StoreLoosePackByteCount:  64 * 1024 * 1024,
+		StorePackCount:           50,
+		StoreUpkeepInterval:      5 * time.Minute,
+		StorePruneAge:            14 * 24 * time.Hour,
+		StorePruneInterval:       24 * time.Hour,
+		StoreForgetAge:           30 * 24 * time.Hour,
+		StoreTipWalkCount:        100000,
 	}
 	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
-		// a phone packs in less memory (§52.2's packing row)
+		// a phone packs in less memory (§52.2's packing row) and keeps file contents once they are read (Q-JJ-8)
+		settings.CloneLazy = true
 		settings.PackCacheByteCount = 16 * 1024 * 1024
 		settings.PackTryCount = 4
 		settings.PackWindowByteCount = 16 * 1024 * 1024
 		settings.PackDeltaObjectByteCount = 4 * 1024 * 1024
+		settings.StoreSpoolByteCount = 16 * 1024 * 1024
 	}
 	return settings
 }
