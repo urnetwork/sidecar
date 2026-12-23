@@ -11,7 +11,8 @@
 //	          every entry above the newest it holds, read from the client's log, which keeps an entry before its
 //	          callbacks run, with ApplyDeltas, then each denial the judge decided at an entry to Revoke at that entry's
 //	          own position, never 0 (12.2.5's "a denial is held at its own position")
-//	compile   wanted by an entry that is not a pure denial, a base, a binding that arrived; coalesced for
+//	compile   wanted by an entry that is not a pure denial, by a device's or a member's revocation, whose names and
+//	          addresses leave the state with it, by a base and by a binding that arrived; coalesced for
 //	          CompileDelay, at most one each CompileMinInterval, retried at CompileRetryInterval doubling to
 //	          CompileRetryMaxInterval after an error, which changes nothing but an alarm; a result goes to SetState
 //	          with the log run from its base through its pin, and a compile that captured a lower pin than the state
@@ -93,7 +94,7 @@ type BridgeConfigEntry struct {
 	EntryBytes []byte
 	// The denials it carried as the judge decided them, each held at N.
 	Denials []BridgeDenial
-	// Whether it carried denials and nothing else, so it wants no compile.
+	// Whether it carried denials and nothing else, so it wants no compile, unless one revokes a device or a member.
 	Pure bool
 }
 
@@ -866,7 +867,7 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 				self.shareMode.revoke(denial.Id)
 			}
 		}
-		if !read.Pure {
+		if !read.Pure || slices.ContainsFunc(read.Denials, bridgeDenialRemoves) {
 			self.wantCompileAt(at)
 		}
 		self.revokedThrough = read.N
@@ -930,6 +931,12 @@ func (self *ConfigClient) BridgeEntries(from uint64, through uint64) []*BridgeCo
 		reads = append(reads, read)
 	}
 	return reads
+}
+
+// Whether a denial takes its subject out of the network for good, with the names and the addresses the state gives it. The
+// denial closes its flows at once; without a compile the state would go on naming it until some later entry wanted one.
+func bridgeDenialRemoves(denial BridgeDenial) bool {
+	return denial.Type == bridge.SignedType_SIGNED_SIDECAR_REVOKE || denial.Type == bridge.SignedType_SIGNED_MEMBER_REVOKE
 }
 
 // The denial a statement is, false for one that is none: a SidecarRevoke, a MemberRevoke, a Suspend, a GrantRevoke, or

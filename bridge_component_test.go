@@ -1056,6 +1056,19 @@ func TestADenialIsRevokedAtItsOwnPosition(t *testing.T) {
 	}
 }
 
+// A device that leaves takes its names and addresses out of the state: its revocation, a denial and nothing else, wants a
+// compile of its own, with no later entry to bring one.
+func TestARevokedDevicesStateIsCompiledAgain(t *testing.T) {
+	world := newTestBridgeComponentWorld(t)
+	component := world.component()
+	if err := component.SetDeviceRole(world.sink); err != nil {
+		t.Fatal(err)
+	}
+	world.events.waitFor(t, "the first state", func(event string) bool { return strings.HasPrefix(event, "state ") })
+	n := world.post(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, world.net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	world.events.waitFor(t, "a state at the revocation", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d of ", n)) })
+}
+
 // 12.2.5's gate: the generation's NAT is built with the device role's hook in its settings, and the provider only
 // after the catch-up's state; the provider ends with its generation.
 func TestNoProviderBeforeHook(t *testing.T) {
