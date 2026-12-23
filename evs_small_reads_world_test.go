@@ -463,7 +463,7 @@ func TestRecordEvsStreamsReadsDepositsOneBatchAtATime(t *testing.T) {
 	baseline := smallReadsHeapLive()
 	visits := 0
 	peak := uint64(0)
-	err = ingester.ReadDeposits(ctx, repoId, depositorId, func(deposit *sidecar.RecordStreamDepositVersion) error {
+	err = ingester.ReadDeposits(ctx, repoId, depositorId, nil, func(deposit *sidecar.RecordStreamDepositVersion) error {
 		// the batch, lent: its first and last bytes read where they sit, nothing else of it
 		ends := make([]byte, 2)
 		if _, err := deposit.Batch.ReadAt(ends[:1], 0); err != nil {

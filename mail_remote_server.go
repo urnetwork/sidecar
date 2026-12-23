@@ -543,7 +543,7 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 		if consented != nil && !errors.Is(consented, ErrMailVaultNotConsented) {
 			return nil, nil, consented
 		}
-		codes, err := self.oneTimeCodes(ctx, time.UnixMilli(request.SinceMillis), consented == nil)
+		codes, err := self.oneTimeCodes(ctx, time.UnixMilli(request.SinceMillis), consented == nil && !request.MailedOnly)
 		if err != nil {
 			return nil, nil, err
 		}

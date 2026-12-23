@@ -258,6 +258,12 @@ func (self *EvsRepo) standingDeposits(ctx context.Context, depositorId Id) ([]*e
 // A deposit ref's standing deposits after afterVersion, oldest first, each opened and given to visit with its body.
 // A CONSUME with an unknown outcome goes again first. A failed open names the deposit in an EvsDepositOpenError.
 func (self *EvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64, visit func(deposit *EvsDeposit, body io.Reader) error) error {
+	return self.readDeposits(ctx, depositorId, afterVersion, nil, visit)
+}
+
+// ReadDeposits, passing over a deposit opens leaves, asked with what the walk kept of its push: nothing of one is
+// fetched. A nil opens leaves none.
+func (self *EvsRepo) readDeposits(ctx context.Context, depositorId Id, afterVersion uint64, opens func(deposit *EvsDeposit) bool, visit func(deposit *EvsDeposit, body io.Reader) error) error {
 	refId := EvsDepositRefId(self.repoId, depositorId)
 	deposits, err := self.standingDeposits(ctx, depositorId)
 	if err != nil {
@@ -270,6 +276,9 @@ func (self *EvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVers
 		deposit, err := standing.deposit()
 		if err != nil {
 			return err
+		}
+		if opens != nil && !opens(deposit) {
+			continue
 		}
 		visited := false
 		err = self.openDeposit(ctx, refId, deposit, func(deposit *EvsDeposit, body io.Reader) error {
