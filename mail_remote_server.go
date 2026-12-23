@@ -221,6 +221,23 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, err
 		}
 		return payload, &mailRemoteBlobBody{reader: opened.Bytes.Reader(), blob: opened.Bytes}, nil
+	case MailRemoteCallErased:
+		request := &mailRemoteErasedRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil || self.draftSettings().MaxCount < len(request.Refs) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		refs := []MailMessageRef{}
+		for _, ref := range request.Refs {
+			if ref == nil {
+				return nil, nil, ErrMailClientInvalid
+			}
+			refs = append(refs, MailMessageRef{Month: ref.Month, Id: ref.Id})
+		}
+		erased, err := self.MessagesErased(ctx, refs)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(&mailRemoteErasedReply{Erased: erased}, nil)
 	case MailRemoteCallUnread:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid

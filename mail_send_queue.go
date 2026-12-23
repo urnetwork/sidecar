@@ -288,6 +288,10 @@ func (self *MailClient) passOutcomes(run *mailComponentRun) {
 	if err := self.sweepSendCheckpoints(run.ctx, now); err != nil {
 		self.log.Warningf("[mail]expired send checkpoints were not all removed")
 	}
+	// a draft that answers an erased message goes, whether or not an app opens (mail_draft.go)
+	if _, err := self.Drafts(run.ctx); err != nil {
+		self.log.Warningf("[mail]the drafts were not looked through: %v", err)
+	}
 	if _, err := self.RemoveExpiredOutcomes(run.ctx); err != nil {
 		self.log.Warningf("[mail]expired send outcomes were not all removed: %v", err)
 	}

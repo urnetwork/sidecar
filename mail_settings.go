@@ -63,6 +63,8 @@ type MailSettings struct {
 	AgentRead *MailAgentReadSettings
 	// A message as it was sent, on the person's screen (mail_sent.go); nil takes DefaultMailSentSettings.
 	Sent *MailSentSettings
+	// The messages a person has not sent (mail_draft.go); nil takes DefaultMailDraftSettings.
+	Draft *MailDraftSettings
 	// The header fields Read returns of a message, the most of each field's bytes, and the most fields.
 	ReadHeaderValueMaxByteCount int
 	ReadHeaderMaxCount          int
@@ -140,7 +142,7 @@ func DefaultMailSettings() *MailSettings {
 func (self *MailSettings) valid() bool {
 	return self != nil && self.Config != nil && self.Ingest != nil && self.Store != nil && self.Receive != nil && self.Imap != nil &&
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Vault.blockSettings().valid() && self.Codes.valid() && self.Burner.valid() &&
-		(self.Inbox == nil || self.Inbox.valid()) && (self.Sent == nil || self.Sent.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
+		(self.Inbox == nil || self.Inbox.valid()) && (self.Sent == nil || self.Sent.valid()) && (self.Draft == nil || self.Draft.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
 		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
 		0 < self.ApprovalPendingMaxCount && 0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&

@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -425,6 +426,32 @@ type testUrMailInboxClient struct {
 	preferenceUpdates []*sidecar.MailInboxPreferenceUpdate
 	// what CheckMessage answers: the message is gone
 	goneErr error
+	// what is kept, and what the next keep answers
+	drafts   []*sidecar.MailDraft
+	draftErr error
+}
+
+func (self *testUrMailInboxClient) Drafts(ctx context.Context) ([]*sidecar.MailDraft, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	return slices.Clone(self.drafts), nil
+}
+
+func (self *testUrMailInboxClient) KeepDraft(ctx context.Context, draft *sidecar.MailDraft) error {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	if self.draftErr != nil {
+		return self.draftErr
+	}
+	self.drafts = append(slices.DeleteFunc(self.drafts, func(held *sidecar.MailDraft) bool { return held.Id == draft.Id }), draft)
+	return nil
+}
+
+func (self *testUrMailInboxClient) DropDraft(ctx context.Context, id sidecar.Id) error {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.drafts = slices.DeleteFunc(self.drafts, func(held *sidecar.MailDraft) bool { return held.Id == id })
+	return nil
 }
 
 func (self *testUrMailInboxClient) ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error) {
@@ -678,22 +705,24 @@ func TestUrMailInboxAnswersNoOutsideMailToAnUnknownCaller(t *testing.T) {
 	}
 }
 
-// A message as it was sent, its pictures and its files are for the person's screen: a caller under a harness, or one whose
+// What a person is writing, a message as it was sent, its pictures and its files are for the person's screen: a caller under a harness, or one whose
 // process the system did not report, gets none of them, and the mailbox is not read for them.
 func TestUrMailScreenIsNoAgents(t *testing.T) {
 	ref := testUrMailInboxMessage(1, sidecar.MailTrustMember).Id
 	client := &testUrMailInboxClient{}
 	target := &testUrMailInboxTarget{client: client, flagCallerErr: errUrMailFlagsPersonOnly, flagCalls: make(chan testUrMailFlagCall, 8)}
 	asked := 0
+	draftId := sidecar.NewId().String()
 	for _, method := range urMailInboxMethods(target) {
-		extra, screen := map[string]string{
-			urMethodMailReadSent: "", urMethodMailReadPicture: `,"picture":1`, urMethodMailReadFile: `,"file":1`,
+		fields, screen := map[string]string{
+			urMethodMailReadSent: `,"id":"` + ref + `"`, urMethodMailReadPicture: `,"picture":1,"id":"` + ref + `"`, urMethodMailReadFile: `,"file":1,"id":"` + ref + `"`,
+			urMethodMailDrafts: "", urMethodMailKeepDraft: `,"draft":{"id":"` + draftId + `"}`, urMethodMailDropDraft: `,"id":"` + draftId + `"`,
 		}[method.Name]
 		if !screen {
 			continue
 		}
 		asked += 1
-		params := json.RawMessage(`{"network":"acme","id":"` + ref + `"` + extra + `}`)
+		params := json.RawMessage(`{"network":"acme"` + fields + `}`)
 		call := &sidecar.DaemonCall{Params: params, Hello: &sidecar.DaemonHello{Mode: sidecar.DaemonModeControl}}
 		if reply, err := method.Handler(t.Context(), call); reply != nil || !errors.Is(err, errUrMailScreenPersonOnly) || len(target.flagCalls) != 0 {
 			t.Errorf("%s to a caller nobody can name: %v, %v", method.Name, reply, err)
@@ -706,8 +735,8 @@ func TestUrMailScreenIsNoAgents(t *testing.T) {
 			t.Errorf("%s asked after %+v", method.Name, checked)
 		}
 	}
-	if asked != 3 || len(client.reads) != 0 {
-		t.Errorf("%d methods, %d reads", asked, len(client.reads))
+	if asked != 6 || len(client.reads) != 0 || len(client.drafts) != 0 {
+		t.Errorf("%d methods, %d reads, %d drafts", asked, len(client.reads), len(client.drafts))
 	}
 }
 

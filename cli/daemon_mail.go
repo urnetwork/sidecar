@@ -32,6 +32,8 @@
 //	                     screen: a caller under a harness reads mail.read's text
 //	mail.read_picture    one picture that came inside it, as the core wrote it anew (MailClient.ReadSentPicture)
 //	mail.read_file       one file of it, in parts (daemon_mail_file.go), for the person's own app alone
+//	mail.drafts          the messages the person has not sent, and mail.keep_draft and mail.drop_draft, which keep one and
+//	                     let one go (daemon_mail_draft.go), for the person's own app alone
 //	mail.unread          the Inbox folder's unread counts by address and burner (MailClient.Unread). A plain read
 //	mail.flags           a person's changes to messages' seen, flagged and trash flags and their spam verdict
 //	                     (MailClient.SetMessageFlags): a Confirm method for a known caller outside the hosted networks'
@@ -521,6 +523,9 @@ type urMailInboxClient interface {
 	ReadSentPicture(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailSentImage, error)
 	OpenFile(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailOpenedFile, error)
 	CheckMessage(ctx context.Context, ref sidecar.MailMessageRef) error
+	Drafts(ctx context.Context) ([]*sidecar.MailDraft, error)
+	KeepDraft(ctx context.Context, draft *sidecar.MailDraft) error
+	DropDraft(ctx context.Context, id sidecar.Id) error
 	Unread(ctx context.Context) (*sidecar.MailInboxUnread, error)
 	SetMessageFlags(ctx context.Context, refs []sidecar.MailMessageRef, flags *sidecar.MailInboxFlags) (*sidecar.MailInboxFlagsResult, error)
 }
@@ -689,7 +694,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	untrusted := func(message *sidecar.MailInboxMessage) bool {
 		return message.Trust != string(sidecar.MailTrustMember)
 	}
-	return []*sidecar.DaemonMethod{
+	return append([]*sidecar.DaemonMethod{
 		{
 			Name: urMethodMailList,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -867,7 +872,7 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				return inbox.SetMessageFlags(ctx, refs, &params.MailInboxFlags)
 			},
 		},
-	}
+	}, urMailDraftMethods(screen)...)
 }
 
 // The member's private Burner settings, both operations bound to a consented device by the core.

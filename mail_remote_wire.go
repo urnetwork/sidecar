@@ -491,6 +491,15 @@ type mailRemoteSentPictureRequest struct {
 	Picture int `json:"picture"`
 }
 
+// erased's request and its answer, one for each message in order.
+type mailRemoteErasedRequest struct {
+	Refs []*mailRemoteMessageRequest `json:"refs"`
+}
+
+type mailRemoteErasedReply struct {
+	Erased []bool `json:"erased"`
+}
+
 // open_file's request: a file by its number in the message (MailSentFile.Number).
 type mailRemoteFileRequest struct {
 	mailRemoteMessageRequest

@@ -12,7 +12,7 @@
 //	          paired), so the calls go to it. on_receiver: neither, so every call answers *MailOnReceiverError naming
 //	          the receiver where the list shows it (the app resolves its name by client id, the CLI showing a short
 //	          sidecar id; STORAGE-814.md section 7's reading)
-//	calls     the reads (list, list_address, list_selected, read, read_message, read_sent, read_sent_picture, open_file, unread, aliases, status, coverage,
+//	calls     the reads (list, list_address, list_selected, read, read_message, read_sent, read_sent_picture, open_file, erased, unread, aliases, status, coverage,
 //	          changes, lookup) and the acts (flags, alias_create, alias_delete, send): one route each under
 //	          MailRemoteRoutePrefix (mail_remote_wire.go). The apps' calls beside them (D-SDK-41; STORAGE-814.md
 //	          T63): the burners, the vault, the one-time codes, the groups and the people, read and changed through
@@ -59,7 +59,9 @@ const (
 	MailRemoteCallReadSent        = "read_sent"
 	MailRemoteCallReadSentPicture = "read_sent_picture"
 	// One of its files, its bytes the reply's body (mail_file.go)
-	MailRemoteCallOpenFile    = "open_file"
+	MailRemoteCallOpenFile = "open_file"
+	// Which of some messages an erasure names (mail_draft.go)
+	MailRemoteCallErased      = "erased"
 	MailRemoteCallUnread      = "unread"
 	MailRemoteCallFlags       = "flags"
 	MailRemoteCallAliases     = "aliases"
@@ -80,7 +82,7 @@ const (
 func mailRemoteCallIsRead(call string) bool {
 	switch call {
 	case MailRemoteCallList, MailRemoteCallListAddress, MailRemoteCallListSelected, MailRemoteCallRead, MailRemoteCallReadMessage,
-		MailRemoteCallReadSent, MailRemoteCallReadSentPicture, MailRemoteCallOpenFile, MailRemoteCallUnread, MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
+		MailRemoteCallReadSent, MailRemoteCallReadSentPicture, MailRemoteCallOpenFile, MailRemoteCallErased, MailRemoteCallUnread, MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
 		return true
 	}
 	return mailRemoteAppCallIsRead(call)
