@@ -393,6 +393,8 @@ type storageJoinTestDevice struct {
 	instance  *SidecarInstance
 	// the limits each Sidecar starts with, nil for none read yet
 	limits *QuotaLimits
+	// what api serves as the hosted log, nil for no api (serveHosted)
+	hosted *storageJoinTestStore
 }
 
 // A device of a Community network whose limits each Sidecar has read.
@@ -471,15 +473,21 @@ func (self *storageJoinTestDevice) followJoinedStore(sidecar *Sidecar) error {
 	}
 	handle := sidecar.CurrentStore()
 	ref := handle.Ref()
-	anchor, err := sidecar.joinedStorageAnchor(ref)
+	anchor, err := sidecar.storageLogAnchor(ref)
 	if err != nil || anchor == nil {
 		return err
 	}
-	log := self.holders.log(*ref.HolderId)
+	var log *ConfigLog
+	check := checkStorageJoinFollower
+	if storageRefHosted(ref) {
+		log, check = self.hosted.log, checkHostedJoinFollower
+	} else {
+		log = self.holders.log(*ref.HolderId)
+	}
 	if log == nil {
 		return ErrStorageStoreUnreachable
 	}
-	if _, err := checkStorageJoinFollower(sidecar, anchor, log.State(), handle.selection); err != nil {
+	if _, err := check(sidecar, anchor, log.State(), handle.selection); err != nil {
 		return err
 	}
 	client := &ConfigClient{cancel: follower.cancel}
