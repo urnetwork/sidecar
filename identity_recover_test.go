@@ -1315,6 +1315,34 @@ func TestTheAnchorChecksTheHeadAndTheBindingOnItsChain(t *testing.T) {
 	}
 }
 
+// A device that has a store's keys already holds the words to that store's Genesis all the same: a log another made up
+// names the device, the member and the code's hash, and its binding signs another Genesis.
+func TestAHeldKeyAnchorsAStoreAsAWrapDoes(t *testing.T) {
+	world := newRecoverTestWorld(t, false)
+	keys := recoverTestKeys(t, world.words)
+	defer keys.Erase()
+	anchor := func() error {
+		return (&recoveryAnchor{
+			networkId: world.net.networkId, memberId: world.memberId, keys: keys, authority: world.authority, view: world.authority, heads: world.heads,
+		}).runHeld(world.ctx, world.configKey)
+	}
+	if err := anchor(); err != nil {
+		t.Fatalf("the member's own store: %v", err)
+	}
+	moved := 0
+	world.heads.beforeFirstRead = func() {
+		moved += 1
+		world.net.createRepo("made during the check")
+	}
+	if err := anchor(); err != nil || moved != 1 {
+		t.Fatalf("a log that moved under the check %d times: %v", moved, err)
+	}
+	world.bind(world.words, bytes.Repeat([]byte{9}, sha256.Size))
+	if err := anchor(); !errors.Is(err, ErrGkmRecoveryAnchor) {
+		t.Fatalf("a store whose binding signs another Genesis: %v", err)
+	}
+}
+
 // ConfigAuthority answers the judge and the anchor's view from the client's verified log, as the helpers do: the
 // device's own SidecarAdmit by M's laptop takes effect, a garbled one does not, and the view names the log's genesis,
 // base and every entry it keeps.

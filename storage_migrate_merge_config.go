@@ -8,12 +8,15 @@
 //	          destination does not name, a name the destination gives another device coming over with the source's
 //	          name added, "laptop-pixel" (an LDH label, as device names are); each tag of tagOwners the destination
 //	          does not hold, with its owners; each grant and requests rule whose canonical form the destination does
-//	          not hold. Only that repo waits, its clash's Review set, until ApproveConfigMerge records what a config
-//	          writer approved, a person's confirmed act; the other repos go on
+//	          not hold. Each is shown whole, a tag with its owners and a rule with all it says, since the person signs
+//	          another log's words: settings with one too long to show are not offered. Only that repo waits, its
+//	          clash's Review set, until ApproveConfigMerge records what a config writer approved, a person's confirmed
+//	          act; the other repos go on
 //	sign      after the cut, both configs are read again and planned again: each approved item still offered is
 //	          inserted into the destination's policy text, a tag into its tagOwners and a rule into its grants or
 //	          requests, the destination's comments and order kept, and the policy and the names are signed through
-//	          the seam, the config writer's save (§8.8: validate, compile, test, sign). An approved item already in
+//	          the seam, the config writer's save (§8.8: validate, compile, test, sign), over the policy they were
+//	          planned on alone: one another writer signed meanwhile is read and planned again. An approved item already in
 //	          the destination is done, so a rerun after a kill signs nothing twice; one the source no longer holds
 //	          refuses the merge
 //	ids       a review id binds a rule to its policy section and full text, a tag to its owners, and a device's name
@@ -38,6 +41,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -65,9 +69,11 @@ type StorageConfigMergeSeam interface {
 	// The config repo's newest policy source and device names. A policy source past maxByteCount it refuses with an
 	// error wrapping ErrStorageMergeRefused rather than read whole.
 	ReadConfig(ctx context.Context, repo *EvsRepo, maxByteCount int64) (*StorageConfigState, error)
-	// Signs policy as the destination config's new head and adds names, as its config writer: an error wrapping
-	// ErrStorageMergeRefused, a policy the writer's validation or tests refuse among them, reopens the clash.
-	SignConfig(ctx context.Context, destination *EvsRepo, policy []byte, names []*StorageConfigName) error
+	// Signs policy as the destination config's new head and adds names, as its config writer, where that config still
+	// holds the policy held, the one policy was made from; else nothing is signed, and the error is one to try again
+	// after. An error wrapping ErrStorageMergeRefused, a policy the writer's validation or tests refuse among them,
+	// reopens the clash.
+	SignConfig(ctx context.Context, destination *EvsRepo, held []byte, policy []byte, names []*StorageConfigName) error
 }
 
 // The kinds of item a config review offers.
@@ -78,7 +84,7 @@ const (
 )
 
 // One item a config merge's review offers (ST9): its id, which ApproveConfigMerge names, its kind and the wizard's
-// line for it.
+// line for it, which says all that its approval signs.
 type StorageConfigReviewItem struct {
 	Id    string `json:"id"`
 	Kind  string `json:"kind"`
@@ -167,16 +173,21 @@ func storageConfigItemId(kind string, values ...[]byte) string {
 	return hex.EncodeToString(digest.Sum(nil)[:16])
 }
 
-// A label cut to maxByteCount at a rune's boundary.
-func storageConfigLabel(label string, maxByteCount int) string {
-	if len(label) <= maxByteCount {
-		return label
+// A tag's line: its name and every owner the source's config gives it, canonical being the owners' value.
+func storageConfigTagLabel(tag string, canonical []byte) string {
+	owners := []string{}
+	if err := json.Unmarshal(canonical, &owners); err != nil {
+		return tag + ", owned by " + string(canonical)
 	}
-	cut := max(0, maxByteCount-len("…"))
-	for 0 < cut && !utf8.RuneStart(label[cut]) {
-		cut -= 1
+	if len(owners) == 0 {
+		return tag + ", owned by no one"
 	}
-	return label[:cut] + "…"
+	return tag + ", owned by " + strings.Join(owners, ", ")
+}
+
+// Whether every rune of a label prints, so none can hide or reorder the rest of the line.
+func storageConfigLabelPrints(label string) bool {
+	return utf8.ValidString(label) && !strings.ContainsFunc(label, func(char rune) bool { return !unicode.IsPrint(char) })
 }
 
 // A device name from text as an LDH label (§7's device names): lowercase letters, digits and hyphens, none at an end.
@@ -277,7 +288,10 @@ func storageConfigPlan(source *StorageConfigState, destination *StorageConfigSta
 		if settings.ConfigItemMaxCount <= len(items) {
 			return fmt.Errorf("%w: a review past its bound of items", ErrStorageMergeRefused)
 		}
-		item.review.Label = storageConfigLabel(item.review.Label, settings.ConfigLabelMaxByteCount)
+		if !item.present && (settings.ConfigLabelMaxByteCount < len(item.review.Label) || !storageConfigLabelPrints(item.review.Label)) {
+			// never cut: the person would sign what the line left out
+			return fmt.Errorf("%w: a setting its review cannot show whole", ErrStorageMergeRefused)
+		}
 		items = append(items, item)
 		return nil
 	}
@@ -323,22 +337,15 @@ func storageConfigPlan(source *StorageConfigState, destination *StorageConfigSta
 				key, _ := json.Marshal(child.key)
 				item.text = slices.Concat(key, []byte(": "), sourcePolicy[child.start:child.end])
 				item.review = &StorageConfigReviewItem{
-					Id: storageConfigItemId(StorageConfigItemTag, []byte(child.key), canonical), Kind: StorageConfigItemTag, Label: child.key,
+					Id: storageConfigItemId(StorageConfigItemTag, []byte(child.key), canonical), Kind: StorageConfigItemTag,
+					Label: storageConfigTagLabel(child.key, canonical),
 				}
 				item.present = held[storageConfigTagOwners+"\x00"+child.key]
 			} else {
 				item.text = slices.Clone(sourcePolicy[child.start:child.end])
-				rule := struct {
-					Id string `json:"id"`
-				}{}
-				_ = json.Unmarshal(sourceStandard[child.start:child.end], &rule)
-				what := strings.TrimSuffix(member.key, "s")
-				label := what + " " + rule.Id
-				if rule.Id == "" {
-					label = what + " " + string(canonical)
-				}
 				item.review = &StorageConfigReviewItem{
-					Id: storageConfigItemId(StorageConfigItemRule, []byte(member.key), canonical), Kind: StorageConfigItemRule, Label: label,
+					Id: storageConfigItemId(StorageConfigItemRule, []byte(member.key), canonical), Kind: StorageConfigItemRule,
+					Label: strings.TrimSuffix(member.key, "s") + " " + string(canonical),
 				}
 				item.present = held[member.key+"\x00"+string(canonical)]
 			}
@@ -572,7 +579,7 @@ func storageMergeConfig(ctx context.Context, args *StorageMergeArgs) (*StorageMe
 			return nil, err
 		}
 	}
-	if err := args.Config.SignConfig(ctx, args.Destination, policy, names); err != nil {
+	if err := args.Config.SignConfig(ctx, args.Destination, destination.Policy, policy, names); err != nil {
 		return nil, err
 	}
 	return result, nil

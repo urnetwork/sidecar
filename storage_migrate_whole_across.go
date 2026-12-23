@@ -15,10 +15,12 @@
 //	claim     the config repo's cut under the migration's id, as in a move down
 //	log       the log is read whole and verified from its Genesis, then its holder stops it at the tip read, by the
 //	          asking of the one device it names (POST /network/config/release on evs/store), and only then is it
-//	          written here, which continues it. A log that took an entry meanwhile goes on, and is read again
-//	back      until the holder has stopped the log, a claim another move holds, a run that does not verify, or a log
-//	          that names another device by now opens the config repo again, and nothing moved. From then on the move
-//	          only goes on
+//	          written here, which continues it. A log that took an entry meanwhile goes on, and is read again. This
+//	          device's store judges the run before the holder is asked to stop, as in a move down; one that stopped for
+//	          a third device since takes the log back with a run that goes on past that stop
+//	back      until the holder has stopped the log, a claim another move holds, a run that does not verify or that this
+//	          device's store does not take, or a log that names another device by now opens the config repo again, and
+//	          nothing moved. From then on the move only goes on
 //	repo      as in a move down: the holder's evs stops each repo, its gkm gives the stopped repo's key objects to the
 //	          mover, and its copy is freed once this device's holds every object and is active
 //	switch    this device's clients take its store once every repo is freed or left behind. The old holder's own clients
@@ -98,6 +100,7 @@ func openStorageWholeAcross(ctx context.Context, sidecar *Sidecar, source Storag
 	}
 	access.Source, access.Destination = whole.from, whole.to
 	access.Repos, access.HandOver, access.Arrive = sidecar.storageWholeRepos, whole.handOver, whole.arrive
+	access.Administer = sidecar.administerWholeRepo
 	return access, nil
 }
 
@@ -164,15 +167,11 @@ func (self *storageWholeAcross) takeLog(ctx context.Context, migrationId Id, con
 		case err == nil && run == nil:
 			return nil
 		case err == nil:
-			if err := self.service.ConfigSequencer().TakeRunBack(ctx, self.service.networkId, run, storageMigrateHolder(self.source)); err != nil {
-				// the holder has stopped, so no failure here gives the store back
-				return errors.Join(errStorageMigrateRetryPending, err)
-			}
-			return nil
+			return self.writeReleased(ctx, run)
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case errors.Is(err, ErrConfigTipMoved):
-		case errors.Is(err, errStorageMigrateRetryPending) || !storageWholeRunRefused(err):
+		case !storageWholeRunRefused(err):
 			return errors.Join(errStorageMigrateRetryPending, err)
 		default:
 			if backErr := self.giveBack(ctx, migrationId, configRepoId); backErr != nil {
@@ -199,7 +198,7 @@ func (self *storageWholeAcross) releasedRun(ctx context.Context, migrationId Id,
 	if err := check(repos); err != nil {
 		return nil, err
 	}
-	released, err := self.log.PostConfigRelease(ctx, run.Tip())
+	released, err := self.askRelease(ctx, run)
 	switch {
 	case errors.Is(err, ErrConfigTipMoved):
 		return nil, err
@@ -243,7 +242,7 @@ func (self *Sidecar) proposeStoreTake(ctx context.Context, engine *StorageMigrat
 	if proposal == nil {
 		return nil, nil
 	}
-	repos, err := storageMigrationWholeReposFrom(state, identity.SidecarId, self.clock.Now())
+	repos, err := self.storageWholeReposOf(state, identity.SidecarId)
 	if err != nil {
 		return nil, err
 	}

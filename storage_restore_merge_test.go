@@ -144,6 +144,9 @@ func testImportedStoreIsItsMovesSource(t *testing.T, holds bool) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := phone.sidecar.StorageRestoreGiveUp(t.Context(), SidecarActConfirmed); !errors.Is(err, ErrStorageRestoreInUse) {
+		t.Fatalf("giving up a store right behind its move's record: %v", err)
+	}
 
 	expect := func(step string) {
 		t.Helper()

@@ -1086,9 +1086,19 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		clientArgs.Joiner = joiner
 	}
 	clientArgs.HeldRepoKey = self.sidecar.GkmHeldKey
+	left, err := self.leftLogStore(directory, store, genesisChain)
+	if err != nil {
+		return nil, err
+	}
+	if left != nil {
+		clientArgs.Store = left
+	}
 	client, err := NewConfigClient(self.ctx, clientArgs)
 	if err != nil {
 		return nil, err
+	}
+	if left != nil {
+		client.keepIn(store)
 	}
 	headRef, generalWriter := self.args.Heads.(ConfigHeadRef)
 	if !generalWriter {
@@ -1471,6 +1481,32 @@ func (self *sidecarConfigFollowerProjection) storeLogClient(ctx context.Context)
 		self.keepLogOf(ref)
 	}
 	return client, handle, nil
+}
+
+// The authlog/ this network's log was kept in at the store it left, where store, that of the store in use at
+// directory, keeps nothing of it: the device stopped after its clients took the new store and before the log was kept
+// there (keepLogOf). The client starts from that copy, so it is never held to an older position than its own. Nil
+// where nothing was left.
+func (self *SidecarConfigFollower) leftLogStore(directory string, store SidecarStore, genesisChain [sha256.Size]byte) (SidecarStore, error) {
+	if configClientKeepsLogOf(store, genesisChain) {
+		return nil, nil
+	}
+	for _, name := range []string{
+		sidecarAuthlogDirectoryFor(StorageModeHosted, genesisChain), sidecarAuthlogDirectoryFor(StorageModeNetwork, genesisChain),
+		sidecarAuthlogDirectoryFor(StorageModeIsland, genesisChain), sidecarJoinedAuthlogDirectoryFor(genesisChain),
+	} {
+		if name == directory {
+			continue
+		}
+		left, err := self.sidecar.LocalStore().Directory(name, sidecarAuthlogClass)
+		if err != nil {
+			return nil, err
+		}
+		if configClientKeepsLogOf(left, genesisChain) {
+			return left, nil
+		}
+	}
+	return nil, nil
 }
 
 // Has the client keep the log where a restart on ref's store reads it, since the same log went on there: with the old

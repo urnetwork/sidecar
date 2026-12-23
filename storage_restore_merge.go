@@ -13,13 +13,15 @@
 //	          recovery keeps is the store's own, in its migration clients' namespace, so nothing this device does in
 //	          the store it uses waits for it, and nothing in that store's log says the words were typed. Once that
 //	          log admits this device, storage.state says the words are wanted again
-//	          A device that log admits already, as one that used the store before, opens it with the keys its own
-//	          keychain has, the words only held to the member's binding there
+//	          A device that log admits already, as one that used the store before, files nothing there and opens it with
+//	          the keys its own keychain has
 //	anchor    typed again once that log admits this device, they open the store: its migration clients take the config
 //	          group's key from the member's recovery wrap and check the export's Genesis against the words'
-//	          genesis_sig before any key is kept, then take each repo's key from its wrap. A failure, an export
-//	          another made up, stops this import for good and nothing else: no alarm of the network's is raised, since
-//	          the log this device follows is not the one that failed
+//	          genesis_sig before any key is kept, then take each repo's key from its wrap. A device admitted before holds
+//	          the same check, under the config group's key it has, before it reads a repo or files anything in that log:
+//	          an export another made up can name this device and the words' hash, and never sign its Genesis. A
+//	          failure stops this import for good and nothing else: no alarm of the network's is raised, since the log
+//	          this device follows is not the one that failed
 //	admin     this device makes itself an admin, in the export's log, of each repo that log lets it, as a move asks of
 //	          its driver. A repo of another member's stays that member's, and the wizard says so
 //	move      the import recorded as a migration (SidecarMigrationImport) from the restored store into the one in use,
@@ -113,13 +115,13 @@ func storageImportOf(migration *SidecarMigration, restored *storageStateRestored
 }
 
 // Whether the import of restored is recorded as a move.
-func (self *Sidecar) importProposed(restored *storageStateRestored) bool {
+func (self *Sidecar) importProposed(restored *storageStateRestored) (bool, error) {
 	engine := self.StorageMigrations()
 	if engine == nil {
-		return false
+		return false, nil
 	}
 	migrations, err := engine.List()
-	return err == nil && slices.ContainsFunc(migrations, func(migration *SidecarMigration) bool { return storageImportOf(migration, restored) })
+	return slices.ContainsFunc(migrations, func(migration *SidecarMigration) bool { return storageImportOf(migration, restored) }), err
 }
 
 // The imported store as its move names it: a store of this device's own under the export's Genesis, called by its date.
@@ -157,13 +159,15 @@ func (self *Sidecar) importAdmitted(restored *storageStateRestored) {
 }
 
 // The words for a store whose log admits this device already, not by them: one it used before, whose keys its own
-// keychain still has. They are held to the member's binding there, file nothing and open nothing themselves.
+// keychain still has. They are held to the member's binding there and to its genesis_sig, file nothing and open nothing
+// themselves.
 func (self *Sidecar) openAdmittedImport(ctx context.Context, identity *SidecarIdentity, restored *storageStateRestored, keys *RecoveryKeys, store SidecarAuthority) (*SidecarRecovery, error) {
 	memberId, err := self.recoveryMember(store, keys)
 	if err != nil {
 		return nil, err
 	}
-	if err := self.openImported(ctx, identity, restored, nil); err != nil {
+	recovery := &storageImportRecovery{sidecar: self, identity: identity, keys: keys, heldBy: &memberId}
+	if err := self.openImported(ctx, identity, restored, recovery); err != nil {
 		return nil, fmt.Errorf("the store the export brought back does not open with the keys this device has of it: %w", err)
 	}
 	return &SidecarRecovery{Phase: SidecarRecoveryAnchored, MemberId: memberId, Waiting: importedWaiting}, nil
@@ -222,7 +226,7 @@ func (self *Sidecar) recoverImported(ctx context.Context, identity *SidecarIdent
 	return result, true, err
 }
 
-// The anchor, admin and move rows; with no recovery the store opens with the keys this device has of it.
+// The anchor, admin and move rows.
 func (self *Sidecar) openImported(ctx context.Context, identity *SidecarIdentity, restored *storageStateRestored, recovery *storageImportRecovery) error {
 	if err := self.checkImportMoves(restored.GenesisSha256, restored); err != nil {
 		return err
@@ -350,6 +354,9 @@ type storageImportRecovery struct {
 	sidecar  *Sidecar
 	identity *SidecarIdentity
 	keys     *RecoveryKeys
+	// the member whose words are held to a store this device has the keys of already, nil where the words take them. No
+	// record is kept then, and no wrap is opened with them
+	heldBy *Id
 	// the recovery's record and where it is kept
 	records SidecarSecrets
 	record  *sidecarRecoveryRecord
@@ -362,12 +369,41 @@ type storageImportRecovery struct {
 // The group client of a store whose Genesis is not checked yet: it opens nothing before the anchor, and what it finds
 // wrong is no alarm of the network this device follows.
 func (self *storageImportRecovery) bind(args *GkmGroupClientArgs) {
-	args.AwaitingRecoveryAnchor = func() bool { return self.record.Phase != SidecarRecoveryAnchored }
 	args.Alarm, args.ReportFork = nil, nil
+	if self.heldBy == nil {
+		args.AwaitingRecoveryAnchor = func() bool { return self.record.Phase != SidecarRecoveryAnchored }
+	}
+}
+
+// The check of the store's Genesis against the member's words, over config's log and evs.
+func (self *storageImportRecovery) anchorOf(memberId Id, config *ConfigClient, gkm *storageMigrationGkm, evsArgs *EvsClientArgs) *recoveryAnchor {
+	authority := &codeRecoveryAuthority{ConfigAuthority: config.Authority()}
+	return &recoveryAnchor{
+		networkId: self.identity.NetworkId, memberId: memberId, keys: self.keys, authority: authority, view: authority,
+		heads: &storageImportHeads{gkm: gkm, evsArgs: evsArgs},
+	}
+}
+
+// The anchor row's check for a device that has the store's keys, once its log is followed with them.
+func (self *storageImportRecovery) anchorHeld(ctx context.Context, config *ConfigClient, gkm *storageMigrationGkm, evsArgs *EvsClientArgs) error {
+	key, err := gkm.CurrentRepoKey(ctx, gkm.configRepoId)
+	if err != nil {
+		return err
+	}
+	if err := self.anchorOf(*self.heldBy, config, gkm, evsArgs).runHeld(ctx, key); errors.Is(err, ErrGkmRecoveryAnchor) {
+		return errors.Join(ErrSidecarRecoveryStopped, err)
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 // The anchor row's check, from the config log read without its key. Nothing where it passed before.
 func (self *storageImportRecovery) anchor(ctx context.Context, config *ConfigClient, gkm *storageMigrationGkm, evsArgs *EvsClientArgs) error {
+	if self.heldBy != nil {
+		// its keys open the log first (anchorHeld)
+		return nil
+	}
 	if err := config.CatchUp(ctx); config.State() == nil && config.UnconfirmedPin() == nil {
 		return errors.Join(ErrConfigHeadUnavailable, err)
 	}
@@ -376,18 +412,16 @@ func (self *storageImportRecovery) anchor(ctx context.Context, config *ConfigCli
 	if binding.PrivateKey, err = self.keys.XwingPrivateKey(); err != nil {
 		return err
 	}
-	authority := &codeRecoveryAuthority{ConfigAuthority: config.Authority()}
-	anchor := &recoveryAnchor{
-		networkId: self.identity.NetworkId, memberId: self.record.MemberId, keys: self.keys, authority: authority, view: authority,
-		heads: &storageImportHeads{gkm: gkm, evsArgs: evsArgs},
-	}
+	anchor := self.anchorOf(self.record.MemberId, config, gkm, evsArgs)
 	if self.args, err = anchor.gkmArgs(binding); err != nil {
 		return err
 	}
 	if self.record.Phase == SidecarRecoveryAnchored {
 		return nil
 	}
-	standing, err := anchor.run(ctx, gkm.GkmGroupClient, self.args, func() bool { return self.sidecar.admittedBy(authority) })
+	standing, err := anchor.run(ctx, gkm.GkmGroupClient, self.args, func() bool {
+		return self.sidecar.admittedBy(&codeRecoveryAuthority{ConfigAuthority: config.Authority()})
+	})
 	switch {
 	case err == nil && !standing:
 		return ErrGkmWait
@@ -401,8 +435,17 @@ func (self *storageImportRecovery) anchor(ctx context.Context, config *ConfigCli
 	return err
 }
 
-// The keys of every repo of the store this device reads, each from the member's recovery wrap, for the store's clients.
-func (self *storageImportRecovery) open(ctx context.Context, gkm *storageMigrationGkm) error {
+// The keys of every repo of the store this device reads, each from the member's recovery wrap, for the store's clients;
+// for a device that has them, the anchor row's check.
+func (self *storageImportRecovery) open(ctx context.Context, config *ConfigClient, gkm *storageMigrationGkm, evsArgs *EvsClientArgs) error {
+	if self.heldBy != nil {
+		return self.anchorHeld(ctx, config, gkm, evsArgs)
+	}
+	return self.openWraps(ctx, gkm)
+}
+
+// Takes each repo's key from the member's recovery wrap of it.
+func (self *storageImportRecovery) openWraps(ctx context.Context, gkm *storageMigrationGkm) error {
 	state, err := gkm.currentState()
 	if err != nil {
 		return err

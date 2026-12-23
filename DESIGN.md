@@ -5523,7 +5523,9 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     api's retention point on, or on Community from its store holder's, for a site loss
                     (§19.10) or a lost holder. One directory a store: once the log goes on in another
                     store (§11.13.1's whole moves) it is kept in that store's too, so a restart there
-                    still holds the store to the pin this device had. A device that joined the log at its
+                    still holds the store to the pin this device had. A device stopped after its clients
+                    switched and before that copy was whole starts from the store it left, whose copy goes
+                    only once the new one is there. A device that joined the log at its
                     holder goes on in the hosted store on that join's genesis and head, its enrollment's
                     naming the island it had before
     approvals/ runs/ restore/ <component>/   §16's approval ledger, run taint and restore points, and
@@ -8397,7 +8399,12 @@ downgrade  from NetworkDowngradeTime api appends no more, answering 409 local_st
            uploader rule (QD-1569). Before it sequences, the destination's holder, an Owner's device, has api
            stop at its tip by POST /network/config/release, which records the hand-back's pin there and then:
            hosted copies kept on credits have no grace whose payment would record it, so api would go on from
-           its own tip beside the holder. While the plan keeps the log hosted, a Team's or a compute plan's,
+           its own tip beside the holder. An append api judged before the stop was recorded may still be on its
+           way: each create is judged against the stop again right before it is sent and carries a deadline the
+           store holds, and api answers the stop only once every such deadline has passed. A log an entry landed
+           in meanwhile stays stopped at that entry and answers 409 config_tip_moved with it, so the holder
+           reads it and asks again, and nothing api answered for is left behind. A hand-back begun and never
+           finished ends with the next stop. While the plan keeps the log hosted, a Team's or a compute plan's,
            api refuses the release. A Pro network with no compute plan moves the same way while its Pro is
            paid (QD-1933): api goes on with its log up to that stop, and from it reads as Community's in a
            grace, the POSTs 409 local_store and its own copy still served while api keeps it
@@ -15459,7 +15466,11 @@ settings  the two configs meet as a clash too, merge or skip, on the same device
           config names a device, tags or rules what the destination's does not; any other device is asked nothing. A
           merge waits for its review (DESIGN-UI ST9) while the other repos go on: each item is listed, the person
           approves some or none, and this device's config writer signs those into the destination's config, the
-          policy planned, compiled and tested as `ur acl`'s save is, then the device names. A policy the writer
+          policy planned, compiled and tested as `ur acl`'s save is, then the device names. Each item shows whole
+          what is signed: a rule as its canonical JSON, a tag with its owners. One longer than a label takes
+          (`ConfigLabelMaxByteCount`), or with a character that does not show, refuses the review rather than being
+          cut. The writer signs only over the policy the items were planned on: one another writer signed meanwhile,
+          or a name another device took, is read and planned again, never written over. A policy the writer
           refuses, one that names people by email included, reopens the clash with that reason. The source's config
           is never cut or freed, since it still opens what stays there, and settings left behind keep no bar
 grants    then the driver files again the RepoGrants, and the shares, of subjects the destination admits. Nothing
@@ -15479,8 +15490,16 @@ who       the device that holds the store and founded its log, since api adopts 
           up or down, once it has read the log, and asks api for a log once a list interval at most. A tier that
           falls again before anyone starts it takes the proposal back
 repos     every repo the held log names is listed again at the start and once more where the log stopped, so none
-          made meanwhile is left behind. One the mover may not read and administer is a clash before the log leaves:
-          its admin grants the right, or the person leaves it behind by name
+          made meanwhile is left behind. The mover first joins, by its own RepoAdmin{add} in the held log, the admins
+          of each repo bound to its own member (§15.7), such as the vault another device of theirs made: the start
+          the person confirmed is that act's yes, and it reads and writes those already. That comes before the
+          review, since only an admin may list what the review counts (§11.12's list row), so one of these left out
+          at the review stays in its source with the mover among its admins. Any other one it may not read and
+          administer is a clash before the log leaves. Its admin grants the right, the person answers that this
+          device joins its admins and moves it, or leaves it behind by name. The second answer is offered only
+          where the held log would take the statement (§8.8's RepoAdmin row: a config writer's), names what it does,
+          and is recorded before it is filed. A log that refuses either statement leaves the clash open with its
+          reason, and nothing moved. The mover stays an admin afterwards, as the log that goes on says
 log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
           no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
           lost leaves it stopped, and the same run goes again: two sequencers never append to one log
@@ -15510,13 +15529,17 @@ claim     the mover stops the config repo first, under the move's id. evs takes 
           devices only one goes on and no log is ever continued twice
 log       api takes no entry since the plan ended. Its log is read whole, verified from its Genesis with the config
           repo's pushes, held to the tip the mover had verified for itself, and written to the mover's store once
-          api has stopped at that tip for good (POST /network/config/release, §7.9's downgrade row)
-back      another move's claim, a store that keeps another log, or a run that does not verify opens the config repo
-          again and leaves the hosted store as it was. An answer that was lost keeps the claim, and the same move
-          goes on
+          api has stopped at that tip for good (POST /network/config/release, §7.9's downgrade row). Before it asks
+          for the stop, the mover has its own store judge the run as it would to write it, writing nothing, so api
+          never stops for a store that then refuses the log
+back      another move's claim, a store that keeps another log or does not take this one, or a run that does not
+          verify opens the config repo again and leaves the hosted store as it was. An answer that was lost keeps the
+          claim, and the same move goes on. Once api has stopped nothing gives the store back: a failure to write the
+          run waits, says so and is tried again
 keys      no device can freeze the hosted key service, so it answers a stopped repo's key objects only once every
-          write admitted before the stop has landed, repo/'s 5 s cache bound. Members' recovery wraps are asked for
-          the members the log admits: a removed member's stay and go with the hosted copy
+          write admitted before the stop has landed or never will: repo/'s 5 s cache bound and the store's 10 s for
+          one write, 15 s. Members' recovery wraps are asked for the members the log admits: a removed member's stay
+          and go with the hosted copy
 place     the store arrives in the mover's own store directory. A device that still keeps a store of another log
           there refuses and says so, since it would have to hold two
 paid      under its claim the mover asks for the plan again. One that came back leaves the hosted store as it is;
@@ -15528,7 +15551,10 @@ again     a store that moved down and whose plan comes back moves up whole again
           at a store that comes back home alike, and until then the move waits, says so and goes on when it is
           started again.
           A device's store that takes a log back holds its gate at the log's tip before any repo follows, as for an
-          entry it appends, since the repos bring statements signed at the entries the other store took
+          entry it appends, since the repos bring statements signed at the entries the other store took. A log that
+          comes back from another holder than the one it was stopped for, having gone on through a third, is taken
+          with a run that goes on past that stop, once the holder it comes from has stopped; a run that ends at the
+          stop is not. The stop ends with the run's write even where the other store appended nothing
 unclaimed where no device took the log, an Owner's device that still uses the hosted store hands api the tip it
           verified, so the log goes on. It stops the config repo first, under an id every Owner's device derives from
           that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It is due
@@ -15548,7 +15574,8 @@ named     an Owner's confirmed choice of another store indexer (`ur indexer add 
           then the old one's without, its services kept, or its retirement where it runs none. The new one is an
           Owner's own consented daemon: never a member's device, a paired one or an app's, and no enclave on either
           side. The choice moves nothing yet, and choosing the old holder again before the move starts takes it back
-who       the device chosen pulls the store by its own hand, with what the store already lets it read and administer.
+who       the device chosen pulls the store by its own hand, with what the store already lets it read and administer,
+          and joins the admins of the rest as a move up's repos row says.
           It proposes the move once the log it follows names it, and takes the proposal back if the log stops doing so
 holder    until its log stops, the old holder goes on holding, sequencing and serving, and its devices go on using it
           though the log names the next one. A device that joins meanwhile sees the store indexer offline
@@ -15556,10 +15583,12 @@ claim     the config repo is cut first under the move's id, as in a move down
 log       the mover reads the log whole and verifies it from its Genesis. Its holder then stops it at exactly the tip
           read, durably, asked by the one device its own log names, over that device's own evs/store stream
           (POST /network/config/release {n, chain}). A log that took an entry meanwhile answers 409
-          config_tip_moved, goes on and is read again. Only a stopped log is written to the mover's store, which
-          continues it, so no two holders sequence it
-back      before the stop, another move's claim, a run that does not verify or a log that names another device by then
-          opens the config repo again and nothing moved. After it the move only goes on
+          config_tip_moved, goes on and is read again. The mover's store judges the run before the stop is asked for,
+          as in a move down. Only a stopped log is written to the mover's store, which continues it, so no two
+          holders sequence it
+back      before the stop, another move's claim, a run that does not verify or that the mover's store does not take, or
+          a log that names another device by then opens the config repo again and nothing moved. After it the move
+          only goes on
 place     the store arrives at store/<network_id>-<g8>/, its directory for good, beside the mover's own island, which
           stays what it was. A device whose island founded the store has it back in its own store directory, where it
           stands stopped, continued with what its holder appended
@@ -15680,7 +15709,9 @@ words     typed while the imported store waits for them, they go to its log alon
           the ticks are those above, and the recovery's record is the imported store's own, beside its keys. The store
           in use, its log and this device's standing there never change, and no act there waits. A device the
           imported log admits already, as one that used that store before, files nothing: the words are held to the
-          member's binding there, and the store opens with the keys the device's own keychain still has
+          member's binding there and to its genesis_sig (the anchor row), under the config key the device's own
+          keychain still has, and the store then opens with that keychain's keys. An export another made up can name
+          the device and the words' hash, never sign its Genesis
 open      once the imported log admits this device, the storage status says words again. Typed again, they take that
           log's config key from the member's recovery wrap, check its Genesis against the words' genesis_sig before any
           key is kept (the anchor row), and then take each repo's key by its wrap. A failure stops this import for good
@@ -15690,7 +15721,9 @@ admin     the device names itself, in the imported log alone, an admin of each r
 move      the import is recorded as a move from the restored store, its reason `import`, which the person starts and
           answers as any (11.12): keep both names the copy that comes in by the export's date. From then on the store
           is that move's source and waits for no words
-give up   until the move is recorded, as above, with the keys and the recovery's record the words left
+give up   until the move is recorded, as above, with the keys and the recovery's record the words left. From the
+          move's record on it is refused, storage.state's own row still to follow or not: the store is that move's
+          source
 ```
 
 **The storage wire** ([owner decision 816](#od-816); D-EVS-79). What a Community store's holder and the network's devices exchange, and what a store keeps beside its objects or an export beside its copies, is `sidecar/protocol/storage.proto`. Only devices and a holder's keyless storage service, on the person's own device or in the person's own cloud account, read it, so no server reads a field of it: a local store's status route is its own, an export is the person's files, the migrate/ record lives in a held store, and the stream header rides `evs/store` end to end (§9.9). Its numbers and names are the storage plan's (QD-1580), the manifest's shape QD-1553's and the rest the readings QD-1714 approved, and every one freezes with store format 1 at M2 (D-PHASE-7). It has no oneof and no map, so a value has one deterministic encoding; EVS-FORMAT.md's store chapter gives the fixed layouts beside it, §9.9's StoreOpen header and an export's object list. The migration routes' bodies, which the hosted services answer too, are evs.proto's, as 11.12's Migration rows write them.
@@ -34326,7 +34359,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `GET /network/config/projection?after=`; `POST /network/config/projection`, `/delta` | Client | Read authorization-log entries; publish a base or a statement, which api sequences into the log within §7.9's per-network append limits, answering 429 beyond them (revocations, `Suspend`, `BridgeWithdraw` and `RecoveryVeto` exempt) | §7.9, §7.17 |
 | `POST /network/config/reseed` | Client (member devices other than read_only ones; reseed mode only) | Resume the authorization log after a site loss from member devices' verbatim runs and pins: api checks links, signatures and signer rules against the restored `network_acl_head` and adopts each entry once devices of two members hold it, never re-sequencing | §7.9, §7.17 |
 | `POST /network/config/adopt` | Client (a Pro or Team network with no entry 0 at api, or one inside a downgrade's or lapse's grace) | An upgrade's first migration uploads its Community store's log, {genesis, entries from the retention point, their bases' rows, config_pushes from version 1}: api checks it as a new device would, as a site-loss upload and by descent from C_0, writes entry 0 and the entries at their positions and becomes the log's writer, refusing a second but for a renewal inside a grace, which returns its log's entries past api's tip at their positions, gates enforcing again (D-TEAM-36; [owner decision 816](#od-816)'s answer 20; §7.9's upgrade row; [owner decision 816](#od-816)) | §7.9, §7.17 |
-| `POST /network/config/release` | Client (an untagged, lasting device of an Owner's, of a Community network, or a Pro one with no compute plan, whose hosted log still stands) | Stops the hosted log at `{n, chain}`, its tip, for the store of that device that takes it over: api records the hand-back's pin and appends nothing until `POST /network/config/adopt` brings the log back, whatever the network pays meanwhile. 409 `config_adopted` while the plan keeps the log at api, 403 for another pin or another caller; the same call again answers the same tip (D-EVS-80; [owner decision 816](#od-816)). A network store's holder answers the same call on `evs/store`, to the one device its log names the store indexer, 409 `config_tip_moved` for a log past the pin (D-EVS-77) | §7.9, §11.13.1 |
+| `POST /network/config/release` | Client (an untagged, lasting device of an Owner's, of a Community network, or a Pro one with no compute plan, whose hosted log still stands) | Stops the hosted log at `{n, chain}`, its tip, for the store of that device that takes it over: api records the hand-back's pin and appends nothing until `POST /network/config/adopt` brings the log back, whatever the network pays meanwhile. It answers once every append judged before the stop has landed or never will, 6 s after the stop at most; a log an entry landed in meanwhile stays stopped there and answers 409 `config_tip_moved` with that tip. 409 `config_adopted` while the plan keeps the log at api, 403 for another pin or another caller; the same call again answers the same tip (D-EVS-80; [owner decision 816](#od-816)). A network store's holder answers the same call on `evs/store`, to the one device its log names the store indexer, 409 `config_tip_moved` for a log past the pin (D-EVS-77) | §7.9, §11.13.1 |
 | `POST /acl/ack` | Client | Acknowledge an authorization-log position (propagation) | §8.17 |
 | `POST /acl/invite`, `/acl/accept-invite` | Client | Cross-network share invites, carrying sealed bridge tables | §8.17 |
 | `POST /socket/registrations` | Client (sidecar-classified, on the `strict_exp` allowlist) | Replace the full registration set, in pages of at most 1,024 entries over key ranges under one `set_version`, each taking a per-client bucket token; returns statuses, server time, keys; an `evs/store` registration carries `store_genesis`, its store Genesis's SHA-256, beside its mark in `app_mode`, both under its signed claim (D-SOCK-22; [owner decision 816](#od-816)'s answer 23) | §9.5, §9.15 |

@@ -52,6 +52,10 @@ type GkmServiceSettings struct {
 	// most RepoCacheTtl, FormCacheTtl and GroupInfoCacheTtl may be. The design's value (QD-702): a deployment never
 	// raises it alone, since the shred's argument counts on it.
 	RepoCacheMaxTtl time.Duration
+	// How long after a whole move's cut the source serves the mover nothing (GET /gkm/repos/<id>/migrate): a write
+	// admitted on a cached active state may be sent for RepoCacheMaxTtl after the cut, and lands within the store's
+	// request timeout of that, 10 s (FileClusterSettings.RequestTimeout) or never. 15 s; at least RepoCacheMaxTtl.
+	MigrateSourceSettleTimeout time.Duration
 	// How long a repo/ read stays cached in a process: §10.6's "cached at most 5 s". At most RepoCacheMaxTtl;
 	// non-positive caches nothing, every check reading the cluster.
 	RepoCacheTtl time.Duration
@@ -252,16 +256,17 @@ func DefaultGkmServiceSettings() *GkmServiceSettings {
 		CommitSecondsBuckets: []float64{0.3},
 		Place:                sidecar.DefaultEvsRepoPlaceSettings(),
 
-		RepoCacheMaxTtl:          5 * time.Second,
-		RepoCacheTtl:             5 * time.Second,
-		RepoKeyingCacheTtl:       0,
-		RepoCacheCount:           100 * 1000,
-		RepoObjectMaxByteCount:   sidecar.EvsRepoObjectMaxByteCount,
-		FormCacheTtl:             5 * time.Second,
-		FormCacheCount:           100 * 1000,
-		FormMaxCount:             1000,
-		GroupRepoCacheCount:      1000 * 1000,
-		GroupResolveRepoMaxCount: 64,
+		RepoCacheMaxTtl:            5 * time.Second,
+		MigrateSourceSettleTimeout: 15 * time.Second,
+		RepoCacheTtl:               5 * time.Second,
+		RepoKeyingCacheTtl:         0,
+		RepoCacheCount:             100 * 1000,
+		RepoObjectMaxByteCount:     sidecar.EvsRepoObjectMaxByteCount,
+		FormCacheTtl:               5 * time.Second,
+		FormCacheCount:             100 * 1000,
+		FormMaxCount:               1000,
+		GroupRepoCacheCount:        1000 * 1000,
+		GroupResolveRepoMaxCount:   64,
 
 		RequestBodyMaxByteCount: 4 * 1024 * 1024,
 		ObjectMaxByteCount:      4 * 1024 * 1024,
@@ -360,6 +365,9 @@ func (self *GkmServiceSettings) Validate() error {
 	}
 	if self.RepoCacheMaxTtl < self.RepoCacheTtl || self.RepoCacheMaxTtl < self.FormCacheTtl || self.RepoCacheMaxTtl < self.GroupInfoCacheTtl {
 		return fmt.Errorf("%w: repo/, GroupForms or group-info cached past §10.6's %s", ErrGkmSettings, self.RepoCacheMaxTtl)
+	}
+	if self.MigrateSourceSettleTimeout < self.RepoCacheMaxTtl {
+		return fmt.Errorf("%w: a move's source serves its keys %s after the cut, inside repo/'s cache of %s", ErrGkmSettings, self.MigrateSourceSettleTimeout, self.RepoCacheMaxTtl)
 	}
 	if self.RepoCacheTtl < self.RepoKeyingCacheTtl {
 		return fmt.Errorf("%w: a keying repo/ cached past RepoCacheTtl", ErrGkmSettings)
