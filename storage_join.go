@@ -590,7 +590,8 @@ func (self *storageJoin) markWithLock(genesisSha256 [sha256.Size]byte) {
 	}
 }
 
-// Installs the join's holder source where none is set (setStorageHolderSource), once.
+// Installs the join's holder source where none is set (setStorageHolderSource), once: as the storage component opens, and
+// at the first pass on a host without one.
 func (self *Sidecar) installStorageJoinHolder() {
 	join := self.storageJoin()
 	join.stateLock.Lock()
@@ -652,6 +653,12 @@ func (self *Sidecar) storageJoinHolder() (*Id, string, bool) {
 	}
 	thisId := identity.SidecarId
 	inUse, initialized := self.storageJoinInUse()
+	if !initialized {
+		// the store in use the record keeps, which the first read takes
+		if record, err := self.storageStateRecord(); err == nil && record.StoreInUse != nil {
+			inUse, initialized = StorageStoreRef(*record.StoreInUse).clone(), true
+		}
+	}
 	state, _ := self.verifiedConfigState()
 	answer := func(holderId Id) (*Id, string, bool) {
 		id := holderId
