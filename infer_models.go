@@ -68,6 +68,8 @@ type InferModelsEntry struct {
 	HolderLine string `json:"holder_line,omitempty"`
 	// Offer the switch only for several sellers pinned to the same weights.
 	SellerEligible bool `json:"seller_eligible,omitempty"`
+	// The sellers a run could start at and what they ask, where there are at least two.
+	Sellers *InferModelsSellers `json:"sellers,omitempty"`
 	// The policy check that refused this task. No member globs or host errors enter the listing.
 	RefusedBy ComputeModelRule `json:"refused_by,omitempty"`
 	// The projected price in nano-USD per solved task when a caller supplied totals.
@@ -389,6 +391,9 @@ func (self *Sidecar) publishInferModelsTEE(catalog *InferCatalog, filter *InferM
 		}
 		return false
 	})
+	if infer, err := sidecarComputeComponent[sidecarInfer](self, computeInferComponentName); err == nil {
+		infer.addSellers(listing, catalog, policy, self.settings.Infer, now)
+	}
 	if !withheld || (filter != nil && filter.Local) {
 		return
 	}
