@@ -31,6 +31,11 @@ const sshKeysComponentName = "ssh-keys"
 // belong to the expected standing sidecar. A member's sshsig keys refuse with ErrSshKeyRefused (daemon_ssh_key.go).
 var ErrSshDeviceKeyRefused = errors.New("SSH device key refused")
 
+// The refusal with its reason, which names no key, token or person.
+func sshKeyRefused(why string) error {
+	return fmt.Errorf("%w: %s", ErrSshDeviceKeyRefused, why)
+}
+
 // Registers the keys with the compute components of each eligible Sidecar.
 func init() {
 	registerComputeComponent(sshKeysComponentName, func(sidecar *Sidecar) (*SshKeys, error) {
@@ -112,7 +117,7 @@ func (self *SshKeys) activeIdentity() (*SidecarIdentity, error) {
 	case SidecarStateLocked:
 		return nil, ErrSidecarStoreLocked
 	default:
-		return nil, ErrSshDeviceKeyRefused
+		return nil, sshKeyRefused("this device is not enrolled now")
 	}
 	identity := sidecar.identity
 	if identity == nil || sidecar.networkId == nil {
@@ -121,7 +126,7 @@ func (self *SshKeys) activeIdentity() (*SidecarIdentity, error) {
 	if identity.NetworkId != *sidecar.networkId || identity.SidecarId == (Id{}) ||
 		identity.ClientId == (Id{}) || identity.Generation <= 0 || identity.Generation <= sidecar.endedGeneration ||
 		sidecar.lifecycle.generation != identity.Generation || sidecar.lifecycle.reason != "" {
-		return nil, ErrSshDeviceKeyRefused
+		return nil, sshKeyRefused("this device's enrollment is not settled")
 	}
 	return identity, nil
 }
@@ -144,7 +149,7 @@ func (self *SshKeys) owner() (sshKeyOwner, *keychain, error) {
 	row, ok := sidecar.networkRecordOf(identity.NetworkId)
 	if !ok || row.ReplaceRequired || row.SidecarId != identity.SidecarId || row.ClientId != identity.ClientId ||
 		(row.Generation != 0 && row.Generation != identity.Generation) {
-		return sshKeyOwner{}, nil, ErrSshDeviceKeyRefused
+		return sshKeyOwner{}, nil, sshKeyRefused("this device's network record names another client")
 	}
 	opened, err := instance.keychainFor(identity.NetworkId)
 	if err != nil {
@@ -162,25 +167,25 @@ func (self *SshKeys) owner() (sshKeyOwner, *keychain, error) {
 		binding.ClientId != identity.ClientId || binding.Generation != identity.Generation ||
 		!bytes.Equal(binding.IdentityPublicKey, identity.IdentityPublicKey) ||
 		!bytes.Equal(binding.ClientPublicKey, identity.ClientPublicKey) {
-		return sshKeyOwner{}, nil, ErrSshDeviceKeyRefused
+		return sshKeyOwner{}, nil, sshKeyRefused("the kept identity is another client's")
 	}
 	token, err := loadSidecarByJwt(secrets)
 	if err != nil || !sshTokenMatches(token, identity, sidecar.clock.Now()) {
-		return sshKeyOwner{}, nil, ErrSshDeviceKeyRefused
+		return sshKeyOwner{}, nil, sshKeyRefused("the kept token is another client's or has expired")
 	}
 	current, err := self.activeIdentity()
 	if err != nil {
 		return sshKeyOwner{}, nil, err
 	}
 	if !sshSameOwner(current, identity) {
-		return sshKeyOwner{}, nil, ErrSshDeviceKeyRefused
+		return sshKeyOwner{}, nil, sshKeyRefused("this device was enrolled anew meanwhile")
 	}
 	if err := opened.requireOpen(); err != nil {
 		return sshKeyOwner{}, nil, err
 	}
 	select {
 	case <-changed:
-		return sshKeyOwner{}, nil, ErrSshDeviceKeyRefused
+		return sshKeyOwner{}, nil, sshKeyRefused("the keychain was closed meanwhile")
 	default:
 		return sshKeyOwner{identity: identity, instanceChanged: changed}, opened, nil
 	}
@@ -201,7 +206,7 @@ func (self *SshKeys) ownedKeychain(owner sshKeyOwner) (*keychain, error) {
 		return nil, err
 	}
 	if !owner.matches(current) {
-		return nil, ErrSshDeviceKeyRefused
+		return nil, sshKeyRefused("this device was enrolled anew meanwhile")
 	}
 	return opened, nil
 }
@@ -544,16 +549,18 @@ func (self *SshKeys) registrationState(authority *ConfigAuthority, owner sshKeyO
 		return nil, nil, err
 	}
 	identity := owner.identity
-	state := sshKeyConfigState(authority.client)
-	if state == nil || state.NetworkId() != identity.NetworkId || !state.AuthFeatureOn(AuthFeatureEnclaves) ||
-		self.sidecar.authority() != authority {
-		return nil, nil, ErrSshDeviceKeyRefused
+	state, behind := sshKeyConfigStanding(authority.client)
+	if state == nil {
+		return nil, nil, sshKeyRefused(behind)
+	}
+	if state.NetworkId() != identity.NetworkId || !state.AuthFeatureOn(AuthFeatureEnclaves) || self.sidecar.authority() != authority {
+		return nil, nil, sshKeyRefused("the network's features do not let a device hold a key")
 	}
 	at := max(state.TimeMs(), self.sidecar.statementTime().UnixMilli())
 	row, standing := state.standingSidecar(identity.SidecarId, at)
 	if !standing || configRowReadOnly(row) || state.Suspended(identity.SidecarId) ||
 		!state.IdentityKeyMatches(identity.SidecarId, identity.IdentityPublicKey) {
-		return nil, nil, ErrSshDeviceKeyRefused
+		return nil, nil, sshKeyRefused("this device's admission does not stand")
 	}
 	return state, row, nil
 }
@@ -709,29 +716,48 @@ func (self *SshKeyRegistry) current() (*ConfigState, int64) {
 
 // The confirmed config state when the follower has a usable head.
 func sshKeyConfigState(client *ConfigClient) *ConfigState {
-	if client == nil || client.args == nil || client.ctx == nil || client.ctx.Err() != nil ||
-		client.clock == nil || client.starting.Load() != nil || client.unconfirmed.Load() != nil {
-		return nil
+	state, _ := sshKeyConfigStanding(client)
+	return state
+}
+
+// sshKeyConfigState, or why there is none now.
+func sshKeyConfigStanding(client *ConfigClient) (*ConfigState, string) {
+	if client == nil || client.args == nil || client.ctx == nil || client.ctx.Err() != nil || client.clock == nil {
+		return nil, "this device follows no configuration"
+	}
+	unready := func() bool {
+		return client.starting.Load() != nil || client.unconfirmed.Load() != nil || client.ctx.Err() != nil
+	}
+	const starting = "this device's configuration is still being read"
+	if unready() {
+		return nil, starting
 	}
 	client.stateLock.Lock()
 	defer client.stateLock.Unlock()
 	log := client.Log()
 	if log == nil || log.rowsOnly {
-		return nil
+		return nil, starting
 	}
 	log.stateLock.Lock()
 	defer log.stateLock.Unlock()
 	state := log.State()
-	if state == nil || state.NetworkId() != client.NetworkId() || client.Log() != log || client.startFork.Load() != nil ||
-		client.starting.Load() != nil || client.unconfirmed.Load() != nil || client.ctx.Err() != nil ||
-		log.fork != nil || log.rederive != nil || !client.withheldSince.IsZero() || client.hinted > state.n {
-		return nil
+	if state == nil || state.NetworkId() != client.NetworkId() || client.Log() != log || unready() {
+		return nil, starting
+	}
+	if client.startFork.Load() != nil || log.fork != nil || log.rederive != nil {
+		return nil, "this device's configuration is in doubt"
+	}
+	if !client.withheldSince.IsZero() {
+		return nil, "part of this device's configuration is withheld from it"
+	}
+	if client.hinted > state.n {
+		return nil, fmt.Sprintf("this device knows of configuration %d and has checked %d", client.hinted, state.n)
 	}
 	if floor := client.floor; floor != nil &&
 		(floor.GetVersion() > state.n || floor.GetVersion() == state.n && !bytes.Equal(floor.GetChain(), state.chain[:])) {
-		return nil
+		return nil, fmt.Sprintf("this device held configuration %d and has checked %d", floor.GetVersion(), state.n)
 	}
-	return state
+	return state, ""
 }
 
 // Whose key public is under state: the sidecar whose live row holds it, else the paired device that stated it. A key
