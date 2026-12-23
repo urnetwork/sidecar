@@ -52,7 +52,7 @@ func newTestEnclaveIndexerSource(t *testing.T) *testEnclaveIndexerSource {
 	}
 	source := test.enclaveBrokerSource
 	source.indexerKeys = test.keys
-	source.tier = func() string { return test.plan }
+	source.tier = func(context.Context) (string, error) { return test.plan, nil }
 	source.groupInboxes = func(context.Context) (map[Id]bool, error) {
 		test.groupRead += 1
 		return test.groups, test.groupErr

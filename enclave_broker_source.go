@@ -75,7 +75,7 @@ type enclaveBrokerSource struct {
 	// What makes the indexer's key, nil where this host has no way to, and what its quote is made of beside the
 	// machines: the tier of the network's store, its group inboxes, and what its balance has free, in nano-USD.
 	indexerKeys  EnclaveAdminCommandRunner
-	tier         func() string
+	tier         func(ctx context.Context) (string, error)
 	groupInboxes func(ctx context.Context) (map[Id]bool, error)
 	available    func(ctx context.Context) (int64, error)
 	// Whether every card of the incarnation's enclave is retired, and their retirement.
@@ -167,9 +167,16 @@ func newEnclaveBrokerSource(device *Sidecar) (*enclaveBrokerSource, error) {
 		_, err := source.hostKeyRoute(ctx)
 		return err
 	}
-	source.tier = func() string {
-		limits, _ := device.StorageLimits()
-		return storageLimitsStoreTier(limits)
+	source.tier = func(ctx context.Context) (string, error) {
+		limits, known := device.StorageLimits()
+		if !known {
+			// no storage component of this host has asked yet
+			if err := device.refreshStorageLimits(ctx, device.sidecarApi); err != nil {
+				return "", err
+			}
+			limits, _ = device.StorageLimits()
+		}
+		return storageLimitsStoreTier(limits), nil
 	}
 	source.available = func(ctx context.Context) (int64, error) {
 		balance, err := compute.Balance(ctx)

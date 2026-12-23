@@ -80,7 +80,7 @@ func newTestEnclaveBrokerSource(t *testing.T) *testEnclaveBrokerSource {
 			return test.seen, nil
 		},
 		state: func() (*ConfigState, error) { return net.log.State(), nil },
-		tier:  func() string { return "" },
+		tier:  func(context.Context) (string, error) { return "", nil },
 		settings: func(ctx context.Context, id Id) (*EnclaveSettingsRead, error) {
 			return &EnclaveSettingsRead{EnclaveId: id, File: test.file}, nil
 		},

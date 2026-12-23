@@ -46,7 +46,13 @@ func (self *enclaveBrokerSource) indexerReady(store bool) error {
 // See EnclaveIndexerQuoteHost and the file header.
 func (self *enclaveBrokerSource) QuoteIndexer(ctx context.Context, networkId Id, reserveMonth bool) (EnclaveIndexerQuote, error) {
 	none := EnclaveIndexerQuote{}
-	tier := self.tier()
+	if err := self.indexerReady(false); err != nil {
+		return none, err
+	}
+	tier, err := self.tier(ctx)
+	if err != nil {
+		return none, fmt.Errorf("%w: the network's plan: %w", ErrEnclaveIndexerUnavailable, err)
+	}
 	if err := self.indexerReady(tier == storageTierCommunity); err != nil {
 		return none, err
 	}
