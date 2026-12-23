@@ -69,3 +69,26 @@ func TestHarnessAgentWaitKeys(t *testing.T) {
 		}
 	}
 }
+
+// A call whose effect is the turn's own waits for no job and no other agent of its workspace, and holds neither up: a
+// child that shares its parent's workspace loads a tool while the parent's build runs, and an agent whose question waits
+// for the person stops nobody's work (HSTR-8, DESIGN-COMPUTE §34.6).
+func TestHarnessTurnWideCallKeys(t *testing.T) {
+	lead, child := NewId(), NewId()
+	build := harnessCallKeys(&harnessTestTool{name: harnessToolBash}, []byte(`{"command":"cd config && make check"}`))
+	unknown := harnessCallKeys(&harnessTestTool{name: "unknown"}, []byte(`{}`))
+	for _, tool := range []HarnessTool{&harnessToolsLoadTool{}, &harnessAskPersonTool{}, &harnessContextEditTool{}, &harnessWorkTool{}} {
+		turn := harnessCallKeys(tool, []byte(`{}`))
+		for _, work := range [][]HarnessToolKey{build, unknown} {
+			for _, agentId := range []Id{lead, child} {
+				for _, calls := range [][2][]HarnessToolKey{{work, turn}, {turn, work}} {
+					queue := &harnessKeyQueue{}
+					queue.reserveCall(lead, calls[0], "earlier")
+					if later := queue.reserveCall(agentId, calls[1], "later"); len(later.earlier) != 0 {
+						t.Errorf("%T: a call touching %v waits for one touching %v", tool, calls[1], calls[0])
+					}
+				}
+			}
+		}
+	}
+}
