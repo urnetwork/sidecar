@@ -366,6 +366,20 @@ func (self *storageMigrationRun) mergeArgs(repo *SidecarMigrationRepo, clash *Si
 	return args
 }
 
+// What a merge into a repo of another log needs first: this device's keys of that repo, and the sidecars its source
+// alone admits, listed for the person.
+func (self *storageMigrationRun) prepareMergeAcross(ctx context.Context, targetId Id) error {
+	if self.mergeAccess == nil {
+		return nil
+	}
+	if self.mergeAccess.TargetKeys != nil {
+		if err := self.mergeAccess.TargetKeys(ctx, targetId); err != nil {
+			return err
+		}
+	}
+	return self.prepareReadmit(ctx)
+}
+
 // The merge step: the clash's merge by kind, or a same-id repo's later versions (storage_migrate_replay.go), a
 // prefix's none. A refusal reopens the clash without merge; a version check a same-id repo's replay meets reopens it
 // as diverged.
@@ -397,7 +411,14 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 			return self.reopen(ctx, repo, "", err)
 		}
 	}
+	if err := self.prepareMergeAcross(ctx, args.Destination.RepoId()); err != nil {
+		return err
+	}
 	if _, err := merge(ctx, args); err != nil {
+		if self.mergeAccess != nil && (errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrEvsKeyMissing)) {
+			// this device's key of the destination's repo has not reached it yet
+			return errors.Join(errStorageMigrateSourcePending, err)
+		}
 		if errors.Is(err, errStorageConfigReviewChanged) {
 			return self.reopen(ctx, repo, "", err)
 		}

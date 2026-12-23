@@ -53,7 +53,7 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 			return nil, err
 		}
 		access := &StorageMigrationMergeAccess{
-			Destination: target.Evs, Close: target.Close,
+			Destination: target.Evs, Close: target.Close, TargetKeys: target.copyHeldKeys,
 			Repos: func(ctx context.Context) ([]*SidecarMigrationRepo, error) {
 				state, err := target.Refresh(ctx)
 				if err != nil {

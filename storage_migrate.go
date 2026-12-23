@@ -460,6 +460,9 @@ type StorageMigrationMergeAccess struct {
 	CreateRepo func(ctx context.Context, migrationId Id, repoId Id) error
 	// Refiles the repo's admissible source grants under the destination's log, idempotently under migrationId.
 	RefileGrants func(ctx context.Context, migrationId Id, repoId Id) error
+	// Brings this device's own keys of a repo the destination has to the destination's client, which a merge into that
+	// repo reads and writes by. Nil where the client holds them already.
+	TargetKeys func(ctx context.Context, repoId Id) error
 	// Releases the store clients if this access opened them for the migration.
 	Close func()
 }
@@ -1782,8 +1785,10 @@ func (self *storageMigrationRun) repoStep(ctx context.Context, repo *SidecarMigr
 			return repo.Step, errors.Join(errStorageMigrateRetryPending, self.checkListenerMerge(ctx, repo, route))
 		}
 	case storageMigrateRouteMerge, storageMigrateRoutePrefix, storageMigrateRouteExtends:
-		// A saved protected arrival cannot resume through the ordinary logical merge's cut or free.
-		if self.mergeAccess != nil || repo.SourceCutId != nil || repo.GrantsRefiled || repo.BoundaryFiled || len(repo.ActivationDigest) != 0 {
+		// A saved protected arrival cannot resume through the ordinary logical merge's cut or free, nor one into
+		// another log without the stores that check its release.
+		across := self.mergeAccess != nil && route == storageMigrateRouteMerge && storageMigrateMergesAcross(storageMigrateMergeKind(repo))
+		if !across && (self.mergeAccess != nil || repo.SourceCutId != nil) || repo.GrantsRefiled || repo.BoundaryFiled || len(repo.ActivationDigest) != 0 {
 			return repo.Step, fmt.Errorf("%w: merging into an existing repo needs a verified source release", ErrStorageMigrationIncomplete)
 		}
 		if err := self.checkListenerMerge(ctx, repo, route); err != nil {

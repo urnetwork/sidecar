@@ -15267,6 +15267,14 @@ create    before it places a repo, a merge files the repo's RepoCreate in the de
           the mover's own device, an owner-bound repo only for that device's own member. A creation the log refuses,
           or a repo of that id with another kind or owner, is a clash of its own, answered by a retry or a skip, and
           the repo stays whole in its source
+clash     the two logs each name their own of what a network or a member holds one of, so a source's mailcfg, mailbox,
+          vault or agents repo that stands meets the destination's of its kind and owner by the logs' rows, whatever
+          their ids, and is never placed beside it, where the first by log position alone is read. The addresses and
+          the mail may merge: the merge writes them again as this device, committed at the holder and never queued,
+          by its own keys of the destination's repo, and waits while it has none. The source is cut first, and freed
+          only once the destination's log still names that repo and every ref of it answers fresh from what this
+          device wrote and pinned. A vault and an agents repo offer skip alone, since what they hold is bound to the
+          log it was made under, and stay readable where they are, the bar counting them
 grants    then the driver files again the RepoGrants, and the shares, of subjects the destination admits. Nothing
           else of the source's log is carried: no repo admin, policy, tag or versioning rule, each of which an Owner
           sets in the destination, and never a grant for a subject the destination does not admit
