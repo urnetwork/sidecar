@@ -37,7 +37,11 @@
 //	         the vault's TOTP among them only for such a device and the mail codes alone otherwise; the groups and
 //	         people, a group's member adds and removals, and its address's removal as an alias's is, alias_record and
 //	         alias_delete each checking that the address still delivers to the group the paired device selected. A
-//	         group's creation is no remote call (QD-1891; ErrMailRemoteGroupAddress on the paired device)
+//	         group's creation is no remote call (QD-1891; ErrMailRemoteGroupAddress on the paired device). The grant a
+//	         member add files, and a removal's revocation, is this device's own statement by the yes the paired
+//	         device's person gave there: by the client's poster where it has one, an app's, else by a confirmed act of
+//	         this Sidecar, since a daemon's evs client files nothing by itself. Nobody is here to answer a presence
+//	         check, so a statement the policy covers is refused
 //
 // Nothing here logs an address, a subject or the peer (I-13).
 
@@ -63,8 +67,9 @@ import (
 // Whether peer may make call to this island's remote mail: nil, or the refusal.
 type MailRemoteJudge func(ctx context.Context, peer *StoragePeer, call string) error
 
-// The route's handler over this client, judge deciding each peer's call. A nil judge refuses every call.
-func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
+// The route's handler over this client, judge deciding each peer's call. A nil judge refuses every call. statements
+// files what a paired device's act signs where the client's binding files nothing itself, nil for no such poster.
+func (self *MailClient) remoteHandler(judge MailRemoteJudge, statements EvsFileStatementFunction) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
@@ -103,7 +108,7 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 			return
 		}
 		recordPoll := self.pairedMailWake().beginPoll(peer.SidecarId)
-		payload, replyBody, err := self.serveRemote(ctx, call, body)
+		payload, replyBody, err := self.serveRemote(ctx, call, body, statements)
 		if err != nil {
 			status, code := mailRemoteServerErrorCode(err)
 			if code == mailRemoteCodeInvalid {
@@ -123,7 +128,7 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 }
 
 // One call: the reply's JSON and its body, nil for none.
-func (self *MailClient) serveRemote(ctx context.Context, call string, body []byte) ([]byte, io.Reader, error) {
+func (self *MailClient) serveRemote(ctx context.Context, call string, body []byte, statements EvsFileStatementFunction) ([]byte, io.Reader, error) {
 	switch call {
 	case MailRemoteCallList, MailRemoteCallListAddress:
 		request := &mailRemoteListRequest{}
@@ -347,7 +352,7 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 		return mailRemoteServeJson(result, nil)
 	}
 	if mailRemoteAppCallKnown(call) {
-		return self.serveRemoteApp(ctx, call, body)
+		return self.serveRemoteApp(ctx, call, body, statements)
 	}
 	if mailRemoteSendCallKnown(call) {
 		return self.serveRemoteSendCall(ctx, call, body)
@@ -370,7 +375,7 @@ func mailRemoteServerErrorCode(err error) (int, string) {
 }
 
 // One of the apps' calls (the file header's apps row): the reply's JSON, with no body.
-func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []byte) ([]byte, io.Reader, error) {
+func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []byte, statements EvsFileStatementFunction) ([]byte, io.Reader, error) {
 	switch call {
 	case MailRemoteCallBurners:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
@@ -586,16 +591,18 @@ func (self *MailClient) serveRemoteApp(ctx context.Context, call string, body []
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || request.Group == "" || request.MemberId == (Id{}) {
 			return nil, nil, ErrMailClientInvalid
 		}
-		var err error
-		switch {
-		case call == MailRemoteCallGroupMemberAdd && request.ExpectedRepoId != nil:
-			err = self.AddGroupMemberForRepo(ctx, request.Group, *request.ExpectedRepoId, request.MemberId)
-		case call == MailRemoteCallGroupMemberAdd:
-			err = self.AddGroupMember(ctx, request.Group, request.MemberId)
-		case request.ExpectedRepoId != nil:
-			err = self.RemoveGroupMemberForRepo(ctx, request.Group, *request.ExpectedRepoId, request.MemberId)
-		default:
-			err = self.RemoveGroupMember(ctx, request.Group, request.MemberId)
+		binding, _, err := self.bound()
+		if err != nil {
+			return nil, nil, err
+		}
+		if binding.FileStatement != nil {
+			// an app's own poster, which can ask its person for the presence check
+			statements = nil
+		}
+		if call == MailRemoteCallGroupMemberAdd {
+			err = self.addGroupMember(ctx, request.Group, request.ExpectedRepoId, request.MemberId, statements)
+		} else {
+			err = self.removeGroupMember(ctx, request.Group, request.ExpectedRepoId, request.MemberId, statements)
 		}
 		self.noteRemoteServed()
 		if err != nil {
@@ -791,7 +798,7 @@ func (self *Sidecar) mountMailRemote(service *StorageService, network bool) erro
 			writeMailRemoteError(w, http.StatusServiceUnavailable, mailRemoteCodeUnavailable)
 			return
 		}
-		client.remoteHandler(self.judgeMailRemote).ServeHTTP(w, request)
+		client.remoteHandler(self.judgeMailRemote, self.ConfirmedStatements(nil)).ServeHTTP(w, request)
 	}))
 }
 
