@@ -435,7 +435,7 @@ func TestTheWordsTakeTheRestoredStoreIntoUse(t *testing.T) {
 	// opened again, the phone has not read its own island's log yet: that island stays in use, or what it holds would be
 	// left there with nothing to say so
 	if err := persistSidecarAnchor(phone.sidecar.currentCoreSecrets(), &SidecarAnchor{
-		GenesisSha256: storageJoinTestGenesis(phone.own), Head: phone.own.log.Pin(),
+		GenesisSha256: storageJoinTestGenesis(phone.own), Source: SidecarAnchorFirstUse,
 	}); err != nil {
 		t.Fatal(err)
 	}
