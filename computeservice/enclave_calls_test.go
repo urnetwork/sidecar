@@ -319,6 +319,33 @@ func TestTunnelRefusesAnEnclaveEverySetupAddress(t *testing.T) {
 	conn.Close()
 }
 
+// An enclave disputes its own charges alone: one that names another sidecar's of the network's is refused and counts
+// nothing toward the network's day of disputes, and one whose row does not read is refused too.
+func TestDisputeTakesAnEnclavesOwnChargesAlone(t *testing.T) {
+	callers := newTestEnclaveCallers(t, "")
+	world := newTestDisputeWorld(t)
+	ledger := newTestDirectLedger()
+	world.fixture.engine.deps.DirectLedger = ledger
+	own, laptops := testDisputeOf(testComputeId("the enclave's call")), testDisputeOf(testComputeId("the laptop's call"))
+	hold := func(dispute *protocol.InferDispute, caller *ComputeCaller) {
+		ledger.open[sidecar.Id(dispute.GetChargeId())] = &ComputeDirectHoldRequest{NetworkId: caller.NetworkId, SidecarId: caller.SidecarId}
+	}
+	hold(own, callers.enclave)
+	hold(laptops, callers.laptop)
+	callers.serveAs(t, world.fixture, callers.enclave)
+	requireComputeRefusal(t, world.dispute(world.fixture.token(), laptops), http.StatusBadRequest, ComputeRefusalInvalid)
+	ledger.err = errors.New("the test's ledger does not answer")
+	requireComputeRefusal(t, world.dispute(world.fixture.token(), own), http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+	ledger.err = nil
+	if !world.recorded(world.dispute(world.fixture.token(), own)) {
+		t.Fatal("the enclave's dispute of its own charge was not recorded")
+	}
+	callers.serveAs(t, world.fixture, callers.laptop)
+	if !world.recorded(world.dispute(world.fixture.token(), laptops)) {
+		t.Fatal("the laptop's dispute was not recorded")
+	}
+}
+
 // An enclave's budget rises only by a person's decision (§9.7, §16.6): on the network's own verified state, its
 // sponsor's laptop's decision for its request spends, and one the enclave signed itself never does, as a device or
 // for its harness, since it is no approving device of the sponsor it would name.
