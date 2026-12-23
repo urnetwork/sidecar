@@ -47,6 +47,7 @@
 package computeservice
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -499,11 +500,12 @@ func computeCatalogDefaultEffort(efforts []sidecar.InferEffort) sidecar.InferEff
 }
 
 // The ids of one provider's models the build names, by the model part each makes: §6.3's normalization over the
-// provider's whole list, and of two ids that make one part, the one the policy names, else neither.
+// provider's whole list, of a model's public name where its id is none, and of two that make one part, the one the
+// policy names, else neither.
 func computeCatalogModelParts(provider ComputeProviderId, catalog *ComputeProviderCatalog, args *computeCatalogBuildArgs, knownTeeProvider bool) (map[string]*ComputeProviderModel, []string, error) {
 	ids := make([]*sidecar.InferProviderModel, 0, len(catalog.Models))
 	for _, providerModel := range catalog.Models {
-		ids = append(ids, &sidecar.InferProviderModel{Id: providerModel.ModelId, Label: providerModel.Label})
+		ids = append(ids, &sidecar.InferProviderModel{Id: cmp.Or(providerModel.Name, providerModel.ModelId), Label: providerModel.Label})
 	}
 	normalized, err := sidecar.InferNormalizeModelId(string(provider), ids, args.InferSettings)
 	if err != nil {
