@@ -14,8 +14,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/urnetwork/sidecar/sidecartest/scrubcorpus"
 )
 
 // A host that signs the data it was actually shown. It never signs a
@@ -624,7 +622,7 @@ func TestHumanInputShortCodeEcho(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer values.close()
-	for form, data := range scrubcorpus.Forms(host.text) {
+	for form, data := range loadRedactTestCorpus(t).Forms(host.text) {
 		if clean := values.mask(data); !bytes.Contains(clean, []byte("[REDACTED:")) || bytes.Contains(clean, data) {
 			t.Errorf("short code in %s", form)
 		}
