@@ -1700,10 +1700,12 @@ type EvsGitPathChange struct {
 	// over the old (8.2.2's kinds row). The root is read from evs, whose root stands once any push created it.
 	Stood protocol.EvsEntryKind
 	Kind  protocol.EvsEntryKind
-	// A file's canon mode and blob oid in the new tree; for one that stood, its blob there, which a rename pairs by.
-	Mode     uint32
-	Oid      EvsGitOid
-	StoodOid EvsGitOid
+	// A file's canon mode and blob oid in the new tree; for one that stood, its mode there, and its blob, which a rename
+	// pairs by.
+	Mode      uint32
+	Oid       EvsGitOid
+	StoodMode uint32
+	StoodOid  EvsGitOid
 	// A directory in the new tree: every child it has, which its creation lists, and the children its delta adds,
 	// new or of another kind, and the names it removes.
 	Children []*EvsGitChild

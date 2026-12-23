@@ -559,7 +559,7 @@ func (self *StorageMigrationJobs) answerClash(ctx context.Context, running *Side
 			return engine.ResolveClash(ctx, clashId, string(choice), origin)
 		}
 	} else {
-		if choice != SidecarMigrationRetry && choice != SidecarMigrationSkip {
+		if !slices.Contains(clash.Answers(), choice) {
 			return nil, storageJobRefused(StorageRefusalRefused, storageJobRefusedClash)
 		}
 		taken.Clashes = slices.DeleteFunc(taken.Clashes, func(raised *SidecarMigrationClash) bool {

@@ -543,6 +543,9 @@ type evsReadResult struct {
 	// set only by ReadHead and ReadVersion (EvsReadArgs.MaxByteCount): a file past it by its sealed size is refused
 	// before its chain is read, 0 for any size
 	maxByteCount int64
+	// set only by ReadHead and ReadVersion: keeps the version the read released for this device's searches
+	// (evs_search_text.go), nil where none confirms against it
+	searchText func(version uint64, content *Blob)
 }
 
 // One round's reply: its parts as they arrived and their objects, its head verified but not pinned, and the ref pin
@@ -1042,6 +1045,7 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	if !listeners && ruled == nil && evsReadCache != nil {
 		keep = evsReadCache(self)
 	}
+	keepText := self.searchTextKeeper(refId, args.Path)
 	result, err := self.read(ctx, refId, []string{args.Path}, args.Version, fresh)
 	if err != nil {
 		return nil, err
@@ -1105,6 +1109,9 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	}
 	result.mailSegment = mailSegment
 	result.maxByteCount = args.MaxByteCount
+	if !listeners && view == nil {
+		result.searchText = keepText
+	}
 	if !args.Provenance || evsProvenanceRead == nil {
 		info, err := self.reconstruct(ctx, result, verified, out)
 		if err != nil {
@@ -1153,6 +1160,9 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	}
 	if _, err := io.Copy(out, content.Reader()); err != nil {
 		return nil, err
+	}
+	if result.searchText != nil {
+		result.searchText(info.Version, content)
 	}
 	info.Mode, info.GitOid, info.Size = fields.GetMode(), oid, fields.GetSize()
 	info.Path = args.Path

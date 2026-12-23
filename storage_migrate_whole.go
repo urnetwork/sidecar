@@ -20,7 +20,10 @@
 //	         switch, since the arrival opens its intake only on a frozen source. Once every repo is freed or left
 //	         behind, this device's clients switch
 //	repos    listed from the source's log at the start and again where it stopped. One this device does not administer
-//	         is a clash before the log leaves: its admin grants this device the right, or the person leaves it behind
+//	         joins the repo's admins by its own statement as the move starts, where it is bound to this device's own
+//	         member, as their vault is (§15.7). Any other is a clash before the log leaves: its admin grants this device
+//	         the right, the person has this device join its admins, which the source's log takes of a config writer
+//	         alone (§8.8) and which is offered only there, or leaves it behind
 //	back     a handover its destination refuses leaves the store as it was: the migration is pending again, its
 //	         destination unchosen, naming why
 //	others   every other direction is refused (errStorageMigrateWholeIncomplete) before anything moves or is recorded,
@@ -68,6 +71,9 @@ type StorageMigrationWholeAccess struct {
 	Destination *EvsClient
 	// Every repo the source's log names at its newest entry, the config repo first.
 	Repos func(ctx context.Context) ([]*SidecarMigrationRepo, error)
+	// Has this device join repoId's admins in the source's log by its own statement, which that log judges; nil where a
+	// person may not have it do so. A repo whose log already names it an admin stays as it is.
+	Administer func(ctx context.Context, repoId Id) error
 	// Hands the source's log over whole, once and again to the same end: nil once the destination sequences it. check
 	// judges the repos the log names where it stopped, and its error gives the log back before anything is sent. An
 	// ErrStorageMigrationHandoverRefused leaves the source sequencing as before.
@@ -166,8 +172,10 @@ func (self *StorageMigrationEngine) wholeUnopened(migration *SidecarMigration, c
 }
 
 // Lists a whole move's repos again before its log is handed over: one made since the proposal joins it, one gone
-// leaves it, and each's rights are read afresh. One this device does not administer is a clash that waits for its
-// answer before anything moves, since a log handed over leaves no way to grant the right in the source.
+// leaves it, and each's rights are read afresh, after this device joined the admins of its own member's and of each
+// the person answered with take. That comes before the review, since only an admin may list what the review counts. One
+// it does not administer is a clash that waits for its answer before anything moves, since a log handed over leaves no
+// way to grant the right in the source.
 func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 	migration := self.migration
 	if migration.LogHandedOver {
@@ -177,27 +185,44 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
+	refused, err := self.administerWholeRepos(ctx, listed)
+	if err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	if refused != nil {
+		if listed, err = self.whole.Repos(ctx); err != nil {
+			return errors.Join(errStorageMigrateRetryPending, err)
+		}
+	}
 	repos := make([]*SidecarMigrationRepo, 0, len(listed))
 	for _, repo := range listed {
 		held := migration.repo(repo.RepoId)
 		if held == nil {
+			// the person's start named none made since, their own among them
 			held = repo.clone()
-			held.Step = SidecarMigrationStepNone
+			held.Step, held.Own = SidecarMigrationStepNone, false
 		}
-		held.Kind, held.Vault, held.Mail = repo.Kind, repo.Vault, repo.Mail
-		held.Admin, held.AdminDeviceId = repo.Admin, repo.AdminDeviceId
+		held.Name, held.Kind, held.Vault, held.Mail = repo.Name, repo.Kind, repo.Vault, repo.Mail
+		held.Admin, held.AdminDeviceId, held.Joins, held.Own = repo.Admin, repo.AdminDeviceId, repo.Joins, held.Own && repo.Own
 		repos = append(repos, held)
 	}
 	migration.Repos = repos
 	migration.Clashes = nil
 	for _, repo := range repos {
-		repo.Error = ""
+		repo.Error, repo.Take = "", false
 		if repo.Admin || repo.Finished() {
 			continue
 		}
 		clash := &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 		repo.Error = clash.Error()
-		migration.Clashes = append(migration.Clashes, &SidecarMigrationClash{RepoId: repo.RepoId, Reason: clash.reason})
+		raised := &SidecarMigrationClash{RepoId: repo.RepoId, Reason: clash.reason, Name: repo.Name, Kind: repo.Kind}
+		if self.whole.Administer != nil && repo.Joins {
+			raised.Choices = []SidecarMigrationResolution{SidecarMigrationTake}
+		}
+		if cause := refused[repo.RepoId]; cause != nil {
+			raised.Error = cause.Error()
+		}
+		migration.Clashes = append(migration.Clashes, raised)
 	}
 	if len(migration.Clashes) == 0 {
 		return self.save()
@@ -207,6 +232,31 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 		return err
 	}
 	return errStorageMigrateClashOpen
+}
+
+// Has this device join the admins of each listed repo of its own member's that the move named to the person before its
+// start, and of each they answered with take, but for one left out of the move. Answers what the source's log refused, by repo; nil where none was due. A statement
+// whose answer was lost is asked for again by the next run, which finds the right standing or files it once more.
+func (self *storageMigrationRun) administerWholeRepos(ctx context.Context, listed []*SidecarMigrationRepo) (map[Id]error, error) {
+	var refused map[Id]error
+	for _, repo := range listed {
+		held := self.migration.repo(repo.RepoId)
+		if repo.Admin || self.whole.Administer == nil || held == nil || held.Finished() || !(held.Own && repo.Own) && !held.Take {
+			continue
+		}
+		if refused == nil {
+			refused = map[Id]error{}
+		}
+		err := self.whole.Administer(ctx, repo.RepoId)
+		if errors.Is(err, ErrConfigRefused) || errors.Is(err, ErrSidecarActRefused) || errors.Is(err, ErrSidecarActPresence) {
+			refused[repo.RepoId] = err
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return refused, nil
 }
 
 // Judges the repos the stopped log names against the move's: one it does not hold, or holds no longer by right, came

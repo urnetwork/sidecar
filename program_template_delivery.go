@@ -312,6 +312,8 @@ type templateDeliveryWords struct {
 	// Whether they are the eval suite's proposals, and the reports they rest on (§41.19).
 	evals   bool
 	reports []string
+	// The proposals whose reports are too long to stand here.
+	unquoted int
 	// Whether the whole reports stay with the runner, as a hosted repository's do.
 	sealed bool
 }
@@ -410,6 +412,9 @@ func (self *templateDeliveryWords) body(findings []ProgramTemplateDeliveredFindi
 	}
 	for _, report := range self.reports {
 		text.WriteString("\n## Report\n\n```json\n" + report + "\n```\n")
+	}
+	if self.unquoted != 0 {
+		text.WriteString(fmt.Sprintf("\nToo long to be shown here: the reports of %d of these changes.\n", self.unquoted))
 	}
 	switch {
 	case self.evals && self.sealed:

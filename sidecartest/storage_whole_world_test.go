@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,8 +27,12 @@ import (
 type wholeWorld struct {
 	*migrateWorld
 	handOver func() error
+	// this device's own statement that it joins a repo's admins, nil where it files none
+	administer func(ctx context.Context, repoId sidecar.Id) error
 	// the hosted store into the one this device holds
 	down bool
+	// the repos the proposal names to the person
+	proposed []*sidecar.SidecarMigrationRepo
 	// every repo the source's log names as each list finds it, the last one again after
 	listed     [][]*sidecar.SidecarMigrationRepo
 	handed     int
@@ -100,6 +105,7 @@ func (self *wholeWorldSnapshot) Open(ctx context.Context, object *sidecar.Storag
 func newWholeWorld(t *testing.T) *wholeWorld {
 	t.Helper()
 	world := &wholeWorld{migrateWorld: newMigrateWorld(t), handOver: func() error { return nil }}
+	world.proposed = []*sidecar.SidecarMigrationRepo{{RepoId: world.repoId, Admin: true}}
 	world.listed = [][]*sidecar.SidecarMigrationRepo{{{RepoId: world.repoId, Admin: true}}}
 	return world
 }
@@ -137,6 +143,7 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 			self.sourceOpen += 1
 			access.Source, access.Destination = source, destination
 			access.Repos = func(ctx context.Context) ([]*sidecar.SidecarMigrationRepo, error) { return self.list(), nil }
+			access.Administer = self.administer
 			access.HandOver = func(ctx context.Context, migrationId sidecar.Id, check func([]*sidecar.SidecarMigrationRepo) error) error {
 				if err := check(self.list()); err != nil {
 					return err
@@ -196,7 +203,7 @@ func (self *wholeWorld) proposeWhole(engine *sidecar.StorageMigrationEngine) {
 		Reason:       reason,
 		Source:       source,
 		Destinations: []sidecar.StorageStoreRef{destination},
-		Repos:        []*sidecar.SidecarMigrationRepo{{RepoId: self.repoId, Admin: true}},
+		Repos:        self.proposed,
 	}); err != nil {
 		self.t.Fatal(err)
 	}
@@ -380,6 +387,142 @@ func TestStorageWholeMoveListsItsReposBeforeItsLogLeaves(t *testing.T) {
 	world.checkMoved(migration, migrateWorldPaths())
 	if len(migration.Repos) != 2 || migration.Repos[1].Step != sidecar.SidecarMigrationStepSkipped {
 		t.Fatalf("the repo left behind: %+v", migration.Repos)
+	}
+}
+
+// A repo this device does not administer moves once the person answers that this device takes it: it joins the repo's
+// admins before the log leaves, asked once however the answer to its statement is lost, and a log that refuses it leaves
+// the clash open with its reason and nothing moved.
+func TestStorageWholeMoveTakesARepoByThePersonsAnswer(t *testing.T) {
+	world := newWholeWorld(t)
+	world.administer = func(ctx context.Context, repoId sidecar.Id) error {
+		t.Error("a statement nobody asked for")
+		return nil
+	}
+	adminId := sidecar.NewId()
+	others := &sidecar.SidecarMigrationRepo{RepoId: world.repoId, AdminDeviceId: &adminId, Name: "Photos", Joins: true}
+	refused := *others
+	refused.Joins = false
+	world.listed = [][]*sidecar.SidecarMigrationRepo{{&refused}}
+	take := func(engine *sidecar.StorageMigrationEngine) (*sidecar.SidecarMigration, error) {
+		return engine.Resolve(world.ctx, world.migrationId, world.repoId, sidecar.SidecarMigrationTake, sidecar.SidecarActConfirmed)
+	}
+
+	engine := world.wholeEngine(nil)
+	world.proposeWhole(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+	if !errors.Is(err, sidecar.ErrStorageClashOpen) || len(migration.Clashes) != 1 || migration.Clashes[0].Name != "Photos" ||
+		slices.Contains(migration.Clashes[0].Answers(), sidecar.SidecarMigrationTake) {
+		t.Fatalf("a repo whose log takes no statement of this device's: %v, %+v", err, migration)
+	}
+	if _, err := take(engine); !errors.Is(err, sidecar.ErrStorageClashChoice) {
+		t.Fatalf("an answer the clash did not offer: %v", err)
+	}
+
+	world.listed = [][]*sidecar.SidecarMigrationRepo{{others}}
+	asked := 0
+	world.administer = func(ctx context.Context, repoId sidecar.Id) error {
+		asked += 1
+		if repoId != world.repoId || world.handed != 0 {
+			t.Errorf("asked for %s after %d handovers", repoId, world.handed)
+		}
+		return fmt.Errorf("%w: neither a repo admin nor a config writer", sidecar.ErrConfigAuthority)
+	}
+	engine = world.wholeEngine(nil)
+	migration, err = engine.Resolve(world.ctx, world.migrationId, world.repoId, sidecar.SidecarMigrationRetry, sidecar.SidecarActConfirmed)
+	if !errors.Is(err, sidecar.ErrStorageClashOpen) || asked != 0 || len(migration.Clashes) != 1 ||
+		!slices.Contains(migration.Clashes[0].Answers(), sidecar.SidecarMigrationTake) {
+		t.Fatalf("a retry nobody answered with take: %v, %+v, asked %d times", err, migration, asked)
+	}
+	migration, err = take(engine)
+	if !errors.Is(err, sidecar.ErrStorageClashOpen) || asked != 1 || len(migration.Clashes) != 1 ||
+		!strings.Contains(migration.Clashes[0].Error, "neither a repo admin nor a config writer") || migration.Repos[0].Take {
+		t.Fatalf("a statement the log refused: %v, %+v, asked %d times", err, migration, asked)
+	}
+	if world.handed != 0 || world.arrivals != 0 {
+		t.Fatalf("a refused answer moved something: %d handovers, %d arrivals", world.handed, world.arrivals)
+	}
+
+	// the statement lands and its answer is lost
+	world.administer = func(ctx context.Context, repoId sidecar.Id) error {
+		asked += 1
+		world.listed = [][]*sidecar.SidecarMigrationRepo{{{RepoId: world.repoId, Admin: true}}}
+		return sidecar.ErrSidecarActPending
+	}
+	migration, err = take(world.wholeEngine(nil))
+	if err == nil || migration.State != sidecar.SidecarMigrationPaused || asked != 2 || world.handed != 0 {
+		t.Fatalf("a statement whose answer was lost: %v, %+v, asked %d times", err, migration, asked)
+	}
+	migration, err = world.wholeEngine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, migrateWorldPaths())
+	if asked != 2 {
+		t.Fatalf("the statement was filed %d times", asked-1)
+	}
+}
+
+// A repo bound to this device's own member, as their vault another device of theirs made is, moves without a question
+// where the move named it: the device joins its admins as the move the person confirmed starts, and no repo is left
+// behind.
+func TestStorageWholeMoveJoinsItsOwnMembersRepos(t *testing.T) {
+	world := newWholeWorld(t)
+	adminId := sidecar.NewId()
+	own := &sidecar.SidecarMigrationRepo{RepoId: world.repoId, AdminDeviceId: &adminId, Joins: true, Own: true}
+	world.proposed = []*sidecar.SidecarMigrationRepo{own}
+	world.listed = [][]*sidecar.SidecarMigrationRepo{{own}}
+	asked := 0
+	world.administer = func(ctx context.Context, repoId sidecar.Id) error {
+		asked += 1
+		if repoId != world.repoId || world.handed != 0 {
+			t.Errorf("asked for %s after %d handovers", repoId, world.handed)
+		}
+		world.listed = [][]*sidecar.SidecarMigrationRepo{{{RepoId: world.repoId, Admin: true}}}
+		return nil
+	}
+	engine := world.wholeEngine(nil)
+	world.proposeWhole(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+	if err != nil || asked != 1 {
+		t.Fatalf("the vault another device made: %v, %+v, asked %d times", err, migration, asked)
+	}
+	world.checkMoved(migration, migrateWorldPaths())
+}
+
+// The person's own repo that the move did not name before its start, one made since, is asked about like any other: no
+// statement of this device's goes out for it, at the start or at a retry, until the person answers with take.
+func TestStorageWholeMoveAsksOfAnOwnRepoItDidNotName(t *testing.T) {
+	world := newWholeWorld(t)
+	adminId, vaultId := sidecar.NewId(), sidecar.NewId()
+	world.listed = [][]*sidecar.SidecarMigrationRepo{{
+		{RepoId: world.repoId, Admin: true}, {RepoId: vaultId, AdminDeviceId: &adminId, Joins: true, Own: true},
+	}}
+	asked := []sidecar.Id{}
+	world.administer = func(ctx context.Context, repoId sidecar.Id) error {
+		asked = append(asked, repoId)
+		return fmt.Errorf("%w: not today", sidecar.ErrConfigAuthority)
+	}
+	engine := world.wholeEngine(nil)
+	world.proposeWhole(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+	for _, when := range []string{"the start", "a retry"} {
+		if !errors.Is(err, sidecar.ErrStorageClashOpen) || len(asked) != 0 || world.handed != 0 || len(migration.Clashes) != 1 ||
+			migration.Clashes[0].RepoId != vaultId || !slices.Contains(migration.Clashes[0].Answers(), sidecar.SidecarMigrationTake) {
+			t.Fatalf("%s with a vault made since: %v, %+v, asked for %v", when, err, migration, asked)
+		}
+		for _, repo := range migration.Repos {
+			if repo.JoinsAdmins() || repo.Movable() != (repo.RepoId == world.repoId) {
+				t.Fatalf("after %s the move shows %+v", when, repo)
+			}
+		}
+		if when == "the start" {
+			migration, err = engine.Resolve(world.ctx, world.migrationId, vaultId, sidecar.SidecarMigrationRetry, sidecar.SidecarActConfirmed)
+		}
+	}
+	if _, err = engine.Resolve(world.ctx, world.migrationId, vaultId, sidecar.SidecarMigrationTake, sidecar.SidecarActConfirmed); !errors.Is(err, sidecar.ErrStorageClashOpen) ||
+		!slices.Equal(asked, []sidecar.Id{vaultId}) {
+		t.Fatalf("the answer take: %v, asked for %v", err, asked)
 	}
 }
 

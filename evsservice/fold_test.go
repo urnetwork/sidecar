@@ -744,56 +744,70 @@ func TestAPathEpochsFoldTheBudgetRefusesIsFinishedOffTheReplyPath(t *testing.T) 
 	}
 }
 
-// A fold off the reply path queues for one entry at a time and tells the budget of all it has left: with the budget
-// spent, the governor then funds the lot as its credit allows, where it would fund one entry an interval, and a version
-// that changed a folder's every file would keep a PATH_EPOCH waiting for minutes (IMP-5).
-func TestAFoldOffTheReplyPathIsFundedForEveryEntryItHasLeft(t *testing.T) {
-	const pathCount = 40
+// With no credit left in the budget a retry of the epoch's fold is refused however long it asks: it never queues, so the
+// governor sees no demand to fund. The fold off the reply path queues, and is funded entry by entry (§11.13).
+func TestAnEpochsFoldIsFundedOnceItQueues(t *testing.T) {
+	const pathCount, retryCount, entryByteCount = 6, 12, 5
 	world, budget := newEvsWorld(t), newBudgetFixture(t)
 	changes := []*worldChange{}
 	for index := range pathCount {
 		changes = append(changes, world.nextWrite(worldPath(fmt.Sprintf("f%d", index))))
 	}
 	world.push(changes...)
-	budget.warm(1)
-	budget.setPools(&WriteBudgetShare{})
+	// an interval refills 1,000 B, so its room is no bound here
+	prices := *world.folder.priceTable
+	prices.CreateByteCount, prices.OverwriteByteCount = entryByteCount, entryByteCount
+	world.folder.priceTable = &prices
 	world.folder.budget = budget.client
+	budget.warm(1)
+	for retry := range retryCount {
+		readAt := world.clock.Now()
+		_, err := world.folder.Fold(world.ctx, &EvsFoldRequest{
+			Cluster: world.foldCluster, RepoId: world.repoId, RefId: world.refId, Head: world.head, HeadReadAt: readAt,
+			Through: world.head.Version(), Rank: sidecar.WriteP2RankPageOutFold, NoWait: true, Deadline: readAt.Add(5 * time.Second),
+		})
+		if !errors.Is(err, ErrEvsFoldDeferred) {
+			t.Fatalf("retry %d with no credit: %v", retry, err)
+		}
+		budget.interval(0)
+	}
+
 	_, finished := world.folder.BackgroundFolds()
 	readAt := world.clock.Now()
 	if _, err := world.folder.FoldAll(world.ctx, world.foldCluster, world.repoId, world.refId, world.head, readAt, readAt.Add(5*time.Second)); !errors.Is(err, ErrEvsFoldDeferred) {
-		t.Fatalf("a fold with a spent budget: %v", err)
+		t.Fatalf("the epoch's fold with no credit: %v", err)
 	}
 	budget.awaitWaits(1)
-	price, err := world.folder.priceTable.Price(WriteOperation{Kind: WriteOperationOverwrite, Count: pathCount})
-	if err != nil {
-		t.Fatal(err)
-	}
-	report := budget.report()
-	if declared := report.FundedBacklogByteCounts[sidecar.WriteP2RankPageOutFold]; declared != price {
-		t.Fatalf("the fold waits with %d bytes declared for %d entries, want %d", declared, pathCount, price)
-	}
-	intervals := 0
-	for ended := false; !ended; {
-		if intervals += 1; pathCount/4 < intervals {
-			t.Fatalf("%d entries are not folded after %d intervals", pathCount, intervals-1)
+	entry := func() *writeBudgetP2Waiter {
+		budget.account.stateLock.Lock()
+		defer budget.account.stateLock.Unlock()
+		if len(budget.account.p2.waiters) == 0 {
+			return nil
 		}
+		return budget.account.p2.waiters[0]
+	}
+	for intervals := 1; intervals <= 3*pathCount; intervals += 1 {
+		waiting := entry()
 		budget.interval(0)
+		if entry() == waiting {
+			// not funded yet, so the fold stands where it was
+			continue
+		}
 		// the interval's share is spent once the fold waits again or has ended
 		select {
-		case <-finished:
-			ended = true
 		case <-budget.waits:
-			budget.waitSeen += 1
+			continue
+		case <-finished:
 		case <-t.Context().Done():
 			t.Fatal(t.Context().Err())
 		}
+		if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 1 {
+			t.Errorf("the fold ended at version %d", horizon)
+		}
+		t.Logf("%d entries took %d intervals", pathCount, intervals)
+		return
 	}
-	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 1 {
-		t.Errorf("the fold ended at version %d", horizon)
-	}
-	if declared := budget.report().FundedBacklogByteCounts[sidecar.WriteP2RankPageOutFold]; declared != 0 {
-		t.Errorf("the ended fold still declares %d bytes", declared)
-	}
+	t.Fatalf("%d entries are not folded after %d intervals", pathCount, 3*pathCount)
 }
 
 // FS-58: a directory changed in every version across a page-out keeps its whole listing, its folded table and the

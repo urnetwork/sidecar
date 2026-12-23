@@ -212,6 +212,22 @@ func TestUrStorageKeepBothSaysWhichRepoIsRenamed(t *testing.T) {
 	}
 }
 
+// The wizard names each repo whose admins the move makes this device join before it asks for the start, and no other.
+func TestUrStorageMigrateSaysWhichReposItJoins(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	migration := scene.migration(sidecar.SidecarMigrationPending, false, "", "")
+	migration.Repos[1].JoinsAdmins = true
+	joins := []string{}
+	for _, line := range urStorageWhatMovesLines(migration) {
+		if strings.Contains(line, "makes this one an admin of it") {
+			joins = append(joins, line)
+		}
+	}
+	if len(joins) != 1 || !strings.HasPrefix(joins[0], "  vault, 1 MiB, a vault's history, another of your devices made it: the move makes this one an admin of it too, for good") {
+		t.Fatalf("the repos the start joins: %q", joins)
+	}
+}
+
 // The wizard on the terminal: what moves, the destination chosen by its number, Continue; the first clash by its
 // number in D-UI-5's order with only its choices, answered by its word; the second with its one choice; moving
 // followed through the events; done with what each clash became, what stayed and the readmit list. Each act is a

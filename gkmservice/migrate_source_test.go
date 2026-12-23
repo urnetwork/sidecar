@@ -185,8 +185,9 @@ func TestGkmMigrateSourceNeedsTheStoppedRepoAndItsAdmin(t *testing.T) {
 	}
 }
 
-// A write that read the repo active before the cut may still land while that answer is cached, so the source serves
-// nothing until the bound on the cache has passed since the cut, and says how long that is.
+// A write that read the repo active before the cut may still be sent while that answer is cached, and lands within the
+// store's own time for a write after that: the source serves nothing until both have passed since the cut, and says
+// how long that is.
 func TestGkmMigrateSourceWaitsOutTheRepoCache(t *testing.T) {
 	world := newGkmMigrateSourceWorld(t)
 	fixture := world.fixture
@@ -195,12 +196,16 @@ func TestGkmMigrateSourceWaitsOutTheRepoCache(t *testing.T) {
 	})
 	query := url.Values{"key": {GkmGenerationKey(world.groupId, 1)}, "migration": {sidecar.EvsKeyId(world.migrationId)}}
 	path := "/gkm/repos/" + sidecar.EvsKeyId(world.repoId) + "/migrate?" + query.Encode()
-	if recorder := fixture.serve(http.MethodGet, path, world.token, nil); recorder.Code != http.StatusServiceUnavailable || recorder.Header().Get("Retry-After") != "5" {
+	if recorder := fixture.serve(http.MethodGet, path, world.token, nil); recorder.Code != http.StatusServiceUnavailable || recorder.Header().Get("Retry-After") != "15" {
 		t.Fatalf("a read at the cut: %d, again after %q s", recorder.Code, recorder.Header().Get("Retry-After"))
 	}
 	fixture.clock.Advance(fixture.settings.RepoCacheMaxTtl)
+	if recorder := fixture.serve(http.MethodGet, path, world.token, nil); recorder.Code != http.StatusServiceUnavailable || recorder.Header().Get("Retry-After") != "10" {
+		t.Fatalf("a read while a write sent last may land: %d, again after %q s", recorder.Code, recorder.Header().Get("Retry-After"))
+	}
+	fixture.clock.Advance(fixture.settings.MigrateSourceSettleTimeout - fixture.settings.RepoCacheMaxTtl)
 	if recorder := fixture.serve(http.MethodGet, path, world.token, nil); recorder.Code != http.StatusOK {
-		t.Fatalf("a read once no cached answer is left: %d", recorder.Code)
+		t.Fatalf("a read once no write is left: %d", recorder.Code)
 	}
 }
 

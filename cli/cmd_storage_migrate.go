@@ -15,7 +15,8 @@
 //	                           again (ST11)
 //	ur storage migrate --resolve=<clash> <choice>
 //	                           one clash answered: a detected clash by its id with keep-both, merge or skip among its
-//	                           choices, or one a repo's run raised by its repo id with retry or skip. Before a move whose
+//	                           choices, or one a repo's run raised by its repo id with retry or skip,
+//	                           or with take where this device may join the repo's admins and move it. Before a move whose
 //	                           review waits starts, a repo by its id with skip is left out of it, and with retry goes along
 //	ur storage migrate pause|resume
 //	                           the migration that runs paused at its next barrier, or the one paused going on (ST10)
@@ -193,7 +194,7 @@ func runUrStorageMigrate(ctx context.Context, cli *urCli, network string, resolv
 	switch {
 	case resolve != "":
 		if choice == "" {
-			return errors.New("ur storage migrate --resolve=<clash> takes its answer: keep-both, merge or skip, or retry or skip for a repo's")
+			return errors.New("ur storage migrate --resolve=<clash> takes its answer: keep-both, merge or skip, or retry, skip or take for a repo's")
 		}
 		return wizard.resolveOne(ctx, resolve, choice)
 	case choice == urStorageMigratePause:
@@ -770,6 +771,9 @@ func urStorageWhatMovesLines(migration *sidecar.DaemonStorageMigration) []string
 		if repo.Vault {
 			line += ", a vault's history"
 		}
+		if repo.JoinsAdmins {
+			line += ", another of your devices made it: the move makes this one an admin of it too, for good"
+		}
 		if !repo.Admin {
 			line += ", which this device cannot move"
 			if repo.AdminDeviceId != nil {
@@ -900,6 +904,8 @@ func urStorageChoiceText(migration *sidecar.DaemonStorageMigration, clash *sidec
 		return fmt.Sprintf("%s: %s stays only on %s until you move or delete it there", choice, name, source)
 	case string(sidecar.SidecarMigrationRetry):
 		return choice + ": its move runs again from its start"
+	case string(sidecar.SidecarMigrationTake):
+		return choice + ": this device becomes one of its admins, for good, and moves it"
 	}
 	return choice
 }

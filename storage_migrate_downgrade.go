@@ -44,7 +44,7 @@ func (self *Sidecar) proposeStoreDowngrade(ctx context.Context, engine *StorageM
 			return migration, nil
 		}
 	}
-	repos, err := storageMigrationWholeReposFrom(state, identity.SidecarId, self.clock.Now())
+	repos, err := self.storageWholeReposOf(state, identity.SidecarId)
 	if err != nil {
 		return nil, err
 	}
