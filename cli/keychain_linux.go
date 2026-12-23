@@ -2,8 +2,13 @@
 
 // The Linux stores (§5.9): on a desktop, U's wrap in the Secret Service over the session D-Bus, one item a name in the
 // default collection, labelled for ur and found by its attributes; on a headless host, the pass, else a 0600 key file
-// with a warning in `ur status`. A host with no session bus or no Secret Service is headless. Once the Secret Service
-// is chosen, a daemon that stops answering, or a locked collection, is Failed or Locked, never Absent (D-CORE-15).
+// with a warning in `ur status`. A host with no session bus or no Secret Service is headless. keychain_noted.go keeps
+// the two apart: once one holds the wrap, a start that doesn't reach it, a service that stops answering and a closed
+// collection are Locked, never Absent (D-CORE-15).
+//
+// The bus is this user's or none (owner decision 1133). It is the one the process was started with, else the one at its
+// usual place, /run/user/<uid>/bus, whose directory and socket must belong to the effective uid and be no links. Either
+// way the process at the other end must run as that uid, so under sudo or su ur never reads the calling person's keyring.
 //
 // Secrets cross the bus in the "plain" session algorithm, which the specification allows between a client and the
 // service on one host; the dh-ietf1024-sha256-aes128-cbc-pkcs7 session is not built yet.
@@ -11,10 +16,20 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"io/fs"
+	"net"
+	"net/url"
 	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
 
 	"github.com/godbus/dbus/v5"
+	"golang.org/x/sys/unix"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -31,6 +46,8 @@ const (
 	secretServiceApplication = "network.ur.cli"
 	// "/" is the specification's no object, as a prompt or a missing alias answers.
 	secretServiceNoObject = dbus.ObjectPath("/")
+	// The collection in memory that a service may offer beside the kept ones.
+	secretServiceSessionCollection = dbus.ObjectPath("/org/freedesktop/secrets/collection/session")
 )
 
 // A Secret Service Secret struct, (oayays).
@@ -44,6 +61,11 @@ type secretServiceSecret struct {
 // The Secret Service over one session bus connection.
 type dbusSecretService struct {
 	conn *dbus.Conn
+}
+
+// See secretServiceConnection.
+func (self *dbusSecretService) close() {
+	self.conn.Close()
 }
 
 // The service's object.
@@ -105,31 +127,77 @@ func (self *dbusSecretService) get(name string) ([]byte, bool, bool, error) {
 	return secret.Value, true, false, nil
 }
 
-// The default collection, and whether it is locked.
-func (self *dbusSecretService) defaultCollection() (dbus.BusObject, bool, error) {
+// The default collection's path, empty on a desktop that has none.
+func (self *dbusSecretService) defaultCollectionPath() (dbus.ObjectPath, error) {
 	var path dbus.ObjectPath
 	if err := self.service().Call(secretServiceInterface+".ReadAlias", 0, "default").Store(&path); err != nil {
-		return nil, false, err
+		return "", err
 	}
-	if path == secretServiceNoObject || path == "" {
-		return nil, false, errors.New("the secret service has no default collection")
+	if path == secretServiceNoObject {
+		return "", nil
 	}
-	collection := self.conn.Object(secretServiceName, path)
-	lockedVariant, err := collection.GetProperty(secretCollectionInterface + ".Locked")
+	return path, nil
+}
+
+// The collections an item may be in: the default one, else every one. None on a desktop that never kept a secret.
+func (self *dbusSecretService) collectionPaths() ([]dbus.ObjectPath, error) {
+	path, err := self.defaultCollectionPath()
 	if err != nil {
-		return nil, false, err
+		return nil, err
+	}
+	if path != "" {
+		return []dbus.ObjectPath{path}, nil
+	}
+	collectionsVariant, err := self.service().GetProperty(secretServiceInterface + ".Collections")
+	if err != nil {
+		return nil, err
+	}
+	paths, ok := collectionsVariant.Value().([]dbus.ObjectPath)
+	if !ok {
+		return nil, errors.New("the secret service's Collections is no list of paths")
+	}
+	// the session collection ends with the session, so ur keeps nothing in it
+	return slices.DeleteFunc(paths, func(path dbus.ObjectPath) bool { return path == secretServiceSessionCollection }), nil
+}
+
+// Whether the collection at path is locked.
+func (self *dbusSecretService) collectionLocked(path dbus.ObjectPath) (bool, error) {
+	lockedVariant, err := self.conn.Object(secretServiceName, path).GetProperty(secretCollectionInterface + ".Locked")
+	if err != nil {
+		return false, err
 	}
 	locked, ok := lockedVariant.Value().(bool)
 	if !ok {
-		return nil, false, errors.New("the collection's Locked is not a bool")
+		return false, errors.New("the collection's Locked is not a bool")
 	}
-	return collection, locked, nil
+	return locked, nil
+}
+
+// Whether a collection an item may be in is locked. Without any there is nothing to open, and no item. See
+// secretServiceCalls.
+func (self *dbusSecretService) closed() (bool, error) {
+	paths, err := self.collectionPaths()
+	if err != nil {
+		return false, err
+	}
+	for _, path := range paths {
+		if locked, err := self.collectionLocked(path); err != nil || locked {
+			return locked, err
+		}
+	}
+	return false, nil
 }
 
 // Creates or replaces the item. See secretServiceCalls.
 func (self *dbusSecretService) put(name string, value []byte) (bool, error) {
-	collection, locked, err := self.defaultCollection()
-	if err != nil || locked {
+	path, err := self.defaultCollectionPath()
+	if err != nil {
+		return false, err
+	}
+	if path == "" {
+		return false, errors.New("the secret service has no default collection")
+	}
+	if locked, err := self.collectionLocked(path); err != nil || locked {
 		return locked, err
 	}
 	session, err := self.openSession()
@@ -143,7 +211,7 @@ func (self *dbusSecretService) put(name string, value []byte) (bool, error) {
 	}
 	secret := secretServiceSecret{Session: session, Parameters: []byte{}, Value: value, ContentType: "application/octet-stream"}
 	var item, prompt dbus.ObjectPath
-	if err := collection.Call(secretCollectionInterface+".CreateItem", 0, properties, secret, true).Store(&item, &prompt); err != nil {
+	if err := self.conn.Object(secretServiceName, path).Call(secretCollectionInterface+".CreateItem", 0, properties, secret, true).Store(&item, &prompt); err != nil {
 		return false, err
 	}
 	// a prompt is a person's to answer, which a daemon cannot: the collection reads as locked
@@ -171,51 +239,139 @@ func (self *dbusSecretService) remove(name string) (bool, error) {
 	return false, nil
 }
 
-// A session bus whose Secret Service answers, or an error for a headless host.
-func connectSecretService() (*dbusSecretService, error) {
-	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
-		return nil, errors.New("no session bus")
+// The user's Secret Service, or errNoSecretService on a host without one. The connection ends with ctx.
+func connectSecretService(ctx context.Context) (secretServiceConnection, error) {
+	uid := os.Geteuid()
+	return connectSecretServiceAt(ctx, secretServiceBusPaths(os.Getenv("DBUS_SESSION_BUS_ADDRESS"), "/run/user", uid), uid)
+}
+
+// The sockets a session bus of uid's may be at, abstract ones with an "@": those address names, else the user's own bus.
+func secretServiceBusPaths(address string, runtimeDirectory string, uid int) []string {
+	if address != "" {
+		return unixBusPaths(address)
 	}
-	conn, err := dbus.ConnectSessionBus()
+	directory := filepath.Join(runtimeDirectory, strconv.Itoa(uid))
+	path := filepath.Join(directory, "bus")
+	if !ownedBy(directory, uid, fs.ModeDir) || !ownedBy(path, uid, fs.ModeSocket) {
+		return nil
+	}
+	return []string{path}
+}
+
+// Whether path is uid's and of this type, a link being neither a directory nor a socket.
+func ownedBy(path string, uid int, fileType fs.FileMode) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Type() != fileType {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && int(stat.Uid) == uid
+}
+
+// The unix sockets of a D-Bus address (D-Bus specification, "Server Addresses"). No other transport names its peer.
+func unixBusPaths(address string) []string {
+	paths := []string{}
+	for _, server := range strings.Split(address, ";") {
+		keys, ok := strings.CutPrefix(server, "unix:")
+		if !ok {
+			continue
+		}
+		for _, pair := range strings.Split(keys, ",") {
+			key, escaped, _ := strings.Cut(pair, "=")
+			value, err := url.PathUnescape(escaped)
+			if err != nil || value == "" {
+				continue
+			}
+			switch key {
+			case "path":
+				paths = append(paths, value)
+			case "abstract":
+				paths = append(paths, "@"+value)
+			}
+		}
+	}
+	return paths
+}
+
+// connectSecretService over the first of paths that uid's own bus answers at.
+func connectSecretServiceAt(ctx context.Context, paths []string, uid int) (secretServiceConnection, error) {
+	socket := dialBus(ctx, paths, uid)
+	if socket == nil {
+		return nil, errNoSecretService
+	}
+	conn, err := dbus.ConnectUnix(socket, dbus.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
-	var owned bool
-	if err := conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, secretServiceName).Store(&owned); err != nil {
-		conn.Close()
+	service := &dbusSecretService{conn: conn}
+	offered, err := service.offered()
+	if err == nil && !offered {
+		err = errNoSecretService
+	}
+	if err != nil {
+		service.close()
 		return nil, err
 	}
-	if !owned {
-		var activatable []string
-		if err := conn.BusObject().Call("org.freedesktop.DBus.ListActivatableNames", 0).Store(&activatable); err != nil {
-			conn.Close()
-			return nil, err
-		}
-		found := false
-		for _, name := range activatable {
-			if name == secretServiceName {
-				found = true
-			}
-		}
-		if !found {
-			conn.Close()
-			return nil, errors.New("no secret service on the session bus")
-		}
-	}
-	return &dbusSecretService{conn: conn}, nil
+	return service, nil
 }
 
-// The Secret Service on a desktop; on a headless host the key file, when args allow it, else the pass alone.
-func newOsKeyStore(args *osKeyStoreArgs) (sidecar.SidecarKeyStore, osKeyStoreKind, error) {
-	service, err := connectSecretService()
-	if err == nil {
-		return &secretServiceStore{calls: service}, osKeyStoreSecretService, nil
-	}
-	if args.KeyFileFallback && args.Directory != "" {
-		if args.Log != nil {
-			args.Log.Warningf("[keychain]no secret service: the unlock key's wrap is in a 0600 key file")
+// The first of paths with a process of uid's at the other end, nil for none.
+func dialBus(ctx context.Context, paths []string, uid int) *net.UnixConn {
+	dialer := &net.Dialer{}
+	for _, path := range paths {
+		socket, err := dialer.DialContext(ctx, "unix", path)
+		if err != nil {
+			continue
 		}
-		return &keyFileStore{files: &osKeyStoreDirectory{directory: args.Directory}}, osKeyStoreKeyFile, nil
+		if unixSocket, ok := socket.(*net.UnixConn); ok && checkBusPeer(unixSocket, uid) == nil {
+			return unixSocket
+		}
+		socket.Close()
 	}
-	return nil, osKeyStorePass, nil
+	return nil
+}
+
+// Refuses a bus that another user runs, or whose user can't be read.
+func checkBusPeer(socket *net.UnixConn, uid int) error {
+	raw, err := socket.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var peer *unix.Ucred
+	var peerErr error
+	if err := raw.Control(func(fd uintptr) {
+		peer, peerErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
+	}); err != nil {
+		return err
+	}
+	if peerErr != nil {
+		return peerErr
+	}
+	if int(peer.Uid) != uid {
+		return errors.New("the session bus is another user's")
+	}
+	return nil
+}
+
+// Whether the bus has a Secret Service, running or started by the first call.
+func (self *dbusSecretService) offered() (bool, error) {
+	var owned bool
+	if err := self.conn.BusObject().Call("org.freedesktop.DBus.NameHasOwner", 0, secretServiceName).Store(&owned); err != nil {
+		return false, err
+	}
+	if owned {
+		return true, nil
+	}
+	var activatable []string
+	if err := self.conn.BusObject().Call("org.freedesktop.DBus.ListActivatableNames", 0).Store(&activatable); err != nil {
+		return false, err
+	}
+	return slices.Contains(activatable, secretServiceName), nil
+}
+
+// The Secret Service on a desktop, and a key file on a headless host (keychain_noted.go).
+func newOsKeyStore(args *osKeyStoreArgs) (sidecar.SidecarKeyStore, osKeyStoreKind, error) {
+	store := newNotedKeyStore(args.Log, &osKeyStoreDirectory{directory: args.Directory}, connectSecretService)
+	kind, _ := store.standing()
+	return store, kind, nil
 }

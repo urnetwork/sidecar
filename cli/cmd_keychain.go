@@ -49,6 +49,17 @@ func runUrUnlock(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err == nil || strings.Contains(err.Error(), sidecar.ErrDaemonUnlockRefused.Error()) {
 		return err
 	}
+	status := &urStatusReply{}
+	if statusErr := cli.callDaemon(ctx, urMethodStatus, &urStatusParams{}, false, status); statusErr != nil {
+		return statusErr
+	}
+	if !status.PassOpens && status.KeyStore != string(osKeyStorePass) {
+		// no pass is set, so none would open it
+		return err
+	}
+	if line := osKeyStoreWaitLine(osKeyStoreKind(status.KeyStore), osKeyStoreWait(status.KeyStoreWait), status.PassOpens); line != "" {
+		fmt.Fprintln(cli.stderr, line)
+	}
 	pass, err := readPassFromTty(cli, "pass: ")
 	if err != nil {
 		return err

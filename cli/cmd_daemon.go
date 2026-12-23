@@ -95,6 +95,10 @@ type urStatusReply struct {
 	NoSidecar string `json:"no_sidecar,omitempty"`
 	// Which store wraps U: keychain, dpapi, secret_service, key_file or pass.
 	KeyStore string `json:"key_store"`
+	// What keeps ur from that store: unreached, closed, failed or unknown (osKeyStoreWait).
+	KeyStoreWait string `json:"key_store_wait,omitempty"`
+	// The key store was tried and didn't open the keychain, and a pass is set, which would.
+	PassOpens bool `json:"pass_opens,omitempty"`
 	// app, extension: stores on this host holding a network credential (D-TRUST-3), by kind alone.
 	CredentialStores []string              `json:"credential_stores,omitempty"`
 	Stats            *sidecar.SidecarStats `json:"stats,omitempty"`
@@ -178,12 +182,19 @@ type urNetworksTarget interface {
 	localListeners() []sidecar.DaemonLocalListenerStatus
 }
 
+// A target that knows what keeps it from its key: the store that holds it, empty where only the daemon's start knows,
+// what is in the way, and whether a pass opens the keychain now.
+type urKeyStoreTarget interface {
+	keyStoreStanding() (osKeyStoreKind, osKeyStoreWait, bool)
+}
+
 // The daemon's instance and its Sidecars, one per network (CORE-M6-01), and the unenrolled one a further network's
 // enrollment takes, which joins the daemon's registry once it has a network. Safe for concurrent use.
 type urDaemonNetwork struct {
 	supportLog   sidecar.SupportLogWriter
 	log          sidecar.Logger
 	instance     *sidecar.SidecarInstance
+	keyStore     sidecar.SidecarKeyStore
 	daemon       *sidecar.Daemon
 	noSidecar    string
 	tlsSettings  *sidecar.TlsCustomSettings
@@ -311,6 +322,9 @@ func (self *urDaemonNetwork) stats() sidecar.SidecarStats {
 // opens where a network serves it (cmd_mail_credential.go).
 func (self *urDaemonNetwork) unlock(pass []byte) error {
 	if err := self.instance.Unlock(pass); err != nil {
+		if line := osKeyStoreWaitLine(self.keyStoreStanding()); line != "" && errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+			return fmt.Errorf("%w: %s", err, line)
+		}
 		return err
 	}
 	for _, network := range self.hosted() {
@@ -322,6 +336,25 @@ func (self *urDaemonNetwork) unlock(pass []byte) error {
 
 func (self *urDaemonNetwork) lock() {
 	self.instance.Lock()
+}
+
+// See urKeyStoreTarget.
+func (self *urDaemonNetwork) keyStoreStanding() (osKeyStoreKind, osKeyStoreWait, bool) {
+	isOpen, passOpens := false, false
+	if self.instance != nil {
+		state, _ := self.instance.State()
+		isOpen, passOpens = state == sidecar.SidecarInstanceOpen, self.instance.PassOpens()
+	}
+	store, ok := self.keyStore.(osKeyStoreStander)
+	if !ok {
+		return "", "", passOpens
+	}
+	kind, wait := store.standing()
+	if isOpen {
+		// the pass opened it, whatever became of the store
+		wait = ""
+	}
+	return kind, wait, passOpens
 }
 
 // An auth key of another member than the enrolled sidecar's. ur logout deletes that person's keys here, so it is named,
@@ -532,6 +565,13 @@ func urDaemonCoreMethods(instance string, target urDaemonTarget, keyStoreKind os
 				reply.Generation = status.Generation
 				reply.NoSidecar = noSidecar
 				reply.KeyStore = string(keyStoreKind)
+				if host, ok := target.(urKeyStoreTarget); ok {
+					kind, wait, passOpens := host.keyStoreStanding()
+					if kind != "" {
+						reply.KeyStore = string(kind)
+					}
+					reply.KeyStoreWait, reply.PassOpens = string(wait), passOpens
+				}
 				for _, store := range hostStores() {
 					reply.CredentialStores = append(reply.CredentialStores, store.Kind)
 				}
@@ -755,9 +795,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		backend = sidecar.NewSidecarMemoryBackend()
 	} else {
 		keyStore, keyStoreKind, err = newOsKeyStore(&osKeyStoreArgs{
-			Directory:       filepath.Join(stateDirectory, urKeyStoreDirectoryName),
-			KeyFileFallback: true,
-			Log:             log,
+			Directory: filepath.Join(stateDirectory, urKeyStoreDirectoryName),
+			Log:       log,
 		})
 		if err != nil {
 			log.Warningf("[ur]no OS key store: the pass alone wraps the unlock key: %s", err)
@@ -887,7 +926,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		localInference = startUrLocalInference(ctx, stateDirectory, settings, daemon, log)
 		defer localInference.close()
 	}
-	network := &urDaemonNetwork{supportLog: settings.SupportLog, log: log, instance: instance, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
+	network := &urDaemonNetwork{supportLog: settings.SupportLog, log: log, instance: instance, keyStore: keyStore, daemon: daemon, stop: closeSidecar, tlsSettings: urDesktopTlsSettings(),
 		dnsWatchSettings: sidecar.DefaultDnsWatchComponentSettings(), localInference: localInference}
 	if settings.Search.RemoteServe {
 		network.searchBudget, err = sidecar.NewSidecarRemoteBudget(settings.Search, settings.Clock)

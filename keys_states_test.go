@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -96,6 +97,60 @@ func TestAbsentWithRecordedIdCreatesNothing(t *testing.T) {
 	requireSameBackend(t, before, backend)
 	if keyStore.writeCount != writeCount {
 		t.Error("the key store was written")
+	}
+}
+
+// A store that can't say whether it ever held the key loses nobody's (owner decision 1133): with an identity recorded
+// that is Locked, for an unlock by the pass too, and nothing is written, there or in the state directory. The key it was
+// opens the instance once the store has it.
+func TestAStoreThatIsUnsureLosesNothing(t *testing.T) {
+	instance, backend, keyStore := enrolledInstance(t)
+	if err := instance.ChangePass(nil, testPass); err != nil {
+		t.Fatal(err)
+	}
+	instance.Close()
+	before := backendSnapshot(t, backend)
+	items := keyStore.snapshot()
+
+	reopened := newInstanceOn(t, backend, keyStore)
+	keyStore.answer(SidecarKeyStoreUnsure)
+	requireError(t, reopened.Unlock(nil), ErrSidecarStoreLocked)
+	requireState(t, reopened, SidecarInstanceLocked)
+	requireSameBackend(t, before, backend)
+	if !reopened.PassOpens() {
+		t.Error("the pass that is set is not offered")
+	}
+	if err := reopened.Unlock(testPass); err != nil {
+		t.Fatalf("by the pass: %v", err)
+	}
+	if reopened.PassOpens() {
+		t.Error("a pass is offered for an open instance")
+	}
+	reopened.Lock()
+	if reopened.PassOpens() {
+		t.Error("a pass is offered before the key store was tried")
+	}
+	keyStore.recover()
+	if !reflect.DeepEqual(items, keyStore.snapshot()) {
+		t.Error("the key store was written")
+	}
+	if err := reopened.Unlock(nil); err != nil {
+		t.Errorf("once the store has the key: %v", err)
+	}
+}
+
+// With nothing recorded a store that is unsure is a first run's.
+func TestAFirstRunCreatesInAStoreThatIsUnsure(t *testing.T) {
+	keyStore := newFakeKeyStore()
+	unsure := SidecarKeyStoreUnsure
+	keyStore.readStatus = &unsure
+	instance := newInstanceOn(t, NewSidecarMemoryBackend(), keyStore)
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	requireState(t, instance, SidecarInstanceOpen)
+	if keyStore.writeCount != 1 {
+		t.Errorf("%d items written", keyStore.writeCount)
 	}
 }
 

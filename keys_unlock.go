@@ -444,10 +444,21 @@ func (self *SidecarInstance) Unlock(passphrase []byte) error {
 		if self.state.Value() == SidecarInstanceOpen {
 			return nil
 		}
-		return self.unlockWithLock(passphrase)
+		err := self.unlockWithLock(passphrase)
+		self.unlockRefused.Store(err != nil)
+		return err
 	}()
 	testHookBarrier("keys.unlock.after", "")
 	return err
+}
+
+// Whether a pass is what opens this instance now: the key store was tried and didn't open it, and a pass is set.
+func (self *SidecarInstance) PassOpens() bool {
+	if !self.unlockRefused.Load() || self.state.Value() == SidecarInstanceOpen {
+		return false
+	}
+	wrap, err := self.readUnlockWrap()
+	return err == nil && wrap != nil && wrap.pass != nil
 }
 
 // D-CORE-15's table. Anything that reaches Failed or Locked here has changed nothing on any medium.
@@ -494,10 +505,13 @@ func (self *SidecarInstance) unlockWithLock(passphrase []byte) error {
 		}
 		testHookSecret("U", unlockKey)
 		return self.openWithLock(wrap, unlockKey)
-	case SidecarKeyStoreAbsent:
+	case SidecarKeyStoreAbsent, SidecarKeyStoreUnsure:
 		recorded, err := self.identityRecordedWithLock()
 		if err != nil {
 			return self.settle(SidecarInstanceFailed, err)
+		}
+		if recorded && status == SidecarKeyStoreUnsure && wrap != nil {
+			return self.settle(SidecarInstanceLocked, ErrSidecarStoreLocked)
 		}
 		if recorded {
 			return self.settle(SidecarInstanceLost, ErrSidecarKeystoreLost)

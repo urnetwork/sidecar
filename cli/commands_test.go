@@ -337,6 +337,8 @@ type testUrDaemonTarget struct {
 	stateLock sync.Mutex
 	// a key store holds the key, so no pass is needed
 	keyStoreOpens bool
+	keyStoreWait  osKeyStoreWait
+	passSet       bool
 	unlockPass    []string
 	authKeys      []string
 	logouts       int
@@ -362,6 +364,10 @@ func (self *testUrDaemonTarget) unlock(pass []byte) error {
 }
 
 func (self *testUrDaemonTarget) lock() {}
+
+func (self *testUrDaemonTarget) keyStoreStanding() (osKeyStoreKind, osKeyStoreWait, bool) {
+	return "", self.keyStoreWait, self.passSet && !self.keyStoreOpens
+}
 
 func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
 	self.stateLock.Lock()
@@ -402,7 +408,7 @@ func startTestControlDaemon(t *testing.T, target urDaemonTarget, hostStores func
 // ur unlock reads the pass from the terminal alone: what stdin holds never reaches the daemon, and with no terminal
 // it refuses rather than read stdin.
 func TestPassNeverFromStdin(t *testing.T) {
-	target := &testUrDaemonTarget{}
+	target := &testUrDaemonTarget{passSet: true, keyStoreWait: osKeyStoreWaitFailed}
 	daemon := startTestUnlockDaemon(t, target, "bash")
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	cli.stdin = strings.NewReader("stdin-pass\n")
@@ -420,6 +426,24 @@ func TestPassNeverFromStdin(t *testing.T) {
 	}
 	if len(target.unlockPass) != 1 || target.unlockPass[0] != "tty-pass" {
 		t.Errorf("the daemon got %v", target.unlockPass)
+	}
+	if !strings.Contains(stderr.String(), "Your pass opens it too.") {
+		t.Errorf("the pass was asked for with %q", stderr.String())
+	}
+}
+
+// Where no pass is set none is asked for: ur unlock says what keeps it from the key.
+func TestUnlockAsksForNoPassThatIsNotSet(t *testing.T) {
+	target := &testUrDaemonTarget{keyStoreWait: osKeyStoreWaitFailed}
+	daemon := startTestUnlockDaemon(t, target, "bash")
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	tty := &testTty{lines: []string{"tty-pass"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitFailed {
+		t.Errorf("exit %d", code)
+	}
+	if len(target.unlockPass) != 0 || len(tty.lines) != 1 || !strings.Contains(stderr.String(), sidecar.ErrSidecarStoreLocked.Error()) {
+		t.Errorf("said %q, passes %d, lines left %d", stderr.String(), len(target.unlockPass), len(tty.lines))
 	}
 }
 

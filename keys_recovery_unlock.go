@@ -143,7 +143,7 @@ func (self *SidecarInstance) requireRecoveryStoreAbsent(item string, current *un
 			clear(key)
 			return ErrSidecarRecoveryUnlockUnavailable
 		}
-	case SidecarKeyStoreLocked:
+	case SidecarKeyStoreLocked, SidecarKeyStoreUnsure:
 		return self.settle(SidecarInstanceLocked, ErrSidecarStoreLocked)
 	}
 	return self.settle(SidecarInstanceFailed, ErrSidecarStoreFailed)

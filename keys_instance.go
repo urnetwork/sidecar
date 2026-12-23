@@ -111,6 +111,8 @@ type SidecarInstance struct {
 	holdCount     atomic.Int64
 	// The person closed the keychain: only an unlock of theirs opens it.
 	personLocked atomic.Bool
+	// The last unlock didn't open the keychain, and nothing locked it since (PassOpens).
+	unlockRefused atomic.Bool
 	// What each host of this instance has at work (addBusyCheck).
 	busyChecks *CallbackList[func() bool]
 
@@ -784,6 +786,7 @@ func (self *SidecarInstance) lockWithLock(isEnd bool) []Id {
 		networkIds = append(networkIds, opened.networkId)
 	}
 	if self.state.Value() == SidecarInstanceOpen {
+		self.unlockRefused.Store(false)
 		self.state.Set(SidecarInstanceLocked)
 	}
 	return networkIds
