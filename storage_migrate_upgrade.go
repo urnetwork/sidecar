@@ -158,10 +158,22 @@ func (self *Sidecar) storageWholeReposOf(state *ConfigState, sidecarId Id) ([]*S
 		return nil, err
 	}
 	names, _ := self.RepoNames()
+	inUse, _ := self.storageJoinInUse()
+	limits, _ := self.StorageLimits()
+	closed := storageHostedLogClosed(inUse, limits)
 	for _, repo := range repos {
 		repo.Name = names[repo.RepoId]
+		if closed && repo.Joins {
+			repo.Joins, repo.Own, repo.Error = false, false, errStorageWholeLogClosed.Error()
+		}
 	}
 	return repos, nil
+}
+
+// Whether inUse is the hosted store of a network whose plan has ended, whose log takes no entry until the network's own
+// store holds it (§7.9's downgrade row). A local Pro's log takes entries up to its stop (QD-1933).
+func storageHostedLogClosed(inUse StorageStoreRef, limits *QuotaLimits) bool {
+	return storageRefHosted(inUse) && limits != nil && limits.Tier == storageTierCommunity
 }
 
 // A whole move's repos: the config repo, then every other repo state names, each this device's to move where it may

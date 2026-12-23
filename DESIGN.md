@@ -15538,6 +15538,11 @@ who       an Owner's device whose own store the tier now names, its island or th
           the proposal back
 claim     the mover stops the config repo first, under the move's id. evs takes one move's stop, so of two Owners'
           devices only one goes on and no log is ever continued twice
+repos     api's log takes no entry since the plan ended, so the mover joins no admins there: it moves what it
+          administers, which is all that came up with it and all its own device made since. Any other repo, a vault
+          another device first made in the hosted store among them, is a clash that says so before the log leaves:
+          the person takes a plan again to move it, or leaves it in the hosted store by name. A local Pro's log takes
+          the join up to its stop
 log       api takes no entry since the plan ended. Its log is read whole, verified from its Genesis with the config
           repo's pushes, held to the tip the mover had verified for itself, and written to the mover's store once
           api has stopped at that tip for good (POST /network/config/release, §7.9's downgrade row). Before it asks

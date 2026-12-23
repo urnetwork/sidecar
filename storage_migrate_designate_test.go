@@ -308,6 +308,56 @@ func TestStorageMoveCountsItsReposAsItIsRecorded(t *testing.T) {
 	}
 }
 
+// The hosted store's move home is recorded though this device does not administer every repo there, as the vault another
+// device of the person made: api gives it no token to list that one, so it is not asked for, and the rest is counted.
+func TestStorageMoveHomeIsRecordedWithARepoAnotherDeviceMade(t *testing.T) {
+	test := newStorageClashTest(t)
+	notes := test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 512)
+	vault := test.sourceRepo("vault", protocol.RepoKind_REPO_KIND_VAULT, "vault", 256)
+	asked := 0
+	// the hosted store, which the fixture's engine reaches as its destination's
+	test.destinationClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.Contains(request.URL.Path, evsUrlId(vault.RepoId)) {
+			asked += 1
+		}
+		test.source.ServeHTTP(writer, request)
+	}), newEvsTestStore(t)).client
+	thisId, laptopId, genesis := test.pixel, NewId(), bytes.Repeat([]byte{1}, 32)
+	recorded, err := storageMoveProposeOnce(t.Context(), test.engine(), &StorageMigrationProposal{
+		Reason:       SidecarMigrationLapse,
+		Source:       StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: genesis},
+		Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &thisId, GenesisSha256: genesis}},
+		Repos:        []*SidecarMigrationRepo{{RepoId: notes.RepoId, Admin: true}, {RepoId: vault.RepoId, Vault: true, AdminDeviceId: &laptopId}},
+		Count:        true,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if asked != 0 || len(recorded.Repos) != 2 || recorded.ByteCount != 512 {
+		t.Fatalf("the move home, with the vault asked for %d times: %+v", asked, recorded)
+	}
+}
+
+// api's log takes no entry of a network whose plan has ended, and every other log takes what its rules do.
+func TestHostedLogIsClosedOnceThePlanEnded(t *testing.T) {
+	holderId := NewId()
+	hosted, held := StorageStoreRef{Mode: StorageModeHosted}, StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId}
+	for _, test := range []struct {
+		inUse  StorageStoreRef
+		limits *QuotaLimits
+		closed bool
+	}{
+		{inUse: hosted, limits: &QuotaLimits{Tier: storageTierCommunity}, closed: true},
+		{inUse: hosted, limits: &QuotaLimits{Tier: storageTierPro}},
+		{inUse: hosted},
+		{inUse: held, limits: &QuotaLimits{Tier: storageTierCommunity}},
+	} {
+		if have := storageHostedLogClosed(test.inUse, test.limits); have != test.closed {
+			t.Errorf("the log of %+v with %+v is closed: %t", test.inUse, test.limits, have)
+		}
+	}
+}
+
 // A vault holds nothing where the store lists no object of it or says it never got a key; any other refusal says no such
 // thing, so a sign-out's review and a merge name that vault.
 func TestAVaultWithNoKeyHoldsNothing(t *testing.T) {

@@ -126,9 +126,11 @@ func storageMigrateCountObjects(ctx context.Context, client *EvsClient, repoId I
 }
 
 // Copies of repos with what source holds of each, for a proposal's record. A repo the source refuses to list, one
-// deleted there among them, stays at 0; a source that does not answer in time is an error. With leaveEmptyVaults a
-// vault the source says holds nothing, or that has no key yet, is left out (StorageMigrationProposal.LeaveEmptyVaults).
-func (self *StorageMigrationEngine) countRepos(ctx context.Context, source StorageStoreRef, repos []*SidecarMigrationRepo, leaveEmptyVaults bool) ([]*SidecarMigrationRepo, error) {
+// deleted there among them, stays at 0; a source that does not answer in time is an error. The hosted store lists a
+// repo for its admins alone, whose token api refuses anyone else, so a whole move asks it for none this device does not
+// administer: the start, which joins the admins or asks, counts those. With leaveEmptyVaults a vault the source says
+// holds nothing, or that has no key yet, is left out (StorageMigrationProposal.LeaveEmptyVaults).
+func (self *StorageMigrationEngine) countRepos(ctx context.Context, source StorageStoreRef, repos []*SidecarMigrationRepo, whole bool, leaveEmptyVaults bool) ([]*SidecarMigrationRepo, error) {
 	timeout := self.settings.ProposalCountTimeout
 	if timeout <= 0 {
 		timeout = DefaultSidecarStorageSettings().Migrate.ProposalCountTimeout
@@ -142,6 +144,11 @@ func (self *StorageMigrationEngine) countRepos(ctx context.Context, source Stora
 	counted := make([]*SidecarMigrationRepo, 0, len(repos))
 	for _, repo := range repos {
 		copied := repo.clone()
+		if whole && storageRefHosted(source) && !repo.Admin {
+			copied.ObjectCount, copied.ByteCount = 0, 0
+			counted = append(counted, copied)
+			continue
+		}
 		objectCount, byteCount, err := storageMigrateCountObjects(countCtx, client, repo.RepoId)
 		if leaveEmptyVaults && repo.Vault && storageMigrateHoldsNone(objectCount, err) {
 			continue

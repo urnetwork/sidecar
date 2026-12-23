@@ -861,7 +861,11 @@ func urStorageClashLines(migration *sidecar.DaemonStorageMigration, clash *sidec
 	default:
 		lines = append(lines, fmt.Sprintf("%s: %s on %s meets one of %s's with the same name.", heading, urStorageClashName(clash), source, destination))
 	}
-	if clash.Error != "" {
+	switch {
+	case clash.Error == "":
+	case clash.Reason == sidecar.SidecarMigrationClashNoAdmin:
+		lines = append(lines, "  this device could not be made one: "+clash.Error)
+	default:
 		lines = append(lines, "  the last answer could not take effect: "+clash.Error)
 	}
 	return lines
