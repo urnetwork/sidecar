@@ -1105,7 +1105,7 @@ func (self *EvsVerifier) walkInput(ctx context.Context, repoId Id, refId Id, fro
 			return nil, err
 		}
 	}
-	if err := evsCheckWalkRulesMoved(walked, fromVersion, fromChain, boundary); err != nil {
+	if err := evsCheckWalkRulesMoved(walked, fromVersion, fromChain, boundary, input.before); err != nil {
 		self.client.alarm(repoId, refId, SidecarEvsAlarmVersionRule, "", nil)
 		return nil, err
 	}
