@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -359,6 +360,9 @@ func (self *templateEvalWork) Grade(ctx context.Context, snapshot ProgramEvalSna
 		// the agent left more or other files than a repository's checks take
 		return counts, nil
 	}
+	if same, err := self.unchanged(ctx, snapshot.BaseCommit, left); err != nil || same {
+		return counts, err
+	}
 	if counts.Passed, err = self.evaluation.order()[at].grade(ctx, self.evaluation, left); err != nil {
 		return PickerCounts{}, err
 	}
@@ -366,6 +370,21 @@ func (self *templateEvalWork) Grade(ctx context.Context, snapshot ProgramEvalSna
 		counts.Useful = PickerUseful{Tokens: attempt.usage.Tokens, Calls: attempt.calls, ActiveMs: attempt.usage.ActiveMs}
 	}
 	return counts, nil
+}
+
+// Whether an agent left its task's base commit as it was but for the arm's own text. It failed then, with no suite run
+// again to say so: a task is one whose tests the base commit was seen to fail.
+func (self *templateEvalWork) unchanged(ctx context.Context, commit string, left map[string]string) (bool, error) {
+	base, err := self.evaluation.EvalTree(ctx, commit)
+	if err != nil {
+		return false, err
+	}
+	others := func(tree map[string]string) map[string]string {
+		tree = maps.Clone(tree)
+		delete(tree, self.rule.path)
+		return tree
+	}
+	return maps.Equal(others(base), others(left)), nil
 }
 
 // Every task, in one order.

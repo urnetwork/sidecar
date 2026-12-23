@@ -147,7 +147,9 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 		return nil, err
 	}
 	result.More, result.Coverage = matches.Remaining, matches.Coverage
-	for _, match := range matches.Files {
+	// Words typed in a session show the one strong match's card alone. A shell asks which of the matches to open.
+	strong := args.AgentId != "" && args.Query != "" && !args.NamesOnly && settings.CardLeadTierCount <= matches.lead
+	for index, match := range matches.Files {
 		if match.Kind != "file" || args.Path != "" && match.Path == args.Path {
 			continue
 		}
@@ -158,6 +160,10 @@ func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone boo
 		}
 		if card, err := self.fileCard(ctx, args.AgentId, match.Path, match.Why, settings); err == nil {
 			result.Cards = append(result.Cards, card)
+			if index == 0 && strong {
+				result.More += len(matches.Files) - 1
+				break
+			}
 		}
 	}
 	return result, ctx.Err()
@@ -228,6 +234,7 @@ func (self *fileOpenStore) save(ctx context.Context, base *fileEditorVersion, ed
 	if err != nil {
 		return nil, err
 	}
+	saved.data = sameFileText(saved.data, edit)
 	told, err := self.sidecar.recordFileChange(ctx, self.sessionAgent(), base, saved)
 	if err != nil {
 		return nil, err

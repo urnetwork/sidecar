@@ -416,6 +416,9 @@ type ThreadSettings struct {
 	ContextPullParallel int
 	// How often a thread seen again by a scan writes a version only for its seen time: a day.
 	SeenRefresh time.Duration
+	// How long a waiting review gathers what the person's other devices wrote before it reads again: 2 seconds. A run at
+	// work sends many batches, and a review reads the whole vault.
+	ArrivalDelay time.Duration
 	// How long a thread closed on evidence stays under the review's Recently closed: 7 days (§36.9's seen).
 	RecentlyClosed time.Duration
 	// How long a dropped thread stays restorable under Dropped, and how far back threads_list marks one dropped: 30
@@ -489,6 +492,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		OpeningWait:         5 * time.Second,
 		ContextPullParallel: 5,
 		SeenRefresh:         24 * time.Hour,
+		ArrivalDelay:        2 * time.Second,
 		RecentlyClosed:      7 * 24 * time.Hour,
 		DroppedKept:         30 * 24 * time.Hour,
 		AmberAfter:          7 * 24 * time.Hour,

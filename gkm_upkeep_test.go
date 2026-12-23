@@ -376,13 +376,34 @@ func TestGkmUpkeepSelfCheckRaisesKeyChangedForAForeignKey(t *testing.T) {
 	if len(fixture.events) != 1 || fixture.events[0].Kind != SidecarEventKeyChanged || !bytes.Equal(fixture.events[0].Evidence[0], foreignDigest) {
 		t.Fatalf("events %+v", fixture.events)
 	}
-	// gkm lost it: the next pass sends the current one again
+	// gkm lost it: the self-check's own pass sends the current one again
 	fixture.api.served = nil
 	fixture.clock.Advance(24 * time.Hour)
 	fixture.pass()
-	fixture.pass()
 	if len(fixture.api.readerKeys) != 2 || !bytes.Equal(fixture.api.readerKeys[0].GetBody(), fixture.api.readerKeys[1].GetBody()) {
 		t.Errorf("after gkm lost it: %d uploads", len(fixture.api.readerKeys))
+	}
+}
+
+// A log that moved to a new store has a gkm with none of its devices' records (§7.9): the pass that finds this device's
+// ReaderKey missing there sends it and a full set of KeyPackages, so a delivery to it, a merged repo's or a rotation's,
+// never waits for the next pass. A gkm that still serves the key gets neither again.
+func TestGkmUpkeepSendsItsKeysToANewStoresGkmAtOnce(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{MemberDevice: true})
+	fixture.pass()
+	fixture.clock.Advance(24 * time.Hour)
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 1 || len(fixture.api.keyPackageUploads) != 1 {
+		t.Fatalf("at the first store: %d ReaderKeys, %d KeyPackage uploads", len(fixture.api.readerKeys), len(fixture.api.keyPackageUploads))
+	}
+	fixture.api.servedSet, fixture.api.served = true, nil
+	fixture.clock.Advance(24 * time.Hour)
+	fixture.pass()
+	if len(fixture.api.readerKeys) != 2 || !bytes.Equal(fixture.api.readerKeys[0].GetBody(), fixture.api.readerKeys[1].GetBody()) {
+		t.Fatalf("at the new store: %d ReaderKeys sent", len(fixture.api.readerKeys))
+	}
+	if len(fixture.api.keyPackageUploads) != 2 || len(fixture.api.keyPackageUploads[1]) != len(fixture.api.keyPackageUploads[0]) {
+		t.Fatalf("at the new store: %d KeyPackage uploads", len(fixture.api.keyPackageUploads))
 	}
 }
 

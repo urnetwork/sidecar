@@ -7,7 +7,9 @@
 //	                            device` there), no declines it. A device paired with the store's device compares
 //	                            nothing again. <device> names the store's holder where more than one is listed. It
 //	                            lists again for some seconds before it says there is no store to join, since a store
-//	                            made on another device a moment ago is not listed yet
+//	                            made on another device a moment ago is not listed yet. Under a plan that hosts the
+//	                            network it joins the hosted store the same way, once another of the network's stores
+//	                            moved there (storage_join_hosted.go)
 //
 // The daemon goes on joining after ur ends, so an interrupted wait loses nothing and the command may be run again.
 
@@ -23,44 +25,19 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The control methods ur storage join calls.
+// The control methods ur storage join calls, and their params.
 const (
-	urMethodStorageJoinStatus = "storage.join_status"
-	urMethodStorageJoin       = "storage.join"
+	urMethodStorageJoinStatus = sidecar.DaemonMethodStorageJoinStatus
+	urMethodStorageJoin       = sidecar.DaemonMethodStorageJoin
 )
 
-// storage.join_status's and storage.join's params.
-type urStorageJoinParams struct {
-	Network string `json:"network,omitempty"`
-	// storage.join_status: list the stores again now
-	Refresh bool `json:"refresh,omitempty"`
-	// storage.join: the holder whose store the person judged, the number they compared, and their no
-	Holder  *sidecar.Id `json:"holder,omitempty"`
-	Number  string      `json:"number,omitempty"`
-	Decline bool        `json:"decline,omitempty"`
-}
+type urStorageJoinParams = sidecar.DaemonStorageJoinParams
 
-// One store a list named.
-type urStorageJoinCandidate struct {
-	Holder       sidecar.Id `json:"holder"`
-	SafetyNumber string     `json:"safety_number,omitempty"`
-	Confirmed    bool       `json:"confirmed,omitempty"`
-	Paired       bool       `json:"paired,omitempty"`
-	Declined     bool       `json:"declined,omitempty"`
-	Admitted     bool       `json:"admitted,omitempty"`
-	Refused      string     `json:"refused,omitempty"`
-	Offline      bool       `json:"offline,omitempty"`
-}
-
-// The join as both methods answer it: ids and numbers a person compares, never a digest or a key.
-type urStorageJoinReply struct {
-	SidecarId  sidecar.Id                `json:"sidecar_id"`
-	Stage      string                    `json:"stage"`
-	Lists      uint64                    `json:"lists"`
-	ListError  string                    `json:"list_error,omitempty"`
-	Joined     *sidecar.Id               `json:"joined,omitempty"`
-	Candidates []*urStorageJoinCandidate `json:"candidates"`
-}
+// The join as both methods answer it, and one store it names.
+type (
+	urStorageJoinReply     = sidecar.StoreJoinReport
+	urStorageJoinCandidate = sidecar.StoreJoinReportCandidate
+)
 
 func init() { urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStorageJoinMethods) }
 
@@ -74,7 +51,7 @@ func urStorageJoinMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 			if params.Refresh {
 				call.Sidecar.RefreshStoreJoin()
 			}
-			return urStorageJoinReplyOf(call.Sidecar)
+			return call.Sidecar.StoreJoinReport()
 		}}, {Name: urMethodStorageJoin, Network: true, Confirm: true,
 		Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			params := &urStorageJoinParams{}
@@ -98,35 +75,14 @@ func urStorageJoinMethods(_ urDaemonTarget) []*sidecar.DaemonMethod {
 			if err != nil {
 				return nil, err
 			}
-			return urStorageJoinReplyOf(call.Sidecar)
+			return call.Sidecar.StoreJoinReport()
 		}}}
 }
 
-// The join of running as the methods answer it.
-func urStorageJoinReplyOf(running *sidecar.Sidecar) (*urStorageJoinReply, error) {
-	identity := running.Identity()
-	if identity == nil {
-		return nil, sidecar.ErrSidecarNoIdentity
-	}
-	status := running.StoreJoinStatus()
-	reply := &urStorageJoinReply{SidecarId: identity.SidecarId, Stage: string(status.Stage), Lists: status.Lists,
-		ListError: status.ListError, Candidates: []*urStorageJoinCandidate{}}
-	if status.Joined != nil {
-		holderId := status.Joined.HolderId
-		reply.Joined = &holderId
-	}
-	for _, candidate := range status.Candidates {
-		reply.Candidates = append(reply.Candidates, &urStorageJoinCandidate{Holder: candidate.HolderId, SafetyNumber: candidate.SafetyNumber,
-			Confirmed: candidate.Confirmed, Paired: candidate.ConfirmedBy == sidecar.StorageJoinConfirmedPaired,
-			Declined: candidate.Declined, Admitted: candidate.Admitted, Refused: candidate.Refused, Offline: candidate.Offline})
-	}
-	return reply, nil
-}
-
 // The store to join: the one device names, or the only one listed that verified and is not declined.
-func (self *urStorageJoinReply) choose(device string) (*urStorageJoinCandidate, error) {
+func urStorageJoinChoose(join *urStorageJoinReply, device string) (*urStorageJoinCandidate, error) {
 	var open []*urStorageJoinCandidate
-	for _, candidate := range self.Candidates {
+	for _, candidate := range join.Candidates {
 		if device != "" && !strings.HasPrefix(candidate.Holder.String(), strings.ToLower(device)) {
 			continue
 		}
@@ -176,7 +132,7 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 			return true, nil
 		}
 		var err error
-		candidate, err = reply.choose(device)
+		candidate, err = urStorageJoinChoose(reply, device)
 		if candidate != nil || err != nil || reply.Lists <= listed {
 			return candidate != nil, err
 		}
@@ -196,7 +152,7 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		return err
 	}
 	if reply.Joined != nil {
-		cli.printf("This device uses the network's store on %s.\n", *reply.Joined)
+		cli.printf("%s\n", urStorageJoinUses(reply))
 		return nil
 	}
 	if candidate == nil {
@@ -224,7 +180,11 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		if err != nil {
 			return fmt.Errorf("%w: %w", errUrNoTty, err)
 		}
-		fmt.Fprintf(tty, "Join the network's store on device %s.\n", candidate.Holder)
+		if candidate.Hosted {
+			fmt.Fprintf(tty, "Join the network's hosted storage, which device %s moved to first.\n", candidate.Holder)
+		} else {
+			fmt.Fprintf(tty, "Join the network's store on device %s.\n", candidate.Holder)
+		}
 		fmt.Fprintf(tty, "There, or on another device that store admits, run: ur approve device %s\n", reply.SidecarId)
 		fmt.Fprintf(tty, "Compare every digit with the safety number it shows.\n%s\n", sidecar.FormatSafetyNumber(candidate.SafetyNumber))
 		tty.Close()
@@ -253,6 +213,14 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 	if err != nil {
 		return err
 	}
-	cli.printf("This device uses the network's store on %s.\n", *joined.Joined)
+	cli.printf("%s\n", urStorageJoinUses(joined))
 	return nil
+}
+
+// What a device that joined says of the store it uses.
+func urStorageJoinUses(join *urStorageJoinReply) string {
+	if join.Hosted {
+		return "This device uses the network's hosted storage. What it kept itself waits to move: ur storage migrate"
+	}
+	return fmt.Sprintf("This device uses the network's store on %s.", *join.Joined)
 }

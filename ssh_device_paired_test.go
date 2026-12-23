@@ -231,6 +231,9 @@ func TestRemoteHarnessDevicesNameAPairedDevice(t *testing.T) {
 	if devices := list(net.owner.sidecarId); len(devices) != 0 {
 		t.Fatalf("with no key: %v", devices)
 	}
+	if devices := list(net.owner.sidecarId, paired.statement(paired.laptop, "own ssh")); len(devices) != 0 {
+		t.Fatalf("with a key this island's own registry holds, which no attach takes: %v", devices)
+	}
 	if devices := remoteHarnessDeviceIds(net.log.State(), net.sponsorDevice.sidecarId, net.member, net.timeMs, paired.stated); len(devices) != 0 {
 		t.Fatalf("another member's list: %v", devices)
 	}

@@ -293,7 +293,26 @@ func (self *ApprovalGate) Authorize(ctx context.Context, action *SidecarAction, 
 	}
 
 	// 5: the spend
-	return self.spend(ctx, action, stored, approvalId, tainted)
+	resumed := false
+	if found && decision == nil {
+		state, err := self.args.Ledger.State(approvalId)
+		if err != nil {
+			return err
+		}
+		actionId := ApprovalActionId(approvalId, stored.Bytes)
+		resumed = state.FindReserve(actionId[:]) != nil
+	}
+	if err := self.spend(ctx, action, stored, approvalId, tainted); err != nil || !resumed || action.Outcome == nil {
+		return err
+	}
+	outcome := &ApprovalOutcome{State: action.Outcome.State, EffectRef: action.Outcome.EffectRef, Millis: now.UnixMilli()}
+	if !approvalUseEnded(ctx, action.Effect, outcome) {
+		return nil
+	}
+	// a use that was uncertain until now, whose result a person has ended meanwhile: this call is a new act, for which
+	// candidate now passes that use over
+	action.Outcome = nil
+	return self.Authorize(ctx, action, nil)
 }
 
 // The template action asks for in its place (SidecarAction.Template; owner decision 613), held to it: one of the

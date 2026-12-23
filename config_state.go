@@ -88,6 +88,10 @@ type ConfigLogSettings struct {
 	// its own that keeps every key it is handed (configLogSigningKeys), so a log with no store still finds each key
 	// its entries named; a reader starting from a base's rows alone needs one that reads disk, the config head or api.
 	SigningKeys *SigningKeyStore
+
+	// The settings a sequencer copied these from, nil for no copy: whose AclSpendCheck they run, by which a run verified
+	// under one copy is known to have passed the rules of another (configAdoptPolicyOf).
+	copiedFrom *ConfigLogSettings
 }
 
 // §7.9's values.

@@ -782,18 +782,18 @@ func (self *SshKeyRegistry) owner(state *ConfigState, public ed25519.PublicKey, 
 	if self.paired == nil {
 		return Id{}, false
 	}
-	for _, key := range state.keys {
-		if bytes.Equal(key.GetPublicKey(), public) {
-			return Id{}, false
-		}
-	}
 	return sshPairedOwner(state, self.paired(), public, at)
 }
 
 // The one paired device that stated public for this device (storage_pair_ssh.go): its bit-5 admission stands under
 // state, unsuspended, and names the identity key the statement was checked under. A key two of them stated is
-// neither's.
+// neither's, and one that any row of this store holds, live or ended, is that row's alone.
 func sshPairedOwner(state *ConfigState, paired []*PairedSshKey, public ed25519.PublicKey, at int64) (Id, bool) {
+	for _, key := range state.keys {
+		if bytes.Equal(key.GetPublicKey(), public) {
+			return Id{}, false
+		}
+	}
 	var owner Id
 	for _, key := range paired {
 		if key == nil || len(key.PublicKey) != ed25519.PublicKeySize || !bytes.Equal(key.PublicKey, public) {

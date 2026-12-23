@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -129,6 +130,8 @@ func (self *importRoomTestDriver) Close()                { self.closed = true }
 type importRoomTestVault struct {
 	stateLock sync.Mutex
 	files     map[string][]byte
+	// What the next reads fail with, nil for none.
+	unread error
 }
 
 func (self *importRoomTestVault) write(ctx context.Context, vaultId Id, path string, content io.Reader, size int64) error {
@@ -145,6 +148,9 @@ func (self *importRoomTestVault) write(ctx context.Context, vaultId Id, path str
 func (self *importRoomTestVault) read(ctx context.Context, vaultId Id, path string, limit int64, out io.Writer) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.unread != nil {
+		return self.unread
+	}
 	data, ok := self.files[vaultId.String()+" "+path]
 	if !ok {
 		return ErrEvsPathAbsent
@@ -702,6 +708,27 @@ func TestProgramImportRoomsTamperedSnapshot(t *testing.T) {
 	}
 	if seen, err := world.rooms.importObservation(world.ctx, world.target, "2026-12"); err != nil || seen.restored || seen.agent.Name != "" {
 		t.Fatalf("%+v %v", seen, err)
+	}
+}
+
+// A vault that could not be read says nothing of the snapshot: the start failed, and its page offers Retry and no Set up
+// again. One that says the snapshot is gone, or is not what was written, does.
+func TestProgramImportRoomsUnreadVault(t *testing.T) {
+	for _, sample := range []struct {
+		err  error
+		want string
+	}{
+		{errors.New("dial tcp: no route to host"), "start"}, {ErrEvsHolderOffline, "start"}, {&os.PathError{Op: "write", Path: "archive", Err: syscall.ENOSPC}, "start"},
+		{ErrEvsPathAbsent, "snapshot"}, {fmt.Errorf("%w: a record cut short", ErrEvsSealInvalid), "snapshot"}, {ErrEvsErased, "snapshot"}, {ErrEvsObjectMissing, "snapshot"},
+	} {
+		world := newImportRoomsTestWorld(t)
+		snapshot, _ := world.get()
+		world.room.Close()
+		world.start(2)
+		world.vault.unread = sample.err
+		if _, err := world.rooms.importRestore(world.ctx, world.target, snapshot); err == nil || importRestoreFailure(err) != sample.want || len(world.driver.starts) != 1 {
+			t.Errorf("a vault that answers %v failed the %s, want the %s (%v)", sample.err, importRestoreFailure(err), sample.want, err)
+		}
 	}
 }
 

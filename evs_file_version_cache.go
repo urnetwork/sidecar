@@ -25,6 +25,7 @@ type evsFileVersion struct {
 	file            bool
 	version         uint64
 	byteCount       int
+	mode            uint32
 	gitOid          EvsGitOid
 	signerSidecarId Id
 	// Its push's checked provenance, nil where no search asked for it.

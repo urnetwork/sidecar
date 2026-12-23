@@ -810,17 +810,37 @@ func calendarHeldRule(rule string) string {
 // recurs, whose instances the zone places; every attendee approved, and no other but its organizer; and each reminder
 // approved, none the change took away. A value a provider wrote in another way reads as not held, the closed reading.
 func calendarEventHolds(read *CalendarEvent, action *protocol.CalendarEventAction, zone *time.Location) bool {
+	return read != nil && len(calendarEventDifferences(read, action, zone)) == 0
+}
+
+// What of the event read does not hold what action approved (calendarEventHolds), named in URnetwork's words and never
+// in the provider's; empty where it holds all of it.
+func calendarEventDifferences(read *CalendarEvent, action *protocol.CalendarEventAction, zone *time.Location) []string {
 	approved, err := calendarEventOfAction(action, nil, zone)
-	if err != nil || read == nil {
-		return false
+	if err != nil {
+		return []string{"details"}
 	}
-	if calendarHeldText(read.Title) != calendarHeldText(approved.Title) || !read.Start.Equal(approved.Start) || !read.End.Equal(approved.End) ||
-		read.AllDay != approved.AllDay || calendarHeldText(read.Location) != calendarHeldText(approved.Location) ||
-		calendarHeldText(read.Description) != calendarHeldText(approved.Description) ||
-		calendarHeldRule(read.Recurrence) != calendarHeldRule(approved.Recurrence) ||
-		(approved.Recurrence != "" && approved.Zone != "" && read.Zone != approved.Zone) {
-		return false
+	differences := []string{}
+	differs := func(name string, holds bool) {
+		if !holds {
+			differences = append(differences, name)
+		}
 	}
+	differs("title", calendarHeldText(read.Title) == calendarHeldText(approved.Title))
+	differs("start", read.Start.Equal(approved.Start))
+	differs("end", read.End.Equal(approved.End))
+	differs("all-day setting", read.AllDay == approved.AllDay)
+	differs("location", calendarHeldText(read.Location) == calendarHeldText(approved.Location))
+	differs("description", calendarHeldText(read.Description) == calendarHeldText(approved.Description))
+	differs("repeat rule", calendarHeldRule(read.Recurrence) == calendarHeldRule(approved.Recurrence))
+	differs("time zone", approved.Recurrence == "" || approved.Zone == "" || read.Zone == approved.Zone)
+	differs("guests", calendarHeldGuests(read, action))
+	differs("reminders", calendarHeldReminders(read, action))
+	return differences
+}
+
+// Whether read invites everybody action approved, and nobody else but its organizer.
+func calendarHeldGuests(read *CalendarEvent, action *protocol.CalendarEventAction) bool {
 	organizer := ""
 	if read.Organizer != nil {
 		organizer = strings.ToLower(calendarActionAttendee(read.Organizer.Address))
@@ -841,6 +861,11 @@ func calendarEventHolds(read *CalendarEvent, action *protocol.CalendarEventActio
 			return false
 		}
 	}
+	return true
+}
+
+// Whether read holds each reminder action approved, and none it took away.
+func calendarHeldReminders(read *CalendarEvent, action *protocol.CalendarEventAction) bool {
 	reminders := calendarActionReminders(read.Reminders)
 	for _, reminder := range action.GetReminders() {
 		if !slices.Contains(reminders, reminder) {

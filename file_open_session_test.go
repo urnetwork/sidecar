@@ -98,6 +98,10 @@ func TestFileSaveJournaledInItsSession(t *testing.T) {
 	world.router.script(harnessTextCall("Ready."))
 	opened := world.agent(t, nil)
 	harnessPromptIdle(t, opened, "Wait for me.")
+	// the turn it started tells notices too
+	if err := opened.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	world.harness.stateLock.Lock()
 	agent := world.harness.agents[opened.Id()]
 	world.harness.stateLock.Unlock()
@@ -145,6 +149,10 @@ func TestFileSaveToldAfterTheAgentsOwnWrite(t *testing.T) {
 	world.router.script(harnessTextCall("Ready."))
 	opened := world.agent(t, nil)
 	harnessPromptIdle(t, opened, "Wait for me.")
+	// the turn it started tells notices too
+	if err := opened.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	world.harness.stateLock.Lock()
 	agent := world.harness.agents[opened.Id()]
 	world.harness.stateLock.Unlock()
@@ -228,5 +236,34 @@ func TestFileRecordedAgentName(t *testing.T) {
 	}
 	if name := fileRecordedAgentName(entries, NewId(), agentId); name != "" {
 		t.Errorf("another device's agent is %q", name)
+	}
+}
+
+// The best of a session's matches shows its card alone where its name leads the next match's by two tiers.
+func TestFileFindLead(t *testing.T) {
+	settings := DefaultFileEditorSettings()
+	for _, c := range []struct {
+		query  string
+		names  []string
+		strong bool
+	}{
+		{query: "attic", names: []string{"letters/about the attic.md", "notes/attic.md"}, strong: true},
+		{query: "attic", names: []string{"notes/attic.md", "notes/attic-old.md"}},
+		{query: "attic", names: []string{"notes/attic.md", "work/attic.md"}},
+		{query: "attic", names: []string{"notes/attic.md"}, strong: true},
+		{query: "atc", names: []string{"notes/attic.md"}},
+	} {
+		rows := []*fileCandidate{}
+		for _, name := range c.names {
+			rows = append(rows, &fileCandidate{file: &FileName{Path: name, Kind: "file"}, folded: fileFoldName(name)})
+		}
+		sets := []*fileNameSet{newFileNameSet(fileScope{where: 1, repoId: NewId()}, "", rows...)}
+		out, err := findFileNames(t.Context(), FileFindArgs{Query: c.query}, DefaultFileFindSettings(), time.Unix(0, 0), sets, &fileFindAccess{})
+		if err != nil || len(out.Files) != len(c.names) {
+			t.Fatalf("%s in %q found %+v, %v", c.query, c.names, out, err)
+		}
+		if strong := settings.CardLeadTierCount <= out.lead; strong != c.strong {
+			t.Errorf("%s in %q leads by %d", c.query, c.names, out.lead)
+		}
 	}
 }

@@ -49,6 +49,7 @@ type agentxPreparedFile struct {
 type agentxWrittenManifest struct {
 	Deadline     uint64            `json:"deadline,omitzero"`
 	ItemDeadline uint64            `json:"item_deadline,omitzero"`
+	QuestionWait uint64            `json:"question_timeout,omitzero"`
 	Format       int               `json:"format"`
 	Id           string            `json:"id"`
 	Kind         ProgramKind       `json:"kind"`
@@ -508,6 +509,7 @@ func encodeAgentxPreparedDefinitionTo(output io.Writer, program *Program, create
 	manifest := agentxWrittenManifest{
 		Deadline:     uint64(program.Deadline / time.Second),
 		ItemDeadline: uint64(program.ItemDeadline / time.Second),
+		QuestionWait: uint64(program.QuestionTimeout / time.Second),
 		Format:       1, Id: program.Id.String(), Kind: program.Kind, Name: program.Name,
 		Description: program.Description, Created: string(createdText), Source: program.Source,
 		Entry: program.Entry, Inputs: program.Inputs, Files: make(map[string]string, len(members)-1), Work: work,

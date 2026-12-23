@@ -169,6 +169,18 @@ type sidecarAuthorities struct {
 	authority SidecarAuthority
 	// raised at each install and removal, for a watcher that follows the newest
 	changes uint64
+	// closed at the next install or removal, nil until a watcher asks for it
+	changed chan struct{}
+}
+
+// Makes authority the installed one, nil for none, and wakes who watches.
+func (self *sidecarAuthorities) replaceWithLock(authority SidecarAuthority) {
+	self.authority = authority
+	self.changes += 1
+	if self.changed != nil {
+		close(self.changed)
+		self.changed = nil
+	}
 }
 
 // Installs authority as the network's verified state, which every admission gate asks, replacing any before; the
@@ -185,8 +197,7 @@ func (self *Sidecar) setAuthority(authority SidecarAuthority) func() {
 	func() {
 		self.authorities.stateLock.Lock()
 		defer self.authorities.stateLock.Unlock()
-		self.authorities.authority = authority
-		self.authorities.changes += 1
+		self.authorities.replaceWithLock(authority)
 	}()
 	var once sync.Once
 	return func() {
@@ -197,8 +208,7 @@ func (self *Sidecar) setAuthority(authority SidecarAuthority) func() {
 				if self.authorities.authority != authority {
 					return false
 				}
-				self.authorities.authority = nil
-				self.authorities.changes += 1
+				self.authorities.replaceWithLock(nil)
 				return true
 			}()
 			if removed {
@@ -206,6 +216,17 @@ func (self *Sidecar) setAuthority(authority SidecarAuthority) func() {
 			}
 		})
 	}
+}
+
+// The installed authority, nil for none, and what closes once another is installed or this one is removed. A device's
+// authority goes and comes with its config follower, which a Community device builds anew once it reaches its store.
+func (self *Sidecar) watchAuthority() (SidecarAuthority, <-chan struct{}) {
+	self.authorities.stateLock.Lock()
+	defer self.authorities.stateLock.Unlock()
+	if self.authorities.changed == nil {
+		self.authorities.changed = make(chan struct{})
+	}
+	return self.authorities.authority, self.authorities.changed
 }
 
 // The installed authority, nil for none.

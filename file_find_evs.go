@@ -204,7 +204,7 @@ func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool
 	if err != nil {
 		return nil, err
 	}
-	if view.head.chain != head.chain || view.erasureSetUnreadable || view.newerFormat || view.writeRoot().off() {
+	if view.head.chain != head.chain || view.erasureSetUnreadable || view.newerFormat {
 		return nil, ErrEvsIndexExcluded
 	}
 	key, err := self.client.args.Gkm.CurrentRepoKey(ctx, self.repoId)
@@ -214,6 +214,25 @@ func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool
 	refKey, err := indexRefKey(key)
 	if err != nil {
 		return nil, err
+	}
+	if view.writeRoot().off() {
+		// no writer keeps the partition, so the names come from the ref's own directories
+		files, err := self.namesListed(ctx, refId, refKey, contentVersion)
+		if errors.Is(err, ErrEvsOverlayBase) {
+			return self.heldFileNames(refId, "index off")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if state, err = self.client.verifier.config(); err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(auth, state.Pin().GetChain()) {
+			return nil, errFileNamesPolicyMoved
+		}
+		out := &FileNames{HeadVersion: contentVersion, RepoId: self.repoId, RefId: refId, Files: files}
+		self.cacheFileNames(out, contentHead, store.refId, head, auth)
+		return out, nil
 	}
 	_, names, err := view.readNames(ctx, refKey)
 	if err != nil {

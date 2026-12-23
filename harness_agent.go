@@ -191,8 +191,12 @@ type harnessAgent struct {
 	pickWarningShown bool
 	// Exact personal choices, inherited by a program’s children.
 	programPlans map[string]string
+	// The program's own Program.QuestionTimeout, inherited by its children: zero where it names none.
+	programQuestionTimeout time.Duration
 	// Pending person edits, guarded by stateLock.
 	fileNotices map[fileIdentity]*fileAgentNotice
+	// The person's saves on their other devices (file_open_notice_device.go), guarded by stateLock.
+	fileDeviceSaves fileDeviceSaves
 	// Active in the program's entry agent alone. Never copied into a manifest or a continuation.
 	refinement        *InferCatalogResolution
 	refinementStarted bool
@@ -357,6 +361,8 @@ type harnessAgent struct {
 	mergedTips map[harnessChildBranch]string
 	// the children this agent launched, by id
 	childIds map[Id]bool
+	// who had this child stopped, for what its parent hears of it (tellParent)
+	stoppedBy harnessStopper
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
 	workSlotHeld bool
 	runSlotsOnce sync.Once
@@ -475,7 +481,8 @@ type harnessAgentStart struct {
 	remoteParent        AgentName
 	remoteGroup         *Id
 	// Present only on a program’s checked entry.
-	programPlans map[string]string
+	programPlans           map[string]string
+	programQuestionTimeout time.Duration
 	// Set by the program runner only after checking consent against the live catalog.
 	refinement        *InferCatalogResolution
 	restrictedProgram bool
@@ -529,9 +536,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	default:
 		return nil, fmt.Errorf("%w: hedge must be auto, on or off", ErrHarnessSpecInvalid)
 	}
-	personal := start.programPlans
+	personal, questionTimeout := start.programPlans, start.programQuestionTimeout
 	if start.parent != nil {
-		personal = start.parent.programPlans
+		personal, questionTimeout = start.parent.programPlans, start.parent.programQuestionTimeout
 	}
 	if ProgramPlanModel(spec.Model) && (personal != nil || start.parent != nil || spec.Program != nil) && personal[spec.Name] != spec.Model {
 		return nil, ErrProgramPlanChoice
@@ -718,8 +725,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		cardMentor:   spec.Parent == nil && spec.Program == nil,
 		name:         name,
 		spec:         &specCopy,
-		programPlans: personal,
-		programWork:  start.programWork, programWorkApproved: start.programWorkApproved,
+		programPlans: personal, programQuestionTimeout: questionTimeout,
+		programWork: start.programWork, programWorkApproved: start.programWorkApproved,
 		profile:   profile,
 		run:       run,
 		workspace: workspaceRef.workspace, workspaceRef: workspaceRef,
@@ -1125,6 +1132,8 @@ type harnessQueued struct {
 	// The child's prompt this item answers for, nil for anything else. A wait that returns the same prompt's answer
 	// takes the item back (harness_child_delivery.go).
 	answers *harnessAgentWaitTarget
+	// the child on another host whose end this item tells
+	remote *HarnessRemoteChild
 	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
 	// The decided call whose result text tells, for the check of the prompt that hears it (§31.7); nil for a call that
@@ -1479,6 +1488,47 @@ func (self *harnessAgent) takeFollowUps() []*harnessQueued {
 		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
 	}
 	return taken
+}
+
+// Takes the queue's next message alone, steering before follow-ups, nil for none: for a loop that starts one turn for
+// each message, whose others stay in the queue until their turn.
+func (self *harnessAgent) takeNext() *harnessQueued {
+	taken := func() *harnessQueued {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, queue := range []*[]*harnessQueued{&self.steering, &self.followUps} {
+			if 0 < len(*queue) {
+				taken := (*queue)[0]
+				*queue = slices.Clone((*queue)[1:])
+				return taken
+			}
+		}
+		return nil
+	}()
+	if taken != nil {
+		steering, followUps := self.queues()
+		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+	}
+	return taken
+}
+
+// Puts a message takeNext took back at the queue's head, where no journal has it: what the person typed is never lost
+// with a turn. One from the inbox goes where a turn's others go (leaveInbox). Nil puts back nothing.
+func (self *harnessAgent) putBack(ctx context.Context, item *harnessQueued) {
+	if item == nil {
+		return
+	}
+	if item.inbox != nil {
+		self.leaveInbox(ctx, []*harnessQueued{item})
+		return
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.steering = append([]*harnessQueued{item}, self.steering...)
+	}()
+	steering, followUps := self.queues()
+	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
 }
 
 // Ends the turn: the run settles with stop reason aborted.

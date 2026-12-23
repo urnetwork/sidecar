@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -132,6 +133,22 @@ func bindFileSession(draft *RecordDraft, session *harnessAgent) error {
 	return nil
 }
 
+// A file's text as the record holds it, and whether that covers a secret.
+// Where it covers none the bytes are the file's own, not a second copy.
+func recordedFileText(redactor *Redactor, data []byte) ([]byte, bool) {
+	text, redacted := redactor.Redact(data)
+	return sameFileText(text, data), len(redacted) != 0
+}
+
+// text, or held where that says the same: an editor holds a large file once
+// for all its versions that are equal. Nothing writes into a version's bytes.
+func sameFileText(text, held []byte) []byte {
+	if bytes.Equal(text, held) {
+		return held
+	}
+	return text
+}
+
 // Redaction precedes hashing, the blob and the change. The written file
 // is never substituted with the redacted bytes used for the record.
 // Answers the names of the agents told of the save. session is the one it was made from, nil for none.
@@ -144,16 +161,16 @@ func (self *Sidecar) recordFileChange(ctx context.Context, session *harnessAgent
 	if err != nil {
 		return nil, err
 	}
-	after, redacted := redactor.Redact(saved.data)
+	after, redacted := recordedFileText(redactor, saved.data)
 	sum := sha256.Sum256(after)
 	changed := &protocol.ChangedPath{Path: link.Path, AfterSha256: sum[:], Attribution: 4}
 	var before []byte
 	if base.token != "" {
-		before, _ = redactor.Redact(base.data)
+		before, _ = recordedFileText(redactor, base.data)
 		hash := sha256.Sum256(before)
 		changed.BeforeSha256 = hash[:]
 	}
-	blob := &protocol.BlobBody{Path: link.Path, Content: after, Sha256: sum[:], Redacted: len(redacted) > 0, Size: uint64(len(after))}
+	blob := &protocol.BlobBody{Path: link.Path, Content: after, Sha256: sum[:], Redacted: redacted, Size: uint64(len(after))}
 	refs, err := record.Writer().Append(&RecordDraft{Kind: RecordKindBlob, Source: RecordSourceApprover, NoSession: true, Body: blob})
 	if err != nil {
 		return nil, err

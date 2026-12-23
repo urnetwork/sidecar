@@ -551,11 +551,11 @@ func checkEvsHashedSectionDigest(name string, byteCount int64, digest []byte, st
 
 // Attaches entry versions, in change order, to the changes writing one, each hashing to its change's entry_sha256.
 func attachEvsEntryVersions(push *protocol.EvsPush, changes []*EvsCheckedChange, entryVersions [][]byte) (bool, error) {
-	return attachEvsEntryVersionsOf(push, changes, entryVersions, false)
+	return attachEvsEntryVersionsOf(push, changes, entryVersions, false, false)
 }
 
-// Attaches entry versions as attachEvsEntryVersions does, of either format.
-func attachEvsEntryVersionsOf(push *protocol.EvsPush, changes []*EvsCheckedChange, entryVersions [][]byte, format2 bool) (bool, error) {
+// Attaches entry versions as attachEvsEntryVersions does, of either format; elided as evsPayloadCheck.elided says.
+func attachEvsEntryVersionsOf(push *protocol.EvsPush, changes []*EvsCheckedChange, entryVersions [][]byte, format2 bool, elided bool) (bool, error) {
 	createsPath := false
 	next := 0
 	for _, change := range changes {
@@ -575,6 +575,10 @@ func attachEvsEntryVersionsOf(push *protocol.EvsPush, changes []*EvsCheckedChang
 		next += 1
 		digest := sha256.Sum256(entryBytes)
 		if !bytes.Equal(digest[:], change.Change.GetEntrySha256()) {
+			if elided && 0 < len(entryBytes) && len(bytes.Trim(entryBytes, "\x00")) == 0 {
+				createsPath = createsPath || change.Change.GetBaseEntryVersion() == 0
+				continue
+			}
 			return false, fmt.Errorf("%w: an entry version that does not hash to its change's entry_sha256", ErrEvsPushInvalid)
 		}
 		addsName, err := checkEvsEntryVersionOf(entryBytes, push, format2)
@@ -875,7 +879,7 @@ func checkEvsPathMove(move *protocol.EvsPathMove, pathEpoch uint64) error {
 // change list is the statement's own, or under changes_root in section 4; every section matches its statement
 // hash; nothing the statement does not state rides along.
 func EvsCheckPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedPayload, error) {
-	return evsCheckPayloadOf(statement, payloadBytes, false, false, nil)
+	return evsCheckPayloadOf(statement, payloadBytes, &evsPayloadCheck{})
 }
 
 // A committed one-part push's payload as its batch record holds it and evs serves it, held to format 1:
@@ -883,14 +887,14 @@ func EvsCheckPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedP
 // SlotBodies nil. A reader takes keys from slot reads alone, so nothing it reads is lost with the section; a section 7
 // a record still carries is held to the new slots as a push's is.
 func EvsCheckRecordPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedPayload, error) {
-	return evsCheckPayloadOf(statement, payloadBytes, false, true, nil)
+	return evsCheckPayloadOf(statement, payloadBytes, &evsPayloadCheck{stored: true})
 }
 
 // EvsCheckPayload's checks over a format-2 one-part push and its staged bytes as received, which ride outside every
 // hash: format 2's values taken, a DROP's sections checked, and the staged segments matched to the kind-2 new-objects
 // items, one each and in order (§11.6's checks row, EVS-FORMAT.md).
 func EvsCheckPayloadFormat2(statement *EvsStatement, payloadBytes []byte, stagedBytes []byte) (*EvsCheckedPayload, error) {
-	checked, err := evsCheckPayloadOf(statement, payloadBytes, true, false, nil)
+	checked, err := evsCheckPayloadOf(statement, payloadBytes, &evsPayloadCheck{format2: true})
 	if err != nil {
 		return nil, err
 	}
@@ -910,11 +914,24 @@ func EvsCheckPayloadFormat2(statement *EvsStatement, payloadBytes []byte, staged
 // judging none of format 2's values (§11.6's format row, FS-72). Its section 7 is taken absent, as
 // EvsCheckRecordPayload takes it (QD-806).
 func EvsCheckStoredPayload(statement *EvsStatement, payloadBytes []byte) (*EvsCheckedPayload, error) {
-	return evsCheckPayloadOf(statement, payloadBytes, true, true, nil)
+	return evsCheckPayloadOf(statement, payloadBytes, &evsPayloadCheck{format2: true, stored: true})
+}
+
+// Which bytes a one-part push's checks are over.
+type evsPayloadCheck struct {
+	format2 bool
+	// a record as kept, in place of a push as received
+	stored bool
+	// A record as evs serves it to a reader that takes no entry version of it. The store sends one that a drop took,
+	// and that holds inline content, as zeros of its length (DESIGN §11.9's serve row): its change then stands without
+	// an EntryVersion, where any other that does not hash to its change is refused.
+	elided    bool
+	checkTail func([]byte) error
 }
 
 // A one-part push's checks, of either format, over a push as received or, stored, a record as kept.
-func evsCheckPayloadOf(statement *EvsStatement, payloadBytes []byte, format2 bool, stored bool, checkTail func([]byte) error) (*EvsCheckedPayload, error) {
+func evsCheckPayloadOf(statement *EvsStatement, payloadBytes []byte, check *evsPayloadCheck) (*EvsCheckedPayload, error) {
+	format2 := check.format2
 	push := statement.Push
 	if push.GetPartCount() != 0 {
 		return nil, fmt.Errorf("%w: a push in parts has no one-part payload", ErrEvsPushInvalid)
@@ -975,11 +992,11 @@ func evsCheckPayloadOf(statement *EvsStatement, payloadBytes []byte, format2 boo
 	if DefaultEvsFormatSettings().PartMaxEntryWriteCount < len(entryVersions) {
 		return nil, fmt.Errorf("%w: %d entry writes in one part", ErrEvsPushInvalid, len(entryVersions))
 	}
-	if checked.CreatesPath, err = attachEvsEntryVersionsOf(push, checked.Changes, entryVersions, format2); err != nil {
+	if checked.CreatesPath, err = attachEvsEntryVersionsOf(push, checked.Changes, entryVersions, format2, check.elided); err != nil {
 		return nil, err
 	}
 	changeCount := uint64(len(checked.Changes))
-	if err := checkEvsSectionsOf(statement, payload, checked, func(int) ([]byte, uint64) { return root, changeCount }, format2, stored, checkTail); err != nil {
+	if err := checkEvsSectionsOf(statement, payload, checked, func(int) ([]byte, uint64) { return root, changeCount }, format2, check.stored, check.checkTail); err != nil {
 		return nil, err
 	}
 	if format2 {
@@ -1127,7 +1144,7 @@ func evsCheckPartOf(statement *EvsStatement, partBytes []byte, format2 bool) (*E
 	if DefaultEvsFormatSettings().PartMaxEntryWriteCount < len(part.GetEntryVersions()) {
 		return nil, fmt.Errorf("%w: %d entry writes in a part", ErrEvsPushInvalid, len(part.GetEntryVersions()))
 	}
-	if checked.CreatesPath, err = attachEvsEntryVersionsOf(push, checked.Changes, part.GetEntryVersions(), format2); err != nil {
+	if checked.CreatesPath, err = attachEvsEntryVersionsOf(push, checked.Changes, part.GetEntryVersions(), format2, false); err != nil {
 		return nil, err
 	}
 	sections, err := parseEvsPayload(part.GetSections(), format2)

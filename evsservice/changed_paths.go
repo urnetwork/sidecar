@@ -3,8 +3,10 @@
 // The newest version of a path is looked for in every push of the window whose digest does not rule the path out. The
 // digest is 64 bits, so a push of a few dozen files rules out nothing, and after a few such pushes each read of one file
 // read every one of them. A set of the paths' hashes rules a push out for eight bytes a path, without its record, and
-// so does it once the window's records outgrow the process's cache of them. It is only a filter, as the digest is: what
-// it lets through the record's changes decide.
+// so does it once the window's records outgrow the process's cache of them. A push that adds a file also writes the
+// names of the directories above it, which changes no other file below them, so of the paths above the one looked for
+// only a removed one counts: every message of a mailbox's month is written with its month's directory. It is only a
+// filter, as the digest is: what it lets through the record's changes decide.
 
 package evsservice
 
@@ -20,8 +22,8 @@ import (
 // What a set of changed paths counts for beside its hashes.
 const changedPathsBaseByteCount = 256
 
-// The paths a one-part push's changes name, as ascending hashes under their cache's seed, and the push they are of. No
-// one changes it once made.
+// The paths a one-part push's changes name, and those of them it removes, each as ascending hashes under their cache's
+// seed, and the push they are of. No one changes it once made.
 type changedPaths struct {
 	key             recordCacheKey
 	repoId          sidecar.Id
@@ -29,23 +31,25 @@ type changedPaths struct {
 	pushId          sidecar.Id
 	statementSha256 [32]byte
 	hashes          []uint64
+	removedHashes   []uint64
 }
 
 func (self *changedPaths) byteCount() int64 {
-	return changedPathsBaseByteCount + 8*int64(len(self.hashes))
+	return changedPathsBaseByteCount + 8*int64(len(self.hashes)+len(self.removedHashes))
 }
 
-// Whether the push may change tokenPath or a prefix holding it.
+// Whether the push may change tokenPath or remove a prefix holding it.
 func (self *changedPaths) mayTouch(seed maphash.Seed, tokenPath sidecar.EvsTokenPath) bool {
 	hash := maphash.Hash{}
 	hash.SetSeed(seed)
 	for length := 0; ; length += 1 {
-		// the hash so far is the prefix's, the root's of no token first
-		if _, ok := slices.BinarySearch(self.hashes, hash.Sum64()); ok {
-			return true
-		}
 		if length == len(tokenPath) {
-			return false
+			_, ok := slices.BinarySearch(self.hashes, hash.Sum64())
+			return ok
+		}
+		// the hash so far is the prefix's, the root's of no token first
+		if _, ok := slices.BinarySearch(self.removedHashes, hash.Sum64()); ok {
+			return true
 		}
 		hash.Write(tokenPath[length][:])
 	}
@@ -64,7 +68,7 @@ func newChangedPathsCache() *changedPathsCache {
 	return &changedPathsCache{seed: maphash.MakeSeed(), keyItems: map[recordCacheKey]*list.Element{}, recency: list.New()}
 }
 
-// Whether the push entry names in repo's ref is known to change neither tokenPath nor a prefix holding it.
+// Whether the push entry names in repo's ref is known neither to change tokenPath nor to remove a prefix holding it.
 func (self *RecordCache) rulesOut(clusterId string, entry *sidecar.EvsWindowEntry, repoId sidecar.Id, refId sidecar.Id, tokenPath sidecar.EvsTokenPath) bool {
 	paths := func() *changedPaths {
 		self.stateLock.Lock()
@@ -91,7 +95,7 @@ func (self *RecordCache) keepChangedPaths(clusterId string, place *protocol.EvsP
 		_, ok := self.paths.keyItems[key]
 		return ok
 	}()
-	if held || self.settings.ChangedPathsCacheByteCount < changedPathsBaseByteCount+8*int64(len(push.changes)) {
+	if held || self.settings.ChangedPathsCacheByteCount < changedPathsBaseByteCount+2*8*int64(len(push.changes)) {
 		return
 	}
 	paths := &changedPaths{
@@ -106,8 +110,12 @@ func (self *RecordCache) keepChangedPaths(clusterId string, place *protocol.EvsP
 			hash.Write(token[:])
 		}
 		paths.hashes[index] = hash.Sum64()
+		if change.Removes() {
+			paths.removedHashes = append(paths.removedHashes, paths.hashes[index])
+		}
 	}
 	slices.Sort(paths.hashes)
+	slices.Sort(paths.removedHashes)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if _, ok := self.paths.keyItems[key]; ok {

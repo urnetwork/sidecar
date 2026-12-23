@@ -72,6 +72,7 @@ type programManifest struct {
 	Task           string                 `json:"task,omitempty"`
 	Deadline       uint64                 `json:"deadline,omitempty"`
 	ItemDeadline   uint64                 `json:"item_deadline,omitempty"`
+	QuestionWait   uint64                 `json:"question_timeout,omitempty"`
 	Format         int                    `json:"format"`
 	Kind           ProgramKind            `json:"kind"`
 	Entry          string                 `json:"entry"`
@@ -124,6 +125,7 @@ func programManifestSha256WithWork(program *Program, work []byte) ([sha256.Size]
 	manifest := programManifest{
 		Deadline:       uint64(program.Deadline / time.Second),
 		ItemDeadline:   uint64(program.ItemDeadline / time.Second),
+		QuestionWait:   uint64(program.QuestionTimeout / time.Second),
 		Format:         programManifestFormat,
 		Kind:           program.Kind,
 		Entry:          program.Entry,

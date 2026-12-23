@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // §11.7, D-CORE-19: a drop the bound client reads as executed reaches its own Sidecar, which takes the dropped
@@ -56,5 +58,62 @@ func TestBoundEvsClientAppliesItsExecutedDrops(t *testing.T) {
 	// A second read of the same drop has nothing more to delete.
 	if err := client.ApplyExecutedDrop(t.Context(), drop); err != nil {
 		t.Fatalf("apply the executed drop again: %v", err)
+	}
+}
+
+// §11.13.1: an island takes its own device's second format, and a NAS that of a device beside it, with no internet at
+// all. The hosted store's gate is api's, which a device that is offline does not hold, and a device that is out of its
+// network writes none anywhere.
+func TestEvsFormat2GateOfAHeldStoreStandsOffline(t *testing.T) {
+	core := newTestSessionMemberSearch(t).core
+	storage := DefaultSidecarStorageSettings()
+	storage.Format2 = true
+	core.settings.Storage = storage
+	transport := &evsTestTransport{handler: http.NotFoundHandler()}
+	client, err := NewEvsClient(&EvsClientArgs{
+		NetworkId: *core.networkId, EvsUrl: "https://evs.example", Transport: transport, ServiceToken: (&evsTestTokens{}).token,
+		Sign: func(purpose string, signedType bridge.SignedType, body []byte, agentId *Id) (*bridge.Signed, error) {
+			return nil, errors.New("no signer in this test")
+		},
+		Identity: core.currentIdentity, Gkm: &evsTestGkm{}, Store: newEvsTestStore(t), FileStatement: (&evsTestPoster{}).file,
+		Clock: newEvsTestClock(), Log: NewNoopLogger(), Settings: DefaultEvsSettings(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	number := core.generation.generation
+	core.generation.core.requests = NewMonitorValue(sidecarCoreRequest{})
+	tracker := core.storeTracker()
+	gate := func(mode StorageMode, state SidecarState) (bool, bool) {
+		t.Helper()
+		if err := client.SetStoreEndpoint(StorageEndpoint{
+			Url: "https://evs.example", Transport: transport, Token: (&evsTestTokens{}).token, PeerAuthenticated: mode != StorageModeHosted,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		tracker.stateLock.Lock()
+		tracker.initialized, tracker.inUse = true, StorageStoreRef{Mode: mode}
+		tracker.stateLock.Unlock()
+		core.stateLock.Lock()
+		core.lifecycle = sidecarLifecycle{state: state, generation: number}
+		core.stateLock.Unlock()
+		return core.evsFormat2Gate(client)
+	}
+	for _, c := range []struct {
+		mode  StorageMode
+		state SidecarState
+		want  bool
+	}{
+		{mode: StorageModeIsland, state: SidecarStateOnline, want: true},
+		{mode: StorageModeIsland, state: SidecarStateOffline, want: true},
+		{mode: StorageModeNetwork, state: SidecarStateOffline, want: true},
+		{mode: StorageModeIsland, state: SidecarStateRevoked},
+		{mode: StorageModeIsland, state: SidecarStateUnenrolled},
+		{mode: StorageModeHosted, state: SidecarStateOffline},
+	} {
+		if admitted, known := gate(c.mode, c.state); admitted != c.want || known != c.want {
+			t.Errorf("the %s store of a device that is %v: admitted %t, known %t, want %t", c.mode, c.state, admitted, known, c.want)
+		}
 	}
 }

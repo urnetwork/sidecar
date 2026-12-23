@@ -338,6 +338,38 @@ func TestRgEvsVerifiedMatchLocations(t *testing.T) {
 	}
 }
 
+// A search asks for each directory once at a head: the next one there reads the root, to learn the head, and the one
+// file it matches. A push is seen by the search after it, in a directory that was held.
+func TestRgEvsAsksForADirectoryOnceAHead(t *testing.T) {
+	world := newRgEvsFixture(t, protocol.RepoKind_REPO_KIND_GENERAL)
+	want := "ur://fixture/repo/d00/file.txt:needle\n"
+	world.write(t, "d00/file.txt", "needle\n", false)
+	const directoryCount = 12
+	for index := 1; index < directoryCount; index += 1 {
+		world.write(t, fmt.Sprintf("d%02d/file.txt", index), "hay\n", false)
+	}
+	counted := &rgCountingHandler{handler: world.writer.server}
+	world.reader.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: counted})
+	access := world.access(false)
+	search := func() int {
+		t.Helper()
+		before := counted.count
+		// the glob keeps the search to one file, though ripgrep enters each directory whatever the glob
+		result, err := access.Search(t.Context(), &RgArgs{Args: []string{"-H", "needle", "-g", "**/d00/*.txt", "ur://fixture/repo"}})
+		if err != nil || result.Text != want {
+			t.Fatalf("the search printed %+v, wanted %q: %v", result, want, err)
+		}
+		return counted.count - before
+	}
+	first, second := search(), search()
+	if first-second != directoryCount {
+		t.Errorf("the first search at a head made %d requests, the second %d", first, second)
+	}
+	world.write(t, "d00/more.txt", "needle\n", false)
+	want += "ur://fixture/repo/d00/more.txt:needle\n"
+	search()
+}
+
 // Counts the requests a handler serves.
 type rgCountingHandler struct {
 	handler http.Handler
@@ -356,6 +388,12 @@ func TestRgEvsVerifiedVersionsComeTogether(t *testing.T) {
 	names := []string{"a.txt", "b.txt", "c.txt", "d.txt"}
 	for _, name := range names {
 		world.write(t, name, "omega\n", false)
+	}
+	// c.txt is a link, which the search that names files without a match must be able to tell
+	if _, err := world.writer.repo.WritePaths(t.Context(), &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: "c.txt", Mode: EvsGitModeSymlink, Content: strings.NewReader("omega\n")},
+	}}); err != nil {
+		t.Fatal(err)
 	}
 	listing, err := world.repo.List(t.Context(), &EvsReadArgs{})
 	if err != nil {
@@ -421,7 +459,7 @@ func TestRgEvsVerifiedVersionsComeTogether(t *testing.T) {
 		counted.count = 0
 		for _, name := range names {
 			info, ruledOut := next.excludes(t.Context(), name, needsTrust)
-			if ruledOut != (name == excluded) || needsTrust && ruledOut && (info == nil || info.Version != written.Version || info.Provenance == nil) {
+			if ruledOut != (name == excluded) || needsTrust && ruledOut && (info == nil || info.Version != written.Version || info.Mode != EvsGitModeSymlink || info.Provenance == nil) {
 				t.Errorf("at version %d %s excluded %t with %+v", version, name, ruledOut, info)
 			}
 		}

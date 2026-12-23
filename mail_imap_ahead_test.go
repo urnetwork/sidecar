@@ -1,10 +1,11 @@
-//go:build !ios_extension
+//go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !windows
 
 package sidecar
 
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -19,8 +20,9 @@ type testMailImapMovingStore struct {
 	*mailTestStore
 
 	stateLock sync.Mutex
-	// what its head was moved by beside its writes
-	moves int
+	// what its head was moved by beside its writes, and where alone it moved since any mark, nil for anywhere
+	moves     int
+	moveSpots []string
 	// a change of this device waits for the store's holder
 	queued bool
 	// the lists read
@@ -69,7 +71,10 @@ func (self *testMailImapMovingStore) listMoves(ctx context.Context, directory st
 	defer self.stateLock.Unlock()
 	self.mailTestStore.stateLock.Lock()
 	defer self.mailTestStore.stateLock.Unlock()
-	return names, func(path string) bool { return true }, &evsHeadMark{version: uint64(1 + self.moves + self.mailTestStore.writeCount)}, err
+	spots := self.moveSpots
+	return names, func(path string) bool {
+		return since == nil || spots == nil || slices.Contains(spots, path)
+	}, &evsHeadMark{version: uint64(1 + self.moves + self.mailTestStore.writeCount)}, err
 }
 
 func (self *testMailImapMovingStore) readAtHolder(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
@@ -210,6 +215,98 @@ func TestMailImapReadsAFolderAgainOnceItMoved(t *testing.T) {
 	noop("it waits no more and nothing moved", false)
 }
 
+// Beside months that stand, a folder's moved month alone is read again: its new message and another device's flag show,
+// the other months' messages staying as they were.
+func TestMailImapReadsTheMovedMonthAlone(t *testing.T) {
+	world, moving := newTestMailImapMovingWorld(t, nil, 0, nil)
+	const month = uint64(31 * 24 * 3600 * 1000)
+	for n := range uint64(3) {
+		testMailImapDeliver(t, moving.mailTestStore, n+1, testMailImapBaseMillis+n*month)
+	}
+	store := world.networks[0].store
+	first, err := store.Select(t.Context(), "INBOX")
+	if err != nil || len(first.Messages) != 3 {
+		t.Fatalf("%+v, %v", first, err)
+	}
+	whole := moving.listReads()
+	middle := MailYearMonthOf(testMailImapBaseMillis + month)
+
+	testMailImapDeliver(t, moving.mailTestStore, 4, testMailImapBaseMillis+month+1000)
+	moving.set(func() {
+		moving.moves += 1
+		moving.moveSpots = []string{MailIndexDirectory(middle)}
+	})
+	second, err := store.Select(t.Context(), "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reads := moving.listReads(); reads == 0 || whole <= reads {
+		t.Errorf("a message in one month read %d lists, the whole folder %d", reads, whole)
+	}
+	held := []string{}
+	for _, message := range second.Messages {
+		held = append(held, fmt.Sprintf("%d:%d", message.Uid, slices.IndexFunc([]Id{testMailId(1), testMailId(2), testMailId(3), testMailId(4)}, func(id Id) bool { return id == message.Key.Id })+1))
+	}
+	if want := "1:1 2:2 3:3 4:4"; strings.Join(held, " ") != want {
+		t.Errorf("the folder holds %q, not %q", held, want)
+	}
+	if second.Messages[0] != first.Messages[0] || second.Messages[2] != first.Messages[2] {
+		t.Error("a month that stood was read again")
+	}
+
+	// flags another device set in the first month, which its own directory tells of
+	other, err := NewMailImapStore(&MailImapStoreArgs{
+		MailboxId: testMailMailboxId, Mailbox: moving.mailTestStore, Hlc: NewMailHlc(world.clock), SidecarId: testMailId(0xee), State: newTestMemoryStore(), Clock: world.clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := other.SetFlags(t.Context(), "INBOX", first.Messages[:1], []*MailImapFlagChange{{Flag: string(imap.FlagFlagged), Set: true}}); err != nil {
+		t.Fatal(err)
+	}
+	moving.set(func() { moving.moveSpots = []string{MailFlagDirectory(first.Messages[0].Key.Month)} })
+	third, err := store.Select(t.Context(), "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(third.Messages) != 4 || !third.Messages[0].Flags.Flagged || first.Messages[0].Flags.Flagged || third.Messages[3] != second.Messages[3] {
+		t.Errorf("after another device's flag the folder holds %d messages, the first flagged %t", len(third.Messages), third.Messages[0].Flags.Flagged)
+	}
+	runtime.KeepAlive(first)
+	runtime.KeepAlive(second)
+}
+
+// Sessions that ask for a folder together read it once.
+func TestMailImapSessionsReadAFolderOnce(t *testing.T) {
+	world, moving := newTestMailImapMovingWorld(t, nil, 3, nil)
+	store := world.networks[0].store
+	snapshots := make([]*MailImapSnapshot, 8)
+	var selects sync.WaitGroup
+	for index := range snapshots {
+		selects.Go(func() {
+			snapshot, err := store.Select(t.Context(), "INBOX")
+			if err != nil {
+				t.Error(err)
+			}
+			snapshots[index] = snapshot
+		})
+	}
+	selects.Wait()
+	reads := moving.listReads()
+	for _, snapshot := range snapshots {
+		if snapshot != snapshots[0] {
+			t.Error("two sessions hold a folder each")
+		}
+	}
+	single, alone := newTestMailImapMovingWorld(t, nil, 3, nil)
+	if _, err := single.networks[0].store.Select(t.Context(), "INBOX"); err != nil {
+		t.Fatal(err)
+	}
+	if want := alone.listReads(); reads != want {
+		t.Errorf("eight sessions read %d lists, one %d", reads, want)
+	}
+}
+
 // A mailbox that references a group's message is read at each command, since the group's own repo moves by itself.
 func TestMailImapReadsAGroupsFolderEachTime(t *testing.T) {
 	group := newMailTestStore()
@@ -231,6 +328,98 @@ func TestMailImapReadsAGroupsFolderEachTime(t *testing.T) {
 		if reads := moving.listReads(); reads == 0 {
 			t.Error("a command read no list beside a group's message")
 		}
+	}
+}
+
+// The store of a test, which reads bodies together too and keeps what each read took.
+type testMailImapTogetherStore struct {
+	*testMailImapMovingStore
+	togethers  [][]string
+	closeCount int
+	// the paths it leaves to a read of their own
+	alone map[string]bool
+}
+
+func (self *testMailImapTogetherStore) together() mailTogether {
+	return self
+}
+
+func (self *testMailImapTogetherStore) close() {
+	self.set(func() { self.closeCount += 1 })
+}
+
+func (self *testMailImapTogetherStore) read(ctx context.Context, paths []string, maxByteCount int64) []*Blob {
+	self.set(func() { self.togethers = append(self.togethers, paths) })
+	blobs := make([]*Blob, len(paths))
+	for index, path := range paths {
+		if !self.alone[path] {
+			blobs[index], _, _ = mailTestReadBlob(ctx, self.mailTestStore, path, maxByteCount)
+		}
+	}
+	return blobs
+}
+
+// A FETCH takes small messages together, in order and each its own; a large one by itself, and one the store leaves
+// out by itself too.
+func TestMailImapFetchReadsSmallMessagesTogether(t *testing.T) {
+	const count = 11
+	for _, each := range []struct {
+		togetherByteCount int64
+		want              [][2]int
+	}{
+		{togetherByteCount: 8 * 1024, want: [][2]int{{0, 4}, {4, 8}, {8, 11}}},
+		// none is small
+		{togetherByteCount: 1},
+	} {
+		t.Run(fmt.Sprint(each.togetherByteCount), func(t *testing.T) {
+			settings := DefaultMailImapServerSettings()
+			settings.FetchTogetherCount, settings.FetchTogetherByteCount = 4, each.togetherByteCount
+			world, moving := newTestMailImapMovingWorld(t, settings, count, nil)
+			together := &testMailImapTogetherStore{testMailImapMovingStore: moving, alone: map[string]bool{}}
+			store, err := NewMailImapStore(&MailImapStoreArgs{
+				MailboxId: testMailMailboxId, Mailbox: together, Hlc: NewMailHlc(world.clock), SidecarId: testMailImapSidecarId,
+				State: newTestMemoryStore(), Clock: world.clock,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.networks[0].account.Store = func() (*MailImapStore, error) { return store, nil }
+			snapshot, err := store.Select(t.Context(), "INBOX")
+			if err != nil || len(snapshot.Messages) != count {
+				t.Fatalf("%+v, %v", snapshot, err)
+			}
+			paths := []string{}
+			for _, message := range snapshot.Messages {
+				paths = append(paths, MailMessagePath(message.Key.Month, message.Key.Id))
+			}
+			together.alone[paths[1]] = true
+
+			client := world.signedIn(nil)
+			all := imap.SeqSet{}
+			all.AddRange(1, 0)
+			messages, err := client.Fetch(all, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{{Peek: true}}}).Collect()
+			if err != nil || len(messages) != count {
+				t.Fatalf("%d messages, %v", len(messages), err)
+			}
+			for index, message := range messages {
+				want, _, err := moving.mailTestStore.Read(t.Context(), paths[index], 1<<20)
+				if err != nil || message.UID != imap.UID(index+1) || len(message.BodySection) != 1 || string(message.BodySection[0].Bytes) != string(want) {
+					t.Errorf("message %d is another's: %v", index+1, err)
+				}
+			}
+			taken, want := [][]string{}, [][]string{}
+			closeCount := 0
+			moving.set(func() { taken, closeCount = append(taken, together.togethers...), together.closeCount })
+			for _, bounds := range each.want {
+				want = append(want, paths[bounds[0]:bounds[1]])
+			}
+			if fmt.Sprint(taken) != fmt.Sprint(want) {
+				t.Errorf("the reads took %v, not %v", taken, want)
+			}
+			if closed := closeCount == 1; closed != (0 < len(want)) {
+				t.Errorf("%d readers were closed", closeCount)
+			}
+		})
 	}
 }
 

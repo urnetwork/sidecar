@@ -44,27 +44,6 @@ type ProgramImportRoomsSwitches struct {
 	Switches []ProgramImportSwitch
 }
 
-// The bounds of the owner's side.
-type ProgramImportRoomsSettings struct {
-	Wire  *ProgramImportWireSettings
-	Layer *ProgramImportLayerSettings
-	// How long a started enclave's room may take to answer its first call, and the pause between tries.
-	ReachTimeout  time.Duration
-	RetryInterval time.Duration
-	// How long one step of a setup or a restore may take beside the setup's own time.
-	StepTimeout time.Duration
-	// The most the sealed files of an import come to on the wire.
-	ConfigurationMaxByteCount int64
-}
-
-// The defaults: §43.7's snapshot, and a room that answers within its enclave's own start.
-func DefaultProgramImportRoomsSettings() *ProgramImportRoomsSettings {
-	return &ProgramImportRoomsSettings{
-		Wire: DefaultProgramImportWireSettings(), Layer: DefaultProgramImportLayerSettings(), ReachTimeout: 2 * time.Minute, RetryInterval: 2 * time.Second,
-		StepTimeout: 20 * time.Minute, ConfigurationMaxByteCount: 128 << 20,
-	}
-}
-
 // What the rooms are made of.
 type ProgramImportRoomsArgs struct {
 	Settings *ProgramImportRoomsSettings
@@ -179,27 +158,14 @@ func (self *ProgramImportRooms) keeperCard(ctx context.Context, enclaveId Id) (*
 	return lifecycle.Keeper.Card(ctx, enclaveId)
 }
 
-// Stops the machine of an import that was never installed. Its settings stay listed as stopped, since a removal is the
-// person's own signed act (§43.7).
+// Stops the machine of an import that was never installed or was replaced. Its settings stay listed as stopped, since a
+// removal is the person's own signed act (§43.7).
 func (self *ProgramImportRooms) stopRoom(ctx context.Context, enclaveId Id) error {
 	lifecycle, err := self.args.Device.EnclaveLifecycle()
-	if err != nil || lifecycle == nil || lifecycle.Store == nil {
+	if err != nil {
 		return ErrProgramImportUnavailable
 	}
-	if read, err := lifecycle.Store.Read(ctx, enclaveId); err != nil {
-		return err
-	} else if read.File == nil {
-		// it never came so far as its settings
-		return nil
-	}
-	card, err := self.args.card(ctx, enclaveId)
-	if err != nil {
-		return err
-	}
-	if !card.Running && !card.CanStop {
-		return nil
-	}
-	return lifecycle.stopReviewed(ctx, card.Target, card, EnclaveStopRecord{Cause: EnclaveStopPerson}, nil)
+	return stopImportRoom(ctx, lifecycle, enclaveId)
 }
 
 func (self *ProgramImportRooms) addressCheck(ctx context.Context) (*EgressAddressCheck, error) {
@@ -237,6 +203,9 @@ func (self *ProgramImportRooms) reach(ctx context.Context, target EnclaveLifecyc
 // The local folder of the records, one file by enclave.
 const programImportRoomsDirectory = "program-import-rooms"
 
+// Ends the name of a snapshot's local file on its way to the vault, after its enclave's id.
+const programImportHeldSnapshot = ".snapshot"
+
 // What this device keeps of one import's enclave.
 type programImportRoomRecord struct {
 	NetworkId      Id     `json:"network_id"`
@@ -247,7 +216,8 @@ type programImportRoomRecord struct {
 	BillingAgentId Id     `json:"billing_agent_id"`
 	EffectKey      string `json:"effect_key"`
 	Name           string `json:"name"`
-	// Empty while it is set up, then "ready", "failed" or "erased".
+	// Empty while it is set up, then "ready", "failed" or "erased". It is "rollback" from when a setup's end was decided
+	// until its enclave has been stopped and its vault cleared, so a device that goes away between them ends it later.
 	Phase    string                  `json:"phase,omitempty"`
 	Start    *programImportRoomStart `json:"start,omitempty"`
 	Snapshot string                  `json:"snapshot,omitempty"`
@@ -375,23 +345,34 @@ func (self *programImportRoomLease) setupGuest(ctx context.Context, target Encla
 }
 
 // See programImportLease. The enclave stops and keeps nothing: its disk goes with it, and what of it reached the vault
-// is erased.
+// is erased. What is not done here, the device's next look does (recoverImports).
 func (self *programImportRoomLease) rollback(ctx context.Context) error {
 	if self.record.Phase == "erased" {
 		return nil
 	}
-	if err := self.rooms.args.stop(ctx, self.record.EnclaveId); err != nil {
+	return self.rooms.abandon(ctx, self.record)
+}
+
+func (self *ProgramImportRooms) abandon(ctx context.Context, record *programImportRoomRecord) error {
+	if record.Phase != "rollback" {
+		record.Phase = "rollback"
+		if err := self.save(record); err != nil {
+			return err
+		}
+	}
+	if err := self.args.stop(ctx, record.EnclaveId); err != nil {
 		return err
 	}
-	if err := self.rooms.eraseVault(ctx, self.record); err != nil {
+	if err := self.eraseVault(ctx, record); err != nil {
 		return err
 	}
-	self.record.Phase = "failed"
-	return self.rooms.save(self.record)
+	record.Phase = "failed"
+	return self.save(record)
 }
 
 func (self *ProgramImportRooms) eraseVault(ctx context.Context, record *programImportRoomRecord) error {
-	if record.Phase == "" && record.Snapshot == "" {
+	if record.Snapshot == "" {
+		// nothing of it was written
 		return nil
 	}
 	return self.args.vault.erase(ctx, record.VaultId, programImportSnapshotPath(record.EnclaveId), programImportPackPath(record.EnclaveId))
@@ -530,7 +511,7 @@ func (self *programImportRoomClient) Snapshot(ctx context.Context, name string, 
 	if err != nil {
 		return ProgramSha256{}, err
 	}
-	held := record.EnclaveId.String() + ".snapshot"
+	held := record.EnclaveId.String() + programImportHeldSnapshot
 	defer store.Remove(held)
 	result := &programImportSnapshotResult{}
 	digest, err := self.hold(ctx, store, held, seal, result)

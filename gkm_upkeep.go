@@ -8,8 +8,10 @@
 //     a hold keeps it longer for a value still sealed to it (GkmUpkeepArgs.Held; DESIGN-COMPUTE §25.6).
 //   - Self-check (g0-recheck-0-readerkey-forgery #2, decided): once a day this sidecar reads its own ReaderKey back
 //     from gkm and compares the key's digest with those it signed; an unexpired key it never signed raises
-//     key_changed naming the foreign digest, an active clone's mark (§10.5), and a key of its own that is not its
-//     current one is sent again.
+//     key_changed naming the foreign digest, an active clone's mark (§10.5), and where gkm serves none, or a key of
+//     its own that is not its current one, the current one is sent again in the same pass. One that gkm took and no
+//     longer serves is at another gkm: the network's log moved to a new store (§7.9), whose gkm starts with none of
+//     its devices' ReaderKeys and KeyPackages, so the KeyPackages go up again as a full set too.
 //   - KeyPackages: a member device keeps up to 128 one-time KeyPackages and a last-resort one at gkm, a full set at
 //     first and a refill at each key-packages-low hint, and renews the set and the last-resort before their 90 days
 //     lapse. Agents upload only a ReaderKey, and a device recovering by its member's code uploads no KeyPackage
@@ -484,8 +486,17 @@ func (self *GkmUpkeep) pass(ctx context.Context) {
 	if err != nil && self.log.V(1).Enabled() {
 		self.log.Infof("[gkm] ReaderKey upkeep: %v", err)
 	}
-	if err := self.selfCheck(ctx, now); err != nil && self.log.V(1).Enabled() {
+	due, err := self.selfCheck(ctx, now)
+	if err != nil && self.log.V(1).Enabled() {
 		self.log.Infof("[gkm] ReaderKey self-check: %v", err)
+	}
+	if due {
+		// no holder seals to a sidecar gkm serves no key for, and the next pass is an hour off
+		err := self.keepReaderKey(ctx, now)
+		self.noteReaderKeyUpload(ctx, err)
+		if err != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[gkm] ReaderKey upkeep, sent again: %v", err)
+		}
 	}
 	if err := self.keepKeyPackages(ctx, now); err != nil && self.log.V(1).Enabled() {
 		self.log.Infof("[gkm] KeyPackage upkeep: %v", err)
@@ -687,18 +698,18 @@ func (self *GkmUpkeep) ReaderPrivateKey(keySha256 []byte) (hpke.PrivateKey, erro
 // Once a SelfCheckInterval: reads gkm's copy of this sidecar's ReaderKey. An unexpired key it never signed raises
 // key_changed with the foreign digest; a key of its own that is not the current one, or none, sends the current one
 // again at the next pass.
-func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) error {
+func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) (uploadDue bool, returnErr error) {
 	due := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.selfCheckedAt.IsZero() || !now.Before(self.selfCheckedAt.Add(self.settings.ReaderKeySelfCheckInterval))
 	}()
 	if !due {
-		return nil
+		return false, nil
 	}
 	served, err := self.args.Api.ReaderKey(ctx, self.args.SidecarId)
 	if err != nil {
-		return err
+		return false, err
 	}
 	func() {
 		self.stateLock.Lock()
@@ -707,19 +718,24 @@ func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) error {
 	}()
 	records, err := self.readerKeyRecords()
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer clearGkmReaderKeySeeds(records)
 	if len(records) == 0 {
-		return nil
+		return false, nil
 	}
 	current := records[len(records)-1]
 	if served == nil {
+		if current.uploaded {
+			if err := self.args.Secrets.Delete(gkmUpkeepKeyPackagesRecord); err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+				return false, err
+			}
+		}
 		return self.markNotUploaded(current)
 	}
 	body := &protocol.ReaderKey{}
 	if err := proto.Unmarshal(served.GetBody(), body); err != nil {
-		return fmt.Errorf("%w: gkm serves a ReaderKey that does not parse", ErrGkmMalformed)
+		return false, fmt.Errorf("%w: gkm serves a ReaderKey that does not parse", ErrGkmMalformed)
 	}
 	servedSha256 := sha256.Sum256(body.GetXwingPublicKey())
 	for _, record := range records {
@@ -727,7 +743,7 @@ func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) error {
 			if record != current {
 				return self.markNotUploaded(current)
 			}
-			return nil
+			return false, nil
 		}
 	}
 	if now.UnixMilli() < body.GetNotAfter() {
@@ -740,19 +756,20 @@ func (self *GkmUpkeep) selfCheck(ctx context.Context, now time.Time) error {
 				Evidence:  [2][]byte{bytes.Clone(servedSha256[:]), nil},
 			})
 		}
-		return nil
+		return false, nil
 	}
 	// a lapsed key of its own long erased: the current one goes up again
 	return self.markNotUploaded(current)
 }
 
-// Has the next pass upload a record again.
-func (self *GkmUpkeep) markNotUploaded(record *gkmReaderKeyRecord) error {
+// Has keepReaderKey upload a record again, at once where due says so and with the next pass wherever it fails. A record
+// that never went up has its own retry (noteReaderKeyUpload).
+func (self *GkmUpkeep) markNotUploaded(record *gkmReaderKeyRecord) (due bool, returnErr error) {
 	if !record.uploaded {
-		return nil
+		return false, nil
 	}
 	record.uploaded = false
-	return self.putReaderKeyRecord(record)
+	return true, self.putReaderKeyRecord(record)
 }
 
 // The KeyPackage steps, for a member device that is not waiting to anchor. One-time KeyPackages go up as a full set

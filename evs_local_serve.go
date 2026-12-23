@@ -39,12 +39,16 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A git session's <repo> that names no repo this client can serve.
 var ErrEvsGitRepoName = errors.New("evs: a git repo name that names no repo")
+
+// A git session named its repo by a name before this device held its network's config.
+var ErrEvsGitNamesUnknown = errors.New("evs: this device has not read its network's repo names yet; try again, or name the repo id:<repo_id>")
 
 // The id form of <repo>.
 const evsGitRepoIdPrefix = "id:"
@@ -98,6 +102,28 @@ func EvsGitRepoNamed(repo string, names map[Id]string) (Id, error) {
 	return EvsGitRepoOf(repo)
 }
 
+// The repo a git session is for. An id needs nothing of the network. A name waits until this device holds its network's
+// config, which a daemon that git itself has just started (§5.9) is still opening: a name nobody gave and one this
+// device cannot look up yet are told apart, and a clone made by name fetches and pushes right after a restart.
+func (self *EvsClient) gitRepoOf(ctx context.Context, session *DaemonGitSession) (Id, error) {
+	if session.Sidecar == nil || strings.HasPrefix(session.Repo, evsGitRepoIdPrefix) {
+		return EvsGitRepoOf(session.Repo)
+	}
+	for waited := time.Duration(0); ; waited += self.settings.GitNamesPollInterval {
+		if names, known := session.Sidecar.StandingRepoNames(); known {
+			return EvsGitRepoNamed(session.Repo, names)
+		}
+		if self.settings.GitNamesWaitTimeout <= waited {
+			return Id{}, ErrEvsGitNamesUnknown
+		}
+		select {
+		case <-ctx.Done():
+			return Id{}, ctx.Err()
+		case <-self.clock.After(self.settings.GitNamesPollInterval):
+		}
+	}
+}
+
 // The client's mount registry, nil in head mode or before a host builds one.
 func (self *EvsClient) mounts() *EvsMounts {
 	self.stateLock.Lock()
@@ -142,11 +168,7 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	if mounts == nil {
 		return refuseDaemonGit(session.Stream, "ur: this daemon runs no local git tier for the network")
 	}
-	names := map[Id]string{}
-	if session.Sidecar != nil {
-		names = session.Sidecar.StandingRepoNames()
-	}
-	repoId, err := EvsGitRepoNamed(session.Repo, names)
+	repoId, err := self.gitRepoOf(ctx, session)
 	if err != nil {
 		return refuseDaemonGit(session.Stream, "ur: "+err.Error())
 	}

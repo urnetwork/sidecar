@@ -112,8 +112,12 @@ func (self *ReleaseAudit) scanSource(name string, data []byte) error {
 	return nil
 }
 
-// What a file outside the Harness's own names holds when it gives an agent a tool, whose description a model reads.
-var toolRegistration = []byte("HarnessToolSpec{")
+// What a file outside the Harness's own names holds when it gives a model a tool, whose description the model reads: the
+// Harness's tools, and those ur's MCP server gives a harness of the person's own.
+var toolRegistrations = []struct {
+	pattern string
+	text    []byte
+}{{pattern: "*.go", text: []byte("HarnessToolSpec{")}, {pattern: "mcp/*.go", text: []byte("McpToolSpec[")}}
 
 // Reads one regular file of the release and scans it.
 func (self *ReleaseAudit) scanFile(source fs.FS, name string) error {
@@ -135,7 +139,7 @@ func (self *ReleaseAudit) scanFile(source fs.FS, name string) error {
 
 // The release's source snapshot, never a user's run or workspace. Only regular files in the release
 // inventory are read: the Harness, its model adapters and its agents by name, every other file that
-// registers a tool, and the skills. A missing category is an incomplete audit, not an empty list of findings.
+// registers a tool, ur's MCP server's among them, and the skills. A missing category is an incomplete audit, not an empty list of findings.
 func AuditRelease(source fs.FS) (*ReleaseAudit, error) {
 	report := &ReleaseAudit{Files: map[string][sha256.Size]byte{}}
 	shipped := func(pattern string) ([]string, error) {
@@ -156,21 +160,26 @@ func AuditRelease(source fs.FS) (*ReleaseAudit, error) {
 			}
 		}
 	}
-	names, err := shipped("*.go")
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range names {
-		if _, scanned := report.Files[name]; scanned {
-			continue
-		}
-		data, err := fs.ReadFile(source, name)
+	for _, tools := range toolRegistrations {
+		names, err := shipped(tools.pattern)
 		if err != nil {
 			return nil, err
 		}
-		if bytes.Contains(data, toolRegistration) {
-			if err := report.scanFile(source, name); err != nil {
+		if len(names) == 0 {
+			return nil, fmt.Errorf("missing release audit files: %s", tools.pattern)
+		}
+		for _, name := range names {
+			if _, scanned := report.Files[name]; scanned {
+				continue
+			}
+			data, err := fs.ReadFile(source, name)
+			if err != nil {
 				return nil, err
+			}
+			if bytes.Contains(data, tools.text) {
+				if err := report.scanFile(source, name); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}

@@ -15,6 +15,9 @@ import (
 // A continuous program uses each item's arrival and cannot set a deadline
 // for the whole program.
 func (self *Program) checkDeadlines() error {
+	if self.QuestionTimeout < 0 || self.QuestionTimeout%time.Second != 0 {
+		return fmt.Errorf("%w: choose whole seconds for a question to wait", ErrProgramInvalid)
+	}
 	open := self.DeclaredWork != nil && self.DeclaredWork.OpenEnded
 	if self.Deadline < 0 || self.ItemDeadline < 0 || self.Deadline%time.Second != 0 || self.ItemDeadline%time.Second != 0 ||
 		open && self.Deadline != 0 || !open && self.ItemDeadline != 0 {
@@ -24,12 +27,13 @@ func (self *Program) checkDeadlines() error {
 }
 
 // Validate unsigned input before converting to a signed duration.
-func (self *Program) setDeadlineSeconds(run, item uint64) error {
-	if run > math.MaxInt64/uint64(time.Second) || item > math.MaxInt64/uint64(time.Second) {
+func (self *Program) setDeadlineSeconds(run, item, question uint64) error {
+	if most := math.MaxInt64 / uint64(time.Second); most < run || most < item || most < question {
 		return fmt.Errorf("%w: program deadline too long", ErrProgramInvalid)
 	}
 	self.Deadline = time.Duration(run) * time.Second
 	self.ItemDeadline = time.Duration(item) * time.Second
+	self.QuestionTimeout = time.Duration(question) * time.Second
 	return self.checkDeadlines()
 }
 

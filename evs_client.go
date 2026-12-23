@@ -222,6 +222,8 @@ type EvsClient struct {
 	provenances *evsProvenanceCache
 	// the checked file versions its searches read at each ref's head (evs_file_version_cache.go), under their own lock
 	fileVersions *evsFileVersionCache
+	// the merged index of each ref's head its searches read (evs_index_cache.go), under its own lock
+	searchIndexes *evsIndexCache
 	// the receipt gate, nil for the default that refuses (evs_read.go)
 	preDecryptHook EvsPreDecryptFunction
 	// One private installer, including its last admitted call during retirement.
@@ -318,6 +320,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 		epochs:         newEvsClientEpochs(),
 		provenances:    newEvsProvenanceCache(),
 		fileVersions:   newEvsFileVersionCache(),
+		searchIndexes:  newEvsIndexCache(clock),
 		repoIdMirrors:  map[Id]*EvsMirrorStore{},
 	}
 	if args.PeerAuthenticated || args.observeStoreMove != nil {

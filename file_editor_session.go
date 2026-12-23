@@ -330,6 +330,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 			return nil, ErrFileVersionChanged
 		}
 	}
+	current.data = sameFileText(current.data, self.base.data)
 	sent, err := self.settle(ctx, current)
 	if err != nil {
 		return nil, err

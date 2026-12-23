@@ -364,7 +364,7 @@ func (self *programListRead) agentsRead() bool {
 
 // The program's status (see the file header). ErrProgramNotFound for an id the member has no definition of.
 func (self *ProgramList) Status(ctx context.Context, id Id) (*ProgramStatus, error) {
-	read, err := self.read(ctx, false)
+	read, err := self.look(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +383,7 @@ func (self *ProgramList) Status(ctx context.Context, id Id) (*ProgramStatus, err
 
 // Every program's status, from one read.
 func (self *ProgramList) Statuses(ctx context.Context) (*ProgramStatusView, error) {
-	read, err := self.read(ctx, false)
+	read, err := self.look(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -475,7 +475,7 @@ func (self *ProgramList) Items(ctx context.Context, id Id, args *ProgramItemsArg
 	if args == nil || args.Step == "" {
 		return nil, fmt.Errorf("%w: name the step whose items to list", ErrProgramInvalid)
 	}
-	read, err := self.read(ctx, false)
+	read, err := self.look(ctx, false)
 	if err != nil {
 		return nil, err
 	}
