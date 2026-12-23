@@ -305,7 +305,11 @@ func (self *harnessRgTool) bindRoots(ctx context.Context, plan *rgWalkPlan, acce
 				if err != nil {
 					return nil, err
 				}
-				root, err := rgWalkWorkspaceRoot(ctx, workspace, options, self.search.walk, true)
+				held := workspace
+				root, err := rgSparseRoot(ctx, self.sparseHost(ctx, held), self.search.sparse, func() (*SearchQuery, error) { return query, nil },
+					func(ctx context.Context) (rgWalkDirectory, error) {
+						return rgWalkWorkspaceRoot(ctx, held, options, self.search.walk, true)
+					})
 				if err != nil {
 					return nil, err
 				}

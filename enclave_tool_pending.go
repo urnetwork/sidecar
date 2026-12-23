@@ -24,6 +24,7 @@ type enclaveToolInvocation struct {
 	run, agent, vault Id
 	tainted           bool
 	reasons           []RunTaintReason
+	proposal          string
 	spec              EnclaveLaunchSpec
 	review            EnclaveLaunchReview
 	writer            Id

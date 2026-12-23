@@ -91,8 +91,13 @@ type serviceGitRequest struct {
 	arguments   *serviceCallArguments
 	contentType string
 	accept      string
-	body        io.Reader
-	byteCount   int64
+	// The protocol's version it asks for, "" for the first.
+	version   string
+	body      io.Reader
+	byteCount int64
+	// Where the body of a 200 goes as it arrives, at most into's bytes, nil to have it in the answer.
+	into         io.Writer
+	intoMaxBytes int64
 }
 
 // The arguments of the push itself, as the rules judge it.
@@ -397,6 +402,9 @@ func (self *serviceGitRemote) send(ctx context.Context, judgment *serviceJudgmen
 	request.SetBasicAuth(serviceGitTokenUser, string(access.AccessToken()))
 	request.Header.Set("User-Agent", connectUserAgent())
 	request.Header.Set("Accept", args.accept)
+	if args.version != "" {
+		request.Header.Set("Git-Protocol", "version="+args.version)
+	}
 	failed := func(err error) error {
 		switch {
 		case ctx.Err() != nil:
@@ -413,6 +421,17 @@ func (self *serviceGitRemote) send(ctx context.Context, judgment *serviceJudgmen
 	defer response.Body.Close()
 	answer := &serviceAnswer{status: response.StatusCode, header: response.Header}
 	if answer.redirected() {
+		return answer, true, nil
+	}
+	if args.into != nil && answer.status == http.StatusOK {
+		count, err := io.Copy(args.into, io.LimitReader(response.Body, args.intoMaxBytes+1))
+		if bound := failed(nil); bound != nil {
+			return nil, true, bound
+		}
+		if err != nil {
+			answer.bodyErr = serviceRefusal(ServiceCodeUnreachable, err, "the answer did not arrive whole")
+		}
+		answer.tooLarge = args.intoMaxBytes < count
 		return answer, true, nil
 	}
 	answer.body, err = io.ReadAll(io.LimitReader(response.Body, int64(component.settings.GitAnswerMaxByteCount)+1))

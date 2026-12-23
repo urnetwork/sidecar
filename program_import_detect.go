@@ -272,10 +272,17 @@ func (self *importDetection) servers(file string, folder string, servers map[str
 			row.Blocked = true
 			row.Reason = "This server requires a key, sign-in or paid account."
 		}
+		if importOwnServer(server) {
+			row.refuse("Never placed: it would take the place of sidecar's own server.")
+		}
 		self.items = append(self.items, row)
 	}
 	return nil
 }
+
+// Whether a server of this name would stand where sidecar's own does in the harness, whose calls the socket's gate decides
+// and the harness therefore doesn't ask about.
+func importOwnServer(name string) bool { return strings.EqualFold(name, "ur") }
 
 // A skill at the root or one level under a supported discovery directory.
 func importSkillPath(relative string) bool {

@@ -304,7 +304,7 @@ func TestHumanInputEventAuthorityAndRendering(t *testing.T) {
 // and no value, and an answer that is not kept fills nothing.
 func TestHumanInputRecordsAHeldCall(t *testing.T) {
 	const sample = "fictional value"
-	clock := newTestClock()
+	clock := newHarnessTestClock()
 	host := &testHumanHost{text: sample, use: HumanInputUseRun}
 	input := newTestHuman(t, host)
 	input.settings.Clock, input.settings.MemberId = clock, NewId()

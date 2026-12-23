@@ -25,7 +25,8 @@ func NewScrubShareForTest(record *SidecarRecord, list *RedactionList, keys func(
 			self.KeyLooks += 1
 			return true, keys()
 		},
-		wake: make(chan struct{}, 1), hints: make(chan struct{}, 1), syncDue: true,
+		holders: scrubHolders,
+		wake:    make(chan struct{}, 1), hints: make(chan struct{}, 1), syncDue: true,
 	}
 	return self
 }
