@@ -18,6 +18,17 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest"
 )
 
+// A block's authority that offers an agent-only network's launch terms, the network's first day's.
+type testEnclaveAgentAuthority struct {
+	testEnclaveBrokerAuthority
+	offer *EnclaveBrokerOffer
+	err   error
+}
+
+func (self *testEnclaveAgentAuthority) AgentEnclaveOffer(ctx context.Context, networkId sidecar.Id, shapeId string) (*EnclaveBrokerOffer, error) {
+	return self.offer, self.err
+}
+
 // An installed broker with a network whose first device is the running incarnation.
 type testEnclaveAgentLaunches struct {
 	t            *testing.T
@@ -25,6 +36,7 @@ type testEnclaveAgentLaunches struct {
 	fixture      *computeFixture
 	installation *enclaveBrokerInstallation
 	running      *ComputeCaller
+	authority    *testEnclaveAgentAuthority
 	// what the deployment's check was asked for, and its answer
 	deployment      []*ComputeCaller
 	deploymentError error
@@ -39,7 +51,10 @@ func newTestEnclaveAgentLaunches(t *testing.T) *testEnclaveAgentLaunches {
 		t.Fatal(err)
 	}
 	tier.AclCompile = sidecartest.AclAdmissionCompile
-	self := &testEnclaveAgentLaunches{t: t, network: sidecartest.NewAdmissionNet(t, tier)}
+	self := &testEnclaveAgentLaunches{t: t, network: sidecartest.NewAdmissionNet(t, tier), authority: &testEnclaveAgentAuthority{offer: &EnclaveBrokerOffer{
+		Shape: &ComputeProviderShape{ShapeId: "cpu-2", Label: sidecar.ComputeLabelNone}, PricePerHourNanoUsd: 24_000_000, Tier: "team", AccountCpuMaxCount: 1,
+		Charge: &EnclaveChargeTerms{CatalogVersion: 5, PriceRead: 1_700_000_000_000, CostPerHourNanoUsd: 20_000_000},
+	}}}
 	t.Cleanup(self.network.Close)
 
 	settings := DefaultComputeEngineSettings()
@@ -52,7 +67,7 @@ func newTestEnclaveAgentLaunches(t *testing.T) *testEnclaveAgentLaunches {
 		deps.Env = &testEnclaveWindowEnv{}
 		deps.Policy = func() *sidecar.ComputePolicy { return policy }
 		deps.EnclaveInstallation = &ComputeEnclaveInstallation{
-			Cathedral: cathedral, Authority: &testEnclaveBrokerAuthority{},
+			Cathedral: cathedral, Authority: self.authority,
 			Attribution: func(context.Context, EnclaveIncarnation, time.Time) (controller.ComputeEnclaveChargeSource, error) {
 				return controller.ComputeEnclaveChargeSource{}, ErrEnclaveInvalid
 			},
@@ -105,6 +120,8 @@ func (self *testEnclaveAgentLaunches) launch(successor bool) *EnclaveLaunchReque
 	launch := &EnclaveLaunchRequest{
 		NetworkId: self.running.NetworkId, SidecarId: self.running.SidecarId, Role: protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS,
 		Shape: &ComputeProviderShape{ShapeId: "cpu-2", Label: sidecar.ComputeLabelNone}, PricePerHourNanoUsd: 24_000_000,
+		Tier: "team", AccountCpuMaxCount: 1,
+		Charge: &EnclaveChargeTerms{MemberId: self.running.MemberId, CatalogVersion: 5, PriceRead: 1_700_000_000_000, CostPerHourNanoUsd: 20_000_000},
 		Spec: &ComputeVmSpec{Incarnation: 1, ShapeId: "cpu-2", ImageVersion: testCathedralImageVersion, Bootstrap: bootstrap,
 			BootstrapSha256: bootstrapSha256[:]},
 		Authorization: &EnclaveAuthorization{}, birthKey: [32]byte{1}, recheck: func(context.Context) error { return nil },
@@ -127,6 +144,43 @@ func (self *testEnclaveAgentLaunches) require(label string, birth bool, successo
 			self.t.Errorf("%s, successor %v: admitted %v: %v", label, c.successor, admitted, err)
 		}
 	}
+}
+
+// The tier, a new account's limit, the price and what a charge names are the block's own answer now, whatever the call
+// brings: a call that named a larger tier or no limit once had it, and one with no terms made a room no one was charged
+// for.
+func TestEnclaveInstallationHoldsAgentLaunchesToItsOffer(t *testing.T) {
+	launches := newTestEnclaveAgentLaunches(t)
+	for label, change := range map[string]func(launch *EnclaveLaunchRequest){
+		"another tier":      func(launch *EnclaveLaunchRequest) { launch.Tier = "pro" },
+		"no account limit":  func(launch *EnclaveLaunchRequest) { launch.AccountCpuMaxCount = 0 },
+		"another price":     func(launch *EnclaveLaunchRequest) { launch.PricePerHourNanoUsd-- },
+		"another machine":   func(launch *EnclaveLaunchRequest) { launch.Shape.VcpuCount++ },
+		"no charge terms":   func(launch *EnclaveLaunchRequest) { launch.Charge = nil },
+		"no member":         func(launch *EnclaveLaunchRequest) { launch.Charge.MemberId = sidecar.Id{} },
+		"another cost":      func(launch *EnclaveLaunchRequest) { launch.Charge.CostPerHourNanoUsd-- },
+		"another catalog":   func(launch *EnclaveLaunchRequest) { launch.Charge.CatalogVersion++ },
+		"another read hour": func(launch *EnclaveLaunchRequest) { launch.Charge.PriceRead++ },
+	} {
+		for _, successor := range []bool{false, true} {
+			launch := launches.launch(successor)
+			change(launch)
+			if err := launches.installation.unaccepted(t.Context(), launch); !errors.Is(err, errEnclaveAgentLaunch) {
+				t.Errorf("%s, successor %v: %v", label, successor, err)
+			}
+		}
+	}
+	other := launches.launch(true)
+	other.Charge.MemberId = sidecar.NewId()
+	if err := launches.installation.unaccepted(t.Context(), other); !errors.Is(err, errEnclaveAgentLaunch) {
+		t.Errorf("a successor charged to another member: %v", err)
+	}
+	launches.authority.err = errors.New("synthetic")
+	launches.require("an offer that does not read", false, false)
+	launches.authority.err = nil
+	launches.require("the block's own offer", true, true)
+	launches.installation.agentOffers = nil
+	launches.require("a block that offers nothing", false, false)
 }
 
 // The compute gate, the network's standing, an operator's hold and the deployment's check each stop a birth and a

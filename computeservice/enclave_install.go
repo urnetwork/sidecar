@@ -51,7 +51,17 @@ type enclaveBrokerInstallation struct {
 	provider            *CathedralEnclaveProvider
 	settings            *ComputeBrokerSettings
 	authorizeDeployment EnclaveDeploymentCheck
-	formats             *sidecar.EnclaveFormatSettings
+	// Nil admits no launch of an agent-only network's own.
+	agentOffers EnclaveAgentOffers
+	formats     *sidecar.EnclaveFormatSettings
+}
+
+// The terms a block gives an agent-only network's own launch (DESIGN-MCP
+// §51.6), which no approval names: the machine and price, the network's
+// tier, a new account's limit and what its charges name but the member. An
+// EnclaveBrokerAuthority without it admits no such launch.
+type EnclaveAgentOffers interface {
+	AgentEnclaveOffer(ctx context.Context, networkId sidecar.Id, shapeId string) (*EnclaveBrokerOffer, error)
 }
 
 // The C3 group never gates unrelated services. Independent link checks
@@ -124,6 +134,9 @@ func (engine *ComputeEngine) installedEnclaveBroker(installation *ComputeEnclave
 		bound := *authority
 		bound.installation = rooms.installation
 		authorizer = &bound
+	}
+	if offers, ok := authorizer.(EnclaveAgentOffers); ok {
+		rooms.installation.agentOffers = offers
 	}
 	broker, err := NewEnclaveBroker(rooms, authorizer)
 	if err != nil {
@@ -208,9 +221,9 @@ var errEnclaveAgentLaunch = errors.New("enclave launch: an agent-only network's 
 
 // What the guard and permits ask of a device's launch, asked of an
 // agent-only network's own, which no route of theirs brought here: the
-// compute gate, the network's standing and holds, the deployment's check,
-// and for a successor the running incarnation's authority as it is now and
-// its network's own policy. A birth's caller names the launch's network and
+// compute gate, the network's standing and holds, the block's own offer,
+// the deployment's check, and for a successor the running incarnation's
+// authority as it is now and its network's own policy. A birth's caller names the launch's network and
 // sponsor alone, since no member's session stands behind it and its network
 // has no policy before its enclave makes one. The agent's region is the MCP
 // front's to check, which alone sees its address.
@@ -224,6 +237,9 @@ func (self *enclaveBrokerInstallation) admitsAgentLaunch(ctx context.Context, re
 	}
 	if self.authorizeDeployment == nil {
 		return errors.New("no deployment check")
+	}
+	if err := self.agentTerms(ctx, request); err != nil {
+		return err
 	}
 	check := EnclaveBrokerCheck{Route: ComputeRouteEnclaveCreate, EffectKey: request.Authorization.EffectKey, Launch: &protocol.EnclaveCreateRequest{
 		Bootstrap: bytes.Clone(request.Spec.Bootstrap), BootstrapSha256: bytes.Clone(request.Spec.BootstrapSha256),
@@ -242,6 +258,27 @@ func (self *enclaveBrokerInstallation) admitsAgentLaunch(ctx context.Context, re
 	}
 	if err := self.authorizeDeployment(ctx, caller, check, enclaveDeploymentCopy(self.provider.settings)); err != nil {
 		return errors.Join(errors.New("the deployment refuses it"), err)
+	}
+	return nil
+}
+
+// An agent-only network's launch brings its own terms, from a call and not
+// from this block's offer as a device's do, so a tier, a limit or a cost
+// it names is one the block gives it now or the launch is refused.
+func (self *enclaveBrokerInstallation) agentTerms(ctx context.Context, request *EnclaveLaunchRequest) error {
+	if self.agentOffers == nil || !request.Charge.valid() ||
+		request.successorOf != nil && request.Charge.MemberId != request.successorOf.MemberId {
+		return errors.New("no terms of this block")
+	}
+	offer, err := self.agentOffers.AgentEnclaveOffer(ctx, request.NetworkId, request.Shape.ShapeId)
+	if err != nil || offer == nil || offer.Shape == nil || offer.Charge == nil {
+		return errors.Join(errors.New("this block offers it nothing"), err)
+	}
+	charge := *offer.Charge
+	charge.MemberId = request.Charge.MemberId
+	if *offer.Shape != *request.Shape || offer.PricePerHourNanoUsd != request.PricePerHourNanoUsd || offer.Tier != request.Tier ||
+		offer.AccountCpuMaxCount != request.AccountCpuMaxCount || charge != *request.Charge {
+		return errors.New("other terms than this block's offer")
 	}
 	return nil
 }
