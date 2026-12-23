@@ -121,6 +121,19 @@ type urNetworkStatus struct {
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
+	// The network's first record and what an app's set-up page asks beside it (setNetworkStart): "" while its log was not
+	// read yet, absent, asked, return or started.
+	NetworkStart string `json:"network_start,omitempty"`
+	// The sidecar_id of the device that started it, where this one anchored on its first use.
+	NetworkStarter string `json:"network_starter,omitempty"`
+	// The hash of the person's recovery code that counts now, in hex; none; or "" while that isn't known here.
+	RecoveryKeyHash string `json:"recovery_key_hash,omitempty"`
+	// Where the first record would go: hosted, own, or "" while the plan isn't known or the store takes no log now.
+	NetworkStartStore string `json:"network_start_store,omitempty"`
+	// What is lost with this device alone: access, store, or "" for nothing known.
+	OnlyDevice string `json:"only_device,omitempty"`
+	// The server refused the first record this device last asked for.
+	NetworkStartRefused bool `json:"network_start_refused,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -276,6 +289,7 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			Generation: status.Generation,
 			IndexShare: status.IndexShare,
 		}
+		networkStatus.setNetworkStart(network.Sidecar)
 		if identity := network.Sidecar.Identity(); identity != nil {
 			networkStatus.SidecarId = &identity.SidecarId
 		}
