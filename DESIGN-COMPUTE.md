@@ -22028,7 +22028,8 @@ settle     at the end of a command that writes, the objects that are pushed move
            stay in the worktree
 deferred   the blobs a lazy or sparse clone has not fetched are one sorted file a fetch, joined past 16 files,
            in place of one small file a blob
-graph      the store keeps git's commit-graph file, which orders a walk of the history and proves nothing
+graph      the store keeps git's commit-graph file, which orders a walk of the history and proves nothing. `push`,
+           `status` and the merge base take a commit's parents and time from it, and read a commit it lacks
 files      a checkout copies a file that another worktree of the repo already has, by clonefile (APFS) or
            FICLONE (btrfs, and XFS with reflink), from up to 4 worktrees and for files of 4 KiB or more, and
            reads the copy back against its oid. Elsewhere it writes every file
@@ -22085,7 +22086,7 @@ redact     a redaction (§37) leaves it alone too: it never rewrites git history
            say so (§37.10)
 ```
 
-**Being changed (2026-12-23).** The first build erased a dropped content from the store by its bytes. That code is being removed. Nor does an executed drop delete anything yet from a device's mirror or read cache, which is older than the store (52.10).
+**Not wired yet (2026-12-23).** An executed drop deletes nothing yet from a device's mirror or read cache either, which is older than the store (52.10).
 
 **What the store does not hold back.** A program with a shell on the device, as the same OS user, can open the store with stock git and read any object by its oid with no taint. Before the store it could read another worktree's `.git` the same way. The Harness's own agents have no shell and a container has its own store, so this is an attached agent's reach. A mount's git server answers any object of its bare repository by oid, which now takes in what `ur git` worktrees fetched. Appendix I lists both.
 
