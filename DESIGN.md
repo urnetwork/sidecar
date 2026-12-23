@@ -25003,7 +25003,10 @@ messages    postMessage, accepted only when event.origin is exactly https://ur.i
             lists; never localhost or http:); requests name an operation (sign-in, list, read view, record
             view, directory view, drop states, search, search more, search cancel, search status, search
             policy, from M13a storage status, storage caps, export, import, migrations and a migration's
-            start, answer, pause and resume (owner decision 816), sign-out); replies carry plaintext views
+            start, answer, pause and resume (owner decision 816), the files' find, card, mentions, open,
+            status, draft, save, discard, leave, export and disclose (DESIGN-COMPUTE.md §39.20), sign-out); a
+            file's text travels beside the request's JSON and an exported file's bytes come back as a Blob,
+            only after the person's Share or Export; replies carry plaintext views
             only, search hits as display fields and states, and an export's sealed files, which the page writes
             (Islands, below); GetSecret's strings never leave the Worker
 storage     one IndexedDB database per network, urnetwork-sidecar-v1-<network_id>, each its own sidecar

@@ -16784,7 +16784,9 @@ phones    its text field turns off smart quotes, smart dashes, autocorrection, a
           insertion, which iOS turns on by default; on Android it asks for no autocorrection and keeps the
           keyboard's suggestions; it follows the keyboard, and takes a composing input method's text only once
           composed; ur.io and any web view use CodeMirror 6 with the file's line separator set, since Monaco
-          doesn't support phones
+          doesn't support phones; until that dependency is added, ur.io's editor is the browser's own text
+          field, whose lines the core gives back their endings, a line number beside each up to 5,000 lines
+          and 256 KiB and the cursor's line past that
 keys      the console's editor (DESIGN-UI.md CN16) keeps every key's one meaning (UI-36): Esc goes to the
           prompt, the changes kept as a draft; Ctrl-C clears the prompt's text, never copying or discarding;
           Ctrl-D leaves the console, the draft kept; the arrows, PgUp and PgDn move and scroll; in the file's
@@ -16875,7 +16877,8 @@ The owner: "The built in editor should have share and export to export the file 
 ```text
 share     in the built-in editor's menu: the file to the platform's share sheet, iOS's or Android's, macOS's
           share menu or Windows' share; on ur.io the Web Share API where the browser has it, otherwise a
-          download
+          download; a browser opens its sheet only right after a tap, so where reading the file outlasted the
+          tap, "Your file is ready to share." waits for one more
 export    a copy saved to another place or app: Save to Files and Open in… on iOS, the system's document
           picker on Android, a save panel on desktops, Downloads on ur.io
 console   Export writes a copy to a path the person types, the current folder and the file's name offered,
@@ -16886,7 +16889,9 @@ line      under both, "Exported files are no longer protected by sidecar.": the 
 who       the person's own acts, in the app's UI or the console, never an agent's; each is recorded, an
           `exported` link by the person, and a `disclosure` entry, act 4 `file`, with the destination's kind,
           a share sheet with the target the platform reports such as Mail or AirDrop, a folder on this device,
-          or a download, and the file's version and hash, never its content (RECORD.md section 6.4)
+          or a download, and the file's version and hash, never its content (RECORD.md section 6.4); a sheet
+          the person closed records nothing as exported, and a browser names no target, so ur.io's entry
+          holds its kind alone
 staging   where a platform shares only a file, the app writes it to its own cache folder, 0600, and deletes it
           once the share sheet closes, or at the app's next start
 ```
@@ -16898,7 +16903,14 @@ staging   where a platform shares only a file, the app writes it to its own cach
 ```text
 apps      the bot tab on iOS, Android, macOS, Windows and Linux: cards in runs, `/open`, ur's editor, its
           Share and Export (DESIGN-UI.md T43 to T46)
-ur.io     the same, its page Worker a full member device (CO-48), its names index capped as a phone's
+ur.io     the same, its page Worker a full member device (CO-48), its names index capped as a phone's, "Search
+          more" fetching the rest; `/open` is read in the page and never sent to a model, and the files a run
+          names stand as buttons beneath it; the page asks its Worker by eleven fixed operations (DESIGN §18.8),
+          which refuse a search with untrusted names, an external editor and a folder to export to; a page
+          holds four editors at most, one file's contents in hand at a time; a page that is not the member's
+          admitted device, or a tab that does not hold the network, is refused; that device reads its network's
+          label from api as `ur daemon` and the apps do (DESIGN §12.5), so a `ur://` name reads the same on
+          each device, and a page that is no member's device reads none
 console   `/open`, cards as text, Enter as 39.15 has it, ur's editor as a takeover, and its conflicts (CN15 to
           CN17)
 shell     `ur open` and `ur find`
