@@ -211,9 +211,10 @@ func searchRepoHoldsMail(state *ConfigState, repo Id) bool {
 
 // Reads the member's mail table again beside a new search whose scope may hold mail, as MailClient.Search does before
 // each of its own: past MailSearchSettings.RefreshInterval the table joins no hit, and the mailbox would stay out of
-// every search until the next resync. The read is of the whole table and names nothing of the query (I-19). A search
-// that names a mail repo waits for it, within the search's one wait; any other starts it and goes on. The read itself
-// outlasts the search, for the next one.
+// every search until the next resync. The read is of the whole table and names nothing of the query (I-19). The search
+// waits for it, within its one wait, since a person who searches everything looks for mail too. One that names no mail
+// repo waits for no read older than that: with the store out of reach the read waits for it, and each search typed
+// meanwhile would stand as long again. The read itself outlasts the search, for the next one.
 func (self *SearchEngine) refreshMail(ctx context.Context, repoIds []Id) {
 	source, ok := self.args.Scope.(*memberSearchSource)
 	if !ok {
@@ -227,29 +228,38 @@ func (self *SearchEngine) refreshMail(ctx context.Context, repoIds []Id) {
 	if 0 < len(repoIds) && !named {
 		return
 	}
-	synced := source.host.syncMail(join)
+	synced, startedAt := source.host.syncMail(join)
 	wait := searchSyncWaitOf(ctx)
-	if !named || wait == nil {
+	if wait == nil {
 		return
+	}
+	var late <-chan time.Time
+	if !named {
+		left := wait.remaining() - self.clock.Now().Sub(startedAt)
+		if left <= 0 {
+			return
+		}
+		late = self.clock.After(left)
 	}
 	waitCtx, release := wait.bound(ctx)
 	defer release()
 	select {
 	case <-synced:
+	case <-late:
 	case <-waitCtx.Done():
 	}
 }
 
-// The host's one read of the mail table for searches, started where none runs; it closes when that read ends. A read
-// that failed leaves the table stale, so the next search starts another.
-func (self *memberSearchHost) syncMail(join *MailSearchJoin) <-chan struct{} {
+// The host's one read of the mail table for searches, started where none runs, and when it started; it closes when that
+// read ends. A read that failed leaves the table stale, so the next search starts another.
+func (self *memberSearchHost) syncMail(join *MailSearchJoin) (<-chan struct{}, time.Time) {
 	self.mailSyncLock.Lock()
 	defer self.mailSyncLock.Unlock()
 	if self.mailSynced != nil {
-		return self.mailSynced
+		return self.mailSynced, self.mailSyncStartedAt
 	}
 	synced := make(chan struct{})
-	self.mailSynced = synced
+	self.mailSynced, self.mailSyncStartedAt = synced, self.running.clock.Now()
 	go func() {
 		defer func() {
 			self.mailSyncLock.Lock()
@@ -259,7 +269,7 @@ func (self *memberSearchHost) syncMail(join *MailSearchJoin) <-chan struct{} {
 		}()
 		join.Sync(self.ctx)
 	}()
-	return synced
+	return synced, self.mailSyncStartedAt
 }
 
 // Only the authenticated remote corpus can supply this witness. An

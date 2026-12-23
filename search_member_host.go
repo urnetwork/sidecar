@@ -29,6 +29,8 @@ type memberSearchHost struct {
 	mailSyncLock sync.Mutex
 	// Ends with the read of the mail table that searches started (syncMail); nil where none runs.
 	mailSynced chan struct{}
+	// when the read that mailSynced ends began
+	mailSyncStartedAt time.Time
 }
 
 // Binds the hosted network's existing clients. The cache and queries open on first use, after enrollment.
