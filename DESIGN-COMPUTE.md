@@ -19939,8 +19939,8 @@ draft      through a host whose API has GitHub's form, the one with a draft flag
            gives the fetch. One already open from this branch at this head is the delivery; one somebody closed,
            or opened, from it waits for the person
 fetch      `git fetch ur://<network>/id:<repo id> refs/heads/<branch>`, with every branch, delivered or not: the
-           import's push answers it, and the branch's row in Left open has it for the person as "Get the branch",
-           at the terminal and in the row the apps read
+           branch's row in Left open has it for the person as "Get the branch", at the terminal and in the row the
+           apps read, as has the import's own page (43.17); the import's push answers it where it filed no card
 ```
 
 **Writes outside its branches** (Q-IMP-3, CO-101, item 4; D-IMP-10). In the first version, any other write an import makes, an EVS write outside `ur/<import>/`, a mail send, a calendar or service write, parks for the person whatever tier it would otherwise have, so its work lands only as its own branches and pull requests (K-126; IC-39).
@@ -20173,7 +20173,9 @@ ur import <featured-name | owner/repo[@ref] | url> [--harness <h>] [--model <id>
           acknowledged; then one question, "Import gstack into its own enclave? [y/N]", which files kind 19
           from an approval-capable device; `--dry-run` prints the review alone
 ur import list [--json]          the person's imports: state, harness, model, commit, spend this month
-ur import show <import>          one import: its values, source, commit, licences, branches and pull requests
+ur import show <import>          one import: its values, source, commit, licences, branches and pull requests,
+                                 each with its state and, while it is open, its fetch, from the person's
+                                 threads (§36.16); a removed import's too; none the person dropped
 ur import update <import> [--dry-run]   the diff (43.16), then one question
 ur import remove <import>        what is deleted and kept, then one question, kind 22
 ur import featured [--category <c>] [--json]   the panel's rows, by category, each with its one line and price
