@@ -157,22 +157,6 @@ func (self *SidecarExecutedDrop) DroppedCopy(ctx context.Context, kept *SidecarD
 	return err == nil && !live, err
 }
 
-// Whether a decrypted copy holding bytes of SHA-256 sum is a copy of a listed version whose content no live version
-// shares: what a holder deletes. An error is Live's, and the holder keeps the copy.
-func (self *SidecarExecutedDrop) DroppedContent(ctx context.Context, sum [sha256.Size]byte) (bool, error) {
-	listed := slices.ContainsFunc(self.Versions, func(version *SidecarDroppedVersion) bool {
-		return version.ContentSha256 == sum
-	})
-	if !listed {
-		return false, nil
-	}
-	live, err := self.Live(ctx, SidecarDropObject{Kind: SidecarDropContent, Id: sum[:]})
-	if err != nil {
-		return false, err
-	}
-	return !live, nil
-}
-
 // The well-formed part of the drop.
 func (self *SidecarExecutedDrop) check() error {
 	switch {
