@@ -34,7 +34,7 @@ func TestAnExportComesInBesideTheNetworksStore(t *testing.T) {
 	// another move first: one held store at a time is a move's source
 	engine := phone.sidecar.StorageMigrations()
 	other, err := engine.Propose(t.Context(), &StorageMigrationProposal{
-		Reason: SidecarMigrationDesignated, Destinations: []StorageStoreRef{inUse}, Repos: []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
+		MigrationId: NewId(), Reason: SidecarMigrationDesignated, Destinations: []StorageStoreRef{inUse}, Repos: []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}},
 		Source: StorageStoreRef{Mode: StorageModeIsland, HolderId: &phone.device.sidecarId, GenesisSha256: bytes.Repeat([]byte{7}, 32)},
 	})
 	if err != nil {
@@ -136,7 +136,7 @@ func testImportedStoreIsItsMovesSource(t *testing.T, holds bool) {
 	}
 	source := storageImportedRef(phone.device.sidecarId, record.StoreRestored)
 	if _, err := phone.sidecar.StorageMigrations().Propose(t.Context(), &StorageMigrationProposal{
-		Reason: SidecarMigrationImport, Source: *source, Destinations: []StorageStoreRef{phone.inUse()},
+		MigrationId: NewId(), Reason: SidecarMigrationImport, Source: *source, Destinations: []StorageStoreRef{phone.inUse()},
 		Repos: []*SidecarMigrationRepo{{RepoId: NewId(), Admin: true}}, SourceExportMillis: record.StoreRestored.ExportTimeMs,
 	}); err != nil {
 		t.Fatal(err)
@@ -146,12 +146,12 @@ func testImportedStoreIsItsMovesSource(t *testing.T, holds bool) {
 		t.Helper()
 		phone.expectRestored(step, "")
 		if current := phone.component.Service(); (current != nil) != holds || holds && current.Directory() == StorageStoreDirectoryName(phone.networkId, storageJoinTestGenesis(loss.net)) {
-			t.Fatalf("%s: the store in use is %v", step, current)
+			t.Fatalf("%s: a store in use is open: %t", step, current != nil)
 		}
 		service := phone.component.sourceService(*source)
 		if beside, _ := phone.component.restoredService(); beside != nil || service == nil ||
 			service.Directory() != StorageStoreDirectoryName(phone.networkId, storageJoinTestGenesis(loss.net)) {
-			t.Fatalf("%s: the move's source is %v, a restored store %v", step, service, beside)
+			t.Fatalf("%s: the move's source is open: %t, a restored store: %t", step, service != nil, beside != nil)
 		}
 		for key, content := range loss.objects {
 			if read, ok := storageRestoreTestObject(t, service, key); !ok || !bytes.Equal(read, content) {

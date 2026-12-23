@@ -15374,7 +15374,9 @@ jobs      an app and the daemon run moves through one job layer: one move at a t
 ```text
 who       the device that holds the store and founded its log, since api adopts a log from the device its Genesis
           names alone (§7.9). It proposes the move at the limits answer that names the hosted store, while api holds
-          no log of the network. A tier that falls again before anyone starts it takes the proposal back
+          no log of the network. A device that starts hears of its plan before its log stands: it proposes the move,
+          up or down, once it has read the log, and asks api for a log once a list interval at most. A tier that
+          falls again before anyone starts it takes the proposal back
 repos     every repo the held log names is listed again at the start and once more where the log stopped, so none
           made meanwhile is left behind. One the mover may not read and administer is a clash before the log leaves:
           its admin grants the right, or the person leaves it behind by name
