@@ -23,6 +23,9 @@ type rgIndexCandidates struct {
 	winners    *indexMergeWinners
 	// What the walk asks of the files it has reached and of those read ahead with them, by path, for this one call.
 	verdicts map[string]rgIndexVerdict
+	// The git blob each file is asked about, by path, where the caller searches another version of the ref than the held
+	// one: a current version of any other blob rules nothing out. Nil asks about the held version itself.
+	oids map[string]EvsGitOid
 	// The next files of a file's directory, read with it; nil reads each file's version alone.
 	ahead func(name string, count int) []string
 }
@@ -169,6 +172,11 @@ func (self *rgIndexCandidates) verdict(ctx context.Context, result *evsReadResul
 	version, err := self.content.fileVersion(ctx, result, name, verified)
 	if err != nil || version.byteCount < 0 || !self.excludesVersion(name, version.version, uint64(version.byteCount)) {
 		return rgIndexVerdict{}
+	}
+	if self.oids != nil {
+		if oid, asked := self.oids[name]; !asked || oid == (EvsGitOid{}) || version.gitOid != oid {
+			return rgIndexVerdict{}
+		}
 	}
 	if !needsTrust {
 		return rgIndexVerdict{excluded: true}
