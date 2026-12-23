@@ -48,11 +48,16 @@ func sidecarBoundMemberId(secrets SidecarSecrets, networkId Id) (memberId Id, ok
 	if err != nil {
 		return Id{}, false, err
 	}
-	if boundNetworkId, _, ok := sidecarJwtClient(byJwt); !ok || boundNetworkId != networkId {
-		return Id{}, false, nil
-	}
-	memberId, ok = SidecarTokenMemberId(byJwt)
+	memberId, ok = sidecarClientMemberId(byJwt, networkId)
 	return memberId, ok, nil
+}
+
+// The member byJwt, a client token of networkId, acts as. False for another network's and for one that names nobody.
+func sidecarClientMemberId(byJwt string, networkId Id) (Id, bool) {
+	if boundNetworkId, _, ok := sidecarJwtClient(byJwt); !ok || boundNetworkId != networkId {
+		return Id{}, false
+	}
+	return SidecarTokenMemberId(byJwt)
 }
 
 // Whether the client of byJwt may go on with the identity enrolled in networkId: nil, or ErrSidecarOtherMember. nil

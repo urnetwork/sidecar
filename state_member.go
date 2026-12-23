@@ -61,11 +61,7 @@ func (self *keychain) boundMemberId() (Id, bool) {
 		return Id{}, false
 	}
 	defer clear(encoded)
-	byJwt := string(encoded)
-	if networkId, _, ok := sidecarJwtClient(byJwt); !ok || networkId != self.networkId {
-		return Id{}, false
-	}
-	return sidecarJwtRecoveryMemberId(byJwt)
+	return sidecarClientMemberId(string(encoded), self.networkId)
 }
 
 var errSidecarReadOnly = errors.New("this instance is only read")
