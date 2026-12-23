@@ -9,6 +9,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -222,6 +224,7 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 		err = ErrMailBlockChoice
 	}
 	if err != nil {
+		self.log.Infof("[mail]an unsubscribe has not left yet: %s", mailBlockReason(err))
 		var pending *ApprovalPendingError
 		switch {
 		case errors.As(err, &pending):
@@ -245,6 +248,42 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 	current.Claim = Id{}
 	current.ClaimUntil = 0
 	return book.save(ctx, []*mailBlockDecision{current}, true)
+}
+
+// The errors whose texts are fixed, which the log may hold.
+var mailBlockReasons = []error{
+	ErrMailUnsubscribeConfirmation, ErrMailUnsubscribeScope, ErrMailUnsubscribeHeader, ErrMailUnsubscribeTarget, ErrMailUnsubscribeSignature,
+	ErrMailUnsubscribeEgress, ErrMailUnsubscribeUncertain, ErrMailBlockChoice, ErrMailStoreConflict, ErrMailUnbound, ErrApprovalDenied, ErrApprovalExpired,
+	ErrApprovalCancelled, ErrApprovalRefused, ErrApprovalNoState, ErrApprovalSpent, ErrApprovalUnknown, ErrSidecarActionPolicy, ErrSidecarActionInvalid,
+	ErrSidecarEffectNotDone, ErrSidecarGateDenied, context.DeadlineExceeded, context.Canceled,
+}
+
+// Why a job was put off or ended, for the log: the texts of mailBlockReasons in err and the types of the rest, so that no
+// list, address or server of the person's is in it.
+func mailBlockReason(err error) string {
+	reasons := []string{}
+	var walk func(err error)
+	walk = func(err error) {
+		switch wrapped := err.(type) {
+		case interface{ Unwrap() []error }:
+			for _, inner := range wrapped.Unwrap() {
+				walk(inner)
+			}
+			return
+		case interface{ Unwrap() error }:
+			if inner := wrapped.Unwrap(); inner != nil {
+				walk(inner)
+				return
+			}
+		}
+		if slices.ContainsFunc(mailBlockReasons, func(reason error) bool { return errors.Is(reason, err) }) {
+			reasons = append(reasons, err.Error())
+		} else {
+			reasons = append(reasons, fmt.Sprintf("%T", err))
+		}
+	}
+	walk(err)
+	return strings.Join(reasons, ", ")
 }
 
 // What a gate that files requests answers of one, the Sidecar's among them: its log asked first while the request waits.

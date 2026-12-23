@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/textproto"
 	"strings"
 	"testing"
@@ -194,6 +196,16 @@ func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
 		if len(list.taken()) != 2 || book.decisions[job.Card.Key].State != "unsubscribed" {
 			t.Fatalf("retry %+v", book.decisions[job.Card.Key])
 		}
+	}
+}
+
+// The log says why an unsubscribe waits and names nobody: an error's own text may hold a list's server.
+func TestMailBlockReasonNamesNobody(t *testing.T) {
+	dial := &net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "letters.example"}}
+	err := errors.Join(ErrMailUnsubscribeEgress, fmt.Errorf("ask letters.example: %w", dial),
+		fmt.Errorf("letters.example said no"), &ApprovalPendingError{})
+	if reason := mailBlockReason(err); reason != "mail_unsubscribe_egress_unavailable, *net.DNSError, *errors.errorString, *sidecar.ApprovalPendingError" {
+		t.Errorf("the log reads %q", reason)
 	}
 }
 
