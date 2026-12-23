@@ -628,6 +628,10 @@ func (self *AgentsTools) Find(ctx context.Context, caller *AgentsToolCaller, arg
 	if err != nil {
 		return nil, err
 	}
+	if found.Confirm && len(found.Matches) != 0 {
+		// several could be meant, or one that a writer nobody trusts describes: a message to it waits for the person
+		noteHeldWaitOf(ctx, &HarnessWait{Row: "K-64", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your pick of an agent"})
+	}
 	return &AgentsToolAnswer{Text: found.ModelText(fence), Data: found, Untrusted: found.Untrusted}, nil
 }
 
@@ -658,6 +662,9 @@ type AgentSendToolResult struct {
 	To string `json:"to"`
 	// The recipient's state from its status (§20.7), offline among them; empty for a message to every agent.
 	RecipientState string `json:"recipient_state,omitempty"`
+	// What the message waits for, in words, where the recipient's harness reads it only at a turn of its own: for the
+	// result's text alone.
+	Waits string `json:"-"`
 	// A retry found the message already written.
 	Duplicate bool `json:"duplicate,omitempty"`
 }
@@ -667,7 +674,7 @@ func agentSendToolResultOf(sent *AgentSendResult) *AgentSendToolResult {
 	message := sent.Message
 	result := &AgentSendToolResult{
 		Id: message.Id.String(), Thread: message.Thread.String(), Repo: agentCardIdText(sent.RepoId), Seq: message.Seq,
-		Kind: string(message.Kind), To: agentMessageToAll, RecipientState: string(sent.RecipientState), Duplicate: sent.Duplicate,
+		Kind: string(message.Kind), To: agentMessageToAll, RecipientState: string(sent.RecipientState), Waits: sent.Waits, Duplicate: sent.Duplicate,
 	}
 	if message.To != nil {
 		result.To = string(message.To.Name)
@@ -680,6 +687,9 @@ func (self *AgentSendToolResult) text() string {
 	text := fmt.Sprintf("Sent, %s %d of thread %s, to %s.", self.Kind, self.Seq, self.Thread, self.To)
 	if self.RecipientState != "" {
 		text += fmt.Sprintf(" %s is %s.", self.To, self.RecipientState)
+	}
+	if self.Waits != "" {
+		text += fmt.Sprintf(" The message waits for %s.", self.Waits)
 	}
 	return text
 }

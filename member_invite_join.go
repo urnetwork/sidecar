@@ -26,6 +26,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -68,6 +69,18 @@ type MemberInviteIssue struct {
 	Role bridge.MemberRole
 	// When the invite ends.
 	ExpireTime time.Time
+}
+
+// The role POST /network/member-invite names as word, member for none.
+func MemberInviteRole(word string) (bridge.MemberRole, error) {
+	if word == "" {
+		return bridge.MemberRole_MEMBER_ROLE_MEMBER, nil
+	}
+	role, ok := bridge.MemberRole_value["MEMBER_ROLE_"+strings.ToUpper(word)]
+	if !ok || role == int32(bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED) || word != strings.ToLower(word) {
+		return bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED, fmt.Errorf("%w: its role %q", ErrMemberInviteMalformed, word)
+	}
+	return bridge.MemberRole(role), nil
 }
 
 // An issued invite as this device keeps it.
