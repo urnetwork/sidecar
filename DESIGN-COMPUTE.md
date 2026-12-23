@@ -15654,7 +15654,8 @@ enclave   `ur bash` from a session on the laptop runs in the person's enclave, n
 dialog    the dialog opens where the person is (37.15), never in the harness's terminal, and the output comes
           back redacted (37.17)
 skills    the core `sidecar` skill (§20.9), which every harness with sidecar loads, gains the paragraph below;
-          the strong harness's prompt gains it too, beside §36.10's
+          the strong harness's prompt gains it too, beside §36.10's; the Harness on the person's device says in
+          `ssh_exec`'s own description that its command takes a stand-in, and an enclave's says nothing of it
 ```
 
 ```text
