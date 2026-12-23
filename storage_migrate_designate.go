@@ -13,7 +13,10 @@
 //	            storage_join.go's storageJoinComplete): source this device's island under its own Genesis, destination
 //	            the store joined under the store's. A proposal that cannot be recorded holds the join, as one does
 //	            whose island's log this device has not read again since it started, so no island's content is left with
-//	            no bar
+//	            no bar. An island joining the hosted log records its merge the same way, as an upgrade's
+//	            (storage_join_hosted.go)
+//	follow      a merge no run has part done goes where its destination went: the store in use of the same Genesis,
+//	            once that store moved whole (followMergeDestinations)
 //	move        the person's act on the device holding the network store (ProposeStoreMove; the driver's route,
 //	            storage_migrate_remote.go): the whole store to another indexer (store_moved), to one device's island
 //	            (store_removed), or off a holder whose provider's grace runs (holder_stopped), each under the store's
@@ -47,6 +50,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -91,6 +95,11 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 		return nil, nil
 	}
 	inUse, initialized := self.storageJoinInUse()
+	if initialized {
+		if err := engine.followMergeDestinations(inUse); err != nil {
+			return nil, err
+		}
+	}
 	if taken, err := self.proposeStoreTake(ctx, engine, identity, inUse, initialized, state); taken != nil || err != nil {
 		return taken, err
 	}
@@ -108,6 +117,59 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 	}
 	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
 	return storageMoveProposeOnce(ctx, engine, proposal, true)
+}
+
+// Names inUse as the destination of each merge into its log that names the place the store had before (the file header's
+// follow row): the log and every repo went there whole, so what was merged and what the person answered stands. A merge
+// with a repo part done stays as it is.
+func (self *StorageMigrationEngine) followMergeDestinations(inUse StorageStoreRef) error {
+	migrations, err := self.List()
+	if err != nil {
+		return err
+	}
+	for _, listed := range migrations {
+		if !storageMergeFollows(listed, inUse) {
+			continue
+		}
+		release, err := self.claimRun(listed.MigrationId)
+		if err != nil {
+			// it runs now: looked at again at the next limits answer
+			continue
+		}
+		err = func() error {
+			defer release()
+			migration, err := self.Get(listed.MigrationId)
+			if err != nil || !storageMergeFollows(migration, inUse) {
+				return err
+			}
+			migration.Destinations = []StorageStoreRef{inUse.clone()}
+			if migration.Destination != nil {
+				destination := inUse.clone()
+				migration.Destination = &destination
+			}
+			return self.save(migration)
+		}()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Whether migration, a merge not under way, names inUse's log at another place than inUse, with no repo part done.
+func storageMergeFollows(migration *SidecarMigration, inUse StorageStoreRef) bool {
+	if migration.Whole || migration.State == SidecarMigrationDone || migration.State == SidecarMigrationRunning ||
+		len(inUse.GenesisSha256) != sha256.Size || len(migration.Destinations) != 1 {
+		return false
+	}
+	destination := migration.Destinations[0]
+	if !bytes.Equal(destination.GenesisSha256, inUse.GenesisSha256) || bytes.Equal(migration.Source.GenesisSha256, inUse.GenesisSha256) ||
+		storageMoveSameRef(destination, inUse) || storageMigrateCheckHolders(migration.Source, inUse) != nil {
+		return false
+	}
+	return !slices.ContainsFunc(migration.Repos, func(repo *SidecarMigrationRepo) bool {
+		return repo.Step != SidecarMigrationStepNone && repo.Step != SidecarMigrationStepFreed && repo.Step != SidecarMigrationStepSkipped
+	})
 }
 
 // The designated row's proposal: this device's island in use, its verified log the island's, designating another
@@ -135,19 +197,24 @@ func storageMoveDesignatedProposal(thisId Id, inUse StorageStoreRef, initialized
 }
 
 // The join row's proposal for the store this device's join completes into: its own island in use, under islandGenesis,
-// merging into a store of another Genesis: the network's at another holder, or the one an export brought back to this
-// device (storage_restore.go). Nil where it does not hold: the island's own store (the designating device's, which moves
-// whole), another device's store in use, or a Genesis unknown.
+// merging into a store of another Genesis: the network's at another holder, the hosted one another store moved up to
+// before (an upgrade's), or the one an export brought back to this device (storage_restore.go). Nil where it does not
+// hold: the island's own store (the designating device's, which moves whole), another device's store in use, or a Genesis
+// unknown.
 func storageMoveIslandMergeProposal(thisId Id, inUse StorageStoreRef, initialized bool, islandGenesis []byte, destination StorageStoreRef) *StorageMigrationProposal {
-	holderId := storageMigrateHolder(destination)
+	holderId, hosted := storageMigrateHolder(destination), storageRefHosted(destination)
 	if !initialized || inUse.Mode != StorageModeIsland || inUse.HolderId == nil || *inUse.HolderId != thisId ||
 		len(islandGenesis) != sha256.Size || len(destination.GenesisSha256) != sha256.Size || bytes.Equal(islandGenesis, destination.GenesisSha256) ||
-		holderId == (Id{}) || (holderId == thisId) != (destination.Mode == StorageModeIsland) {
+		!hosted && (holderId == (Id{}) || (holderId == thisId) != (destination.Mode == StorageModeIsland)) {
 		return nil
+	}
+	reason := SidecarMigrationDesignated
+	if hosted {
+		reason = SidecarMigrationUpgrade
 	}
 	source := inUse.clone()
 	source.GenesisSha256 = bytes.Clone(islandGenesis)
-	return &StorageMigrationProposal{Reason: SidecarMigrationDesignated, Source: source, Destinations: []StorageStoreRef{destination.clone()}}
+	return &StorageMigrationProposal{Reason: reason, Source: source, Destinations: []StorageStoreRef{destination.clone()}}
 }
 
 // Records this device's island's merge into the store destination names, which its join, or an export's return, is
