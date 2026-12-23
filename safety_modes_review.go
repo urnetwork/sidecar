@@ -21,6 +21,7 @@ var (
 // Binds a proposed approval mode to the native owner and the reviewed vault version.
 type SafetyApprovalSettingsReview struct {
 	owner        *Sidecar
+	source       safetyApprovalSource
 	scope        safetyApprovalScope
 	store        *MemberHarnessConfig
 	place        *memberHarnessConfigPlace
@@ -66,7 +67,8 @@ func (self *Sidecar) ReviewSafetyApprovalSettings(ctx context.Context, expectedN
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	scope, err := self.safetyApprovalScope()
+	source := self.safetyApprovalSourceHere()
+	scope, err := source.take()
 	if err != nil {
 		return nil, err
 	}
@@ -93,10 +95,10 @@ func (self *Sidecar) ReviewSafetyApprovalSettings(ctx context.Context, expectedN
 
 	readCtx, cancel := self.safetyApprovalOperationContext(ctx, scope)
 	defer cancel()
-	if err := self.withSafetyApprovalWriteBinding(readCtx, scope, self.checkSafetyApprovalScope, nil, nil); err != nil {
+	review := &SafetyApprovalSettingsReview{owner: self, source: source, scope: scope, store: store, place: place, target: mode}
+	if err := self.CheckSafetyApprovalSettingsReviewCurrent(readCtx, review); err != nil {
 		return nil, err
 	}
-	review := &SafetyApprovalSettingsReview{owner: self, scope: scope, store: store, place: place, target: mode}
 	if mode == safetyApprovalModeAuto {
 		review.policy, err = self.safetyApprovalPolicyReview()
 		if err != nil {
@@ -124,7 +126,31 @@ func (self *Sidecar) CheckSafetyApprovalSettingsReviewCurrent(ctx context.Contex
 	if review == nil || review.owner != self {
 		return ErrSafetyApprovalSettingsChanged
 	}
-	return self.withSafetyApprovalWriteBinding(ctx, review.scope, self.checkSafetyApprovalScope, review.withCurrentPolicy, nil)
+	if review.source.observe != nil {
+		if err := review.source.observe(review.scope); err != nil {
+			return err
+		}
+	}
+	return self.withSafetyApprovalWriteBinding(ctx, review.scope, review.source.check, review.withCurrentPolicy, nil)
+}
+
+// Where a review takes its scope from and how it checks it.
+type safetyApprovalSource struct {
+	take    func() (safetyApprovalScope, error)
+	observe func(safetyApprovalScope) error
+	check   func(safetyApprovalScope) error
+}
+
+// An app's own replica where this Sidecar runs one, else the daemon's follower and its EVS component.
+func (self *Sidecar) safetyApprovalSourceHere() safetyApprovalSource {
+	if self.MemberReplica() != nil {
+		return safetyApprovalSource{take: self.safetyApprovalScope, check: self.checkSafetyApprovalScope}
+	}
+	return safetyApprovalSource{
+		take:    self.daemonSafetyApprovalScope,
+		observe: self.observeDaemonApprovalEvs,
+		check:   self.checkDaemonSafetyApprovalScope,
+	}
 }
 
 // Records the preference and disclosure acknowledgment of one authorized vault read.
@@ -159,8 +185,8 @@ func (self *Sidecar) SetSafetyApprovalSettingsIfCurrent(ctx context.Context, arg
 		}
 	}
 	changeMode := safetyApprovalModeChange(review.target)
-	return self.updateSafetyApprovalSettingsAt(ctx, review.scope, review.store, review.place, nil,
-		self.checkSafetyApprovalScope, withReview,
+	return self.updateSafetyApprovalSettingsAt(ctx, review.scope, review.store, review.place, review.source.observe,
+		review.source.check, withReview,
 		func(config *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
 			// The CAS holds this read's path head, even when an ignored version stands above the authorized file.
 			if review.predecessor != safetyApprovalVersionOf(config) {

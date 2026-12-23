@@ -194,6 +194,12 @@ type EvsSettings struct {
 	ReadPathMaxEpochCount int
 	// The verified listings a client keeps in memory for lookups, by ref, directory and head version: 256.
 	ListingCacheCount int
+	// The verified files and push records a client's reads keep in memory for one another, in all: 16 MiB, and 2 MiB on
+	// a phone, 4 MiB in a Worker, whose memory is far less. Zero shares nothing, and each read works alone.
+	ReadShareByteCount int64 `settings:"zero"`
+	// The largest file kept or read once for many callers: 1 MiB, four times what evs_read gives an agent at once, and
+	// 256 KiB on a phone. A larger one is read alone, so its bytes stay in the read's own budget.
+	ReadShareValueByteCount int64 `settings:"zero"`
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration
 	// And raises it again for the same ref and due generation at most this often: 24 h (DESIGN-DETAILS 9.2.8).
@@ -484,6 +490,8 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
 		ListingCacheCount:        256,
+		ReadShareByteCount:       16 * 1024 * 1024,
+		ReadShareValueByteCount:  1024 * 1024,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
@@ -584,6 +592,7 @@ func ApplyWorkerEvsSettings(settings *EvsSettings) {
 	settings.UploadConcurrency = 1
 	settings.PartConcurrency = 1
 	settings.MapUploadCount = 1
+	settings.ReadShareByteCount = 4 * 1024 * 1024
 }
 
 // What the design gives a phone over the desktop daemon's (owner decision 815): no diff past 1 MiB (§11.7's traps);
@@ -600,4 +609,6 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 	settings.MapUploadCount = 2
 	settings.MapperMobile = true
 	settings.SubscribeBackground = false
+	settings.ReadShareByteCount = 2 * 1024 * 1024
+	settings.ReadShareValueByteCount = 256 * 1024
 }

@@ -605,6 +605,7 @@ func (self *CalendarLinkSaves) Save(ctx context.Context, args *CalendarLinkCheck
 // The methods.
 const (
 	DaemonMethodCalendarLinkLs      = "calendar.link.ls"
+	DaemonMethodCalendarLinkMember  = "calendar.link.member"
 	DaemonMethodCalendarLinkCheck   = "calendar.link.check"
 	DaemonMethodCalendarLinkSet     = "calendar.link.set"
 	DaemonMethodCalendarLinkRm      = "calendar.link.rm"
@@ -629,6 +630,12 @@ const (
 // The params every link method takes.
 type DaemonCalendarParams struct {
 	Network string `json:"network,omitempty"`
+}
+
+// calendar.link.member's params: the member the app expects.
+type DaemonCalendarMemberParams struct {
+	Network  string `json:"network,omitempty"`
+	MemberId Id     `json:"member_id"`
 }
 
 // calendar.link.check's and calendar.link.set's params: the link as CalendarLinkCheckArgs takes it, its secret beside.

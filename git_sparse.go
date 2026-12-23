@@ -81,11 +81,16 @@ func (self *GitRepository) SetSparse(ctx context.Context, prefix string) (*GitCh
 		lock.Abandon()
 		return nil, err
 	}
+	indexTime, err := self.indexTime()
+	if err != nil {
+		lock.Abandon()
+		return nil, err
+	}
 	for _, entry := range held.Entries {
 		if entry.Unwritten || sparse.Covers(entry.Path) {
 			continue
 		}
-		state, err := self.worktree.EntryState(ctx, entry, nil)
+		state, err := self.worktree.EntryState(ctx, entry, indexTime)
 		if err != nil {
 			lock.Abandon()
 			return nil, err
