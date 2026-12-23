@@ -864,7 +864,7 @@ func TestStorageJoinKeepsSealingStoppedThroughFollowerReplacement(t *testing.T) 
 	attachWitness := func() *pageWitness {
 		t.Helper()
 		witness := newPageWitness(ctx, sidecar, newPageWitnessSources(sidecar), DefaultPageWitnessSettings())
-		witness.localOnly = true
+		witness.native = true
 		t.Cleanup(witness.close)
 		if err := witness.attach(env); err != nil {
 			t.Fatal(err)

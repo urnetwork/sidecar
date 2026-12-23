@@ -191,6 +191,12 @@ func TestThreadContainerFinishMergesTheBranch(t *testing.T) {
 	if again := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache"); again == nil || !again.KeptFinished || again.Opened || again.Version.Thread.Id != filed.Version.Thread.Id {
 		t.Errorf("the finished branch was filed again: %+v", again)
 	}
+	world.write(t, "cache.json", "{\"fixed\":\"again\"}\n")
+	world.git(t, "add", "cache.json")
+	world.git(t, "commit", "-m", "one more fix")
+	if next := world.threads.File(t, sidecar.ThreadWhatUnpushed, "fix-cache"); next == nil || !next.Opened {
+		t.Errorf("new work on the finished branch was not filed: %+v", next)
+	}
 }
 
 // The sheet names each uncommitted file, the enclave commits exactly those under its own client, and the merge holds

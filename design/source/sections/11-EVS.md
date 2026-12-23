@@ -1978,6 +1978,22 @@ import      ur evs import <dir> [<ref>]: a repo admin's daemon fetches <dir>'s h
 
 **Binding (owner decisions 84, 130; D-TRUST-8).** Listeners bind all interfaces unless `--listen` narrows them (cli/UI.md:11). Plain http with Basic auth, which git needs before 2.46 (https://github.com/git/git/blob/v2.46.0/Documentation/RelNotes/2.46.0.txt), answers only on 127.0.0.1 and ::1; beyond loopback the mount serves only ssh, whose host key `ur mount` prints, or https with the device's §13 certificate, else a self-signed one whose fingerprint it prints (§15.10). HTTP checks Host; an ssh key maps to the sidecar or an isolated agent (§5.5). The http front, on loopback and off, takes Basic with username `ur` and a per-mount secret, 32 random bytes `ur mount add` draws and keeps in the sealed store (§5.9), compared in constant time, else 401; `git-credential-ur` (§4.10, §7.17), which `ur mount add` and `ur mount share` set as the clone's `credential.<url>.helper`, dials the daemon's control socket, whose peer-uid check (§5.8) is the real authentication, and prints the username and secret for a host and port the daemon serves, nothing for any other. The secret never enters a remote URL, an environment variable, MCP output or a log, and grants only what the daemon grants its OS user, as §15.10's credential does (owner decision 47); no service token is involved, so I-7 takes no exception.
 
+**Git over ssh (owner decisions 84, 130; D-TRUST-8):**
+
+```text
+who       a device's own registered SSH key alone (KeyRegister, purpose ssh; DESIGN-COMPUTE.md §12.5), live, of a
+          standing sidecar; a member's sshsig key signs commits and opens nothing here. The verified config is asked
+          at the handshake and again as each command starts
+fetch     git-upload-pack: a device the config lets read the repo now, whoever's it is; this device must read it still
+push      git-receive-pack: this device signs the push as its own, so only a member device of this device's own
+          member, neither ephemeral nor paired, and both must be writers. Another person's device writes from its own
+          daemon, under its own name
+opens     once a mount names a directory and another device could fetch it with a registered key: until then the port
+          stays closed, `ur mount` says why, and the daemon opens it as its follower applies the first such key
+wire      ML-KEM-768 with X25519 alone (OpenSSH 9.9 and later); a handshake ends within the evs request timeout, and
+          at most Local.GitSshConnCount connections, 32, stand at once
+```
+
 **Refs (D-EVS-28):**
 
 ```text
@@ -3356,6 +3372,37 @@ refusal   at the cap, and while the disk's free space is under Storage.ReserveBy
           erasure there runs at once (§15.7's Limits defers here); the apps say "Storage full on <device>", and
           every rule that waits at the storage limit (11.12's erasure note, 11.14's merges and builds) waits at the
           cap and the reserve
+```
+
+**Format 2** (owner decisions 163, 169, 174, 513, 816):
+
+```text
+who       the hosted store's format 2 (11.6), purge and drops (11.13) are turned on by an operator's edit of
+          sidecar.yml (§19.11), which reaches no held store. The person who holds one is its operator: they turn it
+          on, off until then, by `ur storage format2 on [--purge] [--drop]` on the holder, asked on /dev/tty and sent
+          confirmed, never by an agent, another device of the network or a release
+method    `storage.format2 {format2: on|off, purge, drop}`, beside 5.8's storage.cap and under its rules: a Confirm
+          method on the holder alone, never through MCP, a hook or the browser's native host, answering
+          STORAGE_NOT_DRIVER elsewhere and STORAGE_REFUSED on a hosted network
+deletes   on alone deletes nothing: the purge counts what it would delete and a drop runs through verify, as the hosted
+          modes observe. `--purge` has replaced content of a path whose versioning is off deleted as 11.13's purge
+          says, with a pass at once over what was kept before, and `--drop` has a removed history's content deleted
+          once its wait ends. Each command says the whole choice, so `on` alone turns both back to observing. The
+          question names each deletion as for good
+off       `ur storage format2 off` refuses new format-2 pushes and stops both deletions; what is written stays
+          readable, since nothing lowers a repo's format (11.6)
+kept      in the holder's storage.state, in force at once with no restart. It is that holder's alone: a store that
+          moves to another device starts there with format 2 off until that device's person turns it on, and its
+          format-2 repos stay readable meanwhile
+devices   every answer the holder's service gives a device its store admits carries X-Urnetwork-Store-Format2: `off`,
+          or `on` with `purge` and `drop` after it. A device writes format 2 to a held store from the first such
+          answer on, never on api's gates, and writes format 1 before one, after `off`, and to a holder of a release
+          that sends none. The header opens nothing: the holder's engine judges each push by its own gate. An answer
+          to a device not admitted yet carries none
+shown     `ur storage status` and the storage event say the format and which deletions run, on every device
+apps      an app that holds a store itself, a phone's island among them, has no terminal: its storage settings ask the
+          same question, naming each deletion, and take the same act (18.5's SidecarStorage.SetFormat2). Until an
+          app's settings offer it, its store stays at format 1
 ```
 
 **Access over `evs/store`** (D-EVS-74):
