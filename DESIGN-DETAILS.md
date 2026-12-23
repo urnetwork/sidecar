@@ -7521,6 +7521,10 @@ Settings, in the client's `EvsSettings` unless marked evs:
 EpochFreshFor            5 s     a new name is tokenized only on a head verified this recently
 ReadEpochCount           8       token paths per path in one read request
 ListingCacheCount        256
+ReadShareByteCount       16 MiB  verified files and push records kept in memory for a client's later reads, in all, 0
+                                 for none (2 MiB on mobile, as iOS and Android builds set, 4 MiB on a browser Worker;
+                                 DESIGN-THIRD-PASS §53.4)
+ReadShareValueByteCount  1 MiB   the largest file kept, or read once for many callers (256 KiB on mobile)
 MapperSpread             10 min  the random delay of a mapper that did not rotate
 MapperBatchedLead        2 h     a batched epoch is mapped this long before due_by_ms
 MapPartFillByteCount     7 MiB   a part is closed at this size (1 MiB on mobile, as iOS and Android builds set,
