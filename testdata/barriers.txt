@@ -288,6 +288,7 @@ barrier daemon.presence.hold.after daemon_approvals.go
 barrier daemon.presence.hold.before daemon_approvals.go
 barrier daemon.presence.prompt.after daemon_approvals.go
 barrier daemon.presence.prompt.before daemon_approvals.go
+barrier daemon.team.read.wait daemon_team_read.go
 barrier directory.announce.after directory_repo.go
 barrier directory.announce.before directory_repo.go
 barrier directory.cancel.entry.after directory_decide.go
@@ -604,7 +605,6 @@ barrier git.fetch_taint git_fetch.go
 barrier git.journal_recorded git_journal.go
 barrier git.settle_registered git_borrow.go
 barrier git.settle_removed git_borrow.go
-barrier git.store_erase git_store_gc.go
 barrier git.store_index git_store.go
 barrier git.store_pack git_store.go
 barrier git.store_prune git_store_gc.go

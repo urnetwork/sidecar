@@ -39,6 +39,7 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -93,6 +94,13 @@ func (self *GitObjectStore) kindLimit(kind string) int64 {
 		return self.settings.FileByteCount
 	}
 	return self.settings.ObjectByteCount
+}
+
+// The same loose objects with no limit to a blob's size: for moving and packing what a git with no such limit wrote.
+func (self *GitObjectStore) unlimited() *GitObjectStore {
+	settings := *self.settings
+	settings.FileByteCount = math.MaxInt64
+	return &GitObjectStore{fileSystem: self.fileSystem, settings: &settings, durable: self.durable}
 }
 
 // Whether the worktree holds oid itself, as a loose object, not counting a promise or what it borrows.

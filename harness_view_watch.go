@@ -71,6 +71,7 @@ func (self *Harness) openAgent(agentId Id) (*harnessAgent, bool) {
 	return agent, ok
 }
 
+// What a watch of agent begins from: the place opened gives, with the agent's state now where its view has not started.
 func harnessViewStartOf(agent *harnessAgent, opened *harnessViewStart) *HarnessViewStart {
 	start := &HarnessViewStart{AgentId: agent.id, RunId: agent.run.Id(), After: opened.after, LeafNodeId: opened.leafId,
 		Running: opened.running || agent.Running(), Standing: opened.standing}

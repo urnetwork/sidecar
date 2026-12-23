@@ -119,6 +119,7 @@ func daemonApprovalsAppChannel(item *SidecarRequestItem) string {
 	return approvalChannelName(item.Channel)
 }
 
+// id for the app, nil where the item names none.
 func daemonApprovalsAppId(id Id) *Id {
 	if id == (Id{}) {
 		return nil

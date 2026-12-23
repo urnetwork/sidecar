@@ -207,17 +207,6 @@ func (self *EvsMounts) mountedAt(directory string) bool {
 	return slices.ContainsFunc(self.List(), func(mount *EvsLocalRepo) bool { return mount.BareDir == directory })
 }
 
-// Holds the upkeep lock of the mount that serves the bare repository at directory, so nothing of it is written or read
-// by git meanwhile; nothing where none does.
-func (self *EvsMounts) holdMountAt(ctx context.Context, directory string) (func(), error) {
-	for _, mount := range self.List() {
-		if mount.BareDir == directory {
-			return mount.locks.LockUpkeepExclusive(ctx)
-		}
-	}
-	return func() {}, nil
-}
-
 // Reopens every mount the store records.
 func (self *EvsMounts) Load(ctx context.Context) error {
 	self.mountLock.Lock()

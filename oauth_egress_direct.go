@@ -25,7 +25,8 @@
 //	           ServiceEgressSession, which every call through this dialer passes (oauth_egress.go)
 //	sessions   each owns its resolver, which ends with the session or with the dialer's context; at most
 //	           DirectSessionMaxCount at once, a session past them waiting for one to close as its call may, then refused
-//	           (device_limit.go; DESIGN-THIRD-PASS §53.6)
+//	           (device_limit.go; DESIGN-THIRD-PASS §53.6). Model calls' are counted apart, DirectModelSessionMaxCount
+//	           (§53.7)
 //
 // js has no own-stack dial (ur.io's page Worker reaches the internet only through its connect client), so the js leg
 // builds oauth_egress_direct_js.go's stand-in instead, which refuses every session.
@@ -89,8 +90,9 @@ type ServiceEgressDirect struct {
 	clock      Clock
 	log        Logger
 
-	// the sessions open at once, DirectSessionMaxCount
-	sessions *DeviceLimit
+	// the sessions open at once, DirectSessionMaxCount, and the model calls', DirectModelSessionMaxCount
+	sessions      *DeviceLimit
+	modelSessions *DeviceLimit
 }
 
 var _ ServiceEgressDialer = (*ServiceEgressDirect)(nil)
@@ -104,7 +106,7 @@ func NewServiceEgressDirect(args *ServiceEgressDirectArgs) (*ServiceEgressDirect
 	if settings == nil {
 		settings = DefaultServiceEgressSettings()
 	}
-	if settings.DirectSessionMaxCount <= 0 || settings.DirectResolveTimeout <= 0 || settings.DirectDialTimeout <= 0 ||
+	if settings.DirectSessionMaxCount <= 0 || settings.DirectModelSessionMaxCount <= 0 || settings.DirectResolveTimeout <= 0 || settings.DirectDialTimeout <= 0 ||
 		settings.DirectDialFallbackDelay <= 0 {
 		return nil, errors.New("service egress direct: settings without a session bound, a lookup or dial bound, or a fallback delay")
 	}
@@ -148,6 +150,8 @@ func NewServiceEgressDirect(args *ServiceEgressDirectArgs) (*ServiceEgressDirect
 		log:              log,
 		sessions: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d direct sessions open", settings.DirectSessionMaxCount),
 			MaxCount: settings.DirectSessionMaxCount, Ctx: ctx, Settings: fetchSettings.DeviceLimit, Clock: clock}),
+		modelSessions: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d direct sessions of model calls open", settings.DirectModelSessionMaxCount),
+			MaxCount: settings.DirectModelSessionMaxCount, Ctx: ctx, Settings: fetchSettings.DeviceLimit, Clock: clock}),
 	}, nil
 }
 
@@ -238,7 +242,11 @@ func (self *ServiceEgressDirect) open(ctx context.Context, args *ServiceEgressDi
 	if args.Exit != "" || args.ClientId != nil {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "a direct session names no exit")
 	}
-	place, err := self.take(ctx)
+	sessions := self.sessions
+	if args.Model {
+		sessions = self.modelSessions
+	}
+	place, err := self.take(ctx, sessions)
 	if err != nil {
 		return nil, err
 	}
@@ -267,12 +275,13 @@ func (self *ServiceEgressDirect) open(ctx context.Context, args *ServiceEgressDi
 	return session, nil
 }
 
-// One of the dialer's session slots, waited for as the call ctx carries may, or a part of the lookup's and the dial's
-// timeouts where it carries none; refused as busy, or as unavailable once the dialer's context has ended.
-func (self *ServiceEgressDirect) take(ctx context.Context) (*DevicePlace, error) {
+// A place among sessions, the dialer's or its model calls', waited for as the call ctx carries may, or a part of the
+// lookup's and the dial's timeouts where it carries none; refused as busy, or as unavailable once the dialer's context
+// has ended.
+func (self *ServiceEgressDirect) take(ctx context.Context, sessions *DeviceLimit) (*DevicePlace, error) {
 	call, _ := deviceCallOf(ctx, &DeviceCallArgs{Timeout: self.settings.DirectResolveTimeout + self.settings.DirectDialTimeout,
 		Settings: self.fetchSettings.DeviceLimit, Clock: self.clock})
-	place, err := self.sessions.takeWindow(ctx, call)
+	place, err := sessions.takeWindow(ctx, call)
 	if err == nil {
 		return place, nil
 	}

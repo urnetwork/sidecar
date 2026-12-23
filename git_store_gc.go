@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // The upkeep of a device's store (DESIGN-COMPUTE §52.2; CO-181, D-JJ-1, R-JJ-1; git_store.go's locks): packing what is
-// loose, joining small packs, taking what nothing reaches, and taking what was erased.
+// loose, joining small packs, and taking what nothing reaches.
 //
 //	pack      past StoreLoosePackCount loose objects or StoreLoosePackByteCount of them, they become one pack, and past
 //	          StorePackCount packs the small ones become one, git's geometric rule, their deltas copied. A pack is
@@ -21,10 +21,9 @@
 //	          not fetched again (Q-JJ-10). A store nothing registers with is left empty
 //	when      a mount's store by its sync engine under the mount's upkeep lock (evs_local_sync.go), any other by the evs
 //	          client while it is connected (git_store_directory.go)
-//	erase     what a caller names goes from the packs, rewritten once, from the loose objects and from the
-//	          registered worktrees' own, reached or not, and is remembered with its time (ur/erased), so no worktree
-//	          settles back a copy from before it, while the same content pushed anew is kept
-//	clock     ages are by the settings' clock against the files' times
+//	drops     an executed DROP takes nothing here (DESIGN §11.11): it goes to a file-mode ref, whose content never
+//	          enters git, so equal bytes here are live history's or a person's own work
+//	clock     ages are by the settings' clock against the files' times, a half-written file's by the host's
 //
 // The Harness starts no process (IC-7), so it packs with git_pack_write.go; the daemon, where it found a git, gives its
 // pack-objects as the packer, fed the same list of objects, its pack read back the same way. git's own gc is never run
@@ -43,15 +42,11 @@ import (
 	"io/fs"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
 
-const (
-	gitStorePrunedName = gitStoreDirectory + "/pruned"
-	gitStoreErasedName = gitStoreDirectory + "/erased"
-)
+const gitStorePrunedName = gitStoreDirectory + "/pruned"
 
 // A prune that found something it cannot prove: nothing was taken.
 var ErrGitStoreUnproven = errors.New("git: the device's store holds what cannot be proved unreached, so nothing was removed")
@@ -360,8 +355,8 @@ func (self *GitStore) removePacks(packs []*gitPack, joined string) error {
 }
 
 // Packs oids into one pack, answering its name and those it holds: with packer where there is one, else in this process,
-// the deltas between objects of standing copied. One gone meanwhile is left out. The pack takes modTime, the latest of
-// what it replaces, so what nothing reaches does not grow young by being packed.
+// the deltas between objects of standing copied. One gone meanwhile, or past the store's limits, is left out. The pack
+// takes modTime, the latest of what it replaces, so what nothing reaches does not grow young by being packed.
 func (self *GitStore) repack(ctx context.Context, packer GitStorePacker, oids []EvsGitOid, standing []*gitPack, modTime time.Time) (string, []EvsGitOid, error) {
 	inputs := make([]*gitPackInput, 0, len(oids))
 	oidInputs := map[EvsGitOid]*gitPackInput{}
@@ -391,8 +386,8 @@ func (self *GitStore) repack(ctx context.Context, packer GitStorePacker, oids []
 		} else {
 			var content io.ReadCloser
 			var err error
-			kind, size, content, err = self.open(ctx, oid)
-			if errors.Is(err, ErrEvsGitObjectMissing) {
+			kind, size, content, err = self.openWide(ctx, oid)
+			if errors.Is(err, ErrEvsGitObjectMissing) || errors.Is(err, ErrGitFileTooLarge) {
 				continue
 			}
 			if err != nil {
@@ -425,13 +420,13 @@ func (self *GitStore) repack(ctx context.Context, packer GitStorePacker, oids []
 	if len(inputs) == 0 {
 		return "", nil, nil
 	}
-	if err := gitPackNames(ctx, inputs, oidInputs, self.open); err != nil {
+	if err := gitPackNames(ctx, inputs, oidInputs, self.openWide); err != nil {
 		return "", nil, err
 	}
 	name := ""
 	var err error
 	if packer == nil {
-		name, err = self.writePack(ctx, inputs, self.open)
+		name, err = self.writePack(ctx, inputs, self.openWide)
 	} else {
 		name, err = self.packWith(ctx, packer, inputs)
 	}
@@ -586,15 +581,17 @@ func (self *GitStore) prune(ctx context.Context, packer GitStorePacker, result *
 		}
 		result.PrunedCount += 1
 	}
-	if err := self.dropTemporaries(before); err != nil {
+	if err := self.dropTemporaries(); err != nil {
 		return err
 	}
 	result.Pruned = true
 	return nil
 }
 
-// Removes what a stopped command left half written: spools and packs with no index, older than before.
-func (self *GitStore) dropTemporaries(before time.Time) error {
+// Removes what a stopped command left half written, spools and packs with no index, once older than StorePruneAge by the
+// host's own time: a command that lays the store out writes with no lock, so a new one may be about to get its name.
+func (self *GitStore) dropTemporaries() error {
+	before := self.hostClock.Now().Add(-self.settings.StorePruneAge)
 	for _, directory := range []string{gitPacksDirectory, gitObjectsDirectory, gitStoreDirectory} {
 		entries, err := self.fileSystem.ReadDir(directory)
 		if err != nil {
@@ -697,7 +694,7 @@ func (self *GitStore) reached(ctx context.Context, result *gitStoreUpkeepResult)
 	if head.Oid != nil {
 		roots = append(roots, *head.Oid)
 	}
-	return reached, gitWalkReached(ctx, self.open, roots, reached)
+	return reached, gitWalkReached(ctx, self.openWide, roots, reached)
 }
 
 // Marks what a registered worktree reaches and keeps when it was seen: false for one whose directory is gone.
@@ -723,7 +720,7 @@ func (self *GitStore) walkWorktree(ctx context.Context, id Id, worktree *gitStor
 	open := func(ctx context.Context, oid EvsGitOid) (string, int64, io.ReadCloser, error) {
 		kind, size, content, err := repository.objects.openLoose(oid)
 		if errors.Is(err, ErrEvsGitObjectMissing) {
-			return self.open(ctx, oid)
+			return self.openWide(ctx, oid)
 		}
 		return kind, size, content, err
 	}
@@ -825,180 +822,4 @@ func gitWalkReached(ctx context.Context, open gitObjectOpen, roots []EvsGitOid, 
 		}
 	}
 	return nil
-}
-
-// The oids erased from the store and when, by the time files are written at: no worktree settles back a copy from before.
-func (self *GitStore) erased() (map[EvsGitOid]time.Time, error) {
-	oidErasedAts := map[EvsGitOid]time.Time{}
-	content, err := gitReadFile(self.fileSystem, gitStoreErasedName, self.settings.ReplayStateByteCount)
-	if errors.Is(err, fs.ErrNotExist) {
-		return oidErasedAts, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	for line := range strings.Lines(string(content)) {
-		hexOid, digits, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
-		oid, oidErr := evsGitOidDecodeHex([]byte(hexOid))
-		nanos, err := strconv.ParseInt(digits, 10, 64)
-		if oidErr != nil || err != nil {
-			return nil, fmt.Errorf("%w: the list of erased objects", ErrGitStoreInvalid)
-		}
-		oidErasedAts[oid] = time.Unix(0, nanos)
-	}
-	return oidErasedAts, nil
-}
-
-// Erases every blob whose content chosen answers true for, wherever this device's git keeps it: the store's packs and
-// loose objects, and the registered worktrees' own; answers how many went. chosen reads the content to its end. The
-// oids are kept before anything goes, so an erase that stops part way is finished by the next.
-func (self *GitStore) erase(ctx context.Context, packer GitStorePacker, chosen func(ctx context.Context, content io.Reader) (bool, error)) (int, error) {
-	if self.held != nil {
-		return 0, fmt.Errorf("%w: an erase by a command that holds the store", ErrGitStoreBusy)
-	}
-	if err := self.lock(ctx, true); err != nil {
-		return 0, err
-	}
-	defer self.release()
-	releasePack, locked, err := self.tryPackLock()
-	if err != nil {
-		return 0, err
-	}
-	if !locked {
-		return 0, ErrGitStoreBusy
-	}
-	defer releasePack()
-	if _, err := self.refresh(); err != nil {
-		return 0, err
-	}
-	oidErasedAts, err := self.erased()
-	if err != nil {
-		return 0, err
-	}
-	looked := map[EvsGitOid]bool{}
-	found := map[EvsGitOid]bool{}
-	look := func(oid EvsGitOid, open gitObjectOpen) error {
-		if looked[oid] {
-			return nil
-		}
-		looked[oid] = true
-		kind, _, content, err := open(ctx, oid)
-		if errors.Is(err, ErrEvsGitObjectMissing) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		defer content.Close()
-		if kind != evsGitBlobKind {
-			return nil
-		}
-		goes, err := chosen(ctx, content)
-		if goes {
-			found[oid] = true
-		}
-		return err
-	}
-	loose, err := gitLooseObjects(self.fileSystem)
-	if err != nil {
-		return 0, err
-	}
-	for _, object := range loose {
-		if err := look(object.oid, self.open); err != nil {
-			return 0, err
-		}
-	}
-	for _, pack := range self.packs.list() {
-		rows, err := self.packObjects(pack)
-		if err != nil {
-			return 0, err
-		}
-		// by where they stand, so a chain's bases are read once
-		slices.SortFunc(rows, func(a gitPackIndexRow, b gitPackIndexRow) int { return cmp.Compare(a.offset, b.offset) })
-		for _, row := range rows {
-			if err := look(row.oid, self.open); err != nil {
-				return 0, err
-			}
-		}
-	}
-	worktrees, err := self.worktrees()
-	if err != nil {
-		return 0, err
-	}
-	ownStores := []*GitObjectStore{}
-	for id, worktree := range worktrees {
-		if worktree == nil {
-			continue
-		}
-		repository, closeRepository, err := self.openWorktree(id, worktree)
-		if err != nil {
-			return 0, err
-		}
-		if repository == nil {
-			continue
-		}
-		defer closeRepository()
-		ownStores = append(ownStores, repository.objects)
-		own, err := gitLooseObjects(repository.fileSystem)
-		if err != nil {
-			return 0, err
-		}
-		for _, object := range own {
-			if err := look(object.oid, func(ctx context.Context, oid EvsGitOid) (string, int64, io.ReadCloser, error) {
-				return repository.objects.openLoose(oid)
-			}); err != nil {
-				return 0, err
-			}
-		}
-	}
-	if len(found) == 0 {
-		return 0, nil
-	}
-	lines := []string{}
-	erasedAt := self.hostClock.Now()
-	for oid := range found {
-		oidErasedAts[oid] = erasedAt
-	}
-	for oid, erasedAt := range oidErasedAts {
-		lines = append(lines, fmt.Sprintf("%s %d", oid, erasedAt.UnixNano()))
-	}
-	slices.Sort(lines)
-	if err := gitWriteFileAtomic(self.fileSystem, gitStoreDirectory, gitStoreErasedName, []byte(strings.Join(lines, "\n")+"\n"), 0o600, true); err != nil {
-		return 0, err
-	}
-	testHookBarrier("git.store_erase", "")
-	keep := func(oid EvsGitOid) bool { return !found[oid] }
-	for _, pack := range slices.Clone(self.packs.list()) {
-		rows, err := self.packObjects(pack)
-		if err != nil {
-			return 0, err
-		}
-		if !slices.ContainsFunc(rows, func(row gitPackIndexRow) bool { return found[row.oid] }) {
-			continue
-		}
-		if err := self.replacePacks(ctx, packer, []*gitPack{pack}, keep, &gitStoreUpkeepResult{}); err != nil {
-			return 0, err
-		}
-	}
-	for oid := range found {
-		for _, objects := range append([]*GitObjectStore{self.loose}, ownStores...) {
-			if err := objects.fileSystem.Remove(gitObjectName(oid)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return 0, err
-			}
-		}
-	}
-	// a stopped command's half-written objects may hold the bytes under no name, and nothing writes under this lock
-	if err := self.dropTemporaries(self.clock.Now().Add(self.settings.StorePruneAge)); err != nil {
-		return 0, err
-	}
-	for oid := range found {
-		held, err := self.has(oid)
-		if err != nil {
-			return 0, err
-		}
-		if held {
-			return 0, fmt.Errorf("%w: an erased object still stands", ErrGitStoreInvalid)
-		}
-	}
-	return len(found), nil
 }

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -300,6 +301,20 @@ func TestWorktreeLinkMustAgree(t *testing.T) {
 // files against its cap.
 func TestToolWorktreeStaysInTheWorkspace(t *testing.T) {
 	world := newGitTestToolWorld(t, nil)
+	// what the workspace says it holds is what a read of the whole tree finds
+	check := func(after string) {
+		t.Helper()
+		fresh := &harnessWorkspace{root: world.workspace.root}
+		if err := fresh.rescanNames("."); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := world.namesOf(&world.workspace.names), world.namesOf(&fresh.names); !slices.Equal(got, want) {
+			t.Fatalf("after %s the names hold\n%s\nthe tree\n%s", after, strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+		if held, walked := world.usage(), world.walked(); held != walked {
+			t.Fatalf("after %s the total holds %d bytes, the tree %d", after, held, walked)
+		}
+	}
 	world.git("-C", "repo", "init")
 	world.write("repo/a.txt", "one\n")
 	world.git("-C", "repo", "add", "-A")
@@ -310,11 +325,13 @@ func TestToolWorktreeStaysInTheWorkspace(t *testing.T) {
 	if data, _, err := world.workspace.ReadFile("feature/a.txt", 100); err != nil || string(data) != "one\n" {
 		t.Fatalf("the linked worktree holds %q, %v", data, err)
 	}
+	check("add")
 	world.write("feature/b.txt", "two\n")
 	world.git("-C", "feature", "add", "-A")
 	if text, details := world.git("-C", "feature", "commit", "-m", "second"); details.ExitCode != 0 {
 		t.Fatalf("commit: %s", text)
 	}
+	check("a commit in it")
 	text, details := world.git("-C", "repo", "worktree", "list")
 	if lines := strings.Split(strings.TrimSpace(text), "\n"); details.ExitCode != 0 || len(lines) != 2 || !strings.HasPrefix(lines[0], "repo ") || !strings.HasPrefix(lines[1], "feature ") {
 		t.Fatalf("list: %q", text)
@@ -340,4 +357,5 @@ func TestToolWorktreeStaysInTheWorkspace(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(world.workspace.HostPath(), "feature")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the removed worktree: %v", err)
 	}
+	check("remove")
 }
