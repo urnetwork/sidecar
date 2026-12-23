@@ -1614,11 +1614,24 @@ func (self *EvsClient) cacheRead(
 			}
 			// a slot copy as this read fetched it, replacing the one held: evs rewrites a slot only to drop erased keys
 			name := evsCacheSlotName(objectId)
+			if result.keptSlots[name] {
+				// this read's own copy, kept with an earlier file of it
+				if held, err := cache.heldWithLock(repoId, name); err != nil {
+					return err
+				} else if held {
+					cached.objects = append(cached.objects, name)
+					touched = append(touched, name)
+					continue
+				}
+			}
 			entry := &evsCacheEntry{kind: evsCacheSlot, name: name, byteCount: blob.Size(), pins: objectPins}
 			if err := cache.putWithLock(repoId, entry, now, func(writer io.Writer) error {
 				return evsCacheCopy(writer, blob.Reader(), blob.Size())
 			}); err != nil {
 				return err
+			}
+			if result.keptSlots != nil {
+				result.keptSlots[name] = true
 			}
 			cached.objects = append(cached.objects, name)
 		}

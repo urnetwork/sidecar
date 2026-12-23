@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"maps"
 	"slices"
 	"time"
 
@@ -264,6 +265,42 @@ func (self *evsReadObjects) keepSegments(chain []*protocol.EvsLocator) {
 	clear(self.missing)
 }
 
+// The set entry's version alone needs of this one, sharing its blobs, which stay this set's to close: another object the
+// version's reader adds is the given set's own.
+func (self *evsReadObjects) of(entry *protocol.EvsEntryVersion) *evsReadObjects {
+	named := map[string]bool{}
+	for _, locator := range entry.GetChain() {
+		named[fmt.Sprintf("%s/%d", hex.EncodeToString(locator.GetId()), locator.GetOffset())] = true
+		named[fmt.Sprintf("%s/0", hex.EncodeToString(locator.GetId()))] = true
+	}
+	for _, slotId := range entry.GetSlotIds() {
+		named[hex.EncodeToString(slotId)] = true
+	}
+	one := newEvsReadObjectsWithin(self.client, self.budget)
+	for key, blob := range self.objects {
+		if named[key.id] || named[fmt.Sprintf("%s/%d", key.id, key.offset)] {
+			one.objects[key] = blob
+		}
+	}
+	maps.Copy(one.missing, self.missing)
+	return one
+}
+
+// Drops what this set holds of its own beside shared's blobs.
+func (self *evsReadObjects) closeBeside(shared *evsReadObjects) {
+	for key, blob := range self.objects {
+		if shared.objects[key] == blob {
+			delete(self.objects, key)
+		}
+	}
+	self.close()
+}
+
+// Whether a reply carried a slot.
+func (self *evsReadObjects) holdsSlot(slotId []byte) bool {
+	return self.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT, id: hex.EncodeToString(slotId)}] != nil
+}
+
 // A slot's object bytes, when a reply carried them.
 func (self *evsReadObjects) slot(slotId []byte) ([]byte, bool) {
 	blob, ok := self.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT, id: hex.EncodeToString(slotId)}]
@@ -316,15 +353,29 @@ func (self *EvsRepo) fetchVersionMissing(ctx context.Context, result *evsReadRes
 			named = []*protocol.EvsReadPath{{TokenPaths: read.epochPaths, Version: entry.GetVersion(), CommitVersion: verified.CommitVersion}}
 		}
 	}
-	ranges := []*protocol.EvsReadRange{}
-	// a chain's records may lie in one segment, whose header is then asked for once
+	missing := &evsReadMissing{}
+	if err := missing.add(result.objects, entry); err != nil {
+		return err
+	}
+	return self.fetchObjects(ctx, result, missing, named, entry.GetChain())
+}
+
+// The ranges and slots a read's versions need that its objects do not hold.
+type evsReadMissing struct {
+	ranges  []*protocol.EvsReadRange
+	slotIds [][]byte
+}
+
+// Adds what entry's chain needs past what objects holds and what is asked for already: the records of a chain, and of
+// one push's files, may lie in one segment, whose header is then asked for once.
+func (self *evsReadMissing) add(objects *evsReadObjects, entry *protocol.EvsEntryVersion) error {
 	want := func(segmentId []byte, offset uint32, length uint32) {
-		if _, ok := result.objects.segmentRange(segmentId, offset, length); ok || slices.ContainsFunc(ranges, func(wanted *protocol.EvsReadRange) bool {
+		if _, ok := objects.segmentRange(segmentId, offset, length); ok || slices.ContainsFunc(self.ranges, func(wanted *protocol.EvsReadRange) bool {
 			return bytes.Equal(wanted.GetSegmentId(), segmentId) && wanted.GetOffset() == offset && wanted.GetLength() == length
 		}) {
 			return
 		}
-		ranges = append(ranges, &protocol.EvsReadRange{SegmentId: segmentId, Offset: offset, Length: length})
+		self.ranges = append(self.ranges, &protocol.EvsReadRange{SegmentId: segmentId, Offset: offset, Length: length})
 	}
 	for _, locator := range entry.GetChain() {
 		headerByteCount := uint32(evsSegmentKeyedHeaderByteCount)
@@ -347,18 +398,24 @@ func (self *EvsRepo) fetchVersionMissing(ctx context.Context, result *evsReadRes
 		want(locator.GetId(), 0, headerByteCount)
 		want(locator.GetId(), locator.GetOffset(), locator.GetLength())
 	}
-	slotIds := [][]byte{}
 	for _, slotId := range entry.GetSlotIds() {
-		if _, ok := result.objects.slot(slotId); !ok {
-			slotIds = append(slotIds, slotId)
+		if objects.holdsSlot(slotId) || slices.ContainsFunc(self.slotIds, func(wanted []byte) bool { return bytes.Equal(wanted, slotId) }) {
+			continue
 		}
+		self.slotIds = append(self.slotIds, slotId)
 	}
+	return nil
+}
+
+// Fetches missing into result's objects, its rounds naming named beside their ranges. chain is the versionless
+// version's whose replacement a round may tell of (fetchVersionMissing), nil for others.
+func (self *EvsRepo) fetchObjects(ctx context.Context, result *evsReadResult, missing *evsReadMissing, named []*protocol.EvsReadPath, chain []*protocol.EvsLocator) error {
 	// a round takes at most 64 ranges of at most 32 MiB in all (§11.9's request row), so a file past that, a chunked
 	// one of up to 2 GiB, fetches in rounds; the slots go with the first
 	requests := []*protocol.EvsReadRequest{}
 	var request *protocol.EvsReadRequest
 	requestByteCount := uint64(0)
-	for _, readRange := range ranges {
+	for _, readRange := range missing.ranges {
 		if request == nil || EvsReadMaxRangeCount <= len(request.Ranges) || EvsReadMaxRangeByteCount < requestByteCount+uint64(readRange.GetLength()) {
 			request = &protocol.EvsReadRequest{RefId: result.refId.Bytes(), PinVersion: result.head.Version, Paths: named}
 			requests = append(requests, request)
@@ -367,11 +424,11 @@ func (self *EvsRepo) fetchVersionMissing(ctx context.Context, result *evsReadRes
 		request.Ranges = append(request.Ranges, readRange)
 		requestByteCount += uint64(readRange.GetLength())
 	}
-	if 0 < len(slotIds) {
+	if 0 < len(missing.slotIds) {
 		if len(requests) == 0 {
 			requests = append(requests, &protocol.EvsReadRequest{RefId: result.refId.Bytes(), PinVersion: result.head.Version})
 		}
-		requests[0].SlotIds = slotIds
+		requests[0].SlotIds = missing.slotIds
 	}
 	for _, request := range requests {
 		// a round's ranges in the read's one budget
@@ -383,7 +440,7 @@ func (self *EvsRepo) fetchVersionMissing(ctx context.Context, result *evsReadRes
 			if pathReply.GetState() != protocol.EvsReadPathState_EVS_READ_PATH_COLLECTED {
 				continue
 			}
-			for _, locator := range entry.GetChain() {
+			for _, locator := range chain {
 				if protocol.EvsLocatorKind(locator.GetKind()) == protocol.EvsLocatorKind_EVS_LOCATOR_VERSIONLESS_SEGMENT {
 					result.objects.missing[hex.EncodeToString(locator.GetId())] = true
 				}

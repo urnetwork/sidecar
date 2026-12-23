@@ -525,6 +525,34 @@ func (self *MailImapStore) Body(ctx context.Context, message *MailImapMessage) (
 	return raw, nil
 }
 
+// Whether bodies can be read together.
+func (self *MailImapStore) readsTogether() bool {
+	_, ok := self.mailbox.(mailStoreTogether)
+	return ok
+}
+
+// Body for each of messages, those of the mailbox itself in as few reads as its store takes.
+func (self *MailImapStore) bodies(ctx context.Context, messages []*MailImapMessage) ([]*Blob, []error) {
+	raws, errs := make([]*Blob, len(messages)), make([]error, len(messages))
+	if together, ok := self.mailbox.(mailStoreTogether); ok && 1 < len(messages) {
+		indexes, paths := []int{}, []string{}
+		for index, message := range messages {
+			if tombstoned, err := self.uids.Tombstoned(message.Key); err == nil && !tombstoned && message.Key.RepoId == self.mailboxId {
+				indexes, paths = append(indexes, index), append(paths, MailMessagePath(message.Key.Month, message.Key.Id))
+			}
+		}
+		for at, raw := range together.readTogether(ctx, paths, int64(self.settings.BodyMaxByteCount)) {
+			raws[indexes[at]] = raw
+		}
+	}
+	for index, message := range messages {
+		if raws[index] == nil {
+			raws[index], errs[index] = self.Body(ctx, message)
+		}
+	}
+	return raws, errs
+}
+
 // One flag change a client stores.
 type MailImapFlagChange struct {
 	// \Seen, \Flagged or \Deleted.
