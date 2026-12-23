@@ -5,7 +5,6 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
-	"testing"
 )
 
 // Lets the signed-stream fixture compare the private projection to the actual direct record reference.
@@ -34,64 +33,37 @@ func (self *ProgramStore) CheckChildPromptForTest(ctx context.Context, programId
 	return self.childPromptRoot(ctx, version, peer, HarnessRunOrigin(runId, agentId, false))
 }
 
-// A run that goes on writes between the views that open it. Each view that finds a body still to be read has it read,
-// and the run binds once none is left.
-func CheckProgramRunOpensWhileItWritesForTest(t *testing.T, record *SidecarRecord, journal *SessionJournal, store *ProgramStore) {
-	t.Helper()
-	ctx := t.Context()
-	program, agent, run := NewId(), NewId(), NewId()
-	parent := ""
-	write := func(key string) {
-		t.Helper()
-		node := &SessionNode{Key: key, ParentKey: parent, Type: SessionNodeMessage, Item: []byte("{}")}
-		if parent == "" {
-			node.ProgramId = &program
-		}
-		batch, err := journal.Journal(ctx, &SessionRun{RunId: run, AgentId: &agent}, node)
-		if err != nil || len(batch) != 1 || batch[0] == nil || batch[0].Entry == nil {
-			t.Fatal("journal", err)
-		}
-		parent = key
-		if err := record.Land(ctx, []*RecordEntryRef{batch[0].Entry}); err != nil {
-			t.Fatal("land", err)
-		}
-	}
-	write("root")
-	vault, err := store.readableVault()
+// Opens run as a device that starts its remote child does, writing its next entry after each view and before the bodies
+// that view named are read. Answers how many bodies each view named, and whether the run is bound to program and agent.
+func (self *ProgramStore) OpenProgramRunWhileItWritesForTest(ctx context.Context, runId, programId, agentId Id, writes []func()) ([]int, bool, error) {
+	vaultId, err := self.readableVault()
 	if err != nil {
-		t.Fatal(err)
+		return nil, false, err
 	}
-	if err := record.Reader().Sync(ctx, vault); err != nil {
-		t.Fatal(err)
+	reader := self.record.Reader()
+	if err := reader.Sync(ctx, vaultId); err != nil {
+		return nil, false, err
 	}
-
 	var binding *programRunBinding
-	views := []int{}
-	if err := store.viewFetched(ctx, vault, func(deferred map[[sha256.Size]byte]bool) error {
-		if err := store.viewProgramRun(ctx, vault, run, func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
+	counts := []int{}
+	err = self.viewFetched(ctx, vaultId, func(deferred map[[sha256.Size]byte]bool) error {
+		if err := self.viewProgramRun(ctx, vaultId, runId, func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
 			if root.State == RecordEntryDeferred {
 				deferred[root.Leaf] = true
 				return nil
 			}
 			var err error
-			binding, err = checkedProgramRun(ctx, log, run, root.Leaf, root, entries, deferred)
+			binding, err = checkedProgramRun(ctx, log, runId, root.Leaf, root, entries, deferred)
 			return err
 		}); err != nil {
 			return err
 		}
-		if views = append(views, len(deferred)); len(views) <= 2 {
-			// the agent's next entry comes before the bodies this view named were read
-			write([]string{"next", "last"}[len(views)-1])
-			return record.Reader().Sync(ctx, vault)
+		counts = append(counts, len(deferred))
+		if len(writes) < len(counts) {
+			return nil
 		}
-		return nil
-	}); err != nil {
-		t.Fatalf("a run that goes on did not open after %v bodies: %v", views, err)
-	}
-	if len(views) != 4 || views[0] != 1 || views[1] != 1 || views[2] != 1 || views[3] != 0 {
-		t.Fatalf("the views named %v bodies to read", views)
-	}
-	if binding == nil || binding.programId != program || binding.agentId != agent {
-		t.Fatalf("the run is bound to %+v", binding)
-	}
+		writes[len(counts)-1]()
+		return reader.Sync(ctx, vaultId)
+	})
+	return counts, err == nil && binding != nil && binding.programId == programId && binding.agentId == agentId, err
 }

@@ -3,6 +3,7 @@
 package sidecar_test
 
 import (
+	"slices"
 	"errors"
 	"testing"
 
@@ -72,7 +73,26 @@ func TestProgramOfRunRecoversPromptAncestry(t *testing.T) {
 // A child on another device is admitted by its parent's run, which goes on as it is read there.
 func TestProgramRunOpensWhileItWrites(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
-	sidecar.CheckProgramRunOpensWhileItWritesForTest(t, world.record, world.journal, testOpenProgramStore(t, world.record))
+	store := testOpenProgramStore(t, world.record)
+	programId, runId, agentId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	world.world.runs.StartRun(runId)
+	writes := []func(){}
+	for _, node := range testProgramPromptNodes(t, world, &programId) {
+		writes = append(writes, func() {
+			testRecordAppend(t, world.record, &sidecar.RecordDraft{
+				Kind: sidecar.RecordKindSessionEntry, Source: sidecar.RecordSourceObserved, RunId: &runId, AgentId: &agentId,
+				Body: node,
+			})
+			if err := world.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	writes[0]()
+	counts, bound, err := store.OpenProgramRunWhileItWritesForTest(t.Context(), runId, programId, agentId, writes[1:])
+	if err != nil || !bound || !slices.Equal(counts, []int{1, 1, 1, 0}) {
+		t.Fatalf("a run that goes on opened after views that named %v bodies, bound %t: %v", counts, bound, err)
+	}
 }
 
 // A signed local child can share the program without being the system-root agent.
