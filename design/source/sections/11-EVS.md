@@ -3151,7 +3151,9 @@ re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, the
 - **Provisional.** A signature doesn't show whether the owner cancelled the drop later. The absent content reads as provisional until the same DROP commits at its place in the re-seeded history, where its `base_chain` shows that it was signed over exactly the history before it. If a cancel follows, or the ref ends before the DROP, evs reports the content as lost, never as dropped.
 - **Rollout.** An evs that doesn't know the field refuses the call and never ignores the field, and a device asks first whether evs knows it. Only then does a full mirror send the DROPs and delete the content of the drops it held back.
 - **Known limit.** evs can't catch a mirror that ends after the DROP and leaves out a later cancel. A device whose pin lies past that point sees the history end too early, as with any shortened re-seed today.
-- **Open.** Whether the drop job and the storage bill count an absent segment as nothing. This has not been checked in the code, and needs a test when the rules are built.
+- **Open.**
+  - Whether the drop job and the storage bill count an absent segment as nothing. This has not been checked in the code, and needs a test when the rules are built.
+  - What evs says of a version that is still its path's newest at the end of the re-seed, while its versionless content is absent and no DROP explains it. Today it commits without a word, since evs can't know while it takes a version whether a later one replaces it. Whether evs then reports that content as lost, as it does for a provisional drop that is never confirmed, is to be decided when this is built. The third check covers versioned content (kind 1) alone, and versionless content stays as it is today.
 
 #### 11.13.1 Local stores (owner decision 816)
 
