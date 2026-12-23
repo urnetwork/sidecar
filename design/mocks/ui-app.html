@@ -2316,7 +2316,7 @@ FAIL  3 of 20 runs</pre></div>
     <p>Upgrades ravenwood to the Team plan. Everything stays: your devices, addresses, mail and storage. You become its first Owner, with two more seats ready for the next people.</p>
     <div class="seg" style="height:38px"><span class="on">Monthly</span><span>Yearly</span></div>
     <div class="card" style="margin-top:10px;background:var(--card-2);padding:2px 13px 4px">
-      <div class="kv"><span>Team, 3 seats</span><span>$10 a month</span></div>
+      <div class="kv"><span>Team, 3 seats</span><span>the store’s price</span></div>
       <div class="kv"><span>Seats</span><span>3 · you and two more</span></div>
       <div class="kv"><span>Pro's unused days</span><span>credited</span></div>
     </div>
@@ -2327,11 +2327,11 @@ FAIL  3 of 20 runs</pre></div>
       <li class="ok"><svg class="i"><use href="#i-check"/></svg>Each seat raises the team's caps by about Pro's</li>
     </ul>
     <div class="btns"><div class="btn">Upgrade to Team</div></div>
-    <p class="muted small" style="text-align:center;margin:8px 0 0">All three seats are billed through the App Store. Add more on ur.io, $10 a month each.</p>
+    <p class="muted small" style="text-align:center;margin:8px 0 0">All three seats are billed through the App Store. Add more on ur.io.</p>
   </div>
   <i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">A4</span>Create a team</b>Team's row in a personal network opens this: creating a team is the upgrade to the Team plan, in place, so nothing moves. The app sells a three-seat Team subscription through the store, $10 a month or $80 a year, the first three seats for one seat's price; further seats are bought on ur.io through Stripe (UI-16). Upgrade to Team makes the person the team's first Owner.<span class="src">UI-14, UI-16 · DESIGN §7.5 (team-create), §20 · the plan from the answer to Q-UI-19 · Q-UI-45 to Q-UI-47</span></figcaption>
+<figcaption><b><span class="id">A4</span>Create a team</b>Team's row in a personal network opens this: creating a team is the upgrade to the Team plan, in place, so nothing moves. The app sells a three-seat Team subscription through the store and shows the price the store gives, never one written in the app; until the store has it, the seats say Coming soon, with no price and no button (UI-104). Further seats are bought on ur.io through Stripe (UI-16). Upgrade to Team makes the person the team's first Owner.<span class="src">UI-14, UI-16 · DESIGN §7.5 (team-create), §20 · the plan from the answer to Q-UI-19 · Q-UI-45 to Q-UI-47</span></figcaption>
 </figure>
 
 
@@ -2812,22 +2812,22 @@ FAIL  3 of 20 runs</pre></div>
     <div class="pend" style="margin-top:10px">
       <div class="ph"><span class="ic" style="width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:var(--card-2)"><svg class="i"><use href="#i-laptop"/></svg></span><div class="m"><div class="t">dana-laptop</div><div class="d">dana@acme.com · macOS · signed in with Okta · 2 min ago</div></div></div>
       <div class="pk"><span>Role <span class="sel">Engineering<svg class="i"><use href="#i-chevd"/></svg></span></span><span class="ip">100.88.16.23</span></div>
-      <div class="pa"><span class="btn s">Approve</span><span class="btn q">Refuse</span></div>
+      <div class="pa"><span class="btn s">Approve</span></div>
     </div>
     <div class="pend">
       <div class="ph"><span class="ic" style="width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:var(--card-2)"><svg class="i"><use href="#i-server"/></svg></span><div class="m"><div class="t">ci-runner-4</div><div class="d">auth key ci-fleet · Linux · 10:02</div></div></div>
       <div class="pk"><span>Role <span class="sel">CI<svg class="i"><use href="#i-chevd"/></svg></span></span><span class="ip">100.88.48.4</span></div>
-      <div class="pa"><span class="btn s">Approve</span><span class="btn q">Refuse</span></div>
+      <div class="pa"><span class="btn s">Approve</span></div>
     </div>
     <div class="pend">
       <div class="ph"><span class="ic" style="width:36px;height:36px;border-radius:11px;display:grid;place-items:center;background:var(--card-2)"><svg class="i"><use href="#i-user"/></svg></span><div class="m"><div class="t">jordan@acme.com</div><div class="d">New from Okta · no device yet</div></div></div>
       <div class="pk"><span>Role <span class="sel">Member<svg class="i"><use href="#i-chevd"/></svg></span></span><span>Gets an invite for a first device</span></div>
-      <div class="pa"><span class="btn s">Admit</span><span class="btn q">Refuse</span></div>
+      <div class="pa"><span class="btn s">Admit</span></div>
     </div>
   </div>
   <nav class="tabs" data-on="account"></nav><i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">TM3</span>Waiting for approval</b>Each waiting device or person, how it arrived and the role it will get, with the address that role's range will give it. A person from the identity provider is admitted first, then their first device enrolls from the invite that admission sends. A device's Approve opens its own request, with the person's name and the number to compare with them; several are never approved at once.<span class="src">UI-3 · UI-87 · DESIGN §7.6 (JIT: a pending member an admin device admits), §7.7 (approval is admission)</span></figcaption>
+<figcaption><b><span class="id">TM3</span>Waiting for approval</b>Each waiting device or person, how it arrived and the role it will get, with the address that role's range will give it. A person from the identity provider is admitted first, then their first device enrolls from the invite that admission sends. A device's Approve opens its own request, with the person's name and the number to compare with them; several are never approved at once. Nothing can refuse a device yet, so there is no Refuse, and the request says so.<span class="src">UI-3 · UI-87 · UI-104 · DESIGN §7.6 (JIT: a pending member an admin device admits), §7.7 (approval is admission)</span></figcaption>
 </figure>
 
 <!-- TM4 auth key -->
@@ -11504,8 +11504,8 @@ Choose a network to offer a session.</pre>
 <div class="ex-view">
 <h3>Make Studio a Team</h3>
 <p>Keep the same network, devices, addresses and mail. You become its first Owner.</p>
-<div class="ex-row"><span>Three seats<small>Billed through your store</small></span><b>$10/month</b></div>
-<div class="ex-row"><span>Annual option</span><b>$80/year</b></div>
+<div class="ex-row"><span>Three seats<small>Billed through your store</small></span><b>The store’s price</b></div>
+<div class="ex-row"><span>Annual option</span><b>The store’s price</b></div>
 <p>Local stores move into hosted storage through the migration wizard. Review retention and costs separately.</p>
 <div class="ex-ops"><span class="ex-main">Upgrade to Team</span><span>Cancel</span></div>
 </div>
@@ -12612,7 +12612,7 @@ scan → brief · message</code>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>ST1 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-burner-title">Bar over Burner</strong>The bar stays above this tab while content lives outside the current store. Sync status stays at the foot.</figcaption>
+<figcaption><small>ST1 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-burner-title">Bar over Burner</strong>The bar stays above this tab while content lives outside the current store. A phone can’t move its own storage yet, so there it offers no move (UI-104). Sync status stays at the foot.</figcaption>
 </figure>
 <figure class="ex-sheet" id="storage-bot" aria-labelledby="storage-bot-title">
 <div class="ex-art">
@@ -12630,7 +12630,7 @@ scan → brief · message</code>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>ST1 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-bot-title">Bar over Bot</strong>The bar stays above this tab while content lives outside the current store. Sync status stays at the foot.</figcaption>
+<figcaption><small>ST1 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-bot-title">Bar over Bot</strong>The bar stays above this tab while content lives outside the current store. A phone can’t move its own storage yet, so there it offers no move (UI-104). Sync status stays at the foot.</figcaption>
 </figure>
 <figure class="ex-sheet" id="storage-sync" aria-labelledby="storage-sync-title">
 <div class="ex-art">
@@ -12663,15 +12663,14 @@ scan → brief · message</code>
 <span class="ex-tag ex-ok">Community</span>
 <h4>On this device</h4>
 <div class="ex-row"><span>Used<small>17 GiB free</small></span><b>1.2 GiB</b></div>
-<p>Your data lives on your devices, and in your phone’s encrypted backup with Apple or Google if backup is on.</p>
-<div class="ex-row"><span>Include in this phone’s backup<small>Sealed copies · keys depend on keychain backup</small></span><b>On</b></div>
+<p>Your data lives on your devices.</p>
 <div class="ex-row"><span>Store cap</span><b>No cap</b></div>
 <div class="ex-row"><span>Paired devices</span><b>1</b></div>
 <div class="ex-ops"><a class="ex-main" href="#storage-indexer">Choose a store indexer</a><a href="#pairing-list">Paired devices</a><a href="#storage-export">Export</a><a href="#storage-import">Import</a></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>ST3 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-island-title">On this device</strong>This island holds its own copy. A paired phone accesses services without merging stores.</figcaption>
+<figcaption><small>ST3 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-island-title">On this device</strong>This island holds its own copy. A paired phone accesses services without merging stores. A phone says nothing of a backup until its app has one and the system has confirmed it (UI-104).</figcaption>
 </figure>
 <figure class="ex-sheet" id="storage-missing" aria-labelledby="storage-missing-title">
 <div class="ex-art">
@@ -12686,7 +12685,7 @@ scan → brief · message</code>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>ST3 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-missing-title">Restored without keys</strong>No successful restore, pairing or destructive cleanup is implied when the keys are unavailable.</figcaption>
+<figcaption><small>ST3 · UI-24 · DESIGN §§7.9, 11.12, 19.4 and 20.7</small><strong id="storage-missing-title">Restored without keys</strong>For a phone whose app has a backup; none has one yet (UI-104). No successful restore, pairing or destructive cleanup is implied when the keys are unavailable.</figcaption>
 </figure>
 <figure class="ex-sheet" id="storage-nas" aria-labelledby="storage-nas-title">
 <div class="ex-art">
