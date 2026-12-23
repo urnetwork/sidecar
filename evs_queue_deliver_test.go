@@ -305,15 +305,21 @@ func TestEvsQueueKeepsADepositItsCallerRanOutOfTimeFor(t *testing.T) {
 	}}
 	ctx, runOut := context.WithCancel(t.Context())
 	defer runOut()
+	segments := &evsTestTransport{handler: http.HandlerFunc(writer.server.serveSegment)}
+	posts := 0
 	writer.holder.next = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		// nothing answers, until the caller gives up
+		if request.Method == http.MethodPut {
+			return segments.RoundTrip(request)
+		}
+		// the deposit may have landed: nothing answers it until the caller gives up
+		posts += 1
 		runOut()
 		return nil, ctx.Err()
 	})
 	body := []byte("the holder said nothing")
 	result, err := writer.repo.Deposit(ctx, &EvsDepositArgs{Body: bytes.NewReader(body), Size: int64(len(body))})
-	if err != nil || result == nil || result.Queued == nil {
-		t.Fatalf("a deposit its caller ran out of time for: %+v, %v", result, err)
+	if err != nil || result == nil || result.Queued == nil || posts != 1 {
+		t.Fatalf("a deposit its caller ran out of time for: %+v, %v, %d POSTs", result, err, posts)
 	}
 	if waiting, err := client.QueueWaiting(true); err != nil || len(waiting) != 1 || waiting[0].QueueId != result.Queued.QueueId {
 		t.Fatalf("what waits for the holder: %d changes, %v", len(waiting), err)
