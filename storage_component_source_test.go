@@ -172,9 +172,28 @@ func TestStorageMigrationSourceStartsFromTheDevicesKeys(t *testing.T) {
 			t.Fatalf("generation %d of the copy: %+v, %v", i+1, copied, err)
 		}
 	}
+	// the clients took the device's own next generation from the store, which holds no wrap of it to them
+	hold(3, groupId)
+	keyless, err := (&gkmHeldGeneration{generation: generations[2]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := scoped.Put(gkmGenerationRecordName(repoId, 3), keyless); err != nil {
+		t.Fatal(err)
+	}
+	ahead := &gkmRepoPins{groupId: groupId, epoch: 4, epochAuthenticator: []byte{4}, generation: 3, commitment: generations[2].Rotate.GetCommitment()}
+	if err := scoped.Put(gkmRepoRecordName(repoId, "pins"), ahead.encode()); err != nil {
+		t.Fatal(err)
+	}
+	if pins := take(); pins.generation != 3 || pins.epoch != 4 {
+		t.Fatalf("the copy's own epoch: %+v", pins)
+	}
+	if copied, err := storageMigrationHeldGeneration(scoped, repoId, 3); err != nil || copied == nil || copied.key == nil {
+		t.Fatalf("the newest generation's key was not taken: %+v, %v", copied, err)
+	}
 	// the device took the destination's group for the repo
-	hold(2, NewId())
-	if pins := take(); pins.groupId != groupId || pins.generation != 2 {
+	hold(3, NewId())
+	if pins := take(); pins.groupId != groupId || pins.generation != 3 {
 		t.Fatalf("the copy followed the device into another group: %+v", pins)
 	}
 }
