@@ -535,6 +535,90 @@ func TestAPreApprovedKeysGoneCallerLeavesNoClient(t *testing.T) {
 	}
 }
 
+// A medium that refuses the next commit of sidecar.json, as a kill just before it.
+type testCommitFaultBackend struct {
+	SidecarStoreBackend
+	stateLock sync.Mutex
+	armed     bool
+}
+
+func (self *testCommitFaultBackend) arm() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.armed = true
+}
+
+func (self *testCommitFaultBackend) CreateTemp() (SidecarStoreBackendFile, error) {
+	file, err := self.SidecarStoreBackend.CreateTemp()
+	if err != nil {
+		return nil, err
+	}
+	return &testCommitFaultFile{SidecarStoreBackendFile: file, backend: self}, nil
+}
+
+type testCommitFaultFile struct {
+	SidecarStoreBackendFile
+	backend *testCommitFaultBackend
+}
+
+func (self *testCommitFaultFile) Rename(path string) error {
+	self.backend.stateLock.Lock()
+	refused := self.backend.armed && path == stateJsonPath
+	if refused {
+		self.backend.armed = false
+	}
+	self.backend.stateLock.Unlock()
+	if refused {
+		return errors.New("a synthetic kill before the commit")
+	}
+	return self.SidecarStoreBackendFile.Rename(path)
+}
+
+// An enrollment that ended after its keychain writes and before its commit leaves an anchor, a reader seed and a signed
+// admission of a sidecar that never was. The next key's enrollment stands on its own: another head is no mismatch, a
+// plain key brings no anchor, and the old admission is never posted, so it spends no use and admits no ghost.
+func TestAKilledEnrollmentLeavesTheNextKeyNothing(t *testing.T) {
+	for _, plain := range []bool{false, true} {
+		backend := &testCommitFaultBackend{SidecarStoreBackend: NewSidecarMemoryBackend()}
+		world := newTestEnrollWorldOn(t, backend)
+		world.api.log = newTestEnrollLog(t, world.api.networkId)
+		log := world.api.log
+		killed, bundle := log.preApproved(t, "killed", 1)
+		backend.arm()
+		if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testBundleKey(t, bundle)}); err == nil {
+			t.Fatal("an enrollment that was not committed succeeded")
+		}
+		secrets := world.instance.secrets(world.api.networkId, sidecarCoreSecretsNamespace)
+		if names, err := secrets.List(sidecarPendingStatementPrefix); err != nil || len(names) != 1 || len(world.api.deltaPosts) != 0 {
+			t.Fatalf("the killed enrollment kept %v and posted %d: %v", names, len(world.api.deltaPosts), err)
+		}
+
+		next, nextBundle := log.preApproved(t, "next", 1)
+		key, admitted := testBundleKey(t, nextBundle), uint32(1)
+		if plain {
+			key, admitted = testAuthKeyBearer(), 0
+		}
+		if err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: key}); err != nil {
+			t.Fatalf("plain %t: %v", plain, err)
+		}
+		awaitTestBundleRepost(t, world)
+		state := log.net.log.State()
+		if state.Delegation(killed.id).GetAdmissions() != 0 || state.Delegation(next.id).GetAdmissions() != admitted || len(world.api.deltaPosts) != int(admitted) {
+			t.Errorf("plain %t: %d killed and %d next admissions of %d posts", plain, state.Delegation(killed.id).GetAdmissions(),
+				state.Delegation(next.id).GetAdmissions(), len(world.api.deltaPosts))
+		}
+		anchor, err := world.sidecar.Anchor()
+		_, keyErr := world.sidecar.delegationPrivateKey()
+		if plain {
+			if !errors.Is(err, ErrSidecarStoreAbsent) || !errors.Is(keyErr, ErrGkmKeyMissing) {
+				t.Errorf("a plain key's device holds the anchor %+v, %v, and a reader key, %v", anchor, err, keyErr)
+			}
+		} else if err != nil || anchor.Head.GetVersion() != nextBundle.HeadVersion || keyErr != nil {
+			t.Errorf("the next key's anchor %+v: %v, %v", anchor, err, keyErr)
+		}
+	}
+}
+
 // A log that refuses the posted admission, as when its Delegation ends in between, leaves the device enrolled and not
 // admitted, which Enroll says; nothing is posted again.
 func TestAPreApprovedKeysRefusedAdmissionIsNotRetried(t *testing.T) {
