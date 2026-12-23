@@ -584,11 +584,13 @@ func TestDoctorNamesWhatIsGone(t *testing.T) {
 	}
 }
 
-// Data that waits is a note with its own command: each repo with a path to repair, and a store that has content to move.
-// A store that is where it belongs has no line.
+// Data that waits is a note with its own command: each repo with a path to repair, a store that has content to move, and
+// a network no indexer mirrors, whose command the computer that holds the store sends to another. A store that is where
+// it belongs has no line, and data takes nothing from the sign-in's own line.
 func TestDoctorNamesDataAndLeavesIt(t *testing.T) {
 	doctor, output, _ := testUrDoctor(t)
-	repoId, networkId, settledId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	repoId, networkId, settledId, sidecarId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	status := &urStatusReply{Networks: []urNetworkStatus{{NetworkId: networkId, SidecarId: &sidecarId}, {NetworkId: settledId, SidecarId: &sidecarId}}}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, method := range []*sidecar.DaemonMethod{
 			{Name: urMethodStatusPrefix, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
@@ -600,12 +602,20 @@ func TestDoctorNamesDataAndLeavesIt(t *testing.T) {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				state := &sidecar.DaemonStorageState{Mode: "network", HolderThis: true}
+				state := &sidecar.DaemonStorageState{Mode: "network", HolderThis: params.Network != networkId.String()}
 				if params.Network == networkId.String() {
 					state.Migrations, state.MigrationBytes = 1, 4096
 				}
 				return &sidecar.DaemonStorageReply{Storage: state}, nil
 			}},
+			{Name: urMethodStatusCoverage, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
+				reply := &urStatusCoverageReply{}
+				for _, id := range []sidecar.Id{networkId, settledId} {
+					reply.Networks = append(reply.Networks, &urNetworkCoverage{NetworkId: id, Lines: []string{"unmirrored: network " + id.String() + ": no indexer is designated for mirror"}})
+				}
+				return reply, nil
+			}},
+			{Name: urMethodStatus, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) { return status, nil }},
 		} {
 			if err := daemon.RegisterMethod(method); err != nil {
 				t.Fatal(err)
@@ -614,13 +624,15 @@ func TestDoctorNamesDataAndLeavesIt(t *testing.T) {
 	})
 	reached, _, _ := newTestUrCli(daemon.socketPath)
 	doctor.cli.socketPath, doctor.cli.dialDaemon = reached.socketPath, reached.dialDaemon
-	status := &urStatusReply{Networks: []urNetworkStatus{{NetworkId: networkId}, {NetworkId: settledId}}}
-	check := urDoctorCheck{name: "data", read: func(ctx context.Context) []urDoctorFinding { return doctor.data(ctx, status) }}
+	check := urDoctorCheck{name: "Sign-in and keys", read: doctor.identity}
 	if err := doctor.report(t.Context(), []urDoctorCheck{check}, false, true); err != nil {
 		t.Fatalf("a note is no failure: %v\n%s", err, output)
 	}
-	want := "  · A path waits for its repair in repo " + repoId.String() + ". Data, not doctor's: ur evs repair " + repoId.String() + "\n" +
-		"  · A store of network " + networkId.String() + " must move. Data, not doctor's: ur storage migrate --network=" + networkId.String() + "\n"
+	want := "  ✓ Sign-in and keys\n" +
+		"  · A path waits for its repair in repo " + repoId.String() + ". Data, not doctor's: ur evs repair " + repoId.String() + "\n" +
+		"  · A store of network " + networkId.String() + " must move. Data, not doctor's: ur storage migrate --network=" + networkId.String() + "\n" +
+		"  · No indexer mirrors all of network " + networkId.String() + ". Data, not doctor's: ur indexer add --network=" + networkId.String() + "\n" +
+		"  · No indexer mirrors all of network " + settledId.String() + ". Data, not doctor's: ur indexer add --network=" + settledId.String() + " on another computer\n"
 	if output.String() != want {
 		t.Fatalf("want\n%s\ngot\n%s", want, output)
 	}

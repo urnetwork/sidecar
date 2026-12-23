@@ -108,6 +108,14 @@ func TestUrRunSteerAndStop(t *testing.T) {
 	}
 }
 
+// A run that waits for something nobody here can end says what (DESIGN-COMPUTE §34.5).
+func TestUrRunSummaryNamesItsWait(t *testing.T) {
+	card := &sidecar.DaemonRunCard{Id: "run-id", State: "sent", Device: "dana-laptop", Waits: "dana-laptop, which is away"}
+	if text := urRunSummary(card); !strings.HasSuffix(text, "  waits for dana-laptop, which is away") {
+		t.Fatalf("a request its device has not taken reads %q", text)
+	}
+}
+
 // A prompt the harness can't relay names the device it waits at, and gives no
 // id a person would answer from here in vain (BOT-6).
 func TestUrRunPromptAtSession(t *testing.T) {

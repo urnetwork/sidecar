@@ -174,6 +174,8 @@ type evsDropClient struct {
 	applier func(ctx context.Context, drop *SidecarExecutedDrop) error
 	// the previews EraseFile may name (evs_file_erase.go)
 	fileErases evsFileErasePreviews
+	// the erasures this device has not finished (evs_file_erase_journal.go)
+	fileEraseJournal *evsFileEraseJournal
 	// each drop read for a file erasure's note, nil for one that carries none (evs_erase_holders.go)
 	dropIdErasures map[Id]*evsFileEraseDrop
 }

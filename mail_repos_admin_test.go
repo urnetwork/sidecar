@@ -174,6 +174,10 @@ func TestMailAdminInboxOfATeamIsReadByItsAdminsAlone(t *testing.T) {
 	_, networkAdminId := network.world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_NETWORK_ADMIN)
 	network.makeTeam(ownerMemberId)
 	indexerId := network.world.fixture.agent(ownerMemberId, network.tag)
+	// what a network without a document gives its members on every general repo, as a Team has until its first one is saved
+	network.world.fixture.rule([]Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER)}, []*protocol.AclTarget{aclWildcardRepoTarget()},
+		protocol.AclAction_ACL_ACTION_WRITE, protocol.AclAction_ACL_ACTION_ADMIN)
+	plainId, _ := network.world.fixture.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
 	network.world.rebuild()
 	owner, admin, member, networkAdmin := network.device(t, ownerId), network.device(t, adminId), network.device(t, memberDeviceId), network.device(t, networkAdminId)
 
@@ -208,6 +212,9 @@ func TestMailAdminInboxOfATeamIsReadByItsAdminsAlone(t *testing.T) {
 	state := network.world.state()
 	if repo := state.Repo(inboxId); repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN || len(repo.GetGrants()) != 2 {
 		t.Fatalf("the inbox: %+v", repo)
+	}
+	if rights := aclTestRights(state, memberDeviceId, plainId, AclTokenAudienceEvs); !rights.Has(AclEvsRead | AclEvsAdmin) {
+		t.Fatalf("the rule over every repo gives a member %b on a plain one, so this test shows nothing", rights)
 	}
 	for name, reader := range map[string]struct {
 		sidecarId Id
@@ -286,8 +293,9 @@ func TestMailAdminInboxMovesToTheTeamByTheOwnersAct(t *testing.T) {
 	}
 }
 
-// A creator who is an admin no longer keeps a repo admin's way in until the act is done again: any Owner's or Admin's
-// device then ends it, a repo admin itself first where the creator's was the last, and the next act finds nothing to do.
+// The device that made the inbox loses every right in it with its member's role, at that very position and before anyone
+// acts: it reads nothing, and its admin row, which still stands, grants, deletes and names nothing. The act by an Owner's or
+// Admin's device then removes the row, a repo admin itself first where that was the last, and the next finds nothing to do.
 func TestMailAdminInboxEndsAFormerAdminsWayIn(t *testing.T) {
 	network := newMailAdminInboxTest(t)
 	ownerMemberId, ownerId := network.world.fixture.memberWithDevice(bridge.MemberRole_MEMBER_ROLE_OWNER)
@@ -302,8 +310,28 @@ func TestMailAdminInboxEndsAFormerAdminsWayIn(t *testing.T) {
 	network.world.fixture.view.members[adminMemberId].Role = bridge.MemberRole_MEMBER_ROLE_MEMBER
 	delete(network.world.fixture.view.configWriters, adminId)
 	network.world.rebuild()
-	if rights := aclTestRights(network.world.state(), adminId, inboxId, AclTokenAudienceEvs); !rights.Has(AclEvsRead) {
-		t.Fatalf("the former admin holds %b before the repair, so this test shows nothing", rights)
+	demoted := network.world.state()
+	if staleIds, kept := mailAdminInboxStaleAdmins(demoted, demoted.Repo(inboxId)); !slices.Equal(staleIds, []Id{adminId}) || kept {
+		t.Fatalf("the former admin's row left with its role, so this test shows nothing: %v", staleIds)
+	}
+	for _, audience := range []AclTokenAudience{AclTokenAudienceEvs, AclTokenAudienceGkm} {
+		if rights := aclTestRights(demoted, adminId, inboxId, audience); rights != 0 {
+			t.Errorf("the former admin holds %b at %v once its role changed", rights, audience)
+		}
+	}
+	memberSubject := network.world.fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	network.world.rebuild()
+	for what, act := range map[string]struct {
+		signedType bridge.SignedType
+		body       proto.Message
+	}{
+		"a RepoAdmin":  {bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{RepoId: inboxId.Bytes(), SidecarId: adminId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}},
+		"a RepoGrant":  {bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{RepoId: inboxId.Bytes(), Subject: memberSubject.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER}},
+		"a RepoDelete": {bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: inboxId.Bytes(), DeletionId: NewId().Bytes()}},
+	} {
+		if err := network.world.file(adminId, act.signedType, act.body); !errors.Is(err, ErrConfigAuthority) {
+			t.Errorf("the former admin files %s: %v", what, err)
+		}
 	}
 	owner.want(t, "after the demotion", MailAdminInboxUnfinished, inboxId, true)
 	if _, err := admin.create(t); !errors.Is(err, ErrMailAdminInboxAuthority) {
@@ -324,6 +352,46 @@ func TestMailAdminInboxEndsAFormerAdminsWayIn(t *testing.T) {
 	if _, err := owner.create(t); err != nil || len(network.world.filed) != filed {
 		t.Errorf("the act after the repair filed %v: %v", network.world.filed[filed:], err)
 	}
+}
+
+// The same through the network's own log, for whoever checks what a device signed: the admin who made the inbox erases,
+// drops and re-forms its keys only up to the AdminSet that takes the role away, while its row stands throughout. In an
+// ordinary repo it made, it stays repo admin.
+func TestMailAdminInboxsFormerAdminSignsNothingOfItsRepo(t *testing.T) {
+	net := newTestConfigNet(t)
+	admin := net.admitAdmin("admin inbox")
+	inboxId, plainId := testConfigId("the admin inbox"), testConfigId("an ordinary repo")
+	net.mustPost(admin, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
+		Header: net.header(), RepoId: inboxId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_ADMIN,
+	})
+	net.mustPost(admin, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: plainId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL})
+	check := func(when string, repoId Id, counts bool) {
+		t.Helper()
+		state := net.log.State()
+		acl, err := state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(state.Repo(repoId).GetAdmins(), func(row *protocol.AclRepoAdminRow) bool {
+			return slices.Equal(row.GetSidecarId(), admin.sidecarId.Bytes()) && AclRepoAdminStands(row)
+		}) {
+			t.Fatalf("%s: the admin's row does not stand, so this shows nothing", when)
+		}
+		if got := EvsRepoAdminIn(state, repoId, admin.sidecarId); got != counts {
+			t.Errorf("%s: a push checks it as the repo's admin: %t", when, got)
+		}
+		if got := acl.RepoAdminCounts(repoId, admin.sidecarId); got != counts {
+			t.Errorf("%s: its row counts: %t", when, got)
+		}
+		if err := GkmFormSignerAllowed(state, repoId, admin.sidecarId); (err == nil) != counts || err != nil && !errors.Is(err, ErrGkmNotWriter) {
+			t.Errorf("%s: it forms the repo's group: %v", when, err)
+		}
+	}
+	check("the inbox while an Admin", inboxId, true)
+	check("the ordinary repo while an Admin", plainId, true)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}})
+	check("the inbox once a member", inboxId, false)
+	check("the ordinary repo once a member", plainId, true)
 }
 
 // A Team scope has no admin inbox of its own: the read says so and offers nothing, and the act is refused.

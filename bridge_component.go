@@ -285,8 +285,10 @@ type BridgeComponent struct {
 	// the entries the callback read on the follower's goroutine, oldest first, which run takes
 	pending []*BridgeConfigEntry
 	// what run owns, read by Status and SignWindowDelegation under stateLock
-	sink          BridgeStateSink
-	compiled      *BridgeCompiled
+	sink     BridgeStateSink
+	compiled *BridgeCompiled
+	// whether the state in force has this device serve others (bridgeStateServes)
+	serves        bool
 	compileCount  uint64
 	compileErrors uint64
 	// generations whose provider serves, which overlap while one ends
@@ -404,11 +406,24 @@ func (self *BridgeComponent) Name() string {
 	return "bridge"
 }
 
-// Whether the bridge serves, which keeps the daemon from idling out (§5.8).
+// Whether the bridge is on, which keeps the daemon from idling out and its keychain open (§5.8, §5.9): under the state in
+// force this device holds a map or serves a subnet, an exit or a share. A device role alone is not on, since a daemon gives
+// each network it follows one for the compile (QD-1478); what it carries over the role itself, ur tun or a forward, it
+// tells beside (DaemonSettings.Busy).
 func (self *BridgeComponent) Active() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.sink != nil
+	return self.sink != nil && self.serves
+}
+
+// Whether state has its device serve others: a map it holds, or a subnet, an exit or a share it serves. Rules that do not
+// parse serve nothing.
+func bridgeStateServes(state *bridge.BridgeState) bool {
+	rules := &bridge.BridgeRules{}
+	if err := proto.Unmarshal(state.GetRules(), rules); err != nil {
+		return false
+	}
+	return 0 < len(rules.GetMaps())+len(rules.GetServed())+len(rules.GetShares())
 }
 
 // Sets the device role the component feeds, cli/'s adapter of device.Bridge for ur tun, once. Before its first state the
@@ -1116,6 +1131,9 @@ func (self *BridgeComponent) compileNow() {
 			defer self.stateLock.Unlock()
 			self.compiled = compiled
 			self.compileCount += 1
+			if accepted {
+				self.serves = bridgeStateServes(compiled.State)
+			}
 		}()
 		if accepted {
 			// FriendsAndFamily while a share the state in force serves stands (bridge_share.go): a state the role

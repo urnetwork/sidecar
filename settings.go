@@ -332,6 +332,9 @@ type SidecarLocalSettings struct {
 	// it, and a second instance on one host passes its own. Zero lets the OS choose each service's port, as a test
 	// does.
 	FirstPort int `settings:"zero"`
+	// How long a local service's address waits after an accept that failed for now, as while the process is out of file
+	// descriptors, before it accepts again: 100 ms, as the edges wait (mxedgeservice, tlsedgeservice).
+	AcceptRetryDelay time.Duration
 	// The longest hello line either end reads, the daemon's hello and its answer (§5.8): 16 KiB, far past any real
 	// one, which a cwd of a few hundred bytes bounds, and far below RequestByteCount, so a hello cannot hold memory.
 	// DaemonClientSettings carries the same value for a client.
@@ -357,6 +360,12 @@ type SidecarLocalSettings struct {
 	// far past a few devices' fetches, so a host on the LAN that opens connections and never authenticates holds
 	// bounded memory. One past it closes at once.
 	GitSshConnCount int
+	// The most sessions one of its connections holds at once, each one git process: 10, OpenSSH's MaxSessions, which a
+	// client that shares a connection expects.
+	GitSshSessionCount int
+	// How often git's ssh front asks again whether what runs over it still may, beside each config entry: 1 min, for a
+	// grant or a key that ends by its time, with no entry to say so. Zero or less asks at entries alone.
+	GitSshRecheckInterval time.Duration
 	// How long an act a remote-mode app's call began waits, built and unsigned, for the app's next call (§5.8's two
 	// calls, daemon_approvals.go): 2 min, room for the person's presence check on the app between them, which is
 	// outside each call's RequestTimeout (QD-518), and the sdk's own bound on such a call. Past it the act ends
@@ -678,6 +687,9 @@ type SidecarTlsSettings struct {
 	CertRetryMinInterval time.Duration
 	// The longest that wait grows to: 1 h.
 	CertRetryMaxInterval time.Duration
+	// How long a save of an endpoint's routes or invites waits for this device to compile them before it answers
+	// (tls_publish_rules.go): 5 s. The rules stand saved past it, and the policy that holds them follows.
+	RulesCompileTimeout time.Duration
 	// The most certificates a chain may hold, leaf first: 8 (DESIGN-DETAILS 17.2.15's ChainMaxCount).
 	CertChainMaxCount int
 	// The most bytes the chains and orders the manager keeps may take in its store: 1 MiB, some hundreds of chains.
@@ -773,6 +785,7 @@ func DefaultSidecarTlsSettings() *SidecarTlsSettings {
 		CertOrderPollMaxInterval:       5 * time.Minute,
 		CertRetryMinInterval:           time.Minute,
 		CertRetryMaxInterval:           time.Hour,
+		RulesCompileTimeout:            5 * time.Second,
 		CertChainMaxCount:              8,
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,
@@ -1148,6 +1161,10 @@ type SidecarSocketSettings struct {
 	// a reading, a publish's PublishGrantLandTimeout and a forward's AddressLandTimeout, well past §8.9's p99 of 5 s. A
 	// grant not held by then answers uncertain, naming the grant, which the listen asked again completes.
 	ListenGrantLandTimeout time.Duration
+	// How long the streams open on this device wait for it to read the local detail of a config base just saved, once
+	// the base's own rows still allow them (D-SOCK-14; installSocketConfig): 30 s, a reading, past the one read's own
+	// timeout. A detail not read by then says nothing for them any more, and they are reset.
+	ListenDetailTimeout time.Duration
 	// What an smtp/ listen's max_streams of 0 takes: 16, a receiver's (§15.5). Other names take the registration
 	// format's default (SocketFormatSettings.DefaultMaxStreams).
 	ReceiverMaxStreams int
@@ -1239,6 +1256,7 @@ func DefaultSidecarSocketSettings() *SidecarSocketSettings {
 		ListenPositionWait:      2 * time.Second,
 		TicketKeyOverlap:        60 * time.Second,
 		ListenGrantLandTimeout:  30 * time.Second,
+		ListenDetailTimeout:     30 * time.Second,
 		ReceiverMaxStreams:      16,
 		Forward: &SidecarSocketForwardSettings{
 			TargetDialTimeout:     2 * time.Second,
@@ -1345,6 +1363,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 			RequestByteCount:       4 * 1024 * 1024,
 			RequestTimeout:         30 * time.Second,
 			FirstPort:              17000,
+			AcceptRetryDelay:       100 * time.Millisecond,
 			HelloByteCount:         16 * 1024,
 			SessionBufferByteCount: 4 * 1024,
 			ReplyMaxDepth:          32,
@@ -1352,6 +1371,8 @@ func DefaultSidecarSettings() *SidecarSettings {
 			EventReplyEventCount:   256,
 			EventWaitTimeout:       25 * time.Second,
 			GitSshConnCount:        32,
+			GitSshSessionCount:     10,
+			GitSshRecheckInterval:  1 * time.Minute,
 			PresenceActTimeout:     2 * time.Minute,
 			PresenceActCount:       16,
 			ClockSkewThreshold:     5 * time.Minute,

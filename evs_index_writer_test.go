@@ -291,6 +291,36 @@ func TestIndexWriterWritesNothingWhereTheIndexDoesNot(t *testing.T) {
 	}
 }
 
+// An editor's draft in the vault is no document, so its checkpoints carry no index file. The vault's other files do.
+func TestIndexWriterLeavesAnEditorsDraftAlone(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	writer.world.config.repo.Kind = protocol.RepoKind_REPO_KIND_VAULT
+	writer.world.autoRefs = true
+	writer.test.client.SetFormat2Source(func() bool { return true })
+	writer.test.client.EnableFormat2Reader()
+	testIndexWriterOn(t, writer, testNewIndexRef())
+	draft := vaultDraftPrefix + "0f3c"
+	plan := func(name, content string) *EvsWritePlan {
+		t.Helper()
+		writer.server.know(name)
+		plan, err := writer.repo.PlanWrite(t.Context(), &EvsPlanArgs{
+			RefName: EvsMainRefName, RefId: writer.world.refId, Generation: 1,
+			Writes: []*EvsPathWrite{{Path: name, Content: strings.NewReader(content)}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(plan.closeContents)
+		return plan
+	}
+	if files := testIndexPlanned(plan("notes/a.txt", "plain words here\n")); len(files) == 0 {
+		t.Fatal("the vault's notes are not indexed")
+	}
+	if files := testIndexPlanned(plan(draft, `{"base":"cGxhaW4=","edited":"d29yZHM="}`)); len(files) != 0 {
+		t.Fatalf("a draft carried %d index files", len(files))
+	}
+}
+
 // 1.2.3's choose on a replaced version: a removal of an indexed text writes its document's tombstone at the removal's
 // version, read from the replaced version's text.
 func TestIndexWriterRemovalWritesItsTombstone(t *testing.T) {

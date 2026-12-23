@@ -8,9 +8,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strconv"
@@ -34,6 +36,51 @@ type fileDraftBody struct {
 	Edited        []byte             `json:"edited"`
 	Waiting       bool               `json:"waiting"`
 	DroppedMillis int64              `json:"dropped_ms"`
+}
+
+// The object as encoding/json writes it, in one buffer of its size: json's own buffers take three to four times that,
+// which a file at the editor's bound does not leave room for in a browser's Worker (DESIGN §18.4). An absent text is
+// null, as there, which fileDraftDecode refuses.
+func (self *fileDraftBody) encode() ([]byte, error) {
+	head, err := json.Marshal(struct {
+		Format uint32             `json:"format"`
+		Id     string             `json:"id"`
+		File   *protocol.FileLink `json:"file"`
+		Path   string             `json:"path"`
+	}{Format: self.Format, Id: self.Id, File: self.File, Path: self.Path})
+	if err != nil {
+		return nil, err
+	}
+	head = head[:len(head)-1]
+	base, edited, tail := `,"base":`, `,"edited":`, fmt.Sprintf(`,"waiting":%t,"dropped_ms":%d}`, self.Waiting, self.DroppedMillis)
+	data := make([]byte, 0, len(head)+len(base)+fileDraftTextLen(self.Base)+len(edited)+fileDraftTextLen(self.Edited)+len(tail))
+	data = appendFileDraftText(append(append(data, head...), base...), self.Base)
+	data = appendFileDraftText(append(data, edited...), self.Edited)
+	return append(data, tail...), nil
+}
+
+// What a text takes in the object.
+func fileDraftTextLen(text []byte) int {
+	if text == nil {
+		return len("null")
+	}
+	return len(`""`) + base64.StdEncoding.EncodedLen(len(text))
+}
+
+// A text as encoding/json writes one.
+func appendFileDraftText(data, text []byte) []byte {
+	if text == nil {
+		return append(data, "null"...)
+	}
+	return append(base64.StdEncoding.AppendEncode(append(data, '"'), text), '"')
+}
+
+// An empty text where there is none, sharing the bytes of any other.
+func fileDraftText(text []byte) []byte {
+	if text == nil {
+		return []byte{}
+	}
+	return text
 }
 
 // Compare the file identity and its version independently. An in-place
@@ -96,7 +143,8 @@ type fileDraftCheckpoint struct {
 }
 
 // Fresh checkpoints cannot replace a draft started on another device.
-// An empty edit is distinct from an absent byte field.
+// An empty edit is distinct from an absent byte field. The body holds the caller's two texts, which nobody changes in
+// place.
 func (self *fileDraftCheckpoint) write(ctx context.Context, base *fileEditorVersion, link *protocol.FileLink, edit []byte, waiting bool) error {
 	if self.id == (Id{}) {
 		self.id = newFileIdentity()
@@ -108,7 +156,7 @@ func (self *fileDraftCheckpoint) write(ctx context.Context, base *fileEditorVers
 	if !bytes.Equal(sum[:], link.Sha256) {
 		return ErrFileVersionChanged
 	}
-	body := &fileDraftBody{Format: 1, Id: hex.EncodeToString(self.id[:]), File: link, Path: base.path, Base: append([]byte{}, base.data...), Edited: append([]byte{}, edit...), Waiting: waiting}
+	body := &fileDraftBody{Format: 1, Id: hex.EncodeToString(self.id[:]), File: link, Path: base.path, Base: fileDraftText(base.data), Edited: fileDraftText(edit), Waiting: waiting}
 	if err := self.replace(ctx, body); err != nil {
 		return err
 	}
@@ -126,7 +174,7 @@ func (self *fileDraftCheckpoint) replace(ctx context.Context, body *fileDraftBod
 	var data []byte
 	if body != nil {
 		var err error
-		data, err = json.Marshal(body)
+		data, err = body.encode()
 		if err != nil {
 			return err
 		}

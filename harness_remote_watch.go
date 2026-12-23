@@ -176,7 +176,7 @@ func harnessRemoteEvent(event *HarnessEvent, status bool) *HarnessEvent {
 	}
 	switch event.Type {
 	case HarnessEventApprovalPending, HarnessEventApprovalResolved, HarnessEventUiResponse, HarnessEventAttachStatus, HarnessEventAttestation,
-		// the list is this device's alone, so another device's copy was not masked by it
+		// each device has its own views drawn again, once its own list holds the decision (harness_remote_shown.go)
 		HarnessEventRedaction:
 		return nil
 	case HarnessEventUiRequest:

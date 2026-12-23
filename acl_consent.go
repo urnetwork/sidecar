@@ -232,6 +232,23 @@ func (self *AclState) ConsentedFor(sidecarId Id, memberId Id) bool {
 	return sidecar != nil && sidecar.memberId == memberId && self.sidecarConsented(sidecar)
 }
 
+// Whether d was this member's config_signer when it signed at authPosition and has been removed or lost since: what it
+// signed then stands where a store takes the newest fact a device of the member left, never a setting (QD-1392). False
+// for a compromised device, whose cascade answers for what it signed, and for any other revocation.
+func (self *AclState) ConsentedForBeforeRemoval(sidecarId Id, memberId Id, authPosition uint64) bool {
+	sidecar := self.sidecarState(sidecarId)
+	if sidecar == nil || !sidecar.revoked || sidecar.parked || sidecar.facts.Row.GetRevokedAt() <= authPosition {
+		return false
+	}
+	switch sidecar.facts.Row.GetRevokeReason() {
+	case bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED:
+		// signed on the state at authPosition, so where the next entry would stand
+		return self.consentSignerCounts(sidecarId.Bytes(), memberId, authPosition+1)
+	default:
+		return false
+	}
+}
+
 // §16.6's approval_capable(d): config_signer(d, M), M its member (DESIGN-COMPUTE §16.6): consented, untagged, neither
 // ephemeral nor read_only, with no bit 3, so an agents' enclave approves nothing on a person's channel. A suspended one
 // approves nothing either, since a Suspend removes its activations (§8.6).

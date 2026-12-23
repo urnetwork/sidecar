@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -209,6 +210,37 @@ func TestUrIdGroupCommandsAreConfirmedOnTheTerminal(t *testing.T) {
 	}
 }
 
+// Each group command brings the poster of its person's yes on the network it names, which the daemon's own mail client
+// then files by; a daemon's evs client files nothing.
+func TestUrIdGroupCommandsFileByThePersonsYes(t *testing.T) {
+	target := &testUrMailStatementTarget{testUrMailTarget: testUrMailTarget{client: &testUrMailClient{}}}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, stdout, _ := newTestUrCli(daemon.socketPath)
+	member := sidecar.NewId().String()
+	for index, command := range [][]string{{"group-create", "team"}, {"group-add", "team", member}, {"group-rm", "team", member}} {
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		network := fmt.Sprintf("acme%d", index)
+		// the plain fake client has no group-rm, which refuses after the poster is asked for
+		if code := cli.main(t.Context(), append(append([]string{"ur", "id"}, command...), "--network="+network)); code != urExitOk && command[0] != "group-rm" {
+			t.Fatalf("%s: exit %d: %s", command[0], code, stdout.String())
+		}
+		if len(target.confirmedOn) != index+1 || target.confirmedOn[index] != network {
+			t.Fatalf("%s brought its yes for %q", command[0], target.confirmedOn)
+		}
+	}
+	mail := &sidecar.MailClient{}
+	statements, err := target.mailStatements("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filed, ok := urMailClientFiledBy(mail, statements).(*sidecar.MailClientFiledBy); !ok || filed.MailClient != mail {
+		t.Error("the daemon's mail client is not filed by the yes")
+	}
+	if urMailClientFiledBy(mail, nil) != urMailClient(mail) || urMailClientFiledBy(target.client, statements) != urMailClient(target.client) {
+		t.Error("a client with nothing to file by was changed")
+	}
+}
+
 // enable turns mail on through its method, and status prints the receiver's state and §15.6's prompt while it holds.
 func TestUrMailEnableAndStatus(t *testing.T) {
 	approvalId := sidecar.NewId()
@@ -253,9 +285,12 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 type testUrMailStatementTarget struct {
 	testUrMailTarget
 	filedOn []string
+	// the network of each command that brought its person's yes
+	confirmedOn []string
 }
 
 func (self *testUrMailStatementTarget) mailStatements(network string) (sidecar.EvsFileStatementFunction, error) {
+	self.confirmedOn = append(self.confirmedOn, network)
 	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
 		self.filedOn = append(self.filedOn, network)
 		return nil

@@ -407,10 +407,14 @@ func (self *configDirectoryAuth) Directory() (Id, bool) {
 // A sidecar's standing in one state.
 func directoryStandingIn(state *ConfigState, sidecarId Id) DirectoryStanding {
 	sidecar := state.Sidecar(sidecarId)
-	if sidecar == nil || sidecar.Row == nil || (sidecar.MemberId == Id{}) == (len(sidecar.TagIds) == 0) {
+	if sidecar == nil || sidecar.Row == nil {
 		return DirectoryStandingUnadmitted
 	}
 	row := sidecar.Row
+	// a member's or tagged, never both but for an agents' enclave, whose row names its sponsor beside its tags
+	if (sidecar.MemberId == Id{}) == (len(sidecar.TagIds) == 0) && !(configRowEnclave(row) && len(sidecar.TagIds) != 0) {
+		return DirectoryStandingUnadmitted
+	}
 	if row.GetRevokedAt() != 0 || (sidecar.MemberId != Id{} && state.Member(sidecar.MemberId) == nil) {
 		return DirectoryStandingRevoked
 	}

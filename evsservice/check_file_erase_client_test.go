@@ -4,8 +4,8 @@ package evsservice
 // evs_file_erase.go), whose keys ride its segments: on check_drop_index_client_test.go's world a repo admin previews
 // a.txt of three versions, types its path and the word, and the client removes the path and drops its kept versions in
 // one DROP with now over the removed boundary. Once evs reads its drop table again it serves no version of it, the path is
-// gone, the erasure is listed by the note the DROP sealed, naming the file, and erasing the path again says it is erased. An
-// ordinary drop of another path is no erasure.
+// gone, the erasure is listed by the note the DROP sealed, naming the file, and erasing the path again says it is erased.
+// Written again, a preview of it counts the new version alone. An ordinary drop of another path is no erasure.
 
 import (
 	"bytes"
@@ -82,6 +82,13 @@ func TestFileEraseDropsAnOrdinaryFilesHistory(t *testing.T) {
 	}
 	if _, err := world.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: "a.txt"}); !errors.Is(err, sidecar.ErrEvsFileErased) {
 		t.Fatalf("erased again: %v", err)
+	}
+
+	// written again, the path stands on its own: what was dropped is not destroyed twice
+	write("a.txt", "delta")
+	world.resolver.preview.Paths[0].Count = 4
+	if again, err := world.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: "a.txt"}); err != nil || again.VersionCount != 1 || again.Removed {
+		t.Fatalf("the path written again previews %+v: %v", again, err)
 	}
 
 	// an ordinary drop is a drop, never an erasure

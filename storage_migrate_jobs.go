@@ -34,11 +34,13 @@ const StorageDestinationHosted = "hosted"
 
 // The acts' refusals. None names an id or a path (I-13).
 const (
-	storageJobRefusedDone   = "the migration has ended"
-	storageJobRefusedChoose = "the migration offers more than one store: name its destination"
-	storageJobRefusedReview = "the migration waits for the person's review of what moves: ur storage migrate"
-	storageJobRefusedClash  = "an answer this clash does not offer"
-	storageJobRefusedRoom   = "the destination has no room for what moves: skip or delete some of it, or choose another store"
+	storageJobRefusedDone     = "the migration has ended"
+	storageJobRefusedChoose   = "the migration offers more than one store: name its destination"
+	storageJobRefusedReview   = "the migration waits for the person's review of what moves: ur storage migrate"
+	storageJobRefusedClash    = "an answer this clash does not offer"
+	storageJobRefusedReviewed = "no review of settings waits on this clash, or an item named is not in it: read the move again"
+	storageJobRefusedElse     = "the settings are reviewed on the device that runs the move"
+	storageJobRefusedRoom     = "the destination has no room for what moves: skip or delete some of it, or choose another store"
 )
 
 // Params no act takes: a caller's fault, never the person's refusal.
@@ -53,6 +55,10 @@ type StorageMigrateParams struct {
 	ClashId *Id
 	// keep-both, merge or skip for a detected clash; retry or skip for a raised one.
 	Choice SidecarMigrationResolution
+	// The answer to the review of the settings a clash merges, in place of a choice: the ids of the items to sign into
+	// the destination's settings, none for none of them.
+	Approve  bool
+	Approved []string
 }
 
 // One migration as an act or the list answers it.
@@ -371,6 +377,12 @@ func (self *StorageMigrationJobs) Migrate(ctx context.Context, running *Sidecar,
 	if params == nil {
 		return nil, ErrStorageMigrateParams
 	}
+	if params.Approve || len(params.Approved) != 0 {
+		if !params.Approve || params.ClashId == nil || params.Choice != "" || params.Destination != "" {
+			return nil, ErrStorageMigrateParams
+		}
+		return self.approveReview(ctx, running, engine, params.MigrationId, *params.ClashId, slices.Clone(params.Approved), origin)
+	}
 	if params.ClashId != nil {
 		if params.Choice == "" || params.Destination != "" {
 			return nil, ErrStorageMigrateParams
@@ -547,6 +559,45 @@ func (self *StorageMigrationJobs) answerClash(ctx context.Context, running *Side
 		act = func(ctx context.Context) (*SidecarMigration, error) {
 			return engine.Resolve(ctx, migration.MigrationId, clashId, choice, origin)
 		}
+	}
+	if taken.openClash() {
+		// another clash stands, so the answer is recorded and nothing runs
+		answered, err := act(ctx)
+		return self.answer(running, answered, err)
+	}
+	taken.State = SidecarMigrationRunning
+	return self.run(running, engine, taken, act)
+}
+
+// The person's answer to the review of the settings a clash merges (§11.13.1; DESIGN-UI ST9): the items approved are
+// recorded, then signed as the run goes on, once no other clash stands.
+func (self *StorageMigrationJobs) approveReview(ctx context.Context, running *Sidecar, engine *StorageMigrationEngine, migrationId *Id, clashId Id, approved []string, origin SidecarActOrigin) (*StorageMigrationJobState, error) {
+	migrations, err := engine.List()
+	if err != nil {
+		return nil, err
+	}
+	index := slices.IndexFunc(migrations, func(candidate *SidecarMigration) bool {
+		return (migrationId == nil || candidate.MigrationId == *migrationId) && candidate.clash(clashId) != nil
+	})
+	if index < 0 {
+		// a move another device runs signs with that device's own seam, where its person reviews
+		return nil, storageJobRefused(StorageRefusalRefused, storageJobRefusedElse)
+	}
+	migration := migrations[index]
+	if self.state(running, migration).Running {
+		return nil, storageJobRefused(StorageRefusalRefused, ErrStorageMigrationRunning.Error())
+	}
+	taken := migration.clone()
+	clash := taken.clash(clashId)
+	offered := func(id string) bool {
+		return slices.ContainsFunc(clash.ReviewItems, func(item *StorageConfigReviewItem) bool { return item.Id == id })
+	}
+	if !clash.Review || slices.ContainsFunc(approved, func(id string) bool { return !offered(id) }) {
+		return nil, storageJobRefused(StorageRefusalRefused, storageJobRefusedReviewed)
+	}
+	clash.Approved, clash.Reviewed, clash.Review = approved, true, false
+	act := func(ctx context.Context) (*SidecarMigration, error) {
+		return engine.ApproveConfigMerge(ctx, clashId, approved, origin)
 	}
 	if taken.openClash() {
 		// another clash stands, so the answer is recorded and nothing runs

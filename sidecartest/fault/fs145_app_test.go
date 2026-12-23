@@ -188,6 +188,11 @@ func (self *fs145Client) Resource(ctx context.Context, stackId sidecar.Id) (*Fs1
 }
 
 // See Fs145App.
+func (self *fs145Client) Stop(ctx context.Context, stackId sidecar.Id) error {
+	return self.call(ctx, sidecar.DaemonMethodCloudStop, &sidecar.DaemonCloudStackParams{StackId: stackId}, true, nil)
+}
+
+// See Fs145App.
 func (self *fs145Client) Delete(ctx context.Context, stackId sidecar.Id, deleteStore bool) error {
 	return self.call(ctx, sidecar.DaemonMethodCloudDelete, &sidecar.DaemonCloudDeleteParams{StackId: stackId, DeleteStore: deleteStore}, true, nil)
 }

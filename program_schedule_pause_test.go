@@ -25,6 +25,8 @@ type testHeldSchedule struct {
 	decisions map[sidecar.Id][]byte
 	// the approvals its runs started under
 	started []sidecar.Id
+	// what happens once, as a timer begins to read its schedule
+	reading func()
 }
 
 // Changes the program and follows its schedule from after its approval on.
@@ -47,6 +49,17 @@ func newTestHeldSchedule(t *testing.T, after time.Duration) *testHeldSchedule {
 		defer held.stateLock.Unlock()
 		held.started = append(held.started, start.ApprovalId)
 		return ctx.Err()
+	}
+	eligible := held.scheduler.Eligible
+	held.scheduler.Eligible = func(ctx context.Context, device sidecar.Id) error {
+		held.stateLock.Lock()
+		reading := held.reading
+		held.reading = nil
+		held.stateLock.Unlock()
+		if reading != nil {
+			reading()
+		}
+		return eligible(ctx, device)
 	}
 	held.world.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Instructions = "Review a different example.\n" })
 	held.world.records.clock.AdvanceTo(held.activated.Add(after))
@@ -188,6 +201,30 @@ func TestSchedulerDropsAHeldRunWithItsTrigger(t *testing.T) {
 	awaitTestScheduleTimer(t, held.testProgramRunner, held.first.Add(2*time.Hour), held.done)
 	if len(held.notices) != 0 || len(held.runs()) != 0 {
 		t.Fatalf("the replaced trigger's run started %d times", len(held.runs()))
+	}
+}
+
+// An approval that arrives as the earlier one's timer reads its schedule replaces that timer, which ends without a word:
+// the person hears next of the run that starts under the new approval.
+func TestSchedulerReplacedApprovalEndsItsTimerQuietly(t *testing.T) {
+	held := newTestHeldSchedule(t, 0)
+	clock := held.world.records.clock
+	awaitTestScheduleTimer(t, held.testProgramRunner, held.first, held.done)
+	approved := make(chan sidecar.Id, 1)
+	func() {
+		held.stateLock.Lock()
+		defer held.stateLock.Unlock()
+		held.reading = func() { approved <- held.approve("every 1h") }
+	}()
+	clock.AdvanceTo(held.first)
+	next := held.first.Add(time.Hour)
+	awaitTestScheduleTimer(t, held.testProgramRunner, next, held.done)
+	clock.AdvanceTo(next)
+	if event := held.notice(t); event.Err != nil || event.Result.Outcome != sidecar.ProgramScheduleCompleted || !event.Result.Due.Equal(next) {
+		t.Fatalf("after the approval was replaced the person heard %+v", event)
+	}
+	if runs, approvalId := held.runs(), <-approved; len(runs) != 1 || runs[0] != approvalId {
+		t.Fatalf("the runs started under %v, want %v", runs, approvalId)
 	}
 }
 

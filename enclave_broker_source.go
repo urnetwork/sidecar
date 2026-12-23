@@ -315,7 +315,8 @@ func (self *enclaveBrokerSource) Quote(ctx context.Context, review EnclaveLaunch
 		return none, err
 	}
 	stopped := view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_STOPPED || view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_FAILED
-	if !stopped || view.GetProvider() != shape.Provider || view.GetIncarnation() != review.Incarnation-1 {
+	// a later one than the settings name was made by a launch cut off before it was saved
+	if !stopped || view.GetProvider() != shape.Provider || view.GetIncarnation() < review.Incarnation-1 {
 		return none, ErrEnclaveLaunchChanged
 	}
 	quote.StoppedIncarnation = view.GetIncarnation()
@@ -549,6 +550,10 @@ func (self *enclaveBrokerSource) observe(ctx context.Context, target EnclaveLife
 		return nil, err
 	}
 	view, err := self.view(ctx, target.EnclaveId)
+	if enclaveBrokerHasNone(err) {
+		// deleted, as a removal's status has it, so one cut off past the delete can be asked for again
+		view, err = self.deletedView(ctx, target)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -572,12 +577,94 @@ func (self *enclaveBrokerSource) observe(ctx context.Context, target EnclaveLife
 	return observation, ctx.Err()
 }
 
-// How far a removal has come: revoked in the verified config, deleted at the broker, and its cards retired. Not known,
-// so nothing is undone, for an enclave whose settings name another provider or a person's own cloud, which this
-// broker's silence says nothing about. A stopped room is not gone: the delete ends the broker's record of it too.
+// Whether err is the broker's word that it holds no such enclave.
+func enclaveBrokerHasNone(err error) bool {
+	var refusal *ComputeServiceError
+	return errors.As(err, &refusal) && refusal.Status == http.StatusNotFound
+}
+
+// The incarnation of the settings where it is target's and a room of this broker's, nil otherwise.
+func (self *enclaveBrokerSource) savedRoom(file *EnclaveSettingsFile, target EnclaveLifecycleTarget) (*EnclaveProvisionState, *protocol.EnclaveBootstrap) {
+	current := file.Incarnation(target.Incarnation)
+	if file.Provider != EnclaveProviderCathedral || file.Label != "" || current == nil {
+		return nil, nil
+	}
+	bootstrap, err := ParseEnclaveBootstrap(current.Bootstrap, enclaveBrokerFormats(self.device))
+	if err != nil || bootstrap.GetCloud() != "" {
+		return nil, nil
+	}
+	return current, bootstrap
+}
+
+// The view of an incarnation the broker no longer holds, as the settings have it.
+func (self *enclaveBrokerSource) deletedView(ctx context.Context, target EnclaveLifecycleTarget) (*protocol.EnclaveView, error) {
+	read, err := self.settings(ctx, target.EnclaveId)
+	if err != nil {
+		return nil, err
+	}
+	if read.File == nil {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	current, bootstrap := self.savedRoom(read.File, target)
+	if current == nil {
+		return nil, ErrEnclaveSettingsConflict
+	}
+	hash := EnclaveBootstrapSha256(current.Bootstrap)
+	return &protocol.EnclaveView{EnclaveId: target.EnclaveId.Bytes(), Incarnation: target.Incarnation, Role: bootstrap.GetRole(),
+		State: protocol.EnclaveState_ENCLAVE_STATE_DELETED, Provider: read.File.Provider, Shape: read.File.Shape, BootstrapSha256: hash[:]}, nil
+}
+
+// What the verified config holds of a removal's enclave.
+type enclaveRemovalRows struct {
+	// The admission the removal answers for: target's own, or the enclave's newest where target was never admitted. A
+	// zero sidecar and a nil admission where no incarnation ever was.
+	sidecarId Id
+	admission *ConfigEnclaveAdmission
+	// The incarnations still admitted.
+	standing []Id
+}
+
+// target's rows, each an incarnation of target's enclave this member manages, else ErrEnclaveSettingsConflict.
+func (self *enclaveBrokerSource) removalRows(target EnclaveLifecycleTarget) (*enclaveRemovalRows, error) {
+	state, err := self.state()
+	if err != nil {
+		return nil, err
+	}
+	if state.SidecarRow(target.SidecarId) != nil {
+		if _, _, _, err := self.targetRow(target); err != nil {
+			return nil, err
+		}
+	}
+	if target.EnclaveId == (Id{}) {
+		return nil, ErrEnclaveSettingsConflict
+	}
+	rows, identity, newest := &enclaveRemovalRows{}, self.device.currentIdentity(), uint64(0)
+	for _, sidecarId := range state.SidecarIds() {
+		row := state.SidecarRow(sidecarId)
+		if admission, ok := ConfigRowEnclaveAdmission(row); !ok || admission.EnclaveTagId != EnclaveIdTagAtom(target.EnclaveId) {
+			continue
+		}
+		admission := enclaveManagedAdmission(state, identity, sidecarId)
+		if admission == nil {
+			return nil, ErrEnclaveSettingsConflict
+		}
+		if row.GetRevokedAt() == 0 {
+			rows.standing = append(rows.standing, sidecarId)
+		}
+		if rows.admission == nil || rows.sidecarId != target.SidecarId && (sidecarId == target.SidecarId || newest < row.GetAdmittedAt()) {
+			rows.sidecarId, rows.admission, newest = sidecarId, admission, row.GetAdmittedAt()
+		}
+	}
+	return rows, nil
+}
+
+// How far a removal has come: every incarnation revoked in the verified config, deleted at the broker, and its cards
+// retired. Not known, so nothing is undone, for an enclave whose settings name another provider or a person's own cloud,
+// which this broker's silence says nothing about. A stopped room is not gone: the delete ends the broker's record of it
+// too.
 func (self *enclaveBrokerSource) status(ctx context.Context, target EnclaveLifecycleTarget) (EnclaveRemovalStatus, error) {
 	none := EnclaveRemovalStatus{}
-	_, row, admission, err := self.targetRow(target)
+	rows, err := self.removalRows(target)
 	if err != nil {
 		return none, err
 	}
@@ -587,32 +674,41 @@ func (self *enclaveBrokerSource) status(ctx context.Context, target EnclaveLifec
 	}
 	if read.File != nil {
 		// the settings are erased only once the room was seen gone, so an erased file was this provider's
-		current := read.File.Incarnation(target.Incarnation)
-		if read.File.Provider != EnclaveProviderCathedral || read.File.Label != "" || current == nil {
+		current, _ := self.savedRoom(read.File, target)
+		if current == nil {
 			return none, nil
 		}
-		bootstrap, err := ParseEnclaveBootstrap(current.Bootstrap, enclaveBrokerFormats(self.device))
-		if err != nil || bootstrap.GetCloud() != "" {
-			return none, nil
+		if current.Step >= EnclaveStepAdmitted && rows.sidecarId != target.SidecarId {
+			// the settings name an admission this device has not followed yet
+			return none, ErrEnclaveSettingsConflict
 		}
+	} else if rows.admission == nil && read.Version == 0 {
+		// neither the config nor the settings ever knew it
+		return none, ErrEnclaveSettingsConflict
 	}
-	status := EnclaveRemovalStatus{Known: true, Revoked: row.GetRevokedAt() != 0}
+	status := EnclaveRemovalStatus{Known: true, Revoked: len(rows.standing) == 0}
 	view, err := self.view(ctx, target.EnclaveId)
-	var refusal *ComputeServiceError
 	switch {
-	case errors.As(err, &refusal) && refusal.Status == http.StatusNotFound:
+	case enclaveBrokerHasNone(err):
 		status.VmGone = true
 	case err != nil:
 		return none, err
 	default:
-		status.VmGone = view.GetState() == protocol.EnclaveState_ENCLAVE_STATE_DELETED
+		switch view.GetState() {
+		case protocol.EnclaveState_ENCLAVE_STATE_DELETED:
+			status.VmGone = true
+		case protocol.EnclaveState_ENCLAVE_STATE_RUNNING, protocol.EnclaveState_ENCLAVE_STATE_STOPPING,
+			protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_FAILED:
+		default:
+			status.Starting = true
+		}
 	}
-	if !admission.Agents {
+	if rows.admission == nil || !rows.admission.Agents {
 		status.CardsRetired = true
 		return status, ctx.Err()
 	}
 	// cards that do not read hold back neither the revocation nor the room's end; retiring them says why
-	status.CardsRetired, _ = self.cardsRetired(ctx, target.SidecarId)
+	status.CardsRetired, _ = self.cardsRetired(ctx, rows.sidecarId)
 	return status, ctx.Err()
 }
 
@@ -624,16 +720,23 @@ func enclaveBrokerFormats(device *Sidecar) *EnclaveFormatSettings {
 	return DefaultEnclaveFormatSettings()
 }
 
-// Revokes the incarnation's sidecar by this device's own signed act, and waits until this device has followed it.
+// Revokes every incarnation of target's enclave still admitted, each by this device's own signed act, and waits until
+// this device has followed it.
 func (self *enclaveBrokerSource) revoke(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
-	_, row, _, err := self.targetRow(target)
+	rows, err := self.removalRows(target)
 	if err != nil {
 		return err
 	}
-	if row.GetRevokedAt() != 0 {
-		return nil
+	for _, sidecarId := range rows.standing {
+		if err := self.revokeOne(ctx, sidecarId); err != nil {
+			return err
+		}
 	}
-	_, pins, err := self.device.SignAgentAct(ctx, target.SidecarId, AgentActRevoke, false, 0, SidecarActConfirmed, nil)
+	return nil
+}
+
+func (self *enclaveBrokerSource) revokeOne(ctx context.Context, sidecarId Id) error {
+	_, pins, err := self.device.SignAgentAct(ctx, sidecarId, AgentActRevoke, false, 0, SidecarActConfirmed, nil)
 	if err != nil {
 		return err
 	}
@@ -651,15 +754,15 @@ func (self *enclaveBrokerSource) revoke(ctx context.Context, target EnclaveLifec
 
 // Retires the removed enclave's cards (§20.5), never those of one that still stands.
 func (self *enclaveBrokerSource) retire(ctx context.Context, target EnclaveLifecycleTarget, effectKey []byte) error {
-	_, row, admission, err := self.targetRow(target)
+	rows, err := self.removalRows(target)
 	if err != nil {
 		return err
 	}
-	if row.GetRevokedAt() == 0 {
+	if len(rows.standing) != 0 {
 		return ErrEnclaveRemovalPending
 	}
-	if !admission.Agents {
+	if rows.admission == nil || !rows.admission.Agents {
 		return nil
 	}
-	return self.retireCards(ctx, target.SidecarId)
+	return self.retireCards(ctx, rows.sidecarId)
 }

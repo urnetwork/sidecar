@@ -293,6 +293,8 @@ func urShareGetError(err error) error {
 	switch {
 	case errors.Is(err, sidecar.ErrShareStopped) || errors.Is(err, sidecar.ErrShareMismatch) || errors.Is(err, sidecar.ErrShareRefused):
 		next = "ur share get again resumes it"
+	case errors.Is(err, sidecar.ErrSocketOffline):
+		return urSocketOfflineError(err)
 	case errors.Is(err, sidecar.ErrSocketNoListener):
 		next = "the link was used up, was removed or has expired, or the sharer's device is off or out of this one's reach: ask the sharer"
 	case errors.Is(err, sidecar.ErrShareSpent) || errors.Is(err, sidecar.ErrShareChanged):

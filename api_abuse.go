@@ -19,6 +19,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 // GET /abuse/status's body (§21.16): the caller's own network's standing, whether it is verified,
@@ -113,16 +114,32 @@ type abuseMailReportResult struct {
 // The route as errors name it.
 const abuseMailReportRoute = "POST /abuse/mail-report"
 
-// What ends a header block (RFC 5322).
-var abuseMailReportBlankLine = []byte("\r\n\r\n")
+// What ends a header block (RFC 5322), and the two ways a parser that takes a bare line feed reads the same end, after
+// which the message's text follows (mail_auth_headers.go).
+var (
+	abuseMailReportBlankLine      = []byte("\r\n\r\n")
+	abuseMailReportBareBlankLines = [][]byte{[]byte("\n\n"), []byte("\n\r\n")}
+)
+
+// Whether headers is one header block and nothing past it: whole through its blank line, a CRLF one, with no empty line
+// before it however a sender ended its lines, so no reader of the message takes a byte of it for the message's text. Both
+// ends of the route hold to it: the device sends nothing else, and api refuses anything else unread.
+func AbuseMailReportHeadersWhole(headers []byte) bool {
+	end := bytes.Index(headers, abuseMailReportBlankLine)
+	if end <= 0 || end+len(abuseMailReportBlankLine) != len(headers) {
+		return false
+	}
+	// the block's own end, "\r\n\r\n", holds no empty line but its last
+	section := headers[:len(headers)-1]
+	return !slices.ContainsFunc(abuseMailReportBareBlankLines, func(blankLine []byte) bool { return bytes.Contains(section, blankLine) })
+}
 
 // POST /abuse/mail-report (§21.8, §21.16; Client class, on §7.4's strict_exp allowlist), with the jwt as bearer: the
 // headers of one message URnetwork carried that a person reported as spam (mail_spam_report.go). Refuses, before
 // sending, anything but one header block that ends in its blank line, so no byte of a message's text can leave by
 // this route. The answer never says whether the headers named a network.
 func (self *SidecarApi) AbuseMailReport(ctx context.Context, headers []byte) error {
-	end := bytes.Index(headers, abuseMailReportBlankLine)
-	if end <= 0 || end+len(abuseMailReportBlankLine) != len(headers) {
+	if !AbuseMailReportHeadersWhole(headers) {
 		return fmt.Errorf("sidecar api %s: %w", abuseMailReportRoute, ErrSidecarApiArgs)
 	}
 	result := &abuseMailReportResult{}

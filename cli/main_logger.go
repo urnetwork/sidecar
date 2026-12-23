@@ -25,8 +25,8 @@ func newUrStderrLogger(out io.Writer) sidecar.Logger {
 func (self *urStderrLogger) line(prefix string, text string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	// a key must never reach a log line (I-7)
-	fmt.Fprintf(self.out, "%s%s\n", prefix, sidecar.RedactAuthKey(text))
+	// a key or an invite must never reach a log line (I-7)
+	fmt.Fprintf(self.out, "%s%s\n", prefix, sidecar.RedactCredentials(text))
 }
 
 func (self *urStderrLogger) Info(args ...any) {

@@ -78,10 +78,12 @@ message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kin
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
 // §7.7's names file: the resolution names it a deterministically encoded protobuf and gives no fields, so these
 // are TEAM-M2-08's reading, open until §7.9's records freeze.
-message ConfigNameTable { repeated ConfigName names = 1; repeated ConfigAuthKeyName auth_keys = 2; }
+message ConfigNameTable { repeated ConfigName names = 1; repeated ConfigAuthKeyName auth_keys = 2; repeated ConfigRepoName repos = 3; }
 message ConfigName { bytes sidecar_id = 1; string name = 2; }
 // QD-1763's names, which §7.5 keeps under each auth key's id in the encrypted config and gives no fields.
 message ConfigAuthKeyName { bytes auth_key_id = 1; string name = 2; }
+// The repos' display names (§11.12), kept beside them and given no fields there.
+message ConfigRepoName { bytes repo_id = 1; string name = 2; }
 // plan-TEAM-config-head-format #1's tags, groups, rules, labels and resolve files, which the answers name as
 // deterministically encoded protobufs: the tables plan-ACL-atom-and-rule-ids #1 and #3 and
 // plan-ACL-selector-resolution describe, ACL-M2-04's reading of their fields, open until §7.9's records freeze.
@@ -182,6 +184,8 @@ message BridgeRules {
   // QD-2105. Only a matching private SSH consumer reads these optional witnesses.
   repeated BridgeRuleEntry harness_targets = 13;
   repeated BridgeRuleSubject harness_callers = 14;
+  // §17.4: a paired Community device's unclaimed address, where device SSH alone is answered.
+  fixed32 paired_ssh_address = 15;
 }
 message BridgeRuleComputeExit { string exit = 1; repeated BridgeRuleLink links = 2; }
 message BridgeRuleEntry {

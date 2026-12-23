@@ -66,6 +66,10 @@ func TestEvsEnclavePlacesAndActivatesItsAgentRepo(t *testing.T) {
 			t.Fatalf("the enclave's activation: %d %s", status, code)
 		}
 	}
+	// a daemon that stopped before its card named the repo goes through both again
+	if status, code := fixture.creation(http.MethodPut, repoId, "", enclaveId, "rw"); status != http.StatusOK {
+		t.Fatalf("placing the active repo again: %d %s", status, code)
+	}
 	if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_ACTIVE {
 		t.Fatalf("repo/ %v", object)
 	}
@@ -173,5 +177,27 @@ func TestAclEvsEnclaveCreator(t *testing.T) {
 	}
 	if facts, answer := gate.Repo(principal, vaultId); answer != EvsAuthAllowed || facts.EnclaveCreatorId != (sidecar.Id{}) {
 		t.Errorf("the vault's facts %+v, %v", facts, answer)
+	}
+}
+
+// An arrival under a migration is an admin's: the enclave's write right neither places its agent repo arriving nor
+// activates one an admin did.
+func TestEvsEnclaveCreatorTakesNoArrival(t *testing.T) {
+	fixture := newEvsFixture(t)
+	repoId, enclaveId, sponsorDeviceId := testId("agent repo"), testId("enclave"), testId("sponsor device")
+	fixture.projectEnclaveRepo(repoId, enclaveId, sponsorDeviceId)
+	arrival := "?migration=" + sidecar.EvsKeyId(testId("migration"))
+	if status, code := fixture.creation(http.MethodPut, repoId, arrival, enclaveId, "rw"); status != http.StatusForbidden || code != protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE || fixture.placement(repoId) != nil {
+		t.Fatalf("the enclave's arrival: %d %s, placed %+v", status, code, fixture.placement(repoId))
+	}
+	if status, code := fixture.creation(http.MethodPut, repoId, arrival, sponsorDeviceId, "admin"); status != http.StatusOK {
+		t.Fatalf("an admin's arrival: %d %s", status, code)
+	}
+	fixture.formGroup(repoId, testId("group"), true)
+	if status, code := fixture.creation(http.MethodPost, repoId, "/activate", enclaveId, "rw"); status != http.StatusForbidden || code != protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE {
+		t.Fatalf("the enclave's activation of an arrival: %d %s", status, code)
+	}
+	if object := fixture.repoObject(repoId); object.GetState() != protocol.EvsRepoState_EVS_REPO_ARRIVING {
+		t.Errorf("repo/ %v", object)
 	}
 }

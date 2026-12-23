@@ -100,6 +100,8 @@ type EnclaveSettings struct {
 	// Readings of the member's whole directory of files a lookup makes while pushes move the vault's head under it, the
 	// first among them, before it is refused as moved. 5.
 	SettingsWalkMaxCount int
+	// The removed enclaves one view of charges is given the last names of, each a read or two of the member's vault. 64.
+	SettingsRemovedNameMaxCount int
 	// Incarnations' provisioning states the file keeps. 16.
 	SettingsIncarnationMaxCount int
 	// Chip identities the file keeps for the keeper's rule (§11.7). 64.
@@ -192,6 +194,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		SettingsFileMaxByteCount:    256 * 1024,
 		SettingsReadVersionMaxCount: 32,
 		SettingsWalkMaxCount:        5,
+		SettingsRemovedNameMaxCount: 64,
 		SettingsIncarnationMaxCount: 16,
 		SettingsChipIdMaxCount:      64,
 		SettingsReleasedMaxCount:    1024,

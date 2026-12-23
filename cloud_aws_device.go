@@ -70,7 +70,11 @@ func (self *cloudAwsAdapter) beginDeviceSignIn(record *CloudStackRecord) (*Cloud
 	}
 	resources := record.Resources
 	deviceStackName := cloudAwsDeviceStackName(record.StackId, identity.CertificateSha256)
-	state := &cloudAwsSignInState{stackId: record.StackId, stackName: cloudAwsStackName(record.StackId), region: record.Region}
+	// whichever stack's outputs come back, they name the profile and role the record holds
+	state := &cloudAwsSignInState{
+		stackId: record.StackId, stackName: cloudAwsStackName(record.StackId), region: record.Region,
+		profileArn: resources.Names[cloudAwsNameProfile], roleArn: resources.Names[cloudAwsNameRole],
+	}
 	var link string
 	switch {
 	case resources.Names[cloudAwsNameTrustAnchor+"/"+identity.CertificateSha256] != "":
@@ -80,7 +84,6 @@ func (self *cloudAwsAdapter) beginDeviceSignIn(record *CloudStackRecord) (*Cloud
 	}):
 		link, err = cloudAwsOutputsLink(self.config, state.stackName, record.Region)
 	default:
-		state.profileArn, state.roleArn = resources.Names[cloudAwsNameProfile], resources.Names[cloudAwsNameRole]
 		link, err = cloudAwsDeviceLink(self.config, record, identity)
 	}
 	if err != nil {

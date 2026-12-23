@@ -110,6 +110,9 @@ type EvsSettings struct {
 	ImportHelperCount int
 	// How deep one helper ref may nest inside another: 8 (QD-604).
 	ImportHelperDepth int
+	// How long an import waits to know whether the network stores git-lfs objects, which a device does not while it comes
+	// back online: 1 min.
+	ImportGateWaitTimeout time.Duration
 	// The most of a segment a read fetches whole: 256 KiB (§11.9's rounds row); a larger one is read by
 	// 64 KiB-aligned ranges.
 	SegmentWholeByteCount int64
@@ -209,6 +212,9 @@ type EvsSettings struct {
 	NamePushCount int
 	// The paths those pushes change, at most, in one reading: 4,096.
 	NameChangeCount int
+	// The names a client keeps decoded in memory, over all its refs, so that a find reads a ref's partition again only
+	// once the ref or its index moved: 250,000, a phone's or a browser's 20,000. A ref of more is read at every find.
+	NamesHeldCount int
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration
 	// And raises it again for the same ref and due generation at most this often: 24 h (DESIGN-DETAILS 9.2.8).
@@ -396,8 +402,11 @@ type EvsSettings struct {
 	// cuts, 256, both as mail's erasures read them (MailEraseSettings).
 	FileEraseTextGrowthFactor int
 	FileEraseDocumentMaxCount int
-	// Between tries of a CUT a ref's full erasure set made wait: 10 min.
-	FileEraseCutRetryInterval time.Duration
+	// Between tries of a file erasure this device has not finished (evs_file_erase_journal.go), a CUT's that a ref's full
+	// erasure set made wait among them: 10 min, doubling after each that fails to 6 h, so one that keeps failing files
+	// at most four of a day's dry runs. 0 runs none by itself.
+	FileEraseRetryInterval time.Duration
+	FileEraseRetryMaxWait  time.Duration
 	// Who may still hold a copy of what an erasure destroyed (evs_erase_holders.go): the newest statements of a ref
 	// read for what each device has synced past, 512, and 128 on a phone or a browser Worker. A device whose newest
 	// one is older than these stays listed.
@@ -494,6 +503,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ImportStepPartCount:      960,
 		ImportStepPostTime:       20 * time.Minute,
 		ImportStepUploadTime:     18 * time.Hour,
+		ImportGateWaitTimeout:    1 * time.Minute,
 		ImportHelperCount:        64,
 		ImportHelperDepth:        8,
 		SegmentWholeByteCount:    256 * 1024,
@@ -529,6 +539,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ListingCacheCount:        256,
 		NamePushCount:            256,
 		NameChangeCount:          4096,
+		NamesHeldCount:           250_000,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
@@ -598,7 +609,8 @@ func DefaultEvsSettings() *EvsSettings {
 		FileErasePreviewKeepCount:      16,
 		FileEraseTextGrowthFactor:      4,
 		FileEraseDocumentMaxCount:      256,
-		FileEraseCutRetryInterval:      10 * time.Minute,
+		FileEraseRetryInterval:         10 * time.Minute,
+		FileEraseRetryMaxWait:          6 * time.Hour,
 		HolderStatementCount:           512,
 		PeerRefNoteCount:               4096,
 		PeerRefNoteInterval:            time.Hour,
@@ -664,4 +676,5 @@ func ApplyMobileEvsSettings(settings *EvsSettings) {
 func ApplyNamesCacheEvsSettings(settings *EvsSettings, where string) {
 	settings.NamesCacheByteCount = 32 * 1024 * 1024
 	settings.NamesCacheWhere = where
+	settings.NamesHeldCount = 20_000
 }

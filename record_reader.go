@@ -356,7 +356,8 @@ type RecordReaderArgs struct {
 	// A push pin before what the state retains is judged at the state itself, its chain value taken as §11.9's first
 	// pin, as §16.11's repo file row judges a position older than the reader's retention point; false refuses such an
 	// entry. The team directory's reader sets it (RecordEntryArrival.UnretainedAtHead), so a device that starts past
-	// a repo item's push still reads it, and the directory's fold holds each kind to its own rule after.
+	// a repo item's push still reads it, and the directory's fold holds each kind to its own rule after. A sidecar's
+	// own record sets it too: a phone's log restarts at its newest base, and its vault is older than that (HOME-10).
 	UnretainedAtHead bool
 	// The bound an agent subkey's certificate is held to in an agent-signed entry (§5.5); nil is the format's default.
 	AgentSubkeys *SidecarAgentSubkeySettings
@@ -487,6 +488,9 @@ type recordReadLog struct {
 	// lock and with the change: an entry or a copy read, a state, body or erasure change, a stream's ref or pushes, a
 	// stream found wound back. A sync that changes none of them leaves it.
 	searchRevision uint64
+	// A redaction review stopped because a sync was under way (scrub_review.go), under the reader's state lock: the end
+	// of a sync that read nothing new wakes it all the same.
+	reviewStopped bool
 	// where the check histories of every program in the log were last replayed and held, under the reader's state lock
 	// (program_template_health_vault.go)
 	programHealth programHealthProof
@@ -1242,7 +1246,9 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 				writerId = recordIdOf(header.Header.GetWriterSidecarId())
 			}
 			self.log.Warningf("[record]an entry of %s in log %s refused: %s", writerId, log.logId, err)
-			self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
+			if !errors.Is(err, ErrRecordAuthNotRetained) {
+				self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
+			}
 			continue
 		}
 		if self.forVaultMerge || local {
@@ -2381,8 +2387,9 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		opened := p.view
 		if self.pinSession != nil && selection.selects != nil {
 			// An external selector can retain its clone. Keep unpublished
-			// bytes private until the enrolled reader accepts this row.
-			opened = &RecordReadEntry{Header: p.view.Header, Version: p.view.Version}
+			// bytes private until the enrolled reader accepts this row: a
+			// second clone, since a visit tells its entries by their ids.
+			opened = p.view.clone()
 		}
 		opened.State = RecordEntryLive
 		fields := &recordEntryFields{keyIndex: p.entryCopy.KeyIndex, version: opened.Version}

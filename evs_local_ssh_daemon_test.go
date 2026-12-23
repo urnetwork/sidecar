@@ -7,10 +7,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -129,8 +131,9 @@ func TestGitSshAdmitsReadersToFetchAndTheMembersOwnDevicesToPush(t *testing.T) {
 type testGitSshRights struct {
 	// the key's wire form
 	key string
-	// each follow's callback
-	changed chan func()
+	// each follow's callback, and its context
+	changed  chan func()
+	followed chan context.Context
 
 	stateLock sync.Mutex
 	// the services the key may run, nil while no device could fetch
@@ -159,9 +162,9 @@ func (self *testGitSshRights) expected(running *Sidecar, repoIds []Id) bool {
 	return self.services != nil
 }
 
-func (self *testGitSshRights) follow(running *Sidecar, changed func()) func() {
+func (self *testGitSshRights) follow(ctx context.Context, running *Sidecar, changed func()) {
 	self.changed <- changed
-	return func() {}
+	self.followed <- ctx
 }
 
 // The daemon's git ssh stays closed while no device could use it, opens by itself at the first key that could, and then
@@ -178,7 +181,7 @@ func TestDaemonGitSshOpensForAKeyAndServesWhatItMay(t *testing.T) {
 	})
 	front := started.daemon.GitSsh()
 	keyPath, public := evsTestSshKey(t)
-	rights := &testGitSshRights{key: string(public.Marshal()), changed: make(chan func(), 1)}
+	rights := &testGitSshRights{key: string(public.Marshal()), changed: make(chan func(), 1), followed: make(chan context.Context, 1)}
 	front.rights = rights
 	running, _ := newTlsTestSidecar(t, newTlsTestClock())
 	publisher := newEvsTestPublisher(t)
@@ -261,6 +264,125 @@ func TestDaemonGitSshOpensForAKeyAndServesWhatItMay(t *testing.T) {
 	if out := testGitSshExec(t, client, mount.RepoId); !strings.Contains(out, "this key may use") {
 		t.Fatalf("a key that lost its right ran another command: %s", out)
 	}
+
+	// a push held open ends once the config takes the right to it, with no command of its device's: the fetch the key
+	// may still run goes on, and the key the config revoked loses its connection
+	rights.set(daemonGitUploadPack, daemonGitReceivePack)
+	held := testGitSshClient(t, status, keyPath)
+	pushing, fetching := testGitSshHold(t, held, daemonGitReceivePack, mount.RepoId), testGitSshHold(t, held, daemonGitUploadPack, mount.RepoId)
+	rights.set(daemonGitUploadPack)
+	changed()
+	<-pushing.ended
+	if err := fetching.stdin.Close(); err != nil {
+		t.Fatalf("the fetch the key may still run: %v", err)
+	}
+	<-fetching.ended
+	if again := testGitSshHold(t, held, daemonGitUploadPack, mount.RepoId); again.err() != nil {
+		t.Fatalf("a fetch after the push ended: %v", again.err())
+	}
+	rights.set()
+	changed()
+	held.Wait()
+
+	// the config is followed for as long as the mounts' client stands, and no longer
+	follow := <-rights.followed
+	if follow.Err() != nil {
+		t.Fatal("the config is no longer followed once the port opened")
+	}
+	receiver.mounts.client.Close()
+	<-follow.Done()
+}
+
+// One command a client holds open, its input not sent.
+type testGitSshHeld struct {
+	stdin io.WriteCloser
+	// closed once the command ended
+	ended chan struct{}
+	exit  error
+}
+
+// How the command ended, nil while it runs.
+func (self *testGitSshHeld) err() error {
+	select {
+	case <-self.ended:
+		return self.exit
+	default:
+		return nil
+	}
+}
+
+// Starts service on repoId over client, answering once git advertised the repo's refs, so the command runs.
+func testGitSshHold(t *testing.T, client *ssh.Client, service string, repoId Id) *testGitSshHeld {
+	t.Helper()
+	session, err := client.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := session.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := session.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := session.Start(service + " '" + EvsGitHttpPath(repoId) + "'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(stdout, make([]byte, 4)); err != nil {
+		t.Fatalf("%s advertised nothing: %v", service, err)
+	}
+	held := &testGitSshHeld{stdin: stdin, ended: make(chan struct{})}
+	go func() {
+		defer close(held.ended)
+		io.Copy(io.Discard, stdout)
+		held.exit = session.Wait()
+	}()
+	return held
+}
+
+// The rights are asked again at each entry of the config that stands, one that took another's place included, and each
+// recheck interval with no entry at all, until the follow ends.
+func TestDaemonGitSshFollowsTheConfigThatStands(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	clock.firesWaits = true
+	running, _ := newTlsTestSidecar(t, clock)
+	interval := DefaultSidecarSettings().LocalSettings.GitSshRecheckInterval
+	first, second := newTestActAuthority(), newTestActAuthority()
+	running.InstallAuthority(first)
+	ctx, cancel := context.WithCancel(t.Context())
+	changed, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		daemonGitSshConfigRights{recheckInterval: interval}.follow(ctx, running, func() {
+			select {
+			case changed <- struct{}{}:
+			case <-ctx.Done():
+			}
+		})
+	}()
+	entry := &SidecarAuthorityEntry{Pin: &bridge.AuthPin{}}
+	<-changed
+	clock.awaitWaitCount(1)
+	go first.apply(entry)
+	<-changed
+
+	running.InstallAuthority(second)
+	clock.Advance(interval)
+	<-changed
+	clock.awaitWaitCount(2)
+	go second.apply(entry)
+	<-changed
+	// nothing follows the config that was replaced
+	first.apply(entry)
+	select {
+	case <-changed:
+		t.Fatal("an entry of the replaced config was followed")
+	default:
+	}
+	cancel()
+	<-ended
+	second.apply(entry)
 }
 
 // A connection to the front with keyPath's key.
@@ -318,7 +440,7 @@ func TestGitSshFrontBoundsItsConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	front := newEvsGitSshFront(&EvsGitSshFrontArgs{Mounts: receiver.mounts, Listener: listener, HostKey: hostKey}, nil,
-		receiver.mounts.client.settings.RequestTimeout, 1)
+		evsGitSshBounds{handshakeTimeout: receiver.mounts.client.settings.RequestTimeout, connMaxCount: 1})
 	served := make(chan error, 1)
 	go func() { served <- front.Serve(t.Context()) }()
 	defer func() {
@@ -345,6 +467,66 @@ func TestGitSshFrontBoundsItsConnections(t *testing.T) {
 
 	stalled, server := net.Pipe()
 	defer stalled.Close()
-	impatient := newEvsGitSshFront(&EvsGitSshFrontArgs{Mounts: receiver.mounts, Listener: listener, HostKey: hostKey}, nil, 1, 0)
+	impatient := newEvsGitSshFront(&EvsGitSshFrontArgs{Mounts: receiver.mounts, Listener: listener, HostKey: hostKey}, nil,
+		evsGitSshBounds{handshakeTimeout: 1})
 	impatient.serveConn(t.Context(), server)
+}
+
+// A connection holds as many sessions at once as the bound, one past it refused, and one that ends gives its place back.
+func TestGitSshFrontBoundsAConnectionsSessions(t *testing.T) {
+	receiver := newEvsTestReceiver(t, newEvsTestPublisher(t))
+	hostKey, err := receiver.mounts.SshHostKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath, _ := evsTestSshKey(t)
+	front := newEvsGitSshFront(&EvsGitSshFrontArgs{
+		Mounts: receiver.mounts, Listener: listener, HostKey: hostKey,
+		AuthorizedKey: func(ssh.PublicKey) (string, bool) { return "", true },
+	}, nil, evsGitSshBounds{handshakeTimeout: receiver.mounts.client.settings.RequestTimeout, sessionMaxCount: 2})
+	served := make(chan error, 1)
+	go func() { served <- front.Serve(t.Context()) }()
+	defer func() {
+		front.Close()
+		<-served
+	}()
+	client := testGitSshClient(t, &DaemonGitSshStatus{
+		DaemonLocalListenerStatus: DaemonLocalListenerStatus{Addresses: []string{listener.Addr().String()}},
+		HostKey:                   EvsGitSshHostKeyLine(hostKey),
+	}, keyPath)
+	open := func() (ssh.Channel, <-chan *ssh.Request, error) {
+		return client.OpenChannel("session", nil)
+	}
+	first, firstRequests, err := open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := open(); err != nil {
+		t.Fatalf("a second session: %v", err)
+	}
+	refused := &ssh.OpenChannelError{}
+	if _, _, err := open(); !errors.As(err, &refused) || refused.Reason != ssh.ResourceShortage {
+		t.Fatalf("a session past the bound: %v", err)
+	}
+	// the front answers the command it does not take, then ends that session
+	if _, err := first.SendRequest("exec", true, ssh.Marshal(&struct{ Command string }{Command: "true"})); err != nil {
+		t.Fatal(err)
+	}
+	for range firstRequests {
+	}
+	for {
+		_, _, err := open()
+		if err == nil {
+			break
+		}
+		if !errors.As(err, &refused) || t.Context().Err() != nil {
+			t.Fatalf("the place of a session that ended: %v", err)
+		}
+		// the channel's close reaches the client just before its place is free
+		runtime.Gosched()
+	}
 }

@@ -116,8 +116,10 @@ type templateRunResult struct {
 	attempts     int
 	failures     []string
 	refusals     []string
-	fixed        int
-	left         int
+	// What its agent tried outside the checkout, each once (program_template_outward.go).
+	outward []string
+	fixed   int
+	left    int
 	// Each check's line, from the base or the last work read.
 	checks []ProgramTemplateRunCheck
 	// What the last work's checks still counted, "" where they counted nothing.
@@ -464,6 +466,11 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 			request.Reply = &ProgramTemplateFixReply{}
 			tree, err = self.work.Fix(ctx, request)
+			for _, tried := range request.Reply.Refused {
+				if !slices.Contains(result.outward, tried) {
+					result.outward = append(result.outward, tried)
+				}
+			}
 			if err != nil {
 				return result, err
 			}

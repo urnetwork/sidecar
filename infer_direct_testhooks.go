@@ -54,6 +54,8 @@ type EnrolledDirectInferTestArgs struct {
 	Tee *EnrolledTeeInferTestArgs
 	// A private scripted direct path in place of the shipped one, for a provider API no shipped half speaks yet.
 	DirectPath InferRemotePath
+	// The catalog's answer at each fetch, in place of the broker's own, where a world's broker lists no model.
+	Catalog func(ctx context.Context) (*protocol.InferCatalogAnswer, error)
 	// The router's clock, which times the gaps between a run's calls; nil for Clock.
 	RouterClock Clock
 }
@@ -95,8 +97,12 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		return nil, err
 	}
 	broker := &enrolledDirectInferTestBroker{client: client}
+	fetcher := inferCatalogFetcher(broker)
+	if args.Catalog != nil {
+		fetcher = inferCatalogFetcherForTest(args.Catalog)
+	}
 	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
-		Ctx: device.ctx, Fetcher: broker, Policy: args.Policy.PolicyCurrent, PolicyNow: args.Policy.Now,
+		Ctx: device.ctx, Fetcher: fetcher, Policy: args.Policy.PolicyCurrent, PolicyNow: args.Policy.Now,
 		Settings: settings, Clock: clock, Log: device.log,
 	})
 	if err != nil {

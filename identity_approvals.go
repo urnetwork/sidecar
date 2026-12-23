@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -85,6 +86,9 @@ type SidecarApprovalItem struct {
 	// The safety number the person compares before approving an admission or an OwnerConfirm (§5.6's genesis row),
 	// 60 digits; empty where none applies or none is known.
 	SafetyNumber string
+	// The role an approval also signs the device's person in at, as POST /network/member-invite names it, by this
+	// device's invite (§7.5): member, billing_admin or auditor. Empty for a device of one who is a member already.
+	JoinsAs string
 	// What this device may answer it: approve, deny, revoke.
 	Decisions []string
 }
@@ -107,6 +111,8 @@ type SidecarAdmissionRequest struct {
 	Capabilities uint32
 	// The invite this device issued that the device's join verified under (member_invite_join.go), nil for none.
 	inviteId *Id
+	// The role its approval signs the device's member in at, by that invite; 0 for a member the log holds.
+	joinsAs bridge.MemberRole
 }
 
 // What one kind does.
@@ -308,6 +314,7 @@ func (self *sidecarApprovalRecord) admissionRequest() (*SidecarAdmissionRequest,
 		IdentityPublicKey: bytes.Clone(self.IdentityPublicKey),
 		Capabilities:      self.Capabilities,
 		inviteId:          self.InviteId,
+		joinsAs:           self.JoinsAs,
 	}, nil
 }
 
@@ -461,6 +468,14 @@ func admissionIdentityKeySha256(admission *AclSidecar) ([bridge.SigningKeyHashSi
 	return bridge.SigningKeyHash(admission.IdentityKey), true
 }
 
+// role as POST /network/member-invite names it, "" for none.
+func memberInviteRoleWord(role bridge.MemberRole) string {
+	if role == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
+		return ""
+	}
+	return strings.ToLower(strings.TrimPrefix(role.String(), "MEMBER_ROLE_"))
+}
+
 // What waits for this device's decision: every open item, with the decisions this device may make on it now, the
 // safety number where an approval needs it. ErrSidecarActNoAuthority with no verified state installed.
 func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
@@ -490,6 +505,7 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 			Position:     item.Position,
 			RaisedAt:     time.UnixMilli(item.RaisedAtMs),
 			SafetyNumber: self.itemSafetyNumber(authority, item),
+			JoinsAs:      memberInviteRoleWord(item.JoinsAs),
 			Decisions:    kind.eligible(self, authority, item),
 		}
 		if item.ProposalId != "" {

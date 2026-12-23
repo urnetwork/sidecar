@@ -27,18 +27,21 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The newest suspension of the network's account as this device's reads saw it (§9.9), in the device's time.
+// The newest suspension of the network's account that this device's reads saw (§9.9), in the broker's time, as the
+// stops it is set against are.
 type EnclaveAccountSuspension struct {
-	// The last read before it that did not answer suspended; zero where this device read none.
-	After time.Time
-	// The first read after it that did not; zero while it lasts.
+	// When the account was suspended; zero where the balance's answer names no time.
+	Start time.Time
+	// When the account entered the state the first read after it answered, or that read's own time where the answer
+	// names none; zero while it lasts.
 	Until time.Time
 }
 
-// Whether an incarnation that entered its state at entered stopped within it, give or take slack for a clock that
-// differs from the broker's.
+// Whether an incarnation that entered its state at entered stopped within it, give or take slack: the job that suspends
+// an account follows the stop, and a read's own time differs from the broker's. A suspension whose start is not known
+// holds nothing, since every stop the enclave ever had would fall within it, an administrator's or a lost region's too.
 func (self *EnclaveAccountSuspension) holds(entered time.Time, slack time.Duration) bool {
-	return (self.After.IsZero() || !entered.Before(self.After.Add(-slack))) &&
+	return !self.Start.IsZero() && !entered.Before(self.Start.Add(-slack)) &&
 		(self.Until.IsZero() || !entered.After(self.Until.Add(slack)))
 }
 
@@ -100,7 +103,7 @@ func (self *EnclaveStopReader) read(ctx context.Context, enclaveId Id, incarnati
 	if err != nil || suspension == nil || !suspension.holds(time.UnixMilli(view.GetStateMs()), self.Slack) {
 		return EnclaveStopRecord{}, false
 	}
-	if !recorded.Unread.IsZero() && !recorded.Unread.Before(suspension.After.Add(-self.Slack)) {
+	if !recorded.Unread.IsZero() && !recorded.Unread.Before(suspension.Start.Add(-self.Slack)) {
 		// an entry written since the suspension began, which may be a person's or a run's stop
 		return EnclaveStopRecord{}, false
 	}

@@ -40,12 +40,16 @@ func WaitRegistered(ctx context.Context, clock Clock, w *HarnessWait, ready <-ch
 	owner, waiter := harnessWaiterOf(ctx, clock)
 	bound := *w
 	bound.RunId, bound.AgentId, bound.CallId = waiter.RunId, waiter.AgentId, waiter.CallId
+	bound.within = ctx.Value(harnessWaitedWorkKey{}) != nil
 	if clock = clockOrReal(clock); !bound.Deadline.IsZero() && owner.clock != clock {
 		// a part of the device with a clock of its own keeps the length of its wait on the run's
 		bound.Deadline = owner.clock.Now().Add(bound.Deadline.Sub(clock.Now()))
 	}
 	return owner.Wait(ctx, &bound, ready, atDeadline)
 }
+
+// Marks the context of work a wait stands for.
+type harnessWaitedWorkKey struct{}
 
 // waitForWork does work as the wait w, for a request whose answer is the whole wait: work starts once the wait stands,
 // and its context ends at w's deadline, at the run's, or with ctx. It answers what work answered: work the deadline cut
@@ -73,7 +77,7 @@ func waitForWork[T any](ctx context.Context, clock Clock, w *HarnessWait, work f
 					fault = recover()
 				}
 			}()
-			answer, workErr = work(workCtx)
+			answer, workErr = work(context.WithValue(workCtx, harnessWaitedWorkKey{}, true))
 			returned = true
 		}()
 	}
@@ -93,14 +97,15 @@ func waitForWork[T any](ctx context.Context, clock Clock, w *HarnessWait, work f
 	case !returned:
 		return answer, fmt.Errorf("%w: its work never returned", ErrHarnessWaitInvalid)
 	case workErr != nil && errors.Is(err, ErrHarnessWaitDeadline):
-		return answer, &harnessCutWork{work: workErr}
+		return answer, &harnessCutWork{work: workErr, wait: err}
 	}
 	return answer, workErr
 }
 
-// The error of work its wait's deadline ended: said as work says it, and ErrHarnessWaitDeadline besides.
+// The error of work its wait's deadline or its run's limit ended: said as work says it, and the wait's own besides.
 type harnessCutWork struct {
 	work error
+	wait error
 }
 
 // What work said.
@@ -110,7 +115,13 @@ func (self *harnessCutWork) Error() string {
 
 // Both errors.
 func (self *harnessCutWork) Unwrap() []error {
-	return []error{self.work, ErrHarnessWaitDeadline}
+	return []error{self.work, self.wait}
+}
+
+// Whether err is of a wait that ran to its own deadline, so what it waited on never answered in its time. The run's limit
+// can end a wait far sooner, which is no failing of what it waited on.
+func harnessWaitUnanswered(err error) bool {
+	return errors.Is(err, ErrHarnessWaitDeadline) && !errors.Is(err, errHarnessWaitRunLimit)
 }
 
 // HoldWait answers the record of a wait nothing sits in, begun at started and checked against its row as Wait checks

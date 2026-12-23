@@ -169,6 +169,9 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 					if notice.Update != "" {
 						text += "  A later release features " + notice.Update + ", which ur import update " + ref.Name + " shows."
 					}
+					if notice.Waits != "" {
+						text += "  The warning waits for " + notice.Waits + "."
+					}
 					cli.printf("%s\n", sidecar.HarnessSanitizeLine(text))
 				}
 			}

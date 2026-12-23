@@ -317,7 +317,8 @@ func TestAclEvsShareMustBeTheOwnersAndInForce(t *testing.T) {
 }
 
 // * and evs:* reach general and record repos only, never a kind §8.5 fixes, and a rule naming one of
-// those outright adds readers only to team_record and the network's mailcfg, nothing to a Team scope's own (QD-1107).
+// those outright adds readers only to team_record and the network's mailcfg, nothing to a Team scope's own (QD-1107). Of
+// the general repos they pass over the network's admin inbox alone, which a rule naming it outright still reaches (§15.8).
 func TestAclWildcardNeverReachesKindDefaults(t *testing.T) {
 	fixture := newAclTestFixture()
 	owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_MEMBER)
@@ -327,8 +328,24 @@ func TestAclWildcardNeverReachesKindDefaults(t *testing.T) {
 	for kind := protocol.RepoKind_REPO_KIND_GENERAL; kind <= protocol.RepoKind_REPO_KIND_SECRET; kind += 1 {
 		repoIds[kind] = aclTestKindRepo(fixture, kind, owner)
 	}
+	inboxIds := map[protocol.RepoInbox]Id{}
+	for _, inbox := range []protocol.RepoInbox{protocol.RepoInbox_REPO_INBOX_GROUP, protocol.RepoInbox_REPO_INBOX_ADMIN} {
+		inboxId, row := fixture.repo(protocol.RepoKind_REPO_KIND_GENERAL, Id{})
+		row.Inbox, inboxIds[inbox] = inbox, inboxId
+	}
 	fixture.rule([]Id{tagId}, []*protocol.AclTarget{aclWildcardRepoTarget()}, protocol.AclAction_ACL_ACTION_READ)
+	outright := fixture.tag(owner)
+	named := fixture.agent(owner, outright)
+	fixture.rule([]Id{outright}, []*protocol.AclTarget{aclRepoTarget(inboxIds[protocol.RepoInbox_REPO_INBOX_ADMIN])}, protocol.AclAction_ACL_ACTION_READ)
 	state := fixture.state(t)
+	for inbox, inboxId := range inboxIds {
+		if rights := aclTestRights(state, agent, inboxId, AclTokenAudienceEvs); rights.Has(AclEvsRead) != (inbox == protocol.RepoInbox_REPO_INBOX_GROUP) {
+			t.Errorf("%s: rights %b by the rule over every repo", inbox, rights)
+		}
+	}
+	if rights := aclTestRights(state, named, inboxIds[protocol.RepoInbox_REPO_INBOX_ADMIN], AclTokenAudienceEvs); !rights.Has(AclEvsRead) {
+		t.Errorf("a rule naming the admin inbox outright gives %b", rights)
+	}
 	for kind, repoId := range repoIds {
 		want := aclRepoKindGeneral(kind) || kind == protocol.RepoKind_REPO_KIND_CONFIG || kind == protocol.RepoKind_REPO_KIND_DIRECTORY
 		if rights := aclTestRights(state, agent, repoId, AclTokenAudienceEvs); rights.Has(AclEvsRead) != want {

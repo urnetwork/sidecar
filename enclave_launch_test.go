@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"net/http"
 	"slices"
@@ -443,6 +444,18 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveLaunchChanged) || test.request != nil {
 		t.Fatal("raced start", err)
 	}
+	// a new review follows the room a cut off launch left at the broker, by its number, and nothing below the settings'
+	if raised, err := test.launch.Plan(t.Context(), spec); err != nil || raised.Incarnation != review.Incarnation+1 {
+		t.Fatal("a start after a room the settings never named", raised, err)
+	}
+	for _, stopped := range []uint64{0, ^uint64(0)} {
+		kept := test.quote.StoppedIncarnation
+		test.quote.StoppedIncarnation = stopped
+		if refused, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveLaunchChanged) {
+			t.Fatal("a start after incarnation", stopped, refused, err)
+		}
+		test.quote.StoppedIncarnation = kept
+	}
 	test.quote.StoppedIncarnation--
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
 		t.Fatal(err)
@@ -450,6 +463,53 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 	stored, err := ParseStoredCanonicalAction(test.request)
 	if err != nil || stored.Action.GetEnclave().GetReserveMonth() != 2 || stored.Action.GetEnclave().GetReserveNanoUsd() != 0 {
 		t.Fatal("opt-out did not reach kind 19", err)
+	}
+}
+
+// A direct ends with the incarnation its approval named (§11.8): the start that follows is reviewed and signed at auto,
+// and the write that claims its incarnation takes the direct and its key out of the settings, so the new machine leaves
+// by URnetwork's network until its sponsor approves another direct. A row before it still holds the enclave.
+func TestEnclaveLaunchStartEndsADirect(t *testing.T) {
+	test := newTestEnclaveLaunch(t, false)
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepRunning)
+	key := sha256.Sum256([]byte("the direct's approval"))
+	file.Provider, file.Label = EnclaveProviderCathedral, ""
+	file.Egress, file.EgressOffEffectKey = string(EnclaveEgressDirect), hex.EncodeToString(key[:])
+	data, err := MarshalEnclaveSettingsFile(file, DefaultEnclaveSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	test.vault.save(t, test.net.sponsorDevice.sidecarId, file.EnclaveId, file.Name)
+	test.vault.put(EnclaveSettingsPath(file.EnclaveId), test.net.sponsorDevice.sidecarId, data)
+	test.quote.StoppedIncarnation = file.Incarnations[0].Incarnation
+	spec := EnclaveLaunchSpec{Name: file.Name, StartId: file.EnclaveId}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil || review.Egress != string(EnclaveEgressAuto) || review.Incarnation != test.quote.StoppedIncarnation+1 {
+		t.Fatalf("the start of a direct enclave: %+v, %v", review, err)
+	}
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := ParseStoredCanonicalAction(test.request)
+	if err != nil || stored.Action.GetEgressMode() != uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO) {
+		t.Fatalf("the signed start: %v, %v", stored, err)
+	}
+
+	// what both provisioners write with the next incarnation's name
+	file.endDirect()
+	if _, err := MarshalEnclaveSettingsFile(file, DefaultEnclaveSettings()); err != nil {
+		t.Fatal(err)
+	}
+	if file.Egress != string(EnclaveEgressAuto) || file.EgressOffEffectKey != "" {
+		t.Fatalf("the settings of the next incarnation: %s, %q", file.Egress, file.EgressOffEffectKey)
+	}
+	next := NewId()
+	if state := enclaveEgressStateIn(nil, file.EnclaveId, next, file); state.Mode != EnclaveEgressAuto {
+		t.Errorf("the next incarnation leaves by %s", state.Mode)
+	}
+	none := []*BridgeLedgerEgress{{Subject: EnclaveIdTagAtom(file.EnclaveId), Mode: bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE}}
+	if state := enclaveEgressStateIn(none, file.EnclaveId, next, file); state.Mode != EnclaveEgressNone {
+		t.Errorf("the next incarnation leaves by %s under its sponsor's none", state.Mode)
 	}
 }
 

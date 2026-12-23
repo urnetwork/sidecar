@@ -278,4 +278,12 @@ func TestUrProgramRunTemplate(t *testing.T) {
 	if asked := tty.written.String(); !strings.Contains(asked, "Run template Guardrails now, in the enclave its schedule names and within its budget?") {
 		t.Fatalf("asked %q", asked)
 	}
+	// the template's own id names it too, asked the same way, and a template nobody installed starts nothing
+	tty = &testTty{lines: []string{"y"}}
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", "guardrails"}); code != urExitOk || len(fake.calls()) != 2 || strings.Count(tty.written.String(), "Run template Guardrails now, ") != 1 {
+		t.Fatalf("by name, exit %d: %q", code, stderr.String())
+	}
+	if code := cli.main(t.Context(), []string{"ur", "program", "run", "mutation"}); code == urExitOk || len(fake.calls()) != 2 || !strings.Contains(stderr.String(), "no program was made from mutation") {
+		t.Fatalf("a template nobody installed, exit %d: %q", code, stderr.String())
+	}
 }

@@ -91,12 +91,27 @@ func (self *Sidecar) crossingView(ctx context.Context, file *EnclaveSettingsFile
 		return refuse("no egress plan installed")
 	}
 	applied, ok := plan.Applied()
-	if !ok || applied == nil || string(applied.Mode) != file.Egress {
-		return refuse("the egress in force is not the settings'")
+	if !ok || applied == nil || applied.Mode != enclaveCrossingMode(acl.EgressMode(source), file) {
+		return refuse("the egress in force is not the settings' or the rules'")
 	}
 	return &harnessCrossingView{owner: self, guest: guest, sponsor: admission.MemberId, pin: acl.Pin(), mode: applied.Mode,
 		dials: acl.enclaveDials(source, now), enclave: &protocol.EnclaveFields{EnclaveId: file.EnclaveId.Bytes(), Name: file.Name, Provider: file.Provider,
 			Incarnation: last.Incarnation, Shape: file.Shape, Label: file.Label}}, nil
+}
+
+// The mode an enclave leaves by as a crossing takes it, from rows, the config's for its incarnation (AclState.EgressMode,
+// auto where none names it), and file, its sponsor's settings: a rule's where one stands, which goes before what the
+// settings say, so an enclave whose sponsor chose none reaches out under the network's exits; and the settings' own
+// where none does, or for a direct no rule holds at none.
+func enclaveCrossingMode(rows bridge.BridgeEgressMode, file *EnclaveSettingsFile) EnclaveEgressMode {
+	direct := EnclaveEgressMode(file.Egress) == EnclaveEgressDirect
+	switch {
+	case rows == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO, direct && rows == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS:
+		return EnclaveEgressMode(file.Egress)
+	case rows == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS:
+		return EnclaveEgressExits
+	}
+	return EnclaveEgressNone
 }
 
 // The sponsor's own view, from its device: the settings of its agents' enclave as read and the admission and ACL of
@@ -123,7 +138,8 @@ func sponsorCrossingView(owner *Sidecar, read *EnclaveSettingsRead, sponsor Id, 
 	if !ok || !admission.Agents || admission.MemberId != sponsor || admission.EnclaveTagId != EnclaveIdTagAtom(file.EnclaveId) || !acl.EvsMember(guest, sponsor, now) {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
-	view := &harnessCrossingView{read: read, owner: owner, guest: guest, sponsor: sponsor, pin: acl.Pin(), mode: EnclaveEgressMode(file.Egress),
+	view := &harnessCrossingView{read: read, owner: owner, guest: guest, sponsor: sponsor, pin: acl.Pin(),
+		mode:    enclaveCrossingMode(acl.EgressMode(AclSidecarSubject(guest)), file),
 		dials:   acl.enclaveDials(AclSidecarSubject(guest), now),
 		enclave: &protocol.EnclaveFields{EnclaveId: file.EnclaveId.Bytes(), Name: file.Name, Provider: file.Provider, Incarnation: last.Incarnation, Shape: file.Shape, Label: file.Label}}
 	if !view.valid() {

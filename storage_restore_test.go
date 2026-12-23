@@ -50,7 +50,8 @@ func storageRestoreTestObject(t *testing.T, service *StorageService, key string)
 	return content, true
 }
 
-func newStorageRestoreTestLoss(t *testing.T) *storageRestoreTestLoss {
+// labels name the owner's other devices the lost log admits.
+func newStorageRestoreTestLoss(t *testing.T, labels ...string) *storageRestoreTestLoss {
 	t.Helper()
 	net := newStorageJoinTestNet(t, "restored network", "lost phone")
 	words := recoverTestWords(t, 0x40)
@@ -60,6 +61,9 @@ func newStorageRestoreTestLoss(t *testing.T) *storageRestoreTestLoss {
 		SealedBody: []byte("sealed body: opened only by a reader holding RK_g"),
 	})
 	keys.Erase()
+	for _, label := range labels {
+		net.admitDevice(net.owner, net.device(label, net.ownerMemberId), 0)
+	}
 
 	lost := newStorageJoinTestDevice(t, net.networkId, net.owner)
 	lost.sidecar.clock = &identityTestClock{current: time.UnixMilli(net.timeMs)}
@@ -150,9 +154,18 @@ type storageRestoreTestPhone struct {
 	own       *testConfigNet
 	disk      StorageFs
 	memberId  Id
+	// the device whose store it uses, nil for its own island
+	storeHolderId *Id
 }
 
 func newStorageRestoreTestPhone(t *testing.T, loss *storageRestoreTestLoss) *storageRestoreTestPhone {
+	t.Helper()
+	return newStorageRestoreTestPhoneAt(t, loss, nil)
+}
+
+// The new phone on the store of storeHolderId, own then being that store's log, the zero id for its own network store;
+// nil for an island of its own.
+func newStorageRestoreTestPhoneAt(t *testing.T, loss *storageRestoreTestLoss, storeHolderId *Id) *storageRestoreTestPhone {
 	t.Helper()
 	disk, err := NewStorageOsFs(t.TempDir())
 	if err != nil {
@@ -164,8 +177,21 @@ func newStorageRestoreTestPhone(t *testing.T, loss *storageRestoreTestLoss) *sto
 		own:                   newStorageJoinTestNet(t, "restored network", "new phone"),
 		disk:                  disk,
 		memberId:              loss.net.ownerMemberId,
+		storeHolderId:         storeHolderId,
 	}
-	setTestStorageMode(t, phone.sidecar, StorageModeIsland, phone.device.sidecarId)
+	if storeHolderId != nil && *storeHolderId == (Id{}) {
+		*storeHolderId = phone.device.sidecarId
+	}
+	if storeHolderId == nil {
+		setTestStorageMode(t, phone.sidecar, StorageModeIsland, phone.device.sidecarId)
+	} else {
+		setTestStorageMode(t, phone.sidecar, StorageModeNetwork, *storeHolderId)
+		if err := phone.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: storeHolderId, GenesisSha256: storageJoinTestGenesis(phone.own)}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	phone.start()
 	return phone
 }
@@ -179,6 +205,14 @@ func (self *storageRestoreTestPhone) start() {
 		self.t.Fatal(err)
 	}
 	self.sidecar.clock = self.clock
+	if self.storeHolderId != nil {
+		func() {
+			device := &self.sidecar.storage
+			device.stateLock.Lock()
+			defer device.stateLock.Unlock()
+			device.limits.holderSource = func() (*Id, string, bool) { return self.storeHolderId, "", true }
+		}()
+	}
 	self.sidecar.setIdentity(secrets, &SidecarIdentity{
 		NetworkId: self.networkId, SidecarId: self.device.sidecarId, IdentityPublicKey: self.device.publicKey(),
 	})
@@ -187,8 +221,14 @@ func (self *storageRestoreTestPhone) start() {
 	self.sidecar.leg = &sidecarConnectLeg{sidecar: self.sidecar, components: []SidecarComponent{self.component}}
 	self.ownIsland(self.own)
 	self.component.Opened(&SidecarStoreEnv{NetworkId: self.networkId, Log: self.sidecar.log})
-	if self.component.Service() == nil {
-		self.t.Fatal("no store is open")
+	// an app opens the store an export brought back before it has read who the device is
+	identity := self.sidecar.currentIdentity()
+	self.component.closeRestored()
+	self.sidecar.setIdentity(secrets, nil)
+	self.component.syncRestored()
+	self.sidecar.setIdentity(secrets, identity)
+	if (self.component.Service() == nil) != (self.storeHolderId != nil && *self.storeHolderId != self.device.sidecarId) {
+		self.t.Fatalf("a store is open on the phone: %t", self.component.Service() != nil)
 	}
 }
 
@@ -351,6 +391,19 @@ func TestTheWordsTakeTheRestoredStoreIntoUse(t *testing.T) {
 	phone.expectRestored("after wrong words", StorageRestoredWords)
 
 	filed := recover()
+	if filed.Entry == nil {
+		// the post's own error, which a recovery keeps to its log since the statement goes again
+		record, err := loadSidecarRecoveryRecord(phone.sidecar.currentCoreSecrets())
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := phone.sidecar.storageRestoredRecovery(t.Context())
+		if err != nil || store == nil {
+			t.Fatalf("the restored store: %v, %v", store, err)
+		}
+		_, err = store.postRecovery(t.Context(), record.StoreSigned)
+		t.Fatalf("the words' statement did not reach the restored store: %v", err)
+	}
 	if filed.Phase != SidecarRecoveryPending || filed.MemberId != loss.net.ownerMemberId ||
 		filed.ActivatesAfter.Before(phone.clock.Now().Add(DefaultConfigRecoverySettings().Window)) {
 		t.Fatalf("filed: %+v", filed)
@@ -385,6 +438,20 @@ func TestTheWordsTakeTheRestoredStoreIntoUse(t *testing.T) {
 	phone.holders.stateLock.Lock()
 	phone.holders.stores[phone.device.sidecarId] = &storageJoinTestStore{log: verified.log}
 	phone.holders.stateLock.Unlock()
+	// opened again, the phone has not read its own island's log yet: that island stays in use, or what it holds would be
+	// left there with nothing to say so
+	if err := persistSidecarAnchor(phone.sidecar.currentCoreSecrets(), &SidecarAnchor{
+		GenesisSha256: storageJoinTestGenesis(phone.own), Source: SidecarAnchorFirstUse,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	own := phone.sidecar.authority()
+	phone.sidecar.setAuthority(nil)
+	phone.pass()
+	if inUse := phone.inUse(); bytes.Equal(inUse.GenesisSha256, lostGenesis) {
+		t.Fatal("the restored store is in use before the phone read its own island's log")
+	}
+	phone.sidecar.setAuthority(own)
 	phone.pass()
 
 	inUse := phone.inUse()
@@ -392,6 +459,19 @@ func TestTheWordsTakeTheRestoredStoreIntoUse(t *testing.T) {
 		t.Fatalf("once admitted InUse is %+v, the join %+v", inUse, phone.sidecar.StoreJoinStatus())
 	}
 	phone.expectRestored("in use", "")
+	// the words again are for this store's own log now, which admitted the phone. Its follower cannot stand before the
+	// words give it the store's keys, so the log is the joining one: on to the anchor, which this fixture's reading of
+	// the log cannot serve, and no longer an answer that the statement waits
+	phone.sidecar.setAuthority(nil)
+	defer phone.sidecar.InstallRecovery(&SidecarRecoveryArgs{
+		Groups: struct{ SidecarRecoveryGroups }{}, Heads: struct{ SidecarRecoveryHeads }{},
+		JoiningAuthority: func() SidecarAuthority {
+			return &storageJoinRecoveryStore{sidecar: phone.sidecar, log: verified.log}
+		},
+	})()
+	if again, err := phone.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, loss.words), SidecarActConfirmed); !errors.Is(err, ErrSidecarRecoveryUnavailable) {
+		t.Fatalf("the words in the store in use: %+v, %v", again, err)
+	}
 	directory := StorageStoreDirectoryName(phone.networkId, lostGenesis)
 	current := phone.component.Service()
 	if beside, _ := phone.component.restoredService(); beside != nil || current == nil || current.Directory() != directory {

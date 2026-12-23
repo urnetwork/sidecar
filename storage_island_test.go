@@ -10,8 +10,10 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/synctest"
 )
@@ -329,4 +331,53 @@ func TestIslandRecoveryBindOfferIsCommunityOnly(t *testing.T) {
 	if offer, err := sidecar.IslandRecoveryBindOffer(); offer || err != nil {
 		t.Fatalf("bindings off: %t %v", offer, err)
 	}
+}
+
+// A device that starts again with its anchor kept reaches its log before its own store has opened: the follower waits
+// for the store and starts its client once it is served, where it had refused the log for its life.
+func TestConfigFollowerWaitsForItsOwnStoreToOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		instance, _, _ := enrolledInstance(t)
+		thisId := NewId()
+		device := newTestStorageSidecar(t, instance, thisId)
+		device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if err := device.TrustFirstUse(bytes.Repeat([]byte{7}, sha256.Size)); err != nil {
+			t.Fatal(err)
+		}
+		component := newTestStorageComponent(t, device, false)
+		device.leg = &sidecarConnectLeg{sidecar: device, components: []SidecarComponent{component}}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// a clock that never fires: the store's opening alone lets the follower go on
+		follower := &SidecarConfigFollower{ctx: ctx, sidecar: device, settings: DefaultSidecarConfigFollowerSettings(), clock: newTestConfigClock(),
+			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{}, state: NewMonitorValue(SidecarConfigFollowerWaiting)}
+		type start struct {
+			client *ConfigClient
+			err    error
+		}
+		started := make(chan start, 1)
+		go func() {
+			client, _, err := follower.startClientWithRetry(testNetworkId)
+			started <- start{client: client, err: err}
+		}()
+		synctest.Wait()
+		if status := follower.Status(); status.State != SidecarConfigFollowerCatchingUp || !strings.Contains(status.Reason, ErrStorageStoreUnreachable.Error()) {
+			t.Fatalf("before the store opened the follower is %+v", status)
+		}
+		component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: device.log})
+		if component.Service() == nil {
+			t.Fatal("the store did not open")
+		}
+		synctest.Wait()
+		select {
+		case start := <-started:
+			if start.err != nil {
+				t.Fatalf("the client did not start once the store was open: %v", start.err)
+			}
+			start.client.Close()
+		default:
+			t.Fatalf("the follower still waits with its store open: %+v", follower.Status())
+		}
+	})
 }

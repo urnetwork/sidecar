@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,6 +77,9 @@ func TestIdleExitBlockedByMail(t *testing.T) {
 	if started.daemon.ShouldIdleExit() {
 		t.Fatal("exits before its idle time")
 	}
+	if with := started.daemon.busyWith(); with != "mail" {
+		t.Errorf("the daemon is busy with %q, not mail", with)
+	}
 	clock.Advance(11 * time.Minute)
 	if started.daemon.ShouldIdleExit() {
 		t.Fatal("idles out while mail serves")
@@ -97,9 +101,9 @@ func TestKeychainLocksWithNoLocalRequest(t *testing.T) {
 		instanceClock.advance(by)
 		clock.Advance(by)
 	}
-	busy := atomic.Bool{}
+	busy, log := atomic.Bool{}, &testLineLogger{}
 	started := startTestDaemon(t, func(settings *DaemonSettings) {
-		settings.Clock = clock
+		settings.Clock, settings.Log = clock, log
 		settings.Busy = busy.Load
 	})
 	for _, name := range []string{"synthetic.read", "synthetic.unlock"} {
@@ -145,6 +149,12 @@ func TestKeychainLocksWithNoLocalRequest(t *testing.T) {
 		t.Errorf("a busy daemon's lock waits %v", remaining)
 	}
 	requireState(t, instance, SidecarInstanceOpen)
+	advance(10 * time.Minute)
+	fireTimer(instanceClock)
+	awaitTimer(t, instanceClock)
+	if told := strings.Count(log.text(), "no auto-lock while the daemon is busy: local service"); told != 1 {
+		t.Errorf("a busy daemon said %d times what keeps its keychain open", told)
+	}
 	busy.Store(false)
 	fireTimer(instanceClock)
 	awaitState(t, instance, SidecarInstanceLocked)

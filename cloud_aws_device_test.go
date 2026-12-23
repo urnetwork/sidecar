@@ -78,15 +78,22 @@ func TestCloudAwsFurtherDeviceSignsInByItsOwnStack(t *testing.T) {
 	if _, err := laptop.Wizard.SignInEnd(ctx, begin(laptop).SignInId, phoneLink); err == nil {
 		t.Fatal("the phone's link signed the laptop in")
 	}
-	// nor does a link naming another role of the account, before AWS is asked
-	start := begin(laptop)
-	calls := len(aws.Calls())
-	otherProfile := strings.Replace(phoneLink, "profile/", "profile/0", 1)
-	if _, err := laptop.Wizard.SignInEnd(ctx, start.SignInId, otherProfile); sidecar.CloudErrorCode(err) != sidecar.CloudCodeSignIn || len(aws.Calls()) != calls {
-		t.Fatalf("a link of another profile: %v", err)
+	// nor does a link naming another profile of the account sign either device in, before AWS is asked
+	profileArn := before.Resources.Names["profile"]
+	otherProfile := strings.Replace(phoneLink, profileArn, profileArn[:strings.LastIndex(profileArn, "/")+1]+sidecar.NewId().String(), 1)
+	if otherProfile == phoneLink {
+		t.Fatal("the link names no profile of the record's")
+	}
+	for _, device := range []*sidecar.CloudAwsMemberDeviceForTest{laptop, phone} {
+		start := begin(device)
+		calls := len(aws.Calls())
+		if _, err := device.Wizard.SignInEnd(ctx, start.SignInId, otherProfile); sidecar.CloudErrorCode(err) != sidecar.CloudCodeSignIn ||
+			!strings.Contains(err.Error(), "another stack's profile") || len(aws.Calls()) != calls {
+			t.Fatalf("a link of another profile: %v", err)
+		}
 	}
 
-	start = begin(laptop)
+	start := begin(laptop)
 	parsed, err := url.Parse(start.Url)
 	if err != nil || parsed.Query().Get("region") != "eu-west-1" {
 		t.Fatalf("the device link: %q, %v", start.Url, err)

@@ -431,11 +431,16 @@ func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*
 		stepCtx, cancel := context.WithTimeout(ctx, self.settings.StepTimeout)
 		held, pending, err := run.approveEnclave(stepCtx, read)
 		cancel()
-		if errors.Is(err, ErrApprovalDenied) && held.Record.Prior != nil && held.Record.Step == CloudStepNone && held.Record.InviteCount == 0 {
+		withdrawn := errors.Is(err, ErrApprovalCancelled)
+		if (withdrawn || errors.Is(err, ErrApprovalDenied)) && held.Record.awaitsNext() {
 			if held, err = self.denyRestart(ctx, held, adapter); err != nil {
 				return nil, err
 			}
-			return &CloudCreateResult{Record: held.Record}, cloudRefusal(CloudCodeDenied, "the enclave's restart was denied")
+			reason := "the enclave's restart was denied"
+			if withdrawn {
+				reason = "the enclave's restart was withdrawn"
+			}
+			return &CloudCreateResult{Record: held.Record}, cloudRefusal(CloudCodeDenied, reason)
 		}
 		if err != nil || pending != "" {
 			return &CloudCreateResult{Record: held.Record, Pending: pending}, err
@@ -472,6 +477,8 @@ func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*
 						return &CloudCreateResult{Record: read.Record}, errors.Join(err, restoreErr)
 					}
 					read = restored
+				} else if read, writeErr = self.undoRestart(ctx, written, next, err); writeErr != nil {
+					return &CloudCreateResult{Record: written.Record}, errors.Join(err, writeErr)
 				}
 			}
 			return &CloudCreateResult{Record: read.Record}, err
@@ -951,7 +958,8 @@ func (self *CloudWizard) start(ctx context.Context, stackId Id, launch func(run 
 	return adapter.Start(ctx, read.Record.Resources)
 }
 
-// Stops the stack's VM.
+// Stops the stack's VM. An enclave's incarnation ends with it, revoked first (§11.11), so its next start is another; one
+// that a restart is booting now is left to that restart, which would start the VM again.
 func (self *CloudWizard) Stop(ctx context.Context, stackId Id) error {
 	read, adapter, err := self.resources(ctx, stackId)
 	if err != nil {
@@ -959,6 +967,14 @@ func (self *CloudWizard) Stop(ctx context.Context, stackId Id) error {
 	}
 	if read.Record.updating() {
 		return errCloudUpdating
+	}
+	if self.enclaveSteps(read.Record) {
+		if progress, _ := self.createProgress(stackId); progress.running && read.Record.Prior != nil {
+			return cloudRefusal(CloudCodeConflict, "the enclave is starting: stop it once it has started")
+		}
+		if err := self.endForStop(ctx, read.Record); err != nil {
+			return err
+		}
 	}
 	return adapter.Stop(ctx, read.Record.Resources)
 }
@@ -1003,6 +1019,7 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 		return err
 	}
 	record := read.Record
+	holds := false
 	for _, sidecarId := range record.sidecarIds() {
 		// its device is revoked before the VM goes, so a revoked holder's delete asks too
 		keeps, err := self.network.cloudKeepsStore(sidecarId)
@@ -1012,9 +1029,18 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 		if keeps && !deleteStore {
 			return cloudRefusal(CloudCodeHoldsStore, "the VM's sidecar holds the network's store: move it first, or confirm deleting it")
 		}
-		if self.network.cloudAdmitted(sidecarId) {
-			return cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
+		holds = holds || keeps
+	}
+	if stands, err := self.stillStands(record); err != nil {
+		return err
+	} else if stands && holds && self.enclaveSteps(record) {
+		// Stop keeps a store's holder running and no screen of devices lists an enclave, so the person's word that the
+		// store goes too is what ends it
+		if err := self.end(ctx, record); err != nil {
+			return err
 		}
+	} else if stands {
+		return cloudRefusal(CloudCodeRevokeFirst, "revoke the VM's device before its VM and disk are deleted")
 	}
 	resources := record.Resources
 	if resources == nil {

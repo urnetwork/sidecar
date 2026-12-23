@@ -20,19 +20,30 @@ func TestMailListSendsTellsItsOwnQueueWhileTheHolderIsAway(t *testing.T) {
 	}
 }
 
-// A page of Sent is withheld as the Sent folder's own list is: the copies it erased since are told by the holder alone.
-func TestMailListSendsWithholdsAPageOfSentWhileTheHolderIsAway(t *testing.T) {
+// A page of sends follows the Sent folder's own list: withheld where that is, and where the cache still answers it, the
+// same copies. One of a send whose copy waits on this device either holds it or says that something is untold.
+func TestMailListSendsFollowsTheSentFolderWhileTheHolderIsAway(t *testing.T) {
 	world := newMailSentHolderWorld(t)
 	// the person looked at their sends while the holder was there
 	if page, err := world.client.ListSends(t.Context(), nil); err != nil || len(page.Sends) != 0 || page.Untold {
 		t.Fatalf("before any send %+v, %v", page, err)
 	}
 	sent, _, _ := world.queue()
-	if _, err := world.client.List(t.Context(), &MailListArgs{Folder: MailFolderSent}); !SmtpMailboxHolderAway(err) {
-		t.Fatalf("the Sent folder away from its holder: %v", err)
-	}
-	if page, err := world.client.ListSends(t.Context(), nil); !SmtpMailboxHolderAway(err) {
-		t.Errorf("a page of sends away from the holder: %+v, %v", page, err)
+	folder, folderErr := world.client.List(t.Context(), &MailListArgs{Folder: MailFolderSent})
+	page, err := world.client.ListSends(t.Context(), nil)
+	switch {
+	case SmtpMailboxHolderAway(folderErr):
+		if !SmtpMailboxHolderAway(err) {
+			t.Errorf("the Sent folder is withheld and a page of sends is not: %+v, %v", page, err)
+		}
+	case folderErr != nil || err != nil:
+		t.Fatalf("away from the holder the Sent folder says %v and the sends %v", folderErr, err)
+	case len(page.Sends) != len(folder.Entries):
+		t.Errorf("the Sent folder holds %d copies and the sends are %+v", len(folder.Entries), page)
+	case len(page.Sends) == 0 && !page.Untold:
+		t.Errorf("a send waits on this device and the page tells of none: %+v", page)
+	case len(page.Sends) != 0 && (page.Sends[0].SendId == nil || *page.Sends[0].SendId != sent.SendId || page.Sends[0].State != MailSendStateOnItsWay):
+		t.Errorf("the send that waits is told as %+v", page.Sends[0])
 	}
 	if open, err := world.client.ListSends(t.Context(), &MailSendListArgs{Open: true}); err != nil || len(open.Sends) != 1 || *open.Sends[0].SendId != sent.SendId {
 		t.Errorf("its open sends: %+v, %v", open, err)

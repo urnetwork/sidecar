@@ -10,6 +10,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -133,6 +134,21 @@ func (self *ComputePolicyDirectModel) benchMeasured() bool {
 		0 < len(self.BenchCache)
 }
 
+// Whether the row holds anything the bench measured before day, as time.DateOnly writes it. What names no day of its own
+// has the row's, and a row that names none counts as older than any.
+func (self *ComputePolicyModel) benchedBefore(day string) bool {
+	undated := *self
+	undated.HarnessSettings = nil
+	return self.HarnessSettings != nil && self.HarnessSettings.MeasuredOn < day || undated.benchMeasured() && self.MeasuredOn < day
+}
+
+// As the TEE row's.
+func (self *ComputePolicyDirectModel) benchedBefore(day string) bool {
+	undated := *self
+	undated.HarnessSettings = nil
+	return self.HarnessSettings != nil && self.HarnessSettings.MeasuredOn < day || undated.benchMeasured() && self.MeasuredOn < day
+}
+
 // Drops what the bench measured, since a failed pair has none until it passes and is measured again. The frontier mark
 // is no measurement and stays.
 func (self *ComputePolicyModel) clearBench() {
@@ -208,34 +224,66 @@ func (self *ComputePolicyBuilder) checkHarnessProbes(policy *ComputePolicy) erro
 	return nil
 }
 
-// A failed probe leaves by a later probe alone (§31.4): a model the policy before it signs as failed may not come back
-// unprobed, or under an older probe, where a sitting puts its provider or the direct line whole.
+// What a sitting that puts a provider or the direct line whole must keep of the probes before it (§31.4). A failed probe
+// leaves by a later probe alone, so a model that failed may not come back unprobed or under an older probe. And a model
+// the provider serves another way since its last probe is measured again, so nothing measured before the new probe stays.
 func computePolicyCheckProbeMoves(policy *ComputePolicy, previous *ComputePolicy) error {
 	if previous == nil {
 		return nil
 	}
-	check := func(provider string, model string, probe *HarnessProbe) error {
+	check := func(provider string, model string, probe *HarnessProbe, benchedBefore func(day string) bool) error {
 		before := previous.HarnessProbe(provider, model)
 		// a day as DateOnly writes it sorts as it dates
-		if !before.Refuses() || probe != nil && before.ProbedOn <= probe.ProbedOn {
-			return nil
+		if before.Refuses() && (probe == nil || probe.ProbedOn < before.ProbedOn) {
+			return computePolicyBuildError(errComputePolicyBuildProbe,
+				"model %s of %s failed its probe on %s, which only a probe of that day or later replaces", model, provider, before.ProbedOn)
 		}
-		return computePolicyBuildError(errComputePolicyBuildProbe,
-			"model %s of %s failed its probe on %s, which only a probe of that day or later replaces", model, provider, before.ProbedOn)
+		if before != nil && probe != nil && before.Quantization != probe.Quantization && benchedBefore(probe.ProbedOn) {
+			return computePolicyBuildError(errComputePolicyBuildProbe,
+				"model %s of %s is served another way since its probe on %s, so what was measured before that day may not be signed beside it", model, provider, probe.ProbedOn)
+		}
+		return nil
 	}
 	for _, provider := range policy.Providers {
 		for _, model := range provider.Models {
-			if err := check(provider.Id, model.Model, model.Probe); err != nil {
+			if err := check(provider.Id, model.Model, model.Probe, model.benchedBefore); err != nil {
 				return err
 			}
 		}
 	}
 	for _, provider := range policy.Direct.Providers {
 		for _, model := range provider.Models {
-			if err := check(provider.Slug, model.Model, model.Probe); err != nil {
+			if err := check(provider.Slug, model.Model, model.Probe, model.benchedBefore); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// The models that failed their newest probe in previous and that policy no longer lists, for the sitting's notes. No row
+// is left to hold such a failure, and a model nobody has probed is not refused, so it is probed before it is listed again.
+func computePolicyFailedProbesDropped(policy *ComputePolicy, previous *ComputePolicy) []string {
+	notes := []string{}
+	if previous == nil {
+		return notes
+	}
+	dropped := func(provider string, model string, probe *HarnessProbe, listed bool) {
+		if probe.Refuses() && !listed {
+			notes = append(notes, fmt.Sprintf("model %s of %s leaves with the probe it failed on %s: probe it before it is listed again", model, provider, probe.ProbedOn))
+		}
+	}
+	for _, provider := range previous.Providers {
+		for _, model := range provider.Models {
+			now := policy.Provider(provider.Id)
+			dropped(provider.Id, model.Model, model.Probe, now != nil && now.Model(model.Model) != nil)
+		}
+	}
+	for _, provider := range previous.Direct.Providers {
+		for _, model := range provider.Models {
+			now := policy.DirectProvider(provider.Slug)
+			dropped(provider.Slug, model.Model, model.Probe, now != nil && now.Model(model.Model) != nil)
+		}
+	}
+	return notes
 }

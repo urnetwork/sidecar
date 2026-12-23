@@ -350,8 +350,10 @@ func (self *PlanEnd) Disconnect(ctx context.Context, args *PlanEndArgs) (*PlanEn
 }
 
 // Disconnects each of the person's plan logins, for their own Leave (oauth_leave.go): what came of each, and
-// ErrPlanNotRevoked joined for each the company did not end where the person did not go on anyway.
-func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, anyway bool) ([]*PlanEnded, error) {
+// ErrPlanNotRevoked joined for each the company did not end where the person did not go on anyway. With shown, the repos
+// the person's confirmation listed, a login it did not list stands, ErrConnectionDisconnectChanged joined for it: one
+// made while the act was ending others.
+func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, shown []Id, anyway bool) ([]*PlanEnded, error) {
 	me, memberId, err := self.who(origin)
 	if err != nil {
 		return nil, err
@@ -363,6 +365,10 @@ func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, anyway 
 	ended := []*PlanEnded{}
 	failed := []error{}
 	for _, entry := range entries {
+		if shown != nil && !slices.Contains(shown, entry.RepoId) {
+			failed = append(failed, ErrConnectionDisconnectChanged)
+			continue
+		}
 		result, err := self.ender.end(ctx, entry, me, anyway)
 		if result != nil {
 			ended = append(ended, result)

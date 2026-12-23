@@ -173,6 +173,7 @@ func (self *fileEvsTarget) read(ctx context.Context, name string) (*fileEditorVe
 			return held, nil
 		}
 		out := &fileBoundedContent{limit: self.settings.ReadByteCount}
+		out.buffer.Grow(int(file.Size))
 		info, err := repo.ReadHead(ctx, &EvsReadArgs{RefName: ref, Path: relative, Fresh: true, MaxByteCount: int64(self.settings.ReadByteCount), NoWait: true, Provenance: true}, out)
 		if err != nil {
 			return nil, fileEvsEditError(err)

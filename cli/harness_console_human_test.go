@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -287,6 +288,39 @@ func TestUrHarnessConsoleDiscardsAPrivateInput(t *testing.T) {
 		if submits, declines := humans.sent(); len(submits) != 0 || len(declines) != 0 {
 			t.Errorf("%s: %d submits and %d declines", name, len(submits), len(declines))
 		}
+	}
+}
+
+// The person reads who asks before what for: an agent by its name or its id, said not to be ur, whose words the label
+// is (DESIGN-COMPUTE 37.20); an ur bash of no agent's run; and a caller that named no agent.
+func TestUrHarnessConsoleSaysWhoAsks(t *testing.T) {
+	agentId := sidecar.NewId()
+	for _, test := range []struct {
+		name    string
+		agentId sidecar.Id
+		tool    string
+		task    string
+		row     string
+		lines   []string
+	}{
+		{name: "build-helper", agentId: agentId, tool: "service_call", task: "Log in", row: `for your agent "build-helper"`,
+			lines: []string{fmt.Sprintf(`Your agent "build-helper" (%s), not ur, asks for "Registry" (password)`, agentId), `Task "Log in"`}},
+		{agentId: agentId, tool: "enclave_exec", row: "for your agent " + agentId.String(),
+			lines: []string{fmt.Sprintf(`Your agent %s, not ur, asks for "Registry"`, agentId), "No task is known for this call"}},
+		{tool: sidecar.HumanBashOwnTool, row: "for ur bash",
+			lines: []string{`ur bash, run by no agent ur knows, asks for "Registry"`, "No task is known for this call"}},
+		{tool: "enclave_exec", row: "for an agent ur can't name", lines: []string{`An agent ur can't name asks for "Registry"`}},
+	} {
+		waiting := testUrHumanRequest(test.name, "Registry")
+		waiting.Request.AgentId, waiting.Request.Tool, waiting.Request.Task = test.agentId, test.tool, test.task
+		console := newTestUrHumanScreen(t, newTestUrHumans(waiting))
+		console.open()
+		console.show(`Private input · "Registry" · `+test.row, true)
+		console.send("\r")
+		for _, line := range test.lines {
+			console.show(line, true)
+		}
+		console.show(sidecar.Id{}.String(), false)
 	}
 }
 

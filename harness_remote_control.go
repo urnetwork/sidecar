@@ -83,6 +83,9 @@ type HarnessRemoteControl struct {
 	lock          sync.Mutex
 	closed        bool
 	views         map[Id]*harnessRemoteControlView
+	// this device's list of what its person redacted, nil for none, and its watch (harness_remote_shown.go)
+	redactions func() *RedactionList
+	shown      harnessShownWatch
 }
 
 // A view's requested session is independent of its shared management
@@ -104,6 +107,8 @@ type harnessRemoteControlView struct {
 	events    []json.RawMessage
 	byteCount int64
 	overflow  bool
+	// the last seq kept for the surface, by agent
+	agentSeqs map[string]uint64
 	dialogs   map[string]*harnessRemoteDialog
 	// What the watched agents ask the person, by question id, until the host says how each one ended.
 	questions map[Id]*HarnessQuestionRequest
@@ -128,6 +133,9 @@ func (self *Sidecar) NewHarnessRemoteControl(ctx context.Context) *HarnessRemote
 	}
 	life, end := context.WithCancel(ctx)
 	result := &HarnessRemoteControl{settings: settings, core: self, owner: life, end: end, views: map[Id]*harnessRemoteControlView{}}
+	if self != nil {
+		result.redactions = self.activeRedactions
+	}
 	context.AfterFunc(ctx, result.Close)
 	return result
 }
@@ -145,6 +153,7 @@ func (self *HarnessRemoteControl) Close() {
 	entries := self.views
 	self.views = nil
 	self.lock.Unlock()
+	self.shown.close()
 	if terminals != nil {
 		terminals.close()
 	}
@@ -219,7 +228,7 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 	if !ok || self.attached != (Id{}) && self.attached != id {
 		return
 	}
-	settings := self.control.settings
+	settings, list := self.control.settings, self.control.shownList()
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	if self.closed || self.overflow {
@@ -244,17 +253,7 @@ func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, eve
 	if !self.followQuestion(id, event) {
 		return
 	}
-	data, err := event.Json()
-	if err != nil || len(data) > settings.DaemonViewReplyByteCount || len(self.events) >= settings.DaemonViewEventCount ||
-		self.byteCount+int64(len(data)) > settings.DaemonViewEventByteCount || len(self.questions) > settings.DaemonViewEventCount {
-		self.overflow = true
-		self.events = nil
-		self.dialogs = nil
-		self.questions = nil
-		return
-	}
-	self.events = append(self.events, data)
-	self.byteCount += int64(len(data))
+	self.keepWithLock(harnessRemoteShown(list, event))
 }
 
 // Drain only the current view's bounded queue. A lost response closes

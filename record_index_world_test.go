@@ -42,6 +42,8 @@ type recordIndexWorld struct {
 	recordStore sidecar.SidecarStore
 	// The person's choices let this device push the vault's index.
 	admitted bool
+	// The person redacted some of the vault on another device, which this one knows once it has read the vault.
+	redactedElsewhere bool
 
 	client *sidecar.EvsClient
 	record *sidecar.SidecarRecord
@@ -104,7 +106,9 @@ func (self *recordIndexWorld) open() {
 		self.t.Fatal(err)
 	}
 	self.record = record
-	if self.host, err = sidecar.NewRecordIndexTestHost(record, self.client, self.world.clock, func() bool { return self.admitted }); err != nil {
+	if self.host, err = sidecar.NewRecordIndexTestHost(record, self.client, self.world.clock, func() bool {
+		return self.admitted && !(self.redactedElsewhere && 0 < len(record.Reader().Entries(self.logId)))
+	}); err != nil {
 		self.t.Fatal(err)
 	}
 }
@@ -238,5 +242,31 @@ func TestRecordIndexWaitsForWhatHoldsItBack(t *testing.T) {
 	}
 	if version, held := world.index(card); version != world.streamVersion() || !slices.Equal(held, []string{string(card)}) {
 		t.Fatalf("the index covers %d of %d and holds %q", version, world.streamVersion(), held)
+	}
+}
+
+// A redaction the person made on another device reaches this one with the build's own read of the vault, and holds that
+// very build back.
+func TestRecordIndexHeedsARedactionItsOwnReadBrings(t *testing.T) {
+	world := newRecordIndexWorld(t)
+	runId := sidecar.NewId()
+	card, _ := sidecar.RecordIndexTestNames(runId, runId)
+	world.admitted = false
+	world.file(&sidecar.RecordDraft{Kind: sidecar.RecordKindContext, Source: sidecar.RecordSourceHook, RunId: &runId, Body: &protocol.ContextBody{Stage: 1, Harness: "claude", Title: "redacted later"}})
+	world.step()
+
+	world.admitted, world.redactedElsewhere = true, true
+	world.open()
+	if held := world.record.Reader().Entries(world.logId); len(held) != 0 {
+		t.Fatalf("the start already holds %d entries, so the build's read brings nothing", len(held))
+	}
+	world.host.Begin()
+	world.world.clock.Advance(5 * time.Minute)
+	world.step()
+	if held := world.record.Reader().Entries(world.logId); len(held) == 0 {
+		t.Fatal("the build read nothing")
+	}
+	if version, held := world.index(card); version != 0 || len(held) != 0 {
+		t.Fatalf("over the redaction the index covers %d and holds %q", version, held)
 	}
 }

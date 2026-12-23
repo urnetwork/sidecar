@@ -48,7 +48,7 @@ type mailSentChange struct {
 }
 
 // The initial or/ record. A zero update time means no prover has claimed the entry, so the holder can
-// grant a first claim immediately. Raw submissions keep their own Message-ID and name no composed send.
+// grant a first claim immediately.
 func mailSentQueuedOutcomes(args *MailOutboxQueueArgs) ([]byte, error) {
 	queued := []*SmtpDomainOutcome{}
 	for _, recipient := range args.Recipients {

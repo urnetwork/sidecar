@@ -255,7 +255,7 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 		return Id{}, err
 	}
 	if self.activation != (Id{}) && self.activation != activation.entryId {
-		return Id{}, ErrProgramScheduleRefused
+		return Id{}, errProgramScheduleReplaced
 	}
 	approvalId, err := IdFromBytes(activation.body.GetApprovalId())
 	if err != nil || approvalId == (Id{}) {

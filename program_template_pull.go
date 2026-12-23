@@ -18,6 +18,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -205,6 +206,18 @@ func (self *templatePullHost) Pull(ctx context.Context, number string) (*templat
 		Closed: page.State != "open" || page.MergedAt != nil, Merged: page.MergedAt != nil}, nil
 }
 
+// Whether a commit status is red, and whether it is still open. GitHub names it state, Forgejo status, and a host may
+// send both. One in words this build doesn't know is open, so it never marks a draft ready.
+func templateCiStatus(state string) (bool, bool) {
+	switch state {
+	case "success", "skipped":
+		return false, false
+	case "failure", "error":
+		return true, false
+	}
+	return false, true
+}
+
 // See templatePublishHost.
 func (self *templatePullHost) Checks(ctx context.Context, head string) (int, bool, bool, error) {
 	if self.host == nil {
@@ -222,12 +235,11 @@ func (self *templatePullHost) Checks(ctx context.Context, head string) (int, boo
 	}
 	for _, status := range statuses.Statuses {
 		count++
-		switch status.State + status.Status {
-		case "failure", "error":
+		red, open := templateCiStatus(cmp.Or(status.State, status.Status))
+		if red {
 			failed++
-		case "pending":
-			going = true
 		}
+		going = going || open
 	}
 	if !self.host.checkRuns {
 		return failed, going, count != 0, nil
@@ -437,11 +449,18 @@ func (self *templatePull) Send(ctx context.Context, call ServiceCall, permit pro
 	return err
 }
 
+// What the person's request holds of a delivery.
+type templatePullWords struct {
+	programPullProposal
+	// What a parked install changes that its preview didn't list, "" for nothing.
+	Difference string `json:"difference,omitempty"`
+}
+
 // What the person's request says beside the exact draft: the tap's line, then the whole proposal.
-func templatePullSummary(line string, proposal programPullProposal) (string, error) {
+func templatePullSummary(line, difference string, proposal programPullProposal) (string, error) {
 	proposal = proposal.clone()
 	proposal.Request, proposal.Action = Id{}, ProgramSha256{}
-	raw, err := programCanonicalJson(proposal)
+	raw, err := programCanonicalJson(&templatePullWords{programPullProposal: proposal, Difference: difference})
 	if err != nil {
 		return "", err
 	}
@@ -453,11 +472,11 @@ func templatePullOfSummary(summary string) (*programPullProposal, error) {
 	_, raw, _ := strings.Cut(summary, "\n")
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	proposal := &programPullProposal{}
-	if err := decoder.Decode(proposal); err != nil {
+	words := &templatePullWords{}
+	if err := decoder.Decode(words); err != nil {
 		return nil, err
 	}
-	return proposal, nil
+	return &words.programPullProposal, nil
 }
 
 // See templatePublishHost.
@@ -481,11 +500,11 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	if _, err := self.readyEffect(ctx, templateReadyNode); err == nil {
 		pull.proposal.Ready = true
 	}
-	summary, err := templatePullSummary(args.line, pull.proposal)
+	summary, err := templatePullSummary(args.line, args.difference, pull.proposal)
 	if err != nil {
 		return nil, err
 	}
-	if SafetySecretHolds(summary, secrets) {
+	if SafetySecretHolds(summary, secrets) || SafetySecretHolds(args.difference, secrets) {
 		return nil, errProgramPullParked
 	}
 	// the request's id is the ledger's to give, and the review binds it
@@ -708,7 +727,13 @@ func (self *templatePullHost) Ready(ctx context.Context, delivery *ProgramTempla
 	}
 	action := ApprovalActionId(id, request.Action.Bytes)
 	used := ApprovalEffectKey(id, action)
-	return self.mark(ctx, delivery, sha256.Sum256(slices.Concat([]byte("ur template ready\x00"), used[:], []byte(delivery.Head))))
+	return self.mark(ctx, delivery, templateReadyKey(used, delivery.Head))
+}
+
+// The key of the mark of head's draft, whose request was spent under used. The draft was opened under used itself, so
+// the mark has a key of its own and is not taken for it.
+func templateReadyKey(used [sha256.Size]byte, head string) [sha256.Size]byte {
+	return sha256.Sum256(slices.Concat([]byte("ur template ready\x00"), used[:], []byte(head)))
 }
 
 // Marks the draft of delivery's head ready once, under key, where CI passes there now.

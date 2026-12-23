@@ -3,8 +3,9 @@
 // Erasing one file, against the stand-in evs at format 2 (§11.12's file and holders rows; STORE-4; evs_file_erase.go,
 // evs_erase_holders.go, evs_peer_refs.go): the removal and the one DROP a file's erasure sends in an ordinary general
 // repo, held to what the person was shown; who may erase, and where, each refused before anything is sent; the sealed
-// note's layout, which mail's reader takes for another's; and what peers name in HeadCheck, kept for repos they read,
-// bounded and read back after a restart. The keys route and the holders on evs's engine are
+// note's layout, which mail's reader takes for another's; what peers name in HeadCheck, kept for repos they read,
+// bounded and read back after a restart; and a life of the path the person was not shown, which no erasure drops. The
+// record of an erasure not finished is evs_file_erase_journal_test.go's. The keys route and the holders on evs's engine are
 // sidecartest/evs_file_erase_test.go's, and the history route's evsservice/check_file_erase_client_test.go's.
 
 package sidecar
@@ -12,7 +13,12 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -141,8 +147,8 @@ func TestEvsFileEraseSendsARemovalAndOneDropNow(t *testing.T) {
 		if erasure := listed[0].erasure; erasure.State != c.want || erasure.Path != "secret.txt" || erasure.ErasureId != erased.ErasureId || erasure.Finish.IsZero() == (c.want == SidecarErasureRewriting) {
 			t.Fatalf("the drop in state %s: %+v", c.state, erasure)
 		}
-		if mark := listed[0].mark; mark.version != head || mark.refId != writer.world.refId {
-			t.Fatalf("a device must sync past %d of %s", mark.version, mark.refId)
+		if mark := listed[0].mark; mark.dropVersion != head || mark.refId != writer.world.refId {
+			t.Fatalf("a device must sync past %d of %s", mark.dropVersion, mark.refId)
 		}
 	}
 }
@@ -269,47 +275,234 @@ func TestEvsPeerRefsKeepWhatAReaderNamed(t *testing.T) {
 	}
 }
 
-// A device that read the repo at the ERASE's pin and is not known to have synced since is listed; one whose access is
-// gone is marked; and a pin this device no longer keeps falls back to who reads now.
-func TestEvsErasureHoldersFollowThePinAndTheSyncs(t *testing.T) {
+// A device that read the repo at an ERASE's pin and is not known to have read past the newest ERASE is listed, whatever it
+// signed on the file's ref and whenever; one whose access is gone is marked; and a pin this device no longer keeps falls
+// back to who reads now.
+func TestEvsErasureHoldersFollowThePinsAndTheSyncs(t *testing.T) {
 	world := newEvsTestWorld(t)
 	client := world.reader(t, evsTestId("reader")).client
 	repo := client.Repo(world.repoId)
 	self := client.args.Identity().SidecarId
-	eraser, synced, early, away := evsTestId("eraser"), evsTestId("synced"), evsTestId("early"), evsTestId("away")
+	eraser, synced, filed, away := evsTestId("eraser"), evsTestId("synced"), evsTestId("filed"), evsTestId("away")
 	at := client.clock.Now()
-	then := &evsTestConfig{repo: world.config.repo, readers: []Id{self, eraser, synced, early, away}}
+	first := &evsTestConfig{repo: world.config.repo, readers: []Id{self, eraser, synced, filed, away}}
 	world.config.stateLock.Lock()
-	world.config.readers = []Id{self, eraser, synced, early}
-	world.config.states = map[uint64]GkmAuthView{41: then}
+	world.config.readers = []Id{self, eraser, synced, filed}
+	world.config.states = map[uint64]GkmAuthView{41: first, 42: &evsTestConfig{repo: world.config.repo, readers: []Id{self, eraser, synced, filed}}}
 	world.config.stateLock.Unlock()
-	mark := &evsErasureMark{at: at, authPin: &bridge.AuthPin{Version: 41, Chain: evsTestBytes("auth chain", 32)}, eraserId: eraser, eraseVersion: 3, refId: world.refId, version: 8}
-	syncs := map[Id]map[Id]evsSyncMark{
+	pin := func(version uint64) *bridge.AuthPin {
+		return &bridge.AuthPin{Version: version, Chain: evsTestBytes("auth chain", 32)}
+	}
+	// away read the repo at the first ERASE alone
+	mark := &evsErasureMark{
+		reads: []evsErasureRead{{at: at.Add(-time.Hour), authPin: pin(41)}, {at: at, authPin: pin(42)}},
+		at:    at, eraserId: eraser, eraseVersion: 3, refId: world.refId,
+	}
+	erasureRefId := EvsErasureRefId(world.repoId)
+	syncs := map[Id]map[Id][]evsSyncMark{
 		world.refId: {
-			synced: {version: 8, at: at.Add(time.Minute)},
-			// the removal was in what it read, and it signed before the keys went: it may hold them
-			early: {version: 8, at: at.Add(-time.Second)},
+			// it read and wrote the file's ref long after, which says nothing of the keys it holds
+			filed: {{version: 7, at: at.Add(-time.Minute)}, {version: 90, at: at.Add(time.Hour)}},
 		},
-		EvsErasureRefId(world.repoId): {away: {version: 2, at: at.Add(-time.Hour)}},
+		erasureRefId: {
+			// its clock is behind: what it read decides
+			synced: {{version: 3, at: at.Add(-time.Hour)}},
+			away:   {{version: 2, at: at.Add(-time.Hour)}},
+		},
 	}
-	holders := repo.erasureHolders(world.config, mark, syncs)
-	found := map[Id]*SidecarErasureHolder{}
-	for _, holder := range holders {
-		found[holder.SidecarId] = holder
+	list := func(mark *evsErasureMark) map[Id]*SidecarErasureHolder {
+		found := map[Id]*SidecarErasureHolder{}
+		for _, holder := range repo.erasureHolders(world.config, mark, syncs) {
+			found[holder.SidecarId] = holder
+		}
+		return found
 	}
-	if len(found) != 2 || found[early] == nil || found[early].Removed || found[away] == nil || !found[away].Removed || !found[away].LastSync.Equal(at.Add(-time.Hour)) {
+	found := list(mark)
+	if len(found) != 2 || found[filed] == nil || found[filed].Removed || !found[filed].LastSync.Equal(at.Add(-time.Minute)) ||
+		found[away] == nil || !found[away].Removed || !found[away].LastSync.Equal(at.Add(-time.Hour)) {
 		t.Fatalf("the holders %v", found)
 	}
-	// the ERASE itself read is enough
-	syncs[EvsErasureRefId(world.repoId)][away] = evsSyncMark{version: 3, at: at}
-	if holders := repo.erasureHolders(world.config, mark, syncs); len(holders) != 1 || holders[0].SidecarId != early {
-		t.Fatalf("once away read the ERASE: %v", holders)
+	// the newest ERASE itself read is enough
+	syncs[erasureRefId][away] = append(syncs[erasureRefId][away], evsSyncMark{version: 3, at: at})
+	if found := list(mark); len(found) != 1 || found[filed] == nil {
+		t.Fatalf("once away read the ERASE: %v", found)
+	}
+	// a DROP is on the file's ref, and what that ref shows counts for it
+	dropped := &evsErasureMark{reads: mark.reads[1:], at: at, eraserId: eraser, refId: world.refId, dropVersion: 90}
+	if found := list(dropped); len(found) != 1 || found[synced] == nil {
+		t.Fatalf("a file erased by a DROP: %v", found)
 	}
 	world.config.stateLock.Lock()
 	world.config.atErr = ErrConfigPinNotRetained
 	world.config.stateLock.Unlock()
-	delete(syncs, EvsErasureRefId(world.repoId))
-	if holders := repo.erasureHolders(world.config, mark, syncs); len(holders) != 1 || holders[0].SidecarId != early {
-		t.Fatalf("at a pin no longer kept: %v", holders)
+	delete(syncs[erasureRefId], away)
+	if found := list(mark); len(found) != 1 || found[filed] == nil {
+		t.Fatalf("at a pin no longer kept: %v", found)
+	}
+}
+
+// Answers a stand-in's requests, running then, once armed, right after the next push it takes, and refusing those refuse
+// picks as a lost connection does.
+type evsTestAfterPush struct {
+	handler http.Handler
+
+	stateLock sync.Mutex
+	then      func()
+	refuse    func(request *http.Request) bool
+}
+
+func (self *evsTestAfterPush) RoundTrip(request *http.Request) (*http.Response, error) {
+	push := request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/push")
+	refuse, then := func() (func(request *http.Request) bool, func()) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		then := self.then
+		if push {
+			self.then = nil
+		}
+		return self.refuse, then
+	}()
+	if refuse != nil && refuse(request) {
+		return nil, errors.New("the connection was lost")
+	}
+	response, err := (&evsTestTransport{handler: self.handler}).RoundTrip(request)
+	if push && then != nil {
+		then()
+	}
+	return response, err
+}
+
+func (self *evsTestAfterPush) set(then func(), refuse func(request *http.Request) bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.then, self.refuse = then, refuse
+}
+
+// Puts an evsTestAfterPush between writer and what it reaches.
+func evsTestAfterPushOf(writer *evsTestWriter) *evsTestAfterPush {
+	client := writer.test.client
+	after := &evsTestAfterPush{handler: client.args.Transport.(*evsTestTransport).handler}
+	client.args.Transport = after
+	client.http.transport = wrapSidecarApiTransport(after)
+	return after
+}
+
+// Whether a request starts a drop's dry run.
+func evsTestIsDryRun(request *http.Request) bool {
+	return strings.HasSuffix(request.URL.Path, "/drops/preview")
+}
+
+// Previews and erases path as a person who typed what the preview shows.
+func evsTestEraseFile(t *testing.T, writer *evsTestWriter, path string, before func()) (*EvsFileErased, error) {
+	t.Helper()
+	preview, err := writer.repo.PreviewFileErase(context.Background(), &EvsFileErasePreviewArgs{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before()
+	return writer.repo.EraseFile(context.Background(), &EvsFileEraseArgs{PreviewId: preview.PreviewId, ConfirmPath: path, ConfirmWord: EvsFileEraseConfirmWord})
+}
+
+// Between the removal and its DROP another device writes the path and removes it again: that life was never shown, so
+// nothing is dropped.
+func TestEvsFileEraseDropsNoLifeThePersonWasNotShown(t *testing.T) {
+	writer, _, capture := newEvsTestFileEraser(t)
+	if _, err := writer.write(t, "secret.txt", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	other := writer.otherWriter(t, "other writer")
+	other.test.client.SetFormat2Source(func() bool { return true })
+	other.test.client.EnableFormat2Reader()
+	after := evsTestAfterPushOf(writer)
+	_, err := evsTestEraseFile(t, writer, "secret.txt", func() {
+		after.set(func() {
+			for _, content := range [][]byte{[]byte("two"), nil} {
+				if _, err := other.write(t, "secret.txt", content); err != nil {
+					t.Error(err)
+				}
+			}
+		}, nil)
+	})
+	if !errors.Is(err, ErrEvsFileEraseUnfinished) || !errors.Is(err, ErrEvsFileEraseStale) || len(capture.drops(t)) != 0 {
+		t.Fatalf("a life written and removed since: %v, %d drops", err, len(capture.drops(t)))
+	}
+	// the person looks again: nothing goes on by itself
+	if next, err := writer.test.client.ResumeFileErasures(context.Background()); err != nil || !next.IsZero() || len(capture.drops(t)) != 0 {
+		t.Fatalf("carried on: due %s, %v, %d drops", next, err, len(capture.drops(t)))
+	}
+}
+
+// Failed tries wait twice as long each time, to FileEraseRetryMaxWait, and a wait evs named starts them over.
+func TestEvsFileEraseTriesBackOff(t *testing.T) {
+	client := newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client
+	journal := client.fileEraseJournal()
+	record := &evsFileEraseRecord{recordId: evsTestId("record"), repoId: evsTestId("repo"), refId: evsTestId("ref"), path: "a", version: 1}
+	now := client.clock.Now()
+	for i, want := range []time.Duration{10 * time.Minute, 20 * time.Minute, 40 * time.Minute, 80 * time.Minute, 160 * time.Minute, 320 * time.Minute, 6 * time.Hour, 6 * time.Hour} {
+		if journal.later(record, time.Time{}); !record.nextTry.Equal(now.Add(want)) {
+			t.Fatalf("try %d waits %s, want %s", i+1, record.nextTry.Sub(now), want)
+		}
+	}
+	journal.later(record, now.Add(time.Hour))
+	if journal.later(record, time.Time{}); !record.nextTry.Equal(now.Add(10 * time.Minute)) {
+		t.Fatalf("the try after a named wait waits %s", record.nextTry.Sub(now))
+	}
+}
+
+// A file of more versions than one part's list holds is dropped in parts, and its erasure is listed all the same; a DROP
+// whose note names a path it does not list is none.
+func TestEvsFileEraseIsListedFromADropInParts(t *testing.T) {
+	writer, server, _ := newEvsTestFileEraser(t)
+	if _, err := writer.write(t, "secret.txt", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.write(t, "secret.txt", nil); err != nil {
+		t.Fatal(err)
+	}
+	drop := func(label string, path string) {
+		t.Helper()
+		lineage, err := writer.repo.DropLineage(context.Background(), nil, "secret.txt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lineage.Close()
+		values := [][]byte{}
+		for i := range DefaultEvsFormatSettings().PayloadMaxByteCount/sha256.Size + 1 {
+			value := sha256.Sum256([]byte(strconv.Itoa(i)))
+			values = append(values, value[:])
+		}
+		if err := lineage.Relist(values); err != nil {
+			t.Fatal(err)
+		}
+		if lineage.DropPath.Count, lineage.DropPath.ListedSha256, err = evsDropListedSha256(lineage.Listed); err != nil {
+			t.Fatal(err)
+		}
+		lineage.DropPath.ThroughVersion = uint64(len(values)) + 1
+		spec, err := newEvsDropSpec([]*EvsDropLineage{lineage}, evsTestBytes("preview", 16), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		note := &evsFileEraseNote{refId: writer.world.refId, version: 1, removalVersion: 2, path: path}
+		spec.erasureNote = EvsEraseNote(evsTestId(label), true, note.bytes())
+		pushId, version, err := writer.repo.dropSend(context.Background(), EvsMainRefName, spec, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := spec.bodyOf(pushId)
+		server.stateLock.Lock()
+		defer server.stateLock.Unlock()
+		server.drops = append(server.drops, &protocol.EvsDropStatus{
+			DropId: body.GetDropId(), RefId: writer.world.refId.Bytes(), PushId: pushId.Bytes(), Version: version,
+			NotBeforeMs: body.GetNotBeforeMs(), State: protocol.EvsDropState_EVS_DROP_PENDING,
+		})
+	}
+	drop("erased", "secret.txt")
+	drop("claimed", "another.txt")
+	if posted := len(writer.server.postedParts); posted < 2 {
+		t.Fatalf("CONTROL FAILED: %d parts posted", posted)
+	}
+	listed, err := writer.repo.fileEraseDrops(context.Background())
+	if err != nil || len(listed) != 1 || listed[0].erasure.ErasureId != evsTestId("erased") || listed[0].erasure.Path != "secret.txt" {
+		t.Fatalf("the erasures listed %v: %v", listed, err)
 	}
 }

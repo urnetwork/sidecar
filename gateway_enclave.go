@@ -222,22 +222,57 @@ func gatewayContainerModels(harness string, key *HarnessModelsKeyRead, listing *
 	return tiers, names, models, nil
 }
 
+// What the sponsor's settings let harness use now.
+func gatewayContainerSelection(ctx context.Context, network gatewayContainerNetwork, harness string) (map[string]string, []string, []*EnclaveContainerModel, error) {
+	if ctx.Err() != nil || len(harnessModelsTiers[harness]) == 0 {
+		return nil, nil, nil, ErrEnclaveContainerNoGrant
+	}
+	key, err := network.ModelsKey(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	listing, err := network.InferModels(ctx, nil, nil)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return gatewayContainerModels(harness, key, listing)
+}
+
+// Makes the container's grant for the harness of an import that was put back into a new incarnation (§43.7). Its snapshot
+// keeps the harness's settings, and the grant that its `ur install <harness> --gateway` asked for ended with the daemon
+// that made it. It is the grant a new install would make: the sponsor's models as they are now and the enclave's own
+// limits. The room calls it, never the container, once the import's sealed files are proved.
+func (self *Sidecar) restoreContainerGrant(ctx context.Context, harness string) error {
+	if self.enclaveInferenceSponsor() == nil {
+		return ErrHarnessConfigUnavailable
+	}
+	return restoreGatewayContainerGrant(ctx, self, harness)
+}
+
+func restoreGatewayContainerGrant(ctx context.Context, network gatewayContainerNetwork, harness string) error {
+	_, names, _, err := gatewayContainerSelection(ctx, network, harness)
+	if err != nil {
+		return err
+	}
+	store, err := network.GatewayGrants()
+	if err != nil {
+		return err
+	}
+	id, err := network.resolveAgentId(harness, true)
+	if err != nil {
+		return err
+	}
+	_, _, err = store.Make(ctx, &GatewayGrantArgs{container: true, Harness: harness, AgentLabel: harness, AgentId: id, Models: names})
+	return err
+}
+
 // Read the sponsor's settings on every use. No caller can supply a
 // model, disclosure, price, budget, agent id or another network.
 func (self *GatewayContainerListener) selection(ctx context.Context, harness string, agent string) (*EnclaveContainerGrant, []string, error) {
-	if !self.active.Load() || ctx.Err() != nil || len(harnessModelsTiers[harness]) == 0 ||
-		agent != "" && agent != harness {
+	if !self.active.Load() || agent != "" && agent != harness {
 		return nil, nil, ErrEnclaveContainerNoGrant
 	}
-	key, err := self.network.ModelsKey(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	listing, err := self.network.InferModels(ctx, nil, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	tiers, names, models, err := gatewayContainerModels(harness, key, listing)
+	tiers, names, models, err := gatewayContainerSelection(ctx, self.network, harness)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -194,6 +194,12 @@ func enclaveSettingsRole(role string) (protocol.EnclaveRole, bool) {
 	return protocol.EnclaveRole_ENCLAVE_ROLE_UNSPECIFIED, false
 }
 
+// Adds the enclave's next incarnation, the oldest leaving a file that holds as many as it may.
+func (self *EnclaveSettingsFile) addIncarnation(state *EnclaveProvisionState, settings *EnclaveSettings) {
+	incarnations := append(slices.Clone(self.Incarnations), state)
+	self.Incarnations = incarnations[max(len(incarnations)-max(settings.SettingsIncarnationMaxCount, 1), 0):]
+}
+
 // The file in its form for enclaveId: version 1; its id; a role; each incarnation once, oldest first, from 1, at a step
 // of §11.7's, its B this enclave's and this incarnation's in the one encoding, its nonce and secret of their sizes, its
 // keys and attestation decodable; and each list within its bound.
@@ -427,24 +433,31 @@ func (self *EnclaveSettingsStore) readAt(ctx context.Context, place *enclaveSett
 		if version.Removed {
 			return read, nil
 		}
-		buffer := &harnessConfigBuffer{maxByteCount: self.settings.SettingsFileMaxByteCount}
-		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
-			if errors.Is(err, errHarnessConfigOversize) {
-				return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrEnclaveSettingsUnreadable, version.Version, self.settings.SettingsFileMaxByteCount)
-			}
+		if read.File, err = self.readVersion(ctx, place, enclaveId, version.Version); err != nil {
 			return nil, err
 		}
-		file, err := ParseEnclaveSettingsFile(buffer.data, enclaveId, self.settings)
-		if err != nil {
-			return nil, fmt.Errorf("version %d: %w", version.Version, err)
-		}
-		read.File = file
 		return read, nil
 	}
 	if !history.Whole {
 		return nil, fmt.Errorf("%w: the versions the read reached hold none a member's device wrote", ErrEnclaveSettingsUnreadable)
 	}
 	return read, nil
+}
+
+// One version of the enclave's file, which the caller has checked the writer of.
+func (self *EnclaveSettingsStore) readVersion(ctx context.Context, place *enclaveSettingsPlace, enclaveId Id, version uint64) (*EnclaveSettingsFile, error) {
+	buffer := &harnessConfigBuffer{maxByteCount: self.settings.SettingsFileMaxByteCount}
+	if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: EnclaveSettingsPath(enclaveId), Version: version}, buffer); err != nil {
+		if errors.Is(err, errHarnessConfigOversize) {
+			return nil, fmt.Errorf("%w: version %d is past %d bytes", ErrEnclaveSettingsUnreadable, version, self.settings.SettingsFileMaxByteCount)
+		}
+		return nil, err
+	}
+	file, err := ParseEnclaveSettingsFile(buffer.data, enclaveId, self.settings)
+	if err != nil {
+		return nil, fmt.Errorf("version %d: %w", version, err)
+	}
+	return file, nil
 }
 
 // record_alarm path_rule for a version a writer the store takes nothing from pushed, once a push: ids alone, never a

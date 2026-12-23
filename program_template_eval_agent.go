@@ -223,7 +223,7 @@ func (self *programTemplateEvalAgents) Reword(ctx context.Context, name, rule st
 		if err != nil {
 			return "", err
 		}
-		if err := errors.Join(context.Cause(ctx), templateAgentStop(reason)); err != nil {
+		if err := errors.Join(context.Cause(ctx), templateAgentStop(self.writer, reason)); err != nil {
 			return "", err
 		}
 		if text := templateEvalText(reply); programEvalDraftText(text, self.settings.EvalDraftByteCount) && !same(text) {
@@ -260,7 +260,7 @@ func (self *programTemplateEvalAgents) Draft(ctx context.Context, model, scope, 
 	if err != nil {
 		return "", err
 	}
-	if err := errors.Join(context.Cause(ctx), templateAgentStop(reason)); err != nil {
+	if err := errors.Join(context.Cause(ctx), templateAgentStop(agent, reason)); err != nil {
 		return "", err
 	}
 	text := templateEvalText(reply)
@@ -319,7 +319,7 @@ func (self *programTemplateEvalAgents) Work(ctx context.Context, room *programTe
 		// how far it came is what the tests say
 	case (reason == string(InferErrorInsufficientQuota) || reason == HarnessStopCost) && self.ownCap(charged):
 	default:
-		return nil, templateAgentStop(reason)
+		return nil, templateAgentStop(agent, reason)
 	}
 	if attempt.usage.Tokens.raw() == 0 {
 		return nil, &templateRunStop{text: "its model answered nothing that can be counted; nothing was measured", err: ErrProgramScheduledStopped}

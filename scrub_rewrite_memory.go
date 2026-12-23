@@ -58,6 +58,10 @@ type scrubMemory struct {
 	values map[string]bool
 	// every version up to this one holds none of it, or is gone
 	settled uint64
+	// by value, the notes every pass so far found it in: the pass that rewrites one is often not the pass that says in
+	// how many places the value was (scrubShare.sweep), and nothing in the vault marks a note as an entry's replacement
+	// marks the entry
+	places map[string]map[Id]bool
 }
 
 // One version that holds a value, or the one that stands.
@@ -69,7 +73,8 @@ type scrubMemoryVersion struct {
 	held map[string][]Id
 }
 
-// What a pass over the memory came to, by value: the notes the value was in, and those it is in still.
+// What the passes over the memory came to, by value: the notes the value was in, at this pass or an earlier one, and
+// those it is in still.
 type scrubMemoryRewritten struct {
 	places map[string]map[Id]bool
 	left   map[string]map[Id]bool
@@ -99,10 +104,47 @@ func newScrubMemory(owner *Sidecar) *scrubMemory {
 	}}
 }
 
+// How many of the member's notes hold value, in the version that stands or in an older one that still reads (§37.12's
+// count row). Nothing is written.
+func (self *scrubMemory) count(ctx context.Context, value []byte, settings *ScrubSettings) (int, error) {
+	file, err := self.open()
+	if err != nil || file == nil {
+		return 0, err
+	}
+	list, err := NewRedactionList(&RedactionListArgs{Settings: settings})
+	if err != nil {
+		return 0, err
+	}
+	decided, err := list.Redact(value)
+	if err != nil {
+		return 0, err
+	}
+	values := map[string]*RedactionEntry{}
+	for _, id := range decided.EntryIds {
+		values[id] = &RedactionEntry{Id: id}
+	}
+	_, held, err := self.look(ctx, file, list, values)
+	if err != nil {
+		return 0, err
+	}
+	notes := map[Id]bool{}
+	for _, version := range held {
+		for _, noteIds := range version.held {
+			for _, noteId := range noteIds {
+				notes[noteId] = true
+			}
+		}
+	}
+	return len(notes), nil
+}
+
 // Takes each of values out of the memory and of its older versions. drawId makes the erasure's id.
 func (self *scrubMemory) rewrite(ctx context.Context, list *RedactionList, values map[string]*RedactionEntry, drawId func() (Id, error)) (*scrubMemoryRewritten, error) {
-	result := &scrubMemoryRewritten{places: map[string]map[Id]bool{}, left: map[string]map[Id]bool{}}
 	file, err := self.open()
+	if self.places == nil || file != nil && self.vaultId != file.vaultId {
+		self.places = map[string]map[Id]bool{}
+	}
+	result := &scrubMemoryRewritten{places: self.places, left: map[string]map[Id]bool{}}
 	if err != nil || file == nil {
 		return result, err
 	}

@@ -313,7 +313,7 @@ func TestPairingNetReachAnswerAndNoOtherRoute(t *testing.T) {
 		t.Fatalf("the reach form's answer holds %v", names)
 	}
 	reachFields, names := pairingNetTestFields(t, answer["reach"])
-	if !slices.Equal(names, []string{"address", "derivation", "routes", "sockets"}) {
+	if !slices.Equal(names, []string{"address", "derivation", "routes", "signed", "sockets"}) {
 		t.Fatalf("the reach answer holds %v", names)
 	}
 	sockets := []json.RawMessage{}

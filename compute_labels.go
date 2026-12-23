@@ -131,6 +131,9 @@ type ComputeLabelSources struct {
 	Sidecars func(ctx context.Context) (map[Id]string, error)
 	// The network's enclaves, by enclave id, each by the name its incarnations were admitted with (§11.4; ENC).
 	Enclaves func(ctx context.Context) (map[Id]string, error)
+	// The names of the enclaves among enclaveIds that were removed, which Enclaves holds no more and past charges still
+	// name; read once a view has charges of one no source names. Names it did read count beside an error.
+	RemovedEnclaves func(ctx context.Context, enclaveIds []Id) (map[Id]string, error)
 	// The person's imports, by enclave id, each by the name they know it by, which goes before Enclaves' (§43.7; IMP).
 	Imports func(ctx context.Context) (map[Id]string, error)
 	// The catalog's ids, each canonical name, alias and shape a model or shape answers to, and whether a signed source
@@ -196,6 +199,13 @@ func newComputeLabelSources(sidecar *Sidecar, registrations []*computeLabelSourc
 				conflicts = append(conflicts, "enclaves")
 			} else {
 				sources.Enclaves = installed.Enclaves
+			}
+		}
+		if installed.RemovedEnclaves != nil {
+			if sources.RemovedEnclaves != nil {
+				conflicts = append(conflicts, "removed enclaves")
+			} else {
+				sources.RemovedEnclaves = installed.RemovedEnclaves
 			}
 		}
 		if installed.Imports != nil {
@@ -388,6 +398,32 @@ func NewComputeLabeler(ctx context.Context, sources *ComputeLabelSources, settin
 		})
 	}
 	return &ComputeLabeler{settings: settings, inferSettings: inferSettings, index: index}
+}
+
+// Names the enclaves of charged that sources held no name of, for the view that is about to be built: the removed ones.
+func (self *ComputeLabeler) nameRemovedEnclaves(ctx context.Context, sources *ComputeLabelSources, charged []*Id, log Logger) {
+	if sources == nil || sources.RemovedEnclaves == nil {
+		return
+	}
+	unnamed := []Id{}
+	for _, enclaveId := range charged {
+		if enclaveId == nil || slices.Contains(unnamed, *enclaveId) {
+			continue
+		}
+		if _, named := self.index.enclaves[*enclaveId]; !named {
+			unnamed = append(unnamed, *enclaveId)
+		}
+	}
+	if len(unnamed) == 0 {
+		return
+	}
+	names, err := sources.RemovedEnclaves(ctx, unnamed)
+	if err != nil && log != nil && log.V(1).Enabled() {
+		log.Infof("[compute]the removed enclaves for labels did not read: %s", err)
+	}
+	enclaves := maps.Clone(self.index.enclaves)
+	maps.Copy(enclaves, names)
+	self.index.enclaves = enclaves
 }
 
 // Whether text may be shown at all: valid UTF-8, no control character, at most LabelMaxCharacterCount characters and

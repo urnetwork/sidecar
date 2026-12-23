@@ -9,6 +9,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -173,6 +174,8 @@ type testCloudAdapter struct {
 	diskOn map[Id]string
 	// whether the person's sign-in for a move is at hand; the move spends it
 	signedIn bool
+	// the machine type of every plan, in place of the settings' for its shape
+	machineType string
 }
 
 // A cloud named cloud.
@@ -229,7 +232,7 @@ func (self *testCloudAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*C
 	if err := self.call("plan"); err != nil {
 		return nil, err
 	}
-	machineType := DefaultCloudSettings().Clouds[self.cloud].ShapeMachineTypes[args.Shape]
+	machineType := cmp.Or(self.machineType, DefaultCloudSettings().Clouds[self.cloud].ShapeMachineTypes[args.Shape])
 	return &CloudPlan{
 		Cloud: args.Cloud, Kind: args.Kind, Shape: args.Shape, Region: args.Region, MachineType: machineType, DataDiskGiB: args.DataDiskGiB,
 		Price: &CloudPrice{VmNanoUsdPerHour: 70_000_000, DiskNanoUsdPerHour: 1_000_000, Source: CloudPriceSourceCatalog},

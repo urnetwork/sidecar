@@ -10,7 +10,9 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -145,6 +147,58 @@ func TestStorageMoveUpgradeProposal(t *testing.T) {
 	}
 	if storageMoveUpgradeProposal(thisId, StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Repeat([]byte{7}, 32)}, true, state) != nil {
 		t.Error("a move under another log")
+	}
+}
+
+// A device that starts hears of its plan before its log stands: the move up is offered as the log stands, not at the
+// limits' next answer, and api is asked for its own log once an interval at most.
+func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
+	net := newTestConfigNet(t)
+	device := newStorageJoinTestDeviceWith(t, net.networkId, net.owner, &QuotaLimits{Tier: "team"})
+	clock := &identityTestClock{current: time.UnixMilli(net.timeMs)}
+	device.sidecar.clock = clock
+	asked := 0
+	answered := `{"entries":[],"rows":[],"genesis":"bm90IHRoaXMgbG9n","tip":{"n":1,"chain":"` + strings.Repeat("A", 43) + `="}}`
+	device.sidecar.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{
+		answer: func(request *http.Request, requestBody []byte) (*http.Response, error) {
+			asked++
+			return syntheticResponse(request, 200, answered, nil), nil
+		},
+	})
+	component := newTestStorageComponent(t, device.sidecar, false)
+	device.sidecar.leg = &sidecarConnectLeg{sidecar: device.sidecar, components: []SidecarComponent{component}}
+	thisId := net.owner.sidecarId
+	tracker := device.sidecar.storeTracker()
+	tracker.stateLock.Lock()
+	tracker.inUse = StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: storageJoinTestGenesis(net)}
+	tracker.initialized, tracker.provisional = true, false
+	tracker.stateLock.Unlock()
+	offered := func() []*SidecarMigration {
+		t.Helper()
+		device.sidecar.storageJoinPass(t.Context())
+		migrations, err := device.sidecar.StorageMigrations().List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return migrations
+	}
+	if moves := offered(); len(moves) != 0 || asked != 0 {
+		t.Fatalf("before the log stands the device offers %d moves and asked api %d times", len(moves), asked)
+	}
+	device.ownIsland(net)
+	if moves := offered(); len(moves) != 0 || asked != 1 {
+		t.Fatalf("with another log at api the device offers %d moves, api asked %d times", len(moves), asked)
+	}
+	answered = `{"entries":[],"rows":[]}`
+	if moves := offered(); len(moves) != 0 || asked != 1 {
+		t.Fatalf("api was asked %d times inside one interval, %d moves", asked, len(moves))
+	}
+	_, settings := device.sidecar.storageJoinSettings()
+	clock.advance(settings.ListenersListInterval)
+	for range 2 {
+		if moves := offered(); len(moves) != 1 || moves[0].Reason != SidecarMigrationUpgrade || moves[0].State != SidecarMigrationPending || !moves[0].Whole {
+			t.Fatalf("once the log stands the device offers %+v", moves)
+		}
 	}
 }
 

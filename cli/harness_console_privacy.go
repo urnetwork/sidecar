@@ -113,11 +113,8 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		if request.Tainted {
 			warning = "This run read outside content. Check where this goes.\n"
 		}
-		agent := request.AgentId.String()
-		if request.AgentName != "" {
-			agent = fmt.Sprintf("%q (%s)", request.AgentName, agent)
-		}
-		title = fmt.Sprintf("%sYour agent %s asks for %q (%s)\nTask %q\nCall %q\nDestination %q %s", warning, agent, field.Label, field.Kind, request.Task, request.Call, dest.Origin, dest.Warning)
+		title = fmt.Sprintf("%s%s asks for %q (%s)\n%s\nCall %q\nDestination %q %s", warning, urHarnessHumanAsker(request), field.Label, field.Kind,
+			urHarnessHumanTask(request), request.Call, dest.Origin, dest.Warning)
 		if dest.ConnectionId != (sidecar.Id{}) {
 			title += fmt.Sprintf("\nConnection %s", dest.ConnectionId)
 		}
@@ -143,7 +140,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 	}
 	if edit.preview != nil {
 		preview := edit.preview
-		title = fmt.Sprintf("Found in %d local record(s) across %d run(s). %d earlier export(s) may contain it.", preview.PlaceCount, preview.RunCount, len(preview.Exports))
+		title = preview.Found()
 		if !preview.PlacesCounted {
 			title += " Some earlier history could not be checked."
 		}
@@ -156,7 +153,7 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		for _, caveat := range preview.Caveats {
 			title += "\n" + urRedactionCaveat(caveat)
 		}
-		title += "\nRedact future matches on this device? Earlier history will remain."
+		title += "\nRedact all, and wherever it is met from now on?"
 	}
 	next := sidecar.HarnessSanitize(title)
 	if next != self.frame.privateText {

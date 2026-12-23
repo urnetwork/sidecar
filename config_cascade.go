@@ -600,7 +600,12 @@ func configCascadeStands(rows *protocol.AclRows, closure *ConfigCascadeClosure) 
 		if len(signer) != len(Id{}) || len(id) != len(Id{}) || !closure.holdsAt(Id(signer), at) {
 			return
 		}
-		stands = append(stands, ConfigCascadeStanding{Kind: kind, Id: Id(id), Signer: Id(signer), At: at})
+		standing := ConfigCascadeStanding{Kind: kind, Id: Id(id), Signer: Id(signer), At: at}
+		if !slices.Contains(stands, standing) {
+			// an enclave's RepoCreate of an agent repo gives each of its sponsor's devices a row (DESIGN-COMPUTE §16.6):
+			// one entry, told once
+			stands = append(stands, standing)
+		}
 	}
 	for _, suspension := range rows.GetSuspensions() {
 		add("suspension", suspension.GetSubject(), suspension.GetSigner(), suspension.GetAt())

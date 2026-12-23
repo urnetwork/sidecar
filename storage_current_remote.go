@@ -19,7 +19,7 @@
 //	          naming the holder, its config device name and since when (EVS_HOLDER_OFFLINE; D-SDK-37, D-EVS-76),
 //	          whichever client asked: the evs, gkm and log clients hand a transport's error on as it came. Since is
 //	          the first failure after the holder's last answer. A caller's own cancellation is no failure of the
-//	          holder's
+//	          holder's. A request on a stream the holder fell silent on (RST_PEER_TIMEOUT) asks by one dial more
 //	status    §5.4's HolderReachable reads true once the holder answered a dial and until one fails, each change
 //	          raising the storage event (StorageChanged)
 //	          and StoreBytes, CapBytes, DiskBytes, FreeBytes and Full read as the holder last reported them
@@ -437,6 +437,25 @@ func (self *storageRemoteStore) noteFailed(err error) *EvsHolderOfflineError {
 	return offline
 }
 
+// What a request that got no answer hands its caller. A holder that is switched off sends no end of its streams: a request
+// on one open since before ends as the holder's silence does, which alone does not tell an absent holder from a stream the
+// holder gave up. One dial asks, and its failure is the answer; a holder that takes it leaves the request's own error.
+func (self *storageRemoteStore) unanswered(ctx context.Context, err error) error {
+	var ended *SocketCodeError
+	if errors.Is(err, ErrEvsHolderOffline) || !errors.As(err, &ended) || ended.ResetCode != protocol.StreamResetCode_RST_PEER_TIMEOUT {
+		return err
+	}
+	conn, dialErr := self.dial(ctx, protocol.StoreOpenKind_STORE_OPEN_HTTP)
+	if dialErr == nil {
+		conn.Close()
+		return err
+	}
+	if !errors.Is(dialErr, ErrEvsHolderOffline) {
+		return err
+	}
+	return dialErr
+}
+
 // Raises the storage event for a change of the holder's reachability, on a goroutine of its own and never on the
 // dial's, whose event callbacks might wait on a stream this dial gives: the store's events are raised one at a time,
 // and each change is followed by one that reads the state after it, so the last event says how the holder stands.
@@ -469,6 +488,11 @@ func (self *storageRemoteStore) announce() {
 			}
 			if sidecar := self.sidecar.Value(); sidecar != nil {
 				sidecar.StorageChanged()
+				if _, silentFor := sidecar.silentStoreBeforeUpgrade(); silentFor != nil {
+					// the plan names the hosted store, so the one this device uses may have moved there
+					sidecar.storageJoin().signal(false)
+					sidecar.startStorageJoin()
+				}
 			}
 		}
 	}()
@@ -479,6 +503,20 @@ func (self *storageRemoteStore) reachable() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.answered && !self.closed
+}
+
+// How long the holder has not answered, none for one not dialed yet; nil while it answers, or once the store is closed.
+func (self *storageRemoteStore) silentFor() *time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.answered || self.closed {
+		return nil
+	}
+	silentFor := time.Duration(0)
+	if !self.offlineSince.IsZero() {
+		silentFor = max(0, self.clock.Now().Sub(self.offlineSince))
+	}
+	return &silentFor
 }
 
 // RetryStoreHolder's: the link redials at once where it is offline, and its hints stream's wait ends. Where the link
@@ -558,19 +596,21 @@ var _ StorageHintSource = (*storageRemoteTransport)(nil)
 func (self *storageRemoteTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	if owner := storageReadOwner(request.Context()); owner != nil {
 		response, err := owner.roundTrip(self.transport, request, true)
-		if err == nil {
-			self.store.noteFormat2(response)
+		if err != nil {
+			return nil, self.store.unanswered(request.Context(), err)
 		}
-		return response, err
+		self.store.noteFormat2(response)
+		return response, nil
 	}
 	response, err := self.transport.RoundTrip(request)
-	if err == nil {
-		self.store.noteFormat2(response)
-		if storageAnswerMayBeFull(request, response) {
-			self.store.askReport()
-		}
+	if err != nil {
+		return nil, self.store.unanswered(request.Context(), err)
 	}
-	return response, err
+	self.store.noteFormat2(response)
+	if storageAnswerMayBeFull(request, response) {
+		self.store.askReport()
+	}
+	return response, nil
 }
 
 // Closes the idle streams.

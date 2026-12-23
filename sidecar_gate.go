@@ -221,7 +221,7 @@ type sidecarMailGate struct {
 	once   sync.Once
 }
 
-// Only the original send or personal address call has a value under this key.
+// Only the original send, personal address or unsubscribe call has a value under this key.
 type sidecarMailGateKey struct{}
 
 // Returns the installed gate, or the one this exact native action provided. A host gate that arrived after
@@ -234,7 +234,7 @@ func (self *Sidecar) actionGate(ctx context.Context, action *SidecarAction, deci
 	self.gates.stateLock.Lock()
 	defer self.gates.stateLock.Unlock()
 	if self.gates.gate != nil || scoped.owner != self || decision != nil || scoped.action != action ||
-		(action.Kind != SidecarActionMail && action.Kind != SidecarActionAliasCreate) || ctx.Err() != nil {
+		!approvalCompletionKind(action.Kind) || ctx.Err() != nil {
 		return sidecarGateDeny{}
 	}
 	var selected SidecarGate = sidecarGateDeny{}

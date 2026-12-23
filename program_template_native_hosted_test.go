@@ -360,4 +360,29 @@ func TestProgramTemplateHostedInstallEnd(t *testing.T) {
 	if line := templateInstallLine("Install Guardrails 1.0", "acme/api", []string{"a.go", "b.go", "c.go"}, 2); line != "Open pull request: Install Guardrails 1.0 in acme/api. It also changes a.go, b.go and 1 more, which the preview didn't list" {
 		t.Errorf("the request says %q", line)
 	}
+	// the tap shows what those files change, the first of them within its bounds
+	names, before := []string{"a.go", "b.go", "c.go"}, map[string]string{"b.go": "package b\n\nvar old = 1\n"}
+	after := map[string]string{"a.go": "package a\n", "b.go": "package b\n\nvar new = 1\n", "c.go": "package c\n"}
+	bounds := &ProgramTemplateDeliverySettings{UnlistedMaxCount: 2, DifferenceMaxByteCount: 1024}
+	if text := templateInstallDifference(names, before, after, bounds); text != "a.go, new\n  +1 package a\nb.go, changed\n  -3 var old = 1\n  +3 var new = 1" {
+		t.Errorf("the difference reads\n%s", text)
+	}
+	bounds.DifferenceMaxByteCount = 24
+	if text := templateInstallDifference([]string{"a.go"}, nil, map[string]string{"a.go": "package é\n"}, bounds); text != "a.go, new\n  +1 package \nThe rest isn't shown here." {
+		t.Errorf("a long difference reads\n%s", text)
+	}
+	if text := templateInstallDifference(nil, before, after, bounds); text != "" {
+		t.Errorf("an install of listed files shows\n%s", text)
+	}
+}
+
+// Only a status known to pass passes: a red one is counted, and any other holds a draft back.
+func TestTemplateCiStatus(t *testing.T) {
+	for state, want := range map[string][2]bool{
+		"success": {}, "skipped": {}, "failure": {true, false}, "error": {true, false}, "pending": {false, true}, "warning": {false, true}, "": {false, true},
+	} {
+		if red, open := templateCiStatus(state); [2]bool{red, open} != want {
+			t.Errorf("%q is red %v and open %v", state, red, open)
+		}
+	}
 }

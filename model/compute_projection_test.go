@@ -42,8 +42,6 @@ type testProjectionRedis struct {
 	calls []*testProjectionCall
 	// the projection's fields, for a rebuild's read of the subjects it listed
 	fields map[string][]byte
-	// a budget read's answer, nil for a projection that stands and counts nothing
-	counted []string
 }
 
 func (self *testProjectionRedis) HashGetAll(ctx context.Context, key string) (map[string][]byte, error) {
@@ -78,11 +76,6 @@ func (self *testProjectionRedis) RunScript(ctx context.Context, script *operator
 		return bulk("marked"), nil
 	case computeProjectionReadScript:
 		return bulk("7", "", "100", "10", "20", "0", "5", "0", "1"), nil
-	case computeProjectionBudgetReadScript:
-		if self.counted != nil {
-			return bulk(self.counted...), nil
-		}
-		return bulk(append([]string{"7", ""}, make([]string, 4*(len(keys)-1))...)...), nil
 	}
 	return nil, errors.New("no such script")
 }
@@ -369,7 +362,7 @@ func TestComputeProjectionScriptsReadOnlyDeclaredKeys(t *testing.T) {
 	for _, script := range []*operator.RedisScript{
 		computeProjectionHoldScript, computeProjectionConfirmScript, computeProjectionSettleScript, computeProjectionVoidScript,
 		computeProjectionDropScript, computeProjectionRebuildScript, computeProjectionMarkScript, computeProjectionReadScript,
-		computeProjectionBudgetReadScript, computeProjectionBeginRebuildScript, computeHoldIntervalScript, computeConfirmIntervalScript,
+		computeProjectionBeginRebuildScript, computeHoldIntervalScript, computeConfirmIntervalScript,
 	} {
 		if strings.Contains(script.Source, "{cmp") || strings.Contains(script.Source, ":b:' .. ARGV") {
 			t.Errorf("%s builds a key from a literal", script.Name)

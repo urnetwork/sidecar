@@ -60,9 +60,11 @@ var ErrPairReachNoAddress = errors.New("pair reach: this device has no derived a
 // askerId use, and the blinded names it listens on that the policy lets askerId dial.
 var pairReachPolicyFor func(sidecar *Sidecar, askerId Id) (routes []string, sockets []*PairReachSocket)
 
-// The device's verified live claim, or its first derivation when it has no claim.
+// The device's verified live claim, or the derivation a claim would file now where it has none
+// (bridgePairedUnclaimed), at which its hook answers device SSH alone.
 func pairReachAddress(networkId Id, sidecarId Id, view *bridgeFileView) (string, int, error) {
 	block := CommunityBridgeBlock(networkId)
+	var ledger *BridgeLedger
 	if view != nil {
 		if held := view.ledger.Address(sidecarId); held != nil {
 			prefix := view.block.GetIpv4Prefix()
@@ -76,18 +78,13 @@ func pairReachAddress(networkId Id, sidecarId Id, view *bridgeFileView) (string,
 			}
 			return bridgeAddressOf(ipv4).String(), i, nil
 		}
-		for _, entry := range view.ledger.Entries() {
-			if entry.Disposition == BridgeDispositionPending && entry.Statement.SignedType == bridge.SignedType_SIGNED_BRIDGE_ADDRESS &&
-				entry.Statement.Subject == sidecarId {
-				return "", 0, ErrPairReachNoAddress
-			}
-		}
+		ledger = view.ledger
 	}
-	hostBits, err := CommunityBridgeAddress(networkId, sidecarId, 0)
+	hostBits, i, err := bridgePairedUnclaimed(networkId, sidecarId, ledger)
 	if err != nil {
-		return "", 0, err
+		return "", 0, fmt.Errorf("%w: %w", ErrPairReachNoAddress, err)
 	}
-	return bridgeAddressOf(block.GetAddress() | hostBits).String(), 0, nil
+	return bridgeAddressOf(block.GetAddress() | hostBits).String(), i, nil
 }
 
 // The reach answer for askerId, a device this island is paired with.
@@ -125,6 +122,7 @@ func (self *Sidecar) pairReach(ctx context.Context, askerId Id) (*PairReach, err
 	}
 	reach := &PairReach{Address: address, Derivation: i, Routes: []string{}, Sockets: []*PairReachSocket{}}
 	if pairReachPolicyFor != nil {
+		self.awaitPairReachPolicy(ctx)
 		routes, sockets := pairReachPolicyFor(self, askerId)
 		reach.Routes = append(reach.Routes, routes...)
 		for _, socket := range sockets {
@@ -160,6 +158,37 @@ func (self *Sidecar) pairReach(ctx context.Context, askerId Id) (*PairReach, err
 		return nil, err
 	}
 	return reach, nil
+}
+
+// Waits until the policy engine holds the log as far as the authority, which the asker's admission was just read from:
+// the engine follows the authority, and asked in between it knows no such device and lets it reach nothing. Past
+// ReachPolicyWait the policy answers as it stands, the closed direction.
+func (self *Sidecar) awaitPairReachPolicy(ctx context.Context) {
+	follower, authority := self.ConfigFollower(), self.authority()
+	if follower == nil || authority == nil {
+		return
+	}
+	engine := follower.AclEngine()
+	if engine == nil {
+		return
+	}
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := self.clock.AfterFunc(self.storageSettings().Pairing.ReachPolicyWait, cancel)
+	defer stop()
+	position := authority.Pin().GetVersion()
+	if !engine.WaitPosition(waitCtx, position) {
+		self.log.Infof("[sockets]a paired device's reach is answered at the policy's position %d, short of %d\n", engine.Pin().GetVersion(), position)
+	}
+}
+
+// pairReach for the pairing stream, whose asker is told no more than that it was refused: this device's log says why.
+func (self *Sidecar) answerPairReach(ctx context.Context, askerId Id) (*PairReach, error) {
+	reach, err := self.pairReach(ctx, askerId)
+	if err != nil {
+		self.log.Infof("[sockets]the paired device %s was given no reach: %s\n", askerId, err)
+	}
+	return reach, err
 }
 
 // This device and peerId as the parties of what this device states: its own identity, and the peer's key by the hash

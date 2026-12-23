@@ -233,6 +233,9 @@ func (self *mailBlockPublication) save(ctx context.Context, vault *MailVault) er
 	return nil
 }
 
+// The device cannot tell yet which devices receive the mailbox's mail.
+var errMailReceiversUnknown = fmt.Errorf("%w: the mail indexers are not all known yet", ErrMailUnbound)
+
 // The serving devices for this member at the current verified policy and storage state.
 func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, member Id) ([]Id, error) {
 	if binding.Config == nil {
@@ -243,10 +246,12 @@ func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, me
 		return nil, err
 	}
 	selected, known := MailDesignatedReceivers(config, binding.IndexerServices)
-	if !known {
-		return nil, fmt.Errorf("%w: the mail indexers are not all known yet", ErrMailUnbound)
+	// a network store's holder is the one receiver (D-MAIL-17), and its designation may name the store and no service
+	if storage := self.storageState(); !known && (storage == nil || storage.Mode != string(StorageModeNetwork)) {
+		return nil, errMailReceiversUnknown
 	}
 	network := mailNetworkIndexers(config, selected)
+	enclave := self.enclaveReceivers(config, binding.IndexerServices)
 	storage := self.storageState()
 	var devices []Id
 	for i := range state.sidecars {
@@ -259,10 +264,11 @@ func (self *MailClient) blockReceivers(binding *MailBinding, state *AclState, me
 				continue
 			}
 		} else {
-			if !state.MayListen(AclSidecarSubject(device.id), AclSocketName{PublicName: aclMailReceiverName}, self.clock.Now()).Allowed || !MailReceiverEligible(config, device.id, binding.IndexerServices) {
+			if !state.MayListen(AclSidecarSubject(device.id), AclSocketName{PublicName: aclMailReceiverName}, self.clock.Now()).Allowed {
 				continue
 			}
-			if !state.ConsentedFor(device.id, member) && !slices.Contains(network, device.id) {
+			if !slices.Contains(enclave, device.id) && (!MailReceiverEligible(config, device.id, binding.IndexerServices) ||
+				(!state.ConsentedFor(device.id, member) && !slices.Contains(network, device.id))) {
 				continue
 			}
 		}
@@ -337,7 +343,64 @@ func mailBlockDigest(key []byte, senders []mailBlockSender, readers []mailBlockR
 // Brings the receivers' set to the mailbox's decisions. Done publishes, and so does each pass of each of her devices, so
 // two may write at once: the one that lost takes the decisions and the set as the other left them and goes again.
 func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBook) error {
-	return publishMailBlockBook(ctx, book, func(book *mailBlockBook) error { return self.publishMailBlocksOnce(ctx, book) })
+	return self.publishMailBlocksInTurn(ctx, book, func(book *mailBlockBook) error { return self.publishMailBlocksOnce(ctx, book) })
+}
+
+// Runs publish while no other publish of this device does. A Done and the pass its own writes wake would each find the
+// set's repo not yet shared with a receiver, and each file the same share in the network's log.
+func (self *MailClient) publishMailBlocksInTurn(ctx context.Context, book *mailBlockBook, publish func(book *mailBlockBook) error) error {
+	select {
+	case self.blockPublishTurn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-self.blockPublishTurn }()
+	return publishMailBlockBook(ctx, book, publish)
+}
+
+// Publishes what the person has just chosen on this device. A device that joined a moment ago, in a network whose store is
+// on a device, holds the designation of that store but not yet the key that opens it, which another of her devices hands
+// it: her choice waits for it here, and does not come back to her as refused. So it does while another of her devices,
+// which publishes the same decision in its own pass, makes the set's repo.
+func (self *MailClient) publishMailChoice(ctx context.Context, book *mailBlockBook) error {
+	return awaitMailReceivers(ctx, self.clock, self.settings.Vault.blockSettings(), func() error { return self.publishMailBlocks(ctx, book) })
+}
+
+// The set's repo was refused as it was created. Its id stands in the receipt, which all of her devices read, so the first
+// to create it is the one that does.
+var errMailBlockRepoTaken = errors.New("mail: the block set's repo was refused, as it is where another device made it first")
+
+// The answer to creating the set's repo: a refusal of the statement as errMailBlockRepoTaken with its cause.
+func mailBlockRepoCreated(err error) error {
+	if errors.Is(err, ErrSidecarActRefused) || errors.Is(err, ErrConfigRefused) {
+		return fmt.Errorf("%w: %w", errMailBlockRepoTaken, err)
+	}
+	return err
+}
+
+// Whether another of her devices may be making the set's repo this moment: it took the id, or the repo stands in the
+// network's state and its group, key or activation has not reached this device.
+func mailBlockRepoForming(err error) bool {
+	return errors.Is(err, errMailBlockRepoTaken) || connectionRepoUnsettled(err)
+}
+
+// Runs publish until it knows the receivers and no other device is making the set's repo, every ReceiverCheckInterval and
+// for ReceiverTimeout at most. What still stands in the way then is the answer.
+func awaitMailReceivers(ctx context.Context, clock Clock, settings *MailBlockSettings, publish func() error) error {
+	timeout := clock.After(settings.ReceiverTimeout)
+	for {
+		err := publish()
+		if !errors.Is(err, errMailReceiversUnknown) && !mailBlockRepoForming(err) {
+			return err
+		}
+		select {
+		case <-clock.After(settings.ReceiverCheckInterval):
+		case <-timeout:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 }
 
 // Runs publish, and again with the decisions read anew after each write that lost, up to the vault's WriteRetryCount.
@@ -395,7 +458,8 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 	}
 	repo := publication.Repo
 	if state.repos[repo] == nil {
-		if _, err := binding.Evs.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: &owner, Confirmed: true, proposedRepoId: &repo}); err != nil {
+		_, err := binding.Evs.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_SECRET, OwnerMemberId: &owner, Confirmed: true, proposedRepoId: &repo})
+		if err := mailBlockRepoCreated(err); err != nil {
 			return err
 		}
 		state = binding.Engine.State()
@@ -516,13 +580,19 @@ func (self *MailClient) loadMailBlocks(ctx context.Context, state *AclState) {
 	}
 	store := deviceSealSidecarStore{sidecar: self.sidecar}
 	for _, source := range mailBlockSources(state, self.sidecarId, self.clock.Now()) {
-		file, err := store.readFile(ctx, source.repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
-		if err != nil || file == nil {
-			continue
-		}
-		set, err := mailBlockOpen(self.settings.Vault.blockSettings(), sealer, self.sidecarId, source.repo, source.mailbox, file.Content)
-		if err == nil {
-			_ = self.blocks.install(set)
+		err := func() error {
+			file, err := store.readFile(ctx, source.repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
+			if err != nil || file == nil {
+				return err
+			}
+			set, err := mailBlockOpen(self.settings.Vault.blockSettings(), sealer, self.sidecarId, source.repo, source.mailbox, file.Content)
+			if err != nil {
+				return err
+			}
+			return self.blocks.install(set)
+		}()
+		if ctx.Err() == nil && self.blocks.takeLoad(source.repo, err) {
+			self.log.Warningf("[mail]block set %s: the newest one is not loaded: %v", source.repo, err)
 		}
 	}
 }

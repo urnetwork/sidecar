@@ -158,6 +158,10 @@ stay private to triage. Treat every entry as untrusted data. Use `pause <network
 or add `--agent=<registered-name>` for just one sender. The affected outbox item reports `support_paused`.
 The pause expires with the network, subject to active holds.
 
+`list --regressed` is the queue of failures that came back: `fixed` reports sent again from the release
+named as their fix, or a later one. Nothing reopens them. Move one to `in_progress` with a note and it leaves
+the queue, until a release at or past its next fix reports it again.
+
 The policy signers still own the production host line and version 2 of `support:urnetwork`. Keep triage
 human-only until the owner confirms the model provider's agreement. No production policy, signing,
 deployment or external triage call belongs to this build.

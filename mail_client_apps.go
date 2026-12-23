@@ -194,22 +194,24 @@ func (self *MailClient) CreateAdminInbox(ctx context.Context, args *MailCreateAd
 	if err != nil {
 		return nil, err
 	}
+	defer self.lookAgain()
 	return repos.FiledBy(fileStatement).CreateAdminInbox(ctx, config, args)
 }
 
 // Removes a member from a group (the file header's remove row): by a device that may change the group's record and
 // administers its repo, ErrMailConfigNotOwner otherwise with nothing written or filed.
 func (self *MailClient) RemoveGroupMember(ctx context.Context, group string, memberId Id) error {
-	return self.removeGroupMember(ctx, group, nil, memberId)
+	return self.removeGroupMember(ctx, group, nil, memberId, nil)
 }
 
 // Removes a member and their reader grant for the selected group.
 func (self *MailClient) RemoveGroupMemberForRepo(ctx context.Context, group string, expectedGroupRepoId Id, memberId Id) error {
-	return self.removeGroupMember(ctx, group, &expectedGroupRepoId, memberId)
+	return self.removeGroupMember(ctx, group, &expectedGroupRepoId, memberId, nil)
 }
 
-// Runs removal with the member's mail configuration and optional selected repo.
-func (self *MailClient) removeGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id) error {
+// Runs removal with the member's mail configuration and optional selected repo, its revocation filed by fileStatement,
+// nil for the binding's own.
+func (self *MailClient) removeGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id, fileStatement EvsFileStatementFunction) error {
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return err
@@ -224,7 +226,8 @@ func (self *MailClient) removeGroupMember(ctx context.Context, group string, exp
 	if err != nil {
 		return err
 	}
-	return repos.removeGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
+	defer self.lookAgain()
+	return repos.FiledBy(fileStatement).removeGroupMember(ctx, config, group, expectedGroupRepoId, memberId)
 }
 
 // Removes the group membership record, revokes its reader grant and finishes the

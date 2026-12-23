@@ -451,6 +451,43 @@ func TestCloudEnclaveRefusesOtherVmEvidence(t *testing.T) {
 	}
 }
 
+// An egress whose first session the person ends.
+type testEndedEgress struct {
+	end context.CancelFunc
+}
+
+func (self *testEndedEgress) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
+	self.end()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A check the person ends while it reads the hardware makers' records refused nothing: the VM stands, unverified, and is
+// checked again, as where they end it before the VM's evidence is there.
+func TestCloudEnclaveStandsWhenItsCheckIsEnded(t *testing.T) {
+	world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	console := append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, world.bootstrap, world.verify.keys)...)
+	vm := &testCloudEnclaveVm{consoles: [][]byte{console}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ended, err := NewAttestCollateralClient(&AttestCollateralClientArgs{Egress: &testEndedEgress{end: cancel}, Clock: world.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := world.verify.verifier.attest.collateral
+	world.verify.verifier.attest.collateral = ended
+	if verified, err := world.provider.Verify(ctx, world.args(vm)); verified != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("an ended check answered %v", err)
+	}
+	if _, deletes := vm.counts(); deletes != 0 {
+		t.Fatalf("an ended check deleted the VM %d times", deletes)
+	}
+	world.verify.verifier.attest.collateral = records
+	if verified, err := world.provider.Verify(t.Context(), world.args(vm)); verified == nil || err != nil {
+		t.Fatalf("the check made again answered %v", err)
+	}
+}
+
 // Bit 4 rides every cloud enclave's admission and the reader takes it there (TestCloudEnclaveAdmittedOnlyAfterEvidence
 // posts both shapes); anywhere else, a member's plain device or an ephemeral one, the reader refuses it.
 func TestCloudEnclaveBit4OnlyOnEnclaves(t *testing.T) {

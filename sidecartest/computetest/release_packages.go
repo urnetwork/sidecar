@@ -182,6 +182,7 @@ func fakePackageEntries(args *FakeReleasePackageArgs) []*fakeArchiveEntry {
 		{name: "usr/bin/git-credential-ur", link: "/usr/bin/ur"},
 		{name: "usr/bin/git-remote-ur", link: "/usr/bin/ur"},
 		{name: "usr/bin/ur", link: "/" + folder + "/ur"},
+		{name: "usr/lib/ur", mode: 0o755, folder: true},
 		{name: folder, mode: 0o755, folder: true},
 		{name: folder + "/ur", mode: 0o755, body: args.Program.Ur},
 		{name: folder + "/ur-engine", mode: 0o755, body: args.Program.Engine},

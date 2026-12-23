@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 )
 
 // The keychain record of the core's namespace holding this sidecar's first ReaderKey, an X-Wing seed (§10.5): the
@@ -179,8 +180,8 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 			defer previous.keys.erase()
 			previousByJwt, _ = loadSidecarByJwt(secrets)
 			if bundle != nil {
-				// the device keeps its identity, its admission and its recorded anchor, which must be this network's too: the
-				// bundle has nothing to sign
+				// the device keeps its identity and its admission, so the bundle has nothing to sign. Its anchor must be the
+				// recorded one's network, and is the device's where none was recorded yet
 				recorded, err := readSidecarAnchor(secrets)
 				if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 					return err
@@ -189,7 +190,10 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 					return fmt.Errorf("%w: another genesis", ErrSidecarAnchorMismatch)
 				}
 				bundle.Erase()
-				bundle, anchor = nil, nil
+				bundle = nil
+				if recorded != nil {
+					anchor = nil
+				}
 			}
 		case !errors.Is(err, ErrSidecarNoIdentity):
 			// locked, failed or lost: create nothing (D-CORE-15)
@@ -249,9 +253,12 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return err
 	}
 	enrollApi := self.sidecarApi.withByJwt(result.ByClientJwt)
-	// keeps nothing, removes the new client best effort, and answers cause
+	// keeps nothing, removes the new client best effort, and answers cause. A caller that is gone, as one whose request
+	// ran out while the log was read, still leaves no client behind
 	abandon := func(cause error) error {
-		if err := enrollApi.RemoveClient(ctx, result.ClientId); err != nil {
+		removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.bundleSettings().AbandonTimeout)
+		defer cancel()
+		if err := enrollApi.RemoveClient(removeCtx, result.ClientId); err != nil {
 			self.log.Warningf("[identity]an abandoned enrollment's client was not removed: %s", err)
 		}
 		return cause
@@ -296,6 +303,10 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	}
 	var join *SidecarInviteJoin
 	if invite != nil {
+		if result.Close != "" {
+			// the key's mark: api gives an ephemeral key's client alone a close capability (§7.7), and no invite admits one
+			return abandon(ErrMemberInviteJoinEphemeral)
+		}
 		join, err = invite.joinOf(result.ByClientJwt, networkId, sidecarId, keys.identityPublicKey())
 		if err != nil {
 			return abandon(err)
@@ -405,6 +416,22 @@ func (self *Sidecar) lockEnrollCheck() (func(), bool) {
 		self.enrollLock.Unlock()
 		self.enrollCheckLock.Unlock()
 	}, true
+}
+
+// lockEnrollCheck for a check that may not wait at all: it answers the lock that is held instead, for its caller to wait
+// out with nothing held.
+func (self *Sidecar) tryEnrollCheck() (func(), sync.Locker) {
+	if !self.enrollCheckLock.TryLock() {
+		return nil, &self.enrollCheckLock
+	}
+	if !self.enrollLock.TryLock() {
+		self.enrollCheckLock.Unlock()
+		return nil, &self.enrollLock
+	}
+	return func() {
+		self.enrollLock.Unlock()
+		self.enrollCheckLock.Unlock()
+	}, nil
 }
 
 // Waits while the instance is open and the run loop has yet to take the Sidecar out of Locked, which it does after

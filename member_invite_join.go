@@ -9,19 +9,21 @@
 //	        no join secret and can make no MAC, answers it beside that binding (SidecarInviteJoin)
 //	verify  this device opens an admission item for the device only once the MAC verifies under the secret it kept,
 //	        and only for the member's first device; a person still compares the safety number and approves
-//	admit   the approval signs the member's MemberAdmit, where the log holds no such member yet, at the invite's role
+//	admit   (member_invite_admit.go) the approval signs the member's MemberAdmit, where the log holds no such member yet, at the invite's role
 //	        or at member for one of the AdminSet's, which only an AdminSet signs, then the SidecarAdmit with
-//	        SIDECAR_CAPABILITY_INVITED. The join secret is erased once both landed, so one invite consents one device
+//	        SIDECAR_CAPABILITY_INVITED. What the person was asked is read from api again first, so a person removed since,
+//	        or a device signed out, is not admitted. The invite is kept as that device's before anything is signed, and
+//	        its join secret is erased once both landed, or, after a lost answer or a crash, once the log shows the device,
+//	        so one invite consents one device whatever comes between
 //
 // Any other admin's device holds no join secret and admits the device without the capability, as before.
 //
 // A kept record is its version (1 byte), when the invite ends (8 bytes, big endian ms), the invite's role (4 bytes,
-// big endian) and the join secret (32 bytes). The secret reaches testHookSecret where it is drawn (config_invite.go).
+// big endian), the sidecar this device began to admit by it (16 bytes, zero for none) and the join secret (32 bytes). The secret reaches testHookSecret where it is drawn (config_invite.go).
 
 package sidecar
 
 import (
-	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -29,7 +31,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -37,12 +38,14 @@ import (
 const (
 	sidecarMemberInvitePrefix    = "member-invite/"
 	sidecarMemberInviteVersion   = 1
-	sidecarMemberInviteByteCount = 1 + 8 + 4 + memberInviteSecretByteCount
+	sidecarMemberInviteByteCount = 1 + 8 + 4 + 16 + memberInviteSecretByteCount
 )
 
 var (
 	// Only an Owner's or Admin's standing device issues an invite: it is the one that admits the invitee's first.
 	ErrMemberInviteIssuer = errors.New("only an Owner's or Admin's device issues an invite")
+	// A link is made once: a second one would take the place of the first's join secret, role and device.
+	ErrMemberInviteIssued = errors.New("this invite's link was made already: invite the person again")
 	// A link with no client-only part, which a device can neither check the network by nor prove its invite with.
 	ErrMemberInviteNoFragment = errors.New("the invite link is cut short: its part after # is missing")
 	// An enrollment that an invite does not go with: it admits a new device of a new member alone.
@@ -88,12 +91,31 @@ type keptMemberInvite struct {
 	inviteId   Id
 	expireTime time.Time
 	role       bridge.MemberRole
+	// The one device this device signed, or began to sign, an admission of by the invite; the zero id for none.
+	admitting  Id
 	joinSecret []byte
 }
 
 // Zeroes the join secret.
 func (self *keptMemberInvite) erase() {
 	clear(self.joinSecret)
+}
+
+// The record's bytes, which hold the join secret.
+func (self *keptMemberInvite) encode() []byte {
+	record := make([]byte, 0, sidecarMemberInviteByteCount)
+	record = append(record, sidecarMemberInviteVersion)
+	record = binary.BigEndian.AppendUint64(record, uint64(self.expireTime.UnixMilli()))
+	record = binary.BigEndian.AppendUint32(record, uint32(self.role))
+	record = append(record, self.admitting.Bytes()...)
+	return append(record, self.joinSecret...)
+}
+
+// Keeps the invite, under its own name.
+func (self *keptMemberInvite) put(secrets SidecarSecrets) error {
+	record := self.encode()
+	defer clear(record)
+	return secrets.Put(memberInviteRecordName(self.inviteId), record)
 }
 
 // The record's name.
@@ -133,13 +155,13 @@ func (self *Sidecar) IssueMemberInvite(issue *MemberInviteIssue) (string, error)
 	if err := self.dropEndedMemberInvites(secrets); err != nil {
 		return "", err
 	}
-	record := make([]byte, 0, sidecarMemberInviteByteCount)
-	record = append(record, sidecarMemberInviteVersion)
-	record = binary.BigEndian.AppendUint64(record, uint64(issue.ExpireTime.UnixMilli()))
-	record = binary.BigEndian.AppendUint32(record, uint32(issue.Role))
-	record = append(record, fragment.JoinSecret...)
-	defer clear(record)
-	if err := secrets.Put(memberInviteRecordName(inviteId), record); err != nil {
+	if issued, err := self.keepsMemberInvite(inviteId); err != nil {
+		return "", err
+	} else if issued {
+		return "", ErrMemberInviteIssued
+	}
+	kept := &keptMemberInvite{inviteId: inviteId, expireTime: issue.ExpireTime, role: issue.Role, joinSecret: fragment.JoinSecret}
+	if err := kept.put(secrets); err != nil {
 		return "", err
 	}
 	return FormatMemberInvite(bearer, fragment)
@@ -179,11 +201,16 @@ func readKeptMemberInvite(secrets SidecarSecrets, name string) (*keptMemberInvit
 	if hexErr != nil || idErr != nil || len(record) != sidecarMemberInviteByteCount || record[0] != sidecarMemberInviteVersion {
 		return nil, fmt.Errorf("%w: a kept invite", ErrSidecarStoreFailed)
 	}
+	admitting, err := IdFromBytes(record[13:29])
+	if err != nil {
+		return nil, fmt.Errorf("%w: a kept invite", ErrSidecarStoreFailed)
+	}
 	return &keptMemberInvite{
 		inviteId:   inviteId,
 		expireTime: time.UnixMilli(int64(binary.BigEndian.Uint64(record[1:9]))),
 		role:       bridge.MemberRole(binary.BigEndian.Uint32(record[9:13])),
-		joinSecret: append([]byte{}, record[13:]...),
+		admitting:  admitting,
+		joinSecret: append([]byte{}, record[29:]...),
 	}, nil
 }
 
@@ -209,18 +236,21 @@ func (self *Sidecar) keepsMemberInvite(inviteId Id) (bool, error) {
 	return kept != nil, err
 }
 
-// Whether join, which api holds beside binding, is made by an invite this device issued, for the first device of
-// memberId. False for an invite of another device's, for one used up, and for a MAC that does not verify, which api or
-// a device without the link would have made.
-func (self *Sidecar) verifiesInviteJoin(authority SidecarAuthority, join *SidecarInviteJoin, binding *SidecarIdentityBinding, memberId Id) (bool, error) {
+// The role of the invite join was made by, where api holds join beside binding, this device issued the invite and
+// binding is the first device of memberId. False for an invite of another device's, for one used up or kept for another
+// device, and for a MAC that does not verify, which api or a device without the link would have made.
+func (self *Sidecar) verifiesInviteJoin(authority SidecarAuthority, join *SidecarInviteJoin, binding *SidecarIdentityBinding, memberId Id) (bridge.MemberRole, bool, error) {
 	if join == nil || binding == nil || 0 < len(authority.MemberDevices(memberId)) {
-		return false, nil
+		return 0, false, nil
 	}
 	kept, err := self.keptMemberInvite(join.InviteId)
 	if kept == nil || err != nil {
-		return false, err
+		return 0, false, err
 	}
 	defer kept.erase()
+	if kept.admitting != (Id{}) && kept.admitting != binding.SidecarId {
+		return 0, false, nil
+	}
 	err = VerifyMemberInviteJoin(&MemberInviteFragment{JoinSecret: kept.joinSecret}, &MemberInviteJoin{
 		NetworkId:         binding.NetworkId,
 		InviteId:          join.InviteId,
@@ -229,9 +259,9 @@ func (self *Sidecar) verifiesInviteJoin(authority SidecarAuthority, join *Sideca
 		MemberId:          memberId,
 	}, join.Mac)
 	if errors.Is(err, ErrMemberInviteJoinRefused) {
-		return false, nil
+		return 0, false, nil
 	}
-	return err == nil, err
+	return kept.role, err == nil, err
 }
 
 // The role a MemberAdmit signs for an invite's: billing_admin, auditor or member as it stands, and member for one of
@@ -242,63 +272,6 @@ func memberInviteSignedRole(role bridge.MemberRole) bridge.MemberRole {
 		return role
 	}
 	return bridge.MemberRole_MEMBER_ROLE_MEMBER
-}
-
-// Admits request's device by the invite its MAC verified under when its item opened: the member first, where the log
-// holds none, then the device with SIDECAR_CAPABILITY_INVITED. An invite used since admits nothing more by itself, so
-// the device goes in, if this device may let it, without the capability.
-func (self *Sidecar) admitInvitedDevice(ctx context.Context, authority SidecarAuthority, request *SidecarAdmissionRequest, origin SidecarActOrigin, check SidecarPresenceCheck) error {
-	identity := self.currentIdentity()
-	if identity == nil {
-		return ErrSidecarNoIdentity
-	}
-	kept, err := self.keptMemberInvite(*request.inviteId)
-	if err != nil {
-		return err
-	}
-	capabilities := request.Capabilities &^ uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
-	if kept != nil {
-		defer kept.erase()
-		if len(authority.MemberDevices(request.MemberId)) == 0 {
-			capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
-		}
-	}
-	act, err := self.newAct(origin)
-	if err != nil {
-		return err
-	}
-	if _, known := sidecarMemberRole(authority, request.MemberId); !known {
-		if kept == nil {
-			return ErrSidecarApprovalAuthority
-		}
-		if err := act.Add(bridge.SignedType_SIGNED_MEMBER_ADMIT, &protocol.MemberAdmit{
-			MemberId: request.MemberId.Bytes(),
-			Role:     memberInviteSignedRole(kept.role),
-		}); err != nil {
-			return err
-		}
-	}
-	if err := act.Add(bridge.SignedType_SIGNED_SIDECAR_ADMIT, &protocol.SidecarAdmit{
-		NetworkId:         identity.NetworkId.Bytes(),
-		SidecarId:         request.SidecarId.Bytes(),
-		IdentityPublicKey: request.IdentityPublicKey,
-		IdentityAlg:       configIdentityAlgDouble,
-		MemberId:          request.MemberId.Bytes(),
-		Capabilities:      capabilities,
-	}); err != nil {
-		return err
-	}
-	if _, err := act.Run(ctx, check); err != nil {
-		return err
-	}
-	if kept == nil {
-		return nil
-	}
-	secrets := self.currentCoreSecrets()
-	if secrets == nil {
-		return ErrSidecarNoIdentity
-	}
-	return secrets.Delete(memberInviteRecordName(kept.inviteId))
 }
 
 // The invite's side of an enrollment, read before anything is sent: the network the link vouches for goes into

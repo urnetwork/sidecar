@@ -1016,10 +1016,12 @@ func TestAStateTheDeviceRoleDoesNotHoldHandsTheEngineNoRoutes(t *testing.T) {
 	}
 }
 
-// The bridge is on once a device role is set, ur tun's or ur bridge's: the component is then an active one, which keeps
-// an auto-spawned daemon from idling out (§5.8; BRIDGE-M4-18's Daemon.ShouldIdleExit), and off before one.
-func TestTheBridgeIsActiveWhileItHasADeviceRole(t *testing.T) {
+// The bridge is on while this device serves over it, which keeps an auto-spawned daemon from idling out and a keychain
+// open (§5.8, §5.9): not for a device role alone, which a daemon gives every network it follows, nor for a subnet another
+// device serves.
+func TestTheBridgeIsActiveWhileItServes(t *testing.T) {
 	world := newTestBridgeComponentWorld(t)
+	world.repoKeyAt = testConfigSealKeyAt(testConfigSealKey(1))
 	component := world.component()
 	var active SidecarActiveComponent = component
 	if active.Active() {
@@ -1028,8 +1030,20 @@ func TestTheBridgeIsActiveWhileItHasADeviceRole(t *testing.T) {
 	if err := component.SetDeviceRole(world.sink); err != nil {
 		t.Fatal(err)
 	}
+	serve := func(device testConfigDevice, label string, third byte) {
+		t.Helper()
+		body := testBridgeSubnet(testBridgePrefix(192, 168, third, 0, 24), label)
+		n := world.post(device, bridge.SignedType_SIGNED_BRIDGE_ROUTE, world.net.bridgeRoute(device, testBridgeRuleId(label), body))
+		world.events.waitFor(t, "a state at the route", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d ", n)) })
+		world.awaitRunTurn(component)
+	}
+	serve(world.peer, "home", 7)
+	if active.Active() {
+		t.Error("active for a subnet the peer serves")
+	}
+	serve(world.host, "lab", 8)
 	if !active.Active() {
-		t.Fatal("not active with a device role")
+		t.Error("not active while this device serves a subnet")
 	}
 }
 

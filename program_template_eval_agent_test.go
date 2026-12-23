@@ -74,6 +74,22 @@ func templateEvalTestRoom(slot int) *programTemplateRoom {
 	return &programTemplateRoom{guest: NewId(), root: templateAgentTestFolder, name: "room-1", work: "/workspace", userId: 52000 + slot, env: []string{"HOME=" + templateAgentTestFolder + "/room-1/home"}}
 }
 
+// Every error under err, one after the other.
+func templateEvalCauses(err error) string {
+	switch wrapped := err.(type) {
+	case nil:
+		return ""
+	case interface{ Unwrap() []error }:
+		text := err.Error()
+		for _, cause := range wrapped.Unwrap() {
+			text += "; " + templateEvalCauses(cause)
+		}
+		return text
+	default:
+		return err.Error() + "; " + templateEvalCauses(errors.Unwrap(err))
+	}
+}
+
 // The writer has no tool and words a rule until it is another text. The drafter has none either, and reads its evidence
 // as it was fenced for it.
 func TestProgramTemplateEvalWriters(t *testing.T) {
@@ -105,6 +121,11 @@ func TestProgramTemplateEvalWriters(t *testing.T) {
 	}
 	if agents.Spent() != 3000 {
 		t.Errorf("three calls were charged %d", agents.Spent())
+	}
+	// what broke is under the words for the person, and not among them
+	ctx, agents, _, _, _ = newTemplateEvalAgentTest(t, ApprovalStatusApproved, &harnessScriptedCall{refuse: &InferError{Code: InferErrorModelRefused, Model: harnessTestModel, Message: "the engine is gone"}})
+	if _, err := agents.Reword(ctx, "AGENTS.md", "Run make.\n", nil); !errors.Is(err, ErrProgramScheduledStopped) || templateStopWords(err) != "its agent stopped before it finished; nothing was pushed" || !strings.Contains(templateEvalCauses(err), "the engine is gone") {
+		t.Fatalf("a call that broke ends as %v: %s", err, templateEvalCauses(err))
 	}
 	// the same words twice are no rewording
 	ctx, agents, _, _, _ = newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("Run make."), harnessTextCall(" Run make.\n"))

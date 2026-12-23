@@ -819,17 +819,9 @@ func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol
 	return self.evidence(ctx, nonce, nil)
 }
 
-// The quote of Google Cloud's Shielded VM vTPM over nonce, which stands beside an SEV-SNP report binding keys
-// (enclave_guest_cloud.go). Only the boot's binds: later challenges use fresh nonces with the same keys and must leave
-// the binding PCR unchanged.
+// The quote of Google Cloud's Shielded VM vTPM over nonce, which stands beside an SEV-SNP report binding keys in the boot's
+// evidence alone (enclave_guest_cloud.go): a later challenge leaves the vTPM untouched.
 type enclaveGuestVtpmQuoter func(nonce []byte, keys *protocol.EnclavePublicKeys) (*protocol.EnclaveVtpmQuote, error)
-
-// The cloud B names, empty before the boot took it and for a broker's.
-func (self *EnclaveGuest) cloud() string {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.bootstrap.GetCloud()
-}
 
 // Evidence with the vTPM's quote beside an SEV-SNP report, nil where the cloud has none.
 func (self *EnclaveGuest) evidence(ctx context.Context, nonce []byte, vtpm enclaveGuestVtpmQuoter) (*protocol.EnclaveEvidenceAnswer, error) {

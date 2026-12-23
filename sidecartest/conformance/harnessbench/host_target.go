@@ -137,7 +137,7 @@ func MeasureHostTarget(settings *HostTargetSettings, class sidecar.HarnessHostCl
 	for i := range report.Scores {
 		score := &report.Scores[i]
 		score.FirstPass = totals[score.Target] / time.Duration(delivered)
-		if onTime < score.OnTime || onTime == score.OnTime && score.FirstPass < fastest {
+		if i == 0 || onTime < score.OnTime || onTime == score.OnTime && score.FirstPass < fastest {
 			onTime, fastest = score.OnTime, score.FirstPass
 		}
 	}

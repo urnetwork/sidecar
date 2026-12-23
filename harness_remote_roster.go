@@ -74,6 +74,8 @@ type remoteHarnessComponent struct {
 	closed    bool
 	stateLock sync.Mutex
 	host      *RemoteHarnessHost
+	// Room for the one person's request to manage another member's device being read and filed (AskHarnessManagement).
+	askTurn chan struct{}
 }
 
 // Per-device controller component.
@@ -85,7 +87,7 @@ var ErrRemoteHarnessUnavailable = errors.New("no authorized harness is available
 // Each enrolled device owns its binding.
 func init() {
 	registerComputeComponent(remoteHarnessComponentName, func(*Sidecar) (*remoteHarnessComponent, error) {
-		return &remoteHarnessComponent{}, nil
+		return &remoteHarnessComponent{askTurn: make(chan struct{}, 1)}, nil
 	}, func(component *remoteHarnessComponent) {
 		component.stateLock.Lock()
 		component.closed = true

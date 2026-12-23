@@ -275,14 +275,15 @@ func TestApproveRequestUsesAndCancel(t *testing.T) {
 }
 
 // approvals.request and approvals.cancel are Confirm methods, so no mcp or hook session and no unconfirmed call reaches
-// them; the list is not.
+// them. The list is not, nor is approvals.file, which ur reads before it asks: it refuses those sessions itself
+// (TestDaemonApprovalFileGoesToNoAgentsSession).
 func TestRequestMethodsAreConfirmOnly(t *testing.T) {
 	methods := urApproveRequestMethods(&testUrRequestsTarget{})
-	if len(methods) != 3 {
+	if len(methods) != 4 {
 		t.Fatalf("%d methods", len(methods))
 	}
 	for _, method := range methods {
-		wantConfirm := method.Name != urMethodApprovalsRequests
+		wantConfirm := method.Name != urMethodApprovalsRequests && method.Name != urMethodApprovalsFile
 		if method.Confirm != wantConfirm {
 			t.Errorf("%s: Confirm %v", method.Name, method.Confirm)
 		}

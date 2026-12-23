@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -28,6 +29,18 @@ func UseInferReleaseManifestForTest(t testing.TB, manifest *InferManifest) {
 	t.Setenv("URNETWORK_TEST_INFER_MANIFEST", "1")
 	previous := inferReleaseManifestForTest.Swap(&data)
 	t.Cleanup(func() { inferReleaseManifestForTest.Store(previous) })
+}
+
+// Reads data as the manifest of the release a process stands for, in place of the embedded one, until the process ends: a
+// page's Worker is no test binary, so UseInferReleaseManifestForTest does not run there. It is parsed as a release's own
+// is, so one the build would refuse is refused here and changes nothing. Call it before anything reads the manifest.
+func SetInferReleaseManifestForTest(data []byte) error {
+	if _, err := ParseInferManifest(data, DefaultInferSettings()); err != nil {
+		return err
+	}
+	data = bytes.Clone(data)
+	inferReleaseManifestForTest.Store(&data)
+	return nil
 }
 
 // Installs release as the projections the build ships, for a nonparallel test, and pins them in the manifest in force, as

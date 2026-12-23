@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"sync"
@@ -216,8 +217,11 @@ func (self *appSshHost) open(ctx context.Context, network, device Id, gate *sshE
 	} else if self.read != nil {
 		route, err = self.read(network, device, gate != nil)
 	}
-	if err != nil || route == nil || route.Agents != (gate != nil) || route.Current == nil || route.Watch == nil || route.Sender != local.device {
-		return nil, ErrHarnessRpcRefused
+	if err != nil {
+		return nil, fmt.Errorf("%w: the VPN component gives no route: %w", ErrHarnessRpcRefused, err)
+	}
+	if route == nil || route.Agents != (gate != nil) || route.Current == nil || route.Watch == nil || route.Sender != local.device {
+		return nil, fmt.Errorf("%w: the VPN component's route is not this request's", ErrHarnessRpcRefused)
 	}
 	allowed := func() bool {
 		if gate != nil {
@@ -226,7 +230,7 @@ func (self *appSshHost) open(ctx context.Context, network, device Id, gate *sshE
 		return local.appSshAuthorized(device, route)
 	}
 	if !allowed() {
-		return nil, ErrHarnessRpcRefused
+		return nil, fmt.Errorf("%w: the config does not admit the device at the VPN component's route", ErrHarnessRpcRefused)
 	}
 	lifetime, cancel := context.WithCancel(self.ctx)
 	proof := &appSshNetwork{pageOverlayNetwork: base, target: device, route: route, authorized: func() bool { return lifetime.Err() == nil && allowed() }}
@@ -245,7 +249,10 @@ func (self *appSshHost) open(ctx context.Context, network, device Id, gate *sshE
 		}
 		remove()
 		overlay.close()
-		return nil, ErrHarnessRpcRefused
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
+		}
+		return nil, fmt.Errorf("%w: the route changed during the dial", ErrHarnessRpcRefused)
 	}
 	keep = true
 	bound := &appSshConn{Conn: conn, ctx: lifetime, proof: proof, close: func() {

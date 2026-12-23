@@ -173,6 +173,9 @@ func (self *agentWorkActivity) parallelAt(at, started time.Time, previous *Harne
 		waits[cause] = total
 	}
 	for _, wait := range clock.open {
+		if wait.within {
+			continue
+		}
 		elapsed := max(time.Duration(0), at.Sub(wait.Started))
 		waits[wait.Cause] += min(time.Duration(math.MaxInt64)-waits[wait.Cause], elapsed)
 	}

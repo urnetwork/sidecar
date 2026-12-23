@@ -1,14 +1,13 @@
 package model
 
-// The budgets a rebuild counts by, and what several subjects' budgets of one name count together, which an agents'
-// enclave's own budget reads of its other incarnations (DESIGN-COMPUTE §9.4).
+// The budgets a rebuild counts by, and the subjects that count against a line's cap beside its own, as an agents'
+// enclave's other incarnations do (DESIGN-COMPUTE §9.4).
 
 import (
 	"context"
-	"errors"
+	"encoding/hex"
 	"slices"
 	"testing"
-	"time"
 
 	operator "github.com/urnetwork/operator-core"
 	"github.com/urnetwork/sidecar"
@@ -64,42 +63,44 @@ func TestComputeDefaultCountedLinesCoverBothClasses(t *testing.T) {
 	}
 }
 
-// The read sums each subject's reservations and charges by day and month from its own counters, each subject once, and
-// says nothing of a projection that is absent or marked, whose counters a rebuild has yet to write.
-func TestComputeProjectionBudgetCountedReadsOnlyAStandingProjection(t *testing.T) {
+// A hold declares the counters of every subject beside a line's own and names them after its cap, each once and never
+// the line's own, on every path that checks budgets; a line with none keeps its plain cap, and nobody but its own
+// subject is confirmed or charged.
+func TestComputeProjectionHoldReadsTheSubjectsBesideALine(t *testing.T) {
 	env := newTestProjectionEnv()
 	settings := DefaultComputeLedgerSettings()
-	networkId, first, second := operator.Id(sidecar.NewId()), operator.Id(sidecar.NewId()), operator.Id(sidecar.NewId())
-	at := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
-	read := func() (*ComputeBudgetCounted, bool, error) {
-		return ComputeProjectionBudgetCounted(env, context.Background(), settings, networkId, []operator.Id{first, second, first}, ComputeBudgetTagged, at)
+	networkId, own, first, second := operator.Id(sidecar.NewId()), operator.Id(sidecar.NewId()), operator.Id(sidecar.NewId()), operator.Id(sidecar.NewId())
+	lines := []*ComputeBudgetLine{
+		{SubjectId: own, Budget: ComputeBudgetTagged, Period: ComputeBudgetPeriodDay, CapNanoUsd: 5, Beside: &ComputeBudgetBeside{SubjectIds: []operator.Id{first, own, second, first}}},
+		{SubjectId: networkId, Budget: ComputeBudgetNetwork, Period: ComputeBudgetPeriodMonth, CapNanoUsd: 7},
 	}
-	env.redis.counted = []string{"7", "", "1", "20", "300", "4000", "5", "", "", "60000"}
-	counted, found, err := read()
-	if err != nil || !found || counted.DayNanoUsd != 26 || counted.MonthNanoUsd != 64300 {
-		t.Fatalf("counted %+v %t %v", counted, found, err)
-	}
-	call := env.redis.calls[0]
 	projectionKey := ComputeProjectionKey(networkId)
-	if want := []string{projectionKey, computeBudgetKeyOf(projectionKey, first), computeBudgetKeyOf(projectionKey, second)}; !slices.Equal(call.keys, want) {
-		t.Errorf("keys %v, want %v", call.keys, want)
+	wantKeys := []string{projectionKey, computeUnconfirmedKey(networkId)}
+	for _, subjectId := range []operator.Id{own, first, second, networkId} {
+		wantKeys = append(wantKeys, computeBudgetKeyOf(projectionKey, subjectId))
 	}
-	if want := []string{ComputeBudgetTagged, "d:20261231", "m:202612"}; !slices.Equal(call.args, want) {
-		t.Errorf("args %v, want %v", call.args, want)
-	}
-	for _, state := range [][]string{{"", ""}, {"7", "1"}} {
-		env.redis.counted = append(slices.Clone(state), "1", "1", "1", "1", "1", "1", "1", "1")
-		if counted, found, err := read(); err != nil || found || counted != nil {
-			t.Errorf("a projection in state %q answers %+v %t %v", state, counted, found, err)
+	hexId := func(id operator.Id) string { return hex.EncodeToString(id[:]) }
+	wantLines := []string{"2", hexId(own), ComputeBudgetTagged, "d", "5|" + hexId(first) + "," + hexId(second), hexId(networkId), ComputeBudgetNetwork, "m", "7"}
+	for _, path := range []struct {
+		path ComputeHoldPath
+		kind ComputeChargeKind
+	}{
+		{path: ComputeHoldPathTee, kind: ComputeChargeKindInference},
+		{path: ComputeHoldPathDirect, kind: ComputeChargeKindInference},
+		{path: ComputeHoldPathSearch, kind: ComputeChargeKindWebSearch},
+	} {
+		// the table answers no direct or search hold, whose call it keeps all the same
+		_, _ = ComputeProjectionHold(env, context.Background(), settings, &ComputeHoldRequest{NetworkId: networkId, OpKey: operator.Id(sidecar.NewId()),
+			Kind: path.kind, Path: path.path, HoldNanoUsd: 1, ReserveNanoUsd: 1, Lines: lines})
+		call := env.redis.calls[len(env.redis.calls)-1]
+		if !slices.Equal(call.keys, wantKeys) {
+			t.Errorf("path %d: keys %v, want %v", path.path, call.keys, wantKeys)
+		}
+		if got := call.args[len(call.args)-len(wantLines):]; !slices.Equal(got, wantLines) {
+			t.Errorf("path %d: lines %v, want %v", path.path, got, wantLines)
 		}
 	}
-	for _, reply := range [][]string{{"7", "", "1"}, {"7", "", "x", "1", "1", "1", "1", "1", "1", "1"}} {
-		env.redis.counted = reply
-		if _, _, err := read(); !errors.Is(err, ErrComputeProjectionReply) {
-			t.Errorf("the reply %q: %v", reply, err)
-		}
-	}
-	if _, _, err := ComputeProjectionBudgetCounted(env, context.Background(), settings, networkId, []operator.Id{first}, "a name", at); !errors.Is(err, ErrComputeProjectionArgs) {
-		t.Errorf("a name no budget has: %v", err)
+	if len(env.redis.calls) != 3 {
+		t.Fatalf("%d calls", len(env.redis.calls))
 	}
 }

@@ -179,7 +179,11 @@ func (self *sshDeviceIdentity) checkFollowed(ctx context.Context, check func() e
 	if self == nil || self.registry == nil || self.settings == nil {
 		return ErrSshDeviceKeyRefused
 	}
-	client := self.registry.client
+	return sshCheckFollowed(ctx, self.registry.client, self.settings, check)
+}
+
+// checkFollowed for a check that has no enrolled key of this device yet.
+func sshCheckFollowed(ctx context.Context, client *ConfigClient, settings *SshSettings, check func() error) error {
 	for {
 		before := sshKeyConfigState(client)
 		err := check()
@@ -187,7 +191,7 @@ func (self *sshDeviceIdentity) checkFollowed(ctx context.Context, check func() e
 			return err
 		}
 		// A change that arrived since the check is as good as one waited for.
-		followed := sshFollowConfig(ctx, client, self.settings)
+		followed := sshFollowConfig(ctx, client, settings)
 		if after := sshKeyConfigState(client); !followed && (after == nil || after == before) {
 			return err
 		}

@@ -326,7 +326,8 @@ func StorageActRefusal(err error) *StorageRefusalError {
 	case errors.Is(err, ErrStorageMigrationUnknown), errors.Is(err, ErrStorageMigrationState),
 		errors.Is(err, ErrStorageClashChoice), errors.Is(err, ErrStorageMigrationIncomplete), errors.Is(err, ErrStorageRefused),
 		errors.Is(err, ErrStorageRestoreElsewhere), errors.Is(err, ErrStorageRestoreOther), errors.Is(err, ErrStorageRestoreInUse),
-		errors.Is(err, ErrStorageRestoreAbsent):
+		errors.Is(err, ErrStorageRestoreAbsent), errors.Is(err, ErrStorageRestoreMoving),
+		errors.Is(err, ErrStorageRestoreHere):
 		code = StorageRefusalRefused
 	default:
 		return nil

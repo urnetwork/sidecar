@@ -39,7 +39,7 @@ func newTestEnclaveStops(t *testing.T) *testEnclaveStops {
 	self := &testEnclaveStops{
 		t: t, device: testConfigId("sponsor's device"), guest: testConfigId("the enclave"), at: at,
 		target:     EnclaveLifecycleTarget{EnclaveId: testConfigId("stopped enclave"), SidecarId: testConfigId("the enclave"), Incarnation: 3},
-		suspension: &EnclaveAccountSuspension{After: at.Add(-time.Minute)},
+		suspension: &EnclaveAccountSuspension{Start: at.Add(-time.Minute)},
 	}
 	self.view = &protocol.EnclaveView{
 		EnclaveId: self.target.EnclaveId.Bytes(), Incarnation: 3, State: protocol.EnclaveState_ENCLAVE_STATE_STOPPED,
@@ -98,7 +98,7 @@ func TestEnclaveStopCauseIsTheRecordsBeforeTheBalances(t *testing.T) {
 	}{
 		{name: "stopped while the account is suspended", want: balance},
 		{name: "stopping", edit: func(stops *testEnclaveStops) { stops.view.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPING }, want: balance},
-		{name: "a device that first read the account suspended", edit: func(stops *testEnclaveStops) { stops.suspension.After = time.Time{} }, want: balance},
+		{name: "stopped moments before the job suspended the account", edit: func(stops *testEnclaveStops) { stops.suspension.Start = stops.at.Add(time.Minute) }, want: balance},
 		{name: "topped up since", edit: func(stops *testEnclaveStops) { stops.suspension.Until = stops.at.Add(time.Minute) }, want: balance},
 		{name: "a person's stop", edit: func(stops *testEnclaveStops) {
 			stops.entries = append(stops.entries, stops.entry(stops.device, enclaveRecordStop, enclaveRecordPerson, nil))
@@ -130,9 +130,10 @@ func TestEnclaveStopCauseIsTheRecordsBeforeTheBalances(t *testing.T) {
 		{name: "failed with no loss confirmed", edit: func(stops *testEnclaveStops) { stops.view.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED }, want: none},
 		{name: "a machine the person's own cloud bills", edit: func(stops *testEnclaveStops) { stops.view.Provider = EnclaveProviderGcp }, want: none},
 		{name: "an account never seen suspended", edit: func(stops *testEnclaveStops) { stops.suspension = nil }, want: none},
-		{name: "stopped before the account was suspended", edit: func(stops *testEnclaveStops) { stops.suspension.After = stops.at.Add(time.Hour) }, want: none},
+		{name: "stopped before the account was suspended", edit: func(stops *testEnclaveStops) { stops.suspension.Start = stops.at.Add(time.Hour) }, want: none},
+		{name: "a suspension whose start is not known", edit: func(stops *testEnclaveStops) { stops.suspension.Start = time.Time{} }, want: none},
 		{name: "stopped after the account was paid", edit: func(stops *testEnclaveStops) {
-			stops.suspension = &EnclaveAccountSuspension{After: stops.at.Add(-3 * time.Hour), Until: stops.at.Add(-2 * time.Hour)}
+			stops.suspension = &EnclaveAccountSuspension{Start: stops.at.Add(-3 * time.Hour), Until: stops.at.Add(-2 * time.Hour)}
 		}, want: none},
 		{name: "a stop whose writer still holds its body", edit: func(stops *testEnclaveStops) {
 			entry := stops.entry(stops.device, enclaveRecordStop, enclaveRecordPerson, nil)
@@ -184,37 +185,37 @@ func TestEnclaveStopCauseIsTheRecordsBeforeTheBalances(t *testing.T) {
 	}
 }
 
-// The newest suspension the balance's reads saw, in version order: from the last read before it to the first after.
+// The newest suspension the balance's reads saw, in version order, by the times the broker answers and not the reads':
+// a device that reads rarely still knows when it began and ended.
 func TestComputeLowTrackerKeepsTheNewestSuspension(t *testing.T) {
 	tracker := &computeLowTracker{}
 	at := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC)
-	read := func(state ComputeAccountState, version uint64, minutes int) {
-		tracker.apply(&ComputeBalance{State: state, Version: version}, at.Add(time.Duration(minutes)*time.Minute))
+	minute := func(minutes int) time.Time { return at.Add(time.Duration(minutes) * time.Minute) }
+	read := func(state ComputeAccountState, version uint64, since time.Time, minutes int) {
+		tracker.apply(&ComputeBalance{State: state, Version: version, stateTime: since}, minute(minutes))
 	}
 	want := func(label string, suspension *EnclaveAccountSuspension) {
 		t.Helper()
 		got := tracker.lastSuspension()
-		if (got == nil) != (suspension == nil) || got != nil && (!got.After.Equal(suspension.After) || !got.Until.Equal(suspension.Until)) {
+		if (got == nil) != (suspension == nil) || got != nil && (!got.Start.Equal(suspension.Start) || !got.Until.Equal(suspension.Until)) {
 			t.Errorf("%s: %+v, want %+v", label, got, suspension)
 		}
 	}
-	read(ComputeAccountStateLow, 1, 0)
-	read(ComputeAccountStateGrace, 2, 5)
+	read(ComputeAccountStateGrace, 2, minute(0), 5)
 	want("before any", nil)
-	read(ComputeAccountStateSuspended, 4, 10)
-	read(ComputeAccountStateActive, 3, 11)
-	read(ComputeAccountStateSuspended, 5, 15)
-	want("while it lasts", &EnclaveAccountSuspension{After: at.Add(5 * time.Minute)})
-	read(ComputeAccountStateActive, 6, 20)
-	read(ComputeAccountStateActive, 7, 25)
-	want("once paid", &EnclaveAccountSuspension{After: at.Add(5 * time.Minute), Until: at.Add(20 * time.Minute)})
-	read(ComputeAccountStateSuspended, 8, 30)
-	want("the next one", &EnclaveAccountSuspension{After: at.Add(25 * time.Minute)})
-	fresh := &computeLowTracker{}
-	fresh.apply(&ComputeBalance{State: ComputeAccountStateSuspended, Version: 9}, at)
-	if got := fresh.lastSuspension(); got == nil || !got.After.IsZero() || !got.Until.IsZero() {
-		t.Errorf("a first read suspended: %+v", got)
-	}
+	read(ComputeAccountStateSuspended, 4, minute(7), 60)
+	read(ComputeAccountStateActive, 3, minute(6), 61)
+	read(ComputeAccountStateSuspended, 5, minute(7), 65)
+	want("while it lasts", &EnclaveAccountSuspension{Start: minute(7)})
+	read(ComputeAccountStateActive, 6, minute(70), 600)
+	read(ComputeAccountStateActive, 7, minute(70), 700)
+	want("once paid", &EnclaveAccountSuspension{Start: minute(7), Until: minute(70)})
+	read(ComputeAccountStateSuspended, 8, minute(710), 800)
+	want("the next one", &EnclaveAccountSuspension{Start: minute(710)})
+	read(ComputeAccountStateSuspended, 11, minute(900), 1000)
+	want("one after a payment no read saw", &EnclaveAccountSuspension{Start: minute(900)})
+	read(ComputeAccountStateLow, 12, time.Time{}, 1100)
+	want("paid with no time answered", &EnclaveAccountSuspension{Start: minute(900), Until: minute(1100)})
 }
 
 // The keeper's pass writes the balance to the record while the account is suspended, shows it, and restarts only once

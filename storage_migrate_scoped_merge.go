@@ -7,6 +7,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Provides the source fence and destination grant writer for a confirmed migration.
@@ -53,14 +55,29 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 			return nil, err
 		}
 		access := &StorageMigrationMergeAccess{
-			Destination: target.Evs, Close: target.Close,
+			Destination: target.Evs, Close: target.Close, TargetKeys: target.copyHeldKeys,
 			Repos: func(ctx context.Context) ([]*SidecarMigrationRepo, error) {
 				state, err := target.Refresh(ctx)
 				if err != nil {
 					return nil, err
 				}
-				return storageMigrationReposFrom(state, target.driver.expected.SidecarId, self.clock.Now())
+				repos, err := storageMigrationReposFrom(state, target.driver.expected.SidecarId, self.clock.Now())
+				if err != nil {
+					return nil, err
+				}
+				names, err := target.repoNames(ctx, state)
+				if err != nil {
+					return nil, err
+				}
+				for _, repo := range repos {
+					repo.Name = names[repo.RepoId]
+				}
+				if repoId, err := storageMigrationConfigRepoId(state); err == nil {
+					repos = append(repos, &SidecarMigrationRepo{RepoId: repoId, Kind: protocol.RepoKind_REPO_KIND_CONFIG})
+				}
+				return repos, nil
 			},
+			Rename: self.storageMigrationRename(destinationGenesis), SourceLabel: self.storageMigrationSourceLabel(source),
 		}
 		groups := &StorageMigrateGkmCarryArgs{
 			Destination: target.Gkm, SourceGenesis: sourceGenesis, DestinationGenesis: destinationGenesis,
@@ -96,6 +113,30 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 					return nil, err
 				}
 				return StorageMigrateReadmitList(from, to), nil
+			}
+			if access.Rename != nil {
+				access.Config = &storageMigrationConfigSeam{sidecar: self, source: old, destination: target}
+				access.ConfigRepos = func(ctx context.Context) (Id, Id, error) {
+					repoIds := [2]Id{}
+					for i, clients := range []*StorageMigrationStoreClients{old, target} {
+						state, err := clients.Refresh(ctx)
+						if err != nil {
+							return Id{}, Id{}, err
+						}
+						if repoIds[i], err = storageMigrationConfigRepoId(state); err != nil {
+							return Id{}, Id{}, err
+						}
+					}
+					return repoIds[0], repoIds[1], nil
+				}
+			}
+			access.MergeVault = self.storageMigrationVaultMerge(old, target, sourceGenesis)
+			access.SourceNames = func(ctx context.Context) (map[Id]string, error) {
+				state, err := old.Refresh(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return old.repoNames(ctx, state)
 			}
 			access.CreateRepo = func(ctx context.Context, migrationId Id, repoId Id) error {
 				return authority.CreateRepo(ctx, old, target, migrationId, repoId)

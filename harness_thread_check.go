@@ -293,6 +293,10 @@ func (self *harnessAgent) threadsScans(ctx context.Context) []*ThreadScanResult 
 
 // One repository's scan against the tips of the threads known of it; nil where there is nothing there to read.
 func (self *harnessAgent) threadsScan(ctx context.Context, repository string, known []*ThreadVersion) *ThreadScanResult {
+	if self.profile == HarnessProfileEnclave {
+		// the container names it, and this daemon opens no path by such a name
+		return self.threadsScanContained(ctx, repository, known)
+	}
 	store := self.harness.threads.store
 	tips := []EvsGitOid{}
 	for _, version := range known {

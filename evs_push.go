@@ -217,6 +217,10 @@ func (self *EvsRepo) buildPushChecked(ctx context.Context, sealed *EvsSealedWrit
 			}
 		}
 		pushPlan.ReuseList = plan.reuse
+	} else if plan.sealedRefName != nil && plan.BaseVersion == 0 {
+		if pushPlan.RefName, err = EvsSealRefName(manifest, plan.RefId, plan.sealedRefName); err != nil {
+			return nil, err
+		}
 	}
 	if plan.AgentId != nil {
 		// the agent's subkey signs this push and its commits inside the sealed metadata, never a field evs reads (§11.5)

@@ -95,3 +95,38 @@ func TestRecordGatedEvsReadUsesOriginalEndpoint(t *testing.T) {
 		t.Fatalf("a new read on the active endpoint returned %d bytes and %v", out.Len(), err)
 	}
 }
+
+// A device signs out while a record is on its way to its stream: every write of the streams answers that the device has no
+// identity, which is no refusal of the record, so its journal keeps it for the next start.
+func TestRecordEvsWritesStopWithoutIdentity(t *testing.T) {
+	client := newEvsQueueTestWriter(t).test.client
+	streams, err := NewRecordEvsStreams(&RecordEvsStreamsArgs{Client: client, Store: client.args.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecarId, repoId, migrationId, pin := client.args.Identity().SidecarId, NewId(), NewId(), client.args.Config().Pin()
+	client.args.Identity = func() *SidecarIdentity { return nil }
+	entry := BlobOf([]byte("synthetic entry"))
+	defer entry.Close()
+	push := &RecordStreamPush{PushId: NewEvsPushId(), WriterSidecarId: sidecarId, Entries: []*RecordStreamEntry{{Path: "e/0/0/1", Entry: entry}}, AuthPin: pin}
+	deposit := &RecordStreamDeposit{DepositId: NewId(), DepositorSidecarId: sidecarId, Batch: entry, AuthPin: pin}
+	consume := &RecordStreamConsume{DepositorSidecarId: sidecarId, DepositIds: []Id{NewId()}}
+	for what, write := range map[string]func() (*RecordStreamCommit, error){
+		"a push":    func() (*RecordStreamCommit, error) { return streams.Append(t.Context(), repoId, push) },
+		"a deposit": func() (*RecordStreamCommit, error) { return streams.Deposit(t.Context(), repoId, deposit) },
+		"a merge deposit": func() (*RecordStreamCommit, error) {
+			return streams.MergeDeposit(t.Context(), repoId, migrationId, deposit)
+		},
+		"a merged push": func() (*RecordStreamCommit, error) {
+			return streams.AppendMerged(t.Context(), repoId, migrationId, push)
+		},
+		"a merge consume": func() (*RecordStreamCommit, error) {
+			return streams.ConsumeMerge(t.Context(), repoId, migrationId, consume)
+		},
+	} {
+		_, err := write()
+		if _, refused := RecordStreamRefusalCode(err); refused || !errors.Is(err, ErrSidecarNoIdentity) {
+			t.Errorf("%s of a device with no identity: %v", what, err)
+		}
+	}
+}

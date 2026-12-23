@@ -8,10 +8,11 @@
 //	import    `ur storage import` or the storage screen, a person's confirmed act: the export checked whole before any
 //	          write (storage_import.go). One of the log this device follows is a copy of the store in use, which comes
 //	          back only once that store's holder is given up, and is refused here. One of another log of this network's
-//	          is taken only by a device that uses an island of its own, and is restored beside it
-//	          (RestoreStorageRecovery) into store/<network_id>-<g8>/. storage.state names the restore before the first
-//	          object, so a kill leaves the island in use and the next import of the same export goes on; giving it up
-//	          deletes what was written and changes nothing else
+//	          is taken by a device that uses an island of its own, and is restored beside it (RestoreStorageRecovery)
+//	          into store/<network_id>-<g8>/. storage.state names the restore before the first object, so a kill leaves
+//	          the island in use and the next import of the same export goes on; giving it up deletes what was written
+//	          and changes nothing else. A device that uses the network's store takes one the same way, and what
+//	          follows there is storage_restore_merge.go's: its repos move into the store in use
 //	words     nothing of the restored store is read or used until the member's 12 words are typed: RecoverWithCode goes
 //	          to that store (storage_join_recover.go), whose log must bind the code, and files this device's admission
 //	          there by the code's key. In a personal network it waits out Recovery's window (72 h, §7.9), which this
@@ -42,8 +43,9 @@ import (
 )
 
 var (
-	// The device's clients use a store that is not an island of its own, so an export of another log has no place here.
-	ErrStorageRestoreElsewhere = errors.New("storage: an export comes back to a device that keeps a store of its own")
+	// The device's clients use neither an island of its own nor the network's store, so an export of another log has no
+	// place here.
+	ErrStorageRestoreElsewhere = errors.New("storage: an export comes back to a device that keeps a store of its own, or into the network's own store: the hosted store takes none")
 	// Another export's restore stands on this device, whole or part way.
 	ErrStorageRestoreOther = errors.New("storage: another export was brought back here first: give that one up, or finish it")
 	// The restored store is the one in use, so nothing gives it up.
@@ -53,8 +55,9 @@ var (
 )
 
 // The import row: restores a checked export of another log beside the island in use. ErrStorageRefused for an act no
-// person confirmed; ErrStorageRestoreElsewhere where this device uses no island of its own or follows the export's log;
-// ErrStorageRestoreOther while another export's restore stands. A repeat after a kill goes on, and one of a store
+// person confirmed; ErrStorageRestoreElsewhere where this device uses neither an island of its own nor the network's
+// store, or follows the export's log; ErrStorageRestoreOther while another export's restore stands;
+// and into the network's store ErrStorageRestoreMoving and ErrStorageRestoreHere. A repeat after a kill goes on, and one of a store
 // restored already changes nothing.
 func (self *Sidecar) StorageRestoreExport(ctx context.Context, offer *StorageImportOffer, origin SidecarActOrigin) error {
 	if err := storageMigrateConfirmed(origin); err != nil {
@@ -64,10 +67,16 @@ func (self *Sidecar) StorageRestoreExport(ctx context.Context, offer *StorageImp
 	if component == nil || !component.holdsStores() {
 		return errStorageNoEngines
 	}
-	if offer == nil || offer.Reader == nil || !offer.AnotherLog || !self.storageJoinHoldsIsland() {
+	merge := !self.storageJoinHoldsIsland()
+	if offer == nil || offer.Reader == nil || !offer.AnotherLog || merge && !self.storageImportsIntoUse() {
 		return ErrStorageRestoreElsewhere
 	}
-	if err := component.restoreExport(ctx, offer, origin); err != nil {
+	if merge {
+		if err := self.checkImportMoves(offer.Reader.Manifest().GetGenesisSha256(), nil); err != nil {
+			return err
+		}
+	}
+	if err := component.restoreExport(ctx, offer, merge, origin); err != nil {
 		return err
 	}
 	component.reconcile()
@@ -76,7 +85,7 @@ func (self *Sidecar) StorageRestoreExport(ctx context.Context, offer *StorageImp
 }
 
 // The restore itself, one at a time and never beside an open restored store: the record, then the export whole.
-func (self *storageComponent) restoreExport(ctx context.Context, offer *StorageImportOffer, origin SidecarActOrigin) error {
+func (self *storageComponent) restoreExport(ctx context.Context, offer *StorageImportOffer, merge bool, origin SidecarActOrigin) error {
 	manifest, networkId := offer.Reader.Manifest(), offer.Reader.NetworkId()
 	exportId, err := IdFromBytes(manifest.GetExportId())
 	if err != nil {
@@ -93,7 +102,7 @@ func (self *storageComponent) restoreExport(ctx context.Context, offer *StorageI
 	case restored == nil:
 		restored = &storageStateRestored{
 			RecoveryId: NewId(), ExportId: exportId, ExportTimeMs: manifest.GetTimeMs(),
-			GenesisSha256: bytes.Clone(manifest.GetGenesisSha256()),
+			GenesisSha256: bytes.Clone(manifest.GetGenesisSha256()), Merge: merge,
 		}
 		if err := self.sidecar.updateStorageStateRecordFor(&networkId, func(record *StorageStateRecord) {
 			record.StoreRestored = restored.clone()
@@ -168,7 +177,11 @@ func (self *Sidecar) StorageRestoreGiveUp(ctx context.Context, origin SidecarAct
 	if err := removeStorageStore(ctx, storageFs, StorageStoreDirectoryName(*networkId, record.StoreRestored.GenesisSha256)); err != nil {
 		return err
 	}
-	if secrets := self.currentCoreSecrets(); secrets != nil && record.StoreRestored.Filed {
+	if record.StoreRestored.Merge {
+		if err := self.forgetImported(record.StoreRestored); err != nil {
+			return err
+		}
+	} else if secrets := self.currentCoreSecrets(); secrets != nil && record.StoreRestored.Filed {
 		filed, err := loadSidecarRecoveryRecord(secrets)
 		if err != nil {
 			return err
@@ -269,7 +282,7 @@ func (self *Sidecar) storageRestoredRecovery(ctx context.Context) (sidecarRecove
 	if err != nil {
 		return nil, err
 	}
-	if record.StoreRestored == nil || !record.StoreRestored.Restored || self.storageRestoredInUse(record) {
+	if record.StoreRestored == nil || !record.StoreRestored.Restored || record.StoreRestored.Merge || self.storageRestoredInUse(record) {
 		return nil, nil
 	}
 	opened := &storageJoinRecoveryStore{sidecar: self, entry: storageRestoredEntry(identity.SidecarId, record.StoreRestored)}
@@ -307,7 +320,11 @@ func (self *Sidecar) storageRestoredPass(ctx context.Context, settings *SidecarS
 	identity, networkId := self.currentIdentity(), self.enrolledNetworkId()
 	record, err := self.storageStateRecord()
 	if err != nil || identity == nil || networkId == nil || record.StoreRestored == nil || !record.StoreRestored.Filed ||
-		self.storageRestoredInUse(record) || !self.storageJoinHoldsIsland() {
+		self.storageRestoredInUse(record) {
+		return false
+	}
+	merge := record.StoreRestored.Merge
+	if merge && record.StoreRestored.Admitted || !merge && !self.storageJoinHoldsIsland() {
 		return false
 	}
 	entry := storageRestoredEntry(identity.SidecarId, record.StoreRestored)
@@ -321,6 +338,11 @@ func (self *Sidecar) storageRestoredPass(ctx context.Context, settings *SidecarS
 		return false
 	}
 	if !storageJoinAdmits(verified.state, identity, self.clock.Now()) {
+		return false
+	}
+	if merge {
+		// the words open it now, and the store in use stays (storage_restore_merge.go)
+		self.importAdmitted(record.StoreRestored)
 		return false
 	}
 	return self.storageJoinComplete(ctx, &StorageJoinCandidate{

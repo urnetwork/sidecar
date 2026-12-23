@@ -71,6 +71,9 @@ func urProgramChecksText(view *sidecar.ProgramTemplateChecksView) string {
 		if row.Health.Measured {
 			line += rates
 		}
+		if row.Waits != "" {
+			line += "  waits for " + row.Waits
+		}
 		if row.Fixed != 0 && row.NanoUsdPerFix != 0 {
 			line += fmt.Sprintf("  %s a fix", urProgramUsd(int64(row.NanoUsdPerFix)))
 		}

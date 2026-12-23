@@ -226,7 +226,10 @@ func TestStoreDesignationMovesToAnOwnersOwnDeviceAlone(t *testing.T) {
 	net.admitDevice(net.owner, holder, 0)
 	net.admitDevice(net.owner, next, 0)
 	otherOwner := testConfigId("another owner")
-	net.admitMember(net.owner, otherOwner, bridge.MemberRole_MEMBER_ROLE_OWNER)
+	net.admitMember(net.owner, otherOwner, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes(), otherOwner.Bytes()},
+	})
 	unconsented := net.device("another owner's unconsented device", otherOwner)
 	net.admitDevice(net.owner, unconsented, 0)
 	paired := net.admitPaired("paired daemon")

@@ -157,6 +157,47 @@ func TestRunPrivateTallyOutlastsARestart(t *testing.T) {
 	}
 }
 
+// A call its caller held open ended with the process it waited in, whose dialog nobody can answer any more: it counts as
+// declined from the next start on, once. One that parks is shown again and still waits.
+func TestRunPrivateTallyEndsALostCall(t *testing.T) {
+	instance, runs, clock := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	runId := NewId()
+	if err := runs.Create(t.Context(), &RunFile{RunId: runId}); err != nil {
+		t.Fatal(err)
+	}
+	require := func(step string, want RunPrivateTally, waiting int) {
+		t.Helper()
+		run, err := runs.counted(runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := run.Private; held.InputsAsked != want.InputsAsked || held.InputsAnswered != want.InputsAnswered ||
+			held.InputsDeclined != want.InputsDeclined || len(held.Waiting) != waiting {
+			t.Fatalf("%s: the tally is %+v, want %+v with %d waiting", step, held, want, waiting)
+		}
+	}
+	count := func(change func(tally *RunPrivateTally)) {
+		t.Helper()
+		if err := runs.CountPrivate(t.Context(), runId, change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count(func(tally *RunPrivateTally) { tally.hold("held", 2) })
+	count(func(tally *RunPrivateTally) { tally.ask("parked", 1) })
+	require("both wait", RunPrivateTally{InputsAsked: 3}, 2)
+	reopened, err := NewRunStore(instance.Store(&testNetworkId), defaultSidecarMcpSettings(), clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs = reopened
+	require("after a restart", RunPrivateTally{InputsAsked: 3, InputsDeclined: 2}, 1)
+	require("read again", RunPrivateTally{InputsAsked: 3, InputsDeclined: 2}, 1)
+	count(func(tally *RunPrivateTally) { tally.hold("next", 1) })
+	count(func(tally *RunPrivateTally) { tally.settle("next", true) })
+	count(func(tally *RunPrivateTally) { tally.settle("held", true) })
+	require("after the next call", RunPrivateTally{InputsAsked: 4, InputsAnswered: 1, InputsDeclined: 2}, 1)
+}
+
 // A caller that holds its call open, as an attached harness does, has no events: its broker counts each dialog it showed
 // and how it ended, and a field that a value kept for the run filled is not asked again.
 func TestHumanInputCountsAHeldCall(t *testing.T) {
@@ -176,6 +217,7 @@ func TestHumanInputCountsAHeldCall(t *testing.T) {
 	request := HumanInputRequest{RunId: runId, Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443"}}
 	pair := []HumanInputField{{Kind: "text", Label: "Account"}, {Kind: "password", Label: "Password"}}
 	ctx, leave := context.WithCancel(t.Context())
+	defer leave()
 	for i, step := range []struct {
 		ctx      context.Context
 		fields   []HumanInputField

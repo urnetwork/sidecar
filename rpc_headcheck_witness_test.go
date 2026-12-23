@@ -71,6 +71,52 @@ func TestHeadStopComparesBeforeItAlarmsAfterAnAbsence(t *testing.T) {
 	}
 }
 
+// A device that is never open for a whole HeadCheckInterval, as a phone's app, still alarms: a lapse has one wait, which
+// a restart and a sleep neither begin again nor lengthen, and a clock that went back leaves it one interval long.
+func TestHeadStopAlarmsOnADeviceOpenOnlyBriefly(t *testing.T) {
+	interval := DefaultSidecarProtocolSettings().HeadCheckInterval
+	fixture := newTestHeadStop(t)
+	restart := func(after time.Duration) {
+		t.Helper()
+		fixture.stop.Close()
+		fixture.clock.Advance(after)
+		fixture.open()
+	}
+	restart(30 * time.Hour)
+	fixture.noAlarm()
+	restart(interval / 2)
+	fixture.noAlarm()
+	restart(24 * time.Hour)
+	if alarm := fixture.alarm(); alarm.HeadAlarm != SidecarHeadAlarmUnwitnessed {
+		t.Fatalf("alarm %+v", alarm)
+	}
+	restart(24 * time.Hour)
+	fixture.noAlarm()
+
+	// a witness ends the lapse, and the next has a wait of its own, over which the device sleeps
+	if fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(10))) == nil {
+		t.Fatal("no witness")
+	}
+	fixture.advance(30*time.Hour, true)
+	fixture.noAlarm()
+	fixture.advance(24*time.Hour, true)
+	if alarm := fixture.alarm(); alarm.HeadAlarm != SidecarHeadAlarmUnwitnessed {
+		t.Fatalf("alarm %+v", alarm)
+	}
+
+	if fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(10))) == nil {
+		t.Fatal("no witness")
+	}
+	fixture.advance(1000*time.Hour, true)
+	fixture.noAlarm()
+	restart(-100 * time.Hour)
+	fixture.noAlarm()
+	fixture.advance(interval, true)
+	if alarm := fixture.alarm(); alarm.HeadAlarm != SidecarHeadAlarmUnwitnessed {
+		t.Fatalf("alarm %+v", alarm)
+	}
+}
+
 func TestHeadStopWitnessRefreshesOnlyWhatItCompared(t *testing.T) {
 	fixture := newTestHeadStop(t)
 	// a peer behind refreshes nothing

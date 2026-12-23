@@ -161,6 +161,62 @@ func TestPolicyProbeFailureLeavesByAPassAlone(t *testing.T) {
 	}
 }
 
+// A provider or a direct line put whole may not carry what was measured before a probe of another quantization, and may
+// carry what was measured since. A model that leaves the policy with a failed probe is named to the sitting, since no row
+// is left to hold the failure.
+func TestPolicyProbeOfAnotherServingIsMeasuredAgain(t *testing.T) {
+	_, builder, _ := testHarnessProbeBuilder(t)
+	changes := func(measuredOn string, probe *HarnessProbe) *ComputePolicyChangeSet {
+		whole := testAttestFirstChanges()
+		tee, direct := whole.Providers[0].Models[0], whole.Direct.Providers[0].Models[0]
+		tee.Probe, direct.Probe = probe, probe
+		tee.HarnessStrength, tee.Measured, tee.MeasuredOn = HarnessStrengthWeak, true, measuredOn
+		tee.BenchCache = []InferBenchCache{{TaskType: "code", Strength: "weak", InputTokens: 10, CachedTokens: 8}}
+		direct.HarnessSettings = &HarnessModelSettings{MeasuredOn: measuredOn, QuestionCap: 2}
+		return whole
+	}
+	first, err := builder.Build(&ComputePolicyBuildArgs{Changes: changes("2026-12-01", &HarnessProbe{ProbedOn: "2026-12-01", Quantization: "fp8"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := changes("2026-12-01", &HarnessProbe{ProbedOn: "2026-12-10", Quantization: "int4"})
+	again := changes("2026-12-10", &HarnessProbe{ProbedOn: "2026-12-10", Quantization: "int4"})
+	same := changes("2026-12-01", &HarnessProbe{ProbedOn: "2026-12-10", Quantization: "fp8"})
+	for name, whole := range map[string]*ComputePolicyChangeSet{"a TEE provider": {Providers: stale.Providers}, "a direct line": {Direct: stale.Direct}} {
+		_, err := builder.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: whole})
+		testAttestWantBuildRefused(t, name+" put whole with old measurements", err, errComputePolicyBuildProbe)
+	}
+	for name, whole := range map[string]*ComputePolicyChangeSet{
+		"a TEE provider measured again": {Providers: again.Providers}, "a direct line measured again": {Direct: again.Direct},
+		"a TEE provider served as before": {Providers: same.Providers}, "a direct line served as before": {Direct: same.Direct},
+	} {
+		if _, err := builder.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: whole}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	row := testAttestFirstChanges().Providers[0].Models[0]
+	failed, err := builder.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: &ComputePolicyChangeSet{Models: []*ComputePolicyModelChange{{
+		Provider: "teetest", Model: row.Model, ProviderModelId: row.ProviderModelId,
+		Probe: &HarnessProbe{ProbedOn: "2026-12-10", Quantization: "fp8", Failed: []HarnessProbeCheck{HarnessProbeBatch}}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the direct line names the model that leaves among its limited_use ones
+	line := same.Direct
+	line.LimitedUse = nil
+	for previous, want := range map[*ComputePolicyBuild]bool{first: false, failed: true} {
+		dropped, err := builder.Build(&ComputePolicyBuildArgs{Previous: previous.Policy, Changes: &ComputePolicyChangeSet{Direct: line, Remove: &ComputePolicyRemovals{
+			Models: []*ComputePolicyModelRef{{Provider: "teetest", Model: row.Model}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if told := slices.ContainsFunc(dropped.Changes, func(note string) bool { return strings.Contains(note, "probe it before it is listed again") }); told != want {
+			t.Errorf("a model dropped after a failure %t: the sitting is told %t: %q", want, told, dropped.Changes)
+		}
+	}
+}
+
 // The router sends no Harness run of a model to the provider where it failed its probe, before a budget, a disclosure
 // or a path sees the call, and names the day and the check. The same provider's other models run, and so do a
 // gateway's call, a person's single call and the bench's own probe.

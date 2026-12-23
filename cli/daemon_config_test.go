@@ -575,8 +575,15 @@ func TestTunBringsUpABridgeOverEachNetworksFollower(t *testing.T) {
 	if status := world.bridges.tunStatus(); status == nil || status.NetworkId != first {
 		t.Fatalf("the tun is %+v", status)
 	}
+	target := &urDaemonNetwork{bridges: world.bridges}
+	if !target.carriesOverBridge() {
+		t.Error("ur tun is up and does not keep the daemon busy")
+	}
 	if code := cli.main(world.ctx, []string{"ur", "tun", "down"}); code != urExitOk {
 		t.Fatalf("ur tun down exited %d: %s", code, stderr.String())
+	}
+	if target.carriesOverBridge() {
+		t.Error("ur tun is down and still keeps the daemon busy")
 	}
 	for i, running := range sidecars {
 		if running.ConfigFollower().Client() == nil || !running.Admitted() {
@@ -609,6 +616,10 @@ func TestDaemonBuildsAFollowedNetworksBridgeWithoutTun(t *testing.T) {
 	world.system.stateLock.Unlock()
 	if opened != 0 || world.bridges.tunStatus() != nil {
 		t.Errorf("a tun opened for a bridge nobody asked ur tun for: %d", opened)
+	}
+	// such a bridge carries nothing, so the daemon idles out and its keychain locks as ever (§5.8, §5.9)
+	if running.Busy() || (&urDaemonNetwork{bridges: world.bridges}).carriesOverBridge() {
+		t.Error("a bridge nobody asked for keeps the daemon busy")
 	}
 	if held := world.heldBridges(); len(held) != 1 || held[refused.NetworkId()] != nil {
 		t.Errorf("the daemon holds %d bridges, the refused network's among them: %t", len(held), held[refused.NetworkId()] != nil)
@@ -775,7 +786,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	service := &urDesktopTls{
 		running: running, follower: running.ConfigFollower(), stateDirectory: t.TempDir(), network: &urDaemonNetwork{},
 	}
-	if _, err := service.clientNames(world.ctx); err != nil {
+	if _, err := urTlsClientNames(world.ctx, running.ConfigFollower()); err != nil {
 		t.Fatalf("client names from the verified config head: %v", err)
 	}
 	var publish *sidecar.DaemonMethod
@@ -791,7 +802,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	if _, err := publish.Handler(world.ctx, call); !errors.Is(err, sidecar.ErrTlsComponentAbsent) {
 		t.Fatalf("publish before TLS installation: %v", err)
 	}
-	remove, err := service.install(world.ctx, sidecar.NewNoopLogger())
+	remove, err := service.install(world.ctx, running.ConfigFollower(), sidecar.NewNoopLogger())
 	if err != nil {
 		t.Fatal(err)
 	}

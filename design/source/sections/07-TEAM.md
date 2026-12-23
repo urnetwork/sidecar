@@ -66,6 +66,8 @@ allowlist  a strict_exp bearer reaches only:
                answers only the client of the sidecar scim_signer names (7.6; owner decision 321)
              POST /sidecar/cloud-invite requires 7.8's additional checks and a fresh ClientKey DPoP proof.
                It cannot mint a tagged or pre-approved key or grant admission (QD-2030).
+             GET /hello, as every caller does: it reads no credential, and connect's client strategy asks it
+               with the token of the request it goes beside
            every other route answers 403 "A sidecar token cannot call this route." (403, so the sdk does not
            sign out): no payment, purchase, redemption, rename, account, stats, provider or extender route;
            TestSidecarTokenRoutes runs §22.7's S1-S10 and an approval cancel with the allowlist on, so a
@@ -168,16 +170,18 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             sidecar_id || identity key's hash || member_id), over the joining device's request; a join that is
             ephemeral or read_only is refused; the admitting device sets SIDECAR_CAPABILITY_INVITED on the
             admission only after this MAC verifies (7.9's record bytes; §8.5)
-  redact    redaction treats the whole string as an auth key's bundle (7.8)
+  redact    redaction treats the whole string as an auth key's bundle (7.8): the redactor and the scrub have a rule for
+            it, always applied, and ur's own log and errors cover it
   issue     an Owner's or Admin's approval-capable device makes the fragment for the bearer api answered, and keeps
             the join secret and the invite's role under member-invite/<invite_id> in its keychain until it admits a
-            device by the invite, or 30 days past the invite's end; no other device can make the link. ur admin
+            device by the invite, or 30 days past the invite's end; no other device can make the link, and it makes each once. ur admin
             members invite prints it once, made by the computer's own daemon, and an app's Team screen gets it from
             its core or its daemon. Where that device makes none, the invite stands at api and its bearer is given
             alone, which joins in an app, and ur says why
   accept    ur login --invite, or ur setup --invite, refuses a link with no fragment and opens the browser sign-in at
             <the authorization address>#invite=<bearer>: the bearer alone, after the #, so no request line, server
-            log or Referer holds it. The page offers it only beside ur-cli's own sign-in command and only after a
+            log or Referer holds it; a person who signs in there by a full-page redirect comes back to it, the tab
+            keeping it with the pending sign-in meanwhile. The page offers it only beside ur-cli's own sign-in command and only after a
             sign-in as fresh as that command needs, and on the person's yes posts it to
             /network/member-invite-accept with the person's own sign-in, never an admin token, takes it out of the
             address, and switches to the Team for this one consent; the browser stays signed in where it was. A no
@@ -185,15 +189,21 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             after which the person signs the device in with ur login, from the Team, and an admin lets it in
   join      the daemon takes its anchor from the fragment (5.6), so another genesis is refused, and posts the
             invite's id and the join MAC beside its first binding (5.15). A sign-in that is no Team member's, a
-            device already enrolled, an ephemeral one and any credential but an auth key are refused
+            device already enrolled, an ephemeral one, an ephemeral key's client and any credential but an auth key
+            are refused. api takes a join only from a lasting, untagged client of the member who accepted that invite,
+            or showed it last, so one person's invite, and the role it names, joins no other's device
   admit     api names the device to the Team's Owners and Admins (5.15). Only the inviting device holds the join
             secret, so it alone verifies the MAC and asks its person, with the new device's safety number, whatever
             self_admit says; the approval signs a MemberAdmit for a member the log does not hold, then the
-            SidecarAdmit with SIDECAR_CAPABILITY_INVITED, and erases the join secret. A MAC that does not verify
-            asks nobody. The MemberAdmit carries billing_admin, auditor or member as invited, and member for an
-            AdminSet role, which the Owners sign apart (7.9)
-  again     an accepted invite is spent at api: a person whose sign-in broke off after it asks for another, and its
-            page goes on for one who is a member already
+            SidecarAdmit with SIDECAR_CAPABILITY_INVITED, and erases the join secret. The item names the role the
+            approval signs. The device and its member are read from api again before anything is signed, so a person
+            removed since is not admitted; the invite is kept as that one device's before the signature, so after a
+            lost answer or a crash no other device joins by it, and the secret goes once the log shows the device. A
+            MAC that does not verify asks nobody. The MemberAdmit carries billing_admin, auditor or member as
+            invited, and member for an AdminSet role, which the Owners sign apart (7.9)
+  again     an accepted invite is spent at api, which keeps its id with the membership (api-3) and gives the person who
+            accepted it the same answer again while they are a member, changing nothing: a sign-in that broke off after
+            it is run again with the same link. A new invite's page goes on for one who is a member already
 ```
 
 ### 7.6 SSO, domains, JIT, SCIM
@@ -212,7 +222,7 @@ A top-level no-egress mint requires `strict_exp`. The lifetime declaration affec
 **Inventory tags (QD-1754).** §8.8’s direct-admission set applies only to direct `SidecarAdmit` without a policy document. It creates no tag owner.
 
 - **Owner.** `network_client_owner`, set at mint: `owner_user_id`, `member_id`, `sponsor_user_id`, `auth_key_id`, `tagged`, `ephemeral`, `admin_refused`, `strict_exp`, `acl_enforcing` (Q-ACL-5), `declares_no_egress` (§20.8), and `client_public_key` (nullable bytea, 32 B; MG1), which `POST /network/enroll` writes once and which is 7.4's proof key until the client binds, deleted with its client; `model.SetClientPublicKey` stays out of this. The ACL subject is no column of this row: it is the nullable `network_client.acl_subject_client_id`, added in MG2 (§19.7), never in MG0; M1's enrollment writes none, NULL reading as the client itself for a top-level client and else as its source client's subject (D-ACL-3), and from MG2 the mint writes it once at creation (7.8's Enrollment bullet). A tagged client's sponsor is its admitting member until an admin's `SponsorSet` (7.9, owner decision 83), which `sponsor_user_id` mirrors, but readers refuse a `SponsorSet` naming an enclave incarnation that carries bit 3, whose sponsor never moves (owner decision 775); in a team its credential names the network's owner of record with no `member_id`, never its sponsor's membership, which a removal deletes (7.5; owner decision 700).
-- **Names** are DNS labels keyed on the `sidecar_id`, duplicates taking `-2`, `-3` in admission order (RA:948-971); private names derive from them (owner decision 85, §12.9). Signers and verifiers refuse reserved names and owners (§12.5, §12.7), word-number labels (§15.9) and scope labels (§13.8) as client names, and client names as publishes or scope labels.
+- **Names** are DNS labels keyed on the `sidecar_id`, duplicates taking `-2`, `-3` in admission order (RA:948-971); private names derive from them (owner decision 85, §12.9). Signers and verifiers refuse reserved names and owners (§12.5, §12.7), word-number labels (§15.9) and scope labels (§13.8) as client names, and client names as publishes or scope labels. An Owner's or Admin's device names any device the network holds, or takes its name back, once the person confirms (`ur devices name`, the sdk's `NameDevice`; never MCP); a device takes no name at admission.
 - **Tags** (`tag:[a-z0-9-]{1,50}`), set at admission within §8's `tagOwners` so a change re-admits, and `tag:enclave-<id>`, `<id>` an enclave's id, claimed by the first admission under it, for its admitting member, the enclave's sponsor, or for the network's indexer enclave its Owners and Admins, as a `tagOwners` row naming them would, readers refusing an admission under a claimed tag by anyone else, so a grant to it reaches only incarnations its owner admitted (owner decision 775; DESIGN-COMPUTE.md §11.4), and **groups** of members (`group:<name>`, or SCIM's `group:<name>@<domain>`) live in the config repo (owner decision 46). **Approval** is admission: an unadmitted client holds no grants (§8).
 - **Ephemeral** clients: at the mint api inserts `network_client_lease{client_id, seen_time = now, close_sha256}` and returns the close capability once (7.8); one with no open connection is reaped once its newest disconnect and its lease's `seen_time` are both over 35 min old, so 30-36 min after its last poll and 35-36 min after its last disconnect, or at once on `POST /sidecar/close` with that capability (§18.8; Tailscale: 30-60 min, https://tailscale.com/kb/1111/ephemeral-nodes); their evs access is §8.6's ceiling, which keeps every sidecar's config read (owner decision 6).
 
@@ -1996,7 +2006,7 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
 
 **D-TEAM-37 (proposed; its discovery by the sockets service's list decided by owner decision 816, answer 23).** A device that its network's current store does not admit (an island's device once a network store exists, a new device, a recovering one) learns of that store from §9.6's listeners list, whose `evs/store` entry marked `network` names its holder and its Genesis's SHA-256, live and to the network's own clients alone, routing metadata and never policy, api keeping no row of it, and joins that store only by an ordinary admission there, before anything of its own moves: it dials the holder's plain `evs/store` (§9.4) for the pre-admission routes, holds the store's Signed Genesis to the entry's hash, and the migration wizard's first step has the person compare §5.6's safety number over that Genesis on it and on a device of the store, which then signs the admission and delivers its first config key, a device paired with the designating device joining with no second comparison, its pairing having verified its identity key, its full admission replacing its bit-5 one (D-TEAM-42); an agent's auth key bundle names its store's holder; a code-only recovering device takes the offer from any device of the store and admits itself by its recovery key; before admission a holder answers a client holding the store's anchor only the log's routes and its own member's recovery wraps, as api and gkm answer an unadmitted client; an island's holder serves its own device and the tagged and ephemeral sidecars its config admits, giving another member device only the pairing route and a paired one only that route's paired forms and a receiver's remote mail (7.9's Local stores; §6.4). *Why:* owner decision 816's "each device sees its own storage" until an indexer exists, and its answer 23, "Sockets lists listeners (Recommended)": "Devices find the store's holder by listing `evs/store` (marked `network`) and the receiver by listing `smtp/25/mx`. api keeps no store row and no receiver row; admission still compares safety numbers."; a store's existence learned from anything unsigned must not move a device's content or keys, and a safety number is the design's one check for a device's first sight of a genesis (EX5).
 
-**D-TEAM-38 (proposed).** On Community api reads no log, and Community's rules, the exchange's, the gates' and enrollment's below, apply as well to an upgraded network while api holds no entry 0 and the network has Community-enrolled sidecars (`model.NetworkLogLocal`; QD-1578): its exchange checks no admission, issues sockets, dns, certs and mail tokens to any active sidecar client of the network with `proj_v` 0 and no evs or gkm audience outside a downgrade's grace (7.8); enrollment answers no `no_genesis`; edge login checks only that the host is one of the network's names; it owes no notice for a statement; and the revoking device of a signed revocation, but an unpairing's (`unpaired`, which leaves its device a client of the network, api refusing it here), also removes the revoked client at api, by `POST /network/remove-client {signed}` carrying the Signed `SidecarRevoke`, a `MemberRevoke`, or a `SidecarRevoke` inside an `AuthorityProposal`, which api takes from an untagged, non-ephemeral sidecar client of the network when the statement verifies under the caller's binding key, its identity key, and names one of the network's sidecars of the caller's member, or any where the caller's member holds Owner, Admin or IT admin in api's member rows, applying it as a sidecar-kind removal, so the identity turns revoked (QD-1568), and keeping nothing but the admin event; until it lands, gates pass the revoked client and devices refuse it (7.10). *Why:* owner decision 816's "URnetwork holds none of a Community network's policy or membership graph"; api's own rows, clients, keys and sign-ins, stay its to act on, and a signed statement checked against api's own identity rows lets the revoking device end a removed client's server-side reach at once with no log at api.
+**D-TEAM-38 (proposed).** On Community api reads no log, and Community's rules, the exchange's, the gates' and enrollment's below, apply as well, while api holds no entry 0, to a Pro network whose store is its own devices', having neither a compute plan nor a Team, its first device enrolled on Pro included (the owner, 2026-12-22: "Same rules as Community"), and to an upgraded network with sidecars enrolled while its store was its own devices' (`model.NetworkLogLocal`; QD-1578); api decides both from its own rows of the plan, the renewals and the enrollments, never from a device's word, and a compute plan's or a Team's network enrolled there keeps every check: its exchange checks no admission, issues sockets, dns, certs and mail tokens to any active sidecar client of the network with `proj_v` 0 and no evs or gkm audience outside a downgrade's grace (7.8); enrollment answers no `no_genesis`; edge login checks only that the host is one of the network's names; it owes no notice for a statement; and the revoking device of a signed revocation, but an unpairing's (`unpaired`, which leaves its device a client of the network, api refusing it here), also removes the revoked client at api, by `POST /network/remove-client {signed}` carrying the Signed `SidecarRevoke`, a `MemberRevoke`, or a `SidecarRevoke` inside an `AuthorityProposal`, which api takes from an untagged, non-ephemeral sidecar client of the network when the statement verifies under the caller's binding key, its identity key, and names one of the network's sidecars of the caller's member, or any where the caller's member holds Owner, Admin or IT admin in api's member rows, applying it as a sidecar-kind removal, so the identity turns revoked (QD-1568), and keeping nothing but the admin event; until it lands, gates pass the revoked client and devices refuse it (7.10). *Why:* owner decision 816's "URnetwork holds none of a Community network's policy or membership graph"; api's own rows, clients, keys and sign-ins, stay its to act on, and a signed statement checked against api's own identity rows lets the revoking device end a removed client's server-side reach at once with no log at api.
 
 **D-TEAM-39 (proposed).** A Community store restored from an export, and a holder whose tip lies below a device's pin, as after a host rolled an indexer enclave's disk back, append nothing until they have adopted the entries devices retained past their tip by 7.9's site-loss upload and adopt rows, the holder playing api, one member's devices sufficing in a personal network, and needing no `reseed` switch; devices refuse the lower head meanwhile and re-deliver their write queues (7.9's site loss and Local stores). *Why:* an export, or a rolled-back disk, is older than the devices' pins, so a holder appending at its tip would fork every newer device, which site loss's adoption already prevents (owner decision 816's answer 12: pins catch a rollback).
 
@@ -2068,11 +2078,12 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
   Client               GET /network/config/projection?after= (genesis beside the entries at after=0); POST
                        /network/config/projection (with config_pushes and, at version 1, genesis)|delta;
                        POST /network/config/reseed (member devices but read_only ones, reseed only; 7.9);
-                       POST /network/config/adopt (a Pro or Team network with no entry 0 at api, an upgrade's
-                       first migration, or a renewal's entries past api's tip; 7.9's Local stores; owner
-                       decision 816); on Community api answers the log's POSTs 409 local_store and keeps no
-                       route or row of its stores, each local store's holder answering the log's routes on
-                       its evs/store socket with these bodies, and an island's holder POST
+                       POST /network/config/adopt (a Team's or a compute plan's network with no entry 0 at api, an
+                       upgrade's first migration, or a renewal's entries past api's tip; 7.9's Local stores;
+                       owner decision 816); on Community and local-store Pro api answers the log's POSTs 409
+                       local_store and keeps no route or row of its stores, each local store's holder
+                       answering the log's routes on its evs/store socket with these bodies, and an island's
+                       holder POST
                        /evs/v1/store/pair to another member device while its pairing is open (7.9's Local
                        stores; owner decision 816's answers 19 and 23);
                        POST /sidecar/cloud-invite (own membership, current binding and DPoP, 7.8);

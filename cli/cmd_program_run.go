@@ -12,7 +12,7 @@
 // person and the live management target independently. Local runs keep the same rule as other program acts. The program's own words
 // (its prompts, its agents' names) print sanitized, and --json prints terminal-safe JSON.
 // An installed template runs in the enclave its schedule names (§41.7), so its run is always confirmed there too,
-// whether or not --enclave names it.
+// whether or not --enclave names it. The template's id names its program where the person has one alone.
 
 package main
 
@@ -43,11 +43,11 @@ func init() {
 
 // ur program run: the person's act.
 func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	id, err := urProgramId(options)
+	network := urOptionString(options, "--network")
+	id, err := urProgramTemplateProgram(ctx, cli, options, network)
 	if err != nil {
 		return err
 	}
-	network := urOptionString(options, "--network")
 	var deadline time.Time
 	if value := urOptionString(options, "--deadline"); value != "" {
 		deadline, err = time.Parse(time.RFC3339, value)

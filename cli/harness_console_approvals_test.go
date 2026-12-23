@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -16,6 +17,7 @@ func TestUrHarnessConsoleApprovals(t *testing.T) {
 	approvalId := sidecar.NewId()
 	item := &urRequestItem{ApprovalId: &approvalId, Kind: "evs_write", Uses: 1, Channel: "presence",
 		Decisions: []string{sidecar.SidecarDecisionApprove, sidecar.SidecarDecisionDeny}, Elsewhere: []string{"sam-phone"}}
+	var refused error
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		fake.register(daemon)
 		for name, answer := range map[string]func() any{
@@ -26,6 +28,9 @@ func TestUrHarnessConsoleApprovals(t *testing.T) {
 		} {
 			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				fake.record(name, call)
+				if name == urMethodApprovalsRequests && refused != nil {
+					return nil, refused
+				}
 				return answer(), nil
 			}}); err != nil {
 				t.Fatal(err)
@@ -107,5 +112,20 @@ func TestUrHarnessConsoleApprovals(t *testing.T) {
 	press("\r")
 	if len(fake.callsOf(urMethodApprovalsRequest)) != 2 {
 		t.Fatal("this device answered an approval that isn't its to decide")
+	}
+	if screen.approvalWaits() {
+		t.Fatal("a request that was read is asked for again")
+	}
+	show(resolved)
+
+	// a daemon that can't read its requests says why, and the takeover asks it again
+	refused = errors.New("the vault is locked")
+	pending()
+	press(open)
+	if text := show(nil); !strings.Contains(text, "This device can't read the request now") || !strings.Contains(text, "the vault is locked") || !screen.approvalWaits() {
+		t.Fatalf("a request that can't be read shows\n%s", text)
+	}
+	if show(resolved); screen.approvalWaits() {
+		t.Fatal("a request that no longer waits is asked for again")
 	}
 }

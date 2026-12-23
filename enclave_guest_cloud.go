@@ -27,8 +27,9 @@
 // cloud-boot's reader (cli/cloud_boot_metadata.go) reads a cloud indexer's invite alone and lives in package main, so
 // this file reads the enclave's three names itself. The measured cloud command binds the serial console,
 // memory enrollment, follower and exact indexer disk (QD-2183 and QD-2184). On Google SEV-SNP the boot extends H
-// as PCR 15's final event before enrollment and answers the vTPM's quote of the boot chain beside the report, then and
-// for every later challenge (enclave_guest_vtpm.go). The image's measured registers per machine type come from the build
+// as PCR 15's final event before enrollment and writes the vTPM's quote of the boot chain beside the report to the console
+// alone (enclave_guest_vtpm.go): Google's certificate of the attestation key names the person's project and VM, which a
+// later EVIDENCE would show to every member. The image's measured registers per machine type come from the build
 // repository's boots of the release's image on Google Cloud (enc-m14-08), which no release carries yet.
 
 package sidecar
@@ -705,11 +706,6 @@ func (self *EnclaveGuestCloud) bindGcpSnp(nonce []byte, keys *protocol.EnclavePu
 	if _, err := extend.Execute(self.args.GcpVtpm); err != nil {
 		return nil, fmt.Errorf("extending the Google SEV-SNP binding PCR: %w", err)
 	}
-	return self.quoteGcpSnp(nonce, keys)
-}
-
-// The vTPM's quote over nonce on the registers as they stand: every challenge after the boot's, which extends nothing.
-func (self *EnclaveGuestCloud) quoteGcpSnp(nonce []byte, keys *protocol.EnclavePublicKeys) (*protocol.EnclaveVtpmQuote, error) {
 	return quoteEnclaveGceVtpm(self.args.GcpVtpm, nonce, self.cloudSettings, self.guest.settings.Formats)
 }
 
@@ -871,11 +867,8 @@ func (self *EnclaveGuestCloud) Boot(ctx context.Context) error {
 	return nil
 }
 
-// EVIDENCE after the join, as the broker guest answers it: each nonce once, on the keys and B the boot took, with the
-// vTPM's quote over the same nonce on Google SEV-SNP.
+// EVIDENCE after the join, as the broker guest answers it: each nonce once, on the keys and B the boot took. The vTPM's
+// quote is never in it (the file's header).
 func (self *EnclaveGuestCloud) Evidence(ctx context.Context, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
-	if self.guest.cloud() == EnclaveProviderGcp {
-		return self.guest.evidence(ctx, nonce, self.quoteGcpSnp)
-	}
 	return self.guest.Evidence(ctx, nonce)
 }

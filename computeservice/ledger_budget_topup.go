@@ -70,8 +70,7 @@ func computeBudgetTopupHandler(request *ComputeRequest) {
 		caller:    &model.ComputeBudgetCaller{SidecarId: ask.SidecarId, AgentId: &ask.AgentId, Tagged: caller.Tagged()},
 		memberId:  ask.MemberId,
 		policy:    computePolicyBudgets(caller, engine.clock.Now()),
-		counted:   budgets,
-	}).lines(env, ctx, ledger)
+	}).lines(ledger)
 	if err != nil {
 		request.Unavailable()
 		return

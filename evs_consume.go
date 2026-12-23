@@ -301,7 +301,8 @@ func (self *EvsRepo) standingDeposits(ctx context.Context, depositorId Id) ([]*e
 }
 
 // A deposit ref's standing deposits after afterVersion, oldest first, each opened and given to visit with its body.
-// A CONSUME with an unknown outcome goes again first. A failed open names the deposit in an EvsDepositOpenError.
+// A CONSUME with an unknown outcome goes again first. A failed open names the deposit in an EvsDepositOpenError, unless
+// another reader consumed it meanwhile: that one is read past.
 func (self *EvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVersion uint64, visit func(deposit *EvsDeposit, body io.Reader) error) error {
 	refId := EvsDepositRefId(self.repoId, depositorId)
 	deposits, err := self.standingDeposits(ctx, depositorId)
@@ -322,6 +323,9 @@ func (self *EvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVers
 			return visit(deposit, body)
 		})
 		if err != nil && !visited {
+			if self.depositConsumed(ctx, refId, standing, err) {
+				continue
+			}
 			// the deposit did not open: its ingester learns which, and reads on after it (EvsDepositOpenError)
 			return &EvsDepositOpenError{Deposit: deposit, Err: err}
 		}
@@ -330,6 +334,16 @@ func (self *EvsRepo) ReadDeposits(ctx context.Context, depositorId Id, afterVers
 		}
 	}
 	return nil
+}
+
+// Whether standing did not open with openErr because another reader consumed it since this one listed it: its slot and
+// its body go with the CONSUME, and evs then proves it absent at the ref's head. Anything it does not prove is false.
+func (self *EvsRepo) depositConsumed(ctx context.Context, refId Id, standing *evsDepositStanding, openErr error) bool {
+	if !errors.Is(openErr, ErrEvsSealInvalid) && !errors.Is(openErr, ErrEvsObjectMissing) && !errors.Is(openErr, ErrEvsEntryRefused) {
+		return false
+	}
+	present, err := self.stillStanding(ctx, refId, standing.Version, []*evsDepositStanding{standing})
+	return err == nil && len(present) == 0
 }
 
 // Sends again the CONSUME of refId this device journaled and saw no answer to: the same push id and bytes, which evs

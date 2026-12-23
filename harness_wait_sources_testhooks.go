@@ -21,7 +21,7 @@ import (
 //go:embed mail_block_client.go mail_block_secret.go mail_block_worker.go models_egress_dial.go oauth_client.go
 //go:embed oauth_egress.go oauth_flow.go oauth_service_call.go oauth_strict.go plan_google_run.go plan_limit.go
 //go:embed plan_signin_chatgpt.go plan_signin_grok.go program_import_keep.go program_import_runtime_approval.go
-//go:embed program_import_session.go program_import_setup.go program_schedule_pause.go program_scheduled_execution.go
+//go:embed program_import_rooms.go program_import_session.go program_import_setup.go program_schedule_pause.go program_scheduled_execution.go
 //go:embed program_scheduled_parks.go program_scheduled_run.go program_template_checks.go program_template_delivery.go
 //go:embed program_template_fuzz.go safety_auto_ok.go ssh_device_requested.go ssh_exec.go support_client.go
 //go:embed thread_drop.go thread_finish_carry.go websearch_client.go

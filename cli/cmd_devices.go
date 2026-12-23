@@ -1,6 +1,9 @@
 // ur devices and ur devices revoke (§5.6's revocation, D-CORE-20, D-CORE-13, CORE-M3-04; FS-98, FS-124's CLI cases):
 //
 //	ur devices                         this member's devices, this one first (5.4's Devices)
+//	ur devices name <name|sidecar_id> (<new_name>|--clear)
+//	                                   names one of the network's devices, or takes its name back, for everyone who reads
+//	                                   the network's config (§7.7); an Owner's or Admin's device alone
 //	ur devices revoke <name|sidecar_id> [--compromise [--since=<time|position>]] [--keep-key=<key_id>]...
 //	                                   revokes another of the member's devices as lost, or with --compromise as
 //	                                   compromise from the entry --since names: a log position, or an RFC 3339 loss
@@ -39,9 +42,10 @@ func init() {
 		name: "devices",
 		usage: strings.Join([]string{
 			"  ur devices [--network=<name>]",
+			"  ur devices name <device> (<new_name>|--clear) [--network=<name>]",
 			"  ur devices revoke <device> [--compromise] [--since=<since>] [--keep-key=<key_id>]... [--network=<name>]",
 		}, "\n"),
-		summary: "list this member's devices, or revoke another of them as lost or compromised, confirmed on the terminal",
+		summary: "list this member's devices, name one, or revoke another of them as lost or compromised, confirmed on the terminal",
 		run:     runUrDevices,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urDevicesMethods)
@@ -64,7 +68,8 @@ func urDevicesMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok || devices.devicesDaemon() == nil {
 		return nil
 	}
-	return append(sidecar.DaemonDevicesMethods(devices.devicesDaemon()), sidecar.DaemonApprovalsMethods(devices.devicesDaemon())...)
+	return slices.Concat(sidecar.DaemonDevicesMethods(devices.devicesDaemon()), sidecar.DaemonDeviceNameMethods(),
+		sidecar.DaemonApprovalsMethods(devices.devicesDaemon()))
 }
 
 // What §5.6's codes mean, for the line ur prints beside each.
@@ -93,8 +98,11 @@ func urDeviceRefusalError(refusal *sidecar.DaemonDeviceRefusal) error {
 
 // Runs the part of ur devices its first word names.
 func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	if urOptionBool(options, "revoke") {
+	switch {
+	case urOptionBool(options, "revoke"):
 		return runUrDevicesRevoke(ctx, cli, options)
+	case urOptionBool(options, "name"):
+		return runUrDevicesName(ctx, cli, options)
 	}
 	network, _ := options.String("--network")
 	reply := &sidecar.DaemonDevicesListReply{}
@@ -120,6 +128,38 @@ func runUrDevices(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		cli.printf("%s  %s  %s\n", device.SidecarId, urDeviceName(device.Name), strings.Join(notes, ", "))
 	}
+	return nil
+}
+
+// ur devices name: asks on the terminal, then has the daemon name the device in the network's encrypted config. What it
+// prints is the name the network shows, which has a suffix where a device admitted earlier has the same.
+func runUrDevicesName(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	params := &sidecar.DaemonDevicesNameParams{
+		Network: urOptionString(options, "--network"), Device: urOptionString(options, "<device>"), Name: urOptionString(options, "<new_name>"),
+	}
+	question := fmt.Sprintf("Name %s %q for everyone in the network?", params.Device, params.Name)
+	if urOptionBool(options, "--clear") {
+		question = fmt.Sprintf("Take back the name of %s?", params.Device)
+	} else if err := sidecar.ValidateConfigClientName(params.Name, nil); err != nil {
+		return err
+	}
+	confirmed, err := confirmOnTty(cli, question)
+	if err != nil {
+		return err
+	}
+	if !confirmed {
+		cli.printf("nothing changed\n")
+		return nil
+	}
+	reply := &sidecar.DaemonDevicesNameReply{}
+	if err := cli.callDaemon(ctx, sidecar.DaemonMethodDevicesName, params, true, reply); err != nil {
+		return err
+	}
+	if params.Name == "" {
+		cli.printf("%s has no name now\n", reply.SidecarId)
+		return nil
+	}
+	cli.printf("%s is %s now\n", reply.SidecarId, urDeviceName(reply.Name))
 	return nil
 }
 

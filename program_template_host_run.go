@@ -9,6 +9,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"time"
 )
 
 // Private scheduler data. An agent or RPC cannot populate this key.
@@ -109,7 +110,7 @@ func (self *programTemplateOffer) openRun(ctx context.Context, scope ProgramTemp
 		}
 		return nil, templateRefused(err)
 	}
-	work := &programTemplateRun{private: guest, files: maps.Clone(v.Files), limit: start.Approval.RunBudget.Amount,
+	work := &programTemplateRun{private: guest, files: maps.Clone(v.Files), limit: start.Approval.RunBudget.Amount, clock: scheduler.Clock,
 		programTemplateGuest: programTemplateGuest{target: target, guest: guest, settings: &s.host.standing.program,
 			checks: access.preview.Checks, pins: maps.Clone(access.preview.ToolPins), recheck: recheck}}
 	if err := work.current(ctx, Id{}); err != nil {
@@ -158,11 +159,14 @@ type programTemplateRun struct {
 	guard     *templateGuard
 	candidate map[string]string
 	// What the guest returned and the person's answers put on it, nil and none where candidate is the guest's own.
-	source    map[string]string
-	grants    []templateSuppression
-	limit     uint64
-	turns     int
-	attempts  int
+	source   map[string]string
+	grants   []templateSuppression
+	limit    uint64
+	turns    int
+	attempts int
+	// When an evaluation's authority was last proved, on the scheduler's clock (program_template_eval_host.go).
+	clock     Clock
+	proved    time.Time
 	witnessed bool
 	finished  bool
 	retained  bool

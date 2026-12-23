@@ -281,6 +281,8 @@ type ProgramStanding struct {
 	authorize        func(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	models           ProgramStandingModels
 	templateReviewer func(context.Context, string) (*HarnessReviewerPreview, error)
+	// Makes the person's agents repo where there is none, nil off a Sidecar. See openAgentsRepo.
+	agentsRepo func(ctx context.Context) error
 	// SupportLogOrNone's, never nil
 	supportLog SupportLogWriter
 	settings   ProgramStandingSettings
@@ -376,6 +378,13 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 			return sidecar.programReviewersAt(ctx, program, entryId, store)
 		}
 		return sidecar.ProgramReviewers(ctx, program, entryId)
+	}
+	standing.agentsRepo = func(ctx context.Context) error {
+		agents, err := sidecar.AgentsClient()
+		if err != nil {
+			return err
+		}
+		return agents.OpenRepo(ctx)
 	}
 	standing.schedules.app = sidecar
 	standing.filings = newProgramTemplateFilings(sidecar, standing)
@@ -878,6 +887,22 @@ func (self *programStandingEffect) Run(ctx context.Context, effectKey []byte) ([
 	return self.standing.writeSchedule(ctx, spend.ApprovalId, spend.Action, effectKey, self.selection, self.timing)
 }
 
+// Makes the person's agents repo before an agents' enclave of theirs is given a schedule. Each run registers its agents
+// there, and only a device of theirs makes it (§20.4), so the program of a person who never had an agent would stop at
+// its first one. A network without agent repos goes on as before.
+func (self *ProgramStanding) openAgentsRepo(ctx context.Context, record *SidecarRecord, runner Id) error {
+	if self.agentsRepo == nil {
+		return nil
+	}
+	if _, _, enclave := recordProgramRunnerVault(record.writer.auth(), runner); !enclave {
+		return nil
+	}
+	if err := self.agentsRepo(ctx); err != nil && !errors.Is(err, ErrAgentReposOff) {
+		return err
+	}
+	return nil
+}
+
 // Writes the schedule's kind-59 version for the approval approvalId names, once per effect key: the version already
 // written where its header's action_id is the use's, else, where the history still lets the approval stand, a new one.
 func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, canonical []byte, effectKey []byte, selection *programScheduleSelection, timing programTimingProof) ([]byte, error) {
@@ -893,7 +918,10 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 	if err != nil {
 		return nil, self.logReadFailure(approvalId, err)
 	}
-	refs, err := func() ([]*RecordEntryRef, error) {
+	if err := self.openAgentsRepo(ctx, record, approval.Schedule.RunnerSidecarId); err != nil {
+		return nil, errors.Join(ErrSidecarEffectNotDone, err)
+	}
+	write := func() ([]*RecordEntryRef, error) {
 		record.programWriteLock.Lock()
 		defer record.programWriteLock.Unlock()
 		vaultId, ok := recordProgramVault(record.writer.auth(), record.writer.sidecarId)
@@ -964,6 +992,9 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			Kind: RecordKindProgramSchedule, Source: RecordSourceApprover, NoSession: true, Body: body, LogId: &vaultId,
 			ActionId: bytes.Clone(actionId[:]),
 		}, &catalog.head, &vaultId)
+		if errors.Is(err, errRecordHeadChanged) {
+			return nil, errors.Join(errProgramScheduleMoved, err)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -973,7 +1004,13 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 		self.supportLog.Event(SupportLogCodeProgramsStandingScheduleWritten, SupportLogFieldRequest(approvalId.Bytes()),
 			SupportLogFieldEntry(refs[0].EntryId.Bytes()))
 		return refs, nil
-	}()
+	}
+	// another entry, such as the enclave's own for a first run that just ended, may come between the read and the write
+	var refs []*RecordEntryRef
+	err = programScheduleSettle(ctx, func() (err error) {
+		refs, err = write()
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

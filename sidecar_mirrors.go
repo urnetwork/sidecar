@@ -142,7 +142,8 @@ func (self *sidecarMirrors) bindRecord() {
 }
 
 // The newest statement or witness of sidecarId this device holds: itself now, another by its last HeadCheck exchange
-// with this device or the last change this device read that it signed, since this process started.
+// with this device or the last change it signed among those this device read, since this process started, at the times
+// of the exchange and of the signature.
 func (self *sidecarMirrors) newestSign(selfId Id, sidecarId Id) (time.Time, bool) {
 	if sidecarId == selfId {
 		return self.running.clock.Now(), true

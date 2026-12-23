@@ -5,8 +5,11 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -55,6 +58,32 @@ func TestHumanEnclaveDefault(t *testing.T) {
 	check("one", "studio", nil)
 	directory.saveAt(t, world.phone, "second", EnclaveStepRunning)
 	check("two", "", errHumanEnclaveSeveral)
+}
+
+// Only a person whose own settings hold the enclave is told to try again. Any other name reads as no enclave at all, so
+// the answer tells nobody of another member's.
+func TestHumanEnclaveUnresolved(t *testing.T) {
+	world := newTestEnclaveStoreWorld()
+	store, directory := testEnclaveDirectoryStore(t, world, world.phone)
+	directory.saveAt(t, world.laptop, "studio", EnclaveStepRunning)
+	directory.saveAt(t, world.other, "stranger", EnclaveStepRunning)
+	for _, test := range []struct {
+		store *EnclaveSettingsStore
+		name  string
+		want  error
+	}{
+		{store: store, name: "studio", want: errHumanEnclaveUnknown},
+		{store: store, name: "stranger", want: ErrHumanInputEnclave},
+		{store: store, name: "nowhere", want: ErrHumanInputEnclave},
+		{store: nil, name: "studio", want: ErrHumanInputEnclave},
+	} {
+		if err := humanEnclaveUnresolved(t.Context(), test.store, test.name); err != test.want {
+			t.Errorf("%q: %v", test.name, err)
+		}
+	}
+	if !errors.Is(errHumanEnclaveUnknown, ErrHumanInputEnclave) || !errors.Is(errHumanEnclaveMoved, ErrHumanInputEnclave) {
+		t.Error("a reason to try again is no refusal")
+	}
 }
 
 // The key the values are sealed to is the incarnation's own: signed by the identity key its evidence names, and still
@@ -114,5 +143,62 @@ func TestHumanEnclaveNone(t *testing.T) {
 	}
 	if _, err := humanEnclaveDeviceHost(nil, true).Begin(t.Context(), HumanInputRequest{Call: "echo"}, ""); !errors.Is(err, ErrHumanInputEnclave) {
 		t.Fatal(err)
+	}
+}
+
+// Once the enclave confirmed the start, whatever ended the command reads as one that may have run. Before that, the
+// reason stands.
+func TestHumanEnclaveFailure(t *testing.T) {
+	remote := fmt.Errorf("%w: remote text", ErrSshCommandRefused)
+	for _, test := range []struct {
+		err   error
+		begun bool
+		want  error
+	}{
+		{err: errSshCommandUnconfirmed, want: errHumanEnclaveAway},
+		{err: errHumanEnclaveApproval, want: errHumanEnclaveApproval},
+		{err: remote, want: ErrHumanInputEnclave},
+		{err: remote, begun: true, want: ErrHumanBashLost},
+		{err: errHumanEnclaveApproval, begun: true, want: ErrHumanBashLost},
+	} {
+		if err := humanEnclaveReason(humanEnclaveFailure(test.err, test.begun)); err.Error() != test.want.Error() {
+			t.Errorf("%v, begun %t: %v", test.err, test.begun, err)
+		}
+	}
+}
+
+// A reader that keeps every buffer it filled.
+type testHumanBuffers struct {
+	io.Reader
+	filled [][]byte
+}
+
+func (self *testHumanBuffers) Read(data []byte) (int, error) {
+	count, err := self.Reader.Read(data)
+	self.filled = append(self.filled, data[:count])
+	return count, err
+}
+
+// A value is read whole at any size the settings take, one byte more is read so that it is refused later, and once the
+// command ends no buffer holds a part of it.
+func TestHumanEnclaveValues(t *testing.T) {
+	settings := DefaultSidecarSettings()
+	command := &humanEnclaveCommand{core: &Sidecar{settings: settings}}
+	for _, byteCount := range []int{1, 4000, settings.Ssh.ExecPrivateMaxByteCount, settings.Ssh.ExecPrivateMaxByteCount + 9} {
+		value := bytes.Repeat([]byte("p"), byteCount)
+		reader := &testHumanBuffers{Reader: iotest.HalfReader(bytes.NewReader(value))}
+		values, err := command.values([]io.Reader{reader})
+		if err != nil || len(values) != 1 || !bytes.Equal(values[0], value[:min(byteCount, settings.Ssh.ExecPrivateMaxByteCount+1)]) {
+			t.Fatalf("%d bytes: %d values, %v", byteCount, len(values), err)
+		}
+		clearHumanPrivate(values)
+		for _, filled := range reader.filled {
+			if bytes.Contains(filled, []byte("p")) {
+				t.Fatalf("%d bytes: a part of the value was left behind", byteCount)
+			}
+		}
+	}
+	if values, err := command.values([]io.Reader{strings.NewReader("")}); err == nil || values != nil {
+		t.Errorf("an empty value: %v", err)
 	}
 }

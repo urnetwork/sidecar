@@ -154,6 +154,32 @@ func (self *ConfigSequencer) requireRestore(ctx context.Context, network *config
 	return self.checkpointWrite(ctx, network, checkpoint)
 }
 
+// Ends the restore that waits at copy, the tip of the export this store was restored from, by the store's own log,
+// which the export brought whole. A floor a device raised past the copy, a run half written and a log that does not
+// hold the copy all keep waiting.
+func (self *ConfigSequencer) restoreFromCopy(ctx context.Context, id Id, copy *bridge.AuthPin) error {
+	network, err := self.acquire(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer self.release(network, true)
+	if err := self.checkpointRead(ctx, network); err != nil {
+		return err
+	}
+	checkpoint := network.checkpoint
+	if checkpoint.Writing != nil || !equalConfigAdoptionPin(checkpoint.Floor, copy) {
+		return nil
+	}
+	if err := self.catchUp(ctx, network); err != nil {
+		return err
+	}
+	if network.log == nil || !network.log.State().OnChain(copy) {
+		return nil
+	}
+	checkpoint.Floor = nil
+	return self.checkpointWrite(ctx, network, checkpoint)
+}
+
 // Handles a statement the verifier refused as a replay or for its signer
 // while its header pins a position past the cached tip. Where the store holds
 // the next entry, that entry is applied and the append judges again (true).
@@ -997,7 +1023,13 @@ func (self *ConfigSequencer) writeRun(ctx context.Context, id Id, run *ConfigAdo
 			return err
 		}
 	}
-	return self.checkpointWrite(ctx, network, ConfigSequencerCheckpoint{Committed: tip})
+	if err := self.checkpointWrite(ctx, network, ConfigSequencerCheckpoint{Committed: tip}); err != nil {
+		return err
+	}
+	if self.hooks.Took != nil {
+		self.hooks.Took(ctx, id, tip, network.log.State(), run.entries[len(run.entries)-1].bytes)
+	}
+	return nil
 }
 
 // Creates the run's objects past what the store holds: each base's rows

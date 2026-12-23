@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -130,6 +131,18 @@ func (self *testEnclaveLifecycleStore) Read(ctx context.Context, ref EnclaveInca
 	}
 	copy := *record
 	return &copy, nil
+}
+
+func (self *testEnclaveLifecycleStore) seen(ctx context.Context, ref EnclaveIncarnation, at time.Time) error {
+	if record := self.records[ref]; record != nil && record.State == enclaveRunning && record.LastSeenTime.Before(at) {
+		next := *record
+		next.LastSeenTime = at
+		self.records[ref] = &next
+		if self.record != nil && self.record.Ref == ref {
+			self.record = &next
+		}
+	}
+	return nil
 }
 
 // The rooms of one page, as the store's query selects them.

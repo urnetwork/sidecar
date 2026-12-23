@@ -119,7 +119,7 @@ func (self *programTemplateTools) keep(ctx context.Context, store SidecarStore, 
 // The refusal of an artifact whose bytes are not the release's, which no other try can change.
 func (self *programTemplateTools) mismatch(tool *ProgramTemplateTool) error {
 	err := templateToolMismatch(ProgramTemplateCheck{Tool: tool.Tool, Version: tool.Version})
-	return templateRefusal(err, "%s %s: checksum doesn't match the release", tool.Tool, tool.Version)
+	return templateRefusal(err, "%s %s: checksum doesn't match the lockfile", tool.Tool, tool.Version)
 }
 
 // Drops artifacts past the settings' bound, those this release no longer pins first and never the one just kept.

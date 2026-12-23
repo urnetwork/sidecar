@@ -221,7 +221,7 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 // outward command behind the reads whose taint its gate checks.
 func (self *harnessAgent) commandKeys(ctx context.Context, tool HarnessTool, spec *HarnessToolSpec, args []byte) []HarnessToolKey {
 	if tool.Name() == harnessToolUr {
-		if command, err := self.urInvocation(ctx, spec, args); err == nil && command.tool.Name() != harnessToolUr {
+		if command, err := self.urInvocation(ctx, spec, args); err == nil && command.tool.Name() != harnessToolUr && !harnessToolTurnWide(command.tool) {
 			keys := harnessCallKeys(command.tool, command.args)
 			if !slices.ContainsFunc(keys, func(key HarnessToolKey) bool { return key.Writes && !key.ownCalls }) {
 				return keys

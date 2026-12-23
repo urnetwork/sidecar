@@ -109,21 +109,15 @@ func cloudEnclaveSettingsRole(kind string) string {
 	return "agents"
 }
 
-// Refuses, before anything is made or started again, an enclave on a Google Cloud SEV-SNP machine that the policy pins an
-// image for on a device with no release source. What the policy pins nothing for is NewBootstrap's and the evidence's to refuse.
-func (self *CloudEnclaveProvider) checkMachine(cloud string, machineType string) error {
-	if self.settings.Release != nil || cloud != EnclaveProviderGcp || CloudEnclaveMachine(cloud, machineType) != "sev-snp" {
-		return nil
+// The policy's word for the CPU type of an enclave's machine, empty for a machine type this build does not know.
+func cloudEnclaveCpu(record *CloudStackRecord) string {
+	switch CloudEnclaveMachine(record.Cloud, record.MachineType) {
+	case "sev-snp":
+		return ComputePolicyCpuSnp
+	case "tdx":
+		return ComputePolicyCpuTdx
 	}
-	policy, err := self.args.Policy()
-	if err != nil {
-		return nil
-	}
-	rules, err := NewEnclaveProviderRules(policy, cloud, self.clock.Now())
-	if err != nil || !slices.ContainsFunc(rules.Images, func(image *EnclaveImage) bool { return slices.Contains(image.Cpus, ComputePolicyCpuSnp) }) {
-		return nil
-	}
-	return cloudReleaseSourceRefusal()
+	return ""
 }
 
 // The invite step's enclave part: the enclave's id, B and nonce made into record, once.
@@ -131,12 +125,9 @@ func (self *cloudCreateRun) makeEnclaveBootstrap(record *CloudStackRecord) error
 	if !cloudEnclaveKind(record.Kind) || self.wizard.args.Enclaves == nil || record.EnclaveId != nil {
 		return nil
 	}
-	if err := self.wizard.args.Enclaves.checkMachine(record.Cloud, record.MachineType); err != nil {
-		return err
-	}
 	enclaveId := NewEnclaveId()
 	bootstrap, nonce, err := self.wizard.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
-		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: enclaveId,
+		Cloud: record.Cloud, Cpu: cloudEnclaveCpu(record), Role: cloudEnclaveRole(record.Kind), EnclaveId: enclaveId,
 	})
 	if err != nil {
 		return cloudBootstrapRefusal(err)
@@ -153,7 +144,7 @@ func cloudBootstrapRefusal(err error) error {
 	case errors.Is(err, ErrCloudEnclaveImage):
 		return cloudRefusal(CloudCodeEvidence, "the verified policy no longer pins the image on this enclave's VM, so it does not start again")
 	case errors.Is(err, ErrCloudEnclaveEvidence):
-		return cloudRefusal(CloudCodeEvidence, "the verified policy pins no enclave image for this cloud")
+		return cloudRefusal(CloudCodeEvidence, "the verified policy pins no enclave image for this cloud's machine")
 	case errors.Is(err, ErrCloudEnclaveInvalid):
 		return cloudRefusal(CloudCodeNotOffered, "no enclave is made on this cloud")
 	}
@@ -423,7 +414,8 @@ func (self *Sidecar) cloudEnclaveCall(verified *CloudEnclaveVerified) (CloudEncl
 }
 
 // The checks that refused a VM's evidence, as the person's refusal names them, each an identifier and never a value of
-// the evidence; empty where no check did, as for evidence that never came.
+// the evidence; empty where no check did, as for evidence that never came. A custodian in an excluded place is refused by a
+// rule, which follows the check.
 func cloudEvidenceChecks(err error) string {
 	checks := []string{}
 	for _, check := range AttestChecksOf(err) {
@@ -437,5 +429,9 @@ func cloudEvidenceChecks(err error) string {
 	if len(checks) == 0 {
 		return ""
 	}
-	return " by the check " + strings.Join(checks, ", ")
+	line := " by the check " + strings.Join(checks, ", ")
+	if rule := inferTeePlaceError(""); errors.As(err, &rule) {
+		line += ": " + rule.Error()
+	}
+	return line
 }

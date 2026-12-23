@@ -375,8 +375,7 @@ func (self *urStorageWizard) answerNext(ctx context.Context, migration *sidecar.
 		return self.ask(ctx, "Every clash is answered. Go on moving?", sidecar.DaemonMethodStorageMigrate, params)
 	}
 	if clash.Review {
-		// ST9's review has no daemon method yet: name it and stop, failing closed
-		return nil, fmt.Errorf("%s waits for a review of its settings by someone who may write them (ST9), which ur storage migrate cannot approve yet", urStorageClashName(clash))
+		return self.review(ctx, migration, clash)
 	}
 	for _, line := range urStorageClashLines(migration, clash) {
 		self.cli.printf("%s\n", line)
@@ -395,6 +394,66 @@ func (self *urStorageWizard) answerNext(ctx context.Context, migration *sidecar.
 	}
 	params.Clash, params.Choice = clash.Clash, clash.Choices[index]
 	return self.act(ctx, sidecar.DaemonMethodStorageMigrate, params)
+}
+
+// ST9: the settings the destination does not have, each listed, then which of them come over, signed into its settings
+// after the person's yes.
+func (self *urStorageWizard) review(ctx context.Context, migration *sidecar.DaemonStorageMigration, clash *sidecar.DaemonStorageMigrationClash) (*sidecar.DaemonStorageMigration, error) {
+	source, destination := urStorageStoreText(migration.Source), "the destination"
+	if migration.Destination != nil {
+		destination = urStorageStoreText(*migration.Destination)
+	}
+	self.cli.printf("Settings of %s that %s does not have:\n", source, destination)
+	for i, item := range clash.ReviewItems {
+		self.cli.printf("  %d) %s\n", i+1, item.Label)
+	}
+	line, err := readLineOnTty(self.cli, "Which come over? [all, none, their numbers, or Enter to stop] ")
+	if err != nil {
+		return nil, err
+	}
+	approved, answered, err := urStorageReviewAnswer(line, clash.ReviewItems)
+	if err != nil {
+		return nil, err
+	}
+	if !answered {
+		self.cli.printf("stopped; the settings wait for your review, and nothing of them moved\n")
+		return nil, nil
+	}
+	question := fmt.Sprintf("Sign %d of %d into the settings of %s?", len(approved), len(clash.ReviewItems), destination)
+	if len(approved) == 0 {
+		question = fmt.Sprintf("Bring none of them over? They stay with %s.", source)
+	}
+	return self.ask(ctx, question, sidecar.DaemonMethodStorageMigrate, &sidecar.DaemonStorageMigrateParams{
+		Network: self.network, Migration: migration.MigrationId.String(), Clash: clash.Clash, Approve: true, Approved: approved,
+	})
+}
+
+// The items a line answers a review with: all, none, or their numbers apart by spaces or commas. False for an empty
+// line, which answers nothing.
+func urStorageReviewAnswer(line string, items []*sidecar.StorageConfigReviewItem) ([]string, bool, error) {
+	approved := []string{}
+	fields := strings.FieldsFunc(line, func(char rune) bool { return char == ' ' || char == ',' || char == '\t' })
+	switch {
+	case len(fields) == 0:
+		return nil, false, nil
+	case len(fields) == 1 && strings.EqualFold(fields[0], "none"):
+		return approved, true, nil
+	case len(fields) == 1 && strings.EqualFold(fields[0], "all"):
+		for _, item := range items {
+			approved = append(approved, item.Id)
+		}
+		return approved, true, nil
+	}
+	for _, field := range fields {
+		number, err := strconv.Atoi(field)
+		if err != nil || number < 1 || len(items) < number {
+			return nil, false, fmt.Errorf("%q is no number of the list: nothing was signed", field)
+		}
+		if id := items[number-1].Id; !slices.Contains(approved, id) {
+			approved = append(approved, id)
+		}
+	}
+	return approved, true, nil
 }
 
 // A paused migration: the inventory's review approved (ST7's Continue), or the run resumed (ST10).
@@ -782,6 +841,9 @@ func urStorageChoiceText(migration *sidecar.DaemonStorageMigration, clash *sidec
 	}
 	switch choice {
 	case string(sidecar.SidecarMigrationKeepBoth):
+		if clash.KeepBothHeld {
+			return fmt.Sprintf("%s: %s's comes over as %q, and the one beside it becomes %q", choice, source, clash.Name, clash.KeepBothName)
+		}
 		return fmt.Sprintf("%s: %s's comes over beside %s's as %q", choice, source, destination, clash.KeepBothName)
 	case string(sidecar.SidecarMigrationMerge):
 		if words, ok := urStorageMergeWords[clash.Kind]; ok {

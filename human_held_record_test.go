@@ -1,9 +1,10 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
 package sidecar_test
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,7 +15,9 @@ import (
 )
 
 // What became of an attached harness's stand-in is one entry of its run in the member's vault, the daemon's own word on
-// it, and a command the person typed at their terminal, which is of no run, has none (DESIGN-COMPUTE 37.17).
+// it, whether or not its harness ever sent a hook that made the run a file. A command the person typed at their terminal
+// is of no run and has none (DESIGN-COMPUTE 37.17). Who follows the run's counts hears of the end once its entry is
+// written, so the coverage they write again comes after it (37.22).
 func TestHumanInputHeldCallIsOnRecord(t *testing.T) {
 	ctx := t.Context()
 	world := newTestRecordWorld(t)
@@ -36,42 +39,77 @@ func TestHumanInputHeldCallIsOnRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runId, agentId := sidecar.NewId(), sidecar.NewId()
-	if err := runs.Create(ctx, &sidecar.RunFile{RunId: runId, Harness: "claude-code"}); err != nil {
-		t.Fatal(err)
-	}
-	answered := &sidecar.HarnessHumanInput{State: sidecar.HarnessHumanInputAnswered, RunId: runId, ToolName: "enclave_exec",
-		Fields:  []*sidecar.HarnessHumanInputField{{Filled: sidecar.HarnessHumanFilledTyped}},
-		Tainted: true, MemberId: sidecar.NewId(), DeviceId: device.sidecarId, DeviceName: "dana-laptop", At: world.clock.Now().UTC()}
-	typedByHand := *answered
-	typedByHand.RunId = sidecar.NewId()
-	for _, input := range []*sidecar.HarnessHumanInput{&typedByHand, answered} {
-		if err := sidecar.RecordHeldHumanInputForTest(ctx, host, agentId, input); err != nil {
+	kept := func() []*testRecordStored {
+		t.Helper()
+		if err := record.Flush(ctx); err != nil {
 			t.Fatal(err)
 		}
+		kept := []*testRecordStored{}
+		for _, stored := range world.storedEntries(device.sidecarId) {
+			if sidecar.RecordKind(stored.header.GetKind()) == sidecar.RecordKindHookEvent {
+				kept = append(kept, stored)
+			}
+		}
+		return kept
 	}
-	if err := record.Flush(ctx); err != nil {
+	hooked, unhooked, memberId, agentId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	if err := runs.Create(ctx, &sidecar.RunFile{RunId: hooked, Harness: "claude-code"}); err != nil {
 		t.Fatal(err)
 	}
-	kept := []*testRecordStored{}
-	for _, stored := range world.storedEntries(device.sidecarId) {
-		if sidecar.RecordKind(stored.header.GetKind()) == sidecar.RecordKindHookEvent {
-			kept = append(kept, stored)
+	// each time the run's counts moved: how many of its stand-ins had ended, and how many entries stood by then
+	told := [][2]int{}
+	follow, end := host.WatchPrivateCounts(func(runIds []sidecar.Id) {
+		if !slices.Equal(runIds, []sidecar.Id{hooked}) {
+			t.Errorf("the counts of %v moved", runIds)
+			return
+		}
+		counts := host.RunPrivateCounts(hooked)
+		told = append(told, [2]int{int(counts.InputsAnswered + counts.InputsDeclined), len(kept())})
+	})
+	defer end()
+	follow()
+	for _, call := range []struct {
+		runId sidecar.Id
+		own   bool
+		text  string
+	}{{runId: hooked, text: "fictional value"}, {runId: hooked}, {runId: unhooked, text: "fictional value"}, {runId: sidecar.NewId(), own: true, text: "fictional value"}} {
+		if err := sidecar.HoldHumanInputForTest(ctx, host, memberId, call.runId, agentId, call.own, call.text); (err == nil) != (call.text != "") {
+			t.Fatalf("%+v ended %v", call, err)
 		}
 	}
-	if len(kept) != 1 {
-		t.Fatalf("%d entries for one run's stand-in and one command of the person's own", len(kept))
+	if want := [][2]int{{0, 0}, {1, 1}, {1, 1}, {2, 2}}; !slices.Equal(told, want) {
+		t.Fatalf("the counts moved at %v, want %v", told, want)
 	}
-	header, body, held := kept[0].header, &protocol.HookEventBody{}, &sidecar.HarnessHumanInput{}
-	if err := proto.Unmarshal(kept[0].body, body); err != nil {
-		t.Fatal(err)
+	if counts := host.RunPrivateCounts(hooked); counts.InputsAsked != 2 || counts.InputsAnswered != 1 || counts.InputsDeclined != 1 {
+		t.Fatalf("the run counts %+v", counts)
 	}
-	if err := json.Unmarshal(body.GetPayload(), held); err != nil {
-		t.Fatal(err)
+	wants := []struct {
+		runId  sidecar.Id
+		state  sidecar.HarnessHumanInputState
+		filled string
+		why    string
+	}{
+		{runId: hooked, state: sidecar.HarnessHumanInputAnswered, filled: sidecar.HarnessHumanFilledTyped},
+		{runId: hooked, state: sidecar.HarnessHumanInputDeclined, why: "ended"},
+		{runId: unhooked, state: sidecar.HarnessHumanInputAnswered, filled: sidecar.HarnessHumanFilledTyped},
 	}
-	if sidecar.Id(header.GetRunId()) != runId || sidecar.Id(header.GetAgentId()) != agentId || sidecar.RecordSource(header.GetSource()) != sidecar.RecordSourceObserved ||
-		body.GetEvent() != string(sidecar.HarnessEventHumanInput) || held.MemberId != answered.MemberId || held.DeviceId != answered.DeviceId ||
-		held.DeviceName != answered.DeviceName || !held.At.Equal(answered.At) || len(held.Fields) != 1 || held.Fields[0].Filled != sidecar.HarnessHumanFilledTyped {
-		t.Fatalf("the entry is %v with %s", header, body.GetPayload())
+	entries := kept()
+	if len(entries) != len(wants) {
+		t.Fatalf("%d entries for three stand-ins of two runs and one command of the person's own", len(entries))
+	}
+	for i, want := range wants {
+		header, body, held := entries[i].header, &protocol.HookEventBody{}, &sidecar.HarnessHumanInput{}
+		if err := proto.Unmarshal(entries[i].body, body); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(body.GetPayload(), held); err != nil {
+			t.Fatal(err)
+		}
+		if sidecar.Id(header.GetRunId()) != want.runId || sidecar.Id(header.GetAgentId()) != agentId ||
+			sidecar.RecordSource(header.GetSource()) != sidecar.RecordSourceObserved || body.GetEvent() != string(sidecar.HarnessEventHumanInput) ||
+			held.MemberId != memberId || held.DeviceId != device.sidecarId || held.DeviceName != "dana-laptop" || held.At.IsZero() ||
+			held.State != want.state || held.Why != want.why || len(held.Fields) != 1 || held.Fields[0].Filled != want.filled {
+			t.Fatalf("entry %d is %v with %s", i, header, body.GetPayload())
+		}
 	}
 }

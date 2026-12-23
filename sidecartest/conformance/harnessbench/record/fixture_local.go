@@ -122,19 +122,21 @@ func ReadLocalFixtureTasks(ctx context.Context, expected LocalFixtureLabels, tas
 
 // Requires a signed action for each result of a distinct original attempt on its authenticated parent path.
 func completeLocalToolEvidence(observation *Observation) bool {
-	if len(observation.ToolAttempts) != len(observation.ToolResults) || len(observation.ToolResults) != len(observation.ToolActions) {
-		return false
+	nodes := make(map[sidecar.Id]Node, len(observation.Nodes))
+	for _, node := range observation.Nodes {
+		nodes[node.NodeId] = node
 	}
 	attempts := make(map[string]ToolAttempt, len(observation.ToolAttempts))
 	for _, attempt := range observation.ToolAttempts {
-		if _, reused := attempts[attempt.ToolUseId]; reused {
+		// a read that ran before its response ended is the same call as the one its response then names beside it
+		if early, reused := attempts[attempt.ToolUseId]; reused && (!early.Early || attempt.Early || early.ToolName != attempt.ToolName ||
+			nodes[early.NodeId].ParentNodeId != nodes[attempt.NodeId].ParentNodeId) {
 			return false
 		}
 		attempts[attempt.ToolUseId] = attempt
 	}
-	nodes := make(map[sidecar.Id]Node, len(observation.Nodes))
-	for _, node := range observation.Nodes {
-		nodes[node.NodeId] = node
+	if len(attempts) != len(observation.ToolResults) || len(observation.ToolResults) != len(observation.ToolActions) {
+		return false
 	}
 	actionNodes := make(map[sidecar.Id]bool, len(observation.ToolActions))
 	for _, action := range observation.ToolActions {

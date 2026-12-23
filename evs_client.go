@@ -98,7 +98,10 @@ type EvsClientArgs struct {
 	Sign EvsSignFunction
 	// This sidecar's ids and current client now.
 	Identity func() *SidecarIdentity
-	Gkm      GkmClient
+	// Whether this device knows that it is out of the network (Sidecar.out): away from the store's holder it then neither
+	// shows what its cache and queue hold nor queues a change. Nil is never.
+	Out func() bool
+	Gkm GkmClient
 	// The evs component's sealed directory.
 	Store SidecarStore
 	// Nil: no state verifies, so every read refuses.
@@ -202,6 +205,9 @@ type EvsClient struct {
 	// The pushes past each ref's names partition that a find read, by evsRefKey (evs_index_names_since.go): a map of no
 	// type, since the extension's legs build no names.
 	namesSince sync.Map
+	// The names a find read last of each ref, by evsRefKey, within EvsSettings.NamesHeldCount (file_names_cache.go):
+	// of no type for the same reason. namesCacheLock serializes its writers.
+	namesHeld sync.Map
 
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache

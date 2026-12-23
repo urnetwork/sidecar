@@ -85,6 +85,9 @@ var (
 	ErrHarnessWaitInvalid = errors.New("the wait names no row of the waits register")
 	// The wait reached its deadline and had no default to run.
 	ErrHarnessWaitDeadline = errors.New("the wait reached its deadline")
+	// The run's own limit ended the wait before its deadline (§35.6). It is an ErrHarnessWaitDeadline too, but says
+	// nothing of what was waited on, which still had time to answer.
+	errHarnessWaitRunLimit = fmt.Errorf("%w: its run is at its limit", ErrHarnessWaitDeadline)
 )
 
 // One wait, as §34.5 has it.
@@ -110,10 +113,12 @@ type HarnessWait struct {
 	// When an external session has no local readiness channel, the
 	// next observation still belongs to this one wait and deadline.
 	sessionPoll *harnessSessionPoll
-	// Asked each time ready closes, on the waiting goroutine. The channel it
+	// Asked each time ready closes, before the wait begins too, on the waiting goroutine. The channel it
 	// answers goes on with this same wait, and nil ends it. A queue that
 	// wakes every waiter thus shows each of them one wait, not one per wake.
 	again func() <-chan struct{}
+	// Made by work that is itself waited for: that wait's time holds this one's, so the meter counts it there alone.
+	within bool
 	// Called once the wait stands, its start told and its deadline set: it starts
 	// the work the wait is for, so the start is never told after the end.
 	begin func()
@@ -149,6 +154,8 @@ type HarnessWaitRecord struct {
 	// At its end: how it ended and how long it took.
 	Ended      HarnessWaitEnd `json:"ended,omitempty"`
 	DurationMs int64          `json:"duration_ms"`
+	// See HarnessWait.
+	within bool
 }
 
 // A run's waits for its meter and card (§34.12): its time waiting so far by cause, closed waits only, and the waits
@@ -380,7 +387,18 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	}
 	select {
 	case <-ready:
-		return nil
+		// what it watches changed before it began, which ends it no more than a change during it does
+		var next <-chan struct{}
+		if checked.again != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			next = checked.again()
+		}
+		if next == nil {
+			return nil
+		}
+		ready = next
 	default:
 	}
 	if err := ctx.Err(); err != nil {
@@ -389,7 +407,7 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	started := self.clock.Now()
 	record := &HarnessWaitRecord{Phase: HarnessWaitPhaseStart, Row: checked.Row, Cause: checked.Cause, On: checked.On,
 		Holds: checked.Holds, Deadline: checked.Deadline, Default: checked.Default, RunId: checked.RunId,
-		CallId: checked.CallId, Started: started}
+		CallId: checked.CallId, Started: started, within: checked.within}
 	// Keep this exact entry through close, even if its agent is retired.
 	var activity *agentWorkActivity
 	// A run limit interrupts a session refresh or cache renewal. The
@@ -439,7 +457,12 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		}
 		select {
 		case <-ready:
-			if checked.again != nil && ctx.Err() == nil {
+			if checked.again != nil {
+				if ctx.Err() != nil {
+					// a change alone doesn't say that what it watches is over
+					ended, answer = HarnessWaitCanceled, ctx.Err()
+					break
+				}
 				if next := checked.again(); next != nil {
 					ready = next
 					stopRefresh()
@@ -451,14 +474,14 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		case <-deadline:
 			ended = HarnessWaitDeadline
 		case <-limit:
-			ended, answer = HarnessWaitDeadline, ErrHarnessWaitDeadline
+			ended, answer = HarnessWaitDeadline, errHarnessWaitRunLimit
 		case <-refresh:
 			if ctx.Err() != nil {
 				ended, answer = HarnessWaitCanceled, ctx.Err()
 				break
 			}
-			if context.Cause(observe) == ErrHarnessWaitDeadline {
-				ended, answer = HarnessWaitDeadline, ErrHarnessWaitDeadline
+			if context.Cause(observe) == errHarnessWaitRunLimit {
+				ended, answer = HarnessWaitDeadline, errHarnessWaitRunLimit
 				break
 			}
 			if observe.Err() != nil || !self.clock.Now().Before(checked.Deadline) {
@@ -470,8 +493,8 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 			switch {
 			case ctx.Err() != nil:
 				ended, answer = HarnessWaitCanceled, ctx.Err()
-			case context.Cause(observe) == ErrHarnessWaitDeadline:
-				ended, answer = HarnessWaitDeadline, ErrHarnessWaitDeadline
+			case context.Cause(observe) == errHarnessWaitRunLimit:
+				ended, answer = HarnessWaitDeadline, errHarnessWaitRunLimit
 			case !self.clock.Now().Before(checked.Deadline):
 				ended = HarnessWaitDeadline
 			case err != nil:
@@ -496,6 +519,9 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	end.Ended = ended
 	elapsed := max(self.clock.Now().Sub(started), 0)
 	end.DurationMs = elapsed.Milliseconds()
+	if end.within {
+		elapsed = 0
+	}
 	if self.waits != nil {
 		self.waits.close(&end, elapsed, self.settings.WaitRunCount)
 		if activity != nil {

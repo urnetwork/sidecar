@@ -105,6 +105,10 @@ type fs145Fault struct {
 	image bool
 	// the check the person's refusal names, empty where a caller asks for none
 	check string
+	// what the refusal says beside its check, empty where the check alone tells it apart
+	reason string
+	// the region she picks for the VM, empty for the plan's own
+	region string
 }
 
 // The chip whose VCEK key is public, which the policy revokes by its id.
@@ -357,6 +361,8 @@ type fs145World struct {
 	offer func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings)
 	// the shape each cloud's enclaves are planned at, where it is not the least
 	shapes map[string]string
+	// the region the daemon's next enclave is planned in, where it is not the plan's own
+	region string
 	// the app the person works in, whose creates and deletes the steps make; nil for the daemon's own calls
 	app Fs145App
 	// the Net the world runs on, from its setup
@@ -364,6 +370,8 @@ type fs145World struct {
 
 	stateLock sync.Mutex
 	refused   map[sidecar.Id]bool
+	// the stacks whose enclave the person stopped, and has not started again
+	stopped map[sidecar.Id]bool
 	// the VMs an image update ends, by name
 	given map[string]bool
 }
@@ -391,6 +399,23 @@ func (self *fs145World) refuse(stackId sidecar.Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.refused[stackId] = true
+}
+
+// Notes whether the person stopped stackId's enclave, or started it again.
+func (self *fs145World) setStopped(stackId sidecar.Id, stopped bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.stopped == nil {
+		self.stopped = map[sidecar.Id]bool{}
+	}
+	self.stopped[stackId] = stopped
+}
+
+// See setStopped.
+func (self *fs145World) wasStopped(stackId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopped[stackId]
 }
 
 func (self *fs145World) wasRefused(stackId sidecar.Id) bool {
@@ -434,6 +459,9 @@ func fs145Create(ctx context.Context, world *fs145World, cloud string, kind stri
 	plan := fs145Plan(cloud, kind)
 	if shape := world.shapes[cloud]; shape != "" {
 		plan.Shape = shape
+	}
+	if world.region != "" {
+		plan.Region = world.region
 	}
 	if world.app != nil {
 		return fs145AppCreate(ctx, world, &plan, name)
@@ -637,6 +665,8 @@ func fs145Refused(world *fs145World, cloud string, name string, fault fs145Fault
 		}
 		// the stack the next create makes, which the device deletes the VM of
 		world.tee.arm(fault)
+		world.region = fault.region
+		defer func() { world.region = "" }()
 		result, createErr := fs145Create(ctx, world, cloud, sidecar.CloudKindIndexerEnclave, name)
 		if err := world.name(name, cloud); err != nil {
 			return fmt.Errorf("%s: %w (the create: %+v, %v)", name, err, result, createErr)
@@ -654,6 +684,12 @@ func fs145Refused(world *fs145World, cloud string, name string, fault fs145Fault
 		}
 		if fault.check != "" && !strings.Contains(createErr.Error(), "refused by the check "+fault.check+":") {
 			return fmt.Errorf("%s's refusal names another check than %s: %v", name, fault.check, createErr)
+		}
+		if !strings.Contains(createErr.Error(), fault.reason) {
+			return fmt.Errorf("%s's refusal does not say %q: %v", name, fault.reason, createErr)
+		}
+		if fault.region != "" && strings.Contains(createErr.Error(), fault.region) {
+			return fmt.Errorf("%s's refusal names the region, not the rule alone: %v", name, createErr)
 		}
 		if fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceRefused) != refused+1 || fs145Outcomes(world, sidecar.SupportLogCodeEnclaveEvidenceVerified) != passed {
 			return fmt.Errorf("%s's refusal logged %v", name, world.world.EnclaveOutcomes())

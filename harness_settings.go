@@ -351,6 +351,9 @@ type HarnessSettings struct {
 	// §34.8's backstop per run is 32 agents or half the host's logical cores.
 	// An explicitly smaller host capacity applies across runs. Non-positive starts none.
 	AgentConcurrentCount int
+	// How long at least an owner's no to a request to manage their device stands, whatever end was asked for (§7.10).
+	// Positive.
+	ManagementRefusalDuration time.Duration
 	// Per-device limit on extra attached sessions and per-session waiting runs (§34.11).
 	ExtraSessionCount int
 	// Deliver a child's answer between turns unless disabled for this worker.
@@ -442,7 +445,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
 			QuickCount: 4, QuickInterval: 30 * time.Second,
 			PersonIdle: 5 * time.Minute, MoveWait: 10 * time.Second, MoveCount: 1, CommandHostCount: 8, EngineSlowdown: .10, FitPassCount: 3,
-			PrefetchBytes: 4 << 20, PrefetchEntries: 32,
+			PrefetchBytes: 4 << 20, PrefetchEntries: 32, PrefetchBlockBytes: 64 << 10,
 		},
 		RefineByteCount: 16 * 1024,
 		RefineTurnCount: 3,
@@ -570,6 +573,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 		EventSubscriberBufferCount: 1024,
 		WorkEventInterval:          time.Second / 2,
 		WorkEventSuffixByteCount:   16 * 1024 * 1024,
+
+		ManagementRefusalDuration: time.Hour,
 
 		AgentConcurrentCount: harnessHostBackstop(),
 		ExtraSessionCount:    2,

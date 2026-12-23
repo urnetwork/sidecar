@@ -163,3 +163,46 @@ func TestOnlyAStandingAgentsEnclaveCreatesAnAgentRepo(t *testing.T) {
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(runner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	net.mustRefuse(runner, bridge.SignedType_SIGNED_REPO_CREATE, net.agentRepoCreate("after its revocation"), ErrConfigRefused)
 }
+
+// One standing repo for each agent an incarnation runs: a second RepoCreate under a name it has a repo for, as two sends
+// at once or a restarted daemon file, is refused at the log, while another agent's, the name's again once its repo is
+// deleted, a later incarnation's and a sponsor's own device's are taken.
+func TestAgentsEnclaveHasOneRepoForEachAgent(t *testing.T) {
+	net := newTestEnclaveAgentsNet(t)
+	_, runner := net.sponsorVaultRunner(true)
+	again := func(label string) *protocol.RepoCreate {
+		create := net.agentRepoCreate("builder")
+		create.RepoId = testConfigId(label).Bytes()
+		return create
+	}
+	net.mustPost(runner, bridge.SignedType_SIGNED_REPO_CREATE, net.agentRepoCreate("builder"))
+	net.mustRefuse(runner, bridge.SignedType_SIGNED_REPO_CREATE, again("a second repo"), ErrConfigRefused)
+	net.mustPost(runner, bridge.SignedType_SIGNED_REPO_CREATE, net.agentRepoCreate("tester"))
+	successor := net.incarnation("the enclave's next incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(successor, net.member, testConfigId("vault enclave")))
+	net.mustPost(successor, bridge.SignedType_SIGNED_REPO_CREATE, again("the successor's"))
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, again("the sponsor's own"))
+	net.mustRefuse(runner, bridge.SignedType_SIGNED_REPO_CREATE, again("a third repo"), ErrConfigRefused)
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{
+		Header: net.header(), RepoId: testConfigId("builder").Bytes(), DeletionId: testConfigId("the first repo's deletion").Bytes(),
+	})
+	net.mustPost(runner, bridge.SignedType_SIGNED_REPO_CREATE, again("after the deletion"))
+}
+
+// A compromise revocation of the enclave tells the person of each agent repo it created once, however many of their
+// devices the creation made its admins, and the repo stays theirs.
+func TestACascadePlanTellsAnEnclavesAgentRepoOnce(t *testing.T) {
+	net := newTestEnclaveAgentsNet(t)
+	net.admitDevice(net.sponsorDevice, net.device("the sponsor's second device", net.member), 0)
+	_, runner := net.sponsorVaultRunner(true)
+	sinceN := net.n
+	created := net.mustPost(runner, bridge.SignedType_SIGNED_REPO_CREATE, net.agentRepoCreate("builder"))
+	plan, err := net.log.State().CascadePlan(runner.sidecarId, sinceN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := ConfigCascadeStanding{Kind: "repo_admin", Id: testConfigId("builder"), Signer: runner.sidecarId, At: created.Pin.GetVersion()}
+	if !slices.Equal(plan.Stands, []ConfigCascadeStanding{want}) {
+		t.Fatalf("the plan tells %+v, want %+v once", plan.Stands, want)
+	}
+}

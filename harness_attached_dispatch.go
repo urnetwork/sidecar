@@ -103,6 +103,10 @@ func (self *AttachedHarnessHost) release(session *attachedHostSession, id AgentT
 	}
 	if held.extra != nil {
 		held.extra.close()
+		if held.extra.session != nil {
+			// a session its person opens again later is theirs, as any is
+			delete(self.ownSessions, held.extra.session.Facts().Session)
+		}
 	}
 	delete(session.tasks, id)
 	session.session.Queued = session.waiting()
@@ -124,6 +128,11 @@ func (self *AttachedHarnessHost) forget(name string) {
 	session := self.sessions[name]
 	if session == nil {
 		return
+	}
+	// The harness itself may be gone before its pipe is seen to close, and
+	// whoever notices first ends what it held.
+	if session.relay.Current != nil && !session.relay.Current() {
+		self.endTasks(context.Background(), session)
 	}
 	self.forgetFinish(name)
 	for id := range session.tasks {
@@ -250,13 +259,20 @@ func (self *AttachedHarnessHost) withdraw(ctx context.Context, vault *attachedVa
 	}
 	delete(session.tasks, id)
 	session.session.Queued = session.waiting()
+	over, receipt := held.withdrawn(card)
+	_, err := vault.reply(ctx, card, over, receipt)
+	return err
+}
+
+// The end of a request taken back before it started, and the id that answers
+// the exact stop that asked for it.
+func (self *attachedReservation) withdrawn(card *attachedCard) (*AgentAttachedRun, AgentMessageId) {
 	var receipt AgentMessageId
-	if card.stopId == attachedWithdrawalId(held.opening) {
-		receipt = attachedWithdrawalReceipt(held.opening, card.stopId)
+	if card.stopId == attachedWithdrawalId(self.opening) {
+		receipt = attachedWithdrawalReceipt(self.opening, card.stopId)
 	}
 	text := ""
-	_, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: "withdrawn"}, receipt)
-	return err
+	return &AgentAttachedRun{Op: "result", Text: &text, StopReason: "withdrawn"}, receipt
 }
 
 // Nothing can follow a thread's end, so the session reads it no more: a
@@ -324,6 +340,15 @@ func (self *AttachedHarnessHost) enqueue(ctx context.Context, vault *attachedVau
 	for _, card := range cards {
 		msg := card.opening.Message
 		held := session.tasks[msg.Thread]
+		if card.started && held == nil && card.NewSession {
+			// the session it had ended with the daemon that started it, or its end
+			// could not be told then, and nothing else will answer for it
+			text := ""
+			if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: attachedSessionClosed}, AgentMessageId{}); err != nil {
+				return err
+			}
+			continue
+		}
 		if card.started || held != nil && held.started {
 			continue
 		}

@@ -255,7 +255,9 @@ func unitStopTimeout() time.Duration {
 }
 
 // The systemd user unit: the daemon, restarted on failure, as the user. A stop signals the daemon alone, not the local
-// engine a call in flight runs on, and gives it stopTimeout.
+// engine a call in flight runs on, and gives it stopTimeout. The unit's cgroup is the daemon's to divide, and the daemon
+// runs in a subgroup of it, so a local engine gets a group of its own beside (DESIGN-COMPUTE §35.19). A systemd before
+// 254 leaves the daemon where it was, and the engine runs at its lowered priority alone.
 func systemdUserUnit(executable string, instance string, stopTimeout time.Duration) []byte {
 	quoted := []string{}
 	for _, argument := range unitDaemonArguments(executable, instance) {
@@ -269,6 +271,8 @@ Type=simple
 ExecStart=` + strings.Join(quoted, " ") + `
 Restart=on-failure
 KillMode=mixed
+Delegate=cpu memory
+DelegateSubgroup=daemon
 TimeoutStopSec=` + strconv.FormatInt(int64(stopTimeout/time.Second), 10) + `
 
 [Install]

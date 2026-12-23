@@ -66,6 +66,12 @@ func TestEvsMemberRequiresScopedConsent(t *testing.T) {
 	cases := []testCase{
 		{name: "scoped admission", features: AuthFeatureEnclaves, want: true},
 		{name: "enclaves feature off"},
+		{name: "in the person's own cloud, with a disk that outlives it", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
+			row.Capabilities |= configCapabilityPersistentDisk
+		}, want: true},
+		{name: "a disk and read_only beside it", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
+			row.Capabilities |= configCapabilityPersistentDisk | uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+		}},
 		{name: "no scoped signature", features: AuthFeatureEnclaves, edit: func(_ *aclTestFixture, row *bridge.SidecarRow, _ Id) {
 			row.AdmissionSigners = nil
 		}},

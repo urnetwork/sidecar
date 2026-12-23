@@ -10,3 +10,12 @@ func CloudGcpConnectedPriceForTest(adapter *CloudGcpAdapter, project string, reg
 	rate, ok := adapter.connectedCatalogPrice(project, CloudPlanArgs{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, Shape: "cpu-2", Region: region, DataDiskGiB: 10})
 	return rate.machineSku, rate.diskSku, rate.confidentialSku, ok
 }
+
+// The catalog in memory as another project's sign-in would have read it.
+func CloudGcpCatalogOfProjectForTest(adapter *CloudGcpAdapter, project string) {
+	adapter.stateLock.Lock()
+	defer adapter.stateLock.Unlock()
+	catalog := *adapter.catalog
+	catalog.project = project
+	adapter.catalog = &catalog
+}

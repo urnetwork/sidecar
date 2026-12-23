@@ -90,7 +90,7 @@ func TestTemplatePullOpensMarksAndUpdatesOneDraft(t *testing.T) {
 	if created, changed, marked := world.host.Calls("pulls.create"), world.host.Calls("pulls.change"), world.host.Calls("graphql"); len(created) != 1 || !strings.Contains(created[0].Body, `"draft":true`) || len(changed) != 1 || len(marked) != 1 {
 		t.Fatalf("the host was asked %d drafts, %d changes and %d marks", len(created), len(changed), len(marked))
 	}
-	if !slices.Equal(runs.Asked, []string{"Open pull request: Guardrails, 1 fix in acme/api", "Update pull request: Guardrails, 1 fix in acme/api"}) {
+	if !slices.Equal(runs.Asked, []string{"Open pull request: Guardrails, 1 fix in acme/api", "Update pull request: Guardrails, 2 fixes in acme/api"}) {
 		t.Fatalf("the person was asked %q", runs.Asked)
 	}
 }

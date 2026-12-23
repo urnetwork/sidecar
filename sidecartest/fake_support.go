@@ -243,13 +243,35 @@ type fakeSupportEntry struct {
 	body        []byte
 	report      []byte
 	fingerprint string
-	isRemoved   bool
-	updated     time.Time
-	events      []*fakeSupportEvent
+	// the latest release that reported it, "" for none
+	version   string
+	isRemoved bool
+	updated   time.Time
+	events    []*fakeSupportEvent
 }
 
 func (self *fakeSupportEntry) text() string {
 	return strconv.FormatInt(self.id, 10)
+}
+
+// Whether a report came again from a release at or past its fix, as the service reads it.
+func (self *fakeSupportEntry) isRegressed() bool {
+	reported, fixed := fakeSupportRelease(self.version), fakeSupportRelease(self.fixedIn)
+	return self.status == fakeSupportFixed && !self.isRemoved && reported != nil && fixed != nil && 0 <= slices.Compare(reported, fixed)
+}
+
+// A release's numbers, four of them, nil for what names none. A build's suffix orders nothing.
+func fakeSupportRelease(version string) []int {
+	if !fakeSupportVersion.MatchString(version) {
+		return nil
+	}
+	numbers, _, _ := strings.Cut(strings.TrimPrefix(version, "v"), "+")
+	numbers, _, _ = strings.Cut(numbers, "-")
+	release := make([]int, 4)
+	for i, number := range strings.Split(numbers, ".") {
+		release[i], _ = strconv.Atoi(number)
+	}
+	return release
 }
 
 // The message a sender's client_ref made: a new item, a follow-up, or a report that joined an earlier one.
@@ -940,11 +962,14 @@ func (self *FakeSupport) file(caller *fakeSupportCaller, entryText string, messa
 		clientRef:       message.ClientRef,
 		senderSidecarId: &caller.sidecarId,
 	}
-	fingerprint := ""
+	fingerprint, version := "", ""
 	disclosure := 0
 	if message.Report != nil {
 		fingerprint = message.Report.Report.Component + "." + message.Report.Report.Code
 		disclosure = int(message.Report.Disclosure)
+		if message.Report.Client != nil {
+			version = message.Report.Client.Version
+		}
 		if sender := message.Report.Sender; sender != nil {
 			event.agent = sender.Agent
 			if sender.Person {
@@ -973,6 +998,9 @@ func (self *FakeSupport) file(caller *fakeSupportCaller, entryText string, messa
 		for _, earlier := range slices.Backward(self.entries) {
 			if earlier.fingerprint == fingerprint && earlier.caller.networkId == caller.networkId && !earlier.isRemoved {
 				earlier.updated = self.clock.Now().UTC()
+				if slices.Compare(fakeSupportRelease(earlier.version), fakeSupportRelease(version)) < 0 {
+					earlier.version = version
+				}
 				seq := len(earlier.events)
 				self.refReplays[replayKey] = &fakeSupportReplay{entry: earlier, seq: seq}
 				self.keepWithLock(message, earlier, seq)
@@ -987,7 +1015,7 @@ func (self *FakeSupport) file(caller *fakeSupportCaller, entryText string, messa
 		event.status, event.fixedIn, event.isFinal = entry.status, entry.fixedIn, entry.isFinal
 		event.body = message.Raw
 	} else {
-		entry = &fakeSupportEntry{id: self.nextEntryId, caller: caller, tier: string(message.Tier), disclosure: disclosure, fingerprint: fingerprint}
+		entry = &fakeSupportEntry{id: self.nextEntryId, caller: caller, tier: string(message.Tier), disclosure: disclosure, fingerprint: fingerprint, version: version}
 		if message.Report != nil {
 			entry.report = message.Raw
 		} else {
@@ -1367,13 +1395,18 @@ func (self *FakeSupport) serveDeskList(w http.ResponseWriter, r *http.Request) {
 		(&fakeSupportRefusal{status: http.StatusBadRequest, code: "invalid_status"}).write(w)
 		return
 	}
+	regressed := r.URL.Query().Get("regressed")
+	if regressed != "" && regressed != "true" {
+		(&fakeSupportRefusal{status: http.StatusBadRequest, code: "invalid_regressed"}).write(w)
+		return
+	}
 	summaries := []*SupportDeskSummary{}
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		for _, entry := range self.entries {
-			if after < entry.id && (status == "" || entry.status == status) && len(summaries) < self.settings.LookupMaxCount {
-				summaries = append(summaries, &SupportDeskSummary{Id: entry.text(), Status: entry.status, Seq: len(entry.events), Tier: entry.tier, Updated: entry.updated})
+			if after < entry.id && (status == "" || entry.status == status) && (regressed == "" || entry.isRegressed()) && len(summaries) < self.settings.LookupMaxCount {
+				summaries = append(summaries, &SupportDeskSummary{Id: entry.text(), Status: entry.status, Seq: len(entry.events), Tier: entry.tier, Updated: entry.updated, Regressed: entry.isRegressed()})
 			}
 		}
 	}()
@@ -1394,7 +1427,7 @@ func (self *FakeSupport) serveDeskShow(w http.ResponseWriter, r *http.Request) {
 		}
 		shown := &SupportDeskEntry{
 			Id: entry.text(), Network: entry.caller.networkId.String(), Product: sidecar.SupportProductUrnetwork, Tier: entry.tier,
-			Status: entry.status, Seq: len(entry.events), Disclosure: entry.disclosure, Body: entry.body, Events: []*SupportDeskEvent{},
+			Status: entry.status, Seq: len(entry.events), Disclosure: entry.disclosure, Body: entry.body, Regressed: entry.isRegressed(), Events: []*SupportDeskEvent{},
 		}
 		if len(entry.report) != 0 {
 			// the service keeps a report's own two parts, never its sender or key

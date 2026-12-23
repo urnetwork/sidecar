@@ -96,6 +96,37 @@ func TestRecordPinSessionCold(t *testing.T) {
 	}
 }
 
+// An island's reader keeps only its own head in memory, and still answers for every other writer (PROG-3).
+func TestRecordPinSessionWriterHeads(t *testing.T) {
+	logId, canonical := coldPinDocument(t, 1027, 1025)
+	host, reader, _ := testPinSession(t, logId)
+	if err := reader.chain.writeFile(recordPinName(logId), canonical); err != nil {
+		t.Fatal(err)
+	}
+	want, err := readRecordPins(reader.chain, logId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reader.Sync(t.Context(), logId); err != ErrRecordStreamsUnavailable {
+		t.Fatalf("cold Sync: %v", err)
+	}
+	log := reader.readLog(logId)
+	if log.pinIndex == nil || len(log.pins.writerHeads) > 1 || len(want.writerHeads) < 2 {
+		t.Fatalf("the pins of %d writers are not indexed", len(want.writerHeads))
+	}
+	unpinned := NewId()
+	want.writerHeads[unpinned] = RecordChainHead{}
+	for writer, head := range want.writerHeads {
+		if got, err := reader.pinnedHead(log, writer); err != nil || got != head {
+			t.Fatalf("the pinned head of %s is %+v, want %+v: %v", writer, got, head, err)
+		}
+	}
+	host.closeRecordPinSession()
+	if _, err := reader.pinnedHead(log, unpinned); err != ErrSidecarClosed {
+		t.Fatalf("a closed reader's pinned head: %v", err)
+	}
+}
+
 // A successful rename with an error reported afterwards.
 type pinLateFailure struct {
 	SidecarStore

@@ -139,6 +139,83 @@ func TestSetStorageFormat2IsTheHoldersConfirmedAct(t *testing.T) {
 	}
 }
 
+// An engine whose next turn-on pass is not queued while failing.
+type storageFormat2FailingEngine struct {
+	hostHttpEngine
+	failing  *bool
+	turnedOn *int
+}
+
+func (self storageFormat2FailingEngine) PurgeTurnedOn(ctx context.Context) error {
+	if *self.failing {
+		return errStorageTestEngine
+	}
+	*self.turnedOn += 1
+	return nil
+}
+
+var errStorageTestEngine = errors.New("the task queue took nothing")
+
+// The choice stands whatever it meets: one made while the store opens reaches the open store, a turn-on pass that was
+// not queued is queued by the same act again, a deletion can be turned off in a store still open here after the network
+// left it, and the choice made for an island never reaches the network's store.
+func TestSetStorageFormat2StandsWhateverItMeets(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	set := func(format2 StorageFormat2) error {
+		return sidecar.SetStorageFormat2(t.Context(), format2, SidecarActConfirmed)
+	}
+	failing, turnedOn := true, 0
+	component := newTestStorageComponent(t, sidecar, false)
+	component.engines = func(host *ServiceHost) (HttpEngine, HttpEngine, error) {
+		// the store was opened by the choice before this one
+		if err := set(StorageFormat2{On: true}); err != nil {
+			return nil, nil, err
+		}
+		return storageFormat2FailingEngine{failing: &failing, turnedOn: &turnedOn}, hostHttpEngine{}, nil
+	}
+	leg := &sidecarConnectLeg{sidecar: sidecar}
+	if err := leg.addComponent(component); err != nil {
+		t.Fatal(err)
+	}
+	sidecar.leg = leg
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if format2 := component.Service().Format2(); format2 != (StorageFormat2{On: true}) {
+		t.Fatalf("the store opened on an older choice: %+v", format2)
+	}
+
+	purge := StorageFormat2{On: true, Purge: true}
+	if err := set(purge); !errors.Is(err, errStorageTestEngine) {
+		t.Fatalf("a turn-on pass that was not queued: %v", err)
+	}
+	failing = false
+	for range 2 {
+		if err := set(purge); err != nil || turnedOn != 1 {
+			t.Fatalf("the same act again: %v, %d passes", err, turnedOn)
+		}
+	}
+
+	record, err := sidecar.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := sidecar.storageSettings()
+	if island, network := record.format2(settings, false), record.format2(settings, true); island != purge || network != (StorageFormat2{}) {
+		t.Fatalf("the island's choice reads %+v, and %+v in the network's store", island, network)
+	}
+
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "team"})
+	refusal := &StorageRefusalError{}
+	if err := set(StorageFormat2{On: true}); !errors.As(err, &refusal) || component.Service().Format2() != purge {
+		t.Fatalf("format 2 on for a hosted network: %v, %+v", err, component.Service().Format2())
+	}
+	if err := set(StorageFormat2{}); err != nil || component.Service().Format2() != (StorageFormat2{}) {
+		t.Fatalf("off in the store the network is leaving: %v, %+v", err, component.Service().Format2())
+	}
+}
+
 // Answers as a holder whose store takes format says, none while it is empty.
 type storageFormat2TestHandler struct {
 	*storageHolderStatusTestHandler

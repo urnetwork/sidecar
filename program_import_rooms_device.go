@@ -67,9 +67,9 @@ func newHarnessImportWakes(harness *Harness) *harnessImportWakes {
 			keeper := keeper()
 			return keeper != nil && keeper.any()
 		},
-		stopped: func(ctx context.Context, enclaveId Id) string {
+		stopped: func(ctx context.Context, enclave *AgentsEnclave) string {
 			if keeper := keeper(); keeper != nil {
-				return keeper.stoppedImport(ctx, enclaveId)
+				return keeper.stoppedImport(ctx, enclave)
 			}
 			return ""
 		},

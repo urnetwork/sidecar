@@ -3,16 +3,20 @@
 // The first migration of an upgrade (§7.9's upgrade row; §11.13.1's upgrade and bar rows; D-EVS-80; D-TEAM-36), which
 // moves the store this device holds up to the hosted store whole, its log included.
 //
-//	propose   at each limits answer: the tier names the hosted store, this device still uses a store it holds, an
-//	          island or the network's, and either it founded that store's log, as api adopts a log from its founder
-//	          alone, and api holds no log of the network yet, or it is an Owner's device whose store moved down before
-//	          and api still holds that log's start. The move is recorded pending once, so the bar shows it, and nothing
-//	          moves until the person starts it
+//	propose   at each limits answer, and as soon as this device has read its log under that tier, since a device that
+//	          starts hears of the plan before its log stands: the tier names the hosted store, this device still uses a
+//	          store it holds, an island or the network's, and either it founded that store's log, as api adopts a log
+//	          from its founder alone, and api holds no log of the network yet, or it is an Owner's device whose store
+//	          moved down before and api still holds that log's start. The move is recorded pending once, so the bar
+//	          shows it, and nothing moves until the person starts it
 //	repos     every repo the store's verified config names, the config repo first, listed again at the start and once
 //	          the log stopped, so none made meanwhile is left behind. One this device does not administer stops the
 //	          move before its log leaves, as a clash naming a device that does
 //	follow    another device of a store that moved up takes the hosted store once the holder it used no longer answers
-//	          and api serves the log of the same Genesis; the holder's own moved answer switches it sooner
+//	          and the hosted store has the network's log: api serves the one of the same Genesis as far as this device
+//	          verified it, and evs its config repo. After a renewal both still have the start of a log a device's store
+//	          keeps, api's ending there and evs's config repo a tombstone. It looks when the holder falls silent, then
+//	          at the wait a redial takes; the holder's own moved answer switches it sooner
 //	withdraw  a tier that falls again before the log was handed over takes the pending proposal back: the store is
 //	          where the network's content belongs
 //
@@ -25,6 +29,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
+	"net/http"
 	"slices"
 	"time"
 
@@ -80,6 +86,35 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 	return storageMoveProposeOnce(ctx, engine, proposal, true)
 }
 
+// Offers the move between this device's store and the hosted one, up or down, that the tier asks for once the log this
+// device follows stands: the limits' answer that named the tier may have come before it, and the next is an hour away.
+// It looks again no sooner than interval after the last look, since the way up asks api. Under the join's passLock.
+func (self *Sidecar) offerTierMove(ctx context.Context, interval time.Duration) {
+	component, join := self.storageComponent(), self.storageJoin()
+	if component == nil || !component.holdsStores() {
+		return
+	}
+	if _, confined := component.fs.(storageIndexerVolume); confined {
+		return
+	}
+	inUse, initialized := self.storageJoinInUse()
+	if !initialized || storageRefHosted(inUse) == storageRefHosted(self.currentStoreRef()) {
+		return
+	}
+	if _, err := self.verifiedConfigState(); err != nil {
+		// no verified state yet: nothing is known to be due
+		return
+	}
+	now := self.clock.Now()
+	if !join.tierMoveOfferedAt.IsZero() && now.Before(join.tierMoveOfferedAt.Add(interval)) {
+		return
+	}
+	join.tierMoveOfferedAt = now
+	if _, err := self.ProposeStorageMoves(ctx); err != nil {
+		self.log.Warningf("[storage]the move the plan asks for was not recorded: %s", err)
+	}
+}
+
 // Whether api takes the log state is from thisId: with no log of its own, from the device that founded it, and after a
 // renewal, which finds api at the start of the same log (QD-1569), from an Owner's. Any other log api holds is another
 // store's, which this one joins by a merge.
@@ -129,31 +164,82 @@ func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.T
 	return repos, nil
 }
 
-// Has this device follow a store another device held up to the hosted store (the file header's follow row): the tier
-// names the hosted store, the holder does not answer, and api serves the log this device's store was in use under.
-func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
+// The store of another device's this device still uses though the tier names the hosted one, and how long its holder
+// has not answered: it may have moved up. Nil for any other, or one whose holder answers.
+func (self *Sidecar) silentStoreBeforeUpgrade() (StorageStoreRef, *time.Duration) {
 	if !self.storageModeKnown() || !storageRefHosted(self.currentStoreRef()) || self.sidecarApi == nil {
-		return nil
+		return StorageStoreRef{}, nil
 	}
 	inUse, initialized := self.storageJoinInUse()
 	identity := self.currentIdentity()
 	if !initialized || identity == nil || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
 		*inUse.HolderId == identity.SidecarId || len(inUse.GenesisSha256) != sha256.Size {
-		return nil
+		return StorageStoreRef{}, nil
 	}
-	if remote := self.storageRemoteInUse(); remote == nil || remote.reachable() {
+	remote := self.storageRemoteInUse()
+	if remote == nil {
+		return StorageStoreRef{}, nil
+	}
+	return inUse, remote.silentFor()
+}
+
+// Has this device follow a store another device held up to the hosted store (the file header's follow row).
+func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
+	inUse, silentFor := self.silentStoreBeforeUpgrade()
+	if silentFor == nil {
 		return nil
 	}
 	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)
+	var refused *SidecarApiError
+	if errors.As(err, &refused) && refused.localStore() {
+		// a device's store keeps the log still
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	genesis := sha256.Sum256(held.SignedGenesis)
-	if held.Tip == nil || len(held.SignedGenesis) == 0 || !bytes.Equal(genesis[:], inUse.GenesisSha256) {
+	if held.Tip == nil || len(held.SignedGenesis) == 0 {
 		return nil
+	}
+	if genesis := bridge.GenesisChain(held.SignedGenesis); !bytes.Equal(genesis[:], inUse.GenesisSha256) {
+		return nil
+	}
+	if state, err := self.verifiedConfigState(); err == nil && bytes.Equal(state.genesisChain[:], inUse.GenesisSha256) &&
+		held.Tip.GetVersion() < state.Pin().GetVersion() {
+		return nil
+	}
+	serves, err := self.hostedConfigServed(ctx, held.SignedGenesis)
+	if err != nil || !serves {
+		return err
 	}
 	_, err = self.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted})
 	return err
+}
+
+// Whether the hosted store serves this device the config repo of signedGenesis's log: one that moved down is a
+// tombstone there, and one still on its way up is arriving.
+func (self *Sidecar) hostedConfigServed(ctx context.Context, signedGenesis []byte) (bool, error) {
+	log, err := NewConfigLog(nil, signedGenesis)
+	if err != nil {
+		return false, err
+	}
+	repoId, err := IdFromBytes(log.State().Genesis().GetConfigRepoId())
+	if err != nil {
+		return false, err
+	}
+	client, err := self.storageMigrationClient(ctx, StorageStoreRef{Mode: StorageModeHosted})
+	if err != nil {
+		return false, err
+	}
+	defer client.Close()
+	err = client.http.callMessage(ctx, &evsCall{
+		route: "GET /evs/v1/repos/{repo_id}/refs", method: http.MethodGet, path: "/evs/v1/repos/" + evsUrlId(repoId) + "/refs",
+		repoId: repoId, role: evsScopeRead, retry: true,
+	}, &protocol.EvsRefsReply{})
+	if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_MOVED) || IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Takes back each upgrade no one started, its tier having fallen again.

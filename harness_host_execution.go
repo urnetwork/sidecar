@@ -71,7 +71,7 @@ func (self *harnessAgent) rankWork(work *harnessHostWork) {
 		work.rank = harnessHostLater
 	}
 	if self.spec != nil && self.spec.helps {
-		work.rank = harnessHostHelp
+		work.rank = harnessHostWider
 	}
 }
 
@@ -87,7 +87,7 @@ func (self *harnessAgent) engineLease(ctx context.Context, selection *InferCatal
 	if err != nil {
 		return ctx, nil, err
 	}
-	if lease != nil && harnessHostLater <= lease.request.work.rank {
+	if lease != nil && lease.request.work.rank.yields() {
 		ctx = withInferLaterCall(ctx)
 	}
 	return ctx, lease, nil
@@ -496,28 +496,39 @@ func (self *harnessAgent) copyLease(ctx context.Context, parent *harnessAgent) (
 		if err := claim.claimAgain(ctx, parent, []HarnessToolKey{harnessWorkspaceKey(".", false)}); err != nil {
 			return nil, err
 		}
-		if err := self.takeParentMarks(ctx, parent); err != nil {
+		if err := self.takeMarks(ctx, parent); err != nil {
 			return nil, err
 		}
 	}
 }
 
-// Give the child the taint and marks its parent has by now. It started with
-// those of before its wait, and copies what the parent did since.
-func (self *harnessAgent) takeParentMarks(ctx context.Context, parent *harnessAgent) error {
-	marks, err := parent.run.Marks()
+// Give the agent the taint and marks another has by now, whose files it takes. A
+// child started with those its parent had before its wait, and copies what the
+// parent did since. A parent takes a child's with a later item's files.
+func (self *harnessAgent) takeMarks(ctx context.Context, from *harnessAgent) error {
+	marks, err := from.run.Marks()
 	if err != nil {
 		marks = harnessMarkAll
 	}
-	if marks != 0 {
-		if err := self.run.Mark(ctx, marks); err != nil {
-			return err
-		}
+	// The crossing of a mark the run already has was decided when it got it. A
+	// write that failed then leaves the mark in memory alone.
+	held := HarnessMark(0)
+	if own, err := self.run.Marks(); err == nil {
+		held = marks & own
 	}
-	if parent.run.Tainted() && !self.run.Tainted() {
-		return self.run.Taint(ctx, RunTaintUntrustedData)
+	if err := self.run.persistMarks(ctx, held); err != nil {
+		return err
 	}
-	return nil
+	if err := self.run.Mark(ctx, marks&^held); err != nil {
+		return err
+	}
+	if !from.run.Tainted() {
+		return nil
+	}
+	if file, err := self.run.runs.Get(self.run.Id()); err == nil && file != nil && file.Tainted {
+		return nil
+	}
+	return self.run.Taint(ctx, RunTaintUntrustedData)
 }
 
 // What the kernel did to a call's own processes. The container reports it

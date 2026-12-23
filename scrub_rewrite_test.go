@@ -382,6 +382,66 @@ func TestRedactionRewriteFinishesAStoppedErasure(t *testing.T) {
 	world.requireGone("violet key", laptop)
 }
 
+// A prompt is saved as its program, so a value the person typed goes from every version of it, and the program stays
+// theirs: it reads on every device with the marker, no longer trusted, and takes a further version. Trust given of the
+// new words holds.
+func TestRedactionRewriteOfAProgram(t *testing.T) {
+	world := newTestRecordWorld(t)
+	laptop, phone := world.shareDevice(1, nil), world.shareDevice(2, nil)
+	world.admit(laptop.testRecordDevice)
+	const value = "orchard-7f3a9c-north"
+	store, other := testOpenProgramStore(t, laptop.record), testOpenProgramStore(t, phone.record)
+	program := testVaultProgram()
+	program.Agents[0].Spec.Instructions = "open with " + value
+	first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	program.Name, program.Favorite = "Opens with "+value, true
+	saved := testPutVaultProgram(t, store, program, &first.EntryId, sidecar.RecordSourceApprover)
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	before, err := sidecar.ProgramManifestSha256(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := phone.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	laptop.redact(value)
+	testShareSettle(5, laptop, phone)
+	if progress := phone.progress(); progress == nil || progress.Text() != "Redacted from 2 places on 2 devices" {
+		t.Fatalf("the redaction ends as %+v", progress)
+	}
+	world.requireGone(value, laptop, phone)
+	for _, reads := range []*sidecar.ProgramStore{store, other} {
+		version, err := reads.Get(t.Context(), program.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown := version.Program
+		if version.EntryId != saved.EntryId || !shown.Favorite || shown.Trusted || !strings.HasPrefix(shown.Name, "Opens with [REDACTED:redact:") ||
+			!strings.HasPrefix(shown.Agents[0].Spec.Instructions, "open with [REDACTED:redact:") {
+			t.Fatalf("the program reads %+v", shown)
+		}
+		if after, err := sidecar.ProgramManifestSha256(shown); err != nil || after == before {
+			t.Fatalf("an approval of the old words covers the new ones: %v", err)
+		}
+	}
+	version, err := other.Get(t.Context(), program.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := *version.Program
+	again.Trusted = true
+	trusted := testPutVaultProgram(t, other, &again, &version.EntryId, sidecar.RecordSourceApprover)
+	if err := phone.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if version, err := store.Get(t.Context(), program.Id); err != nil || version.EntryId != trusted.EntryId || !version.Program.Trusted {
+		t.Fatalf("a version after the redaction reads %+v, %v", version, err)
+	}
+	testShareAlarms(t, laptop.testRecordDevice, phone.testRecordDevice)
+}
+
 // An entry of a kind no replacement takes keeps the redaction open, and says so.
 func TestRedactionRewriteNamesWhatItLeaves(t *testing.T) {
 	world := newTestRecordWorld(t)

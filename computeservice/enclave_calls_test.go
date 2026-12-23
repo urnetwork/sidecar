@@ -13,11 +13,10 @@ import (
 	"testing"
 	"time"
 
-	operator "github.com/urnetwork/operator-core"
-
 	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/model"
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
@@ -30,6 +29,9 @@ type testEnclaveCallers struct {
 	lostId    sidecar.Id
 	enclave   *ComputeCaller
 	laptop    *ComputeCaller
+	// The two's identities, whose keys sign for them.
+	enclaveDevice *sidecartest.AdmissionDevice
+	laptopDevice  *sidecartest.AdmissionDevice
 }
 
 // The callers of a network under policy, "" the one it is made with. Its first head turned on the features under which
@@ -72,7 +74,7 @@ func newTestEnclaveCallers(t *testing.T, policy string) *testEnclaveCallers {
 	gate := newTestComputeGate()
 	gate.snapshots[network.NetworkId()] = &sidecar.AclGateSnapshot{Pin: config.Pin(), Config: config, Acl: acl}
 	state := NewComputeAuthState(gate, &testComputeRevocations{}, network.Clock())
-	self := &testEnclaveCallers{clock: network.Clock(), sponsorId: sponsorId, lostId: lost.SidecarId}
+	self := &testEnclaveCallers{clock: network.Clock(), sponsorId: sponsorId, lostId: lost.SidecarId, enclaveDevice: standing, laptopDevice: device}
 	read := func(sidecarId sidecar.Id) *ComputeCaller {
 		caller, answer := state.Caller(testComputePrincipal(network.NetworkId(), sidecarId))
 		if answer != ComputeAuthAllowed {
@@ -246,6 +248,32 @@ func TestSettleRefusesAnEnclaveAnothersCall(t *testing.T) {
 	world.settleAnswer(world.settle(testSettleRequestOf(request, answer, nil)))
 }
 
+// Where the cache lost the broker's record of a call, its settlement tag vouches for it alone, so an enclave's
+// settlement is held to the call's committed row: its own settles, and another's of the network is refused with
+// nothing charged, as is one whose row does not read.
+func TestSettleHoldsAnEnclaveToTheRowOfALostRecord(t *testing.T) {
+	callers := newTestEnclaveCallers(t, "")
+	world := newTestSettleWorld(t, nil)
+	usage := &ComputeUsage{State: ComputeUsageFinished, ModelId: testDirectModel, InputTokens: 100, OutputTokens: 10}
+	callers.serveAs(t, world.fixture, callers.laptop)
+	request, answer := world.admit(testComputeId("request-laptop"), "the laptop's body", 1)
+	world.adapter.answer(request.GetNonce(), usage)
+	callers.serveAs(t, world.fixture, callers.enclave)
+	own, ownAnswer := world.admit(testComputeId("request-enclave"), "the enclave's body", 1)
+	world.adapter.answer(own.GetNonce(), usage)
+	world.fixture.redis.LoseKeys("{cmpd_")
+	requireDirectRefusal(t, world.settle(testSettleRequestOf(request, answer, nil)), ComputeRefusalInvalid, ComputeDirectInvalidTag)
+	if settled, _ := world.settled(answer.GetOpKey()); settled != nil {
+		t.Fatalf("the enclave settled the laptop's call: %+v", settled)
+	}
+	world.settleAnswer(world.settle(testSettleRequestOf(own, ownAnswer, nil)))
+	if settled, _ := world.settled(ownAnswer.GetOpKey()); settled == nil {
+		t.Fatal("the enclave's own call did not settle")
+	}
+	callers.serveAs(t, world.fixture, callers.laptop)
+	world.settleAnswer(world.settle(testSettleRequestOf(request, answer, nil)))
+}
+
 // A search of an enclave counts as its direct calls do.
 func TestSearchAdmitCountsAnEnclavesSearchToItsSponsor(t *testing.T) {
 	callers := newTestEnclaveCallers(t, "")
@@ -291,84 +319,114 @@ func TestTunnelRefusesAnEnclaveEverySetupAddress(t *testing.T) {
 	conn.Close()
 }
 
-// Named apart, since a field named Redis would hide the Env's method.
-type testBudgetReadRedis = operator.Redis
-
-// An Env whose Redis answers a budget read alone, and whose database does not answer.
-type testBudgetReadEnv struct {
-	operator.Env
-	testBudgetReadRedis
-	clock operator.Clock
-	// the reply's values
-	counted []string
-	keys    []string
-}
-
-var errTestBudgetReadDb = errors.New("the test's database does not answer")
-
-func (self *testBudgetReadEnv) Clock() (operator.Clock, error) { return self.clock, nil }
-
-func (self *testBudgetReadEnv) Redis() (operator.Redis, error) { return self, nil }
-
-func (self *testBudgetReadEnv) Db() (operator.Db, error) { return nil, errTestBudgetReadDb }
-
-func (self *testBudgetReadEnv) RunScript(ctx context.Context, script *operator.RedisScript, keys []string, args []string) (*operator.RedisReply, error) {
-	self.keys = keys
-	reply := &operator.RedisReply{Kind: operator.RedisReplyArray}
-	for _, value := range self.counted {
-		reply.Replies = append(reply.Replies, &operator.RedisReply{Kind: operator.RedisReplyBulk, Bulk: []byte(value)})
+// An enclave disputes its own charges alone: one that names another sidecar's of the network's is refused and counts
+// nothing toward the network's day of disputes, and one whose row does not read is refused too.
+func TestDisputeTakesAnEnclavesOwnChargesAlone(t *testing.T) {
+	callers := newTestEnclaveCallers(t, "")
+	world := newTestDisputeWorld(t)
+	ledger := newTestDirectLedger()
+	world.fixture.engine.deps.DirectLedger = ledger
+	own, laptops := testDisputeOf(testComputeId("the enclave's call")), testDisputeOf(testComputeId("the laptop's call"))
+	own.ChargeId, laptops.ChargeId = testComputeId("the enclave's charge").Bytes(), testComputeId("the laptop's charge").Bytes()
+	hold := func(dispute *protocol.InferDispute, caller *ComputeCaller) {
+		ledger.open[sidecar.Id(dispute.GetChargeId())] = &ComputeDirectHoldRequest{NetworkId: caller.NetworkId, SidecarId: caller.SidecarId}
 	}
-	return reply, nil
+	hold(own, callers.enclave)
+	hold(laptops, callers.laptop)
+	callers.serveAs(t, world.fixture, callers.enclave)
+	requireComputeRefusal(t, world.dispute(world.fixture.token(), laptops), http.StatusBadRequest, ComputeRefusalInvalid)
+	ledger.err = errors.New("the test's ledger does not answer")
+	requireComputeRefusal(t, world.dispute(world.fixture.token(), own), http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+	ledger.err = nil
+	if !world.recorded(world.dispute(world.fixture.token(), own)) {
+		t.Fatal("the enclave's dispute of its own charge was not recorded")
+	}
+	callers.serveAs(t, world.fixture, callers.laptop)
+	if !world.recorded(world.dispute(world.fixture.token(), laptops)) {
+		t.Fatal("the laptop's dispute was not recorded")
+	}
 }
 
-// A restarted enclave's own budget is what its other incarnations left of the day and the month, never a fresh one:
-// spent past, it is zero, and where their spend cannot be read there are no lines to hold a call by.
-func TestComputeCallBudgetsCountAnEnclavesIncarnations(t *testing.T) {
-	settings := model.DefaultComputeLedgerSettings()
-	env := &testBudgetReadEnv{clock: sidecartest.NewFakeClock(sidecartest.DefaultClockStart())}
-	enclaveId, lostId := testComputeId("incarnation-2"), testComputeId("incarnation-1")
-	budgets := func(incarnationIds []sidecar.Id) *computeCallBudgets {
-		return &computeCallBudgets{
-			networkId: testComputeId("network-a"), caller: &model.ComputeBudgetCaller{SidecarId: enclaveId, Tagged: true},
-			incarnationIds: incarnationIds, counted: computeCountedBudgets(settings),
+// An enclave's budget rises only by a person's decision (§9.7, §16.6): on the network's own verified state, its
+// sponsor's laptop's decision for its request spends, and one the enclave signed itself never does, as a device or
+// for its harness, since it is no approving device of the sponsor it would name.
+func TestEnclaveRaisesItsBudgetByItsSponsorsDecisionAlone(t *testing.T) {
+	callers := newTestEnclaveCallers(t, "")
+	signer := func(device *sidecartest.AdmissionDevice) testBudgetRaiseDevice {
+		return testBudgetRaiseDevice{sidecarId: device.SidecarId, memberId: callers.sponsorId, key: sidecartest.SigningKeyOf(device.Key)}
+	}
+	enclave, laptop := signer(callers.enclaveDevice), signer(callers.laptopDevice)
+	world := &testBudgetRaiseWorld{laptop: enclave, state: &testBudgetRaiseState{pin: callers.enclave.Snapshot.Config.Pin()}}
+	action := testBudgetRaiseAction(t, callers.enclave.SidecarId.Bytes(), 1, 10_000_000_000)
+	now := callers.clock.Now()
+	spend := func(by testBudgetRaiseDevice, channel protocol.ApprovalChannel) error {
+		approvalId := testComputeId("the enclave's raise")
+		signed := world.decisionOn(t, action, approvalId, protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, now.Add(time.Hour), by, channel)
+		decision, err := sidecar.ParseStoredApprovalDecision(signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = computeBudgetRaiseSpend(callers.enclave, &computeBudgetRaiseParsed{
+			decisions: []*sidecar.StoredApprovalDecision{decision}, action: action, approvalId: approvalId,
+		}, computeBudgetRaiseConfigState)(now)
+		return err
+	}
+	if err := spend(laptop, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE); err != nil {
+		t.Fatalf("the sponsor's laptop's decision: %v", err)
+	}
+	for _, channel := range []protocol.ApprovalChannel{
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalChannel_APPROVAL_CHANNEL_HARNESS,
+	} {
+		var refusal *computeBudgetRaiseRefusal
+		if err := spend(enclave, channel); !errors.As(err, &refusal) || refusal.code != sidecar.SpendRefusalSigner {
+			t.Errorf("the enclave's own on %s: %v", channel, err)
 		}
 	}
-	const usd = int64(1_000_000_000)
-	cases := []struct {
-		name       string
-		counted    []string
-		day, month int64
+}
+
+// A restarted enclave's own budget counts its other incarnations beside it, at the cap whole, the defaults' or the
+// policy's: what they spent is read where the cap is checked. No other line of its call names them, and a first
+// incarnation's names nobody.
+func TestComputeCallBudgetsCountAnEnclavesIncarnations(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	enclaveId, lostId, agentId, sponsorId := testComputeId("incarnation-2"), testComputeId("incarnation-1"), testComputeId("agent"), testComputeId("sponsor")
+	policy := []*protocol.AclComputeBudgetRow{testBudgetRow(sidecar.AclComputeBudgetPerSubject, 3, 0), testBudgetRow(sidecar.AclComputeBudgetPerMember, 4, 0)}
+	for _, c := range []struct {
+		name           string
+		policy         []*protocol.AclComputeBudgetRow
+		incarnationIds []sidecar.Id
+		day            int64
 	}{
-		{name: "nothing spent", counted: []string{"3", "", "", "", "", ""}, day: settings.DefaultAgentDayNanoUsd, month: settings.DefaultAgentMonthNanoUsd},
-		{name: "a charge and an open call", counted: []string{"3", "", "1000000000", "2000000000", "1000000000", "12000000000"},
-			day: settings.DefaultAgentDayNanoUsd - 3*usd, month: settings.DefaultAgentMonthNanoUsd - 13*usd},
-		{name: "past the day", counted: []string{"3", "", "0", "900000000000", "0", "900000000000"}, day: 0, month: 0},
-	}
-	for _, c := range cases {
-		env.counted = c.counted
-		lines, err := budgets([]sidecar.Id{lostId}).lines(env, t.Context(), settings)
+		{name: "the defaults", incarnationIds: []sidecar.Id{lostId}, day: settings.DefaultAgentDayNanoUsd},
+		{name: "a policy's", policy: policy, incarnationIds: []sidecar.Id{lostId}, day: 3_000_000_000},
+		{name: "a first incarnation", incarnationIds: []sidecar.Id{}, day: settings.DefaultAgentDayNanoUsd},
+	} {
+		lines, err := (&computeCallBudgets{
+			networkId: testComputeId("network-a"), caller: &model.ComputeBudgetCaller{SidecarId: enclaveId, AgentId: &agentId, Tagged: true},
+			memberId: &sponsorId, policy: c.policy, incarnationIds: c.incarnationIds,
+		}).lines(settings)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		lines = testCappedBudgetLines(lines)
-		if len(lines) != 2 || lines[0].Period != model.ComputeBudgetPeriodDay || lines[1].Period != model.ComputeBudgetPeriodMonth ||
-			lines[0].CapNanoUsd != c.day || lines[1].CapNanoUsd != c.month {
-			t.Errorf("%s: lines %+v %+v", c.name, lines[0], lines[1])
-		}
+		own := map[model.ComputeBudgetPeriod]int64{}
 		for _, line := range lines {
-			if line.SubjectId != enclaveId || line.Budget != model.ComputeBudgetTagged {
-				t.Errorf("%s: the line %+v is not the caller's own", c.name, line)
+			if line.Budget != model.ComputeBudgetTagged {
+				if line.Beside != nil {
+					t.Errorf("%s: the line %+v counts the enclave's other incarnations", c.name, line)
+				}
+				continue
+			}
+			own[line.Period] = line.CapNanoUsd
+			counted := []sidecar.Id{}
+			if line.Beside != nil {
+				counted = line.Beside.SubjectIds
+			}
+			if line.SubjectId != enclaveId || !slices.Equal(counted, c.incarnationIds) {
+				t.Errorf("%s: the line %+v", c.name, line)
 			}
 		}
-	}
-	for _, counted := range [][]string{{"", "", "", "", "", ""}, {"3", "1", "1", "1", "1", "1"}} {
-		env.counted = counted
-		if lines, err := budgets([]sidecar.Id{lostId}).lines(env, t.Context(), settings); err == nil {
-			t.Errorf("a projection that does not stand gives the lines %+v", lines)
+		if len(own) != 2 || own[model.ComputeBudgetPeriodDay] != c.day || own[model.ComputeBudgetPeriodMonth] != settings.DefaultAgentMonthNanoUsd {
+			t.Errorf("%s: the enclave's own caps %v", c.name, own)
 		}
-	}
-	env.keys = nil
-	if lines, err := budgets(nil).lines(env, t.Context(), settings); err != nil || len(testCappedBudgetLines(lines)) != 2 || lines[0].CapNanoUsd != settings.DefaultAgentDayNanoUsd || env.keys != nil {
-		t.Errorf("a first incarnation's lines %+v %v, read %v", lines, err, env.keys)
 	}
 }

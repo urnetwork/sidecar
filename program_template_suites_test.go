@@ -206,4 +206,12 @@ exit 0`
 	if output, passed := newTemplateTestGate(t, base, workflow(pin+" # v5")).run(t, check, "uv", tool, "GITHUB_BASE_REF=main"); !passed || !strings.Contains(output, "mise.lock pins no actionlint") {
 		t.Fatalf("an action by its commit: passed %v with %s", passed, output)
 	}
+	// the install's own pull request brings the gate's workflow itself
+	own := map[string]string{".github/workflows/ur-ci-gate.yml": templateWorkflow(&ProgramTemplatePreview{Template: "ci-gate", Checks: []ProgramTemplateCheck{check}})}
+	if output, passed := newTemplateTestGate(t, base, own).run(t, check, "uv", tool, "GITHUB_BASE_REF=main"); !passed || strings.Contains(output, "by its commit") {
+		t.Fatalf("the gate's own workflow: passed %v with %s", passed, output)
+	}
+	if output, passed := newTemplateTestGate(t, base, map[string]string{".github/workflows/a.yml": "jobs: {a: {steps: [{uses: actions/checkout@v5}]}}\n"}).run(t, check, "uv", tool, "GITHUB_BASE_REF=main"); passed || !strings.Contains(output, "pin actions/checkout@v5") {
+		t.Fatalf("an action by its tag on a line of its job's: passed %v with %s", passed, output)
+	}
 }

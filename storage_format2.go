@@ -10,6 +10,9 @@
 //	devices  every answer the holder's service gives a device its store admits carries StorageFormat2Header, so each
 //	         device writes format 2 from the holder's first answer after the command on, and stops as soon. The header
 //	         opens nothing: the store's engine judges each push by its own gate
+//	history  a repo written at format 2 comes into a held store whole, off or not: a move, a merge and a recovery bring
+//	         what its writers signed before, and refusing it would strand the content in the store it leaves
+//	         (Format2HistoryGates). New pushes, and what is deleted, still follow the choice
 //
 // Safe for concurrent use.
 
@@ -85,4 +88,11 @@ func parseStorageFormat2Header(values []string) StorageFormat2 {
 		}
 	}
 	return format2
+}
+
+// A host's gates that take format-2 history whatever §19.11's format2 gate says of new pushes: a held store's, whose
+// migrations and recoveries bring what was written elsewhere (the file header's history row). The hosted store's do not
+// have it: what a network brings there is its rollout's to admit.
+type Format2HistoryGates interface {
+	TakesFormat2History() bool
 }

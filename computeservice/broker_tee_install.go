@@ -154,6 +154,26 @@ func (self *ComputeEngine) teeRouteBroker(ctx context.Context, caller *ComputeCa
 	return broker
 }
 
+// The TEE row a new hold of name is granted under, in the catalog version the request names, and that version. The mark
+// on a model short of instances is the newest version's, whichever version the request may still name for its price
+// (computeCatalogAt), so naming the version before the mark grants nothing. nil where either refuses.
+func (self *ComputeEngine) teeCatalogModel(ctx context.Context, catalogVersion uint64, name *sidecar.InferModelName, modelId string) (*ComputeCatalogVersion, *protocol.InferCatalogModel) {
+	version, refusal := self.computeCatalogAt(ctx, catalogVersion)
+	if refusal != nil || version == nil || version.Version != catalogVersion {
+		return nil, nil
+	}
+	newest, err := self.catalog.newest(ctx, catalogVersion)
+	if err != nil || len(newest) == 0 ||
+		computeCatalogStoodUnavailable(newest[0].Answer, ComputeProviderId(name.Provider), modelId) != protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED {
+		return nil, nil
+	}
+	entry := computeTeeCatalogModel(version, name, modelId)
+	if entry == nil {
+		return nil, nil
+	}
+	return version, entry
+}
+
 // The version's one TEE row of name, bound to the provider's model modelId and taking name's effort and new work (§4.3's
 // E7); nil where it has none, or two rows share the name.
 func computeTeeCatalogModel(version *ComputeCatalogVersion, name *sidecar.InferModelName, modelId string) *protocol.InferCatalogModel {
@@ -192,11 +212,7 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 	if !ok {
 		return refused, errComputeTeeRefused
 	}
-	version, refusal := engine.computeCatalogAt(ctx, request.catalogVersion)
-	if refusal != nil || version == nil || version.Version != request.catalogVersion {
-		return refused, errComputeTeeRefused
-	}
-	entry := computeTeeCatalogModel(version, name, self.route.modelId)
+	version, entry := engine.teeCatalogModel(ctx, request.catalogVersion, name, self.route.modelId)
 	// Re-read the signed policy after checking both K-112 results. The route we
 	// resolved and the catalog pin must still have the same production signer and bytes.
 	view := computeCatalogReadPolicyView(ctx, engine.deps.Policy, engine.catalog.teeEligibility(), engine.clock.Now)

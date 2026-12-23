@@ -66,6 +66,14 @@ func TestHarnessHostsForecastPlacesCommands(t *testing.T) {
 		if enclaves.asleep >= 0 {
 			world.asleep[enclaves.asleep] = true
 		}
+		// The person's own session with an enclave is the link in use, and the
+		// enclave still reports for the agent's commands.
+		pool := world.world.harness.hosts
+		release, err := pool.attach(world.hosts[1].source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
 		placed := <-world.place(t, false)
 		if placed.err != nil {
 			t.Fatal(placed.err)

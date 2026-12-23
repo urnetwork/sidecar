@@ -64,6 +64,9 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 	if err := self.closeAdmittedItems(); err != nil {
 		return err
 	}
+	if err := self.dropUsedMemberInvites(); err != nil {
+		return err
+	}
 	devices := self.waitingDevices.get()
 	if most := defaultSidecarWaitingDevicesSettings().DeviceCount; most < len(devices) {
 		devices = devices[:most]

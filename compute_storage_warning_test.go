@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -80,6 +81,40 @@ func TestComputeStorageWarningBalance(t *testing.T) {
 	reply = testComputeBalanceBody(ComputeAccountStateSuspended, 3, `,"storage_delete_time_ms":-1`)
 	if _, err := client.Balance(t.Context()); !errors.Is(err, ErrSidecarApiReply) {
 		t.Errorf("invalid deletion date returned %v", err)
+	}
+}
+
+// A balance's read keeps when the broker suspended the account, which an enclave's stop is set against
+// (DESIGN-COMPUTE §11.11), however late this device first reads it, and answers it to no surface.
+func TestComputeBalanceKeepsTheSuspensionsTimes(t *testing.T) {
+	clock := newTestComputeClock()
+	var reply string
+	host := newTestComputeHost(t, testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		computeBalanceRoute: func(*http.Request, []byte) (int, string) { return http.StatusOK, reply },
+	}))
+	client := newTestStorageWarningClient(t, host, clock)
+	start, paid := clock.Now().Add(-72*time.Hour), clock.Now().Add(-24*time.Hour)
+	reply = testComputeBalanceBody(ComputeAccountStateSuspended, 4, fmt.Sprintf(`,"state_time_ms":%d`, start.UnixMilli()))
+	balance, err := client.Balance(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := client.low.lastSuspension(); got == nil || got.Start.UnixMilli() != start.UnixMilli() || !got.Until.IsZero() {
+		t.Fatalf("suspended: %+v", got)
+	}
+	if printed, err := json.Marshal(balance); err != nil || strings.Contains(string(printed), "state_time") {
+		t.Errorf("a surface answers %s %v", printed, err)
+	}
+	reply = testComputeBalanceBody(ComputeAccountStateActive, 5, fmt.Sprintf(`,"state_time_ms":%d`, paid.UnixMilli()))
+	if _, err := client.Balance(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := client.low.lastSuspension(); got == nil || got.Start.UnixMilli() != start.UnixMilli() || got.Until.UnixMilli() != paid.UnixMilli() {
+		t.Fatalf("paid: %+v", got)
+	}
+	reply = testComputeBalanceBody(ComputeAccountStateActive, 6, `,"state_time_ms":-1`)
+	if _, err := client.Balance(t.Context()); !errors.Is(err, ErrSidecarApiReply) {
+		t.Errorf("a time that is no time: %v", err)
 	}
 }
 

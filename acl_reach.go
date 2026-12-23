@@ -270,15 +270,11 @@ func (self *AclState) EgressMode(subject AclSubject) bridge.BridgeEgressMode {
 func (self *AclState) egressMode(resolved *aclResolved) bridge.BridgeEgressMode {
 	// whether a row's subject is an atom the subject holds: a tag, a group, a derived atom or an autogroup
 	holdsAtom := func(subject Id) bool {
-		index, found := self.atomIndexes[subject]
-		if !found {
-			return false
-		}
 		if resolved.sidecar != nil {
-			_, holds := slices.BinarySearch(resolved.sidecar.atoms, index)
-			return holds
+			return self.sidecarHoldsEgressSubject(resolved.sidecar, subject)
 		}
-		return self.holdsAtom(resolved, index)
+		index, found := self.atomIndexes[subject]
+		return found && self.holdsAtom(resolved, index)
 	}
 	if self.bridgeMalformed {
 		return bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
@@ -322,6 +318,21 @@ func (self *AclState) egressMode(resolved *aclResolved) bridge.BridgeEgressMode 
 		return held
 	}
 	return bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO
+}
+
+// Whether an egress row's subject is an atom the sidecar holds. The tags of its admission count by themselves: one that
+// no rule names has no index, as an enclave's own tag has none, and an agents' incarnation takes no rule's atoms at all,
+// while the network's row and its sponsor's still say how it leaves (QD-1704).
+func (self *AclState) sidecarHoldsEgressSubject(sidecar *aclSidecarState, subject Id) bool {
+	if sidecar.facts != nil && slices.Contains(sidecar.facts.TagIds, subject) {
+		return true
+	}
+	index, found := self.atomIndexes[subject]
+	if !found {
+		return false
+	}
+	_, holds := slices.BinarySearch(sidecar.atoms, index)
+	return holds
 }
 
 // One BridgeEgressRow's subject and mode, false for bytes CompileBridgeRows never writes.

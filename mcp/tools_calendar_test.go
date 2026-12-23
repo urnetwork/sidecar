@@ -190,6 +190,10 @@ func (self *testMcpCalendarAuthority) ConfigWriter(sidecarId sidecar.Id, memberI
 	return false
 }
 
+func (self *testMcpCalendarAuthority) FormerConfigWriter(sidecarId sidecar.Id, memberId sidecar.Id, authPosition uint64) bool {
+	return false
+}
+
 func (self *testMcpCalendarAuthority) ApprovalCapable(sidecarId sidecar.Id) bool {
 	return false
 }

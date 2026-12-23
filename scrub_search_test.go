@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // Synthetic signed-reader fixtures. No network, enrollment or file updates.
 package sidecar
@@ -367,5 +367,24 @@ func TestScrubSearchSharedVaultBeforePersonalVault(t *testing.T) {
 		if personal := view(id, net.timeMs); personal == nil || !personal.unavailable {
 			t.Error("a personal vault escaped a missing history list")
 		}
+	}
+}
+
+// A preview names the repos whose files' names hold the value, which are general repos: the record's own view of the
+// policy answers for record logs, and said that nobody reads them.
+func TestScrubPreviewAsksThePolicyOfAFileRepo(t *testing.T) {
+	net := newTestConfigNet(t)
+	expires := net.timeMs + testConfigHourMs
+	repoId, reader := net.repoWithReader("scrub preview files", expires)
+	_, stranger := net.consentedMember("stranger")
+	vaultId := testConfigId("scrub preview vault")
+	net.mustPost(stranger, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
+	at := func(ms int64) RecordAuthView { return newConfigRecordAuth(net.log.State(), time.UnixMilli(ms)) }
+	if now := at(net.timeMs); !scrubReadsFiles(now, repoId, reader.sidecarId) || now.Reads(repoId, reader.sidecarId) {
+		t.Error("the reader of a repo is not warned of its files' names")
+	}
+	if scrubReadsFiles(at(net.timeMs), repoId, stranger.sidecarId) || scrubReadsFiles(at(expires), repoId, reader.sidecarId) ||
+		scrubReadsFiles(at(net.timeMs), vaultId, stranger.sidecarId) || scrubReadsFiles(RecordAuthUnavailable{}, repoId, reader.sidecarId) {
+		t.Error("a preview would name a repo its person can't read, or a vault")
 	}
 }

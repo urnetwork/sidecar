@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -219,7 +220,11 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 	if template.Id == "dead-code" {
 		preview.addFormatters(repo)
 	}
-	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 || len(preview.MissingPins) != 0 {
+	if len(preview.MissingPins) != 0 {
+		// the suite's or a formatter's, which the install's own preview doesn't list
+		return nil, fmt.Errorf("%w: this release pins no build of %s", ErrProgramTemplateUnavailable, strings.Join(preview.MissingPins, ", "))
+	}
+	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 {
 		return nil, ErrProgramTemplateUnavailable
 	}
 	quote, err := self.quoteDrafts(repo, template.Id, template.Selection.DraftModel)

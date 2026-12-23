@@ -29,25 +29,22 @@ type enclaveReadiness struct {
 
 // Accept only the device that did the provisioning. Community's log is
 // local and the verified caller is its one member's sidecar. The other
-// tiers require the current untagged consented admission. An enclave's own
-// incarnation is no such device, but in an agent-only network, where its
-// born incarnation is the first one (DESIGN-MCP.md §51.6): there it reports
-// itself, and its successor.
+// tiers require the current untagged consented admission. An agents'
+// enclave's incarnation is no such device. An agent-only network's born
+// enclave is that network's ordinary first device (DESIGN-MCP.md §51.6), so
+// it reports itself, and as its sponsor its successor.
 func (self *EnclaveOrchestrator) Ready(ctx context.Context, caller *ComputeCaller, report EnclaveReadinessReport) (*EnclaveRecord, error) {
 	if caller == nil || caller.NetworkId != report.Ref.NetworkId || caller.SidecarId == (sidecar.Id{}) ||
-		caller.MemberId == (sidecar.Id{}) || caller.Tagged() || caller.ReadOnly ||
+		caller.MemberId == (sidecar.Id{}) || caller.Tagged() || caller.EnclaveIncarnation || caller.ReadOnly ||
 		caller.Ephemeral || caller.DelegationAdmitted || !caller.Community && !caller.Consented {
 		return nil, ErrEnclaveInvalid
 	}
-	kind, err := self.agentReport(ctx, caller, report.Ref)
+	born, err := self.bornReport(ctx, caller, report.Ref)
 	if err != nil {
 		return nil, err
 	}
-	if caller.EnclaveIncarnation && kind == enclaveAgentReportNone {
-		return nil, ErrEnclaveInvalid
-	}
 	ready := &enclaveReadiness{sponsorSidecarId: caller.SidecarId, report: report}
-	if kind == enclaveAgentReportBorn {
+	if born {
 		if err := self.bornJoins(ctx, ready); err != nil {
 			return nil, err
 		}

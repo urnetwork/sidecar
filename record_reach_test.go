@@ -135,7 +135,7 @@ func TestRecordReachCoalescesAcrossAWindowEdge(t *testing.T) {
 	}
 	receipt := receipts[0]
 	if receipt.GetStreamCount() != 3 || receipt.GetByteCount() != 1500 || receipt.GetWindowStartMillis() != windowStart.UnixMilli() ||
-		receipt.GetKind() != uint32(sidecar.RecordReachKindForward) || receipt.GetPolicyVersion() != 7 ||
+		receipt.GetKind() != uint32(sidecar.RecordReachKindReceive) || receipt.GetPolicyVersion() != 7 ||
 		len(receipt.GetPeers()) != 1 || !bytes.Equal(receipt.GetPeers()[0], peerId.Bytes()) || len(receipt.GetRelays()) != 1 {
 		t.Fatalf("receipt %v", receipt)
 	}

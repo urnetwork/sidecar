@@ -339,6 +339,8 @@ func TestHumanInputRecordsAHeldCall(t *testing.T) {
 			input.settings.Host = leaving
 		}, state: HarnessHumanInputDeclined, why: harnessHumanWhyExpired},
 		{label: "fifth field", set: func() { leaving.leave = func() { input.EndRun(runId) } }, state: HarnessHumanInputDeclined, why: harnessHumanWhyEnded},
+		// a device that was suspended with the dialog open
+		{label: "sixth field", set: func() { input.settings.Host = &testHumanGoneHost{testHumanHost: host} }, state: HarnessHumanInputDeclined, why: harnessHumanWhyEnded},
 	} {
 		step.set()
 		values, err := input.resolve(t.Context(), request, []HumanInputField{{Kind: "text", Label: step.label}})
@@ -365,12 +367,75 @@ func TestHumanInputRecordsAHeldCall(t *testing.T) {
 		}
 	}
 	// a caller that left before the dialog was never asked
-	if _, err := input.resolve(left, request, []HumanInputField{{Kind: "text", Label: "sixth field"}}); err == nil || len(kept) != 6 {
+	if _, err := input.resolve(left, request, []HumanInputField{{Kind: "text", Label: "seventh field"}}); err == nil || len(kept) != 7 {
 		t.Fatalf("a caller that had left: %v, %d ends kept", err, len(kept))
 	}
 	input.settings.Host, unkept = host, errors.New("the vault takes nothing")
-	if values, err := input.resolve(t.Context(), request, []HumanInputField{{Kind: "text", Label: "seventh field"}}); err == nil || values != nil {
+	last := []HumanInputField{{Kind: "text", Label: "eighth field"}}
+	if values, err := input.resolve(t.Context(), request, last); err == nil || values != nil {
 		t.Fatal("an answer that was not kept filled its call")
+	}
+	// nor does it fill a later call of the run, though the person chose to keep it for the run
+	unkept = nil
+	prompts := host.calls
+	values, err := input.resolve(t.Context(), request, last)
+	if err != nil || host.calls != prompts+1 || kept[len(kept)-1].Fields[0].Filled != HarnessHumanFilledTyped {
+		t.Fatalf("the call after it: %v, asked %d times, kept as %+v", err, host.calls-prompts, kept[len(kept)-1])
+	}
+	values.close()
+}
+
+// A host whose device lost its standing with the dialog open.
+type testHumanGoneHost struct {
+	*testHumanHost
+}
+
+// Shows the request and has no answer to give.
+func (self *testHumanGoneHost) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
+	self.testHumanHost.prompt = request
+	return nil, ErrHumanInputUnavailable
+}
+
+// A host whose runs ask through one broker, and whose enclave is the test's.
+type testHumanBashEndHost struct {
+	SidecarHost
+	HumanEnclaveHost
+	input *HumanInput
+}
+
+func (self *testHumanBashEndHost) HumanInputFor(*Sidecar) *HumanInput { return self.input }
+
+// The daemon says whose command it runs. One of an attached harness's run is recorded and counted there; one the person
+// typed at their own terminal is of no run, and is filled with nothing kept or counted (DESIGN-COMPUTE 37.17).
+func TestHumanBashOwnCommandIsOfNoRun(t *testing.T) {
+	_, world, _ := newTestHumanDevice(t)
+	input := newTestHuman(t, &testHumanHost{text: "fictional value"})
+	kept, counted := []*HarnessHumanInput{}, 0
+	input.settings.Record = func(ctx context.Context, agentId Id, ended *HarnessHumanInput) error {
+		kept = append(kept, ended)
+		return nil
+	}
+	input.settings.Count = func(context.Context, Id, func(tally *RunPrivateTally)) { counted += 1 }
+	enclave := &testHumanEnclaveEnd{testHumanEnclave: &testHumanEnclave{destination: HumanDestination{
+		EnclaveId: NewId(), IncarnationId: NewId(), Origin: "demo", Provider: "synthetic", Label: "A1", Egress: "none"}}, stdout: "done"}
+	world.sidecar.host = &testHumanBashEndHost{SidecarHost: world.sidecar.host, HumanEnclaveHost: enclave, input: input}
+	params, runId := &HumanBashParams{Command: "login < ⟦ask:password:Demo⟧"}, NewId()
+	defer input.EndRun(runId)
+	for _, step := range []struct {
+		runId Id
+		kept  int
+		count int
+	}{{}, {runId: runId, kept: 1, count: 2}, {kept: 1, count: 2}} {
+		result, err := world.sidecar.HumanBash(t.Context(), params, step.runId, Id{})
+		if err != nil || result.Stdout != "done" {
+			t.Fatalf("the command of run %s: %+v, %v", step.runId, result, err)
+		}
+		if len(kept) != step.kept || counted != step.count {
+			t.Fatalf("after the command of run %s %d ends are kept and %d counts made", step.runId, len(kept), counted)
+		}
+	}
+	if kept[0].RunId != runId || kept[0].ToolName != "enclave_exec" {
+		t.Fatalf("the attached run's command is kept as %+v", kept[0])
 	}
 }
 

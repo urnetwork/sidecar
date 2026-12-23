@@ -170,7 +170,7 @@ closed      → received (closed by mistake)
 3. **`wont_fix` needs a note and can be reversed.** The mock says "not planned for the next release" about an item that stays on the board (M:778).
 4. **`closed` carries a `reason`:** `answered`, `thanks`, or `not_actionable`. `not_actionable` covers spam, probes, and items that fail the honesty review, and it's silent.
 5. **Stale writes are refused.** A dev's update carries `expected_seq`, and a stale one gets 409, so two tools can't both move an entry (§13).
-6. **No automatic reopen.** An auto report from a version at or past `fixed_in` sets `regressed: true` and queues triage.
+6. **No automatic reopen.** An auto report from a version at or past `fixed_in` sets `regressed: true` and queues triage. The mark is read off the entry, whose client version is the latest release that reported it: a `fixed` entry is regressed while that release is at or past `fixed_in`, both compared by their numbers. `next` and `server:<date>` name no release, so nothing is at or past them. The queue is `GET /v1/triage/entries?regressed=true` (`sidecarctl support list --regressed`). The status, `seq` and the sender's answer stay as they were; a developer who reopens the entry clears it, and it stays clear once the entry is fixed in a later release than any that reported it.
 
 **Board items** have the same five statuses. A linked entry follows its board item's status and `fixed_in`, each change arriving as an event on the entry, so a board item's note must be written for everyone linked to it. **Update cards** (Shipped, Fixed, New, Improved, R:1907) describe releases, not entries; a dev writes each one, and a status change doesn't publish a card.
 

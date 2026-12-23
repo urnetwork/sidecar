@@ -1,0 +1,147 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"errors"
+	"maps"
+	"strings"
+	"testing"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// §11.12's display names: a head keeps each repo's under its id beside the devices' and the auth keys' names, which a
+// change to one never touches; an empty name removes it, a head at its bound takes no more, and a row this release
+// cannot show is left out without refusing the head.
+func TestConfigRepoNamesLiveInTheNamesFile(t *testing.T) {
+	net := newTestConfigNet(t)
+	head, err := testConfigHead(t, net).WithFile(ConfigHeadNamesPath, testConfigMarshal(t, &protocol.ConfigNameTable{
+		Names:    []*protocol.ConfigName{{SidecarId: net.owner.sidecarId.Bytes(), Name: "laptop"}},
+		AuthKeys: []*protocol.ConfigAuthKeyName{{AuthKeyId: Id{9}.Bytes(), Name: "CI runners"}},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoIds := []Id{{1}, {2}, {3}}
+	settings := &ConfigRepoNameSettings{NameMaxByteCount: 128, MaxCount: 2}
+	requireNames := func(head *ConfigHead, want map[Id]string) {
+		t.Helper()
+		got, err := head.RepoNames()
+		if err != nil || !maps.Equal(got, want) {
+			t.Errorf("the head names %v, not %v: %v", got, want, err)
+		}
+		table := testConfigNameTable(t, head)
+		if len(table.GetNames()) != 1 || table.GetNames()[0].GetName() != "laptop" || len(table.GetAuthKeys()) != 1 {
+			t.Errorf("the other names changed: %v", table)
+		}
+	}
+	both, err := head.withRepoNames(map[Id]string{repoIds[1]: "notes", repoIds[0]: "notes"}, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireNames(both, map[Id]string{repoIds[0]: "notes", repoIds[1]: "notes"})
+	if table := testConfigNameTable(t, both); string(table.GetRepos()[0].GetRepoId()) != string(repoIds[0].Bytes()) {
+		t.Error("the names are not in repo id order")
+	}
+	if same, err := both.withRepoNames(map[Id]string{repoIds[1]: "notes"}, settings); err != nil || same != both {
+		t.Errorf("the name a repo has already changed the head: %v", err)
+	}
+	if _, err := both.withRepoNames(map[Id]string{repoIds[2]: "photos"}, settings); !errors.Is(err, ErrConfigRepoNamesFull) {
+		t.Errorf("a name past the bound: %v", err)
+	}
+	swapped, err := both.withRepoNames(map[Id]string{repoIds[1]: "", repoIds[2]: "photos"}, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireNames(swapped, map[Id]string{repoIds[0]: "notes", repoIds[2]: "photos"})
+	unnamed, err := swapped.withRepoNames(map[Id]string{repoIds[0]: "", repoIds[2]: ""}, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !proto.Equal(testConfigNameTable(t, unnamed), testConfigNameTable(t, head)) {
+		t.Error("a head whose last repo name went is not the head before the first")
+	}
+	// an auth key's change keeps them, down to the last key
+	keyless, err := both.withAuthKeyName(Id{9}, "", DefaultConfigAuthKeyNameSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names, err := keyless.RepoNames(); err != nil || len(names) != 2 {
+		t.Errorf("removing a key's name left %v: %v", names, err)
+	}
+
+	odd, err := head.WithFile(ConfigHeadNamesPath, testConfigMarshal(t, &protocol.ConfigNameTable{
+		Names: testConfigNameTable(t, head).GetNames(), AuthKeys: testConfigNameTable(t, head).GetAuthKeys(),
+		Repos: []*protocol.ConfigRepoName{
+			{RepoId: []byte{9}, Name: "short id"}, {RepoId: repoIds[0].Bytes(), Name: strings.Repeat("n", 129)},
+			{RepoId: repoIds[2].Bytes(), Name: "photos"},
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireNames(odd, map[Id]string{repoIds[2]: "photos"})
+}
+
+// A repo's name is one line a person can read, and only a person's own act on an Owner's or Admin's device gives one,
+// to a repo the network holds.
+func TestConfigRepoNameRefusals(t *testing.T) {
+	for name, want := range map[string]string{" field notes ": "field notes", "": "", "notes (Pixel)": "notes (Pixel)", strings.Repeat("n", 128): strings.Repeat("n", 128)} {
+		if got, err := ConfigRepoNameOf(name, nil); err != nil || got != want {
+			t.Errorf("%q reads %q: %v", name, got, err)
+		}
+	}
+	for _, name := range []string{"two\nlines", "a\x00b", string([]byte{0xff}), strings.Repeat("é", 65)} {
+		if got, err := ConfigRepoNameOf(name, nil); !errors.Is(err, ErrConfigRepoNameInvalid) || got != "" {
+			t.Errorf("%q reads %q: %v", name, got, err)
+		}
+	}
+	world := newTestImplicitTagPreviewWorld(t, "repo names", testImplicitTagPreviewTags(t))
+	running := testImplicitTagPreviewSidecar(world, world.net.owner)
+	ref := world.activationWriter(world.net.owner)
+	state := running.authority().(*ConfigAuthority).client.State()
+	acl, err := state.Acl()
+	if err != nil || len(acl.RepoIds()) == 0 {
+		t.Fatalf("the world's repos: %v", err)
+	}
+	repoId := acl.RepoIds()[0]
+	for _, origin := range []SidecarActOrigin{0, SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		if err := running.SetRepoNames(t.Context(), map[Id]string{repoId: "notes"}, origin); !errors.Is(err, ErrSidecarActMode) {
+			t.Errorf("a name from origin %d: %v", origin, err)
+		}
+	}
+	for _, names := range []map[Id]string{{repoId: "two\nlines"}, {testConfigId("no repo"): "notes"}} {
+		if err := running.SetRepoNames(t.Context(), names, SidecarActConfirmed); !errors.Is(err, ErrConfigRepoNameInvalid) {
+			t.Errorf("naming %v: %v", names, err)
+		}
+	}
+	if names, ok := running.RepoNames(); !ok || len(names) != 0 {
+		t.Errorf("the verified config names %v, %t", names, ok)
+	}
+	if len(ref.prepared) != 0 {
+		t.Fatal("a refused name prepared a head")
+	}
+	// the writer takes the head with the name in it and nothing else changed
+	if err := running.SetRepoNames(t.Context(), map[Id]string{repoId: " notes "}, SidecarActConfirmed); !errors.Is(err, errTestImplicitTagActivationPrepared) || len(ref.prepared) != 1 {
+		t.Fatalf("a confirmed name prepared %d heads: %v", len(ref.prepared), err)
+	}
+	if names, err := ref.prepared[0].RepoNames(); err != nil || len(names) != 1 || names[repoId] != "notes" {
+		t.Errorf("the prepared head names %v: %v", names, err)
+	}
+	for _, path := range world.head.Paths() {
+		if path != ConfigHeadNamesPath && string(ref.prepared[0].File(path)) != string(world.head.File(path)) {
+			t.Errorf("naming a repo changed %s", path)
+		}
+	}
+
+	admin := world.admitAdmin()
+	member := testImplicitTagPreviewSidecar(world, admin)
+	world.setAdmin(admin.memberId, false)
+	world.publish()
+	if err := member.SetRepoNames(t.Context(), map[Id]string{repoId: "notes"}, SidecarActConfirmed); !errors.Is(err, ErrServiceSettingsSigner) {
+		t.Errorf("a member's device named a repo: %v", err)
+	}
+}

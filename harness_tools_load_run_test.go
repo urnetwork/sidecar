@@ -600,6 +600,56 @@ func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 	}
 }
 
+// An agent paired with a mentor loads tools like any other: its mentor_ask, which its pairing gave it and no registry
+// serves, stays declared beside what the load adds. The pairing alone gives that tool, so an unpaired agent cannot load
+// it, and a tool the registry no longer serves is still refused.
+func TestHarnessToolsLoadKeepsTheMentorsTool(t *testing.T) {
+	report := &harnessTestTool{name: "report", description: "Reports."}
+	var onFetch func()
+	world := newHarnessToolsLoadWorld(t, map[string]*HarnessToolSpec{"report": harnessTestSpec(report, true, HarnessProfileLocal)}, &onFetch)
+	script := newHarnessToolsLoadScript(world)
+	for _, ceiling := range [][]string{nil, {"read", "report", harnessToolToolsLoad}} {
+		started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessStrengthTestWeakModel, Tools: ceiling,
+			Mentor: harnessStrengthTestStrongModel, MentorLabelAcknowledged: true, Budget: &HarnessBudget{Id: NewId()}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent := started.(*harnessAgent)
+		held, _, ok := agent.toolSet.tool("mentor_ask")
+		if !ok || !agent.weakHarness() {
+			t.Fatalf("the paired agent starts with %v", agent.toolSet.names)
+		}
+		accepted, _, err := agent.acceptToolsLoad(t.Context(), "c0", []string{"report"})
+		if err != nil || !slices.Equal(accepted, []string{"report"}) {
+			t.Fatalf("under the ceiling %v the paired agent's load accepted %v, %v", ceiling, accepted, err)
+		}
+		selection, err := world.harness.modelEntry(t.Context(), agent.currentModel())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.admitToolsLoad(t.Context(), selection); err != nil {
+			t.Fatal(err)
+		}
+		if after, _, ok := agent.toolSet.tool("mentor_ask"); !ok || after != held {
+			t.Errorf("after the load the paired agent holds %v", agent.toolSet.names)
+		}
+		if _, _, ok := agent.toolSet.tool("report"); !ok {
+			t.Errorf("the load gave the paired agent %v", agent.toolSet.names)
+		}
+		agent.toolSet.add("withdrawn", &harnessTestTool{name: "withdrawn"}, harnessTestSpec(&harnessTestTool{name: "withdrawn"}, true, HarnessProfileLocal))
+		if _, _, err := agent.acceptToolsLoad(t.Context(), "c0", []string{"web_fetch"}); err == nil {
+			t.Error("a load kept a tool that the registry no longer serves")
+		}
+	}
+
+	unpaired := world.agent(t, harnessStrengthTestWeakModel)
+	script.push([][3]string{{"c1", harnessToolToolsLoad, `{"names":["mentor_ask"]}`}}, "None.")
+	world.prompt(t, unpaired, "Ask your mentor.")
+	if refused := harnessToolsLoadResult(t, world, unpaired, "c1"); !refused.IsError() || !strings.Contains(refused.Text(), ErrHarnessToolOutsideProfile.Error()) {
+		t.Errorf("an unpaired agent's load of mentor_ask answered %q", refused.Text())
+	}
+}
+
 // The body a Messages writer sends for request, and its prefix.
 func harnessToolsLoadWire(t *testing.T, request *InferRequest) (string, *InferCachePrefix) {
 	t.Helper()

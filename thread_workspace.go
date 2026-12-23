@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -334,7 +335,7 @@ func (self *harnessThreads) containerAccess(ctx context.Context, holder Id, addr
 	if err != nil {
 		return nil, Id{}, err
 	}
-	if rights := NewRecordAuthView(host.sidecar.ConfigFollower().Client().State()); !rights.Reads(remote.RepoId, holder) || !rights.Writes(remote.RepoId, holder) {
+	if !threadContainerHolderReaches(host.sidecar.ConfigFollower().Client().State(), holder, remote.RepoId, self.harness.clock.Now()) {
 		return nil, Id{}, ErrSidecarApprovalAuthority
 	}
 	identity := self.harness.network.Identity()
@@ -349,6 +350,18 @@ func (self *harnessThreads) containerAccess(ctx context.Context, holder Id, addr
 	}
 	args.Taint = func(context.Context) error { return nil }
 	return args, client, nil
+}
+
+// Whether the enclave holder may read and write the general repository repoId at now, by the rules EVS itself holds it to:
+// what its sponsor is granted there, inside its own admission (DESIGN-COMPUTE §11.4). The record's view of the rules
+// (NewRecordAuthView) answers for logs alone and gives nobody a right to such a repository.
+func threadContainerHolderReaches(state *ConfigState, holder Id, repoId Id, now time.Time) bool {
+	if state == nil {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl != nil &&
+		acl.EvsAccess(AclSidecarSubject(holder), repoId, AclTokenAudienceEvs, now).Rights.Has(AclEvsRead|AclEvsWrite)
 }
 
 // Whether remote, the origin a container names, is the repository this device lists at the address listed. A container's

@@ -91,6 +91,14 @@ func TestIssueMemberInviteMakesTheWholeLink(t *testing.T) {
 		fragment.InviterSidecarId != identity.SidecarId || !bytes.Equal(fragment.InviterIdentityKeySha256, testSigningKeyHash(identity.IdentityPublicKey)) {
 		t.Fatalf("the link's client-only part vouches for another device or network")
 	}
+	// the invite's link is made once, so nothing changes the role it admits at or the device that joins by it
+	if link, err := world.sidecar.IssueMemberInvite(&MemberInviteIssue{Bearer: world.invite.Bearer(), Role: bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN,
+		ExpireTime: world.clock.Now().Add(time.Hour)}); link != "" || !errors.Is(err, ErrMemberInviteIssued) {
+		t.Errorf("a second link of one invite: %v", err)
+	}
+	if kept := world.kept(t); kept == nil || kept.role != bridge.MemberRole_MEMBER_ROLE_MEMBER || !bytes.Equal(kept.joinSecret, fragment.JoinSecret) {
+		t.Errorf("a second link changed the invite: %+v", kept)
+	}
 	bearer, _ := testMemberInviteBearer(t)
 	issue := &MemberInviteIssue{Bearer: bearer, Role: bridge.MemberRole_MEMBER_ROLE_MEMBER, ExpireTime: world.clock.Now().Add(time.Hour)}
 	for name, roles := range map[string]map[Id]bridge.MemberRole{
@@ -111,10 +119,11 @@ func TestInviteesFirstDeviceIsApprovedByTheInviter(t *testing.T) {
 	for _, check := range []struct {
 		role   bridge.MemberRole
 		signed bridge.MemberRole
+		shown  string
 	}{
-		{role: bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN, signed: bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN},
+		{role: bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN, signed: bridge.MemberRole_MEMBER_ROLE_BILLING_ADMIN, shown: "billing_admin"},
 		// one of the AdminSet's is signed apart by it
-		{role: bridge.MemberRole_MEMBER_ROLE_ADMIN, signed: bridge.MemberRole_MEMBER_ROLE_MEMBER},
+		{role: bridge.MemberRole_MEMBER_ROLE_ADMIN, signed: bridge.MemberRole_MEMBER_ROLE_MEMBER, shown: "member"},
 	} {
 		world := newTestInviteJoin(t, check.role)
 		world.api.record.InviteJoin = world.join(t, world.inviteeId)
@@ -123,6 +132,9 @@ func TestInviteesFirstDeviceIsApprovedByTheInviter(t *testing.T) {
 		if len(items) != 1 || *items[0].SidecarId != world.api.target || *items[0].MemberId != world.inviteeId || items[0].SafetyNumber != world.number ||
 			!slices.Contains(items[0].Decisions, SidecarDecisionApprove) {
 			t.Fatalf("%s: %d items: %+v", check.role, len(items), items)
+		}
+		if items[0].JoinsAs != check.shown {
+			t.Errorf("%s: the person is asked about one who joins as %q", check.role, items[0].JoinsAs)
 		}
 		if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
 			t.Fatalf("%s: %d statements were signed with nobody asked", check.role, len(posts))
@@ -162,6 +174,119 @@ func TestInviteesFirstDeviceIsApprovedByTheInviter(t *testing.T) {
 		if kept, err := world.sidecar.keepsMemberInvite(world.invite.InviteId()); err != nil || kept {
 			t.Errorf("%s: a used invite's join secret is kept: %t %v", check.role, kept, err)
 		}
+	}
+}
+
+// Reads the invite this device keeps.
+func (self *testInviteJoin) kept(t *testing.T) *keptMemberInvite {
+	t.Helper()
+	kept, err := self.sidecar.keptMemberInvite(self.invite.InviteId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kept
+}
+
+// A person removed after their device was asked about is not admitted by the item that is still open: the log holds no
+// member to remove, so the approval reads the device from api again, and signs nothing.
+func TestInvitedDeviceIsReadAgainAtItsApproval(t *testing.T) {
+	world := newTestInviteJoin(t, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.api.record.InviteJoin = world.join(t, world.inviteeId)
+	world.lookInvited(t)
+	items := world.pending(t)
+	if len(items) != 1 {
+		t.Fatalf("%d items", len(items))
+	}
+	world.api.record.Status = "revoked"
+	if err := world.sidecar.DecideApproval(t.Context(), items[0].ApprovalId, SidecarDecisionApprove, SidecarActConfirmed, nil); !errors.Is(err, ErrDeviceAdmissionTarget) {
+		t.Errorf("the approval of a removed person's device: %v", err)
+	}
+	if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
+		t.Errorf("%d statements were signed for a removed person", len(posts))
+	}
+	if kept := world.kept(t); kept == nil || kept.admitting != (Id{}) {
+		t.Errorf("the refused approval used the invite: %+v", kept)
+	}
+	world.api.record.Status = "active"
+	if err := world.sidecar.DecideApproval(t.Context(), items[0].ApprovalId, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
+		t.Errorf("the approval of a standing person's device: %v", err)
+	}
+}
+
+// An approval whose answer was lost leaves the invite to its one device: no other joins by it meanwhile, and its join
+// secret is erased once the log shows the device in.
+func TestLostApprovalKeepsTheInviteForItsOneDevice(t *testing.T) {
+	world := newTestInviteJoin(t, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.api.record.InviteJoin = world.join(t, world.inviteeId)
+	world.lookInvited(t)
+	items := world.pending(t)
+	if len(items) != 1 {
+		t.Fatalf("%d items", len(items))
+	}
+	world.api.delta.answers = []string{"ok", "lost"}
+	if err := world.sidecar.DecideApproval(t.Context(), items[0].ApprovalId, SidecarDecisionApprove, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarActPending) {
+		t.Fatalf("a lost answer: %v", err)
+	}
+	first := world.api.target
+	if kept := world.kept(t); kept == nil || kept.admitting != first {
+		t.Fatalf("the invite is not kept as the device's: %+v", kept)
+	}
+
+	// another device with the same link, while the first one's admission is on its way
+	second := NewId()
+	signed, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{NetworkId: world.sidecar.currentIdentity().NetworkId, SidecarId: second,
+		ClientId: world.api.clientId, Generation: 1, IssuedAt: world.clock.Now()}, bytes.Repeat([]byte{3}, 32), bytes.Repeat([]byte{4}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := VerifySidecarIdentityBinding(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.api.target, world.key = second, binding.IdentityPublicKey
+	world.api.record = &sidecarIdentityReply{SidecarId: &second, Status: "active", IdentityAlg: configIdentityAlgDouble,
+		IdentityPublicKey: binding.IdentityPublicKey, Binding: signed}
+	world.api.record.InviteJoin = world.join(t, world.inviteeId)
+	inviteId := world.invite.InviteId()
+	world.sidecar.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: second, MemberId: world.inviteeId, InviteId: &inviteId}})
+	if err := world.sidecar.openWaitingDevicesPass(t.Context()); !errors.Is(err, ErrSidecarApprovalAuthority) {
+		t.Errorf("the second device's look: %v", err)
+	}
+	if items := world.pending(t); len(items) != 0 {
+		t.Errorf("one invite asks about a second device: %+v", items[0])
+	}
+
+	// the first one's admission landed
+	world.sidecar.waitingDevices.set(nil)
+	world.api.target = first
+	world.stand(func(row *bridge.SidecarRow) { row.MemberId = world.inviteeId.Bytes() })
+	if err := world.sidecar.openWaitingDevicesPass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if kept := world.kept(t); kept != nil {
+		t.Error("a used invite's join secret is still kept once the log shows its device")
+	}
+}
+
+// A crash between keeping the invite as the device's and signing leaves the item open, and the same device goes in.
+func TestApprovalGoesOnAfterACrashBeforeItsSignature(t *testing.T) {
+	world := newTestInviteJoin(t, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	world.api.record.InviteJoin = world.join(t, world.inviteeId)
+	world.lookInvited(t)
+	items := world.pending(t)
+	if len(items) != 1 {
+		t.Fatalf("%d items", len(items))
+	}
+	kept := world.kept(t)
+	kept.admitting = world.api.target
+	if err := kept.put(world.sidecar.currentCoreSecrets()); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.DecideApproval(t.Context(), items[0].ApprovalId, SidecarDecisionApprove, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if posts := world.api.delta.postsSoFar(); len(posts) != 2 || world.kept(t) != nil {
+		t.Errorf("%d statements, the invite kept %t", len(posts), world.kept(t) != nil)
 	}
 }
 
@@ -275,6 +400,18 @@ func TestEnrollJoinsByItsInvite(t *testing.T) {
 
 	memberId := NewId()
 	setMember(&memberId)
+	// an ephemeral key's client, which api marks by its close capability, joins by no invite
+	setClose := func(closeCapability string) {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.closeCapability = closeCapability
+	}
+	setClose("synthetic-close")
+	refuse("an ephemeral key's client", ErrMemberInviteJoinEphemeral, &SidecarEnrollCredential{Invite: inviter.link})
+	if paths := world.api.requestedPaths(); slices.Contains(paths, "/sidecar/bind") {
+		t.Fatalf("an ephemeral client was bound by an invite: %v", paths)
+	}
+	setClose("")
 	if err := world.sidecar.Enroll(t.Context(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Invite: inviter.link}); err != nil {
 		t.Fatal(err)
 	}

@@ -108,6 +108,30 @@ type sidecarFirstEnrollment struct {
 	admission *sidecarPendingStatement
 }
 
+// Drops what an enrollment that ended before it committed sidecar.json left in the network's keychain and the next one's
+// own records would not replace: its anchor, whose head another key's bundle does not name; its Delegation's reader seed;
+// and the admission it signed for a sidecar that never was, which an admitted device would post. Only for a network this
+// instance has no record of, so no device's own records are here.
+func clearKilledEnrollment(secrets SidecarSecrets) error {
+	for _, prefix := range []string{sidecarPendingStatementPrefix, sidecarPendingActPrefix} {
+		names, err := secrets.List(prefix)
+		if err != nil {
+			return err
+		}
+		for _, name := range names {
+			if err := secrets.Delete(name); err != nil {
+				return err
+			}
+		}
+	}
+	for _, name := range []string{sidecarAnchorRecordName, sidecarDelegationReaderKeyRecordName} {
+		if err := secrets.Delete(name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Writes the keychain first and commits sidecar.json last. A partial replacement never becomes
 // the next retry's identity and cannot authorize cleanup of the retired device.
 func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sidecarFirstEnrollment) error {
@@ -120,7 +144,8 @@ func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sid
 	if enrollment.startingOver && !startingOver {
 		return ErrSidecarEnrolled
 	}
-	if connectInstanceId, recorded := self.connectInstanceIdOf(record.NetworkId); recorded {
+	connectInstanceId, recorded := self.connectInstanceIdOf(record.NetworkId)
+	if recorded {
 		if !enrollment.knownNetwork {
 			return ErrSidecarEnrolled
 		}
@@ -153,6 +178,11 @@ func (self *Sidecar) persistFirstEnrollment(ctx context.Context, enrollment *sid
 		return err
 	}
 	secrets := instance.secrets(record.NetworkId, sidecarCoreSecretsNamespace)
+	if !recorded && !startingOver {
+		if err := clearKilledEnrollment(secrets); err != nil {
+			return err
+		}
+	}
 	if _, err := persistSidecarIdentity(secrets, enrollment.keys, enrollment.binding); err != nil {
 		return err
 	}

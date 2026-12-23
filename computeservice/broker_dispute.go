@@ -157,6 +157,18 @@ func serveComputeInferDispute(request *ComputeRequest) {
 		request.Refuse(refusal)
 		return
 	}
+	if caller.EnclaveIncarnation && dispute.ChargeId != nil {
+		// an enclave has charges of its own alone to dispute, never another sidecar's of its sponsor's network
+		own, err := engine.direct.ledger().HeldFor(request.Ctx, caller.NetworkId, *dispute.ChargeId, caller.SidecarId)
+		if err != nil {
+			request.Unavailable()
+			return
+		}
+		if !own {
+			request.Refuse(&ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidRequest})
+			return
+		}
+	}
 	answer, err := engine.computeDisputeCount(request.Ctx, dispute)
 	switch {
 	case errors.Is(err, controller.ErrComputeRefundArgs):

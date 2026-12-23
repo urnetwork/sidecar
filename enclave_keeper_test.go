@@ -160,6 +160,29 @@ func TestEnclaveLostRevokedByHousekeeping(t *testing.T) {
 	}
 }
 
+// The person's list names what a lost enclave leaves waiting. One that runs, or whose card another incarnation's is,
+// names nothing (DESIGN-COMPUTE §34.5).
+func TestEnclaveLostSummaryNamesItsWaits(t *testing.T) {
+	world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+	world.facts.View.State, world.facts.ProviderLost, world.facts.Revoked = protocol.EnclaveState_ENCLAVE_STATE_FAILED, true, true
+	world.facts.PinnedHost = false
+	for _, test := range []struct {
+		state string
+		later uint64
+		waits []string
+	}{
+		{state: "failed", waits: []string{"a person's device to start the enclave again", "the enclave's next incarnation"}},
+		{state: "failed", later: 1},
+		{state: "running"},
+	} {
+		summary := &EnclaveSummary{EnclaveId: world.enclaveId, Incarnation: world.facts.View.Incarnation + test.later, State: test.state}
+		summary.holdLost(t.Context(), world.keeper)
+		if !slices.Equal(summary.Waits, test.waits) {
+			t.Fatalf("%s, %d later: the summary's waits are %q", test.state, test.later, summary.Waits)
+		}
+	}
+}
+
 // Only a loss that nobody restarts gives the month back. A kept enclave's
 // next incarnation draws it, and an own cloud's enclave never had one.
 func TestEnclaveLossReturnsAnUnkeptMonth(t *testing.T) {

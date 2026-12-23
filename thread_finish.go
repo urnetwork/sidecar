@@ -24,6 +24,12 @@ type ThreadFinishRunner interface {
 	Publish(ctx context.Context, step ThreadFinishStep, permit *ThreadFinishPermit) (*ThreadFinishEvidence, error)
 }
 
+// A runner whose work lies on another machine of the person's, which hears of the merge once the vault says that the
+// thread is finished: before that, what it then files of the same work would stand beside the person's close.
+type threadFinishSettler interface {
+	settle(ctx context.Context, version *ThreadVersion)
+}
+
 // A verified host write. An open pull waits, and a merged one carries its merge commit.
 type ThreadFinishEvidence struct {
 	Commit      *EvsGitOid
@@ -178,6 +184,16 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			return nil
 		}
 		step, err := runner.Inspect(ctx, v.clone(), practice)
+		if held != nil && errors.Is(err, ErrThreadReviewChanged) {
+			if again := host.lookAgain(ctx, d.store, held, v); again != nil {
+				v, t = again, again.Thread
+				d.preview.Untrusted = d.preview.Untrusted || v.Flagged
+				if !choice.All {
+					d.renew(v)
+				}
+				step, err = runner.Inspect(ctx, v.clone(), practice)
+			}
+		}
 		if held != nil {
 			if blocked := held.finishBlocked(err); blocked != "" {
 				d.preview.Blocked = blocked
@@ -646,6 +662,11 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 	finished, err := local.mark(ctx, ThreadStateFinished, proof, "Merged "+commit.String())
 	if err != nil {
 		return err
+	}
+	if settler, ok := runner.(threadFinishSettler); ok {
+		if landed, err := self.store.land(ctx, finished.Thread.Id, finished.EntryId); err == nil {
+			settler.settle(ctx, landed)
+		}
 	}
 	if err := threadFinishChecks(ctx, runner, step); err != nil {
 		return err

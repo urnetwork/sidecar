@@ -52,6 +52,12 @@ const (
 	RedactionStoreReasonSize = "size"
 	// another account's file, or one this one may not replace
 	RedactionStoreReasonPermission = "permission"
+	// it was moved or removed before its turn came, by its harness or the person: what was moved may still hold the
+	// value, and the next search names it where it is now
+	RedactionStoreReasonGone = "gone"
+	// since the person accepted, the value came to stand in reasoning its provider sealed, so the session may not
+	// resume, which the offer did not say: the next search offers it again and says so
+	RedactionStoreReasonSealed = "sealed"
 )
 
 var (
@@ -92,7 +98,8 @@ type RedactionStoresView struct {
 	Stores []*RedactionStore `json:"stores"`
 	// every file of the harness homes known here was read; false means that more may hold the value
 	Checked bool `json:"checked"`
-	// the files a search ran out of time for: ask again to go on from there
+	// how many reads of files the search ran out of time for: ask again to go on from there. Each search that ends for
+	// want of time leaves fewer, as one file that takes a whole search is given up
 	Remaining int `json:"remaining,omitempty"`
 	// the harnesses that met a value and keep files ur can't search
 	Unsearched []string `json:"unsearched,omitempty"`

@@ -98,6 +98,36 @@ func TestCardRegistrationDoesNotInheritProgram(t *testing.T) {
 	}
 }
 
+// Two programs whose definitions name an agent alike each have one of their own on the device or enclave that runs their
+// schedules, in every later run too. A person's own session takes the name as before.
+func TestCardOfScheduledProgram(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	world := env.world
+	register := func(program string, scheduled bool) *AgentRegistration {
+		t.Helper()
+		got, err := env.laptop.Register(world.ctx, &AgentRegisterArgs{Name: "fixer", Program: testConfigId(program), Scheduled: scheduled, Harness: "native", Model: "example"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first, second := register("guardrails", true), register("sweep", true)
+	if first.Name != "fixer" || second.Name != "fixer-2" || first.AgentId == second.AgentId || first.Card.AgentRepo == second.Card.AgentRepo {
+		t.Fatalf("two programs' agents are %+v and %+v", first, second)
+	}
+	for _, again := range []struct {
+		program string
+		card    *AgentRegistration
+	}{{program: "sweep", card: second}, {program: "guardrails", card: first}} {
+		if got := register(again.program, true); got.Created || got.Name != again.card.Name || got.AgentId != again.card.AgentId || got.Card.Program != testConfigId(again.program) {
+			t.Fatalf("the next run of %s got %+v", again.program, got)
+		}
+	}
+	if got := register("her own", false); got.Name != "fixer" || got.AgentId != first.AgentId {
+		t.Fatalf("her own session got %+v", got)
+	}
+}
+
 // The first send fills a child's repo. A concurrent registration cannot redirect that write to another program.
 func TestCardProgramOnChildRepoCreation(t *testing.T) {
 	for _, moved := range []bool{false, true} {

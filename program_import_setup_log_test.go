@@ -68,6 +68,8 @@ func (self *importSetupFixture) Setup(ctx context.Context, request *ProgramImpor
 		self.t.Fatal(views, err)
 	}
 	self.seen = append(self.seen, views[0].phase)
+	// a Retry's setup starts with no host looked up, as the first did
+	self.lookups = nil
 	if err := self.importRunnerFixture.Setup(ctx, request); err != nil {
 		return err
 	}
@@ -188,6 +190,33 @@ func TestProgramImportSetupFailedPage(t *testing.T) {
 	}
 	if installed := page(); installed.Phase != "ready" || installed.Reference.Enclave == "" || len(installed.SetupLog) == 0 {
 		t.Fatalf("%+v", installed)
+	}
+}
+
+// A setup whose four phases passed is not an installed import before its signed record is written, so its page stays at the
+// last of them and never says ready.
+func TestProgramImportSetupUnrecorded(t *testing.T) {
+	host := newImportSetupFixture(t)
+	program, _ := testProgramImportDefinition(t)
+	progress := &ProgramImportProgress{track: &programImportSetupTrack{}}
+	ended := host.owner.followImportSetup(program.Import, ProgramImportOffer{}, progress.track, false)
+	for _, phase := range []string{"fetch", "setup", "install", "snapshot", "ready"} {
+		progress.enter(phase)
+		want := phase
+		if phase == "ready" {
+			want = "snapshot"
+		}
+		views, err := host.owner.setupViews(program.Import.Name)
+		if err != nil || len(views) != 1 {
+			t.Fatal(views, err)
+		}
+		if row, err := views[0].row(); err != nil || row.Phase != want || row.Live.SetupStep != want {
+			t.Fatalf("in phase %s the page reads %+v, %v", phase, row, err)
+		}
+	}
+	ended(t.Context(), progress, errors.New("the record was refused"))
+	if views, err := host.owner.setupViews(program.Import.Name); err != nil || len(views) != 1 || views[0].phase != "failed" || views[0].failure != "install" {
+		t.Fatal(views, err)
 	}
 }
 

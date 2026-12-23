@@ -59,7 +59,8 @@ type GkmServiceSettings struct {
 	// creator's activation ends right after KF1's deliveries, and no repo/ yet, which evs writes right after place/. A
 	// write judged against either after the change would be refused for the rest of RepoCacheTtl: a LATE delivery right
 	// after the activation 409 as keying ("a keying repo takes only its creation's deliveries"), which its deliverer
-	// drops until the recipient asks again, a LateAskInterval later. Its default 0, so the window does not occur: each
+	// drops until the recipient asks again, a LateAskInterval later. A repo a migration is bringing stays cached no
+	// longer: its driver delivers the keys right after the activation, and a 403 there fails the move. Its default 0, so the window does not occur: each
 	// write to a repo in its creation reads repo/ as it issues, a creation's few. At most RepoCacheTtl; non-positive
 	// caches neither.
 	RepoKeyingCacheTtl time.Duration

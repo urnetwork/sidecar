@@ -205,3 +205,63 @@ func TestProgramTemplateFirstRunNeedsApproval(t *testing.T) {
 	}
 	run.check(t, "")
 }
+
+// An update's first run on the enclave reads the person's history as the runner they approved. The enclave is no device
+// of theirs, so a plan that reads as a member's device finds no vault there and stops every update (TMPL-17).
+func TestProgramTemplateUpdatesOnAnEnclave(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	ctx := t.Context()
+	preview, err := standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	world.gate.approved = true
+	initial, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the definition as an earlier release saved it
+	version, err := world.store.Get(ctx, initial.Program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := version.Program
+	old.Template.Version, old.Template.Checks[0].Version, old.Template.Selection.Original = "0.9", "previous", ""
+	digest, err := sidecar.ProgramManifestSha256(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.Template.Selection.Original = sidecar.ProgramSha256(digest).String()
+	world.put(old, &version.EntryId, sidecar.RecordSourceApprover)
+
+	host.snapshot.RunnerId = world.device.sidecarId
+	world.gate.approvalId, world.gate.approved = sidecar.NewId(), false
+	request.Update, request.PreviewSha256 = true, ""
+	if preview, err = standing.PreviewTemplate(ctx, request); err != nil || preview.Previous != "0.9" || !preview.CanInstall {
+		t.Fatalf("the update's preview: %+v %v", preview, err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	pending, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil || pending.Pending == "" {
+		t.Fatalf("the unapproved update answered %+v %v", pending, err)
+	}
+	world.gate.approved = true
+	if err := sidecar.FileApprovedTemplateForTest(ctx, standing, world.gate.approvalId, world.gate.presented[len(world.gate.presented)-1]); err != nil {
+		t.Fatal(err)
+	}
+	world.schedules(pending.Schedule)
+	entries, _ := world.record.Reader().EntriesOfKinds(world.records.vaultId, 0, sidecar.RecordKindProgramSchedule)
+
+	world.record.Bind(world.device.tap, func() sidecar.RecordAuthView {
+		return sidecar.TemplateEnclaveAuthForTest(world.records.auth.Tip(), world.records.memberId, world.records.vaultId, world.device.sidecarId)
+	})
+	if _, err := world.store.Get(ctx, pending.Program); !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
+		t.Fatalf("the enclave reads the person's vault as a device of theirs: %v", err)
+	}
+	opens := host.opens
+	result, err := standing.ResumeTemplate(ctx, pending.Schedule, entries[len(entries)-1].EntryId)
+	if err != nil || result.Branch != "ur/guardrails/update" || result.Program != initial.Program || host.opens != opens+1 {
+		t.Fatalf("the update on the enclave came to %+v after %d workspaces: %v", result, host.opens-opens, err)
+	}
+}

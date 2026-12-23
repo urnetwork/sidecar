@@ -166,3 +166,28 @@ func TestCloudGcpPriceAfterAFailedRead(t *testing.T) {
 		t.Fatal("no price once the catalog answers")
 	}
 }
+
+// A catalog read for one project prices no plan of a person signed in to another, neither while theirs cannot be read nor
+// before it is asked for again.
+func TestCloudGcpPriceIsItsProjects(t *testing.T) {
+	world := newTestCloudGcpWorld(t)
+	device := world.adapterDevice(t, nil)
+	pages := sidecartest.FakeGcpCatalogPages(testCloudGcpSkus())
+	world.fake.SetCatalogPages(pages)
+	device.signIn(t, sidecar.Id{})
+	if plan := device.plan(t, sidecar.CloudKindIndexer, "cpu-2"); plan.Price == nil {
+		t.Fatal("no price from the project's own catalog")
+	}
+	sidecar.CloudGcpCatalogOfProjectForTest(device.adapter, "another-project")
+	world.fake.SetCatalogPages(pages[:2])
+	for range 2 {
+		if plan := device.plan(t, sidecar.CloudKindIndexer, "cpu-2"); plan.Price != nil {
+			t.Fatalf("another project's catalog priced the plan: %+v", plan.Price)
+		}
+	}
+	world.fake.SetCatalogPages(pages)
+	world.clock.Advance(2 * time.Minute)
+	if plan := device.plan(t, sidecar.CloudKindIndexer, "cpu-2"); plan.Price == nil {
+		t.Fatal("no price once the project's catalog answers")
+	}
+}

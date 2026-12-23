@@ -704,8 +704,8 @@ func (self *evsGitReplayRun) apply(ctx context.Context, statement *EvsVerifiedSt
 			return self.store.heldCommit(ctx, oid)
 		},
 		Committer: engine.committer,
-		Import: func(ctx context.Context, signed []byte, push *protocol.EvsPush) (*protocol.EvsImport, error) {
-			return engine.client.verifier.verifyImport(signed, engine.mount.RepoId, push)
+		Import: func(ctx context.Context, signed []byte, statement *EvsStatement) (*protocol.EvsImport, error) {
+			return engine.client.verifier.verifyImport(signed, engine.mount.RepoId, statement)
 		},
 		Parents: self.parents,
 		// the prefix line: "first tip" is read from what this reader applied, so a ref whose first push was refused is
@@ -1031,11 +1031,12 @@ func (self *evsGitReplayRun) parents(ctx context.Context, oid EvsGitOid) ([]EvsG
 }
 
 // owner decision 81's rule for a new commit's committer: the client's check, else the push's own client alone.
-func (self *EvsGitSyncEngine) committer(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error {
-	identityKey, err := self.client.verifier.signerIdentityKey(push)
-	if err != nil {
+func (self *EvsGitSyncEngine) committer(ctx context.Context, committer *EvsGitIdent, statement *EvsStatement) error {
+	identityKey, judged, err := self.client.verifier.signerIdentityKey(statement)
+	if err != nil || !judged {
 		return err
 	}
+	push := statement.Push
 	clientId, err := IdFromBytes(push.GetClientId())
 	if err != nil {
 		return err

@@ -80,6 +80,8 @@ type ToolAttempt struct {
 	ToolUseId          string
 	ToolName           string
 	ArgumentsAvailable bool
+	// A read journaled before its response ended, which the response's own attempt repeats beside it.
+	Early bool `json:"Early,omitempty"`
 }
 
 // What the native result item recorded. A nil IsError leaves the outcome unknown. MailReference marks the
@@ -410,6 +412,12 @@ type checkedNode struct {
 	fact   Node
 	result *ToolResult
 	streak callStreak
+	// a node the counts leave out: a copy on a branch the harness made, or a read journaled before its response ended
+	aside bool
+	// the entry that ends the copies after this node
+	copyTail string
+	// a read's own entry, journaled before its response ended (§34.6): the response's entry names the call again
+	early bool
 }
 
 // A verified blob in the earlier native prefix.
@@ -645,6 +653,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 	}
 	redactedOrStubbed := node.fact.Redactions != 0 || node.fact.Stubs != 0
 	self.result.Incomplete = self.result.Incomplete || redactedOrStubbed || node.fact.OmittedParts
+	self.markAside(node, pi)
 	message := pi.Message()
 	if message == nil {
 		self.result.Incomplete = self.result.Incomplete || pi.Type() == sidecar.HarnessPiEntryMessage
@@ -685,7 +694,7 @@ func (self *observedPrefix) observeOriginal(node *checkedNode) error {
 			}
 			self.result.Incomplete = self.result.Incomplete || !available
 			self.result.ToolAttempts = append(self.result.ToolAttempts, ToolAttempt{
-				NodeId: node.fact.NodeId, ToolUseId: call.Id, ToolName: call.Name, ArgumentsAvailable: available,
+				NodeId: node.fact.NodeId, ToolUseId: call.Id, ToolName: call.Name, ArgumentsAvailable: available, Early: node.early,
 			})
 		}
 		self.countAssistant(node, message, blocks, !redactedOrStubbed && !node.fact.OmittedParts)

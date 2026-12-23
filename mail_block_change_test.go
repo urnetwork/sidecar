@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // Dana unblocks a sender, and then changes her mind about another card, just as one of her devices writes the same
@@ -120,4 +122,47 @@ func TestMailBlockPublishGoesAgainOnWhatAnotherWriteLeft(t *testing.T) {
 	if err := publishMailBlockBook(ctx, stale, func(book *mailBlockBook) error { return other }); !errors.Is(err, other) {
 		t.Errorf("another refusal was answered %v", err)
 	}
+}
+
+// Dana presses Done on a phone that joined a moment ago, before another of her devices has handed it the key that says
+// who receives her mail: the choice waits for the receivers and is published then. One whose receivers stay unknown ends
+// at the limit with that answer, and any other refusal comes back at once.
+func TestMailBlockChoiceWaitsForItsReceivers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		settings := DefaultMailBlockSettings()
+		publish := func(answer func(call int) error) (calls int, took time.Duration, returnErr error) {
+			start := time.Now()
+			returnErr = awaitMailReceivers(t.Context(), RealClock{}, settings, func() error {
+				calls++
+				return answer(calls)
+			})
+			return calls, time.Since(start), returnErr
+		}
+		calls, took, err := publish(func(call int) error {
+			if call < 4 {
+				return errMailReceiversUnknown
+			}
+			return nil
+		})
+		if err != nil || calls != 4 || took != 3*settings.ReceiverCheckInterval {
+			t.Errorf("receivers known at the fourth look: %d looks in %s, %v", calls, took, err)
+		}
+		if _, took, err := publish(func(call int) error { return errMailReceiversUnknown }); !errors.Is(err, ErrMailUnbound) || took != settings.ReceiverTimeout {
+			t.Errorf("receivers never known: %v after %s", err, took)
+		}
+		// her laptop took the decision up in its own pass and makes the set's repo at the same moment
+		refused := fmt.Errorf("evs: RepoCreate: %w: 403 config_refused", ErrSidecarActRefused)
+		calls, _, err = publish(func(call int) error {
+			return []error{mailBlockRepoCreated(refused), ErrGkmNoRepo, errGkmGroupUnformed, ErrGkmKeyMissing, nil}[call-1]
+		})
+		if err != nil || calls != 5 {
+			t.Errorf("a repo another device makes: %v after %d looks", err, calls)
+		}
+		if _, took, err := publish(func(call int) error { return mailBlockRepoCreated(refused) }); !errors.Is(err, ErrSidecarActRefused) || took != settings.ReceiverTimeout {
+			t.Errorf("a repo the network never takes: %v after %s", err, took)
+		}
+		if calls, _, err := publish(func(call int) error { return ErrMailUnbound }); err != ErrMailUnbound || calls != 1 {
+			t.Errorf("a store that takes no block set: %v after %d looks", err, calls)
+		}
+	})
 }

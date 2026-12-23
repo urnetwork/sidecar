@@ -7,10 +7,11 @@
 //	erase     previews what the erasure destroys and which devices would keep a copy until they next sync, then asks on
 //	          the controlling terminal for the path and for the word erase, and erases what was previewed: a write that
 //	          landed since refuses it and changes nothing. A file removed before is erased by its path too, which also
-//	          finishes an erasure cut off part way. --dry-run prints the preview and stops. No option answers either
-//	          question, so no script confirms one
+//	          finishes at once an erasure cut off part way, which this device's daemon else carries on by itself. --dry-run
+//	          prints the preview and stops. No option answers either question, so no script confirms one
 //	erasures  each erasure of the repo, a file's by its path: its state, when and by which device, and each device that
-//	          had access and is not known to have synced since, with the copies no device reports named below them
+//	          had access and is not known to have synced since, with the copies no device reports named below them; and
+//	          this device's own that have destroyed nothing yet, with the next try
 //
 // Both erase methods refuse a caller with a harness process among its ancestors, by the pid the daemon read off the
 // socket, erase is a Confirm method, and no MCP tool reaches either (§16.6). The root erases and derives
@@ -402,10 +403,12 @@ func runUrEvsErasures(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		}
 		cli.printf("%s: %s\n", what, urEvsErasureState(erasure))
 		switch {
+		case erasure.ErasedAtMs == 0:
+			cli.printf("  its content is not destroyed yet\n")
 		case !erasure.HoldersKnown:
 			cli.printf("  which devices have synced since is not known now\n")
 		case len(erasure.Holders) == 0:
-			cli.printf("  every device that could read it has synced since\n")
+			cli.printf("  every device that could read it has read past the erasure since, and UR deletes its copies there as that sync ends\n")
 		default:
 			cli.printf("  may still be held by:\n")
 			for _, holder := range erasure.Holders {

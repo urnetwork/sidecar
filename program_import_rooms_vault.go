@@ -33,11 +33,12 @@ type programImportVault interface {
 
 // The device's own EVS client.
 type programImportMemberVault struct {
-	device *Sidecar
+	// The device's store client, nil while it has none.
+	client func() *EvsClient
 }
 
 func (self *programImportMemberVault) repo(vaultId Id) (*EvsRepo, error) {
-	client := self.device.EvsClient()
+	client := self.client()
 	if client == nil || vaultId == (Id{}) {
 		return nil, ErrProgramImportUnavailable
 	}
@@ -49,7 +50,7 @@ func (self *programImportMemberVault) write(ctx context.Context, vaultId Id, pat
 	if err != nil {
 		return err
 	}
-	result, err := repo.Write(ctx, &EvsWriteArgs{Path: path, Content: content, Size: size, Mode: 0o600})
+	result, err := repo.Write(ctx, &EvsWriteArgs{Path: path, Content: content, Size: size})
 	if err != nil {
 		return err
 	}

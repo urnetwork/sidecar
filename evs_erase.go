@@ -351,11 +351,11 @@ func (self *EvsRepo) readErasure(ctx context.Context, head *EvsVerifiedHead, sta
 	return erasure, nil
 }
 
-// A committed ERASE's or CLOSURE's push payload, checked against its statement, and the erasure note its sealed
+// A committed ERASE's, CLOSURE's or DROP's push payload, checked against its statement, and the erasure note its sealed
 // metadata carries, opened under the generation the statement names; the note is empty when the metadata carries
 // none, which its caller's parse refuses.
 func (self *EvsRepo) erasureNoteOf(ctx context.Context, head *EvsVerifiedHead, statement *EvsVerifiedStatement) (*EvsCheckedPayload, []byte, error) {
-	checked, err := self.pushPayload(ctx, head, statement)
+	checked, err := self.pushContent(ctx, head, statement)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -374,8 +374,8 @@ func (self *EvsRepo) erasureNoteOf(ctx context.Context, head *EvsVerifiedHead, s
 // The repo's erasures as this device sees them from evs's state (§18.5, §11.12's reconcile and holders rows): one per
 // erasure the committed ERASEs name, done while its newest applicable ERASE completes it, stalled 25 h after the newest
 // ERASE, else rewriting; then each file erased by a DROP (evs_file_erase.go), in the state evs gives its drop. Each names
-// the devices that may still hold a copy (evs_erase_holders.go). Erasures with no committed ERASE yet, a crash before the
-// first, are their devices' journals'.
+// the devices that may still hold a copy (evs_erase_holders.go). An erasure with no committed ERASE or DROP yet, a crash
+// before the first, is its device's journal's: this device's of a file are listed last (evs_file_erase_journal.go).
 func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	erasures, err := self.ReadErasures(ctx, 0)
 	if err != nil {
@@ -405,14 +405,16 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 		}
 		last[id] = erasure.Time
 		state.ErasedAt, state.EraserSidecarId = erasure.Time, erasure.EraserSidecarId
-		mark := &evsErasureMark{at: erasure.Time, authPin: erasure.authPin, eraserId: erasure.EraserSidecarId, eraseVersion: erasure.Version}
-		if earlier := marks[id]; earlier != nil {
-			mark.refId, mark.version = earlier.refId, earlier.version
+		mark := marks[id]
+		if mark == nil {
+			mark = &evsErasureMark{}
+			marks[id] = mark
 		}
+		mark.reads = append(mark.reads, evsErasureRead{at: erasure.Time, authPin: erasure.authPin})
+		mark.at, mark.eraserId, mark.eraseVersion = erasure.Time, erasure.EraserSidecarId, erasure.Version
 		if note, ok := parseEvsFileEraseNote(erasure.Note); ok {
-			state.Path, mark.refId, mark.version = note.path, note.refId, note.removalVersion
+			state.Path, mark.refId = note.path, note.refId
 		}
-		marks[id] = mark
 	}
 	states := []*SidecarErasure{}
 	for _, erasureId := range order {
@@ -433,7 +435,11 @@ func (self *EvsRepo) Erasures(ctx context.Context) ([]*SidecarErasure, error) {
 	if err := self.deriveHolders(ctx, states, marks); err != nil {
 		return nil, err
 	}
-	return states, nil
+	begun, err := self.client.fileEraseJournal().listed(self.repoId, self.client.args.Identity().SidecarId, states)
+	if err != nil {
+		return nil, err
+	}
+	return append(states, begun...), nil
 }
 
 // The key index a chain's slot holds its one key at, as the sealer draws it (evs_upload.go).

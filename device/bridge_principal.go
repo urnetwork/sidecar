@@ -53,7 +53,7 @@ func (self *BridgeEgressPolicy) VerifyPrincipal(source connect.TransferPath, pee
 	}
 	sessionKey, ok := peer.VerifiedClientPublicKey()
 	if !ok {
-		return nil
+		return self.refusePrincipal("the session verified no key of its client")
 	}
 	if peer.ProvideMode == protocol.ProvideMode_FriendsAndFamily {
 		// a share link's, from another network (bridge_share.go)
@@ -76,7 +76,7 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 ) *connect.BridgePrincipal {
 	state := self.state.Load()
 	if !state.posture.Enforcing() || state.rulesRefused || len(delegationBytes) == 0 {
-		return nil
+		return self.refusePrincipal("no policy is in force, or the contract carries no delegation")
 	}
 	// a same-network link: the sealed network is this one, and the delegation must name it too
 	if state.networkId == (connect.Id{}) || sealedNetwork != state.networkId {
@@ -137,7 +137,7 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 		Settings: self.settings.WindowDelegation,
 	})
 	if err != nil {
-		return nil
+		return self.refusePrincipal(err.Error())
 	}
 	delegation := admission.Delegation
 	subject := subjects[connect.Id(delegation.GetSubjectSidecarId())]
@@ -145,7 +145,7 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 		agents && subject.allowDial(bridgeProtocolTcp, BridgeDeviceSshPort, self.clock.Now()) == nil {
 		// the operator sealed a subject the customer's delegation does not bind
 		self.principalMismatchCount.Add(1)
-		return nil
+		return self.refusePrincipal("the contract's client is not the delegation's device's")
 	}
 	principal := &connect.BridgePrincipal{
 		Subject:  subject.sidecarId,
@@ -156,6 +156,14 @@ func (self *BridgeEgressPolicy) verifyPrincipal(
 		self.forwardPrincipals.add(principal, [sha256.Size]byte(admission.ForwardDelegationId))
 	}
 	return principal
+}
+
+// No principal, and why, kept for the host's own log where it serves device SSH.
+func (self *BridgeEgressPolicy) refusePrincipal(reason string) *connect.BridgePrincipal {
+	if ssh := self.settings.DeviceSsh; ssh != nil && ssh.Refused != nil {
+		self.principalRefusal.Store(&reason)
+	}
+	return nil
 }
 
 // The signing key a delegation's Signed carries in public_key, or nil for bytes over the settings' bound, that do not

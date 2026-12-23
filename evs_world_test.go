@@ -39,6 +39,8 @@ type evsTestConfig struct {
 	stateLock sync.Mutex
 	// what At answers, nil for this one state
 	atErr error
+	// the least auth version At answers off the chain, as another store's log's pins are, 0 for none
+	offChainFrom uint64
 	// the states At answers at other auth versions than this one's, as a retained history does
 	states       map[uint64]GkmAuthView
 	identityKeys map[Id][]byte
@@ -68,6 +70,9 @@ func (self *evsTestConfig) At(pin *bridge.AuthPin) (GkmAuthView, error) {
 	defer self.stateLock.Unlock()
 	if self.atErr != nil {
 		return nil, self.atErr
+	}
+	if self.offChainFrom != 0 && self.offChainFrom <= pin.GetVersion() {
+		return nil, fmt.Errorf("a pin off this chain: %w", ErrConfigPinOffChain)
 	}
 	if state, ok := self.states[pin.GetVersion()]; ok {
 		return state, nil
@@ -198,6 +203,8 @@ type evsTestWorld struct {
 	mutatePath    func(reply *protocol.EvsReadPathReply)
 	headOverride  *protocol.EvsHeadSummary
 	headOnlyExact bool
+	// Whether a read of the repo's erasure ref answers that nothing was ever erased, rather than a refusal.
+	nothingErased bool
 	logPageCount  int
 	reads         int
 	// a git-mode world's ref mode, its tree as git would hash it, and the next push's sealed metadata
@@ -1095,7 +1102,22 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 		self.reads += 1
 		body, _ := io.ReadAll(request.Body)
 		read := &protocol.EvsReadRequest{}
-		if err := proto.Unmarshal(body, read); err != nil || !bytes.Equal(read.GetRefId(), self.refId.Bytes()) {
+		err := proto.Unmarshal(body, read)
+		if erasureRefId := EvsErasureRefId(self.repoId); err == nil && self.nothingErased && bytes.Equal(read.GetRefId(), erasureRefId.Bytes()) {
+			chain := EvsChainStart(self.repoId, erasureRefId)
+			writer.WriteHeader(http.StatusOK)
+			for _, frame := range []*protocol.EvsReadFrame{{Head: &protocol.EvsHeadSummary{RefId: erasureRefId.Bytes(),
+				RefKind: protocol.EvsRefKind_EVS_REF_ERASURE, RefMode: protocol.EvsRefMode_EVS_REF_FILE, Chain: chain[:]}}, {End: true}} {
+				encoded, err := EncodeEvsReadFrame(frame)
+				if err != nil {
+					self.t.Error(err)
+					return
+				}
+				writer.Write(encoded)
+			}
+			return
+		}
+		if err != nil || !bytes.Equal(read.GetRefId(), self.refId.Bytes()) {
 			writer.WriteHeader(http.StatusBadRequest)
 			return
 		}

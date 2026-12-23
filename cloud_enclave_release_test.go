@@ -204,7 +204,8 @@ func TestCloudEnclaveGoogleHeldToRelease(t *testing.T) {
 // Each thing that does not hold refuses the Milan VM by its check, deletes it and admits nothing: this device reads no
 // release, the release cannot be read, is not signed, carries no measurements, measures another payload, another PCR
 // event or another machine type; the answer has no vTPM quote or one for another nonce; Google publishes no endorsement;
-// and a region no custodian is named for, where Milan has no one to vouch for it.
+// and a region no custodian is named for, where Milan has no one to vouch for it, or one in a country of concern, whose
+// custodian's place refuses it.
 func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 	for _, refused := range []struct {
 		name  string
@@ -212,6 +213,8 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 		step  string
 		check string
 		cause error
+		// what the refusal says beside its check, empty where the check alone tells it apart
+		reason string
 	}{
 		{name: "no release source", step: EnclaveVerifyCheckForm, edit: func(world *testCloudReleaseWorld, answer *protocol.EnclaveEvidenceAnswer) {
 			world.settings.Release = nil
@@ -256,6 +259,11 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 		{name: "a region with no named place", check: AttestTeeCheckPolicy, edit: func(world *testCloudReleaseWorld, answer *protocol.EnclaveEvidenceAnswer) {
 			world.settings.GcpRegionPlaces = nil
 		}},
+		{name: "a region in a country of concern", check: AttestTeeCheckPolicy, reason: "the country-of-concern rule", edit: func(world *testCloudReleaseWorld, answer *protocol.EnclaveEvidenceAnswer) {
+			for region := range world.settings.GcpRegionPlaces {
+				world.settings.GcpRegionPlaces[region] = CloudRegionPlace{Country: "HK"}
+			}
+		}},
 	} {
 		world := newTestCloudReleaseWorld(t, ComputePolicyCpuSnp)
 		answer := world.answer(t)
@@ -275,6 +283,9 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 		if refused.cause != nil && !errors.Is(err, refused.cause) {
 			t.Errorf("%s: %v is not %v", refused.name, err, refused.cause)
 		}
+		if !strings.Contains(err.Error(), refused.reason) {
+			t.Errorf("%s: %v does not say %q", refused.name, err, refused.reason)
+		}
 	}
 
 	// a TD quote with a vTPM's quote beside it is no form of answer
@@ -292,7 +303,9 @@ func testPinShielded(provider *ComputePolicyProvider, own *ComputePolicyProfile)
 	profiles, cpus := provider.Profiles, provider.Cpus
 	shielded := *own
 	shielded.Id, shielded.Cpu, shielded.Endorsement = own.Id+"-amd", ComputePolicyCpuSnp, ComputePolicyEndorsementGce
-	shielded.Replayed = []*ComputePolicyReplayed{{Register: "pcr15", Events: []string{strings.Repeat("31", 32)}}}
+	shielded.Replayed = []*ComputePolicyReplayed{
+		{Register: "pcr4", Events: []string{strings.Repeat("34", 32)}}, {Register: "pcr15", Events: []string{strings.Repeat("31", 32)}},
+	}
 	provider.Profiles, provider.Cpus = append(slices.Clone(profiles), &shielded), append(slices.Clone(cpus), ComputePolicyCpuSnp)
 	return func() { provider.Profiles, provider.Cpus = profiles, cpus }
 }
@@ -315,6 +328,7 @@ func TestCloudEnclaveShieldedImageNeedsRelease(t *testing.T) {
 	}
 	tdx := *world.verify.profile
 	tdx.Id, tdx.Cpu, tdx.Replayed, tdx.Rtmr3 = "gcp-tdx", ComputePolicyCpuTdx, nil, strings.Repeat("36", 48)
+	world.verify.provider.Cpus = []string{ComputePolicyCpuTdx, ComputePolicyCpuSnp}
 	world.verify.provider.Profiles = append(world.verify.provider.Profiles, &tdx)
 	if _, _, err := world.provider.NewBootstrap(args); err != nil {
 		t.Fatalf("an image pinned on TDX too: %v", err)
@@ -338,6 +352,41 @@ func TestCloudEnclaveShieldedImageNeedsRelease(t *testing.T) {
 	}
 	if err := run.makeEnclaveBootstrap(amd); err != nil || amd.Bootstrap == nil {
 		t.Fatalf("an SEV-SNP machine with a release source: %+v, %v", amd, err)
+	}
+}
+
+// B names the newest image pinned for the CPU type of its own machine, whatever the policy lists first for the other, and
+// none is made for a machine the policy pins nothing for.
+func TestCloudEnclaveImageIsItsMachines(t *testing.T) {
+	world := newTestCloudReleaseWorld(t, ComputePolicyCpuSnp)
+	amd := world.verify.profile
+	intel := *amd
+	intel.Id, intel.Cpu, intel.Replayed, intel.Rtmr3 = "gcp-tdx", ComputePolicyCpuTdx, nil, strings.Repeat("36", 48)
+	intel.GuestVersion, intel.PayloadRootSha256 = "9.9.9", strings.Repeat("ab", 32)
+	world.verify.provider.Cpus = []string{ComputePolicyCpuTdx, ComputePolicyCpuSnp}
+	world.verify.provider.Profiles = []*ComputePolicyProfile{&intel, amd}
+	run := &cloudCreateRun{wizard: &CloudWizard{args: &CloudWizardArgs{Enclaves: world.provider}}}
+	made := func(machineType string) (*CloudStackRecord, error) {
+		record := &CloudStackRecord{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, MachineType: machineType}
+		return record, run.makeEnclaveBootstrap(record)
+	}
+	for _, c := range []struct{ machineType, version string }{
+		{machineType: "n2d-standard-2", version: amd.GuestVersion}, {machineType: "c3-standard-4", version: intel.GuestVersion},
+	} {
+		record, err := made(c.machineType)
+		if err != nil {
+			t.Fatalf("%s: %v", c.machineType, err)
+		}
+		if parsed, err := ParseEnclaveBootstrap(record.Bootstrap, DefaultEnclaveFormatSettings()); err != nil || parsed.GetImageVersion() != c.version {
+			t.Errorf("%s: B %v, %v", c.machineType, parsed, err)
+		}
+		if newest, err := world.provider.onNewestImage(record); err != nil || !newest {
+			t.Errorf("%s: an update is offered from the newest image it can boot: %v", c.machineType, err)
+		}
+	}
+	world.verify.provider.Profiles = []*ComputePolicyProfile{&intel}
+	if record, err := made("n2d-standard-2"); CloudErrorCode(err) != CloudCodeEvidence || !strings.Contains(err.Error(), "pins no enclave image") || record.Bootstrap != nil {
+		t.Fatalf("a machine the policy pins no image for: %+v, %v", record, err)
 	}
 }
 
@@ -368,6 +417,7 @@ func TestEnclaveProviderRulesShieldedVm(t *testing.T) {
 		{name: "a broker's provider", provider: "testtee", edit: func(profile *ComputePolicyProfile) {}},
 		{name: "no endorsement", provider: EnclaveProviderGcp, edit: func(profile *ComputePolicyProfile) { profile.Endorsement = "" }},
 		{name: "no binding PCR", provider: EnclaveProviderGcp, edit: func(profile *ComputePolicyProfile) { profile.Replayed = profile.Replayed[:1] }},
+		{name: "the binding PCR alone", provider: EnclaveProviderGcp, edit: func(profile *ComputePolicyProfile) { profile.Replayed = profile.Replayed[1:] }},
 		{name: "TDX", provider: EnclaveProviderGcp, edit: func(profile *ComputePolicyProfile) { profile.Cpu = ComputePolicyCpuTdx }},
 		{name: "an RTMR", provider: EnclaveProviderGcp, edit: func(profile *ComputePolicyProfile) { profile.Replayed[0].Register = "rtmr3" }},
 	} {
@@ -417,6 +467,11 @@ func TestCloudReleaseMeasurementsRefused(t *testing.T) {
 		{name: "no RTMR2", edit: func(measurements *CloudReleaseMeasurements) { measurements.Gcp.Machines[0].Rtmr2 = "" }},
 		{name: "TDX with PCRs", edit: func(measurements *CloudReleaseMeasurements) {
 			measurements.Gcp.Machines[0].Replayed = world.google.replayed()
+		}},
+		{name: "SEV-SNP with the binding PCR alone", edit: func(measurements *CloudReleaseMeasurements) {
+			machine := measurements.Gcp.Machines[0]
+			machine.Cpu, machine.Rtmr0, machine.Rtmr1, machine.Rtmr2, machine.Rtmr3 = ComputePolicyCpuSnp, "", "", "", ""
+			machine.Replayed = slices.DeleteFunc(world.google.replayed(), func(replayed *ComputePolicyReplayed) bool { return replayed.Register != "pcr15" })
 		}},
 		{name: "SEV-SNP with RTMRs", edit: func(measurements *CloudReleaseMeasurements) { measurements.Gcp.Machines[0].Cpu = ComputePolicyCpuSnp }},
 		{name: "an unknown field", text: func(text string) string { return strings.Replace(text, `{"format"`, `{"more":1,"format"`, 1) }},

@@ -40,7 +40,7 @@ func TestEnclaveFirstIntervalUsesCommittedReadiness(t *testing.T) {
 		t.Fatal("same-slot fixture crossed the grid")
 	}
 	fixture.clock.Advance(fixture.settings.EnclaveInterval)
-	if _, err := fixture.orchestrator.Observe(t.Context(), running.Ref); err != nil {
+	if err := fixture.orchestrator.Observe(t.Context(), running.Ref); err != nil {
 		t.Fatal(err)
 	}
 
