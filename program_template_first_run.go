@@ -286,6 +286,7 @@ func (self *ProgramScheduler) claimInstall(ctx context.Context, scheduleId, expe
 	result := &ProgramScheduleResult{RunId: templateInstallRunId(activation.entryId), Due: time.UnixMilli(head.body.GetLastTimeMillis()), Outcome: ProgramScheduleRunning}
 	switch {
 	case install.outcome == ProgramScheduleRunning && view.history.running(head, self.RunnerId, result.RunId):
+		self.Standing.runs.add(result.RunId, recordIdOf(head.body.GetProgramId()))
 		return result, activation, nil
 	case install.outcome != "":
 		return nil, nil, nil
@@ -297,6 +298,9 @@ func (self *ProgramScheduler) claimInstall(ctx context.Context, scheduleId, expe
 	if err != nil {
 		return nil, nil, err
 	}
+	if outcome == ProgramScheduleRunning && self.Standing.runs.of(recordIdOf(head.body.GetProgramId())) {
+		outcome = ProgramScheduleSkippedBusy
+	}
 	if outcome != ProgramScheduleRunning {
 		return &ProgramScheduleResult{Outcome: outcome}, nil, nil
 	}
@@ -305,6 +309,7 @@ func (self *ProgramScheduler) claimInstall(ctx context.Context, scheduleId, expe
 	if err := view.write(ctx, head, result); err != nil {
 		return nil, nil, err
 	}
+	self.Standing.runs.add(result.RunId, recordIdOf(head.body.GetProgramId()))
 	return result, activation, nil
 }
 
@@ -378,6 +383,7 @@ func (self *ProgramScheduler) installTemplate(ctx context.Context, scheduleId Id
 	if result == nil {
 		return nil, nil
 	}
+	defer self.Standing.runs.remove(result.RunId)
 	claim, err := self.installClaim(scheduleId, activation, result)
 	if err != nil {
 		return nil, err

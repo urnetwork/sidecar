@@ -295,6 +295,8 @@ type ProgramStanding struct {
 	templates *programTemplateNative
 	// Files each template this device asked for once it is approved, nil off a Sidecar.
 	filings *programTemplateFilings
+	// The claims of this device's that a run stands behind (program_schedule_settle.go).
+	runs programScheduleRuns
 }
 
 // A ProgramStanding over args, refusing args missing what every use needs.
