@@ -66,10 +66,11 @@ func (self *urDaemonNetwork) enclaveKeyRelay(ctx context.Context, call *sidecar.
 	return self.enclaveKeys, nil
 }
 
-// Refuses an indexer's launch nobody stands by for, before the person is asked to approve it.
+// Refuses a launch whose key nobody stands by to make, before the person is asked to approve it. The launcher holds the
+// review to its own, so a caller cannot leave the need out.
 func urEnclaveAwaitKeyStand(ctx context.Context, target any, call *sidecar.DaemonCall, params *urEnclaveLaunchParams) error {
 	host, ok := target.(urEnclaveKeyTarget)
-	if !ok || params.Review.Role != "indexer" {
+	if !ok || !params.Review.NeedsKey {
 		return nil
 	}
 	relay, err := host.enclaveKeyRelay(ctx, call, params.Network)

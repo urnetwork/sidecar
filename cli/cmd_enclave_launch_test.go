@@ -25,7 +25,9 @@ type testUrEnclaveLaunch struct {
 	badAmount bool
 	// How long a launched machine takes to prove itself.
 	bootTime time.Duration
-	// The bounds of the relay its indexers' keys come through, nil for the defaults, and the relay.
+	// Whether a launch needs a signed-in program's key, the bounds of the relay it comes through, nil for the defaults,
+	// and the relay.
+	needsKey    bool
 	keySettings *sidecar.EnclaveKeyRelaySettings
 	keyRelay    *sidecar.EnclaveKeyRelay
 	quotes      atomic.Int32
@@ -110,6 +112,7 @@ func (self *testUrEnclaveLaunch) Plan(ctx context.Context, spec sidecar.EnclaveL
 	if review.ReserveMonth {
 		review.ReserveNanoUsd = 4_320_000_000
 	}
+	review.NeedsKey = self.needsKey
 	if self.badAmount {
 		review.ReserveNanoUsd++
 	}
@@ -126,7 +129,7 @@ func (self *testUrEnclaveLaunch) Launch(ctx context.Context, spec sidecar.Enclav
 	key := &struct {
 		AuthKey string `json:"auth_key"`
 	}{}
-	if review.Role == "indexer" {
+	if review.NeedsKey {
 		// step 7: the admitted incarnation's key, as the provisioner asks for it
 		command, err := sidecar.EnclaveIndexerKeyCommand(review.EnclaveId, nil)
 		if err != nil {
@@ -204,7 +207,6 @@ func (self *testUrEnclaveLaunch) daemon(t *testing.T) *testUrDaemon {
 // The same text on stdin cannot confirm either act. The disclosure, price and
 // default indexer month are all visible on the terminal before a yes.
 func TestUrEnclaveCreateAsksDisclosureOnTty(t *testing.T) {
-	stubUrEnclaveKeyConsent(t)
 	target := &testUrEnclaveLaunch{ask: true}
 	daemon := target.daemon(t)
 	args := []string{"ur", "enclave", "create", "studio", "--provider=cathedral", "--shape=cpu-1", "--role=indexer", "--network=work"}
@@ -345,7 +347,6 @@ func TestEnclaveCreateListsAmdFirst(t *testing.T) {
 // The no-shape form asks the device for its current network's room,
 // then shows the ordinary price and separate confirmation for that shape.
 func TestUrEnclaveCreateIndexerUsesVerifiedShape(t *testing.T) {
-	stubUrEnclaveKeyConsent(t)
 	target := &testUrEnclaveLaunch{}
 	daemon := target.daemon(t)
 	cli, _, stderr := newTestUrCli(daemon.socketPath)

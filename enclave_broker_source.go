@@ -273,6 +273,7 @@ func (self *enclaveBrokerSource) Quote(ctx context.Context, review EnclaveLaunch
 	shape := shapes[index]
 	quote := EnclaveLaunchQuote{
 		Provider: shape.Provider, Label: shape.Label, RegionClaim: shape.RegionClaim, HourNanoUsd: shape.HourNanoUsd,
+		NeedsKey: indexer,
 	}
 	if review.Incarnation == 1 {
 		return quote, nil

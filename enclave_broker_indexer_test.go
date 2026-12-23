@@ -100,7 +100,7 @@ func TestEnclaveIndexerQuoteCountsTheMailboxes(t *testing.T) {
 	}
 
 	review := EnclaveLaunchReview{EnclaveId: test.enclaveId, Provider: EnclaveProviderCathedral, Shape: "cpu-2s", Role: "indexer", Incarnation: 1}
-	if launch, err := test.Quote(ctx, review); err != nil || launch != (EnclaveLaunchQuote{Provider: EnclaveProviderCathedral, HourNanoUsd: 12_000_000}) {
+	if launch, err := test.Quote(ctx, review); err != nil || launch != (EnclaveLaunchQuote{Provider: EnclaveProviderCathedral, HourNanoUsd: 12_000_000, NeedsKey: true}) {
 		t.Fatalf("the launch's own terms: %+v, %v", launch, err)
 	}
 	// the indexer has no SSH server, so a device that could not read a host key still launches one

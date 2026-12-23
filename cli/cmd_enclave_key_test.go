@@ -58,7 +58,7 @@ func runTestUrEnclaveIndexer(t *testing.T, daemon *testUrDaemon, extra ...string
 
 func TestUrEnclaveIndexerKeyIsMadeByUr(t *testing.T) {
 	keys := stubUrEnclaveKeyConsent(t)
-	target := &testUrEnclaveLaunch{}
+	target := &testUrEnclaveLaunch{needsKey: true}
 	daemon := target.daemon(t)
 	code, stdout, stderr := runTestUrEnclaveIndexer(t, daemon, "--device")
 	if launch, _ := target.result(); code != urExitOk || launch == nil {
@@ -82,7 +82,7 @@ func TestUrEnclaveIndexerKeyIsMadeByUr(t *testing.T) {
 // A consent nobody gave launches nothing. A key api refuses ends the launch with api's reason, not a wait.
 func TestUrEnclaveIndexerKeyRefusals(t *testing.T) {
 	keys := stubUrEnclaveKeyConsent(t)
-	target := &testUrEnclaveLaunch{}
+	target := &testUrEnclaveLaunch{needsKey: true}
 	daemon := target.daemon(t)
 	keys.refused = errors.New("the consent was refused")
 	if code, _, stderr := runTestUrEnclaveIndexer(t, daemon); code == urExitOk || !strings.Contains(stderr, "the consent was refused") {
@@ -100,7 +100,7 @@ func TestUrEnclaveIndexerKeyRefusals(t *testing.T) {
 // The daemon's own rule, whatever a caller does: an indexer nobody stands by for is refused before its launcher runs,
 // and neither key method runs without the person's confirmation.
 func TestUrEnclaveIndexerNeedsSomebodyStandingBy(t *testing.T) {
-	target := &testUrEnclaveLaunch{keySettings: &sidecar.EnclaveKeyRelaySettings{StandTimeout: time.Millisecond, AnswerTimeout: time.Minute}}
+	target := &testUrEnclaveLaunch{needsKey: true, keySettings: &sidecar.EnclaveKeyRelaySettings{StandTimeout: time.Millisecond, AnswerTimeout: time.Minute}}
 	daemon := target.daemon(t)
 	cli, _, _ := newTestUrCli(daemon.socketPath)
 	params := &urEnclaveLaunchParams{Network: "work", Spec: sidecar.EnclaveLaunchSpec{Name: "mail", Role: "indexer", Shape: "cpu-1", Provider: sidecar.EnclaveProviderCathedral}}
