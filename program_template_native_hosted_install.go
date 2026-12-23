@@ -86,7 +86,7 @@ func (self *programTemplateNativeInstall) commitHosted(ctx context.Context, deli
 		threads = harness.Threads
 	}
 	host, ok := native.publisher(templatePullHostArgs{member: native.device, owner: self.checkout.Owner, program: claim.program, run: claim.run,
-		connection: self.place.connection(), repository: self.place.host.name(), prefix: release.Template.Prefix, base: base, pauseLimit: claim.pauseLimit,
+		connection: self.place.connection(), repository: self.place.host.name(), prefix: release.Template.Prefix, base: base, pauseLimit: claim.pauseLimit, clock: native.device.settings.programScheduleClock(),
 		settings: threadSettingsOr(threads), current: claim.current}).(templateInstallPublishHost)
 	if !ok {
 		return templateRefusal(nil, "This enclave can't reach the repository's host.")
