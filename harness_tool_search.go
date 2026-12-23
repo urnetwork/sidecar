@@ -16,7 +16,8 @@
 //	trust     own until it shows another member's data, member then, untrusted once untrusted text is in it; stubs
 //	          leave it as it was
 //	secrets   a hit holding the network's credentials is a stub, and the envelope's matcher refuses any result past
-//	          that (I-7)
+//	          that (I-7). It takes most document ids for a token, and the proof that passes one through MCP's check is
+//	          MCP's alone (QD-2160), so a hit here leaves out such an id
 //	sign-in   a hit that shows sign-in mail is withheld as mail_list withholds a listing, its snippet the stand-in and
 //	          its code and links masked, unless the person's sign_in_mail, which the network reads
 //	          (Sidecar.SignInMail), is allow, whatever the run's model (search_tools.go's sign-in row; QD-1617, QD-1630);
@@ -212,6 +213,10 @@ func harnessSearchCall(ctx context.Context, tool *harnessDesignTool, call *Harne
 	out, err := tools.Search(ctx, env, in)
 	if err != nil {
 		return nil, harnessSearchError(err)
+	}
+	// one such id would refuse the whole answer, and a hit opens by its hit id or its open action, never by this one
+	if err := searchMcpUnproven(matches, out.Hits, out.Groups); err != nil {
+		return nil, err
 	}
 	private, err := harnessPrivateSearch(network, out)
 	if err != nil {
