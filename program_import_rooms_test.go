@@ -864,8 +864,8 @@ func TestProgramImportWritesHolder(t *testing.T) {
 		t.Fatal("an unknown room does not refuse")
 	}
 	first, second := &importRoomTestHost{}, &importRoomTestHost{}
-	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), first)
-	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), second)
+	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), first, nil)
+	holder.bind("sketch", NewId(), NewId(), NewId(), NewId(), second, nil)
 	holder.unbind(first)
 	if scope := member.ProgramImportWrites(); scope == nil || scope.host != ProgramImportWriteHost(second) {
 		t.Fatal("an old link took the new one's scope")

@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -28,6 +29,8 @@ type gitContainerRef struct {
 	version    uint64
 	chain      [sha256.Size]byte
 	statements map[[sha256.Size]byte]bool
+	// The chain at each version up to it.
+	chains map[uint64][sha256.Size]byte
 }
 
 // Read every push first. Never let an early accepted object reach the
@@ -75,7 +78,7 @@ func (self *gitContainerGuard) history(ctx context.Context, id Id) error {
 	if err != nil || verified == nil || uint64(len(verified.Statements)) != head.Version {
 		return ErrHarnessHoldUnavailable
 	}
-	ref := &gitContainerRef{version: verified.Version, chain: verified.Chain, statements: map[[sha256.Size]byte]bool{}}
+	ref := &gitContainerRef{version: verified.Version, chain: verified.Chain, statements: map[[sha256.Size]byte]bool{}, chains: map[uint64][sha256.Size]byte{}}
 	reads := newEvsProvenanceReads(repo, id, verified, newEvsReadKeys(repo))
 	for _, entry := range verified.Statements {
 		if entry == nil || entry.Statement == nil || entry.Statement.Push == nil {
@@ -85,7 +88,7 @@ func (self *gitContainerGuard) history(ctx context.Context, id Id) error {
 		if err != nil || !self.permits(provenance) && !self.ownImport(entry.Statement, provenance) {
 			return ErrHarnessHoldUnavailable
 		}
-		ref.statements[entry.Statement.Sha256] = true
+		ref.statements[entry.Statement.Sha256], ref.chains[entry.Version] = true, entry.Chain
 	}
 	self.refs[id] = ref
 	return nil
@@ -105,14 +108,17 @@ func (self *gitContainerGuard) permits(provenance *EvsPushProvenance) bool {
 	return false
 }
 
-// Whether the push left this import's own container, which so held all of it already: §7.8's exception, read as narrowly
-// as it serves an import (§43.12). Anyone else's tainted push stays held, another enclave's of the same member included.
+// Whether the push is this import's own work, which left its container and so was all there already: §7.8's exception, read
+// as narrowly as it serves an import (§43.12). Its agent pushed it, or its person's device did, with only the messages
+// and the committer changed for their pull request. Anyone else's tainted push stays held, another enclave's of the same
+// member included.
 func (self *gitContainerGuard) ownImport(statement *EvsStatement, provenance *EvsPushProvenance) bool {
 	if self.importWrites == nil || self.view == nil || self.view.Settings == nil || self.view.Settings.File == nil ||
 		provenance == nil || provenance.LimitedUse {
 		return false
 	}
-	return programImportPushed(statement, provenance, enclaveIncarnationDevices(self.view.Settings.File), self.execution.AgentId)
+	signer, ok := programImportPusher(statement, provenance, self.execution.AgentId)
+	return ok && (slices.Contains(enclaveIncarnationDevices(self.view.Settings.File), signer) || self.importWrites.owner != nil && self.importWrites.owner(signer))
 }
 
 // A revoked grant or changed reach invalidates the complete call.
@@ -164,7 +170,7 @@ func (self *gitContainerGuard) checkPush(ctx context.Context, id Id, states map[
 	}
 	for key, state := range states {
 		ref := self.refs[key]
-		if ref == nil || state == nil || state.RefId != key || state.Passed != ref.version || state.Chain != ref.chain || state.StoppedAt != 0 {
+		if ref == nil || state == nil || state.RefId != key || state.StoppedAt != 0 || !self.replayed(ref, state, key == id) {
 			return ErrHarnessHoldUnavailable
 		}
 	}
@@ -179,6 +185,17 @@ func (self *gitContainerGuard) checkPush(ctx context.Context, id Id, states map[
 		return ErrHarnessHoldUnavailable
 	}
 	return self.checkHead(ctx, latest)
+}
+
+// Whether a clone's state of a branch is the verified one. An import may push past a branch that moved since, its own that
+// its person's device cleaned for a pull request, where the clone holds an earlier state of the same history (§43.12):
+// never the branch it pushes to.
+func (self *gitContainerGuard) replayed(ref *gitContainerRef, state *EvsGitReplayState, pushed bool) bool {
+	if state.Passed == ref.version {
+		return state.Chain == ref.chain
+	}
+	chain, ok := ref.chains[state.Passed]
+	return ok && chain == state.Chain && !pushed && self.importWrites != nil
 }
 
 // Decide before a segment leaves the device. Both the branch and tag
