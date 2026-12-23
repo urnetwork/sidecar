@@ -26,22 +26,6 @@ import (
 	"github.com/klauspost/compress/zstd"
 )
 
-// The bounds of a snapshot.
-type ProgramImportLayerSettings struct {
-	// The most a packed snapshot holds (§43.7). An import past it is refused. Zero refuses every snapshot.
-	PackedMaxByteCount int64
-	// The most files one holds, and the most bytes they come to unpacked.
-	EntryMaxCount        int
-	UnpackedMaxByteCount int64
-	// The zstd window one unpacks with at most.
-	WindowMaxByteCount uint64
-}
-
-// The design's 2 GiB, and bounds on what it unpacks to that a toolchain stays far below.
-func DefaultProgramImportLayerSettings() *ProgramImportLayerSettings {
-	return &ProgramImportLayerSettings{PackedMaxByteCount: 2 << 30, EntryMaxCount: 2_000_000, UnpackedMaxByteCount: 32 << 30, WindowMaxByteCount: 64 << 20}
-}
-
 // What the disk says of a file beyond fs.FileInfo.
 type programImportLayerStat struct {
 	uid, gid int

@@ -376,8 +376,9 @@ type ProgramPage struct {
 	// Present when the owner enabled refined runs for this program.
 	Refinement *ProgramRefineView `json:"refinement,omitempty"`
 	// Elapsed seconds, from the signed definition.
-	DeadlineSeconds     uint64 `json:"deadline_seconds,omitempty"`
-	ItemDeadlineSeconds uint64 `json:"item_deadline_seconds,omitempty"`
+	DeadlineSeconds        uint64 `json:"deadline_seconds,omitempty"`
+	ItemDeadlineSeconds    uint64 `json:"item_deadline_seconds,omitempty"`
+	QuestionTimeoutSeconds uint64 `json:"question_timeout_seconds,omitempty"`
 	// The saved choice, only when this member can edit the program on its host.
 	Pick *ProgramPick `json:"pick,omitempty"`
 	// One row per open problem of this program, including unattended runs.
@@ -474,6 +475,13 @@ func (self *ProgramList) now() time.Time {
 // Whether this sidecar acts for no person, true without a source.
 func (self *ProgramList) tagged() bool {
 	return self.sources.Tagged == nil || self.sources.Tagged()
+}
+
+// read for a person's view. What it takes from the agents repo is a look (evs_look.go): while nothing there moves, a
+// status read again every few seconds asks evs for no card, status or summary twice. Stop acts on what it reads, and
+// reads as every call does.
+func (self *ProgramList) look(ctx context.Context, withShares bool) (*programListRead, error) {
+	return self.read(withEvsSurfaceLook(ctx, "programs", nil), withShares)
 }
 
 // Reads every source once. Only the definitions' failure fails the read.
@@ -761,7 +769,7 @@ func (self *ProgramList) List(ctx context.Context, args *ProgramListArgs) (*Prog
 	wants := func(part ProgramListPart) bool {
 		return args.Part == "" || args.Part == part
 	}
-	read, err := self.read(ctx, false)
+	read, err := self.look(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -908,7 +916,7 @@ func (self *ProgramList) Show(ctx context.Context, id Id) (*ProgramPage, error) 
 // Supply the selected definition to a local reader without adding its
 // entry id or instructions to the shared page.
 func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **ProgramVersion) (*ProgramPage, error) {
-	read, err := self.read(ctx, true)
+	read, err := self.look(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -923,10 +931,11 @@ func (self *ProgramList) showVersion(ctx context.Context, id Id, selected **Prog
 	agents := self.liveAgents(read)
 	openEnded := program.DeclaredWork != nil && program.DeclaredWork.OpenEnded
 	page := &ProgramPage{
-		OpenEnded:           &openEnded,
-		DeadlineSeconds:     uint64(program.Deadline / time.Second),
-		ItemDeadlineSeconds: uint64(program.ItemDeadline / time.Second),
-		Program:             self.row(read, version, agents), Description: program.Description, Entry: program.Entry,
+		OpenEnded:              &openEnded,
+		DeadlineSeconds:        uint64(program.Deadline / time.Second),
+		ItemDeadlineSeconds:    uint64(program.ItemDeadline / time.Second),
+		QuestionTimeoutSeconds: uint64(program.QuestionTimeout / time.Second),
+		Program:                self.row(read, version, agents), Description: program.Description, Entry: program.Entry,
 		Nodes: []*ProgramPageNode{}, Edges: []ProgramEdge{}, Inputs: []ProgramInput{},
 		Runs: []*ProgramPageRun{}, Schedule: read.schedules[id], Shares: []*ProgramListShare{},
 		Actions: programActions(program, self.tagged()), Unavailable: read.unavailable,

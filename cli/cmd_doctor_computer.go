@@ -298,6 +298,9 @@ func urDoctorHostFailures(report *urHostReport) []urDoctorFinding {
 			findings = append(findings, urDoctorFailure("Cannot reach "+probe.Entry.Host+". Check the network or proxy."))
 		} else if probe.Chain == urHostChainIntercepted {
 			findings = append(findings, urDoctorFailure("Connection to "+probe.Entry.Host+" intercepted. Check the proxy."))
+		} else if !probe.Verified {
+			// an interception shows by this alone at a host the table pins no issuer for
+			findings = append(findings, urDoctorFailure("The certificate of "+probe.Entry.Host+" is not trusted here: something may open the connection. Check the proxy."))
 		}
 	}
 	return findings

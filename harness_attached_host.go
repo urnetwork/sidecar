@@ -101,6 +101,11 @@ type AttachedHarnessHost struct {
 	eligible       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error
 	next           time.Time
 	stop           func() bool
+	// The runs whose sessions are over and whose threads do not say so yet, and the timer of the next try.
+	ended     []*attachedEndedRun
+	endedStop func() bool
+	// Those of the last vault the host published in, nil before the first.
+	settings *SkillSettings
 }
 
 // No gateway grant or active run handle may offer models as the person's
@@ -200,9 +205,9 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		if previous == nil {
 			return errAttachedSession
 		}
-		self.endTasks(ctx, previous)
+		failed := self.endTasks(ctx, previous)
 		self.forget(event.Session)
-		return self.publish(ctx)
+		return errors.Join(failed, self.publish(ctx))
 	}
 	if previous == nil && !event.Start && !(event.FirstCapture && event.RecordStart != nil && (relay.Binary == "grok" || relay.Binary == "codex" && event.Codex != nil)) {
 		return errAttachedSession
@@ -362,15 +367,16 @@ func (self *AttachedHarnessHost) CloseRelay(ctx context.Context, relay *Attached
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	changed := false
+	var failed error
 	for key, row := range self.sessions {
 		if row.relay == relay {
-			self.endTasks(ctx, row)
+			failed = errors.Join(failed, self.endTasks(ctx, row))
 			self.forget(key)
 			changed = true
 		}
 	}
 	if changed {
-		return self.publish(ctx)
+		return errors.Join(failed, self.publish(ctx))
 	}
 	return nil
 }
@@ -389,6 +395,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 		}
 		return err
 	}
+	self.settings = vault.agents.settings
 	// What the device offers is not its caller's, whose process may have gone:
 	// a session that ended is withdrawn by then too, and no other with it.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)

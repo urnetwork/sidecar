@@ -403,7 +403,13 @@ func (self *MailClient) planSendFrom(ctx context.Context, fromText string, burne
 	case from.Kind != MailAddressKindName && from.Kind != MailAddressKindAdmin:
 		return nil, ErrMailSendFromRefused
 	case !authority.MaySendAs(self.sidecarId, from.Address()):
-		return nil, ErrMailSendFromRefused
+		// a refusal before the policy's detail is here says nothing of the address
+		if err := self.awaitPolicyDetail(ctx, binding.Engine); err != nil {
+			return nil, err
+		}
+		if !authority.MaySendAs(self.sidecarId, from.Address()) {
+			return nil, ErrMailSendFromRefused
+		}
 	}
 	return &mailSendPlan{
 		binding:   binding,
@@ -813,6 +819,7 @@ func (self *MailClient) deliverSend(ctx context.Context, plan *mailSendPlan, con
 			message:    sendable,
 			flags:      flags,
 			notAfter:   content.notAfter(ctx),
+			sendBefore: content.replyDeadline,
 		})
 		if err != nil {
 			return nil, err
@@ -900,6 +907,8 @@ type mailSendQueueArgs struct {
 	message  BlobSource
 	flags    uint32
 	notAfter time.Time
+	// from when nobody sends it any more, zero for never
+	sendBefore time.Time
 }
 
 // The original message, including Bcc, whose signed, stripped envelope shares its copy's push (QD-1897).

@@ -98,3 +98,26 @@ func TestUrProgramTemplateMeasuredText(t *testing.T) {
 		}
 	}
 }
+
+// An install at a terminal ends with the first run's own line, so a pull request the person declined never reads as one
+// that still waits for them.
+func TestUrProgramTemplateEnd(t *testing.T) {
+	program := sidecar.NewId()
+	named := "Program " + program.String() + ", branch ur/guardrails/install\n"
+	for name, one := range map[string]struct {
+		result sidecar.ProgramTemplateResult
+		text   string
+	}{
+		"pending":   {result: sidecar.ProgramTemplateResult{Pending: "request"}, text: "Waiting for approval request\n"},
+		"running":   {result: sidecar.ProgramTemplateResult{Running: true}, text: "Approved. The first run is on its way: ur program show " + program.String() + "\n"},
+		"parked":    {result: sidecar.ProgramTemplateResult{Parked: true}, text: "First run waiting for review. Nothing pushed.\n"},
+		"declined":  {result: sidecar.ProgramTemplateResult{Parked: true, Words: "Guardrails: its pull request wasn't approved"}, text: "Guardrails: its pull request wasn't approved\n"},
+		"delivered": {result: sidecar.ProgramTemplateResult{Parked: true, Pull: "8", Words: "Guardrails: installed in pull request #8"}, text: named + "Pull request #8\nGuardrails: installed in pull request #8\n"},
+		"on evs":    {result: sidecar.ProgramTemplateResult{}, text: named},
+	} {
+		one.result.Program, one.result.Branch = program, "ur/guardrails/install"
+		if text := urProgramTemplateEnd(&one.result); text != one.text {
+			t.Errorf("%s ends with %q, not %q", name, text, one.text)
+		}
+	}
+}

@@ -700,6 +700,11 @@ var errRecordPayloadMode = errors.New("record: payload storage mode does not mat
 
 // Syncs logId, filing payloads into payloads where a private generation passes one, after checking the pin session.
 func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recordPayloadSink) error {
+	return self.syncLogThen(ctx, logId, payloads, nil)
+}
+
+// syncLog, then, once it read the log, then unless nil, before the log's sync lock is let go.
+func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *recordPayloadSink, then func(log *recordReadLog) error) error {
 	if self.pinSession != nil {
 		if err := self.pinSession.check(); err != nil {
 			return err
@@ -903,6 +908,9 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 	for _, hook := range hooks {
 		hook(ctx, logId)
 	}
+	if then != nil {
+		return then(log)
+	}
 	return nil
 }
 
@@ -920,14 +928,31 @@ func (self *RecordReader) addSyncHook(hook func(ctx context.Context, logId Id)) 
 // where ctx ends first. Where there is a wait, bound, unless nil, gives the context that ends it and a release run after
 // (search_sync_wait.go). view only reads the log, and never calls this reader.
 func (self *RecordReader) viewSynced(ctx context.Context, logId Id, bound func(ctx context.Context) (context.Context, func()), view func(log *recordReadLog)) error {
+	log, err := self.lockViewed(ctx, logId, bound)
+	if err != nil {
+		return err
+	}
+	if log == nil {
+		view(nil)
+		return nil
+	}
+	defer log.syncLock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	view(log)
+	return nil
+}
+
+// The log of a view, its sync lock taken as viewSynced says, for the caller to let go; nil, and no lock taken, for a
+// log this reader has never read.
+func (self *RecordReader) lockViewed(ctx context.Context, logId Id, bound func(ctx context.Context) (context.Context, func())) (*recordReadLog, error) {
 	log := func() *recordReadLog {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.logs[logId]
 	}()
 	if log == nil {
-		view(nil)
-		return nil
+		return nil, nil
 	}
 	if !log.syncLock.TryLock() {
 		testHookBarrier("record.view.wait", recordChainIdText(logId))
@@ -937,14 +962,10 @@ func (self *RecordReader) viewSynced(ctx context.Context, logId Id, bound func(c
 			ctx = waitCtx
 		}
 		if err := recordLockContext(ctx, &log.syncLock); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	defer log.syncLock.Unlock()
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	view(log)
-	return nil
+	return log, nil
 }
 
 // Takes the log's sync lock once the sync or body fetch now holding it ends, or answers ctx's error where ctx ends
@@ -1245,9 +1266,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 			if header, _, parseErr := recordSignedHeader(fields.signed); parseErr == nil {
 				writerId = recordIdOf(header.Header.GetWriterSidecarId())
 			}
-			if self.log.V(1).Enabled() {
-				self.log.Infof("[record]an entry in log %s refused: %s", log.logId, err)
-			}
+			self.log.Warningf("[record]an entry of %s in log %s refused: %s", writerId, log.logId, err)
 			if !errors.Is(err, ErrRecordAuthNotRetained) {
 				self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
 			}
@@ -1292,6 +1311,7 @@ func (self *RecordReader) readVersionFrom(ctx context.Context, streams RecordStr
 		writerId := recordIdOf(header.Header.GetWriterSidecarId())
 		// a merged entry's narrowing was judged in its source's log, at positions of that log (the file header)
 		if !merged && !self.kindAdmitted(auth, log.logId, writerId, header) {
+			self.log.Warningf("[record]an entry of %s in log %s refused: it may not write kind %d there", writerId, log.logId, header.Kind())
 			self.raise(SidecarRecordAlarmBadEntry, log.logId, &writerId)
 			continue
 		}
@@ -1881,6 +1901,7 @@ func (self *RecordReader) openBodyWithSink(logId Id, writerId Id, entry *RecordR
 	}
 	invalid := func(alarm SidecarRecordAlarm) error {
 		entry.BodyInvalid = true
+		self.log.Warningf("[record]the body of an entry of %s in log %s, of kind %d, does not read: %s", writerId, logId, entry.Kind(), alarm)
 		self.raise(alarm, logId, &writerId)
 		return nil
 	}

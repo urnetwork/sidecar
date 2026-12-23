@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -174,8 +175,21 @@ func (self *harnessAgent) askPaidModel(ctx context.Context, request *HarnessUiRe
 	if err != nil {
 		return "", err
 	}
+	choices := planLimitPaidChoices(catalog, offered)
+	if len(choices) == 0 {
+		return "", errors.New("no paid model is available")
+	}
+	request.Options = slices.Sorted(maps.Keys(choices))
+	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, request)
+	if err != nil || response.Cancelled || response.Value == nil {
+		return "", err
+	}
+	return choices[*response.Value], nil
+}
+
+// The price list of askPaidModel: each model's name by the line that shows it.
+func planLimitPaidChoices(catalog *InferCatalog, offered func(string, *InferCatalogEntry) bool) map[string]string {
 	choices := map[string]string{}
-	options := []string{}
 	for _, entry := range catalog.Entries() {
 		price := entry.Remote
 		if price == nil || entry.Unavailable != "" || (entry.Kind != InferCatalogKindDirect && entry.Kind != InferCatalogKindTee) {
@@ -193,16 +207,6 @@ func (self *harnessAgent) askPaidModel(ctx context.Context, request *HarnessUiRe
 			harnessMeterMoney(uint64(price.CachedInputNanoUsdPerMillion)),
 			harnessMeterMoney(uint64(price.OutputNanoUsdPerMillion)))
 		choices[label] = name
-		options = append(options, label)
 	}
-	if len(options) == 0 {
-		return "", errors.New("no paid model is available")
-	}
-	slices.Sort(options)
-	request.Options = options
-	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, request)
-	if err != nil || response.Cancelled || response.Value == nil {
-		return "", err
-	}
-	return choices[*response.Value], nil
+	return choices
 }

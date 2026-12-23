@@ -475,7 +475,7 @@ func (self *AgentsClient) cardNames(ctx context.Context, place *agentsPlace) ([]
 
 // Every name cards/ holds, in the listing's order.
 func (self *AgentsClient) allCardNames(ctx context.Context, place *agentsPlace) ([]AgentName, error) {
-	listing, err := place.agentsRepo.List(ctx, &EvsReadArgs{Path: agentCardDirectory})
+	listing, err := evsLooked(ctx, place.agentsRepo).List(ctx, &EvsReadArgs{Path: agentCardDirectory})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil, nil
 	}

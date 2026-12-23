@@ -33,6 +33,7 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &ProgramBody{}, name: "deadline_seconds", number: 19},
 		{message: &ProgramBody{}, name: "item_deadline_seconds", number: 20},
 		{message: &ProgramBody{}, name: "template_health_json", number: 21},
+		{message: &ProgramBody{}, name: "question_timeout_seconds", number: 22},
 		{message: &ProgramAgentBody{}, name: "plan_model_picked", number: 3},
 		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
 		{message: &ProgramScheduleBody{}, name: "narrowed_scope_json", number: 16},
@@ -155,7 +156,7 @@ func TestProgramWorkDescriptorAndPreviousReader(t *testing.T) {
 	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
 	for _, message := range prior.GetMessageType() {
 		if message.GetName() == "ProgramBody" {
-			if len(message.GetField()) != 21 {
+			if len(message.GetField()) != 22 {
 				t.Fatal("unexpected ProgramBody field count")
 			}
 			for index, field := range message.GetField() {
@@ -333,7 +334,7 @@ func TestProgramHealthPreviousReader(t *testing.T) {
 	prior := protodesc.ToFileDescriptorProto(File_protocol_program_proto)
 	for _, message := range prior.GetMessageType() {
 		if message.GetName() == "ProgramBody" {
-			if len(message.GetField()) != 21 || message.GetField()[20].GetNumber() != 21 {
+			if len(message.GetField()) != 22 || message.GetField()[20].GetNumber() != 21 || message.GetField()[21].GetNumber() != 22 {
 				t.Fatal("unexpected ProgramBody field order")
 			}
 			message.Field = message.Field[:20]

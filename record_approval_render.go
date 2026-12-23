@@ -36,7 +36,8 @@
 // reason it takes no approval. Versions 1 to 4 render here as before, byte for byte, and so does version 6, a
 // publish's, with its open_routes and its visitor_pays by name (owner decisions 811, 812), each a field of its own,
 // and version 7, a re-file's, with its predecessor_grant_id and publish_generation in hex beside them (QD-1867), so
-// the card names the exact grant the approval replaces.
+// the card names the exact grant the approval replaces. A re-file shows its open_routes and visitor_pays whether set or
+// not: it may clear what its predecessor allowed, which the person must read to agree to.
 //
 // Package-level functions are safe for concurrent use; a render is a value nothing changes. On every leg but the
 // ios_extension legs.
@@ -355,6 +356,16 @@ func RenderApprovalRequestDetail(request *StoredApprovalRequest, detail *protoco
 			Name:  string(field.Name()),
 			Value: approvalRenderValue(field, message.Get(field)),
 		})
+	}
+	if action.GetVersion() == canonicalActionVersionTlsRefile {
+		// what the re-file clears
+		if !action.GetOpenRoutes() {
+			render.Fields = append(render.Fields, &ApprovalRenderField{Name: "open_routes", Value: "false"})
+		}
+		if action.GetVisitorPays() == uint32(protocol.AclVisitorPays_ACL_VISITOR_PAYS_UNSPECIFIED) {
+			// the wire's default, which is off
+			render.Fields = append(render.Fields, &ApprovalRenderField{Name: "visitor_pays", Value: "0 (off)"})
+		}
 	}
 	// the request's own daemon-built fields, which the parse held to the action's kind
 	requestMessage := request.Request.ProtoReflect()

@@ -143,6 +143,9 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 			return nil, err
 		}
 		result, err := s.provider.TemplateInstalled(ctx, s.owner, v.Revision, repository, program, schedule, release)
+		if errors.Is(err, ErrProgramTemplateNotInstalled) {
+			return nil, err
+		}
 		if err != nil || result == nil || result.Program != program || result.Schedule != schedule || result.Pending != "" {
 			return nil, ErrProgramStandingNotCovered
 		}

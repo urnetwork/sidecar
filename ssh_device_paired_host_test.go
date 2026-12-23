@@ -84,8 +84,13 @@ func holdPairedHostsSsh(t *testing.T, fixture *sidecar.PairedHostFixture, claime
 		}
 	}
 	publish(false)
+	// with its one paired device refused, a host that claimed no address answers nowhere
+	want := "the address is not this device's own"
+	if claimed {
+		want = "the contract's client is no device's current one"
+	}
 	if decision := policy.ResolveEgress(flow()); decision.Verdict != connect.EgressVerdictDeny ||
-		refusedFor != (connect.Id{}) || reason != "the contract's client is no device's current one" {
+		refusedFor != (connect.Id{}) || reason != want {
 		t.Errorf("a refused pairing's session: %+v, told %q of %s", decision, reason, refusedFor)
 	}
 }

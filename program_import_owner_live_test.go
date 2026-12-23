@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -269,6 +270,82 @@ func TestProgramImportOwnerReleasesRefusedStart(t *testing.T) {
 	}
 	if err := registry.claim(state.binding, "start"); err != nil {
 		t.Fatal("no start after a refused one", err)
+	}
+}
+
+// A stop whose request was lost leaves the import with its Stop and its turns, since its enclave still runs and is charged.
+// One that was sent leaves nothing to press until the enclave says what came of it.
+func TestProgramImportOwnerStopFails(t *testing.T) {
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}
+	source := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), AgentId: NewId(), EnclaveId: NewId(), BillingAgentId: NewId(),
+		Incarnation: 3, Revision: NewId(), Phase: "ready"}
+	read := func() *programImportState {
+		t.Helper()
+		state := &programImportState{binding: source, canStop: true, session: NewId()}
+		if err := registry.attach(state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	lost := errors.New("the connection was lost")
+	for _, sent := range []error{lost, lost, nil} {
+		state := read()
+		if !state.canStop || state.session == (Id{}) {
+			t.Fatal("no Stop after a stop that was lost")
+		}
+		if err := registry.claim(state.binding, "stop"); err != nil {
+			t.Fatal(err)
+		}
+		if err := registry.stopClaimed(state.binding, func() error {
+			if registry.claim(read().binding, "stop") == nil {
+				t.Error("a second stop beside the first")
+			}
+			return sent
+		}); !errors.Is(err, sent) {
+			t.Fatal(err)
+		}
+	}
+	if state := read(); state.canStop || state.session != (Id{}) {
+		t.Fatal("a Stop beside the one that was sent")
+	}
+}
+
+// A start whose answer was lost gives its claim back once the enclave shows, stopped, that nothing started; not while it
+// cannot say so, and not where it runs.
+func TestProgramImportOwnerSettlesLostStart(t *testing.T) {
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}
+	source := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), EnclaveId: NewId(), BillingAgentId: NewId(),
+		Incarnation: 3, Revision: NewId(), Phase: "stopped"}
+	read := func(source programImportBinding) *programImportState {
+		t.Helper()
+		state := &programImportState{binding: source, canWake: true}
+		if err := registry.attach(state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	if registry.claimed(source.ProgramId) {
+		t.Fatal("a claim nobody made")
+	}
+	if err := registry.claim(read(source).binding, "start"); err != nil {
+		t.Fatal(err)
+	}
+	registry.settleStart(read(source), false)
+	if !registry.claimed(source.ProgramId) || read(source).canWake {
+		t.Fatal("a start that may be under way was offered again")
+	}
+	registry.settleStart(read(source), true)
+	if registry.claimed(source.ProgramId) || !read(source).canWake {
+		t.Fatal("a start that was lost cannot be asked for again")
+	}
+	running := source
+	running.Incarnation, running.Phase, running.Revision = 4, "ready", NewId()
+	if err := registry.claim(read(running).binding, "stop"); err != nil {
+		t.Fatal(err)
+	}
+	registry.settleStart(read(running), true)
+	if !registry.claimed(source.ProgramId) {
+		t.Fatal("a stop under way was taken for a lost start")
 	}
 }
 
@@ -633,6 +710,40 @@ func TestProgramImportPullOutlivesItsTurn(t *testing.T) {
 		}
 		if _, err := state.execution(networkId, true); (err == nil) != want[1] {
 			t.Errorf("%s: the import's own act: %v", phase, err)
+		}
+	}
+}
+
+// What the import does while its person's device proves it again, as a card passes its limit or a turn ends, starts the
+// proof over. What refuses it for good, or never stands still, refuses at once or after the last try.
+func TestProgramImportRuntimeProvesAMovedImportAgain(t *testing.T) {
+	run, networkId := NewId(), NewId()
+	state := &programImportState{runId: run, session: run, binding: programImportBinding{MemberId: NewId(), ProgramId: NewId(),
+		EntryId: NewId(), EnclaveId: NewId(), AgentId: NewId(), Incarnation: 1, Revision: NewId(), Phase: "running"}}
+	for name, test := range map[string]struct {
+		refusals []error
+		looks    int
+		runs     bool
+	}{
+		"still":        {looks: 1, runs: true},
+		"moved once":   {refusals: []error{importMoved("its card", nil)}, looks: 2, runs: true},
+		"always moves": {refusals: slices.Repeat([]error{importMoved("its card", nil)}, 9), looks: 3},
+		"changed":      {refusals: []error{ErrProgramImportChanged}, looks: 1},
+	} {
+		looks := 0
+		member := &Sidecar{clock: fixedClock{at: time.Date(2026, 12, 23, 1, 0, 0, 0, time.UTC)}}
+		runtime := &programImportRuntime{owner: &programImportOwner{member: member, networkId: networkId,
+			settings: &ProgramSettings{ImportReadTryMaxCount: 3, ImportReadRetryWindow: time.Second}},
+			look: func(context.Context) (*programImportState, error) {
+				looks++
+				if looks <= len(test.refusals) {
+					return nil, test.refusals[looks-1]
+				}
+				return state, nil
+			}}
+		execution, err := runtime.CurrentImportRun(t.Context())
+		if runs := err == nil && execution != nil && execution.RunId == run; runs != test.runs || looks != test.looks || !runs && !errors.Is(err, ErrProgramImportHeld) {
+			t.Errorf("%s: %+v, %v after %d looks", name, execution, err, looks)
 		}
 	}
 }

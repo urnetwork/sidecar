@@ -47,10 +47,7 @@ func (self *programImportPlacing) place(ctx context.Context) error {
 		return err
 	}
 	for _, item := range self.request.Items {
-		if item.Kind == "plugin" || slices.ContainsFunc(plugins, func(plugin ProgramImportItem) bool {
-			// a plugin that is on brings the rest of what its folder holds, all but what the copy left out
-			return plugin.Folder == item.Folder || strings.HasPrefix(item.Folder, "plugins/"+programImportPluginName(plugin))
-		}) {
+		if item.Kind == "plugin" || slices.ContainsFunc(plugins, func(plugin ProgramImportItem) bool { return programImportPluginBrings(plugin, item) }) {
 			continue
 		}
 		if err := self.placeItem(ctx, item); err != nil {
@@ -60,9 +57,11 @@ func (self *programImportPlacing) place(ctx context.Context) error {
 	return nil
 }
 
-func programImportPluginName(item ProgramImportItem) string {
-	name, _, _ := strings.Cut(item.Name, "@")
-	return name
+// Whether a plugin that is on brings item too, all but what its copy left out: what lies in its own folder, and each
+// skill of its skills folder. A skill elsewhere under it, such as the pack's own .claude/skills, no harness loads as the
+// plugin's.
+func programImportPluginBrings(plugin, item ProgramImportItem) bool {
+	return item.Folder == plugin.Folder || item.Kind == "skill" && path.Dir(item.Folder) == path.Join(plugin.Folder, "skills")
 }
 
 // Copies the pack without what is off and has the harness install each plugin from the copy.

@@ -33,6 +33,8 @@ type programScheduledRun struct {
 	schedule          Id
 	root              Id
 	models            map[string]string
+	// Whether models also names an evaluation's drafting model, which is no agent of the approval's (§41.19).
+	drafts bool
 	// The model each agent may move to when its checks keep failing, by agent (§31.9).
 	fallbacks     map[string]ProgramStandingFallback
 	disclosures   map[string]ProgramStandingAgent
@@ -83,7 +85,7 @@ func (self *ProgramScheduledStart) origin() *programScheduledRun {
 	}
 	if card := approval.Template; card != nil && card.Drafts != nil && run.models[templateDraftAgent] == "" {
 		// the drafting model the same approval names, for the evaluation's own sessions (§41.19)
-		run.models[templateDraftAgent] = card.Drafts.Model
+		run.models[templateDraftAgent], run.drafts = card.Drafts.Model, true
 		if card.Drafts.Label == string(ComputeLabelNone) {
 			run.disclosures[templateDraftAgent] = ProgramStandingAgent{Name: templateDraftAgent, Model: card.Drafts.Model, Label: card.Drafts.Label,
 				DisclosureId: card.Drafts.DisclosureId, DisclosureVersion: card.Drafts.DisclosureVersion}
@@ -114,6 +116,15 @@ func (self *programScheduledRun) bind(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, approvalScheduleContextKey{}, self)
+}
+
+// Whether the run has a model for each of agents, an approval's, and for nothing else but the evaluation's drafts.
+func (self *programScheduledRun) namesAgents(agents []*ProgramStandingAgent) bool {
+	count := len(self.models)
+	if self.drafts {
+		count--
+	}
+	return 0 < count && count == len(agents)
 }
 
 // Whether the approval names model for the agent: its own, or the fallback it moves to.

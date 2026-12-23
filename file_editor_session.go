@@ -46,12 +46,17 @@ type fileEditorVersion struct {
 // A session-scoped store verifies the person's authority on every call.
 // Save writes with compare-and-swap and records the person's attribution.
 // Draft and finish operate on the sealed draft with its own version check.
-// A finish failure leaves the draft intact for recovery.
+// A finish failure leaves the draft intact for recovery. Keep leaves the
+// draft to the person's threads, and the next edit starts one of its own.
+// Settle records a save whose answer never came, once the file is seen to
+// hold it.
 type fileEditorStore interface {
 	read(context.Context, string) (*fileEditorVersion, error)
 	save(context.Context, *fileEditorVersion, []byte) (*fileEditorVersion, error)
 	draft(ctx context.Context, base *fileEditorVersion, edit []byte, waiting bool) error
 	finish(ctx context.Context, dropped bool) error
+	keep()
+	settle(ctx context.Context, base, saved *fileEditorVersion) error
 }
 
 // A response never carries bytes from another version unless the store
@@ -109,6 +114,27 @@ type fileEditorSession struct {
 	conflict *fileEditorVersion
 	mine     []byte
 	waiting  bool
+	// The last save that ended in an error, nil once the file told of it.
+	sent *fileSentSave
+}
+
+// A save with no answer: the version it was sent over, the person's text,
+// and what was sent of it, a merge at times. The file may hold it all the
+// same, with nothing recorded of it.
+type fileSentSave struct {
+	over  *fileEditorVersion
+	mine  []byte
+	text  []byte
+	state string
+}
+
+// Goes on from a draft of the vault's. One that waits was saved before,
+// and nobody heard whether that got through.
+func (self *fileEditorSession) resume(base *fileEditorVersion, edit []byte, waiting bool) {
+	self.base, self.mine, self.waiting = base, edit, waiting
+	if waiting {
+		self.sent = &fileSentSave{over: base, mine: edit, text: edit, state: "saved"}
+	}
 }
 
 // Serialize every save, retry and draft checkpoint.
@@ -186,6 +212,29 @@ func (self *fileEditorSession) finish(ctx context.Context) (*FileEditorResult, e
 		return nil, ErrFileConflictChoice
 	}
 	return self.commit(ctx, self.mine, "")
+}
+
+// The save nobody answered for, where the file's current version is it. It
+// is recorded then. An edit made since goes on from it, so that the
+// person's own text never comes back to them as a conflict, unless what was
+// sent was a merge that the edit has not seen.
+func (self *fileEditorSession) settle(ctx context.Context, current *fileEditorVersion) (*fileSentSave, error) {
+	sent := self.sent
+	if sent == nil || sent.over.token == current.token {
+		return nil, nil
+	}
+	if !bytes.Equal(sent.text, current.data) {
+		self.sent = nil
+		return nil, nil
+	}
+	if err := self.store.settle(ctx, sent.over, current); err != nil {
+		return nil, err
+	}
+	self.sent = nil
+	if self.conflict == nil && bytes.Equal(sent.mine, sent.text) {
+		self.base = current
+	}
+	return sent, nil
 }
 
 // Return the bytes and conflict state the session will show next.
@@ -281,22 +330,28 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 			return nil, ErrFileVersionChanged
 		}
 	}
+	sent, err := self.settle(ctx, current)
+	if err != nil {
+		return nil, err
+	}
+	if sent != nil && choice != "theirs" && choice != "copy" && bytes.Equal(mine, sent.mine) {
+		// this very save got through the first time
+		return self.saved(ctx, sent.state, sent.over, current)
+	}
 	if choice != "" && current.token != self.conflict.token {
 		return nil, ErrFileVersionChanged
 	}
-	output, previous := mine, current.data
-	previousWriter, previousChanged := current.writer, current.changedSeconds
-	state := "saved"
+	over, output, state := current, mine, "saved"
 	switch choice {
 	case "theirs":
+		self.store.keep()
 		self.base, self.conflict, self.waiting, self.mine = current, nil, false, nil
 		if self.setHold != nil {
 			self.setHold(false)
 		}
 		return self.result("draft_kept", current, current.data), nil
 	case "copy":
-		current, previous = &fileEditorVersion{path: fileEditorCopyPath(current.path)}, nil
-		state = "copied"
+		over, state = &fileEditorVersion{path: fileEditorCopyPath(current.path)}, "copied"
 	case "":
 		if self.base.token != current.token && !bytes.Equal(mine, current.data) {
 			if fileEditorDecode(current.data, self.settings).reason != "" {
@@ -313,7 +368,7 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 	if len(output) > self.settings.EditByteCount {
 		return nil, ErrFileEditorReadOnly
 	}
-	if current.token == "" || !bytes.Equal(output, current.data) {
+	if over.token == "" || !bytes.Equal(output, over.data) {
 		// A queued remote save is a single authorization. Consume the
 		// durable request before dispatch, keeping the original draft.
 		// A host already away before dispatch can queue it anew.
@@ -323,20 +378,28 @@ func (self *fileEditorSession) commit(ctx context.Context, mine []byte, choice s
 			}
 			self.waiting = false
 		}
-		current, err = self.store.save(ctx, current, output)
+		current, err = self.store.save(ctx, over, output)
 		if err != nil {
+			if over.token != "" {
+				self.sent = &fileSentSave{over: over, mine: mine, text: output, state: state}
+			}
 			return self.wait(ctx, mine, choice, err)
 		}
 	}
-	// The version is committed even if its thread cannot close immediately.
-	self.base, self.conflict, self.waiting = current, nil, false
+	return self.saved(ctx, state, over, current)
+}
+
+// The file holds the person's save of over. The version is committed even
+// if its thread cannot close immediately.
+func (self *fileEditorSession) saved(ctx context.Context, state string, over, current *fileEditorVersion) (*FileEditorResult, error) {
+	self.base, self.conflict, self.waiting, self.sent = current, nil, false, nil
 	if self.setHold != nil {
 		self.setHold(false)
 	}
 	result := self.result(state, current, current.data)
-	result.countLines(previous, current.data)
+	result.countLines(over.data, current.data)
 	if state == "merged" {
-		result.Writer, result.ChangedSeconds = previousWriter, previousChanged
+		result.Writer, result.ChangedSeconds = over.writer, over.changedSeconds
 	}
 	if err := self.store.finish(ctx, false); err != nil {
 		return result, err

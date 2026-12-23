@@ -15,6 +15,7 @@ AclComputeRows.budgets: {number: 7, type: repeated AclComputeBudgetRow, row: api
 AclComputeRows.programs_share: {number: 8, type: ProgramsShareMode, row: api-7, sees: "the compute block's projected fields"}
 AclComputeRows.direct_stopped: {number: 9, type: repeated string, row: api-7, sees: "the direct providers stopped"}
 AclComputeRows.residency: {number: 10, type: string, row: api-7, sees: "the compute block's projected fields"}
+AclComputeRows.own_device_attach_off: {number: 11, type: bool, row: api-7, sees: "the compute block's projected fields"}
 AclComputeBudgetRow.subject: {number: 1, type: bytes, row: api-7, sees: "budget amounts with their subjects"}
 AclComputeBudgetRow.per: {number: 2, type: uint32, row: api-7, sees: "budget amounts with their subjects"}
 AclComputeBudgetRow.day_nano_usd: {number: 3, type: uint64, row: api-7, sees: "budget amounts with their subjects"}

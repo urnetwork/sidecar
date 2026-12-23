@@ -214,4 +214,21 @@ exit 0`
 	if output, passed := newTemplateTestGate(t, base, map[string]string{".github/workflows/a.yml": "jobs: {a: {steps: [{uses: actions/checkout@v5}]}}\n"}).run(t, check, "uv", tool, "GITHUB_BASE_REF=main"); passed || !strings.Contains(output, "pin actions/checkout@v5") {
 		t.Fatalf("an action by its tag on a line of its job's: passed %v with %s", passed, output)
 	}
+	// every way YAML has of writing the key
+	for name, c := range map[string]struct{ step, want string }{
+		"quoted":         {step: `"uses": actions/checkout@v5`, want: "pin actions/checkout@v5 by"},
+		"spaced":         {step: "uses : actions/checkout@v5", want: "pin actions/checkout@v5 by"},
+		"second":         {step: "{uses: actions/checkout@" + pin + "}, {uses: actions/cache@v4}", want: "pin actions/cache@v4 by"},
+		"on a next line": {step: "uses: >-\n          actions/checkout@v5", want: "pin >- by"},
+		"both by commit": {step: "{'uses': actions/checkout@" + pin + "}, {uses: 'actions/cache@" + pin + "'}"},
+	} {
+		text := "jobs:\n  deploy:\n    steps:\n      - " + c.step + "\n"
+		if strings.HasPrefix(c.step, "{") {
+			text = "jobs: {deploy: {steps: [" + c.step + "]}}\n"
+		}
+		output, passed := newTemplateTestGate(t, base, map[string]string{".github/workflows/deploy.yml": text}).run(t, check, "uv", tool, "GITHUB_BASE_REF=main")
+		if passed != (c.want == "") || !strings.Contains(output, c.want) {
+			t.Errorf("%s: passed %v with %s", name, passed, output)
+		}
+	}
 }

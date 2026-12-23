@@ -14,7 +14,7 @@
 //	replaced  a credential made anew ends the session of the one before: BYE at its next command, at once in IDLE, and
 //	          before the next body of a FETCH under way (MailLocalSignIn)
 //	fetch     a message's bytes come in a blob and every item is made from it at offsets (mail_imap_fetch.go), so no
-//	          FETCH holds a message whole (R-EVS-14, owner decision 815)
+//	          FETCH holds a message whole (R-EVS-14, owner decision 815). The next few are read as one is written
 //
 // Safe for concurrent use, which go-imap needs: it drives a session from one goroutine, but when a client ends IDLE
 // with anything but DONE, or the connection drops, it moves on without waiting for the session's Idle to return, so
@@ -25,7 +25,9 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
+	"math"
 	"slices"
 	"sync"
 
@@ -317,6 +319,9 @@ func (self *mailImapSession) Poll(w *imapserver.UpdateWriter, allowExpunge bool)
 // client's. With allowExpunge false a message gone stays in the snapshot until a poll may expunge it. A folder whose
 // UIDs were reset ends the connection with BYE, since the client must select it again under the new UIDVALIDITY.
 func (self *mailImapSession) applyWithLock(w *imapserver.UpdateWriter, next *MailImapSnapshot, allowExpunge bool) error {
+	if next == self.snapshot {
+		return nil
+	}
 	if next.Validity != self.snapshot.Validity {
 		if self.conn != nil {
 			self.conn.Bye("The folder's UIDs were reset; select it again")
@@ -369,6 +374,11 @@ func (self *mailImapSession) applyWithLock(w *imapserver.UpdateWriter, next *Mai
 		if err := w.WriteNumMessages(uint32(len(kept))); err != nil {
 			return err
 		}
+	}
+	if slices.Equal(kept, next.Messages) {
+		// the store's own, which it gives again while the mailbox stands
+		self.snapshot = next
+		return nil
 	}
 	self.snapshot = &MailImapSnapshot{Folder: next.Folder, Validity: next.Validity, Next: next.Next, Messages: kept}
 	return nil
@@ -641,20 +651,27 @@ func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet
 		self.snapshot = &MailImapSnapshot{Folder: self.snapshot.Folder, Validity: self.snapshot.Validity, Next: self.snapshot.Next, Messages: kept}
 	}
 	needBody := options.Envelope || options.BodyStructure != nil || 0 < len(options.BodySection)
+	var bodies *mailImapBodies
+	if needBody {
+		store, err := self.mailboxWithLock()
+		if err != nil {
+			return err
+		}
+		bodies = newMailImapBodies(self.server, store, messages)
+		defer bodies.Close()
+	}
 	for index, message := range messages {
 		if changed := seen[message.Uid]; changed != nil {
 			message = changed
 		}
 		var raw *Blob
 		if needBody {
-			store, err := self.mailboxWithLock()
-			if err != nil {
+			// a credential made anew ends the answer here
+			if err := self.standsWithLock(); err != nil {
 				return err
 			}
-			ctx, done := self.server.commandContext()
-			raw, err = store.Body(ctx, message)
-			done()
-			if err != nil {
+			var err error
+			if raw, err = bodies.Take(index); err != nil {
 				continue
 			}
 		}
@@ -667,6 +684,73 @@ func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet
 		}
 	}
 	return nil
+}
+
+// The bodies one FETCH answers, read a few ahead of the one it writes (MailImapServerSettings.FetchAheadCount). For the
+// one goroutine that answers.
+type mailImapBodies struct {
+	server   *MailImapServer
+	store    *MailImapStore
+	messages []*MailImapMessage
+	ctx      context.Context
+	cancel   context.CancelFunc
+	reads    sync.WaitGroup
+	// the reads begun and not taken yet, in the messages' order, and the bytes their entries say they hold
+	pending      []*mailImapBody
+	pendingBytes int64
+}
+
+// One body as its read leaves it.
+type mailImapBody struct {
+	byteCount int64
+	done      chan struct{}
+	raw       *Blob
+	err       error
+}
+
+func newMailImapBodies(server *MailImapServer, store *MailImapStore, messages []*MailImapMessage) *mailImapBodies {
+	ctx, cancel := context.WithCancel(server.ctx)
+	return &mailImapBodies{server: server, store: store, messages: messages, ctx: ctx, cancel: cancel}
+}
+
+// The body of the message at index, which the caller closes: index rises by one at each call.
+func (self *mailImapBodies) Take(index int) (*Blob, error) {
+	for next := index + len(self.pending); next < len(self.messages); next += 1 {
+		byteCount := int64(min(self.messages[next].Size(), math.MaxInt64))
+		if index < next && (self.server.settings.FetchAheadCount <= len(self.pending) || self.server.settings.FetchAheadByteCount-self.pendingBytes < byteCount) {
+			break
+		}
+		self.begin(self.messages[next], byteCount)
+	}
+	body := self.pending[0]
+	self.pending = self.pending[1:]
+	self.pendingBytes -= body.byteCount
+	<-body.done
+	return body.raw, body.err
+}
+
+func (self *mailImapBodies) begin(message *MailImapMessage, byteCount int64) {
+	body := &mailImapBody{byteCount: byteCount, done: make(chan struct{})}
+	self.pending = append(self.pending, body)
+	self.pendingBytes += byteCount
+	self.reads.Go(func() {
+		defer close(body.done)
+		ctx, done := self.server.commandContextOf(self.ctx)
+		defer done()
+		body.raw, body.err = self.store.Body(ctx, message)
+	})
+}
+
+// Ends the reads no one took and closes what they read.
+func (self *mailImapBodies) Close() {
+	self.cancel()
+	self.reads.Wait()
+	for _, body := range self.pending {
+		if body.raw != nil {
+			body.raw.Close()
+		}
+	}
+	self.pending = nil
 }
 
 // One message's FETCH response: its bytes, where the items ask for them, read from raw at offsets, never held whole

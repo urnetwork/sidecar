@@ -39,6 +39,10 @@ func (self *tlsPublishTestEndpoint) Close() error {
 	return nil
 }
 
+func (self *tlsPublishTestEndpoint) isClosed() bool {
+	return self.closed
+}
+
 // What a publish runs on, scripted: a gate that waits for the test's approval, and records of each call.
 type tlsPublishTestBackend struct {
 	t         *testing.T
@@ -563,6 +567,39 @@ func TestTlsPublishTcpShapes(t *testing.T) {
 	}
 	if _, err := os.Stat(result.ClientCertificateFile); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the client-certificate file outlived its publish: %v", err)
+	}
+}
+
+// A publish whose listener ended with its grant is no live one: it is listed no more, has nothing to change, and gives
+// its name to the next publish, whose guests get a client certificate of their own.
+func TestTlsPublishAgainOnceItsListenerEnded(t *testing.T) {
+	publisher, backend, target := newTlsPublishTest(t)
+	backend.approve()
+	settings := &TlsPublishSettings{Host: "db", Port: 5671, Target: target, Tcp: true, Audience: TlsPublishAudienceLink}
+	first, err := publisher.publish(t.Context(), settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstCertificate, err := os.ReadFile(first.ClientCertificateFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publisher.publish(t.Context(), settings); !errors.Is(err, ErrTlsPublishPublished) {
+		t.Fatalf("a second publish of a live name: %v", err)
+	}
+	backend.endpoints[0].closed = true
+	if len(publisher.list()) != 0 || len(publisher.listings()) != 0 {
+		t.Errorf("an ended publish is listed: %+v", publisher.list())
+	}
+	second, err := publisher.publish(t.Context(), settings)
+	if err != nil {
+		t.Fatalf("publish again: %v", err)
+	}
+	if len(backend.endpoints) != 2 || backend.endpoints[1].closed || len(publisher.list()) != 1 {
+		t.Errorf("published again on %d listeners, listed %+v", len(backend.endpoints), publisher.list())
+	}
+	if certificate, err := os.ReadFile(second.ClientCertificateFile); err != nil || bytes.Equal(certificate, firstCertificate) {
+		t.Errorf("the new publish's guests hold the ended one's client certificate: %v", err)
 	}
 }
 

@@ -199,6 +199,8 @@ type testStandingGate struct {
 	// the action each approval was given for, by its id
 	decided   map[sidecar.Id][]byte
 	effectKey []byte
+	// what happens between the approval's use and its effect, nil for nothing
+	using func()
 }
 
 // The gate's answer to one presentation of action, the person's own act, with no run or agent.
@@ -217,6 +219,9 @@ func (self *testStandingGate) authorize(ctx context.Context, action *sidecar.Sid
 	actionId := sidecar.ApprovalActionId(self.approvalId, action.Canonical)
 	effectKey := sidecar.ApprovalEffectKey(self.approvalId, actionId)
 	self.effectKey = effectKey[:]
+	if self.using != nil {
+		self.using()
+	}
 	ref, err := action.Effect.Run(self.spend(ctx, action.Canonical), bytes.Clone(self.effectKey))
 	if self.lose {
 		return errTestStandingAnswerLost

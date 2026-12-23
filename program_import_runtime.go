@@ -45,6 +45,8 @@ type programImportRuntime struct {
 	owner   *programImportOwner
 	ref     *ProgramImportReference
 	binding programImportBinding
+	// One proof of the import as it stands. Nil for verifiedOnce.
+	look func(ctx context.Context) (*programImportState, error)
 }
 
 var _ ProgramImportWriteHost = (*programImportRuntime)(nil)
@@ -69,7 +71,7 @@ func (self *programImportOwner) runtimeSettings(ctx context.Context, ref *Progra
 		return nil, ErrProgramImportUnavailable
 	}
 	runtime.binding = state.binding
-	active, err := runtime.verified(ctx)
+	active, err := runtime.verifiedOnce(ctx)
 	if err == nil {
 		err = state.moved(active)
 	}
@@ -79,7 +81,7 @@ func (self *programImportOwner) runtimeSettings(ctx context.Context, ref *Progra
 	if err != nil {
 		return nil, ErrProgramImportChanged
 	}
-	settings, err := self.settings.ImportRuntimeSettings(ctx, runtime.ref, self.networkId, runtime, self.importClock())
+	settings, err := self.settings.ImportRuntimeSettings(ctx, runtime.ref, self.networkId, self.deviceId, runtime, self.importClock())
 	if err != nil || settings.importWrites().entryId != runtime.binding.EntryId {
 		return nil, ErrProgramImportChanged
 	}
@@ -105,13 +107,31 @@ func (self *programImportOwner) bindImportRuntimeOnce(ctx context.Context, ref *
 	if err := self.provider.bindImportRuntime(ctx, runtime.binding, settings); err != nil {
 		return ErrProgramImportUnavailable
 	}
-	_, err = runtime.verified(ctx)
+	_, err = runtime.verifiedOnce(ctx)
 	return err
+}
+
+// The import as it stands, proved from the start again where it only moved under the proof: a turn that begins or ends, or
+// a pull request that waits no longer, refuses nothing the import does at that moment (§43.12).
+func (self *programImportRuntime) verified(ctx context.Context) (*programImportState, error) {
+	look := self.look
+	if look == nil {
+		look = self.verifiedOnce
+	}
+	var state *programImportState
+	err := self.owner.settings.readImport(ctx, self.owner.importClock(), func() (err error) {
+		state, err = look(ctx)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return state, nil
 }
 
 // Rebuild the installation proof without reading the list of pending
 // reviews. A pending pull itself depends on this proof.
-func (self *programImportRuntime) verified(ctx context.Context) (*programImportState, error) {
+func (self *programImportRuntime) verifiedOnce(ctx context.Context) (*programImportState, error) {
 	owner := self.owner
 	if owner.current(ctx) != nil || owner.importClock() == nil {
 		return nil, ErrProgramImportUnavailable

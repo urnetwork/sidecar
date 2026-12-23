@@ -882,7 +882,7 @@ func (self *BridgeComponent) handEntries(reads []*BridgeConfigEntry) {
 				self.shareMode.revoke(denial.Id)
 			}
 		}
-		if !read.Pure || slices.ContainsFunc(read.Denials, bridgeDenialRemoves) {
+		if !read.Pure || slices.ContainsFunc(read.Denials, func(denial BridgeDenial) bool { return bridgeStatementRemoves(denial.Type) }) {
 			self.wantCompileAt(at)
 		}
 		self.revokedThrough = read.N
@@ -946,12 +946,6 @@ func (self *ConfigClient) BridgeEntries(from uint64, through uint64) []*BridgeCo
 		reads = append(reads, read)
 	}
 	return reads
-}
-
-// Whether a denial takes its subject out of the network for good, with the names and the addresses the state gives it. The
-// denial closes its flows at once; without a compile the state would go on naming it until some later entry wanted one.
-func bridgeDenialRemoves(denial BridgeDenial) bool {
-	return denial.Type == bridge.SignedType_SIGNED_SIDECAR_REVOKE || denial.Type == bridge.SignedType_SIGNED_MEMBER_REVOKE
 }
 
 // The denial a statement is, false for one that is none: a SidecarRevoke, a MemberRevoke, a Suspend, a GrantRevoke, or

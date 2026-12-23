@@ -123,6 +123,41 @@ func TestDeviceAdmissionSignsTheComparedDevice(t *testing.T) {
 	}
 }
 
+// An authority whose log has entries this device has not read: a catch-up reads them.
+type testUnreadAuthority struct {
+	*testActAuthority
+	unread func()
+	err    error
+}
+
+func (self *testUnreadAuthority) CatchUp(ctx context.Context) error {
+	self.unread()
+	return self.err
+}
+
+// A device that comes back admits by the log as it stands now: one removed while it was away signs nothing, and one whose
+// log does not answer goes by what it holds.
+func TestDeviceAdmissionReadsTheLogFirst(t *testing.T) {
+	for _, removed := range []bool{true, false} {
+		world := newTestDeviceAdmission(t)
+		world.consentSelf()
+		running, target := world.sidecar, world.api.target
+		authority := &testUnreadAuthority{testActAuthority: world.authority, unread: func() {}, err: errors.New("no log answers")}
+		if removed {
+			authority.unread, authority.err = func() {
+				world.authority.stateLock.Lock()
+				defer world.authority.stateLock.Unlock()
+				delete(world.authority.sidecars, running.currentIdentity().SidecarId)
+			}, nil
+		}
+		t.Cleanup(running.InstallAuthority(authority))
+		_, err := running.PreviewDeviceAdmission(t.Context(), target)
+		if removed && !errors.Is(err, ErrSidecarApprovalAuthority) || !removed && err != nil {
+			t.Errorf("removed while away %t: %v", removed, err)
+		}
+	}
+}
+
 // Nothing is signed for a device api marks tagged, leaves unmarked or no longer lists as active, for one whose key
 // changed after the comparison, for one admitted fully or revoked, or from an island. A paired device's reach-only row
 // is what a full admission replaces, so it alone is no refusal.

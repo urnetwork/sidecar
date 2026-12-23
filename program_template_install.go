@@ -60,6 +60,8 @@ type ProgramTemplateResult struct {
 	Findings int  `json:"findings"`
 	// The number of the install's own pull request on the repository's host, "" for none.
 	Pull string `json:"pull,omitempty"`
+	// What the enclave's record says the first run came to, "" where only this result says it (§41.29).
+	Words string `json:"words,omitempty"`
 }
 
 // The install's own choices form part of the comparison, including later changes to scope.

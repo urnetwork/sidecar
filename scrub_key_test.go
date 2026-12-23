@@ -153,9 +153,14 @@ func TestRedactionKeyNewDeviceAsks(t *testing.T) {
 	}
 	laptop.share(t, true)
 	repoId := laptop.repos.created[0]
-	phone.share(t, false)
+	for range 2 {
+		phone.share(t, false)
+	}
 	if epochs := phone.epochs(t); len(epochs) != 1 || epochs[0].Shared {
 		t.Fatal("a device with no seal took an epoch")
+	}
+	if phone.pokes != 1 {
+		t.Fatalf("the new device had its keeper ask %d times, want once, when it first read the record", phone.pokes)
 	}
 	if result, err := phone.keeper.SyncRepo(ctx, repoId); err != nil || !result.Asked {
 		t.Fatalf("the new device asked: %v", err)

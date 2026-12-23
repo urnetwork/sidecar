@@ -114,6 +114,9 @@ type EvsSettings struct {
 	// The bytes of batch records a process keeps by place (§11.8's cache row), records being immutable.
 	// Non-positive keeps none.
 	RecordCacheByteCount int64
+	// The bytes a process keeps of which paths its recent pushes change, eight a path, by which a read of one path
+	// passes over the window's other pushes without their records, 4 MiB. Non-positive keeps none.
+	ChangedPathsCacheByteCount int64
 	// The overlay chains a process keeps (§11.7's versions row: read at the ref's creation and cached).
 	// Non-positive keeps none, every creation rereading the chain's heads.
 	OverlayCacheCount int
@@ -447,6 +450,7 @@ func DefaultEvsSettings() *EvsSettings {
 		BatchLightLoadWindow:        time.Second,
 		BatchWriteInFlightCount:     2,
 		RecordCacheByteCount:        64 * 1024 * 1024,
+		ChangedPathsCacheByteCount:  4 * 1024 * 1024,
 		OverlayCacheCount:           100 * 1000,
 		FoldMaxStaleDeadline:        15 * time.Second,
 		FoldStaleDeadline:           15 * time.Second,

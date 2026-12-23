@@ -61,6 +61,8 @@ type programImportObservation struct {
 	silent bool
 	// The guest holds this device's runtime link.
 	bound bool
+	// It is ready and holds no device's runtime link, so it takes no turn.
+	unlinked bool
 	// How long it has had no turn and nobody attached, nil where it has either or does not say.
 	idle *time.Duration
 }
@@ -196,6 +198,8 @@ type programImportLiveRegistry struct {
 	removal                *programImportRemovalGrant
 	// The new imports under way on this device, in the order they were asked for.
 	setups []*programImportSetupRun
+	// The enclaves set up for an import that no signed record names, each stopped once by this process.
+	haltedEnclaveIds map[Id]bool
 }
 
 // Build an empty registry even before the first signed installation.
@@ -362,7 +366,7 @@ func (self *programImportFacts) state(receipt *ProgramImportProgress) (*programI
 		}
 		b.AgentId = a.Id
 		state.runId, state.session, state.agentName = a.Run, a.Run, a.Name
-		state.commands = maps.Clone(observed.commands)
+		state.commands, state.unlinked = maps.Clone(observed.commands), observed.unlinked
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPING:
 		b.Phase = "stopping"
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPED:
@@ -443,6 +447,34 @@ func (self *programImportLiveRegistry) release(b programImportBinding) {
 	b.Revision = control.source.Revision
 	if control.source == b {
 		control.pending, control.revision = false, NewId()
+	}
+}
+
+// Runs b's claimed stop. One that fails, a lost connection's too, gives its claim back: a stop names one incarnation, so
+// asking for it again ends nothing else, and a claim kept would leave the import running and charged with no stop, no
+// turn and no idle stop (§43.7).
+func (self *programImportLiveRegistry) stopClaimed(b programImportBinding, stop func() error) error {
+	err := stop()
+	if err != nil {
+		self.release(b)
+	}
+	return err
+}
+
+// Whether a start or a stop of the program's import is claimed, whose end no newer look has shown.
+func (self *programImportLiveRegistry) claimed(programId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	control := self.programIdControls[programId]
+	return control != nil && control.pending
+}
+
+// Gives back the claim of a start whose answer was lost, where its enclave, stopped still, may be started: it started
+// nothing. Call it with the turn held, which a start keeps until it is over, and with what was read since then. The next
+// Start asks for the same incarnation, so nothing starts twice.
+func (self *programImportLiveRegistry) settleStart(state *programImportState, canStart bool) {
+	if canStart && (state.binding.Phase == "stopped" || state.binding.Phase == "failed") {
+		self.release(state.binding)
 	}
 }
 
@@ -575,31 +607,42 @@ func (self *programImportOwner) stopImportWhile(ctx context.Context, b programIm
 		self.live.release(b)
 		return nil
 	}
-	return facts.lifecycle.stopReviewed(ctx, facts.target, facts.card, EnclaveStopRecord{Cause: EnclaveStopPerson}, func() bool {
-		return self.liveCurrent(ctx) == nil
+	return self.live.stopClaimed(b, func() error {
+		return facts.lifecycle.stopReviewed(ctx, facts.target, facts.card, EnclaveStopRecord{Cause: EnclaveStopPerson}, func() bool {
+			return self.liveCurrent(ctx) == nil
+		})
 	})
 }
 
 // No paid operation may borrow a related program's budget or use a
 // reservation left over from a different run.
 func (self *programImportOwner) checkImportPayment(ctx context.Context, receipt *ProgramImportProgress) error {
-	id, err := ParseId(receipt.Reference.Enclave)
-	snapshot, ok := agentxSha256(receipt.Reference.Snapshot)
-	if err != nil || !ok {
-		return ErrProgramImportChanged
-	}
-	charges, err := self.ImportCharges(ctx, id, snapshot)
+	charges, budget, err := self.importBudget(ctx, receipt)
 	if err != nil {
 		return err
-	}
-	budget, err := charges.budget(self.importClock().Now(), id, snapshot, receipt.Reference.Fields.BudgetMonth)
-	if err != nil || charges.ProgramId != receipt.programId || charges.BillingAgentId != receipt.billingAgentId {
-		return ErrProgramImportChanged
 	}
 	if !charges.admits(budget) {
 		return ErrProgramImportBudget
 	}
 	return ctx.Err()
+}
+
+// What an import was charged this month and the budget that is under.
+func (self *programImportOwner) importBudget(ctx context.Context, receipt *ProgramImportProgress) (*ProgramImportCharges, *ProgramImportBudget, error) {
+	id, err := ParseId(receipt.Reference.Enclave)
+	snapshot, ok := agentxSha256(receipt.Reference.Snapshot)
+	if err != nil || !ok {
+		return nil, nil, ErrProgramImportChanged
+	}
+	charges, err := self.ImportCharges(ctx, id, snapshot)
+	if err != nil {
+		return nil, nil, err
+	}
+	budget, err := charges.budget(self.importClock().Now(), id, snapshot, receipt.Reference.Fields.BudgetMonth)
+	if err != nil || charges.ProgramId != receipt.programId || charges.BillingAgentId != receipt.billingAgentId {
+		return nil, nil, ErrProgramImportChanged
+	}
+	return charges, budget, nil
 }
 
 // A retry is a personal start for this exact reconciled failure. Recheck
@@ -847,7 +890,7 @@ func (self *programImportOwner) restoreStarted(ctx context.Context, b programImp
 	}
 	restored, err := self.provider.importRestore(ctx, next, b.Snapshot)
 	if err != nil {
-		return fail(ErrProgramImportChanged, "start")
+		return fail(ErrProgramImportChanged, importRestoreFailure(err))
 	}
 	if restored != b.Snapshot {
 		return fail(ErrProgramImportChanged, "snapshot")
@@ -866,6 +909,15 @@ func (self *programImportOwner) restoreStarted(ctx context.Context, b programImp
 		return fail(err, "start")
 	}
 	return nil
+}
+
+// What a refused restore is shown as (importFailure): its snapshot where that or its files are what failed, so its page
+// offers Set up again too, else its start (§43.9).
+func importRestoreFailure(err error) string {
+	if errors.Is(err, ErrProgramImportSnapshot) || errors.Is(err, ErrProgramImportSnapshotSize) {
+		return "snapshot"
+	}
+	return "start"
 }
 
 // Store one immutable checked proposal under the exact installed run.

@@ -44,6 +44,10 @@ func TestHarnessUrEvsUsesAdmittedRemote(t *testing.T) {
 	if stored := repo.files["today.md"]; stored == nil || string(stored.content) != "Today’s plan" || len(repo.writes) != 1 || *repo.writes[0].Writes[0].IfBaseVersion != 0 {
 		t.Fatal("the native path, body or expected base version changed")
 	}
+	// the same repo by its network's id, which another device may have shown
+	if call, err := resolve("evs write " + EvsRepoIdUrl(network.Identity(), id) + "/notes/other.md"); err != nil || call.spec.Name != HarnessToolEvsWrite {
+		t.Fatalf("the repo's address by the network's id: %v", err)
+	}
 	network.refused[protocol.AclAction_ACL_ACTION_READ] = map[Id]bool{id: true}
 	if _, err := resolve(line); err == nil {
 		t.Fatal("matched a remote without a current grant")
@@ -76,6 +80,11 @@ func TestHarnessUrOpenTellsWordsFromAPath(t *testing.T) {
 		"open '*.md'":        {Pattern: "*.md"},
 		"open odd":           {Query: "odd"},
 		"open release notes": {Query: "release notes"},
+		// words of a description, which no name is spelled as
+		"open the v2.1 release notes": {Query: "the v2.1 release notes"},
+		"open 'the and/or list'":      {Query: "the and/or list"},
+		"open 'notes/week 1.md'":      {Query: "notes/week 1.md"},
+		"open 'notes/week *.md'":      {Pattern: "notes/week *.md"},
 	} {
 		args, err := json.Marshal(map[string]string{"command": command})
 		if err != nil {

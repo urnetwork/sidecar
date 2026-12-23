@@ -7,7 +7,8 @@
 //	          approvals "untrusted" by the person and writes kept to the workspace. A thread that starts on any other
 //	          terms is refused. The provider is the config's own default: app-server takes no --profile, so an import
 //	          is set up by `ur install codex --gateway --default`
-//	turn      turn/start with the text as typed, and the skill it names beside it; turn/interrupt stops it
+//	turn      turn/start with the text as typed, and the skill it names beside it; turn/interrupt stops it. A turn no
+//	          message started is stopped at once, and nothing of it is shown or allowed
 //	items     agentMessage and reasoning are text; commandExecution, fileChange, mcpToolCall and webSearch are calls
 //	prompts   command and file change approvals and requestUserInput go to the person, accepted once or declined. A
 //	          command run again outside the sandbox is a prompt of its own, with why. Lasting grants are never given
@@ -49,6 +50,8 @@ type harnessCodexLink struct {
 	// the turn's id once Codex gave one, and whether it was asked to stop before that
 	turnId   string
 	stopping bool
+	// the turns that began and have not ended, and whether each was stopped as one no message started
+	underWay map[string]bool
 
 	// only the reader's goroutine uses these: the text items that came as a stream, and what each file change holds
 	streamed map[string]bool
@@ -61,7 +64,7 @@ type harnessCodexLink struct {
 
 func newHarnessCodexLink(driven *HarnessDriven) *harnessCodexLink {
 	return &harnessCodexLink{driven: driven, waiting: map[string]func(result json.RawMessage, err error){},
-		streamed: map[string]bool{}, changes: map[string][]*harnessCodexChange{}}
+		underWay: map[string]bool{}, streamed: map[string]bool{}, changes: map[string][]*harnessCodexChange{}}
 }
 
 // One line of its output: a request, a notification or an answer.
@@ -78,6 +81,7 @@ type harnessCodexMessage struct {
 // The members its notifications and requests share.
 type harnessCodexParams struct {
 	ThreadId  string            `json:"threadId"`
+	TurnId    string            `json:"turnId"`
 	ItemId    string            `json:"itemId"`
 	Delta     string            `json:"delta"`
 	RequestId json.RawMessage   `json:"requestId"`
@@ -300,6 +304,9 @@ func (self *harnessCodexLink) begin(text string, turn *harnessDrivenTurn) (<-cha
 		if err == nil {
 			err = json.Unmarshal(result, &answer)
 		}
+		if err == nil && answer.Turn.Id == "" {
+			err = errors.New("it gave the turn no id")
+		}
 		if err != nil {
 			self.finish(turn, fmt.Errorf("codex did not start the turn: %s", harnessDrivenCut(harnessDrivenLine(err.Error()), harnessDrivenQuestionCharCount)))
 			return
@@ -310,6 +317,7 @@ func (self *harnessCodexLink) begin(text string, turn *harnessDrivenTurn) (<-cha
 			self.turnId = answer.Turn.Id
 		}
 		self.stateLock.Unlock()
+		self.stopStrays()
 		if stop {
 			go self.stop()
 		}
@@ -326,9 +334,34 @@ func (self *harnessCodexLink) stop() {
 		// turn/start's answer brings the id a stop needs
 		return
 	}
+	self.interrupt(threadId, turnId)
+}
+
+func (self *harnessCodexLink) interrupt(threadId string, turnId string) {
 	if err := self.request("turn/interrupt", map[string]any{"threadId": threadId, "turnId": turnId}, func(json.RawMessage, error) {}); err != nil {
 		self.log(err)
 	}
+}
+
+// Stops the turns under way that no message started (§43.11), each once. Until turn/start's answer brings its turn's id
+// one of them may be the message's own, so they are told apart then.
+func (self *harnessCodexLink) stopStrays() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.turn != nil && self.turnId == "" {
+		return
+	}
+	for turnId, stopped := range self.underWay {
+		if turnId != self.turnId && !stopped {
+			self.underWay[turnId] = true
+			go self.interrupt(self.threadId, turnId)
+		}
+	}
+}
+
+// Whether turnId, of a message Codex sent, is another turn than the person's message started. "" is no turn's.
+func (self *harnessCodexLink) strayWithLock(turnId string) bool {
+	return turnId != "" && (self.underWay[turnId] || self.turnId != "" && turnId != self.turnId)
 }
 
 // Ends turn, where it is still the one under way.
@@ -373,12 +406,24 @@ func (self *harnessCodexLink) receive(line []byte) error {
 	}
 	self.stateLock.Lock()
 	turn, threadId := self.turn, self.threadId
+	if params != nil && self.strayWithLock(params.TurnId) {
+		// nobody is asked for it, and what it would do is declined
+		turn = nil
+	}
 	self.stateLock.Unlock()
 	if 0 < len(message.Id) {
 		self.asked(message, params, turn)
 		return nil
 	}
-	if turn == nil || params == nil || params.ThreadId != threadId {
+	if params == nil || params.ThreadId != threadId {
+		return nil
+	}
+	if (message.Method == "turn/started" || message.Method == "turn/completed") && params.Turn != nil {
+		if stray := self.moved(params.Turn.Id, message.Method == "turn/started"); stray {
+			return nil
+		}
+	}
+	if turn == nil {
 		return nil
 	}
 	switch message.Method {
@@ -411,6 +456,22 @@ func (self *harnessCodexLink) receive(line []byte) error {
 		}
 	}
 	return nil
+}
+
+// Notes that a turn began or ended, answering whether it is one no message started.
+func (self *harnessCodexLink) moved(turnId string, began bool) bool {
+	self.stateLock.Lock()
+	stray := self.turn == nil || self.strayWithLock(turnId)
+	if began {
+		self.underWay[turnId] = false
+	} else {
+		delete(self.underWay, turnId)
+	}
+	self.stateLock.Unlock()
+	if began {
+		self.stopStrays()
+	}
+	return stray
 }
 
 // The message a text item is shown in: its own, or its reasoning's, which comes as an item before it.

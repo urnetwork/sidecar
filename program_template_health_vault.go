@@ -195,8 +195,8 @@ func (self *programHistory) blockHealth(programId Id) {
 // about a thousand times and every step costs signatures and digests. False
 // where none may be kept: a log read in part, or one with a pinned head past
 // what was read, which its revision alone does not show.
-func programHealthProofOf(log *recordReadLog, auth RecordAuthView, limit int) (programHealthProof, bool) {
-	if log == nil || auth == nil || !log.complete || log.pinIndex != nil && log.pinIndex.retainedGap || !programDefinitionChainsComplete(log) {
+func programHealthProofOf(log *recordReadLog, pins *recordPins, auth RecordAuthView, limit int) (programHealthProof, bool) {
+	if log == nil || auth == nil || !log.complete || log.pinIndex != nil && log.pinIndex.retainedGap || !programDefinitionChainsComplete(log, pins) {
 		return programHealthProof{}, false
 	}
 	pin := auth.Pin()
@@ -209,7 +209,7 @@ func programHealthProofOf(log *recordReadLog, auth RecordAuthView, limit int) (p
 // Validate each step against the sealed entry, including old observations.
 // A later closure affects new execution only. Missing proof at an earlier
 // step leaves that program unavailable, even after a subsequent edit.
-func (self *programHistory) verifyHealth(log *recordReadLog, auth RecordAuthView, settings *ProgramSettings) {
+func (self *programHistory) verifyHealth(log *recordReadLog, pins *recordPins, auth RecordAuthView, settings *ProgramSettings) {
 	if log == nil {
 		return
 	}
@@ -238,7 +238,7 @@ func (self *programHistory) verifyHealth(log *recordReadLog, auth RecordAuthView
 		}
 		if !log.complete || lineage[id] != entry || previous == nil || previous.version == nil ||
 			lineage[*entry.replaces] != previous || entry.healthTransition(previous, settings) != nil ||
-			entry.source == RecordSourceObserved && !self.verifiedObservation(log, auth, records, entry, previous) {
+			entry.source == RecordSourceObserved && !self.verifiedObservation(log, pins, auth, records, entry, previous) {
 			if entry.version != nil {
 				self.blockHealth(entry.version.Program.Id)
 			}

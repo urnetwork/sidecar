@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Distinguish a permanently restricted channel even after its grant
@@ -124,6 +126,12 @@ func (self *SshKeyRegistry) deviceKeyMatches(state *ConfigState, key ssh.PublicK
 func (self *sshDeviceGrant) paired() bool {
 	state, _ := self.local.registry.current()
 	return state == nil || configRowPaired(state.SidecarRow(self.source.Id)) || configRowPaired(state.SidecarRow(self.target))
+}
+
+// Whether the link joins two paired devices (sshDeviceGrant.paired).
+func sshPairedLink(link HarnessAttachLink) bool {
+	native, ok := link.(*sshDeviceLink)
+	return ok && native.grant != nil && native.grant.paired()
 }
 
 // Check the current config before dispatch and before returning data.
@@ -249,6 +257,11 @@ type sshDeviceLink struct {
 	idle       time.Duration
 	read       atomic.Uint64
 	written    atomic.Uint64
+	// A person's texts to a paired device (harness_remote_paired_text.go): the caller's signature over one text's
+	// digest, nil at the host, and the place of the last text sent or taken.
+	signText func(exchange []byte) (*bridge.Signed, error)
+	textLock sync.Mutex
+	textSeq  uint64
 }
 
 // Keep the carried origin private from the consumer.

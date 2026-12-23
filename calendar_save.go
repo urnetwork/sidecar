@@ -802,10 +802,11 @@ func (self *Sidecar) calendarLinkReadScope(store *CalendarLinkStore, expectedMem
 	if self.instance == nil {
 		return calendarLinkReadScope{}
 	}
-	if !self.enrollLock.TryLock() {
+	unlock, held := self.tryEnrollCheck()
+	if held != nil {
 		return calendarLinkReadScope{enrollmentBusy: true}
 	}
-	defer self.enrollLock.Unlock()
+	defer unlock()
 	state, changed := self.instance.State()
 	if state != SidecarInstanceOpen {
 		return calendarLinkReadScope{}

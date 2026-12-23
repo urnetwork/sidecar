@@ -1,4 +1,4 @@
-// The device-only implicit default on synthetic signed config logs.
+// The own-device default on synthetic signed config logs.
 
 package sidecar
 
@@ -36,21 +36,57 @@ func TestAclOwnDeviceAttachDefault(t *testing.T) {
 	if acl.AllowsDeviceHarnessAttach(blocked, target, "agent", now) || acl.AllowsDeviceHarnessAttach(target, blocked, "agent", now) {
 		t.Fatal("the default bypassed a supplied denial")
 	}
-	rows := aclRowsCopy(acl.rows)
-	rows.HasDocument = true
-	explicit, err := NewAclState(rows, net.log.State())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if explicit.AllowsDeviceHarnessAttach(source, target, "agent", now) {
-		t.Fatal("an explicit document inherited an implicit attach")
-	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
 		Header: net.header(), Subject: desktop.sidecarId.Bytes(), SuspendId: aclTestSuspendId("desktop"),
 	})
 	acl = testConsentReplayAcl(t, net.log.State())
 	if acl.AllowsDeviceHarnessAttach(source, target, "agent", now) || acl.AllowsDeviceHarnessAttach(target, source, "agent", now) {
 		t.Fatal("the suspended device kept its attach right")
+	}
+}
+
+// The policy the state reads: a document that says nothing of attaching, or one that turns it off.
+func testAclAttachPolicy(t *testing.T, state *ConfigState, off bool) *AclState {
+	t.Helper()
+	rows := aclRowsCopy(testConsentReplayAcl(t, state).rows)
+	rows.HasDocument = true
+	if off {
+		rows.ComputeRows = &protocol.AclComputeRows{SearchEnabled: true, OwnDeviceAttachOff: true}
+	}
+	acl, err := NewAclState(rows, state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return acl
+}
+
+// A written policy leaves a member's own devices their attach until it turns it off, and opens it to nobody else: no
+// other member, no other user, no SSH, no suspended device (QD-2006).
+func TestAclOwnDeviceAttachUnderPolicy(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	desktop := net.device("desktop", net.member)
+	net.admitDevice(net.sponsorDevice, desktop, 0)
+	source, target, other := AclSidecarSubject(net.sponsorDevice.sidecarId), AclSidecarSubject(desktop.sidecarId), AclSidecarSubject(net.owner.sidecarId)
+	now := time.UnixMilli(net.timeMs)
+	for _, off := range []bool{false, true} {
+		acl := testAclAttachPolicy(t, net.log.State(), off)
+		if acl.AllowsDeviceHarnessAttach(source, target, "agent", now) == off || acl.AllowsDeviceHarnessAttach(target, source, "agent", now) == off {
+			t.Fatalf("a policy that turns attaching off %t decided it the other way", off)
+		}
+		if acl.AllowsDeviceHarnessAttach(other, target, "agent", now) || acl.AllowsDeviceHarnessAttach(target, other, "agent", now) {
+			t.Fatal("a policy let another member's device attach")
+		}
+		if acl.AllowsDeviceHarnessAttach(source, target, "root", now) ||
+			acl.ComputeAllows(source, AclComputeTarget{Subject: target}, protocol.AclAction_ACL_ACTION_SSH, now).Allowed {
+			t.Fatal("the default gave more than the attach under a policy")
+		}
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: net.header(), Subject: desktop.sidecarId.Bytes(), SuspendId: aclTestSuspendId("desktop"),
+	})
+	acl := testAclAttachPolicy(t, net.log.State(), false)
+	if acl.AllowsDeviceHarnessAttach(source, target, "agent", now) || acl.AllowsDeviceHarnessAttach(target, source, "agent", now) {
+		t.Fatal("a suspended device kept its attach under a policy")
 	}
 }
 
@@ -82,8 +118,8 @@ func TestAclOwnDeviceAttachNeverTagged(t *testing.T) {
 }
 
 // A device paired with this island's own attaches to it and is attached to, as the member's device is (D-ACL-29). It is
-// no member device for any other rule, two paired devices are nothing to one another, and a denial, an explicit
-// document and the unpairing end it.
+// no member device for any other rule, two paired devices are nothing to one another, and a denial, a policy that
+// turns attaching off and the unpairing end it.
 func TestAclPairedDeviceAttachesToItsIslandsDevice(t *testing.T) {
 	net := newTestEnclaveNet(t)
 	laptop, tablet := net.admitPaired("laptop"), net.admitPaired("tablet")
@@ -108,14 +144,10 @@ func TestAclPairedDeviceAttachesToItsIslandsDevice(t *testing.T) {
 	if acl.AllowsDeviceHarnessAttach(blocked, own, "agent", now) {
 		t.Fatal("a pairing bypassed a supplied denial")
 	}
-	rows := aclRowsCopy(acl.rows)
-	rows.HasDocument = true
-	explicit, err := NewAclState(rows, net.log.State())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if explicit.AllowsDeviceHarnessAttach(paired, own, "agent", now) {
-		t.Fatal("an explicit document inherited a pairing's attach")
+	for _, off := range []bool{false, true} {
+		if testAclAttachPolicy(t, net.log.State(), off).AllowsDeviceHarnessAttach(paired, own, "agent", now) == off {
+			t.Fatalf("a policy that turns attaching off %t decided a paired device's the other way", off)
+		}
 	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
 	acl = testConsentReplayAcl(t, net.log.State())

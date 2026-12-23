@@ -236,8 +236,8 @@ func TestCursorAdapterReadsEvents(t *testing.T) {
 	}
 }
 
-// beforeMCPExecution asks for ur's outward tools from the binary's own catalog, with no daemon: every ur tool while no
-// catalog is set, and none of another server's.
+// beforeMCPExecution asks for ur's outward tools from the binary's own catalog, with no daemon and nothing set, and for
+// one the catalog does not name; it asks for no read of ur's and for none of another server's tools.
 func TestCursorAsksForOutwardTools(t *testing.T) {
 	ingest := sidecar.DefaultSidecarSettings().Ingest
 	adapter, _ := HookAdapterFor("grok")
@@ -245,9 +245,22 @@ func TestCursorAsksForOutwardTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if answer := string(GrokHookAnswer(event)); answer != `{"permission":"ask"}` {
-		t.Errorf("with no catalog: %q", answer)
+	named := event.ToolName
+	asks := map[string]bool{"not_in_catalog": true, "evs_repos": false, "skill_read": false, "mail_send": false}
+	for _, tool := range McpOutwardToolNames() {
+		asks[tool] = true
 	}
+	for tool, asked := range asks {
+		want := ""
+		if asked {
+			want = `{"permission":"ask"}`
+		}
+		event.ToolName = tool
+		if answer := string(GrokHookAnswer(event)); answer != want {
+			t.Errorf("by the catalog built into this binary, %s: %q", tool, answer)
+		}
+	}
+	event.ToolName = named
 	defer hookToolTiers.Store(nil)
 	SetHookToolTiers(func(name string) (bool, bool) { return name == "mail_send", name == "mail_send" || name == "evs_read" })
 	if answer := string(GrokHookAnswer(event)); answer != `{"permission":"ask"}` {

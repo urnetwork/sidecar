@@ -2,9 +2,11 @@
 
 // A Sidecar's redaction list (DESIGN-COMPUTE §37.6; D-SCRUB-2): one a network, kept in this device's sealed store
 // under redaction/ (NewRedactionListLocalStore), attached to the spool's redactor so every seal goes by it, and read
-// by the Harness's live check before every model call (scrub_live.go). It applies only where this sidecar is the
-// person's own: a tagged sidecar, which holds no person's key, redacts every match, as §16.7 had it (§37.5's tagged
-// row), and a sidecar whose config state is not known yet reads as the person's, as listenersSidecarTagged does.
+// by the Harness's live check before every model call (scrub_live.go). It applies where this sidecar is the person's
+// own, and on their agents' enclave, one of their devices (§11.4), which only follows it: it holds what the person's
+// devices decided and decides nothing (RedactionList.follow). Every other tagged sidecar holds no person's key and
+// redacts every match, as §16.7 had it (§37.5's tagged row), and a sidecar whose config state is not known yet reads as
+// the person's, as listenersSidecarTagged does.
 
 package sidecar
 
@@ -66,7 +68,8 @@ func (self *Sidecar) redactionsWithLock() (*RedactionList, error) {
 		self.records.redactions = list
 	}
 	if self.records.spool != nil {
-		self.records.spool.Redactor().SetList(self.records.redactions, self.RedactionsPersonal)
+		list := self.records.redactions
+		self.records.spool.Redactor().SetList(list, func() bool { return self.redactionsApply(list) })
 	}
 	return self.records.redactions, nil
 }
@@ -143,17 +146,49 @@ func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
 	return view, nil
 }
 
-// Whether this sidecar is the person's own, so their list applies: false only where its standing config tags it.
+// Whether this sidecar is the person's own, where they read their list and decide: false only where its standing config
+// tags it.
 func (self *Sidecar) RedactionsPersonal() bool {
 	return !listenersSidecarTagged(self)
 }
 
-// The list where it applies to this sidecar now, else nil: what the Harness's live check reads at each call.
-func (self *Sidecar) activeRedactions() *RedactionList {
-	if !self.RedactionsPersonal() {
-		return nil
+// Whether this sidecar is a standing incarnation of its sponsor's agents' enclave, by its verified row: it follows their
+// list. Every other tagged sidecar holds none.
+func (self *Sidecar) redactionsFollowed() bool {
+	state, sidecarId, ok := listenersSidecarState(self)
+	if !ok {
+		return false
+	}
+	row := state.SidecarRow(sidecarId)
+	admission, ok := ConfigRowEnclaveAdmission(row)
+	return ok && admission.Agents && row.GetRevokedAt() == 0
+}
+
+// Whether list applies to this sidecar now, told whether it only follows the person's devices here.
+func (self *Sidecar) redactionsApply(list *RedactionList) bool {
+	followed := self.redactionsFollowed()
+	if !followed && !self.RedactionsPersonal() {
+		return false
+	}
+	list.follow(followed)
+	return true
+}
+
+// The list where it applies to this sidecar now, nil where none does. An error is a list that applies and is not there.
+func (self *Sidecar) appliedRedactions() (*RedactionList, error) {
+	if !self.RedactionsPersonal() && !self.redactionsFollowed() {
+		return nil, nil
 	}
 	list, err := self.Redactions()
+	if err != nil || !self.redactionsApply(list) {
+		return nil, err
+	}
+	return list, nil
+}
+
+// The list where it applies to this sidecar now, else nil: what the Harness's live check reads at each call.
+func (self *Sidecar) activeRedactions() *RedactionList {
+	list, err := self.appliedRedactions()
 	if err != nil {
 		return nil
 	}
@@ -168,12 +203,12 @@ func (self *Sidecar) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
 	if err != nil {
 		return nil, err
 	}
-	if self.RedactionsPersonal() {
-		list, err := self.Redactions()
-		if err != nil {
-			return nil, err
-		}
-		redactor.SetList(list, self.RedactionsPersonal)
+	list, err := self.appliedRedactions()
+	if err != nil {
+		return nil, err
+	}
+	if list != nil {
+		redactor.SetList(list, func() bool { return self.redactionsApply(list) })
 	}
 	return redactor.Scan(text), nil
 }

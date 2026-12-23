@@ -84,12 +84,14 @@ type ProgramImportWrites struct {
 	networkId Id
 	clock     Clock
 	host      ProgramImportWriteHost
+	// Whether a device is one of the member's own that may hold the import's link. Nil where none may.
+	owner func(deviceId Id) bool
 }
 
 // Attach only to an enrolled runtime whose active version was read from
-// the same member vault. A later replacement must provision a fresh host.
-func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *ProgramImportReference, networkId Id, host ProgramImportWriteHost, clock Clock) (*ProgramSettings, error) {
-	if self == nil || self.importStore == nil || host == nil || clock == nil || networkId == (Id{}) || self.importWrites != nil {
+// the same member vault. A later replacement must provision a fresh host. The host answers on ownerId, the member's device.
+func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *ProgramImportReference, networkId Id, ownerId Id, host ProgramImportWriteHost, clock Clock) (*ProgramSettings, error) {
+	if self == nil || self.importStore == nil || host == nil || clock == nil || networkId == (Id{}) || ownerId == (Id{}) || self.importWrites != nil {
 		return nil, ErrProgramImportUnavailable
 	}
 	version, err := self.importVersion(ctx, ref)
@@ -101,7 +103,8 @@ func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *Pro
 		return nil, ErrProgramImportChanged
 	}
 	settings := *self
-	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, clock: clock, host: host}
+	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, clock: clock, host: host,
+		owner: func(deviceId Id) bool { return deviceId == ownerId }}
 	settings.importWrites = func() *ProgramImportWrites { return scope }
 	// A running import cannot install other programs or use the person's
 	// release registry, even when its sponsor can.
@@ -173,12 +176,13 @@ func (self *ProgramImportWritesHolder) current() *ProgramImportWrites {
 	return self.scope
 }
 
-// Holds every call to host's answers for this installed import.
-func (self *ProgramImportWritesHolder) bind(name string, entryId, programId, enclaveId, networkId Id, host ProgramImportWriteHost) {
+// Holds every call to host's answers for this installed import. Only a device that passes owner may hold its link.
+func (self *ProgramImportWritesHolder) bind(name string, entryId, programId, enclaveId, networkId Id, host ProgramImportWriteHost, owner func(deviceId Id) bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.ordinary, self.host = false, host
-	self.scope = &ProgramImportWrites{name: name, entryId: entryId, programId: programId, enclaveId: enclaveId, networkId: networkId, clock: self.clock, host: host}
+	self.scope = &ProgramImportWrites{name: name, entryId: entryId, programId: programId, enclaveId: enclaveId, networkId: networkId, clock: self.clock, host: host,
+		owner: owner}
 }
 
 // Refuses every write again once host's link ended, unless a newer link is bound. A nil host unbinds any.
@@ -335,4 +339,26 @@ func (self *ProgramImportWrites) pushFor(ctx context.Context, active ProgramImpo
 		return ctx.Err()
 	}
 	return check, check()
+}
+
+// The device that signed a push of an import's work: tainted, naming the import's agent, and of no commits from outside
+// the network. False for any other push; whose device it is remains the caller's to check, since a name alone is no proof.
+func programImportPusher(statement *EvsStatement, provenance *EvsPushProvenance, agentId Id) (Id, bool) {
+	if statement == nil || statement.Push == nil || provenance == nil || provenance.Refused || provenance.Imported || !provenance.Tainted ||
+		provenance.AgentId == nil || *provenance.AgentId != agentId || agentId == (Id{}) {
+		return Id{}, false
+	}
+	signer, err := IdFromBytes(statement.Push.GetSignerSidecarId())
+	return signer, err == nil && signer != (Id{})
+}
+
+// The devices an enclave has run as, from its sponsor's signed settings.
+func enclaveIncarnationDevices(file *EnclaveSettingsFile) []Id {
+	devices := []Id{}
+	for _, incarnation := range file.Incarnations {
+		if incarnation != nil && incarnation.SidecarId != nil {
+			devices = append(devices, *incarnation.SidecarId)
+		}
+	}
+	return devices
 }

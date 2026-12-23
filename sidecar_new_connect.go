@@ -308,7 +308,7 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	// egress windows' and BringYourApi's
 	// It outlives the Sidecar's own end by CloseReportTimeout at most: the last client reports the contracts it closes
 	// as it ends, and those bytes are billed by that report.
-	strategyCtx, strategyCancel := closeReportContext(cancelCtx, settings.Connect.CloseReportTimeout)
+	strategyCtx, strategyCancel := CloseReportContext(cancelCtx, settings.Connect.CloseReportTimeout)
 	strategy := connect.NewClientStrategy(strategyCtx, ServicePlatformClientStrategySettings(settings.Connect.ClientStrategySettings, settings.ServiceKeyExchange))
 	closeStrategy := func() {
 		strategy.Close()
@@ -361,7 +361,7 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 // gives each up when the strategy ends, leaving the relayed bytes unbilled and the grant reserved until the platform
 // expires the contract; so a strategy lives by this rather than by the context whose end closes its clients. timeout
 // bounds a close that cannot reach the api.
-func closeReportContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+func CloseReportContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	reportCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stop := context.AfterFunc(ctx, func() {
 		// real time, not the Sidecar's clock: it bounds a request on the network
@@ -380,7 +380,7 @@ func closeReportContext(ctx context.Context, timeout time.Duration) (context.Con
 type sidecarConnectLeg struct {
 	sidecar  *Sidecar
 	strategy *connect.ClientStrategy
-	// Closes strategy and releases the context it lives by (closeReportContext).
+	// Closes strategy and releases the context it lives by (CloseReportContext).
 	closeStrategy func()
 	platform      SidecarPlatform
 	// §6's process-wide caps for this Sidecar's dispatchers, inside MemoryBudgetByteCount (§6.6). Several networks

@@ -225,11 +225,15 @@ func (self *SubprotocolStream) endedWithLock() bool {
 	return self.closed || self.state.phase == streamPhaseDone
 }
 
-// Waits for changed, which a deadline's wait closes as it fires, or for the dispatcher's end.
+// Waits for changed, which a deadline's wait closes as it fires, or for the end of the dispatcher's context, which ends
+// the stream as its Close does (closeStreams). The context can end well before the Close, as a generation's does, and
+// changed with the stream as it was would have the call look again without a pause until the Close came: in a browser's
+// page, whose one thread goes to another goroutine only when this one waits, it never would.
 func (self *SubprotocolStream) wait(changed chan struct{}) {
 	select {
 	case <-changed:
 	case <-self.subprotocol.ctx.Done():
+		self.endLocal(protocol.StreamResetCode_RST_CANCELLED)
 	}
 }
 

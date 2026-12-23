@@ -45,7 +45,9 @@ type scrubRecordCheck struct {
 }
 
 // Verify the original bytes, device, grant at push, chain position and
-// body commitment. A missing or stale pin cannot borrow current rights.
+// body commitment. A missing or stale pin cannot borrow current rights: this
+// is the check at the push, which a reader whose log starts later cannot make
+// (record_verify.go judges what it can at the state that reader holds).
 func (self *scrubRecordCheck) validate(version uint32, signed, salt, body []byte) error {
 	if version != 1 || self.authority == nil || self.vault == (Id{}) || self.arrival == nil ||
 		self.arrival.PushPin == nil || self.arrival.UnretainedAtHead || len(body) == 0 {

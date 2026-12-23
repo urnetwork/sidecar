@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"path"
@@ -304,8 +305,8 @@ func (self *programTemplateNative) TemplateInstalled(ctx context.Context, owner 
 	if err != nil {
 		return nil, err
 	}
-	if end == nil || end.outcome != ProgramScheduleCompleted || end.repository != repository {
-		return nil, ErrProgramStandingNotCovered
+	if end == nil || !end.delivered() || end.repository != repository {
+		return nil, fmt.Errorf("%w: %w", ErrProgramStandingNotCovered, ErrProgramTemplateNotInstalled)
 	}
 	return self.result(ctx, end)
 }
@@ -315,7 +316,7 @@ func (self *programTemplateNative) TemplateInstalled(ctx context.Context, owner 
 func (self *programTemplateNative) result(ctx context.Context, end *programTemplateInstallEnd) (*ProgramTemplateResult, error) {
 	result := &ProgramTemplateResult{Program: end.program, Schedule: end.schedule, Branch: end.branch}
 	if record := end.record; record != nil {
-		result.Parked, result.Draft, result.Findings, result.Pull = record.Parked, !record.Parked, record.Findings, record.Pull
+		result.Parked, result.Draft, result.Findings, result.Pull, result.Words = record.Parked, !record.Parked, record.Findings, record.Pull, end.words
 		return result, nil
 	}
 	place, err := self.place(ctx, end.repository)
@@ -330,6 +331,9 @@ func (self *programTemplateNative) result(ctx context.Context, end *programTempl
 		if receipt := readTemplateReceipt(view.Commit.Message); receipt != nil && receipt.entry == end.entry && receipt.release == end.release {
 			result.Parked, result.Findings = receipt.parked, receipt.findings
 		}
+	}
+	if !result.Parked {
+		result.Words = end.words
 	}
 	return result, nil
 }

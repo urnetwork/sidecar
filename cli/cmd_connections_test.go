@@ -41,11 +41,12 @@ func (self *testUrConnectionsStand) methods() []*sidecar.DaemonMethod {
 	for _, name := range []string{sidecar.DaemonMethodConnectionsLs, sidecar.DaemonMethodConnectionsServices, sidecar.DaemonMethodConnectionsShow,
 		sidecar.DaemonMethodConnectionsDisconnectPlan, sidecar.DaemonMethodConnectionsDisconnect, sidecar.DaemonMethodConnectionsConnectCheck,
 		sidecar.DaemonMethodConnectionsConnect, sidecar.DaemonMethodConnectionsEgress, sidecar.DaemonMethodConnectionsLeavePlan,
-		sidecar.DaemonMethodConnectionsLeave} {
+		sidecar.DaemonMethodConnectionsLeave, sidecar.DaemonMethodConnectionsAnswer} {
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name: name,
 			Confirm: name == sidecar.DaemonMethodConnectionsDisconnect || name == sidecar.DaemonMethodConnectionsConnect ||
-				name == sidecar.DaemonMethodConnectionsEgress || name == sidecar.DaemonMethodConnectionsLeave,
+				name == sidecar.DaemonMethodConnectionsEgress || name == sidecar.DaemonMethodConnectionsLeave ||
+				name == sidecar.DaemonMethodConnectionsAnswer,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				reply := func() any {
 					self.stateLock.Lock()

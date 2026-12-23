@@ -129,13 +129,17 @@ func (self *AttachedHarnessHost) forget(name string) {
 	if session == nil {
 		return
 	}
+	// Whoever notices first that the session is over ends what it held, whatever
+	// ended it: its harness gone, its claim lost, a policy that cannot be read or
+	// a transport that failed.
+	held := self.leaveTasks(session)
 	self.forgetFinish(name)
-	for id := range session.tasks {
-		self.release(session, id)
-	}
 	delete(self.sessions, name)
 	if session.claim != nil {
 		session.claim.lease.release()
+	}
+	if held {
+		self.tellLeft(context.Background())
 	}
 }
 
@@ -254,13 +258,20 @@ func (self *AttachedHarnessHost) withdraw(ctx context.Context, vault *attachedVa
 	}
 	delete(session.tasks, id)
 	session.session.Queued = session.waiting()
+	over, receipt := held.withdrawn(card)
+	_, err := vault.reply(ctx, card, over, receipt)
+	return err
+}
+
+// The end of a request taken back before it started, and the id that answers
+// the exact stop that asked for it.
+func (self *attachedReservation) withdrawn(card *attachedCard) (*AgentAttachedRun, AgentMessageId) {
 	var receipt AgentMessageId
-	if card.stopId == attachedWithdrawalId(held.opening) {
-		receipt = attachedWithdrawalReceipt(held.opening, card.stopId)
+	if card.stopId == attachedWithdrawalId(self.opening) {
+		receipt = attachedWithdrawalReceipt(self.opening, card.stopId)
 	}
 	text := ""
-	_, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: "withdrawn"}, receipt)
-	return err
+	return &AgentAttachedRun{Op: "result", Text: &text, StopReason: "withdrawn"}, receipt
 }
 
 // Nothing can follow a thread's end, so the session reads it no more: a

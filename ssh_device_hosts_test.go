@@ -285,6 +285,52 @@ func TestSshDeviceHostsRejectRequestedPurpose(t *testing.T) {
 	}
 }
 
+// A person's management link shows a paired device no sample of this one's capacity, though it takes the person's other
+// asks, and shows an own device one (D-ACL-29).
+func TestSshDeviceManagementSamplesNoPairedDevice(t *testing.T) {
+	paired := newTestSshPaired(t)
+	own := paired.net.device("own desktop", paired.net.ownerMemberId)
+	paired.net.admitDevice(paired.net.owner, own, 0)
+	paired.net.registerRemoteHarnessKey(own, "own desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	host := paired.net.owner
+	sample := testHarnessHostSample(paired.harness.clock, host.sidecarId)
+	pool, err := NewHarnessHostPool(paired.harness.settings.Hosts, paired.harness.clock, HarnessHostSource{
+		Local: true, SidecarId: host.sidecarId, Allowed: func(context.Context) bool { return true },
+		Sample: func(context.Context) (*HarnessHostSample, error) { return &sample, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired.harness.hosts = pool
+	for _, c := range []struct {
+		caller  testConfigDevice
+		key     string
+		allowed bool
+	}{
+		{caller: paired.laptop, key: "laptop ssh"},
+		{caller: own, key: "own desktop ssh", allowed: true},
+	} {
+		local, ctx, conn, _ := paired.connect(t, c.caller, c.key, host, "own ssh")
+		args, err := local.openSession(ctx, conn, host.sidecarId, Id{}, testSshPairedSign(c.caller))
+		if err != nil {
+			t.Fatal(err)
+		}
+		args.target = host.sidecarId
+		session, err := newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, err := session.Hosts(ctx)
+		if c.allowed != (err == nil && read != nil && read.SidecarId == host.sidecarId) {
+			t.Errorf("%s reads %+v, %v", c.key, read, err)
+		}
+		if state, err := session.ManageAgent(ctx, paired.agent.id, HarnessRpcGetState, ""); err != nil || state == nil {
+			t.Errorf("%s: the link's other asks: %v", c.key, err)
+		}
+		session.Close()
+	}
+}
+
 // No scheduler places a child on a paired device or samples it, in either direction: its Harness keeps the child's
 // records in its own island, where the parent reads nothing (D-ACL-29). The same call to an own device goes through.
 func TestSshDeviceHostsRefusedBetweenPairedDevices(t *testing.T) {

@@ -1820,7 +1820,7 @@ func dropBodyOfRecord(ctx context.Context, records *RecordCache, locator *Record
 	}
 	var checked *sidecar.EvsCheckedPayload
 	switch record.Type {
-	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH:
+	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH, protocol.EvsBatchRecordType_EVS_BATCH_RESEED:
 		_, payload, err := sidecar.ParseEvsPushRecordBody(record.Body)
 		if err != nil {
 			return nil, err
@@ -1863,7 +1863,17 @@ func dropBodyOfRecord(ctx context.Context, records *RecordCache, locator *Record
 // waits, so a batch never goes with the append lost (DESIGN-DETAILS 10.5's lost-append row).
 func (self *evacuateRun) appendDrop(minute uint32, place *protocol.EvsPlace, record *sidecar.EvsBatchRecord, version uint64) (string, error) {
 	drops := self.evacuator.deps.Drops
-	if drops == nil || (record.Type != protocol.EvsBatchRecordType_EVS_BATCH_PUSH && record.Type != protocol.EvsBatchRecordType_EVS_BATCH_SEAL) {
+	if drops == nil {
+		return "", nil
+	}
+	switch record.Type {
+	case protocol.EvsBatchRecordType_EVS_BATCH_PUSH, protocol.EvsBatchRecordType_EVS_BATCH_SEAL:
+	case protocol.EvsBatchRecordType_EVS_BATCH_RESEED:
+		// a re-seeded one-part push's; a re-seeded part's DROP is its seal's
+		if sidecar.EvsReseedRecordHoldsPart(record) {
+			return "", nil
+		}
+	default:
 		return "", nil
 	}
 	statement, err := EvsBatchRecordStatement(record)

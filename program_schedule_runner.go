@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 
 	"google.golang.org/protobuf/proto"
@@ -51,11 +52,15 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 // Walk from oldest to newest after the chain check. Each runner row
 // belongs to this activation and every finish follows its own claim.
 // Ordinary edits can copy a result but cannot introduce an enclave's
-// permission or settle a different runner's work.
+// permission or settle a different runner's work. A run that its person's
+// new approval found going is still its runner's to end, where that
+// approval names the same runner, and nobody else's.
 func programCheckRunnerWriters(chain []*programScheduleVersion) bool {
 	var previous *programScheduleVersion
 	var activation *programScheduleVersion
 	var active *programScheduleVersion
+	// a claim that was going as its approval was replaced
+	var carried *programScheduleVersion
 	for i := len(chain) - 1; i >= 0; i-- {
 		next := chain[i]
 		body := next.body
@@ -64,7 +69,13 @@ func programCheckRunnerWriters(chain []*programScheduleVersion) bool {
 		}
 		if previous == nil || !bytes.Equal(body.GetApprovalId(), previous.body.GetApprovalId()) {
 			activation = next
+			if active != nil {
+				carried = active
+			}
 			active = nil
+			if carried != nil && (!bytes.Equal(body.GetRunnerSidecarId(), carried.writer[:]) || !bytes.Equal(body.GetLastRunId(), carried.body.GetLastRunId())) {
+				carried = nil
+			}
 		}
 		if next.enclaveWriter {
 			if activation == next || activation.enclaveWriter || len(activation.actionId) != sha256.Size || len(next.actionId) != 0 ||
@@ -76,16 +87,17 @@ func programCheckRunnerWriters(chain []*programScheduleVersion) bool {
 				if active != nil {
 					return false
 				}
-				active = next
+				active, carried = next, nil
 			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
-				if active == nil || active.writer != next.writer || !bytes.Equal(body.GetLastRunId(), active.body.GetLastRunId()) {
+				claim := cmp.Or(active, carried)
+				if claim == nil || claim.writer != next.writer || !bytes.Equal(body.GetLastRunId(), claim.body.GetLastRunId()) {
 					return false
 				}
-				if programPersonalRun(active.body) && body.GetLastTimeMillis() != previous.body.GetLastTimeMillis() {
+				if programPersonalRun(claim.body) && body.GetLastTimeMillis() != previous.body.GetLastTimeMillis() {
 					// a person's Run never consumes an occurrence of the trigger
 					return false
 				}
-				active = nil
+				active, carried = nil, nil
 			}
 		}
 		previous = next

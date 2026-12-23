@@ -393,6 +393,8 @@ type storageJoinTestDevice struct {
 	instance  *SidecarInstance
 	// the limits each Sidecar starts with, nil for none read yet
 	limits *QuotaLimits
+	// what api serves as the hosted log, nil for no api (serveHosted)
+	hosted *storageJoinTestStore
 }
 
 // A device of a Community network whose limits each Sidecar has read.
@@ -471,15 +473,21 @@ func (self *storageJoinTestDevice) followJoinedStore(sidecar *Sidecar) error {
 	}
 	handle := sidecar.CurrentStore()
 	ref := handle.Ref()
-	anchor, err := sidecar.joinedStorageAnchor(ref)
+	anchor, err := sidecar.storageLogAnchor(ref)
 	if err != nil || anchor == nil {
 		return err
 	}
-	log := self.holders.log(*ref.HolderId)
+	var log *ConfigLog
+	check := checkStorageJoinFollower
+	if storageRefHosted(ref) {
+		log, check = self.hosted.log, checkHostedJoinFollower
+	} else {
+		log = self.holders.log(*ref.HolderId)
+	}
 	if log == nil {
 		return ErrStorageStoreUnreachable
 	}
-	if _, err := checkStorageJoinFollower(sidecar, anchor, log.State(), handle.selection); err != nil {
+	if _, err := check(sidecar, anchor, log.State(), handle.selection); err != nil {
 		return err
 	}
 	client := &ConfigClient{cancel: follower.cancel}
@@ -1198,6 +1206,57 @@ func TestStorageJoinFloorFollowsVerifiedHolderHandoff(t *testing.T) {
 	}
 	if status := device.pass(); status.Joined == nil || status.Joined.HolderId != successor.sidecarId {
 		t.Fatalf("the restart did not restore the verified successor: %+v", status)
+	}
+}
+
+// A device that joined a store at its holder goes on with that log in the hosted store once it moved up whole, across a
+// restart too: on that join's anchor, since its enrollment's names the island it had before. The device that founded the
+// log keeps its enrollment's.
+func TestStorageJoinAnchorsItsStoreOnceItMovedUp(t *testing.T) {
+	for name, founded := range map[string]bool{"joined": false, "founded": true} {
+		t.Run(name, func(t *testing.T) {
+			world := newStorageJoinTestWorld(t)
+			log := world.net
+			device := newStorageJoinTestDevice(t, log.networkId, log.owner)
+			enrolled := sha256.Sum256([]byte("the Genesis of the island before"))
+			if founded {
+				enrolled = [sha256.Size]byte(storageJoinTestGenesis(log))
+			}
+			if err := device.sidecar.TrustFirstUse(enrolled[:]); err != nil {
+				t.Fatal(err)
+			}
+			device.ownIsland(log)
+			device.holders.serve(world.holder.sidecarId, world.store)
+			device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(log)))
+			if status := device.pass(); status.Joined == nil {
+				t.Fatalf("the test store did not join: %+v", status)
+			}
+			joined, err := device.sidecar.LogAnchor()
+			if err != nil || joined.Source != SidecarAnchorStoreJoin {
+				t.Fatalf("the join's anchor: %+v, %v", joined, err)
+			}
+
+			device.limits = &QuotaLimits{Tier: "pro"}
+			before := device.sidecar
+			before.setStorageLimits(device.limits)
+			if ref, err := before.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted}); err != nil || ref.Mode != StorageModeHosted {
+				t.Fatalf("the move to hosted: %+v, %v", ref, err)
+			}
+			for _, running := range []*Sidecar{before, device.restart()} {
+				follower := &SidecarConfigFollower{sidecar: running, settings: DefaultSidecarConfigFollowerSettings()}
+				anchor, err := follower.anchor(log.networkId)
+				if err != nil || !bytes.Equal(anchor.GenesisSha256, storageJoinTestGenesis(log)) {
+					t.Fatalf("the hosted store's anchor: %+v, %v", anchor, err)
+				}
+				if founded && anchor.Source != SidecarAnchorFirstUse ||
+					!founded && (anchor.Source != SidecarAnchorStoreMoved || !proto.Equal(anchor.Head, joined.Head)) {
+					t.Fatalf("the hosted store's anchor is of source %d at %v, the join's at %v", anchor.Source, anchor.Head, joined.Head)
+				}
+				if said, err := running.LogAnchor(); err != nil || said.Source != anchor.Source || !bytes.Equal(said.GenesisSha256, anchor.GenesisSha256) {
+					t.Fatalf("the log's anchor is said to be %+v, %v", said, err)
+				}
+			}
+		})
 	}
 }
 
@@ -2278,6 +2337,39 @@ func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
 			t.Fatalf("a pairing under another key confirmed: %+v", status)
 		}
 	}(t)
+}
+
+// A plan that ends leaves the hosted store in use, and the network's store is again the one its log designates: at its
+// holder, which can then move it home, and at a device that never joined it there, across a restart too. A hosted store
+// of another log than the verified one names nobody.
+func TestStorageJoinHolderOnceThePlanEnded(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	holderId := world.holder.sidecarId
+	for name, device := range map[string]testConfigDevice{"the holder": world.holder, "another device": world.net.owner} {
+		t.Run(name, func(t *testing.T) {
+			joining := newStorageJoinTestDeviceWith(t, world.net.networkId, device, &QuotaLimits{Tier: "pro"})
+			state := joining.ownIsland(world.net)
+			joining.sidecar.RefreshCurrentStore()
+			joining.sidecar.SetCurrentStoreGenesis(storageJoinTestGenesis(world.net))
+			joining.limits = &QuotaLimits{Tier: storageTierCommunity}
+			for _, running := range []*Sidecar{joining.sidecar, joining.restart()} {
+				running.InstallAuthority(state)
+				running.installStorageJoinHolder()
+				running.setStorageLimits(joining.limits)
+				if mode, holder, _ := running.storageModeAndHolder(); mode != StorageModeNetwork || holder == nil || *holder != holderId {
+					t.Fatalf("after the plan the store is %s at %v", mode, holder)
+				}
+				if _, inUse := running.StorageStoreRefs(); inUse.Mode != StorageModeHosted {
+					t.Fatalf("the plan's end moved the store in use to %+v", inUse)
+				}
+			}
+			other := sha256.Sum256([]byte("another log's Genesis"))
+			joining.sidecar.SetCurrentStoreGenesis(other[:])
+			if mode, _, _ := joining.sidecar.storageModeAndHolder(); mode != StorageModeIsland {
+				t.Fatalf("with another log in the hosted store the mode is %s", mode)
+			}
+		})
+	}
 }
 
 // The holder source: an island whose own log designates another device stays an island; one whose own log designates

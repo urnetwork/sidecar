@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -24,10 +25,13 @@ type fileAgentNotice struct {
 	token string
 	link  *protocol.FileLink
 	text  string
-	// Redacted basis of the first undelivered change, shared between
-	// readers of that exact version until they each receive a notice.
+	// The version the agent last read and its redacted text, which the diff
+	// is taken from, so a save after this one is told from there too.
 	basis  *protocol.FileLink
 	before []byte
+	// The message is in the context. It stays for its basis alone, until the
+	// next save. Guarded by the agent's stateLock.
+	told bool
 }
 
 // The agent's latest successful access, never a plain mention.
@@ -80,6 +84,11 @@ func fileNoticeDiff(link *protocol.FileLink, base *fileEditorVersion, before, af
 	return summary, content.String()
 }
 
+// The fixed form an agent is told of a save in.
+func fileNoticeText(link *protocol.FileLink, at time.Time, summary, diff string) string {
+	return fmt.Sprintf("[sidecar] The person saved %s at %s%s: %s. Don't undo it unless they ask.\n%s", link.Path, at.Format("15:04"), fileSavedVersion(link.Version), summary, diff)
+}
+
 // Snapshot just the active agents. Never hold the Harness's state lock
 // across an authorization, diff, message or journal operation.
 // Answers the names of the agents that will be told.
@@ -122,7 +131,7 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 			basis, bytesBefore = &fileEditorVersion{link: previous.basis}, previous.before
 		}
 		summary, diff := fileNoticeDiff(activity, basis, bytesBefore, after, DefaultFileEditorSettings().NoticeByteCount)
-		text := fmt.Sprintf("[sidecar] The person saved %s at %s%s: %s. Don't undo it unless they ask.\n%s", link.Path, self.clock.Now().Format("15:04"), fileSavedVersion(link.Version), summary, diff)
+		text := fileNoticeText(link, self.clock.Now(), summary, diff)
 		notice := &fileAgentNotice{owner: self, path: saved.path, token: saved.token, link: proto.CloneOf(link), text: text}
 		if fileNoticeBasisMatches(activity, basis.link) {
 			notice.basis, notice.before = proto.CloneOf(basis.link), bytesBefore
@@ -144,12 +153,15 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 // since the save, the agent's own that waited for the editor among them,
 // takes nothing from what the person changed, so the save is told all the same.
 func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
+	self.takeDeviceSaves(ctx, DefaultFileEditorSettings())
 	pending := func() []*fileAgentNotice {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		var out []*fileAgentNotice
 		for _, notice := range self.fileNotices {
-			out = append(out, notice)
+			if !notice.told {
+				out = append(out, notice)
+			}
 		}
 		return out
 	}()
@@ -159,6 +171,7 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 			return err
 		}
 		key, _ := fileLinkIdentity(notice.link)
+		told := false
 		target, err := notice.owner.fileTarget(self.id.String(), notice.path, DefaultFileEditorSettings())
 		if err == nil {
 			if _, err := target.read(ctx, notice.path); err == nil {
@@ -183,11 +196,14 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 				self.contextNodes = append(self.contextNodes, &harnessContextNode{entry: entry, tokens: tokens})
 				self.leafNodeId = entry.Id()
 				self.stateLock.Unlock()
+				told = true
 			}
 		}
 		self.stateLock.Lock()
 		if self.fileNotices[key] == notice {
-			delete(self.fileNotices, key)
+			if notice.told = told; !told || notice.basis == nil {
+				delete(self.fileNotices, key)
+			}
 		}
 		self.stateLock.Unlock()
 	}

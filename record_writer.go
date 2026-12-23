@@ -639,7 +639,10 @@ type recordWriter struct {
 	// whether an approval request or a run's entry waits in the spool for its author's first vault, and what makes that
 	// vault, nil for none (fileWantedVault)
 	vaultWanted bool
-	vaultFiler  func(ctx context.Context) error
+	// when a filing of it that failed is tried again, 0 for none: the loop wakes for it with nothing else to write
+	vaultRetryMillis int64
+	vaultRetryDelay  time.Duration
+	vaultFiler       func(ctx context.Context) error
 	// the newest spooled capture sealed, nil before any
 	captureMark *SpoolRecordId
 	spoolTaint  func(id SpoolRecordId, record *SpoolRecord) error
@@ -1445,22 +1448,25 @@ func (self *recordWriter) askVault() bool {
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.vaultWanted = true
+		// an ask is worth a try now, whatever the last one met
+		self.vaultWanted, self.vaultRetryMillis = true, 0
 	}()
 	self.signal()
 	return true
 }
 
 // Makes the author's vault while a request or a run waits for one: section 11.12's first device with an entry to write.
-// A filing that fails is tried again at the spool's next drain, going on from its journal.
+// A filing that fails goes on from its journal at a later try: PushCoalesce on, and each wait after it twice the last up
+// to DepositInterval. The loop wakes for one, since an approver's app that asked has no draft to wake it.
 func (self *recordWriter) fileWantedVault(ctx context.Context) {
 	if !self.drainDue() {
 		return
 	}
+	nowMillis := self.clock.Now().UnixMilli()
 	file := func() func(ctx context.Context) error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if !self.vaultWanted {
+		if !self.vaultWanted || nowMillis < self.vaultRetryMillis {
 			return nil
 		}
 		return self.vaultFiler
@@ -1472,11 +1478,24 @@ func (self *recordWriter) fileWantedVault(ctx context.Context) {
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[record]an approval request or a run waits for its author's vault: %s", err)
 		}
+		// a device that files nothing by itself waits for another's vault, which the config tells it of
+		if ctx.Err() == nil && !errors.Is(err, ErrEvsNoStatementPoster) {
+			self.retryVault()
+		}
 		return
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.vaultWanted = false
+	self.vaultWanted, self.vaultRetryMillis, self.vaultRetryDelay = false, 0, 0
+}
+
+// Sets when a vault's filing that just failed is tried again: see fileWantedVault.
+func (self *recordWriter) retryVault() {
+	now := self.clock.Now()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.vaultRetryDelay = max(self.settings.PushCoalesce, min(2*self.vaultRetryDelay, self.settings.DepositInterval))
+	self.vaultRetryMillis = now.Add(self.vaultRetryDelay).UnixMilli()
 }
 
 // Counts one gap against a run, when the entry has one.

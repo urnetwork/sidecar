@@ -109,8 +109,9 @@ type SidecarSettings struct {
 	// §8.8's save on a config writer: the tier bounds it holds a document to beside GET /sidecar/limits' acl_* keys.
 	AclWriter *SidecarAclWriterSettings
 	// Whether an app's member device keeps §7.9's log in full on its disk, as its retain row has a desktop host do: it
-	// then restarts on its own verified policy with its store away. False, a phone's, keeps the newest entries and the
-	// pin, and a restart reads the rest from api. ur's daemon sets its followers' own.
+	// then restarts on its own verified policy with its store away. False, a phone's, keeps the newest entries, the pin
+	// and the newest bases' rows within a bound, and a restart does the same where they reach, and else reads the rest
+	// from api. ur's daemon sets its followers' own.
 	RetainFullAuthLog bool
 	// Community's storage service and cache (§5.4; owner decision 816; D-CORE-24): settings_storage.go.
 	Storage *SidecarStorageSettings
@@ -215,6 +216,9 @@ type SidecarSettings struct {
 	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
+	// How long a signed statement whose post's answer was lost, or that api could not take, waits before its post goes
+	// again (§5.6's sign row; identity_pending.go): 30 s. Non-positive is the default.
+	PendingStatementRetryInterval time.Duration
 	// Whether this sidecar signs the recovery bindings derived from the §5.9 code.
 	RecoveryBindings bool
 
@@ -687,6 +691,9 @@ type SidecarTlsSettings struct {
 	CertRetryMinInterval time.Duration
 	// The longest that wait grows to: 1 h.
 	CertRetryMaxInterval time.Duration
+	// How long a save of an endpoint's routes or invites waits for this device to compile them before it answers
+	// (tls_publish_rules.go): 5 s. The rules stand saved past it, and the policy that holds them follows.
+	RulesCompileTimeout time.Duration
 	// The most certificates a chain may hold, leaf first: 8 (DESIGN-DETAILS 17.2.15's ChainMaxCount).
 	CertChainMaxCount int
 	// The most bytes the chains and orders the manager keeps may take in its store: 1 MiB, some hundreds of chains.
@@ -782,6 +789,7 @@ func DefaultSidecarTlsSettings() *SidecarTlsSettings {
 		CertOrderPollMaxInterval:       5 * time.Minute,
 		CertRetryMinInterval:           time.Minute,
 		CertRetryMaxInterval:           time.Hour,
+		RulesCompileTimeout:            5 * time.Second,
 		CertChainMaxCount:              8,
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,
@@ -956,8 +964,12 @@ type GkmSettings struct {
 	RotateBatchSize int
 	// How many staging requests of one rotation run at once: 4.
 	RotateBatchConcurrency int
-	// How many times one staging request is sent while gkm answers some delivery with no result: 3.
+	// How many times one staging request is sent while gkm answers some delivery with no result, or sheds it: 3.
 	RotateStageSendCount int
+	// The wait before a delivery gkm shed goes again, or a group's creation it shed naming no wait. A delivery's own
+	// status can't name one, so this is the Retry-After of gkm's write budget (§11.13), 5 s, by when its next shares
+	// are given out. Non-positive sends it again at once.
+	ShedRetryWait time.Duration
 	// How many times a claim whose answer was lost is sent again with the same bytes, each after gen/ showed
 	// nothing there: 3.
 	RotateClaimSendCount int
@@ -976,7 +988,8 @@ type GkmSettings struct {
 	// How many times one run of the pending engine commits again after losing an epoch to another's commit (KF6), or
 	// after gkm refused a header a newer generation outran, which it then took (QD-956): 4.
 	PendingPassCount int
-	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3.
+	// How many times a commit, or a group's creation, whose answer was lost is sent again with the same bytes: 3. A
+	// creation gkm shed counts too.
 	CommitSendCount int
 	// KF1: how many group ids a creation draws while each is another repo's at the owner marker: 4. Ids are 16
 	// random bytes, so a second draw means a squatter.
@@ -1053,6 +1066,7 @@ func DefaultGkmSettings() *GkmSettings {
 		RotateBatchSize:              256,
 		RotateBatchConcurrency:       4,
 		RotateStageSendCount:         3,
+		ShedRetryWait:                5 * time.Second,
 		RotateClaimSendCount:         3,
 		RotatePassCount:              4,
 		RotateDraftMaxAge:            5 * time.Minute,
@@ -1508,17 +1522,18 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Cloud:         DefaultCloudSettings(),
 		Plan:          DefaultPlanSettings(),
 
-		ComponentQueueMessageCount: 256,
-		ComponentQueueByteCount:    1024 * 1024,
-		MemoryBudgetByteCount:      defaultSidecarMemoryBudgetByteCount(),
-		StreamChunkByteCount:       4000,
-		ApiResponseByteCount:       2 * 1024 * 1024,
-		ApiClockMaxRoundTrip:       30 * time.Second,
-		ApiClockRetryShift:         5 * time.Second,
-		StatementTimeout:           7 * 24 * time.Hour,
-		StatementClockMargin:       time.Minute,
-		ActFollowTimeout:           10 * time.Second,
-		PendingRemoveRetryInterval: 30 * time.Second,
+		ComponentQueueMessageCount:    256,
+		ComponentQueueByteCount:       1024 * 1024,
+		MemoryBudgetByteCount:         defaultSidecarMemoryBudgetByteCount(),
+		StreamChunkByteCount:          4000,
+		ApiResponseByteCount:          2 * 1024 * 1024,
+		ApiClockMaxRoundTrip:          30 * time.Second,
+		ApiClockRetryShift:            5 * time.Second,
+		StatementTimeout:              7 * 24 * time.Hour,
+		StatementClockMargin:          time.Minute,
+		ActFollowTimeout:              10 * time.Second,
+		PendingRemoveRetryInterval:    30 * time.Second,
+		PendingStatementRetryInterval: 30 * time.Second,
 	}
 	switch sidecarSettingsLeg {
 	case sidecarLegIos, sidecarLegAndroid:

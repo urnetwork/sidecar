@@ -800,7 +800,8 @@ func indexRecordTitleAndText(entry *indexRecordEntry, settings *IndexRecordSetti
 		text = indexRecordLines(body.GetHost(), strconv.FormatUint(uint64(body.GetAudience()), 10))
 	case *protocol.ReachReceipt:
 		title = indexRecordEnum(indexRecordReachKinds, body.GetKind())
-		lines := slices.Clone(body.GetRelays())
+		// a relay the endpoint did not prove is no relay of the receipt's, so no search finds it by one
+		lines := RecordReachRelays(body)
 		lines = append(lines, strconv.FormatUint(body.GetStreamCount(), 10), strconv.FormatUint(body.GetByteCount(), 10))
 		text = indexRecordLines(lines...)
 	case *protocol.RestoreBody:

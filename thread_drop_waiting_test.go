@@ -19,11 +19,16 @@ func TestThreadWaitingDropIsCarriedOutByItsHolder(t *testing.T) {
 		ignored bool
 		changed bool
 		foreign bool
+		// the folder is deleted, or no longer one the person added
+		deleted bool
+		removed bool
 		next    string
 	}{
 		{name: "carried out"},
 		{name: "a file no archive keeps", ignored: true, next: "Dropping this deletes files no archive keeps. Look at it again on sam-laptop"},
 		{name: "changed since", changed: true, next: "This changed after you dropped it. Look at it again"},
+		{name: "a folder deleted since", deleted: true},
+		{name: "a folder no longer added", removed: true, next: "This folder isn't one you added. Add it, then drop this again on sam-laptop"},
 		{name: "a device that takes no approval", foreign: true, next: "Drop waits for sam-laptop"},
 	} {
 		root, err := filepath.EvalSymlinks(t.TempDir())
@@ -81,6 +86,18 @@ func TestThreadWaitingDropIsCarriedOutByItsHolder(t *testing.T) {
 		if variant.changed {
 			threadTestWrite(t, linked, "notes", "untracked, and written since\n")
 		}
+		if variant.deleted {
+			for _, folder := range []string{repo, linked} {
+				if err := os.RemoveAll(folder); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if variant.removed {
+			if err := (&ThreadMonitor{local: drops.local, folders: map[string]map[string]threadFolderFinding{}}).saveFolders(); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if _, err := h.ThreadReview(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -101,6 +118,12 @@ func TestThreadWaitingDropIsCarriedOutByItsHolder(t *testing.T) {
 			if gone != nil || len(evs.body) != 0 || after.Thread.State != ThreadStateOpen || after.Thread.Next != variant.next ||
 				(after.Thread.DropMillis != 0) != variant.foreign {
 				t.Errorf("%s: gone %v, archived %d bytes, %+v", variant.name, gone, len(evs.body), after.Thread)
+			}
+			continue
+		}
+		if variant.deleted {
+			if len(evs.body) != 0 || after.Thread.State != ThreadStateDropped || after.Thread.DropMillis != 0 || after.Thread.Close.Text != threadDroppedGone {
+				t.Errorf("%s: archived %d bytes, %+v", variant.name, len(evs.body), after.Thread)
 			}
 			continue
 		}

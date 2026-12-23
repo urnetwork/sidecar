@@ -240,6 +240,8 @@ type evsWalkInput struct {
 	wireVersion uint64
 	// When checking previously placed config statements, stop at their end and confirm each digest.
 	placed []*EvsVerifiedStatement
+	// what the reader's own walk of the statements before fromVersion left, nil for a walk that knows none of them
+	before *evsWalkBefore
 	err    error
 }
 

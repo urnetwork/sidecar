@@ -44,6 +44,8 @@ const (
 	SidecarAnchorFirstUse SidecarAnchorSource = 3
 	// A verified storage join uses its own sealed store anchor.
 	SidecarAnchorStoreJoin SidecarAnchorSource = 4
+	// That anchor once the joined store moved up whole: the hosted store goes on with its log.
+	SidecarAnchorStoreMoved SidecarAnchorSource = 5
 )
 
 var (

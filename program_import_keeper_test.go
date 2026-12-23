@@ -122,7 +122,7 @@ func TestProgramImportRoomsWaking(t *testing.T) {
 	if observed, err = world.rooms.importObservation(world.ctx, world.target, "2027-01"); err != nil || observed.waking || !observed.restored {
 		t.Fatal(observed, err)
 	}
-	if state := page(observed, protocol.EnclaveState_ENCLAVE_STATE_RUNNING); state.binding.Phase != "ready" {
+	if state := page(observed, protocol.EnclaveState_ENCLAVE_STATE_RUNNING); state.binding.Phase != "ready" || !state.unlinked {
 		t.Fatalf("%+v", state)
 	}
 	close(world.driver.done)
@@ -410,5 +410,27 @@ func TestAgentSendStartsAStoppedImport(t *testing.T) {
 	stopped = ""
 	if tier := tool.RunTier(newCall(newHarnessTestRun(t, runs, &HarnessRunArgs{Gate: gate})), args); tier != HarnessToolTierWrite {
 		t.Fatalf("a message to a running import runs at %s", tier)
+	}
+}
+
+// The keeper's bounds are its device's settings.
+func TestProgramImportKeeperSettings(t *testing.T) {
+	member := newImportTestMember(t)
+	member.ctx = t.Context()
+	for _, want := range []*ProgramImportKeeperSettings{nil, {CheckInterval: 3 * time.Second, WakingInterval: time.Second, CheckTimeout: time.Hour}} {
+		settings := *member.settings
+		settings.Program = &ProgramSettings{ImportKeeper: want}
+		member.settings = &settings
+		keeper, err := newProgramImportKeeper(member)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keeper.close()
+		if want == nil {
+			want = DefaultProgramSettings().ImportKeeper
+		}
+		if keeper.settings != *want {
+			t.Fatalf("%+v, not %+v", keeper.settings, *want)
+		}
 	}
 }

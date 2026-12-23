@@ -123,18 +123,27 @@ func (self *Sidecar) islandPairingTagged(ctx context.Context, clientId Id) (bool
 
 // API may narrow a verified stream's eligibility. It cannot establish a store designation or a key.
 func (self *Sidecar) verifyStoragePairedJoin(ctx context.Context, peer *StoragePeer) bool {
+	// the joiner reads one refusal for them all, so which it was is told here
+	refuse := func(why string) bool {
+		self.log.Infof("[storage]a paired device may not join the store: %s", why)
+		return false
+	}
 	reply, err := self.storagePairingIdentity(ctx, peer.ClientId)
-	if err != nil || !reply.matchesJoiner(peer) {
-		return false
+	if err != nil {
+		return refuse(fmt.Sprintf("api was not asked who it is: %v", err))
 	}
+	if !reply.matchesJoiner(peer) {
+		return refuse("api names another device or key for its client")
+	}
+	identity := self.currentIdentity()
 	mode, holder, _ := self.storageModeForNetwork(&peer.NetworkId)
-	if mode != StorageModeNetwork || holder == nil {
-		return false
+	if mode != StorageModeNetwork || holder == nil || identity == nil || identity.NetworkId != peer.NetworkId || identity.SidecarId != *holder {
+		return refuse("this device does not hold the network's store")
 	}
-	proof, err := self.EvsStoreDesignation()
-	return err == nil && proof.NetworkId == peer.NetworkId && proof.ReaderSidecarId == *holder &&
-		proof.Candidate != nil && proof.Candidate.SidecarId == *holder && peer.joinAt != nil &&
-		proto.Equal(proof.VerifiedAt, peer.joinAt)
+	if err := self.checkHeldStoreDesignation(peer.joinAt); err != nil {
+		return refuse(err.Error())
+	}
+	return true
 }
 
 // The current client binding from api, refusing a missing id or an omitted tagged flag.

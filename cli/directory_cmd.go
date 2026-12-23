@@ -244,11 +244,25 @@ func urDirectoryCommandMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				if call.Sidecar.HarnessAncestor(ctx, urCallPid(call)) {
+					// what every device of the member's reads is the person's own to write (§16.7)
+					if claims == sidecar.DirectoryRunClaimsOff {
+						if err := client.WithdrawRuns(resolution.ProjectKey); err != nil {
+							return nil, err
+						}
+					}
+					return &urDirectoryRunsKept{Reason: "a harness ran this, so only this computer keeps the value: run it yourself to set it on your other devices"}, nil
+				}
 				err = client.SetRuns(ctx, resolution.ProjectKey, claims)
 				if errors.Is(err, sidecar.ErrDirectoryRunsConfigUnavailable) {
-					return &urDirectoryRunsKept{Reason: "the harness config's writer is not built yet (QD-577), so the member's value is kept on this device only"}, nil
+					return &urDirectoryRunsKept{Reason: fmt.Sprintf("only this computer keeps the value: %s", err)}, nil
 				}
 				if err != nil {
+					return nil, err
+				}
+				// the choice made on this computer was made over the value the config held until now, and a .ur narrower
+				// than it would stand again
+				if _, err := daemon.ChooseClaims(ctx, call.Hello, call.NetworkId, sidecar.SidecarClaims(claims), call.Confirmed); err != nil {
 					return nil, err
 				}
 				return &urDirectoryRunsKept{Kept: true}, nil
@@ -681,14 +695,22 @@ func printUrDirectoryItem(cli *urCli, item *sidecar.DaemonDirectoryListItem, pro
 	where := announcement.GetWhere()
 	switch item.Kind {
 	case "run":
-		line += fmt.Sprintf(", agent %s (%s)", announcement.GetWho().GetAgentLabel(), announcement.GetWho().GetHarness())
+		// a session names no agent of its own, and a folder outside git no branch
+		if label := announcement.GetWho().GetAgentLabel(); label != "" {
+			line += fmt.Sprintf(", agent %s (%s)", label, announcement.GetWho().GetHarness())
+		} else {
+			line += ", agent " + announcement.GetWho().GetHarness()
+		}
 		switch {
 		case where.GetPrivate():
 			if repoId, err := sidecar.IdFromBytes(where.GetRepoId()); err == nil {
 				line += ", repo " + repoId.String() + " private"
 			}
 		case where.GetProject() != "":
-			line += fmt.Sprintf(", %s on %s", where.GetProject(), where.GetBranch())
+			line += ", " + where.GetProject()
+			if where.GetBranch() != "" {
+				line += " on " + where.GetBranch()
+			}
 		}
 	case "worker":
 		names := []string{}

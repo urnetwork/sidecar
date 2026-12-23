@@ -96,7 +96,7 @@ func (self *EvsRepo) heldFileNames(refId Id, reason string) (*FileNames, error) 
 	auth := state.Pin().GetChain()
 	age := max(time.Duration(0), self.client.clock.Now().Sub(pin.PinnedAt)).Round(time.Second)
 	if reason == "offline" {
-		if cached := self.cachedFileNames(pin, auth); cached != nil {
+		if cached := self.cachedFileNamesOf(pin, auth, self.readsEveryName(state)); cached != nil {
 			cached.Coverage = fmt.Sprintf("offline, last pin %d (%s old)", pin.Version, age)
 			cached.OfflineSince = fileAsOf(pin.PinnedAt, self.client.clock.Now())
 			return cached, nil
@@ -311,7 +311,9 @@ func (self *EvsRepo) HeldFileNames(ctx context.Context, refName []byte) (*FileNa
 // A caller must supply both the authenticated repo handle and its path guard.
 type FileFindRepo struct {
 	Remote EvsRepoRemote
-	Names  func(context.Context, []byte, bool) (*FileNames, error)
+	// The same repo by its network's canonical id (EvsRepoIdUrl), which a path may name it by; empty for none.
+	IdUrl string
+	Names func(context.Context, []byte, bool) (*FileNames, error)
 	// The names this device holds, for a store known to be out of reach. Nil asks the store again.
 	Held func(context.Context, []byte) (*FileNames, error)
 	// Whether the repo may be read at all, for the empty name, asked before its names are read and again after, and
@@ -353,10 +355,11 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 		var ref []byte
 		prefix := ""
 		if args.Path != "" {
-			rest, ok := strings.CutPrefix(args.Path, remote)
+			root, rest, ok := cutEvsRepoUrl(args.Path, repo.Remote.Url, repo.IdUrl)
 			if !ok {
 				continue
 			}
+			remote = root
 			if named, ok := strings.CutPrefix(rest, "@"); ok {
 				branch, inside, _ := strings.Cut(named, "/")
 				if branch == "" || !indexNameAllowed(branch) {
@@ -480,7 +483,7 @@ func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock C
 		if !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
 			continue
 		}
-		repo := &FileFindRepo{Remote: remote, Names: reader.FileNames, Allow: func(name string) bool {
+		repo := &FileFindRepo{Remote: remote, IdUrl: EvsRepoIdUrl(network.Identity(), id), Names: reader.FileNames, Allow: func(name string) bool {
 			if name != "" {
 				// the grant is of the whole repo, so it is asked once a reading and not once a name
 				return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, harnessRepoRead, name)}) == nil

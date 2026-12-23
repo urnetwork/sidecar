@@ -260,6 +260,67 @@ func TestStatementDeadlineUsesTheSequencersClock(t *testing.T) {
 	}
 }
 
+// Keeps the time a wait was set for, on the device's clock.
+type statementClockTestWaits struct {
+	Clock
+	at time.Time
+}
+
+func (self *statementClockTestWaits) AfterAt(at time.Time) <-chan time.Time {
+	self.at = at
+	return nil
+}
+
+func (self *statementClockTestWaits) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
+	self.at = at
+	return func() bool { return true }
+}
+
+// A network's key client, its MLS engine and its reader key's upkeep date what they sign by the sequencer's clock, so a
+// key delivery of a device whose clock runs fast is not ahead of the recipient's, and wait on the device's own.
+func TestStatementClockDatesKeyStatements(t *testing.T) {
+	device, _, _ := newActTestSidecar(t)
+	networkId := device.currentIdentity().NetworkId
+	device.networkId = &networkId
+	device.instance, _ = newIdentityTestSecrets(t, networkId)
+	waits := &statementClockTestWaits{Clock: device.clock}
+	device.clock = waits
+	received := waits.Now()
+	for _, skew := range []time.Duration{0, -10 * time.Minute, 10 * time.Minute} {
+		if skew != 0 {
+			response := &http.Response{Header: http.Header{"Date": {received.Add(skew).UTC().Format(http.TimeFormat)}}}
+			device.sidecarApi.keepApiClock(response, received, received)
+		}
+		group, err := device.GkmGroupClientArgs(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		upkeep, err := device.GkmUpkeepArgs(nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		engine, err := device.MlsEngineArgs(make([]byte, sha256.Size), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, clock := range map[string]Clock{"key client": group.Clock, "upkeep": upkeep.Clock, "engine": engine.Clock} {
+			if got := clock.Now(); !got.Equal(received.Add(skew)) {
+				t.Errorf("sequencer %s ahead: the %s's clock reads %s, want %s", skew, name, got, received.Add(skew))
+			}
+			due := clock.Now().Add(time.Hour)
+			ClockAfterAt(clock, due)
+			if want := received.Add(time.Hour); !waits.at.Equal(want) {
+				t.Errorf("sequencer %s ahead: the %s waits until %s on the device's clock, want %s", skew, name, waits.at, want)
+			}
+			waits.at = time.Time{}
+			ClockAfterFuncAt(clock, due, func() {})
+			if want := received.Add(time.Hour); !waits.at.Equal(want) {
+				t.Errorf("sequencer %s ahead: the %s calls at %s on the device's clock, want %s", skew, name, waits.at, want)
+			}
+		}
+	}
+}
+
 // A device whose clock is set forward after api's last answer still dates a statement inside the verifier's window, as
 // far as §7.4 lets that clock be off, and one that asks for a shorter time keeps it whole.
 func TestStatementDeadlineOutlastsAClockStep(t *testing.T) {

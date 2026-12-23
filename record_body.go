@@ -985,9 +985,10 @@ func recordRedactionConfirmValidate(settings *RecordBodySettings, body *protocol
 		return errors.Join(checks...)
 	}
 	checks := []error{
-		recordBodyRule(0 < len(body.GetDecisionIds())+len(body.GetErasureIds())+len(body.GetSweeps()), "a confirmation of nothing"),
+		recordBodyRule(0 < len(body.GetDecisionIds())+len(body.GetErasureIds())+len(body.GetSweeps())+len(body.GetFullIds()), "a confirmation of nothing"),
 		ids("decision_ids", body.GetDecisionIds()),
 		ids("erasure_ids", body.GetErasureIds()),
+		ids("full_ids", body.GetFullIds()),
 		recordBodyRule(len(body.GetSweeps()) <= settings.RedactionSweepCount, "%d sweeps", len(body.GetSweeps())),
 	}
 	for _, sweep := range body.GetSweeps() {

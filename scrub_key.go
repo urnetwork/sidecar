@@ -15,9 +15,10 @@
 //	          from then on, and a Rotate on one device becomes the record's current
 //	raced     where two devices filed a repo at once, the one with the lower id is the record, and the devices that hold
 //	          the other's epochs add them to it; the other repo stays, holding nothing the first does not
-//	asked     a device with no seal of an epoch asks for one, and any that holds it answers (oauth_seal_ask.go)
+//	asked     a device with no seal of an epoch asks for one as soon as it reads the record, and any that holds it answers
+//	          (oauth_seal_ask.go)
 //	written   held to the version read, read again where another device's write landed between; never by a read_only
-//	          device, and never while a repo of the member's could not be read, since it may be the record
+//	          device or an enclave of the member's agents, and never while a repo of the member's could not be read, since it may be the record
 //
 // K_r is in no error, log line or clear field here. Safe for concurrent use: syncLock makes one sync at a time, held
 // across its I/O; the list's own lock is never held across it.
@@ -140,6 +141,8 @@ type redactionKeyStore struct {
 	syncLock sync.Mutex
 	// a repo this device made whose record was not written yet
 	madeId *Id
+	// the epochs this device found no seal of its own for, and had its keeper ask for
+	asked map[int64]bool
 }
 
 // Brings this device's list and the record together. confirmed says that a person's confirmed act about their
@@ -206,7 +209,8 @@ func (self *redactionKeyStore) syncOnce(ctx context.Context, confirmed bool) (bo
 	if err != nil {
 		return false, err
 	}
-	writes := complete && !me.ReadOnly && store.repos.versionlessAdmitted()
+	// an enclave of the member's agents joins the key and never makes or writes its record
+	writes := complete && !me.ReadOnly && !self.list.following.Load() && store.repos.versionlessAdmitted()
 	if len(entries) == 0 {
 		if !complete {
 			return false, ErrRedactionKeyUnavailable
@@ -246,7 +250,15 @@ func (self *redactionKeyStore) syncOnce(ctx context.Context, confirmed bool) (bo
 			}
 			value, _, err := epoch.Value.Open(ctx, store.sealer, entry.repoId)
 			if errors.Is(err, ErrDeviceSealNoEntry) || errors.Is(err, ErrDeviceSealNoReaderKey) {
-				// this device's keeper asks for its seal, and the next sync opens it
+				// this device's keeper asks for its seal, now rather than at its next sync, and the next sync here after the
+				// answer opens it
+				if !self.asked[epoch.Epoch] {
+					if self.asked == nil {
+						self.asked = map[int64]bool{}
+					}
+					self.asked[epoch.Epoch] = true
+					store.poke()
+				}
 				continue
 			}
 			if err != nil {

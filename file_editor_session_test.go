@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -23,6 +25,27 @@ type testFileEditorStore struct {
 	changed bool
 	saved   int
 	dropped bool
+	// The draft the person's other version left behind, and what was recorded as saved with no answer.
+	kept    []byte
+	settled []string
+	// A save gets through and its answer is lost.
+	unanswered bool
+	// What recording a settled save fails with.
+	recordErr error
+}
+
+// The kept draft is nobody's to write over.
+func (self *testFileEditorStore) keep() {
+	self.kept, self.edit, self.base = self.edit, nil, nil
+}
+
+// Records a save that got through.
+func (self *testFileEditorStore) settle(ctx context.Context, base, saved *fileEditorVersion) error {
+	if self.recordErr != nil {
+		return self.recordErr
+	}
+	self.settled = append(self.settled, base.token+" to "+saved.token)
+	return ctx.Err()
 }
 
 // A simulated host may disappear between the draft and the save.
@@ -43,6 +66,12 @@ func (self *testFileEditorStore) save(ctx context.Context, base *fileEditorVersi
 	}
 	self.saved++
 	self.version = &fileEditorVersion{path: base.path, token: "saved", data: bytes.Clone(content)}
+	if 1 < self.saved {
+		self.version.token = fmt.Sprintf("saved %d", self.saved)
+	}
+	if self.unanswered {
+		return nil, ErrFileHostAway
+	}
 	return self.version, ctx.Err()
 }
 
@@ -67,7 +96,9 @@ func (self *testFileEditorStore) open() *fileEditorSession {
 	if base == nil {
 		base = self.version
 	}
-	return &fileEditorSession{store: self, base: base, mine: self.edit, waiting: self.waiting, settings: DefaultFileEditorSettings()}
+	session := &fileEditorSession{store: self, settings: DefaultFileEditorSettings()}
+	session.resume(base, self.edit, self.waiting)
+	return session
 }
 
 // Offline, no version is published. When the host returns the same
@@ -143,8 +174,12 @@ func TestFileEditorConflictChoices(t *testing.T) {
 			t.Fatal(choice, err)
 		}
 		if choice == "theirs" {
-			if store.saved != 0 || view.State != "draft_kept" || view.Text != "other" || string(store.edit) != "mine" {
+			if store.saved != 0 || view.State != "draft_kept" || view.Text != "other" || string(store.kept) != "mine" {
 				t.Fatal("lost draft")
+			}
+			// an edit after it is a draft of its own
+			if err := session.draft(t.Context(), "other, more"); err != nil || string(store.kept) != "mine" || string(store.edit) != "other, more" {
+				t.Fatal("the next edit replaced the kept draft", err)
 			}
 			if err := session.drop(t.Context()); err != nil || !store.dropped || store.edit == nil {
 				t.Fatal("unrecoverable drop", err)
@@ -186,5 +221,90 @@ func TestFileEditorSaveCounts(t *testing.T) {
 	result := session.result("opened", version("3", ""), nil)
 	if result.Name != "notes/123.md" || result.VersionNumber != 13 {
 		t.Fatalf("described %+v", result)
+	}
+}
+
+// A save that got through without an answer is recorded once, by the retry of its waiting draft, by the person's next
+// Save, or after a restart. It is never written again, and what they typed since goes on from it without a conflict.
+func TestFileEditorSettlesASaveWithoutAnAnswer(t *testing.T) {
+	const opened, first = "a\nanchor\nb\n", "A\nanchor\nb\n"
+	for _, next := range []string{"retry", "restart", "save", "more", "record"} {
+		store := &testFileEditorStore{version: &fileEditorVersion{path: "notes.md", token: "1", data: []byte(opened)}, unanswered: true}
+		session := store.open()
+		view, err := session.save(t.Context(), first, "")
+		if err != nil || view.State != "waiting" || store.saved != 1 || len(store.settled) != 0 {
+			t.Fatalf("%s: a save without an answer: %+v, %v", next, view, err)
+		}
+		store.unanswered = false
+		text, saves := first, 1
+		switch next {
+		case "retry":
+			view, err = session.retry(t.Context())
+		case "restart":
+			view, err = store.open().retry(t.Context())
+		case "save":
+			view, err = session.save(t.Context(), first, "")
+		case "more":
+			text, saves = "AA\nanchor\nb\n", 2
+			view, err = session.save(t.Context(), text, "")
+		case "record":
+			store.recordErr = errors.New("the record is full")
+			if _, err := session.retry(t.Context()); !errors.Is(err, store.recordErr) {
+				t.Fatalf("a save the record could not take: %v", err)
+			}
+			store.recordErr = nil
+			view, err = session.retry(t.Context())
+		}
+		if err != nil || view.State != "saved" || view.AddedCount != 1 || view.RemovedCount != 1 || store.saved != saves || string(store.version.data) != text ||
+			!slices.Equal(store.settled, []string{"1 to saved"}) || store.edit != nil {
+			t.Fatalf("%s: %+v, %v, saved %d times as %q, recorded %q", next, view, err, store.saved, store.version.data, store.settled)
+		}
+	}
+}
+
+// A merge that got through without an answer keeps the other side's change under what the person types next, who never
+// saw it.
+func TestFileEditorKeepsTheirsUnderAnUnansweredMerge(t *testing.T) {
+	store := &testFileEditorStore{version: &fileEditorVersion{path: "notes.md", token: "1", data: []byte("a\nanchor\nb\nsecond\nc\n")}}
+	session := store.open()
+	store.version = &fileEditorVersion{path: "notes.md", token: "2", data: []byte("a\nanchor\nB\nsecond\nc\n")}
+	store.unanswered = true
+	if view, err := session.save(t.Context(), "A\nanchor\nb\nsecond\nc\n", ""); err != nil || view.State != "waiting" || store.saved != 1 {
+		t.Fatalf("%+v, %v", view, err)
+	}
+	store.unanswered = false
+	view, err := session.save(t.Context(), "A\nanchor\nb\nsecond\nC\n", "")
+	if err != nil || view.State != "merged" || string(store.version.data) != "A\nanchor\nB\nsecond\nC\n" || !slices.Equal(store.settled, []string{"2 to saved"}) {
+		t.Fatalf("%+v, %v, the file holds %q, recorded %q", view, err, store.version.data, store.settled)
+	}
+}
+
+// Keep mine that got through without an answer is not asked again, and a file that somebody else changed meanwhile is.
+func TestFileEditorSettlesAChoiceWithoutAnAnswer(t *testing.T) {
+	for _, crossed := range []bool{false, true} {
+		store := &testFileEditorStore{version: &fileEditorVersion{path: "notes.md", token: "1", data: []byte("old")}}
+		session := store.open()
+		store.version = &fileEditorVersion{path: "notes.md", token: "2", data: []byte("other")}
+		if view, err := session.save(t.Context(), "mine", ""); err != nil || view.State != "conflict" {
+			t.Fatalf("%+v, %v", view, err)
+		}
+		store.unanswered = true
+		if _, err := session.save(t.Context(), "", "mine"); !errors.Is(err, ErrFileHostAway) || store.saved != 1 {
+			t.Fatal(err)
+		}
+		store.unanswered = false
+		if crossed {
+			store.version = &fileEditorVersion{path: "notes.md", token: "4", data: []byte("another")}
+		}
+		view, err := session.save(t.Context(), "", "mine")
+		if crossed {
+			if !errors.Is(err, ErrFileVersionChanged) || store.saved != 1 || len(store.settled) != 0 {
+				t.Fatalf("over a version nobody showed: %+v, %v", view, err)
+			}
+			continue
+		}
+		if err != nil || view.State != "saved" || view.Text != "mine" || store.saved != 1 || !slices.Equal(store.settled, []string{"2 to saved"}) {
+			t.Fatalf("%+v, %v, saved %d times, recorded %q", view, err, store.saved, store.settled)
+		}
 	}
 }

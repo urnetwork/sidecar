@@ -170,7 +170,13 @@ func (self *programTemplateEvalAgents) child(ctx context.Context, spec *HarnessA
 	start.parent, start.depth, start.restrictedProgram, start.marks = writer, writer.depth+1, true, marks
 	start.taintReasons = []RunTaintReason{harnessContainerTaint, RunTaintUntrustedData}
 	start.link = &HarnessPiLink{To: "parent", AgentId: writer.id, RunId: writer.run.Id(), Place: HarnessLaunchWhereLocal, NodeId: leaf}
-	return self.harness.startAgent(ctx, spec, start)
+	for count := 1; ; count += 1 {
+		// a store that is behind for a moment ends no evaluation of hours
+		agent, err := self.harness.startAgent(ctx, spec, start)
+		if !errors.Is(err, ErrSessionClaimUnavailable) || self.settings.templateEval().RunStartMaxCount <= count || ctx.Err() != nil {
+			return agent, err
+		}
+	}
 }
 
 // Gives an agent one prompt and answers its last words with why it stopped. An agent still at work when ctx ends is
@@ -397,8 +403,11 @@ func (self *programTemplateEvalAgents) Raise(ctx context.Context, nanoUsd uint64
 		return ErrProgramSchedulePausedTimeout
 	case err != nil:
 		return err
-	case outcome == nil || outcome.State != ApprovalOutcomeDone:
-		return ErrHarnessApprovalRefused
+	case outcome == nil:
+		return ErrHarnessApprovalUnavailable
+	case outcome.State != ApprovalOutcomeDone:
+		// the person said yes, so this is no refusal of theirs: what the broker answered is under the words
+		return &templateRunStop{text: "the raise you approved didn't go through; nothing was measured", err: errors.Join(ErrProgramScheduledStopped, fmt.Errorf("the raise is %s", outcome.State), outcome.Err)}
 	}
 	writer.raiseRunBudget(nanoUsd)
 	self.origin.raiseRun(nanoUsd)
