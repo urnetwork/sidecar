@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -372,9 +373,8 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 	}
 	var wait time.Duration
 	if run.receiver != nil {
-		if !self.leaseMailBlocks(run, binding.Evs, parts, mailBlockSources(state, self.sidecarId, self.clock.Now())) {
-			wait = self.settings.Vault.blockSettings().RetryInterval
-		}
+		leased := self.leaseMailBlocks(run, binding.Evs, parts, mailBlockSources(state, self.sidecarId, self.clock.Now()))
+		wait = run.blockWatches.retry(self.settings.Vault.blockSettings(), leased)
 		self.loadMailBlocks(run.ctx, state)
 	}
 	book, err := self.blockBook(run.ctx)
@@ -383,9 +383,9 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 	}
 	if err := self.publishMailBlocks(run.ctx, book); errors.Is(err, ErrDeviceSealNoReaderKey) {
 		// a receiver that is away for a week holds up no unsubscribe, nor its end
-		wait = self.settings.Vault.blockSettings().RetryInterval
+		wait = cmp.Or(wait, self.settings.Vault.blockSettings().RetryInterval)
 	} else if err != nil {
-		return self.settings.Vault.blockSettings().RetryInterval
+		return cmp.Or(wait, self.settings.Vault.blockSettings().RetryInterval)
 	}
 	now := self.clock.Now()
 	for key, record := range book.decisions {
