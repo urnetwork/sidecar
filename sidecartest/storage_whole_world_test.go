@@ -280,6 +280,7 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	world.checkMoved(migration, paths)
 
 	home, away := world.source, world.destination
+	world.clock.Advance(time.Minute)
 	world.useStore(away)
 	writer := world.device("w", nil)
 	for _, path := range []string{"ledger/c", "ledger/d"} {
@@ -297,7 +298,6 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "still deletes the copy of this repo") || migration != nil && migration.State != sidecar.SidecarMigrationPaused {
 		t.Fatalf("before the store freed its copy the move is %+v: %v", migration, err)
 	}
-	world.clock.Advance(time.Minute)
 	outcome, err := evsservice.RunShred(world.ctx, home.host.ServiceHost(), &evsservice.EvsShredDeps{
 		// the world's one gkm keeps its groups on this cluster for both stores
 		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
