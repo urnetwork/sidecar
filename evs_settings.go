@@ -217,7 +217,8 @@ type EvsSettings struct {
 	// The format's bound on the epochs one read names a path in (EvsFormatSettings.ReadPathMaxEpochCount), which a
 	// read keeps to whatever ReadEpochCount says.
 	ReadPathMaxEpochCount int
-	// The verified listings a client keeps in memory for lookups, by ref, directory and head version: 256.
+	// The verified listings a client keeps in memory for lookups and searches, by ref, directory and head version, a
+	// search visiting every directory of a repo: 2,048.
 	ListingCacheCount int
 	// The checked provenances of pushes a client keeps in memory, by ref and statement, so that opening many files of
 	// one push reads its record once: 1,024.
@@ -566,7 +567,7 @@ func DefaultEvsSettings() *EvsSettings {
 		PathEpochDueWait:         10 * time.Second,
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
-		ListingCacheCount:        256,
+		ListingCacheCount:        2048,
 		ProvenanceCacheCount:     1024,
 		FileVersionCacheCount:    65536,
 		LookHeldByteCount:        8 * 1024 * 1024,
