@@ -197,6 +197,34 @@ func TestMailUnsubscribeRetriesApprovedActionOnce(t *testing.T) {
 	}
 }
 
+// The next job's wake-up counts from the pass's start, though the pass may take as long as a slow server does. One that
+// asked the person for her yes and ended a minute later slept a second minute on it.
+func TestMailBlockWaitTakesOffWhatThePassTook(t *testing.T) {
+	began := time.Unix(1700000000, 0)
+	for _, c := range []struct{ wait, took, want time.Duration }{
+		{0, time.Minute, 0},
+		{time.Minute, 0, time.Minute},
+		{time.Minute, 20 * time.Second, 40 * time.Second},
+		{time.Minute, time.Minute, time.Millisecond},
+		{time.Minute, time.Hour, time.Millisecond},
+	} {
+		if wait := mailBlockWait(c.wait, began, began.Add(c.took)); wait != c.want {
+			t.Errorf("a pass of %s that asked for %s waits %s, not %s", c.took, c.wait, wait, c.want)
+		}
+	}
+}
+
+// A job is due from the person's Done and no sooner, by the clock of the device that looks: a laptop an hour behind the
+// phone took it up at once, the phone took it back as the claim read as lapsed there, and each asked for a yes.
+func TestMailBlockJobIsDueFromDone(t *testing.T) {
+	done := time.Unix(1700000000, 0)
+	job := &mailBlockDecision{Card: MailBlockCard{Decision: "unsubscribe_block", Unsubscribe: "post"}, Finished: done.UnixMilli(), State: "pending"}
+	device := NewId()
+	if job.due(device, done.Add(-time.Hour)) || job.due(device, done.Add(-time.Millisecond)) || !job.due(device, done) {
+		t.Errorf("a job done at %s is due from %d", done, job.freeOn(device))
+	}
+}
+
 // Use the signed mail link for a message unsubscribe without also blocking the sender.
 func TestMailBlockMessageUnsubscribeUsesSignedMailtoWithoutBlocking(t *testing.T) {
 	shape := testMailUnsubscribeDefault()
