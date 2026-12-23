@@ -1365,6 +1365,11 @@ func (self *StorageMigrationEngine) runClaimed(ctx context.Context, migration *S
 		return self.wholeUnopened(migration, err)
 	}
 	if err != nil {
+		if ctx.Err() == nil && storageMigrateWholeRetryable(err) {
+			// a store whose holder is away as the run opens it stops the run as one that leaves in its middle does
+			migration.State, migration.Error = SidecarMigrationPaused, err.Error()
+			return migration.clone(), errors.Join(err, self.save(migration))
+		}
 		return migration, err
 	}
 	if run.mergeAccess != nil && run.mergeAccess.Close != nil {
