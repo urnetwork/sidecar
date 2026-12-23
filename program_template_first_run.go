@@ -442,7 +442,7 @@ func (self *ProgramScheduler) installClaim(scheduleId Id, activation *programSch
 			return err
 		}
 		head := view.history.heads[scheduleId]
-		if head == nil || head.body.GetState() != programScheduleStateActive || !view.history.running(head, self.RunnerId, claim.run) {
+		if head == nil || head.withdrawn() || !view.history.running(head, self.RunnerId, claim.run) {
 			return ErrProgramScheduleRefused
 		}
 		standing, err := view.history.activation(head)

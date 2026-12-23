@@ -5,6 +5,10 @@ package sidecar
 
 import (
 	"context"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Claims and does the install one schedule's approval asks for, as the enclave's scheduler does.
@@ -42,6 +46,43 @@ func FileApprovedTemplateForTest(ctx context.Context, standing *ProgramStanding,
 		return err
 	}
 	return standing.fileApproved(ctx, approvalId, canonical, approval)
+}
+
+// Narrows the schedule of an approved action by one unit of its month, as the member's own schedule sheet does.
+func NarrowScheduleForTest(ctx context.Context, standing *ProgramStanding, canonical []byte) error {
+	approved, err := ParseProgramScheduleAction(canonical, &standing.actions)
+	if err != nil {
+		return err
+	}
+	narrowed, err := NewProgramStandingNarrowed(approved.Tools, &approved.Scope, approved.RunBudget.Amount, approved.MonthBudget.Amount-1, &standing.actions)
+	if err != nil {
+		return err
+	}
+	scope, err := narrowed.Body(approved, &standing.actions)
+	if err != nil {
+		return err
+	}
+	record, store, err := standing.open()
+	if err != nil {
+		return err
+	}
+	record.programWriteLock.Lock()
+	defer record.programWriteLock.Unlock()
+	view, err := readProgramScheduleView(ctx, record, store)
+	if err != nil {
+		return err
+	}
+	head := view.history.heads[approved.Schedule.ScheduleId]
+	body := proto.Clone(head.body).(*protocol.ProgramScheduleBody)
+	body.Replaces, body.NarrowedScopeJson = head.entryId.Bytes(), scope
+	_, err = view.appendVersion(ctx, body)
+	return err
+}
+
+// Whether the install that ctx claims may still leave the enclave, as it asks before each step.
+func TemplateInstallCurrentForTest(ctx context.Context) error {
+	claim, _ := ctx.Value(programTemplateInstallKey{}).(*programTemplateInstallClaim)
+	return claim.current(ctx)
 }
 
 // Has open be how standing makes the person's agents repo.
