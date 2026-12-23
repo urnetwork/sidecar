@@ -153,10 +153,18 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 		}
 	}
 	err = self.ensureAgentsRepo(ctx, place, args.FileStatement)
-	if errors.Is(err, ErrAgentsRepoAbsent) && self.args.teamCatchUp != nil && self.args.teamCatchUp(ctx) == nil {
-		// a device of the member may have made it a moment ago, to start this very agent
+	for range max(self.settings.CardWriteAttemptCount, 1) {
+		if !errors.Is(err, ErrAgentsRepoAbsent) || self.args.teamCatchUp == nil || ctx.Err() != nil {
+			break
+		}
+		// a device of the member may have made it a moment ago, to start this very agent. Only a configuration that was
+		// read to its end says there is none, so a read that failed is made again
+		readErr := self.args.teamCatchUp(ctx)
 		if place, err = self.place(); err == nil {
 			err = self.ensureAgentsRepo(ctx, place, args.FileStatement)
+		}
+		if readErr == nil {
+			break
 		}
 	}
 	if err != nil {
