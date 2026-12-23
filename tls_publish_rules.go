@@ -101,6 +101,9 @@ type TlsSignInState struct {
 	// invites (BR5's may_edit_rules). A save may still answer not_config_writer, where the config repo's host takes no signed
 	// exact-head commit.
 	MayEditRules bool `json:"may_edit_rules"`
+	// It may not because of its member's role (ErrAclPolicyRole), so the person asks an Owner, an Admin or a Network
+	// admin; false where another device of theirs may.
+	RoleRefused bool `json:"role_refused,omitempty"`
 	// In (host, port) order.
 	Endpoints []*TlsSignInEndpoint `json:"endpoints"`
 }
@@ -109,6 +112,8 @@ type TlsSignInState struct {
 type TlsSignInRulesResult struct {
 	// TlsSignInRulesSaved, TlsSignInRulesUnchanged or TlsSignInRulesNotConfigWriter.
 	Rules string `json:"rules"`
+	// Under not_config_writer, the member's role is why (TlsSignInState.RoleRefused).
+	RoleRefused bool `json:"role_refused,omitempty"`
 	// The routes open some route and the endpoint's grant carries no open_routes, so the front serves every route
 	// required until a publish of the name asks for it (BR5's grant_needed).
 	GrantNeeded bool `json:"grant_needed,omitempty"`
@@ -136,6 +141,8 @@ type TlsSignInPublishResult struct {
 	// What became of the routes and invites the call named: TlsSignInRulesSaved, TlsSignInRulesUnchanged or
 	// TlsSignInRulesNotConfigWriter; empty where it named none.
 	Rules string
+	// As TlsSignInRulesResult's.
+	RoleRefused bool
 }
 
 // routes as the tls block holds them, checked as the parse would check them: a mode the block names, a prefix its
@@ -198,8 +205,9 @@ type tlsSignInBackend interface {
 	local() *AclLocalPolicy
 	// This device's live publishes.
 	publishes() []*TlsPublishResult
-	// Whether this device is a config writer at the newest verified state.
-	mayEditRules() bool
+	// Nil where this device may save the policy at the newest verified state, else why not: ErrConfigWriterNotWriter,
+	// ErrAclPolicyRole for its member's role.
+	mayEditRules() error
 	// Sidecar.SaveTlsBlock: the base's pin, nil where the edit changes nothing.
 	saveTlsBlock(ctx context.Context, edit func(source []byte) ([]byte, error), origin SidecarActOrigin) (*bridge.AuthPin, error)
 	now() time.Time
@@ -262,7 +270,8 @@ func tlsSignInStateOf(backend tlsSignInBackend) (*TlsSignInState, error) {
 			}
 		}
 	}
-	state := &TlsSignInState{MayEditRules: backend.mayEditRules(), Endpoints: []*TlsSignInEndpoint{}}
+	mayNotEdit := backend.mayEditRules()
+	state := &TlsSignInState{MayEditRules: mayNotEdit == nil, RoleRefused: errors.Is(mayNotEdit, ErrAclPolicyRole), Endpoints: []*TlsSignInEndpoint{}}
 	for _, endpoint := range endpoints {
 		rules := local.TlsEndpointRules(endpoint.Name)
 		endpoint.Routes = TlsSignInRoutesOf(rules.Routes)
@@ -307,11 +316,12 @@ func tlsSignInGrantOpenRoutes(backend tlsSignInBackend, name string) bool {
 
 // Writes name's route table, invite list or both through backend's save, as origin's act: what SetTlsRoutes,
 // SetTlsInvites and PublishTlsSignIn's write share. routes and invites are checked already; set says which to write.
-// Answers the rules outcome; a device that is no config writer answers TlsSignInRulesNotConfigWriter with no error.
+// Answers the rules outcome; a device that is no config writer answers TlsSignInRulesNotConfigWriter with no error, and
+// whether its member's role is why.
 func tlsSaveSignInRules(ctx context.Context, backend tlsSignInBackend, name string, routes []AclTlsRoute, setRoutes bool,
-	invites []string, setInvites bool, origin SidecarActOrigin) (string, error) {
+	invites []string, setInvites bool, origin SidecarActOrigin) (*TlsSignInRulesResult, error) {
 	if origin != SidecarActConfirmed {
-		return "", ErrSidecarActMode
+		return nil, ErrSidecarActMode
 	}
 	edit := func(source []byte) ([]byte, error) {
 		var err error
@@ -330,13 +340,13 @@ func tlsSaveSignInRules(ctx context.Context, backend tlsSignInBackend, name stri
 	pin, err := backend.saveTlsBlock(ctx, edit, origin)
 	switch {
 	case errors.Is(err, ErrConfigWriterNotWriter):
-		return TlsSignInRulesNotConfigWriter, nil
+		return &TlsSignInRulesResult{Rules: TlsSignInRulesNotConfigWriter, RoleRefused: errors.Is(err, ErrAclPolicyRole)}, nil
 	case err != nil:
-		return "", err
+		return nil, err
 	case pin == nil:
-		return TlsSignInRulesUnchanged, nil
+		return &TlsSignInRulesResult{Rules: TlsSignInRulesUnchanged}, nil
 	}
-	return TlsSignInRulesSaved, nil
+	return &TlsSignInRulesResult{Rules: TlsSignInRulesSaved}, nil
 }
 
 // Sets name's route table to routes, as SetTlsRoutes does, through backend.
@@ -353,12 +363,11 @@ func tlsSetSignInRoutes(ctx context.Context, backend tlsSignInBackend, name stri
 	if err != nil {
 		return nil, err
 	}
-	rules, err := tlsSaveSignInRules(ctx, backend, canonical, parsed, true, nil, false, origin)
+	result, err := tlsSaveSignInRules(ctx, backend, canonical, parsed, true, nil, false, origin)
 	if err != nil {
 		return nil, err
 	}
-	result := &TlsSignInRulesResult{Rules: rules}
-	if rules != TlsSignInRulesNotConfigWriter && tlsSignInRoutesOpen(parsed) {
+	if result.Rules != TlsSignInRulesNotConfigWriter && tlsSignInRoutesOpen(parsed) {
 		result.GrantNeeded = !tlsSignInGrantOpenRoutes(backend, canonical)
 	}
 	return result, nil
@@ -377,11 +386,7 @@ func tlsSetSignInInvites(ctx context.Context, backend tlsSignInBackend, name str
 	if err != nil {
 		return nil, err
 	}
-	rules, err := tlsSaveSignInRules(ctx, backend, canonical, nil, false, parsed, true, origin)
-	if err != nil {
-		return nil, err
-	}
-	return &TlsSignInRulesResult{Rules: rules}, nil
+	return tlsSaveSignInRules(ctx, backend, canonical, nil, false, parsed, true, origin)
 }
 
 // A publish with its sign-in rules, as PublishTlsSignIn runs it, through backend and publish (the Sidecar's
@@ -448,10 +453,11 @@ func tlsPublishSignIn(ctx context.Context, backend tlsSignInBackend, publish fun
 	// step 3
 	result := &TlsSignInPublishResult{}
 	if setRoutes || setInvites {
-		result.Rules, err = tlsSaveSignInRules(ctx, backend, plan.name, routes, setRoutes, invites, setInvites, settings.Origin)
+		rules, err := tlsSaveSignInRules(ctx, backend, plan.name, routes, setRoutes, invites, setInvites, settings.Origin)
 		if err != nil {
 			return nil, err
 		}
+		result.Rules, result.RoleRefused = rules.Rules, rules.RoleRefused
 	}
 
 	// step 4
@@ -511,17 +517,17 @@ func (self *sidecarTlsSignInBackend) publishes() []*TlsPublishResult {
 // See tlsSignInBackend: a confirmed writer runs for the network, and at the newest verified state this device may save the
 // policy, whose tls block holds the routes and invites (CheckAclPolicyWriter), what a save checks before it plans. An
 // Owner, an Admin and a Network admin set both; an IT admin reads them.
-func (self *sidecarTlsSignInBackend) mayEditRules() bool {
+func (self *sidecarTlsSignInBackend) mayEditRules() error {
 	authority, ok := self.sidecar.authority().(*ConfigAuthority)
 	if !ok {
-		return false
+		return ErrConfigWriterNotWriter
 	}
 	writer := authority.client.aclPolicyWriter()
 	state := authority.client.State()
 	if writer == nil || state == nil {
-		return false
+		return ErrConfigWriterNotWriter
 	}
-	return CheckAclPolicyWriter(state, writer.args.SidecarId) == nil
+	return CheckAclPolicyWriter(state, writer.args.SidecarId)
 }
 
 // See tlsSignInBackend: Sidecar.SaveTlsBlock's save, in the network named alone where one is.

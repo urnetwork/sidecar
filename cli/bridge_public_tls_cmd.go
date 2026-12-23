@@ -250,8 +250,16 @@ func confirmUrBridgePublicTlsRules(cli *urCli, name string, routes []sidecar.Tls
 	return confirmOnTty(cli, "Write these to the network's config?")
 }
 
-// What a rules write came to, as the person reads it. host names the endpoint for --rules' line.
-func printUrBridgePublicTlsRules(cli *urCli, rules string, host string) {
+// What the person whose role does not change the access policy reads (sidecar.ErrAclPolicyRole).
+const urAclPolicyRoleText = "Your role can't change the access policy. Ask an Owner, an Admin or a Network admin."
+
+// What a rules write came to, as the person reads it: roleRefused, their role is why nothing was saved. host names the
+// endpoint for --rules' line.
+func printUrBridgePublicTlsRules(cli *urCli, rules string, roleRefused bool, host string) {
+	if roleRefused {
+		cli.printf("warning: %s The routes and invites were not saved; until they set them (ur bridge public-tls --rules %s, or the app), every route requires sign-in\n", urAclPolicyRoleText, host)
+		return
+	}
 	switch rules {
 	case sidecar.TlsSignInRulesSaved:
 		cli.printf("rules      saved in the network's config\n")
@@ -320,7 +328,7 @@ func callUrBridgePublicTls(ctx context.Context, cli *urCli, params *sidecar.Daem
 			return nil, err
 		}
 		if reply.Rules != "" && !rulesPrinted {
-			printUrBridgePublicTlsRules(cli, reply.Rules, params.Host)
+			printUrBridgePublicTlsRules(cli, reply.Rules, reply.RoleRefused, params.Host)
 			rulesPrinted = true
 		}
 		if reply.ApprovalId == nil {
@@ -459,12 +467,15 @@ func runUrBridgePublicTlsRules(ctx context.Context, cli *urCli, network string, 
 	}
 	grantNeeded := false
 	for _, result := range results {
+		if result.RoleRefused {
+			return &urExitError{code: urExitFailed, err: fmt.Errorf("%s Nothing was saved", urAclPolicyRoleText)}
+		}
 		if result.Rules == sidecar.TlsSignInRulesNotConfigWriter {
 			return &urExitError{code: urExitFailed, err: fmt.Errorf("this device is no config writer, so nothing was saved: an admin's device must set the rules of %s", name)}
 		}
 		grantNeeded = grantNeeded || result.GrantNeeded
 	}
-	printUrBridgePublicTlsRules(cli, results[len(results)-1].Rules, host)
+	printUrBridgePublicTlsRules(cli, results[len(results)-1].Rules, false, host)
 	if grantNeeded {
 		cli.printf("note: the name's grant carries no open routes, so every route requires sign-in until its device publishes it again\n")
 	}

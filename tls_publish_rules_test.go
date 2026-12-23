@@ -62,10 +62,13 @@ func (self *tlsSignInTestBackend) publishes() []*TlsPublishResult {
 	return self.published
 }
 
-func (self *tlsSignInTestBackend) mayEditRules() bool {
+func (self *tlsSignInTestBackend) mayEditRules() error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.writer
+	if self.writer {
+		return nil
+	}
+	return ErrConfigWriterNotWriter
 }
 
 // As Sidecar.SaveTlsBlock: the edit applied to the source, a pin where it changed a byte and none where it did not.
@@ -294,8 +297,13 @@ func TestTlsPublishRulesOnANonWriter(t *testing.T) {
 		t.Errorf("routes: %+v, %v", result, err)
 	}
 	result, err = tlsSetSignInInvites(t.Context(), backend, "tls/443/blog", []string{"ada@example.com"}, SidecarActConfirmed)
-	if err != nil || result.Rules != TlsSignInRulesNotConfigWriter {
+	if err != nil || result.Rules != TlsSignInRulesNotConfigWriter || result.RoleRefused {
 		t.Errorf("invites: %+v, %v", result, err)
+	}
+	backend.saveErr = ErrAclPolicyRole
+	result, err = tlsSetSignInRoutes(t.Context(), backend, "tls/443/blog", testTlsSignInRoutes, SidecarActConfirmed)
+	if err != nil || result.Rules != TlsSignInRulesNotConfigWriter || !result.RoleRefused || result.GrantNeeded {
+		t.Errorf("routes under a role that sets none: %+v, %v", result, err)
 	}
 	backend.saveErr = ErrAclSaveStale
 	if _, err := tlsSetSignInRoutes(t.Context(), backend, "tls/443/blog", testTlsSignInRoutes, SidecarActConfirmed); !errors.Is(err, ErrAclSaveStale) {
@@ -489,7 +497,7 @@ func TestTlsPublishRulesOnASidecarWithNoConfig(t *testing.T) {
 	if _, err := sidecar.TlsSignInState(); !errors.Is(err, ErrTlsPublishUnavailable) {
 		t.Errorf("the state: %v", err)
 	}
-	if (&sidecarTlsSignInBackend{sidecar: sidecar}).mayEditRules() {
+	if err := (&sidecarTlsSignInBackend{sidecar: sidecar}).mayEditRules(); !errors.Is(err, ErrConfigWriterNotWriter) || errors.Is(err, ErrAclPolicyRole) {
 		t.Error("a Sidecar with no config writes rules")
 	}
 	// in the network it is enrolled in, so the network passes and the missing state answers

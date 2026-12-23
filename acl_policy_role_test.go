@@ -98,11 +98,11 @@ func TestOnlyPolicyRolesSaveTheAccessPolicy(t *testing.T) {
 		}
 		err := sidecar.CheckAclPolicyWriter(state, sidecarId)
 		if (err == nil) != c.policy || (!c.policy && !errors.Is(err, sidecar.ErrConfigWriterNotWriter)) ||
-			errors.Is(err, sidecar.ErrAclPolicyRole) != (c.writer && !c.policy) {
+			errors.Is(err, sidecar.ErrAclPolicyRole) == c.policy {
 			t.Errorf("%s: %v", c.role, err)
 		}
 	}
-	if err := sidecar.CheckAclPolicyWriter(state, testWriterId("no such device")); !errors.Is(err, sidecar.ErrConfigWriterNotWriter) {
+	if err := sidecar.CheckAclPolicyWriter(state, testWriterId("no such device")); !errors.Is(err, sidecar.ErrConfigWriterNotWriter) || errors.Is(err, sidecar.ErrAclPolicyRole) {
 		t.Errorf("a device the state does not hold: %v", err)
 	}
 }
@@ -216,11 +216,11 @@ func TestAnItAdminsHostedDeviceEditsNoPolicy(t *testing.T) {
 	if sidecar.ListenersRulesMayEditForTest(running) {
 		t.Error("the device may add a rule on a blocked endpoint")
 	}
-	if state, err := running.TlsSignInState(); err != nil || state.MayEditRules {
+	if state, err := running.TlsSignInState(); err != nil || state.MayEditRules || !state.RoleRefused {
 		t.Errorf("the sign-in state: %+v, %v", state, err)
 	}
 	result, err := running.SetTlsRoutes(ctx, network.NetworkId(), testTlsRulesFollowName, testTlsRulesFollowRoutes, sidecar.SidecarActConfirmed)
-	if err != nil || result.Rules != sidecar.TlsSignInRulesNotConfigWriter {
+	if err != nil || result.Rules != sidecar.TlsSignInRulesNotConfigWriter || !result.RoleRefused {
 		t.Errorf("the sign-in routes: %+v, %v", result, err)
 	}
 	if after := network.Heads().Version(); after != version {
