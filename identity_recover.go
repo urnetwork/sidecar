@@ -805,6 +805,21 @@ func (self *recoveryAnchor) run(ctx context.Context, groups SidecarRecoveryGroup
 	return true, err
 }
 
+// Runs the check with a config group's key this device holds already, over the log read again each time it moved under
+// the check.
+func (self *recoveryAnchor) runHeld(ctx context.Context, key *EvsRepoKey) error {
+	var err error
+	for range recoveryAnchorAttempts {
+		if self.log, err = self.view.RecoveryLog(); err != nil {
+			return err
+		}
+		if err = self.check(ctx, key); !errors.Is(err, errRecoveryAnchorMoved) || ctx.Err() != nil {
+			break
+		}
+	}
+	return err
+}
+
 // The before and pending rows at a confirmed store: the statement filed there once, posted again with the same bytes
 // while the store's log does not hold it, and where it stands. The admission joins the store (storage_join.go), and the
 // next call anchors there.
