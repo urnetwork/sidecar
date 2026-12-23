@@ -91,6 +91,8 @@ type HarnessLinkLog struct {
 	isBroken bool
 	// how often the thread was to start again, and how often that was as it last started
 	restartCount, startedCount int
+	// how many links in a row began past the event that the log had last
+	missedCount int
 }
 
 // The log of agentId, which was running or not as the link was opened. settings nil for the defaults.
@@ -109,8 +111,11 @@ func NewHarnessLinkLog(agentId Id, running bool, settings *HarnessSettings) *Har
 func (self *HarnessLinkLog) Begin(start uint64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.begun && self.view.seqOf(self.agentId) == start {
+	if seq := self.view.seqOf(self.agentId); self.begun && seq == start {
+		self.missedCount = 0
 		return
+	} else if self.begun && seq < start {
+		self.missedCount += 1
 	}
 	self.view.beginAt(self.agentId, start)
 	if self.begun {
@@ -118,6 +123,15 @@ func (self *HarnessLinkLog) Begin(start uint64) {
 		self.restartWithLock()
 	}
 	self.begun = true
+}
+
+// How many links in a row could not go on from the log's last event. Where the agent says more than its link carries, each
+// ends once the other device has let go of what comes next, and one that begins at the oldest event kept only falls behind
+// again. The caller begins at the newest then, and the record has the rest.
+func (self *HarnessLinkLog) MissedCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.missedCount
 }
 
 // Keeps an event of the agent. One that it has already, or that has no number, is ignored.

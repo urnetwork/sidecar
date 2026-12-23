@@ -193,6 +193,16 @@ func TestHarnessLinkLogAcrossLinks(t *testing.T) {
 		t.Fatalf("its events: %+v", events)
 	}
 
+	// how many in a row began past the last event the log had
+	for _, link := range []struct {
+		after  uint64
+		missed int
+	}{{16, 0}, {30, 1}, {25, 1}, {60, 2}, {60, 0}, {90, 1}} {
+		if agent.log.Begin(link.after); agent.log.MissedCount() != link.missed {
+			t.Fatalf("a link after %d: %d missed, want %d", link.after, agent.log.MissedCount(), link.missed)
+		}
+	}
+
 	// an older device doesn't say where its events begin
 	agent = newTestLinkAgent(t, false, nil)
 	agent.log.Start()
