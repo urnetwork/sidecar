@@ -58,6 +58,8 @@ type HumanInputRequest struct {
 	// What the run calls the asking agent, for the dialog's own words alone (§37.15); empty where no agent asks. The
 	// authorization binds AgentId and never this, so the signed fields stay QD-2000's.
 	AgentName string `json:"-"`
+	// The person asked, for the run's record alone (§37.17). Unsigned here: the proof's own body binds them.
+	MemberId Id `json:"-"`
 	// What the person calls the device that asks, for the run's record alone (§37.17); empty where the config's names
 	// are not held here. Unsigned, as AgentName is: the authorization binds DeviceId.
 	DeviceName string `json:"-"`
@@ -144,6 +146,8 @@ type HumanInputBinding interface {
 // and byte limits. No vault support means Save and saved names are refused.
 type HumanInputSettings struct {
 	DeviceId Id
+	// The person it asks, named in the run's record; zero for a broker bound to no member.
+	MemberId Id
 	// What the person calls the device now, empty where it is not known. Nil for a broker whose record keeps the id alone.
 	DeviceName func(context.Context) string
 	Host       HumanInputHost
@@ -432,7 +436,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	}
 	request.Fields = nil
 	request.SavedNames = nil
-	request.DeviceId = self.settings.DeviceId
+	request.DeviceId, request.MemberId = self.settings.DeviceId, self.settings.MemberId
 	request.DeviceName = ""
 	if self.settings.DeviceName != nil {
 		request.DeviceName = self.settings.DeviceName(ctx)
