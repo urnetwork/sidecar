@@ -105,3 +105,4 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` eb6a52f5668f0d2f0a5da84855fe3851f1e0674cd3cb5fd3347297b3f9345a77: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.
 - `local-strong` 09b6c127af502ee6975047adfa7e6514fa4a33d1df31d72230b8d83a325390be: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.
 - `local-weak` 7048338b10b1d1bae46ca9074b9c558a201272d922719ebaa812e610a697d514: Say in the plan tool that a step has a width and may split into shards. Each run on this head rewrites its cache once.
+- `local-strong` 4015152bfffe9a8fee3a7a80cb1517efe3be843605ec7a63a70a1b8881457f86: Tell the agent that ssh_exec takes a private input its person types (DESIGN-COMPUTE 37.19). Each run on this head rewrites its cache once.
