@@ -184,9 +184,12 @@ func (self *WebSearchTool) SearchSurface(ctx context.Context, args *WebSearchSur
 	if args.RunId != nil {
 		runKey = *args.RunId
 	}
-	if err := self.take(runKey, agentKey); err != nil {
+	device, err := self.admit(ctx, runKey, RunAllowance{}, agentKey, nil)
+	if err != nil {
 		return nil, err
 	}
+	defer device.end()
+	ctx = device.context(ctx)
 	payments := []*WebSearchPayment{}
 	answer, err := self.searcher.Search(ctx, &WebSearchQuery{
 		Objective: arguments.Objective,

@@ -179,6 +179,8 @@ type RunStore struct {
 	untrustedTaintRunIdCounts map[Id]int
 	// runs flagged in this process, set before their file is written: never cleared
 	autoFlaggedRunIds map[Id]bool
+	// the runs of each harness process (record_run_index.go)
+	processIndex *runProcessIndex
 }
 
 // A run store over the network's local store (Sidecar.LocalStore).
@@ -197,6 +199,7 @@ func NewRunStore(localStore SidecarStore, settings *SidecarMcpSettings, clock Cl
 		witnessedRunIds:           map[Id]bool{},
 		untrustedTaintRunIdCounts: map[Id]int{},
 		autoFlaggedRunIds:         map[Id]bool{},
+		processIndex:              newRunProcessIndex(),
 	}, nil
 }
 
@@ -365,8 +368,18 @@ func (self *RunStore) Get(runId Id) (*RunFile, error) {
 	return run, nil
 }
 
-// Writes run whole, durable when this returns: the file and its directory fsynced by Commit.
+// Writes run whole, durable when this returns, and indexes it by its process. The caller holds the run's lock.
 func (self *RunStore) write(run *RunFile) error {
+	if err := self.writeFile(run); err != nil {
+		self.processIndex.unsettle(run.RunId)
+		return err
+	}
+	self.processIndex.set(run)
+	return nil
+}
+
+// Writes run's file, which Commit fsyncs with its directory.
+func (self *RunStore) writeFile(run *RunFile) error {
 	encoded, err := json.Marshal(run)
 	if err != nil {
 		return err
@@ -741,7 +754,12 @@ func (self *RunStore) Sweep(ctx context.Context) (int, error) {
 			if now.Before(time.UnixMilli(run.CoverageMillis).Add(self.settings.RunFileRetention)) {
 				return false, nil
 			}
-			return true, self.store.Remove(runFileName(runId))
+			if err := self.store.Remove(runFileName(runId)); err != nil {
+				self.processIndex.unsettle(runId)
+				return true, err
+			}
+			self.processIndex.remove(runId)
+			return true, nil
 		}()
 		if err != nil {
 			return removedCount, err

@@ -122,6 +122,9 @@ func computePaygoSetupHandler(env operator.Env, ctx context.Context, caller *Com
 	if !ok || caller.MemberId == nil {
 		return nil, computeApiRefusal(http.StatusBadRequest, ComputeApiRefusalBadRequest)
 	}
+	if change.On && caller.Guest {
+		return nil, computeApiRefusal(http.StatusForbidden, ComputeApiRefusalGuestSignInRequired)
+	}
 	change.NetworkId = caller.NetworkId
 	change.MemberId = *caller.MemberId
 	settings := model.DefaultComputeLedgerSettings()

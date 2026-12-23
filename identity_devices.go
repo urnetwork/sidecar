@@ -98,10 +98,12 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 		return []MemberDevice{}, nil
 	}
 	revokes, _ := authority.(SidecarRevokeAuthority)
+	names := self.deviceNames()
 	device := func(admission *AclSidecar) MemberDevice {
 		sidecarId, _ := IdFromBytes(admission.Row.GetSidecarId())
 		memberDevice := MemberDevice{
 			SidecarId: sidecarId,
+			Name:      names[sidecarId],
 			This:      sidecarId == identity.SidecarId,
 			ReadOnly:  sidecarIsPageWorker(admission.Row.GetCapabilities()),
 			Ephemeral: admission.Ephemeral,

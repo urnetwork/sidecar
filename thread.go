@@ -72,6 +72,9 @@ const (
 	ThreadWhatPullRequest ThreadWhat = 15
 	// a repository the check could not read, filed unverified (§36.10)
 	ThreadWhatUnreadable ThreadWhat = 16
+	// work a jj repository keeps in no git ref (DESIGN-THIRD-PASS.md 52.5): a change that no remote ref holds, or a
+	// workspace's files that jj has not recorded in one
+	ThreadWhatChange ThreadWhat = 17
 
 	// the Harness's own leftovers (§36.7's harness row)
 	ThreadWhatLaterList   ThreadWhat = 20
@@ -187,7 +190,7 @@ type ThreadWhere struct {
 	Branch      string
 	Paths       []string
 	PullRequest string
-	// a question's call or message id
+	// a question's call or message id, a stash's message, or a jj change's id
 	Message string
 	// the tip, stash or HEAD the thread names
 	Oid *EvsGitOid
@@ -313,6 +316,8 @@ func (self *Thread) Key() string {
 			if where.Oid != nil {
 				return fmt.Sprintf("work|%s|stash|%s", repository, where.Oid)
 			}
+		case ThreadWhatChange:
+			return fmt.Sprintf("work|%s|change|%s|%s", repository, where.Message, threadChangeFolder(where))
 		case ThreadWhatPullRequest:
 			return fmt.Sprintf("work|%s|pull|%s", repository, where.PullRequest)
 		case ThreadWhatUnreadable:
@@ -335,6 +340,14 @@ func (self *Thread) Key() string {
 // A repository's name as threads match it: a folder without its trailing separator, an ur:// path as written.
 func threadRepositoryKey(repository string) string {
 	return strings.TrimRight(repository, "/")
+}
+
+// The workspace a jj finding is of, "" for a change's, which a workspace may hold today and another tomorrow.
+func threadChangeFolder(where *ThreadWhere) string {
+	if where.Message != "" {
+		return ""
+	}
+	return where.Worktree
 }
 
 // Whether the thing a dropped thread named stands as it was when it was dropped (§36.9's again): the same tip, stash

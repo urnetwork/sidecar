@@ -175,6 +175,7 @@ func (self *enclaveNspawnRuntime) ExecCommand(plan *EnclaveContainerPlan, leader
 		Env:        env,
 		CgroupPath: plan.ExecCgroupPath,
 		CgroupLeaf: true,
+		Limits:     plan.ExecLimits,
 		Stdin:      spec.Stdin,
 		Stdout:     spec.Stdout,
 		Stderr:     spec.Stderr,

@@ -31,19 +31,26 @@ const (
 // No message or errno from the guest becomes a daemon error string.
 var errGitPipe = errors.New("git: the container worktree is unavailable")
 
+// A lock another call holds.
+var errGitPipeHeld = errors.New("git: a lock another command holds")
+
 // One bounded operation or reply. Handles have meaning only for this
 // call and are allocated by the worker, never used as descriptors.
 type gitPipeFrame struct {
-	Op        string       `json:"op,omitempty"`
-	Code      string       `json:"code,omitempty"`
-	Name      string       `json:"name,omitempty"`
-	Other     string       `json:"other,omitempty"`
-	Handle    uint64       `json:"handle,omitempty"`
-	Data      []byte       `json:"data,omitempty"`
-	Count     int          `json:"count,omitempty"`
-	Perm      fs.FileMode  `json:"perm,omitempty"`
-	Exclusive bool         `json:"exclusive,omitempty"`
-	Info      *gitPipeInfo `json:"info,omitempty"`
+	Op        string      `json:"op,omitempty"`
+	Code      string      `json:"code,omitempty"`
+	Name      string      `json:"name,omitempty"`
+	Other     string      `json:"other,omitempty"`
+	Handle    uint64      `json:"handle,omitempty"`
+	Data      []byte      `json:"data,omitempty"`
+	Count     int         `json:"count,omitempty"`
+	Perm      fs.FileMode `json:"perm,omitempty"`
+	Exclusive bool        `json:"exclusive,omitempty"`
+	// A place in a file, or a time in ns.
+	Offset int64 `json:"offset,omitempty"`
+	// Whether Name is in the store the call opened, not the worktree (git_container_store.go).
+	Store bool         `json:"store,omitempty"`
+	Info  *gitPipeInfo `json:"info,omitempty"`
 }
 
 // The directory entry and file info have no host-specific identity.
@@ -129,6 +136,8 @@ type gitPipeFS struct {
 	in        io.Reader
 	out       io.Writer
 	fileCount int
+	// The container's directory of its stores, as its worktrees' alternates name them.
+	storeRoot string
 	failed    bool
 }
 
@@ -149,8 +158,12 @@ func (self *gitPipeFS) reply(op string) (*gitPipeFrame, error) {
 	case "failure":
 		return nil, errGitPipe
 	case "eof":
-		if op == "read" {
+		if op == "read" || op == "readat" {
 			return nil, io.EOF
+		}
+	case "held":
+		if op == "lock" {
+			return nil, errGitPipeHeld
 		}
 	}
 	self.failed = true
@@ -181,11 +194,11 @@ func (self *gitPipeFS) exchange(request *gitPipeFrame, entries *[]fs.DirEntry) (
 				*entries = append(*entries, reply.Info)
 				continue
 			}
-		case "stat":
+		case "stat", "statfile":
 			valid = reply.Info != nil && reply.Info.Base == path.Base(request.Name) && (reply.Info.valid() || request.Name == "." && reply.Info.IsDir())
 		case "open", "create":
 			valid = reply.Handle != 0
-		case "read":
+		case "read", "readat":
 			valid = len(reply.Data) > 0 && len(reply.Data) <= request.Count
 		case "readlink":
 			valid = gitPipeLink(reply.Other)
@@ -206,8 +219,20 @@ func gitPipeLink(name string) bool {
 // Validate in both directions before selecting an operation.
 func (self *gitPipeFrame) valid() bool {
 	switch self.Op {
-	case "open", "stat", "remove", "readlink", "list":
+	case "open", "stat", "remove", "readlink", "list", "syncdir", "settime":
 		return gitPipePath(self.Name)
+	case "store":
+		return gitPipePath(self.Name) && !strings.Contains(self.Name, "/")
+	case "lock":
+		return self.Handle != 0
+	case "statfile":
+		return self.Handle != 0 && gitPipePath(self.Name)
+	case "truncate":
+		return self.Handle != 0 && 0 <= self.Offset && self.Offset <= gitPipeOffsetLimit
+	case "readat":
+		return self.Handle != 0 && self.Count > 0 && self.Count <= gitPipeChunk && 0 <= self.Offset && self.Offset <= gitPipeOffsetLimit
+	case "writeat":
+		return self.Handle != 0 && len(self.Data) > 0 && len(self.Data) <= gitPipeChunk && 0 <= self.Offset && self.Offset <= gitPipeOffsetLimit
 	case "create", "chmod", "mkdir":
 		return gitPipePath(self.Name) && self.Perm == self.Perm.Perm()
 	case "rename":
@@ -234,7 +259,12 @@ func (self *gitPipeFS) send(request *gitPipeFrame) error {
 
 // See GitFileSystem.
 func (self *gitPipeFS) Lstat(name string) (fs.FileInfo, error) {
-	reply, err := self.exchange(&gitPipeFrame{Op: "stat", Name: name}, nil)
+	return self.lstat(name, false)
+}
+
+// A name's information in the worktree or the store.
+func (self *gitPipeFS) lstat(name string, store bool) (fs.FileInfo, error) {
+	reply, err := self.exchange(&gitPipeFrame{Op: "stat", Name: name, Store: store}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -243,16 +273,17 @@ func (self *gitPipeFS) Lstat(name string) (fs.FileInfo, error) {
 
 // See GitFileSystem.
 func (self *gitPipeFS) Open(name string) (io.ReadCloser, error) {
-	reply, err := self.exchange(&gitPipeFrame{Op: "open", Name: name}, nil)
-	if err != nil {
-		return nil, err
-	}
-	return &gitPipeFile{fs: self, id: reply.Handle}, nil
+	return self.open(&gitPipeFrame{Op: "open", Name: name})
 }
 
 // See GitFileSystem.
 func (self *gitPipeFS) Create(name string, perm fs.FileMode, exclusive bool) (GitFile, error) {
-	reply, err := self.exchange(&gitPipeFrame{Op: "create", Name: name, Perm: perm, Exclusive: exclusive}, nil)
+	return self.open(&gitPipeFrame{Op: "create", Name: name, Perm: perm, Exclusive: exclusive})
+}
+
+// The file an open or a create answers.
+func (self *gitPipeFS) open(request *gitPipeFrame) (*gitPipeFile, error) {
+	reply, err := self.exchange(request, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -276,8 +307,13 @@ func (self *gitPipeFS) MkdirAll(name string, perm fs.FileMode) error {
 
 // See GitFileSystem.
 func (self *gitPipeFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	return self.readDir(name, false)
+}
+
+// A directory's entries in the worktree or the store.
+func (self *gitPipeFS) readDir(name string, store bool) ([]fs.DirEntry, error) {
 	var entries []fs.DirEntry
-	if _, err := self.exchange(&gitPipeFrame{Op: "list", Name: name}, &entries); err != nil {
+	if _, err := self.exchange(&gitPipeFrame{Op: "list", Name: name, Store: store}, &entries); err != nil {
 		return nil, err
 	}
 	return entries, nil

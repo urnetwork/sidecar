@@ -163,6 +163,47 @@ type SidecarIndexerAuthority interface {
 	IndexerDesignations(sidecarId Id) []SidecarIndexerDesignation
 }
 
+// What one device's signature is worth on an admission of a new untagged device, as §7.9's SidecarAdmit signers count it
+// at the newest state.
+type SidecarAdmissionSigning struct {
+	// Whether it counts at all. False for a device whose member may not admit this one, and for one no person approves
+	// on (§16.6's approval-capable).
+	Counts bool
+	// How many counted signers the admission needs: 1 for a device of a member outside the AdminSet, which the one
+	// signature then admits, and k for an AdminSet member's, whose admission goes as an AuthorityProposal.
+	SignaturesNeeded int
+}
+
+// A new untagged device's admission waiting for a further signer: an open AuthorityProposal of its SidecarAdmit, either
+// an AdminSet member's, short of its k, or one its member's recovery key signed while self_admit is off, which one
+// admin's cosign completes. A recovery key's in Recovery's 72 h window waits for no signer and is none.
+type SidecarAdmissionProposal struct {
+	// §7.9's 32-byte proposal_id, which a cosign names.
+	ProposalId []byte
+	SidecarId  Id
+	MemberId   Id
+	// What the proposed SidecarAdmit carries.
+	IdentityPublicKey []byte
+	Capabilities      uint32
+	// The entry that carried it.
+	ProposedAt uint64
+	// Whether the member's recovery key proposed it.
+	RecoverySigned bool
+	// The members whose signatures count so far, one signature each, and how many the admission needs in all.
+	CountedMemberIds []Id
+	SignaturesNeeded int
+}
+
+// An authority that also answers who may admit a new device and what waits for further signers: §7.9's signers row and
+// its counted one (ConfigState.AdmissionSigning, ConfigState.AdmissionProposals). Optional: under an authority without
+// it a new device's admission is its own member's consented device's alone.
+type SidecarAdmissionAuthority interface {
+	// What signerId's signature is worth on an admission of sidecarId under memberId.
+	AdmissionSigning(signerId Id, sidecarId Id, memberId Id) SidecarAdmissionSigning
+	// The admissions that wait for further signers, oldest first.
+	AdmissionProposals() []*SidecarAdmissionProposal
+}
+
 // The Sidecar's installed authority, under its own lock.
 type sidecarAuthorities struct {
 	stateLock sync.Mutex

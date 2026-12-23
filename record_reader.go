@@ -511,6 +511,8 @@ type recordReadLog struct {
 	// An ordinary push that published a prefix before a slot or borrowed body failed to read, by stream.
 	// Keep this across changes of store until the reader finishes the push.
 	partialVersions map[Id]uint64
+	// each run's session entries, for a page of one (session_page.go, which no ios_extension leg links): held as any
+	sessionRuns any
 }
 
 // An entry a merged erasure entry named, by the log its log_id names.

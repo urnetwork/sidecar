@@ -298,7 +298,7 @@ func (self *urHarnessLiveScreen) threadRow(row *sidecar.ThreadReviewRow) {
 		if row.Kind == "problem" {
 			label = "Fixed"
 		}
-		if row.What != "pull request" {
+		if row.What != "pull request" && row.What != "change" {
 			action(label, sidecar.ThreadFinish)
 		}
 		if row.Question == nil {

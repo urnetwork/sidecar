@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"path/filepath"
 )
 
 // The full run ids in compact form leave the sidecar-owned ur/<uuid> namespace alone.
@@ -78,7 +79,13 @@ func (self *harnessAgent) copyParentBranch(ctx context.Context, parent *harnessW
 	if err != nil {
 		return err
 	}
-	head, err := newGitRefs(source, settings).ResolveHead()
+	storeDirectory := self.run.harness.gitStoreDirectory(remote)
+	view, err := openGitView(source, settings, self.run.harness.gitStoreDirectory)
+	if err != nil {
+		return err
+	}
+	defer view.Close()
+	head, err := view.refs.ResolveHead()
 	if err != nil || head == nil {
 		return err
 	}
@@ -110,7 +117,19 @@ func (self *harnessAgent) copyParentBranch(ctx context.Context, parent *harnessW
 			return err
 		}
 	}
-	if err := harnessCopyGitGraph(ctx, source, repo, *head); err != nil {
+	if host := self.workspace.HostPath(); storeDirectory != "" && host != "" {
+		taint := func(ctx context.Context) error {
+			if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+				return err
+			}
+			return gitMarkUntrusted(target)
+		}
+		if err := repo.borrowFrom(storeDirectory, filepath.Join(host, gitOsName(dir)), true, taint); err != nil {
+			return err
+		}
+	}
+	defer repo.Close()
+	if err := harnessCopyGitGraph(ctx, view, repo, *head); err != nil {
 		return err
 	}
 	if _, err := repo.Switch(ctx, branch, true, head.String()); err != nil {
@@ -120,11 +139,33 @@ func (self *harnessAgent) copyParentBranch(ctx context.Context, parent *harnessW
 	return nil
 }
 
-// Stream and rehash every reachable object once. An omitted sparse blob
+// Stream and rehash every reachable object of the parent's own once. What it
+// borrows from the device's store the child borrows too, under the same
+// roots, so only work no push carried yet is copied. An omitted sparse blob
 // keeps its authenticated locator, so launching a child never fetches it.
-func harnessCopyGitGraph(ctx context.Context, source GitFileSystem, repo *GitRepository, head EvsGitOid) error {
-	store := newGitObjectStore(source, repo.settings)
-	promises := &gitPromisorTable{fileSystem: source, settings: repo.settings}
+func harnessCopyGitGraph(ctx context.Context, view *GitRepository, repo *GitRepository, head EvsGitOid) error {
+	store := view.objects
+	if view.borrow != nil {
+		borrows, release, err := repo.holdStore(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if !borrows {
+			return ErrGitStoreAway
+		}
+		parentId, err := ParseId(view.borrow.state.Id)
+		if err != nil {
+			return err
+		}
+		tips, err := repo.objects.lent.registeredTips(parentId)
+		if err != nil {
+			return err
+		}
+		if err := repo.registerTips(tips); err != nil {
+			return err
+		}
+	}
 	seen := map[EvsGitOid]bool{}
 	pending := []EvsGitOid{head}
 	for 0 < len(pending) {
@@ -138,12 +179,16 @@ func harnessCopyGitGraph(ctx context.Context, source GitFileSystem, repo *GitRep
 		}
 		seen[oid] = true
 		if !store.Local(oid) {
-			locator, err := promises.read(oid)
+			if store.borrowed(oid) {
+				// and all it names: what the parent keeps itself is settled whole or not at all
+				continue
+			}
+			locator, err := view.promises.read(oid)
 			if err != nil {
 				return err
 			}
 			if locator != nil {
-				if err := repo.promisorTable().record(locator); err != nil {
+				if err := repo.promises.record(locator); err != nil {
 					return err
 				}
 				continue
@@ -163,14 +208,14 @@ func harnessCopyGitGraph(ctx context.Context, source GitFileSystem, repo *GitRep
 		}
 		switch kind {
 		case evsGitCommitKind:
-			commit, err := repo.objects.ReadCommit(ctx, oid)
+			commit, err := store.ReadCommit(ctx, oid)
 			if err != nil {
 				return err
 			}
 			pending = append(pending, commit.ParentOids...)
 			pending = append(pending, commit.TreeOid)
 		case evsGitTreeKind:
-			entries, err := repo.objects.ReadTree(ctx, oid)
+			entries, err := store.ReadTree(ctx, oid)
 			if err != nil {
 				return err
 			}
@@ -181,5 +226,9 @@ func harnessCopyGitGraph(ctx context.Context, source GitFileSystem, repo *GitRep
 			}
 		}
 	}
-	return nil
+	if repo.objects.admission != nil {
+		// the parent's judged history, whose mark the child already carries
+		repo.objects.admission.add(head)
+	}
+	return repo.promises.finish(repo.objects.here)
 }

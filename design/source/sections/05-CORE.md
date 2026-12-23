@@ -657,7 +657,7 @@ func (self *Sidecar) AddComponent(component SidecarComponent) (func(), error)
 
 | Path | Credential (used once, then erased) | Client |
 |---|---|---|
-| `ur login [--invite <link>]` | §7.8's `ur-cli` (PKCE; the device grant in v1) mints a single-use, user-owned auth key (≤5 min) for the daemon, then drops the OAuth token, and offers to register a platform presence key (§16.6) | top-level (§20.8); a child after pairing (5.8, M8) |
+| `ur login [--invite <link>]` | §7.8's `ur-cli` (PKCE; the device grant in v1) mints a single-use, user-owned auth key (≤5 min) for the daemon, then drops the OAuth token, and offers to register a platform presence key (§16.6). `--invite`, which joins a Team, is not built yet (2026-12-23) and is refused | top-level (§20.8); a child after pairing (5.8, M8) |
 | `ur connect --token ur-authkey-…` | A §7 auth key (expiry, uses, tags, ephemeral), whose server part alone enrollment sends (§7.8); from a pre-approved key's client-only `#<bundle>` the daemon signs its own `SidecarAdmit` with the Delegation's key, carrying exactly the Delegation's tags and, unless `--ephemeral`, a `not_after` no earlier than the Delegation's (§7.9's scoped), and keeps only its reader key (§10.5); `urn_` keys are refused | top-level; tagged or user-owned |
 | `ur connect --token-file <path>` | The same key read from a mode 0600 file, which `ur` unlinks after enrolling, erasing its copy: a cloud VM's setup writes it and the `--project` cloud profile's SessionStart hook passes it (§16.9); `ur` reads no key from its environment and refuses to enroll if `ur-authkey-` appears there (owner decision 449) | top-level; tagged |
 | sdk host | The device's token mints the child (`admin_refused: true`); the host's `TokenSource` refreshes it (§18.7), with the core's DPoP signer installed (`Api.SetDpopSigner`) | child |
@@ -944,8 +944,10 @@ unpair  ur login -> top-level client as the next generation -> remove C
     approvals/ runs/ restore/ <component>/   §16's approval ledger, run taint and restore points, and
                     each component's state, under keys derived from R_n, evs's with §11.9's pins and a
                     head reader's read records: one per path read (ref_id, path, entry version, pin at
-                    last read), at most HeadReadRecordCount = 16,384 a network, least recently used out
-                    (owner decision 209)
+                    last read), at most HeadReadRecordCount = 65,536 a network, least recently used out
+                    (owner decision 209; DESIGN-COMPUTE §53.7)
+    log/            durable writes not yet in their files (DESIGN-COMPUTE §53.2): sealed segments, replayed over
+                    the files at a start and cut at a checkpoint, an erase and an orderly close
     search/<repo_id>/<ref_id>/  file class search: the index files this device keeps, as the sealed evs
                     records it fetched, and their derived data (below); never a query, hit or cursor
     search.state    file class search: the search state that is not derived (below)
@@ -1045,10 +1047,11 @@ delete    at once, on an ERASE or CLOSURE hint (§11.12, §16.8): every cached v
 dropped   applying an executed drop (its window passed with no cancel, evs not reporting it refused; §11.7)
           deletes what only listed versions name wherever this device holds it: segments, inline records and
           slot copies in its sealed mirror, any copy in this cache, and every decrypted local copy of a listed
-          version, §16.7's restore points (file class restore) included, keeping statements, served entry
-          versions and every id named by a version no executed drop lists (the kept head's re-cited chunk set,
-          renames, copies on other refs, reverts), as §11.11's Drops paragraph and §11.13's job do; a device
-          offline at the drop deletes when it syncs (owner decisions 173, 183; D-CORE-19)
+          version, §16.7's restore points (file class restore) of the same file of the same repo and ref included,
+          keeping statements, served entry versions and every id named by a version no executed drop lists (the
+          kept head's re-cited chunk set, renames, copies on other refs, reverts), as §11.11's Drops paragraph and §11.13's job do; a device
+          offline at the drop deletes when it syncs (owner decisions 173, 183; D-CORE-19). Not wired yet
+          (2026-12-23; §11.11)
 bounds    Search.CacheByteCount (4 GiB; 16 GiB on a daemon designated for search, which evicts no all of a repo
           it serves while under it, §11.14; 0 on ephemeral sidecars, whose cache stays in memory inside
           MemoryBudgetByteCount), the version table's pages included: all partitions go first, least recently

@@ -118,7 +118,7 @@ func (self *Harness) situationWorktree(ctx context.Context, agentId Id, runId Id
 		network.sidecar.settings != nil && network.sidecar.settings.Git != nil {
 		settings = network.sidecar.settings.Git
 	}
-	snapshot := harnessSituationReadWorktree(ctx, agent.workspace, settings, noteSettings)
+	snapshot := harnessSituationReadWorktree(ctx, agent.workspace, settings, noteSettings, self.gitStoreDirectory)
 	current, err := self.workAgent(agentId, runId)
 	if err != nil || current != agent || agent.workspace.usable() != nil || ctx.Err() != nil {
 		return nil
@@ -164,7 +164,7 @@ func harnessSituationWorktreeName(ctx context.Context, workspace *os.Root, remai
 }
 
 // Anchors worktree, metadata, refs and objects in separate held directories before reading Git's data.
-func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspace, settings *GitSettings, noteSettings *HarnessSituationSettings) *harnessSituationWorktree {
+func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspace, settings *GitSettings, noteSettings *HarnessSituationSettings, storeOf func(remote *GitRemoteUrl) string) *harnessSituationWorktree {
 	limits := noteSettings.limits()
 	if ctx.Err() != nil || workspace.usable() != nil || settings.FileCount <= 0 || workspace.CapByteCount() <= 0 ||
 		limits.TokenCount <= 0 || limits.ByteCount <= 0 {
@@ -213,7 +213,7 @@ func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspa
 	if _, err := gitReadConfig(files, settings); err != nil {
 		return nil
 	}
-	snapshot := files.facts(settings, limits)
+	snapshot := files.facts(settings, limits, storeOf)
 	if _, err := files.Lstat(gitUntrustedName); !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -226,9 +226,14 @@ func harnessSituationReadWorktree(ctx context.Context, workspace *harnessWorkspa
 }
 
 // Reads branch, local history and status through the existing parsers. A moved head invalidates the snapshot.
-func (self *harnessSituationGitFiles) facts(settings *GitSettings, limits HarnessSituationSettings) *harnessSituationWorktree {
+func (self *harnessSituationGitFiles) facts(settings *GitSettings, limits HarnessSituationSettings, storeOf func(remote *GitRemoteUrl) string) *harnessSituationWorktree {
 	refs := newGitRefs(self, settings)
-	objects := newGitObjectStore(self, settings)
+	view, err := openGitView(self, settings, storeOf)
+	if err != nil {
+		return nil
+	}
+	defer view.Close()
+	objects := view.objects
 	head, err := refs.Head()
 	if err != nil {
 		return nil

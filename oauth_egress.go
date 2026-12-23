@@ -307,6 +307,8 @@ func (self *ServiceEgressHost) check() error {
 type ServiceEgressDialArgs struct {
 	// A model call requires its named country. A service has only a country preference.
 	RequiredCountry string
+	// A model call's, whose window is one of the model calls' own (§53.7).
+	Model bool
 	// auto, exits or direct.
 	Egress AclComputeEgress
 	// Under exits: the policy's exit, a tag: or sidecar: selector.
@@ -318,6 +320,9 @@ type ServiceEgressDialArgs struct {
 	Country string
 	// Under auto, choosing: exits not to choose, the ones this session found failing.
 	Exclude []Id
+	// The connection's or calendar link's record, whose window the egress keeps between its calls (§53.6;
+	// fetch_egress_kept.go); nil for a window of the session's own.
+	Keep *Id
 }
 
 // The egress a route's public calls take (FETCH-M13-01's SidecarEgress under auto and exits, §22.4; the device's own
@@ -499,6 +504,8 @@ type ServiceEgressSessionArgs struct {
 	// else the one another device wrote, which the session then uses. Nil only where no record exists yet, a
 	// connection's code exchange, and then Route keeps no exit: the caller writes Exit's with the record it makes.
 	KeepExit func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)
+	// The caller's record, whose window stays open between its sessions (ServiceEgressDialArgs.Keep); nil for none.
+	Keep *Id
 }
 
 // A session for one caller's requests. Its exit, under auto, opens at the first request to a public host.
@@ -518,6 +525,7 @@ func (self *ServiceEgress) Session(args *ServiceEgressSessionArgs) (*ServiceEgre
 		mode:     mode,
 		hosts:    map[string]*ServiceEgressHost{},
 		keepExit: args.KeepExit,
+		keep:     args.Keep,
 	}
 	if mode == AclComputeEgressExits {
 		session.exitSelector = args.Policy.Exit
@@ -574,6 +582,7 @@ type ServiceEgressSession struct {
 	mode         AclComputeEgress
 	exitSelector string
 	keepExit     func(ctx context.Context, previous *ServiceExit, next *ServiceExit) (*ServiceExit, error)
+	keep         *Id
 	transport    *http.Transport
 	client       *http.Client
 
@@ -971,14 +980,30 @@ func (self *ServiceEgressSession) opened(ctx context.Context) (ServiceEgressDial
 	return dial, nil
 }
 
-// A window of the dialer within ExitAnswerTimeout. A refusal maps to its code; a *serviceEgressFailure says an auto
-// exit failed (gone, or unanswered by the bound).
+// A window of the dialer within ExitAnswerTimeout. A refusal maps to its code, a limit of the device's to rate_limited;
+// a *serviceEgressFailure says an auto exit failed (gone, or unanswered by the bound), which one that had less than the
+// bound, its call having waited for a free window first, did not.
 func (self *ServiceEgressSession) open(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
+	call, carried := deviceCallOf(ctx, &DeviceCallArgs{Timeout: self.egress.settings.ExitAnswerTimeout, Clock: self.egress.clock})
+	if !carried {
+		ctx = call.context(ctx)
+	}
+	args.Keep = self.keep
+	waited := call.windowWait()
 	answerCtx, unanswered, end := self.answerContext(ctx)
 	dial, err := self.egress.dialer.Session(answerCtx, args)
 	end()
 	if err == nil {
 		return dial, nil
+	}
+	if limitErr, limited := deviceLimitErrorOf(err); limited {
+		if ctx.Err() != nil {
+			return nil, serviceRefusal(ServiceCodeUnreachable, err, "the call ended as it waited for a window")
+		}
+		return nil, serviceRefusal(ServiceCodeRateLimited, err, "%s", limitErr)
+	}
+	if call.windowWait() != waited && unanswered() && ctx.Err() == nil {
+		return nil, serviceRefusal(ServiceCodeTimeout, err, "no window opened in the time left after waiting for one")
 	}
 	if self.mode == AclComputeEgressAuto && args.ClientId != nil {
 		if errors.Is(err, ErrServiceEgressExitGone) {

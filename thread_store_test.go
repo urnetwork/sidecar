@@ -142,6 +142,7 @@ func TestThreadBodyValuesKeepTheirNumbers(t *testing.T) {
 		{name: "what worktree", value: uint32(sidecar.ThreadWhatWorktree), want: 13}, {name: "what stash", value: uint32(sidecar.ThreadWhatStash), want: 14},
 		{name: "what pull request", value: uint32(sidecar.ThreadWhatPullRequest), want: 15},
 		{name: "what unreadable", value: uint32(sidecar.ThreadWhatUnreadable), want: 16},
+		{name: "what change", value: uint32(sidecar.ThreadWhatChange), want: 17},
 		{name: "what later list", value: uint32(sidecar.ThreadWhatLaterList), want: 20},
 		{name: "what parked call", value: uint32(sidecar.ThreadWhatParkedCall), want: 21},
 		{name: "what job result", value: uint32(sidecar.ThreadWhatJobResult), want: 22},

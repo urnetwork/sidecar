@@ -142,3 +142,36 @@ func TestComputeTierLevelsAreTheRootsTiers(t *testing.T) {
 		t.Error("a fourth tier sells")
 	}
 }
+
+// A period whose end was moved past another plan's days (compute_other_plan.go) keeps its end when its store names the
+// period as it sold it, taking its state alone; and a refund of it still finds it.
+func TestComputeTierKeepsAMovedEnd(t *testing.T) {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, 0)
+	moved := end.AddDate(0, 0, 18)
+	row := &model.ComputeTier{
+		NetworkId: sidecar.NewId(), Tier: model.ComputeTierLevelMini, Market: model.ComputeMarketAppStore, MarketRef: "1000",
+		PeriodStart: start, PeriodEnd: moved, State: model.ComputeTierStateActive,
+	}
+	change := func(periodStart time.Time, periodEnd time.Time, state model.ComputeTierState) *ComputeTierChange {
+		return &ComputeTierChange{
+			NetworkId: row.NetworkId, Tier: sidecar.ComputeTierMini, Market: row.Market, MarketRef: row.MarketRef,
+			PeriodStart: periodStart, PeriodEnd: periodEnd, State: state,
+		}
+	}
+	if next := computeTierNext(row, change(start, end, model.ComputeTierStateActive)); next != nil {
+		t.Errorf("the period as sold rewrote the row: %+v", next)
+	}
+	if next := computeTierNext(row, change(start, end, model.ComputeTierStateEnding)); next == nil || next.State != model.ComputeTierStateEnding || !next.PeriodEnd.Equal(moved) {
+		t.Errorf("its renewal turned off: %+v", next)
+	}
+	if next := computeTierNext(row, change(start.AddDate(0, -1, 0), start, model.ComputeTierStateActive)); next != nil {
+		t.Errorf("an earlier period rewrote the row: %+v", next)
+	}
+	if !computeTierSamePeriod(row, change(start, end, model.ComputeTierStateEnded)) || !computeTierSamePeriod(row, change(start, moved, model.ComputeTierStateEnded)) {
+		t.Error("a refund of the moved period does not find it")
+	}
+	if computeTierSamePeriod(row, change(start.AddDate(0, -1, 0), start, model.ComputeTierStateEnded)) {
+		t.Error("a refund of an earlier period ends this one")
+	}
+}

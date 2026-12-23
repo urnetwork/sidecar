@@ -3752,7 +3752,7 @@ STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with ow
 
 
 # Preserve the designer's allocation through 934 and the reserved interval above 822.
-INDEX_INTRO += ' Decisions 935 to 1101 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
+INDEX_INTRO += ' Decisions 935 to 1124 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
         INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
@@ -3929,9 +3929,16 @@ INDEX += [
     (1099, 'Does a send or a new address in a desktop app finish by itself once it is approved?', "Yes, where the person chose “Send when approved”. `ur daemon` holds the exact action for that app's session, under the rules a phone holds it under, and drops it when the app closes, at a restart, a sign-out or a lock."),
     (1100, 'Can a desktop app compare cloud regions and enclave offers?', "Yes. `ur daemon` measures and matches on the app's own device, with the checks a phone makes, and only when the person asks in the app: never at startup, on a list or for an agent."),
     (1101, 'Can a desktop app set up another device as the mail store?', "Yes. `ur daemon` checks the Owner, the paired receiver, the signer and the quorum, asks the receiver again at confirmation, and signs only with the person's presence evidence from the app."),
+    (1120, 'Where does an app open the view controller of a sidecar screen?', 'From the Sidecar, or from the Api where the screen also shows without one: the desktop apps and ur.io have no device. The controllers are in package sdk, one for all the apps, with their performance tests.'),
+    (1121, 'How does an app show a long session?', "From a window with a bound in bytes. Older text is read from the session's record in EVS a page at a time, and new text shows as it arrives."),
+    (1122, 'What does a phone say of moving its storage, and of its backup?', 'That it cannot move its storage yet, with no Move button; and nothing of a backup until its app has one and the system has confirmed it.'),
+    (1123, "Which price does an app show for a Team's seats?", "The store's own. Until the store has the product: Coming soon, with no price and no button."),
+    (1124, 'Can a person refuse a device that waits for approval?', 'Not yet. The request has Approve alone and says that a device nobody approves gets no access.'),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
+_i = [r[0] for r in INDEX].index(816)
+INDEX[_i] = (816, INDEX[_i][1], INDEX[_i][2] + ' Amended by @@OD:1122@@: a phone says nothing of a backup until its app has one.')
 DATES.update({
     935: '2026-12-01',
     936: '2026-12-03',
@@ -3972,6 +3979,7 @@ DATES.update({
     1099: '2026-12-23',
     1100: '2026-12-23',
     1101: '2026-12-23',
+    **{_n: '2026-12-23' for _n in range(1120, 1125)},
 })
 DECISION_SOURCES = {
     **{_n: 'DESIGN-COMPUTE.md' for _n in range(935, 1024)},
