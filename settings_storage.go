@@ -110,6 +110,10 @@ type SidecarStorageHintsSettings struct {
 	// api for one whose stream is closed; past it the one named longest ago is forgotten, and is not woken until it
 	// reaches the store again.
 	WakeTargetMaxCount int
+	// 1 min: how long a holder keeps the evs hints it gave an open stream, so that api is asked for them where the
+	// stream then ends by its device's silence and not by its close: longer than a peer may stay silent (§6.7's
+	// PeerSilenceTimeout and a PingTimeout). 0 keeps none.
+	WakeLostStreamInterval time.Duration
 }
 
 // The hints' defaults (§6.8; D-CORE-24).
@@ -129,6 +133,8 @@ func defaultSidecarStorageHintsSettings() *SidecarStorageHintsSettings {
 		WakeRetryInterval:     30 * time.Second,
 		WakeRateLimitInterval: 1 * time.Second,
 		WakeTargetMaxCount:    4096,
+
+		WakeLostStreamInterval: 1 * time.Minute,
 	}
 }
 
