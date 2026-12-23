@@ -46,6 +46,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -157,7 +158,10 @@ func (self *gkmGroupManager) heldRepoKey(generation uint64) (*EvsRepoKey, error)
 	return client.withFirst(self.repoId, held.key)
 }
 
-// What gkm holds past this device's generations: its first wrap for a repo it holds nothing of, else the refresh.
+// What gkm holds past this device's generations: its first wrap for a repo it holds nothing of, else the refresh. A gkm
+// that refuses this device its own group, as a new store's does a repo a merge moved there (§10.5's merge row) before a
+// hint or a sync moved this device's pins, is asked for the repo's newest form, which this device follows as a sync
+// does, by the same checks; with none to follow the refusal stands.
 func (self *gkmGroupManager) takeGenerationsInFlow(ctx context.Context, state GkmAuthView) error {
 	_, err := self.client.repoPins(self.repoId)
 	if errors.Is(err, ErrGkmKeyMissing) {
@@ -165,6 +169,15 @@ func (self *gkmGroupManager) takeGenerationsInFlow(ctx context.Context, state Gk
 	}
 	if err != nil {
 		return err
+	}
+	refused := self.refreshGenerationsInFlow(ctx, state)
+	if !IsGkmStatus(refused, http.StatusForbidden) {
+		return refused
+	}
+	if adopted, err := self.adoptReformInFlow(ctx, state); err != nil {
+		return err
+	} else if !adopted {
+		return refused
 	}
 	return self.refreshGenerationsInFlow(ctx, state)
 }
