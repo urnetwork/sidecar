@@ -383,6 +383,23 @@ func TestEvsPlanningRetriesKeepTheReadRefusalLimits(t *testing.T) {
 	}
 }
 
+// A person's save of a file and its draft says at once that the store is away, so its planning reads keep a read's own
+// limit, and the editor keeps the text.
+func TestEvsKeptWriteAnswersAnUnavailableStoreAfterTheReadLimit(t *testing.T) {
+	writer, lb := newEvsTestWriterBehind(t)
+	settings := writer.test.client.settings
+	for range settings.PushRetryCount + 1 {
+		lb.answer("read", &evsTestLbAnswer{status: http.StatusServiceUnavailable, body: []byte("no upstream\n")})
+	}
+	version := uint64(0)
+	_, err := writer.repo.WritePaths(withEvsWriteKept(t.Context()), &EvsWritePathsArgs{Writes: []*EvsPathWrite{
+		{Path: "notes.txt", IfBaseVersion: &version, Content: strings.NewReader("content")},
+	}})
+	if reads, pushes := len(lb.requestsOf("read")), len(lb.requestsOf("push")); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE) || reads != settings.ReadRetryCount+1 || pushes != 0 {
+		t.Fatalf("the save made %d reads and %d pushes and answered %v, want %d reads and a store that is away", reads, pushes, err, settings.ReadRetryCount+1)
+	}
+}
+
 // Waits for one value, failing the test after testScaled's 30 s. testAwait's file stays off the http leg, which
 // builds this one.
 func evsHttpTestAwait[T any](t *testing.T, values <-chan T, what string) T {
