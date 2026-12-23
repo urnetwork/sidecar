@@ -28,6 +28,9 @@ func TestProgramTemplateEvalRoom(t *testing.T) {
 	tree := map[string]string{"AGENTS.md": "Run make.\n", "api/a.go": "one\n", "run.sh": "#!/bin/sh\necho ran\n"}
 	modes := &programTemplateTree{entries: map[string]EvsGitRawEntry{"run.sh": {CanonMode: EvsGitModeExecutable}}}
 	// what the suites fetched is in every room, and what they built of the merged commits in none
+	if err := sandbox.make(ctx); err != nil {
+		t.Fatal(err)
+	}
 	home := path.Join(sandbox.root, "home")
 	prepare := fmt.Sprintf("mkdir -p %[1]s/.cache/go-build %[1]s/go/pkg/mod && echo solved > %[1]s/.cache/go-build/a && echo fetched > %[1]s/go/pkg/mod/b", home)
 	if outcome, err := sandbox.exec(ctx, &programTemplateCommand{argv: []string{"bash", "-c", prepare}, limit: 1 << 16}); err != nil || outcome.exitCode != 0 {

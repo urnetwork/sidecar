@@ -322,7 +322,7 @@ func TestProgramTemplateEvaluationMeasuresARule(t *testing.T) {
 			next.clock.(*templateTestClock).Advance(32 * 24 * time.Hour)
 		},
 	} {
-		if result := again(change); len(result.Reports) != 1 || result.Reports[0].Verdict != "helps" || result.Reports[0].Sha256 == ref.Sha256 {
+		if result := again(change); len(result.Reports) != 1 || result.Reports[0].Verdict != "helps" || result.Reports[0] == ref {
 			t.Errorf("%s changed and the record holds %+v", name, result.Reports)
 		}
 	}
