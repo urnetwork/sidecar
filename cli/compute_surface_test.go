@@ -178,6 +178,10 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "support settings", owner: "support-skill"},
 	{form: "support set --agents --agent-logs", owner: "support-skill"},
 	{form: "support report", owner: "support-skill"},
+	{form: "support auto --json", owner: "support-skill"},
+	{form: "support auto on --agent --days", owner: "support-skill"},
+	{form: "support auto off --agent", owner: "support-skill"},
+	{form: "support auto preview", owner: "support-skill"},
 }
 
 // The forms whose owners have not registered them. Each area's command task builds its own; this file's lines are
