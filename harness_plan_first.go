@@ -144,7 +144,7 @@ func (self *harnessAgent) showPlan(ctx context.Context, revision uint64, card st
 		limit.close()
 		cancel()
 	}}
-	request := &HarnessUiRequest{Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{"Go", "Steer", "Stop"}}
+	request := &HarnessUiRequest{waitRow: "K-96", waitHolds: HarnessWaitHoldsRun, Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{"Go", "Steer", "Stop"}}
 	go func() {
 		choice, err := self.harness.ui.Ask(askCtx, self.run.Id(), self.id, request)
 		shown.answered <- harnessPlanAnswer{choice: choice, err: err}
