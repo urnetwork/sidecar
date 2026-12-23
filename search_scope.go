@@ -95,6 +95,9 @@ type SearchScopeRef struct {
 	heldWhole bool
 	// The version of this content ref that its shared index covers.
 	indexedThrough uint64
+	// A git-mode ref: its own versions, its hints' and this device's pushes among them, count past what ur/index covers
+	// of it, as a file-mode ref's do past its index.
+	git bool
 	// A previously verified local pin must still match when a result page or hit is used.
 	valid func() bool
 }
@@ -105,6 +108,14 @@ func (self *SearchScopeRef) indexId() Id {
 		return self.indexRef
 	}
 	return self.RefId
+}
+
+// The version of the ref through which the index held at pin answers for it.
+func (self *SearchScopeRef) coveredVersion(pin SearchSyncPin) uint64 {
+	if self.git {
+		return self.indexedThrough
+	}
+	return pin.Version
 }
 
 // What a search's scope is read from. Safe for concurrent use.
