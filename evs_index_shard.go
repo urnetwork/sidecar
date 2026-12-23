@@ -17,7 +17,6 @@ package sidecar
 
 import (
 	"bytes"
-	"container/heap"
 	"errors"
 	"slices"
 
@@ -104,58 +103,52 @@ func indexCheckShardHeader(header *protocol.IndexFileHeader) error {
 	return nil
 }
 
-// A min-heap of documents' next keys, by key and then docid, so popping it yields every posting in list order.
-type indexPostingHeap []*indexPostingCursor
-
-// One document's place in the walk over its key set.
+// One document's place in the walk over its key set: its next key above its docid, so that heads order by key and then
+// docid, and where in its keys that key is.
 type indexPostingCursor struct {
-	docId uint32
-	keys  indexKeySet
-	next  int
+	head uint64
+	next int
 }
 
-// heap.Interface, over the cursors still holding keys.
-func (self indexPostingHeap) Len() int {
-	return len(self)
-}
+// A min-heap of documents' next keys by their heads, so taking its first yields every posting in list order. Its cursors
+// lie side by side and are compared in place: a push that rewrites a large partition takes millions of postings from it.
+type indexPostingHeap []indexPostingCursor
 
-// By the cursors' next keys, then their docids.
-func (self indexPostingHeap) Less(i int, j int) bool {
-	a, b := self[i], self[j]
-	if a.keys[a.next] != b.keys[b.next] {
-		return a.keys[a.next] < b.keys[b.next]
+// Moves the cursor at i down to its place, the ones under it being a heap.
+func (self indexPostingHeap) down(i int) {
+	moved := self[i]
+	for {
+		child := 2*i + 1
+		if len(self) <= child {
+			break
+		}
+		if right := child + 1; right < len(self) && self[right].head < self[child].head {
+			child = right
+		}
+		if moved.head <= self[child].head {
+			break
+		}
+		self[i] = self[child]
+		i = child
 	}
-	return a.docId < b.docId
-}
-
-// heap.Interface.
-func (self indexPostingHeap) Swap(i int, j int) {
-	self[i], self[j] = self[j], self[i]
-}
-
-// heap.Interface.
-func (self *indexPostingHeap) Push(x any) {
-	*self = append(*self, x.(*indexPostingCursor))
-}
-
-// heap.Interface.
-func (self *indexPostingHeap) Pop() any {
-	old := *self
-	last := old[len(old)-1]
-	*self = old[:len(old)-1]
-	return last
+	self[i] = moved
 }
 
 // The dictionary keys and postings of documents in docid order: each key's list in the shorter form, inverted from the
 // documents' key sets by a merge that holds one cursor a document.
 func indexInvertPostings(documents []*indexShardDocument) ([]indexDictionaryKey, []byte) {
+	head := func(docId uint32, next int) uint64 {
+		return uint64(documents[docId].keys[next])<<32 | uint64(docId)
+	}
 	cursors := make(indexPostingHeap, 0, len(documents))
 	for docId, document := range documents {
 		if 0 < len(document.keys) {
-			cursors = append(cursors, &indexPostingCursor{docId: uint32(docId), keys: document.keys})
+			cursors = append(cursors, indexPostingCursor{head: head(uint32(docId), 0)})
 		}
 	}
-	heap.Init(&cursors)
+	for i := len(cursors)/2 - 1; 0 <= i; i -= 1 {
+		cursors.down(i)
+	}
 	keys := []indexDictionaryKey{}
 	postings := []byte{}
 	docIds := []uint32{}
@@ -172,19 +165,23 @@ func indexInvertPostings(documents []*indexShardDocument) ([]indexDictionaryKey,
 		docIds = docIds[:0]
 	}
 	current := uint32(0)
-	for 0 < cursors.Len() {
-		cursor := cursors[0]
-		key := cursor.keys[cursor.next]
+	for 0 < len(cursors) {
+		cursor := &cursors[0]
+		key, docId := uint32(cursor.head>>32), uint32(cursor.head)
 		if 0 < len(docIds) && key != current {
 			flush(current)
 		}
 		current = key
-		docIds = append(docIds, cursor.docId)
+		docIds = append(docIds, docId)
 		cursor.next += 1
-		if cursor.next == len(cursor.keys) {
-			heap.Pop(&cursors)
+		if cursor.next < len(documents[docId].keys) {
+			cursor.head = head(docId, cursor.next)
 		} else {
-			heap.Fix(&cursors, 0)
+			*cursor = cursors[len(cursors)-1]
+			cursors = cursors[:len(cursors)-1]
+		}
+		if 0 < len(cursors) {
+			cursors.down(0)
 		}
 	}
 	if 0 < len(docIds) {
