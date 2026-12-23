@@ -428,12 +428,18 @@ func (self *testConfigClientWorld) publish() {
 // A client on the world, closed at the test's end.
 func (self *testConfigClientWorld) client(settings *ConfigClientSettings) *ConfigClient {
 	self.t.Helper()
+	return self.clientWith(settings, func(args *ConfigClientArgs) {})
+}
+
+// The same with the arguments configure changes.
+func (self *testConfigClientWorld) clientWith(settings *ConfigClientSettings, configure func(args *ConfigClientArgs)) *ConfigClient {
+	self.t.Helper()
 	if settings == nil {
 		settings = DefaultConfigClientSettings()
 	}
 	settings.LogSettings = testConfigLogSettings()
 	settings.Log = NewNoopLogger()
-	client, err := NewConfigClient(context.Background(), &ConfigClientArgs{
+	args := &ConfigClientArgs{
 		NetworkId:    self.net.networkId,
 		GenesisChain: bridge.GenesisChain(self.net.signedGenesis),
 		Projection:   self.projection,
@@ -452,7 +458,9 @@ func (self *testConfigClientWorld) client(settings *ConfigClientSettings) *Confi
 		},
 		Clock:    self.clock,
 		Settings: settings,
-	})
+	}
+	configure(args)
+	client, err := NewConfigClient(context.Background(), args)
 	if err != nil {
 		self.t.Fatal(err)
 	}

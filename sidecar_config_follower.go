@@ -1031,6 +1031,7 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 		// join alone (QD-817)
 		clientArgs.Joiner = joiner
 	}
+	clientArgs.HeldRepoKey = self.sidecar.GkmHeldKey
 	client, err := NewConfigClient(self.ctx, clientArgs)
 	if err != nil {
 		return nil, err
@@ -1059,7 +1060,9 @@ func (self *SidecarConfigFollower) startClient(networkId Id, anchor *SidecarAnch
 			// block whose signer no longer stands is signed again there
 			BridgeBlock: self.sidecar.withBridgeBlock,
 		}
-		if judge := client.logSettings.BridgeBodyJudge; judge != nil {
+		// a writer folds the bridge ledger where the readers of its heads check that fold, which the follower's own judge
+		// does not (BridgeBodyJudge.ReadHead); until then the rules stay above the fold (ConfigWriter.bridgeFold)
+		if judge := client.logSettings.BridgeBodyJudge; judge != nil && judge.ReadHead != nil {
 			args.BridgeFold = judge.Fold
 		}
 		if generalWriter {
