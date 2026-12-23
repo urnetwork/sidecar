@@ -633,8 +633,22 @@ func TestSessionClaimReopensOnceItsOwnClaimLapses(t *testing.T) {
 		lease.cancel()
 		<-lease.done
 
+		// the first pass comes before the device can read a claim, as a page's does while it opens
+		vaultOf := own.open
+		reads := make(chan struct{}, 1)
+		unreadable := func() (*sessionClaimVault, error) {
+			reads <- struct{}{}
+			return nil, ErrSessionClaimUnavailable
+		}
+		own.open = unreadable
 		done := make(chan error, 1)
 		go func() { done <- restart.reopenAsClaimsLapse(ctx) }()
+		<-reads
+		if err := waits.AwaitTimers(ctx, 1); err != nil {
+			t.Fatalf("a claim it could not read yet ended the restart: %v", err)
+		}
+		own.open = vaultOf
+		waits.Advance(own.settings.SessionClaimTimeout)
 		if holder == "another device" {
 			if err := <-done; !errors.Is(err, ErrSessionClaimHeld) {
 				t.Fatalf("a run another device holds was waited for: %v", err)
@@ -651,12 +665,7 @@ func TestSessionClaimReopensOnceItsOwnClaimLapses(t *testing.T) {
 		if _, open := restart.agentOf(before.Id()); open {
 			t.Fatal("the run was taken up while its claim stood")
 		}
-		vaultOf := own.open
-		reads := make(chan struct{}, 1)
-		own.open = func() (*sessionClaimVault, error) {
-			reads <- struct{}{}
-			return nil, ErrSessionClaimUnavailable
-		}
+		own.open = unreadable
 		clock.Advance(own.settings.SessionClaimDuration)
 		waits.Advance(own.settings.SessionClaimDuration)
 		<-reads

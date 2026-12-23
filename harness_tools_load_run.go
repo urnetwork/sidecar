@@ -502,6 +502,12 @@ func harnessReopenedToolsLoad(path []*HarnessJournalNode) harnessToolsLoadState 
 		if message == nil {
 			continue
 		}
+		for _, name := range message.toolsRemoved() {
+			// a run taken up on another model took it back (harness_continue_tools.go)
+			state.declared = slices.DeleteFunc(state.declared, func(held string) bool { return held == name })
+			state.pending = slices.DeleteFunc(state.pending, func(held string) bool { return held == name })
+			delete(state.declarations, name)
+		}
 		if tailId != "" && message.Role() == HarnessPiRoleSystem {
 			declared := []*HarnessPiTool{}
 			message.object.decode("toolsAdded", &declared)
