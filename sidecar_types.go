@@ -74,6 +74,8 @@ type Sidecar struct {
 	agentSubkeyLock sync.Mutex
 	// §16's approval ledger and run store, under their own lock (record_ledger.go).
 	records sidecarRecords
+	// Pushes the index files the general repos' journals hold (repo_index.go), nil while no host is bound.
+	flushRepoIndex atomic.Pointer[func(ctx context.Context) error]
 	// The network's verified config state, which admission, acts and alarms read (identity_authority.go).
 	authorities sidecarAuthorities
 	// KEYS-M4-01's group view, which §7.10's stale revocations read (identity_act_stale.go).

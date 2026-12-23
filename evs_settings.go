@@ -239,6 +239,9 @@ type EvsSettings struct {
 	NamePushCount int
 	// The paths those pushes change, at most, in one reading: 4,096.
 	NameChangeCount int
+	// The newest buckets of ur/index whose slots a find of a git-mode ref reads for what the index holds of it: 2, so a
+	// month's first days still show the month before. Non-positive reads none and takes the ref's log from its start.
+	NameCoverageBucketCount int
 	// The names a client keeps decoded in memory, over all its refs, so that a find reads a ref's partition again only
 	// once the ref or its index moved: 250,000, a phone's or a browser's 20,000. A ref of more is read at every find.
 	NamesHeldCount int
@@ -579,6 +582,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LookHeldByteCount:        8 * 1024 * 1024,
 		NamePushCount:            256,
 		NameChangeCount:          4096,
+		NameCoverageBucketCount:  2,
 		NamesHeldCount:           250_000,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,

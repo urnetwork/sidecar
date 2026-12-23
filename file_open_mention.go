@@ -350,6 +350,9 @@ func (self *Sidecar) fileRepoMention(ctx context.Context, key fileIdentity, link
 	if names.Coverage != "" {
 		return nil, ErrFileHostAway
 	}
+	if names.mayHaveMoved(key.id, link.GetPath()) {
+		return nil, ErrFileNamesIndexing
+	}
 	return self.fileRemovedMention(ctx, repo, target, link, settings)
 }
 

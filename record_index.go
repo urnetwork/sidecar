@@ -352,7 +352,7 @@ func (self *recordIndexHost) buildStream(ctx context.Context, logId Id) (done bo
 	}
 	outcome, err := writers.builder.backfill(ctx)
 	if errors.Is(err, errIndexNoFreeSlot) && self.args.mayMerge != nil && self.args.mayMerge() {
-		if err := self.merge(ctx, writers.merger); err != nil {
+		if err := indexMergeDue(ctx, writers.merger, self.args.clock); err != nil {
 			return false, false, err
 		}
 		outcome, err = writers.builder.backfill(ctx)
@@ -445,21 +445,6 @@ func (self *recordIndexHost) writers(ctx context.Context, repo *EvsRepo, kind pr
 		return nil, err
 	}
 	return &recordIndexWriters{content: content, builder: builder, merger: merger}, nil
-}
-
-// Merges every bucket due, which frees this writer's slots.
-func (self *recordIndexHost) merge(ctx context.Context, merger *IndexMerger) error {
-	view, err := merger.loadView(ctx)
-	if err != nil {
-		return err
-	}
-	root := view.writeRoot()
-	for _, startDay := range indexMergeDueBuckets(view, root, self.args.clock.Now().UnixMilli()) {
-		if _, err := merger.Merge(ctx, root.number, startDay); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // Pushes the record's index files through client until the function answered is called. A host that writes no index

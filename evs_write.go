@@ -278,6 +278,8 @@ func (self *EvsRepo) WritePaths(ctx context.Context, args *EvsWritePathsArgs) (*
 	return self.writePaths(ctx, args, nil)
 }
 
+var errEvsExactHeadMoved = errors.New("evs: the head an index push must follow moved")
+var errEvsIndexExactUnsupported = errors.New("evs: exact-head index pushes are not supported")
 var errEvsSecretExactHeadUnsupported = errors.New("evs: signed exact-head secret writes are not supported")
 
 // Commits the keeper's updates at the verified head of an owner-bound secret repo, which is never indexed.
@@ -530,6 +532,9 @@ func (self *EvsRepo) writeOnce(ctx context.Context, args *EvsWritePathsArgs, ref
 		}
 	}
 	if extras != nil {
+		if extras.exactVersion != 0 && plan.BaseVersion != extras.exactVersion {
+			return nil, plan, errEvsExactHeadMoved
+		}
 		if extras.flags&uint32(protocol.EvsPushFlag_EVS_PUSH_CLOSURE) != 0 {
 			for _, planned := range plan.Paths {
 				if planned.creates() || planned.Remove || planned.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {
