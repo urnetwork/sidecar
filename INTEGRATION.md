@@ -2395,6 +2395,8 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-109 | No Refuse yet, Bridge listening at once, the store's own price for a Team seat, and no word of a backup a phone doesn't have | [TEAM-3](#team-3), [NET-6](#net-6), [PAY-6](#pay-6), [HOME-11](#home-11) |
 | UI-110 | A phone says that it can't move its storage yet | [HOME-4](#home-4) |
 | UI-111 | Settings in four titled groups, and one page for both disclosure lists | [SITE-3](#site-3) |
+| UI-112 | The programs' screens show less at once | [TMPL-2](#tmpl-2), [BOT-3](#bot-3) |
+| UI-113 | An agent's card without addresses it can't read, sessions by date, a joined session whole, and the newer instructions beside a draft | [BOT-3](#bot-3), [BOT-4](#bot-4), [BOT-5](#bot-5) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 

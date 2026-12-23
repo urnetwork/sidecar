@@ -1532,12 +1532,6 @@ FAIL  3 of 20 runs</pre><div class="more">Show 14 more lines</div></div>
       <div class="row"><span class="ic k"><svg class="i"><use href="#i-chip"/></svg></span><div class="m"><div class="t">build1</div><div class="d">Enclave · cpu-4 · Hippius · ur-harness 1.0</div></div><span class="cv"><svg class="i"><use href="#i-chev"/></svg></span></div>
       <div class="row"><span class="ic g"><svg class="i"><use href="#i-shield"/></svg></span><div class="m"><div class="t mono" style="font-size:13.5px">chutes-qwen3.8-27b-tee-high</div><div class="d">TEE · Chutes · AP</div></div></div>
     </div>
-    <div class="lbl">Addresses</div>
-    <div class="card">
-      <div class="fld"><div class="fl">IP · build1's, which its agents share</div><div class="fv"><span class="x mono">100.71.40.12</span><span class="tool"><svg class="i"><use href="#i-copy"/></svg></span></div></div>
-      <div class="fld"><div class="fl">Email</div><div class="fv"><span class="x mono">limiter-fix@ravenwood.ur.network</span><span class="tool"><svg class="i"><use href="#i-copy"/></svg></span></div></div>
-      <div class="fld"><div class="fl">Public TLS</div><div class="fv"><span class="x mono">https://limiter-preview.ravenwood.ur.network</span><span class="tool"><svg class="i"><use href="#i-copy"/></svg></span></div><div class="muted small" style="margin-top:4px">→ :5173 on build1 · your devices only · until 18:00, as you approved</div></div>
-    </div>
     <div class="lbl">Latest summary · 11 min ago</div>
     <div class="card"><div class="notes" style="font-size:13.5px"><b style="color:var(--ink);font-weight:600">Done:</b> reproduced the flake; the refill read the wall clock.<br><b style="color:var(--ink);font-weight:600">Now:</b> race tests, 50 runs.<br><b style="color:var(--ink);font-weight:600">Next:</b> open the PR once the push is approved.</div></div>
     <div class="lbl">Threads</div>
@@ -1556,7 +1550,7 @@ FAIL  3 of 20 runs</pre><div class="more">Show 14 more lines</div></div>
   </div>
   <nav class="tabs" data-on="bot"></nav><i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">T8</span>An agent</b>Tapping an agent, in the feed's strip or on a feed item, opens its card, tagged with its harness: the name of the device or enclave it runs on. Then its model, every way to reach it (its IP, its email address and any public TLS names it published), its latest summary, its threads, the agents it started and its runs on this device; opening one shows its session in T1, once T1 can switch to another agent's session.<span class="src">UI-4 · Q-UI-15 · COMPUTE §20.5 (cards: host, harness, model), §20.6-20.8 · DESIGN §15.8 (an agent's address), §17.4 (an agent's own IP only under its own user, container or VM), §13.10 and §16.5 (tls_publish)</span></figcaption>
+<figcaption><b><span class="id">T8</span>An agent</b>Tapping an agent, in the feed's strip or on a feed item, opens its card, tagged with its harness: the name of the device or enclave it runs on. Then its model, its latest summary, its threads, the agents it started and its runs on this device; opening one shows its session in T1, once T1 can switch to another agent's session. The ways to reach it, its IP, its email address and any public TLS names, join the card once the app can read them (UI-113).<span class="src">UI-4 · UI-113 · Q-UI-15 · COMPUTE §20.5 (cards: host, harness, model), §20.6-20.8 · DESIGN §15.8 (an agent's address), §17.4 (an agent's own IP only under its own user, container or VM), §13.10 and §16.5 (tls_publish)</span></figcaption>
 </figure>
 
 <!-- T9 sessions -->
@@ -1566,11 +1560,14 @@ FAIL  3 of 20 runs</pre><div class="more">Show 14 more lines</div></div>
   <div class="nav"><span class="bk"><svg class="i"><use href="#i-back"/></svg>Bot</span><span class="tt">Sessions</span><span class="rt"></span></div>
   <div class="sc">
     <div class="search"><svg class="i"><use href="#i-search"/></svg>Search sessions</div>
-    <div class="lbl">By recency</div>
+    <div class="lbl">Today</div>
     <div class="card">
       <div class="ses cur"><div class="l1"><span class="t">Fix the flaky limiter test</span><span class="chip k" style="height:20px">current</span></div><div class="l2"><span class="agn">limiter-fix</span><span class="uses"><span class="htag on">build1</span><span class="htag on">sam-phone</span></span><span>now</span></div><div class="ctx"><span>context</span><span class="meter"><i style="width:62%"></i></span><span>62%</span><span class="link">Compact</span></div></div>
       <div class="ses"><div class="l1"><span class="t">API docs for /limits</span><span class="act">Join</span></div><div class="l2"><span class="agn">docs-sync</span><span class="uses"><span class="htag on">sam-laptop</span></span><span>11 min</span></div></div>
       <div class="ses"><div class="l1"><span class="t">Sort new mail</span><span class="act">Switch</span></div><div class="l2"><span class="agn">inbox-triage</span><span>not in use · last on sam-phone · 25 min</span></div></div>
+    </div>
+    <div class="lbl">Earlier</div>
+    <div class="card">
       <div class="ses"><div class="l1"><span class="t">Migrate the billing schema</span><span class="act">Switch</span></div><div class="l2"><span class="agn">schema-migrate</span><span>not in use · last on sam-laptop · Nov 18</span></div></div>
       <div class="ses"><div class="l1"><span class="t">Benchmark the gateway</span><span class="act">Switch</span></div><div class="l2"><span class="agn">perf-audit</span><span>not in use · last on build1 · Nov 9</span></div></div>
       <div class="ses"><div class="l1"><span class="t">Plan the December trip</span><span class="act">Switch</span></div><div class="l2"><span class="agn">me</span><span>not in use · last on sam-phone · Nov 4</span></div></div>
@@ -1581,7 +1578,7 @@ FAIL  3 of 20 runs</pre><div class="more">Show 14 more lines</div></div>
   </div>
   <nav class="tabs" data-on="bot"></nav><i class="home"></i>
 </div></div>
-<figcaption><b><span class="id">T9</span>Sessions</b>The session pill opens every session, newest first, with search. The list is read when the page shows and on Retry, never polled (QD-1799). Each row names its agent and the harnesses using it now, live, as build1 and this phone share the current one. Join shares a session in use; Switch moves this harness into one no harness has claimed, whichever harness ran it last. New session starts one here.<span class="src">UI-8, UI-9 · COMPUTE §7.7 (sessions in the vault), §7.10 (attach), §24.7 (resume, continue), §24.10 · see Q-UI-36</span></figcaption>
+<figcaption><b><span class="id">T9</span>Sessions</b>The session pill opens every session, by date with the newest on top, never by device, and with search. The list is read when the page shows and on Retry, never polled (QD-1799). Each row names its agent and the harnesses using it now, live, as build1 and this phone share the current one. Join shares a session in use, and opens it whole under a bar that names its device and has Leave; Switch moves this harness into one no harness has claimed, whichever harness ran it last. New session starts one here.<span class="src">UI-8, UI-9 · COMPUTE §7.7 (sessions in the vault), §7.10 (attach), §24.7 (resume, continue), §24.10 · see Q-UI-36</span></figcaption>
 </figure>
 
 <!-- T10 resume from another harness -->
@@ -3750,7 +3747,7 @@ document.querySelectorAll(".cn-choices").forEach(function(group) {
     {"id": "T6", "title": "agent matches", "by": "host", "search": "agent or task", "examples": ["Release reviewer", "Build helper", "Inbox helper"], "note": "Keep the active recipient visible when refining the name.", "groups": ["Sam’s laptop", "Studio desktop", "Home NAS"], "name": "@mention"},
     {"id": "T7", "title": "balance activity", "by": "day", "search": "charge or date", "examples": ["Private model", "Storage reserve", "Enclave hour"], "note": "Separate personal and Team balances and mark reserved amounts.", "groups": ["Today", "Yesterday", "Earlier"], "name": "Compute balance"},
     {"id": "T8", "title": "local runs and child agents", "by": "session", "search": "run or child agent", "examples": ["Review notes", "Check release", "Read updates"], "note": "Local runs open T1 once it can switch sessions.", "groups": ["This session", "Design review", "Build checks"], "name": "An agent"},
-    {"id": "T9", "title": "sessions and matching turns", "by": "harness", "search": "session or file", "examples": ["Review changes", "Trip plans", "Daily summary"], "note": "Read on open and Retry. Keep Join and Switch distinct.", "groups": ["Studio desktop", "Build machine", "Sam’s laptop"], "name": "Sessions"},
+    {"id": "T9", "title": "sessions and matching turns", "by": "date", "search": "session or file", "examples": ["Review changes", "Trip plans", "Daily summary"], "note": "Read on open and Retry. Keep Join and Switch distinct.", "groups": ["Today", "Yesterday", "Past week"], "name": "Sessions"},
     {"id": "T10", "title": "model alternatives", "by": "harness", "search": "model", "examples": ["Gemma", "Qwen", "Grok"], "note": "Only offer a replacement when the current model cannot run here.", "groups": ["Studio desktop", "Build machine", "Sam’s laptop"], "name": "Switch into a session from another harness"},
     {"id": "T12", "title": "web results", "by": "site", "search": "title or site", "examples": ["Release guide", "Version notes", "Build options"], "note": "Show title, source and excerpt without opening a link.", "groups": ["shop.example", "work.example", "news.example"], "name": "Web search without an account"},
     {"id": "T13", "title": "programs", "by": "activity", "search": "program or goal", "examples": ["Weekly review", "Daily roundup", "Build report"], "note": "Keep both the progress and activity indicators.", "groups": ["Needs you", "Working", "Waiting", "Idle"], "name": "Programs"},
@@ -8136,47 +8133,29 @@ Stays on this device · 4.8 GiB · 18 tokens/s · Weak harness by default
 <h3>Templates</h3>
 <small>From URnetwork, signed with this release</small>
 <div class="ex-chunk">
-<h4>Guardrails</h4>
+<h4>Guardrails · v1</h4>
 <p>Format, lint and check import boundaries on every change.</p>
-<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
-<p>Lint configuration and a CI job.</p>
-<small>Monday 06:00 · v1 · Signed with this release</small>
 </div><div class="ex-chunk">
-<h4>CI gate and fast tests</h4>
+<h4>CI gate and fast tests · v1</h4>
 <p>Keep the fast test loop within budget.</p>
-<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
-<p>Fast tests and a required aggregate check.</p>
-<small>Monday 06:00 · v1 · Signed with this release</small>
 </div><div class="ex-chunk">
-<h4>Mutation testing</h4>
+<h4>Mutation testing · v1</h4>
 <p>Find changes your tests miss.</p>
-<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
-<p>Mutations on changed lines and a report.</p>
-<small>Monday 06:00 · v1 · Signed with this release</small>
 </div><div class="ex-chunk">
-<h4>Property tests and fuzzing</h4>
+<h4>Property tests and fuzzing · v1</h4>
 <p>Test the behavior across inputs.</p>
-<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
-<p>A property harness and a regression corpus.</p>
-<small>Monday 06:00 · v1 · Signed with this release</small>
 </div><div class="ex-chunk">
-<h4>Dead-code sweep</h4>
+<h4>Dead-code sweep · v1</h4>
 <p>Identify code that can be removed.</p>
-<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
-<p>A reachability check and proposed removals.</p>
-<small>Monday 06:00 · v1 · Signed with this release</small>
 </div><div class="ex-chunk">
-<h4>Eval suite</h4>
+<h4>Eval suite · v1</h4>
 <p>Check the effect of rules and skills.</p>
-<small>Runs across languages</small>
-<p>A comparison suite and paired results.</p>
-<small>Weekly on change and monthly regardless · v1 · Signed with this release</small>
 </div>
 <div class="ex-ops"><a class="ex-link" href="#templates-go">Review Guardrails</a></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T50 · CO-93 · COMPUTE §41</small><strong id="templates-phone-title">Phone gallery</strong>Each card opens a preview. Only measured templates earn an In our tests line.</figcaption>
+<figcaption><small>T50 · CO-93 · COMPUTE §41</small><strong id="templates-phone-title">Phone gallery</strong>A row has a name, a version and one line, and the signature stands once above them (UI-112). Each row opens a preview, whose top has the languages, what it installs, its schedule and, where measured, In our tests.</figcaption>
 </figure>
 <figure class="ex-sheet ex-wide" id="templates-wide" aria-labelledby="templates-wide-title">
 <div class="ex-art">
@@ -8186,46 +8165,28 @@ Stays on this device · 4.8 GiB · 18 tokens/s · Weak harness by default
 <small>From URnetwork, signed with this release</small>
 <div class="ex-split">
 <div><div class="ex-chunk">
-<h4>Guardrails</h4>
+<h4>Guardrails · v1</h4>
 <p>Format, lint and check import boundaries on every change.</p>
-<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
-<p>Lint configuration and a CI job.</p>
-<small>Monday 06:00 · v1 · Signed with this release</small>
 </div></div>
 <div><div class="ex-chunk">
-<h4>CI gate and fast tests</h4>
+<h4>CI gate and fast tests · v1</h4>
 <p>Keep the fast test loop within budget.</p>
-<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
-<p>Fast tests and a required aggregate check.</p>
-<small>Monday 06:00 · v1 · Signed with this release</small>
 </div></div>
 <div><div class="ex-chunk">
-<h4>Mutation testing</h4>
+<h4>Mutation testing · v1</h4>
 <p>Find changes your tests miss.</p>
-<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
-<p>Mutations on changed lines and a report.</p>
-<small>Monday 06:00 · v1 · Signed with this release</small>
 </div></div>
 <div><div class="ex-chunk">
-<h4>Property tests and fuzzing</h4>
+<h4>Property tests and fuzzing · v1</h4>
 <p>Test the behavior across inputs.</p>
-<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
-<p>A property harness and a regression corpus.</p>
-<small>Monday 06:00 · v1 · Signed with this release</small>
 </div></div>
 <div><div class="ex-chunk">
-<h4>Dead-code sweep</h4>
+<h4>Dead-code sweep · v1</h4>
 <p>Identify code that can be removed.</p>
-<small>Go · JS / TS · Python · Rust · Swift · Kotlin</small>
-<p>A reachability check and proposed removals.</p>
-<small>Monday 06:00 · v1 · Signed with this release</small>
 </div></div>
 <div><div class="ex-chunk">
-<h4>Eval suite</h4>
+<h4>Eval suite · v1</h4>
 <p>Check the effect of rules and skills.</p>
-<small>Runs across languages</small>
-<p>A comparison suite and paired results.</p>
-<small>Weekly on change and monthly regardless · v1 · Signed with this release</small>
 </div></div>
 </div>
 <div class="ex-ops"><a class="ex-link" href="#templates-go">Review Guardrails</a></div>
@@ -10760,7 +10721,7 @@ Write these changes to 2 harnesses’ files? [y/N]</pre>
 <p>Release notes for 0.4.3</p>
 <small>High severity · changes from 0.4.2 missing.</small>
 </div>
-<p>Dropped in 7 days if no one answers.</p>
+<p>Dropped on Dec 30 at 14:05 if no one answers.</p>
 <div class="ex-ops"><span>Send anyway</span><span>Don’t send</span><a class="ex-link" href="#review-failed">Open run</a></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
@@ -12070,27 +12031,24 @@ Choose a network to offer a session.</pre>
 <h4>Running and scheduled</h4>
 <div class="ex-chunk">
 <span class="ex-tag ex-ok">Working</span>
-<div class="ex-row"><span>Morning brief<small>From a prompt · 2 of 3 agents running</small></span><b>★</b></div>
+<div class="ex-row"><span>Morning brief<small>2 of 3 agents running</small></span><b>★</b></div>
 <p>dana-laptop · $0.08 today · Daily at 7:00</p>
 <h4>Compare today’s releases</h4>
 <div class="ex-track" aria-hidden="true"><i class="done"></i><i class="done"></i><i class="active"></i><i class="pending"></i></div>
 <div class="ex-row"><span>2 of 4 steps<small>Due 07:30 · 12 min left</small></span><b>Needs you</b></div>
-<div class="ex-ops"><a class="ex-main" href="#programs-graph">Open</a><span>Stop</span><a href="#programs-share">Share</a></div>
 </div>
 <div class="ex-chunk">
-<div class="ex-row"><span>Weekly notes<small>From a file · 0 of 2 agents running</small></span><b>Idle</b></div>
-<p>Studio · $0.00 today · Mon at 08:00</p>
+<div class="ex-row"><span>Weekly notes<small>Studio · Mon at 08:00</small></span><b>Idle</b></div>
 <div class="ex-row"><span>Done<small>Last run · 09 Dec</small></span></div>
-<div class="ex-ops"><span>Favorite</span><a href="#programs-export">Export</a><a href="#programs-schedule">Schedule</a></div>
 </div>
 <h4>Favorites</h4>
-<div class="ex-row"><span>Summarize fixes<small>From Morning brief · This device · $0.00</small></span><b>★</b></div>
+<div class="ex-row"><span>Summarize fixes<small>This device</small></span><b>★</b></div>
 <h4>Recent</h4>
 <div class="ex-row"><span>Forum scan<small>Imported from acme/scan · Pulled</small></span><b>Review</b></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T13 · UI-23 · COMPUTE §29, DESIGN §§7.8 and 13.7</small><strong id="programs-list-title">Running and scheduled</strong>Open an imported skill on its own page. Its row has no Schedule. Open a regular program to see agents and runs.</figcaption>
+<figcaption><small>T13 · UI-23 · COMPUTE §29, DESIGN §§7.8 and 13.7</small><strong id="programs-list-title">Running and scheduled</strong>Favorite, <a href="#programs-export">Export</a>, <a href="#programs-share">Share</a>, <a href="#programs-schedule">Schedule</a> and Stop are in each row’s menu, and an import’s menu has no Schedule (UI-112). Open a <a href="#programs-graph">program</a> to see its agents, its source and its runs, and an imported skill on its own page.</figcaption>
 </figure>
 <figure class="ex-sheet" id="programs-menu" aria-labelledby="programs-menu-title">
 <div class="ex-art">
@@ -13575,16 +13533,16 @@ scan → brief · message</code>
 <div class="ex-rail"><span>‹  Bot</span><span>URnetwork</span></div>
 <div class="ex-view">
 <h3>Runs</h3>
-<h4>This device</h4>
-<div class="ex-row"><span>Draft notes<small>Yesterday · 14:00</small></span></div>
-<h4>sam-laptop · Paired</h4>
-<div class="ex-row"><span>Compare releases<small>Today · 08:00</small></span></div>
+<h4>Today</h4>
+<div class="ex-row"><span>Compare releases<small>sam-laptop, paired · 08:00</small></span></div>
+<h4>Yesterday</h4>
+<div class="ex-row"><span>Draft notes<small>This device · 14:00</small></span></div>
 <p>Only runs available through this device’s policy appear.</p>
 <div class="ex-ops"><span>Retry</span></div>
 </div>
 <div class="ex-home" aria-hidden="true"></div>
 </div>
-<figcaption><small>T9 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-runs-title">Runs by device</strong>List current-device sessions first. Open and Retry refresh the blank Runs list. Omit paired sessions when unreachable.</figcaption>
+<figcaption><small>T9 · UI-24 · Q-UI-80 to Q-UI-82</small><strong id="pairing-runs-title">Runs with a paired device</strong>By date, with the device on each row (UI-113). Open and Retry refresh the blank Runs list. Omit paired sessions when unreachable.</figcaption>
 </figure>
 <figure class="ex-sheet ex-wide" id="pairing-tray" aria-labelledby="pairing-tray-title">
 <div class="ex-art">
