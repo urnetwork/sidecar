@@ -231,7 +231,7 @@ func (self *FakeCloud) SignInFor(stackId sidecar.Id) {
 }
 
 // One VM of a stack that stands: its name, its state and whether it has the stack's data disk.
-type FakeCloudVm struct {
+type FakeStackVm struct {
 	Name    string
 	State   string
 	HasDisk bool
@@ -246,7 +246,7 @@ type FakeCloudStack struct {
 	DataDiskGiB int64
 	State       string
 	VmDeleted   bool
-	Vms         []*FakeCloudVm
+	Vms         []*FakeStackVm
 	// the stack's trusted identities, by their certificates' SHA-256
 	Identities  []string
 	InviteCount int
@@ -264,14 +264,14 @@ func (self *FakeCloud) Stacks() []*FakeCloudStack {
 		}
 		view := &FakeCloudStack{
 			Resources: cloneFakeCloudResources(stack.resources), MachineType: stack.plan.MachineType, DataDiskGiB: stack.plan.DataDiskGiB,
-			State: stack.disk.state, VmDeleted: stack.disk.deleted, Vms: []*FakeCloudVm{}, Identities: identities, InviteCount: stack.inviteCount,
+			State: stack.disk.state, VmDeleted: stack.disk.deleted, Vms: []*FakeStackVm{}, Identities: identities, InviteCount: stack.inviteCount,
 		}
 		if stack.gone {
 			view.State = FakeCloudGone
 		}
 		for _, vm := range stack.vms {
 			if !stack.gone && !vm.deleted {
-				view.Vms = append(view.Vms, &FakeCloudVm{Name: vm.name, State: vm.state, HasDisk: vm == stack.disk})
+				view.Vms = append(view.Vms, &FakeStackVm{Name: vm.name, State: vm.state, HasDisk: vm == stack.disk})
 			}
 		}
 		stacks = append(stacks, view)

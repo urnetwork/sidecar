@@ -263,9 +263,9 @@ func TestFakeCloudMovesAStackToASecondVm(t *testing.T) {
 		Next: next, Kind: plan.Kind, MachineType: plan.MachineType,
 		Boot: &sidecar.CloudVmBoot{Bootstrap: []byte("second B"), Nonce: make([]byte, 32), Invite: "second invite"},
 	}
-	stands := func(want ...FakeCloudVm) {
+	stands := func(want ...FakeStackVm) {
 		t.Helper()
-		vms := []FakeCloudVm{}
+		vms := []FakeStackVm{}
 		for _, vm := range cloud.Stacks()[0].Vms {
 			vms = append(vms, *vm)
 		}
@@ -274,7 +274,7 @@ func TestFakeCloudMovesAStackToASecondVm(t *testing.T) {
 		}
 	}
 	firstName, nextName := first.Names["instance"], next.Names["instance"]
-	alone := FakeCloudVm{Name: firstName, State: FakeCloudRunning, HasDisk: true}
+	alone := FakeStackVm{Name: firstName, State: FakeCloudRunning, HasDisk: true}
 
 	if err := mover.MoveReady(first); fakeCloudCode(err) != sidecar.CloudCodeSignIn {
 		t.Fatalf("ready with no sign-in: %v", err)
@@ -292,7 +292,7 @@ func TestFakeCloudMovesAStackToASecondVm(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		stands(alone, FakeCloudVm{Name: nextName, State: FakeCloudRunning})
+		stands(alone, FakeStackVm{Name: nextName, State: FakeCloudRunning})
 		if round == 0 {
 			if err := mover.DeleteVm(ctx, next); err != nil {
 				t.Fatal(err)
@@ -309,14 +309,14 @@ func TestFakeCloudMovesAStackToASecondVm(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	stands(FakeCloudVm{Name: firstName, State: FakeCloudStopped}, FakeCloudVm{Name: nextName, State: FakeCloudRunning, HasDisk: true})
+	stands(FakeStackVm{Name: firstName, State: FakeCloudStopped}, FakeStackVm{Name: nextName, State: FakeCloudRunning, HasDisk: true})
 	if err := mover.MoveDataDisk(ctx, next, first); fakeCloudCode(err) != sidecar.CloudCodeSignIn {
 		t.Fatalf("a second move under the same sign-in: %v", err)
 	}
 	if err := mover.DeleteVm(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	stands(FakeCloudVm{Name: nextName, State: FakeCloudRunning, HasDisk: true})
+	stands(FakeStackVm{Name: nextName, State: FakeCloudRunning, HasDisk: true})
 	if status, err := mover.Status(ctx, first); err != nil || status.State != FakeCloudGone {
 		t.Fatalf("the first VM: %+v, %v", status, err)
 	}

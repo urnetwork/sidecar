@@ -68,8 +68,8 @@ func fs145AppBeside(world *fs145World, name string, record *sidecar.CloudStackRe
 	if err != nil {
 		return err
 	}
-	if held == nil || len(held.Vms) != 2 || *held.Vms[0] != (sidecartest.FakeCloudVm{Name: first, State: sidecartest.FakeCloudRunning, HasDisk: true}) ||
-		*held.Vms[1] != (sidecartest.FakeCloudVm{Name: next, State: sidecartest.FakeCloudRunning}) {
+	if held == nil || len(held.Vms) != 2 || *held.Vms[0] != (sidecartest.FakeStackVm{Name: first, State: sidecartest.FakeCloudRunning, HasDisk: true}) ||
+		*held.Vms[1] != (sidecartest.FakeStackVm{Name: next, State: sidecartest.FakeCloudRunning}) {
 		return fmt.Errorf("%s's VMs before its admission: %+v", name, held)
 	}
 	guests := world.world.EnclaveVms(record.StackId)
@@ -83,7 +83,7 @@ func fs145AppBeside(world *fs145World, name string, record *sidecar.CloudStackRe
 // name's enclave as the person's device, its cloud and its card have it, which an update that was refused must leave.
 type fs145AppHeld struct {
 	record *sidecar.CloudStackRecord
-	vms    []*sidecartest.FakeCloudVm
+	vms    []*sidecartest.FakeStackVm
 	guest  *sidecartest.CloudWorldEnclaveVm
 }
 
@@ -197,7 +197,7 @@ func fs145AppMoved(ctx context.Context, world *fs145World, kind string, name str
 	if err != nil || bootstrap.GetImageVersion() != image().version {
 		return fmt.Errorf("%s's next incarnation boots %q: %w", name, bootstrap.GetImageVersion(), err)
 	}
-	if len(after.vms) != 1 || *after.vms[0] != (sidecartest.FakeCloudVm{Name: next, State: sidecartest.FakeCloudRunning, HasDisk: true}) {
+	if len(after.vms) != 1 || *after.vms[0] != (sidecartest.FakeStackVm{Name: next, State: sidecartest.FakeCloudRunning, HasDisk: true}) {
 		return fmt.Errorf("%s's VMs after its update: %+v", name, after.vms)
 	}
 	if world.world.Admitted(*before.record.SidecarId) {
