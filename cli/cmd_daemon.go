@@ -671,6 +671,8 @@ type urSidecarHost struct {
 	// The private dialogs its runs ask through, which ur harness shows (harness_console_human.go). Nil on a device with
 	// no person at it, an enclave's, and where ur has no console to show one: calls are then refused.
 	humanInputs *sidecar.DaemonHumanInputs
+	// the attached harnesses' homes, one for every network of the daemon; nil where it hosts one alone
+	harnessHomes *sidecar.HarnessHomes
 }
 
 func (self *urSidecarHost) Store() sidecar.SidecarStore {
@@ -688,6 +690,11 @@ func (self *urSidecarHost) TokenSource() sidecar.SidecarTokenSource {
 // See sidecar.HumanInputProvider.
 func (self *urSidecarHost) HumanInputFor(owner *sidecar.Sidecar) *sidecar.HumanInput {
 	return self.humanInputs.HumanInputFor(owner)
+}
+
+// See sidecar.HarnessHomesHost.
+func (self *urSidecarHost) HarnessHomes() *sidecar.HarnessHomes {
+	return self.harnessHomes
 }
 
 // See sidecar.DaemonHumanInputHost.
@@ -1020,10 +1027,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		network.noSidecar = urlsErr.Error()
 		log.Warningf("[ur]%s", urlsErr)
 	} else {
+		// a file two networks' people redact in is one file, and a session one knows of holds it for all (§37.13)
+		harnessHomes := sidecar.NewHarnessHomes()
 		network.start = func(networkId *sidecar.Id) (*sidecar.Sidecar, error) {
 			// each network's own queue, over the one authenticator of this computer
 			humanInputs := newUrHumanInputs(daemon, settings.Clock)
-			running, err := sidecar.NewSidecar(hosted.ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore, humanInputs: humanInputs}, nil, settings)
+			running, err := sidecar.NewSidecar(hosted.ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore, humanInputs: humanInputs, harnessHomes: harnessHomes}, nil, settings)
 			if err != nil {
 				return nil, err
 			}
