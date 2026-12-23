@@ -23,7 +23,7 @@
 //	          client while it is connected (git_store_directory.go)
 //	drops     an executed DROP takes nothing here (DESIGN §11.11): it goes to a file-mode ref, whose content never
 //	          enters git, so equal bytes here are live history's or a person's own work
-//	clock     ages are by the settings' clock against the files' times
+//	clock     ages are by the settings' clock against the files' times, a half-written file's by the host's
 //
 // The Harness starts no process (IC-7), so it packs with git_pack_write.go; the daemon, where it found a git, gives its
 // pack-objects as the packer, fed the same list of objects, its pack read back the same way. git's own gc is never run
@@ -581,15 +581,17 @@ func (self *GitStore) prune(ctx context.Context, packer GitStorePacker, result *
 		}
 		result.PrunedCount += 1
 	}
-	if err := self.dropTemporaries(before); err != nil {
+	if err := self.dropTemporaries(); err != nil {
 		return err
 	}
 	result.Pruned = true
 	return nil
 }
 
-// Removes what a stopped command left half written: spools and packs with no index, older than before.
-func (self *GitStore) dropTemporaries(before time.Time) error {
+// Removes what a stopped command left half written, spools and packs with no index, once older than StorePruneAge by the
+// host's own time: a command that lays the store out writes with no lock, so a new one may be about to get its name.
+func (self *GitStore) dropTemporaries() error {
+	before := self.hostClock.Now().Add(-self.settings.StorePruneAge)
 	for _, directory := range []string{gitPacksDirectory, gitObjectsDirectory, gitStoreDirectory} {
 		entries, err := self.fileSystem.ReadDir(directory)
 		if err != nil {

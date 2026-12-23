@@ -461,6 +461,41 @@ func TestStorePruneKeepsWhatItCannotProveUnreached(t *testing.T) {
 	}
 }
 
+// A prune takes what a stopped command left half written once it is past the prune's age by the host's own time, and
+// leaves a new one, which a command laying the store out may be about to name, whatever the settings' clock says.
+func TestStorePruneLeavesNewTemporaries(t *testing.T) {
+	ctx := t.Context()
+	clock := &gitStoreTestClock{now: time.Now()}
+	settings := gitStoreTestSettings(clock)
+	directory := filepath.Join(t.TempDir(), "store.git")
+	store := gitStoreTestOpen(t, directory, settings)
+	if _, _, err := gitStoreTestChain(ctx, store, NewId(), t.TempDir(), "kept", 1); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-settings.StorePruneAge - time.Hour)
+	stands := map[string]bool{}
+	for _, name := range []string{"ur/tmp-old", "ur/tmp-new", "objects/pack/tmp_old", "objects/pack/tmp_new", "objects/pack/pack-old.pack", "objects/pack/pack-new.pack"} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte("half"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stands[name] = !strings.Contains(name, "old")
+		if !stands[name] {
+			if err := os.Chtimes(filepath.Join(directory, name), old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	clock.now = clock.now.Add(2 * settings.StorePruneAge)
+	if result, err := store.upkeep(ctx, &gitStoreUpkeepArgs{prune: true, now: true}); err != nil || !result.Pruned {
+		t.Fatalf("the prune: %+v, %v", result, err)
+	}
+	for name, want := range stands {
+		if _, err := os.Lstat(filepath.Join(directory, name)); (err == nil) != want {
+			t.Errorf("%s stands %v, want %v", name, err == nil, want)
+		}
+	}
+}
+
 // The store's lock lets writers share, and a remover waits for those that hold it while those that come after it wait
 // for it, so writers without end never keep a remover out.
 func TestStoreLockServesARemoverInTurn(t *testing.T) {
