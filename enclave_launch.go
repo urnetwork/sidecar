@@ -140,6 +140,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		}
 		launch.lifecycle = lifecycle
 	}
+	var egressFiler *BridgeFiler
 	controls, hasEgress := host.(EnclaveEgressHost)
 	if p, ok := host.(*EnclaveProvisioner); ok {
 		controls, hasEgress = enclaveProvisionSourceAs[EnclaveEgressHost](p.EnclaveProvisionSource)
@@ -153,6 +154,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		if !ok || filer == nil || filer.args == nil || filer.args.Sidecar != self {
 			return nil, ErrEnclaveSettingsUnavailable
 		}
+		egressFiler = filer
 		launch.egress = &EnclaveEgressChoices{launch: launch, egress: egress, host: controls, installed: self.EnclaveLauncher}
 	}
 	client.launchLock.Lock()
@@ -182,7 +184,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 	}
 	var unregisterEgress func()
 	if launch.egress != nil {
-		unregisterEgress = launch.egress.egress.Register()
+		unregisterEgress = registerEnclaveEgressLookups(self, launch.egress.egress, egressFiler)
 	}
 	unregister := self.RegisterEffectLookup(SidecarActionEnclaveCreate, host.Lookup)
 	client.launch = launch
