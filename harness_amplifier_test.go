@@ -240,6 +240,8 @@ func TestHarnessAmplifierReaderOrigins(t *testing.T) {
 		allowed := text == `{"amount":12,"day":"2028-02-29"}`
 		if allowed {
 			router.script(harnessTextCall("Recorded the value."))
+		} else {
+			router.script(harnessTextCall("The reader gave no value."))
 		}
 		count := len(router.made())
 		if err := child.Prompt(t.Context(), "read", nil); err != nil {
@@ -252,16 +254,28 @@ func TestHarnessAmplifierReaderOrigins(t *testing.T) {
 			t.Fatal(err)
 		}
 		requests := router.made()
+		if len(requests) != count+2 {
+			t.Fatalf("expected one automatic reply, calls %d", len(requests)-count)
+		}
+		request := requests[count+1]
+		if request.AgentId == nil || *request.AgentId != parent.Id() || len(request.Messages) == 0 {
+			t.Fatal("the reader's end did not reach the parent")
+		}
+		heard := request.Messages[len(request.Messages)-1].Text()
 		if allowed {
-			if len(requests) != count+2 {
-				t.Fatalf("expected one automatic reply, calls %d", len(requests)-count)
+			if strings.Contains(heard, harnessChildNoAnswer) || !strings.Contains(heard, "amount") {
+				t.Fatalf("the validated response did not reach the parent: %s", heard)
 			}
-			req := requests[count+1]
-			if req.AgentId == nil || *req.AgentId != parent.Id() || len(req.Messages) == 0 || !strings.Contains(req.Messages[len(req.Messages)-1].Text(), "amount") {
-				t.Fatal("the validated response did not reach the parent")
+		} else {
+			// the parent hears that there is no answer in the host's own words, and never what the reader wrote (D-PAR-6)
+			written, err := json.Marshal(text)
+			if err != nil {
+				t.Fatal(err)
 			}
-		} else if len(requests) != count+1 {
-			t.Fatal("invalid reader response woke the parent")
+			if !strings.Contains(heard, harnessChildNoAnswer+"\n") || !strings.Contains(heard, "its answer was withheld") ||
+				strings.Contains(heard, text) || strings.Contains(heard, strings.Trim(string(written), `"`)) || strings.Contains(heard, "amount") {
+				t.Fatalf("the parent heard of an invalid reader response as: %s", heard)
+			}
 		}
 		func() {
 			reader := child.(*harnessAgent)
