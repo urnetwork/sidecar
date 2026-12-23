@@ -800,11 +800,11 @@ func (self *testRecordHolderAway) DepositRefs(ctx context.Context, repoId sideca
 	return self.RecordStreams.DepositRefs(ctx, repoId)
 }
 
-func (self *testRecordHolderAway) ReadDeposits(ctx context.Context, repoId sidecar.Id, depositorSidecarId sidecar.Id, visit func(deposit *sidecar.RecordStreamDepositVersion) error) error {
+func (self *testRecordHolderAway) ReadDeposits(ctx context.Context, repoId sidecar.Id, depositorSidecarId sidecar.Id, opens func(deposit *sidecar.RecordStreamDepositVersion) bool, visit func(deposit *sidecar.RecordStreamDepositVersion) error) error {
 	if err := self.offline(); err != nil {
 		return err
 	}
-	return self.RecordStreams.ReadDeposits(ctx, repoId, depositorSidecarId, visit)
+	return self.RecordStreams.ReadDeposits(ctx, repoId, depositorSidecarId, opens, visit)
 }
 
 func (self *testRecordHolderAway) Consume(ctx context.Context, repoId sidecar.Id, consume *sidecar.RecordStreamConsume) (*sidecar.RecordStreamCommit, error) {

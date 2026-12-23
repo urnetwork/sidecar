@@ -1664,11 +1664,24 @@ func (self *RecordEvsStreams) DepositRefs(ctx context.Context, repoId Id) ([]*Re
 	return refs, nil
 }
 
+// What evs's read states of a deposit, its batch apart: the slot too once it opened.
+func recordStreamDepositOf(deposit *EvsDeposit) *RecordStreamDepositVersion {
+	version := &RecordStreamDepositVersion{
+		Version: deposit.Version, PushId: deposit.PushId, TimeMillis: deposit.Time.UnixMilli(), DepositId: Id(deposit.EntryId),
+		SlotId: deposit.SlotId,
+	}
+	if deposit.AuthPin != nil {
+		version.AuthPin = &bridge.AuthPin{Version: deposit.AuthPin.GetVersion(), Chain: bytes.Clone(deposit.AuthPin.GetChain())}
+	}
+	return version
+}
+
 // A deposit ref's standing deposits, each opened and given to visit in version order (EvsRepo.ReadDeposits): each
 // batch lent as evs's read holds it, a blob read for its visit alone, so no batch is read here and none outlives its
 // visit (owner decision 815).
-func (self *RecordEvsStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, visit func(deposit *RecordStreamDepositVersion) error) error {
-	err := self.client.Repo(repoId).ReadDeposits(ctx, depositorSidecarId, 0, func(deposit *EvsDeposit, body io.Reader) error {
+func (self *RecordEvsStreams) ReadDeposits(ctx context.Context, repoId Id, depositorSidecarId Id, opens func(deposit *RecordStreamDepositVersion) bool, visit func(deposit *RecordStreamDepositVersion) error) error {
+	opensDeposit := func(deposit *EvsDeposit) bool { return opens == nil || opens(recordStreamDepositOf(deposit)) }
+	err := self.client.Repo(repoId).readDeposits(ctx, depositorSidecarId, 0, opensDeposit, func(deposit *EvsDeposit, body io.Reader) error {
 		batch, ok := body.(BlobSource)
 		if !ok || batch.Size() != int64(min(deposit.Size, math.MaxInt64)) {
 			// a body that is no source of its size: copied to a blob of its own for the visit
@@ -1679,13 +1692,8 @@ func (self *RecordEvsStreams) ReadDeposits(ctx context.Context, repoId Id, depos
 			defer copied.Close()
 			batch = copied
 		}
-		version := &RecordStreamDepositVersion{
-			Version: deposit.Version, PushId: deposit.PushId, TimeMillis: deposit.Time.UnixMilli(), DepositId: Id(deposit.EntryId), Batch: batch,
-			SlotId: deposit.SlotId,
-		}
-		if deposit.AuthPin != nil {
-			version.AuthPin = &bridge.AuthPin{Version: deposit.AuthPin.GetVersion(), Chain: bytes.Clone(deposit.AuthPin.GetChain())}
-		}
+		version := recordStreamDepositOf(deposit)
+		version.Batch = batch
 		return visit(version)
 	})
 	if err != nil {
