@@ -33,6 +33,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -55,6 +56,8 @@ var (
 	ErrEvsIndexSettings = errors.New("evs index: settings this repo does not take")
 	// No reader of the repo's text is given to this call, so nothing can be built from it here.
 	ErrEvsIndexNoText = errors.New("evs index: this device holds no reader of the repo's text for a build")
+	// The repo holds no ref for the index asked for: ur/index covers git refs alone, and a ref's own index that ref.
+	ErrEvsIndexNoRef = errors.New("evs index: the repo has no ref that this index covers")
 	// The off version waits until evs has room for it: the repo under its storage limit and not spent, and its
 	// metadata cluster below §19.9's cohort limit (QD-1118). Its files are gone already.
 	ErrEvsIndexWaits = errors.New("evs index: the off version waits until the repo is under its storage limit and its storage cluster has room")
@@ -484,8 +487,10 @@ type EvsIndexSettingsResult struct {
 type EvsIndexStatusArgs struct {
 	// The file-mode refs whose own index is read; none names main. ur/index is read where the repo holds it.
 	RefNames [][]byte
-	// Each index ref's content readers, for coverage; nil reads no coverage. Given in this package only, until an
-	// EvsRepo reader of a content ref's text lands.
+	// Reads how far a general repo's indexes reach too, from the log of each ref they cover. Any other repo's coverage
+	// is its own writers', and is left out.
+	Coverage bool
+	// Each index ref's content readers, for coverage, given in this package alone.
 	contents func(refId Id, companion bool) []indexContentRef
 }
 
@@ -526,11 +531,13 @@ type EvsIndexStatus struct {
 
 // What `ur evs index rebuild` asks of a repo.
 type EvsIndexRebuildArgs struct {
-	// A file-mode ref whose own index is rebuilt, nil for main; Companion rebuilds ur/index's instead.
+	// The ref whose index is rebuilt, nil for main: a file-mode ref's own, or ur/index for a git ref, whole with what it
+	// holds of the repo's other branches. Companion rebuilds ur/index's whatever main is.
 	RefName   []byte
 	Companion bool
-	// The content refs the index covers, whose text this device holds. Given in this package only, until an EvsRepo
-	// reader of a content ref's text lands: without them the rebuild answers ErrEvsIndexNoText.
+	// The content refs the index covers, given in this package alone. Without them the text is read from evs: a general
+	// repo's (indexEvsContent), a mailbox's or an inbox's mail (MailIndexFirstBuild). Any other repo's index is its own
+	// writers', and answers ErrEvsIndexNoText.
 	contents   []indexContentRef
 	groupInbox bool
 }
@@ -703,7 +710,7 @@ func (self *EvsRepo) IndexSettings(ctx context.Context, args *EvsIndexSettingsAr
 }
 
 // The repo's index status (§11.14's status row): each root's state, window, files and bytes apart from content, and
-// coverage where content readers are given.
+// coverage where it is asked for or content readers are given.
 func (self *EvsRepo) IndexStatus(ctx context.Context, args *EvsIndexStatusArgs) (*EvsIndexStatus, error) {
 	if args == nil {
 		args = &EvsIndexStatusArgs{}
@@ -720,6 +727,25 @@ func (self *EvsRepo) IndexStatus(ctx context.Context, args *EvsIndexStatusArgs) 
 	if err != nil {
 		return nil, err
 	}
+	contents := args.contents
+	if contents == nil && args.Coverage {
+		refIds, git, err := self.coveredRefs(ctx)
+		if err != nil {
+			return nil, err
+		}
+		contents = func(refId Id, companion bool) []indexContentRef {
+			covered := []indexContentRef{}
+			switch {
+			case companion && git:
+				for _, contentRefId := range refIds {
+					covered = append(covered, newIndexEvsContent(self, contentRefId, nil))
+				}
+			case !companion && !git && len(refIds) != 0:
+				covered = append(covered, newIndexEvsContent(self, refId, nil))
+			}
+			return covered
+		}
+	}
 	status := &EvsIndexStatus{}
 	for _, target := range targets {
 		roots, err := indexReadStatus(ctx, &indexStatusArgs{
@@ -731,13 +757,22 @@ func (self *EvsRepo) IndexStatus(ctx context.Context, args *EvsIndexStatusArgs) 
 			isAdmin:      isAdmin,
 			format:       DefaultIndexFormatSettings(),
 			restartCount: self.client.settings.ReadReplacedRestartCount,
-		}, args.contents)
+		}, contents)
 		if err != nil {
 			return status, err
 		}
 		status.Roots = append(status.Roots, roots...)
 	}
 	return status, nil
+}
+
+// The refs of a general repo its indexes cover, and whether they are git refs; none for any other repo.
+func (self *EvsRepo) coveredRefs(ctx context.Context) ([]Id, bool, error) {
+	state, err := self.client.verifier.config()
+	if err != nil || !repoIndexed(state.Repo(self.repoId)) {
+		return nil, false, err
+	}
+	return self.indexedRefs(ctx, nil)
 }
 
 // What one index ref's status reads.
@@ -825,8 +860,32 @@ func (self *EvsRepo) IndexRebuild(ctx context.Context, args *EvsIndexRebuildArgs
 	if indexRepoExcluded(kind) || (args.groupInbox && !groupInbox) {
 		return nil, ErrEvsIndexExcluded
 	}
+	if len(args.contents) == 0 && (kind == protocol.RepoKind_REPO_KIND_MAILBOX || groupInbox) {
+		if args.Companion || 0 < len(args.RefName) && !bytes.Equal(args.RefName, EvsMainRefName) {
+			return nil, ErrEvsIndexNoRef
+		}
+		built, err := MailIndexFirstBuild(ctx, &MailIndexBuildArgs{Repo: self, GroupInbox: groupInbox, Log: self.client.log})
+		if built == nil {
+			return nil, err
+		}
+		return &EvsIndexRebuildResult{RefId: built.RefId, Version: built.Version, Skipped: built.Skipped, EntryCount: built.EntryCount}, err
+	}
+	refIds, companion := []Id(nil), args.Companion
 	if len(args.contents) == 0 {
-		return nil, ErrEvsIndexNoText
+		switch {
+		case !repoIndexed(row):
+			return nil, ErrEvsIndexNoText
+		case !self.client.Format2Admitted():
+			return nil, fmt.Errorf("%w: a repo's index needs storage format 2, which this network does not have yet", ErrEvsFormatUnsupported)
+		}
+		var git bool
+		if refIds, git, err = self.indexedRefs(ctx, args.RefName); err != nil {
+			return nil, err
+		}
+		if len(refIds) == 0 || args.Companion && !git {
+			return nil, ErrEvsIndexNoRef
+		}
+		companion = git
 	}
 	isAdmin, err := self.indexAdmins()
 	if err != nil {
@@ -836,7 +895,7 @@ func (self *EvsRepo) IndexRebuild(ctx context.Context, args *EvsIndexRebuildArgs
 	if err != nil {
 		return nil, err
 	}
-	store := newIndexEvsStore(self, args.RefName, args.Companion)
+	store := newIndexEvsStore(self, args.RefName, companion)
 	refId, err := store.refId(ctx)
 	if err != nil {
 		return nil, err
@@ -849,12 +908,20 @@ func (self *EvsRepo) IndexRebuild(ctx context.Context, args *EvsIndexRebuildArgs
 	if err != nil {
 		return nil, err
 	}
+	contents := args.contents
+	if len(refIds) != 0 {
+		build := &repoIndexBuild{repo: self, store: store, indexRefId: refId, writer: sidecarId, refKey: refKey, isAdmin: isAdmin, format: DefaultIndexFormatSettings()}
+		defer build.close()
+		for _, contentRefId := range refIds {
+			contents = append(contents, build.content(contentRefId))
+		}
+	}
 	builder, err := indexNewBuilder(&indexBuilderArgs{
 		store:      store,
 		repoId:     self.repoId,
 		refId:      refId,
 		repoKind:   kind,
-		companion:  args.Companion,
+		companion:  companion,
 		groupInbox: groupInbox,
 		isAdmin:    isAdmin,
 		format:     DefaultIndexFormatSettings(),
@@ -862,7 +929,7 @@ func (self *EvsRepo) IndexRebuild(ctx context.Context, args *EvsIndexRebuildArgs
 		clock:      self.client.clock,
 		builder:    sidecarId,
 		refKey:     refKey,
-		contents:   args.contents,
+		contents:   contents,
 		padKey: func(ctx context.Context) (*indexPadKey, error) {
 			return indexNewPadKey(repoKey)
 		},
