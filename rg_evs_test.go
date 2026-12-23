@@ -73,6 +73,12 @@ func TestRgEvsPinnedReadAndTrust(t *testing.T) {
 	reader := &testRgRef{id: NewId(), head: 4, pin: 4, now: time.Unix(1000, 0)}
 	access := &RgAccess{Now: reader.now, Repos: []*RgRepo{{Reader: reader, Remote: EvsRepoRemote{Url: root}, Allow: func(ref, name string) bool { return ref == "branch" && name != "denied.txt" }}}, Taint: func(context.Context) error { reader.tainted = true; return nil }}
 	run := func(argv ...string) (*RgResult, error) { return access.Search(t.Context(), &RgArgs{Args: argv}) }
+	// the network's canonical id names the repo as its label does, and the answer keeps the name that was asked
+	access.Repos[0].IdUrl = "ur://id/repo"
+	byId, err := run("--files", "-g", "*.txt", access.Repos[0].IdUrl+"@branch")
+	if err != nil || byId.Text != access.Repos[0].IdUrl+"@branch/a.txt\n" {
+		t.Fatalf("by the canonical id %+v, %v", byId, err)
+	}
 	names, err := run("--files", "-g", "*.txt", target)
 	if err != nil || names.Text != target+"/a.txt\n" || reader.listed != 0 || len(reader.reads) != 0 {
 		t.Fatalf("names %+v, %v", names, err)
