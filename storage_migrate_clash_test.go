@@ -159,6 +159,8 @@ type storageClashTestConfig struct {
 	stateLock sync.Mutex
 	configs   map[Id]*StorageConfigState
 	signed    []*StorageConfigState
+	// another writer's save, which lands once between a plan's read and its sign
+	meanwhile func()
 }
 
 func (self *storageClashTestConfig) ReadConfig(ctx context.Context, repo *EvsRepo, maxByteCount int64) (*StorageConfigState, error) {
@@ -173,10 +175,17 @@ func (self *storageClashTestConfig) ReadConfig(ctx context.Context, repo *EvsRep
 	return &StorageConfigState{Policy: []byte("{}")}, nil
 }
 
-// Records what it signs, and makes it the destination's config, as the config writer's save would.
-func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination *EvsRepo, policy []byte, names []*StorageConfigName) error {
+// Records what it signs, and makes it the destination's config, as the config writer's save would, over held alone.
+func (self *storageClashTestConfig) SignConfig(ctx context.Context, destination *EvsRepo, held []byte, policy []byte, names []*StorageConfigName) error {
+	if meanwhile := self.meanwhile; meanwhile != nil {
+		self.meanwhile = nil
+		meanwhile()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if config := self.configs[destination.repoId]; config != nil && !bytes.Equal(config.Policy, held) {
+		return errors.Join(errStorageMigrateSourcePending, ErrAclSaveStale)
+	}
 	self.signed = append(self.signed, &StorageConfigState{Policy: bytes.Clone(policy), Names: slices.Clone(names)})
 	next := &StorageConfigState{Policy: bytes.Clone(policy)}
 	if held := self.configs[destination.repoId]; held != nil {

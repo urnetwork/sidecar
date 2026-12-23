@@ -127,12 +127,15 @@ func (self *fs133Seam) ReadConfig(ctx context.Context, repo *sidecar.EvsRepo, ma
 	return nil, errors.New("no config of the repo")
 }
 
-func (self *fs133Seam) SignConfig(ctx context.Context, destination *sidecar.EvsRepo, policy []byte, names []*sidecar.StorageConfigName) error {
+func (self *fs133Seam) SignConfig(ctx context.Context, destination *sidecar.EvsRepo, held []byte, policy []byte, names []*sidecar.StorageConfigName) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	config := self.configs[destination.RepoId()]
+	if !bytes.Equal(config.Policy, held) {
+		return errors.New("a sign over another policy than the config's")
+	}
 	self.signed = append(self.signed, &sidecar.StorageConfigState{Policy: bytes.Clone(policy), Names: slices.Clone(names)})
-	held := self.configs[destination.RepoId()]
-	self.configs[destination.RepoId()] = &sidecar.StorageConfigState{Policy: bytes.Clone(policy), Names: append(slices.Clone(held.Names), names...)}
+	self.configs[destination.RepoId()] = &sidecar.StorageConfigState{Policy: bytes.Clone(policy), Names: append(slices.Clone(config.Names), names...)}
 	return nil
 }
 
