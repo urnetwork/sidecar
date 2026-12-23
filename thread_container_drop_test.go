@@ -13,6 +13,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The vault as an enclave's daemon opens it.
@@ -525,5 +529,51 @@ func TestThreadContainerOriginIsTheListedRepository(t *testing.T) {
 		if taken := threadContainerOriginListed(remote, variant.listed, variant.network); taken != variant.want {
 			t.Errorf("%s: taken %t", variant.name, taken)
 		}
+	}
+}
+
+// A Finish takes an origin only where the enclave itself may read and write it in EVS: what its sponsor is granted there and
+// no more, inside its own admission, and nothing once that is taken back.
+func TestThreadContainerHolderReachesWhatItsSponsorWrites(t *testing.T) {
+	net := newTestEnclaveAgentsNet(t)
+	stranger, _ := net.consentedMember("another member")
+	writer, reader := protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER
+	written, read := net.grantedRepo("written", net.member, writer), net.grantedRepo("read", net.member, reader)
+	others := net.grantedRepo("another member's", stranger, writer)
+	_, runner := net.sponsorVaultRunner(true)
+	holder := runner.sidecarId
+	check := func(when string, wrote bool) {
+		t.Helper()
+		for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+			row := phase.state.SidecarRow(holder)
+			start, end := time.UnixMilli(row.GetAdmittedTimeMs()), time.UnixMilli(row.GetNotAfter())
+			for _, variant := range []struct {
+				name   string
+				holder Id
+				repoId Id
+				at     time.Time
+				want   bool
+			}{
+				{name: "a repository its sponsor writes", holder: holder, repoId: written, at: start, want: wrote},
+				{name: "one its sponsor only reads", holder: holder, repoId: read, at: start},
+				{name: "another member's", holder: holder, repoId: others, at: start},
+				{name: "no repository", holder: holder, repoId: NewId(), at: start},
+				{name: "before its admission", holder: holder, repoId: written, at: start.Add(-time.Millisecond)},
+				{name: "after its admission", holder: holder, repoId: written, at: end},
+				{name: "no device of the network", holder: NewId(), repoId: written, at: start},
+			} {
+				if reaches := threadContainerHolderReaches(phase.state, variant.holder, variant.repoId, variant.at); reaches != variant.want {
+					t.Errorf("%s, %s, %s: %t", when, phase.name, variant.name, reaches)
+				}
+			}
+		}
+	}
+	check("granted", true)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{
+		Header: net.header(), RepoId: written.Bytes(), Subject: net.member.Bytes(),
+	})
+	check("taken back", false)
+	if threadContainerHolderReaches(nil, holder, written, time.Now()) {
+		t.Error("an enclave reaches a repository of no verified network")
 	}
 }

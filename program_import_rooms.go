@@ -123,7 +123,7 @@ func NewProgramImportRooms(args *ProgramImportRoomsArgs) (*ProgramImportRooms, e
 		self.args.open = self.openRoom
 	}
 	if self.args.vault == nil {
-		self.args.vault = &programImportMemberVault{device: args.Device}
+		self.args.vault = &programImportMemberVault{client: args.Device.EvsClient}
 	}
 	if self.args.card == nil {
 		self.args.card = self.keeperCard
