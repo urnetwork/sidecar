@@ -26,6 +26,8 @@ var urConnectionsGuardedMethods = []string{
 	sidecar.DaemonMethodConnectionsDisconnect,
 	sidecar.DaemonMethodConnectionsLeave,
 	sidecar.DaemonMethodConnectionsEgress,
+	// a run would answer its own card
+	sidecar.DaemonMethodConnectionsAnswer,
 }
 
 // Whether the call's process has a harness process of its network's runs among its ancestors; true where the daemon

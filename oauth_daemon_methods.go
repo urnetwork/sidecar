@@ -222,6 +222,24 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				return answer(sidecar.SetConnectionEgress(ctx, daemonConnectionOrigin(call), params.Label, params.Egress))
 			},
 		},
+		{
+			Name:    DaemonMethodConnectionsAnswer,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonConnectionAnswerParams{}
+				sidecar, err := sidecarOf(call, params)
+				if err != nil {
+					return nil, err
+				}
+				component, err := sidecar.ServiceComponent()
+				if err != nil {
+					return answer(nil, err)
+				}
+				return answer(&DaemonConnectionAnswered{RequestId: params.RequestId},
+					component.AnswerConnectionRequest(ctx, daemonConnectionOrigin(call), params.RequestId, &params.Answer))
+			},
+		},
 	}
 }
 
