@@ -13,7 +13,9 @@
 //	-a         tracked files' changes and deletions staged first, as add -u stages them
 //	--amend    HEAD replaced by a commit of its parents, its author kept: refused once HEAD is in the history a
 //	           remote-tracking ref holds, which a fetch or a push put there, since evs never takes a rewrite, and
-//	           while a merge waits on its commit
+//	           while a merge waits on its commit. The headers another tool wrote (jj's change-id) are kept in their
+//	           bytes and order, except a signature, which the new commit breaks, and a legacy encoding, as git amends
+//	           it: the author and message re-encoded as UTF-8
 //	merge      a merge in progress (MERGE_HEAD, GIT-M13-06) is concluded: its commit's parents HEAD and MERGE_HEAD,
 //	           ours first, its message -m's or else MERGE_MSG's, as git's --no-edit takes it, made even where the tree
 //	           is HEAD's, and the merge's files removed after it
@@ -26,6 +28,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -192,6 +195,38 @@ func (self *GitRepository) pushed(ctx context.Context, commit EvsGitOid) (bool, 
 	return false, nil
 }
 
+// What an amend carries from the commit it replaces.
+type gitAmendCarried struct {
+	author       []byte
+	extraHeaders []byte
+	message      []byte
+}
+
+// The file header's --amend row over commit's headers, each with the continuation lines that follow it.
+func gitAmendCarries(commit *EvsGitCommit) *gitAmendCarried {
+	carried := &gitAmendCarried{author: commit.Author, message: commit.Message}
+	keep := false
+	for line := range bytes.Lines(commit.ExtraHeaders) {
+		if line[0] != ' ' {
+			name, value, _ := bytes.Cut(bytes.TrimSuffix(line, []byte("\n")), []byte(" "))
+			switch string(name) {
+			case "gpgsig", "gpgsig-sha256":
+				keep = false
+			case "encoding":
+				keep = false
+				carried.author = indexDecodeCharset(string(value), commit.Author)
+				carried.message = indexDecodeCharset(string(value), commit.Message)
+			default:
+				keep = true
+			}
+		}
+		if keep {
+			carried.extraHeaders = append(carried.extraHeaders, line...)
+		}
+	}
+	return carried
+}
+
 // Commits the index: see the file header.
 func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*GitCommitResult, error) {
 	if args.Committer == nil || args.Committer.ClientId == (Id{}) {
@@ -255,11 +290,15 @@ func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*Gi
 		}
 		message = gitCleanMessage([]string{held})
 	}
+	var carried *gitAmendCarried
+	if amended != nil && amended.Commit != nil {
+		carried = gitAmendCarries(amended.Commit)
+	}
 	if message == "" && amended != nil && len(args.Messages) == 0 {
-		if amended.Commit == nil {
+		if carried == nil {
 			return nil, fmt.Errorf("%w: the commit to amend does not read strictly", ErrGitCommitEmptyMessage)
 		}
-		message = string(amended.Commit.Message)
+		message = string(carried.message)
 	}
 	if message == "" {
 		return nil, ErrGitCommitEmptyMessage
@@ -296,10 +335,12 @@ func (self *GitRepository) Commit(ctx context.Context, args *GitCommitArgs) (*Gi
 			return nil, err
 		}
 	}
-	if amended != nil && amended.Commit != nil {
-		author = amended.Commit.Author
+	var extraHeaders []byte
+	if carried != nil {
+		author, extraHeaders = carried.author, carried.extraHeaders
 	}
-	oid, err := self.objects.WriteCommit(&EvsGitCommit{TreeOid: tree, ParentOids: parents, Author: author, Committer: committer, Message: []byte(message)})
+	oid, err := self.objects.WriteCommit(&EvsGitCommit{TreeOid: tree, ParentOids: parents, Author: author, Committer: committer,
+		ExtraHeaders: extraHeaders, Message: []byte(message)})
 	if err != nil {
 		return nil, err
 	}
