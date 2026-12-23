@@ -20,6 +20,8 @@ type harnessEventJournalEntry struct {
 	seq   uint64
 	json  json.RawMessage
 	run   *harnessDeltaRun
+	// its newest event's place among the events of every stream its owner keeps, 0 for an owner that keeps one
+	order uint64
 }
 
 // The bytes the entry holds.
@@ -81,10 +83,15 @@ func (self *harnessEventJournal) append(entry harnessEventJournalEntry, eventCou
 // Drops the oldest entries past the limits, releasing what they held.
 func (self *harnessEventJournal) trim(eventCount int, byteCount int64) {
 	for len(self.events) > 0 && (eventCount < len(self.events) || byteCount < self.byteCount) {
-		self.byteCount -= self.events[0].byteCount()
-		clear(self.events[:1])
-		self.events = self.events[1:]
+		self.dropOldest()
 	}
+}
+
+// Drops the oldest entry kept, which must be there, releasing what it held.
+func (self *harnessEventJournal) dropOldest() {
+	self.byteCount -= self.events[0].byteCount()
+	clear(self.events[:1])
+	self.events = self.events[1:]
 }
 
 // Forgets the events through seq, which no reader is owed any more.

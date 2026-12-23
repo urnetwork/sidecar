@@ -491,32 +491,22 @@ func (self *GitStore) graphCommit(oid EvsGitOid) (*gitGraphCommit, error) {
 	return commit, err
 }
 
-// A commit's parents and committer's time for a history walk, 0 for a time that does not read: from the store's
-// commit-graph where the worktree may read the commit or the graph itself led the walk to it, else read as an object
+// A commit's parents and its committer's time for a history walk (git_history_walk.go), from the store's commit-graph
+// where the worktree may read the commit or the graph itself led the walk to it: false where the walk reads the object
 // (see the file header's trust row).
-func (self *GitObjectStore) HistoryCommit(ctx context.Context, oid EvsGitOid) ([]EvsGitOid, int64, error) {
-	if self.lent != nil && (self.graphNamed[oid] || self.admission.known(oid)) {
-		held, err := self.lent.graphCommit(oid)
-		if err != nil {
-			return nil, 0, err
-		}
-		if held != nil {
-			if self.graphNamed == nil {
-				self.graphNamed = map[EvsGitOid]bool{}
-			}
-			for _, parentOid := range held.parentOids {
-				self.graphNamed[parentOid] = true
-			}
-			return held.parentOids, held.time, nil
-		}
+func (self *GitObjectStore) graphHistory(oid EvsGitOid) ([]EvsGitOid, int64, bool, error) {
+	if self.lent == nil || !self.graphNamed[oid] && !self.admission.known(oid) {
+		return nil, 0, false, nil
 	}
-	view, err := self.ReadCommit(ctx, oid)
-	if err != nil {
-		return nil, 0, err
+	held, err := self.lent.graphCommit(oid)
+	if err != nil || held == nil {
+		return nil, 0, false, err
 	}
-	seconds := int64(0)
-	if view.Commit != nil {
-		seconds = gitGraphTime(view.Commit.Committer)
+	if self.graphNamed == nil {
+		self.graphNamed = map[EvsGitOid]bool{}
 	}
-	return view.ParentOids, seconds, nil
+	for _, parentOid := range held.parentOids {
+		self.graphNamed[parentOid] = true
+	}
+	return held.parentOids, held.time, true, nil
 }
