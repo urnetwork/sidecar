@@ -193,26 +193,57 @@ func (self *rgIndexCandidates) excludes(ctx context.Context, name string, needsT
 		if self.verdicts == nil {
 			self.verdicts = map[string]rgIndexVerdict{}
 		}
-		if self.recall(name, needsTrust) {
-			verdict = self.verdicts[name]
-			return verdict.info, verdict.excluded
-		}
-		names := []string{name}
-		if self.ahead != nil {
-			for _, next := range self.ahead(name, DefaultEvsFormatSettings().ReadMaxPathCount-1) {
-				if _, judged := self.verdicts[next]; !judged && !self.recall(next, needsTrust) {
-					names = append(names, next)
-				}
-			}
-		}
-		if !self.judge(ctx, names, needsTrust) && 1 < len(names) {
-			// one path's own failure fails the whole read: from here each file is asked for alone
-			self.ahead = nil
-			self.judge(ctx, names[:1], needsTrust)
+		if !self.recall(name, needsTrust) {
+			self.ask(ctx, name, needsTrust)
 		}
 		verdict = self.verdicts[name]
 	}
 	return verdict.info, verdict.excluded
+}
+
+// Judges name, and the next files of its directory with it, by their current versions: read here, but for those that
+// another search at this head is reading now, for which name waits once.
+func (self *rgIndexCandidates) ask(ctx context.Context, name string, needsTrust bool) {
+	names := []string{name}
+	if self.ahead != nil {
+		for _, next := range self.ahead(name, DefaultEvsFormatSettings().ReadMaxPathCount-1) {
+			if _, judged := self.verdicts[next]; !judged && !self.recall(next, needsTrust) {
+				names = append(names, next)
+			}
+		}
+	}
+	if self.head != nil {
+		keys := make([]any, len(names))
+		for index, path := range names {
+			keys[index] = evsSharedVersion{head: *self.head, path: path, needsTrust: needsTrust}
+		}
+		mine, end, other := self.content.repo.client.sharedReads.begin(keys)
+		if other != nil {
+			select {
+			case <-other:
+			case <-ctx.Done():
+				return
+			}
+			if self.recall(name, needsTrust) {
+				return
+			}
+			names = names[:1]
+		} else {
+			defer end()
+			own := names[:0]
+			for index, path := range names {
+				if mine[index] {
+					own = append(own, path)
+				}
+			}
+			names = own
+		}
+	}
+	if !self.judge(ctx, names, needsTrust) && 1 < len(names) {
+		// one path's own failure fails the whole read: from here each file is asked for alone
+		self.ahead = nil
+		self.judge(ctx, names[:1], needsTrust)
+	}
 }
 
 // Judges name by the version an earlier search read at this head; false where the client keeps none that says enough.
