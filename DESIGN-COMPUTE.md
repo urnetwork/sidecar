@@ -14693,7 +14693,10 @@ enclave   in an enclave the repositories a run touched lie in the agents' contai
           The agents share the container with it, so its answer is untrusted: it is held to the forms a scan's
           own findings have, and a repository whose answer breaks them is filed unverified, which closes
           nothing. Pushed and merged are judged by the remote-tracking refs as they stand. A run that ran
-          nothing in the container isn't scanned, nor is a parallel attempt's copy, which goes with it
+          nothing in the container isn't scanned, nor is a parallel attempt's copy, which goes with it. The
+          scan has 90 seconds of the check's two minutes: one that fails or runs out of them files the folder it
+          searched as unverified, until a later search of that folder reads, and the rest of the check goes on.
+          The daemon opens no path the container names, a child's finding included
 result    the result comes whole first, then "Left open: 1 question, 1 branch not merged", each item with its
           next step and with Finish and Drop, a work thread opening on its diff and a summary of the change,
           never in place of the result and never repeating a question the result already asks (DESIGN-UI.md
@@ -14799,6 +14802,11 @@ enclave   commits the uncommitted files the sheet listed, only while they are by
           decision 81). It never moves the default branch, takes no approval and gets no key
 again     before the merge the device reads the pushed branch back from EVS: it is the reviewed tip, or one
           commit of the reviewed files on it, else nothing is merged and the thread says to look again
+looked    where the work moved on since its thread was filed, by a commit whose push failed or a hand in a shell,
+          no run is there whose end would say so. So the sheet, of a Finish or a Drop, has the enclave read that
+          one repository again and file how it stands, as its end check does: what it filed before, and of what
+          nobody filed only that thread's own branch, since an agent may be at work there. After a Finish it does
+          so too, once the vault has the thread finished, so other threads whose work the merge holds close
 origin    the container's own config names it, so it is taken only where it is a listed general repository in EVS
           that this device and that enclave may both read and write. The enclave's Git names the network by its
           id and the device's list by its label: the repository's id must match, and an address by id only
@@ -14848,7 +14856,11 @@ enclave   work an enclave holds is dropped by the device the person drops it on,
           enclave out of reach leaves the drop waiting on that device, "Drop waits for build1", which carries it
           out once the enclave answers. Restore is that device's alone and puts the work back in the same
           container, and the sheet says until when: a stopped enclave keeps no disk (§11.9), so its work can't
-          be put back, and dropping it closes only the thread
+          be put back, and dropping it closes only the thread, of a repository no check could read too. What the
+          enclave files of a removal whose answer was lost, the work gone or no longer uncommitted, takes nothing
+          back of the drop: the device closes it as dropped, with its archive, once it can look. Where the
+          enclave says that it removed nothing, the archive ends and the person looks again. No other thread of
+          the device waits for an enclave's answer
 ```
 
 ### 36.14 Starting where threads are open
@@ -16854,6 +16866,9 @@ evs       a find first reads the head of each ref it covers, as `rg` does (§32.
           since the names partition's coverage from the pushes since then, their names from the changed
           directories' name tables, so a file another device pushed a moment ago is found and a removed one is
           gone
+moved     a push or a change of the network's policy during that reading starts it over from the head and the
+          policy that then stand, at most EvsSettings.ReadReplacedRestartCount times, so nothing read under the
+          older policy is answered and a tap on a link does not fail because another device made a repo
 first     a folder's first scan, and a repo's first names partition, run in the background at the daemon's
           background priority (§35.19), the partition built by its first writer with the feature or an
           indexer, as a backfill (DESIGN §11.14); a find meanwhile answers from what is indexed and says
@@ -18469,6 +18484,7 @@ The person's own rules get the same measurement as a template's: this is how a r
 - **Who writes.** The rewordings and the drafts are written by agents with no tool at all: the first on the program's model, the second on the drafting model the approval names, from the runs of a quarter of the tasks. A program whose run is private has no drafts, and its report says so.
 - **The cap.** An evaluation's price is stated before it starts: tasks, arms, runs, cost and the smallest detectable effect. Where it passes the run's budget one kind 21 request asks for that exact total and never for more than the schedule's month has left. No, or no answer, measures nothing. Rules that don't fit wait for the next run, and the result says which. A model on the person's own device spends none of it: its arms are compared by the electricity their tokens take. A single run on a paid model stops at its expected price and the worst case of one more call, and how it ends is never the schedule's outcome.
 - **The deadline.** Without a window of its own an evaluation has 12 hours by default, or the person's own longer default. Each measured agent has the evaluation's own bounds alone, 20 minutes, 60 turns and its price by default: it hears of no deadline or phase, so an arm measured late reads the same words as an early one, and the writer and drafter never read a measured run's answer as a child's. What was measured before a stop stands: a finished rule keeps its report where a later one was cut off, and a rule keeps its verdict where only its drafts were cut off.
+- **The proof while it measures.** Agents, suites and trees stay in the enclave's rooms, so one proof of the approval, the runner and the enrollment covers these steps for at most 10 seconds (`ProofMaxAge`). A withdrawn approval ends the evaluation within that time. A report kept, a pull request and each call of a paid model are proved by themselves, whatever the last proof's age. Hundreds of agents would otherwise spend longer on proofs than on their tasks.
 - **When.** A rule is due where its text, the model with its strength, sidecar's version or the evaluation's settings changed since its last report, and monthly regardless. A week with nothing due spends nothing and says "no rule, model or version changed since the last reports; nothing ran". A rule's last report under the same terms gives the spread its next smallest detectable effect is computed from. A removed rule's arm is the absent file.
 - **The reports.** Each is written whole, JSON, on the branch `ur/evals/reports`, and the schedule's signed record names it with its SHA-256. A reader recomputes the verdict from the report's own runs and refuses one that differs. `program.template.report` and the sdk's `TemplateReport` answer the newest report that asks something of the person, each other rule's words beside it, and `rule` picks one. To a repository on a git host nothing is written without the person's answer: its whole reports stay sealed on the runner that measured them, the record's words are what the person's other devices show, and a proposal's pull request quotes its report. "Too few tasks to tell" is said where the effect a plan could detect passes 100 points.
 - **The proposals.** A rule that hurts or costs more for nothing, and the draft with the largest gain where one helps, become one change for each rule, in the program's separate changes pull request on the branch `rules-<date>` with the report in its description. It waits for the person's merge. Closing it settles the matter while the rule's text stands.
@@ -18765,6 +18781,8 @@ install     the first run builds `ur/<template>/install` as one commit dated by 
             of that name with any other head is never moved: the person deletes it first
 parked      an install that changes a file its preview didn't list, and every update's "Changes checks:", asks the
             person once the checkout is closed (kind 26, §29.10), naming those files, for the schedule's pause limit.
+            The card shows what the first `UnlistedMaxCount` unlisted files change, line by line, in at most
+            `DifferenceMaxByteCount` bytes. One that holds a secret of the member's is not asked for and stays here.
             Unanswered or declined, nothing is pushed and the record says so; the person installs or updates again
 ready       both drafts are marked ready where CI passes within `CiWaitTimeout`, as a run's is (41.12), and else stay
             drafts for the person, since no later run takes an install's pull request up

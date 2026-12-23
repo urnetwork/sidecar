@@ -488,6 +488,10 @@ func (self *storageRemoteStore) announce() {
 			}
 			if sidecar := self.sidecar.Value(); sidecar != nil {
 				sidecar.StorageChanged()
+				if _, silent := sidecar.silentStoreBeforeUpgrade(); silent {
+					// the plan names the hosted store, so the one this device uses may have moved there
+					sidecar.storageJoin().signal(false)
+				}
 			}
 		}
 	}()

@@ -437,11 +437,18 @@ func (self *templatePull) Send(ctx context.Context, call ServiceCall, permit pro
 	return err
 }
 
+// What the person's request holds of a delivery.
+type templatePullWords struct {
+	programPullProposal
+	// What a parked install changes that its preview didn't list, "" for nothing.
+	Difference string `json:"difference,omitempty"`
+}
+
 // What the person's request says beside the exact draft: the tap's line, then the whole proposal.
-func templatePullSummary(line string, proposal programPullProposal) (string, error) {
+func templatePullSummary(line, difference string, proposal programPullProposal) (string, error) {
 	proposal = proposal.clone()
 	proposal.Request, proposal.Action = Id{}, ProgramSha256{}
-	raw, err := programCanonicalJson(proposal)
+	raw, err := programCanonicalJson(&templatePullWords{programPullProposal: proposal, Difference: difference})
 	if err != nil {
 		return "", err
 	}
@@ -453,11 +460,11 @@ func templatePullOfSummary(summary string) (*programPullProposal, error) {
 	_, raw, _ := strings.Cut(summary, "\n")
 	decoder := json.NewDecoder(strings.NewReader(raw))
 	decoder.DisallowUnknownFields()
-	proposal := &programPullProposal{}
-	if err := decoder.Decode(proposal); err != nil {
+	words := &templatePullWords{}
+	if err := decoder.Decode(words); err != nil {
 		return nil, err
 	}
-	return proposal, nil
+	return &words.programPullProposal, nil
 }
 
 // See templatePublishHost.
@@ -481,11 +488,11 @@ func (self *templatePullHost) Deliver(ctx context.Context, args *templateDeliver
 	if _, err := self.readyEffect(ctx, templateReadyNode); err == nil {
 		pull.proposal.Ready = true
 	}
-	summary, err := templatePullSummary(args.line, pull.proposal)
+	summary, err := templatePullSummary(args.line, args.difference, pull.proposal)
 	if err != nil {
 		return nil, err
 	}
-	if SafetySecretHolds(summary, secrets) {
+	if SafetySecretHolds(summary, secrets) || SafetySecretHolds(args.difference, secrets) {
 		return nil, errProgramPullParked
 	}
 	// the request's id is the ledger's to give, and the review binds it

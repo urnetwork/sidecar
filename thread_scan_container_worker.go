@@ -47,7 +47,12 @@ func (self *enclaveHarnessRole) threadContainerRun(ctx context.Context, request 
 	defer cancel()
 	stop := context.AfterFunc(service.ctx, cancel)
 	defer stop()
-	return threadContainerExchange(life, self, spec, request, limit)
+	output, err := threadContainerExchange(life, self, spec, request, limit)
+	if err != nil && service.ctx.Err() != nil {
+		// the container ended, and its disk with it
+		return nil, errThreadContainerWorker
+	}
+	return output, err
 }
 
 // The agents' own Git, as `ur git` in the container runs it: the daemon's half holds the credentials and the guard, and
@@ -69,13 +74,13 @@ func (self *enclaveHarnessRole) threadContainerGit(ctx context.Context, harness 
 func threadContainerExchange(ctx context.Context, container HarnessContainer, spec *EnclaveContainerExec, request []byte, limit int64) ([]byte, error) {
 	requests, send, err := os.Pipe()
 	if err != nil {
-		return nil, errThreadContainerWorker
+		return nil, errThreadContainerScan
 	}
 	defer send.Close()
 	replies, answer, err := os.Pipe()
 	if err != nil {
 		requests.Close()
-		return nil, errThreadContainerWorker
+		return nil, errThreadContainerScan
 	}
 	defer replies.Close()
 	spec.Stdin, spec.Stdout = requests, answer
@@ -83,7 +88,7 @@ func threadContainerExchange(ctx context.Context, container HarnessContainer, sp
 	requests.Close()
 	answer.Close()
 	if err != nil {
-		return nil, errThreadContainerWorker
+		return nil, errThreadContainerScan
 	}
 	stop := context.AfterFunc(ctx, func() {
 		send.Close()
