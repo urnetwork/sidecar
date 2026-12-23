@@ -2112,9 +2112,11 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
           2-character first directory can collide with, at versioning 0 though the store's objects are 1, an inline
           record whose body is EvsLfsSettings {uint32 window_days = 1}, marshaled deterministically and sealed as
-          any file, so it needs no §2.8 row; N is 30 when it is absent or window_days is 0, 1 to 6 read as 7, and 7
-          or more as written; a version counts only if its push's signer held repo admin (§8.8) at its auth pin,
-          else devices alarm and use the newest version such a signer wrote; a prune reads it at its start s, and
+          any file, so it needs no §2.8 row; N is 30 when it was never written, an admin removed it or window_days
+          is 0, 1 to 6 read as 7, and 7 or more as written; a version, a removal among them, counts only if its
+          push's signer held repo admin (§8.8) at its auth pin, else devices alarm and use the newest version such a
+          signer wrote; where versions stand and none of them is found or read, a prune removes nothing, since the
+          window an admin set may be longer than 30 days; a prune reads it at its start s, and
           `ur evs lfs window <days>` writes it, 7 to 365
 ```
 
