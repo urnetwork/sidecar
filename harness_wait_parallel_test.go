@@ -854,14 +854,16 @@ func testHarnessQuestionWaits(events []*HarnessEvent) (openCount int, closeCount
 	return openCount, closeCount
 }
 
-// The run's limit passes while its question waits: the one wait stays open, and a late answer still arrives.
+// The run's limit passes while its question waits: the one wait stays open, and a late answer
+// takes the run on (§33.5, §36.6).
 func TestHarnessParallelQuestionOutlivesRunLimit(t *testing.T) {
 	settings := DefaultHarnessSettings()
 	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
 	agent := world.agent(t, nil)
 	log := harnessCollect(t, agent)
 	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
-	world.router.script(harnessToolsCall([3]string{"late", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Waiting on you."))
+	world.router.script(harnessToolsCall([3]string{"late", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Waiting on you."),
+		harnessTextCall("Sent as text."))
 	harnessPromptIdle(t, agent, "Prepare the report.")
 	events := log.until(t, HarnessEventAgentSettled)
 	pending := world.harness.PendingQuestions(agent.Id(), agent.Run().Id())
@@ -878,12 +880,15 @@ func TestHarnessParallelQuestionOutlivesRunLimit(t *testing.T) {
 	if openCount, closeCount := testHarnessQuestionWaits(events); openCount != 1 || closeCount != 1 {
 		t.Fatalf("the question's wait opened %d times and closed %d times", openCount, closeCount)
 	}
-	// no model turn follows the run's limit, so the answer waits in the conversation (§35.9)
 	if text := testHarnessDelivered(late); !strings.Contains(text, "The person answered: How should the report be delivered?: Text") {
 		t.Fatalf("the agent was told %q", text)
 	}
-	if made := len(world.router.made()); made != 2 {
-		t.Fatalf("the model was asked %d times", made)
+	calls := world.router.made()
+	if len(calls) != 3 {
+		t.Fatalf("the model was asked %d times", len(calls))
+	}
+	if heard := calls[2].Messages[len(calls[2].Messages)-1].Text(); !strings.Contains(heard, "The person answered: How should the report be delivered?: Text") {
+		t.Fatalf("the model heard %q", heard)
 	}
 }
 

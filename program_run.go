@@ -332,7 +332,8 @@ func (self *ProgramRun) start(ctx context.Context, args *ProgramRunArgs) (*Progr
 	spec.Program = &programId
 	// The authenticated entry's original tools precede any caller or child selection (QD-2024).
 	start := &harnessAgentStart{programVersion: version.EntryId, programPlans: programPlanModels(program), programWork: programStartingWork(program.DeclaredWork),
-		programWorkApproved: program.Kind == ProgramKindPrompt && program.Trusted, restrictedProgram: program.Trusted && version.EntryId != (Id{}) &&
+		programQuestionTimeout: program.QuestionTimeout,
+		programWorkApproved:    program.Kind == ProgramKindPrompt && program.Trusted, restrictedProgram: program.Trusted && version.EntryId != (Id{}) &&
 			version.WriterSidecarId != (Id{}) && len(entry.Spec.Tools) > 0 && !slices.Contains(entry.Spec.Tools, AgentToolWorkPlan)}
 	if self.sources.refinement != nil {
 		start.refinement, err = self.sources.refinement(ctx, program.Id, harness)
