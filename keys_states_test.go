@@ -631,7 +631,7 @@ func TestAStaleItemCannotShadowANewInstance(t *testing.T) {
 func TestConfirmNewNetworkDeviceRefusesAHealthyNetwork(t *testing.T) {
 	instance, backend, _ := enrolledInstance(t)
 	before := backendSnapshot(t, backend)
-	if err := instance.ConfirmNewNetworkDevice(testNetworkId); err == nil {
+	if err := instance.ConfirmNewNetworkDevice(testNetworkId, testEnrolledSignIn); err == nil {
 		t.Error("confirmed a healthy network")
 	}
 	requireSameBackend(t, before, backend)
