@@ -10645,7 +10645,8 @@ ur support report <code>                    FB section 10.3's enumerated report,
 ur support auto; ur support auto on [--agent=<name>] [--days=<n>]; ur support auto off [--agent=<name>]
 ur support auto preview [<code>]            the person's grants of automatic reports (28.6) and the exact reports
                                             that would go now; on and off confirmed on /dev/tty, every form
-                                            refused to a caller with a harness process among its ancestors
+                                            refused to any session but a control one, and to a caller with a
+                                            harness process among its ancestors
 ```
 
 `ur feedback release` has no successor: a message that needs the person waits as kind 27's request (28.8).
@@ -10829,8 +10830,9 @@ a page      shows no file, so it offers deny alone
 elsewhere   another device of the member's shows the message, each file's name, size and hash, and the name of the
             device where it can be approved. It offers deny alone. Where the device that asks takes no approvals, an
             enclave's or a tagged sidecar, the card says the message can only be denied
-a harness   gets no file's bytes: the control method that reads one, approvals.file, refuses a caller with a harness
-            process among its ancestors, and approvals.pending holds names, sizes and hashes only
+a harness   gets no file's bytes: the control method that reads one, approvals.file, refuses every session but a
+            control one, so an MCP or hook session's too, and a caller with a harness process among its ancestors, and
+            approvals.pending holds names, sizes and hashes only
 ```
 
 What an image file carries beside its picture, such as a comment, is sent with it, and the card says so.
