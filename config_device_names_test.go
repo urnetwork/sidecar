@@ -3,7 +3,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"maps"
 	"testing"
 
@@ -128,8 +130,33 @@ func TestConfigDeviceNameActs(t *testing.T) {
 			t.Errorf("a member's device named itself %q: %v", name, err)
 		}
 	}
+
+	// an agent runs under a tag of the policy's, whose owner admits it
+	tagId := testConfigId("tag:ci")
+	policyBytes := []byte(fmt.Sprintf(`{
+		"tagOwners":{"tag:ci":["autogroup:admin"]},
+		"grants":[{"src":["sidecar:%s"],"dst":["autogroup:self"],"allow":["dial"]}]
+	}`, owner.sidecarId))
+	policy, err := ParseAclPolicy(policyBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules, err := aclSaveRuleTable(nil, policy, bytes.NewReader(bytes.Repeat([]byte{9}, 16)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head = world.head
+	for path, raw := range map[string][]byte{
+		ConfigHeadTagsPath:   testConfigMarshal(t, &protocol.ConfigAtomTable{Atoms: []*protocol.ConfigAtomName{{Name: "ci", AtomId: tagId.Bytes()}}}),
+		ConfigHeadPolicyPath: policyBytes, ConfigHeadRulesPath: testConfigMarshal(t, rules),
+	} {
+		if head, err = head.WithFile(path, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.advanceHead(head)
 	agent := world.net.device("an agent", Id{})
-	world.net.mustPost(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, world.net.admission(agent, []Id{testConfigId("tag:ci")}, false, world.net.timeMs+24*testConfigHourMs, 0))
+	world.net.mustPost(owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, world.net.admission(agent, []Id{tagId}, false, world.net.timeMs+24*testConfigHourMs, 0))
 	world.publish()
 	if _, err := testImplicitTagPreviewSidecar(world, agent).SetDeviceName(t.Context(), agent.sidecarId, "agent-one", SidecarActConfirmed); !errors.Is(err, ErrServiceSettingsSigner) {
 		t.Errorf("an agent named itself: %v", err)
