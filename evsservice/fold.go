@@ -124,6 +124,9 @@ type foldRef struct {
 	refId  sidecar.Id
 }
 
+// Whose backlog the entries a waiting fold has left are, beside declareBacklog's.
+const foldEntriesOwner = "fold entries"
+
 // One ref's fold in the entries declared to the budget: a ref can have a fold at each rank at once.
 type foldEntriesKey struct {
 	clusterId string
@@ -977,8 +980,8 @@ func (self *foldRun) putAt(epoch uint64, tokenPath sidecar.EvsTokenPath, read *E
 }
 
 // Declares to the budget the entries a fold off the reply path has yet to write, an estimate like declareBacklog's. It
-// queues for one entry at a time, and a version can change any number of paths: undeclared, a spent budget would fund
-// one entry an interval, however many are left (§11.13). Zero withdraws it.
+// queues for one entry at a time, and a version can change any number of paths: undeclared, the governor drops the credit
+// past the entry it sees and a spent budget funds one an interval (§11.13). Zero withdraws it.
 func (self *foldRun) declareEntries(count int) {
 	if self.request.NoWait {
 		return
@@ -1452,7 +1455,7 @@ func (self *Folder) declareEntries(clusterId string, ref foldRef, rank sidecar.W
 		}
 	}
 	// declared under the lock, so a later figure is never followed by an earlier one
-	self.budget.DeclareP2Backlog(clusterId, "fold entries", rank, true, sum)
+	self.budget.DeclareP2Backlog(clusterId, foldEntriesOwner, rank, true, sum)
 }
 
 // Declares to the budget the folds the cluster's refs owe this process, in priced bytes: one entry overwrite a

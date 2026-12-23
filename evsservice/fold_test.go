@@ -744,56 +744,98 @@ func TestAPathEpochsFoldTheBudgetRefusesIsFinishedOffTheReplyPath(t *testing.T) 
 	}
 }
 
-// A fold off the reply path queues for one entry at a time and tells the budget of all it has left: with the budget
-// spent, the governor then funds the lot as its credit allows, where it would fund one entry an interval, and a version
-// that changed a folder's every file would keep a PATH_EPOCH waiting for minutes (IMP-5).
-func TestAFoldOffTheReplyPathIsFundedForEveryEntryItHasLeft(t *testing.T) {
-	const pathCount = 40
+// A budget whose folds tell it nothing of the entries they have left, as before they declared them.
+type undeclaredEntriesBudget struct {
+	sidecar.WriteBudget
+}
+
+func (self *undeclaredEntriesBudget) DeclareP2Backlog(clusterId string, owner string, rank sidecar.WriteP2Rank, funded bool, byteCount int64) {
+	if owner != foldEntriesOwner {
+		self.WriteBudget.DeclareP2Backlog(clusterId, owner, rank, funded, byteCount)
+	}
+}
+
+// How many of the governor's intervals a PATH_EPOCH's fold of one version with pathCount changed files takes off the
+// reply path, begun on a spent budget whose wallet holds the credit for every entry.
+func epochFoldIntervals(t *testing.T, pathCount int, declares bool) int {
 	world, budget := newEvsWorld(t), newBudgetFixture(t)
 	changes := []*worldChange{}
 	for index := range pathCount {
 		changes = append(changes, world.nextWrite(worldPath(fmt.Sprintf("f%d", index))))
 	}
 	world.push(changes...)
-	budget.warm(1)
+	// an interval refills 1,000 B, so its room is no bound here
+	const entryByteCount = 5
+	prices := *world.folder.priceTable
+	prices.CreateByteCount, prices.OverwriteByteCount = entryByteCount, entryByteCount
+	world.folder.priceTable = &prices
 	budget.setPools(&WriteBudgetShare{})
 	world.folder.budget = budget.client
+	if !declares {
+		world.folder.budget = &undeclaredEntriesBudget{WriteBudget: budget.client}
+	}
 	_, finished := world.folder.BackgroundFolds()
 	readAt := world.clock.Now()
 	if _, err := world.folder.FoldAll(world.ctx, world.foldCluster, world.repoId, world.refId, world.head, readAt, readAt.Add(5*time.Second)); !errors.Is(err, ErrEvsFoldDeferred) {
 		t.Fatalf("a fold with a spent budget: %v", err)
 	}
 	budget.awaitWaits(1)
-	price, err := world.folder.priceTable.Price(WriteOperation{Kind: WriteOperationOverwrite, Count: pathCount})
-	if err != nil {
-		t.Fatal(err)
+	declared := func() int64 {
+		return budget.report().FundedBacklogByteCounts[sidecar.WriteP2RankPageOutFold]
 	}
-	report := budget.report()
-	if declared := report.FundedBacklogByteCounts[sidecar.WriteP2RankPageOutFold]; declared != price {
-		t.Fatalf("the fold waits with %d bytes declared for %d entries, want %d", declared, pathCount, price)
+	if all := int64(pathCount * entryByteCount); declares && declared() != all {
+		t.Fatalf("the fold waits with %d bytes declared, not the %d of its entries", declared(), all)
 	}
-	intervals := 0
-	for ended := false; !ended; {
-		if intervals += 1; pathCount/4 < intervals {
-			t.Fatalf("%d entries are not folded after %d intervals", pathCount, intervals-1)
+	budget.governor = NewGovernor("meta-1", budget.settings, &GovernorState{
+		Seq: 1, TimeMs: budget.clock.Now().UnixMilli(), BucketByteCount: 720000, WalletByteCount: 720000, Calibration: 1,
+	})
+	// the process's first report, which the governor's first step reads
+	budget.account.tick(budget.ctx)
+	entry := func() *writeBudgetP2Waiter {
+		budget.account.stateLock.Lock()
+		defer budget.account.stateLock.Unlock()
+		if len(budget.account.p2.waiters) == 0 {
+			return nil
 		}
+		return budget.account.p2.waiters[0]
+	}
+	for intervals := 1; intervals <= 4*pathCount; intervals += 1 {
+		waiting := entry()
 		budget.interval(0)
+		if entry() == waiting {
+			// not funded, so the fold stands where it was
+			continue
+		}
 		// the interval's share is spent once the fold waits again or has ended
 		select {
-		case <-finished:
-			ended = true
 		case <-budget.waits:
-			budget.waitSeen += 1
+			continue
+		case <-finished:
 		case <-t.Context().Done():
 			t.Fatal(t.Context().Err())
 		}
+		if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 1 {
+			t.Errorf("the fold ended at version %d", horizon)
+		}
+		if left := declared(); left != 0 {
+			t.Errorf("the ended fold still declares %d bytes", left)
+		}
+		return intervals
 	}
-	if horizon := world.folder.Horizon(world.repoId, world.refId, world.head.Head); horizon != 1 {
-		t.Errorf("the fold ended at version %d", horizon)
+	t.Fatalf("%d entries are not folded after %d intervals", pathCount, 4*pathCount)
+	return 0
+}
+
+// A fold off the reply path queues for one entry at a time and tells the budget of all it has left. Without that the
+// governor drops the credit past the one entry it sees and funds one an interval, so a version that changed a folder's
+// every file kept a PATH_EPOCH waiting for minutes on a spent budget (§11.13).
+func TestAFoldOffTheReplyPathIsFundedForEveryEntryItHasLeft(t *testing.T) {
+	const pathCount = 24
+	declared, undeclared := epochFoldIntervals(t, pathCount, true), epochFoldIntervals(t, pathCount, false)
+	if 3 < declared || undeclared < pathCount/2 {
+		t.Errorf("%d entries took %d intervals declared and %d undeclared", pathCount, declared, undeclared)
 	}
-	if declared := budget.report().FundedBacklogByteCounts[sidecar.WriteP2RankPageOutFold]; declared != 0 {
-		t.Errorf("the ended fold still declares %d bytes", declared)
-	}
+	t.Logf("%d entries took %d intervals declared and %d undeclared", pathCount, declared, undeclared)
 }
 
 // FS-58: a directory changed in every version across a page-out keeps its whole listing, its folded table and the
