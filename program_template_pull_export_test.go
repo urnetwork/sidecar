@@ -126,7 +126,7 @@ func (self *templatePullTestHost) Ready(ctx context.Context, delivery *ProgramTe
 	if permit == nil {
 		return errTemplateNoHost
 	}
-	return self.mark(ctx, delivery, permit.EffectKey)
+	return self.mark(ctx, delivery, templateReadyKey(permit.EffectKey, delivery.Head))
 }
 
 // One week's run from base's files, which changes files and nothing else.

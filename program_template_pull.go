@@ -715,7 +715,13 @@ func (self *templatePullHost) Ready(ctx context.Context, delivery *ProgramTempla
 	}
 	action := ApprovalActionId(id, request.Action.Bytes)
 	used := ApprovalEffectKey(id, action)
-	return self.mark(ctx, delivery, sha256.Sum256(slices.Concat([]byte("ur template ready\x00"), used[:], []byte(delivery.Head))))
+	return self.mark(ctx, delivery, templateReadyKey(used, delivery.Head))
+}
+
+// The key of the mark of head's draft, whose request was spent under used. The draft was opened under used itself, so
+// the mark has a key of its own and is not taken for it.
+func templateReadyKey(used [sha256.Size]byte, head string) [sha256.Size]byte {
+	return sha256.Sum256(slices.Concat([]byte("ur template ready\x00"), used[:], []byte(head)))
 }
 
 // Marks the draft of delivery's head ready once, under key, where CI passes there now.
