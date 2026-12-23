@@ -222,6 +222,21 @@ func TestMcpEnclaveSuccessorIsTheRunningIncarnationsCall(t *testing.T) {
 				scene.t.Fatal(err)
 			}
 		},
+		"the device that restarted it": func(scene *testMcpEnclaveScene, caller *ComputeCaller, launch *EnclaveLaunchRequest) {
+			running := scene.mcpStore.rows[launch.NetworkId].ref()
+			if _, err := scene.orchestrator.Stop(scene.t.Context(), running); err != nil {
+				scene.t.Fatal(err)
+			}
+			_, deviceId := scene.restart(running)
+			// the row names the incarnation the device signed for by that device
+			if status, err := scene.broker.Status(scene.t.Context(), launch.NetworkId); err != nil || status.Row.Incarnation != 2 ||
+				status.Row.SidecarId != deviceId {
+				scene.t.Fatalf("the row of the restarted enclave: %+v, %v", status, err)
+			}
+			ref := EnclaveIncarnation{NetworkId: launch.NetworkId, EnclaveId: launch.Spec.EnclaveId, Incarnation: 1}
+			caller.SidecarId, launch.SidecarId = deviceId, deviceId
+			launch.Spec = testEnclaveLaunchSpec(scene.t, ref, deviceId, launch.Role, scene.orchestrator.settings.Enclave.Formats)
+		},
 		"a person at the account": func(scene *testMcpEnclaveScene, caller *ComputeCaller, launch *EnclaveLaunchRequest) {
 			scene.accounts.ready(launch.NetworkId, false)
 		},
