@@ -409,10 +409,19 @@ func (self *programScheduleHistory) templateProposed(head *programScheduleVersio
 			continue
 		}
 		if held := result.Changes; held != nil {
+			pushed := self.templatePushed(version, held, settings, func(result *ProgramTemplateRunResult) *ProgramTemplateRunDelivery { return result.Changes })
 			if !done {
-				open = held
+				open = pushed
 			}
 			done = true
+			if pushed != held {
+				// what the person declined to add to it
+				for i := range held.Findings {
+					if key := held.Findings[i].changeKey(); !slices.ContainsFunc(pushed.Findings, func(finding ProgramTemplateDeliveredFinding) bool { return finding.changeKey() == key }) {
+						refused[key] = true
+					}
+				}
+			}
 			if held.Pull == "" && held.Reason == ProgramTemplateDeliveryDeclined || closed[held.Branch] {
 				for i := range held.Findings {
 					refused[held.Findings[i].changeKey()] = true
@@ -441,13 +450,57 @@ func (self *ProgramScheduledStart) finishTemplate(ctx context.Context) error {
 		kept     **ProgramTemplateRunDelivery
 	}{{delivery: self.delivery, kept: &self.result.Delivery}, {delivery: self.changes, kept: &self.result.Changes}}
 	results, errs := make([]*ProgramTemplateRunDelivery, len(places)), make([]error, len(places))
+	// where each stands as its runner knows it, which is what the run's end says if the runner stops first
+	stands := []*ProgramTemplateRunDelivery{self.result.Delivery, self.result.Changes}
+	var standsLock sync.Mutex
+	stand := func(changes map[int]*ProgramTemplateRunDelivery) error {
+		if self.keeps == nil {
+			return nil
+		}
+		standsLock.Lock()
+		defer standsLock.Unlock()
+		for i, delivery := range changes {
+			stands[i] = delivery.clone()
+		}
+		cut := self.result.clone()
+		cut.Delivery, cut.Changes = stands[0], stands[1]
+		for _, delivery := range stands {
+			if delivery != nil && delivery.words() != "" {
+				cut.Words += "; " + delivery.words()
+			}
+		}
+		cut.Words += "; " + programRunCutOff
+		return self.keeps(ProgramScheduleStopped, &cut)
+	}
+	asks := map[int]*ProgramTemplateRunDelivery{}
+	for i, place := range places {
+		if place.delivery != nil && place.delivery.built != nil && *place.kept != nil {
+			asks[i] = (*place.kept).clone()
+			asks[i].Reason = ProgramTemplateDeliveryUncertain
+		}
+	}
+	if len(asks) != 0 {
+		if err := stand(asks); err != nil {
+			// a push that no record could name afterwards isn't asked for: the branch is kept for the next run
+			return err
+		}
+	}
 	var asking sync.WaitGroup
 	for i, place := range places {
-		if place.delivery == nil || place.delivery.built == nil || *place.kept == nil {
+		if asks[i] == nil {
 			continue
 		}
 		kept := *place.kept
-		asking.Go(func() { results[i], errs[i] = place.delivery.propose(ctx, kept) })
+		// what can't be kept from here on stays uncertain there, and the next run reads it at the host
+		place.delivery.landed = func(delivery *ProgramTemplateRunDelivery) {
+			_ = stand(map[int]*ProgramTemplateRunDelivery{i: delivery})
+		}
+		asking.Go(func() {
+			results[i], errs[i] = place.delivery.propose(ctx, kept)
+			if results[i] != nil && errs[i] == nil {
+				_ = stand(map[int]*ProgramTemplateRunDelivery{i: results[i]})
+			}
+		})
 	}
 	asking.Wait()
 	for i, place := range places {

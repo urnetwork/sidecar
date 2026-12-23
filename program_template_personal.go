@@ -84,7 +84,7 @@ func (self *programScheduleView) personalRun(ctx context.Context, program Id, no
 		return nil, err
 	}
 	installs := self.history.templateInstalls(head, programs.versions)
-	if len(installs) == 0 || installs[len(installs)-1].outcome != ProgramScheduleCompleted {
+	if len(installs) == 0 || !installs[len(installs)-1].delivered() {
 		return nil, ErrProgramTemplateNotInstalled
 	}
 	settings := &self.store.settings
@@ -163,7 +163,7 @@ func (self *ProgramScheduler) personalSchedule(ctx context.Context, program Id) 
 	if err != nil {
 		return Id{}, err
 	}
-	view, err := self.read(ctx, record, store)
+	view, err := self.readSettled(ctx, record, store)
 	if err != nil {
 		return Id{}, err
 	}
@@ -199,6 +199,9 @@ func (self *ProgramScheduler) claimPersonal(ctx context.Context, program, expect
 	if head.entryId != expected {
 		return nil, nil, errProgramScheduleMoved
 	}
+	if self.Standing.runs.of(program) {
+		return nil, nil, ErrProgramTemplateRunBusy
+	}
 	activation, err := view.history.activation(head)
 	if err != nil {
 		return nil, nil, err
@@ -209,6 +212,7 @@ func (self *ProgramScheduler) claimPersonal(ctx context.Context, program, expect
 	if err := view.write(ctx, head, result); err != nil {
 		return nil, nil, err
 	}
+	self.Standing.runs.add(result.RunId, program)
 	return result, activation, nil
 }
 

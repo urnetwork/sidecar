@@ -294,6 +294,37 @@ func TestDisclosureAwaitLandsFromOtherDevice(t *testing.T) {
 	}
 }
 
+// A device that first lists a text at a version past the one the person acknowledged on another marks it changed at every
+// listing until they open it, as the agent's call reads it before the person's screen does (DESIGN-COMPUTE.md 2.8).
+func TestDisclosureChangedMarksOutlastTheFirstListing(t *testing.T) {
+	world := newTestDisclosureAckWorld(t)
+	if err := world.acks.Ack(t.Context(), testDisclosureConfirmed("inference:engy", 1)); err != nil {
+		t.Fatal(err)
+	}
+	world.source.policy = testDisclosurePolicy(t)
+	world.source.policy.Version = 4
+	world.source.policy.Disclosure("inference:engy").Version = 2
+	changed := func() bool {
+		t.Helper()
+		verdict, err := world.check.Check(t.Context(), "inference:engy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return verdict.Changed
+	}
+	for listing := range 3 {
+		if !changed() {
+			t.Fatalf("listing %d does not mark the version they never read", listing+1)
+		}
+	}
+	if err := world.marks.opened("inference:engy", 2, nil); err != nil {
+		t.Fatal(err)
+	}
+	if changed() {
+		t.Fatal("a text the person opened stays marked")
+	}
+}
+
 // A version newer than the one first listed, acknowledged or opened marks the lines until the person opens the text;
 // a revision marks nothing; a new install's first listing is new, not changed.
 func TestDisclosureChangedMarks(t *testing.T) {

@@ -364,6 +364,26 @@ func TestRecordIndexLooksOnceTheNetworksStateIsThere(t *testing.T) {
 	}
 }
 
+// A host that exits stays for the build under way, whose log no longer reads as owed.
+func TestRecordIndexFlushWaitsForTheBuildUnderWay(t *testing.T) {
+	schedule := newTestRecordIndexSchedule(t)
+	record := &SidecarRecord{}
+	record.setIndexing(schedule.host)
+	ended, end := context.WithCancel(t.Context())
+	end()
+	schedule.meanwhile = func() {
+		// nothing else is owed, so a flush that answers now lets the device exit before the build's push
+		if err := record.FlushIndex(ended); !errors.Is(err, context.Canceled) {
+			t.Errorf("a flush while a build runs answered %v", err)
+		}
+	}
+	schedule.push(RecordKindCoverage, "a")
+	schedule.step(t, "as the run ends", 1)
+	if err := record.FlushIndex(t.Context()); err != nil || len(schedule.builtAt) != 1 {
+		t.Fatalf("a flush once the build ended: %v, %d builds", err, len(schedule.builtAt))
+	}
+}
+
 // A host that exits pushes what waits, and nothing where nothing does (15.2.9's when row).
 func TestRecordIndexFlushesWhatWaits(t *testing.T) {
 	schedule := newTestRecordIndexSchedule(t)

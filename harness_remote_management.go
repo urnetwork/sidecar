@@ -264,7 +264,8 @@ func (self *harnessManagementHost) lost(link *HarnessRemoteSession) {
 		return
 	}
 	if self.core != nil && self.core.log != nil {
-		self.core.log.Infof("[harness]the link to %s ended and is dialed again: %v", self.name, link.codec.endedErr())
+		// no name: an enclave's is its person's own word for it
+		self.core.log.Infof("[harness]a link to another Harness ended and is dialed again: %v", link.codec.endedErr())
 	}
 	self.disconnectWithLock()
 	self.retryWithLock()

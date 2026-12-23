@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os/exec"
@@ -199,11 +200,11 @@ func TestProgramTemplateEditLimit(t *testing.T) {
 	base := map[string]string{"api.go": ""}
 	tree := maps.Clone(base)
 	tree["api.go"] = strings.Repeat("new\n", 400)
-	if templateEditLimit(base, tree) != nil {
+	if templateEditRoom(base, tree, DefaultProgramTemplateDeliverySettings().LineMaxCount) != nil {
 		t.Fatal("boundary refused")
 	}
 	tree["api.go"] += "one more\n"
-	if templateEditLimit(base, tree) == nil {
+	if templateEditRoom(base, tree, DefaultProgramTemplateDeliverySettings().LineMaxCount) == nil {
 		t.Fatal("oversized diff accepted")
 	}
 	before, after := "", ""
@@ -285,5 +286,43 @@ func TestProgramTemplateOwnSuiteSkips(t *testing.T) {
 		if row.attempts == 3 && !strings.HasPrefix(err.Error(), "Check failed: suite 1\n") {
 			t.Errorf("%s: the run ends with %v", row.mode, err)
 		}
+	}
+}
+
+// The attempts and the changed lines of a run are its settings', not the code's.
+func TestProgramTemplateRunHoldsItsSettings(t *testing.T) {
+	run, work := testTemplateRepair("newly skipped")
+	run.settings.TemplateDelivery = DefaultProgramTemplateDeliverySettings()
+	run.settings.TemplateDelivery.AttemptMaxCount = 1
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if _, err := run.run(ctx); err == nil || len(work.requests) != 1 {
+		t.Fatalf("one attempt allowed: %d made, %v", len(work.requests), err)
+	}
+	run.settings.TemplateDelivery.LineMaxCount = 7
+	if room := run.limits(); room.lines != 7 {
+		t.Fatalf("the run may change %d lines", room.lines)
+	}
+}
+
+// Work that would take a secret to the host is refused before it is judged, and the agent hears which file.
+func TestProgramTemplateRunRefusesASecret(t *testing.T) {
+	run, work := testTemplateRepair("clean")
+	run.leaves = func(before, tree map[string]string) error {
+		if maps.Equal(before, tree) {
+			return nil
+		}
+		return fmt.Errorf("%w: api/user.go", errTemplateSecret)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	result, err := run.run(ctx)
+	if !errors.Is(err, errTemplateSecret) || result == nil || result.review != nil || len(work.requests) != 2 || !strings.Contains(work.requests[1].Failure, "api/user.go") {
+		t.Fatalf("the run ends as %+v with %d attempts, %v", result, len(work.requests), err)
+	}
+	run, work = testTemplateRepair("clean")
+	run.leaves = func(before, tree map[string]string) error { return ErrSidecarStoreLocked }
+	if _, err := run.run(ctx); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("with locked secrets the run ends with %v after %d attempts", err, len(work.requests))
 	}
 }

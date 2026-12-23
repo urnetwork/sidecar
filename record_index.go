@@ -71,8 +71,8 @@ type recordIndexHost struct {
 	settings *RecordIndexSettings
 	wake     chan struct{}
 	done     chan struct{}
-	// One build at a time, a Flush's among them.
-	buildLock sync.Mutex
+	// Held while a build runs: one at a time, a Flush's among them.
+	building chan struct{}
 	// One build of a log: whether every entry's document is in, and whether another goes on at once.
 	build func(ctx context.Context, logId Id) (done bool, more bool, err error)
 
@@ -96,7 +96,7 @@ func newRecordIndexHost(args *recordIndexArgs) (*recordIndexHost, error) {
 	if settings.RunCount <= 0 || settings.LookInterval <= 0 {
 		return nil, errInvalidSettings
 	}
-	host := &recordIndexHost{args: &copied, settings: settings, wake: make(chan struct{}, 1), done: make(chan struct{}), logs: map[Id]*recordIndexLog{}}
+	host := &recordIndexHost{args: &copied, settings: settings, wake: make(chan struct{}, 1), done: make(chan struct{}), building: make(chan struct{}, 1), logs: map[Id]*recordIndexLog{}}
 	host.build = host.buildStream
 	return host, nil
 }
@@ -239,10 +239,25 @@ func (self *recordIndexHost) step(ctx context.Context) time.Time {
 	return next
 }
 
+// Waits for the build under way, and answers what lets the next one run; an error where ctx ends first.
+func (self *recordIndexHost) holdBuilds(ctx context.Context) (func(), error) {
+	select {
+	case self.building <- struct{}{}:
+		return func() { <-self.building }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // Builds what each log owes now, before the device exits (15.2.9's when row; 1.2.6): the first failure, every log
-// tried.
+// tried. A build under way has its log off the list already, and is waited for: the device may exit once this returns.
 func (self *recordIndexHost) Flush(ctx context.Context) error {
+	release, err := self.holdBuilds(ctx)
+	if err != nil {
+		return err
+	}
 	owed := func() []Id {
+		defer release()
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		owed := []Id{}
@@ -263,8 +278,11 @@ func (self *recordIndexHost) Flush(ctx context.Context) error {
 
 // Builds a log until nothing of it waits, or something holds it, and sets when it is due again.
 func (self *recordIndexHost) settle(ctx context.Context, logId Id) error {
-	self.buildLock.Lock()
-	defer self.buildLock.Unlock()
+	release, err := self.holdBuilds(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	take := func(owed bool) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

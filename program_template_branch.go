@@ -57,6 +57,8 @@ type ProgramTemplateDeliverySettings struct {
 	FindingMaxCount int
 	// Lines one pull request adds and removes together.
 	LineMaxCount int
+	// Attempts one run gives its agent, the one after a failed review among them (§41.8, §49.8).
+	AttemptMaxCount int
 	// Characters of the agent's own summary in the description.
 	SummaryMaxCharCount int
 	// Bytes of one object read from the checkout, and of the pack a branch adds.
@@ -81,6 +83,7 @@ func DefaultProgramTemplateDeliverySettings() *ProgramTemplateDeliverySettings {
 	return &ProgramTemplateDeliverySettings{
 		FindingMaxCount:        20,
 		LineMaxCount:           400,
+		AttemptMaxCount:        3,
 		SummaryMaxCharCount:    500,
 		ObjectMaxByteCount:     32 * 1024 * 1024,
 		PackMaxByteCount:       32 * 1024 * 1024,
@@ -106,6 +109,8 @@ type templateObjects struct {
 	guest    ProgramTemplateRepositoryGuest
 	checkout ProgramTemplateCheckout
 	settings *ProgramTemplateDeliverySettings
+	// Reads the suppressions of what is taken up, nil for the usual ones.
+	guard *templateGuard
 }
 
 var _ EvsGitObjectSource = (*templateObjects)(nil)
@@ -166,6 +171,10 @@ func (self *templateObjects) takeUp(ctx context.Context, files map[string]string
 		return nil, err
 	}
 	merged := maps.Clone(files)
+	guard := self.guard
+	if guard == nil {
+		guard = &templateGuard{}
+	}
 	for _, change := range changes {
 		written := change.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE
 		stood := change.Stood == protocol.EvsEntryKind_EVS_ENTRY_FILE
@@ -208,6 +217,10 @@ func (self *templateObjects) takeUp(ctx context.Context, files map[string]string
 			}
 			merged[change.Path] = string(text.Content)
 		default:
+			return nil, fmt.Errorf("%w: %s", errTemplateBranchConflict, change.Path)
+		}
+		if guard.restores(before, after, current, merged[change.Path]) {
+			// the branch only moved a suppression that the default branch has dropped since
 			return nil, fmt.Errorf("%w: %s", errTemplateBranchConflict, change.Path)
 		}
 	}

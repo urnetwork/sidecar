@@ -61,9 +61,11 @@ func (self *GkmGroupClient) DropKey(ctx context.Context, repoId Id) (*GkmDropKey
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[gkm]unreachable, depositing on what the keychain holds: %v", err)
 		}
+		unreachable := err
 		held, err = self.newestHeldGeneration(repoId)
 		if errors.Is(err, ErrGkmKeyMissing) {
-			return nil, fmt.Errorf("%w: no GenRotate of the repo is held", ErrGkmUnavailable)
+			// with why gkm is out of reach, a store's holder that is away among it, so that a deposit waits for the holder
+			return nil, fmt.Errorf("%w: no GenRotate of the repo is held: %w", ErrGkmUnavailable, unreachable)
 		}
 	}
 	if err != nil {

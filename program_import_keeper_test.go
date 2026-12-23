@@ -122,7 +122,7 @@ func TestProgramImportRoomsWaking(t *testing.T) {
 	if observed, err = world.rooms.importObservation(world.ctx, world.target, "2027-01"); err != nil || observed.waking || !observed.restored {
 		t.Fatal(observed, err)
 	}
-	if state := page(observed, protocol.EnclaveState_ENCLAVE_STATE_RUNNING); state.binding.Phase != "ready" {
+	if state := page(observed, protocol.EnclaveState_ENCLAVE_STATE_RUNNING); state.binding.Phase != "ready" || !state.unlinked {
 		t.Fatalf("%+v", state)
 	}
 	close(world.driver.done)

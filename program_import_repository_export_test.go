@@ -77,6 +77,54 @@ func (self *ImportRepositoryForTest) Protected(ctx context.Context, branch strin
 	return err != nil || protection.blocked(self.run.NetworkId, self.repository.repoId, branch)
 }
 
+// Whether the import's room may run a Git command on the repository now, its enclave reaching the internet, having run as
+// devices and being owner's to reach.
+func (self *ImportRepositoryForTest) OpensInRoom(ctx context.Context, owner Id, devices ...Id) error {
+	_, err := self.room(ctx, owner, devices...)
+	return err
+}
+
+// Whether its Git may push branch from work now, whose clone's states change edits first where it is set.
+func (self *ImportRepositoryForTest) PushesInRoom(ctx context.Context, work *GitRepository, branch string, change func(name string, state *EvsGitReplayState), owner Id, devices ...Id) error {
+	guard, err := self.room(ctx, owner, devices...)
+	if err != nil {
+		return err
+	}
+	states, err := work.readReplayStates()
+	if err != nil {
+		return err
+	}
+	for _, state := range states {
+		if change != nil {
+			change(string(state.Name), state)
+		}
+	}
+	refId, err := guard.repo.RefIdOf(ctx, []byte(branch))
+	if err != nil {
+		return err
+	}
+	return guard.checkPush(ctx, refId, states)
+}
+
+// The pipe's guard of one Git command in the import's room.
+func (self *ImportRepositoryForTest) room(ctx context.Context, owner Id, devices ...Id) (*gitContainerGuard, error) {
+	scope, host := testImportWrites()
+	host.active = self.run
+	scope.entryId, scope.programId, scope.networkId, scope.enclaveId = self.run.EntryId, self.run.ProgramId, self.run.NetworkId, self.run.EnclaveId
+	scope.owner = func(deviceId Id) bool { return deviceId == owner }
+	file := &EnclaveSettingsFile{EnclaveId: self.run.EnclaveId, Role: "agents", Name: self.Name()}
+	for i := range devices {
+		file.Incarnations = append(file.Incarnations, &EnclaveProvisionState{Incarnation: uint64(i + 1), Step: EnclaveStepRunning, SidecarId: &devices[i]})
+	}
+	host.active.Incarnation = uint64(len(devices))
+	view := &HarnessHoldView{SponsorId: self.run.MemberId, EnclaveId: self.run.EnclaveId, DeviceId: devices[len(devices)-1],
+		Incarnation: uint64(len(devices)), Egress: "auto", Settings: &EnclaveSettingsRead{EnclaveId: self.run.EnclaveId, Version: 1, WriterSidecarId: NewId(), File: file}}
+	guard := &gitContainerGuard{repo: self.repository.client.Repo(self.repository.repoId), importWrites: scope, execution: host.active,
+		hold:      &HarnessHold{Observe: func(context.Context) (*HarnessHoldView, error) { return view, nil }, Repo: func(Id) HarnessHoldRepo { return nil }},
+		authorize: func(context.Context, bool) error { return nil }}
+	return guard, guard.prepare(ctx)
+}
+
 // Reads branch at tip.
 func (self *ImportRepositoryForTest) Branch(ctx context.Context, name string, tip EvsGitOid) (*ImportBranchForTest, error) {
 	branch, connection, _, err := self.repository.branch(ctx, self.run, name, tip)

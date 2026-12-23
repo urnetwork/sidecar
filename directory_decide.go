@@ -445,7 +445,7 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 		if (DirectoryOutcome(state.intent.Outcome) == DirectoryOutcomeApproved) != args.Approve {
 			return nil, fmt.Errorf("%w: this device decided it otherwise", ErrDirectoryRequestDecided)
 		}
-		return self.advance(ctx, journal, state)
+		return self.advanceDecided(ctx, journal, state)
 	}
 
 	fold, err := self.fold(ctx)
@@ -550,7 +550,30 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	if err != nil {
 		return nil, err
 	}
-	return self.advance(ctx, journal, &directoryDecideState{requestId: args.RequestId, intent: intent, noticePushId: noticePushId})
+	return self.advanceDecided(ctx, journal, &directoryDecideState{requestId: args.RequestId, intent: intent, noticePushId: noticePushId})
+}
+
+// advance for a decision a person just made, whose notice takes its entry read back from this device's own stream. A
+// host with no loop reads that back here, since nothing would until the person next asks it something, and the
+// requester would go on reading pending; a loop is asked for its next sync. The caller holds writeLock.
+func (self *DirectoryAccessRequests) advanceDecided(ctx context.Context, journal *DirectoryDecideJournal, state *directoryDecideState) (*DirectoryDecided, error) {
+	client := self.client
+	decided, err := self.advance(ctx, journal, state)
+	if err != nil || decided.Finished() {
+		return decided, err
+	}
+	if !client.syncsOnAsk() {
+		client.ViewSync()
+		return decided, nil
+	}
+	if err := client.Sync(ctx); err != nil {
+		client.log.Infof("[directory]a decision's notice waits for its entry to be read back: %s", err)
+		return decided, nil
+	}
+	if state, err = journal.state(state.requestId); err != nil || state == nil {
+		return decided, err
+	}
+	return self.advance(ctx, journal, state)
 }
 
 // Takes one journal up from its last row: the statement signed and filed, the entry appended, the notice rewritten,

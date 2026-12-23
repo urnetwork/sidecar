@@ -3059,6 +3059,7 @@ type SmtpOutboxEntry struct {
 	Tl4Domains       []string               `protobuf:"bytes,6,rep,name=tl4_domains,json=tl4Domains,proto3" json:"tl4_domains,omitempty"`          // recipient domains the composing device's approval lets go at TL4 (§14.4)
 	CreateTimeMs     uint64                 `protobuf:"varint,7,opt,name=create_time_ms,json=createTimeMs,proto3" json:"create_time_ms,omitempty"`
 	ApprovalNotAfter uint64                 `protobuf:"varint,8,opt,name=approval_not_after,json=approvalNotAfter,proto3" json:"approval_not_after,omitempty"` // ms since the epoch, whence its retry window (§16 D-MCP-11); 0 for no approval
+	SendBeforeMs     uint64                 `protobuf:"varint,9,opt,name=send_before_ms,json=sendBeforeMs,proto3" json:"send_before_ms,omitempty"`             // ms since the epoch from which no host sends it: an automatic unsubscribe reply's
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -3145,6 +3146,13 @@ func (x *SmtpOutboxEntry) GetCreateTimeMs() uint64 {
 func (x *SmtpOutboxEntry) GetApprovalNotAfter() uint64 {
 	if x != nil {
 		return x.ApprovalNotAfter
+	}
+	return 0
+}
+
+func (x *SmtpOutboxEntry) GetSendBeforeMs() uint64 {
+	if x != nil {
+		return x.SendBeforeMs
 	}
 	return 0
 }
@@ -3946,7 +3954,7 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\x05alias\x18\x01 \x01(\tR\x05alias\x12\x1c\n" +
 	"\trecipient\x18\x02 \x01(\tR\trecipient\x12\x1a\n" +
 	"\bdecision\x18\x03 \x01(\fR\bdecision\x12\x16\n" +
-	"\x06action\x18\x04 \x01(\fR\x06action\"\x9a\x02\n" +
+	"\x06action\x18\x04 \x01(\fR\x06action\"\xc0\x02\n" +
 	"\x0fSmtpOutboxEntry\x12\x1d\n" +
 	"\n" +
 	"effect_key\x18\x01 \x01(\fR\teffectKey\x12%\n" +
@@ -3959,7 +3967,8 @@ const file_protocol_mail_proto_rawDesc = "" +
 	"\vtl4_domains\x18\x06 \x03(\tR\n" +
 	"tl4Domains\x12$\n" +
 	"\x0ecreate_time_ms\x18\a \x01(\x04R\fcreateTimeMs\x12,\n" +
-	"\x12approval_not_after\x18\b \x01(\x04R\x10approvalNotAfter\"\xe5\x02\n" +
+	"\x12approval_not_after\x18\b \x01(\x04R\x10approvalNotAfter\x12$\n" +
+	"\x0esend_before_ms\x18\t \x01(\x04R\fsendBeforeMs\"\xe5\x02\n" +
 	"\vMailOutcome\x12\x16\n" +
 	"\x06domain\x18\x01 \x01(\tR\x06domain\x123\n" +
 	"\x04mode\x18\x02 \x01(\x0e2\x1f.urnetwork.sidecar.MailSendModeR\x04mode\x12\x1d\n" +

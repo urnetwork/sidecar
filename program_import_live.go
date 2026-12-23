@@ -126,6 +126,8 @@ type programImportState struct {
 	service   programPullHost
 	// Nothing can leave the enclave now, as far as its live facts prove it (programImportFacts.contained).
 	contained bool
+	// No device answers its enclave, so no turn starts (programImportObservation.unlinked).
+	unlinked bool
 }
 
 // Show only a classified failure. No process stderr, arguments, signed
@@ -201,7 +203,7 @@ func (self *programImportState) view(ctx context.Context, record *ProgramImportP
 		if self.canStop {
 			operations = append(operations, "stop")
 		}
-		if self.session != (Id{}) && self.agentName == record.Reference.Name && self.binding.AgentId != (Id{}) &&
+		if !self.unlinked && self.session != (Id{}) && self.agentName == record.Reference.Name && self.binding.AgentId != (Id{}) &&
 			available && record.CheckInstall(ctx, self.enclave) == nil {
 			review, err := self.digest("talk", ProgramSha256{})
 			if err != nil {

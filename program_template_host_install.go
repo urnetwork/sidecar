@@ -68,7 +68,7 @@ func (self *programTemplateHost) TemplateWorkspace(ctx context.Context, runner I
 	}
 	snap := offer.snapshot
 	if snap.RunnerId != runner || snap.Base != base || snap.Model != preview.Model || snap.Runner != preview.Runner ||
-		snap.Hosted != preview.Hosted || snap.Actions != preview.Actions {
+		snap.Hosted != preview.Hosted || snap.Actions != preview.Actions || snap.Connection != preview.Connection {
 		return nil, ErrProgramStandingNotCovered
 	}
 	target := ProgramTemplateCheckout{Owner: s.owner, Revision: snap.Revision, InstallEntryId: entry, Template: preview.Template, ReleaseSha256: preview.Sha256,

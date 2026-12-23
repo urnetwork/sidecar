@@ -64,6 +64,8 @@ type ServiceComponentArgs struct {
 	Client func() (*ConnectionClient, error)
 	// The network's compute policy; an error, or none, refuses every call. Required.
 	Policy func() (*ComputePolicyView, error)
+	// Whether the policy is of an older head than the one this device has applied, whose own is on its way. Nil is never.
+	PolicyInstalling func() bool
 	// connect:<service>'s check; nil refuses every call.
 	Disclosures *ConnectDisclosureCheck
 	// The services a connection may be made to, for connections_list; nil lists none.
@@ -91,15 +93,17 @@ type ServiceComponent struct {
 	store         func() (*ConnectionStore, error)
 	client        func() (*ConnectionClient, error)
 	policy        func() (*ComputePolicyView, error)
-	disclosures   *ConnectDisclosureCheck
-	definitions   func() (ServiceDefinitionSource, error)
-	secrets       func() (*SecretMatcher, error)
-	secretMatch   *SecretMatchSettings
-	entries       ServiceEffectEntries
-	safety        *SafetySettings
-	clock         Clock
-	log           Logger
-	rates         *serviceRates
+	// See ServiceComponentArgs.PolicyInstalling.
+	policyInstalling func() bool
+	disclosures      *ConnectDisclosureCheck
+	definitions      func() (ServiceDefinitionSource, error)
+	secrets          func() (*SecretMatcher, error)
+	secretMatch      *SecretMatchSettings
+	entries          ServiceEffectEntries
+	safety           *SafetySettings
+	clock            Clock
+	log              Logger
+	rates            *serviceRates
 	// connection_request's cards waiting for the person and each run's requests (oauth_request.go)
 	requests *connectionRequests
 	// removes kind 26's Lookup from the Sidecar's gate; nil for none
@@ -131,21 +135,22 @@ func NewServiceComponent(args *ServiceComponentArgs) (*ServiceComponent, error) 
 	}
 	clock := clockOrReal(args.Clock)
 	return &ServiceComponent{
-		humanInput:  args.HumanInput,
-		settings:    settings,
-		store:       args.Store,
-		client:      args.Client,
-		policy:      args.Policy,
-		disclosures: args.Disclosures,
-		definitions: definitions,
-		secrets:     args.Secrets,
-		secretMatch: secretMatch,
-		entries:     args.Entries,
-		safety:      args.Safety,
-		clock:       clock,
-		log:         log,
-		rates:       newServiceRates(settings, clock),
-		requests:    newConnectionRequests(settings, clock),
+		humanInput:       args.HumanInput,
+		settings:         settings,
+		store:            args.Store,
+		client:           args.Client,
+		policy:           args.Policy,
+		policyInstalling: args.PolicyInstalling,
+		disclosures:      args.Disclosures,
+		definitions:      definitions,
+		secrets:          args.Secrets,
+		secretMatch:      secretMatch,
+		entries:          args.Entries,
+		safety:           args.Safety,
+		clock:            clock,
+		log:              log,
+		rates:            newServiceRates(settings, clock),
+		requests:         newConnectionRequests(settings, clock),
 	}, nil
 }
 
@@ -359,10 +364,11 @@ func newSidecarServiceComponent(sidecar *Sidecar) (*ServiceComponent, error) {
 		settings = DefaultOauthSettings()
 	}
 	component, err := NewServiceComponent(&ServiceComponentArgs{
-		Settings: settings,
-		Store:    sidecar.ConnectionStore,
-		Client:   sidecar.ConnectionClient,
-		Policy:   sidecar.ComputePolicy,
+		Settings:         settings,
+		Store:            sidecar.ConnectionStore,
+		Client:           sidecar.ConnectionClient,
+		Policy:           sidecar.ComputePolicy,
+		PolicyInstalling: sidecar.computePolicyInstalling,
 		Disclosures: NewConnectDisclosureCheck(func() (ConnectDisclosureSource, error) {
 			check, err := sidecar.ComputeDisclosureCheck()
 			if err != nil {

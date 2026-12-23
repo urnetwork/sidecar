@@ -298,8 +298,11 @@ func templateAttemptPrompt(request *ProgramTemplateFixRequest) string {
 // Whether an error is the end of the agent's own work, with the words for it.
 func templateStopWords(err error) string {
 	var stop *templateRunStop
-	if errors.As(err, &stop) {
+	switch {
+	case errors.As(err, &stop):
 		return stop.text
+	case errors.Is(err, ErrProgramTemplateNotInstalled):
+		return "it isn't installed, because its first run ended without its branch; install it again"
 	}
 	return ""
 }

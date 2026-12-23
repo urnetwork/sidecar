@@ -135,13 +135,12 @@ func VerifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 		return nil, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
 	}
 	if header.Kind().privateRedaction() {
-		// Never accept an agent's word, or an old pin interpreted against current membership. The check of the own
-		// stream below holds each to its member's vault, so no deposit is one.
+		// Never accept an agent's word. The check of the own stream below holds each to its member's vault, so no
+		// deposit is one, and its writer to one of the member's devices: at the push's pin, or for a pin from before
+		// this reader's log at the state it holds, as every other entry of the vault. A phone that started again would
+		// else read what a redaction took out of its own history as gone, and ask again about what its person decided.
 		row := header.Header
 		source := RecordSource(row.GetSource())
-		if atHead {
-			return nil, unjudged(ErrRecordEntryRefused)
-		}
 		if len(row.GetAgentId()) != 0 || row.GetAgentSource() != 0 || len(row.GetActionId()) != 0 ||
 			source != RecordSourceObserved && (source != RecordSourceApprover || header.Kind() == RecordKindRedactionConfirm) {
 			return nil, ErrRecordEntryRefused

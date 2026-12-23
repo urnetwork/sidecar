@@ -147,11 +147,11 @@ func (self *Sidecar) HarnessShow(ctx context.Context, params *HarnessShowParams)
 		}
 	}
 	reply := HarnessShowReplyOf(view, params, rebuilt)
-	if self.RedactionsPersonal() {
-		list, err := self.Redactions()
-		if err != nil {
-			return nil, err
-		}
+	list, err := self.appliedRedactions()
+	if err != nil {
+		return nil, err
+	}
+	if list != nil {
 		if err := reply.mask(list); err != nil {
 			return nil, err
 		}

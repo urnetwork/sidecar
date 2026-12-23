@@ -164,7 +164,7 @@ func (self *serviceGitRemote) ask(ctx context.Context, judgment *serviceJudgment
 		}
 		defer again.Clear()
 		request = build()
-		if err := component.sameCall(judgment, again, request.arguments); err != nil {
+		if err := component.sameCall(ctx, judgment, again, request.arguments); err != nil {
 			return nil, err
 		}
 		answer, _, err = self.send(ctx, judgment, again, request)
