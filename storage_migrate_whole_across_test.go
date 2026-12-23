@@ -310,6 +310,7 @@ func TestAJoinedDeviceKeepsAHolderTheLogStillAdmits(t *testing.T) {
 	log := world.net
 	next := log.device("next holder", log.ownerMemberId)
 	log.admitDevice(log.owner, next, 0)
+	world.store.publish(log)
 	device := newStorageJoinTestDevice(t, log.networkId, log.owner)
 	device.ownIsland(log)
 	device.holders.serve(world.holder.sidecarId, world.store)
