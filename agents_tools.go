@@ -219,6 +219,8 @@ type AgentsToolCaller struct {
 	TaintReasons func() []RunTaintReason
 	// The tool or ur command that sends, field 45's; "" names the tool itself.
 	Tool string
+	// A person started the run, so what an agent elsewhere reports of its prompt goes to them (agent_prompt).
+	forPerson bool
 }
 
 // Whether the caller's run reads tainted.
@@ -1614,6 +1616,12 @@ func (self *AgentsTools) Call(ctx context.Context, name string, caller *AgentsTo
 			return nil, err
 		}
 		return self.Send(ctx, caller, in)
+	case HarnessToolAgentPrompt:
+		in := &harnessAgentPromptIn{}
+		if err := decode(in); err != nil {
+			return nil, err
+		}
+		return self.promptElsewhere(ctx, caller, in)
 	case AgentToolBroadcast:
 		in := &AgentBroadcastToolArgs{}
 		if err := decode(in); err != nil {
@@ -1693,6 +1701,8 @@ type harnessAgentsTool struct {
 	network harnessDesignNetwork
 	// starts the import a send of this Harness's would reach, where its enclave is stopped
 	wakes *harnessImportWakes
+	// whether a person started a call's run; nil where the tool has no use for it
+	forPerson func(call *HarnessCall) bool
 
 	stateLock sync.Mutex
 	// each O call's kind-24 send, from its before-hook to its Execute
@@ -1751,8 +1761,8 @@ func (self *harnessAgentsTool) caller(call *HarnessCall, callId string) *AgentsT
 	caller := &AgentsToolCaller{
 		Agent: call.AgentName(), NameFixed: !run.terminalCommand() || run.Id() != (Id{}), Harness: self.skill.harness, Model: self.skill.model(call.AgentId()),
 		RunId: run.Id(), ToolCallId: callId, Tainted: run.Tainted, TaintReasons: run.scheduledRequestReasons, scheduled: run.scheduleRestricted, readerValues: run.readerValues,
-		LimitedUse: run.LimitedUse,
-		Taint:      func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
+		LimitedUse: run.LimitedUse, forPerson: self.forPerson != nil && self.forPerson(call),
+		Taint: func(ctx context.Context) error { return run.Taint(ctx, RunTaintUntrustedData) },
 	}
 	if self.enclaveRequest(call) {
 		caller.Tainted = func() bool { return true }
@@ -1797,6 +1807,12 @@ func (self *harnessAgentsTool) resolve(ctx context.Context, call *HarnessCall, a
 			return nil, err
 		}
 		return self.tools.resolveSend(ctx, caller, in)
+	case HarnessToolAgentPrompt:
+		in := &harnessAgentPromptIn{}
+		if err := decode(in); err != nil {
+			return nil, err
+		}
+		return self.tools.resolvePrompt(ctx, caller, in)
 	case AgentToolBroadcast:
 		in := &AgentBroadcastToolArgs{}
 		if err := decode(in); err != nil {
@@ -1838,11 +1854,11 @@ func (self *harnessAgentsTool) RunTier(call *HarnessCall, args []byte) string {
 	return HarnessToolTierOutward
 }
 
-// The name of the stopped import that an untainted run's agent_send goes to (§43.7), empty for every other call. A
+// The name of the stopped import that an untainted run's agent_send or agent_prompt goes to (§43.7), empty for every other call. A
 // tainted run's message asks for itself alone, kind 24, and then waits in its thread.
 func (self *harnessAgentsTool) stoppedImport(ctx context.Context, call *HarnessCall, args []byte) string {
 	run := call.Run()
-	if self.spec.Name != AgentToolSend || self.wakes == nil || run == nil || run.Id() == (Id{}) || run.scheduleRestricted || run.Tainted() || run.readerTargets.any() || !self.wakes.any() {
+	if !agentSendsOne(self.spec.Name) || self.wakes == nil || run == nil || run.Id() == (Id{}) || run.scheduleRestricted || run.Tainted() || run.readerTargets.any() || !self.wakes.any() {
 		return ""
 	}
 	resolved, err := self.resolve(ctx, call, args)
@@ -1931,6 +1947,8 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		}
 		if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
 			answer = attachedSent(sent)
+		} else if self.spec.Name == HarnessToolAgentPrompt {
+			answer = agentPromptAnswer(sent)
 		} else {
 			result := agentSendToolResultOf(sent)
 			answer = &AgentsToolAnswer{Text: result.text(), Data: result}
