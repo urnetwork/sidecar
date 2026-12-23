@@ -11,14 +11,15 @@
 // A parent that started after its child is no parent: the child's parent exited and the system reused its pid,
 // which Windows never repairs, so the walk stops there rather than join an unrelated process. A pid the table cannot
 // read ends the walk too. So an ancestry may be the first part of a longer one: a rule that must not take an agent for
-// the person asks toldProcessAncestors, which says so. Names are base names, lowercase without .exe on Windows, read only by the shell rule; a
-// start time is in Unix milliseconds, except on Linux, where it is milliseconds since boot, which tells processes
-// apart as well. None of it leaves the device or reaches a log (I-13).
+// the person asks toldProcessAncestors, which says so. Names are base names, lowercase without .exe on Windows, read
+// only by the shell rule; a start time is in Unix milliseconds, except on Linux, where it is milliseconds since boot,
+// which tells processes apart as well. None of it leaves the device or reaches a log (I-13).
 
 package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -118,8 +119,18 @@ const processAncestorsTryCount = 4
 // What it cannot tell is a process whose starter exited. The system gives such a process another parent, which the walk
 // follows, and Windows leaves it the exited one's pid, where the walk ends; there a process of another account's reads
 // as an exited one does. Such a process looks like the person's own.
-func toldProcessAncestors(table ProcessTable, pid int, depthCount int) ([]*ProcessInfo, error) {
-	return toldProcessAncestorsOn(table, pid, depthCount, processKeepsExitedParent)
+//
+// ErrProcessUnknown where pid is the caller's of the call ctx carries and its process has ended, though another has the
+// pid by now (daemon_peer.go).
+func toldProcessAncestors(ctx context.Context, table ProcessTable, pid int, depthCount int) ([]*ProcessInfo, error) {
+	ancestors, err := toldProcessAncestorsOn(table, pid, depthCount, processKeepsExitedParent)
+	if err != nil {
+		return nil, err
+	}
+	if !DaemonPeerStands(ctx, ancestors[0].Identity) {
+		return nil, ErrProcessUnknown
+	}
+	return ancestors, nil
 }
 
 // toldProcessAncestors on a system that leaves a process its exited parent's pid, or one that does not.
