@@ -76,7 +76,9 @@ type FakeTeeAuthority struct {
 	accountUntil   time.Time
 	technicalUntil time.Time
 	bound          map[sidecar.Id]computeservice.ComputeTeeLookup
-	calls          []string
+	// the keys of bound, the first bound first
+	boundKeys []sidecar.Id
+	calls     []string
 }
 
 var _ computeservice.ComputeTeeAuthority = (*FakeTeeAuthority)(nil)
@@ -127,13 +129,13 @@ func (self *FakeTeeAuthority) Calls() []string {
 	return slices.Clone(self.calls)
 }
 
-// The operations bound before their sends.
+// The operations bound before their sends, in the order they were bound.
 func (self *FakeTeeAuthority) Bound() []computeservice.ComputeTeeLookup {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	bound := []computeservice.ComputeTeeLookup{}
-	for _, lookup := range self.bound {
-		bound = append(bound, lookup)
+	for _, opKey := range self.boundKeys {
+		bound = append(bound, self.bound[opKey])
 	}
 	return bound
 }
@@ -222,10 +224,14 @@ func (self *FakeTeeAuthority) Bind(ctx context.Context, lookup computeservice.Co
 	self.call("Bind")
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if bound, ok := self.bound[lookup.OpKey]; ok && bound != lookup {
+	bound, ok := self.bound[lookup.OpKey]
+	if ok && bound != lookup {
 		return computeservice.ComputeTeeLookup{}, fmt.Errorf("%w: operation %s bound twice", ErrFakeTeeOperation, lookup.OpKey)
 	}
-	self.bound[lookup.OpKey] = lookup
+	if !ok {
+		self.bound[lookup.OpKey] = lookup
+		self.boundKeys = append(self.boundKeys, lookup.OpKey)
+	}
 	return lookup, nil
 }
 
