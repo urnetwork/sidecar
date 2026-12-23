@@ -840,6 +840,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
+	// set once the bridges stand
+	bridged := atomic.Pointer[urDaemonNetwork]{}
 	hosted := newUrDaemonHosted(ctx)
 	defer hosted.stop()
 	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
@@ -853,7 +855,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		// settings name, which each network's label refresh files its label under too (daemon_labels.go)
 		LabelRoot: settings.UserRoot,
 		Busy: func() bool {
-			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
+			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy()) || bridged.Load().carriesOverBridge()
 		},
 		BeforeUnlock: func() {
 			localInference.closePulls()
@@ -1018,6 +1020,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	network.bridges = newUrBridgeDaemon(ctx, bridgeArgs)
 	defer network.bridges.close()
+	bridged.Store(network)
 	// each hosted Sidecar's own wall-clock ends, its socket listeners' streams' grant ends among them, and ur share's
 	// expiries read the clock again beside the bridges' at each resume and at the desktop's cap (resume.go; sidecar's
 	// core_clock_check.go)

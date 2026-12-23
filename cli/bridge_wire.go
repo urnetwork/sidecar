@@ -909,6 +909,13 @@ func (self *urBridgeDaemon) tunDown() bool {
 	return true
 }
 
+// Whether ur tun is up, or comes back over a bridge still to be built.
+func (self *urBridgeDaemon) holdsTun() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.tun != nil || self.owedTun != nil
+}
+
 // The tun's status, nil while it is down.
 func (self *urBridgeDaemon) tunStatus() *urTunStatus {
 	tun := func() *urTun {
