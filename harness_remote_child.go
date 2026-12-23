@@ -419,13 +419,14 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	if !ok || link.grant == nil {
 		return nil, ErrHarnessRpcRefused
 	}
+	reaches := func(holds func(context.Context) bool) func(context.Context) bool {
+		return func(ctx context.Context) bool {
+			// a change of the configuration this device was only told of so far refuses nothing: it is followed first
+			return holds(ctx) && component.current() == host && target.standing() && link.grant.verifyFollowed(ctx) == nil
+		}
+	}
 	child := &HarnessRemoteChild{parent: parent, target: target, offer: offer, origin: origin, check: check, cancel: cancel, done: make(chan struct{}),
-		currentGrant: func(ctx context.Context) bool {
-			if !grant.current(ctx) {
-				return false
-			}
-			return component.current() == host && target.standing() && link.grant.verify() == nil
-		}}
+		currentGrant: reaches(grant.current)}
 	step = "the parent and the host as they are now"
 	cmd, err := offer.command()
 	if err != nil || !child.current(life) {
@@ -433,6 +434,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	}
 	step = "the host's answer"
 	response, err := remote.call(life, cmd, HarnessRpcLaunchAgent)
+	child.currentGrant = reaches(grant.stands)
 	if err != nil || !response.Success || jsonv2.Unmarshal(response.Data, &child.registration, jsonv2.RejectUnknownMembers(true)) != nil ||
 		!child.registration.valid() || !child.current(life) {
 		return nil, ErrHarnessRpcRefused
