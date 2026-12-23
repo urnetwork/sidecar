@@ -513,7 +513,8 @@ func (self *StorageTasks) finish(task *storageTask, run *storageTaskRun, err err
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.running, task.key)
-	if self.closed {
+	if self.closed || self.ctx.Err() != nil {
+		// the service that runs them ends its context first, then closes them: a run it cut off has not failed
 		return false
 	}
 	_, successor := self.pending[task.key]
