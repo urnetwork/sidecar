@@ -15,7 +15,7 @@
 // stand-ins, a generic value that is a UUID, and PEM blocks that hold no private key, which no rule matches.
 //
 // The rules are versioned: ScrubRulesVersion names the set, and each run's coverage may name it (§37.5's versions
-// row). The rescan a new version starts is scrub-history-rewrite's.
+// row). The rescan a new version starts is scrub_review.go's.
 
 package sidecar
 
@@ -55,6 +55,7 @@ const (
 var scrubAlwaysRuleIds = map[string]bool{
 	"private-key":     true,
 	"ur-authkey":      true,
+	"ur-invite":       true,
 	"urn-api-key":     true,
 	"ur-oauth-secret": true,
 }

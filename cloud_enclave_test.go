@@ -109,6 +109,7 @@ type testCloudEnclaveWorld struct {
 	expiresMs int64
 	enrolled  CloudEnclaveEnrolled
 	record    *SidecarIdentityRecord
+	anchor    *SidecarAnchor
 	clock     *testCloudEnclaveClock
 	settings  *CloudEnclaveSettings
 	provider  *CloudEnclaveProvider
@@ -148,36 +149,8 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 	world.expiresMs = max(world.verify.tdx.clock.Now().UnixMilli(), admit.net.timeMs) + 30*24*60*60*1000
 	world.verify.profile.ExpiresMs = world.expiresMs
 
-	// the sidecar the VM enrolled as: its own binding, whose identity key hash and ClientKey the evidence binds
-	identitySeed, clientSeed := make([]byte, 32), make([]byte, 32)
-	cryptorand.Read(identitySeed)
-	cryptorand.Read(clientSeed)
-	enrolledId := testConfigId("cloud enclave enrolled " + role.String())
-	signedBinding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
-		NetworkId: identity.NetworkId, SidecarId: enrolledId, ClientId: testConfigId("cloud enclave client " + role.String()),
-		Generation: 1, IssuedAt: time.UnixMilli(admit.net.timeMs).UTC(),
-	}, identitySeed, clientSeed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	binding, err := VerifySidecarIdentityBinding(signedBinding)
-	if err != nil {
-		t.Fatal(err)
-	}
-	identityKeySha256 := binding.IdentityKeySha256()
-	world.verify.keys.IdentityPublicKey = identityKeySha256[:]
-	world.verify.keys.ClientPublicKey = bytes.Clone(binding.ClientPublicKey)
-	world.record = &SidecarIdentityRecord{
-		SidecarId: enrolledId, IdentityPublicKey: bytes.Clone(binding.IdentityPublicKey), IdentityAlg: configIdentityAlgDouble,
-		Status: "active", Binding: signedBinding,
-	}
-	anchor := &SidecarAnchor{GenesisSha256: bytes.Repeat([]byte{0x5a}, 32)}
-	number, err := SafetyNumber(anchor.GenesisSha256, identityKeySha256)
-	if err != nil {
-		t.Fatal(err)
-	}
-	world.enrolled = CloudEnclaveEnrolled{SidecarId: enrolledId, SafetyNumber: number}
-
+	world.anchor = &SidecarAnchor{GenesisSha256: bytes.Repeat([]byte{0x5a}, 32)}
+	world.enroll(t, role.String())
 	world.provider, err = NewCloudEnclaveProvider(&CloudEnclaveProviderArgs{
 		Sidecar:  admit.sidecar,
 		Verifier: world.verify.verifier,
@@ -189,7 +162,7 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 			}
 			return world.record, nil
 		},
-		Anchor:   func() (*SidecarAnchor, error) { return anchor, nil },
+		Anchor:   func() (*SidecarAnchor, error) { return world.anchor, nil },
 		Settings: world.settings,
 		Clock:    world.clock,
 	})
@@ -197,6 +170,40 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 		t.Fatal(err)
 	}
 	return world
+}
+
+// The VM boots and enrolls as a new sidecar label names: its own binding, whose identity key hash and ClientKey the
+// evidence binds from here on.
+func (self *testCloudEnclaveWorld) enroll(t *testing.T, label string) *SidecarIdentityBinding {
+	t.Helper()
+	identitySeed, clientSeed := make([]byte, 32), make([]byte, 32)
+	cryptorand.Read(identitySeed)
+	cryptorand.Read(clientSeed)
+	enrolledId := testConfigId("cloud enclave enrolled " + label)
+	signedBinding, err := NewSidecarIdentityBinding(&SidecarIdentityBinding{
+		NetworkId: self.admit.sidecar.currentIdentity().NetworkId, SidecarId: enrolledId, ClientId: testConfigId("cloud enclave client " + label),
+		Generation: 1, IssuedAt: time.UnixMilli(self.admit.net.timeMs).UTC(),
+	}, identitySeed, clientSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, err := VerifySidecarIdentityBinding(signedBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityKeySha256 := binding.IdentityKeySha256()
+	self.verify.keys.IdentityPublicKey = identityKeySha256[:]
+	self.verify.keys.ClientPublicKey = bytes.Clone(binding.ClientPublicKey)
+	self.record = &SidecarIdentityRecord{
+		SidecarId: enrolledId, IdentityPublicKey: bytes.Clone(binding.IdentityPublicKey), IdentityAlg: configIdentityAlgDouble,
+		Status: "active", Binding: signedBinding,
+	}
+	number, err := SafetyNumber(self.anchor.GenesisSha256, identityKeySha256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.enrolled = CloudEnclaveEnrolled{SidecarId: enrolledId, SafetyNumber: number}
+	return binding
 }
 
 // The boot's own lines before any evidence: a log line and the VM's boot line (D-CORE-26).
@@ -441,6 +448,43 @@ func TestCloudEnclaveRefusesOtherVmEvidence(t *testing.T) {
 		if reads, deletes := vm.counts(); reads != 0 || deletes != 0 {
 			t.Errorf("%s: %d reads, %d deletions", invalid.name, reads, deletes)
 		}
+	}
+}
+
+// An egress whose first session the person ends.
+type testEndedEgress struct {
+	end context.CancelFunc
+}
+
+func (self *testEndedEgress) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
+	self.end()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A check the person ends while it reads the hardware makers' records refused nothing: the VM stands, unverified, and is
+// checked again, as where they end it before the VM's evidence is there.
+func TestCloudEnclaveStandsWhenItsCheckIsEnded(t *testing.T) {
+	world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	console := append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, world.bootstrap, world.verify.keys)...)
+	vm := &testCloudEnclaveVm{consoles: [][]byte{console}}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ended, err := NewAttestCollateralClient(&AttestCollateralClientArgs{Egress: &testEndedEgress{end: cancel}, Clock: world.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := world.verify.verifier.attest.collateral
+	world.verify.verifier.attest.collateral = ended
+	if verified, err := world.provider.Verify(ctx, world.args(vm)); verified != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("an ended check answered %v", err)
+	}
+	if _, deletes := vm.counts(); deletes != 0 {
+		t.Fatalf("an ended check deleted the VM %d times", deletes)
+	}
+	world.verify.verifier.attest.collateral = records
+	if verified, err := world.provider.Verify(t.Context(), world.args(vm)); verified == nil || err != nil {
+		t.Fatalf("the check made again answered %v", err)
 	}
 }
 

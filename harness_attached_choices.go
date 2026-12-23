@@ -240,6 +240,9 @@ type attachedStart struct {
 	Dir        string            `json:"dir,omitempty"`
 	ReadOnly   bool              `json:"read_only,omitempty"`
 	Disclosure *attachedNoticeId `json:"disclosure,omitempty"`
+	// The program whose work a person's run goes on with, from the page they
+	// send it from. An agent's run names none: its card says its program.
+	Program string `json:"program,omitempty"`
 }
 
 // What the app acknowledges for its exact offer.

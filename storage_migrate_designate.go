@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The moves a store indexer's designation and a store move make (STORAGE-814 T48; §11.13.1's designate, join, move and
 // bar rows; D-EVS-77, D-TEAM-36, D-TEAM-42; owner decision 816's answers 19 and 21): each recorded as a pending
@@ -22,16 +22,19 @@
 //	            (storageMoveProposeOnce): the same reason, whole or merge, source and destinations
 //
 // Each names what its source holds of every repo, counted as it is recorded, which the bar shows before anyone starts
-// it. A host that runs no evs client counts nothing.
+// it. A host that runs no evs client counts nothing. A join leaves out the vault its app made by itself and nobody has
+// put anything in: the store joined has the member's own, and there is nothing to ask the person about.
 //
-// A whole move's run fails closed (storage_migrate_whole.go), so these record the bar's moves and the wizard's
-// choices. A merge runs through the engine's merge provider (storage_migrate_scoped_merge.go), with the island the
+// A whole move into a store a device holds has no run (storage_migrate_whole.go), so these record the bar's moves and
+// the wizard's choices. A merge runs through the engine's merge provider (storage_migrate_scoped_merge.go), with the island the
 // device left reopened as its source (storage_component_source.go).
 //
-// Incomplete: the indexer's second store beside its own island; a merge proposal lost to a restart between a join's
-// completion and its record (the join keeps no island Genesis); the new designation or the retire a store move's
-// wizard signs, which the designation refuses while a store indexer stands and storage.designate's retire refuses
-// while the store is held (daemon_storage_migrate.go); a lost holder's move, which is the recovery's
+// A store move recorded on its holder is not run there: the device that takes the store runs the one it proposes to
+// itself as the log names it (storage_migrate_whole_across.go).
+//
+// Incomplete: a merge proposal lost to a restart between a join's completion and its record (the join keeps no island
+// Genesis); the retire a removal's wizard signs, which storage.designate refuses while the store is held
+// (daemon_storage_migrate.go); a lost holder's move, which is the recovery's
 // (storage_recover.go); and the removal's other devices, whose islands are built from their write queues
 // (storage_migrate_removal.go is not built).
 
@@ -70,8 +73,9 @@ type StorageMoveParams struct {
 // Proposals run one at a time in the process, so two callers never record one move twice.
 var storageMoveProposeLock sync.Mutex
 
-// The designating island's whole move, as this device's state stands: recorded pending, or the one already recorded;
-// nil with no error where none is due (the file header's designated row). Called at each limits answer.
+// The designating island's whole move, or an upgrade's (storage_migrate_upgrade.go), as this device's state stands:
+// recorded pending, or the one already recorded; nil with no error where none is due (the file header's designated
+// row). Called at each limits answer.
 func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration, error) {
 	identity := self.currentIdentity()
 	engine := self.StorageMigrations()
@@ -84,9 +88,13 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 		return nil, nil
 	}
 	inUse, initialized := self.storageJoinInUse()
+	if taken, err := self.proposeStoreTake(ctx, engine, identity, inUse, initialized, state); taken != nil || err != nil {
+		return taken, err
+	}
 	proposal := storageMoveDesignatedProposal(identity.SidecarId, inUse, initialized, state)
-	if proposal == nil {
-		return nil, nil
+	if proposal == nil || storageRefHosted(self.currentStoreRef()) {
+		// at a paid tier the store moves up instead (storage_migrate_upgrade.go)
+		return self.proposeStoreUpgrade(ctx, engine, identity, inUse, initialized, state)
 	}
 	repos, err := storageMigrationReposFrom(state, identity.SidecarId, self.clock.Now())
 	if err != nil {
@@ -123,31 +131,27 @@ func storageMoveDesignatedProposal(thisId Id, inUse StorageStoreRef, initialized
 	}
 }
 
-// The join row's proposal for the store at holderId under genesisSha256 this device's join completes into: its own
-// island in use, under islandGenesis, merging into a store of another Genesis. Nil where it does not hold: the island's
-// own store (the designating device's, which moves whole), another device's store in use, or a Genesis unknown.
-func storageMoveIslandMergeProposal(thisId Id, inUse StorageStoreRef, initialized bool, islandGenesis []byte, holderId Id, genesisSha256 []byte) *StorageMigrationProposal {
+// The join row's proposal for the store this device's join completes into: its own island in use, under islandGenesis,
+// merging into a store of another Genesis: the network's at another holder, or the one an export brought back to this
+// device (storage_restore.go). Nil where it does not hold: the island's own store (the designating device's, which moves
+// whole), another device's store in use, or a Genesis unknown.
+func storageMoveIslandMergeProposal(thisId Id, inUse StorageStoreRef, initialized bool, islandGenesis []byte, destination StorageStoreRef) *StorageMigrationProposal {
+	holderId := storageMigrateHolder(destination)
 	if !initialized || inUse.Mode != StorageModeIsland || inUse.HolderId == nil || *inUse.HolderId != thisId ||
-		len(islandGenesis) != sha256.Size || len(genesisSha256) != sha256.Size || bytes.Equal(islandGenesis, genesisSha256) ||
-		holderId == (Id{}) || holderId == thisId {
+		len(islandGenesis) != sha256.Size || len(destination.GenesisSha256) != sha256.Size || bytes.Equal(islandGenesis, destination.GenesisSha256) ||
+		holderId == (Id{}) || (holderId == thisId) != (destination.Mode == StorageModeIsland) {
 		return nil
 	}
 	source := inUse.clone()
 	source.GenesisSha256 = bytes.Clone(islandGenesis)
-	holder := holderId
-	return &StorageMigrationProposal{
-		Reason: SidecarMigrationDesignated,
-		Source: source,
-		Destinations: []StorageStoreRef{{
-			Mode: StorageModeNetwork, HolderId: &holder, GenesisSha256: bytes.Clone(genesisSha256),
-		}},
-	}
+	return &StorageMigrationProposal{Reason: SidecarMigrationDesignated, Source: source, Destinations: []StorageStoreRef{destination.clone()}}
 }
 
-// Records this device's island's merge into the network store at holderId, under genesisSha256, which its join is
+// Records this device's island's merge into the store destination names, which its join, or an export's return, is
 // completing (the file header's join row). Nil where nothing is due: no engine (no storage on this Sidecar), no island
-// of this device's in use or its log not verified, the island's own store, or an island with no repos.
-func (self *Sidecar) proposeIslandMerge(ctx context.Context, holderId Id, genesisSha256 []byte) error {
+// of this device's in use or its log not verified, the island's own store, or an island with no repos but a vault that
+// holds nothing and the listeners' list.
+func (self *Sidecar) proposeIslandMerge(ctx context.Context, destination StorageStoreRef) error {
 	identity := self.currentIdentity()
 	engine := self.StorageMigrations()
 	if identity == nil || engine == nil {
@@ -158,7 +162,7 @@ func (self *Sidecar) proposeIslandMerge(ctx context.Context, holderId Id, genesi
 		return nil
 	}
 	inUse, initialized := self.storageJoinInUse()
-	proposal := storageMoveIslandMergeProposal(identity.SidecarId, inUse, initialized, islandGenesis, holderId, genesisSha256)
+	proposal := storageMoveIslandMergeProposal(identity.SidecarId, inUse, initialized, islandGenesis, destination)
 	if proposal == nil {
 		return nil
 	}
@@ -170,7 +174,10 @@ func (self *Sidecar) proposeIslandMerge(ctx context.Context, holderId Id, genesi
 		return nil
 	}
 	// counted while this device still reads its island: once joined it no longer does
-	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
+	proposal.Repos, proposal.Count, proposal.LeaveEmptyVaults = repos, self.EvsClient() != nil, true
+	if record, err := self.storageStateRecord(); err == nil && record.StoreRestored != nil && bytes.Equal(record.StoreRestored.GenesisSha256, destination.GenesisSha256) {
+		proposal.DestinationExportMillis = record.StoreRestored.ExportTimeMs
+	}
 	_, err = storageMoveProposeOnce(ctx, engine, proposal, false)
 	return err
 }

@@ -55,6 +55,10 @@ const (
 	HarnessProfileEnclave HarnessProfile = "enclave"
 )
 
+// The name the opt-in workspace search is exposed under (harness_tool_rg.go), on every leg that has a Harness, since a
+// helper's rules name it where the tool itself does not build.
+const HarnessToolRg = "rg"
+
 // One tool's registration.
 type HarnessToolSpec struct {
 	Name string

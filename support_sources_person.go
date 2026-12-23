@@ -15,7 +15,7 @@ const supportPersonConfigKey = "support"
 
 // Reads and writes the person's support key where every device and agents' enclave of theirs reads it: their harness
 // config in their vault, whose only door is MemberHarnessConfig (models_member_config.go). A sidecar with no vault to
-// read keeps its own: a tagged one, and one that has verified no network yet.
+// read, as a tagged one, and one that has verified no network yet, takes no change and goes by the defaults.
 type memberSupportPersonSource struct {
 	sidecar *Sidecar
 }
@@ -47,22 +47,37 @@ func (self *memberSupportPersonSource) read(ctx context.Context) (*MemberHarness
 	return config.ReadKept(ctx)
 }
 
-// See SupportPersonSource. The caller holds the person's confirmation: the app's own settings or /dev/tty (§28.6).
+// See SupportPersonSource. The caller holds the person's confirmation: the app's own settings or /dev/tty (§28.6). A
+// vault that cannot take the change now is an error, as for any other key of the config: kept here alone, the change
+// would hold on none of their other devices, and the next read of the vault would undo it.
 func (self *memberSupportPersonSource) SetSupportPerson(ctx context.Context, key *SupportPersonKey) error {
 	config, err := self.sidecar.MemberHarnessConfig()
 	if err != nil {
 		return err
 	}
+	return setSupportPersonKey(ctx, config, key)
+}
+
+// Writes the person's support key in config by their confirmed act.
+func setSupportPersonKey(ctx context.Context, config *MemberHarnessConfig, key *SupportPersonKey) error {
 	value, err := json.Marshal(key)
 	if err != nil {
 		return err
 	}
-	_, err = config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(*MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
-		return []*MemberHarnessConfigEdit{{Path: []string{supportPersonConfigKey}, Value: value}}, nil
+	_, err = config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {
+		edits := []*MemberHarnessConfigEdit{{Path: []string{supportPersonConfigKey}, Value: value}}
+		if !key.Agents {
+			// off for the agents ends each agent's own grant of automatic reports, in the same write
+			edit, err := supportAutoAgentsEndedEdit(read)
+			if err != nil {
+				return nil, err
+			}
+			if edit != nil {
+				edits = append(edits, edit)
+			}
+		}
+		return edits, nil
 	})
-	if errors.Is(err, ErrHarnessConfigUnavailable) || errors.Is(err, ErrHarnessConfigNoVault) {
-		return nil
-	}
 	return err
 }
 

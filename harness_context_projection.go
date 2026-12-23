@@ -49,6 +49,16 @@ func harnessContextEditStartOf(entry *HarnessPiEntry) (*harnessContextEditStart,
 	return start, true
 }
 
+// The last entry of the branch this entry starts, where the harness edited or compacted its own context, and whether it
+// starts one. The entries from here to that last one repeat what the run said before.
+func (self *HarnessPiEntry) ContextEditTail() (string, bool) {
+	start, ok := harnessContextEditStartOf(self)
+	if !ok {
+		return "", false
+	}
+	return start.Tail, true
+}
+
 var errHarnessContextEditRefused = errors.New("context edit refused")
 
 // A protocol tool name written into a drop stub never carries free-form text.

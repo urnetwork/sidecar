@@ -533,6 +533,15 @@ messages:
         address: "ops@acme.root.example"
         display_name: "Operations"
       }
+  - name: inbox-preferences-reports
+    type: MailInboxPreferences
+    hex: "120b08011001188094e0f5cf33"
+    text: |
+      reports {
+        network_off: true
+        provider_on: true
+        notice_time_ms: 1773800000000
+      }
 
 # A deposit's plaintext: the message as received, its MailDeposit, then u32be of that MailDeposit's length.
 trailers:

@@ -285,8 +285,12 @@ func (self *BridgeEgressPolicy) FriendsAndFamilyEgress() bool {
 // connect.EgressHook: decides one flow by the published state. See the file's comment.
 func (self *BridgeEgressPolicy) ResolveEgress(flow *connect.EgressFlow) connect.EgressDecision {
 	var reachEvent BridgeReachEvent
-	decision := self.resolveEgress(self.state.Load(), flow, &reachEvent)
+	state := self.state.Load()
+	decision := self.resolveEgress(state, flow, &reachEvent)
 	self.noteEgressReach(&reachEvent)
+	if decision.Verdict != connect.EgressVerdictLocalTcp {
+		self.noteSshRefusal(state, flow)
+	}
 	return decision
 }
 

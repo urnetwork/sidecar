@@ -11,6 +11,8 @@
 // A named enclave needs an explicit person on /dev/tty before the only program.run call. The daemon checks the
 // person and the live management target independently. Local runs keep the same rule as other program acts. The program's own words
 // (its prompts, its agents' names) print sanitized, and --json prints terminal-safe JSON.
+// An installed template runs in the enclave its schedule names (§41.7), so its run is always confirmed there too,
+// whether or not --enclave names it. The template's id names its program where the person has one alone.
 
 package main
 
@@ -41,11 +43,11 @@ func init() {
 
 // ur program run: the person's act.
 func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	id, err := urProgramId(options)
+	network := urOptionString(options, "--network")
+	id, err := urProgramTemplateProgram(ctx, cli, options, network)
 	if err != nil {
 		return err
 	}
-	network := urOptionString(options, "--network")
 	var deadline time.Time
 	if value := urOptionString(options, "--deadline"); value != "" {
 		deadline, err = time.Parse(time.RFC3339, value)
@@ -83,8 +85,12 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 	params := &sidecar.DaemonProgramRunParams{Deadline: deadline, Network: network, Program: id.String(), Inputs: inputs, Enclave: enclave}
 	result := &sidecar.ProgramRunResult{}
 	var done bool
-	if enclave != "" {
+	template := page.Program != nil && page.Program.Kind == sidecar.ProgramKindTemplate
+	if enclave != "" || template {
 		question := fmt.Sprintf("Run program %s with these inputs on enclave %s?", id, sidecar.HarnessSanitizeLine(enclave))
+		if enclave == "" {
+			question = fmt.Sprintf("Run template %s now, in the enclave its schedule names and within its budget?", sidecar.HarnessSanitizeLine(page.Program.Name))
+		}
 		done, err = confirmOnTty(cli, question)
 		if err == nil && done {
 			err = cli.callDaemon(ctx, sidecar.DaemonMethodProgramRun, params, true, result)
@@ -103,6 +109,11 @@ func runUrProgramRun(ctx context.Context, cli *urCli, options docopt.Opts) error
 		return printUrProgramJson(cli, result)
 	}
 	name := sidecar.HarnessSanitizeLine(result.Name)
+	if result.Schedule != nil {
+		cli.printf("Started template %s on enclave %s, run %s.\nWhat it comes to shows in ur program status %s; its schedule stays as it is.\n",
+			name, sidecar.HarnessSanitizeLine(result.Enclave), result.Run, result.Program)
+		return nil
+	}
 	cli.printf("Started program %s: agent %s on %s, run %s.\n", result.Program, name,
 		sidecar.HarnessSanitizeLine(result.Model), result.Run)
 	if result.Tainted {

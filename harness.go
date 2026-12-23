@@ -186,6 +186,8 @@ type HarnessBudgetRaise struct {
 	Period string
 	// The signed registration for day and month budgets.
 	billingAgentId *Id
+	// The cap to ask for, zero for the settings' multiple of the one that ran out.
+	amountNanoUsd uint64
 }
 
 // Kind 21's builder (BAL's, on CACL's version-5 rules): the compute_budget_raise action for the person to approve, its
@@ -482,6 +484,8 @@ type Harness struct {
 	hostsLock sync.Mutex
 	hosts     *HarnessHostPool
 	openHosts func(current *HarnessHostPool) *HarnessHostPool
+	// The enclaves its agents' commands may run in.
+	commandHosts harnessCommandHosts
 	// Writes of this device's status to the vault, joined at Close.
 	hostSaves sync.WaitGroup
 	// Writers' copies on their way out (freeCopy), joined at Close.

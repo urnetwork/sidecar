@@ -745,7 +745,7 @@ func TestIndexerStoreNamesAnEnclaveOnlyWithPersistentDisk(t *testing.T) {
 }
 
 // The device a store hands itself out to whole (§11.12's store row): an Owner's own consented device while it stands,
-// and no other member's, no paired or tagged one, and none that is suspended, revoked or past its admission.
+// and no other member's, no paired or read_only one, and none that is suspended or revoked.
 func TestOwnersConsentedDeviceAlone(t *testing.T) {
 	net := newTestConfigNet(t)
 	expect := func(what string, device testConfigDevice, at time.Time, want bool) {
@@ -760,11 +760,13 @@ func TestOwnersConsentedDeviceAlone(t *testing.T) {
 	_, member := net.consentedMember("member")
 	expect("a member's consented device", member, now, false)
 	expect("the owner's paired device", net.admitPaired("the owner's paired laptop"), now, false)
+	frame := net.device("the owner's picture frame", net.ownerMemberId)
+	net.admitDevice(net.owner, frame, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	expect("the owner's read_only device", frame, time.UnixMilli(net.log.State().TimeMs()), false)
 	phone := net.device("the owner's phone", net.ownerMemberId)
-	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.admission(phone, nil, false, net.timeMs+time.Hour.Milliseconds(), 0))
+	net.admitDevice(net.owner, phone, 0)
 	now = time.UnixMilli(net.log.State().TimeMs())
 	expect("the owner's other device", phone, now, true)
-	expect("the same past its admission", phone, now.Add(2*time.Hour), false)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: net.header(), Subject: phone.sidecarId.Bytes(), SuspendId: NewId().Bytes()})
 	expect("the same suspended", phone, now, false)
 	tablet := net.device("the owner's tablet", net.ownerMemberId)

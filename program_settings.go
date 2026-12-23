@@ -12,6 +12,12 @@ type ProgramSettings struct {
 	ImportHost ProgramImportHost `json:"-"`
 	// Installed by ProgramPacks for a single authenticated member.
 	importStore programImportStore
+	// Takes why a page was read again, nil for nobody.
+	importReread func(error)
+	// How many times an installed import's page is read while the import changes under the read, as long as the first
+	// read began within ImportReadRetryWindow (§43.13). Zero reads it once.
+	ImportReadTryMaxCount int
+	ImportReadRetryWindow time.Duration
 	// Eval-suite runs per arm and task (§41.19), at least three.
 	EvalRunCount int
 	// Smallest paired benefit required for a draft, expressed as a fraction.
@@ -24,14 +30,66 @@ type ProgramSettings struct {
 	TemplateOutputMaxByteCount int
 	// Maximum bytes of one pinned executable. Zero disables all tools.
 	TemplateToolMaxByteCount int64
+	// The system and machine of the agents' enclave, whose pins a preview shows and its runner fetches.
+	TemplateToolPlatform string
+	// The longest one pinned artifact may take to arrive. Zero fetches nothing.
+	TemplateToolFetchTimeout time.Duration
+	// The unpacked bytes and the entries of one pinned archive. Zero unpacks nothing.
+	TemplateToolExpandedMaxByteCount int64
+	TemplateToolEntryMaxCount        int
+	// The bytes of verified artifacts a runner keeps for its next run, those the release no longer pins dropped first. Zero keeps the last alone.
+	TemplateToolCacheMaxByteCount int64
+	// The bytes and files of one repository a template reads. Zero reads none.
+	TemplateTreeMaxByteCount int64
+	TemplateTreeFileMaxCount int
+	// One answer of a git host's: its bytes, the objects in it, and the commits a run's read of the history asks for at
+	// once. Zero reads no repository on a git host.
+	TemplateFetchMaxByteCount   int64
+	TemplateFetchObjectMaxCount int
+	TemplateFetchCommitCount    int
+	// Branches of one repository on a git host that a runner keeps until their person answers, the oldest dropped first.
+	TemplateKeptBranchMaxCount int
+	// The commits a reader follows from a branch's tip to find an approved base or a delivery.
+	TemplateHistoryMaxCount int
+	// Where a runner lays out a checkout inside the agents' container. Each has a new directory of its own.
+	TemplateWorkDirectory string
+	// How long a stopped command in the agents' container gets to end.
+	TemplateStopTimeout time.Duration
+	// The longest a first run may take, and its tries where only the way to the repository, a tool or the container failed.
+	TemplateInstallTimeout  time.Duration
+	TemplateInstallTryCount int
+	// How long an install waits on the person's device for its first run on the enclave before it says that it runs.
+	TemplateInstallWaitTimeout time.Duration
 	// Bytes of canonical template definition including its install files. Zero refuses templates.
 	TemplateMaxByteCount int
 	// Maximum characters in a template's goal or reasons. Zero refuses templates.
 	TemplateGoalMaxCharCount int
 	// Maximum characters in the completion criteria. Zero refuses templates.
 	TemplateDoneMaxCharCount int
+	// Bytes of a template run's result in its schedule's record. Zero keeps none.
+	TemplateResultMaxByteCount int `settings:"zero"`
+	// Characters in each of its texts.
+	TemplateResultTextMaxCharCount int
+	// Entries in each of its lists.
+	TemplateResultListMaxCount int
+	// How long a run fuzzes one target, and all of them together (§41.17). Where more targets share the whole than fit,
+	// each gets its part of it, and never less than the least. Zero for the first two fuzzes nothing.
+	TemplateFuzzTargetTimeout    time.Duration `settings:"zero"`
+	TemplateFuzzRunTimeout       time.Duration `settings:"zero"`
+	TemplateFuzzTargetMinTimeout time.Duration
+	// Places a run with nothing to fix asks properties for. Zero asks for none.
+	TemplateProposalMaxCount int `settings:"zero"`
+	// How far back a commit that removed a flag still speaks for a deletion (§41.18).
+	TemplateSignalMaxAge time.Duration
+	// Commits one read of a repository's history follows, the bytes of one object it takes, and the bytes of one
+	// commit's changed files. Zero reads no history.
+	TemplateHistoryCommitMaxCount     int `settings:"zero"`
+	TemplateHistoryObjectMaxByteCount int
+	TemplateHistoryCommitMaxByteCount int
 	// Set only on a dedicated, verified import runtime.
 	importWrites func() *ProgramImportWrites
+	// Reserved by an enclave's daemon before it knows whether its room is an import's (ReserveProgramImport).
+	importReserved func() *ProgramImportWrites
 	// The clock schedules fall due on. Nil is the Sidecar's own, always outside a test.
 	scheduleClock Clock
 	// Name characters. Zero allows no name.
@@ -50,9 +108,12 @@ type ProgramSettings struct {
 	// no value, so a program that asks an input cannot run.
 	RunInputMaxByteCount int
 	// Bounds of the branch and pull request a template's run delivers (§41.12).
+	TemplateEval     *ProgramTemplateEvalSettings
 	TemplateDelivery *ProgramTemplateDeliverySettings
 	// Age a program can appear in Recent. Zero disables Recent.
 	RecentWindow time.Duration
+	// Bytes of one agent's instructions as a person writes them in place. Zero allows none.
+	InstructionsMaxByteCount int
 	// Bytes in a compressed archive. Zero allows no archive data.
 	CompressedMaxByteCount int64
 	// Bytes in an expanded archive. Zero allows no archive data.
@@ -167,12 +228,32 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
-		TemplateDelivery:           DefaultProgramTemplateDeliverySettings(),
+		ImportReadTryMaxCount:      3,
+		ImportReadRetryWindow:      10 * time.Second,
 		EvalRunCount:               3,
 		EvalMargin:                 0.02,
 		EvalDraftByteCount:         64 * 1024,
 		TemplateOutputMaxByteCount: 8 * 1024 * 1024,
 		TemplateToolMaxByteCount:   512 * 1024 * 1024,
+		TemplateToolPlatform:       "linux/amd64",
+		TemplateToolFetchTimeout:   10 * time.Minute,
+
+		TemplateToolExpandedMaxByteCount: 2 * 1024 * 1024 * 1024,
+		TemplateToolEntryMaxCount:        100_000,
+		TemplateToolCacheMaxByteCount:    4 * 1024 * 1024 * 1024,
+		TemplateTreeMaxByteCount:         256 * 1024 * 1024,
+		TemplateTreeFileMaxCount:         50_000,
+		TemplateFetchMaxByteCount:        512 * 1024 * 1024,
+		TemplateFetchObjectMaxCount:      500_000,
+		TemplateFetchCommitCount:         100,
+		TemplateKeptBranchMaxCount:       16,
+		TemplateHistoryMaxCount:          10_000,
+		TemplateWorkDirectory:            "/var/tmp",
+		TemplateStopTimeout:              10 * time.Second,
+		TemplateInstallTimeout:           2 * time.Hour,
+		TemplateInstallTryCount:          3,
+		TemplateInstallWaitTimeout:       20 * time.Second,
+
 		TemplateMaxByteCount:       1024 * 1024,
 		TemplateGoalMaxCharCount:   1000,
 		TemplateDoneMaxCharCount:   2000,
@@ -184,6 +265,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		InputMaxCount:              16,
 		RunInputMaxByteCount:       256 * 1024,
 		RecentWindow:               30 * 24 * time.Hour,
+		InstructionsMaxByteCount:   64 * 1024,
 		CompressedMaxByteCount:     64 * 1024 * 1024,
 		ExpandedMaxByteCount:       512 * 1024 * 1024,
 		EntryMaxCount:              10_000,
@@ -223,6 +305,21 @@ func DefaultProgramSettings() *ProgramSettings {
 		PromptWriteCount:           3,
 		FinishQueueMaxCount:        256,
 		FinishPendingMaxCount:      64,
+
+		TemplateEval:     DefaultProgramTemplateEvalSettings(),
+		TemplateDelivery: DefaultProgramTemplateDeliverySettings(),
+
+		TemplateResultMaxByteCount:        32 * 1024,
+		TemplateResultTextMaxCharCount:    600,
+		TemplateResultListMaxCount:        64,
+		TemplateFuzzTargetTimeout:         10 * time.Minute,
+		TemplateFuzzRunTimeout:            time.Hour,
+		TemplateFuzzTargetMinTimeout:      time.Minute,
+		TemplateProposalMaxCount:          12,
+		TemplateSignalMaxAge:              180 * 24 * time.Hour,
+		TemplateHistoryCommitMaxCount:     2000,
+		TemplateHistoryObjectMaxByteCount: 16 * 1024 * 1024,
+		TemplateHistoryCommitMaxByteCount: 32 * 1024 * 1024,
 
 		DeclaredWorkTitleMaxCharCount: 120,
 		DeclaredWorkNoteMaxCharCount:  200,

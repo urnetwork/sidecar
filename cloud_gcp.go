@@ -23,8 +23,8 @@
 // person's, confirmed by the wizard's methods, never an MCP tool's (D-MCP-39). An error here names an HTTP status and
 // Google's status code at most, never a token, an invite or a response body.
 //
-// CloudGcpAdapter, at the end of this file, is the engine's CloudAdapter, CloudInviteReplacer, CloudVmDeleter,
-// CloudSignInAdapter and CloudProjectLister on Google Cloud (cloud_adapter.go; question
+// CloudGcpAdapter, at the end of this file, is the engine's CloudAdapter, CloudInviteReplacer, CloudVmRestarter,
+// CloudVmMover, CloudVmDeleter, CloudSignInAdapter and CloudProjectLister on Google Cloud (cloud_adapter.go; question
 // cloud-gcp-setup-sign-in-new-stack, QD-1857): a new stack's sign-in leaves its setup (the token and the project the
 // person picked) in the adapter's memory, which CreateStack spends and erases once it has kept the device's
 // credential; an existing stack's sign-in adds this device's provider to the stack's pool, as each device signs in
@@ -120,6 +120,8 @@ var (
 	// Google refused the act for the project's quota, its billing, or the machines its zone has left; the credential
 	// that asked stands. The refusal's code says which (cloudGcpHoldReason).
 	errCloudGcpHeld = errors.New("gcp holds the project back")
+	// A VM that is not the stack's has its data disk, which Google attaches for writing to one VM at a time.
+	errCloudGcpDiskElsewhere = errors.New("another VM has the stack's data disk")
 	// Google refused the call otherwise, a 4xx not above.
 	errCloudGcpRefused = errors.New("gcp refused the call")
 	// Google did not answer, or answered 5xx: the call may be tried again.
@@ -377,6 +379,50 @@ func newCloudGcpStack(stackId Id, project string, projectNumber string, region s
 	}
 }
 
+// The name of the VM an image update makes for incarnation, beside the stack's others (cloud_enclave_update.go).
+func cloudGcpNextInstance(stackId Id, incarnation uint64) string {
+	return cloudGcpNamePrefix + hex.EncodeToString(stackId[:]) + "-" + strconv.FormatUint(incarnation, 10)
+}
+
+// Whether name is a name of stackId's VM: the stack's first, or that of an incarnation an image update moved it to,
+// whose number is answered, 0 for the first.
+func cloudGcpInstanceIncarnation(stackId Id, name string) (uint64, bool) {
+	first := cloudGcpNamePrefix + hex.EncodeToString(stackId[:])
+	if name == first {
+		return 0, true
+	}
+	suffix, ok := strings.CutPrefix(name, first+"-")
+	if !ok {
+		return 0, false
+	}
+	incarnation, err := strconv.ParseUint(suffix, 10, 64)
+	return incarnation, err == nil && 2 <= incarnation && name == cloudGcpNextInstance(stackId, incarnation)
+}
+
+// Whether two maps of stackId's names by role name the same stack: every name alike but the VM's, which an image update
+// changes in the stack record and not in the credential each device keeps, so there each names a VM of the stack's.
+func cloudGcpSameStack(stackId Id, a map[string]string, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for role, name := range a {
+		other, ok := b[role]
+		if !ok {
+			return false
+		}
+		if role == cloudGcpNameInstance {
+			_, first := cloudGcpInstanceIncarnation(stackId, name)
+			_, second := cloudGcpInstanceIncarnation(stackId, other)
+			if !first || !second {
+				return false
+			}
+		} else if name != other {
+			return false
+		}
+	}
+	return true
+}
+
 // The stack's names by role, for the stack record.
 func (self *cloudGcpStack) names() map[string]string {
 	return map[string]string{
@@ -394,7 +440,7 @@ func (self *cloudGcpStack) names() map[string]string {
 	}
 }
 
-// The stack a record's names describe, refused unless every name is the one the stack id derives, so a record edited
+// The stack a record's names describe, refused unless every name is one the stack id derives, so a record edited
 // elsewhere never points a call at another resource.
 func cloudGcpStackFromNames(stackId Id, project string, region string, names map[string]string) (*cloudGcpStack, error) {
 	stack := newCloudGcpStack(stackId, project, names[cloudGcpNameProjectNumber], region, names[cloudGcpNameZone])
@@ -403,6 +449,9 @@ func cloudGcpStackFromNames(stackId Id, project string, region string, names map
 	}
 	if _, err := strconv.ParseUint(stack.ProjectNumber, 10, 64); err != nil {
 		return nil, fmt.Errorf("%w: the stack's project number does not read", errCloudGcpResponse)
+	}
+	if _, ok := cloudGcpInstanceIncarnation(stackId, names[cloudGcpNameInstance]); ok {
+		stack.Instance = names[cloudGcpNameInstance]
 	}
 	for role, name := range stack.names() {
 		if names[role] != name {
@@ -928,6 +977,8 @@ func cloudGcpEngineError(err error) error {
 		return cloudRefusal(CloudCodeAccessRemoved, "Google Cloud refused this device's access: its provider, the stack's pool or its service account was removed in the console; sign in again")
 	case errors.Is(err, errCloudGcpHeld) && errors.As(err, &statusError):
 		return cloudRefusal(CloudCodeRefused, cloudGcpHoldReason(statusError.code)+" ("+statusError.code+")")
+	case errors.Is(err, errCloudGcpDiskElsewhere):
+		return cloudRefusal(CloudCodeConflict, "another VM has the stack's data disk: detach it there in the Google Cloud console, then try again")
 	case errors.Is(err, errCloudGcpNotOffered):
 		return cloudRefusal(CloudCodeNotOffered, "Google Cloud does not offer this kind, machine type or region here")
 	case errors.Is(err, errCloudGcpSettings):
@@ -1301,7 +1352,9 @@ func (self *CloudGcpAdapter) stackOfInstance(stackId Id, setup *cloudGcpSetup, i
 	if index <= 0 {
 		return nil, cloudGcpEngineError(fmt.Errorf("%w: the VM's zone does not read", errCloudGcpResponse))
 	}
-	return newCloudGcpStack(stackId, setup.project, setup.projectNumber, zone[:index], zone), nil
+	stack := newCloudGcpStack(stackId, setup.project, setup.projectNumber, zone[:index], zone)
+	stack.Instance = instance.Name
+	return stack, nil
 }
 
 // The VM's serial port output, at most maxByteCount bytes.
@@ -1360,6 +1413,111 @@ func (self *CloudGcpAdapter) ReplaceInvite(ctx context.Context, resources *Cloud
 	})
 }
 
+// Stops the stack's VM, gives it an enclave's next B, nonce and invite, and starts it (cloud_enclave_restart.go).
+func (self *CloudGcpAdapter) RestartVm(ctx context.Context, resources *CloudStackResources, boot *CloudVmBoot) error {
+	if err := boot.check(); err != nil {
+		return err
+	}
+	return self.withKept(ctx, resources, func(stack *cloudGcpStack, token []byte) error {
+		return self.api.restart(ctx, token, stack, base64.RawURLEncoding.EncodeToString(boot.Bootstrap),
+			base64.RawURLEncoding.EncodeToString(boot.Nonce), boot.Invite)
+	})
+}
+
+// The setup the person's sign-in for stack left, and a copy of its token; CLOUD_SIGN_IN without a live one in the
+// stack's project.
+func (self *CloudGcpAdapter) stackSetup(stack *cloudGcpStack) (*cloudGcpSetup, []byte, error) {
+	setup, _ := self.setupFor(stack.StackId, false)
+	if setup == nil || setup.project != stack.Project {
+		return nil, nil, cloudRefusal(CloudCodeSignIn, "sign in to Google Cloud on this device for the stack: its kept credential makes and moves nothing")
+	}
+	token, err := self.setupToken(setup)
+	if err != nil {
+		return nil, nil, err
+	}
+	return setup, token, nil
+}
+
+// Whether the person's sign-in for the stack is at hand (CloudVmMover).
+func (self *CloudGcpAdapter) MoveReady(resources *CloudStackResources) error {
+	stack, err := self.stackOf(resources)
+	if err != nil {
+		return err
+	}
+	_, token, err := self.stackSetup(stack)
+	clear(token)
+	return err
+}
+
+// The stack on the VM of incarnation (CloudVmMover).
+func (self *CloudGcpAdapter) NextVm(resources *CloudStackResources, incarnation uint64) (*CloudStackResources, error) {
+	stack, err := self.stackOf(resources)
+	if err != nil {
+		return nil, err
+	}
+	stack.Instance = cloudGcpNextInstance(stack.StackId, incarnation)
+	if _, ok := cloudGcpInstanceIncarnation(stack.StackId, stack.Instance); !ok {
+		return nil, cloudRefusal(CloudCodeInvalid, "an image update is of a later incarnation than the first")
+	}
+	return self.resourcesOf(stack), nil
+}
+
+// Makes the next VM from the release's image, without the data disk, which no VM but the stack's may have, and binds the stack's role on it, so every device
+// that manages the stack acts on it as on the one before (CloudVmMover).
+func (self *CloudGcpAdapter) MakeNextVm(ctx context.Context, args *CloudNextVmArgs) error {
+	if args == nil {
+		return cloudRefusal(CloudCodeInvalid, "no VM to make")
+	}
+	if err := args.Boot.check(); err != nil {
+		return err
+	}
+	stack, err := self.stackOf(args.Next)
+	if err != nil {
+		return err
+	}
+	_, token, err := self.stackSetup(stack)
+	if err != nil {
+		return err
+	}
+	defer clear(token)
+	return cloudGcpEngineError(self.api.createNext(ctx, token, &cloudGcpCreateArgs{
+		Stack: stack, Kind: args.Kind, MachineType: args.MachineType, Invite: args.Boot.Invite,
+		Bootstrap: base64.RawURLEncoding.EncodeToString(args.Boot.Bootstrap), Nonce: base64.RawURLEncoding.EncodeToString(args.Boot.Nonce),
+		NoDataDisk: true,
+	}))
+}
+
+// Moves the data disk from one of the stack's VMs, stopped first, to next's, and spends the sign-in, the last this act
+// needs (CloudVmMover). A disk that is there already asks for no sign-in.
+func (self *CloudGcpAdapter) MoveDataDisk(ctx context.Context, from *CloudStackResources, next *CloudStackResources) error {
+	source, err := self.stackOf(from)
+	if err != nil {
+		return err
+	}
+	target, err := self.stackOf(next)
+	if err != nil {
+		return err
+	}
+	moved := false
+	if err := self.withKeptStack(ctx, target, func(token []byte) error {
+		instance, err := self.api.instance(ctx, token, target)
+		moved = instance.hasDisk(target)
+		return err
+	}); err != nil || moved {
+		return err
+	}
+	setup, token, err := self.stackSetup(target)
+	if err != nil {
+		return err
+	}
+	defer clear(token)
+	if err := self.api.moveDataDisk(ctx, token, source, target); err != nil {
+		return cloudGcpEngineError(err)
+	}
+	self.endSetup(target.StackId, setup)
+	return nil
+}
+
 // Adds a device's provider, its trust store that device's stack CA alone, to the stack's pool.
 func (self *CloudGcpAdapter) AddIdentity(ctx context.Context, resources *CloudStackResources, identity *CloudDeviceIdentity) error {
 	if identity == nil {
@@ -1378,8 +1536,17 @@ func (self *CloudGcpAdapter) RemoveIdentity(ctx context.Context, resources *Clou
 }
 
 // Deletes the stack's VM alone under the kept credential, its data disk and the stack's identities kept: what an
-// enclave whose evidence was refused loses (D-ENC-19).
+// enclave whose evidence was refused loses (D-ENC-19), and what an image update leaves. Under a setup sign-in kept for
+// the stack that token deletes it, which also sees a VM the stack's role was not yet bound on.
 func (self *CloudGcpAdapter) DeleteVm(ctx context.Context, resources *CloudStackResources) error {
+	stack, err := self.stackOf(resources)
+	if err != nil {
+		return err
+	}
+	if _, token, err := self.stackSetup(stack); err == nil {
+		defer clear(token)
+		return cloudGcpEngineError(self.api.deleteInstance(ctx, token, stack))
+	}
 	return self.withKept(ctx, resources, func(stack *cloudGcpStack, token []byte) error {
 		return self.api.deleteInstance(ctx, token, stack)
 	})
@@ -1682,14 +1849,12 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 // project holds the stack's VM, this device's provider is added to the stack's pool under the setup token, its key and
 // CA made where it has none, and the credential names the stack. Where it holds none (a create that stopped before its
 // VM, or a delete that removed it), the credential this device keeps for the stack in that project stands, else one
-// naming the project alone, which CreateStack or Delete completes under the setup.
+// naming the project alone, which CreateStack or Delete completes under the setup. existingResource is an answer that
+// picked no project (QD-2045): a device that keeps no credential is then refused, as nothing is there to sign in to.
 func (self *CloudGcpAdapter) joinStack(ctx context.Context, stackId Id, setup *cloudGcpSetup, token []byte, start *CloudSignInStart, existingResource bool) (*CloudCredential, error) {
 	instance, err := self.api.findInstance(ctx, token, setup.project, stackId)
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
-	}
-	if instance == nil && existingResource {
-		return nil, cloudRefusal(CloudCodeSignIn, "the recorded VM no longer exists")
 	}
 	if instance == nil {
 		kept, err := self.args.Credentials.Get(stackId)
@@ -1698,6 +1863,9 @@ func (self *CloudGcpAdapter) joinStack(ctx context.Context, stackId Id, setup *c
 		}
 		if kept != nil && kept.Cloud == CloudGcp && kept.Account == setup.project {
 			return kept, nil
+		}
+		if existingResource {
+			return nil, cloudRefusal(CloudCodeSignIn, "the recorded VM no longer exists")
 		}
 		return &CloudCredential{Cloud: CloudGcp, StackId: stackId, Account: setup.project}, nil
 	}

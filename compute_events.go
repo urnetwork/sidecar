@@ -116,9 +116,8 @@ type computeLowTracker struct {
 	state   ComputeAccountState
 	version uint64
 	notice  *ComputeLowNotice
-	// The newest suspension the reads saw, nil for none, and the last read at any other state.
-	suspension  *EnclaveAccountSuspension
-	unsuspended time.Time
+	// The newest suspension the reads saw, nil for none.
+	suspension *EnclaveAccountSuspension
 }
 
 // The notice a read of balance at now raises, or nil: a read older than the newest applied, one at the same state, or
@@ -137,14 +136,15 @@ func (self *computeLowTracker) apply(balance *ComputeBalance, now time.Time) *Co
 	self.state = balance.State
 	self.version = balance.Version
 	if balance.State == ComputeAccountStateSuspended {
-		if !known || previous != ComputeAccountStateSuspended {
-			self.suspension = &EnclaveAccountSuspension{After: self.unsuspended}
+		// two reads may have a whole payment between them, so another time is another suspension
+		if !known || previous != ComputeAccountStateSuspended || !self.suspension.Start.Equal(balance.stateTime) {
+			self.suspension = &EnclaveAccountSuspension{Start: balance.stateTime}
 		}
-	} else {
-		if known && previous == ComputeAccountStateSuspended {
+	} else if known && previous == ComputeAccountStateSuspended {
+		self.suspension.Until = balance.stateTime
+		if balance.stateTime.IsZero() {
 			self.suspension.Until = now
 		}
-		self.unsuspended = now
 	}
 	if known && previous == balance.State {
 		if self.notice != nil && self.notice.State == balance.State {

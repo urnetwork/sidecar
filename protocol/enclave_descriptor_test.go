@@ -54,10 +54,10 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 		"1 enclave_id bytes", "2 incarnation uint64", "3 bootstrap_sha256 bytes", "4 payload_root_sha256 bytes",
 		"5 keys_sha256 bytes", "6 evidence_sha256 bytes", "7 ssh_keys_sha256 bytes",
 	},
-	"EnclaveEvidenceRequest": {"1 nonce bytes"},
+	"EnclaveEvidenceRequest": {"1 nonce bytes", "2 offline_input bool"},
 	"EnclaveEvidenceResult": {
 		"1 answer EnclaveEvidenceAnswer", "2 bootstrap bytes", "3 mail_receiver_up bool", "4 search_up bool",
-		"5 harness_serving bool", "6 cards_taken_over bool",
+		"5 harness_serving bool", "6 cards_taken_over bool", "7 offline_input EnclaveOfflineInput",
 	},
 	"EnclaveSettingsRequest":  {"1 sealed_bundle bytes"},
 	"EnclaveSettingsResult":   {"1 sealed_bundle_sha256 bytes"},
@@ -85,6 +85,7 @@ var testEnclaveValues = map[protoreflect.Name][]string{
 		"3 ENCLAVE_STOP_CAUSE_BALANCE", "4 ENCLAVE_STOP_CAUSE_LOSS", "5 ENCLAVE_STOP_CAUSE_KEEPER",
 		"6 ENCLAVE_STOP_CAUSE_AGE",
 	},
+	"EnclaveOfflineInput": {"0 ENCLAVE_OFFLINE_INPUT_UNSPECIFIED", "1 ENCLAVE_OFFLINE_INPUT_NONE", "2 ENCLAVE_OFFLINE_INPUT_TAKEN"},
 }
 
 // A field as listed: number, name, then its message's or enum's name or its kind, "repeated " first for a list.

@@ -198,7 +198,7 @@ func TestProgramImportSetup(t *testing.T) {
 		if len(state.Usage) != 3 || !state.Usage[0].Denied || state.Usage[1].Bytes != 43 || !state.Usage[2].Denied {
 			t.Fatal(state.Usage)
 		}
-		if !slices.Equal(host.installs.Command, []string{"ur", "install", harness, "--gateway"}) || host.installs.Egress != "default" {
+		if !slices.Equal(host.installs.Command, importInstallCommand(harness)) || host.installs.Egress != "default" {
 			t.Fatal(host.installs)
 		}
 		switch harness {

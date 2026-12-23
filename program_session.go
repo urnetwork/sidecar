@@ -594,12 +594,20 @@ func (self *ProgramSession) redactedPrompt(where *RedactWhere, text string, fall
 	}
 	redacted, _ := redactor.RedactKindAt(RecordKindProgram, where, []byte(text))
 	prompt := string(redacted)
-	for line := range strings.SplitSeq(prompt, "\n") {
-		if name := programPromptLine(line, self.settings); name != "" {
-			return prompt, name
-		}
+	if name := programPromptName(prompt, self.settings); name != "" {
+		return prompt, name
 	}
 	return prompt, programPromptLine(fallback, self.settings)
+}
+
+// The name a prompt gives its program: its first line with words in it, empty for none.
+func programPromptName(prompt string, settings *ProgramSettings) string {
+	for line := range strings.SplitSeq(prompt, "\n") {
+		if name := programPromptLine(line, settings); name != "" {
+			return name
+		}
+	}
+	return ""
 }
 
 // Freezes a prompt in the member's own vault scope. A failed capture is never retried with a different prompt.
@@ -759,7 +767,7 @@ func (self *Harness) agentProgram(spec *HarnessAgentSpec, start *harnessAgentSta
 		return harnessProgramCopy(parentProgram), false, nil
 	case spec.Program != nil:
 		return harnessProgramCopy(spec.Program), false, nil
-	case start.continuation != nil || self.programs == nil:
+	case start.continuation != nil || start.driver != nil || self.programs == nil:
 		return nil, false, nil
 	}
 	program := NewId()

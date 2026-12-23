@@ -89,7 +89,10 @@ func urEnclaveReleaseMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			return struct{}{}, nil
 		}}
 	}
-	return []*sidecar.DaemonMethod{method(urEnclaveHeldMethod, false), method(urEnclaveReleaseMethod, true)}
+	release := method(urEnclaveReleaseMethod, true)
+	// it waits for the person's own approval, on this device or their phone, which takes as long as they take
+	release.Long = true
+	return []*sidecar.DaemonMethod{method(urEnclaveHeldMethod, false), release}
 }
 
 // The inventory command cannot pass a selection or prompt for a release.
@@ -128,6 +131,9 @@ func urShowEnclaveHeld(ctx context.Context, cli *urCli, options docopt.Opts, ref
 		if version.CanReview() {
 			status = fmt.Sprintf("tainted, writer %s, agent %s, run %s", version.WriterId, version.AgentId, version.RunId)
 		}
+		if version.Waits != "" {
+			status += "  waits for " + sidecar.HarnessSanitizeLine(version.Waits)
+		}
 		cli.printf("%s  %s  %s  version %d  %s\n", version.Ref, version.RepoId, sidecar.HarnessSanitizeLine(version.Path), version.Version, status)
 	}
 	request.List, request.Refs = list, refs
@@ -153,7 +159,7 @@ func runUrEnclaveRelease(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("Versions remain held.\n")
 		return nil
 	}
-	if err := cli.callDaemon(ctx, urEnclaveReleaseMethod, request, true, &struct{}{}); err != nil {
+	if err := cli.awaitDaemon(ctx, urEnclaveReleaseMethod, request, true, &struct{}{}); err != nil {
 		return err
 	}
 	cli.printf("Release submitted for enclave %s.\n", list.EnclaveId)
