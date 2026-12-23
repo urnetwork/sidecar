@@ -15303,8 +15303,9 @@ inventory each repo, its size, its destination and the time it should take at th
           history shown apart with DESIGN-COMPUTE.md §24.10's offer to expire old blobs before a move into a smaller
           store, against the destination's room: the hosted limit less the network's stored bytes, both read
           from QuotaLimits, which carries the hosted stored_byte_count (§20.7; QD-1581), with
-          storage_overage_max on Team, or a held store's cap and disk; a repo that does not fit is left out, staying
-          in its source with the bar; a migration's evs transfer debits as any evs transfer does (§20.6), its
+          storage_overage_max on Team, or a held store's cap and disk, as its holder last reported them, read again
+          while the review waits; a repo that does not fit is left out by the person, staying in its source with the
+          bar, and one the destination refuses for want of room under its copy waits as a clash, retry or skip; a migration's evs transfer debits as any evs transfer does (§20.6), its
           relayed traffic as relayed traffic does, and what it writes counts toward the hosted store's stored bytes
           or the held store's cap
 copy      per repo, the source's committed history in version order through the destination's migration mode, which
@@ -24367,7 +24368,8 @@ func (self *SidecarMigrations) Start(migrationId *Id, destinationId *Id, callbac
 	// whose store is held elsewhere drives its holder's daemon, which moves it (§11.13.1); remote: storage.migrate,
 	// confirmed
 func (self *SidecarMigrations) Resolve(clashId *Id, choice string, callback SidecarResultCallback) // keep-both | merge
-	// | skip, one of the clash's Choices; remote: storage.migrate's resolve for the clash's migration, confirmed
+	// | skip, one of the clash's Choices; while the inventory's review waits, a repo's id with skip leaves it out of the
+	// move and with retry takes it in again; remote: storage.migrate's resolve for the clash's migration, confirmed
 func (self *SidecarMigrations) ApproveSettings(clashId *Id, itemIds *StringList, callback SidecarResultCallback)
 	// the review's answer where the clash says Review: the ReviewItems to sign, an empty list for none; remote:
 	// storage.migrate's approve, confirmed
