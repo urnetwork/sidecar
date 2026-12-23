@@ -1,4 +1,4 @@
-# metadata_list.yml v89; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v90; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -406,6 +406,8 @@
 # v89, updated 2026-12-19 for mail policy hosts and check history (QD-2239 and QD-2243).
 # The existing dns-1 row covers policy MX names and withdrawal time, and up to 30 days of check results.
 # The admin event rules and the separate 90-day duties for departed domains stay in force.
+# v90, updated 2026-12-23 for owner decision 1149. `ur`'s releases are on the sidecar repository, so ext-17, GitHub,
+# also sees `ur update`'s daily read, and ext-11, Cloudflare in front of ur.io, no longer does.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -1114,7 +1116,7 @@ ext-10:
 ext-11:
   service: Cloudflare, which terminates https://ur.io
   store: external
-  sees: every request to https://ur.io, page requests, smtp-7's fetches and `ur update`'s daily reads of `latest.json` among them, with the client's address and time; it can alter page script, and through it request views while that script runs; never the key origin's code, key or token, since sidecar.ur.io is served direct (EX7; §19.5's W10)
+  sees: every request to https://ur.io, page requests and smtp-7's fetches among them, with the client's address and time; it can alter page script, and through it request views while that script runs; never the key origin's code, key or token, since sidecar.ur.io is served direct (EX7; §19.5's W10)
   why: ur.io is served through it; the key origin is not (owner decision 211)
   ttl: Cloudflare's
   owner: §18.8
@@ -1156,8 +1158,8 @@ ext-16:
 ext-17:
   service: GitHub, which serves the release artifacts
   store: external
-  sees: per download, by install.sh or `ur update`, the client's address and time and the file's name, which names the release, the system and the architecture; no account, token, cookie or sidecar id
-  why: a release's artifacts are assets of its GitHub release, and `ur` checks each against the sums both release keys sign (§4.10; DESIGN-COMPUTE.md §45)
+  sees: per daily check of `ur`, the client's address and time, which say that the address runs `ur`; per download, by install.sh or `ur update`, those and the file's name, which names the release, the system and the architecture; no account, token, cookie or sidecar id
+  why: a release of `ur` is one of urnetwork/sidecar on GitHub, statement, sums, signatures and artifacts, and `ur` checks each against the sums both release keys sign (§4.10; DESIGN-COMPUTE.md §45; owner decision 1149)
   ttl: GitHub's
   owner: §4.10
 compute-1:

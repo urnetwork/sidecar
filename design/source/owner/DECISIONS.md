@@ -7427,4 +7427,4 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - It amends owner decisions 264 and 820, by which the signed sums and the pointer to the newest release are on ur.io. It also replaces the two offline keys of 264, 821's answer 6 and 822, which were never made.
     - Cost: one person with that Mac can release alone, where the two offline keys would have taken two people.
     - Open: the old release key was also to certify the key that signs the compute policy (DESIGN-COMPUTE.md §5.4). The owner was asked about `ur`'s releases, so that certificate still needs an offline key, which doesn't exist yet. Whether it stays that way is a separate question.
-    - Not built (2026-12-23), except that the full build on this release's branch already makes `ur`. Until its design is written, §§4.10 and 4.12 and DESIGN-COMPUTE.md §45 describe the way it was.
+    - Folded: §2.6, §2.8 (ext-11, ext-17), §4.10, §4.12, D-REPO-7, D-REPO-12; DESIGN-COMPUTE.md §45. Built; no release of `ur` is published yet, which only the owner can do.
