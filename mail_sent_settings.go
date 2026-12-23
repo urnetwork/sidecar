@@ -1,7 +1,7 @@
 //go:build !ios_extension
 
-// The bounds of a message as it was sent (mail_sent.go) and of its pictures (mail_sent_picture.go), here since
-// MailSettings names them on every leg.
+// The bounds of a message as it was sent (mail_sent.go) and of its pictures (mail_sent_picture.go, mail_sent_web.go),
+// here since MailSettings names them on every leg.
 
 package sidecar
 
@@ -12,6 +12,16 @@ import (
 
 // A picture this device does not show: no format it reads, broken, or past MailSentPictureSettings. Never names it.
 var ErrMailSentPicture = errors.New("mail: this device does not show that picture")
+
+// This device has no way out through the network to load pictures by, or its network's policy lets nothing be fetched.
+// Nothing falls back to a direct connection.
+var ErrMailSentPicturesOff = errors.New("mail: this device loads no pictures from the web")
+
+// A load of a message's pictures from the web, as the client keeps it (mail_sent_web.go).
+type mailSentLoading interface {
+	// Stops what it still asks for, and gives its way out back. Returns at once.
+	end()
+}
 
 // What a message as it was sent is held to. Every value must be positive.
 type MailSentSettings struct {
@@ -41,6 +51,8 @@ type MailSentSettings struct {
 	FileMaxCount int
 	// What one picture is held to.
 	Picture *MailSentPictureSettings
+	// What one load of a message's pictures from the web is held to.
+	Web *MailSentWebSettings
 }
 
 // See each value.
@@ -59,6 +71,7 @@ func DefaultMailSentSettings() *MailSentSettings {
 		MailToTextMaxByteCount: 8 * 1024,
 		FileMaxCount:           1000,
 		Picture:                DefaultMailSentPictureSettings(),
+		Web:                    DefaultMailSentWebSettings(),
 	}
 }
 
@@ -66,7 +79,8 @@ func DefaultMailSentSettings() *MailSentSettings {
 func (self *MailSentSettings) valid() bool {
 	return 0 < self.HtmlMaxByteCount && 0 < self.DepthMaxCount && 0 < self.Duration && 0 < self.BlockMaxCount && 0 < self.SpanMaxCount &&
 		0 < self.LinkMaxCount && 0 < self.TextMaxByteCount && 0 < self.BlockMaxByteCount && 0 < self.PictureMaxCount &&
-		0 < self.LinkMaxByteCount && 0 < self.MailToTextMaxByteCount && 0 < self.FileMaxCount && self.Picture != nil && self.Picture.valid()
+		0 < self.LinkMaxByteCount && 0 < self.MailToTextMaxByteCount && 0 < self.FileMaxCount && self.Picture != nil && self.Picture.valid() &&
+		self.Web != nil && self.Web.valid()
 }
 
 // What one picture of a message is held to, so reading it holds at most about 55 MiB: its bytes, its decoded pixels,
@@ -103,4 +117,38 @@ func DefaultMailSentPictureSettings() *MailSentPictureSettings {
 func (self *MailSentPictureSettings) valid() bool {
 	return 0 < self.MaxByteCount && 0 < self.DecodeMaxByteCount && 0 < self.Duration && 0 < self.PixelMaxCount && 0 < self.SidePixelMaxCount &&
 		0 < self.JpegQuality && self.JpegQuality <= 100
+}
+
+// What one load of a message's pictures from the web is held to (mail_sent_web.go). Every value must be positive.
+type MailSentWebSettings struct {
+	// The longest one picture is waited for, its redirects included: 15 s.
+	Timeout time.Duration
+	// The longest a load lasts, after which what has not come is not waited for: 60 s.
+	Duration time.Duration
+	// The most pictures asked for at once: 4, so what is held of them stays under 20 MiB beside the one being written
+	// anew.
+	AtOnceMaxCount int
+	// The most redirects one picture follows: 3. Senders count a reader by one or two.
+	RedirectMaxCount int
+	// The bytes a load may take in all, past which each picture is refused: 20 MiB.
+	MaxByteCount int64
+	// The most loads at once, past which the oldest ends: 4.
+	LoadMaxCount int
+}
+
+// See each value.
+func DefaultMailSentWebSettings() *MailSentWebSettings {
+	return &MailSentWebSettings{
+		Timeout:          15 * time.Second,
+		Duration:         60 * time.Second,
+		AtOnceMaxCount:   4,
+		RedirectMaxCount: 3,
+		MaxByteCount:     20 * 1024 * 1024,
+		LoadMaxCount:     4,
+	}
+}
+
+// Whether every value is in range.
+func (self *MailSentWebSettings) valid() bool {
+	return 0 < self.Timeout && 0 < self.Duration && 0 < self.AtOnceMaxCount && 0 < self.RedirectMaxCount && 0 < self.MaxByteCount && 0 < self.LoadMaxCount
 }

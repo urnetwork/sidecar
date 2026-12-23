@@ -206,6 +206,26 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(image, bytes.NewReader(image.Data))
+	case MailRemoteCallLoadPictures:
+		request := &mailRemoteMessageRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		load, err := self.LoadSentPictures(ctx, MailMessageRef{Month: request.Month, Id: request.Id})
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(&mailRemoteLoadReply{Load: load}, nil)
+	case MailRemoteCallReadLoadedPicture:
+		request := &mailRemoteLoadedPictureRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		image, err := self.ReadLoadedPicture(ctx, MailMessageRef{Month: request.Month, Id: request.Id}, request.Load, request.Picture)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(image, bytes.NewReader(image.Data))
 	case MailRemoteCallOpenFile:
 		request := &mailRemoteFileRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil {

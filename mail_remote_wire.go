@@ -65,6 +65,8 @@ const (
 	mailRemoteCodeTooLarge = "too_large"
 	// The receiver does not show that picture of a message (ErrMailSentPicture).
 	mailRemoteCodePicture = "picture"
+	// The receiver loads no pictures from the web (ErrMailSentPicturesOff).
+	mailRemoteCodeNoPictures = "no_pictures"
 	// The receiver has no search engine
 	mailRemoteCodeNoSearch = "no_search"
 	// A send names a recipient outside the network, and neither the receiver nor the paired device proves.
@@ -304,6 +306,8 @@ func mailRemoteCodeError(code string) error {
 		return fmt.Errorf("%w: %w", ErrMailStoreTooLarge, ErrMailRemoteRefused)
 	case mailRemoteCodePicture:
 		return fmt.Errorf("%w: %w", ErrMailSentPicture, ErrMailRemoteRefused)
+	case mailRemoteCodeNoPictures:
+		return fmt.Errorf("%w: %w", ErrMailSentPicturesOff, ErrMailRemoteRefused)
 	case mailRemoteCodeNoSearch:
 		return fmt.Errorf("%w: %w", ErrMailSearchUnavailable, ErrMailRemoteRefused)
 	case mailRemoteCodeInternetSend:
@@ -365,6 +369,8 @@ func mailRemoteErrorCode(err error) (int, string) {
 		return http.StatusRequestEntityTooLarge, mailRemoteCodeTooLarge
 	case errors.Is(err, ErrMailSentPicture):
 		return http.StatusUnprocessableEntity, mailRemoteCodePicture
+	case errors.Is(err, ErrMailSentPicturesOff):
+		return http.StatusServiceUnavailable, mailRemoteCodeNoPictures
 	case errors.Is(err, ErrMailSearchUnavailable):
 		return http.StatusServiceUnavailable, mailRemoteCodeNoSearch
 	case errors.Is(err, ErrMailRemoteSendInternet):
@@ -495,6 +501,16 @@ type mailRemoteMessageRequest struct {
 type mailRemoteSentPictureRequest struct {
 	mailRemoteMessageRequest
 	Picture int `json:"picture"`
+}
+
+// load_pictures' answer, whose request is a message's, and read_loaded_picture's request.
+type mailRemoteLoadReply struct {
+	Load Id `json:"load"`
+}
+
+type mailRemoteLoadedPictureRequest struct {
+	mailRemoteSentPictureRequest
+	Load Id `json:"load"`
 }
 
 // erased's request and its answer, one for each message in order.

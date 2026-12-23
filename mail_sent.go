@@ -14,7 +14,7 @@
 //	          words name another. A mailto link is what it asks to be written, never sent by itself
 //	pictures  by number. One inside the message (cid:, data:) is read by ReadSentPicture, decoded here and written
 //	          anew, so the system's decoder never sees a sender's bytes (mail_sent_picture.go); one from the web is a
-//	          place with its host, and nothing here asks for it
+//	          place with its host, which nothing asks for until the person does (mail_sent_web.go)
 //	files     every attachment with its size as it is saved and what its first bytes say it is (mail_file.go), the ones
 //	          whose picture shows among them, so a person can save each
 //	left out  counted by kind, so the page says in one line that something is missing
@@ -23,7 +23,7 @@
 //	          (MailView.Entry), so nothing of an erased message is left here. A paired device keeps the receiver's answer
 //	          sealed as it keeps the message's text (mail_remote_cache.go)
 //	memory    one read at a time on the device, whoever asks: MailSentSettings' HtmlMaxByteCount and the blocks of it,
-//	          or one picture (MailSentPictureSettings)
+//	          or one picture (MailSentPictureSettings), beside the few from the web on their way (MailSentWebSettings)
 //
 // An agent never reads this: mail_read's text is MailClient.Read's (harness_mail_read.go), and no tool names a picture.
 // Nothing here logs an address, a host or a byte of a message. Safe for concurrent use.
@@ -115,6 +115,8 @@ type MailSentPicture struct {
 	// what ReadSentPicture reads: the leaf it came in, or its data: address
 	leafNumber int
 	data       string
+	// what LoadSentPictures asks the web for: no app and no paired device is told it
+	address string
 }
 
 // What a message has that its blocks do not, by kind.

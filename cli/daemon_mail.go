@@ -30,7 +30,10 @@
 //	mail.read_sent       the message as it was sent: its HTML as plain blocks, its links and its pictures' places
 //	                     (MailClient.ReadSent), never the HTML itself. It and mail.read_picture are for the person's
 //	                     screen: a caller under a harness reads mail.read's text
-//	mail.read_picture    one picture that came inside it, as the core wrote it anew (MailClient.ReadSentPicture)
+//	mail.read_picture    one picture that came inside it, as the core wrote it anew (MailClient.ReadSentPicture), or
+//	                     with load one from the web (MailClient.ReadLoadedPicture)
+//	mail.load_pictures   begins to load its pictures from the web, which the person asked for
+//	                     (MailClient.LoadSentPictures), for the person's own app alone as well
 //	mail.read_file       one file of it, in parts (daemon_mail_file.go), for the person's own app alone
 //	mail.drafts          the messages the person has not sent, and mail.keep_draft and mail.drop_draft, which keep one and
 //	                     let one go (daemon_mail_draft.go), for the person's own app alone; mail.attach_file and
@@ -96,6 +99,7 @@ const (
 	urMethodMailRead             = "mail.read"
 	urMethodMailReadSent         = "mail.read_sent"
 	urMethodMailReadPicture      = "mail.read_picture"
+	urMethodMailLoadPictures     = "mail.load_pictures"
 	urMethodMailReadFile         = "mail.read_file"
 	urMethodMailUnread           = "mail.unread"
 	urMethodMailFlags            = "mail.flags"
@@ -524,6 +528,8 @@ type urMailInboxClient interface {
 	ReadMessage(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailInboxRead, error)
 	ReadSent(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailSentMessage, error)
 	ReadSentPicture(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailSentImage, error)
+	LoadSentPictures(ctx context.Context, ref sidecar.MailMessageRef) (sidecar.Id, error)
+	ReadLoadedPicture(ctx context.Context, ref sidecar.MailMessageRef, load sidecar.Id, number int) (*sidecar.MailSentImage, error)
 	OpenFile(ctx context.Context, ref sidecar.MailMessageRef, number int) (*sidecar.MailOpenedFile, error)
 	CheckMessage(ctx context.Context, ref sidecar.MailMessageRef) error
 	Drafts(ctx context.Context) ([]*sidecar.MailDraft, error)
@@ -632,6 +638,15 @@ type urMailReadPictureParams struct {
 	Network string `json:"network,omitempty"`
 	Id      string `json:"id"`
 	Picture int    `json:"picture"`
+	// For one from the web, what mail.load_pictures answered.
+	Load *sidecar.Id `json:"load,omitempty"`
+}
+
+// mail.load_pictures' reply.
+type urMailLoadPicturesReply struct {
+	Load *sidecar.Id `json:"load,omitempty"`
+	// this device loads none
+	Off bool `json:"off,omitempty"`
 }
 
 // mail.read_picture's reply.
@@ -802,7 +817,12 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				image, err := inbox.ReadSentPicture(ctx, ref, params.Picture)
+				var image *sidecar.MailSentImage
+				if params.Load == nil {
+					image, err = inbox.ReadSentPicture(ctx, ref, params.Picture)
+				} else {
+					image, err = inbox.ReadLoadedPicture(ctx, ref, *params.Load, params.Picture)
+				}
 				if errors.Is(err, sidecar.ErrMailSentPicture) {
 					// an answer and no failure: asking again changes nothing
 					return &urMailReadPictureReply{Refused: true}, nil
@@ -811,6 +831,31 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				return &urMailReadPictureReply{MailSentImage: image, Data: image.Data}, nil
+			},
+		},
+		{
+			Name: urMethodMailLoadPictures,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailReadParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				ref, err := sidecar.ParseMailMessageRef(params.Id)
+				if err != nil {
+					return nil, err
+				}
+				inbox, err := screen(ctx, call, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				load, err := inbox.LoadSentPictures(ctx, ref)
+				if errors.Is(err, sidecar.ErrMailSentPicturesOff) {
+					return &urMailLoadPicturesReply{Off: true}, nil
+				}
+				if err != nil {
+					return nil, err
+				}
+				return &urMailLoadPicturesReply{Load: &load}, nil
 			},
 		},
 		{

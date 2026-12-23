@@ -819,7 +819,7 @@ func (self *mailSentBuilder) picture(attributes *mailSentAttributes) {
 	case "data":
 		picture.Inside, picture.data = true, source
 	default:
-		_, picture.Host, _ = mailSentWebAddress(source, self.settings.HtmlMaxByteCount)
+		picture.address, picture.Host, _ = mailSentWebAddress(source, self.settings.HtmlMaxByteCount)
 	}
 	if !picture.Inside && picture.Host == "" {
 		self.message.LeftOut.Pictures += 1

@@ -58,6 +58,10 @@ const (
 	// A message as it was sent, and one picture that came inside it (mail_sent.go): blocks and a copy the receiver makes
 	MailRemoteCallReadSent        = "read_sent"
 	MailRemoteCallReadSentPicture = "read_sent_picture"
+	// Its pictures from the web once the person asks (mail_sent_web.go), which are never cached: a load the receiver
+	// begins, and one picture of it
+	MailRemoteCallLoadPictures      = "load_pictures"
+	MailRemoteCallReadLoadedPicture = "read_loaded_picture"
 	// One of its files, its bytes the reply's body (mail_file.go)
 	MailRemoteCallOpenFile = "open_file"
 	// Which of some messages an erasure names (mail_draft.go)
@@ -84,7 +88,8 @@ const (
 func mailRemoteCallIsRead(call string) bool {
 	switch call {
 	case MailRemoteCallList, MailRemoteCallListAddress, MailRemoteCallListSelected, MailRemoteCallRead, MailRemoteCallReadMessage,
-		MailRemoteCallReadSent, MailRemoteCallReadSentPicture, MailRemoteCallOpenFile, MailRemoteCallErased, MailRemoteCallFind,
+		MailRemoteCallReadSent, MailRemoteCallReadSentPicture, MailRemoteCallLoadPictures, MailRemoteCallReadLoadedPicture, MailRemoteCallOpenFile,
+		MailRemoteCallErased, MailRemoteCallFind,
 		MailRemoteCallUnread, MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
 		return true
 	}

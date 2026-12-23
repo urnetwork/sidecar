@@ -434,6 +434,8 @@ type testUrMailInboxClient struct {
 	files     map[sidecar.Id]string
 	attachErr error
 	found     []*sidecar.MailFindArgs
+	// what LoadSentPictures answers
+	loadId sidecar.Id
 }
 
 func (self *testUrMailInboxClient) Find(ctx context.Context, args *sidecar.MailFindArgs) (*sidecar.MailFindResult, error) {
@@ -520,6 +522,27 @@ func (self *testUrMailInboxClient) ReadSentPicture(ctx context.Context, ref side
 	defer self.inboxLock.Unlock()
 	self.reads = append(self.reads, ref)
 	return &sidecar.MailSentImage{Type: "image/png", Width: number, Height: 1, Trust: sidecar.MailTrust(self.read.Trust), Data: []byte("a synthetic picture")}, nil
+}
+
+// It loads none where it has no loadId.
+func (self *testUrMailInboxClient) LoadSentPictures(ctx context.Context, ref sidecar.MailMessageRef) (sidecar.Id, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.reads = append(self.reads, ref)
+	if self.loadId == (sidecar.Id{}) {
+		return sidecar.Id{}, sidecar.ErrMailSentPicturesOff
+	}
+	return self.loadId, nil
+}
+
+func (self *testUrMailInboxClient) ReadLoadedPicture(ctx context.Context, ref sidecar.MailMessageRef, load sidecar.Id, number int) (*sidecar.MailSentImage, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.reads = append(self.reads, ref)
+	if load != self.loadId {
+		return nil, sidecar.ErrMailSentPicture
+	}
+	return &sidecar.MailSentImage{Type: "image/jpeg", Width: number, Height: 2, Trust: sidecar.MailTrust(self.read.Trust), Data: []byte("a synthetic picture from the web")}, nil
 }
 
 // A file of 2.5 parts, its bytes telling their place.
@@ -687,6 +710,30 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 		t.Fatalf("as sent %+v, a picture %+v, taints %v", sent.Message, picture, target.taints)
 	}
 
+	// its pictures from the web: none where the device loads none, and else each by its number in the load
+	reads := len(client.reads)
+	for _, loadId := range []sidecar.Id{{}, sidecar.NewId()} {
+		client.loadId = loadId
+		load := &urMailLoadPicturesReply{}
+		if err := control.Call(ctx, urMethodMailLoadPictures, map[string]any{"network": "acme", "id": outside.Id}, false, load); err != nil {
+			t.Fatal(err)
+		}
+		if off := loadId == (sidecar.Id{}); load.Off != off || (load.Load == nil) != off || !off && *load.Load != loadId {
+			t.Errorf("the load %s is %+v", loadId, load)
+		}
+	}
+	for load, want := range map[sidecar.Id]string{client.loadId: "a synthetic picture from the web", sidecar.NewId(): ""} {
+		picture := &urMailReadPictureReply{}
+		params := map[string]any{"network": "acme", "id": outside.Id, "picture": 3, "load": load}
+		if err := control.Call(ctx, urMethodMailReadPicture, params, false, picture); err != nil {
+			t.Fatal(err)
+		}
+		if string(picture.Data) != want || picture.Refused != (want == "") {
+			t.Errorf("a loaded picture is %+v", picture)
+		}
+	}
+	client.reads = client.reads[:reads]
+
 	// a taint that fails answers nothing of the mail
 	target.taintErr = errors.New("the run store is away")
 	for _, call := range []struct {
@@ -754,9 +801,10 @@ func TestUrMailScreenIsNoAgents(t *testing.T) {
 		fields, screen := map[string]string{
 			urMethodMailReadSent: `,"id":"` + ref + `"`, urMethodMailReadPicture: `,"picture":1,"id":"` + ref + `"`, urMethodMailReadFile: `,"file":1,"id":"` + ref + `"`,
 			urMethodMailDrafts: "", urMethodMailKeepDraft: `,"draft":{"id":"` + draftId + `"}`, urMethodMailDropDraft: `,"id":"` + draftId + `"`,
-			urMethodMailAttachFile: `,"draft_id":"` + draftId + `","upload":"` + draftId + `","name":"a","last":true`,
-			urMethodMailFind:       `,"text":"a"`,
-			urMethodMailDetachFile: `,"draft_id":"` + draftId + `","file":"` + draftId + `"`,
+			urMethodMailAttachFile:   `,"draft_id":"` + draftId + `","upload":"` + draftId + `","name":"a","last":true`,
+			urMethodMailFind:         `,"text":"a"`,
+			urMethodMailLoadPictures: `,"id":"` + ref + `"`,
+			urMethodMailDetachFile:   `,"draft_id":"` + draftId + `","file":"` + draftId + `"`,
 		}[method.Name]
 		if !screen {
 			continue
@@ -775,7 +823,7 @@ func TestUrMailScreenIsNoAgents(t *testing.T) {
 			t.Errorf("%s asked after %+v", method.Name, checked)
 		}
 	}
-	if asked != 9 || len(client.reads) != 0 || len(client.drafts) != 0 {
+	if asked != 10 || len(client.reads) != 0 || len(client.drafts) != 0 {
 		t.Errorf("%d methods, %d reads, %d drafts", asked, len(client.reads), len(client.drafts))
 	}
 }

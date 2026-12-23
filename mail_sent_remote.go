@@ -107,12 +107,16 @@ func (self *mailRemoteCall) readSentPicture(ctx context.Context, ref MailMessage
 	if err != nil {
 		return nil, err
 	}
+	return mailSentRemoteImage(reply, self.client.sentSettings().Picture)
+}
+
+// The picture a reply carries, held to what this device itself writes. It closes the reply.
+func mailSentRemoteImage(reply *MailRemoteReply, settings *MailSentPictureSettings) (*MailSentImage, error) {
 	defer reply.Close()
 	image := &MailSentImage{}
 	if err := mailRemoteUnjsonReply(reply.Json, image); err != nil {
 		return nil, err
 	}
-	settings := self.client.sentSettings().Picture
 	// no copy passes its pixels' own four bytes and a header
 	data, err := mailSentRemoteBody(reply, 4*int64(settings.PixelMaxCount)+64*1024)
 	if err != nil {
