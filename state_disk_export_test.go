@@ -66,16 +66,21 @@ func (self *DiskForTest) FaultAfter(count int, appliesFirst bool) {
 	self.disk.faultAt, self.disk.faultAppliesFirst = self.disk.steps+count, appliesFirst
 }
 
-// Has every sync from here fail, or none.
-func (self *DiskForTest) FailSyncs(fails bool) {
+// Has one sync in interval fail from here, 1 for all and 0 for none.
+func (self *DiskForTest) FailSyncs(interval int) {
 	self.disk.stateLock.Lock()
 	defer self.disk.stateLock.Unlock()
-	self.disk.failsSyncs = fails
+	self.disk.syncFaultInterval = interval
 }
 
 // How many times one writer appends under others' failed syncs.
 func (self *DiskForTest) AppendRounds() int {
 	return self.instance.settings.LogAppendRounds
+}
+
+// Sets that, before any writer starts.
+func (self *DiskForTest) SetAppendRounds(rounds int) {
+	self.instance.settings.LogAppendRounds = rounds
 }
 
 // The syncs made so far of files and directories, those of the network's log and every other.

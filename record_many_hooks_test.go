@@ -170,11 +170,11 @@ func TestRecordAppendRoundsEnd(t *testing.T) {
 	}})
 	t.Cleanup(func() { sidecar.SetTestHooks(nil) })
 	failing := func(each func(), call func()) {
-		world.disk.FailSyncs(true)
+		world.disk.FailSyncs(1)
 		rounds, onRound = 0, each
 		call()
 		onRound = nil
-		world.disk.FailSyncs(false)
+		world.disk.FailSyncs(0)
 	}
 	limit := world.disk.AppendRounds()
 
