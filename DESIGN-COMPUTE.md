@@ -19804,8 +19804,9 @@ card       the request's summary, set out for a person: the line "Open pull requ
 tap        one yes to the card, on whichever of the person's devices, is the whole of it: the device that filed it
            then delivers, with nothing left to press on the import's page. One proposal of an import waits at a time,
            and a push meanwhile gives the fetch; a proposal refused, past its not_after or not delivered gives its
-           place to the next. A yes that comes once the import has stopped, or runs another version, opens nothing,
-           and the branch stays in Left open
+           place to the next. It waits through the turns the import begins and ends, since the person comes to the
+           card when they come to it. A yes that comes once the import has stopped, started again or runs another
+           version opens nothing, and the branch stays in Left open
 push       one ref, created only where the host has none of that name; no force, no delete; sent once. A lost answer
            is read back from the host, never sent again
 draft      through a host whose API has GitHub's form, the one with a draft flag this version reads; another host
