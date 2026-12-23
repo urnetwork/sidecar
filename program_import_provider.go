@@ -50,6 +50,9 @@ type programImportClaim struct {
 	budget        uint64
 	image         ProgramSha256
 	previousEntry Id
+	// The import's own name and the vault its snapshot is kept in.
+	name    string
+	vaultId Id
 }
 
 // The provisional lease exposes neither a general remote terminal nor

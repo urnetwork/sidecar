@@ -44,9 +44,12 @@ type RgAccess struct {
 	Repos    []*RgRepo
 	Taint    func(context.Context) error
 	Mark     func(context.Context, HarnessMark) error
-	// What refuses the whole result instead of being marked in it.
+	// What refuses the whole result, as it was read.
 	Secret func([]byte) bool
-	Now    time.Time
+	// What refuses it as the live check leaves it, nil where Secret already finds every token form. The check marks only
+	// ur's own forms where the person keeps no redaction list, and a token it leaves is shown to nobody.
+	Shown func([]byte) bool
+	Now   time.Time
 	// The caller is an app on a phone, as its host says: a phone's read budget on whatever system the app was built for.
 	Mobile bool
 }

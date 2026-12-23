@@ -137,6 +137,10 @@ func computeTierNext(current *model.ComputeTier, change *ComputeTierChange) *mod
 		PeriodEnd:   change.PeriodEnd.UTC(),
 		State:       change.State,
 	}
+	if own {
+		// the subscription's device stays the one that first reported it (§48.6)
+		next.StoreSidecarId = current.StoreSidecarId
+	}
 	if own && change.Market == model.ComputeMarketStripe && change.State == model.ComputeTierStateActive && current.State == model.ComputeTierStateEnding {
 		// a paid invoice, as an upgrade's, says nothing of the next one: the subscription's own update does
 		next.State = model.ComputeTierStateEnding

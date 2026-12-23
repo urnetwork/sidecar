@@ -9,17 +9,25 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
+// Has the mail component look at everything now, as a change it hears of does, and not only after its CheckInterval.
+func (self *MailClient) LookForTest() {
+	self.changedMailBlocks()
+}
+
 // Files a finished block for each address of the owner's choosing, as a cleanup's Done would have, and publishes the
-// block set once with all of them.
-func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses []string) error {
+// block set once with all of them. A push takes as many of the files as pushMaxCounts allows beyond the usual few, which
+// suits a mailbox no other device reads meanwhile.
+func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses []string, pushMaxCounts ...int) error {
 	book, err := self.blockBook(ctx)
 	if err != nil {
 		return err
 	}
-	// a push takes this many files, and Done never comes near it
-	const saveMaxCount = 250
+	// more than a Done's few, whose push would name its files: a device that looks meanwhile reads the whole folder after
+	// each. Nearer to them than a push's bound all the same, since who reads one is served its push's whole statement.
+	const saveMaxCount = 50
 	now := self.clock.Now().UnixMilli()
 	batch := NewId()
 	records := []*mailBlockDecision{}
@@ -41,13 +49,13 @@ func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses [
 		return ErrMailBlockFull
 	}
 	for 0 < len(records) {
-		count := min(saveMaxCount, len(records))
+		count := min(slices.Max(append(pushMaxCounts, saveMaxCount)), len(records))
 		if err := book.save(ctx, records[:count], false); err != nil {
 			return err
 		}
 		records = records[count:]
 	}
-	if err := self.publishMailBlocks(ctx, book); err != nil {
+	if err := self.publishMailChoice(ctx, book); err != nil {
 		return err
 	}
 	self.changedMailBlocks()

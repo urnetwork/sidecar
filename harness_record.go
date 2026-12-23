@@ -625,9 +625,10 @@ func harnessMarkedNodeHeld(journaled *SessionJournaled) bool {
 }
 
 // Retains the render only when its entire path is the run's own, by its writer in one vault, below the nodes a
-// continuation took from the same vault (§24.7), and each node's recorded item is its live item whole, so the request
+// continuation took from the same vault (§24.7), and each node's recorded item is its live item, so the request
 // sent (live, one node per path node) is the one the recorded context's request_sha256 names with each part by its
-// reference (§24.5, §24.6). A redacted or stubbed node, or mail by reference, differs from its live item by what the
+// reference (§24.5, §24.6). A part omitted past a storage cap counts where its hash and size are those of the text sent,
+// and the context says that it is not exact (§24.10). A redacted or stubbed node, or mail by reference, differs from its live item by what the
 // record keeps out, and the context that names it says that it is not exact. A node is the writer's either as this
 // native journal sealed it, or, in a reopened run (§24.7's resume), as the writer's own observed entry read back
 // verified from the same vault; the input is always one this journal sealed. A continued run's nodes may be any
@@ -687,7 +688,7 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 		}
 		// a same_as node holds its item's references without its parts, so it fails here and the call is a gap
 		item, err := CanonicalJson(liveItem)
-		if err != nil || !sessionItemWhole(item, held.journaled.Item, held.journaled.Parts) {
+		if err != nil || !sessionItemMatches(item, held.journaled.Item, held.journaled.Parts) {
 			return
 		}
 	}

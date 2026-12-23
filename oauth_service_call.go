@@ -74,6 +74,8 @@ type serviceCallArguments struct {
 	env   *ServiceToolEnv
 	input *HumanInput
 	human bool
+	// the run's private values once the call was given one, by which its answer is looked at again
+	given *humanValues
 	// what the rates counted for this call, once they did
 	taken      *serviceRateTaken
 	connection string
@@ -565,8 +567,21 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		return nil, false, serviceRefusal(ServiceCodeRefused, err, "human-only input was not approved")
 	}
 	defer clear(filled)
-	callCtx, timedOut, end := serviceCallContext(ctx, self.settings.CallTimeout, self.clock)
-	defer end()
+	wait := &HarnessWait{Row: "K-78", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the answer of " + call.Host, Deadline: self.clock.Now().Add(self.settings.CallTimeout)}
+	left := false
+	answer, err := waitForWork(ctx, self.clock, wait, func(callCtx context.Context) (*serviceAnswer, error) {
+		answer, sent, err := self.sendWithin(callCtx, ctx, wait.Deadline, session, call, target, access, filled, values)
+		left = sent
+		return answer, err
+	})
+	return answer, left, err
+}
+
+// The request and its answer within callCtx, which ends at deadline or with ctx, the caller's. An answer at the deadline
+// is late, whether or not callCtx has ended yet.
+func (self *ServiceComponent) sendWithin(callCtx context.Context, ctx context.Context, deadline time.Time, session *ServiceEgressSession, call *ServiceCall,
+	target *url.URL, access *ConnectionAccess, filled []byte, values *humanValues) (*serviceAnswer, bool, error) {
 	var sent atomic.Bool
 	callCtx = httptrace.WithClientTrace(callCtx, &httptrace.ClientTrace{
 		// from here a byte of the request may be on the wire
@@ -594,7 +609,7 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case timedOut():
+		case callCtx.Err() != nil || !self.clock.Now().Before(deadline):
 			return serviceRefusal(ServiceCodeTimeout, err, "no answer within %s", self.settings.CallTimeout)
 		}
 		return err
@@ -728,6 +743,14 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 		return nil, ErrHumanInputUnavailable
 	}
 	result, label, err := self.call(ctx, env, arguments)
+	if _, native := HarnessCallFromContext(ctx); !native {
+		// the Harness looks at its own calls (§37.22)
+		answered := []*HarnessToolResult{}
+		if result != nil {
+			answered = append(answered, result)
+		}
+		err = arguments.input.withoutPrivate(ctx, &HumanInputRequest{RunId: env.RunId}, arguments.given, err, answered...)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

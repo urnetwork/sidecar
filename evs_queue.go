@@ -505,6 +505,14 @@ func (self *EvsClient) queueApplies() bool {
 	return ok
 }
 
+// Refuses what the cache or the queue would answer or take on a device that knows it is out.
+func (self *EvsClient) checkNotOut() error {
+	if self.args.Out != nil && self.args.Out() {
+		return ErrSidecarServiceTokenNoClient
+	}
+	return nil
+}
+
 // This client's queue where it queues, nil elsewhere: on Pro's and Team's hosted store, on an island and on the
 // holder, nothing is queued and nothing of the queue is read.
 func (self *EvsClient) queueWhereHeld() *evsQueue {
@@ -917,6 +925,9 @@ type evsQueueWriteInput struct {
 // Queues a Write (see the file header's base row): its queued answer, or a conflict at once. nil, nil where
 // input.onlyBehind and nothing waits.
 func (self *evsQueue) enqueueWrite(ctx context.Context, repo *EvsRepo, input *evsQueueWriteInput) (*EvsWriteResult, error) {
+	if err := self.client.checkNotOut(); err != nil {
+		return nil, err
+	}
 	args := input.args
 	queued, err := func() (*EvsQueued, error) {
 		self.lock.Lock()
@@ -1021,6 +1032,9 @@ type evsQueueDepositInput struct {
 
 // Stages a deposit before preparing its exact request and uploading its segments.
 func (self *evsQueue) enqueueDeposit(repo *EvsRepo, input *evsQueueDepositInput) (*EvsDepositResult, error) {
+	if err := self.client.checkNotOut(); err != nil {
+		return nil, err
+	}
 	queued, err := func() (*EvsQueued, error) {
 		self.lock.Lock()
 		defer self.lock.Unlock()

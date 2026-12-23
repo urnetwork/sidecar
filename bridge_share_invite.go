@@ -814,6 +814,11 @@ func (self *BridgeFiler) ActivateShare(ctx context.Context, origin *BridgeFileOr
 			Detail:         detail,
 			ShareNetworkId: opened.AcceptingNetworkId,
 		}, now)
+		if errors.Is(err, ErrAclRequestNoMatch) {
+			// no request was filed, so the refusal itself says what the policy lacks
+			return nil, fmt.Errorf("the network's policy has no requests rule from network:* or that network to these devices, "+
+				"which a share is granted under: %w", err)
+		}
 		if err != nil {
 			return nil, err
 		}

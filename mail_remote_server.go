@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The receiver's half of remote mail (§15.4's paired mail; D-MAIL-22, D-MCP-41; question storage-plan-remote-mail-subject,
 // QD-1567; STORAGE-814.md T60): POST /mail/v1/remote/<call>, mounted on the island this device holds with
@@ -106,6 +106,10 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 		payload, replyBody, err := self.serveRemote(ctx, call, body)
 		if err != nil {
 			status, code := mailRemoteServerErrorCode(err)
+			if code == mailRemoteCodeInvalid {
+				// the paired device reads the code alone, so what was wrong with its call is told here
+				self.log.Infof("[mail]a paired device's %s call was refused: %v", call, err)
+			}
 			writeMailRemoteError(w, status, code)
 			return
 		}

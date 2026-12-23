@@ -96,8 +96,10 @@ func TestDirectCompletionCapturesPrivateReceiptReference(t *testing.T) {
 			if sample.streamOnly {
 				wantUsage = InferUsage{InputTokens: 99, chargeUnknown: true}
 			}
-			if *usage != wantUsage {
-				t.Fatal("the ordinary usage changed")
+			// it names the version the broker authorized the call under (DESIGN-COMPUTE 6.8)
+			wantUsage.catalogVersion = result.catalogVersion
+			if usage.catalogVersion == 0 || *usage != wantUsage {
+				t.Fatalf("the ordinary usage changed: %+v, not %+v", *usage, wantUsage)
 			}
 			ref := inferDirectReceiptOf(recorderCtx)
 			if sample.streamOnly || failed {

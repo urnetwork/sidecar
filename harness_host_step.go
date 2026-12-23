@@ -21,6 +21,8 @@ type harnessSchedulerAgent struct{}
 type harnessPlacedChild interface {
 	Checked() bool
 	Cancel()
+	// Cancels it and returns once nothing more can come from its host.
+	end()
 	onDone(func())
 	// Called each time its host reports that it keeps the child waiting.
 	onHeld(func())
@@ -244,7 +246,7 @@ func (self *harnessAgent) startOnHost(ctx context.Context, place *harnessStepPla
 			self.receiveHostStep(place.receipt, source, child, lease.ctx, limit, room.reader)
 		}
 	}))
-	child.onHeld(func() { self.stepHeld(place, source.SidecarId, child.Cancel) })
+	child.onHeld(func() { self.stepHeld(place, source.SidecarId, child.end) })
 	return true, nil
 }
 

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The ticks of a log its store's holder sequences (§7.9's tick row; D-TEAM-34; owner decision 816). api sees no
 // Community log, so nobody but the holder can end a recovery window there: a person who lost every device and
@@ -149,6 +149,10 @@ func (self *storageLogTicks) activate(ctx context.Context, proposalId []byte) er
 	}
 	if tick != nil {
 		_, err := self.sequencer.AppendTickSpaced(ctx, self.networkId, tick, self.settings.TickInterval)
+		if configLogMoved(err) {
+			// the log's new holder activates it
+			return nil
+		}
 		spacing := &ConfigSequencerTickSpacingError{}
 		if !errors.As(err, &spacing) {
 			return err

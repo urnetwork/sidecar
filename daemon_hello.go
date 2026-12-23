@@ -21,7 +21,7 @@
 //
 // The harness-rpc mode (HARN-M14-02, a reading: DESIGN-COMPUTE §7.10 names `ur harness rpc` Pi's RPC on stdio and says
 // nothing of how it reaches the daemon) is `ur harness rpc`'s stdio relay: {mode: harness-rpc, version, cwd, pid,
-// network?, rpc_mode, rpc_harness, ur_confirmed?}, after which the session carries the attach link's RPC lines both ways
+// network?, rpc_mode, rpc_harness, rpc_session?, ur_confirmed?}, after which the session carries the attach link's RPC lines both ways
 // (harness_rpc_daemon.go). ur_confirmed says ur relays lines the person typed at the terminal, as a control request's
 // does, and any same-uid process can forge it (owner decision 47). It grants nothing past what the daemon's own reading
 // of the session's origin allows.
@@ -103,6 +103,8 @@ type DaemonHello struct {
 	Network    string `json:"network,omitempty"`
 	RpcMode    string `json:"rpc_mode,omitempty"`
 	RpcHarness string `json:"rpc_harness,omitempty"`
+	// harness-rpc's session mode: the open session's id, empty for a new one.
+	RpcSession string `json:"rpc_session,omitempty"`
 	Confirmed  bool   `json:"ur_confirmed,omitempty"`
 	// The process at the session's other end, as the system reports it: the daemon fills it, never the line, so the
 	// ancestry rules (§16.7) read a pid the caller cannot choose. 0 where the system names none.
@@ -142,7 +144,7 @@ func parseDaemonHello(line []byte, version string, maxByteCount int64) (*DaemonH
 	if hello.Mode != DaemonModeSocket && (hello.Socket != "" || hello.SocketSidecarId != nil) {
 		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: socket fields in mode %s", ErrDaemonHello, hello.Mode)
 	}
-	if hello.Mode != DaemonModeHarnessRpc && (hello.Network != "" || hello.RpcMode != "" || hello.RpcHarness != "" || hello.Confirmed) {
+	if hello.Mode != DaemonModeHarnessRpc && (hello.Network != "" || hello.RpcMode != "" || hello.RpcHarness != "" || hello.RpcSession != "" || hello.Confirmed) {
 		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: harness-rpc fields in mode %s", ErrDaemonHello, hello.Mode)
 	}
 	switch hello.Mode {
@@ -179,6 +181,11 @@ func parseDaemonHello(line []byte, version string, maxByteCount int64) (*DaemonH
 		// the mode's handler refuses a link mode or harness it does not serve, in the link's own protocol
 		if hello.Repo != "" || hello.Service != "" || hello.RpcMode == "" || hello.RpcHarness == "" {
 			return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: harness-rpc's link", ErrDaemonHello)
+		}
+		if hello.RpcSession != "" {
+			if sessionId, err := ParseId(hello.RpcSession); err != nil || sessionId == (Id{}) || hello.RpcMode != string(HarnessRpcModeSession) {
+				return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: harness-rpc's session", ErrDaemonHello)
+			}
 		}
 	default:
 		return nil, DaemonHelloErrorMode, fmt.Errorf("%w: no such mode", ErrDaemonHello)

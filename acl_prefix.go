@@ -1516,7 +1516,7 @@ func (self *AclPrefixRulesFiler) File(ctx context.Context, request *AclPrefixRul
 		return nil, fmt.Errorf("%w: the set has no entry", ErrSidecarActRefused)
 	}
 	filed := &AclPrefixRulesFiled{Pin: pins[0], Set: next}
-	for _, adminId := range aclPrefixStandingAdmins(repo) {
+	for _, adminId := range aclRepoStandingAdmins(repo) {
 		sidecar := state.Sidecar(adminId)
 		if sidecar == nil {
 			continue
@@ -1574,28 +1574,13 @@ func (self *AclPrefixRulesFiler) nextRules(ctx context.Context, state *ConfigSta
 	return rules, nil
 }
 
-// The repo's standing admins, sorted (QD-743's rows that are not removed).
-func aclPrefixStandingAdmins(repo *protocol.AclRepo) []Id {
-	adminIds := []Id{}
-	for _, admin := range repo.GetAdmins() {
-		if !AclRepoAdminStands(admin) {
-			continue
-		}
-		if adminId, err := IdFromBytes(admin.GetSidecarId()); err == nil && !slices.Contains(adminIds, adminId) {
-			adminIds = append(adminIds, adminId)
-		}
-	}
-	slices.SortFunc(adminIds, Id.Cmp)
-	return adminIds
-}
-
 // rules with a rule {sidecar:<id>, every path} for each standing admin they do not name for every path already
 // (QD-792), so a set that already lets every signer write everywhere, Lift's, gains none. An admin row whose sidecar
 // the state holds no admission row for any more signs nothing and would name nobody, so it gains none either, and no
 // filing is refused for it.
 func aclPrefixWithAdmins(state *ConfigState, repo *protocol.AclRepo, rules []*protocol.PrefixRule) []*protocol.PrefixRule {
 	withAdmins := slices.Clone(rules)
-	for _, adminId := range aclPrefixStandingAdmins(repo) {
+	for _, adminId := range aclRepoStandingAdmins(repo) {
 		sidecar := state.Sidecar(adminId)
 		if sidecar == nil {
 			continue

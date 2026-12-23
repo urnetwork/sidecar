@@ -135,6 +135,10 @@ type GkmGroupClientArgs struct {
 	// The private key of a ReaderKey this sidecar signed, by its key's digest: GkmUpkeep.ReaderPrivateKey. Nil opens
 	// no delivery.
 	ReaderPrivateKey func(keySha256 []byte) (hpke.PrivateKey, error)
+	// The reader key of the Delegation that admitted this sidecar, which its pre-approved auth key's bundle left in the
+	// keychain (§10.5's covered row; identity_bundle.go): what opens that Delegation's wraps. ErrGkmKeyMissing where none
+	// is kept. Nil reads by ReaderWraps alone.
+	DelegationPrivateKey func() (hpke.PrivateKey, error)
 	// The digest of this sidecar's current ReaderKey, which a late ask wants a delivery to. Nil asks for none.
 	ReaderKeySha256 func() []byte
 	// Asks the ReaderKey upkeep for a pass now (GkmUpkeep.Refresh), which uploads the current ReaderKey where gkm does
@@ -300,7 +304,7 @@ func (self *GkmGroupClient) AuthAdvanced(state GkmAuthView) {
 	default:
 	}
 	if ctx != nil && self.KeyDeliveryOnly() && self.args.ReaderRepoIds != nil {
-		go self.runHintItem(ctx, func() { self.syncNewReaderRepos(ctx, before) })
+		go self.runHintItem(ctx, func() { self.syncNewReaderRepos(ctx, before, state) })
 	}
 	if ctx != nil && self.KeyDeliveryOnly() && before != nil {
 		go self.runHintItem(ctx, func() { self.deliverAdmittedFirstWraps(ctx, before, state) })
@@ -342,9 +346,11 @@ func (self *GkmGroupClient) deliverAdmittedFirstWraps(ctx context.Context, befor
 }
 
 // A new grant can refer to a generation the repo has held for some time. Ask for its wrap at the grant,
-// including for a vault or mailbox that became readable after the config follower first stood.
-func (self *GkmGroupClient) syncNewReaderRepos(ctx context.Context, before GkmAuthView) {
+// including for a vault or mailbox that became readable after the config follower first stood. An agent repo its
+// member's enclave created has no generation until a device forms its group, so this device tries that at once.
+func (self *GkmGroupClient) syncNewReaderRepos(ctx context.Context, before GkmAuthView, state GkmAuthView) {
 	now := self.clock.Now()
+	enclaveCreated := false
 	for _, repoId := range self.args.ReaderRepoIds() {
 		if ctx.Err() != nil {
 			return
@@ -353,6 +359,34 @@ func (self *GkmGroupClient) syncNewReaderRepos(ctx context.Context, before GkmAu
 			continue
 		}
 		self.hintWork(ctx, "sync", repoId, func() { self.logFlowError("reader grant", self.SyncRepo(ctx, repoId)) })
+		if agentRepo, ok := GkmEnclaveAgentRepoAt(state, repoId, now); ok && 0 < len(agentRepo.FormerIds) {
+			enclaveCreated = true
+		}
+	}
+	if enclaveCreated {
+		self.hintTask(ctx, gkmHintWorkForm, Id{}, func() { self.formNewAgentRepos(ctx) })
+	}
+}
+
+// The hint work kind of FormAgentRepos, one at a time for the whole client.
+const gkmHintWorkForm = "form"
+
+// FormAgentRepos for a repo whose RepoCreate just landed, tried again AgentRepoFormWait apart, at most
+// AgentRepoFormTryCount times, while it fails: evs places the repo, and gkm's gate reads its entry, just after this
+// device does.
+func (self *GkmGroupClient) formNewAgentRepos(ctx context.Context) {
+	for tryCount := 1; ; tryCount += 1 {
+		var err error
+		if !self.runHintItem(ctx, func() { err = self.FormAgentRepos(ctx) }) {
+			return
+		}
+		if err == nil || self.settings.AgentRepoFormTryCount <= tryCount {
+			self.logFlowError("form", err)
+			return
+		}
+		if self.waitUntil(ctx, self.clock.Now().Add(self.settings.AgentRepoFormWait)) != nil {
+			return
+		}
 	}
 }
 
@@ -1505,6 +1539,10 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 			if self.args.ReaderRepoIds == nil {
 				return
 			}
+			// an agent repo its member's enclave created and no device has formed yet (DESIGN-COMPUTE §16.6)
+			self.hintWork(ctx, gkmHintWorkForm, Id{}, func() {
+				self.logFlowError("form", self.FormAgentRepos(ctx))
+			})
 			for _, repoId := range self.args.ReaderRepoIds() {
 				self.hintWork(ctx, "sync", repoId, func() {
 					self.logFlowError("sync", self.SyncRepo(ctx, repoId))
@@ -1573,7 +1611,7 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 	hints.SetHandler(protocol.GkmHintKind_GKM_HINT_PENDING, func(ctx context.Context, wake *GkmHintWake) {
 		if wake.GroupId == nil {
 			// a repo with no group yet, which a sidecar with no leaf created (QD-638)
-			self.hintWork(ctx, "form", Id{}, func() {
+			self.hintWork(ctx, gkmHintWorkForm, Id{}, func() {
 				self.logFlowError("form", self.FormAgentRepos(ctx))
 			})
 			return
@@ -1613,7 +1651,7 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 		joinedRepoIds, err := self.JoinWelcomes(ctx)
 		self.logFlowError("welcome", err)
 		self.selfUpdateJoined(ctx, joinedRepoIds)
-		self.hintWork(ctx, "form", Id{}, func() {
+		self.hintWork(ctx, gkmHintWorkForm, Id{}, func() {
 			self.logFlowError("form", self.FormAgentRepos(ctx))
 		})
 		repoIds, err := self.heldRepoIds()
@@ -1640,8 +1678,10 @@ func (self *GkmGroupClient) AttachHints(ctx context.Context, hints *GkmHints) {
 // them. The agent activates the repo once it holds generation 1, and every other holder is the pending engine's, as
 // for any repo. A RepoCreate this device refuses is alarmed once per state and left keying; a race another device won
 // ends this one's creation (ErrGkmGroupFormed), which is no error here. A device that holds no leaf forms nothing.
+// In KeyDelivery mode a tagged creator forms its own repo's group, so the step takes an enclave's agent repos alone,
+// whose creator signs no GroupForm in any mode (DESIGN-COMPUTE §16.6).
 func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
-	if self.args.Mls == nil || self.args.ReaderRepoIds == nil {
+	if self.args.ReaderRepoIds == nil {
 		return nil
 	}
 	state, err := self.currentState()
@@ -1662,6 +1702,9 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 		}
 		if err != nil {
 			errs = append(errs, err)
+			continue
+		}
+		if self.KeyDeliveryOnly() && !agentRepo.Enclave {
 			continue
 		}
 		if agentRepo.Verdict.Refused {
@@ -1686,7 +1729,11 @@ func (self *GkmGroupClient) FormAgentRepos(ctx context.Context) error {
 			continue
 		}
 		repo := state.Repo(repoId)
-		_, err = self.CreateGroup(ctx, &GkmCreateGroupArgs{NetworkId: self.args.NetworkId, RepoId: repoId, Kind: repo.GetKind()})
+		groupArgs := &GkmCreateGroupArgs{NetworkId: self.args.NetworkId, RepoId: repoId, Kind: repo.GetKind()}
+		if ownerMemberId, err := IdFromBytes(repo.GetOwnerMemberId()); err == nil {
+			groupArgs.OwnerMemberId = &ownerMemberId
+		}
+		_, err = self.CreateGroup(ctx, groupArgs)
 		if err != nil && !errors.Is(err, ErrGkmGroupFormed) {
 			errs = append(errs, err)
 		}
@@ -1732,7 +1779,7 @@ func (self *GkmGroupClient) hintTask(ctx context.Context, kind string, repoId Id
 	key := kind + ":" + gkmPathId(repoId)
 	self.stateLock.Lock()
 	if _, running := self.hintWorkKeys[key]; running {
-		if (kind == "sync" || kind == "pending") && self.KeyDeliveryOnly() || kind == gkmHintWorkHintedGroups {
+		if (kind == "sync" || kind == "pending" || kind == gkmHintWorkForm) && self.KeyDeliveryOnly() || kind == gkmHintWorkHintedGroups {
 			self.hintWorkKeys[key] = true
 		}
 		self.stateLock.Unlock()

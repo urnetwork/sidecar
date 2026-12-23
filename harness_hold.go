@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -121,6 +122,8 @@ type HarnessHeldVersion struct {
 	Tainted         bool   `json:"tainted"`
 	ProvenanceKnown bool   `json:"provenance_known"`
 	Attributed      bool   `json:"attributed"`
+	// What it waits for, in the person's words (K-31).
+	Waits string `json:"waits"`
 }
 
 // Version zero denotes no visible file, never an instruction to read head.
@@ -218,7 +221,8 @@ func (self *HarnessHold) judge(ctx context.Context, view *HarnessHoldView, path 
 	if known && !provenance.Tainted {
 		return nil
 	}
-	held := &HarnessHeldVersion{PushId: version.PushId, HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
+	waits := heldWaitOn(&HarnessWait{Row: "K-31", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall, On: "your release of this version"}, time.Time{})
+	held := &HarnessHeldVersion{Waits: waits, PushId: version.PushId, HarnessHoldVersion: key, Ref: key.Ref(), WriterId: version.SignerSidecarId, ProvenanceKnown: known, Tainted: known && provenance.Tainted}
 	if proof := self.writer(ctx, path, version); proof != nil {
 		if proof.SponsorId == view.SponsorId && proof.Container && proof.ReachesOut && !proof.Private {
 			return nil

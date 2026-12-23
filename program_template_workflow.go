@@ -232,6 +232,17 @@ func (self ProgramTemplateCheck) canHold() bool {
 	return !self.Holds && self.Tool != "PIT"
 }
 
+// The step of a template that reads its tools' output itself, "" for one whose checks run as they are.
+func templateOwnStep(preview *ProgramTemplatePreview) string {
+	switch preview.Template {
+	case "guardrails":
+		return templateNotesStep(preview)
+	case "ci-gate":
+		return templateGateStep(preview)
+	}
+	return ""
+}
+
 // One job of every check, with telemetry off and nothing fetched but what the
 // repository locked.
 func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
@@ -248,7 +259,12 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
       GOTELEMETRY: "off"
       UV_OFFLINE: "1"
       NEXT_TELEMETRY_DISABLED: "1"
-    steps:
+`)
+	if preview.Template == "ci-gate" {
+		// read as a value and never as a part of the script
+		result.WriteString("      UR_TITLE: ${{ github.event.pull_request.title }}\n")
+	}
+	result.WriteString(`    steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
@@ -257,8 +273,8 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
           set -euo pipefail
           if [ -f mise.lock ]; then mise install --locked; fi
 `)
-	if preview.Template == "guardrails" {
-		for line := range strings.Lines(templateNotesStep(preview)) {
+	if step := templateOwnStep(preview); step != "" {
+		for line := range strings.Lines(step) {
 			result.WriteString("          " + line)
 		}
 		return result.String()
@@ -273,7 +289,15 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
 			}
 			note := ` || { code=$?; if [ "$code" -ge 126 ]%s; then exit "$code"; fi; echo "::notice title=` + check.Tool + `::It found something. It holds nothing until you set it to."; }`
 			// a push has no change to hold: what the whole repository has stays a note
-			pull, full = pull+fmt.Sprintf(note, held), full+fmt.Sprintf(note, "")
+			pull = pull + fmt.Sprintf(note, held)
+			if full != "" {
+				full += fmt.Sprintf(note, "")
+			}
+		}
+		if full == "" {
+			// only a change has anything for it
+			result.WriteString("          if [ -n \"${GITHUB_BASE_REF:-}\" ]; then\n            " + pull + "\n          fi\n")
+			continue
 		}
 		if pull == full {
 			result.WriteString("          " + full + "\n")
@@ -306,11 +330,41 @@ func templateStrykerCommand(command string) string {
 		`if (at.status === "Survived" && !seen[place]) { seen[place] = true; process.exitCode = 1; console.log("::notice " + place + ",title=StrykerJS::No test sees this change: " + at.mutatorName); } }'; }`
 }
 
+// Fuzzes for 60 seconds each target of a Go package a pull request changes (§41.17). The budget is always named, and a
+// crash's input is in the job's log and in the package's testdata.
+const templateGoFuzzCi = `{ git grep -lE '^func Fuzz' -- '*_test.go' || true; } | while IFS= read -r file; do dirname "$file"; done | sort -u | while IFS= read -r package; do ` +
+	`if git diff --quiet "origin/$GITHUB_BASE_REF..." -- "$package"; then continue; fi; ` +
+	`for target in $(sed -nE 's/^func (Fuzz[A-Za-z0-9_]*)[(].*/\1/p' "$package"/*_test.go); do go test -run='^$' -fuzz="^$target\$" -fuzztime=60s "./$package" || exit 1; done; done`
+
+// The same for a language whose targets are files of their own: 60 seconds each, where the change touches its sources.
+func templateFuzzCi(sources, targets, run string) string {
+	return `if ! git diff --quiet "origin/$GITHUB_BASE_REF..." -- ` + sources + `; then git ls-files -- ` + targets + ` | while IFS= read -r target; do { ` + run + `; } < /dev/null || exit 1; done; fi`
+}
+
 // What a check runs on a pull request, where a tool can hold itself to the
 // change's lines, and on the whole repository.
 func templateCiCommands(check ProgramTemplateCheck) (string, string) {
 	command := strings.Join(check.Command, " ")
+	for i := len(check.Setup) - 1; i >= 0; i-- {
+		command = strings.Join(check.Setup[i], " ") + " && " + command
+	}
 	switch check.Tool {
+	case "Cosmic Ray":
+		// its gate is cr-rate's, over the session; a pull request's holds only the mutants on the lines it changes
+		const session = "ur-session.sqlite"
+		run := `cosmic-ray exec "$HOME/ur-cosmic.toml" ` + session + ` && cr-rate --fail-over 0 ` + session
+		return `sed "s|^branch = .*|branch = \"origin/$GITHUB_BASE_REF\"|" cosmic-ray.toml > "$HOME/ur-cosmic.toml" && cosmic-ray init "$HOME/ur-cosmic.toml" ` + session + ` && cr-filter-git --config "$HOME/ur-cosmic.toml" ` + session + ` && ` + run,
+			`cp cosmic-ray.toml "$HOME/ur-cosmic.toml" && cosmic-ray init "$HOME/ur-cosmic.toml" ` + session + ` && ` + run
+	case "cargo-semver-checks":
+		return `cargo semver-checks check-release --baseline-rev "origin/$GITHUB_BASE_REF"`, ""
+	case "go fuzz":
+		return templateGoFuzzCi, ""
+	case "cargo-fuzz":
+		return templateFuzzCi(`'*.rs'`, `'fuzz/fuzz_targets/*.rs'`, `target="${target##*/}"; env RUSTC_BOOTSTRAP=1 cargo fuzz run "${target%.rs}" -- -max_total_time=60`), ""
+	case "Jazzer.js":
+		return templateFuzzCi(`'*.js' '*.cjs' '*.mjs' '*.ts'`, `'*.fuzz.js' '*.fuzz.cjs' '*.fuzz.mjs'`, `jazzer "$target" -- -max_total_time=60`), ""
+	case "Atheris":
+		return templateFuzzCi(`'*.py'`, `'fuzz/*.py' '*/fuzz/*.py'`, `if grep -q 'atheris[.]Fuzz()' "$target"; then uv run --locked python "$target" -max_total_time=60; fi`), ""
 	case "Gremlins":
 		// its log's survivors as notes on their lines
 		notes := ` | sed -E 's|^ *LIVED (.+) at ([^:]+):([0-9]+):[0-9]+ *$|::notice file=\2,line=\3,title=Gremlins::No test sees this change: \1|'` + templateMutantLines

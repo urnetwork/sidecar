@@ -92,10 +92,10 @@ func testReachGrantId(seed byte) []byte {
 	return sum[:]
 }
 
-// A forward through one relay, from a peer sidecar.
+// A received mail through one host, from a peer sidecar: a kind whose endpoint proves the relay it names.
 func testReachNote(grantId []byte, peerId sidecar.Id) *sidecar.RecordReachNote {
 	return &sidecar.RecordReachNote{
-		Kind:          sidecar.RecordReachKindForward,
+		Kind:          sidecar.RecordReachKindReceive,
 		GrantId:       grantId,
 		PolicyVersion: 7,
 		Owner:         sidecar.NewId().Bytes(),
@@ -135,7 +135,7 @@ func TestRecordReachCoalescesAcrossAWindowEdge(t *testing.T) {
 	}
 	receipt := receipts[0]
 	if receipt.GetStreamCount() != 3 || receipt.GetByteCount() != 1500 || receipt.GetWindowStartMillis() != windowStart.UnixMilli() ||
-		receipt.GetKind() != uint32(sidecar.RecordReachKindForward) || receipt.GetPolicyVersion() != 7 ||
+		receipt.GetKind() != uint32(sidecar.RecordReachKindReceive) || receipt.GetPolicyVersion() != 7 ||
 		len(receipt.GetPeers()) != 1 || !bytes.Equal(receipt.GetPeers()[0], peerId.Bytes()) || len(receipt.GetRelays()) != 1 {
 		t.Fatalf("receipt %v", receipt)
 	}
@@ -300,7 +300,7 @@ func TestRecordReachRelaysFromAFixturePath(t *testing.T) {
 }
 
 // A note with no peer or both forms of one, a grant id that is no AclGrantId, a kind §16.8 does not name, too many
-// relays, or a relay part that is no token is refused, and keeps nothing.
+// relays, a relay part that is no token, or a relay on a kind whose endpoint proves none is refused, and keeps nothing.
 func TestRecordReachRefusesANoteItCannotTake(t *testing.T) {
 	env := newTestReachEnv(t, nil)
 	base := testReachNote(testReachGrantId(1), sidecar.NewId())
@@ -319,6 +319,11 @@ func TestRecordReachRefusesANoteItCannotTake(t *testing.T) {
 		},
 		func(note *sidecar.RecordReachNote) { note.Relays = []sidecar.RecordReachRelay{{Operator: "-"}} },
 		func(note *sidecar.RecordReachNote) { note.Relays = []sidecar.RecordReachRelay{{Operator: "op\u202e"}} },
+		func(note *sidecar.RecordReachNote) { note.Kind = sidecar.RecordReachKindListen },
+		func(note *sidecar.RecordReachNote) { note.Kind = sidecar.RecordReachKindPublish },
+		func(note *sidecar.RecordReachNote) { note.Kind = sidecar.RecordReachKindForward },
+		func(note *sidecar.RecordReachNote) { note.Kind = sidecar.RecordReachKindRoute },
+		func(note *sidecar.RecordReachNote) { note.Kind = sidecar.RecordReachKindSsh },
 	}
 	for i, change := range cases {
 		note := *base
@@ -411,7 +416,6 @@ func TestRecordReachNoVisitorAddressInAnyStoredByte(t *testing.T) {
 		Visitor:     visitor,
 		StreamCount: 1,
 		ByteCount:   2048,
-		Relays:      []sidecar.RecordReachRelay{{Host: "tlsedge.example", Ip: netip.MustParseAddr("192.0.2.44"), Operator: "example-operator"}},
 	}); err != nil {
 		t.Fatal(err)
 	}

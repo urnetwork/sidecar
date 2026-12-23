@@ -184,3 +184,18 @@ func ParseCloudEnclaveEvidenceConsole(output []byte, settings CloudEnclaveEviden
 	}
 	return evidence[:len(evidence):len(evidence)], true, nil
 }
+
+// The part of output from the start of its last evidence sequence, output itself where it holds none: on a VM that
+// booted again for a new invite each boot writes a sequence, and only the last boot's enrolled. The bytes prove nothing;
+// the caller verifies the answer as any other.
+func lastCloudEnclaveEvidence(output []byte) []byte {
+	first := []byte(cloudEnclaveEvidencePrefix + " 1/")
+	start, offset := 0, 0
+	for rawLine := range bytes.Lines(output) {
+		if bytes.HasPrefix(rawLine, first) {
+			start = offset
+		}
+		offset += len(rawLine)
+	}
+	return output[start:]
+}

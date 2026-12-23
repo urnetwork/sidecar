@@ -133,13 +133,63 @@ func (self *ComputeEngine) teeRouteBroker(ctx context.Context, caller *ComputeCa
 	if err != nil {
 		return nil
 	}
+	incarnationIds, ok := computeEnclaveIncarnationIds(caller, self.clock.Now())
+	if !ok {
+		return nil
+	}
+	operations := newComputeTeeOperations(self, db, install)
+	operations.incarnationIds = incarnationIds
+	operations.policyBudgets = computePolicyBudgets(caller, self.clock.Now())
 	admission := &computeTeeAdmission{engine: self, caller: caller, installation: install, policy: policy, route: route}
-	broker, err := self.teeBroker(admission, adapter, newComputeTeeOperations(self, db, install))
+	broker, err := self.teeBroker(admission, adapter, operations)
 	if err != nil || !broker.account.account().valid() {
 		return nil
 	}
 	admission.account = broker.account
+	if beacon := self.beacon; beacon != nil {
+		broker.beacon = func(ctx context.Context, instanceIds []string) (*computeBeaconModelFetch, error) {
+			return beacon.ModelEvidence(ctx, chutes, route.modelId, instanceIds)
+		}
+	}
 	return broker
+}
+
+// The TEE row a new hold of name is granted under, in the catalog version the request names, and that version. The mark
+// on a model short of instances is the newest version's, whichever version the request may still name for its price
+// (computeCatalogAt), so naming the version before the mark grants nothing. nil where either refuses.
+func (self *ComputeEngine) teeCatalogModel(ctx context.Context, catalogVersion uint64, name *sidecar.InferModelName, modelId string) (*ComputeCatalogVersion, *protocol.InferCatalogModel) {
+	version, refusal := self.computeCatalogAt(ctx, catalogVersion)
+	if refusal != nil || version == nil || version.Version != catalogVersion {
+		return nil, nil
+	}
+	newest, err := self.catalog.newest(ctx, catalogVersion)
+	if err != nil || len(newest) == 0 ||
+		computeCatalogStoodUnavailable(newest[0].Answer, ComputeProviderId(name.Provider), modelId) != protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED {
+		return nil, nil
+	}
+	entry := computeTeeCatalogModel(version, name, modelId)
+	if entry == nil {
+		return nil, nil
+	}
+	return version, entry
+}
+
+// The version's one TEE row of name, bound to the provider's model modelId and taking name's effort and new work (§4.3's
+// E7); nil where it has none, or two rows share the name.
+func computeTeeCatalogModel(version *ComputeCatalogVersion, name *sidecar.InferModelName, modelId string) *protocol.InferCatalogModel {
+	var entry *protocol.InferCatalogModel
+	for _, candidate := range version.Answer.GetModels() {
+		if candidate.GetProvider() != name.Provider || candidate.GetModel() != name.Model {
+			continue
+		}
+		if entry != nil || candidate.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE ||
+			candidate.GetProviderModelId() != modelId || !slices.Contains(candidate.GetEfforts(), string(name.Effort)) ||
+			candidate.GetUnavailable() != protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED {
+			return nil
+		}
+		entry = candidate
+	}
+	return entry
 }
 
 // Revalidate the exact guarded caller's model, limits, provider and price version. Refuse
@@ -162,21 +212,7 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 	if !ok {
 		return refused, errComputeTeeRefused
 	}
-	version, refusal := engine.computeCatalogAt(ctx, request.catalogVersion)
-	if refusal != nil || version == nil || version.Version != request.catalogVersion {
-		return refused, errComputeTeeRefused
-	}
-	var entry *protocol.InferCatalogModel
-	for _, candidate := range version.Answer.GetModels() {
-		if candidate.GetProvider() != name.Provider || candidate.GetModel() != name.Model {
-			continue
-		}
-		if entry != nil || candidate.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE ||
-			candidate.GetProviderModelId() != self.route.modelId || !slices.Contains(candidate.GetEfforts(), string(name.Effort)) {
-			return refused, errComputeTeeRefused
-		}
-		entry = candidate
-	}
+	version, entry := engine.teeCatalogModel(ctx, request.catalogVersion, name, self.route.modelId)
 	// Re-read the signed policy after checking both K-112 results. The route we
 	// resolved and the catalog pin must still have the same production signer and bytes.
 	view := computeCatalogReadPolicyView(ctx, engine.deps.Policy, engine.catalog.teeEligibility(), engine.clock.Now)
@@ -192,6 +228,9 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 		sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, sidecar.DefaultInferSettings()).Allows(request.model, label) != nil {
 		return refused, errComputeTeeRefused
 	}
+	if !computeEnclaveInfers(caller, request.model, engine.clock.Now()) {
+		return refused, errComputeTeeRefused
+	}
 	quote, err := self.installation.Authority.Quote(ctx, self.route.modelId, version.Version)
 	if self.account.account().unitId == ComputeChutesGammaUnit && quote.NanoUsdPerUnit != 1 {
 		return refused, errComputeTeeRefused
@@ -199,6 +238,10 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 	if err != nil || quote.Until.IsZero() || quote.NanoUsdPerUnit <= 0 || quote.ReserveUnits <= 0 ||
 		quote.ReserveUnits > math.MaxInt64/quote.NanoUsdPerUnit {
 		return refused, errComputeTeeRefused
+	}
+	memberId := sidecar.Id{}
+	if charged := caller.ChargedMemberId(); charged != nil {
+		memberId = *charged
 	}
 	until := view.eligibleUntils[name.Provider]
 	if quote.Until.Before(until) {
@@ -210,7 +253,7 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 		contextWindow: entry.ContextWindow, maxOutput: entry.MaxOutput, inputPrice: entry.InputNanoUsdPerMillion,
 		cachedPrice: entry.CachedInputNanoUsdPerMillion, outputPrice: entry.OutputNanoUsdPerMillion,
 		reserveUnits: computeUsdcUnits(quote.ReserveUnits), nanoUsdPerUnit: quote.NanoUsdPerUnit,
-		priceRead: version.PublishedTime.UnixMilli(), memberId: caller.MemberId, tagged: caller.Tagged(),
+		priceRead: version.PublishedTime.UnixMilli(), memberId: memberId, tagged: caller.Tagged(),
 		policyNamesBudgets: len(rows.GetBudgets()) > 0,
 	}, nil
 }

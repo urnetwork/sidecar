@@ -44,9 +44,10 @@
 // membership indexes in the same budget. Other stores retain the original maps. A sync still holds per-entry
 // state for a whole log, stream reads return complete slices, and ingest holds pending filings and settled ids.
 //
-// Incomplete: the evs binding (record_evs.go) holds no merge refs, so on evs's backends the merge refuses before it
-// writes, and no daemon registers it (RegisterRecordVaultMerge): with none, a vault's clash offers skip alone, never a
-// false merge. A merged entry the destination's state holds no identity key for refuses the merge, where §11.9's judged
+// A move between two stores of their own logs binds the merge to its two clients (storage_migrate_merge_vault.go).
+//
+// Incomplete: within one log no daemon registers it (RegisterRecordVaultMerge), so a vault that diverged there offers
+// skip alone, never a false merge. A merged entry the destination's state holds no identity key for refuses the merge, where §11.9's judged
 // row would have the EvsMoved's signer vouch for a statement's signer: a merged entry's own signature is checked
 // (RECORD.md section 4.1), which needs the key, so re-admission (§7.9's merge row) comes first. An entry the source
 // expired reads expired in the destination where the merged erasure entry that named it is carried, and erased where
@@ -1049,8 +1050,7 @@ func NewRecordVaultMerge(seam *RecordVaultMergeSeam) StorageMergeFunc {
 }
 
 // Registers the vault's merge over seam in the process's merges (RegisterStorageMerge), so a vault's clash offers
-// merge. A host registers it only with a seam whose destination binding holds merge refs: none does on evs's
-// backends yet (the file header's incomplete row).
+// merge. A host registers it only with a seam whose destination binding holds merge refs.
 func RegisterRecordVaultMerge(seam *RecordVaultMergeSeam) {
 	RegisterStorageMerge(protocol.RepoKind_REPO_KIND_VAULT, NewRecordVaultMerge(seam))
 }

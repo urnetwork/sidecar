@@ -1,0 +1,400 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecartest
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/evsservice"
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A whole move over two real evs engines (§11.13.1's moves, copy and verify rows; §7.9's upgrade row): the source a
+// store this device holds, the destination the network's empty hosted store. The log's handover and the clients'
+// switch are counted in place of api and a Sidecar; the arrival, its binding to the frozen source and its copy are the
+// product's.
+type wholeWorld struct {
+	*migrateWorld
+	handOver func() error
+	// the hosted store into the one this device holds
+	down bool
+	// every repo the source's log names as each list finds it, the last one again after
+	listed     [][]*sidecar.SidecarMigrationRepo
+	handed     int
+	switched   int
+	arrivals   int
+	sourceOpen int
+}
+
+// The cut source's objects, as the held store's export snapshot gives them.
+type wholeWorldSnapshot struct {
+	world *wholeWorld
+}
+
+var _ sidecar.StorageExportSource = (*wholeWorldSnapshot)(nil)
+
+func (self *wholeWorldSnapshot) NetworkId() sidecar.Id { return self.world.networkId }
+
+func (self *wholeWorldSnapshot) GenesisSha256() []byte { return fakeGkmAuthGenesisChain() }
+
+func (self *wholeWorldSnapshot) Tip() *bridge.AuthPin { return self.world.currentView().Pin() }
+
+func (self *wholeWorldSnapshot) Time() time.Time { return self.world.clock.Now() }
+
+// One page of the keys under keyPrefix, each hashed as a held store's list answers it.
+func (self *wholeWorldSnapshot) List(ctx context.Context, keyPrefix string, after string, limit int) ([]*sidecar.StorageObject, string, bool, error) {
+	infos, more, err := self.world.source.cluster.List(ctx, keyPrefix, after, limit)
+	if err != nil {
+		return nil, "", false, err
+	}
+	objects := []*sidecar.StorageObject{}
+	for _, info := range infos {
+		object, err := self.Stat(ctx, info.Key)
+		if err != nil {
+			return nil, "", false, err
+		}
+		objects = append(objects, object)
+		after = info.Key
+	}
+	return objects, after, more, nil
+}
+
+func (self *wholeWorldSnapshot) Stat(ctx context.Context, key string) (*sidecar.StorageObject, error) {
+	object, err := self.world.source.cluster.Get(ctx, key)
+	if errors.Is(err, sidecar.ErrBlobNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	body, err := readAllAndClose(object)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(body)
+	return &sidecar.StorageObject{Key: key, ByteCount: int64(len(body)), Sha256: digest[:]}, nil
+}
+
+func (self *wholeWorldSnapshot) Open(ctx context.Context, object *sidecar.StorageObject) (io.ReadCloser, error) {
+	held, err := self.world.source.cluster.Get(ctx, object.Key)
+	if err != nil {
+		return nil, err
+	}
+	body, err := readAllAndClose(held)
+	if err != nil {
+		return nil, err
+	}
+	return io.NopCloser(bytes.NewReader(body)), nil
+}
+
+func newWholeWorld(t *testing.T) *wholeWorld {
+	t.Helper()
+	world := &wholeWorld{migrateWorld: newMigrateWorld(t), handOver: func() error { return nil }}
+	world.listed = [][]*sidecar.SidecarMigrationRepo{{{RepoId: world.repoId, Admin: true}}}
+	return world
+}
+
+// The next list of the source's repos.
+func (self *wholeWorld) list() []*sidecar.SidecarMigrationRepo {
+	repos := self.listed[0]
+	if 1 < len(self.listed) {
+		self.listed = self.listed[1:]
+	}
+	return repos
+}
+
+// A mover's engine as a restarted device opens it, with fresh clients over the same records.
+func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, sidecar.Id) error) *sidecar.StorageMigrationEngine {
+	self.t.Helper()
+	if self.held == nil {
+		self.held = self.sourceSegments()
+	}
+	source := self.migrateClient("w", self.source, NewFakeStore().Root())
+	destination := self.migrateClient("w", self.destination, NewFakeStore().Root())
+	engine, err := sidecar.NewStorageMigrationEngine(&sidecar.StorageMigrationEngineArgs{
+		Store: self.records,
+		Client: func(ctx context.Context, ref sidecar.StorageStoreRef) (*sidecar.EvsClient, error) {
+			return nil, errors.New("a whole move opens its stores by its own access")
+		},
+		WholeAccess: func(ctx context.Context, from sidecar.StorageStoreRef, to sidecar.StorageStoreRef, sourceNeeded bool) (*sidecar.StorageMigrationWholeAccess, error) {
+			access := &sidecar.StorageMigrationWholeAccess{Switch: func(ctx context.Context) error {
+				self.switched += 1
+				return nil
+			}}
+			if !sourceNeeded {
+				return access, nil
+			}
+			self.sourceOpen += 1
+			access.Source, access.Destination = source, destination
+			access.Repos = func(ctx context.Context) ([]*sidecar.SidecarMigrationRepo, error) { return self.list(), nil }
+			access.HandOver = func(ctx context.Context, migrationId sidecar.Id, check func([]*sidecar.SidecarMigrationRepo) error) error {
+				if err := check(self.list()); err != nil {
+					return err
+				}
+				if err := self.handOver(); err != nil {
+					return err
+				}
+				self.handed += 1
+				return nil
+			}
+			access.Arrive = func(ctx context.Context, migrationId sidecar.Id, repoId sidecar.Id) error {
+				if state := self.repoState(self.source); state != protocol.EvsRepoState_EVS_REPO_MOVING {
+					return fmt.Errorf("the arrival reads a source that is %s", state)
+				}
+				if self.handed == 0 {
+					return errors.New("a repo arrived before the log was handed over")
+				}
+				self.arrivals += 1
+				if err := destination.Repo(repoId).PlaceWholeMigration(ctx, migrationId); err != nil {
+					return err
+				}
+				if err := destination.Repo(repoId).BindWholeMigrationSource(ctx, migrationId, &wholeWorldSnapshot{world: self}); err != nil {
+					return err
+				}
+				return self.copyGroups(ctx, migrationId, from, to, repoId)
+			}
+			return access, nil
+		},
+		Barrier: func(at sidecar.StorageMigrateBarrier, migrationId sidecar.Id, repoId sidecar.Id) error {
+			if err := self.fi33(at, repoId); err != nil {
+				self.t.Error(err)
+				return err
+			}
+			if barrier == nil {
+				return nil
+			}
+			return barrier(at, repoId)
+		},
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return engine
+}
+
+func (self *wholeWorld) proposeWhole(engine *sidecar.StorageMigrationEngine) {
+	self.t.Helper()
+	holderId := self.holderId
+	reason := sidecar.SidecarMigrationUpgrade
+	source := sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: fakeGkmAuthGenesisChain()}
+	destination := sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted, GenesisSha256: fakeGkmAuthGenesisChain()}
+	if self.down {
+		reason, source, destination = sidecar.SidecarMigrationLapse, destination, source
+	}
+	if _, err := engine.ProposeWhole(self.ctx, &sidecar.StorageMigrationProposal{
+		MigrationId:  self.migrationId,
+		Reason:       reason,
+		Source:       source,
+		Destinations: []sidecar.StorageStoreRef{destination},
+		Repos:        []*sidecar.SidecarMigrationRepo{{RepoId: self.repoId, Admin: true}},
+	}); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// A move killed at each step goes on from its record to the same end: every byte at the destination, the source never
+// short of a segment before its repo was verified, the log handed over before the first repo, the switch last.
+func TestStorageWholeMoveGoesOnFromEveryKill(t *testing.T) {
+	testWholeMoveGoesOnFromEveryKill(t, false)
+}
+
+// The same of a move down, the hosted store of an ended plan into the one this device holds.
+func TestStorageWholeMoveDownGoesOnFromEveryKill(t *testing.T) {
+	testWholeMoveGoesOnFromEveryKill(t, true)
+}
+
+func testWholeMoveGoesOnFromEveryKill(t *testing.T, down bool) {
+	for _, kill := range []sidecar.StorageMigrateBarrier{
+		"",
+		sidecar.StorageMigrateBarrierInventory,
+		sidecar.StorageMigrateBarrierHandedOver,
+		sidecar.StorageMigrateBarrierDetect,
+		sidecar.StorageMigrateBarrierFinal,
+		sidecar.StorageMigrateBarrierVerify,
+		sidecar.StorageMigrateBarrierActivate,
+		sidecar.StorageMigrateBarrierFree,
+		sidecar.StorageMigrateBarrierSwitch,
+	} {
+		t.Run("kill at "+string(kill), func(t *testing.T) {
+			world := newWholeWorld(t)
+			world.down = down
+			killed := false
+			engine := world.wholeEngine(func(at sidecar.StorageMigrateBarrier, repoId sidecar.Id) error {
+				if at == sidecar.StorageMigrateBarrierSwitch && world.repoState(world.source) != protocol.EvsRepoState_EVS_REPO_MOVED {
+					return errors.New("the clients switched before the last repo was freed")
+				}
+				if at == kill && !killed {
+					killed = true
+					return sidecar.StorageMigrateKill(at)
+				}
+				return nil
+			})
+			world.proposeWhole(engine)
+			destinationId := sidecar.Id{}
+			if down {
+				destinationId = world.holderId
+			}
+			migration, err := engine.Start(world.ctx, world.migrationId, destinationId, sidecar.SidecarActConfirmed)
+			if kill != "" {
+				if err == nil || !killed {
+					t.Fatalf("the run passed the kill at %s: %v", kill, err)
+				}
+				if world.switched != 0 {
+					t.Fatal("a killed run switched the clients")
+				}
+				migration, err = world.wholeEngine(nil).Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.checkMoved(migration, migrateWorldPaths())
+			if world.switched != 1 || !migration.LogHandedOver {
+				t.Fatalf("the clients switched %d times, the log handed over %t", world.switched, migration.LogHandedOver)
+			}
+		})
+	}
+}
+
+// A store that moved away comes back whole into the tombstone it left (§11.13.1's again row), once its frees are done:
+// the history it left with and what the other store took since, at the one that held it first.
+func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
+	world := newWholeWorld(t)
+	engine := world.wholeEngine(nil)
+	world.proposeWhole(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths := migrateWorldPaths()
+	world.checkMoved(migration, paths)
+
+	home, away := world.source, world.destination
+	world.clock.Advance(time.Minute)
+	outcome, err := evsservice.RunShred(world.ctx, home.host.ServiceHost(), &evsservice.EvsShredDeps{
+		// the world's one gkm keeps its groups on this cluster for both stores
+		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+			return nil
+		},
+	}, evsservice.EvsShredArgs(world.repoId, world.migrationId, false))
+	if err != nil || outcome != evsservice.EvsShredFirstPassDone {
+		t.Fatalf("the moved repo's frees: %v, %v", outcome, err)
+	}
+	world.useStore(away)
+	writer := world.device("w", nil)
+	for _, path := range []string{"ledger/c", "ledger/d"} {
+		paths[path] = bytes.Repeat([]byte("written to the other store; "), 20000)
+		if _, err := writer.write(path, paths[path]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	world.source, world.destination, world.down = away, home, true
+	world.migrationId, world.held, world.verified = sidecar.NewId(), nil, map[sidecar.Id]bool{}
+	engine = world.wholeEngine(nil)
+	world.proposeWhole(engine)
+	migration, err = engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, paths)
+	if world.switched != 2 {
+		t.Fatalf("the clients switched %d times", world.switched)
+	}
+}
+
+// A destination that refuses the log leaves the store as it was: nothing cut, nothing placed, the source taking writes
+// and the migration pending again with its reason, from which a later start moves it.
+func TestStorageWholeMoveRefusedByItsDestinationGoesBackWhole(t *testing.T) {
+	world := newWholeWorld(t)
+	world.handOver = func() error {
+		return fmt.Errorf("%w: another log stands there", sidecar.ErrStorageMigrationHandoverRefused)
+	}
+	engine := world.wholeEngine(nil)
+	world.proposeWhole(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+	if !errors.Is(err, sidecar.ErrStorageMigrationHandoverRefused) {
+		t.Fatalf("a refused handover: %v", err)
+	}
+	if migration.State != sidecar.SidecarMigrationPending || migration.Destination != nil || !strings.Contains(migration.Error, "another log") {
+		t.Fatalf("a refused handover left the migration %s toward %v: %q", migration.State, migration.Destination, migration.Error)
+	}
+	if state := world.repoState(world.source); state != protocol.EvsRepoState_EVS_REPO_ACTIVE || world.arrivals != 0 || world.switched != 0 {
+		t.Fatalf("the source is %s, after %d arrivals and %d switches", state, world.arrivals, world.switched)
+	}
+	paths := migrateWorldPaths()
+	later := []byte("written after the refusal")
+	if _, err := world.writer.write("ledger/later", later); err != nil {
+		t.Fatalf("the store took no write after a refused handover: %v", err)
+	}
+	paths["ledger/later"] = later
+	world.handOver = func() error { return nil }
+	migration, err = engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, paths)
+}
+
+// A repo this device does not administer stops the move before the log leaves, and one made while the log was stopping
+// pauses it, so no repo is ever left in a store whose log is gone without the person's word.
+func TestStorageWholeMoveListsItsReposBeforeItsLogLeaves(t *testing.T) {
+	world := newWholeWorld(t)
+	adminId, lateId := sidecar.NewId(), sidecar.NewId()
+	mine := &sidecar.SidecarMigrationRepo{RepoId: world.repoId, Admin: true}
+	late := &sidecar.SidecarMigrationRepo{RepoId: lateId, AdminDeviceId: &adminId}
+	world.listed = [][]*sidecar.SidecarMigrationRepo{{mine}, {mine, late}}
+	engine := world.wholeEngine(nil)
+	world.proposeWhole(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+	if err == nil || migration.State != sidecar.SidecarMigrationPaused || world.handed != 0 || world.arrivals != 0 {
+		t.Fatalf("a repo made as the log stopped: %v, %+v after %d handovers", err, migration, world.handed)
+	}
+	migration, err = engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if !errors.Is(err, sidecar.ErrStorageClashOpen) || world.handed != 0 || world.arrivals != 0 {
+		t.Fatalf("a repo of another device's: %v after %d handovers", err, world.handed)
+	}
+	if migration.State != sidecar.SidecarMigrationClashed || len(migration.Clashes) != 1 || migration.Clashes[0].RepoId != lateId ||
+		migration.Clashes[0].Reason != sidecar.SidecarMigrationClashNoAdmin {
+		t.Fatalf("the repo this device does not administer: %+v", migration)
+	}
+	migration, err = engine.Resolve(world.ctx, world.migrationId, lateId, sidecar.SidecarMigrationSkip, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, migrateWorldPaths())
+	if len(migration.Repos) != 2 || migration.Repos[1].Step != sidecar.SidecarMigrationStepSkipped {
+		t.Fatalf("the repo left behind: %+v", migration.Repos)
+	}
+}
+
+// A move between two stores devices hold is refused with its reason before a destination or a state is recorded.
+func TestStorageWholeMoveBetweenHeldStoresIsRefused(t *testing.T) {
+	world := newWholeWorld(t)
+	engine := world.wholeEngine(nil)
+	holderId, otherId := world.holderId, sidecar.NewId()
+	if _, err := engine.ProposeWhole(world.ctx, &sidecar.StorageMigrationProposal{
+		MigrationId:  world.migrationId,
+		Reason:       sidecar.SidecarMigrationDesignated,
+		Source:       sidecar.StorageStoreRef{Mode: sidecar.StorageModeIsland, HolderId: &holderId, GenesisSha256: fakeGkmAuthGenesisChain()},
+		Destinations: []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeNetwork, HolderId: &otherId}},
+		Repos:        []*sidecar.SidecarMigrationRepo{{RepoId: world.repoId, Admin: true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	migration, err := engine.Start(world.ctx, world.migrationId, otherId, sidecar.SidecarActConfirmed)
+	if !errors.Is(err, sidecar.ErrStorageMigrationIncomplete) || migration.State != sidecar.SidecarMigrationPending || migration.Destination != nil {
+		t.Fatalf("a whole move into a held store: %v, %+v", err, migration)
+	}
+	if world.sourceOpen != 0 {
+		t.Fatal("a refused move opened its stores")
+	}
+}

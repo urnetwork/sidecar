@@ -20,7 +20,11 @@
 //	          its host gives its keys up until there is some (copyLease)
 //	wait      agent_wait reads agent:<id> among its own agent's calls alone: what it waits for may need any key of the
 //	          workspace the two share
+//	enclave   ssh_exec writes enclave:<host>. One that may run in several enclaves (§35.16) is a build or a shard of its
+//	          own, so it only keeps the order of its own agent's calls
 //	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
+//	turn      ask_person, work_plan, work_items, tools_load, context_edit: the turn's own, which run in call order with
+//	          their batch and touch nothing a job or another agent of the workspace does
 //	ur        a weak harness's ur command that only reads touches what its tool does (commandKeys)
 //	unknown   any other tool, unless it names its keys (HarnessToolKeyed), writes every key
 //
@@ -93,6 +97,9 @@ func harnessToolTurnWide(tool HarnessTool) bool {
 
 // The keys one call touches, as the file header says.
 func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
+	if harnessToolTurnWide(tool) {
+		return []HarnessToolKey{}
+	}
 	if keyed, ok := tool.(HarnessToolKeyed); ok {
 		if keys := keyed.Keys(args); keys != nil {
 			return keys
@@ -219,11 +226,15 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 		}
 	case "ssh_exec", "enclave_list", "enclave_create", "enclave_delete", "enclave_start", "enclave_stop":
 		var target struct {
-			Name    string `json:"name"`
-			Host    string `json:"host"`
-			Enclave string `json:"enclave"`
+			Name    string   `json:"name"`
+			Host    string   `json:"host"`
+			Enclave string   `json:"enclave"`
+			OrHosts []string `json:"or_hosts"`
 		}
 		if json.Unmarshal(args, &target) == nil {
+			if tool.Name() == "ssh_exec" && len(target.OrHosts) != 0 {
+				return []HarnessToolKey{{Kind: string(harnessKeyEvery), Writes: true, ownCalls: true}}
+			}
 			if target.Name == "" {
 				target.Name = target.Enclave
 				if tool.Name() == "ssh_exec" {
@@ -479,7 +490,10 @@ func (self *harnessKeyClaim) acquire(ctx context.Context, agent *harnessAgent) e
 		key, _ := self.conflict(earlier)
 		wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: agent.run.Id(),
 			AgentId: agent.id, CallId: self.callId, On: "call " + earlier.callId + " touching " + key.String()}
-		if err := agent.harness.Wait(ctx, wait, earlier.done, nil); err != nil {
+		stop := agent.helpWhileKeyWaits()
+		err := agent.harness.Wait(ctx, wait, earlier.done, nil)
+		stop()
+		if err != nil {
 			return err
 		}
 	}

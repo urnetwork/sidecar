@@ -216,17 +216,25 @@ func (self memberRequesterLocal) masked(repo, ref Id, key [16]byte, version uint
 	if indexId == (Id{}) {
 		return true
 	}
-	snapshot, err := engine.args.Sync.Snapshot(repo, indexId)
+	return searchRowMasked(engine.args.Sync, engine.args.Cache, repo, indexId, ref, key, version)
+}
+
+// Whether this device's own index of a ref, or its erasure masks where the index holds nothing, ends a row of ref at
+// version. An index followed before its first run was made has a snapshot with no version table: only the masks apply.
+func searchRowMasked(syncer *SearchSync, cache *SearchCache, repo, indexId, ref Id, key [16]byte, version uint64) bool {
+	snapshot, err := syncer.Snapshot(repo, indexId)
 	switch {
 	case err == nil:
 		defer snapshot.Release()
-		probe, err := snapshot.Versions().Probe(key, &ref)
-		return err != nil || version <= probe.ErasedThrough || version < probe.RefTombstoneVersion ||
-			(probe.Tombstone && version <= probe.Version)
+		if versions := snapshot.Versions(); versions != nil {
+			probe, err := versions.Probe(key, &ref)
+			return err != nil || version <= probe.ErasedThrough || version < probe.RefTombstoneVersion ||
+				(probe.Tombstone && version <= probe.Version)
+		}
 	case errors.Is(err, ErrSearchSyncUnfollowed), errors.Is(err, ErrSidecarStoreAbsent):
-		mask, err := engine.args.Cache.erasedMask(repo, indexId, key)
-		return err != nil || mask.Erase || version <= mask.Through
 	default:
 		return true
 	}
+	mask, err := cache.erasedMask(repo, indexId, key)
+	return err != nil || mask.Erase || version <= mask.Through
 }

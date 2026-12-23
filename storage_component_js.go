@@ -1,8 +1,8 @@
-//go:build js && !sidecar_http && !sidecar_page && !ios_extension
+//go:build js && !sidecar_http && !ios_extension
 
-// Where the storage component finds a disk on the js leg (storage_component.go): nowhere, since a browser Worker keeps
-// no directory on a disk, so a store opens there only on the StorageFs its host gives; storage_component_disk.go
-// answers every leg with a disk.
+// Where the storage component finds a disk on the js legs (storage_component.go): nowhere, since a browser Worker keeps
+// no directory on a disk, so a store opens there only on the StorageFs its host gives, ur.io's page Worker's over the
+// origin private file system (sdk's cmd/sidecarwasm; D-SDK-36); storage_component_disk.go answers every leg with a disk.
 
 package sidecar
 

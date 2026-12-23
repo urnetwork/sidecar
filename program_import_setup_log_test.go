@@ -1,0 +1,297 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// What the page of an import shows of its setup, while it runs, once it is installed and after it failed (§43.9).
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The setup service of one device over a fixture host, with the page's rows kept in memory as the owner keeps them.
+type importSetupFixture struct {
+	*importRunnerFixture
+	owner *programImportOwner
+	// Fails the next setup's phase of this name.
+	fails error
+	seen  []string
+}
+
+// A device with an identity, its network and the network's local store.
+func newImportTestMember(t *testing.T) *Sidecar {
+	t.Helper()
+	member, instance, _ := newIdentityTestSidecar(t)
+	networkId := member.Identity().NetworkId
+	member.instance, member.networkId = instance, &networkId
+	return member
+}
+
+func newImportSetupFixture(t *testing.T) *importSetupFixture {
+	t.Helper()
+	member := newImportTestMember(t)
+	network := member.knownNetworkId()
+	return &importSetupFixture{
+		importRunnerFixture: &importRunnerFixture{importFixture: testImportFixture(t)},
+		owner: &programImportOwner{
+			member: member, networkId: *network, deviceId: NewId(), scope: programVaultScope{memberId: NewId(), vaultId: NewId()},
+			live: &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}},
+		},
+	}
+}
+
+func (self *importSetupFixture) followImportSetup(reference *ProgramImportReference, offer ProgramImportOffer, track *programImportSetupTrack, replaces bool) func(context.Context, *ProgramImportProgress, error) {
+	return self.owner.followImportSetup(reference, offer, track, replaces)
+}
+func (self *importSetupFixture) importSetups(ctx context.Context, name string) ([]*programImportSetupView, error) {
+	return self.owner.setupViews(name)
+}
+func (self *importSetupFixture) installedSetup(ctx context.Context, reference *ProgramImportReference) ([]ProgramImportLogLine, []ProgramImportUsage) {
+	return self.owner.installedSetup(ctx, reference)
+}
+
+// Hands the phases this fixture, whose Setup looks at the page, in the embedded one's place.
+func (self *importSetupFixture) CreateImport(ctx context.Context, action *StoredCanonicalAction, run func(context.Context, Id, *StoredCanonicalAction, ProgramImportEnclave) error) error {
+	return self.importRunnerFixture.CreateImport(ctx, action, func(ctx context.Context, id Id, action *StoredCanonicalAction, _ ProgramImportEnclave) error {
+		return run(ctx, id, action, self)
+	})
+}
+
+// The page as another reader sees it while the phase runs.
+func (self *importSetupFixture) Setup(ctx context.Context, request *ProgramImportSetup) error {
+	views, err := self.owner.setupViews("")
+	if err != nil || len(views) != 1 {
+		self.t.Fatal(views, err)
+	}
+	self.seen = append(self.seen, views[0].phase)
+	// a Retry's setup starts with no host looked up, as the first did
+	self.lookups = nil
+	if err := self.importRunnerFixture.Setup(ctx, request); err != nil {
+		return err
+	}
+	return self.fails
+}
+
+// Each phase leaves its lines, with each host the setup reached and each it tried, on the page of the installed import;
+// nothing of the pack's own output is among them.
+func TestProgramImportSetupLog(t *testing.T) {
+	settings := DefaultProgramSettings()
+	host := newImportSetupFixture(t)
+	settings.ImportHost = host
+	options := ProgramImportOptions{Harness: "claude", SetupHosts: []string{"registry.example"}, Items: map[string]bool{"setup": true, "plugin/hooks/hooks.json": true}}
+	review, err := settings.DetectPack(t.Context(), &ProgramPackRequest{Input: "fixtures/folding", Options: options})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settings.GetPack(t.Context(), review.Reference, review.Offer, true); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(host.seen, []string{"setup"}) {
+		t.Fatalf("while it ran the page read %v", host.seen)
+	}
+	rows, err := settings.ShownPacks(t.Context(), "")
+	if err != nil || len(rows) != 1 || rows[0].Phase != "ready" || len(rows[0].Usage) != 3 {
+		t.Fatal(rows, err)
+	}
+	phases, text := []string{}, ""
+	for _, line := range rows[0].SetupLog {
+		if !slices.Contains(phases, line.Phase) {
+			phases = append(phases, line.Phase)
+		}
+		text += line.Phase + ": " + line.Text + "\n"
+	}
+	if !slices.Equal(phases, []string{"fetch", "setup", "install", "snapshot"}) {
+		t.Errorf("the log has %v", phases)
+	}
+	for _, want := range []string{
+		"fetch: Fetched " + review.Reference.Fields.Source + " at " + review.Reference.Fields.Commit, "setup: Reached registry.example: 43 bytes.",
+		"setup: Tried to reach other.source.example, which the review does not name. It got no address.", "setup: Ran the pack's setup, ./setup",
+		"install: Ran ur install claude --gateway and placed ", "install: Sealed ", "snapshot: Sealed the installed import in your vault, SHA-256 " + rows[0].Reference.Snapshot,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the log lacks %q:\n%s", want, text)
+		}
+	}
+	if views, err := host.owner.setupViews(""); err != nil || len(views) != 0 {
+		t.Fatal("an installed import has a page of a setup", views, err)
+	}
+}
+
+// A failed Get keeps its page: the phase, why, the log and Retry, which is a Get of the same review with an approval of
+// its own. A setup its person declined leaves none.
+func TestProgramImportSetupFailedPage(t *testing.T) {
+	ctx := t.Context()
+	settings := DefaultProgramSettings()
+	host := newImportSetupFixture(t)
+	settings.ImportHost = host
+	options := ProgramImportOptions{Harness: "claude", SetupHosts: []string{"registry.example"}, Items: map[string]bool{"setup": true}}
+	review, err := settings.DetectPack(ctx, &ProgramPackRequest{Input: "fixtures/folding", Options: options})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := review.Reference.Name
+	host.block = "declined"
+	if _, err := settings.GetPack(ctx, review.Reference, review.Offer, true); !errors.Is(err, ErrProgramImportDeclined) {
+		t.Fatal(err)
+	}
+	if rows, err := settings.ShownPacks(ctx, ""); err != nil || len(rows) != 0 {
+		t.Fatal("a declined import left a page", rows, err)
+	}
+	host.block, host.fails = "", fmt.Errorf("%w: said the pack", context.DeadlineExceeded)
+	if _, err := settings.GetPack(ctx, review.Reference, review.Offer, true); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	page := func() *ProgramImportProgress {
+		t.Helper()
+		var shown *ProgramImportProgress
+		for _, asked := range []string{"", name} {
+			rows, err := settings.ShownPacks(ctx, asked)
+			if err != nil || len(rows) != 1 {
+				t.Fatal(rows, err)
+			}
+			shown = rows[0]
+		}
+		return shown
+	}
+	failed := page()
+	if failed.Phase != "failed" || failed.Reference.Enclave != "" || failed.Reference.Snapshot != "" || failed.Live == nil || failed.Live.SetupStep != "setup" ||
+		failed.Live.Log != "The approved setup did not finish. It ran past its 20 minutes." || failed.Live.Talk || len(failed.Live.Actions) != 1 ||
+		failed.Live.Actions[0].Action != "retry" || len(failed.Usage) != 3 || !slices.ContainsFunc(failed.SetupLog, func(line ProgramImportLogLine) bool {
+		return strings.Contains(line.Text, "Tried to reach other.source.example")
+	}) {
+		t.Fatalf("%+v %+v", failed, failed.Live)
+	}
+	if _, err := settings.InstalledPacks(ctx, name); !errors.Is(err, ErrProgramNotFound) {
+		t.Fatal("a failed setup reads as an installed import", err)
+	}
+	retry := &ProgramPackControl{Input: name, Action: "retry", Review: failed.Live.Actions[0].Review}
+	approvals := len(host.broker)
+	stale := *retry
+	stale.Review[0] ^= 1
+	if _, err := settings.ControlPack(ctx, &stale, true); !errors.Is(err, ErrProgramImportChanged) || len(host.broker) != approvals {
+		t.Fatal("a Retry of another page", err)
+	}
+	// it fails again, and the page's Retry is a new one
+	if _, err := settings.ControlPack(ctx, retry, true); !errors.Is(err, context.DeadlineExceeded) || len(host.broker) != approvals+1 {
+		t.Fatal("a Retry asked for no approval", err)
+	}
+	if again := page(); again.Live.Actions[0].Review == retry.Review {
+		t.Fatal("one Retry would run twice")
+	}
+	host.fails = nil
+	latest := page()
+	// the fixture has no live view, so the Retry's own answer is that; the import is installed all the same
+	if _, err := settings.ControlPack(ctx, &ProgramPackControl{Input: name, Action: "retry", Review: latest.Live.Actions[0].Review}, true); !errors.Is(err, ErrProgramImportUnavailable) {
+		t.Fatal(err)
+	}
+	if installed := page(); installed.Phase != "ready" || installed.Reference.Enclave == "" || len(installed.SetupLog) == 0 {
+		t.Fatalf("%+v", installed)
+	}
+}
+
+// A setup whose four phases passed is not an installed import before its signed record is written, so its page stays at the
+// last of them and never says ready.
+func TestProgramImportSetupUnrecorded(t *testing.T) {
+	host := newImportSetupFixture(t)
+	program, _ := testProgramImportDefinition(t)
+	progress := &ProgramImportProgress{track: &programImportSetupTrack{}}
+	ended := host.owner.followImportSetup(program.Import, ProgramImportOffer{}, progress.track, false)
+	for _, phase := range []string{"fetch", "setup", "install", "snapshot", "ready"} {
+		progress.enter(phase)
+		want := phase
+		if phase == "ready" {
+			want = "snapshot"
+		}
+		views, err := host.owner.setupViews(program.Import.Name)
+		if err != nil || len(views) != 1 {
+			t.Fatal(views, err)
+		}
+		if row, err := views[0].row(); err != nil || row.Phase != want || row.Live.SetupStep != want {
+			t.Fatalf("in phase %s the page reads %+v, %v", phase, row, err)
+		}
+	}
+	ended(t.Context(), progress, errors.New("the record was refused"))
+	if views, err := host.owner.setupViews(program.Import.Name); err != nil || len(views) != 1 || views[0].phase != "failed" || views[0].failure != "install" {
+		t.Fatal(views, err)
+	}
+}
+
+// The kept setups are this person's on this device, the newest ones, and not for ever.
+func TestProgramImportSetupRecords(t *testing.T) {
+	host := newImportSetupFixture(t)
+	owner := host.owner
+	program, _ := testProgramImportDefinition(t)
+	limits := DefaultProgramImportSetupSettings()
+	now := owner.importClock().Now()
+	keep := func(name string, end time.Time) {
+		t.Helper()
+		reference := program.Import.clone()
+		reference.Name = name
+		if err := owner.keepSetup(&programImportSetupRecord{
+			Revision: NewId(), NetworkId: owner.networkId, DeviceId: owner.deviceId, VaultId: owner.scope.vaultId, Reference: reference, Failure: "setup", EndMillis: end.UnixMilli(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep("late", now.Add(-limits.RecordTimeout-time.Minute))
+	if views, err := owner.setupViews(""); err != nil || len(views) != 0 {
+		t.Fatal("a page past its time", views, err)
+	}
+	for i := range limits.RecordMaxCount + 2 {
+		keep(fmt.Sprintf("pack-%d", i), now.Add(time.Duration(i-limits.RecordMaxCount-2)*time.Second))
+	}
+	views, err := owner.setupViews("")
+	if err != nil || len(views) != limits.RecordMaxCount || views[0].reference.Name != "pack-2" {
+		t.Fatal(len(views), err)
+	}
+	if views, err := owner.setupViews("pack-5"); err != nil || len(views) != 1 || views[0].phase != "failed" {
+		t.Fatal(views, err)
+	}
+	stranger := *owner
+	stranger.scope.vaultId = NewId()
+	if views, err := stranger.setupViews(""); err != nil || len(views) != 0 {
+		t.Fatal("another vault's setups", views, err)
+	}
+	// a replacement that failed leaves the installed import's log and no page
+	installed := program.Import.clone()
+	track := &programImportSetupTrack{}
+	track.enter("install")
+	track.note("Installed.")
+	owner.followImportSetup(installed, ProgramImportOffer{}, track, false)(t.Context(), &ProgramImportProgress{Reference: installed}, nil)
+	owner.followImportSetup(installed, ProgramImportOffer{}, track, true)(t.Context(), nil, ErrProgramImportChanged)
+	if log, _ := owner.installedSetup(t.Context(), installed); len(log) != 1 || log[0].Text != "Installed." {
+		t.Fatal(log)
+	}
+	if views, err := owner.setupViews(installed.Name); err != nil || len(views) != 0 {
+		t.Fatal("a failed update has a page of its own", views, err)
+	}
+	other := installed.clone()
+	other.Snapshot = strings.Repeat("e", 64)
+	if log, _ := owner.installedSetup(t.Context(), other); log != nil {
+		t.Fatal("another snapshot's log", log)
+	}
+}
+
+// Every failure's page has a step, a sentence, and no word of a program's or a host's.
+func TestProgramImportSetupFailures(t *testing.T) {
+	said := errors.New("said by the pack")
+	for _, sample := range []struct {
+		step string
+		err  error
+		code string
+		why  string
+	}{
+		{"start", said, "start", ""}, {"fetch", ErrProgramImportChanged, "source", ErrProgramImportChanged.Error()}, {"fetch", said, "source", ""},
+		{"setup", errors.Join(ErrProgramImportSetupFailed, said), "setup", ""}, {"install", ErrProgramImportNoDriver, "install", "This enclave's release cannot run an import's harness."},
+		{"snapshot", ErrProgramImportSnapshotSize, "snapshot", "The installed import is too large to keep."}, {"ready", said, "install", ""},
+	} {
+		code, why := importSetupFailure(sample.step, sample.err)
+		if step, sentence := importFailure(code); code != sample.code || why != sample.why || step == "" || sentence == "" || strings.Contains(why, "said") {
+			t.Errorf("%s with %v: %s %q %s %q", sample.step, sample.err, code, why, step, sentence)
+		}
+	}
+}

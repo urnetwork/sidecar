@@ -245,6 +245,9 @@ func (self *configJoinTestKeys) waitHanded(t *testing.T, n uint64) {
 type configJoinTestHeads struct {
 	keys     *configJoinTestKeys
 	openHold *configJoinTestHold
+	// the heads are sealed under a generation newer than the one held, which the key client takes only once it was
+	// handed a state
+	newerKey bool
 
 	stateLock sync.Mutex
 	// what the reads go on to and whose follower they ask, set before that follower starts
@@ -298,6 +301,9 @@ func (self *configJoinTestHeads) ReadConfigHead(ctx context.Context, configVersi
 	}()
 	if !held {
 		return nil, fmt.Errorf("%w: no generation of the config repo is held", sidecar.ErrConfigHeadUnavailable)
+	}
+	if self.newerKey && self.keys.handed.Value() == 0 {
+		return nil, fmt.Errorf("%w: the tree: %w", sidecar.ErrConfigHeadUnavailable, self.keys.refused())
 	}
 	self.openHold.at(ctx, configVersion)
 	return next.ReadConfigHead(ctx, configVersion, configHeadSha256)
@@ -393,6 +399,35 @@ func TestConfigFollowerOfAJoiningDeviceStandsOnceItsFullRereadAgrees(t *testing.
 	}
 	if row := client.State().SidecarRow(running.Identity().SidecarId); row == nil || !bytes.Equal(client.State().IdentityKey(running.Identity().SidecarId), running.Identity().IdentityPublicKey) {
 		t.Error("the standing log does not admit the joining Sidecar")
+	}
+}
+
+// A device that kept an older config key and nothing of the log, the config's key having changed since, is not stuck
+// between the two: the rows-only pass hands its key client the state it takes the newer key at, and the full re-read
+// then stands.
+func TestConfigFollowerWithAnOlderConfigKeyTakesTheNewerOne(t *testing.T) {
+	world := newConfigFollowWorld(t, 1, nil)
+	network := world.networks[0]
+	keys := newConfigJoinTestKeys()
+	keys.hold()
+	heads := &configJoinTestHeads{keys: keys, openHold: newConfigJoinTestHold(t, 1), newerKey: true}
+	heads.openHold.release()
+	world.keys = func(running *sidecar.Sidecar) sidecar.GkmClient {
+		keys.observe(running)
+		return keys
+	}
+	world.wrapHeads = func(running *sidecar.Sidecar, next sidecar.ConfigHeadReader) sidecar.ConfigHeadReader {
+		heads.observe(running, next)
+		return heads
+	}
+	running := world.host(network, nil)
+	keys.waitHanded(t, 1)
+	client := world.standing(running, network)
+	if !running.Admitted() || client.UnconfirmedPin() != nil {
+		t.Fatal("the device does not stand on its full re-read")
+	}
+	if _, _, _, handoverAnswers := keys.seen(); len(handoverAnswers) != 0 {
+		t.Errorf("the follower answered evs a state beside the rows-only log alone: %v", handoverAnswers)
 	}
 }
 

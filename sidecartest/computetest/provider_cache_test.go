@@ -432,3 +432,40 @@ func TestFakePrefixCacheReadsABlockWhoseMarkerCameFirst(t *testing.T) {
 		}
 	}
 }
+
+// With DeferredOutsidePrefix, a deferred tool costs nothing until a result refers to it, and the call that loads it reads
+// everything before that result; without it the listed definition moves the whole prefix.
+func TestFakePrefixCacheDeferredTools(t *testing.T) {
+	const first = `{"type":"text","text":"load it"MARK}`
+	const loaded = `{"type":"text","text":"load it"},{"type":"tool_result","tool_use_id":"c","content":[{"type":"tool_reference","tool_name":"report"}]MARK}`
+	body := func(deferred string, content string) []byte {
+		content = strings.Replace(content, "MARK", `,"cache_control":{"type":"ephemeral"}`, 1)
+		return []byte(`{"model":"m","tools":[{"name":"read"}` + deferred + `],"system":[{"type":"text","text":"` + strings.Repeat("the head. ", 500) +
+			`"}],"messages":[{"role":"user","content":[` + content + `]}]}`)
+	}
+	const report = `,{"name":"report","defer_loading":true}`
+	for _, outside := range []bool{true, false} {
+		settings := DefaultFakePrefixCacheSettings(FakePrefixCacheMessages)
+		settings.DeferredOutsidePrefix = outside
+		cache, err := NewFakePrefixCache(settings, sidecartest.NewFakeClock(sidecartest.DefaultClockStart()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := FakePrefixCacheKey{Account: "k_p"}
+		wrote, err := cache.Observe(key, body("", first))
+		if err != nil || wrote.WriteTokenCount == 0 {
+			t.Fatalf("the first call: %+v %v", wrote, err)
+		}
+		listed, err := cache.Observe(key, body(report, first))
+		if err != nil || outside != (listed.InputTokenCount == wrote.InputTokenCount && listed.ReadTokenCount == wrote.WriteTokenCount) {
+			t.Fatalf("outside %t, a listed tool: %+v %v", outside, listed, err)
+		}
+		if !outside {
+			continue
+		}
+		load, err := cache.Observe(key, body(report, loaded))
+		if err != nil || load.ReadTokenCount != wrote.WriteTokenCount || load.WriteTokenCount < int64(len(report)-1)/4 {
+			t.Fatalf("the load: %+v %v", load, err)
+		}
+	}
+}

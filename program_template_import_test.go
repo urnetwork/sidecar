@@ -54,6 +54,34 @@ func TestProgramTemplateSharedCopy(t *testing.T) {
 	}
 }
 
+// The person's edit of a copy's instructions makes it "changed from" its template, whatever its other files say.
+func TestProgramTemplateInstructionsEdited(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh))
+	world := newTestProgramImportWorld(t, newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{}, nil))
+	sheet := world.review(t, testImportFile(t, testSharedTemplate(t), nil))
+	imported, err := world.importer.Import(t.Context(), sheet.ReviewId, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tagged := false
+	list := world.list(t, &tagged)
+	review, err := list.TrustReview(t.Context(), imported.ProgramId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if origin := world.store.program(imported.ProgramId).templateProvenance(); origin != "Guardrails 1.0, unchanged" {
+		t.Fatalf("the copy reads %q", origin)
+	}
+	if result, err := list.SetInstructions(t.Context(), imported.ProgramId, &ProgramInstructionsChange{Version: review.Version,
+		Instructions: review.Agents[0].Instructions + "\nKeep the public names."}, true); err != nil || !result.Changed {
+		t.Fatalf("the edit answered %+v %v", result, err)
+	}
+	stored := world.store.program(imported.ProgramId)
+	if origin := stored.templateProvenance(); origin != "changed from Guardrails 1.0" || stored.Trusted {
+		t.Fatalf("the edited copy reads %q, trusted %t", origin, stored.Trusted)
+	}
+}
+
 // The page offers only a newer release. Local changes and an import become proposals.
 func TestProgramTemplateUpdateOffer(t *testing.T) {
 	world := newTestProgramListWorld()

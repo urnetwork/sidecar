@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -36,7 +37,7 @@ func (self *ProgramTemplate) licenceRefusal(refused []byte) error {
 			return fmt.Errorf("%w: %s has no recorded licence", ErrProgramInvalid, check.Tool)
 		}
 		named = append(named, check.Tool)
-		for _, word := range check.Command {
+		for _, word := range slices.Concat(append(slices.Clone(check.Setup), check.Command)...) {
 			// a package runner names its tool as a word, with a version after it
 			tool, _, _ := strings.Cut(path.Base(word), "@")
 			named = append(named, tool)

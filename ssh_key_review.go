@@ -43,20 +43,23 @@ func (self *SshKeys) reviewKey(ctx context.Context, control context.Context) (*s
 	epoch := core.authorities.changes
 	core.authorities.stateLock.Unlock()
 	if authority == nil || authority.client == nil {
-		return nil, ErrSshDeviceKeyRefused
+		return nil, sshKeyRefused("this device follows no configuration")
 	}
 	owner, _, err := self.owner()
 	if err != nil {
 		return nil, err
 	}
 	state, row, err := self.registrationState(authority, owner)
-	if err != nil || !configRowMemberDevice(row) {
-		return nil, ErrSshDeviceKeyRefused
+	if err != nil {
+		return nil, err
+	}
+	if !configRowMemberDevice(row) {
+		return nil, sshKeyRefused("this device is no member's own device")
 	}
 	member, ok := configRowMember(row)
 	acl, err := state.Acl()
 	if err != nil || !ok || !acl.ConsentedFor(owner.identity.SidecarId, member) {
-		return nil, ErrSshDeviceKeyRefused
+		return nil, sshKeyRefused("this device's member has not consented to it")
 	}
 	signer, err := self.signer()
 	if err != nil {
@@ -64,8 +67,11 @@ func (self *SshKeys) reviewKey(ctx context.Context, control context.Context) (*s
 	}
 	review := &sshKeyReview{control: control, id: NewId(), authority: authority, epoch: epoch, signer: signer, state: state}
 	current, _, err := self.registrationState(authority, owner)
-	if err != nil || ctx.Err() != nil || !owner.matches(signer.owner) || !review.matches(signer, authority, current) {
-		return nil, ErrSshDeviceKeyRefused
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil || !owner.matches(signer.owner) || !review.matches(signer, authority, current) {
+		return nil, sshKeyRefused("the configuration moved during the review")
 	}
 	return review, nil
 }

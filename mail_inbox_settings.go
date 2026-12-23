@@ -31,6 +31,33 @@ type MailInboxSettings struct {
 	Unsubscribe MailUnsubscribeSettings
 	// The list of sends and their outcomes (mail_send_list.go). An all-zero value takes the defaults.
 	SendList MailSendListSettings
+	// A person's spam reports (mail_spam_report.go). An all-zero value takes the defaults.
+	SpamReport MailSpamReportSettings
+}
+
+// What ReportSpam is held to.
+type MailSpamReportSettings struct {
+	// The most bytes of headers one report sends URnetwork: 64 KiB, what POST /abuse/mail-report takes.
+	HeaderMaxByteCount int `settings:"zero"`
+	// The longest the report to URnetwork takes: 20 s, after which the person may report again.
+	RequestTimeout time.Duration `settings:"zero"`
+}
+
+// The one default.
+func DefaultMailSpamReportSettings() MailSpamReportSettings {
+	return MailSpamReportSettings{
+		HeaderMaxByteCount: 64 * 1024,
+		RequestTimeout:     20 * time.Second,
+	}
+}
+
+// The spam report settings in force: the defaults where none are set.
+func (self *MailInboxSettings) spamReportSettings() *MailSpamReportSettings {
+	settings := DefaultMailSpamReportSettings()
+	if self != nil && self.SpamReport != (MailSpamReportSettings{}) {
+		settings = self.SpamReport
+	}
+	return &settings
 }
 
 // What ListSends is held to.
@@ -113,6 +140,7 @@ func DefaultMailInboxSettings() *MailInboxSettings {
 		},
 		Unsubscribe: DefaultMailUnsubscribeSettings(),
 		SendList:    DefaultMailSendListSettings(),
+		SpamReport:  DefaultMailSpamReportSettings(),
 	}
 }
 
@@ -126,5 +154,6 @@ func (self *MailInboxSettings) valid() bool {
 		(self.Unsubscribe == (MailUnsubscribeSettings{}) ||
 			0 < self.Unsubscribe.ResponseMaxByteCount && 0 < self.Unsubscribe.Timeout && 0 < self.Unsubscribe.EffectEntryMaxCount) &&
 		(self.SendList == (MailSendListSettings{}) ||
-			0 < self.SendList.PageEntryMaxCount && 0 < self.SendList.OpenEntryMaxCount && 0 < self.SendList.CopyScanMaxCount)
+			0 < self.SendList.PageEntryMaxCount && 0 < self.SendList.OpenEntryMaxCount && 0 < self.SendList.CopyScanMaxCount) &&
+		(self.SpamReport == (MailSpamReportSettings{}) || 0 < self.SpamReport.HeaderMaxByteCount && 0 < self.SpamReport.RequestTimeout)
 }

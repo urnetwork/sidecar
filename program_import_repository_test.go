@@ -34,6 +34,8 @@ type testImportRepositoryWorld struct {
 	log      *sidecar.ServiceLogForTest
 	imported *sidecar.ImportRepositoryForTest
 	agentId  sidecar.Id
+	// their connection to the host
+	connection sidecar.Id
 	// the person's own clone, whose remote named github is the host's repository
 	folder string
 	// the enclave's
@@ -46,6 +48,8 @@ type testImportRepositoryArgs struct {
 	rules func(rules []any) []any
 	// The person's device is no admin of the repository.
 	notAdmin bool
+	// The policy lists the mark that makes a draft ready.
+	ready bool
 }
 
 func newTestImportRepositoryWorld(t *testing.T, args *testImportRepositoryArgs) *testImportRepositoryWorld {
@@ -81,7 +85,7 @@ func newTestImportRepositoryWorld(t *testing.T, args *testImportRepositoryArgs) 
 	if err := host.AddRepository(ctx, &computetest.FakeGitRepositoryArgs{Owner: "acme", Name: "api", Private: true}); err != nil {
 		t.Fatal(err)
 	}
-	definition, err := host.ServiceDefinition(&computetest.FakeGitServiceArgs{Issuer: issuer, ClientId: clientId})
+	definition, err := host.ServiceDefinition(&computetest.FakeGitServiceArgs{Issuer: issuer, ClientId: clientId, Ready: args.ready})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,11 +108,12 @@ func newTestImportRepositoryWorld(t *testing.T, args *testImportRepositoryArgs) 
 	connected.SetEgress(egress)
 	desktop := connected.Device(nil)
 	signIn := &testConnect{t: t, world: connected, definitions: definitions, egress: egress}
-	if _, err := signIn.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "git-host", Features: []string{"read", "write"}, Label: "work"},
-		issuer, &computetest.FakeOauthConsent{User: "dana"}); err != nil {
+	signedIn, err := signIn.connectDesktop(desktop, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "git-host", Features: []string{"read", "write"}, Label: "work"},
+		issuer, &computetest.FakeOauthConsent{User: "dana"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	self := &testImportRepositoryWorld{t: t, host: host, log: &sidecar.ServiceLogForTest{}, agentId: sidecar.NewId()}
+	self := &testImportRepositoryWorld{t: t, host: host, log: &sidecar.ServiceLogForTest{}, agentId: sidecar.NewId(), connection: signedIn.Entry.RepoId}
 	self.services = sidecar.NewServiceWorldForTest(t, desktop, &sidecar.ServiceWorldArgsForTest{Log: self.log}).Component
 
 	self.world = evsgit.NewWorld(t, gitTestWorldSettings(t))
@@ -235,6 +240,9 @@ func TestProgramImportRepositoryOpensDraft(t *testing.T) {
 		t.Fatalf("%v %v", files, err)
 	}
 	// the store's branch is the reviewed one, the person's to fetch and to read
+	if err := world.person.Replay(branch); err != nil {
+		t.Fatal(err)
+	}
 	world.person.MustGit(world.folder, "fetch", "-q", "origin", "refs/heads/"+branch)
 	if log := world.person.MustGit(world.folder, "log", "--format=%H %an <%ce>", "main..FETCH_HEAD"); !strings.HasPrefix(log, head+" ") ||
 		strings.Count(log, " aide <"+world.person.Email()+">") != 2 {
@@ -307,7 +315,7 @@ func TestProgramImportRepositoryOwnBranchAlone(t *testing.T) {
 	if _, err := world.imported.Branch(ctx, branch, sidecar.EvsGitOid{1}); err == nil {
 		t.Fatal("a tip the store does not hold")
 	}
-	for _, name := range []string{"main", "ur/index", "ur/lfs", "erasure"} {
+	for _, name := range []string{"main", "ur/index", "ur/lfs", "erasure", "ur/another/limits", "ur/" + sidecar.NewId().String() + "/limits"} {
 		if !world.imported.Protected(ctx, name) {
 			t.Fatalf("%s is open to an import", name)
 		}

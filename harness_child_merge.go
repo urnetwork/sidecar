@@ -88,7 +88,10 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 			result.text = err.Error()
 			return result
 		}
-		count, err := self.checkMergedFiles(ctx, dir, *head, settings, details)
+		wait := &HarnessWait{Row: "K-94", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: "the checks of the merged child branch"}
+		count, err := waitForWork(ctx, self.harness.clock, wait, func(ctx context.Context) (int, error) {
+			return self.checkMergedFiles(ctx, dir, *head, settings, details)
+		})
 		result.untrusted = self.run.Tainted()
 		switch {
 		case err != nil:

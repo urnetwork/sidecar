@@ -41,6 +41,10 @@ func (self *harnessAgent) reviewChoice(ctx context.Context) (*harnessReviewChoic
 	if self.spec.attemptDir != "" {
 		return nil, nil
 	}
+	// Nor does an evaluation's: the hidden tests grade it (§41.19).
+	if self.template.isMeasured() {
+		return nil, nil
+	}
 	if appointment := self.reviewStart.standing; appointment != nil {
 		return appointment.choice(ctx)
 	}
@@ -294,6 +298,10 @@ func harnessReviewReservationError(err error) error {
 
 // A missing or unaffordable reviewer blocks a run that requires it.
 func (self *harnessAgent) beginDeliveryReview(ctx context.Context, request string) error {
+	if self.template != nil && self.reviewer != nil {
+		// a template's attempts are one run: its task and the hold of its two checks stand from the first (§49.12)
+		return nil
+	}
 	self.closeDeliveryReview()
 	self.reviewer = nil
 	self.reviewBase.Store(nil)
@@ -337,10 +345,22 @@ func (self *harnessAgent) closeDeliveryReview() {
 	}
 }
 
+// A prompt's end gives back what its review didn't use. A template's runner reviews after its own checks, once the
+// prompt has ended, and gives the hold back with the run (program_template_judge.go).
+func (self *harnessAgent) leaveDeliveryReview() {
+	if self.template == nil || self.lifeCtx.Err() != nil {
+		self.closeDeliveryReview()
+	}
+}
+
 // A recovered prompt with no private review state cannot complete a
 // required review from its transcript. A changed choice or pin must
 // not silently replace what this prompt was approved to use.
 func (self *harnessAgent) resumeDeliveryReview(ctx context.Context) error {
+	if self.template != nil {
+		// nothing of it was given back, and each dispatch checks the appointment again
+		return nil
+	}
 	prior := self.reviewer
 	choice, err := self.reviewChoice(ctx)
 	if err != nil {

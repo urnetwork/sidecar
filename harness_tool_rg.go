@@ -23,9 +23,6 @@ import (
 	"unicode/utf8"
 )
 
-// The name exposed in a local harness.
-const HarnessToolRg = "rg"
-
 // Enable ref searches on every native device with an enrolled network.
 func init() {
 	harnessNetworkSearchSpecs = map[string]*HarnessToolSpec{
@@ -53,8 +50,10 @@ func HarnessRgToolSpec() *HarnessToolSpec {
 
 // A bounded search within an opt-in local workspace.
 type harnessRgTool struct {
-	harness  *Harness
-	local    *harnessWorkspace
+	harness *Harness
+	local   *harnessWorkspace
+	// What asks for a sparse worktree's unfetched files, nil for the agent's own network (rg_sparse.go).
+	host     rgSparseHost
 	access   *RgAccess
 	settings *HarnessSettings
 	search   harnessRgSettings
@@ -65,6 +64,8 @@ type harnessRgSettings struct {
 	walk rgWalkSettings
 	// Bounds local file bytes across the visit, excluding the separate ignore-file budget. Positive for line search.
 	readByteCount int64
+	// How a sparse worktree's unfetched files are asked for; nil searches the files on disk alone.
+	sparse *rgSparseSettings
 }
 
 // Limits for the opt-in workspace search. The Harness still owns its per-file and result byte settings.
@@ -78,6 +79,7 @@ func defaultHarnessRgSettings() harnessRgSettings {
 			MaxIgnoreByteCount:     256 * 1024,
 		},
 		readByteCount: 64 * 1024 * 1024,
+		sparse:        defaultRgSparseSettings(),
 	}
 }
 
@@ -778,15 +780,17 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 			return nil, err
 		}
 	}
-	var root rgWalkDirectory
-	if args.Mode == rgArgsModeFiles {
+	query := func() (*SearchQuery, error) { return rgWorkspaceQuery(args, compiled) }
+	root, err := rgSparseRoot(ctx, self.sparseHost(ctx, workspace), self.search.sparse, query, func(ctx context.Context) (rgWalkDirectory, error) {
+		if args.Mode != rgArgsModeFiles || self.local != nil {
+			// a terminal's directory keeps no index of its names
+			return rgWalkWorkspaceRoot(ctx, workspace, options, self.search.walk, len(operands) > 0)
+		}
 		if err := workspace.usable(); err != nil {
 			return nil, err
 		}
-		root = workspace.names.snapshot().directory()
-	} else {
-		root, err = rgWalkWorkspaceRoot(ctx, workspace, options, self.search.walk, len(operands) > 0)
-	}
+		return workspace.names.snapshot().directory(), nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -799,6 +803,27 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 		return output.result(self.settings.OutputByteCount)
 	}
 	return self.walk(ctx, plan, workspace, options, args, compiled, &output)
+}
+
+// What a match of a workspace search needs of the index's keys: nothing where every file is read whatever it holds.
+func rgWorkspaceQuery(args *rgArgs, compiled *rgCompiledPatterns) (*SearchQuery, error) {
+	if args.readsEveryFile() {
+		return &SearchQuery{}, nil
+	}
+	normalizer, err := indexNewNormalizer(indexLinkedTables())
+	if err != nil {
+		return nil, err
+	}
+	return rgIndexQuery(normalizer, compiled)
+}
+
+// What a workspace's sparse worktrees are asked for through: the tool's own, else the call's network.
+func (self *harnessRgTool) sparseHost(ctx context.Context, workspace *harnessWorkspace) rgSparseHost {
+	if self.host != nil || self.local != nil {
+		return self.host
+	}
+	call, _ := HarnessCallFromContext(ctx)
+	return newRgSparseAgentHost(self.harness, call, workspace)
 }
 
 // The BOM selects a UTF-16 byte order. Other input is searched as UTF-8 or raw bytes.
@@ -1674,6 +1699,15 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			return fileOutput.stdout(file.DisplayPath, terminator)
 		}
 		limit := min(workspaceFileLimit, readRemaining)
+		if sparse := rgSparseSearchOf(plan.roots[file.source]); sparse != nil {
+			if unfetched := sparse.visited(ctx, file); unfetched != nil && unfetched.ruledOut {
+				if args.Mode != rgArgsModeFilesWithoutMatch && !(args.Mode == rgArgsModeCount && args.IncludeZero) {
+					return true
+				}
+				fileOutput.summary(args, file, &harnessRgSummaryCounts{}, false)
+				return output.stop == "" && !(args.Quiet && output.matched)
+			}
+		}
 		if remote {
 			limit = readRemaining
 			// a file without a match has a line of its own
@@ -1889,6 +1923,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			return ctx.Err() == nil
 		}
 	}
+	plan.readySparse(options, self.search.walk)
 	result, err := plan.walk(ctx, options, self.search.walk, offer, walkIssue)
 	if err != nil {
 		return nil, err
@@ -1920,6 +1955,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		output.unsearched = unsearched.notice(self.search.readByteCount)
 	}
 	output.refNotices(plan)
+	output.sparseNotices(plan)
 	switch result.Stop {
 	case rgWalkDirectoryEntryLimit:
 		output.stop = harnessRgDirEntryLimit

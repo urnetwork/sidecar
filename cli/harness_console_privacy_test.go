@@ -51,7 +51,7 @@ func TestUrHarnessConsoleRedactHistory(t *testing.T) {
 	held := input.view.lifetime.private.values[0]
 	input.feed("\r")
 	preview := input.view.frame.layoutViewport(size, "", new(urHarnessConsoleScrollback), 0).screen()
-	if !strings.Contains(preview, "3 local record") || !strings.Contains(preview, "test_session") || len(calls) != 1 || <-calls != sidecar.RedactionsDaemonMethodPreview {
+	if !strings.Contains(preview, "Found in 1 place: 1 run.") || !strings.Contains(preview, "test_session") || len(calls) != 1 || <-calls != sidecar.RedactionsDaemonMethodPreview {
 		t.Fatal("confirmation before preview")
 	}
 	input.feed("\r")

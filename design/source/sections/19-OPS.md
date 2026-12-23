@@ -1112,6 +1112,12 @@ sidecar:
   drained: []                # W1: lb interfaces the dns edges and warpctl dns's <env>-lb sets leave out
   certs: {enabled: false}    # §13.15's two installs, api's and taskworker's: off, nothing of certs runs, so the
                              # first real CA order is the owner's act (owner decision 429)
+  community_local: {enabled: false}  # whether a Community network's log and store are its own devices' (§11.13.1;
+                             # owner decision 816), read by every process that judges a network by it, so api,
+                             # taskworker, the compute block and the edges' blocks turn with one push: off, every
+                             # log is api's; the operator turns it on once, when the devices' storage service is
+                             # released, and never off again, which would give those networks' logs a second home;
+                             # a process that has read no good file yet answers a Community network unavailable
   preview_networks: []       # §7.4 (D-PHASE-3): networks that enroll sidecars before stage 2
   sockets_control_qps: {rate: 50, burst: 500}  # §9.10 (D-SOCK-15), per process and calling client; edges: W2's 2,000 Finds/s
   urnetwork_edge: <network_id>                 # §6.10.1, §9.6: the urnetwork-edge platform network's id

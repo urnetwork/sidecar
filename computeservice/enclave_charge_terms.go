@@ -9,6 +9,7 @@ package computeservice
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	operator "github.com/urnetwork/operator-core"
@@ -50,6 +51,48 @@ type enclaveChargeRow struct {
 	hourly     int64
 	cost       int64
 	createTime time.Time
+}
+
+// What the running enclaves cost URnetwork an hour at each seller, from the terms their charges name
+// (ComputeTreasuryEnclaveRates; §10.4), where this binary links the enclaves' rows. A row an earlier build accepted names
+// no cost, is charged nothing and counts nothing here.
+type EnclaveProviderRates struct{}
+
+// See ComputeTreasuryEnclaveRates.
+func (self EnclaveProviderRates) ProviderHourlyNanoUsd(env operator.Env, ctx context.Context) (map[ComputeProviderId]int64, error) {
+	db, err := env.Db()
+	if err != nil {
+		return nil, err
+	}
+	var providerIdHourlyNanoUsds map[ComputeProviderId]int64
+	err = db.Db(ctx, func(conn operator.DbConn) error {
+		providerIdHourlyNanoUsds = map[ComputeProviderId]int64{}
+		rows, err := conn.Query(ctx, `
+			SELECT provider, LEAST(SUM(charge_cost_per_hour_nano_usd), 9223372036854775807)::bigint
+			FROM compute_enclave
+			WHERE state = $1 AND charge_cost_per_hour_nano_usd IS NOT NULL
+			GROUP BY provider
+		`, int16(enclaveRunning))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var code int16
+			var hourlyNanoUsd int64
+			if err := rows.Scan(&code, &hourlyNanoUsd); err != nil {
+				return err
+			}
+			if id, known := ComputeProviderIdOf(ComputeProviderCode(code)); known {
+				providerIdHourlyNanoUsds[id] = hourlyNanoUsd
+			}
+		}
+		return rows.Err()
+	}, operator.DbReadOnly, operator.DbRetryNone)
+	if err != nil {
+		return nil, fmt.Errorf("read the running enclaves' rates: %w", err)
+	}
+	return providerIdHourlyNanoUsds, nil
 }
 
 func (self *EnclaveChargeRows) read(ctx context.Context, ref EnclaveIncarnation) (*enclaveChargeRow, error) {

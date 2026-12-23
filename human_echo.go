@@ -45,6 +45,32 @@ func (self *humanValues) mask(text []byte) []byte {
 	return clean
 }
 
+// The most output bytes one byte of a value takes in any form §37.5
+// decodes, JSON's \u00XX the longest, with room for a second layer.
+const humanEchoEncodedByteCount = 8
+
+// The part of a stream cut at a limit that can hold no half value: the
+// filter matches whole ones alone, so the cut's end goes, as long as the
+// run's longest value can be in any form the filter decodes.
+func (self *humanValues) uncut(text []byte) []byte {
+	if self == nil || self.echoes == nil {
+		return text
+	}
+	list := self.echoes
+	list.stateLock.Lock()
+	defer list.stateLock.Unlock()
+	if list.loadWithLock() != nil {
+		return nil
+	}
+	longest := 0
+	for _, windows := range list.windows {
+		for length := range windows {
+			longest = max(longest, length)
+		}
+	}
+	return text[:max(0, len(text)-longest*humanEchoEncodedByteCount)]
+}
+
 // Traverses a JSON value in canonical key order. Request keys are
 // validated and left alone. Response keys may also echo a supplied value.
 func humanJson(data []byte, keys bool, visit func(string) (string, error)) ([]byte, error) {

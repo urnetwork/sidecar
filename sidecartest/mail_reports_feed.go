@@ -124,6 +124,8 @@ type DmarcReportArgs struct {
 	ReportId  string
 	Begin     time.Time
 	Records   []*SmtpFixtureDmarcRecord
+	// The policy the reporter read, for a report whose reader compares it; nil is BuildSmtpDmarcXml's.
+	Policy *SmtpFixtureDmarcPolicy
 	// "": MailReportGzip.
 	Packing MailReportPacking
 	// What the mail says beside its attachment, one ASCII line; "": the fixture's own.
@@ -132,6 +134,9 @@ type DmarcReportArgs struct {
 
 func (self *MailReportsFeed) Dmarc(ctx context.Context, args *DmarcReportArgs) (*MailReport, error) {
 	xml := BuildSmtpDmarcXml(self.args.Domain, args.ReportId, args.Begin, args.Records)
+	if args.Policy != nil {
+		xml = BuildSmtpDmarcPolicyXml(self.args.Domain, args.ReportId, args.Begin, args.Policy, args.Records)
+	}
 	mediaType, name, data := "text/xml", "report.xml", xml
 	switch args.Packing {
 	case "", MailReportGzip:

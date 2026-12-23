@@ -75,7 +75,7 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 // app says of itself (TIER-3).
 func TestComputeBuildDecidesCredits(t *testing.T) {
 	facts := &ComputeTiers{
-		MayBuy: true, Period: &ComputePeriod{Tier: "ultra", EndMs: 1797600000000}, Plans: []*ComputePlan{{Tier: "ultra", ComputeCredits: 70}},
+		MayBuy: true, SalesOpen: true, Period: &ComputePeriod{Tier: "ultra", EndMs: 1797600000000}, Plans: []*ComputePlan{{Tier: "ultra", ComputeCredits: 70}},
 		Paygo: &ComputePaygo{State: "on", CapNanoUsd: 5, PeriodBlocksNanoUsd: 5, BlockNanoUsd: 5},
 	}
 	for _, test := range []struct {
@@ -114,6 +114,11 @@ func TestComputeBuildDecidesCredits(t *testing.T) {
 		if got.Sheet != sheet || got.RaiseCap != test.sells {
 			t.Errorf("%s in %q opened %+v, want %s", test.distribution, test.storefront, got, sheet)
 		}
+	}
+	// while sales are closed no build is offered credits to buy
+	facts.SalesOpen = false
+	if got := facts.Upsell(ComputeAction{Action: ComputeActionModel, Reason: "balance", Distribution: "web"}); got.Sheet != "renewal" {
+		t.Errorf("with sales closed the web build opened %+v", got)
 	}
 }
 
@@ -256,6 +261,56 @@ func TestComputePlanClientWire(t *testing.T) {
 	if _, err := client.Invoice(t.Context(), 105, "btc"); err == nil {
 		t.Fatal("past the crypto bound")
 	}
+}
+
+// The store's device is named from this network's own config (§48.6), never by the server, and the line is one a person
+// reads whether or not the name is known.
+func TestComputeStorePlanNamesItsDevice(t *testing.T) {
+	phoneId := NewId()
+	body := func(device string) string {
+		return `{"plans":[{"plan":"community"},{"plan":"network_pro"},{"plan":"mini"},{"plan":"pro"},{"plan":"ultra"},{"plan":"team"}],` +
+			`"network_plan":"network_pro","paygo":{"state":"off"},"price_list":{},"may_buy":true,` +
+			`"period":{"tier":"pro","state":"active","market":"app_store","start_ms":1,"end_ms":2,"store_device":"a name from the server"` + device + `}}`
+	}
+	answer := ""
+	transport := testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"GET /compute/tiers": func(request *http.Request, body []byte) (int, string) { return 200, answer },
+	})
+	client, _, _ := newTestRecentComputeClient(t, transport)
+	client.host = &testComputeStoreHost{computeClientHost: client.host, names: map[Id]string{phoneId: "Dana's iPhone"}}
+	for _, c := range []struct {
+		device string
+		line   string
+	}{
+		{device: fmt.Sprintf(`,"store_sidecar_id":%q`, phoneId), line: "Change Compute Pro in the App Store on Dana's iPhone"},
+		{device: fmt.Sprintf(`,"store_sidecar_id":%q`, NewId()), line: "Change Compute Pro in the App Store"},
+		{line: "Change Compute Pro in the App Store"},
+	} {
+		answer = body(c.device)
+		tiers, err := client.Tiers(t.Context())
+		if err != nil || tiers.Period.StoreChangeLine() != c.line {
+			t.Fatalf("%q reads %+v, %v, want %q", c.device, tiers, err, c.line)
+		}
+	}
+	for _, period := range []*ComputePeriod{nil, {Tier: "pro", Market: "stripe"}} {
+		if line := period.StoreChangeLine(); line != "" {
+			t.Errorf("%+v is changed in a store: %q", period, line)
+		}
+	}
+	if line := (&ComputePeriod{Tier: "mini", Market: "google_play", StoreDevice: "Sam's phone"}).StoreChangeLine(); line != "Change Compute Mini in Google Play on Sam's phone" {
+		t.Errorf("Google Play's line %q", line)
+	}
+}
+
+// A client's host that holds the network's config names.
+type testComputeStoreHost struct {
+	computeClientHost
+	names map[Id]string
+}
+
+// See computeStoreDeviceNamer.
+func (self *testComputeStoreHost) computeStoreDeviceName(sidecarId Id) string {
+	return self.names[sidecarId]
 }
 
 // Cache writes are already part of all input. The count of longer writes

@@ -116,7 +116,9 @@ type CloudWorldCall struct {
 	Cloud    string
 	Op       string
 	StackId  sidecar.Id
-	Outcome  string
+	// The name of the VM the call acts on, "" where it names none.
+	Vm      string
+	Outcome string
 	// The refusal's code, for CloudWorldRefused.
 	Code string
 }
@@ -369,6 +371,9 @@ func (self *CloudWorld) newWizard() (*sidecar.CloudWizard, error) {
 	adapters := map[string]sidecar.CloudAdapter{}
 	for cloud, adapter := range self.adapters {
 		adapters[cloud] = adapter
+		if mover, ok := adapter.inner.(sidecar.CloudVmMover); ok {
+			adapters[cloud] = &cloudWorldMover{CloudWorldAdapter: adapter, mover: mover}
+		}
 	}
 	clock := self.net.Clock()
 	return sidecar.NewCloudWizard(&sidecar.CloudWizardArgs{
@@ -398,8 +403,8 @@ func (self *CloudWorld) Call(method string, params any, result any) error {
 }
 
 // The person signs in to cloud on the device with the world's account: the next stack create names takes the kept
-// credential it binds (the file's comment). For an existing stack, the person signs in again, and the stack's kept
-// credential is replaced at once.
+// credential it binds (the file's comment). For an existing stack, the person signs in again, the stack's kept
+// credential is replaced at once, and an image update may move the stack.
 func (self *CloudWorld) SignIn(cloud string, stackId sidecar.Id) error {
 	adapter := self.adapters[cloud]
 	if adapter == nil {
@@ -424,7 +429,11 @@ func (self *CloudWorld) SignIn(cloud string, stackId sidecar.Id) error {
 		adapter.signIn = signIn
 		return nil
 	}
-	return adapter.bindWith(stackId, signIn)
+	if err := adapter.bindWith(stackId, signIn); err != nil {
+		return err
+	}
+	adapter.fake.SignInFor(stackId)
+	return nil
 }
 
 // The person removes the device's access in the cloud's console: every grant of the world's account on cloud goes.
@@ -643,7 +652,7 @@ func (self *CloudWorld) Enroll(cloud string, stackId sidecar.Id, invite string) 
 	return vm, nil
 }
 
-// The VM's Sidecar of the stack, nil before it booted.
+// The Sidecar of the stack's VM that booted last, nil before one did.
 func (self *CloudWorld) Vm(stackId sidecar.Id) *TestSidecar {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -877,10 +886,17 @@ func (self *CloudWorldAdapter) bindWith(stackId sidecar.Id, signIn *cloudWorldSi
 	return nil
 }
 
-// Runs one call of op on stackId and keeps it: a lost answer where one is armed and the cloud took the call.
+// Runs one call of op on stackId and keeps it (doOn).
 func (self *CloudWorldAdapter) do(op string, stackId sidecar.Id, call func() error) error {
+	return self.doOn(op, &sidecar.CloudStackResources{StackId: stackId}, call)
+}
+
+// Runs one call of op on stack's VM and keeps it: a lost answer where one is armed and the cloud took the call.
+func (self *CloudWorldAdapter) doOn(op string, stack *sidecar.CloudStackResources, call func() error) error {
 	err := call()
-	record := &CloudWorldCall{Sequence: self.world.next(), Cloud: self.cloud, Op: op, StackId: stackId, Outcome: CloudWorldAnswered}
+	record := &CloudWorldCall{
+		Sequence: self.world.next(), Cloud: self.cloud, Op: op, StackId: stack.StackId, Vm: stack.Names["instance"], Outcome: CloudWorldAnswered,
+	}
 	cloudErr := &sidecar.CloudError{}
 	switch {
 	case err == nil:
@@ -936,13 +952,8 @@ func (self *CloudWorldAdapter) CreateStack(ctx context.Context, args *sidecar.Cl
 		return nil, err
 	}
 	// the cloud made the VM, whether or not its answer came back
-	self.world.stateLock.Lock()
-	autoBoot := self.world.autoBoot
-	self.world.stateLock.Unlock()
-	if autoBoot {
-		if _, bootErr := self.world.BootVm(self.cloud, args.StackId); bootErr != nil {
-			return nil, fmt.Errorf("the VM did not boot: %w", bootErr)
-		}
+	if bootErr := self.world.bootMade(self.cloud, args.StackId); bootErr != nil {
+		return nil, bootErr
 	}
 	if err != nil {
 		return nil, err
@@ -967,7 +978,7 @@ func (self *CloudWorldAdapter) FindStack(ctx context.Context, stackId sidecar.Id
 // The VM's serial console.
 func (self *CloudWorldAdapter) ReadConsole(ctx context.Context, stack *sidecar.CloudStackResources, maxByteCount int64) ([]byte, error) {
 	var output []byte
-	err := self.do("console", stack.StackId, func() error {
+	err := self.doOn("console", stack, func() error {
 		var err error
 		output, err = self.inner.ReadConsole(ctx, stack, maxByteCount)
 		return err
@@ -977,32 +988,36 @@ func (self *CloudWorldAdapter) ReadConsole(ctx context.Context, stack *sidecar.C
 
 // Starts the VM.
 func (self *CloudWorldAdapter) Start(ctx context.Context, stack *sidecar.CloudStackResources) error {
-	return self.do("start", stack.StackId, func() error {
+	return self.doOn("start", stack, func() error {
 		return self.inner.Start(ctx, stack)
 	})
 }
 
-// Stops the VM.
+// Stops the VM; an enclave VM's guest ends with it.
 func (self *CloudWorldAdapter) Stop(ctx context.Context, stack *sidecar.CloudStackResources) error {
-	return self.do("stop", stack.StackId, func() error {
+	err := self.doOn("stop", stack, func() error {
 		return self.inner.Stop(ctx, stack)
 	})
+	if err == nil || errors.Is(err, ErrCloudWorldAnswerLost) {
+		self.world.endEnclaveVm(stack)
+	}
+	return err
 }
 
 // Resizes the stopped VM and grows its disk.
 func (self *CloudWorldAdapter) Resize(ctx context.Context, stack *sidecar.CloudStackResources, machineType string, dataDiskGiB int64) error {
-	return self.do("resize", stack.StackId, func() error {
+	return self.doOn("resize", stack, func() error {
 		return self.inner.Resize(ctx, stack, machineType, dataDiskGiB)
 	})
 }
 
-// Deletes the VM and its disk; an enclave VM's guest ends with it.
+// Deletes the stack's VMs and its disk; an enclave VM's guest ends with it.
 func (self *CloudWorldAdapter) Delete(ctx context.Context, stack *sidecar.CloudStackResources) error {
-	err := self.do("delete", stack.StackId, func() error {
+	err := self.doOn("delete", stack, func() error {
 		return self.inner.Delete(ctx, stack)
 	})
 	if err == nil || errors.Is(err, ErrCloudWorldAnswerLost) {
-		self.world.endEnclaveVm(stack.StackId)
+		self.world.endEnclaveVm(&sidecar.CloudStackResources{StackId: stack.StackId})
 	}
 	return err
 }
@@ -1024,7 +1039,7 @@ func (self *CloudWorldAdapter) RemoveIdentity(ctx context.Context, stack *sideca
 // The VM's state.
 func (self *CloudWorldAdapter) Status(ctx context.Context, stack *sidecar.CloudStackResources) (*sidecar.CloudVmStatus, error) {
 	var status *sidecar.CloudVmStatus
-	err := self.do("status", stack.StackId, func() error {
+	err := self.doOn("status", stack, func() error {
 		var err error
 		status, err = self.inner.Status(ctx, stack)
 		return err
@@ -1038,7 +1053,7 @@ func (self *CloudWorldAdapter) ReplaceInvite(ctx context.Context, stack *sidecar
 	if !ok {
 		return errors.New("the fake replaces no invite")
 	}
-	err := self.do("replace_invite", stack.StackId, func() error {
+	err := self.doOn("replace_invite", stack, func() error {
 		return replacer.ReplaceInvite(ctx, stack, invite)
 	})
 	if err == nil || errors.Is(err, ErrCloudWorldAnswerLost) {
@@ -1082,11 +1097,91 @@ func (self *CloudWorldAdapter) DeleteVm(ctx context.Context, stack *sidecar.Clou
 	if !ok {
 		return errors.New("the fake deletes no VM alone")
 	}
-	err := self.do("delete_vm", stack.StackId, func() error {
+	err := self.doOn("delete_vm", stack, func() error {
 		return deleter.DeleteVm(ctx, stack)
 	})
 	if err == nil || errors.Is(err, ErrCloudWorldAnswerLost) {
-		self.world.endEnclaveVm(stack.StackId)
+		self.world.endEnclaveVm(stack)
+	}
+	return err
+}
+
+// Restarts the VM on new boot values: the guest that ran ends, and the next boots where AutoBoot holds, whether or not
+// the cloud's answer came back.
+func (self *CloudWorldAdapter) RestartVm(ctx context.Context, stack *sidecar.CloudStackResources, boot *sidecar.CloudVmBoot) error {
+	restarter, ok := self.inner.(sidecar.CloudVmRestarter)
+	if !ok {
+		return errors.New("the fake restarts no VM")
+	}
+	err := self.doOn("restart", stack, func() error {
+		return restarter.RestartVm(ctx, stack, boot)
+	})
+	if err != nil && !errors.Is(err, ErrCloudWorldAnswerLost) {
+		return err
+	}
+	self.world.dropEnclaveVm(stack)
+	if bootErr := self.world.bootMade(self.cloud, stack.StackId); bootErr != nil {
+		return bootErr
+	}
+	return err
+}
+
+// Boots the VM the cloud just made or started, where AutoBoot holds.
+func (self *CloudWorld) bootMade(cloud string, stackId sidecar.Id) error {
+	self.stateLock.Lock()
+	autoBoot := self.autoBoot
+	self.stateLock.Unlock()
+	if !autoBoot {
+		return nil
+	}
+	if _, err := self.BootVm(cloud, stackId); err != nil {
+		return fmt.Errorf("the VM did not boot: %w", err)
+	}
+	return nil
+}
+
+// The device's adapter for a cloud whose enclaves move to another VM (sidecar.CloudVmMover): Google Cloud's.
+type cloudWorldMover struct {
+	*CloudWorldAdapter
+	mover sidecar.CloudVmMover
+}
+
+// Whether the person's sign-in for the stack is at hand, which asks the cloud nothing.
+func (self *cloudWorldMover) MoveReady(stack *sidecar.CloudStackResources) error {
+	return self.mover.MoveReady(stack)
+}
+
+// The stack on the VM of incarnation.
+func (self *cloudWorldMover) NextVm(stack *sidecar.CloudStackResources, incarnation uint64) (*sidecar.CloudStackResources, error) {
+	return self.mover.NextVm(stack, incarnation)
+}
+
+// Makes the next VM beside the one that runs, which boots where AutoBoot holds, whether or not the cloud's answer came
+// back.
+func (self *cloudWorldMover) MakeNextVm(ctx context.Context, args *sidecar.CloudNextVmArgs) error {
+	err := self.doOn("make_next", args.Next, func() error {
+		return self.mover.MakeNextVm(ctx, args)
+	})
+	if err != nil && !errors.Is(err, ErrCloudWorldAnswerLost) {
+		return err
+	}
+	if !self.world.enclaveVmBooted(args.Next) {
+		// a deleted VM's name may be this one's again
+		self.world.dropEnclaveVm(args.Next)
+		if bootErr := self.world.bootMade(self.cloud, args.Next.StackId); bootErr != nil {
+			return bootErr
+		}
+	}
+	return err
+}
+
+// Moves the data disk to next's VM; the guest of the VM that had it ends with that VM's stop.
+func (self *cloudWorldMover) MoveDataDisk(ctx context.Context, from *sidecar.CloudStackResources, next *sidecar.CloudStackResources) error {
+	err := self.doOn("move_disk", next, func() error {
+		return self.mover.MoveDataDisk(ctx, from, next)
+	})
+	if err == nil || errors.Is(err, ErrCloudWorldAnswerLost) {
+		self.world.endEnclaveVm(from)
 	}
 	return err
 }

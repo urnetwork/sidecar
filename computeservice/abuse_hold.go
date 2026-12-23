@@ -57,19 +57,8 @@ func computeAbuseHold(request *ComputeRequest) *ComputeRefusal {
 		// an admission route takes a sidecar, so one with no caller is a fault, which refuses
 		return NewComputeRefusal(ComputeRefusalUnavailable)
 	}
-	standing, loaded := request.engine.host.AbuseOrUnloaded().Standing(connect.Id(caller.NetworkId))
-	if !loaded {
-		return NewComputeRefusal(ComputeRefusalUnavailable)
-	}
-	if standing == sidecar.AbuseStandingSuspended || !standing.Known() {
-		return &ComputeRefusal{Code: ComputeRefusalSuspended, Reason: ComputeSuspendedReasonStanding}
-	}
-	state, err := request.engine.abuseHoldState(request.Ctx, caller.NetworkId)
-	if err != nil {
-		return NewComputeRefusal(ComputeRefusalUnavailable)
-	}
-	if state.Held() {
-		return &ComputeRefusal{Code: ComputeRefusalSuspended, Reason: ComputeSuspendedReasonHold}
+	if refusal := request.engine.networkAbuseRefusal(request.Ctx, caller.NetworkId); refusal != nil {
+		return refusal
 	}
 	for _, flag := range computeAbuseFlags {
 		if !slices.Contains(flag.Routes, request.route.Name) {
@@ -78,6 +67,26 @@ func computeAbuseHold(request *ComputeRequest) *ComputeRefusal {
 		if refusal := flag.Check(request); refusal != nil {
 			return refusal
 		}
+	}
+	return nil
+}
+
+// The standing and the operator's hold, which refuse networkId every admission, an agent-only network's own enclave
+// launch among them (enclaveBrokerInstallation.admitsAgentLaunch). nil admits.
+func (self *ComputeEngine) networkAbuseRefusal(ctx context.Context, networkId sidecar.Id) *ComputeRefusal {
+	standing, loaded := self.host.AbuseOrUnloaded().Standing(connect.Id(networkId))
+	if !loaded {
+		return NewComputeRefusal(ComputeRefusalUnavailable)
+	}
+	if standing == sidecar.AbuseStandingSuspended || !standing.Known() {
+		return &ComputeRefusal{Code: ComputeRefusalSuspended, Reason: ComputeSuspendedReasonStanding}
+	}
+	state, err := self.abuseHoldState(ctx, networkId)
+	if err != nil {
+		return NewComputeRefusal(ComputeRefusalUnavailable)
+	}
+	if state.Held() {
+		return &ComputeRefusal{Code: ComputeRefusalSuspended, Reason: ComputeSuspendedReasonHold}
 	}
 	return nil
 }

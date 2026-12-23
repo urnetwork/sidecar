@@ -71,7 +71,7 @@ func (self *EnclaveFirstIntervalAccounting) Hold(ctx context.Context, record *En
 		Mode:    model.ComputeIntervalHoldRequested,
 		Indexer: record.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER,
 		// The interval counts to no budget. A network whose policy names its own has its calls refused, not miscounted.
-		Budgets: computeTopupBudgets(self.settings, false),
+		Budgets: computeCountedBudgets(self.settings),
 	})
 	if err != nil {
 		return err

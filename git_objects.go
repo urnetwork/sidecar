@@ -117,6 +117,9 @@ func (self *GitObjectStore) WriteGitObject(kind string, content []byte) (EvsGitO
 	return self.WriteGitObjectFrom(kind, bytes.NewReader(content), int64(len(content)))
 }
 
+// The compressors of the worktree's loose objects.
+var gitObjectCompressors = newEvsGitCompressorPool(zlib.BestSpeed)
+
 // Writes an object of size bytes from content: see the file header's write row (EvsGitObjectSink).
 func (self *GitObjectStore) WriteGitObjectFrom(kind string, content io.Reader, size int64) (EvsGitOid, error) {
 	switch kind {
@@ -140,11 +143,8 @@ func (self *GitObjectStore) WriteGitObjectFrom(kind string, content io.Reader, s
 			self.fileSystem.Remove(temp)
 		}
 	}()
-	compressor, err := zlib.NewWriterLevel(file, zlib.BestSpeed)
-	if err != nil {
-		file.Close()
-		return EvsGitOid{}, err
-	}
+	compressor, release := gitObjectCompressors.writer(file)
+	defer release()
 	objectHash := newEvsGitObjectHash(kind, size)
 	header := fmt.Appendf(nil, "%s %d\x00", kind, size)
 	if _, err := compressor.Write(header); err != nil {

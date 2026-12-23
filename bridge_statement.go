@@ -175,6 +175,13 @@ func (self *BridgeLog) Len() int {
 	return len(self.Statements())
 }
 
+// Whether the judge could not open a filing's body where its entry landed, nor since.
+func (self *BridgeLog) unopened() bool {
+	return slices.ContainsFunc(self.Statements(), func(statement *BridgeLogStatement) bool {
+		return statement.filesRule() && statement.Approval != nil && statement.Approval.Kind == BridgeBodyUnopened
+	})
+}
+
 // Whether a withdrawal binds a rule its filer signs: an admin's binds any filer's, and anyone else's only its own
 // (§17.8's "the rule's signer or an admin").
 func bridgeWithdrawalBinds(withdrawal *BridgeLogStatement, filer Id) bool {

@@ -81,6 +81,10 @@ func (self *ComputeEngine) checkChutesBalance(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, job.Settings.RunBudget)
 	defer cancel()
 	started := job.Clock.Now().UTC()
+	// a payment Chutes never credited takes it out of the catalog before its balance is read, and pages for no balance
+	if err := job.suspendUncredited(ctx, []ComputeProviderId{ComputeProviderIdChutes}, started); err != nil && ctx.Err() == nil {
+		self.alarm(ComputeAlarmProviderUncredited, "%s", err)
+	}
 	account, err := self.chutesUsdcAccount()
 	if err != nil {
 		return err
@@ -123,7 +127,7 @@ func (self *ComputeEngine) startChutesBalance() {
 	job := &ComputeProviderBalanceJob{
 		Env: self.deps.Env, Providers: self.providers, Config: provider.settings.Gamma,
 		Treasury: DefaultGammaTreasurySettings(), Settings: DefaultComputeProviderBalanceSettings(),
-		Deliver: NewComputeProviderBalanceGauges(self.host.Metrics), Clock: self.clock,
+		Deliver: NewComputeProviderBalanceGauges(self.host.Metrics), Clock: self.clock, Alarm: self.alarm,
 	}
 	self.chutesBalance = job
 	go self.runChutesBalance(self.ctx)

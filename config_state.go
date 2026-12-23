@@ -280,6 +280,12 @@ func (self *ConfigState) Genesis() *bridge.Genesis {
 	return self.genesis
 }
 
+// The chain's first link, bridge.GenesisChain over the stored Genesis: what a device's anchor and a StorageStoreRef's
+// GenesisSha256 name the network's log by.
+func (self *ConfigState) GenesisSha256() []byte {
+	return bytes.Clone(self.genesisChain[:])
+}
+
 // (n, A_n).
 func (self *ConfigState) Pin() *bridge.AuthPin {
 	return &bridge.AuthPin{Version: self.n, Chain: bytes.Clone(self.chain[:])}

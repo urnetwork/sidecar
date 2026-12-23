@@ -106,8 +106,10 @@ func (self *MailClient) mailRecordAuthority(binding *MailBinding) func() bool {
 
 // Whether this device reads the records as an admin now that the read is done. Each pass of the mail component binds the
 // client again, most to the same repos, state and routes: a read that a pass overlapped shows an admin what they may
-// see, by the authority the device holds under the new binding. An approval, a repair and a new key take no such second
-// look: they hold to the binding the person was shown.
+// see, by the authority the device holds under the new binding. An approved repair has the same second look, for api tells
+// the device of the very repair it approved and that wakes a pass: it posts the device's own lost keys again, as the
+// preview named them, and replaces none. A key that replaces another takes no second look: it holds to the binding the
+// person was shown.
 func (self *MailClient) readsMailRecordsAsAdmin(binding *MailBinding, allowed func() bool) bool {
 	if allowed() {
 		return true
@@ -385,6 +387,10 @@ func (self *MailClient) MailRecords(ctx context.Context, request *MailRecordsReq
 		return nil, ErrMailUnbound
 	}
 	allowed := self.mailRecordAuthority(binding)
+	if request.Action == "apply" {
+		shown := allowed
+		allowed = func() bool { return self.readsMailRecordsAsAdmin(binding, shown) }
+	}
 	var result *MailRecords
 	if request.Action == "check" {
 		result, err = api.CheckMailRecords(ctx)

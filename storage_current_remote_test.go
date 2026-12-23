@@ -57,6 +57,9 @@ type storageCurrentRemoteTestHolder struct {
 	away      bool
 	// a dial's error other than no listener, nil for none
 	failure error
+	// the holder takes requests and answers none, telling each here, and its streams end as a silent peer's do; nil while
+	// it answers
+	silent chan string
 	// the holder each remote store's dial is checked against
 	checked []*StorageHolder
 	headers []http.Header
@@ -102,7 +105,13 @@ func (self *storageCurrentRemoteTestHolder) ServeHTTP(writer http.ResponseWriter
 	self.headers = append(self.headers, request.Header.Clone())
 	self.routes = append(self.routes, route)
 	self.hosts = append(self.hosts, request.Host)
+	silent := self.silent
 	self.stateLock.Unlock()
+	if silent != nil {
+		silent <- route
+		<-request.Context().Done()
+		return
+	}
 	self.handler.ServeHTTP(writer, request)
 	select {
 	case self.served <- route:
@@ -157,7 +166,35 @@ func (self *storageCurrentRemoteTestHolder) dial(ctx context.Context, kind proto
 		dialerEnd.Close()
 		return nil, err
 	}
-	return dialerEnd, nil
+	return &storageCurrentRemoteTestConn{Conn: dialerEnd, holder: self}, nil
+}
+
+// The dialer's end of a stream, which a silent holder leaves to the keepalive to end.
+type storageCurrentRemoteTestConn struct {
+	net.Conn
+	holder *storageCurrentRemoteTestHolder
+}
+
+// See net.Conn.
+func (self *storageCurrentRemoteTestConn) Read(b []byte) (int, error) {
+	count, err := self.Conn.Read(b)
+	self.holder.stateLock.Lock()
+	defer self.holder.stateLock.Unlock()
+	if err != nil && self.holder.silent != nil {
+		err = &net.OpError{Op: "read", Net: "ur", Err: &SocketCodeError{Err: ErrSocketReset, ResetCode: protocol.StreamResetCode_RST_PEER_TIMEOUT}}
+	}
+	return count, err
+}
+
+// Sets whether the holder falls silent, and answers where it tells of each request it takes meanwhile.
+func (self *storageCurrentRemoteTestHolder) fallSilent(silent bool) <-chan string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.silent = nil
+	if silent {
+		self.silent = make(chan string, 64)
+	}
+	return self.silent
 }
 
 // One kind 2 stream, as StorageService.serveHints frames it, until either end closes.
@@ -538,12 +575,17 @@ func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 	})
 	kept := make(chan struct{})
 	close(kept)
+	client := &ConfigClient{wake: make(chan struct{}, 1)}
 	projection := &sidecarConfigFollowerProjection{
-		follower: &SidecarConfigFollower{sidecar: device}, source: device.RefreshCurrentStore(),
+		follower: &SidecarConfigFollower{sidecar: device, client: client}, source: device.RefreshCurrentStore(),
 		genesisChain: genesis, kept: kept, scratch: storageTestAuthlogStore(t, device),
+		directory: sidecarAuthlogDirectoryFor(StorageModeHosted, genesis),
 	}
 	if _, err := projection.ReadConfigProjection(t.Context(), 0); err != nil {
 		t.Fatal(err)
+	}
+	if client.nextStore != nil {
+		t.Fatal("the log's kept copy moved with no change of store")
 	}
 	storageCurrentTestDesignate(device, continuation.holderId, "next desk")
 	if _, err := device.completeStoreJoin(continuation.genesis, &continuation.holderId); err != nil {
@@ -553,6 +595,10 @@ func TestStorageCurrentRemoteFollowerRebindsOnlyToItsAnchoredLog(t *testing.T) {
 		!continuation.sawRoute(http.MethodGet, "/network/config/projection") {
 		t.Fatalf("the continuing holder did not serve the follower: %v", err)
 	}
+	if client.nextStore == nil || projection.directory != sidecarAuthlogDirectoryFor(StorageModeNetwork, genesis) {
+		t.Fatalf("the log's kept copy stayed in %q", projection.directory)
+	}
+	client.nextStore = nil
 	storageCurrentTestDesignate(device, other.holderId, "other desk")
 	if _, err := device.completeStoreJoin(other.genesis, &other.holderId); err != nil {
 		t.Fatal(err)
@@ -1310,6 +1356,69 @@ func TestStorageCurrentRemoteHolderOfflineInEveryClient(t *testing.T) {
 	storageCurrentRemoteTestAwaitReachable(t, states, true)
 	if err := calls["evs"](); err != nil {
 		t.Fatalf("after the retry: %v", err)
+	}
+}
+
+// A holder that is switched off ends none of its streams: a request on one that was open ends by the keepalive, and says
+// the holder is offline, as a dial of it does. One that a present holder leaves unanswered keeps its own error.
+func TestStorageCurrentRemoteHolderSwitchedOffInRequest(t *testing.T) {
+	world := newEvsTestWorld(t)
+	world.push(&evsTestChange{path: "a.txt", content: []byte("1")})
+	holder := newStorageCurrentRemoteTestHolder(t, world)
+	clock := newTestArmedClock()
+	device := newStorageCurrentRemoteTestDevice(t, holder, clock)
+	reader := world.reader(t, evsTestId("reader"))
+	storageCurrentRemoteTestUse(t, reader, device)
+	read := func(ctx context.Context) error {
+		_, err := reader.client.Repo(world.repoId).ReadHead(ctx, &EvsReadArgs{Path: "a.txt", Fresh: true, NoWait: true}, &bytes.Buffer{})
+		return err
+	}
+	if err := read(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	unanswered := func(ctx context.Context, end func()) error {
+		t.Helper()
+		silent, answers := holder.fallSilent(true), make(chan error, 1)
+		go func() { answers <- read(ctx) }()
+		select {
+		case <-silent:
+		case <-time.After(testSocketAwaitTimeout):
+			t.Fatal("the request never reached the holder")
+		}
+		end()
+		select {
+		case err := <-answers:
+			return err
+		case <-time.After(testSocketAwaitTimeout):
+			t.Fatal("the request never ended")
+			return nil
+		}
+	}
+
+	var ended *SocketCodeError
+	err := unanswered(t.Context(), holder.restart)
+	if errors.Is(err, ErrEvsHolderOffline) || !errors.As(err, &ended) || !device.StorageStatus().HolderReachable {
+		t.Errorf("a present holder left the request unanswered: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := unanswered(ctx, cancel); !errors.Is(err, context.Canceled) || !device.StorageStatus().HolderReachable {
+		t.Errorf("the caller gave the request up: %v", err)
+	}
+	err = unanswered(t.Context(), holder.goAway)
+	if offline, ok := EvsHolderOfflineOf(err); !ok || offline.Holder != "desk" || !offline.Since.Equal(clock.Now()) || !errors.Is(err, ErrStorageHolderOffline) {
+		t.Errorf("the holder was switched off under the request: %v", err)
+	}
+	if device.StorageStatus().HolderReachable {
+		t.Error("a holder that was switched off reads reachable")
+	}
+	holder.fallSilent(false)
+	holder.comeBack()
+	if err := device.RetryStoreHolder(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := read(t.Context()); err != nil {
+		t.Errorf("once the holder is back: %v", err)
 	}
 }
 

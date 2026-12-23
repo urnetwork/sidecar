@@ -92,6 +92,10 @@ type FakeApiAuthKeyArgs struct {
 	Tagged bool
 	// Its clients are ephemeral, which no_genesis refuses alike before base 1.
 	Ephemeral bool
+	// Its tags, which make it tagged; and whether it is pre-approved, whose client files its own admission before it is
+	// admitted (fake_api_admission.go).
+	TagIds      []sidecar.Id
+	PreApproved bool
 }
 
 // One auth key, by its bearer.
@@ -101,6 +105,9 @@ type fakeApiAuthKey struct {
 	expireTime time.Time
 	tagged     bool
 	ephemeral  bool
+	// sorted
+	tagIds      [][]byte
+	preApproved bool
 }
 
 // One sidecar's identity row and its bindings (§5.15).
@@ -136,6 +143,8 @@ type fakeApiCoreState struct {
 	// the key each enrollment recorded, network_client_owner.client_public_key's (plan-TEAM-enroll-client-key), and
 	// each forwarding client's, which its mint recorded
 	enrollClientKeys map[sidecar.Id]ed25519.PublicKey
+	// the bearer each enrolled client was minted by
+	enrollAuthKeys map[sidecar.Id]string
 	// each source client's forwarding clients by their key, which a repeat mint for the key reissues
 	forwardClients map[fakeApiForwardKey]*fakeApiClient
 	// clients whose session api ended: every route 401s them with session_revoked
@@ -178,6 +187,7 @@ func newFakeApiCoreState() fakeApiCoreState {
 		identities:              map[sidecar.Id]*fakeApiIdentity{},
 		clientBindings:          map[sidecar.Id]*fakeApiClientBinding{},
 		enrollClientKeys:        map[sidecar.Id]ed25519.PublicKey{},
+		enrollAuthKeys:          map[sidecar.Id]string{},
 		forwardClients:          map[fakeApiForwardKey]*fakeApiClient{},
 		endedSessionClientIds:   map[sidecar.Id]bool{},
 		refusedRefreshClientIds: map[sidecar.Id]bool{},
@@ -412,11 +422,13 @@ func (self *FakeApi) NewAuthKey(args *FakeApiAuthKeyArgs) string {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.core.authKeys[bearer] = &fakeApiAuthKey{
-			networkId:  args.NetworkId,
-			usesLeft:   useCount,
-			expireTime: expireTime,
-			tagged:     args.Tagged,
-			ephemeral:  args.Ephemeral,
+			networkId:   args.NetworkId,
+			usesLeft:    useCount,
+			expireTime:  expireTime,
+			tagged:      args.Tagged || 0 < len(args.TagIds),
+			ephemeral:   args.Ephemeral,
+			tagIds:      fakeApiSortedIds(args.TagIds),
+			preApproved: args.PreApproved,
 		}
 	}()
 	if self.secretSink != nil {
@@ -630,8 +642,14 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.core.enrollClientKeys[clientId] = slices.Clone(ed25519.PublicKey(args.ClientPublicKey))
+		self.core.enrollAuthKeys[clientId] = args.AuthKey
 		return args.AdminRefused && !self.core.dropEnrollMarks
 	}()
+	closeCapability := ""
+	if authKey.ephemeral {
+		// an ephemeral mint's, returned only here (§7.7)
+		closeCapability = fakeApiAuthKeyEncoding.EncodeToString(sidecar.NewId().Bytes())
+	}
 	token := self.mintClientToken(&fakeApiClient{
 		networkId:    authKey.networkId,
 		clientId:     clientId,
@@ -646,6 +664,7 @@ func (self *FakeApi) handleEnroll(writer http.ResponseWriter, request *http.Requ
 		ClientId:      clientId,
 		ApprovalState: "pending",
 		AdminRefused:  adminRefused,
+		Close:         closeCapability,
 	})
 }
 

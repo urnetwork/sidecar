@@ -16,6 +16,8 @@ import (
 type programTemplateOffer struct {
 	session  *programTemplateSession
 	snapshot ProgramTemplateOffer
+	// What the offer was read for, so a later read answers the same commit, model and runner or refuses.
+	approved programTemplateApproved
 }
 
 // Reject aliases even when the host filesystem happens to distinguish
@@ -65,7 +67,10 @@ func (self *programTemplateSession) offer(ctx context.Context, repository, task 
 		return nil, ErrProgramInvalid
 	}
 	raw, err := self.provider.TemplateOffer(ctx, self.owner, repository, task)
-	if err != nil || !raw.valid(self.owner, repository, task) {
+	if err != nil {
+		return nil, templateRefused(err)
+	}
+	if !raw.valid(self.owner, repository, task) {
 		return nil, ErrProgramTemplateUnavailable
 	}
 	offer := *raw
@@ -74,7 +79,8 @@ func (self *programTemplateSession) offer(ctx context.Context, repository, task 
 	if err := self.current(ctx, offer.RunnerId); err != nil {
 		return nil, err
 	}
-	return &programTemplateOffer{session: self, snapshot: offer}, nil
+	return &programTemplateOffer{session: self, snapshot: offer,
+		approved: programTemplateApproved{Base: offer.Base, Model: offer.Model, RunnerId: offer.RunnerId, Runner: offer.Runner}}, nil
 }
 
 // Check the original registration before asking it to re-read anything.
@@ -83,8 +89,11 @@ func (self *programTemplateOffer) current(ctx context.Context) error {
 	if err := self.session.current(ctx, before.RunnerId); err != nil {
 		return err
 	}
-	next, err := self.session.offer(ctx, before.Repository, before.Task)
-	if err != nil || !reflect.DeepEqual(next.snapshot, *before) {
+	next, err := self.session.offer(self.approved.bind(ctx), before.Repository, before.Task)
+	if err != nil {
+		return templateRefused(err)
+	}
+	if !reflect.DeepEqual(next.snapshot, *before) {
 		return ErrProgramTemplateUnavailable
 	}
 	return ctx.Err()
@@ -167,6 +176,7 @@ func (self *programTemplateSession) readScope(ctx context.Context, scope Program
 		return err
 	}
 	current, err := store.templateReadScope(version)
+	current.Rule = scope.Rule
 	if err != nil || current != scope {
 		return ErrProgramStandingHistoryUnproved
 	}

@@ -70,7 +70,6 @@ import (
 	"slices"
 	"sort"
 	"sync"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -88,34 +87,6 @@ var (
 	// A record evs served that does not hold the statement the mirror verified.
 	ErrEvsMirrorRecordInvalid = errors.New("evs: a mirrored record of another statement")
 )
-
-// What a mirror holds itself to: §11.13's status row's ages and §11.9's request bounds.
-type EvsMirrorSettings struct {
-	// §11.13's status row: a ref counts as mirrored while the mirror holds its head, or lacks only versions younger
-	// than this. 1 h. Positive.
-	HeadLag time.Duration
-	// §11.13's status row: full coverage needs a hash check this recent. 7 days. Positive.
-	CheckMaxAge time.Duration
-	// §11.9's request bounds, as evs holds a read to them: push records, slots and map parts one read names, 64; the
-	// segment ranges one read names, 64, and their bytes, 32 MiB. Positive.
-	ReadObjectCount    int
-	ReadRangeCount     int
-	ReadRangeByteCount int64
-	// The missing objects the state names, the rest only counted. 256. Positive.
-	MissingNameCount int
-}
-
-// §11.13's 1 h and 7 days, and the request bounds evs holds a read to.
-func DefaultEvsMirrorSettings() *EvsMirrorSettings {
-	return &EvsMirrorSettings{
-		HeadLag:            1 * time.Hour,
-		CheckMaxAge:        7 * 24 * time.Hour,
-		ReadObjectCount:    DefaultEvsFormatSettings().ReadMaxPathCount,
-		ReadRangeCount:     EvsReadMaxRangeCount,
-		ReadRangeByteCount: EvsReadMaxRangeByteCount,
-		MissingNameCount:   256,
-	}
-}
 
 // One repo's full mirror on this device.
 type EvsMirror struct {

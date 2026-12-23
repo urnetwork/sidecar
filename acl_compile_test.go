@@ -265,6 +265,9 @@ func (self *aclCompileWorld) view() *aclTestView {
 		if len(row.Sponsor) != 0 {
 			view.sponsors[sidecarId] = Id(row.Sponsor)
 		}
+		if row.ParkedAt != 0 {
+			view.parked[sidecarId] = true
+		}
 		view.sidecars[sidecarId] = facts
 	}
 	return view

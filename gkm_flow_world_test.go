@@ -34,8 +34,10 @@ type gkmFlowDevice struct {
 	// its ReaderKeys' private keys, by the digest of the public key
 	readerPrivateKeys map[string]hpke.PrivateKey
 	readerKeySha256   []byte
-	recoveryKeyAt     func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error)
-	alarms            []*sidecar.GkmAlarm
+	// the reader key of the Delegation that admitted it, as a pre-approved auth key's bundle leaves one, nil for none
+	delegationPrivateKey hpke.PrivateKey
+	recoveryKeyAt        func(state sidecar.GkmAuthView, memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error)
+	alarms               []*sidecar.GkmAlarm
 	// what HeadStopState would answer and take: nil allows every seal
 	sealAllowed func(groupId sidecar.Id) error
 	forks       []sidecar.HeadFork
@@ -156,6 +158,12 @@ func (self *gkmFlowDevice) restart() {
 			return privateKey, nil
 		},
 		ReaderKeySha256: func() []byte { return self.readerKeySha256 },
+		DelegationPrivateKey: func() (hpke.PrivateKey, error) {
+			if self.delegationPrivateKey == nil {
+				return nil, sidecar.ErrGkmKeyMissing
+			}
+			return self.delegationPrivateKey, nil
+		},
 		RecoveryKey: func(memberId sidecar.Id) (*sidecar.GkmRecoveryKey, error) {
 			return world.recoveryKeys[memberId], nil
 		},

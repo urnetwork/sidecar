@@ -83,3 +83,35 @@ func TestProgramRefineSpendUsesPreviousPlainCompletion(t *testing.T) {
 		t.Fatal("showed the entry's charge without its child's charge")
 	}
 }
+
+// A run with a call whose charge has not come from the broker has no amount to show, however much the rest of it cost,
+// and a measured zero is one.
+func TestProgramRefineSpendOmitsAChargeThatHasNotCome(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	program := NewId()
+	charge := func(usages ...*InferUsage) *programRunCharge {
+		t.Helper()
+		agent := world.agent(t, nil).(*harnessAgent)
+		agent.spec.Program = &program
+		agent.startMeter(time.Unix(1, 0))
+		agent.meter.completed = time.Unix(2, 0)
+		for _, usage := range usages {
+			agent.countUsage(usage, true)
+		}
+		held := agent.completedProgramCharge()
+		if held == nil {
+			t.Fatal("the completed run holds no charge")
+		}
+		return held
+	}
+	settled, free, waiting := &InferUsage{InputTokens: 70, OutputTokens: 20, ChargeNanoUsd: 180_000}, &InferUsage{InputTokens: 70}, &InferUsage{InputTokens: 70, chargeUnknown: true}
+	if held := charge(settled, settled); held.incomplete || held.nanoUsd != 360_000 {
+		t.Errorf("two settled calls count as %+v", held)
+	}
+	if held := charge(free); held.incomplete || held.nanoUsd != 0 {
+		t.Errorf("a call that cost nothing counts as %+v", held)
+	}
+	if held := charge(settled, waiting, settled); !held.incomplete {
+		t.Errorf("a run with a call not yet charged counts as %+v", held)
+	}
+}

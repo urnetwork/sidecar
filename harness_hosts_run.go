@@ -231,6 +231,11 @@ func (self *harnessHostReporter) needsHost(source HarnessHostSource) bool {
 	if source.attachment.ctx.Err() != nil {
 		return false
 	}
+	if self.agent.run != nil && self.agent.run.Tainted() {
+		// The host refuses a tainted run's request (QD-2069), and a refused
+		// one would show it as out of reach to every other agent here.
+		return false
+	}
 	if source.launch != nil {
 		return true
 	}

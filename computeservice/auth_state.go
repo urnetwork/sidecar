@@ -176,7 +176,7 @@ func (self *AclComputeAuthState) caller(ctx context.Context, principal *sidecar.
 		return nil, ComputeAuthDenied
 	}
 	// an agents' enclave names its sponsor and its tags at once, which Admitted answers for no sidecar. Its incarnation
-	// is a caller of its own, which checkAuth lets read its own row and nothing else (§11.11, QD-1808)
+	// is a caller of its own, which the guard lets call the routes marked for it alone (ComputeRoute.EnclaveCalls)
 	if !snapshot.Acl.Admitted(sidecarId) && !snapshot.Acl.AgentsEnclaveStanding(sidecarId, self.clock.Now().UnixMilli()) {
 		return nil, ComputeAuthDenied
 	}
@@ -196,6 +196,13 @@ func (self *AclComputeAuthState) caller(ctx context.Context, principal *sidecar.
 		DelegationAdmitted: 0 < len(row.GetDelegationId()),
 		EnclaveIncarnation: row.GetCapabilities()&computeSidecarCapabilityEnclave != 0,
 		Snapshot:           snapshot,
+	}
+	if caller.EnclaveIncarnation {
+		sponsorId, sponsored := snapshot.Acl.AgentsEnclaveSponsor(sidecarId, self.clock.Now().UnixMilli())
+		if admission, ok := sidecar.ConfigRowEnclaveAdmission(row); ok && sponsored {
+			caller.SponsorId = sponsorId
+			caller.EnclaveTagId = admission.EnclaveTagId
+		}
 	}
 	if len(admitted.TagIds) == 0 {
 		if admitted.MemberId == (sidecar.Id{}) {

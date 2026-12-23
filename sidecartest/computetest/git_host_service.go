@@ -48,6 +48,10 @@ type FakeGitServiceArgs struct {
 	Issuer *FakeOauthIssuer
 	// The desktop client registered with the issuer, its redirect on /cb/<id>.
 	ClientId string
+	// Asks for the permission to write CI jobs with the write feature, which a push of a workflow file needs.
+	Workflows bool
+	// Lists GraphQL's one endpoint as a send too, the only way GitHub marks a draft ready. Only its site has one.
+	Ready bool
 }
 
 // The definition of a connection to the host, checked as a policy's is: read, and write, which reaches other people's
@@ -94,6 +98,16 @@ func (self *FakeGitHost) ServiceDefinition(args *FakeGitServiceArgs) (*sidecar.S
 		{Class: sidecar.ServiceRuleRead, Methods: []string{"GET", "HEAD"}, Path: repository + "/**", Feature: "read"},
 		{Class: sidecar.ServiceRuleSend, Methods: []string{"POST", "PUT", "PATCH", "DELETE"}, Path: repository + "/**", Feature: "write"},
 	}
+	if args.Ready {
+		if site.Dialect != FakeGitGithub || site.ApiHost == "" {
+			return nil, fmt.Errorf("%w: %s has no GraphQL endpoint", ErrFakeGitArgs, site.WebHost)
+		}
+		rules = append(rules, &sidecar.ServiceRule{Class: sidecar.ServiceRuleSend, Methods: []string{"POST"}, Path: "/graphql", Feature: "write"})
+	}
+	writes, writeWords := fakeGitServiceWrites, "Push branches and open pull requests"
+	if args.Workflows {
+		writes, writeWords = append(slices.Clone(writes), "workflows:write"), "Push branches and CI jobs, and open pull requests"
+	}
 	definition := &sidecar.ServiceDefinition{
 		Id:     id,
 		Name:   name,
@@ -106,7 +120,7 @@ func (self *FakeGitHost) ServiceDefinition(args *FakeGitServiceArgs) (*sidecar.S
 		Identity: &sidecar.ServiceIdentity{Scopes: []string{"openid"}, Claim: "sub"},
 		Features: []*sidecar.ServiceFeature{
 			{Name: "read", Scopes: fakeGitServiceReads, Tools: []string{}, Words: []*sidecar.ServiceFeatureWord{{Locale: "en", Text: "Read your repositories, their pull requests and checks"}}},
-			{Name: "write", Scopes: fakeGitServiceWrites, Tools: []string{}, Words: []*sidecar.ServiceFeatureWord{{Locale: "en", Text: "Push branches and open pull requests"}}},
+			{Name: "write", Scopes: writes, Tools: []string{}, Words: []*sidecar.ServiceFeatureWord{{Locale: "en", Text: writeWords}}},
 		},
 		ApiHosts:             &sidecar.ServiceApiHosts{Hosts: hosts, Default: base.Hostname()},
 		PathsCaseInsensitive: true,

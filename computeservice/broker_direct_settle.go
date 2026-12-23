@@ -123,6 +123,9 @@ type ComputeDirectSettleLedger interface {
 	FlagMismatch(ctx context.Context, mismatch *ComputeDirectMismatch) error
 	// False only for a pause on this network's direct calls to this provider.
 	DirectAllowed(ctx context.Context, networkId sidecar.Id, provider ComputeProviderCode) (bool, error)
+	// Whether the network's row of opKey names sidecarId as the caller it was held for: false for another's, and where
+	// the network has no such row.
+	HeldFor(ctx context.Context, networkId sidecar.Id, opKey sidecar.Id, sidecarId sidecar.Id) (bool, error)
 }
 
 // See ComputeDirectSettleLedger: controller.ComputeSettle on the direct path, which charges the network the whole
@@ -169,6 +172,18 @@ func (self *envComputeDirectLedger) FlagMismatch(ctx context.Context, mismatch *
 // See ComputeDirectSettleLedger: controller.ComputeDirectAllowed.
 func (self *envComputeDirectLedger) DirectAllowed(ctx context.Context, networkId sidecar.Id, provider ComputeProviderCode) (bool, error) {
 	return controller.ComputeDirectAllowed(self.env, ctx, self.settings, networkId, int16(provider))
+}
+
+// See ComputeDirectSettleLedger.
+func (self *envComputeDirectLedger) HeldFor(ctx context.Context, networkId sidecar.Id, opKey sidecar.Id, sidecarId sidecar.Id) (bool, error) {
+	op, err := model.ComputeOpGet(self.env, ctx, networkId, opKey)
+	if errors.Is(err, model.ErrComputeOpNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return op.SidecarId == sidecarId, nil
 }
 
 // Where a settlement reaches a provider's adapter for work under way: the registry's Reachable, which serves a

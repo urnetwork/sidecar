@@ -390,3 +390,43 @@ func TestStorageMigrationSegmentRestartsAfterMissingRange(t *testing.T) {
 		t.Fatalf("segment changed during replay: %v", err)
 	}
 }
+
+// A mailbox moves with the letters it received long ago: each deposit's slot is gone since its reader's CONSUME, which
+// the ref's own log proves (HOME-9). A slot another change replaced, one an entry still needs and one no entry names are
+// missing as ever.
+func TestStorageMigrationProvesAConsumedDepositsSlot(t *testing.T) {
+	slotId, otherSlotId := evsTestId("consumed slot"), evsTestId("other slot")
+	change := func(token byte, slotIds ...Id) *EvsCheckedChange {
+		entry := &protocol.EvsEntryVersion{}
+		for _, id := range slotIds {
+			entry.SlotIds = append(entry.SlotIds, id.Bytes())
+		}
+		entryBytes, err := proto.Marshal(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &EvsCheckedChange{Change: &protocol.EvsChange{EntrySha256: []byte{1}}, TokenPath: EvsTokenPath{{token}}, EntryVersion: entryBytes}
+	}
+	body, entry := change(1, slotId), change(2, slotId)
+	for _, each := range []struct {
+		name    string
+		changes []*EvsCheckedChange
+		// the newest change of each entry's path, and which versions are CONSUMEs
+		newest   map[string]uint64
+		consumes map[uint64]bool
+		want     bool
+	}{
+		{"both entries consumed, one after the other", []*EvsCheckedChange{body, entry}, map[string]uint64{body.TokenPath.KeyString(): 2, entry.TokenPath.KeyString(): 3}, map[uint64]bool{2: true, 3: true}, true},
+		{"one entry still stands", []*EvsCheckedChange{body, entry}, map[string]uint64{body.TokenPath.KeyString(): 2, entry.TokenPath.KeyString(): 1}, map[uint64]bool{2: true}, false},
+		{"replaced by a write", []*EvsCheckedChange{body}, map[string]uint64{body.TokenPath.KeyString(): 2}, nil, false},
+		{"named by no entry", []*EvsCheckedChange{change(1, otherSlotId)}, map[string]uint64{body.TokenPath.KeyString(): 2}, map[uint64]bool{2: true}, false},
+	} {
+		content := &evsPushContent{Payload: &EvsCheckedPayload{Changes: each.changes}}
+		consumed, err := evsMigrationConsumed(content, 1, slotId.Bytes(),
+			func(path string) (uint64, error) { return each.newest[path], nil },
+			func(version uint64) (bool, error) { return each.consumes[version], nil })
+		if err != nil || consumed != each.want {
+			t.Errorf("%s: consumed %t, %v", each.name, consumed, err)
+		}
+	}
+}

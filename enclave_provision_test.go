@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 package sidecar
 
@@ -256,5 +256,46 @@ func TestEnclaveRoomKeysAreAskedForUntilTheRoomAnswers(t *testing.T) {
 		if len(targets) != c.asks || len(slices.Compact(slices.Clone(targets))) != 1 {
 			t.Errorf("%s was asked %d times, not %d for one nonce: %v", c.name, len(targets), c.asks, targets)
 		}
+	}
+}
+
+// The key client of a launching device: the repos it was asked to make writable, and its answer.
+type testEnclaveConfigKeys struct {
+	GkmClient
+	err     error
+	repoIds []Id
+}
+
+func (self *testEnclaveConfigKeys) EnsureWritable(ctx context.Context, repoId Id) (*EvsRepoKey, error) {
+	self.repoIds = append(self.repoIds, repoId)
+	return nil, self.err
+}
+
+// §11.7 step 5: the launching device turns the config key a stopped incarnation's revocation retired, before it admits
+// the next, which cannot. A key service that is away does not stop the launch, an ended launch does stop.
+func TestEnclaveLaunchTurnsTheConfigKeyBeforeItAdmits(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	device := newTestEnclaveDaemonSidecar(net.testConfigNet, net.sponsorDevice)
+	keys := &testEnclaveConfigKeys{GkmClient: newGkmRefusingClient()}
+	follower := device.ConfigFollower()
+	follower.args = &SidecarConfigFollowerArgs{Gkm: keys}
+	host := &EnclaveProvisioner{device: device}
+	configRepoId, err := IdFromBytes(follower.Client().State().Genesis().GetConfigRepoId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := host.turnConfigKey(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		keys.err = ErrGkmUnavailable
+	}
+	if !slices.Equal(keys.repoIds, []Id{configRepoId, configRepoId}) {
+		t.Fatalf("the launch made %v writable, not the config repo %s", keys.repoIds, configRepoId)
+	}
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if err := host.turnConfigKey(ended); !errors.Is(err, context.Canceled) {
+		t.Fatalf("an ended launch: %v", err)
 	}
 }

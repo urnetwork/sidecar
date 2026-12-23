@@ -482,8 +482,7 @@ func (self *Forwarder) follow() error {
 	// Also compare the role's paired reach answers with those the last compile used. They can change at the same pin.
 	pairedChanged := false
 	if self.compiled != nil {
-		community, data, err := self.args.Community.pairedSnapshot()
-		digest := forwarderCommunityPairedDigest(community, data)
+		digest, err := self.args.Community.pairedDigest()
 		pairedChanged = err == nil && !bytes.Equal(self.compiled.CommunityPairedDigest, digest)
 	}
 	// The ledger can first discover a sealed address's generation after the compile's GKM lookup. When

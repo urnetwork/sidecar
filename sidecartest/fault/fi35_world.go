@@ -8,7 +8,8 @@
 //
 //	resources  every stack a cloud holds but those the person made by hand in its console lives in the account the
 //	           person signed in with there, is named for the wizard's stack (ur-<stack id>, its disk
-//	           ur-<stack id>-data), and was made under a kept credential the person's sign-in bound to it
+//	           ur-<stack id>-data), and was made under a kept credential the person's sign-in bound to it; it has a
+//	           second VM only while its record says that an image update is under way
 //	one VM     a cloud takes at most one create of a stack, so a rerun after a kill or a lost answer finds the stack and
 //	           makes no second VM or disk
 //	grant      every call a cloud answered on a stack, but the console's own, carried a kept credential bound to that
@@ -93,6 +94,12 @@ func checkFi35Resources(world *sidecartest.CloudWorld, bound map[sidecar.Id]map[
 			name := "ur-" + resources.StackId.String()
 			if resources.Cloud != cloud || resources.Account != account || resources.Names["instance"] != name || resources.Names["disk"] != name+"-data" {
 				return fmt.Errorf("%s holds stack %s outside the person's account or without the wizard's names", cloud, resources.StackId)
+			}
+			if 1 < len(stack.Vms) {
+				record := world.Stacks().Record(resources.StackId)
+				if 2 < len(stack.Vms) || record == nil || record.Prior == nil || record.Prior.Resources == nil {
+					return fmt.Errorf("%s runs %d VMs of stack %s, whose record is %+v", cloud, len(stack.Vms), resources.StackId, record)
+				}
 			}
 			if len(bound[resources.StackId]) == 0 {
 				return fmt.Errorf("%s holds stack %s, which no sign-in of the person's bound a credential to", cloud, resources.StackId)

@@ -765,6 +765,7 @@ func (self *CalendarTools) Write(ctx context.Context, env *CalendarToolEnv, tool
 			continue
 		}
 		if calendarReconcileRequired(waits, item) {
+			noteHeldWaitOf(ctx, &HarnessWait{Row: "K-71", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your answer to an uncertain calendar write"})
 			item.fail(CalendarCodeReconcileRequired)
 			continue
 		}

@@ -277,6 +277,13 @@ func sessionPartPieces(content BlobSource, pieceByteCount int) []BlobSource {
 // object (its RFC 8785 form) of the part's size and sha256, and recorded with those bytes put back equal to uncut.
 // With no parts the two are equal bytes.
 func sessionItemWhole(uncut []byte, recorded []byte, parts []*protocol.SessionPart) bool {
+	return !slices.ContainsFunc(parts, func(part *protocol.SessionPart) bool { return part.GetOmitted() }) &&
+		sessionItemMatches(uncut, recorded, parts)
+}
+
+// As sessionItemWhole, but a part past a storage cap, kept by hash and size alone (§24.10), counts where uncut holds
+// text of that hash and size: the record then names what was sent, though it cannot show it.
+func sessionItemMatches(uncut []byte, recorded []byte, parts []*protocol.SessionPart) bool {
 	if len(parts) == 0 {
 		return bytes.Equal(uncut, recorded)
 	}
@@ -288,10 +295,8 @@ func sessionItemWhole(uncut []byte, recorded []byte, parts []*protocol.SessionPa
 		return false
 	}
 	partBytes := make(map[string][]byte, len(parts))
+	held := make([]*protocol.SessionPart, 0, len(parts))
 	for _, part := range parts {
-		if part.GetOmitted() {
-			return false
-		}
 		at, err := SessionPointerGet(value, part.GetPointer())
 		if err != nil {
 			return false
@@ -314,8 +319,10 @@ func sessionItemWhole(uncut []byte, recorded []byte, parts []*protocol.SessionPa
 			return false
 		}
 		partBytes[part.GetPointer()] = content
+		// uncut holds the bytes of an omitted part, so it restores as a held one
+		held = append(held, &protocol.SessionPart{Pointer: part.GetPointer(), Sha256: part.GetSha256(), Size: part.GetSize(), MediaType: part.GetMediaType()})
 	}
-	restored, err := sessionItemRestore(recorded, parts, partBytes, sessionPartRestoreHeld)
+	restored, err := sessionItemRestore(recorded, held, partBytes, sessionPartRestoreHeld)
 	return err == nil && bytes.Equal(restored, uncut)
 }
 

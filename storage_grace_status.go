@@ -18,7 +18,8 @@
 // transition, checks it again at each limits answer and closes it at the lock. Whether this device is an Owner's is
 // the caller's to answer; the component reads it from the verified config as §7.9's store designation reads "an Owner's
 // device" (storageGraceOwnerDevice). With no answer, or no verified config yet, no warning is raised, failing closed,
-// and the fields still show, since every device's storage screen states the grace.
+// and the fields still show, since every device's storage screen states the grace. GraceReason alone does not: api gives
+// it to an Owner's or a Billing admin's device only (§20.7), so on any other it stays "".
 
 package sidecar
 
@@ -161,6 +162,9 @@ func (self *StorageGraceStatus) fill(state *SidecarStorageState) {
 	kind, end, ok := storageGraceOf(limits)
 	if ok {
 		state.GraceKind = kind
+		if kind == StorageGraceKindLapse {
+			state.GraceReason = self.sidecar.storageGraceReason()
+		}
 		state.GraceEnd = end
 		state.GraceWarning = storageGraceNextWarning(kind, end, self.sidecar.clock.Now())
 	}

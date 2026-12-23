@@ -133,6 +133,8 @@ type HarnessCall struct {
 	parkedInvocation Id
 	timer            *harnessTimedAction
 	job              *harnessJob
+	// Where the scheduler placed this call's command, nil for its own host.
+	commandPlace *harnessCommandPlace
 	// Set by a command the kernel ended for memory, for its own lease.
 	memoryKill harnessMemoryKill
 	readback   harnessReadback

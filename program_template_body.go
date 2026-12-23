@@ -135,6 +135,9 @@ func (preview *ProgramTemplatePreview) body(baseline *templateBaseline) string {
 	}
 	if preview.Actions {
 		text += fmt.Sprintf("\n`%[1]s` checks every pull request and holds none until you require it. To do that, add `%[1]s` to the required status checks in your own branch protection. This program never changes it.\n", preview.requiredCheck())
+		if preview.CodeOwner != "" {
+			text += fmt.Sprintf("\n%s is the code owner of the CI, check and test settings. Your host asks for that review once your branch protection requires one from code owners.\n", strings.TrimPrefix(preview.CodeOwner, "@"))
+		}
 		if slices.ContainsFunc(preview.Checks, ProgramTemplateCheck.canHold) {
 			text += fmt.Sprintf("\nWhat it finds is a note on the pull request, and no failure, until you add the line `%s` to `%s`.\n", templateHoldLine, preview.settingsPath())
 		}

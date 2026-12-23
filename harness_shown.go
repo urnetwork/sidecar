@@ -9,8 +9,8 @@
 //	redaction  each open agent then emits HarnessEventRedaction, on which a view drops what it drew of the agent and
 //	           draws it again from the oldest event kept
 //
-// A value that is asked about or kept shows as written, as in the person's own history. The list is this device's
-// (QD-1937), so nothing here reaches a view on another one.
+// A value that is asked about or kept shows as written, as in the person's own history. A view on another device is
+// masked and redrawn by that device's own list (harness_remote_shown.go).
 
 package sidecar
 

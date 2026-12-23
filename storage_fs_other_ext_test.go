@@ -1,7 +1,7 @@
-//go:build js && !sidecar_http && !sidecar_page && !ios_extension
+//go:build js && !sidecar_http && !ios_extension
 
-// A browser holds no local store until the page Worker's islands at M13a (§11.13.1's runs row): the system's file calls
-// are not there, so nothing opens.
+// The system's file calls are not there in a browser, so nothing opens on them: ur.io's page Worker brings a StorageFs
+// of its own for its island (§11.13.1's runs row; D-SDK-36).
 
 package sidecar_test
 

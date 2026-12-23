@@ -283,8 +283,8 @@ func TestDeviceGrantRefusals(t *testing.T) {
 		t.Fatalf("an issuer without the device grant: %v", err)
 	}
 
-	if _, _, err := urcliDeviceLogin(context.Background(), &urCli{}, "https://invite.example/invite#synthetic"); err == nil {
-		t.Fatal("an invite login ran before Team invitations exist")
+	if _, _, err := urcliDeviceLogin(context.Background(), &urCli{}, "https://invite.example/invite#synthetic"); err == nil || !strings.Contains(err.Error(), "without --device") {
+		t.Fatalf("an invite by the device grant: %v", err)
 	}
 	if urcliDeviceLoginEntry == nil {
 		t.Fatal("ur login --device has no ur-cli")

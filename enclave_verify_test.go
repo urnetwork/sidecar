@@ -83,6 +83,19 @@ func newTestEnclaveVerifyWorld(t *testing.T, cpu string) *testEnclaveVerifyWorld
 // newTestEnclaveVerifyWorld's world for bootstrap, the B a test's guest boots from.
 func newTestEnclaveVerifyWorldOf(t *testing.T, cpu string, bootstrap []byte) *testEnclaveVerifyWorld {
 	t.Helper()
+	switch cpu {
+	case ComputePolicyCpuTdx:
+		return newTestEnclaveVerifyWorldOn(t, newTestTdxWorld(t), nil, bootstrap)
+	case ComputePolicyCpuSnp:
+		return newTestEnclaveVerifyWorldOn(t, nil, newTestSnpKeyHoldingWorld(t), bootstrap)
+	}
+	t.Fatalf("no world of cpu %q", cpu)
+	return nil
+}
+
+// newTestEnclaveVerifyWorldOf's world on the TDX world tdx, or on the SEV-SNP world snp where tdx is nil.
+func newTestEnclaveVerifyWorldOn(t *testing.T, tdx *testTdxWorld, snp *testSnpWorld, bootstrap []byte) *testEnclaveVerifyWorld {
+	t.Helper()
 	parsed, err := ParseEnclaveBootstrap(bootstrap, DefaultEnclaveFormatSettings())
 	if err != nil {
 		t.Fatal(err)
@@ -90,7 +103,9 @@ func newTestEnclaveVerifyWorldOf(t *testing.T, cpu string, bootstrap []byte) *te
 	keys, _ := testEnclaveKeys(t)
 	world := &testEnclaveVerifyWorld{
 		t:         t,
-		cpu:       cpu,
+		cpu:       ComputePolicyCpuSnp,
+		tdx:       tdx,
+		snp:       snp,
 		bootstrap: bootstrap,
 		parsed:    parsed,
 		keys:      keys,
@@ -100,9 +115,8 @@ func newTestEnclaveVerifyWorldOf(t *testing.T, cpu string, bootstrap []byte) *te
 	var collateral attestCollateralGetter
 	var settings *AttestSettings
 	var clock Clock
-	switch cpu {
-	case ComputePolicyCpuTdx:
-		world.tdx = newTestTdxWorld(t)
+	if tdx != nil {
+		world.cpu = ComputePolicyCpuTdx
 		world.tdx.body.mrConfigId = [48]byte{}
 		copy(world.tdx.body.rtmrs[3][:], bytes.Repeat([]byte{0x36}, sha512.Size384))
 		world.tdx.profile.Rtmr3 = hex.EncodeToString(world.tdx.body.rtmrs[3][:])
@@ -110,14 +124,11 @@ func newTestEnclaveVerifyWorldOf(t *testing.T, cpu string, bootstrap []byte) *te
 		world.tdx.serve()
 		world.policy, world.provider, world.profile = world.tdx.policy, world.tdx.provider, world.tdx.profile
 		collateral, settings, clock = world.tdx.client, world.tdx.settings, world.tdx.clock
-	case ComputePolicyCpuSnp:
-		world.snp = newTestSnpKeyHoldingWorld(t)
+	} else {
 		world.snp.report.HostData = make([]byte, attestHostDataByteCount)
 		world.snp.serve()
 		world.policy, world.provider, world.profile = world.snp.policy, world.snp.provider, world.snp.profile
 		collateral, settings, clock = world.snp.client, world.snp.settings, world.snp.clock
-	default:
-		t.Fatalf("no world of cpu %q", cpu)
 	}
 	world.profile.GuestVersion = parsed.GetImageVersion()
 	world.profile.PayloadRootSha256 = hex.EncodeToString(parsed.GetPayloadRootSha256())

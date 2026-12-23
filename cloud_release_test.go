@@ -234,12 +234,23 @@ func newTestCloudRelease(t testing.TB, manifest string) *testCloudRelease {
 // Writes the sums for manifest and signs them with both keys.
 func (self *testCloudRelease) sign(t testing.TB, manifest []byte) {
 	t.Helper()
-	sums := fmt.Appendf(nil, "%x  ur-cloud-images.json\n%x  ur_%s_amd64.deb\n", sha256.Sum256(manifest), sha256.Sum256([]byte("deb")), testCloudReleaseVersion)
+	self.signWith(t, manifest, nil)
+}
+
+// sign with measurements as the release's enclave-measurements.json, no such file where it is nil.
+func (self *testCloudRelease) signWith(t testing.TB, manifest []byte, measurements []byte) {
+	t.Helper()
+	sums := []byte{}
+	if measurements != nil {
+		sums = fmt.Appendf(sums, "%x  enclave-measurements.json\n", sha256.Sum256(measurements))
+	}
+	sums = fmt.Appendf(sums, "%x  ur-cloud-images.json\n%x  ur_%s_amd64.deb\n", sha256.Sum256(manifest), sha256.Sum256([]byte("deb")), testCloudReleaseVersion)
 	self.files = &CloudReleaseFiles{
 		Sums:           sums,
 		SshSignature:   testAttestSign(t, self.sshKey, computeReleaseNamespace, sums),
 		MldsaSignature: testCloudReleaseMldsaLine(t, self.mldsaKey, sums),
 		Manifest:       manifest,
+		Measurements:   measurements,
 	}
 }
 

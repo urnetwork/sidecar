@@ -257,12 +257,17 @@ local function cmp_direct_add(hold, sign)
 	end
 end
 
+local cmp_budget_indexes = nil
 local function cmp_budget_index(subject)
-	local wanted = KEYS[1] .. ':b:' .. subject
-	for i = 3, #KEYS do
-		if KEYS[i] == wanted then
-			return i
+	if not cmp_budget_indexes then
+		cmp_budget_indexes = {}
+		for i = 3, #KEYS do
+			cmp_budget_indexes[KEYS[i]] = i
 		end
+	end
+	local ki = cmp_budget_indexes[KEYS[1] .. ':b:' .. subject]
+	if ki then
+		return ki
 	end
 	return error('compute: the counters of ' .. subject .. ' are not declared')
 end
@@ -417,7 +422,9 @@ local function cmp_lines(first)
 		if letter ~= 'd' and letter ~= 'm' then
 			return error('compute: a line period is d or m')
 		end
-		table.insert(lines, {subject = ARGV[at], budget = ARGV[at + 1], letter = letter, cap = cmp_int(ARGV[at + 3], 'a line cap')})
+		local cap = cmp_split(ARGV[at + 3], '|')
+		table.insert(lines, {subject = ARGV[at], budget = ARGV[at + 1], letter = letter, cap = cmp_int(cap[1], 'a line cap'),
+			beside = cap[2] and cmp_split(cap[2], ',') or {}})
 	end
 	return lines
 end
@@ -449,17 +456,26 @@ local function cmp_check_balance(class, amount)
 	return nil
 end
 
+-- what one subject's budget counts in a period: its charges, and its open reservations, confirmed or not
+local function cmp_budget_counted(subject, budget, period)
+	local ki = cmp_budget_index(subject)
+	return cmp_get(ki, 'c:' .. budget .. ':' .. period),
+		cmp_get(ki, 'r:' .. budget .. ':' .. period) + cmp_get(1, 'ur:' .. subject .. ':' .. budget .. ':' .. period)
+end
+
 -- a line's room in its period: what its cap leaves past the charges, and past the charges and every open
--- reservation, confirmed or not; a kind-21 raise lifts every budget of its subject for the period, never lowering one
--- (BAL-M12-16)
+-- reservation, its own subject's and those of the subjects beside it; a kind-21 raise lifts every budget of its
+-- subject for the period, never lowering one (BAL-M12-16), so what stands beside it counts against the raise too
 local function cmp_budget_room(line, periods)
 	local period = periods[line.letter]
-	local ki = cmp_budget_index(line.subject)
-	local charged = cmp_get(ki, 'c:' .. line.budget .. ':' .. period)
-	local reserved = cmp_get(ki, 'r:' .. line.budget .. ':' .. period) +
-		cmp_get(1, 'ur:' .. line.subject .. ':' .. line.budget .. ':' .. period)
+	local charged, reserved = cmp_budget_counted(line.subject, line.budget, period)
+	for _, subject in ipairs(line.beside) do
+		local beside_charged, beside_reserved = cmp_budget_counted(subject, line.budget, period)
+		charged = charged + beside_charged
+		reserved = reserved + beside_reserved
+	end
 	local cap = line.cap
-	local raised = cmp_get(ki, 'k:' .. period)
+	local raised = cmp_get(cmp_budget_index(line.subject), 'k:' .. period)
 	if cap < raised then
 		cap = raised
 	end
@@ -527,9 +543,10 @@ var (
 	// A remote TEE call's hold (§9.7, step 2): its worst case against the balance, held down to zero and refused in
 	// grace or worse, and its reservation against each budget line, taken unconfirmed.
 	//
-	// KEYS: the projection, the unconfirmed set, each line's subject's counters.
+	// KEYS: the projection, the unconfirmed set, the counters of each line's subject and of those beside it.
 	// ARGV: op, kind, amount, reserve, unconfirmed max age ms, memo ttl ms, held retry ms, rebuild retry ms, the line
-	// count, then per line its subject, budget, period letter (d or m) and cap.
+	// count, then per line its subject, budget, period letter (d or m) and cap, and after the cap, where others count
+	// against it too, | and their subjects, a comma between two.
 	// Reply: {outcome, retry ms, time ms}: taken (time is the hold's Redis TIME), held (with its retry: the
 	// projection absent or marked, or open holds or reservations in the way), balance, budget, whose reply adds a
 	// fourth value, the index of the line refused; a repeat answers taken, or void or dropped once the operation was

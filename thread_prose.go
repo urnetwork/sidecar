@@ -56,3 +56,47 @@ func (self *threadDecision) proseCard(card *HarnessQuestionRequest, choice *Thre
 	self.origin = HarnessPersonOrigin()
 	return nil
 }
+
+// The options of a question a template's run left about one finding (§41.11): sidecar's words, never the model's.
+var threadFindingOptions = []HarnessQuestionOption{
+	{Label: templateAnswerYes, Description: "The program's next run does exactly this"},
+	{Label: templateAnswerNo, Description: "Leave the finding as it is"},
+}
+
+// Shows the finding's card and takes yes or no on it. No run waits for it: the answer closes the thread, and the
+// program's next run reads it there.
+func (self *threadDecision) findingAnswer(choice *ThreadChoice) error {
+	t := self.version.Thread
+	if choice.Recommended {
+		return ErrThreadInvalid
+	}
+	given := *choice
+	if choice.Answer != "" {
+		index := slices.IndexFunc(threadFindingOptions, func(option HarnessQuestionOption) bool {
+			return strings.EqualFold(option.Label, strings.TrimSpace(choice.Answer))
+		})
+		if index < 0 || len(choice.Answers) != 0 {
+			return ErrThreadInvalid
+		}
+		given.Answer, given.Answers = "", []HarnessQuestionAnswer{{Question: 0, Choices: []int{index}}}
+	}
+	card := &HarnessQuestionRequest{Id: t.Id, AskedAt: time.UnixMilli(t.OpenedMillis).UTC(), Attended: true, Tainted: self.version.Flagged,
+		Questions: []HarnessQuestion{{Question: t.Title, Header: "Finding", Options: slices.Clone(threadFindingOptions)}}}
+	if err := self.liveQuestion(card, &given); err != nil {
+		return err
+	}
+	self.preview.Revision = threadReviewId(self.version.EntryId)
+	if t.Why != "" {
+		self.preview.Lines = append(self.preview.Lines, t.Why)
+	}
+	if self.preview.Need != "" {
+		return nil
+	}
+	answer := self.preview.Answers[0]
+	if answer.Other != nil || len(answer.Choices) != 1 {
+		// a finding is suppressed or left, and other words would be neither
+		return ErrThreadInvalid
+	}
+	self.answer = card.Questions[0].Options[answer.Choices[0]].Label
+	return nil
+}

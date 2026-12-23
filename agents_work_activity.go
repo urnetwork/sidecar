@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sync"
@@ -231,9 +232,13 @@ func (self agentWorkTime) duration(at time.Time) time.Duration {
 type agentWorkActivityState struct {
 	planWait string
 	// why the agent's inbox messages wait, past a wake limit
-	inboxWait  string
-	running    bool
-	queued     bool
+	inboxWait string
+	// why others wait for a turn the person drives (K-63), which a limit's reason goes before
+	inboxHeld string
+	running   bool
+	queued    bool
+	// parked calls whose answers will wake the agent
+	parked     int
 	lastActive time.Time
 	clock      agentWorkTime
 	operations map[*agentWorkOperationState]bool
@@ -293,6 +298,17 @@ func (self *agentWorkActivity) setQueued(agentId Id, queued bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.stateWithLock(agentId).queued = queued
+}
+
+// Counts the agent's parked calls. One that leaves after its agent registers nothing anew.
+func (self *agentWorkActivity) addParked(agentId Id, delta int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if delta < 0 && self.agentIdStates[agentId] == nil {
+		return
+	}
+	state := self.stateWithLock(agentId)
+	state.parked = max(0, state.parked+delta)
 }
 
 // An actual invocation, with independent nested waits while it is blocked.
@@ -478,7 +494,7 @@ func (self *agentWorkActivity) member(agentId Id, at time.Time) (AgentWorkMember
 		member.Activity = state.planWait
 	} else if !state.running && !state.queued {
 		// it stays idle: only its messages wait
-		member.Activity = state.inboxWait
+		member.Activity = cmp.Or(state.inboxWait, state.inboxHeld)
 	}
 	member.RunningCount = state.clock.active
 	if state.running || state.queued || 0 < len(state.operations) {
@@ -812,12 +828,24 @@ func (self *agentWorkActivity) setPlanWait(agentId Id, reason string) {
 	self.stateWithLock(agentId).planWait = reason
 }
 
-// Keeps why an idle agent's messages wait visible until one is handed on or its person speaks. Whether it changed.
+// Keeps why an idle agent's messages wait past a limit visible until one is handed on or its person speaks. Whether what
+// shows changed.
 func (self *agentWorkActivity) setInboxWait(agentId Id, reason string) bool {
+	return self.setInbox(agentId, func(state *agentWorkActivityState) { state.inboxWait = reason })
+}
+
+// Keeps why an idle agent's messages from outside wait visible while one does, "" once none does. Whether what shows
+// changed.
+func (self *agentWorkActivity) setInboxHeld(agentId Id, reason string) bool {
+	return self.setInbox(agentId, func(state *agentWorkActivityState) { state.inboxHeld = reason })
+}
+
+// Makes one change of an agent's inbox reasons.
+func (self *agentWorkActivity) setInbox(agentId Id, change func(state *agentWorkActivityState)) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	state := self.stateWithLock(agentId)
-	changed := state.inboxWait != reason
-	state.inboxWait = reason
-	return changed
+	before := cmp.Or(state.inboxWait, state.inboxHeld)
+	change(state)
+	return before != cmp.Or(state.inboxWait, state.inboxHeld)
 }

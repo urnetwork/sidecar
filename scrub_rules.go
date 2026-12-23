@@ -15,7 +15,7 @@
 // stand-ins, a generic value that is a UUID, and PEM blocks that hold no private key, which no rule matches.
 //
 // The rules are versioned: ScrubRulesVersion names the set, and each run's coverage may name it (§37.5's versions
-// row). The rescan a new version starts is scrub-history-rewrite's.
+// row). The rescan a new version starts is scrub_review.go's.
 
 package sidecar
 
@@ -55,6 +55,7 @@ const (
 var scrubAlwaysRuleIds = map[string]bool{
 	"private-key":     true,
 	"ur-authkey":      true,
+	"ur-invite":       true,
 	"urn-api-key":     true,
 	"ur-oauth-secret": true,
 }
@@ -110,13 +111,13 @@ var scrubGenericRules = []*redactRule{
 			"([A-Za-z0-9._~+/-]{8,}=*)",
 		entropy: 3,
 	},
-	// a session cookie's value
+	// a session cookie's value, which holds no backslash (RFC 6265): in JSON text one opens an escape after it
 	{
 		id:       "cookie",
 		class:    ScrubClassGeneric,
 		keywords: []string{"cookie"},
 		pattern: "(?i)\\b(?:set-)?cookie[\"']?\\s*[:=]\\s*[\"']?[^\\r\\n]{0,512}?\\b[\\w.-]{0,32}(?:sess|session|sid|token|auth|jwt|" +
-			"secret|key)[\\w.-]{0,32}=([^;\\s\"',]{8,})",
+			"secret|key)[\\w.-]{0,32}=((?:[^;\\s\"',\\\\]|\\\\/){8,})",
 		entropy: 3,
 	},
 	// a signed URL's signature or security token
@@ -126,13 +127,13 @@ var scrubGenericRules = []*redactRule{
 		keywords: []string{"signature", "sig=", "security-token"},
 		pattern:  "(?i)[?&](?:x-amz-signature|x-goog-signature|signature|sig|x-amz-security-token)=([A-Za-z0-9%._~+/=-]{16,})",
 	},
-	// a secret in a query string
+	// a secret in a query string, which holds no backslash either
 	{
 		id:       "query-secret",
 		class:    ScrubClassGeneric,
 		keywords: []string{"token=", "key=", "secret=", "password=", "passwd=", "pwd=", "auth="},
 		pattern: "(?i)[?&](?:access_token|refresh_token|id_token|api_key|apikey|api-key|token|auth|key|secret|" +
-			"client_secret|password|passwd|pwd)=([^&#\\s\"'<>]{8,})",
+			"client_secret|password|passwd|pwd)=((?:[^&#\\s\"'<>\\\\]|\\\\/){8,})",
 		entropy: 3,
 	},
 	// a connection string's password: Password=...; or Pwd=...;

@@ -57,6 +57,12 @@ func TestEvsListOfflineServesTheCachedListingWhileTheHolderIsAway(t *testing.T) 
 	if away.Offline == nil || away.Offline.HolderId != writer.holder.holderId || away.Offline.Holder != "desk" || away.Offline.CachedAt.IsZero() {
 		t.Fatalf("notes away is not named the cache's: %+v", away.Offline)
 	}
+	// a device that knows it is out shows no names either
+	writer.test.client.args.Out = func() bool { return true }
+	if gone, err := repo.List(ctx, &EvsReadArgs{Path: "notes"}); !errors.Is(err, ErrSidecarServiceTokenNoClient) || gone != nil {
+		t.Fatalf("a removed device lists %+v: %v", gone, err)
+	}
+	writer.test.client.args.Out = nil
 	kinds := map[string]protocol.EvsEntryKind{}
 	for _, entry := range away.Entries {
 		kinds[string(entry.Name)] = entry.Kind
@@ -106,6 +112,47 @@ func TestEvsListOfflineServesTheCachedListingWhileTheHolderIsAway(t *testing.T) 
 	// and a parent so refused says nothing of its children's absence
 	_, err = repo.List(ctx, &EvsReadArgs{Path: "other"})
 	evsListOfflineTestRequireOffline(t, "an absence the refused root showed", err, writer.holder)
+}
+
+// A path the holder said is not there stays so while it is away, with no listing of its parent held: a mailbox's list
+// asks for families the mailbox may never have had. A later listing that shows the name takes that back, as this
+// device's own push does.
+func TestEvsListOfflineKeepsAVerifiedAbsence(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	ctx := t.Context()
+	repo := writer.repo
+	writer.commit(t, "i/202612/0", []byte("entry"))
+	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "i"}); err != nil || evsTestListedNames(listing) != "202612" {
+		t.Fatalf("i online: %+v %v", listing, err)
+	}
+	if _, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Fatalf("r online: %v", err)
+	}
+
+	writer.holder.goAway()
+	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "i"}); err != nil || evsTestListedNames(listing) != "202612" {
+		t.Fatalf("i away: %+v %v", listing, err)
+	}
+	if _, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); !errors.Is(err, ErrEvsPathAbsent) {
+		t.Fatalf("r away: %v", err)
+	}
+	_, err := repo.List(ctx, &EvsReadArgs{Path: "f"})
+	evsListOfflineTestRequireOffline(t, "a path never asked for", err, writer.holder)
+
+	writer.holder.comeBack()
+	writer.commit(t, "r/202612/0", []byte("reference"))
+	writer.holder.goAway()
+	_, err = repo.List(ctx, &EvsReadArgs{Path: "r"})
+	evsListOfflineTestRequireOffline(t, "an absence this device's own push ended", err, writer.holder)
+
+	writer.holder.comeBack()
+	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); err != nil || evsTestListedNames(listing) != "202612" {
+		t.Fatalf("r online again: %+v %v", listing, err)
+	}
+	writer.holder.goAway()
+	if listing, err := repo.List(ctx, &EvsReadArgs{Path: "r"}); err != nil || evsTestListedNames(listing) != "202612" || listing.Offline == nil {
+		t.Fatalf("r away again: %+v %v", listing, err)
+	}
 }
 
 // A listing made from one store is not another's: a holder can serve a different store after a move, under the same

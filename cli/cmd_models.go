@@ -506,6 +506,9 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 			if line := urHarnessSettingsLine(entry.HarnessSettings); line != "" {
 				lines = append(lines, "    "+line)
 			}
+			if entry.Probe.Refuses() {
+				lines = append(lines, "    "+sidecar.HarnessSanitizeLine("no harness runs: "+entry.Probe.Refusal()))
+			}
 		}
 		if entry.Kind == sidecar.InferCatalogKindTee {
 			lines = append(lines, "    "+sidecar.HarnessSanitizeLine(sidecar.InferCatalogHolderLine(entry.Label, entry.Remote)))

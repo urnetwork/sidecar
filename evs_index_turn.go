@@ -208,9 +208,21 @@ func indexTurnDocuments(args *indexRunCardArgs, card *IndexDocument) ([]*IndexDo
 // stream. An erased prompt can otherwise leave the words of older agents
 // attached to a different first node. No other stream contributes here.
 func indexRecordTurnNames(entries []*RecordReadEntry, writer, run Id) [][]byte {
+	names := indexRecordTurnNamesOf(entries, writer, run, func(state RecordEntryState) bool { return state == RecordEntryLive })
+	// a prompt a redaction rewrote still tells the turn it began, whose document holds its first words
+	for _, name := range indexRecordTurnNamesOf(entries, writer, run, RecordEntryState.worded) {
+		if !slices.ContainsFunc(names, func(held []byte) bool { return bytes.Equal(held, name) }) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// indexRecordTurnNames, over the entries whose state takes admits.
+func indexRecordTurnNamesOf(entries []*RecordReadEntry, writer, run Id, takes func(state RecordEntryState) bool) [][]byte {
 	args := &indexRunCardArgs{logKind: protocol.RepoKind_REPO_KIND_VAULT, runId: run, settings: DefaultIndexRecordSettings(), erasedAtEpoch: func(*indexRecordEntry) bool { return false }}
 	for _, entry := range entries {
-		if entry == nil || entry.Header == nil || entry.BodyInvalid || entry.BodyGeneric || entry.State != RecordEntryLive ||
+		if entry == nil || entry.Header == nil || entry.BodyInvalid || entry.BodyGeneric || !takes(entry.State) ||
 			!bytes.Equal(entry.Header.Header.GetRunId(), run[:]) {
 			continue
 		}

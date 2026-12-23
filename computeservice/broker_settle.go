@@ -12,7 +12,8 @@
 //     receipt from another call is refused before it is read;
 //  4. the call as the broker kept it: in flight by nonce, else pending by nonce, its record naming the caller's network,
 //     the request id and the operation key, and the hash it kept, where it still holds it, equal to the device's
-//     (invalid, reason tag); where the cache lost it, the call the tag vouches for, in the caller's network, priced at
+//     (invalid, reason tag), and an agents' enclave settles only what its own identity authorized; where the cache lost
+//     it, the call the tag vouches for, in the caller's network, an enclave's by the call's committed row too, priced at
 //     the version the device names (a reading: the tag binds no version, and the version a lying device names moves its
 //     own network's charge between two of a day's prices at most);
 //  5. computeDirectSettle (broker_direct_settle.go): the answer where the call stands, with its provider's usage, its
@@ -146,7 +147,7 @@ func serveComputeInferSettle(request *ComputeRequest) {
 	}
 	if found {
 		if record.NetworkId != caller.NetworkId.String() || record.RequestId != call.requestId.String() || record.OpKey != call.opKey.String() ||
-			record.Provider != string(providerId) {
+			record.Provider != string(providerId) || caller.EnclaveIncarnation && record.SidecarId != caller.SidecarId.String() {
 			request.Refuse(&ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidTag})
 			return
 		}
@@ -160,6 +161,17 @@ func serveComputeInferSettle(request *ComputeRequest) {
 			return
 		}
 	} else {
+		if caller.EnclaveIncarnation {
+			own, err := engine.direct.ledger().HeldFor(request.Ctx, caller.NetworkId, call.opKey, caller.SidecarId)
+			if err != nil {
+				request.Unavailable()
+				return
+			}
+			if !own {
+				request.Refuse(&ComputeRefusal{Code: ComputeRefusalInvalid, Reason: ComputeDirectInvalidTag})
+				return
+			}
+		}
 		record = &computeDirectRecord{
 			OpKey:          call.opKey.String(),
 			NetworkId:      caller.NetworkId.String(),

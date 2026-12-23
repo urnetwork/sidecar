@@ -13,7 +13,8 @@
 //	            network beside it (§17.9's isolation row), so a reader sees which network reached the target
 //	counts      streams are the flows the hook decided; bytes are 0, since the hook decides a flow before its first
 //	            byte and nothing here follows it after
-//	relays      none: a provider knows no relay of the path that reached it
+//	relays      none: a provider knows no relay of the path that reached it, and takes none on the client's word, so a
+//	            reader says that no relay is known (RecordReachRelays)
 //	grant       the event carries the grant's id and its row's end; its owner, approver and action come from
 //	            ReachGrant where the composer gives one, and stay empty where it gives none
 //	manifest    a forward to a port a model manifest is declared on names the manifest in force (RECORD.md section

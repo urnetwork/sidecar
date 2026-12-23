@@ -2,8 +2,8 @@
 
 // The registry's sidecar_testhooks seam (CTEST-M12-01): a test outside this package gives a registry its own adapter in
 // the place of a registered one, so a deployment's settings, the provider's compute_provider row and the hourly read's
-// checks and stores still stand in front of it. A seller whose release adapter offers no catalog read yet, as Chutes'
-// does, lists its models to compute_provider_prices this way. Only the sidecar_testhooks build has it, and make check
+// checks and stores still stand in front of it. A seller whose release adapter's catalog read is still refused, as
+// Chutes' is until a capture confirms its names, lists its models to compute_provider_prices this way. Only the sidecar_testhooks build has it, and make check
 // fails a release leg built with that tag.
 
 package computeservice

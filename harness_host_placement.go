@@ -15,15 +15,23 @@ import (
 	"time"
 )
 
-// Later and speculative requests cannot jump a waiting first pass.
+// The order ready work takes hosts in (§35.18). Later and speculative requests cannot jump a waiting first pass.
 type harnessHostRank int
 
 const (
 	harnessHostFirst harnessHostRank = iota
 	harnessHostCheck
+	// wider tests of an open first pass, and attempts at its steps (harness_deadline_idle.go)
+	harnessHostWider
 	harnessHostLater
 	harnessHostHelp
 )
+
+// Whether the work gives its room back to the first pass and its checks, and runs below the person's own.
+func (self harnessHostRank) yields() bool { return harnessHostCheck < self }
+
+// Whether the work only helps, so none of it runs at serious heat (§35.19).
+func (self harnessHostRank) helps() bool { return self == harnessHostWider || self == harnessHostHelp }
 
 // Transfer cost is determined by the native workspace and cache indexes.
 // A pinned request has only its original host, even if another has space.
@@ -58,6 +66,11 @@ type harnessHostWork struct {
 	// Takes room that is free now or none. It never waits, and nothing is
 	// stopped to make room for it.
 	optional bool
+	// Asked at each look at the hosts, outside the scheduler's lock. Work that
+	// may no longer go to any of them stops waiting. Nil always may.
+	allowed func() bool
+	// When it was first ready, for work that asks for a host again. Zero is now.
+	since time.Time
 	// The daemon's own call, whose memory its caps bound, so it needs no
 	// measured peak to run beside other work.
 	bounded bool
@@ -68,7 +81,7 @@ type harnessHostWork struct {
 
 // Only the first pass's quick calls have a queue of their own (§35.13).
 func (self *harnessHostWork) ownQueue() bool {
-	return self.quick && self.rank <= harnessHostCheck
+	return self.quick && !self.rank.yields()
 }
 
 // K-98 has one absolute deadline, including any number of sample changes.
@@ -142,7 +155,7 @@ func (self *harnessHost) brakeWithLock(pressure bool) []context.CancelFunc {
 		if !work.restartable || lease.stopped {
 			continue
 		}
-		if self.sample.Thermal == "critical" && !work.waiting || self.sample.Thermal == "serious" && work.rank == harnessHostHelp {
+		if self.sample.Thermal == "critical" && !work.waiting || self.sample.Thermal == "serious" && work.rank.helps() {
 			lease.stopped = true
 			stop = append(stop, lease.cancel)
 		} else if pressure && (youngest == nil || lease.request.ordinal > youngest.request.ordinal) {
@@ -216,7 +229,7 @@ func harnessHostRoom(total, free int64, margin float64) int64 {
 // Check permanent failures before transient ones. A full memory bar cannot
 // disguise that the requested copy would never fit on this volume.
 func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork, target harnessHostTarget, now time.Time) harnessHostFit {
-	settings := self.settings
+	settings := host.source.classSettings(self.settings)
 	sample := host.sample
 	memory, cpu := self.demandWithLock(host, work.kind, now)
 	if work.readAhead > 0 {
@@ -326,7 +339,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 		fit.resource = "storage"
 	case host.source.Phone && !sample.Foreground:
 		fit.resource = "foreground"
-	case sample.Thermal == "critical" && !work.waiting || sample.Thermal == "serious" && work.rank == harnessHostHelp:
+	case sample.Thermal == "critical" && !work.waiting || sample.Thermal == "serious" && work.rank.helps():
 		fit.resource = "thermal"
 	case work.localEngine && engineBusy && host.source.Phone:
 		fit.resource = "engine"
@@ -368,6 +381,9 @@ func harnessPreferHost(a, b *harnessHostFit, work harnessHostWork) bool {
 	return a.spare > b.spare
 }
 
+// None of the work's hosts may take it now, or none reports.
+var errHarnessNoHost = errors.New("no authorized host is reachable")
+
 // Ignore sleeping hosts. A full data holder can keep the request at most
 // once, and only if an eligible alternative actually exists.
 func (self *HarnessHostPool) chooseWithLock(request *harnessHostRequest, now time.Time) (*harnessHostFit, bool, error) {
@@ -404,7 +420,7 @@ func (self *HarnessHostPool) chooseWithLock(request *harnessHostRequest, now tim
 	if reason != "" {
 		return nil, false, fmt.Errorf("no host fits the required %s", reason)
 	}
-	return nil, false, errors.New("no authorized host is reachable")
+	return nil, false, errHarnessNoHost
 }
 
 // Choose the first request that fits on this host. A larger head of queue
@@ -438,6 +454,17 @@ func (self *HarnessHostPool) stale(source HarnessHostSource) (stale, reachable b
 	return self.clock.Now().Sub(host.sample.At) > self.settings.MaximumAge, host.reachable
 }
 
+// How old the source's last sample is.
+func (self *HarnessHostPool) sampleAge(source HarnessHostSource) time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	host := self.activeHostWithLock(source)
+	if host == nil {
+		return 0
+	}
+	return self.clock.Now().Sub(host.sample.At)
+}
+
 // Whether this machine's counters have ever answered. Where they can't be
 // read there is no capacity to compare, and the fixed counts alone apply.
 func (self *HarnessHostPool) measured(ctx context.Context, source HarnessHostSource) bool {
@@ -461,7 +488,10 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 		return nil, errors.New("invalid host request")
 	}
 	held := work.held
-	asked := self.clock.Now()
+	asked := work.since
+	if asked.IsZero() {
+		asked = self.clock.Now()
+	}
 	request := &harnessHostRequest{work: work, asked: asked, until: asked.Add(pool.settings.LocalityWait)}
 	pool.stateLock.Lock()
 	pool.next++
@@ -508,6 +538,10 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 		// waits for the same thing goes on with the wait already shown.
 		on.again = func() <-chan struct{} {
 			answer, err = self.tryHost(ctx, pool, request)
+			if ctx.Err() != nil {
+				// Given up as it woke, so this wait ends as canceled and not as if there was room.
+				return make(chan struct{})
+			}
 			if err != nil || answer.lease != nil || answer.locality != waiting.locality || answer.on != waiting.on && !answer.behind {
 				return nil
 			}
@@ -545,6 +579,9 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 	if err := ctx.Err(); err != nil {
 		return harnessHostAnswer{}, err
 	}
+	if work.allowed != nil && !work.allowed() {
+		return harnessHostAnswer{}, errHarnessNoHost
+	}
 	sources := pool.sourceSnapshot()
 	for _, target := range work.targets {
 		source, ok := sources[target.id]
@@ -555,7 +592,7 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 				_, _ = pool.refresh(ctx, source, false)
 			}
 		}
-		if ok && !source.Allowed(ctx) {
+		if ok && !source.Allowed(ctx) && ctx.Err() == nil {
 			pool.stateLock.Lock()
 			if current := pool.activeHostWithLock(source); current != nil && current.reachable {
 				current.reachable = false

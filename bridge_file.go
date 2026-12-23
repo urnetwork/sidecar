@@ -188,6 +188,10 @@ type BridgeFilerSettings struct {
 	// public addresses by the million, so it is an exit in parts, which only 0.0.0.0/0 asks for by its name. Refused
 	// before anybody is asked; a reader holds no route to it. Non-positive takes any.
 	SubnetPrefixMinLength int
+	// The TCP port of this host's address that its daemon answers itself, device attach's (QD-2018): the bridge gives it
+	// to no map, so one over it is refused by its name instead of filed to answer nobody. 0 for a host without one, the
+	// default; ur's daemon sets it.
+	DeviceSshPort uint32
 	// The ledger the filer opens, nil its defaults.
 	Ledger *BridgeLedgerSettings
 	// The compile's settings PairedRoutes reads paired devices' answers by, as the bridge component's compile does;
@@ -291,6 +295,9 @@ type BridgeFileOrigin struct {
 	AgentRisk SidecarRisk
 	// The presence check an act runs where the log covers a statement; nil for none.
 	Check SidecarPresenceCheck
+	// Whether the filing waits for a person's decision even where the network's standing rules would let it pass, as an
+	// enclave's root route asks (DESIGN-COMPUTE §26.4).
+	AsksPerson bool
 }
 
 // What a filing filed, or found filed.
@@ -568,6 +575,7 @@ func (self *BridgeFiler) newAction(origin *BridgeFileOrigin, stored *StoredCanon
 	action.Effect = effect
 	action.Summary = origin.Summary
 	action.Detail = detail
+	action.asksPerson = origin.AsksPerson
 	return action, nil
 }
 
@@ -782,6 +790,9 @@ func (self *BridgeFiler) mapPlan(view *bridgeFileView, request *BridgeMapRequest
 		lastPort := request.LastPort
 		if lastPort == 0 {
 			lastPort = request.FirstPort
+		}
+		if own := self.settings.DeviceSshPort; plan.protocol == bridgeProtocolTcp && 0 < own && request.FirstPort <= own && own <= lastPort {
+			return nil, fmt.Errorf("%w: port %d of this device's address is its daemon's own, which `ur ssh` reaches; expose another port, as in ur bridge expose :2222=127.0.0.1:%d", ErrBridgeFileRefused, own, own)
 		}
 		plan.ports = []*bridge.BridgePortRange{{First: request.FirstPort, Last: lastPort}}
 		// one port's target is written out, so the approval binds the port the map dials
@@ -2225,7 +2236,10 @@ func BridgePairedPeerOf(peerId Id, reach *PairReach) *BridgePairedPeer {
 	if reach == nil {
 		return nil
 	}
-	return &BridgePairedPeer{SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes)}
+	return &BridgePairedPeer{
+		SidecarId: peerId, Address: reach.Address, Derivation: reach.Derivation, Routes: slices.Clone(reach.Routes),
+		ForwardDelegationId: bytes.Clone(reach.ForwardDelegationId), ForwardKeySha256: bytes.Clone(reach.ForwardKeySha256),
+	}
 }
 
 // The compile's settings for paired devices' answers (BridgeFilerSettings.Compile).
@@ -2510,6 +2524,38 @@ type bridgeEgressEffect struct {
 
 	// the decision the run spent under, zero for none
 	approvalId Id
+}
+
+var _ SidecarEndedEffect = (*bridgeEgressEffect)(nil)
+
+// Whether another egress has taken the place of the one a use filed: none asked again after auto is a new change, which
+// takes a decision and files a statement of its own, where the first none's outcome would say done and change nothing.
+// A change this device's config does not show yet has not ended: its statement, effectRef's, may still be on its way to
+// the log here, until StandingMarkerKeepTimeout has passed, by when the ring may have dropped it too.
+func (self *bridgeEgressEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	view, err := self.filer.view(ctx)
+	if err != nil || self.request.stands(view.ledger.Egress()) {
+		return false
+	}
+	if len(effectRef) == sha256.Size && view.state.ringHolds(view.state.Pin().GetVersion()+1, [sha256.Size]byte(effectRef)) {
+		return true
+	}
+	return doneAt.Add(self.filer.settings.StandingMarkerKeepTimeout).UnixMilli() < view.state.TimeMs()
+}
+
+// Whether specs hold for the subject just what the request files; auto leaves its subject no spec.
+func (self *BridgeEgressRequest) stands(specs []*BridgeLedgerEgress) bool {
+	index := slices.IndexFunc(specs, func(spec *BridgeLedgerEgress) bool { return spec.Subject == self.Subject })
+	if index < 0 {
+		return self.Mode == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO
+	}
+	exitTagId := []byte{}
+	if self.ExitTagId != (Id{}) {
+		exitTagId = self.ExitTagId.Bytes()
+	}
+	spec := specs[index]
+	return spec.Mode == self.Mode && slices.Equal(spec.ExitSidecarIds, self.ExitSidecarIds) &&
+		bytes.Equal(spec.ExitTagId, exitTagId) && spec.RequireDefaultEgress == self.RequireDefaultEgress
 }
 
 // What an egress change's marker keeps (the store's egress/<effect key>), JSON, its bytes in base64.

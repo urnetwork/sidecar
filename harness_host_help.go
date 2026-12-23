@@ -66,7 +66,7 @@ func (self *harnessReadAhead) list(paths []harnessReadAheadPath) {
 // and bytes, and answers how much it read. Links, devices and git's own
 // folders are left alone, and allowed is asked before every block.
 func (self *harnessReadAhead) read(workspace *harnessWorkspace, settings HarnessHostSettings, allowed func() bool) int64 {
-	block := make([]byte, 64<<10)
+	block := make([]byte, settings.PrefetchBlockBytes)
 	defer clear(block)
 	total := int64(0)
 	for range settings.PrefetchEntries {

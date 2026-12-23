@@ -456,11 +456,17 @@ func (self *evsShredRun) holdsAtDelete(ctx context.Context) error {
 	return nil
 }
 
+// Step 5's families under a repo's prefix, on its metadata cluster and on the segment cluster.
+var (
+	evsShredMetadataFamilies = []string{indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, migrationPathMapPrefix, pidxKeyPrefix, spidxKeyPrefix, parcelKeyPrefix, reseedKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix}
+	evsShredSegmentFamilies  = []string{segmentKeyPrefix, packKeyPrefix, dropscanKeyPrefix}
+)
+
 // Step 5's families: the repo's metadata objects but repo/ and its keys' families, its Redis families, and its
 // segment cluster objects.
 func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 	repoKey := sidecar.EvsKeyId(self.repoId) + "/"
-	for _, prefix := range []string{indexKeyPrefix, headKeyPrefix, logKeyPrefix, pathMapKeyPrefix, migrationPathMapPrefix, pidxKeyPrefix, spidxKeyPrefix, parcelKeyPrefix, reseedKeyPrefix, sidecar.EvsMovedRefreshKeyPrefix} {
+	for _, prefix := range evsShredMetadataFamilies {
 		if err := self.deletePrefix(ctx, self.cluster, prefix+repoKey); err != nil {
 			return err
 		}
@@ -487,7 +493,7 @@ func (self *evsShredRun) deleteFamilies(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, prefix := range []string{segmentKeyPrefix, packKeyPrefix, dropscanKeyPrefix} {
+	for _, prefix := range evsShredSegmentFamilies {
 		if err := self.deletePrefix(ctx, segmentCluster, prefix+repoKey); err != nil {
 			return err
 		}

@@ -7,6 +7,7 @@ package mcp
 
 import (
 	"context"
+	"errors"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -43,10 +44,18 @@ func mcpHumanBash(ctx context.Context, call *McpCall, in *mcpEnclaveCommand, res
 		return nil, declined
 	}
 	out, err := network.HumanBash(ctx, &sidecar.HumanBashParams{Enclave: in.Enclave, Command: in.Command}, call.RunId, agent)
-	if err != nil || out == nil || !live(ctx) {
+	if errors.Is(err, sidecar.ErrHumanBashLost) || err == nil && out != nil && !live(ctx) {
+		// it may have done its work, so the agent must not read this as a command that never ran
+		return nil, NewMcpError(McpCodeUnavailable, sidecar.ErrHumanBashLost.Error(), false)
+	}
+	if err != nil || out == nil {
 		return nil, declined
 	}
-	return &mcpEnclaveCommandResult{
-		Stdout: result.Fence(out.Stdout), Stderr: result.Fence(out.Stderr), ExitCode: int64(out.ExitCode),
-	}, nil
+	reply := &mcpEnclaveCommandResult{
+		Stdout: result.Fence(out.Stdout), Stderr: result.Fence(out.Stderr), ExitCode: int64(out.ExitCode), TimedOut: out.TimedOut,
+	}
+	if out.Truncated || out.TimedOut {
+		reply.Truncated = &out.Truncated
+	}
+	return reply, nil
 }

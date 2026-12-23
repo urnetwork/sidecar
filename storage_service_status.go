@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's status (§11.13.1's status row; D-EVS-79): GET /evs/v1/store/status, which any sidecar the store
 // admits may ask, so a device whose store another holds shows the holder's state, and StorageService.Status, which the

@@ -105,13 +105,16 @@ type ProgramTemplateChecker interface {
 type programTemplateHost struct {
 	device   *Sidecar
 	standing *ProgramStanding
+	// The product's own provider, which serves wherever no verified source of the provisioner's brings one.
+	native *programTemplateNative
 }
 
 // Keep the original enrollment pointer and actual provisioner. Neither
 // rejoining the same network nor replacing the source revives a handle.
 type programTemplateSession struct {
-	host        *programTemplateHost
-	enrollment  *Id
+	host       *programTemplateHost
+	enrollment *Id
+	// Nil where the product's own provider serves.
 	provisioner *EnclaveProvisioner
 	record      *SidecarRecord
 	owner       ProgramTemplateOwner
@@ -128,17 +131,9 @@ func (self *programTemplateHost) session(ctx context.Context) (*programTemplateS
 	if enrollment == nil || *enrollment == (Id{}) {
 		return nil, ErrProgramTemplateUnavailable
 	}
-	launch, err := self.device.EnclaveLauncher()
-	if err != nil || launch == nil || launch.device != self.device {
-		return nil, ErrProgramTemplateUnavailable
-	}
-	p, ok := launch.host.(*EnclaveProvisioner)
-	if !ok || p == nil || p.device != self.device || p.store == nil || p.store != launch.store {
-		return nil, ErrProgramTemplateUnavailable
-	}
-	provider, ok := p.EnclaveProvisionSource.(ProgramTemplateProvider)
-	if !ok {
-		return nil, ErrProgramTemplateUnavailable
+	provider, p, err := self.source()
+	if err != nil {
+		return nil, err
 	}
 	record, store, err := self.standing.open()
 	if err != nil || record == nil || record.writer == nil || store == nil {
@@ -152,6 +147,23 @@ func (self *programTemplateHost) session(ctx context.Context) (*programTemplateS
 	}
 	owner := ProgramTemplateOwner{NetworkId: *enrollment, MemberId: vault.memberId, VaultId: vault.vaultId, DeviceId: local}
 	return &programTemplateSession{host: self, enrollment: enrollment, provisioner: p, provider: provider, record: record, owner: owner}, nil
+}
+
+// The verified source of this device's provisioner where it is a provider of its own, else the product's. An enclave has
+// no provisioner, and works through the product's own. A registration that is not this device's own serves nothing.
+func (self *programTemplateHost) source() (ProgramTemplateProvider, *EnclaveProvisioner, error) {
+	launch, err := self.device.EnclaveLauncher()
+	if err == nil && launch != nil && launch.device == self.device {
+		if p, ok := launch.host.(*EnclaveProvisioner); ok && p != nil && p.device == self.device && p.store != nil && p.store == launch.store {
+			if provider, ok := enclaveProvisionSourceAs[ProgramTemplateProvider](p.EnclaveProvisionSource); ok {
+				return provider, p, nil
+			}
+		}
+	}
+	if !self.native.available() {
+		return nil, nil, ErrProgramTemplateUnavailable
+	}
+	return self.native, nil, nil
 }
 
 // The local member's device and an active agents' runner have different

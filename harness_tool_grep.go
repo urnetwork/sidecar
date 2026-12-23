@@ -396,7 +396,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		turns = workspace.names.heldTurns()
 	}
 	var coverage []string
-	var withHistory func(context.Context, func([]*fileTurn) error) (bool, error)
+	var withHistory func(context.Context, func([]*fileTurn) error) (string, error)
 	if strings.HasPrefix(find.Path, "ur://") || find.Everywhere || find.Query != "" && find.Path == "" && self.harness != nil && self.harness.network != nil {
 		remote, missing, err := self.repoNames(ctx, options)
 		if err != nil {
@@ -419,10 +419,10 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		if err := rank(nil); err != nil {
 			return nil, err
 		}
-	} else if held, err := withHistory(ctx, rank); err != nil {
+	} else if missing, err := withHistory(ctx, rank); err != nil {
 		return nil, err
-	} else if !held {
-		coverage = append(coverage, "Session history unavailable")
+	} else if missing != "" {
+		coverage = append(coverage, missing)
 	}
 	if found.Private {
 		if call == nil || call.Run() == nil {

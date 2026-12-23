@@ -76,8 +76,8 @@
 //	          (ErrEvsHolderOffline, §11.11) goes back at once, as EvsClient's retries take it, rather than after
 //	          PushRetryCount tries a second apart; its journal stands, so the writer's plan, kept and sent again under
 //	          its push id once the holder answers, burns no seq and raises no alarm (record_writer.go's away row)
-//	merge     no merge refs (RecordMergeStreams): a vault's merge over this binding refuses before it writes, and a
-//	          reader reads no merge stream here (record_merge.go's incomplete row)
+//	merge     a vault merge's refs and streams (RecordMergeStreams) are record_evs_merge.go's, a merge stream pushed,
+//	          replayed and read as a writer's own is
 //
 // Every refusal of evs comes back as *RecordStreamRefusal with evs's code and whether evs recorded it; rows refused
 // before sending, a pin behind, an unreachable evs or a gkm failure come back as they are. On desktop and mobile
@@ -198,15 +198,23 @@ type RecordEvsStreamsSettings struct {
 	// recently goes. A replay holds a few directories per 2,048 entries. Non-positive keeps none, so every read
 	// replays its stream from the first push.
 	StreamReplayCount int
+	// The most bytes the Signed EvsMoved that closes a merge stream takes; a longer one closes a stream no reader
+	// takes (record_evs_merge.go).
+	MovedMaxByteCount int64
+	// How long the repo's listing a read of its streams made serves the merge streams' read after it, once, so a
+	// reader's sync lists the refs once. Non-positive lists them for each.
+	MergeListingKeep time.Duration
 }
 
-// 48 h of journal, past evs's 26 h, section 5.2's 3,584 level directories, and 1,024 streams' replays, some MiB of
-// directories at most.
+// 48 h of journal, past evs's 26 h, section 5.2's 3,584 level directories, 1,024 streams' replays, some MiB of
+// directories at most, 16 KiB of an EvsMoved, which takes under 8 with both its signatures, and 10 s of a listing.
 func DefaultRecordEvsStreamsSettings() *RecordEvsStreamsSettings {
 	return &RecordEvsStreamsSettings{
 		JournalKeep:       48 * time.Hour,
 		StreamLevelCount:  3584,
 		StreamReplayCount: 1024,
+		MovedMaxByteCount: 16 * 1024,
+		MergeListingKeep:  10 * time.Second,
 	}
 }
 
@@ -233,6 +241,14 @@ type RecordEvsStreams struct {
 	// each stream's replay as its newest read left it, and the count of reads that orders them for eviction
 	streamKeyReplays map[recordStreamKey]*recordStreamReplay
 	replayReadCount  uint64
+	// the merge streams (record_evs_merge.go): what each owned ref's name said it is, what is kept of each stream,
+	// and each repo's last listing until its merge streams' read takes it
+	refMergeStreams map[recordEvsRef]recordStreamKey
+	mergeStreams    map[recordStreamKey]*recordEvsMergeStream
+	repoIdListings  map[Id]*recordEvsListing
+
+	// a merge ref's files change one call at a time
+	mergeLock sync.Mutex
 }
 
 // A binding on args.
@@ -251,6 +267,9 @@ func NewRecordEvsStreams(args *RecordEvsStreamsArgs) (*RecordEvsStreams, error) 
 		repoIdSubscribers: map[Id]map[uint64]func(repoId Id){},
 		repoIdHints:       map[Id]func(){},
 		streamKeyReplays:  map[recordStreamKey]*recordStreamReplay{},
+		refMergeStreams:   map[recordEvsRef]recordStreamKey{},
+		mergeStreams:      map[recordStreamKey]*recordEvsMergeStream{},
+		repoIdListings:    map[Id]*recordEvsListing{},
 	}, nil
 }
 
@@ -263,9 +282,14 @@ func RecordStreamRefName(sidecarId Id) []byte {
 	return EvsOwnedRefName(sidecarId, recordStreamRefNameRest)
 }
 
-// This sidecar.
-func (self *RecordEvsStreams) sidecarId() Id {
-	return self.client.args.Identity().SidecarId
+// This sidecar, or ErrSidecarNoIdentity once the device has given its identity up, as it does while it signs out or
+// closes. A record on its way then is not written and not refused: its journal keeps it.
+func (self *RecordEvsStreams) ownSidecarId() (Id, error) {
+	identity := self.client.args.Identity()
+	if identity == nil {
+		return Id{}, fmt.Errorf("record streams: %w: %w", ErrEvsNoConfig, ErrSidecarNoIdentity)
+	}
+	return identity.SidecarId, nil
 }
 
 // evs's refusal as the seam's, any other error as it is. Recorded is evs's own word on a retry, and a code a record
@@ -588,18 +612,31 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 	if push == nil || len(push.Entries)+len(push.Bodies) == 0 || push.AuthPin == nil {
 		return nil, fmt.Errorf("%w: a stream push of no entry, body or pin", ErrRecordDraftInvalid)
 	}
-	if push.WriterSidecarId != self.sidecarId() {
+	sidecarId, err := self.ownSidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if push.WriterSidecarId != sidecarId {
 		// another's owned ref, as evs answers it (§11.8's refs table)
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE}
 	}
-	// held bodies going alone bring no key row, each opened with the row its entry's push made, so no slot
-	bodiesAlone := len(push.Entries) == 0
-	if bodiesAlone {
+	return self.append(ctx, recordStreamKey{repoId: repoId, writerSidecarId: push.WriterSidecarId}, push)
+}
+
+// Commits push to key's stream, one of this sidecar's own.
+func (self *RecordEvsStreams) append(ctx context.Context, key recordStreamKey, push *RecordStreamPush) (*RecordStreamCommit, error) {
+	repoId := key.repoId
+	// held bodies going alone bring no key row, each opened with the row its entry's push made, so no slot; nor does a
+	// merge's push of headers alone, which nothing opens
+	slotless := len(push.Entries) == 0 || (key.migrationId != (Id{}) && len(push.SlotRows) == 0)
+	if len(push.Entries) == 0 {
 		if len(push.SlotRows) != 0 || push.SlotId != (Id{}) {
 			return nil, fmt.Errorf("%w: a slot for a push of no entry", ErrRecordDraftInvalid)
 		}
-	} else if err := checkRecordSlotRows(push.SlotRows); err != nil {
-		return nil, err
+	} else if !slotless {
+		if err := checkRecordSlotRows(push.SlotRows); err != nil {
+			return nil, err
+		}
 	}
 	for _, entry := range push.Entries {
 		if entry == nil || entry.Entry == nil {
@@ -643,13 +680,14 @@ func (self *RecordEvsStreams) Append(ctx context.Context, repoId Id, push *Recor
 			files = append(files, &EvsStreamFile{Path: body.Path, Content: NewBlobReader(body.Body), Size: body.Body.Size()})
 		}
 		args := &EvsStreamPushArgs{
-			RefName: RecordStreamRefName(push.WriterSidecarId),
-			PushId:  push.PushId,
-			SlotId:  push.SlotId,
-			Files:   files,
-			AuthPin: push.AuthPin,
+			RefName:     key.refName(),
+			SealRefName: key.migrationId != (Id{}),
+			PushId:      push.PushId,
+			Files:       files,
+			AuthPin:     push.AuthPin,
 		}
-		if !bodiesAlone {
+		if !slotless {
+			args.SlotId = push.SlotId
 			args.SlotKeys = func(fek *EvsFekKey) ([]*protocol.EvsSlotKey, error) { return wrapRecordSlotRows(fek, push.SlotRows) }
 		}
 		built, err := repo.BuildStreamPush(ctx, args)
@@ -710,6 +748,7 @@ func (self *RecordEvsStreams) Streams(ctx context.Context, repoId Id) ([]*Record
 	if err != nil {
 		return nil, err
 	}
+	self.keepListing(repoId, heads)
 	repo := self.client.Repo(repoId)
 	streams := []*RecordStreamHead{}
 	for _, head := range heads {
@@ -728,7 +767,7 @@ func (self *RecordEvsStreams) Streams(ctx context.Context, repoId Id) ([]*Record
 			// another ref of the owner's, which no stream is
 			continue
 		}
-		verified, err := self.streamHead(ctx, repo, refId, ownerId, true, nil)
+		verified, err := self.streamHead(ctx, repo, refId, recordStreamKey{repoId: repoId, writerSidecarId: ownerId}, true, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -918,10 +957,20 @@ func (self *recordStreamCounters) treeCounter(tokenPath EvsTokenPath, levelCount
 	return 0, false, nil
 }
 
-// One stream of one repo: a writer's.
+// One stream of one repo: a writer's, or its merge stream of a migration (record_evs_merge.go).
 type recordStreamKey struct {
 	repoId          Id
 	writerSidecarId Id
+	// zero for the writer's own stream
+	migrationId Id
+}
+
+// The stream's ref name.
+func (self *recordStreamKey) refName() []byte {
+	if self.migrationId != (Id{}) {
+		return recordMergeStreamRefName(self.writerSidecarId, self.migrationId)
+	}
+	return RecordStreamRefName(self.writerSidecarId)
 }
 
 // A stream's directories as a replay of its pushes from the first holds them, through a version whose C it keeps, so
@@ -931,6 +980,10 @@ type recordStreamReplay struct {
 	chain   [sha256.Size]byte
 	// by plaintext path, "" the root
 	pathDirectories map[string]*recordStreamDirectory
+	// the first push that filed a body file, 0 for none, and whether it or a later one filed anything else: a merge
+	// stream's close and what must not come with it (record_evs_merge.go)
+	bodyVersion    uint64
+	filedAfterBody bool
 	// the binding's read count when a read last kept it, which orders the kept replays for eviction
 	readCount uint64
 }
@@ -952,7 +1005,10 @@ func (self *recordStreamReplay) clone() *recordStreamReplay {
 	for path, directory := range self.pathDirectories {
 		pathDirectories[path] = &recordStreamDirectory{version: directory.version, removed: directory.removed}
 	}
-	return &recordStreamReplay{through: self.through, chain: self.chain, pathDirectories: pathDirectories}
+	return &recordStreamReplay{
+		through: self.through, chain: self.chain, pathDirectories: pathDirectories,
+		bodyVersion: self.bodyVersion, filedAfterBody: self.filedAfterBody,
+	}
 }
 
 // Holds one committed push to the creates-only rule with its payload's entry versions, against the directories the
@@ -987,6 +1043,7 @@ func (self *recordStreamReplay) apply(verifier *EvsVerifier, repoId Id, refId Id
 	if err := verifier.VerifyPayloadRefRules(statement.Statement, repoId, refId, payload.Changes, pathOf); err != nil {
 		return err
 	}
+	filedEntry, filedBody := false, false
 	for _, change := range payload.Changes {
 		path, ok := changePaths[change]
 		if !ok {
@@ -1012,6 +1069,17 @@ func (self *recordStreamReplay) apply(verifier *EvsVerifier, repoId Id, refId Id
 			return fmt.Errorf("%w: a creation of the stream directory %q, which stands", ErrEvsVersionRule, path)
 		}
 		self.pathDirectories[path] = &recordStreamDirectory{version: entry.GetVersion()}
+		filedEntry = filedEntry || strings.HasPrefix(path+"/", recordStreamPathPrefix)
+		filedBody = filedBody || strings.HasPrefix(path+"/", recordBodyPathPrefix)
+	}
+	if statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_BASE) == 0 {
+		// a file filed is a row of its directory; a BASE only removes
+		switch {
+		case self.bodyVersion != 0:
+			self.filedAfterBody = self.filedAfterBody || filedEntry || filedBody
+		case filedBody:
+			self.bodyVersion, self.filedAfterBody = statement.Version, filedEntry
+		}
 	}
 	self.through = statement.Version
 	self.chain = statement.Chain
@@ -1068,7 +1136,7 @@ func (self *RecordEvsStreams) keepStreamReplay(key recordStreamKey, replay *reco
 // The head is held to the pin its read asked at and pinned with the walk, the read in flight until then, so a head
 // another call of the client raised the pin past meanwhile stands where that raise's walk places it (evs_pin_walk.go).
 func (self *RecordEvsStreams) streamHead(
-	ctx context.Context, repo *EvsRepo, refId Id, writerSidecarId Id, headOnly bool, history *recordWriterHistory,
+	ctx context.Context, repo *EvsRepo, refId Id, key recordStreamKey, headOnly bool, history *recordWriterHistory,
 ) (*EvsVerifiedHead, error) {
 	done := self.client.pins.beginRead(repo.repoId, refId)
 	defer done()
@@ -1082,7 +1150,6 @@ func (self *RecordEvsStreams) streamHead(
 	if headOnly {
 		// An unchanged ref was already fully authenticated by the last replay. Discovery needs only its
 		// version, so a fresh read at that same chain saves re-reading the entire log on each sync.
-		key := recordStreamKey{repoId: repo.repoId, writerSidecarId: writerSidecarId}
 		known := func() bool {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
@@ -1094,7 +1161,7 @@ func (self *RecordEvsStreams) streamHead(
 		}
 	}
 	if history != nil {
-		if err := history.verify(ctx, self, head, writerSidecarId); err != nil {
+		if err := history.verify(ctx, self, head, key.writerSidecarId); err != nil {
 			return nil, err
 		}
 		self.client.noteVerifiedHead(repo.repoId, refId, head.Head)
@@ -1110,7 +1177,7 @@ func (self *RecordEvsStreams) streamHead(
 		last := walked[len(walked)-1]
 		push, chain = last.Statement.Push, last.Chain
 	}
-	if err := recordCheckStreamHead(head, writerSidecarId, push, chain); err != nil {
+	if err := recordCheckStreamHead(head, key.writerSidecarId, push, chain); err != nil {
 		return nil, err
 	}
 	// the walk from C_0, which Pin holds to the pin as it stands and the chains other raises kept: a version of it on
@@ -1168,18 +1235,18 @@ func (self *recordStreamBodyRead) tokenPath(ctx context.Context, keys *evsReadKe
 func (self *RecordEvsStreams) ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) (*Blob, error) {
 	body := &recordStreamBodyRead{version: version, path: path}
 	defer func() { body.segments.close() }()
-	if err := self.readBody(ctx, repoId, writerSidecarId, body); err != nil {
+	if err := self.readBody(ctx, recordStreamKey{repoId: repoId, writerSidecarId: writerSidecarId}, body); err != nil {
 		return nil, err
 	}
 	return body.content, nil
 }
 
 // Reads body, on the walk it holds, which reaches its version, or on a walk of its own.
-func (self *RecordEvsStreams) readBody(ctx context.Context, repoId Id, writerSidecarId Id, body *recordStreamBodyRead) error {
+func (self *RecordEvsStreams) readBody(ctx context.Context, key recordStreamKey, body *recordStreamBodyRead) error {
 	if _, ok := RecordBodyPathCounter(body.path); !ok || body.version == 0 {
 		return &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
 	}
-	if _, err := self.readStream(ctx, repoId, writerSidecarId, body.version-1, nil, body); err != nil {
+	if _, err := self.readStreamTo(ctx, key, body.version-1, nil, body, nil); err != nil {
 		return err
 	}
 	if !body.found {
@@ -1191,18 +1258,51 @@ func (self *RecordEvsStreams) readBody(ctx context.Context, repoId Id, writerSid
 // Replays the verified stream, collecting surviving entries by version, visiting files individually for writer
 // recovery, or rebuilding one body file for ReadBody.
 func (self *RecordEvsStreams) readStream(ctx context.Context, repoId Id, writerSidecarId Id, afterVersion uint64, writer *recordWriterStreamRead, body *recordStreamBodyRead) ([]*RecordStreamVersion, error) {
-	return self.readStreamTo(ctx, repoId, writerSidecarId, afterVersion, writer, body, nil)
+	return self.readStreamTo(ctx, recordStreamKey{repoId: repoId, writerSidecarId: writerSidecarId}, afterVersion, writer, body, nil)
 }
 
-// Only a private initial sync stages the result. Discovery and the signed walk use the usual verifier.
-func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, writerSidecarId Id, afterVersion uint64, writer *recordWriterStreamRead, body *recordStreamBodyRead, stage *recordInitialReplay) ([]*RecordStreamVersion, error) {
-	ctx, _ = self.client.http.withQueueEndpoint(ctx)
-	repo := self.client.Repo(repoId)
-	refId, err := repo.resolveRefId(ctx, RecordStreamRefName(writerSidecarId), nil)
+// The search of the names under pathEpoch's key.
+func recordStreamCountersAt(ctx context.Context, keys *evsReadKeys, pathEpoch uint64) (*recordStreamCounters, error) {
+	pathKey, err := keys.path(ctx, pathEpoch)
 	if err != nil {
 		return nil, err
 	}
-	streamKey := recordStreamKey{repoId: repoId, writerSidecarId: writerSidecarId}
+	return newRecordStreamCounters(pathKey)
+}
+
+// Carries replay on by one verified push, its counters those of the push's epoch, with an alarm for one that breaks
+// the stream's rules.
+func (self *RecordEvsStreams) replayPush(replay *recordStreamReplay, repoId Id, refId Id, statement *EvsVerifiedStatement, payload *EvsCheckedPayload, countersOf func(pathEpoch uint64) (*recordStreamCounters, error)) error {
+	var counters *recordStreamCounters
+	if 0 < len(payload.Changes) {
+		// a push of no change, a PATH_EPOCH's, names no path under its epoch's key
+		var err error
+		if counters, err = countersOf(statement.Statement.Push.GetPathEpoch()); err != nil {
+			return err
+		}
+	}
+	err := replay.apply(self.client.verifier, repoId, refId, statement, payload, counters, self.settings.StreamLevelCount)
+	// a config or pin this device cannot judge at proves nothing against the signer, as a walk holds it
+	quiet := errors.Is(err, ErrEvsNoConfig) || errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrGkmAuthNotRetained)
+	if err != nil && !quiet {
+		alarm := SidecarEvsAlarmTamper
+		if errors.Is(err, ErrEvsVersionRule) {
+			alarm = SidecarEvsAlarmVersionRule
+		}
+		self.client.alarm(repoId, refId, alarm, "", evsSignerOf(statement.Statement.Bytes))
+	}
+	return err
+}
+
+// Only a private initial sync stages the result. Discovery and the signed walk use the usual verifier.
+func (self *RecordEvsStreams) readStreamTo(ctx context.Context, streamKey recordStreamKey, afterVersion uint64, writer *recordWriterStreamRead, body *recordStreamBodyRead, stage *recordInitialReplay) ([]*RecordStreamVersion, error) {
+	ctx, _ = self.client.http.withQueueEndpoint(ctx)
+	repoId := streamKey.repoId
+	repo := self.client.Repo(repoId)
+	refId, err := repo.resolveRefId(ctx, streamKey.refName(), nil)
+	if err != nil {
+		return nil, err
+	}
 	var history *recordWriterHistory
 	if writer != nil {
 		history = &recordWriterHistory{replay: self.savedReplay(streamKey)}
@@ -1216,7 +1316,7 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 	var head *EvsVerifiedHead
 	if held != nil {
 		head = held.head
-	} else if head, err = self.streamHead(ctx, repo, refId, writerSidecarId, false, history); err != nil {
+	} else if head, err = self.streamHead(ctx, repo, refId, streamKey, false, history); err != nil {
 		return nil, err
 	}
 	if head.Version <= afterVersion {
@@ -1234,11 +1334,7 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 		if counters := epochCounters[pathEpoch]; counters != nil {
 			return counters, nil
 		}
-		pathKey, err := keys.path(ctx, pathEpoch)
-		if err != nil {
-			return nil, err
-		}
-		counters, err := newRecordStreamCounters(pathKey)
+		counters, err := recordStreamCountersAt(ctx, keys, pathEpoch)
 		if err != nil {
 			return nil, err
 		}
@@ -1286,23 +1382,7 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 			}
 		}
 		if replayed {
-			var counters *recordStreamCounters
-			if 0 < len(payload.Changes) {
-				// a push of no change, a PATH_EPOCH's, names no path under its epoch's key
-				if counters, err = countersOf(statement.Statement.Push.GetPathEpoch()); err != nil {
-					return nil, err
-				}
-			}
-			if err := replay.apply(self.client.verifier, repoId, refId, statement, payload, counters, self.settings.StreamLevelCount); err != nil {
-				// a config or pin this device cannot judge at proves nothing against the signer, as a walk holds it
-				quiet := errors.Is(err, ErrEvsNoConfig) || errors.Is(err, ErrGkmAuthAhead) || errors.Is(err, ErrGkmAuthNotRetained)
-				if !quiet {
-					alarm := SidecarEvsAlarmTamper
-					if errors.Is(err, ErrEvsVersionRule) {
-						alarm = SidecarEvsAlarmVersionRule
-					}
-					self.client.alarm(repoId, refId, alarm, "", evsSignerOf(statement.Statement.Bytes))
-				}
+			if err := self.replayPush(replay, repoId, refId, statement, payload, countersOf); err != nil {
 				return nil, err
 			}
 		}
@@ -1360,6 +1440,11 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 		}
 		push := statement.Statement.Push
 		payload := payloads[statement.Version]
+		if payload == nil && streamKey.migrationId != (Id{}) && body == nil && afterVersion < statement.Version {
+			// a BASE's, of no entry, so that a merge stream's versions reach its close with none left out
+			versions = append(versions, &RecordStreamVersion{Version: statement.Version, Chain: bytes.Clone(statement.Chain[:])})
+			continue
+		}
 		if history != nil && push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_BASE) == 0 {
 			payload, err = history.nextChanges()
 			if err != nil {
@@ -1611,7 +1696,11 @@ func (self *RecordEvsStreams) Deposit(ctx context.Context, repoId Id, deposit *R
 	if deposit == nil || deposit.AuthPin == nil || deposit.DepositId == (Id{}) || deposit.Batch == nil {
 		return nil, fmt.Errorf("%w: a deposit of no id, pin or batch", ErrRecordDraftInvalid)
 	}
-	if deposit.DepositorSidecarId != self.sidecarId() {
+	sidecarId, err := self.ownSidecarId()
+	if err != nil {
+		return nil, err
+	}
+	if deposit.DepositorSidecarId != sidecarId {
 		// another's deposit ref, as evs answers it (§11.8's refs table)
 		return nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REF_MODE}
 	}

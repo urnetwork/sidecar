@@ -189,7 +189,7 @@ func (self *EvsRepo) Deposit(ctx context.Context, args *EvsDepositArgs) (*EvsDep
 		}
 	}
 	// A caller with its own checkpoint owns preparation and recovery, including the first request.
-	if args.queued || args.pending != nil || args.prepare != nil {
+	if args.queued || args.Committed || args.pending != nil || args.prepare != nil {
 		return self.depositBody(ctx, args, body)
 	}
 	if _, remote := self.client.cacheHolderOf(endpoint); !remote {

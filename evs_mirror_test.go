@@ -8,6 +8,7 @@
 package sidecar
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -303,4 +304,36 @@ func TestEvsMirrorFateNeedsTheStateToSayTheMirrorEnded(t *testing.T) {
 	window := DefaultAclAccessLogSettings().RepoRestoreWindow
 	expect("a deletion that can be undone", test.vault, test.services, deletedAt.Add(window), EvsMirrorPaused)
 	expect("a deletion past its window", test.vault, test.services, deletedAt.Add(window+time.Millisecond), EvsMirrorGone)
+}
+
+// A host refuses a schedule that would never sync, check or stop asking, and one with no client, plan or clock.
+func TestEvsMirrorHostRefusesAScheduleThatNeverRuns(t *testing.T) {
+	args := func(change func(settings *EvsMirrorHostSettings)) *EvsMirrorHostArgs {
+		settings := DefaultEvsMirrorHostSettings()
+		change(settings)
+		return &EvsMirrorHostArgs{
+			Client: func() (*EvsClient, error) { return nil, errors.New("no client") }, Plan: func() *EvsMirrorHostPlan { return nil },
+			Clock: newTestConfigClock(), Settings: settings,
+		}
+	}
+	if _, err := NewEvsMirrorHost(t.Context(), args(func(*EvsMirrorHostSettings) {})); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(settings *EvsMirrorHostSettings){
+		"no plan interval":        func(settings *EvsMirrorHostSettings) { settings.PlanInterval = 0 },
+		"no sync interval":        func(settings *EvsMirrorHostSettings) { settings.SyncInterval = 0 },
+		"no hint wait":            func(settings *EvsMirrorHostSettings) { settings.HintWait = 0 },
+		"no check interval":       func(settings *EvsMirrorHostSettings) { settings.CheckInterval = 0 },
+		"no retry wait":           func(settings *EvsMirrorHostSettings) { settings.RetryMinWait = 0 },
+		"a retry bound too short": func(settings *EvsMirrorHostSettings) { settings.RetryMaxWait = settings.RetryMinWait - 1 },
+	} {
+		if _, err := NewEvsMirrorHost(t.Context(), args(change)); !errors.Is(err, errInvalidSettings) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	bare := args(func(*EvsMirrorHostSettings) {})
+	bare.Client = nil
+	if _, err := NewEvsMirrorHost(t.Context(), bare); !errors.Is(err, errInvalidSettings) {
+		t.Errorf("no client: %v", err)
+	}
 }

@@ -36,7 +36,7 @@ func importRequestFields(body json.RawMessage, control bool) bool {
 		var amount uint64
 		return len(fields) == 4 && json.Unmarshal(fields["amount_nano_usd"], &amount) == nil && amount > 0 && amount <= math.MaxInt64
 	}
-	return len(fields) == 3 && (action == "stop" || action == "retry" || action == "pull")
+	return len(fields) == 3 && (action == "stop" || action == "wake" || action == "retry" || action == "setup" || action == "pull")
 }
 
 // One current process and writer, pinned before any SSH call.

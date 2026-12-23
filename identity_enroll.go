@@ -2,7 +2,8 @@
 
 // Sidecar.Enroll (§5.6, D-CORE-7, R-CORE-9, R-CORE-11): a top-level client from a §7 auth key, in the order that
 // fails closed. The key's client-only #<bundle> is split off before anything else reads it (TEAM-M1-05's
-// ParseAuthKey), and a urn_ API key or any other network credential is refused. The identity key, ClientKey seed,
+// ParseAuthKey), and a urn_ API key or any other network credential is refused. A pre-approved key's bundle admits the
+// new device once its client is bound, before anything persists (identity_bundle.go). The identity key, ClientKey seed,
 // ReaderKey and sidecar_id are made in memory; POST /network/enroll sends only the bearer, with admin_refused and
 // strict_exp always (§7.4), declares_no_egress unless `ur proxy` or a public exit is set (§20.8), and a body
 // CheckAuthKeyBody passed (api_routes_core.go); POST /sidecar/bind posts the dual-signed binding; and only once the
@@ -31,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 )
 
 // The keychain record of the core's namespace holding this sidecar's first ReaderKey, an X-Wing seed (§10.5): the
@@ -74,15 +76,25 @@ func (self *SidecarApi) withByJwt(byJwt string) *SidecarApi {
 // Enrolls this sidecar from credential, in D-CORE-7's order, erasing the credential whatever the outcome. On success
 // the keychain holds the identity, the new generation's binding and token, and sidecar.json records the network; the
 // run loop then starts the generation, which Status shows Offline and then Online. Refusals: a urn_ key
-// (ErrAuthKeyIsApiKey), a bundle (ErrSidecarEnrollBundle), a child token (ErrSidecarEnrollChild), a readable
+// (ErrAuthKeyIsApiKey), a bundle that is not whole or does not belong here (ErrSidecarEnrollBundle), one whose log or
+// Delegation does not admit this device (ErrSidecarAnchorMismatch, ErrSidecarDelegationAdmit), a child token
+// (ErrSidecarEnrollChild), a readable
 // network credential on this host (ErrSidecarHostCredentialStore), a working enrollment (ErrSidecarEnrolled), api's
 // refusal (*SidecarEnrollError, preview and no_genesis among them), and a reply without admin_refused
-// (ErrSidecarEnrollNotAdminRefused). Every refusal leaves nothing on disk.
+// (ErrSidecarEnrollNotAdminRefused). Every refusal leaves nothing on disk but ErrSidecarBundleRefused, whose device is
+// enrolled and not admitted.
 func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCredential) error {
 	if credential == nil {
 		return fmt.Errorf("%w: no credential", ErrSidecarApiArgs)
 	}
 	defer credential.Erase()
+	invite, err := credential.takeInvite()
+	if err != nil {
+		return err
+	}
+	if invite != nil {
+		defer invite.Erase()
+	}
 	if credential.MintChild != nil {
 		if credential.ChildJwt != "" || credential.AuthKey != "" || credential.Bundle != nil {
 			return fmt.Errorf("%w: a child enrollment takes its mint alone", ErrSidecarApiArgs)
@@ -92,29 +104,30 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	if credential.ChildJwt != "" {
 		return ErrSidecarEnrollChild
 	}
-	if credential.Bundle != nil {
-		return ErrSidecarEnrollBundle
-	}
 	// the bundle comes off before anything else reads the key
 	authKey, err := ParseAuthKey(credential.AuthKey, nil)
 	if err != nil {
 		return err
 	}
 	defer authKey.Erase()
-	if authKey.Bundle() != nil {
-		return ErrSidecarEnrollBundle
+	bundle, err := sidecarBundleOfCredential(credential, authKey)
+	if err != nil {
+		return err
 	}
 	if self.instance == nil || self.sidecarApi == nil {
 		return ErrSidecarClosed
 	}
 	// the network the credential vouches for, checked whole before anything is sent (§5.6's genesis row)
-	anchor, err := sidecarAnchorOfCredential(credential, nil)
+	anchor, err := sidecarAnchorOfCredential(credential, bundle)
 	if err != nil {
 		return err
 	}
 	// an enclave's attested keys (§11.7 step 8): a first enrollment, in memory alone, checked before anything is sent
 	attested := credential.AttestedKeys
 	if attested != nil {
+		if bundle != nil {
+			return fmt.Errorf("%w: a pre-approved key admits no enclave", ErrSidecarEnrollAttested)
+		}
 		if err := attested.check(); err != nil {
 			return err
 		}
@@ -141,6 +154,10 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	if enrollErr != nil && !errors.Is(enrollErr, ErrSidecarEnrolled) {
 		return enrollErr
 	}
+	if invite != nil && knownNetworkId != nil {
+		// a sidecar of a network it holds re-enrolls; an invite admits a new device
+		return ErrMemberInviteEnrollment
+	}
 	source := sidecarBindingSource{operation: bindingAuthKey}
 	if !startingOver {
 		if bound, err := self.resumeBinding(ctx, knownNetworkId, credential.Replace, source, nil); err != nil || bound != nil {
@@ -162,6 +179,22 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 			previous = record
 			defer previous.keys.erase()
 			previousByJwt, _ = loadSidecarByJwt(secrets)
+			if bundle != nil {
+				// the device keeps its identity and its admission, so the bundle has nothing to sign. Its anchor must be the
+				// recorded one's network, and is the device's where none was recorded yet
+				recorded, err := readSidecarAnchor(secrets)
+				if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+					return err
+				}
+				if recorded != nil && !bytes.Equal(recorded.GenesisSha256, bundle.GenesisSha256) {
+					return fmt.Errorf("%w: another genesis", ErrSidecarAnchorMismatch)
+				}
+				bundle.Erase()
+				bundle = nil
+				if recorded != nil {
+					anchor = nil
+				}
+			}
 		case !errors.Is(err, ErrSidecarNoIdentity):
 			// locked, failed or lost: create nothing (D-CORE-15)
 			return err
@@ -220,9 +253,12 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return err
 	}
 	enrollApi := self.sidecarApi.withByJwt(result.ByClientJwt)
-	// keeps nothing, removes the new client best effort, and answers cause
+	// keeps nothing, removes the new client best effort, and answers cause. A caller that is gone, as one whose request
+	// ran out while the log was read, still leaves no client behind
 	abandon := func(cause error) error {
-		if err := enrollApi.RemoveClient(ctx, result.ClientId); err != nil {
+		removeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.bundleSettings().AbandonTimeout)
+		defer cancel()
+		if err := enrollApi.RemoveClient(removeCtx, result.ClientId); err != nil {
 			self.log.Warningf("[identity]an abandoned enrollment's client was not removed: %s", err)
 		}
 		return cause
@@ -265,14 +301,54 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		}
 		return err
 	}
+	var join *SidecarInviteJoin
+	if invite != nil {
+		if result.Close != "" {
+			// the key's mark: api gives an ephemeral key's client alone a close capability (§7.7), and no invite admits one
+			return abandon(ErrMemberInviteJoinEphemeral)
+		}
+		join, err = invite.joinOf(result.ByClientJwt, networkId, sidecarId, keys.identityPublicKey())
+		if err != nil {
+			return abandon(err)
+		}
+	}
 	testHookBarrier("identity.bind.before", sidecarId.String())
-	boundGeneration, err := enrollApi.Bind(ctx, signedBinding)
+	boundGeneration, err := enrollApi.BindJoining(ctx, signedBinding, join)
 	testHookBarrier("identity.bind.after", sidecarId.String())
 	if err != nil {
 		return abandon(err)
 	}
 	if boundGeneration != generation {
 		return abandon(fmt.Errorf("%w: api bound generation %d, not %d", ErrSidecarApiReply, boundGeneration, generation))
+	}
+
+	var bundleAdmission *sidecarBundleAdmission
+	var admission *sidecarPendingStatement
+	if bundle != nil {
+		bundleAdmission = &sidecarBundleAdmission{
+			networkId: networkId,
+			identity:  &SidecarIdentity{NetworkId: networkId, SidecarId: sidecarId, ClientId: result.ClientId, Generation: generation, IdentityPublicKey: keys.identityPublicKey()},
+			bundle:    bundle.clone(),
+			anchor:    anchor,
+			// the key's mark, not this device's: api gives an ephemeral key's client alone a close capability (§7.7),
+			// and takes no admission whose mark is not its client's
+			ephemeral: result.Close != "",
+		}
+		// one copy of each seed from here on: the signing seed with the admission, the reader seed with the record to keep
+		clear(bundle.DelegationSigningSeed)
+		clear(bundleAdmission.bundle.DelegationReaderSeed)
+		defer func() {
+			if bundleAdmission != nil {
+				bundleAdmission.erase()
+			}
+		}()
+		admission, err = self.signEnrollingAdmission(ctx, enrollApi, bundleAdmission)
+		if err != nil {
+			return abandon(err)
+		}
+		if admission == nil && holdStoreBundleAdmission == nil {
+			return abandon(fmt.Errorf("%w: this device joins no store of its network", ErrSidecarEnrollBundle))
+		}
 	}
 
 	err = self.persistFirstEnrollment(ctx, &sidecarFirstEnrollment{
@@ -282,6 +358,7 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		keys: keys, binding: signedBinding, byJwt: result.ByClientJwt, readerKeySeed: readerKeySeed,
 		anchor: anchor, replace: credential.Replace, knownNetwork: knownNetworkId != nil,
 		startingOver: startingOver, allowStartOver: allowStartOver,
+		bundle: bundle, admission: admission,
 	})
 	if err != nil {
 		if errors.Is(err, ErrSidecarStartOverCommitPending) {
@@ -300,6 +377,16 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	}
 	self.log.Infof("[identity]enrolled generation %d", generation)
 	self.wake()
+	if bundleAdmission == nil {
+		return nil
+	}
+	if admission != nil {
+		return self.postEnrolledAdmission(ctx, enrollApi, self.instance.secrets(networkId, sidecarCoreSecretsNamespace), admission)
+	}
+	// Community: the join of this device's store signs it, and erases the bundle
+	if holdStoreBundleAdmission(self, bundleAdmission) {
+		bundleAdmission = nil
+	}
 	return nil
 }
 
@@ -329,6 +416,22 @@ func (self *Sidecar) lockEnrollCheck() (func(), bool) {
 		self.enrollLock.Unlock()
 		self.enrollCheckLock.Unlock()
 	}, true
+}
+
+// lockEnrollCheck for a check that may not wait at all: it answers the lock that is held instead, for its caller to wait
+// out with nothing held.
+func (self *Sidecar) tryEnrollCheck() (func(), sync.Locker) {
+	if !self.enrollCheckLock.TryLock() {
+		return nil, &self.enrollCheckLock
+	}
+	if !self.enrollLock.TryLock() {
+		self.enrollCheckLock.Unlock()
+		return nil, &self.enrollLock
+	}
+	return func() {
+		self.enrollLock.Unlock()
+		self.enrollCheckLock.Unlock()
+	}, nil
 }
 
 // Waits while the instance is open and the run loop has yet to take the Sidecar out of Locked, which it does after

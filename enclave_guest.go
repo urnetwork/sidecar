@@ -819,10 +819,13 @@ func (self *EnclaveGuest) Evidence(ctx context.Context, nonce []byte) (*protocol
 	return self.evidence(ctx, nonce, nil)
 }
 
-// Only the initial Google Cloud boot supplies a binding step. Later challenges use fresh nonces with the same keys
-// and must leave the binding PCR unchanged.
-func (self *EnclaveGuest) evidence(ctx context.Context, nonce []byte, bindSnp func(keys *protocol.EnclavePublicKeys) error) (*protocol.EnclaveEvidenceAnswer, error) {
-	return self.challenge(ctx, nonce, nil, bindSnp)
+// The quote of Google Cloud's Shielded VM vTPM over nonce, which stands beside an SEV-SNP report binding keys in the boot's
+// evidence alone (enclave_guest_cloud.go): a later challenge leaves the vTPM untouched.
+type enclaveGuestVtpmQuoter func(nonce []byte, keys *protocol.EnclavePublicKeys) (*protocol.EnclaveVtpmQuote, error)
+
+// Evidence with the vTPM's quote beside an SEV-SNP report, nil where the cloud has none.
+func (self *EnclaveGuest) evidence(ctx context.Context, nonce []byte, vtpm enclaveGuestVtpmQuoter) (*protocol.EnclaveEvidenceAnswer, error) {
+	return self.challenge(ctx, nonce, nil, vtpm)
 }
 
 // Only the authenticated SSH transport supplies the exchange hash. Consume the
@@ -832,7 +835,7 @@ func (self *EnclaveGuest) quoteEvidence(ctx context.Context, nonce, exchange []b
 }
 
 // A single nonce registry covers ordinary challenges, boot and SSH.
-func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte, bindSnp func(keys *protocol.EnclavePublicKeys) error) (*protocol.EnclaveEvidenceAnswer, error) {
+func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte, vtpm enclaveGuestVtpmQuoter) (*protocol.EnclaveEvidenceAnswer, error) {
 	var bootstrapSha256 [sha256.Size]byte
 	var public *protocol.EnclavePublicKeys
 	var keysSha256 [sha256.Size]byte
@@ -895,8 +898,8 @@ func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte,
 		}
 		answer.CertificateTable = bytes.Clone(quote.CertificateTable)
 	}
-	if quote.Provider == enclaveGuestProviderSnp && bindSnp != nil {
-		if err := bindSnp(answer.GetKeys()); err != nil {
+	if quote.Provider == enclaveGuestProviderSnp && vtpm != nil {
+		if answer.VtpmQuote, err = vtpm(nonce, answer.GetKeys()); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrEnclaveGuestQuote, err)
 		}
 	}

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Recovery by the member's code into a Community network's store (§10.8's Recovery, D-TEAM-37, D-SOCK-17; owner
 // decision 816). A member's new device founds an island of its own at its first use, whose log binds no code, so the
@@ -60,6 +60,10 @@ func (self *Sidecar) storageJoinRecoveryStore(ctx context.Context) (store sideca
 	if self.StorageMode() != StorageModeIsland {
 		return nil, false, nil
 	}
+	// the store an export brought back to this device is where its person types the words
+	if restored, err := self.storageRestoredRecovery(ctx); restored != nil || err != nil {
+		return restored, true, err
+	}
 	join := self.storageJoin()
 	join.stateLock.Lock()
 	var confirmed *StorageJoinCandidate
@@ -106,6 +110,11 @@ func (self *storageJoinRecoveryStore) CatchUp(ctx context.Context) error {
 // Posts a recovery's statement to the store's holder. ErrSidecarActRefused where the holder refused the statement
 // itself; any other error leaves what became of it unknown, a lost answer or a holder that is away.
 func (self *storageJoinRecoveryStore) postRecovery(ctx context.Context, signed []byte) (*bridge.AuthPin, error) {
+	if self.entry.AppMode == SocketStoreAppModeIsland {
+		if err := self.sidecar.fileAtRestoredStore(ctx); err != nil {
+			return nil, err
+		}
+	}
 	settings, device := self.sidecar.storageJoinSettings()
 	ctx, cancel := context.WithTimeout(ctx, device.JoinReadTimeout)
 	defer cancel()

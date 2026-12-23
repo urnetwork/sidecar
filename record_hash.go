@@ -350,6 +350,11 @@ const (
 	approvalRequestVersion3 uint32 = 3
 )
 
+// The kinds a person's one-use request completes on approval: a send, a personal address and an unsubscribe.
+func approvalCompletionKind(kind SidecarActionKind) bool {
+	return kind == SidecarActionMail || kind == SidecarActionAliasCreate || kind == SidecarActionMailUnsubscribe
+}
+
 // ApprovalRequest versions this build knows.
 func approvalRequestVersionKnown(version uint32) bool {
 	return version == approvalRequestVersion1 || version == approvalRequestVersion2 || version == approvalRequestVersion3
@@ -424,10 +429,10 @@ func parseApprovalVersions(stored []byte, actionKnown func(uint32) bool, request
 	}
 	if request.GetVersion() == approvalRequestVersion3 {
 		kind := SidecarActionKind(action.Action.GetKind())
-		if (kind != SidecarActionMail && kind != SidecarActionAliasCreate) || action.Action.GetAliasGroup() != "" ||
+		if !approvalCompletionKind(kind) || action.Action.GetAliasGroup() != "" ||
 			action.Action.GetScope() || request.GetUses() != 1 || request.GetTainted() ||
 			len(request.GetRunId()) != 0 || len(request.GetAgentId()) != 0 || request.GetSummary() != "" {
-			return nil, fmt.Errorf("%w: completion requires a person's one-use mail or address", ErrRecordStoredInvalid)
+			return nil, fmt.Errorf("%w: completion requires a person's one-use mail, address or unsubscribe", ErrRecordStoredInvalid)
 		}
 	}
 	if action.Action.GetVersion() == canonicalActionVersionHarnessGrant && !bytes.Equal(action.Action.GetSubject(), request.GetRequesterSidecarId()) {

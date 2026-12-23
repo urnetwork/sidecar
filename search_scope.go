@@ -90,6 +90,11 @@ type SearchScopeRef struct {
 	// The index is off, or not built yet (owner decision 156).
 	IndexOff bool
 	Unbuilt  bool
+	// This host holds the ref's documents themselves, whole as of its last read (a record stream): a search of the repo
+	// itself scans them, and its index, at best as new, is a wider search's.
+	heldWhole bool
+	// The version of this content ref that its shared index covers.
+	indexedThrough uint64
 	// A previously verified local pin must still match when a result page or hit is used.
 	valid func() bool
 }

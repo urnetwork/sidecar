@@ -173,7 +173,7 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 					failed = true
 				}
 			}
-			fmt.Fprintf(cli.stdout, "  %s %s\n", mark, sidecar.RedactAuthKey(sidecar.HarnessSanitizeLine(finding.message)))
+			fmt.Fprintf(cli.stdout, "  %s %s\n", mark, sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(finding.message)))
 			if finding.apply != nil {
 				pending = append(pending, finding)
 			}
@@ -219,7 +219,7 @@ func (self *urDoctor) report(ctx context.Context, checks []urDoctorCheck, dry, y
 				}
 				if err := item.apply(ctx); err != nil {
 					failed = true
-					fmt.Fprintf(cli.stdout, "  ✗ %s. Fix failed. %s\n", sidecar.HarnessSanitizeLine(item.message), sidecar.RedactAuthKey(sidecar.HarnessSanitizeLine(err.Error())))
+					fmt.Fprintf(cli.stdout, "  ✗ %s. Fix failed. %s\n", sidecar.HarnessSanitizeLine(item.message), sidecar.RedactCredentials(sidecar.HarnessSanitizeLine(err.Error())))
 				} else {
 					fmt.Fprintf(cli.stdout, "  ✓ Fixed %s\n", sidecar.HarnessSanitizeLine(item.message))
 				}

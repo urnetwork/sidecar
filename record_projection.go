@@ -451,6 +451,9 @@ type RecordQueryRow struct {
 	Tainted    bool
 	Trust      RecordTrust
 	State      RecordEntryState
+	// Who redacted the entry and when, its Body left out; nil in every state but redacted, whose Fields are the
+	// replacement's.
+	Redacted *RecordRedactedView
 	// The body by proto field name; nil for a stub, and for a body this build cannot parse.
 	Fields map[string]any
 	Stub   bool
@@ -611,6 +614,15 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 			row.RunId = &id
 			row.AgentLabel = labels[id]
 		}
+		if redacted := entry.Redacted; redacted != nil {
+			row.Redacted = &RecordRedactedView{
+				EntryId: redacted.EntryId, WriterSidecarId: redacted.WriterSidecarId, TimeMillis: redacted.TimeMillis, Source: redacted.Source,
+			}
+			if entry.Body == nil && redacted.Body != nil {
+				// this page's own copy of the entry: a view of it alone
+				entry.Body, row.BodyByteCount = redacted.Body, len(redacted.Body)
+			}
+		}
 		switch {
 		case entry.Body == nil || entry.BodyInvalid || entry.State == RecordEntryErased:
 			row.Stub, row.StubReason = true, RecordStubNoBody
@@ -722,6 +734,8 @@ type RecordCoverageRow struct {
 	// The coverage entry's time, or an open run's last event's.
 	TimeMillis int64
 	Trust      RecordTrust
+	// This sidecar wrote the coverage entry, or an open run's last event, tainted or not.
+	Local bool
 	// The harness and version are withheld.
 	Stub bool
 }
@@ -763,6 +777,8 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 		coverage      *RecordReadEntry
 		lastEvent     int64
 		lastEventSeen bool
+		// the writer of the last event
+		lastWriterId Id
 	}
 	for _, log := range self.coverageLogs(args.Logs) {
 		entries, stale, err := self.entries(ctx, log)
@@ -793,6 +809,7 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 			}
 			if !state.lastEventSeen || state.lastEvent < timeMillis {
 				state.lastEvent, state.lastEventSeen = timeMillis, true
+				state.lastWriterId = recordIdOf(entry.Header.Header.GetWriterSidecarId())
 			}
 		}
 		slices.SortFunc(runIds, func(a Id, b Id) int { return a.Cmp(b) })
@@ -806,8 +823,10 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 				row.Open = true
 				row.TimeMillis = state.lastEvent
 				row.Trust = RecordTrustOwn
+				row.Local = state.lastWriterId == sidecarId
 			} else {
 				entry := state.coverage
+				row.Local = recordIdOf(entry.Header.Header.GetWriterSidecarId()) == sidecarId
 				row.TimeMillis = entry.Header.Header.GetTimeMillis()
 				row.Trust = recordProjectionTrust(auth, sidecarId, entry, log)
 				row.Ended = !state.lastEventSeen || state.lastEvent <= row.TimeMillis

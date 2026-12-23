@@ -235,9 +235,9 @@ func TestFirstUseAnchorsOnce(t *testing.T) {
 	}
 }
 
-// §22.7's canaries for both of a bundle's seeds on CLI enrollment: a pre-approved key's bundle is split off before
-// anything reads the key and is refused whole until the log can give its Delegation's row, and neither seed reaches a
-// log, the environment or a frame.
+// §22.7's canaries for both of a bundle's seeds on CLI enrollment, on api's log over its routes: a pre-approved key's
+// bundle is split off before anything reads the key, the device it admits is on the log with the Delegation's tag and
+// not_after, and neither seed reaches a log, the environment or a frame.
 func TestDelegationSeedsNeverLeaveTheDevice(t *testing.T) {
 	net := sidecartest.NewNet(t.Context(), nil)
 	defer net.Close()
@@ -253,28 +253,77 @@ func TestDelegationSeedsNeverLeaveTheDevice(t *testing.T) {
 	capture := net.Capture()
 	signingSeed := capture.Canary("delegation signing seed")
 	readerSeed := capture.Canary("delegation reader seed")
-	genesis := sha256.Sum256([]byte("a synthetic signed genesis"))
-	head := sha256.Sum256([]byte("a synthetic head"))
-	delegationId := sha256.Sum256([]byte("a synthetic signed delegation"))
+	delegationKey, err := bridge.NewSigningKey(signingSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readerKey, err := sidecar.LoadGkmDelegationKey(readerSeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := sidecartest.NewConfigLogSuiteWorldFor(ctx, nil, net.DefaultNetworkId(), sidecar.NewId(), sidecar.NewId())
+	if err := owner.Start(laptop.Api); err != nil {
+		t.Fatal(err)
+	}
+	// the Owner owns the key's tag, as the log asks of a Delegation's signer
+	tagId := sidecar.NewId()
+	rows, err := owner.TagOwnerRows(tagId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.PostFold(laptop.Api, rows); err != nil {
+		t.Fatal(err)
+	}
+	notAfter := owner.Clock().Now().Add(time.Hour).UnixMilli()
+	signedDelegation := owner.SignAsOwner(bridge.SignedType_SIGNED_DELEGATION, &protocol.Delegation{
+		Header:               owner.Header(),
+		Pubkey:               delegationKey.PublicKey(),
+		ReaderXwingPublicKey: readerKey.PublicKey().Bytes(),
+		TagIds:               [][]byte{tagId.Bytes()},
+		MaxAdmits:            1,
+		NotAfter:             notAfter,
+	})
+	head, err := laptop.Api.AppendStatement(ctx, net.DefaultNetworkId(), signedDelegation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delegationId, err := sidecar.DelegationId(signedDelegation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	genesis := bridge.GenesisChain(owner.SignedGenesis())
 	bundle, err := proto.Marshal(&protocol.AuthKeyBundle{
 		Version:               1,
 		GenesisSha256:         genesis[:],
-		Head:                  &bridge.AuthPin{Version: 3, Chain: head[:]},
+		Head:                  head,
 		DelegationId:          delegationId[:],
 		DelegationSigningSeed: signingSeed,
 		DelegationReaderSeed:  readerSeed,
-		TagIds:                [][]byte{sidecar.NewId().Bytes()},
+		TagIds:                [][]byte{tagId.Bytes()},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	authKey := laptop.Api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: net.DefaultNetworkId()})
+	authKey := laptop.Api.NewAuthKey(&sidecartest.FakeApiAuthKeyArgs{NetworkId: net.DefaultNetworkId(), TagIds: []sidecar.Id{tagId}, PreApproved: true})
 	err = laptop.EnrollWith(ctx, &sidecar.SidecarEnrollCredential{AuthKey: authKey + "#" + base64.RawURLEncoding.EncodeToString(bundle)})
-	if !errors.Is(err, sidecar.ErrSidecarEnrollBundle) {
-		t.Fatalf("a bundle: %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if laptop.Api.RouteCount("POST /network/enroll") != 0 {
-		t.Error("a request was sent for a key holding a bundle")
+	projection, err := laptop.Api.ReadConfigProjection(ctx, net.DefaultNetworkId(), head.GetVersion())
+	if err != nil || len(projection.Entries) != 1 {
+		t.Fatalf("%+v %v", projection, err)
+	}
+	entry, signed, admit := &bridge.AuthEntry{}, &bridge.Signed{}, &protocol.SidecarAdmit{}
+	if err := errors.Join(proto.Unmarshal(projection.Entries[0], entry), proto.Unmarshal(entry.GetBody(), signed), proto.Unmarshal(signed.GetBody(), admit)); err != nil {
+		t.Fatal(err)
+	}
+	records := laptop.Instance().Networks()
+	if len(records) != 1 {
+		t.Fatalf("%d networks enrolled", len(records))
+	}
+	if !bytes.Equal(signed.GetSignerId(), delegationId[:]) || !bytes.Equal(admit.GetSidecarId(), records[0].SidecarId.Bytes()) ||
+		len(admit.GetTagIds()) != 1 || !bytes.Equal(admit.GetTagIds()[0], tagId.Bytes()) || admit.GetNotAfter() != notAfter || admit.GetEphemeral() {
+		t.Errorf("the admission %+v", admit)
 	}
 	if findings := capture.Scan(); len(findings) != 0 {
 		t.Errorf("%v", findings)

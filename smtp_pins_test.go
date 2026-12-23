@@ -107,6 +107,17 @@ func (self *testPinLog) snapshot() []string {
 	return slices.Clone(self.lines)
 }
 
+// How many lines hold text.
+func (self *testPinLog) count(text string) int {
+	count := 0
+	for _, line := range self.snapshot() {
+		if strings.Contains(line, text) {
+			count += 1
+		}
+	}
+	return count
+}
+
 // Every level enabled.
 type testPinVerbose struct {
 	log *testPinLog

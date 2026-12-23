@@ -142,6 +142,10 @@ message BridgeRules {
   // admitted direct caller for TCP 22 are kept distinct. Absent on an unknown or older reader.
   repeated BridgeRuleEntry harness_targets = 13;
   repeated BridgeRuleSubject harness_callers = 14;
+  // The /32 this Community device states to the devices it is paired with while its ledger holds no address of its own
+  // (§7.9's PairedReach; §17.4), 0 for none. Device SSH alone is answered there: it is none of addresses, so no map,
+  // hosted port, listener or name is reached at it.
+  fixed32 paired_ssh_address = 15;
 }
 
 // The exits one exit selector of the network's compute block resolves to (DESIGN-COMPUTE §16.4's fetch, connect and
@@ -495,4 +499,34 @@ message BridgeWithdraw {               // the rule's signer or an admin; bodiles
   StatementHeader header = 1;
   bytes rule_id = 2;
   BridgeWithdrawMode mode = 3;
+}
+
+// What one of two devices paired across islands (§7.9's pair row) states of itself for the other, where the pairing
+// stream that proved it does not reach: the asker's VPN component, and an SSH handshake. Each is the body of a §6
+// Signed by the stating device's identity key, which it carries, purposes paired-reach and paired-ssh-key.
+// pairing_sha256 is the digest the pairing number's digits are of (§5.6), over the network and both identity keys'
+// hashes, so a statement holds for the pair whose number the two persons compared and for no other. They travel on
+// the pairing stream and the device RPC, never to a server, so neither takes a §2.8 row.
+message PairedReach {
+  bytes network_id = 1;
+  bytes pairing_sha256 = 2;
+  bytes sidecar_id = 3;                  // the stating device
+  bytes peer_sidecar_id = 4;             // the one device it answers
+  string address = 5;                    // its derived overlay address, dotted, and the i it is derivation of (§17.4)
+  uint32 derivation = 6;
+  repeated string routes = 7;            // the subnet routes its island's policy opens to the peer
+  int64 issued_ms = 8;                   // of two, the later stands
+  bytes forward_delegation_id = 9;       // the stating device's forwarding Delegation in force in its own island,
+                                         //   32 B, which no other island's log holds; empty: none (§18.6)
+  bytes forward_key_sha256 = 10;         // bridge.SigningKeyHash of that Delegation's key, 32 B, under which the peer
+                                         //   takes that device's WindowDelegations (17.9's verify); empty with 9
+}
+
+message PairedSshKey {
+  bytes network_id = 1;
+  bytes pairing_sha256 = 2;
+  bytes sidecar_id = 3;
+  bytes peer_sidecar_id = 4;
+  bytes ssh_public_key = 5;              // the Ed25519 device key its own island holds live, 32 B; empty: none
+  int64 issued_ms = 6;
 }

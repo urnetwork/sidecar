@@ -142,15 +142,22 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 	}
 	status.Record = read.Record
 	status.Label, status.Holder = self.verifiedLabel(read.Record)
-	if !listing && (status.Running || status.Code != "") {
+	// a refused restart or image update leaves the enclave it was to replace running, so its VM is read beside the refusal
+	left := status.Code != "" && read.Record.Step == CloudStepDesignate
+	adapter, _, err := self.adapter(read.Record.Cloud)
+	status.Update = err == nil && !status.Running && self.updateOffered(read.Record, adapter)
+	if !listing && (status.Running || (status.Code != "" && !left)) {
 		return status, nil
 	}
-	adapter, _, err := self.adapter(read.Record.Cloud)
 	if err != nil {
 		return status, err
 	}
 	if read.Record.Resources != nil {
 		status.Vm, err = adapter.Status(ctx, read.Record.Resources)
+	}
+	if left && ctx.Err() == nil {
+		// the refusal is what the person is to read, whatever the cloud answers now
+		return status, nil
 	}
 	return status, err
 }

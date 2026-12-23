@@ -545,7 +545,22 @@ func ComputeLedgerMigrations() []*operator.Migration {
 	steps = append(steps, computeStorageSuspendMigrations()...)
 	steps = append(steps, computePaygoMigrations()...)
 	steps = append(steps, computeOverrunMigrations()...)
-	return append(steps, computeStorageDeleteMigrations()...)
+	steps = append(steps, computeStorageDeleteMigrations()...)
+	return append(steps, computeTierStoreSidecarMigrations()...)
+}
+
+// Which sidecar's app reported the store purchase a tier stands on (§48.6, TIER-2), after every earlier step: another
+// device's sheet then says where the plan is changed, "in the App Store on Dana's iPhone". NULL for a Stripe tier, one
+// no app has reported and every row written before the column. compute-6's row names it.
+func computeTierStoreSidecarMigrations() []*operator.Migration {
+	return []*operator.Migration{
+		{
+			Id: "compute_tier_store_sidecar",
+			Sql: `
+				ALTER TABLE compute_tier ADD COLUMN store_sidecar_id uuid
+			`,
+		},
+	}
 }
 
 // The overrun column (Q-BAL-16 by the owner, QD-1678; QD-1713), after the mismatch record's steps: what of a direct

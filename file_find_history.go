@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,11 +20,19 @@ import (
 type fileHistory struct {
 	turns []*fileTurn
 	valid func() bool
+	// The text of some session is not here, so its words were not searched.
+	partial bool
 }
+
+// What a find says where this device has no session history, and where it has only a part.
+const (
+	fileHistoryUnavailable = "Session history unavailable"
+	fileHistoryPartial     = "Some session history not searched"
+)
 
 // Respect retention per contributing copy, using the same signed time
 // and searchable lifetime as an ordinary record search.
-func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
+func (self *Sidecar) fileHistory(ctx context.Context, settings *FileFindSettings) *fileHistory {
 	record, err := self.Record()
 	if err != nil {
 		return nil
@@ -46,16 +55,29 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 	var revision uint64
 	var log *recordReadLog
 	// Each push of a working device has its record read again, and until that sync ends the log is one read halfway.
-	limit, cancel := context.WithTimeout(ctx, DefaultFileFindSettings().HistoryTimeout)
+	limit, cancel := context.WithTimeout(ctx, settings.HistoryTimeout)
 	defer cancel()
-	if err := reader.viewSynced(limit, vault.logId, nil, func(current *recordReadLog) {
-		if current != nil && current.complete {
-			log, revision = current, current.searchRevision
-		}
-	}); err != nil || log == nil {
+	view := func() bool {
+		log = nil
+		err := reader.viewSynced(limit, vault.logId, nil, func(current *recordReadLog) {
+			if current != nil && current.complete {
+				log, revision = current, current.searchRevision
+			}
+		})
+		return err == nil && log != nil
+	}
+	if !view() {
 		return nil
 	}
-	history := &fileHistory{valid: func() bool {
+	whole, err := reader.fetchSessionText(limit, vault.logId, settings.HistoryByteCount)
+	if err != nil {
+		self.log.Infof("[file]some session text was not read for a find: %s", err)
+	}
+	// the text just fetched changed what the log holds
+	if !view() {
+		return nil
+	}
+	history := &fileHistory{partial: !whole, valid: func() bool {
 		if !projection.valid() {
 			return false
 		}
@@ -81,7 +103,7 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if entry == nil || entry.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric {
+		if entry == nil || entry.Header == nil || !entry.State.worded() || entry.BodyInvalid || entry.BodyGeneric {
 			continue
 		}
 		runId, err := IdFromBytes(entry.Header.Header.GetRunId())
@@ -125,21 +147,62 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 }
 
 // Ranks with what the person said, and again where the record read something new meanwhile, which belongs in the answer
-// too. Answers whether this device has the history, and ErrSearchCursorExpired where it changed under every try.
-func (self *Sidecar) rankWithHistory(ctx context.Context, rank func(turns []*fileTurn) error) (bool, error) {
-	for range max(1, DefaultFileFindSettings().HistoryTryCount) {
-		history := self.fileHistory(ctx)
+// too. Answers what the find says of history it did not look in, empty for none, and ErrSearchCursorExpired where the
+// record changed under every try.
+func (self *Sidecar) rankWithHistory(ctx context.Context, rank func(turns []*fileTurn) error) (string, error) {
+	settings := DefaultFileFindSettings()
+	for range max(1, settings.HistoryTryCount) {
+		history := self.fileHistory(ctx, settings)
 		if history == nil {
-			return false, rank(nil)
+			return fileHistoryUnavailable, rank(nil)
 		}
 		if err := rank(history.turns); err != nil {
-			return true, err
+			return "", err
 		}
 		if history.valid() {
-			return true, nil
+			if history.partial {
+				return fileHistoryPartial, nil
+			}
+			return "", nil
 		}
 	}
-	return true, ErrSearchCursorExpired
+	return "", ErrSearchCursorExpired
+}
+
+// Fetches the text of logId's session entries that no one opened here, the newest first, so long as what this reader
+// holds of all sessions stays within byteCount as stored: §24.5 files a session's text apart from its entry, and a find
+// looks in what was said, opened or not (DESIGN-COMPUTE §39.10). Answers whether the reader has all of it now. What is
+// past the count, or after an error, stays deferred.
+func (self *RecordReader) fetchSessionText(ctx context.Context, logId Id, byteCount int64) (bool, error) {
+	log := self.readLog(logId)
+	entryIds := map[Id]bool{}
+	whole := true
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, entry := range slices.Backward(log.ordered) {
+			deferred := entry.State == RecordEntryDeferred
+			if entry.Kind() != RecordKindSessionEntry || !deferred && entry.State != RecordEntryLive {
+				continue
+			}
+			size := sessionEntryByteCount(entry)
+			if byteCount < size {
+				// nothing older is fetched either, so what is missing is always the oldest
+				byteCount = 0
+				whole = whole && !deferred
+				continue
+			}
+			byteCount -= size
+			if deferred {
+				entryIds[entry.EntryId] = true
+			}
+		}
+	}()
+	if len(entryIds) == 0 {
+		return whole, nil
+	}
+	_, err := self.fetchBodies(ctx, logId, recordBodySelection{newest: true, selects: func(entry *RecordReadEntry) bool { return entryIds[entry.EntryId] }})
+	return whole && err == nil, err
 }
 
 // A file the person opened outside any session. It says when the file was last opened and holds no words.
@@ -199,10 +262,10 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 		if err := rank(nil); err != nil {
 			return nil, err
 		}
-	} else if held, err := self.rankWithHistory(ctx, rank); err != nil {
+	} else if missing, err := self.rankWithHistory(ctx, rank); err != nil {
 		return nil, err
-	} else if !held {
-		coverage = append(coverage, "Session history unavailable")
+	} else if missing != "" {
+		coverage = append(coverage, missing)
 	}
 	if list := self.historyList(); list != nil {
 		// a file keeps a name that holds a redacted value (§39.18), and no line about it says the value again

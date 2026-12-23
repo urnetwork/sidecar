@@ -12,9 +12,13 @@
 //	    which go with it, then how each of its tokens ends and the provider's pages where the person removes the app;
 //	    confirmed on /dev/tty, then the Confirm method connections.disconnect carries out what was shown. A token the
 //	    provider would not end is shown with its outcome, and the person is asked again whether to disconnect anyway
+//	ur disconnect --all
+//	    the person's own Leave (§25.7's Leave and removal row; cmd_connections_leave.go): every connected service and
+//	    every plan login of theirs, ended the same way
 //
-// The daemon refuses connections.disconnect to a caller with a harness process among its ancestors, so an agent's shell
-// cannot disconnect a service. Every string the daemon answers reaches the terminal through HarnessSanitizeLine.
+// The daemon refuses connections.disconnect and connections.leave to a caller with a harness process among its
+// ancestors, so an agent's shell cannot disconnect a service. Every string the daemon answers reaches the terminal
+// through HarnessSanitizeLine.
 
 package main
 
@@ -46,9 +50,10 @@ func init() {
 		run:     runUrConnections,
 	})
 	registerUrCommand(&urCommand{
-		name:    "disconnect",
-		usage:   "  ur disconnect <label> [--network=<net>]",
-		summary: "disconnect a connected service: its tokens ended, its calendar links and its storage removed",
+		name: "disconnect",
+		usage: "  ur disconnect <label> [--network=<net>]\n" +
+			"  ur disconnect --all [--network=<net>]",
+		summary: "disconnect a connected service: its tokens ended, its calendar links and its storage removed; --all, before you leave the network, every one and every plan login of yours",
 		run:     runUrDisconnect,
 	})
 }
@@ -136,23 +141,18 @@ func printUrConnectionView(cli *urCli, view *sidecar.ConnectionView) {
 // and asked about again.
 func runUrDisconnect(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	network := urOptionString(options, "--network")
+	if urOptionBool(options, "--all") {
+		return runUrDisconnectAll(ctx, cli, network)
+	}
 	plan := &sidecar.ConnectionDisconnectPlan{}
 	if err := callUrConnections(ctx, cli, sidecar.DaemonMethodConnectionsDisconnectPlan, &sidecar.DaemonConnectionLabelParams{Network: network,
 		Label: urOptionString(options, "<label>")}, false, plan); err != nil {
 		return err
 	}
-	cli.printf("disconnect  %s: %s as %s\n", sidecar.HarnessSanitizeLine(plan.Label), sidecar.HarnessSanitizeLine(plan.Service),
-		sidecar.HarnessSanitizeLine(plan.Account))
+	printUrDisconnectPlan(cli, plan)
 	linkRepoIds := []sidecar.Id{}
 	for _, link := range plan.Links {
 		linkRepoIds = append(linkRepoIds, link.RepoId)
-		cli.printf("removes the calendar link %s (%s)\n", sidecar.HarnessSanitizeLine(link.Label), sidecar.HarnessSanitizeLine(link.Calendar))
-	}
-	for _, token := range plan.Tokens {
-		cli.printf("token       %-8s %s\n", token.Platform, urDisconnectHow(token.How))
-	}
-	for _, page := range plan.Pages {
-		cli.printf("remove the app at %s\n", sidecar.HarnessSanitizeLine(page.Url))
 	}
 	yes, err := confirmOnTty(cli, fmt.Sprintf("Disconnect %s, so no agent's tool reaches it?", sidecar.HarnessSanitizeLine(plan.Label)))
 	if err != nil {
@@ -183,6 +183,27 @@ func runUrDisconnect(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if err != nil {
 		return err
 	}
+	printUrDisconnected(cli, disconnected)
+	return nil
+}
+
+// What disconnecting one connection does: the calendar links that go with it first, then how each token ends.
+func printUrDisconnectPlan(cli *urCli, plan *sidecar.ConnectionDisconnectPlan) {
+	cli.printf("disconnect  %s: %s as %s\n", sidecar.HarnessSanitizeLine(plan.Label), sidecar.HarnessSanitizeLine(plan.Service),
+		sidecar.HarnessSanitizeLine(plan.Account))
+	for _, link := range plan.Links {
+		cli.printf("removes the calendar link %s (%s)\n", sidecar.HarnessSanitizeLine(link.Label), sidecar.HarnessSanitizeLine(link.Calendar))
+	}
+	for _, token := range plan.Tokens {
+		cli.printf("token       %-8s %s\n", token.Platform, urDisconnectHow(token.How))
+	}
+	for _, page := range plan.Pages {
+		cli.printf("remove the app at %s\n", sidecar.HarnessSanitizeLine(page.Url))
+	}
+}
+
+// What disconnecting one connection came to.
+func printUrDisconnected(cli *urCli, disconnected *sidecar.ConnectionDisconnected) {
 	printUrDisconnectTokens(cli, disconnected)
 	for _, link := range disconnected.Links {
 		cli.printf("removed the calendar link %s\n", sidecar.HarnessSanitizeLine(link.Label))
@@ -193,7 +214,6 @@ func runUrDisconnect(ctx context.Context, cli *urCli, options docopt.Opts) error
 	if disconnected.Deleted {
 		cli.printf("disconnected %s\n", sidecar.HarnessSanitizeLine(disconnected.Label))
 	}
-	return nil
 }
 
 // How a planned token ends, in words.

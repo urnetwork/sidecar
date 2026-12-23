@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The write queue's delivery (evs_queue.go; §11.11's queue and settle rows, §7.10's queued revocation; D-EVS-76,
 // D-SDK-37, D-MCP-36; FS-130, FI-32): once the store's holder answers, the device's pending revocations go first,
@@ -34,7 +34,7 @@
 //	          QueueRetryInterval while a change waits, until the generation's ctx ends (EvsComponent.Attach);
 //	          DeliverQueue runs one round now
 //
-// The legs that reach a store another device holds: every leg but the forwarding role's and the page's, as
+// The legs that reach a store another device holds: every leg but the forwarding role's and the extension Worker's, as
 // storage_current_remote.go. Safe for concurrent use: one round at a time.
 
 package sidecar

@@ -39,6 +39,8 @@ import (
 	"time"
 
 	"github.com/google/go-tpm/tpm2"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The binding PCR of the vTPM's SHA-256 bank (QD-2043).
@@ -62,6 +64,24 @@ type AttestGceVtpmEvidence struct {
 	Signature []byte
 	// The quoted PCRs' values, by index.
 	Pcrs []*AttestVtpmPcr
+}
+
+// The evidence an answer's quote carries (EnclaveEvidenceAnswer.vtpm_quote), in the form CheckEnclaveEvidenceAnswer
+// holds it to; nil for an answer with none, which attestVerifyGceVtpm refuses.
+func attestGceVtpmEvidenceOf(quote *protocol.EnclaveVtpmQuote) (*AttestGceVtpmEvidence, error) {
+	if quote == nil {
+		return nil, nil
+	}
+	evidence := &AttestGceVtpmEvidence{
+		AkCertificate: quote.GetAkCertificate(), AkChain: quote.GetAkChain(), Attest: quote.GetAttest(), Signature: quote.GetSignature(),
+	}
+	for _, pcr := range quote.GetPcrs() {
+		if len(pcr.GetValue()) != sha256.Size {
+			return nil, fmt.Errorf("%w: a PCR of %d bytes", ErrEnclaveEvidenceInvalid, len(pcr.GetValue()))
+		}
+		evidence.Pcrs = append(evidence.Pcrs, &AttestVtpmPcr{Index: pcr.GetIndex(), Value: [sha256.Size]byte(pcr.GetValue())})
+	}
+	return evidence, nil
 }
 
 // What a verified quote says. Read-only once returned.

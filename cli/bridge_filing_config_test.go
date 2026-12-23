@@ -332,3 +332,31 @@ func TestDaemonBridgeApprovalAtVerifiedHead(t *testing.T) {
 	}
 	spend(human, human.byPhone(t, phone, member, deny), "")
 }
+
+// The kinds a network's lookups stand for.
+type testUrEffectLookups map[sidecar.SidecarActionKind]sidecar.SidecarEffectLookup
+
+func (self testUrEffectLookups) RegisterEffectLookup(kind sidecar.SidecarActionKind, lookup sidecar.SidecarEffectLookup) func() {
+	self[kind] = lookup
+	return func() { delete(self, kind) }
+}
+
+// A network that bridges settles its forwards and its person's requests to manage another member's agents, with or
+// without a team directory, until it closes.
+func TestUrGrantLookups(t *testing.T) {
+	lookups := testUrEffectLookups{}
+	remove := registerUrGrantLookups(lookups, sidecar.NewAclGrantFiler(nil, nil))
+	for _, kind := range []sidecar.SidecarActionKind{sidecar.SidecarActionForward, sidecar.SidecarActionAccessRequest} {
+		if lookups[kind] == nil {
+			t.Fatalf("kind %d is refused before its use", kind)
+		}
+	}
+	// an action that is no access request proves nothing of one
+	if outcome, err := lookups[sidecar.SidecarActionAccessRequest](t.Context(), []byte("no action"), nil); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain {
+		t.Fatalf("a foreign action's outcome is %+v, %v", outcome, err)
+	}
+	remove()
+	if len(lookups) != 0 {
+		t.Fatalf("a closed network still settles %d kinds", len(lookups))
+	}
+}

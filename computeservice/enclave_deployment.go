@@ -106,8 +106,8 @@ func ParseComputeEnclaveConfig(data []byte, settings *ComputeEnclaveConfigSettin
 }
 
 // The EnclaveDeploymentCheck of a deployment whose settings came from its own configuration: the newest verified policy,
-// read at each check, is in force, pins the host, chip and room build this deployment would use for B's version, and
-// carries the disclosure of Cathedral's command access that every sponsor acknowledges first (§11.7). The caller is no
+// read at each check, is in force, pins the host, chip and room build this deployment would use for B's version, with
+// B's payload root and an end still to come where its pin says them (§5.4), and carries the disclosure of Cathedral's command access that every sponsor acknowledges first (§11.7). The caller is no
 // Community network's, whose own policy proof has no form here. Cathedral as offered gives no evidence a server could
 // check further, so what the room runs is the device's to verify.
 func NewCathedralDeploymentCheck(policy func() *sidecar.ComputePolicy, clock sidecar.Clock) (EnclaveDeploymentCheck, error) {
@@ -133,7 +133,15 @@ func NewCathedralDeploymentCheck(policy func() *sidecar.ComputePolicy, clock sid
 			return enclaveUnauthorized("an unreadable bootstrap")
 		}
 		current := policy()
-		if _, err := cathedralPinnedRoom(current, settings, bootstrap.GetImageVersion(), clock.Now()); err != nil {
+		now := clock.Now()
+		if _, err := cathedralPinnedRoom(current, settings, bootstrap.GetImageVersion(), now); err != nil {
+			return err
+		}
+		pins, err := current.CathedralPins(nil)
+		if err != nil {
+			return err
+		}
+		if err := pins.CheckRoom(bootstrap.GetImageVersion(), bootstrap.GetPayloadRootSha256(), now.UnixMilli()); err != nil {
 			return err
 		}
 		if current.Disclosure(McpEnclaveCathedralDisclosureId) == nil {

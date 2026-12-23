@@ -30,6 +30,8 @@ func TestFindings(t *testing.T) {
 			calls: []string{"harness_a.go:3: K-1 needs a deadline: its timeout"}},
 		{name: "default", body: `_ = &HarnessWait{Row: "K-1", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsAgent, On: "jobs", Deadline: at, Default: "goes on"}` + "\n" + person,
 			calls: []string{`harness_a.go:3: K-1 has default "goes on", want "returns those ended"`}},
+		{name: "a computed default", body: `_ = &HarnessWait{Row: "K-1", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsAgent, On: "jobs", Deadline: at, Default: outcome}` + "\n" + person,
+			calls: []string{`harness_a.go:3: K-1 has default "words the code computes", want "returns those ended"`}},
 		{name: "left out", body: `_ = &HarnessWait{Row: "K-1", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsAgent, Deadline: at}` + "\n" + person,
 			calls: []string{"harness_a.go:3: a wait must name Cause, Holds and On; it leaves out On"}},
 		{name: "only compared", body: person + "\n" + `if w.Row == "K-1" { return }` + "\n" + `switch w.Row { case "K-1": return }`,
@@ -59,5 +61,38 @@ func TestFindings(t *testing.T) {
 	rows[1].Deadline = "none"
 	if findings := RowFindings(rows); !slices.Equal(findings, []string{`Appendix K's K-2 has no deadline and does not say why: "none"`}) {
 		t.Errorf("a row with no reason is found as %q", findings)
+	}
+}
+
+// What a wait may hold is what its row's cell holds; a cell that holds none of the four names a call, and what a cell
+// says it never holds is not held.
+func TestRowAllows(t *testing.T) {
+	for _, sample := range []struct {
+		holds   string
+		allowed []string
+	}{
+		{holds: "the call, its verification", allowed: []string{"call"}},
+		{holds: "the run's agents on that plan; for a mentor's plan, the consult's call alone", allowed: []string{"agent", "call", "run"}},
+		{holds: "nothing of the sender's: the message", allowed: []string{"call"}},
+		{holds: "the versions, never the agent, which reads the last version", allowed: []string{"call"}},
+		{holds: "the restart", allowed: []string{"call"}},
+		{holds: "the session", allowed: []string{"session"}},
+		{holds: "the import's turn", allowed: []string{"agent"}},
+	} {
+		row := &Row{Id: "K-1", Holds: sample.holds}
+		allowed := []string{}
+		for _, holds := range []string{"agent", "call", "run", "session"} {
+			if row.Allows(holds) {
+				allowed = append(allowed, holds)
+			}
+		}
+		if !slices.Equal(allowed, sample.allowed) {
+			t.Errorf("%q lets a wait hold %q, want %q", sample.holds, allowed, sample.allowed)
+		}
+	}
+	for deadline, event := range map[string]bool{"the catalog's fetch": true, "the call in flight's end": true, "the fetch's own limit": false, "20 s": false} {
+		if (&Row{Deadline: deadline}).EventDeadline() != event {
+			t.Errorf("%q is read as another event's end: %t", deadline, !event)
+		}
 	}
 }

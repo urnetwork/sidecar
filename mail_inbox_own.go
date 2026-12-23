@@ -79,6 +79,14 @@ func (self *MailClient) SetInboxSettings(ctx context.Context, update *MailInboxP
 	if err != nil {
 		return err
 	}
+	return self.changeInboxPreferences(ctx, mailbox, format, func(preferences *protocol.MailInboxPreferences) bool {
+		return applyMailInboxPreference(preferences, address, update)
+	})
+}
+
+// Applies one partial change at the newest version of the member's preferences, again on another device's write. apply
+// answers false where there is nothing to write.
+func (self *MailClient) changeInboxPreferences(ctx context.Context, mailbox *mailInboxPreferenceMailbox, format MailInboxPreferenceFormatSettings, apply func(preferences *protocol.MailInboxPreferences) bool) error {
 	for attempt := 0; ; attempt += 1 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -88,7 +96,7 @@ func (self *MailClient) SetInboxSettings(ctx context.Context, update *MailInboxP
 		if err != nil {
 			return err
 		}
-		if !applyMailInboxPreference(preferences, address, update) {
+		if !apply(preferences) {
 			return nil
 		}
 		if format.EntryMaxCount < len(preferences.Entries) || format.FileMaxByteCount < proto.Size(preferences) {
@@ -167,6 +175,12 @@ func (self *MailClient) inboxPreferenceAddress(ctx context.Context, mailbox *mai
 	case protocol.MailAddressKind_MAIL_ADDRESS_ADMIN, protocol.MailAddressKind_MAIL_ADDRESS_ID,
 		protocol.MailAddressKind_MAIL_ADDRESS_AGENT:
 		if lookup.MailboxRepoId == mailbox.mailboxId {
+			return lookup.Address, nil
+		}
+		// a Team's admin@ delivers to a repo of its own, an inbox of every Owner and Admin (mail_repos_admin.go)
+		if lookup.Kind == protocol.MailAddressKind_MAIL_ADDRESS_ADMIN &&
+			mailbox.state.Repo(lookup.MailboxRepoId).GetInbox() == protocol.RepoInbox_REPO_INBOX_ADMIN && mailbox.state.memberAdmin(mailbox.memberId) &&
+			mailbox.state.EvsAccess(AclSidecarSubject(self.sidecarId), lookup.MailboxRepoId, AclTokenAudienceEvs, self.clock.Now()).Rights.Has(AclEvsRead) {
 			return lookup.Address, nil
 		}
 	case protocol.MailAddressKind_MAIL_ADDRESS_GROUP:

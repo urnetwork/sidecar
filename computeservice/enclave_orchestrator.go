@@ -97,6 +97,10 @@ type EnclaveLaunchRequest struct {
 	// alone sets, in an agent-only network. Zero for every other launch,
 	// whose ApprovedAction is a stored approval.
 	birthKey [sha256.Size]byte
+	// For a successor, the running incarnation whose call birthKey is, as
+	// it was authenticated. Its network's policy holds it to what a
+	// device's launch is held to. Nil for a birth, which has no policy yet.
+	successorOf *ComputeCaller
 	// An authenticated route can narrow admission again after a wait.
 	recheck             func(context.Context) error
 	NetworkId           sidecar.Id
@@ -143,6 +147,7 @@ type enclaveLifecycleStore interface {
 	claimFence(context.Context, *enclaveLease) error
 	change(context.Context, *enclaveLease, func(*EnclaveRecord) error) (*EnclaveRecord, error)
 	Read(context.Context, EnclaveIncarnation) (*EnclaveRecord, error)
+	seen(context.Context, EnclaveIncarnation, time.Time) error
 }
 
 // Acts on authenticated, authorized broker work. Safe for concurrent use.
@@ -150,8 +155,9 @@ type EnclaveOrchestrator struct {
 	// Only an explicitly installed broker consults the deployment
 	// registry. Resolution happens outside lifecycle transactions.
 	installation *enclaveBrokerInstallation
-	// Which reports an agent-only network's MCP enclave may bring itself
-	// (enclave_mcp_agent.go). Nil takes a sponsor's device's alone.
+	// Which report an agent-only network's born enclave may bring itself,
+	// and what ends its replacement (enclave_mcp_agent.go). Nil takes a
+	// sponsor's device's reports alone.
 	agentReports enclaveAgentReports
 	// Whether an incarnation of the enclave is still admitted, true where this broker cannot tell. Nil keeps no
 	// stopping room for its own revocation.
@@ -185,7 +191,8 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		settings.Enclave.TryMaxCount <= 0 || settings.LeaseRenewInterval <= 0 ||
 		settings.LeaseLifetime <= settings.LeaseRenewInterval || settings.ProviderTimeout <= 0 ||
 		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 ||
-		settings.ReviewInterval <= 0 || settings.SweepInterval <= 0 || settings.StopGrace < 0 {
+		settings.ReviewInterval <= 0 || settings.SweepInterval <= 0 || settings.StopGrace < 0 ||
+		settings.SeenInterval < 0 || settings.Enclave.UnreachableAfter <= settings.SeenInterval {
 		return nil, ErrEnclaveInvalid
 	}
 	clock := args.Clock
@@ -542,17 +549,19 @@ func (self *EnclaveOrchestrator) transition(ctx context.Context, ref EnclaveInca
 	})
 }
 
-// Updates a running incarnation's liveness from its authenticated device.
-func (self *EnclaveOrchestrator) Observe(ctx context.Context, ref EnclaveIncarnation) (*EnclaveRecord, error) {
-	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
-		return self.store.change(ctx, lease, func(record *EnclaveRecord) error {
-			if record.State != enclaveRunning {
-				return ErrEnclaveConflict
-			}
-			record.LastSeenTime = maxEnclaveTime(self.clock.Now().UTC(), record.LastSeenTime)
-			return nil
-		})
-	})
+// Keeps the time a running incarnation was last heard from, from its authenticated device. It takes no lease, since a
+// stop or a review that met a room's routine read holding one would be refused, and it changes nothing but the time.
+func (self *EnclaveOrchestrator) Observe(ctx context.Context, ref EnclaveIncarnation) error {
+	if !ref.valid() {
+		return ErrEnclaveInvalid
+	}
+	return self.store.seen(ctx, ref, self.clock.Now().UTC())
+}
+
+// Whether a running room's own read is far enough from the last one kept to be written.
+func (self *EnclaveOrchestrator) seenDue(record *EnclaveRecord) bool {
+	return record != nil && record.State == enclaveRunning &&
+		!self.clock.Now().Before(record.LastSeenTime.Add(self.settings.SeenInterval))
 }
 
 // The effect's stored row, including its time for liveness. A silent running room stays charged.

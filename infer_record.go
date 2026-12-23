@@ -41,7 +41,7 @@ type InferModelCallArgs struct {
 	Usage *InferUsage
 	// A TEE call's attestation, as its attestation event carried it from §5's checks; nil for a local or direct call.
 	Attestation *protocol.AttestationResult
-	// The broker's catalog version the call named; 0 for a local call, and where a TEE call's usage carries it.
+	// The broker's catalog version the call named; 0 for a local call, and where the call's usage carries it.
 	CatalogVersion uint64
 	// When the call began, and how long it took.
 	StartedAt time.Time

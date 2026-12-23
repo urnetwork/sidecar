@@ -393,7 +393,7 @@ func (self *AclState) nextSubjectRule(source *aclResolved, destination *aclResol
 			word &= ^uint64(0) << (uint32(from) & 63)
 		}
 		if source.sidecar != nil {
-			word &= source.sidecar.srcRules[w]
+			word &= source.sidecar.sourceRules(w, actions)
 		}
 		if destination.sidecar != nil {
 			candidates := uint64(0)
@@ -492,7 +492,7 @@ func (self *AclState) nextResourceRule(resolved *aclResolved, nowMs int64, actio
 			word &= ^uint64(0) << (uint32(from) & 63)
 		}
 		if resolved.sidecar != nil {
-			word &= resolved.sidecar.srcRules[w]
+			word &= resolved.sidecar.sourceRules(w, 1<<uint32(action))
 		}
 		for word != 0 {
 			bit := bits.TrailingZeros64(word)
@@ -513,6 +513,19 @@ func (self *AclState) nextResourceRule(resolved *aclResolved, nowMs int64, actio
 func (self *AclState) resourceDecision(subject AclSubject, nowMs int64, action protocol.AclAction, match func(rule *aclRule) bool) AclDecision {
 	resolved := self.resolve(&subject, nowMs)
 	if resolved.deny != 0 {
+		return aclDeny(resolved.deny)
+	}
+	if rule := self.findResourceRule(&resolved, nowMs, action, match); rule != nil {
+		return aclAllowRule(rule)
+	}
+	return aclDeny(AclReasonNoGrant)
+}
+
+// resourceDecision for what a sidecar created and left standing: its removal alone denies nothing.
+func (self *AclState) creatorDecision(creatorSidecarId Id, nowMs int64, action protocol.AclAction, match func(rule *aclRule) bool) AclDecision {
+	subject := AclSidecarSubject(creatorSidecarId)
+	resolved := self.resolve(&subject, nowMs)
+	if resolved.deny != 0 && resolved.deny != AclReasonRevoked {
 		return aclDeny(resolved.deny)
 	}
 	if rule := self.findResourceRule(&resolved, nowMs, action, match); rule != nil {

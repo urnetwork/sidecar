@@ -125,8 +125,11 @@ func (self *sshDeviceIdentity) openAttachChannel(ctx context.Context, conn net.C
 			// Judge the key under the newest configuration this device was told of.
 			sshFollowConfig(ctx, self.registry.client, self.settings)
 			if enclave != nil {
-				if verifier == nil || !enclave.matchesKey(self.registry, deviceId, key) {
+				if verifier == nil {
 					return ErrSshDeviceKeyRefused
+				}
+				if !enclave.matchesKey(self.registry, deviceId, key) {
+					return errSshEnclaveHostKey
 				}
 			} else if err := self.registry.VerifyDeviceHostKey(deviceId, key); err != nil {
 				return err

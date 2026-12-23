@@ -238,10 +238,10 @@ var failsOnRows = []failsOnRow{
 		},
 	},
 	{
-		row: "legs", item: "from M13a, the sidecar_page js leg linking a server engine's host (host_*.go) or anything else that cannot run in a page, and its closure without the full connect client (§18.10; owner decision 794)",
+		row: "legs", item: "from M13a, the sidecar_page js leg linking a server engine's host (host_*.go) or anything else that cannot run in a page, but for the storage service's, which it compiles as the apps' js leg does, and its closure without the full connect client (§18.10; owner decisions 794, 816)",
 		rule: (*repository).pageLegHostFindings,
 		plantedTests: []string{
-			"TestLegsFailsOnAHostFileOnThePageLeg", "TestLegsFailsOnAnEngineOnThePageLeg", "TestLegsFailsOnAPageLegWithoutConnect",
+			"TestLegsFailsOnAStorageServiceUnlikeTheAppsOnThePageLeg", "TestLegsFailsOnAnEngineOnThePageLeg", "TestLegsFailsOnAPageLegWithoutConnect",
 		},
 	},
 	{

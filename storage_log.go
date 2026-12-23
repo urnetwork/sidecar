@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 package sidecar
 
@@ -803,6 +803,9 @@ func (self *ConfigSequencer) append(ctx context.Context, id Id, request configSe
 	}
 	if err := self.checkpointRead(ctx, network); err != nil {
 		return nil, configSequencerUnavailable(nil, err)
+	}
+	if err := network.checkpoint.movedRefusal(); err != nil {
+		return nil, err
 	}
 	if network.checkpoint.restoring() {
 		return nil, configSequencerRestoreRequired()

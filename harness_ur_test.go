@@ -228,7 +228,7 @@ func TestHarnessUrCardsAndCeiling(t *testing.T) {
 	if !event.Decode("commandTool", &name) || name != "ls" || !event.Decode("command", &command) || command != "ur ls" || harnessTerminalToolName(event) != "ls" {
 		t.Fatalf("card %s", name)
 	}
-	if _, _, err := agent.acceptToolsLoad(t.Context(), []string{"ls"}); err == nil || !strings.Contains(err.Error(), "ur ls") {
+	if _, _, err := agent.acceptToolsLoad(t.Context(), "load", []string{"ls"}); err == nil || !strings.Contains(err.Error(), "ur ls") {
 		t.Fatalf("typed load: %v", err)
 	}
 	limited, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessStrengthTestWeakModel, Tools: []string{harnessToolUr, "grep"}, Budget: &HarnessBudget{Id: NewId()}})

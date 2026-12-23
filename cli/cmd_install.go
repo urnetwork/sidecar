@@ -162,9 +162,10 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	yes, dryRun := urOptionBool(options, "--yes"), urOptionBool(options, "--dry-run")
 	if cli.container {
 		// Files are private to the agents' image. No person, desktop
-		// credentials or unit participates in this installation.
+		// credentials or unit participates in this installation. --default changes the container's own files alone, and
+		// an import's Codex needs it: its app server applies no profile (DESIGN-COMPUTE 43.11).
 		if len(names) != 1 || !urOptionBool(options, "--gateway") || urOptionBool(options, "--project") ||
-			urOptionString(options, "--cloud-key-file") != "" || urOptionBool(options, "--default") {
+			urOptionString(options, "--cloud-key-file") != "" {
 			return sidecar.ErrEnclaveContainerNoGrant
 		}
 		yes = true

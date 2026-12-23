@@ -450,6 +450,8 @@ type ComputeTier struct {
 	PeriodEnd  time.Time
 	State      ComputeTierState
 	UpdateTime time.Time
+	// The sidecar whose app first reported the store's purchase (§48.6); nil for Stripe's and for one no app reported.
+	StoreSidecarId *operator.Id
 }
 
 // Whether the row is one §48.17 allows: a tier, a store or Stripe, a reference, a period that ends after it starts,
@@ -466,6 +468,8 @@ func (self *ComputeTier) Check() error {
 		return fmt.Errorf("compute tier: a period that does not end after it starts")
 	case !self.State.Valid():
 		return fmt.Errorf("compute tier: %s is no state", self.State)
+	case self.StoreSidecarId != nil && !self.Market.Store():
+		return fmt.Errorf("compute tier: %s's tier names a store's device", self.Market)
 	}
 	return nil
 }

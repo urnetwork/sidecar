@@ -11,7 +11,6 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
-	"maps"
 	"slices"
 	"time"
 )
@@ -53,7 +52,7 @@ func cloudConnectedDevice(store *CloudCredentialStore, stack *cloudRemovalStack,
 		resources.Account != credential.Account || len(credential.Identifiers) == 0 {
 		return false
 	}
-	if stack.Record.Cloud == CloudGcp && !maps.Equal(resources.Names, credential.Identifiers) {
+	if stack.Record.Cloud == CloudGcp && !cloudGcpSameStack(id, resources.Names, credential.Identifiers) {
 		return false
 	}
 	if stack.Record.Cloud == CloudAws {

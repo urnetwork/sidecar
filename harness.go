@@ -72,6 +72,8 @@ type HarnessAgentRegistration struct {
 	billingAgentId *Id
 	// The agent's program (DESIGN-COMPUTE §29.5), which its card names; nil for none.
 	Program *Id
+	// A schedule of that program started the agent.
+	scheduled bool
 	// The status card authenticated by the native registration, when present.
 	statusCardId Id
 	// The spec's, for the agent's own repos.
@@ -186,6 +188,8 @@ type HarnessBudgetRaise struct {
 	Period string
 	// The signed registration for day and month budgets.
 	billingAgentId *Id
+	// The cap to ask for, zero for the settings' multiple of the one that ran out.
+	amountNanoUsd uint64
 }
 
 // Kind 21's builder (BAL's, on CACL's version-5 rules): the compute_budget_raise action for the person to approve, its
@@ -482,6 +486,8 @@ type Harness struct {
 	hostsLock sync.Mutex
 	hosts     *HarnessHostPool
 	openHosts func(current *HarnessHostPool) *HarnessHostPool
+	// The enclaves its agents' commands may run in.
+	commandHosts harnessCommandHosts
 	// Writes of this device's status to the vault, joined at Close.
 	hostSaves sync.WaitGroup
 	// Writers' copies on their way out (freeCopy), joined at Close.
@@ -799,6 +805,9 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 		return self.agents[agentId]
 	}()
 	if agent != nil {
+		sourced := *published
+		sourced.source = agent
+		published = &sourced
 		agent.subscribers.deliver(published)
 		// a launched child's events reach its ancestors' subscribers too, nested under its agent_spawned (§7.9)
 		for ancestor := agent.parent; ancestor != nil; ancestor = ancestor.parent {

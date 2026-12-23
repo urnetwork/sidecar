@@ -15,6 +15,8 @@
 //	                       from (ProgramTrustReview), for ur program trust to print on /dev/tty; nothing is written
 //	program.trust          {program, version?}: the person's act; trusts the program, refused where it changed since
 //	                       version (ProgramTrustResult)
+//	program.instructions   {program, version, agent?, instructions}: the person's act; saves their own text for one
+//	                       agent over that version (ProgramInstructionsResult), which voids a schedule's approval
 //
 // Each is refused to a caller with a harness process among its ancestors unless ur confirmed it on /dev/tty, as program.*
 // acts are (ErrProgramPersonAct, §29.6).
@@ -32,6 +34,7 @@ const (
 	DaemonMethodProgramImport       = "program.import"
 	DaemonMethodProgramTrustReview  = "program.trust.review"
 	DaemonMethodProgramTrust        = "program.trust"
+	DaemonMethodProgramInstructions = "program.instructions"
 )
 
 // program.import.review's params.
@@ -55,6 +58,17 @@ type DaemonProgramTrustParams struct {
 	Program string `json:"program"`
 	// The version program.trust.review answered, whose instructions the person read; "" for the newest.
 	Version string `json:"version,omitempty"`
+}
+
+// program.instructions' params: one agent's new text over the version program.trust.review answered.
+type DaemonProgramInstructionsParams struct {
+	Network string `json:"network,omitempty"`
+	Program string `json:"program"`
+	Version string `json:"version"`
+	// "" for the entry agent.
+	Agent string `json:"agent,omitempty"`
+	// Required, "" to leave the agent none.
+	Instructions *string `json:"instructions"`
 }
 
 // What the import and trust methods are built on outside ur daemon, as an app's tests build them: the import reviews
@@ -198,6 +212,32 @@ func programImportDaemonMethods(args *DaemonProgramImportArgs) []*DaemonMethod {
 				return nil, err
 			}
 			return list.Trust(ctx, id, read, true)
+		}},
+		{Name: DaemonMethodProgramInstructions, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+			var params DaemonProgramInstructionsParams
+			if err := programDaemonParams(call, DaemonMethodProgramInstructions, &params); err != nil {
+				return nil, err
+			}
+			id, err := programDaemonId(params.Program)
+			if err != nil {
+				return nil, err
+			}
+			version, err := programDaemonId(params.Version)
+			if err != nil {
+				return nil, err
+			}
+			if params.Instructions == nil {
+				return nil, fmt.Errorf("%w: program.instructions takes a program, its version and instructions", ErrProgramInvalid)
+			}
+			// what a program tells its agents is the person's to write: an agent never edits one, its own included
+			if err := programPersonAct(ctx, call, source); err != nil {
+				return nil, err
+			}
+			list, err := args.List(ctx, call, params.Network)
+			if err != nil {
+				return nil, err
+			}
+			return list.SetInstructions(ctx, id, &ProgramInstructionsChange{Version: version, Agent: params.Agent, Instructions: *params.Instructions}, true)
 		}},
 	}
 }

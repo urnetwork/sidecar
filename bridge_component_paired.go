@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -26,6 +27,8 @@ type bridgePairedReachSink interface {
 
 // Fetches reach answers on its own goroutine, leaving the bridge's compile free to take entries and denials.
 type bridgeComponentPaired struct {
+	networkId   Id
+	log         Logger
 	source      BridgePairingSource
 	wake        chan struct{}
 	changed     chan time.Time
@@ -44,6 +47,8 @@ type bridgeComponentPaired struct {
 	fencePeers    map[Id]bool
 	localRefusals map[Id]bool
 	installing    []Id
+	// The devices whose silence was logged, once until each answers again. The worker's own, under no lock.
+	silent map[Id]bool
 	// The last mode reported by a storage event, or the mode at construction before one arrives.
 	storageMode StorageMode
 }
@@ -52,6 +57,9 @@ type bridgeComponentPaired struct {
 func (self *BridgeComponent) startPairedReach() *bridgeComponentPaired {
 	mode := self.args.Pairing.PairedBridgeStorageMode()
 	paired := &bridgeComponentPaired{
+		networkId:     self.args.NetworkId,
+		log:           self.log,
+		silent:        map[Id]bool{},
 		source:        self.args.Pairing,
 		wake:          make(chan struct{}, 1),
 		changed:       make(chan time.Time, 1),
@@ -346,6 +354,12 @@ func (self *bridgeComponentPaired) fetch(ctx context.Context, clock Clock, timeo
 		stop()
 		if err != nil || ask.Err() != nil {
 			reach = nil
+			if !self.silent[peer.SidecarId] && ctx.Err() == nil {
+				self.silent[peer.SidecarId] = true
+				self.log.Warningf("[bridge]%s the paired device %s did not answer its reach: %v", self.networkId, peer.SidecarId, cmp.Or(err, ask.Err()))
+			}
+		} else {
+			delete(self.silent, peer.SidecarId)
 		}
 		cancel()
 		self.recordAnswer(ctx, at, peer.SidecarId, BridgePairedPeerOf(peer.SidecarId, reach))
@@ -403,18 +417,25 @@ func (self *BridgeComponent) pairedCompileLocal(state *ConfigState, local *Bridg
 	if self.paired == nil {
 		return
 	}
-	mode := self.paired.source.PairedBridgeStorageMode()
+	bridgePairedLocal(self.paired.source, self.paired.reachAnswers, state, local)
+}
+
+// The paired half of a compile's local facts, under the storage mode source tells: the tier, the answers held on an
+// island alone, and the paired admissions no reach comes from now. The daemon's component and an app's private window
+// (sidecar_new_connect_page_overlay.go) compile it alike, so the two agree on a paired device's one link.
+func bridgePairedLocal(source BridgePairingSource, answers func() []*BridgePairedPeer, state *ConfigState, local *BridgeCompileLocal) {
+	mode := source.PairedBridgeStorageMode()
 	local.Community = mode == StorageModeIsland || mode == StorageModeNetwork
 	local.StorageModeUnverified = mode == ""
 	if mode == StorageModeHosted {
 		return
 	}
 	if mode == StorageModeIsland {
-		local.PairedPeers = self.paired.reachAnswers()
+		local.PairedPeers = answers()
 	}
 	for _, sidecarId := range state.SidecarIds() {
 		if configRowPaired(state.SidecarRow(sidecarId)) &&
-			(mode != StorageModeIsland || self.paired.source.IslandPairingPeerRefused(sidecarId)) {
+			(mode != StorageModeIsland || source.IslandPairingPeerRefused(sidecarId)) {
 			local.RefusedPairedPeers = append(local.RefusedPairedPeers, sidecarId)
 		}
 	}

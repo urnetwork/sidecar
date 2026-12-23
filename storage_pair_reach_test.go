@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -248,8 +250,10 @@ func pairReachTestFieldNames(fields map[string]json.RawMessage) []string {
 // fields are address, derivation, routes and sockets alone, a socket's name and token_paths alone: no K_sock, key,
 // config or policy has a field to ride in. A hosted network's device has no derived address to answer.
 func TestStoragePairReachAnswerHoldsItsFieldsAlone(t *testing.T) {
-	sidecar, _, _ := newActTestSidecar(t)
-	asker := NewId()
+	sidecar, authority, _ := newActTestSidecar(t)
+	askerDevice := testConfigDevice{sidecarId: NewId(), key: testConfigDeviceKey("pair reach asker")}
+	asker := askerDevice.sidecarId
+	askerKeySha256 := bridge.SigningKeyHash(askerDevice.publicKey())
 	if _, err := sidecar.pairReach(t.Context(), asker); !errors.Is(err, ErrPairReachNoAddress) {
 		t.Fatalf("a hosted device's reach: %v", err)
 	}
@@ -269,6 +273,13 @@ func TestStoragePairReachAnswerHoldsItsFieldsAlone(t *testing.T) {
 			{Name: "app/unlisted"},
 		}
 	}
+	// a device this island admits by no pairing is answered nothing, and the policy is not asked for it
+	if reach, err := sidecar.pairReach(t.Context(), asker); !errors.Is(err, ErrIslandPairingUnknown) || reach != nil || len(asked) != 0 {
+		t.Fatalf("an unpaired asker's reach: %+v, %v, asked %v", reach, err, asked)
+	}
+	authority.sidecars[asker] = &AclSidecar{MemberId: NewId(), Row: &bridge.SidecarRow{
+		SidecarId: asker.Bytes(), Capabilities: configCapabilityPaired, IdentityKeySha256: askerKeySha256[:],
+	}}
 	reach, err := sidecar.pairReach(t.Context(), asker)
 	if err != nil {
 		t.Fatal(err)
@@ -301,8 +312,28 @@ func TestStoragePairReachAnswerHoldsItsFieldsAlone(t *testing.T) {
 		t.Fatalf("the routes and sockets: %v %v", reach.Routes, pairReachTestNames(reach.Sockets))
 	}
 	fields := pairReachTestFields(t, reach)
-	if names := pairReachTestFieldNames(fields); !slices.Equal(names, []string{"address", "derivation", "routes", "sockets"}) {
+	if names := pairReachTestFieldNames(fields); !slices.Equal(names, []string{"address", "derivation", "routes", "signed", "sockets"}) {
 		t.Fatalf("the answer's fields: %v", names)
+	}
+	// the signed part states the same reach for this asker alone, and neither a socket nor a token path
+	parties := &pairedStatementParties{
+		networkId: identity.NetworkId, signerId: identity.SidecarId, signerKeySha256: bridge.SigningKeyHash(identity.IdentityPublicKey),
+		peerId: asker, peerKeySha256: askerKeySha256,
+	}
+	if err := checkPairReachSigned(parties, reach); err != nil {
+		t.Fatalf("the signed reach does not check for its asker: %v", err)
+	}
+	if bytes.Contains(reach.Signed, []byte("app/db1")) || bytes.Contains(reach.Signed, tokenPath) {
+		t.Fatal("the signed reach names a socket")
+	}
+	elsewhere := *reach
+	elsewhere.Address = "10.64.0.9"
+	if err := checkPairReachSigned(parties, &elsewhere); !errors.Is(err, ErrPairedStatementRefused) {
+		t.Fatalf("an address beside another signed one: %v", err)
+	}
+	parties.peerId = NewId()
+	if err := checkPairReachSigned(parties, reach); !errors.Is(err, ErrPairedStatementRefused) {
+		t.Fatalf("the reach signed for another asker: %v", err)
 	}
 	sockets := []json.RawMessage{}
 	if err := json.Unmarshal(fields["sockets"], &sockets); err != nil || len(sockets) != 1 {
@@ -349,7 +380,10 @@ func TestStoragePairReachUsesTheClaimedDerivation(t *testing.T) {
 	want := bridgeAddressOf(ipv4)
 	world.net.mustPost(world.net.owner, bridge.SignedType_SIGNED_BRIDGE_ADDRESS,
 		world.net.bridgeAddress(testConfigDevice{sidecarId: world.hostId}, ipv4))
-	client := &ConfigClient{}
+	client := &ConfigClient{
+		args: &ConfigClientArgs{NetworkId: networkId}, clock: world.sidecar.clock, log: NewNoopLogger(),
+		callbacks: NewCallbackList[SidecarAuthorityEntryFunction](),
+	}
 	client.configLog.Store(world.net.log)
 	world.sidecar.configFollower.Store(&SidecarConfigFollower{
 		state:  NewMonitorValue(SidecarConfigFollowerStanding),
@@ -358,12 +392,124 @@ func TestStoragePairReachUsesTheClaimedDerivation(t *testing.T) {
 	})
 	t.Cleanup(func() { world.sidecar.configFollower.Store((*SidecarConfigFollower)(nil)) })
 
-	reach, err := world.sidecar.pairReach(t.Context(), testConfigId("pair reach asker"))
+	asker := world.net.admitPaired("pair reach asker")
+	t.Cleanup(world.sidecar.InstallAuthority(client.Authority()))
+	reach, err := world.sidecar.pairReach(t.Context(), asker.sidecarId)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if reach.Address != want.String() || reach.Derivation != derivation {
 		t.Fatalf("the reach address: %s, i %d, wanted %s, i %d", reach.Address, reach.Derivation, want, derivation)
+	}
+	if len(reach.ForwardDelegationId) != 0 || len(reach.ForwardKeySha256) != 0 {
+		t.Fatalf("a device that forwards nothing states a key: %x %x", reach.ForwardDelegationId, reach.ForwardKeySha256)
+	}
+
+	// its VPN component's Delegation in force in its own island, which the asker's log never holds, goes signed; one
+	// revoked goes no more
+	host := testConfigDevice{sidecarId: world.hostId}
+	statement, forwardKey := world.net.forwardingStatement(host, "pair reach host")
+	file := func(signedType bridge.SignedType, body proto.Message) ConfigVerdict {
+		purpose, _ := ConfigStatementPurpose(signedType)
+		signed, err := world.sidecar.Sign(purpose, signedType, testConfigMarshal(t, body), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verdict := world.net.push(world.net.makeEntry(bridge.AuthEntryKindStatement, testConfigMarshal(t, signed)))
+		if !verdict.Accepted() {
+			t.Fatalf("%s: %v", signedType, verdict.Refusal)
+		}
+		return verdict
+	}
+	verdict := file(bridge.SignedType_SIGNED_DELEGATION, statement)
+	parties, err := world.sidecar.pairedParties(asker.sidecarId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reach, err = world.sidecar.pairReach(t.Context(), asker.sidecarId); err != nil {
+		t.Fatal(err)
+	}
+	// as the asker reads it: from the signed part alone
+	carried := &PairReach{Address: reach.Address, Derivation: reach.Derivation, Routes: reach.Routes, Signed: reach.Signed}
+	if err := checkPairReachSigned(parties, carried); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(carried.ForwardDelegationId, verdict.StatementId[:]) || !bytes.Equal(carried.ForwardKeySha256, testSigningKeyHash(forwardKey.PublicKey())) {
+		t.Fatalf("the forwarding key stated: %x %x", carried.ForwardDelegationId, carried.ForwardKeySha256)
+	}
+	file(bridge.SignedType_SIGNED_DELEGATION_REVOKE, world.net.delegationRevoke(verdict.StatementId[:], 0))
+	if reach, err = world.sidecar.pairReach(t.Context(), asker.sidecarId); err != nil {
+		t.Fatal(err)
+	}
+	if len(reach.ForwardDelegationId) != 0 || len(reach.ForwardKeySha256) != 0 {
+		t.Fatal("a revoked forwarding key is still stated")
+	}
+}
+
+// A clock that tells of each timer as it is set.
+type testPairReachClock struct {
+	Clock
+	afterFunc func()
+}
+
+func (self *testPairReachClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	stop := self.Clock.AfterFunc(timeout, function)
+	self.afterFunc()
+	return stop
+}
+
+// The first ask of a device just paired finds the admission in the authority before the policy engine has taken the
+// state that holds it. The policy is asked once the engine has, so the answer is not that of a device nobody admitted.
+func TestStoragePairReachWaitsForThePolicyOfTheAdmission(t *testing.T) {
+	world := newTestBridgeFileWorld(t, true)
+	world.community()
+	install := func(engine *AclEngine) {
+		acl, err := world.net.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.Install(acl, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine := NewAclEngine(world.hostId, nil, nil, nil)
+	install(engine)
+	client := &ConfigClient{
+		args: &ConfigClientArgs{NetworkId: world.net.networkId}, clock: world.sidecar.clock, log: NewNoopLogger(),
+		callbacks: NewCallbackList[SidecarAuthorityEntryFunction](),
+	}
+	client.configLog.Store(world.net.log)
+	world.sidecar.configFollower.Store(&SidecarConfigFollower{
+		state: NewMonitorValue(SidecarConfigFollowerStanding), args: &SidecarConfigFollowerArgs{Heads: world.heads},
+		client: client, aclEngine: engine,
+	})
+	t.Cleanup(func() { world.sidecar.configFollower.Store((*SidecarConfigFollower)(nil)) })
+	asker := world.net.admitPaired("pair reach asker")
+	t.Cleanup(world.sidecar.InstallAuthority(client.Authority()))
+	admitted := client.Authority().Pin().GetVersion()
+	if held := engine.Pin().GetVersion(); admitted <= held {
+		t.Fatalf("the engine holds %d and the admission stands at %d", held, admitted)
+	}
+
+	previous := pairReachPolicyFor
+	t.Cleanup(func() { pairReachPolicyFor = previous })
+	asked := []uint64{}
+	pairReachPolicyFor = func(askedOf *Sidecar, askerId Id) ([]string, []*PairReachSocket) {
+		asked = append(asked, engine.Pin().GetVersion())
+		return nil, nil
+	}
+	timers := 0
+	world.sidecar.clock = &testPairReachClock{Clock: world.sidecar.clock, afterFunc: func() {
+		timers += 1
+		install(engine)
+	}}
+	for range 2 {
+		if _, err := world.sidecar.pairReach(t.Context(), asker.sidecarId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(asked, []uint64{admitted, admitted}) || timers == 0 {
+		t.Fatalf("the policy was asked at %v with the admission at %d, after %d waits", asked, admitted, timers)
 	}
 }
 
@@ -373,9 +519,9 @@ func TestStoragePairReachTypesHoldNoOtherField(t *testing.T) {
 	// every field set, so none hides behind omitempty
 	fields := pairReachTestFields(t, &PairReach{
 		Address: "100.65.1.1", Derivation: 1, Routes: []string{"192.0.2.0/24"},
-		Sockets: []*PairReachSocket{{Name: "app/db1", TokenPaths: [][]byte{{1}}}},
+		Sockets: []*PairReachSocket{{Name: "app/db1", TokenPaths: [][]byte{{1}}}}, Signed: []byte{1},
 	})
-	if len(fields) != 4 {
+	if len(fields) != 5 {
 		t.Fatalf("PairReach has %d fields", len(fields))
 	}
 	if socket := pairReachTestFields(t, &PairReachSocket{Name: "app/db1", TokenPaths: [][]byte{{1}}}); len(socket) != 2 {

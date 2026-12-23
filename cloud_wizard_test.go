@@ -9,6 +9,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -165,11 +166,37 @@ type testCloudAdapter struct {
 	enclaveConsole func(args *CloudCreateArgs) []byte
 	// what each created stack's metadata held beside its invite
 	created []*CloudCreateArgs
+	// what each restart gave its VM
+	restarted []*CloudVmBoot
+	// the VMs image updates made, by instance name, beside each stack's first
+	nextVms map[string]*testCloudStack
+	// the instance that has each stack's data disk
+	diskOn map[Id]string
+	// whether the person's sign-in for a move is at hand; the move spends it
+	signedIn bool
+	// the machine type of every plan, in place of the settings' for its shape
+	machineType string
 }
 
 // A cloud named cloud.
 func newTestCloudAdapter(cloud string) *testCloudAdapter {
-	return &testCloudAdapter{cloud: cloud, stacks: map[Id]*testCloudStack{}, failOnce: map[string]error{}, vmSidecarId: testConfigId("the cloud VM's sidecar")}
+	return &testCloudAdapter{
+		cloud: cloud, stacks: map[Id]*testCloudStack{}, failOnce: map[string]error{}, vmSidecarId: testConfigId("the cloud VM's sidecar"),
+		nextVms: map[string]*testCloudStack{}, diskOn: map[Id]string{},
+	}
+}
+
+// The VM resources name: one an image update made, or the stack's first.
+func (self *testCloudAdapter) vmWithLock(resources *CloudStackResources) (*testCloudStack, bool) {
+	name := resources.Names["instance"]
+	if found, ok := self.nextVms[name]; ok {
+		return found, true
+	}
+	found, ok := self.stacks[resources.StackId]
+	if ok && name != "" && found.resources.Names["instance"] != name {
+		return nil, false
+	}
+	return found, ok
 }
 
 // Records the call and answers its error given once.
@@ -205,7 +232,7 @@ func (self *testCloudAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*C
 	if err := self.call("plan"); err != nil {
 		return nil, err
 	}
-	machineType := DefaultCloudSettings().Clouds[self.cloud].ShapeMachineTypes[args.Shape]
+	machineType := cmp.Or(self.machineType, DefaultCloudSettings().Clouds[self.cloud].ShapeMachineTypes[args.Shape])
 	return &CloudPlan{
 		Cloud: args.Cloud, Kind: args.Kind, Shape: args.Shape, Region: args.Region, MachineType: machineType, DataDiskGiB: args.DataDiskGiB,
 		Price: &CloudPrice{VmNanoUsdPerHour: 70_000_000, DiskNanoUsdPerHour: 1_000_000, Source: CloudPriceSourceCatalog},
@@ -224,16 +251,8 @@ func (self *testCloudAdapter) CreateStack(ctx context.Context, args *CloudCreate
 		Names: map[string]string{"instance": "ur-" + args.StackId.String(), "disk": "ur-" + args.StackId.String() + "-data"},
 	}
 	stack := &testCloudStack{resources: resources, invite: args.Invite, state: "running"}
-	if !self.silent {
-		safety := self.vmSafety
-		if safety == "" {
-			safety = testCloudBootSafety
-		}
-		stack.console = []byte("[    0.000000] Linux version\r\n" + testCloudBootLineWith(self.vmSidecarId, safety))
-		if self.enclaveConsole != nil {
-			stack.console = append(stack.console, self.enclaveConsole(args)...)
-		}
-	}
+	stack.console = self.firstConsoleWithLock(args)
+	self.diskOn[args.StackId] = resources.Names["instance"]
 	self.created = append(self.created, &CloudCreateArgs{StackId: args.StackId, Bootstrap: bytes.Clone(args.Bootstrap), Nonce: bytes.Clone(args.Nonce)})
 	self.stacks[args.StackId] = stack
 	if args.Identity != nil {
@@ -244,6 +263,22 @@ func (self *testCloudAdapter) CreateStack(ctx context.Context, args *CloudCreate
 		return nil, err
 	}
 	return resources, nil
+}
+
+// What a new VM's first boot on args' boot values writes.
+func (self *testCloudAdapter) firstConsoleWithLock(args *CloudCreateArgs) []byte {
+	if self.silent {
+		return nil
+	}
+	safety := self.vmSafety
+	if safety == "" {
+		safety = testCloudBootSafety
+	}
+	console := []byte("[    0.000000] Linux version\r\n" + testCloudBootLineWith(self.vmSidecarId, safety))
+	if self.enclaveConsole != nil {
+		console = append(console, self.enclaveConsole(args)...)
+	}
+	return console
 }
 
 // The stack by its label.
@@ -266,7 +301,7 @@ func (self *testCloudAdapter) ReadConsole(ctx context.Context, stack *CloudStack
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	found, ok := self.stacks[stack.StackId]
+	found, ok := self.vmWithLock(stack)
 	if !ok {
 		return nil, cloudRefusal(CloudCodeUnknownStack, "no such VM")
 	}
@@ -280,7 +315,7 @@ func (self *testCloudAdapter) set(stack *CloudStackResources, name string, state
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	found, ok := self.stacks[stack.StackId]
+	found, ok := self.vmWithLock(stack)
 	if !ok {
 		return cloudRefusal(CloudCodeUnknownStack, "no such VM")
 	}
@@ -298,6 +333,34 @@ func (self *testCloudAdapter) Stop(ctx context.Context, stack *CloudStackResourc
 	return self.set(stack, "stop", "stopped")
 }
 
+// Starts the VM on boot as a guest does: its evidence and then its boot line, after what the console held.
+func (self *testCloudAdapter) RestartVm(ctx context.Context, stack *CloudStackResources, boot *CloudVmBoot) error {
+	if err := self.call("restart"); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	found, ok := self.vmWithLock(stack)
+	if !ok || found.state == "gone" {
+		return cloudRefusal(CloudCodeInvalid, "the stack's VM is gone")
+	}
+	found.invite, found.state = boot.Invite, "running"
+	self.restarted = append(self.restarted, &CloudVmBoot{Bootstrap: bytes.Clone(boot.Bootstrap), Nonce: bytes.Clone(boot.Nonce), Invite: boot.Invite})
+	if self.silent {
+		return nil
+	}
+	found.console = append(found.console, "[    0.000000] Linux version\r\n"...)
+	if self.enclaveConsole != nil {
+		found.console = append(found.console, self.enclaveConsole(&CloudCreateArgs{StackId: stack.StackId, Bootstrap: boot.Bootstrap, Nonce: boot.Nonce})...)
+	}
+	safety := self.vmSafety
+	if safety == "" {
+		safety = testCloudBootSafety
+	}
+	found.console = append(found.console, testCloudBootLineWith(self.vmSidecarId, safety)...)
+	return nil
+}
+
 // Resizes the VM.
 func (self *testCloudAdapter) Resize(ctx context.Context, stack *CloudStackResources, machineType string, dataDiskGiB int64) error {
 	return self.set(stack, "resize", "stopped")
@@ -311,7 +374,95 @@ func (self *testCloudAdapter) Delete(ctx context.Context, stack *CloudStackResou
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.stacks, stack.StackId)
+	delete(self.diskOn, stack.StackId)
+	for name, vm := range self.nextVms {
+		if vm.resources.StackId == stack.StackId {
+			delete(self.nextVms, name)
+		}
+	}
 	return nil
+}
+
+// Whether the person's sign-in is at hand.
+func (self *testCloudAdapter) MoveReady(stack *CloudStackResources) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !self.signedIn {
+		return cloudRefusal(CloudCodeSignIn, "sign in for the stack")
+	}
+	return nil
+}
+
+// The stack on the VM of incarnation.
+func (self *testCloudAdapter) NextVm(stack *CloudStackResources, incarnation uint64) (*CloudStackResources, error) {
+	next := cloneCloudStackResources(stack)
+	next.Names["instance"] = fmt.Sprintf("ur-%s-%d", stack.StackId, incarnation)
+	return next, nil
+}
+
+// Makes the next VM, without the data disk.
+func (self *testCloudAdapter) MakeNextVm(ctx context.Context, args *CloudNextVmArgs) error {
+	if err := self.call("make_next"); err != nil {
+		return err
+	}
+	if err := self.MoveReady(args.Next); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	name := args.Next.Names["instance"]
+	if found, ok := self.nextVms[name]; ok && found.state != "gone" {
+		return nil
+	}
+	created := &CloudCreateArgs{StackId: args.Next.StackId, Bootstrap: bytes.Clone(args.Boot.Bootstrap), Nonce: bytes.Clone(args.Boot.Nonce)}
+	self.nextVms[name] = &testCloudStack{
+		resources: cloneCloudStackResources(args.Next), invite: args.Boot.Invite, state: "running", console: self.firstConsoleWithLock(created),
+	}
+	self.created = append(self.created, created)
+	return nil
+}
+
+// Stops from's VM and gives next's the data disk.
+func (self *testCloudAdapter) MoveDataDisk(ctx context.Context, from *CloudStackResources, next *CloudStackResources) error {
+	if err := self.call("move_disk"); err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	target, ok := self.vmWithLock(next)
+	if !ok || target.state == "gone" {
+		return cloudRefusal(CloudCodeInvalid, "the next VM is gone")
+	}
+	name := next.Names["instance"]
+	if self.diskOn[next.StackId] == name {
+		return nil
+	}
+	if !self.signedIn {
+		return cloudRefusal(CloudCodeSignIn, "sign in for the stack")
+	}
+	if source, ok := self.vmWithLock(from); ok && source.state != "gone" {
+		source.state = "stopped"
+	}
+	self.diskOn[next.StackId], self.signedIn = name, false
+	return nil
+}
+
+// The state of the VM resources name, "" for none, and whether it has the data disk.
+func (self *testCloudAdapter) vmState(resources *CloudStackResources) (string, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	found, ok := self.vmWithLock(resources)
+	if !ok {
+		return "", false
+	}
+	return found.state, self.diskOn[resources.StackId] == found.resources.Names["instance"]
+}
+
+// The person signs in for a move.
+func (self *testCloudAdapter) signIn() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.signedIn = true
 }
 
 // Deletes the VM alone, its disk kept: the stack stands with no console.
@@ -321,8 +472,11 @@ func (self *testCloudAdapter) DeleteVm(ctx context.Context, stack *CloudStackRes
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if found, ok := self.stacks[stack.StackId]; ok {
+	if found, ok := self.vmWithLock(stack); ok {
 		found.console, found.state = nil, "gone"
+		if name := found.resources.Names["instance"]; self.diskOn[stack.StackId] == name {
+			self.diskOn[stack.StackId] = ""
+		}
 	}
 	return nil
 }
@@ -344,7 +498,7 @@ func (self *testCloudAdapter) Status(ctx context.Context, stack *CloudStackResou
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	found, ok := self.stacks[stack.StackId]
+	found, ok := self.vmWithLock(stack)
 	if !ok {
 		return &CloudVmStatus{State: "gone"}, nil
 	}
@@ -982,5 +1136,23 @@ func TestCloudKeyringOneCaPerStack(t *testing.T) {
 	}
 	if _, err := world.wizard.args.Keyring.Identity(NewId(), world.store.phone, false); !errors.Is(err, ErrCloudKeyAbsent) {
 		t.Fatalf("a stack with no key: %v", err)
+	}
+}
+
+// A create cut off after AWS stopped the VM for its new invite goes on by starting it; one whose VM runs starts nothing.
+func TestCloudCreateStartsAVmLeftStoppedByAReplacement(t *testing.T) {
+	world := newTestCloudWizardWorld(t)
+	world.adapter.silent = true
+	world.rebuild(t, &testCloudReplacingAdapter{testCloudAdapter: world.adapter})
+	world.adapter.failOnce["replace_invite"] = errors.New("the app closed while the VM was stopped")
+	if _, err := world.wizard.Create(t.Context(), testCloudCreateParams()); err == nil || world.adapter.count("start") != 0 {
+		t.Fatalf("the create cut off in its replacement: %v", err)
+	}
+	stackId := world.onlyStackId(t)
+	stack := world.adapter.stacks[stackId]
+	stack.state, stack.console = "stopped", []byte(testCloudBootLine(world.adapter.vmSidecarId))
+	resumed, err := world.wizard.Create(t.Context(), &CloudCreateParams{StackId: &stackId})
+	if err != nil || resumed.Pending != "admission" || stack.state != "running" || world.adapter.count("start") != 1 {
+		t.Fatalf("the resumed create: %+v, %v, %d starts", resumed, err, world.adapter.count("start"))
 	}
 }

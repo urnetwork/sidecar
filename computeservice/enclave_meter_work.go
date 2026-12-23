@@ -54,7 +54,7 @@ func RunComputeEnclaveMeter(ctx context.Context, env operator.Env, ledger *model
 	}
 	store := NewEnclaveStore(env)
 	meter, err := NewEnclaveIntervalMeter(&EnclaveIntervalMeterArgs{
-		Rooms: rooms, PinnedRates: charges.PinnedRates, Budgets: computeTopupBudgets(ledger, false),
+		Rooms: rooms, PinnedRates: charges.PinnedRates, Budgets: computeCountedBudgets(ledger),
 		BalanceStopTime: store.BalanceStopTime, ScheduleBalanceStop: store.ScheduleBalanceStop,
 		ReconcileBalanceStops: func(ctx context.Context) error { return ctx.Err() },
 	})

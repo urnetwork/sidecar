@@ -139,6 +139,10 @@ type SidecarIngestSettings struct {
 	// How much of a transcript line past PayloadByteCount one read skips, until its newline: 64 KiB, a read buffer's
 	// size and no bound on the line, which is skipped whole. Non-positive reads a byte at a time.
 	TranscriptSkipByteCount int
+	// How much of a transcript before the tail's place is compared at each read, so that one the person had rewritten is
+	// found again by line (DESIGN-COMPUTE §37.13): 4 KiB, past a line's ids and time, which no other place holds.
+	// Non-positive finds the place by line at every read.
+	TranscriptPlaceByteCount int
 	// `ur hook` passes its stdin to the daemon and exits 0 within this: 300 ms. With --required, whose exit stops the
 	// harness, it waits up to HookPathTimeout.
 	HookExitTimeout time.Duration
@@ -477,6 +481,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		ToolNameByteCount:        64,
 		ToolPathCount:            256,
 		TranscriptSkipByteCount:  64 * 1024,
+		TranscriptPlaceByteCount: 4 * 1024,
 		// ContextBody's caps, and the project's ChangeBody shares (RECORD.md section 6.4)
 		ContextTitleByteCount:               120,
 		ContextSessionIdCount:               4,

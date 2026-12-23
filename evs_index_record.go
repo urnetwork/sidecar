@@ -240,6 +240,12 @@ func (self *indexRecordReaderStream) appendCopies(entries []*indexRecordEntry, e
 			slotKeys = append(slotKeys, RecordSlotKey{SlotId: entryCopy.SlotId, KeyIndex: entryCopy.KeyIndex})
 		}
 	}
+	body := entry.Body
+	if entry.State == RecordEntryRedacted {
+		// a document says the same on every device, and not every builder holds a replacement: an entry a redaction
+		// rewrote leaves the index as an erased one does, and the devices' own searches find its replacement
+		body = nil
+	}
 	for _, entryCopy := range entry.Copies {
 		if entryCopy.StreamSidecarId != self.streamSidecarId || refVersion < entryCopy.Version {
 			continue
@@ -250,7 +256,7 @@ func (self *indexRecordReaderStream) appendCopies(entries []*indexRecordEntry, e
 			path:       entryCopy.Path,
 			version:    entryCopy.Version,
 			slotKeys:   slotKeys,
-			body:       entry.Body,
+			body:       body,
 			unreadable: entry.BodyInvalid || entry.BodyGeneric,
 			keyGone:    entry.State.KeyGone(),
 		})

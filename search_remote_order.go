@@ -28,9 +28,11 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 )
@@ -108,6 +110,42 @@ func (self *searchRemoteHealth) rateAllowsWithLock(now time.Time, rate SidecarRa
 		self.tokensAt = now
 	}
 	return 1 <= self.tokens
+}
+
+// Counts one more request to the indexer by this device's count, once RemoteRequesterRate allows it: the indexer counts
+// every page, and a request past its rate costs the whole indexer for RemoteSkipTimeout. False where ctx ended first.
+func (self *SearchRemoteClient) countRequest(ctx context.Context, indexerId Id) bool {
+	rate := self.settings.RemoteRequesterRate
+	for {
+		wait := func() time.Duration {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			health := self.healthWithLock(indexerId)
+			if health.rateAllowsWithLock(self.clock.Now(), rate) {
+				health.tokens -= 1
+				return 0
+			}
+			return time.Duration(math.Ceil((1 - health.tokens) * float64(rate.Interval) / float64(rate.Count)))
+		}()
+		if wait <= 0 {
+			return true
+		}
+		select {
+		case <-self.clock.After(wait):
+		case <-ctx.Done():
+			return false
+		}
+	}
+}
+
+// Ends the wait for a request's answer. The indexer counted the request at some moment up to now, so by this device's
+// count its rate refills only from here.
+func (self *SearchRemoteClient) requestEnded(indexerId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if now, health := self.clock.Now(), self.healthWithLock(indexerId); health.tokensAt.Before(now) {
+		health.tokensAt = now
+	}
 }
 
 // What naming a dropped indexer's state means: its admission row and designations as this state holds them, which a

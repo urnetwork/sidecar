@@ -288,6 +288,31 @@ func TestHarnessCacheParkedWaitLeavesHead(t *testing.T) {
 	}
 }
 
+// The safety classifier decides in seconds and the person's own wait may follow it. It leaves the run's head to that
+// wait and counts as no gap of the person's, which K-28 to K-59 are timed by (D-CACHE-13).
+func TestHarnessCacheClassifierLeavesHead(t *testing.T) {
+	fixture := newTestHarnessCachePause(t)
+	harness, agent := fixture.harness, fixture.agent
+	agent.stateLock.Lock()
+	head := agent.warmHead
+	agent.stateLock.Unlock()
+	if head == nil {
+		t.Fatal("the fixture's agent holds no head")
+	}
+	wait := safetyDecisionWait(fixture.clock, 20*time.Second)
+	wait.RunId, wait.AgentId = fixture.runId, agent.id
+	if finish := harness.renewWhileWaiting(t.Context(), wait); finish != nil {
+		finish(true)
+		t.Fatal("the classifier's wait took the run's head")
+	}
+	agent.stateLock.Lock()
+	used, gaps := head.used, len(agent.cacheWaits[HarnessWaitApproval])
+	agent.stateLock.Unlock()
+	if used || gaps != 0 {
+		t.Fatalf("the head is used %t after the classifier's wait, with %d gaps of the person's", used, gaps)
+	}
+}
+
 // A run ends with its call parked for the person (Q-PAR-8), and their decision resumes it on the same head. The head is
 // renewed while the call waits, as an approval that holds the agent is, and the run's next call ends the series and
 // keeps the wait's length. A run with nothing parked keeps no head.

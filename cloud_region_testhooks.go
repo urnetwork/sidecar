@@ -30,3 +30,9 @@ func (self *CloudSettings) SetTransportsForTest(gcp http.RoundTripper,
 func (self *CloudSettings) SetWizardClockForTest(clock Clock) {
 	self.wizardClock = clock
 }
+
+// Sets what the wizard sets on a sign-in it holds (CloudWizard.SignInBegin), for a test that drives an adapter alone: the
+// stack the sign-in is for, the zero Id for a new stack, and when it lapses.
+func (self *CloudSignInStart) HoldForTest(stackId Id, expiresAt time.Time) {
+	self.stackId, self.ExpiresMs = stackId, expiresAt.UnixMilli()
+}

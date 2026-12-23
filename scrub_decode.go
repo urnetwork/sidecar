@@ -29,10 +29,7 @@ const (
 	scrubFormUtf16   = "utf16"
 )
 
-// Runs the base64 and hex decoders try. The run's least length is a setting, checked after the match.
 var (
-	scrubBase64RunPattern  = regexp.MustCompile(`[A-Za-z0-9+/_-]+={0,2}`)
-	scrubHexRunPattern     = regexp.MustCompile(`[0-9A-Fa-f]+`)
 	scrubPercentRunPattern = regexp.MustCompile(`[^\s"'<>]*%[0-9A-Fa-f]{2}[^\s"'<>]*`)
 	scrubHtmlEntityPattern = regexp.MustCompile(`&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|amp|lt|gt|quot|apos|#39);`)
 )
@@ -40,7 +37,8 @@ var (
 // One decoded form of part of a text: its bytes, and for each byte the span of the original text it came from.
 type scrubDecoded struct {
 	data []byte
-	// for data[i], the original text's bytes starts[i] up to ends[i]
+	// for data[i], the original text's bytes starts[i] up to ends[i]; both nil for the text as written, whose every
+	// byte is its own, since the two take eight times a text's bytes
 	starts []int32
 	ends   []int32
 	// the encodings peeled to reach it, outermost first
@@ -49,18 +47,57 @@ type scrubDecoded struct {
 
 // The original span data[start:end] came from.
 func (self *scrubDecoded) sourceSpan(start int, end int) (int, int) {
-	return int(self.starts[start]), int(self.ends[end-1])
+	return int(self.startAt(start)), int(self.endAt(end - 1))
+}
+
+// Where the original span data[at] came from starts.
+func (self *scrubDecoded) startAt(at int) int32 {
+	if self.starts == nil {
+		return int32(at)
+	}
+	return self.starts[at]
+}
+
+// Where the original span data[at] came from ends.
+func (self *scrubDecoded) endAt(at int) int32 {
+	if self.ends == nil {
+		return int32(at + 1)
+	}
+	return self.ends[at]
 }
 
 // The text as written, as the decoding every other starts from.
 func scrubIdentity(text []byte) *scrubDecoded {
-	starts := make([]int32, len(text))
-	ends := make([]int32, len(text))
-	for i := range text {
-		starts[i] = int32(i)
-		ends[i] = int32(i + 1)
+	return &scrubDecoded{data: text}
+}
+
+// The longest runs of text's bytes that member takes, each with up to padCount '=' after it, of at least minRun bytes
+// in all: what the base64 and hex decoders try. A shorter one is not kept, as nearly every word of a text is one.
+func scrubRuns(text []byte, member func(b byte) bool, padCount int, minRun int) [][2]int {
+	runs := [][2]int{}
+	for at := 0; at < len(text); at += 1 {
+		start := at
+		for at < len(text) && member(text[at]) {
+			at += 1
+		}
+		if start == at {
+			continue
+		}
+		for pad := 0; pad < padCount && at < len(text) && text[at] == '='; pad += 1 {
+			at += 1
+		}
+		if minRun <= at-start {
+			runs = append(runs, [2]int{start, at})
+		}
+		// the byte at at may start the next run
+		at -= 1
 	}
-	return &scrubDecoded{data: text, starts: starts, ends: ends}
+	return runs
+}
+
+// Whether b is of either base64 alphabet, padding aside.
+func scrubIsBase64(b byte) bool {
+	return 'a' <= b && b <= 'z' || 'A' <= b && b <= 'Z' || '0' <= b && b <= '9' || b == '+' || b == '/' || b == '_' || b == '-'
 }
 
 // What one text's decodings may still spend.
@@ -127,11 +164,8 @@ func scrubDecodeOnce(outer *scrubDecoded, settings *ScrubSettings, budget *scrub
 	text := outer.data
 	// hex first: a hex run is base64's alphabet too, and its hex reading is the likelier
 	hexSpans := map[[2]int]bool{}
-	for _, span := range scrubHexRunPattern.FindAllIndex(text, -1) {
+	for _, span := range scrubRuns(text, scrubIsHex, 0, minRun) {
 		start, end := span[0], span[1]
-		if end-start < minRun {
-			continue
-		}
 		end -= (end - start) % 2
 		data := make([]byte, (end-start)/2)
 		if _, err := hex.Decode(data, text[start:end]); err != nil {
@@ -140,14 +174,14 @@ func scrubDecodeOnce(outer *scrubDecoded, settings *ScrubSettings, budget *scrub
 		starts := make([]int32, len(data))
 		ends := make([]int32, len(data))
 		for i := range data {
-			starts[i], ends[i] = outer.starts[start+2*i], outer.ends[start+2*i+1]
+			starts[i], ends[i] = outer.startAt(start+2*i), outer.endAt(start+2*i+1)
 		}
-		hexSpans[[2]int{span[0], span[1]}] = true
+		hexSpans[span] = true
 		add(scrubFormHex, data, starts, ends)
 	}
-	for _, span := range scrubBase64RunPattern.FindAllIndex(text, -1) {
+	for _, span := range scrubRuns(text, scrubIsBase64, 2, minRun) {
 		start, end := span[0], span[1]
-		if end-start < minRun || hexSpans[[2]int{start, end}] {
+		if hexSpans[span] {
 			continue
 		}
 		run := bytes.TrimRight(text[start:end], "=")
@@ -163,9 +197,11 @@ func scrubDecodeOnce(outer *scrubDecoded, settings *ScrubSettings, budget *scrub
 			}
 		}
 	}
-	for _, span := range scrubPercentRunPattern.FindAllIndex(text, -1) {
-		data, starts, ends := scrubDecodePercent(text[span[0]:span[1]], outer, span[0])
-		add(scrubFormPercent, data, starts, ends)
+	if bytes.IndexByte(text, '%') >= 0 {
+		for _, span := range scrubPercentRunPattern.FindAllIndex(text, -1) {
+			data, starts, ends := scrubDecodePercent(text[span[0]:span[1]], outer, span[0])
+			add(scrubFormPercent, data, starts, ends)
+		}
 	}
 	if bytes.IndexByte(text, '\\') >= 0 {
 		if data, starts, ends, changed := scrubDecodeEscapes(text, outer); changed {
@@ -215,7 +251,7 @@ func scrubDecodeBase64(run []byte, outer *scrubDecoded, at int) ([]byte, []int32
 	for i := range data {
 		first := at + (i*8)/6
 		last := min(at+(i*8+7)/6, at+usable-1)
-		starts[i], ends[i] = outer.starts[first], outer.ends[last]
+		starts[i], ends[i] = outer.startAt(first), outer.endAt(last)
 	}
 	return data, starts, ends
 }
@@ -229,12 +265,12 @@ func scrubDecodePercent(run []byte, outer *scrubDecoded, at int) ([]byte, []int3
 		if run[i] == '%' && i+2 < len(run) && scrubIsHex(run[i+1]) && scrubIsHex(run[i+2]) {
 			value, _ := strconv.ParseUint(string(run[i+1:i+3]), 16, 8)
 			data = append(data, byte(value))
-			starts, ends = append(starts, outer.starts[at+i]), append(ends, outer.ends[at+i+2])
+			starts, ends = append(starts, outer.startAt(at+i)), append(ends, outer.endAt(at+i+2))
 			i += 3
 			continue
 		}
 		data = append(data, run[i])
-		starts, ends = append(starts, outer.starts[at+i]), append(ends, outer.ends[at+i])
+		starts, ends = append(starts, outer.startAt(at+i)), append(ends, outer.endAt(at+i))
 		i += 1
 	}
 	return data, starts, ends
@@ -249,7 +285,7 @@ func scrubDecodeEscapes(text []byte, outer *scrubDecoded) ([]byte, []int32, []in
 	changed := false
 	appendRun := func(value []byte, first int, last int) {
 		for range value {
-			starts, ends = append(starts, outer.starts[first]), append(ends, outer.ends[last])
+			starts, ends = append(starts, outer.startAt(first)), append(ends, outer.endAt(last))
 		}
 		data = append(data, value...)
 	}
@@ -313,7 +349,7 @@ func scrubDecodeHtml(text []byte, outer *scrubDecoded) ([]byte, []int32, []int32
 	for _, span := range scrubHtmlEntityPattern.FindAllIndex(text, -1) {
 		for i := at; i < span[0]; i += 1 {
 			data = append(data, text[i])
-			starts, ends = append(starts, outer.starts[i]), append(ends, outer.ends[i])
+			starts, ends = append(starts, outer.startAt(i)), append(ends, outer.endAt(i))
 		}
 		entity := string(text[span[0]+1 : span[1]-1])
 		var value []byte
@@ -342,14 +378,14 @@ func scrubDecodeHtml(text []byte, outer *scrubDecoded) ([]byte, []int32, []int32
 			}
 		}
 		for range value {
-			starts, ends = append(starts, outer.starts[span[0]]), append(ends, outer.ends[span[1]-1])
+			starts, ends = append(starts, outer.startAt(span[0])), append(ends, outer.endAt(span[1]-1))
 		}
 		data = append(data, value...)
 		at = span[1]
 	}
 	for i := at; i < len(text); i += 1 {
 		data = append(data, text[i])
-		starts, ends = append(starts, outer.starts[i]), append(ends, outer.ends[i])
+		starts, ends = append(starts, outer.startAt(i)), append(ends, outer.endAt(i))
 	}
 	return data, starts, ends
 }
@@ -403,7 +439,7 @@ func scrubDecodeUtf16(run []byte, outer *scrubDecoded, at int, littleEndian bool
 			value = run[i+1]
 		}
 		data = append(data, value)
-		starts, ends = append(starts, outer.starts[at+i]), append(ends, outer.ends[at+i+1])
+		starts, ends = append(starts, outer.startAt(at+i)), append(ends, outer.endAt(at+i+1))
 	}
 	return data, starts, ends
 }

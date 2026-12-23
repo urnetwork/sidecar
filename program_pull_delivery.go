@@ -16,6 +16,8 @@ import (
 
 // The bounded, immutable proposal displayed in the private review. The
 // branch is staged in EVS before a review can begin. No credentials enter it.
+// Ready says that a template's draft is marked ready once CI passes on NewHead
+// (§41.12), and an import's never is.
 type programPullProposal struct {
 	CommitMessages []string      `json:"commit_messages,omitempty"`
 	ImportEntry    string        `json:"import_entry,omitempty"`
@@ -35,6 +37,7 @@ type programPullProposal struct {
 	Files          []string      `json:"files"`
 	Title          string        `json:"title"`
 	Body           string        `json:"body"`
+	Ready          bool          `json:"ready,omitempty"`
 	Action         ProgramSha256 `json:"action"`
 }
 
@@ -115,11 +118,11 @@ func (self programPullProposal) covers(view *programPullView) bool {
 	}
 	if self.ImportName != "" {
 		entry, err := ParseId(self.ImportEntry)
-		if err != nil || entry == (Id{}) || entry.String() != self.ImportEntry || !view.ImportCurrent || len(self.Commits) != len(self.CommitMessages) || self.Pull != "" ||
+		if self.Ready || err != nil || entry == (Id{}) || entry.String() != self.ImportEntry || !view.ImportCurrent || len(self.Commits) != len(self.CommitMessages) || self.Pull != "" ||
 			!isDnsLowerLdhLabel(self.ImportName) || view.Prefix != "ur/"+self.ImportName+"/" {
 			return false
 		}
-	} else if self.ImportEntry != "" || view.ImportCurrent {
+	} else if self.ImportEntry != "" || view.ImportCurrent || self.Ready && !view.ReadyGranted {
 		return false
 	}
 	if view.Sent {
@@ -206,6 +209,13 @@ func (self programPullProposal) review(ctx context.Context, host programPullHost
 	if view == nil || view.Pushed || view.Sent {
 		return nil, errProgramPullParked
 	}
+	return self.freeze(view, secrets)
+}
+
+// Binds the proposal to its request's action and to the exact send the view allows. The proposal's own form was checked,
+// by a review or by whoever built it.
+func (self programPullProposal) freeze(view *programPullView, secrets SafetySecretMatcher) (*programPullReview, error) {
+	self = self.clone()
 	stored, err := self.canonical(view, secrets)
 	if err != nil {
 		return nil, err

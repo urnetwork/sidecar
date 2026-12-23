@@ -32,13 +32,15 @@ type templateFixture struct {
 	snapshot     sidecar.ProgramTemplateRepository
 	files        map[string]string
 	onChanges    func()
-	opens        int
-	checks       int
-	tamper       bool
-	repin        bool
-	broken       bool
-	extra        bool
-	delivery     *sidecar.ProgramTemplateDelivery
+	// What each next opening of the workspace answers first.
+	refuse   []error
+	opens    int
+	checks   int
+	tamper   bool
+	repin    bool
+	broken   bool
+	extra    bool
+	delivery *sidecar.ProgramTemplateDelivery
 }
 
 // Returns the member's immutable tree.
@@ -53,6 +55,11 @@ func (self *templateFixture) TemplateRepository(ctx context.Context, repository,
 func (self *templateFixture) TemplateWorkspace(ctx context.Context, runner sidecar.Id, repository, base string, entry sidecar.Id) (sidecar.ProgramTemplateWorkspace, error) {
 	if runner != self.snapshot.RunnerId || base != self.snapshot.Base || entry == (sidecar.Id{}) {
 		return nil, sidecar.ErrProgramInvalid
+	}
+	if 0 < len(self.refuse) {
+		err := self.refuse[0]
+		self.refuse = self.refuse[1:]
+		return nil, err
 	}
 	self.entry = entry
 	self.opens++
@@ -703,3 +710,21 @@ type templateCheckerContract interface {
 
 var _ sidecar.ProgramTemplateRunWorkspace = templateCheckerContract(nil)
 var _ templateCheckerContract = sidecar.ProgramTemplateRunWorkspace(nil)
+
+// A person who has picked no model is told so before anything is asked of them. None is chosen for them, and the check of
+// the definition, which has no agent without a model, never answers in their place.
+func TestProgramTemplateNeedsAPickedModel(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	host.snapshot.Model = ""
+	for _, answer := range []func() error{
+		func() error { _, err := standing.PreviewTemplate(t.Context(), request); return err },
+		func() error { _, err := standing.InstallTemplate(t.Context(), request, true); return err },
+	} {
+		if err := answer(); !errors.Is(err, sidecar.ErrInferPickRequired) || errors.Is(err, sidecar.ErrProgramInvalid) || !strings.HasPrefix(err.Error(), "Pick a model first.") {
+			t.Fatalf("a template without a picked model answered %v", err)
+		}
+	}
+	if len(world.gate.presented) != 0 || host.opens != 0 {
+		t.Fatalf("it asked %d times and opened %d workspaces", len(world.gate.presented), host.opens)
+	}
+}

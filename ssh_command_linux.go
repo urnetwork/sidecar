@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/hpke"
 	"errors"
 	"io"
 	"os"
@@ -49,7 +50,7 @@ func (self *EnclaveSshBinding) installCommands(container *EnclaveContainer, mark
 // A container restart and a change of identity both end the session.
 func (self *sshGuestCommands) ready(user, operation string) bool {
 	if self == nil || self.binding == nil || self.binding.local == nil || !self.binding.local.active() || self.container == nil ||
-		user != "root" && user != "agent" || operation != "shell" && operation != "exec" && operation != "lookup" {
+		user != "root" && user != "agent" || !sshEffectOperation(operation) || operation == "private" && (user != "agent" || !self.container.takesPrivate()) {
 		return false
 	}
 	leader, err := self.container.runningLeader()
@@ -82,6 +83,9 @@ func (self *sshGuestCommands) run(ctx context.Context, op *sshOperation, streams
 	if !self.ready(op.user, op.operation) || !streams.current() {
 		return 0, ErrSshCommandRefused
 	}
+	if op.operation == "private" {
+		return self.runPrivate(ctx, op, streams)
+	}
 	spec := &EnclaveContainerExec{User: "root", Env: []string{"PATH=" + self.container.plan.ExecSearchPath, "LANG=C.UTF-8", "TERM=xterm-256color"}, Dir: op.exec.Cwd, Stdin: streams.input, Stdout: streams.output, Stderr: streams.stderr}
 	var master, slave *os.File
 	switch op.operation {
@@ -109,6 +113,8 @@ func (self *sshGuestCommands) run(ctx context.Context, op *sshOperation, streams
 		return 0, ErrSshCommandRefused
 	}
 	process, err := self.start(ctx, op, spec)
+	// again once it runs, which may be after the egress moved to none (EnclaveInputWatch)
+	self.mark()
 	if err != nil || process == nil {
 		return 0, ErrSshCommandRefused
 	}
@@ -163,6 +169,37 @@ func (self *sshGuestCommands) run(ctx context.Context, op *sshOperation, streams
 		return 0, ErrSshCommandRefused
 	}
 	return uint32(code), nil
+}
+
+// Only the enclave's own ReaderKey opens a value sealed to this machine.
+// The daemon keeps its private half, outside the agents' container.
+func (self *sshGuestCommands) privateKey(readerSha256 []byte) (hpke.PrivateKey, error) {
+	owner := self.binding.bridge.owner
+	if owner == nil || owner.settings == nil {
+		return nil, ErrSshCommandRefused
+	}
+	return (&deviceSealSidecarHost{sidecar: owner, gkmSettings: owner.settings.Gkm}).ownPrivateKey(readerSha256)
+}
+
+// A command with a person's values runs beside the container and never in
+// it (§37.16). Its limit, its loss and its end all end what it started.
+func (self *sshGuestCommands) runPrivate(ctx context.Context, op *sshOperation, streams *sshCommandStreams) (uint32, error) {
+	if len(op.values) != int(op.private.count) {
+		return 0, ErrSshCommandRefused
+	}
+	self.mark()
+	if !streams.current() {
+		return 0, ErrSshCommandRefused
+	}
+	process, err := self.container.ExecPrivate(ctx, &EnclaveContainerPrivate{
+		Argv:   []string{harnessBashShellPath, harnessBashShellFlag, op.exec.Command},
+		Env:    []string{harnessBashHome, "PATH=" + self.container.plan.ExecSearchPath, "LANG=C.UTF-8", "TERM=dumb"},
+		Values: op.values, Stdout: streams.output, Stderr: streams.stderr,
+	})
+	if err != nil || process == nil {
+		return 0, ErrSshCommandRefused
+	}
+	return streams.wait(ctx, op, process)
 }
 
 // Set only sizes representable without wrapping the kernel fields.

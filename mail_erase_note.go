@@ -167,6 +167,8 @@ type mailErasedView struct {
 	messageMonths     map[Id]MailYearMonth
 	// The erasure ref's version the view read through.
 	through uint64
+	// Whether a read of the ref reached its head yet, which an empty ref leaves no other sign of.
+	synced bool
 }
 
 // A view that read nothing yet.
@@ -204,7 +206,16 @@ func (self *mailErasedView) refresh(ctx context.Context, erasures func(ctx conte
 	for _, erasure := range fresh {
 		self.through = max(self.through, erasure.Version)
 	}
+	self.synced = true
 	return fresh, nil
+}
+
+// Whether the view holds every ERASE up to the erasure ref's version learned: what stands for a read of the ref while
+// its holder is away. A view that never reached the ref's head holds none.
+func (self *mailErasedView) holdsThrough(learned uint64) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.synced && learned <= self.through
 }
 
 // Marks a message erased ahead of the next read: the eraser's own ERASE, as it commits.

@@ -485,6 +485,15 @@ func runUrRecordVerify(ctx context.Context, cli *urCli, options docopt.Opts) err
 	return nil
 }
 
+// The relays a receipt names, each quoted, since a mail host's name is another party's text.
+func quotedUrRecordRelays(relays []string) string {
+	quoted := make([]string, 0, len(relays))
+	for _, relay := range relays {
+		quoted = append(quoted, strconv.Quote(relay))
+	}
+	return strings.Join(quoted, ", ")
+}
+
 // The report, a line a note, an entry and a key.
 func printUrRecordVerifyReport(cli *urCli, report *sidecar.RecordVerifyReport) {
 	cli.printf("log %s, origin %s\n", report.LogId, report.Origin)
@@ -528,6 +537,11 @@ func printUrRecordVerifyReport(cli *urCli, report *sidecar.RecordVerifyReport) {
 			if entry.Automatic {
 				cli.printf(", %s (sidecar %s, model %s), not a person's", sidecar.RecordAutoDecisionNote, entry.AutoDeviceId, strconv.Quote(entry.AutoModel))
 			}
+		}
+		if 0 < len(entry.Relays) {
+			cli.printf("; relays: %s", quotedUrRecordRelays(entry.Relays))
+		} else if entry.NoRelayKnown {
+			cli.printf("; %s", sidecar.RecordReachNoRelayNote)
 		}
 		cli.printf("\n")
 		for _, failure := range entry.Failures {

@@ -4,8 +4,10 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -62,6 +64,27 @@ func (self *testFileDraftVault) close(ctx context.Context, id Id, dropped bool) 
 	}
 	self.filed = false
 	return nil
+}
+
+// The object is the one encoding/json writes, in a buffer that holds nothing more, and reads back as it was.
+func TestFileDraftBodyEncodesInItsOwnSize(t *testing.T) {
+	link := &protocol.FileLink{Where: 1, Who: 1, Kind: 7, Path: "notes/a <b> & \u2028c.md", Version: 3}
+	for _, body := range []*fileDraftBody{
+		{Format: 1, Id: "0f3c", File: link, Path: link.Path, Base: []byte("old\r\n"), Edited: []byte{}},
+		{Format: 1, Id: "0f3c", File: link, Path: "ur://net/repo/\"quoted\"\\.md", Base: []byte{}, Edited: []byte("\x00\xff <new>"), Waiting: true},
+		{Format: 1, Id: "0f3c", Base: bytes.Repeat([]byte("a line\n"), 200000), Edited: bytes.Repeat([]byte("another line\n"), 200001), DroppedMillis: 1700000000123},
+		// An absent text stays absent, which a reader refuses.
+		{Format: 1},
+	} {
+		wanted, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := body.encode()
+		if err != nil || !bytes.Equal(data, wanted) || cap(data) != len(data) {
+			t.Fatalf("%.120q in %d of %d bytes, want %.120q: %v", data, len(data), cap(data), wanted, err)
+		}
+	}
 }
 
 // An empty edit recovers from a new checkpoint object. Device B cannot

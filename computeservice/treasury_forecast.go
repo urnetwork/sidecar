@@ -202,8 +202,8 @@ func (self *ComputeTreasuryForecast) TopUpNanoUsd(balanceNanoUsd int64, settings
 	return target - max(balanceNanoUsd, 0), nil
 }
 
-// The running enclaves' rates at each provider, in nano-USD an hour, for the forecast (§10.4): ENC's orchestrator
-// knows them (C§11.6), which none gives before M14, so a nil one reads every provider at nothing. BAL's
+// The running enclaves' rates at each provider, in nano-USD an hour, for the forecast (§10.4): EnclaveProviderRates
+// reads them from the enclaves' rows, and a binary that links none gives nil, which reads every provider at nothing. BAL's
 // ComputeEnclaveRates gives the same rates by network (controller/compute_state.go); the forecast needs them by
 // provider.
 type ComputeTreasuryEnclaveRates interface {

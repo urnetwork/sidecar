@@ -60,7 +60,7 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 		"compute_op_x402_topup", "compute_account_storage_warned_lead_days", "compute_account_storage_warned_time",
 		"compute_paygo_setup", "compute_paygo_usage", "compute_paygo_usage_period", "compute_paygo_sub",
 		"compute_charge_declared", "compute_overrun_question", "compute_op_binding", "compute_charge_binding",
-		"compute_account_storage_deleted_time",
+		"compute_account_storage_deleted_time", "compute_tier_store_sidecar",
 	}
 	for i, id := range order {
 		position, ok := index[id]
@@ -72,7 +72,7 @@ func TestComputeTierLedgerTablesAsPrinted(t *testing.T) {
 		}
 	}
 	if index[order[len(order)-1]] != len(steps)-1 {
-		t.Error("the ledger must end with the receipt for storage deletion")
+		t.Error("the ledger must end with the device that reported a store's purchase")
 	}
 	linePattern := regexp.MustCompile(`^(\w+) (\w+)( NOT NULL)?$`)
 	for table, printed := range testComputePrintedTables {

@@ -61,6 +61,26 @@ func attachedPaths(binary string) []string {
 	return nil
 }
 
+// The way a further session of a busy harness is started and driven (§34.11's
+// new), a release row of its own: no task reaches an open session by it.
+const AttachedNewSessionPath = "new-session"
+
+// The harnesses whose vendors document a way to start another session under the
+// person's own login: Codex's app-server, Claude Code's, Antigravity's and
+// Gemini CLI's headless modes. The others' runs queue.
+func attachedStartsSessions(binary string) bool {
+	return slices.Contains([]string{"codex", "claude", "agy", "gemini"}, binary)
+}
+
+// Every path a pinned release accounts for.
+func attachedReleasePaths(binary string) []string {
+	paths := attachedPaths(binary)
+	if attachedStartsSessions(binary) {
+		paths = append(paths, AttachedNewSessionPath)
+	}
+	return paths
+}
+
 // An explicit release version. Unknown versions with no reliable major
 // version cannot inherit a fallback from a pinned build.
 func attachedVersion(version string) bool {
@@ -91,7 +111,7 @@ func parseAttachedPaths(data []byte) (*attachedPathManifest, error) {
 	pins := map[string]int{}
 	peers := map[string]bool{}
 	for _, row := range manifest.Paths {
-		if row == nil || !attachedVersion(row.Version) || !slices.Contains(attachedPaths(row.Binary), row.Path) {
+		if row == nil || !attachedVersion(row.Version) || !slices.Contains(attachedReleasePaths(row.Binary), row.Path) {
 			return nil, errAttachedSession
 		}
 		pin := row.Binary + " " + row.Version
@@ -115,7 +135,7 @@ func parseAttachedPaths(data []byte) (*attachedPathManifest, error) {
 	}
 	for pin, count := range pins {
 		binary, _, _ := strings.Cut(pin, " ")
-		if count != len(attachedPaths(binary)) {
+		if count != len(attachedReleasePaths(binary)) {
 			return nil, errAttachedSession
 		}
 	}
@@ -127,7 +147,7 @@ func parseAttachedPaths(data []byte) (*attachedPathManifest, error) {
 // major version and only if every pin for that family passed it. Never
 // inherit a preview, experimental path or undocumented 2.x Grok interface.
 func (self *attachedPathManifest) enabled(binary string, version string, path string) bool {
-	if !slices.Contains(self.Launch, binary) || !attachedVersion(version) || !slices.Contains(attachedPaths(binary), path) ||
+	if !slices.Contains(self.Launch, binary) || !attachedVersion(version) || !slices.Contains(attachedReleasePaths(binary), path) ||
 		binary == "grok" && !strings.HasPrefix(version, "1.") {
 		return false
 	}

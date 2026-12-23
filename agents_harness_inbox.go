@@ -28,6 +28,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 )
 
@@ -94,7 +95,7 @@ func (self *agentsHarnessInboxes) startWithLock() error {
 	if client == nil {
 		return ErrAgentToolsUnavailable
 	}
-	watch, err := client.Watch(context.Background(), &AgentWatchArgs{AgentsNow: self.names, Delivery: self, Limited: self.limited})
+	watch, err := client.Watch(context.Background(), &AgentWatchArgs{AgentsNow: self.names, Delivery: self, Limited: self.limited, Held: self.held})
 	if err != nil {
 		return err
 	}
@@ -120,6 +121,7 @@ func (self *agentsHarnessInboxes) Take(ctx context.Context, agent HarnessAgent) 
 // The person drove a turn of agent.
 func (self *agentsHarnessInboxes) personInput(agent *harnessAgent) {
 	agent.setInboxWait("")
+	agent.setInboxHeld("")
 	self.stateLock.Lock()
 	watch := self.watch
 	self.stateLock.Unlock()
@@ -218,9 +220,30 @@ func (self *agentsHarnessInboxes) limited(name AgentName, refusal AgentWakeRefus
 	agent.setInboxWait(agentWakeLimitActivity(refusal))
 }
 
+// The agent's status says that a message from outside waits for its person, which nothing else would tell them, and no
+// longer once none does.
+func (self *agentsHarnessInboxes) held(name AgentName, waits []*HarnessWaitRecord) {
+	agent := self.agent(name)
+	if agent == nil {
+		return
+	}
+	reason := ""
+	if slices.ContainsFunc(waits, func(wait *HarnessWaitRecord) bool { return wait.Row == "K-63" }) {
+		reason = "Messages wait for you: from outside your devices and agents"
+	}
+	agent.setInboxHeld(reason)
+}
+
 // The agent's measured status, which its writer reads again as it writes, is what holds the reason.
 func (self *harnessAgent) setInboxWait(reason string) {
 	if self.workEntryAgent().workActivity.setInboxWait(self.id, reason) {
+		self.workActivityChanged()
+	}
+}
+
+// See setInboxWait: the reason of the messages that wait for the person themselves.
+func (self *harnessAgent) setInboxHeld(reason string) {
+	if self.workEntryAgent().workActivity.setInboxHeld(self.id, reason) {
 		self.workActivityChanged()
 	}
 }

@@ -50,6 +50,9 @@ type EvsRepoFacts struct {
 	Inbox protocol.RepoInbox
 	// An owner-bound kind's owner, else the zero id.
 	OwnerMemberId sidecar.Id
+	// The agents' enclave whose RepoCreate made it, a standing agent repo (DESIGN-COMPUTE §16.6), else the zero id: the
+	// one sidecar that places and activates a repo it does not administer (EvsRoute.EnclaveCreator).
+	EnclaveCreatorId sidecar.Id
 	// The network whose authorization log filed its RepoCreate (plan-EVSB-repo-network): repo/'s network_id,
 	// which the creating token's network must equal.
 	NetworkId sidecar.Id

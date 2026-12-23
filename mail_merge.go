@@ -104,8 +104,8 @@ type MailMergeSource interface {
 type MailMergeDestination interface {
 	// The names of directory's children, ErrEvsPathAbsent where no directory stands.
 	List(ctx context.Context, directory string) ([]string, error)
-	// Deposits plaintext as this device's deposit into the repo (EvsRepo.Deposit): one a write queue keeps for an away
-	// holder is done as far as the merge goes.
+	// Deposits plaintext as this device's deposit into the repo (EvsRepo.Deposit), committed at the destination when it
+	// answers: the source is freed next, so none may wait in a write queue.
 	Deposit(ctx context.Context, plaintext BlobSource) error
 	// Creates path holding content where it stands absent, answering false where a file stood there already.
 	Create(ctx context.Context, path string, content []byte) (bool, error)
@@ -436,7 +436,7 @@ func (self *mailMergeEvsDestination) List(ctx context.Context, directory string)
 func (self *mailMergeEvsDestination) Deposit(ctx context.Context, plaintext BlobSource) error {
 	reader := NewBlobReader(plaintext)
 	defer reader.Close()
-	_, err := self.repo.Deposit(ctx, &EvsDepositArgs{Body: reader, Size: plaintext.Size()})
+	_, err := self.repo.Deposit(ctx, &EvsDepositArgs{Body: reader, Size: plaintext.Size(), Committed: true})
 	return err
 }
 

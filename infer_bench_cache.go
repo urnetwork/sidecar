@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"math"
 	"math/bits"
 )
@@ -93,26 +94,41 @@ type InferTaskEstimate struct {
 	PreviousRun  *InferUsage `json:"previous_run,omitempty"`
 }
 
-// The observed cache share overrides the bench, including an observed zero.
-// With no measurement, use the uncached input price.
-func (self *InferTaskEstimate) hitRate(rows []InferBenchCache) float64 {
-	for _, usage := range []*InferUsage{self.Run, self.PreviousRun} {
-		if usage != nil && usage.InputTokens > 0 && usage.CachedTokens <= usage.InputTokens {
-			return usage.CacheHitRate()
+// Whether a run counted input a share can be read from.
+func inferUsageShares(usage *InferUsage) bool {
+	return usage != nil && usage.InputTokens > 0 && usage.CachedTokens <= usage.InputTokens
+}
+
+// The observed cache share overrides the bench, including an observed zero, and is said to come from the run or its program.
+// With no measurement, use the uncached input price. An estimate that names no strength takes strength, the model's own.
+func (self *InferTaskEstimate) cachedShare(rows []InferBenchCache, strength HarnessStrength) (h float64, from string) {
+	if inferUsageShares(self.Run) {
+		return self.Run.CacheHitRate(), InferPlacementFromRun
+	}
+	if inferUsageShares(self.PreviousRun) {
+		return self.PreviousRun.CacheHitRate(), InferPlacementFromProgram
+	}
+	tasks := []string{self.TaskType}
+	switch PickerTask(self.TaskType) {
+	case PickerQuickFix, PickerHardBug, PickerBuild:
+		// a bench that measured the code tasks together stands for each
+		tasks = append(tasks, "code")
+	}
+	named := cmp.Or(self.Strength, string(strength.effective()))
+	for _, task := range tasks {
+		for _, row := range rows {
+			if row.TaskType == task && row.Strength == named {
+				return InferCacheHitRate(row.CachedTokens, row.InputTokens), InferPlacementFromBench
+			}
 		}
 	}
-	for _, row := range rows {
-		if row.TaskType == self.TaskType && row.Strength == self.Strength {
-			return InferCacheHitRate(row.CachedTokens, row.InputTokens)
-		}
-	}
-	return 0
+	return 0, ""
 }
 
 // §6.6.1's E in nano-USD, computed on a copy of the price fields from the
 // catalog. The projection counts writes in the uncached class as §50.5 does.
-func (self *InferTaskEstimate) price(remote *InferRemoteModel, rows []InferBenchCache) float64 {
-	h := self.hitRate(rows)
+func (self *InferTaskEstimate) price(remote *InferRemoteModel, rows []InferBenchCache, strength HarnessStrength) float64 {
+	h, _ := self.cachedShare(rows, strength)
 	input := float64(remote.InputNanoUsdPerMillion)*(1-h) + float64(remote.CachedInputNanoUsdPerMillion)*h
 	return (input*float64(self.InputTokens) + float64(remote.OutputNanoUsdPerMillion)*float64(self.OutputTokens)) / 1_000_000
 }
@@ -126,10 +142,10 @@ func (self *InferCatalog) PlaceForTask(estimate *InferTaskEstimate) (*InferCatal
 	var best *InferCatalogEntry
 	var cost float64
 	for _, entry := range self.Entries() {
-		if entry.Kind != InferCatalogKindTee || entry.Remote == nil || entry.Unavailable != "" || !entry.matchesPolicyModel() {
+		if entry.Kind != InferCatalogKindTee || entry.Remote == nil || entry.Unavailable != "" || !entry.matchesPolicyModel() || entry.Probe.Refuses() {
 			continue
 		}
-		price := estimate.price(entry.Remote, entry.BenchCache)
+		price := estimate.price(entry.Remote, entry.BenchCache, entry.HarnessStrength)
 		if best == nil || price < cost {
 			best, cost = entry, price
 		}
@@ -149,5 +165,5 @@ func (self *InferModelsEntry) ProjectedSolvedTaskNanoUsd(estimate *InferTaskEsti
 	if self.Remote == nil {
 		return 0, false
 	}
-	return estimate.price(self.Remote, self.BenchCache) / float64(estimate.Solved), true
+	return estimate.price(self.Remote, self.BenchCache, self.HarnessStrength) / float64(estimate.Solved), true
 }

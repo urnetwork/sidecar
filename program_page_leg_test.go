@@ -379,6 +379,26 @@ func TestProgramsPageImportFromBytesInMemory(t *testing.T) {
 		t.Fatalf("trust: %+v %s", reply, reply.Programs)
 	}
 
+	// the person's own text over the version they read (§29.13); the version it replaced takes no second edit
+	trusted, err := list.TrustReview(context.Background(), result.ProgramId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewrite := []byte(`{"id":"e1","op":"program_instructions","program":"` + result.ProgramId.String() + `","version":"` + trusted.Version.String() +
+		`","agent":"` + trusted.Agents[1].Name + `","instructions":"Check each number."}`)
+	reply = testProgramPageDecode(t, host.HandleJson(context.Background(), rewrite))
+	edited := &ProgramInstructionsResult{}
+	if !reply.Ok || json.Unmarshal(reply.Programs, edited) != nil || !edited.Changed || edited.ProgramId != result.ProgramId || edited.Version == trusted.Version {
+		t.Fatalf("the edit: %+v %s", reply, reply.Programs)
+	}
+	now, err := list.TrustReview(context.Background(), result.ProgramId)
+	if err != nil || now.Version != edited.Version || now.Agents[1].Instructions != "Check each number." || now.Agents[0].Instructions != trusted.Agents[0].Instructions {
+		t.Fatalf("the program after the edit: %+v %v", now, err)
+	}
+	if reply = testProgramPageDecode(t, host.HandleJson(context.Background(), rewrite)); reply.Ok || world.store.putCount() != 3 {
+		t.Fatalf("a stale edit was saved: %+v", reply)
+	}
+
 	small := DefaultProgramSettings()
 	small.CompressedMaxByteCount = int64(len(data) / 2)
 	smallHost, err := NewProgramPageHost(&ProgramPageHostArgs{
@@ -394,7 +414,7 @@ func TestProgramsPageImportFromBytesInMemory(t *testing.T) {
 	large := &testProgramPageCountingReader{reader: bytes.NewReader(data)}
 	reply = testProgramPageDecode(t, smallHost.HandleImportJson(context.Background(), []byte(`{"id":"i3","op":"program_import_review"}`), large))
 	if reply.Ok || reply.Code != "too_large" || reply.Reason != ProgramPageReasonAgentxRefused || reply.Rule != programPageCompressedRule ||
-		int64(large.count) > small.CompressedMaxByteCount+1 || world.store.putCount() != 2 {
+		int64(large.count) > small.CompressedMaxByteCount+1 || world.store.putCount() != 3 {
 		t.Fatalf("a drop past the limit: %+v, %d bytes read of a %d limit", reply, large.count, small.CompressedMaxByteCount)
 	}
 }
@@ -424,6 +444,7 @@ func TestProgramsPageRequestShapes(t *testing.T) {
 		{request: `{"id":"a 7","op":"program_list"}`, code: "invalid"},
 		{request: `{"id":"a8","op":"program_show","program":"not-an-id"}`, id: "a8", code: "invalid"},
 		{request: `{"id":"a9","op":"program_list"}`, id: "a9", code: "unavailable"},
+		{request: `{"id":"b1","op":"program_instructions","trusted":true}`, id: "b1", code: "invalid"},
 		{request: `not json`, code: "invalid"},
 	} {
 		reply := testProgramPageDecode(t, host.HandleJson(context.Background(), []byte(refused.request)))

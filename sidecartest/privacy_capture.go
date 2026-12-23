@@ -22,9 +22,11 @@ import (
 	"io"
 	"net/netip"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/urnetwork/connect"
 )
@@ -47,6 +49,12 @@ type PrivacyCaptureSettings struct {
 	FrameHeldByteCount int64
 	// The longest text a client registers of itself at api, which the exchange then tells the network's other clients. 4096.
 	PeerTextMaxByteCount int
+	// About how long a chunk is where response bodies are held by their chunks (HoldChunks): one is at least a quarter of
+	// it, unless its body ends, and at most eight times. 1 KiB.
+	ChunkByteCount int
+	// How many items a scan reads at once, each on a processor of its own: at most 8, for the views of each are held while
+	// it is read.
+	ScanItemConcurrency int
 }
 
 // A new instance on every call.
@@ -56,6 +64,8 @@ func DefaultPrivacyCaptureSettings() *PrivacyCaptureSettings {
 		SecretMinByteCount:   16,
 		FrameHeldByteCount:   256 * 1024 * 1024,
 		PeerTextMaxByteCount: 4096,
+		ChunkByteCount:       1024,
+		ScanItemConcurrency:  min(runtime.GOMAXPROCS(0), 8),
 	}
 }
 
@@ -135,6 +145,16 @@ type PrivacyItem struct {
 	Body []byte
 	// When set, read in place of Body: a large object streams through the scan.
 	Open func() (io.ReadCloser, error)
+	// When set, the body in place of Body (HoldChunks).
+	chunked *privacyChunkedBody
+}
+
+// The body of an item that is not a stream.
+func (self *PrivacyItem) heldBody() []byte {
+	if self.chunked != nil {
+		return self.chunked.bytes()
+	}
+	return self.Body
 }
 
 // What a needle is.
@@ -234,6 +254,8 @@ type PrivacyCapture struct {
 	withoutForms []string
 	// The forwarding scenario verifies an intended six-digit confirmation code as an application value.
 	mailForwardCode bool
+	// set where response bodies are held by their chunks (HoldChunks)
+	chunks *privacyChunks
 }
 
 // A capture on the default settings.
@@ -406,7 +428,7 @@ func (self *PrivacyCapture) Bodies(class PrivacyClass, name string) [][]byte {
 	bodies := [][]byte{}
 	for _, item := range slices.Concat(self.items, self.frames) {
 		if item.Class == class && item.Name == name && item.Open == nil {
-			bodies = append(bodies, item.Body)
+			bodies = append(bodies, item.heldBody())
 		}
 	}
 	return bodies
@@ -543,12 +565,23 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 				(rule.says == nil || rule.says.Match(item.Body))
 		})
 	}
-	for _, item := range items {
+	// the matcher is only read from here on; the findings keep the items' order
+	itemFindings := make([][]*PrivacyFinding, len(items))
+	var taken atomic.Int64
+	var scans sync.WaitGroup
+	for range min(max(1, self.settings.ScanItemConcurrency), len(items)) {
+		scans.Go(func() {
+			for at := int(taken.Add(1)) - 1; at < len(items); at = int(taken.Add(1)) - 1 {
+				if items[at].Class != PrivacyClassMx4Input {
+					itemFindings[at] = matcher.scanItem(items[at])
+				}
+			}
+		})
+	}
+	scans.Wait()
+	for at, item := range items {
 		classItemCounts[item.Class] += 1
-		if item.Class == PrivacyClassMx4Input {
-			continue
-		}
-		for _, finding := range matcher.scanItem(item) {
+		for _, finding := range itemFindings[at] {
 			if !declared(item, finding) {
 				findings = append(findings, finding)
 			}

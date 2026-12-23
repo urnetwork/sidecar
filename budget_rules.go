@@ -11,7 +11,8 @@
 //	           per subject, per member or per network, by UTC day and month; one per agent or per subject replaces the
 //	           defaults counted per the same subject in its period, a raise or a narrowing: per agent the agent's, per
 //	           subject the tagged sidecar's, or an untagged device's own and its ceiling; per member and per network
-//	           add budgets the broker alone counts, across devices
+//	           add budgets the broker alone counts, across devices. An agents' enclave's calls are its sponsor's spend
+//	           (§9.4), so its sponsor's rows bind them too, but for a per subject one, which is each device's own
 //	run        a Harness's or a gateway grant's budget for its run, which its holder passes
 //	raises     an approved kind-21 raise lifts the one budget it names, for its period, until its expiry (§7.4, §8.6)
 //
@@ -227,7 +228,9 @@ func computeBudgetRowPeriods(row *protocol.AclComputeBudgetRow) []ComputeBudgetP
 }
 
 // The compute block's budget rows that bind subject at now: each whose subject atom it holds (AclState's
-// SubjectHoldsAtom), none where the rows hold no compute block.
+// SubjectHoldsAtom), and for an agents' enclave, which holds no atom as a rule's source, each that names it by its tags,
+// as autogroup:tagged does, or its sponsor, whose spend its calls are, but for the sponsor's rows per subject, which are
+// each device's own; none where the rows hold no compute block.
 func ComputePolicyBudgetsBinding(state *AclState, subject AclSubject, now time.Time) []*protocol.AclComputeBudgetRow {
 	binding := []*protocol.AclComputeBudgetRow{}
 	if state == nil {
@@ -235,7 +238,11 @@ func ComputePolicyBudgetsBinding(state *AclState, subject AclSubject, now time.T
 	}
 	for _, row := range state.rows.GetComputeRows().GetBudgets() {
 		atomId, err := IdFromBytes(row.GetSubject())
-		if err == nil && state.SubjectHoldsAtom(subject, atomId, now) {
+		if err != nil {
+			continue
+		}
+		if state.SubjectHoldsAtom(subject, atomId, now) || state.agentsEnclaveTagsHoldAtom(subject, atomId, now) ||
+			AclComputeBudgetPer(row.GetPer()) != AclComputeBudgetPerSubject && state.agentsEnclaveSponsorHoldsAtom(subject, atomId, now) {
 			binding = append(binding, row)
 		}
 	}

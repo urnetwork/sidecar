@@ -104,6 +104,39 @@ func TestComputeTierRowMovesOnlyForward(t *testing.T) {
 	}
 }
 
+// A store's subscription keeps the device that first reported it through its renewals and upgrades (§48.6); another
+// subscription starts with none.
+func TestComputeTierKeepsTheStoresDevice(t *testing.T) {
+	networkId, phoneId := sidecar.NewId(), sidecar.NewId()
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, 0)
+	current := &model.ComputeTier{NetworkId: networkId, Tier: model.ComputeTierLevelMini, Market: model.ComputeMarketAppStore, MarketRef: "1000",
+		PeriodStart: start, PeriodEnd: end, State: model.ComputeTierStateActive, StoreSidecarId: &phoneId}
+	for name, c := range map[string]struct {
+		change *ComputeTierChange
+		kept   bool
+	}{
+		"a renewal": {change: &ComputeTierChange{NetworkId: networkId, Tier: sidecar.ComputeTierMini, Market: model.ComputeMarketAppStore, MarketRef: "1000",
+			PeriodStart: end, PeriodEnd: end.AddDate(0, 1, 0), State: model.ComputeTierStateActive}, kept: true},
+		"an upgrade": {change: &ComputeTierChange{NetworkId: networkId, Tier: sidecar.ComputeTierPro, Market: model.ComputeMarketAppStore, MarketRef: "1000",
+			PeriodStart: start, PeriodEnd: end, State: model.ComputeTierStateActive}, kept: true},
+		"a billing retry": {change: &ComputeTierChange{NetworkId: networkId, Market: model.ComputeMarketAppStore, MarketRef: "1000",
+			State: model.ComputeTierStateRetry}, kept: true},
+		"another subscription": {change: &ComputeTierChange{NetworkId: networkId, Tier: sidecar.ComputeTierPro, Market: model.ComputeMarketGooglePlay, MarketRef: "token-b",
+			PeriodStart: start, PeriodEnd: end, State: model.ComputeTierStateActive}},
+	} {
+		next := computeTierNext(current, c.change)
+		if next == nil || (next.StoreSidecarId != nil) != c.kept || (c.kept && *next.StoreSidecarId != phoneId) || next.Check() != nil {
+			t.Errorf("%s: wrote %+v", name, next)
+		}
+	}
+	stripe := *current
+	stripe.Market = model.ComputeMarketStripe
+	if stripe.Check() == nil {
+		t.Error("a Stripe tier with a store's device passed")
+	}
+}
+
 // A paid month takes the network's tier where it is the plan's own or no plan renews, and never from another plan.
 func TestComputePaidPeriodTakesTheTierOfItsOwnPlan(t *testing.T) {
 	stripeRef, storeRef := "sub_a", "1000"

@@ -4,6 +4,10 @@
 //	ur mail enable [--network=<net>]   asks on /dev/tty, then turns mail on: mailcfg, this device's member's mailbox and
 //	                                   its RepoAdmin, their statements filed by that yes, then POST /mail/enable, which
 //	                                   turns on the network's mail records (§12)
+//	ur mail enable --here [--network=<net>]
+//	                                   asks on /dev/tty, then makes this device the Community network's receiver, its
+//	                                   store holding a new mailbox: for a network whose receiving device is gone, and
+//	                                   refused while another of its devices still receives (§15.4)
 //	ur mail disable [--network=<net>]  asks on /dev/tty, then turns mail off: POST /mail/disable, after which the
 //	                                   network's addresses take no mail. Its messages and addresses stay
 //	ur mail status [--network=<net>]   the network's mail status, this device's receiver and sender, each with why it
@@ -45,7 +49,7 @@ const (
 func init() {
 	registerUrCommand(&urCommand{
 		name: "mail",
-		usage: "  ur mail enable [--network=<net>]\n  ur mail disable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
+		usage: "  ur mail enable [--here] [--network=<net>]\n  ur mail disable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
 			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]",
 		summary: "turn mail on or off for the network, check its records, show its status, make its IMAP credential, remove an approved recipient, review placement or manage mailbox indexing",
@@ -58,12 +62,23 @@ func init() {
 // What ur mail enable asks before it makes anything.
 const urMailEnableQuestion = "Turn mail on for your network? It makes the network's mail settings and your mailbox, and the daemon stays up while mail is on."
 
+// What ur mail enable --here asks before it makes a mailbox beside one a lost device held.
+const urMailHereQuestion = "Receive your network's mail on this device from now on? Do this only when the device that received it is gone: this one starts a new mailbox, and mail kept only on the other device stays there."
+
+// mail.enable's parameters.
+type urMailEnableParams struct {
+	Network string `json:"network,omitempty"`
+	// this device takes the receiver's place on a Community network (MailClient.ChooseReceiverHere)
+	Here bool `json:"here,omitempty"`
+}
+
 // What ur mail disable asks before the network's addresses stop taking mail.
 const urMailDisableQuestion = "Turn mail off for your network? Its addresses stop taking mail on every device; your messages and addresses stay."
 
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {
 	EnableFiledBy(ctx context.Context, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error)
+	ChooseReceiverFiledBy(ctx context.Context, origin sidecar.SidecarActOrigin, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error)
 	Disable(ctx context.Context) error
 	Status(ctx context.Context) (*sidecar.MailClientStatus, error)
 	Aliases(ctx context.Context) ([]*sidecar.MailAddressLookup, error)
@@ -215,7 +230,7 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			// it makes repos in the person's name, so it is their yes: ur's on /dev/tty, or an app's button
 			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urNetworkParams{}
+				params := &urMailEnableParams{}
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
@@ -227,7 +242,13 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				enabled, err := client.EnableFiledBy(ctx, statements)
+				enable := client.EnableFiledBy
+				if params.Here {
+					enable = func(ctx context.Context, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error) {
+						return client.ChooseReceiverFiledBy(ctx, sidecar.SidecarActConfirmed, fileStatement)
+					}
+				}
+				enabled, err := enable(ctx, statements)
 				if err != nil {
 					return nil, err
 				}
@@ -280,7 +301,11 @@ func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["records"] == true:
 		return runUrMailRecords(ctx, cli, options)
 	case options["enable"] == true:
-		confirmed, err := confirmOnTty(cli, urMailEnableQuestion)
+		here, question := options["--here"] == true, urMailEnableQuestion
+		if here {
+			question = urMailHereQuestion
+		}
+		confirmed, err := confirmOnTty(cli, question)
 		if err != nil {
 			return err
 		}
@@ -289,7 +314,7 @@ func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return nil
 		}
 		reply := &urMailEnableReply{}
-		if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, true, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodMailEnable, &urMailEnableParams{Network: network, Here: here}, true, reply); err != nil {
 			return err
 		}
 		cli.printf("mail is on for the network; the daemon stays up while it is\n")

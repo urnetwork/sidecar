@@ -40,6 +40,40 @@ func (self *fileNamesCache) matches(pin, index *EvsPin, auth []byte) bool {
 		index.RepoId == pin.RepoId && self.IndexId == index.RefId && self.IndexVersion == index.Version && self.IndexChain == index.Chain
 }
 
+// What a find read of the ref before, where neither it, its index nor the policy moved since: the heads are the store's
+// own, read by this find. The rows are shared, and no reader writes to them.
+func (self *EvsRepo) heldNamesAt(refId Id, head *indexRefHead, indexId Id, index *indexRefHead, auth []byte) *FileNames {
+	value, _ := self.client.namesHeld.Load(evsRefKey{repoId: self.repoId, refId: refId})
+	held, _ := value.(*fileNamesCache)
+	if held == nil || len(auth) == 0 || !bytes.Equal(held.Auth, auth) || held.Names.HeadVersion != head.version || held.Chain != head.chain ||
+		held.IndexId != indexId || held.IndexVersion != index.version || held.IndexChain != index.chain {
+		return nil
+	}
+	names := *held.Names
+	return &names
+}
+
+// Keeps what a find read in memory, within NamesHeldCount: the ref read last stays, and others go until it fits.
+func (self *EvsClient) holdNames(cache *fileNamesCache) {
+	self.namesCacheLock.Lock()
+	defer self.namesCacheLock.Unlock()
+	key := evsRefKey{repoId: cache.Names.RepoId, refId: cache.Names.RefId}
+	self.namesHeld.Delete(key)
+	left := self.settings.NamesHeldCount - len(cache.Names.Files)
+	if left < 0 {
+		return
+	}
+	self.namesHeld.Range(func(other, value any) bool {
+		if count := len(value.(*fileNamesCache).Names.Files); count <= left {
+			left -= count
+		} else {
+			self.namesHeld.Delete(other)
+		}
+		return true
+	})
+	self.namesHeld.Store(key, cache)
+}
+
 // Read all authenticated chunks through EOF before consulting the rows.
 func (self *EvsRepo) cachedFileNames(pin *EvsPin, auth []byte) *FileNames {
 	if self.client.args.Store == nil {
@@ -75,6 +109,9 @@ func (self *EvsRepo) cachedFileNames(pin *EvsPin, auth []byte) *FileNames {
 // Snapshot replacement is optional. A locked or full cache must not
 // change the verified online answer or publish a partial offline result.
 func (self *EvsRepo) cacheFileNames(names *FileNames, head *indexRefHead, indexId Id, index *indexRefHead, auth []byte) {
+	held := *names
+	cache := &fileNamesCache{Names: &held, Auth: auth, Chain: head.chain, IndexId: indexId, IndexVersion: index.version, IndexChain: index.chain}
+	self.client.holdNames(cache)
 	if self.client.args.Store == nil {
 		return
 	}
@@ -83,7 +120,6 @@ func (self *EvsRepo) cacheFileNames(names *FileNames, head *indexRefHead, indexI
 		return
 	}
 	key := fileNamesCacheKey(self.repoId, names.RefId)
-	cache := &fileNamesCache{Names: names, Auth: auth, Chain: head.chain, IndexId: indexId, IndexVersion: index.version, IndexChain: index.chain}
 	self.client.namesCacheLock.Lock()
 	defer self.client.namesCacheLock.Unlock()
 	writer, err := store.Create(key)
@@ -137,7 +173,8 @@ func (self *fileNamesShelf) usedMs(key string, opened map[string]int64) int64 {
 }
 
 // When a file of each ref was last read on this device, by its partition's key.
-// The reads of the index itself are nobody's opening of the repo.
+// The reads of the index itself, its listing too, are nobody's opening of the
+// repo.
 func (self *EvsPinStore) openedNames() (map[string]int64, error) {
 	if err := self.load(); err != nil {
 		return nil, err
@@ -148,7 +185,7 @@ func (self *EvsPinStore) openedNames() (map[string]int64, error) {
 	for repoId, repo := range self.repoIdRepos {
 		refIdMs := map[Id]int64{}
 		for _, read := range repo.reads {
-			if !strings.HasPrefix(read.Path, indexFileModePrefix) {
+			if !strings.HasPrefix(read.Path+"/", indexFileModePrefix) {
 				refIdMs[read.RefId] = max(refIdMs[read.RefId], read.UsedAt.UnixMilli())
 			}
 		}

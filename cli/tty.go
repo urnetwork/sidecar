@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The longest line read from the terminal: far past any pass a person types, so a stuck input cannot hold memory.
@@ -70,6 +72,11 @@ func confirmOnTty(cli *urCli, question string) (bool, error) {
 	}
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return answer == "y" || answer == "yes", nil
+}
+
+// The person's next line at the terminal, waited for as long as they take.
+func awaitTtyLine(reader *bufio.Reader) ([]byte, error) {
+	return sidecar.AwaitPerson("your answer at the terminal", func() ([]byte, error) { return readTtyLine(reader) })
 }
 
 // One line from reader, at most urTtyMaxLineByteCount bytes, without its line ending.

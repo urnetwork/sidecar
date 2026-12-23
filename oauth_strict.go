@@ -509,11 +509,10 @@ func (self *ConnectionClient) awaitAttempt(ctx context.Context, store *Connectio
 		if poll := self.settings.StrictAttemptPollInterval; 0 < poll && poll < wait {
 			wait = poll
 		}
-		select {
-		case <-notify:
-		case <-self.clock.After(wait):
-		case <-ctx.Done():
-			return nil, false, ctx.Err()
+		awaited := &HarnessWait{Row: "K-76", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall,
+			On: "another device's refresh of this connection", Deadline: self.clock.Now().Add(wait)}
+		if err := WaitRegistered(ctx, self.clock, awaited, notify, func() error { return nil }); err != nil {
+			return nil, false, err
 		}
 	}
 }

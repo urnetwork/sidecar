@@ -60,7 +60,9 @@ func TestLimitSentencesAreWhole(t *testing.T) {
 	for limitKey := range limitKeyWords {
 		for _, limit := range []int64{0, 1, 2, 5 << 30} {
 			sentence := LimitSentence(&QuotaRefusal{LimitKey: limitKey, Limit: limit, Used: limit, RetryAfterMs: 1000})
-			if !strings.HasSuffix(sentence, "Try again in 1 second.") || strings.Contains(sentence, "  ") || strings.Contains(sentence, limitKey) && limitKey != "team" {
+			// a key of one word, storage or data, is also the plain word for what it limits
+			named := strings.Contains(limitKey, "_") && strings.Contains(sentence, limitKey)
+			if !strings.HasSuffix(sentence, "Try again in 1 second.") || strings.Contains(sentence, "  ") || named {
 				t.Errorf("%s at %d reads %q", limitKey, limit, sentence)
 			}
 		}

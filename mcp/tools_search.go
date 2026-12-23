@@ -178,6 +178,8 @@ func mcpSearchEnv(ctx context.Context, call *McpCall, result *McpResult) (*sidec
 		Taint:       result.Untrusted,
 		Fence:       result.Fence,
 		Secret:      matcher.Matches,
+		// mcpRunTool refuses a result that any of holds a secret
+		ScreenedWhole: true,
 		// Each hit passes the same path guard as an EVS read, including mailbox vaults and approved recipients.
 		Admit: func(repoId sidecar.Id, path string) bool {
 			target := mcpEvsTarget(call, repoId, McpRepoSearch, path)

@@ -101,6 +101,17 @@ type supportOutboxItem struct {
 	// The policy's recipient scope when the draft was prepared, separate from its approved bytes.
 	Scope string      `json:"scope,omitempty"`
 	Hold  SupportHold `json:"hold,omitempty"`
+	// An automatic report's sender and code (support_auto.go); nil for every message a person or an agent sent.
+	Auto *supportOutboxAuto `json:"auto,omitempty"`
+}
+
+// Who sent it, as the view and the vault name them: an agent's name, an automatic report of sidecar's own by its opaque
+// reference, "" for the person.
+func (self *supportOutboxItem) sender() string {
+	if self.Agent == "" && self.Auto != nil {
+		return self.Auto.Sender
+	}
+	return self.Agent
 }
 
 // When the message's retry window began: its creation, or the person's last Resend.
@@ -164,6 +175,8 @@ type supportState struct {
 	LastBundleMillis int64             `json:"last_bundle_ms,omitempty"`
 	// the agent of each message waiting in the outbox, by client_ref, for the outbox's limits
 	Waiting map[string]string `json:"waiting,omitempty"`
+	// the last automatic report of each code by each sender, for their own limits (support_auto.go)
+	AutoReports []*supportAutoReport `json:"auto_reports,omitempty"`
 }
 
 // An unattributed view can answer an empty page but cannot assign an existing conversation to its current reader. The
@@ -244,7 +257,7 @@ func (self *supportState) apply(event *SupportServiceEvent, now time.Time, maxCo
 		// A reply may accompany a status change (§28.5). Keep the sequence even when there is no text.
 		item.Messages = append(item.Messages, &supportItemMessage{Seq: event.Seq, Text: event.Note, Millis: at.UnixMilli(), Reply: true})
 	case "submitted", "followup":
-		message := &supportItemMessage{Seq: event.Seq, ClientRef: event.ClientRef, Agent: event.Agent, Tier: event.Tier, Text: event.Body, Millis: at.UnixMilli()}
+		message := &supportItemMessage{Seq: event.Seq, ClientRef: event.ClientRef, Agent: event.Agent, Tier: event.Tier, Text: event.message(), Millis: at.UnixMilli()}
 		for _, held := range item.Messages {
 			// this device's own message, which the view took as it was acknowledged
 			if supportSameClientRef(held.ClientRef, event.ClientRef) {
@@ -253,7 +266,7 @@ func (self *supportState) apply(event *SupportServiceEvent, now time.Time, maxCo
 			}
 		}
 		item.Messages = append(item.Messages, message)
-		if event.Agent != "" && !slices.Contains(item.Agents, event.Agent) {
+		if event.Agent != "" && !message.isAutomatic() && !slices.Contains(item.Agents, event.Agent) {
 			item.Agents = append(item.Agents, event.Agent)
 		}
 	default:
@@ -269,7 +282,11 @@ func (self *supportState) apply(event *SupportServiceEvent, now time.Time, maxCo
 func (self *supportState) applySent(answer *supportEntryAnswer, item *supportOutboxItem, body *SupportBody, now time.Time, maxCount int) bool {
 	viewed := self.itemOrNew(answer.Id, now, maxCount)
 	if answer.Status != "" {
-		viewed.Status = answer.Status
+		// the item as it stood once the service took the message
+		viewed.Status, viewed.Final = answer.Status, answer.Final
+		if answer.FixedIn != "" {
+			viewed.FixedIn = answer.FixedIn
+		}
 	}
 	for _, message := range viewed.Messages {
 		if supportSameClientRef(message.ClientRef, item.ClientRef) || message.Seq == answer.Seq {
@@ -277,7 +294,7 @@ func (self *supportState) applySent(answer *supportEntryAnswer, item *supportOut
 		}
 	}
 	viewed.Messages = append(viewed.Messages, &supportItemMessage{
-		Seq: answer.Seq, ClientRef: item.ClientRef, Agent: item.Agent, Tier: item.Tier, Text: body.Text, Millis: now.UnixMilli(),
+		Seq: answer.Seq, ClientRef: item.ClientRef, Agent: item.sender(), Tier: item.Tier, Text: body.Text, Millis: now.UnixMilli(),
 	})
 	viewed.UpdatedMillis = now.UnixMilli()
 	if item.Agent != "" && !slices.Contains(viewed.Agents, item.Agent) {
@@ -308,10 +325,7 @@ func (self *supportItem) stub(reader string) *SupportItemStub {
 			}
 		case !message.Reply:
 			stub.Messages += 1
-			sender := message.Agent
-			if sender == "" {
-				sender = "you"
-			}
+			sender := message.sender()
 			if !slices.Contains(stub.Senders, sender) {
 				stub.Senders = append(stub.Senders, sender)
 			}
@@ -777,6 +791,11 @@ func (self *SupportClient) storeOutboxItemFiles(ctx context.Context, owner suppo
 	// it counts against §28.14's limits from now, whether it waits for its post or for a decision, so a backlog the
 	// service's return releases cannot pass them
 	return self.changeStateFor(ctx, owner, func(state *supportState) error {
+		if item.Auto != nil {
+			// an automatic report has limits of its own and takes none of a message's
+			state.noteAutomatic(item, self.settings.AutoReportRetention)
+			return nil
+		}
 		state.Sends = append(state.Sends, &supportSend{Agent: item.Agent, Millis: item.CreatedMillis})
 		if item.Logs {
 			state.LastBundleMillis = item.CreatedMillis

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // An edge client's connect identity, as stable as its client id (§13.6; QD-1174).
 // api derives an edge client's id from its environment, host, block, slot and index, so a restart, or a deploy into a

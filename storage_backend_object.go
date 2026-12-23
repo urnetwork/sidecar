@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A local store's objects (§11.13.1's backend row, D-EVS-72): what each BlobCluster request does to one key.
 //

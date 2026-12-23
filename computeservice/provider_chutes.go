@@ -14,8 +14,8 @@
 //	              instance asked, relayed byte for byte under chutes-e2e-v1. The broker verifies none of it (§5.6)
 //	Usage         through the deployment's authenticated read by invocation. Absent that read the provider
 //	              refuses. Settlement separately authenticates the pre-dispatch binding and exact billed units.
-//	Catalog       refused: no read of Chutes' models and gamma prices is built for the adapter, so a deployment that
-//	              enabled Chutes would list none of its models (the hourly read keeps its last for it)
+//	Catalog       its public list of confidential models with their prices, and its count of each one's instances
+//	              (provider_chutes_catalog.go), refused until a capture confirms the names it needs
 //  Payment       SN64 gamma at the configured triple after a live services.json check at each gate.
 //                Only the explicit K-112 fallback uses the prepaid API key instead.
 //  Balance       gamma's account in nano-USD, read under K_P (CO-97).
@@ -63,6 +63,8 @@ type ComputeChutesProviderSettings struct {
 	// Bounds on the SN64 service and payment reads, independent of model responses.
 	PaymentMaxByteCount int64
 	PaymentTimeout      time.Duration
+	// The hourly catalog read, whose unconfirmed names keep it refused by default.
+	Catalog *ComputeChutesCatalogSettings
 	// The adapter's bounds and Chutes' documented facts, its unconfirmed invocation id header among them.
 	Tee *ComputeChutesTeeSettings
 	// The broker's TEE bounds the provider's reads take: the instance list's limits, and the prepare and invoke
@@ -78,6 +80,7 @@ func DefaultComputeChutesProviderSettings() *ComputeChutesProviderSettings {
 	return &ComputeChutesProviderSettings{
 		PaymentMaxByteCount: 64 * 1024,
 		PaymentTimeout:      10 * time.Second,
+		Catalog:             DefaultComputeChutesCatalogSettings(),
 		Tee:                 DefaultComputeChutesTeeSettings(),
 		Broker:              DefaultComputeTeeBrokerSettings(),
 		Attest:              sidecar.DefaultAttestSettings(),
@@ -98,6 +101,9 @@ func (self *ComputeChutesProviderSettings) Validate() error {
 		if err != nil || triple.Netuid != computeChutesNetuid || self.UsdcFallback {
 			return errors.New("chutes: gamma requires its SN64 triple with fallback off")
 		}
+	}
+	if err := self.Catalog.Validate(); err != nil {
+		return err
 	}
 	if err := self.Tee.Validate(); err != nil {
 		return err
@@ -303,9 +309,59 @@ type computeChutesEvidenceEntry struct {
 // See ComputeProvider: the instance's entry of the chute's evidence for nonce (the file header's Evidence row). An
 // answer that is not whole, names the instance in no entry or in more than one, or comes past its bound is refused.
 func (self *chutesProvider) Evidence(ctx context.Context, modelId string, instanceId string, nonce []byte) (*ComputeEvidence, error) {
+	if instanceId == "" || self.settings.Attest.ChutesInstanceIdMaxByteCount < len(instanceId) {
+		return nil, fmt.Errorf("%w: no instance to read evidence for", errComputeChutesProvider)
+	}
+	entries, err := self.evidenceEntries(ctx, modelId, nonce)
+	if err != nil {
+		return nil, err
+	}
+	var found json.RawMessage
+	for _, entry := range entries {
+		if entry.instanceId != instanceId {
+			continue
+		}
+		if found != nil {
+			return nil, fmt.Errorf("%w: evidence names the instance twice", errComputeChutesProvider)
+		}
+		found = entry.document
+	}
+	if found == nil {
+		return nil, fmt.Errorf("%w: evidence names no such instance", errComputeChutesProvider)
+	}
+	return &ComputeEvidence{Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: bytes.Clone(found)}, nil
+}
+
+var _ computeModelEvidenceProvider = (*chutesProvider)(nil)
+
+// See computeModelEvidenceProvider: every instance's entry of one read of the chute's evidence for nonce, which is how
+// Chutes answers it. An answer that names an instance twice is refused whole.
+func (self *chutesProvider) ModelEvidence(ctx context.Context, modelId string, nonce []byte) (map[string]*ComputeEvidence, error) {
+	entries, err := self.evidenceEntries(ctx, modelId, nonce)
+	if err != nil {
+		return nil, err
+	}
+	evidence := make(map[string]*ComputeEvidence, len(entries))
+	for _, entry := range entries {
+		if _, repeated := evidence[entry.instanceId]; repeated {
+			return nil, fmt.Errorf("%w: evidence names an instance twice", errComputeChutesProvider)
+		}
+		evidence[entry.instanceId] = &ComputeEvidence{Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: bytes.Clone(entry.document)}
+	}
+	return evidence, nil
+}
+
+// One entry of Chutes' evidence answer: its instance id, and the entry whole.
+type computeChutesEvidence struct {
+	instanceId string
+	document   json.RawMessage
+}
+
+// One read of the chute's evidence for nonce, at the endpoint the policy pins: its entries as answered.
+func (self *chutesProvider) evidenceEntries(ctx context.Context, modelId string, nonce []byte) ([]computeChutesEvidence, error) {
 	attest := self.settings.Attest
-	if instanceId == "" || attest.ChutesInstanceIdMaxByteCount < len(instanceId) || len(nonce) == 0 {
-		return nil, fmt.Errorf("%w: no instance or nonce to read evidence for", errComputeChutesProvider)
+	if len(nonce) == 0 {
+		return nil, fmt.Errorf("%w: no nonce to read evidence for", errComputeChutesProvider)
 	}
 	provider, err := self.policyLine()
 	if err != nil {
@@ -320,11 +376,33 @@ func (self *chutesProvider) Evidence(ctx context.Context, modelId string, instan
 	}
 	target := &url.URL{Scheme: "https", Host: endpoint.Host, Path: strings.Replace(endpoint.Path, "{model}", modelId, 1),
 		RawQuery: url.Values{"nonce": []string{hex.EncodeToString(nonce)}}.Encode()}
-	ctx, cancel := context.WithTimeout(ctx, attest.ChutesEvidenceTimeout)
+	document, err := self.publicAnswer(ctx, target, attest.ChutesEvidenceTimeout, attest.ChutesEvidenceMaxByteCount)
+	if err != nil {
+		return nil, fmt.Errorf("%w: evidence: %w", errComputeChutesProvider, err)
+	}
+	list := &computeChutesEvidenceList{}
+	if json.Unmarshal(document, list) != nil || list.Evidence == nil {
+		return nil, fmt.Errorf("%w: evidence is not Chutes' answer", errComputeChutesProvider)
+	}
+	entries := make([]computeChutesEvidence, 0, len(list.Evidence))
+	for _, raw := range list.Evidence {
+		entry := &computeChutesEvidenceEntry{}
+		if json.Unmarshal(raw, entry) != nil || entry.InstanceId == nil {
+			return nil, fmt.Errorf("%w: evidence has an entry without its instance id", errComputeChutesProvider)
+		}
+		entries = append(entries, computeChutesEvidence{instanceId: *entry.InstanceId, document: raw})
+	}
+	return entries, nil
+}
+
+// One of Chutes' public answers, read without URnetwork's key and with no redirect followed: refused where it is no 200,
+// or longer than maxByteCount.
+func (self *chutesProvider) publicAnswer(ctx context.Context, target *url.URL, timeout time.Duration, maxByteCount int) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
-	if err != nil || request.URL.Host != endpoint.Host {
-		return nil, fmt.Errorf("%w: the evidence endpoint does not make a request", errComputeChutesProvider)
+	if err != nil || request.URL.Host != target.Host {
+		return nil, errors.New("the endpoint does not make a request")
 	}
 	request.Header.Set("Accept", computeChutesListType)
 	client := *self.args.HttpClient
@@ -333,38 +411,17 @@ func (self *chutesProvider) Evidence(ctx context.Context, modelId string, instan
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, fmt.Errorf("%w: evidence: %w", errComputeChutesProvider, err)
+		return nil, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%w: evidence answered %d", errComputeChutesProvider, response.StatusCode)
+		return nil, fmt.Errorf("answered %d", response.StatusCode)
 	}
-	document, err := io.ReadAll(io.LimitReader(response.Body, int64(attest.ChutesEvidenceMaxByteCount)+1))
-	if err != nil || attest.ChutesEvidenceMaxByteCount < len(document) {
-		return nil, fmt.Errorf("%w: evidence unread or past its bound", errComputeChutesProvider)
+	document, err := io.ReadAll(io.LimitReader(response.Body, int64(maxByteCount)+1))
+	if err != nil || maxByteCount < len(document) {
+		return nil, errors.New("unread or past its bound")
 	}
-	list := &computeChutesEvidenceList{}
-	if json.Unmarshal(document, list) != nil || list.Evidence == nil {
-		return nil, fmt.Errorf("%w: evidence is not Chutes' answer", errComputeChutesProvider)
-	}
-	var found json.RawMessage
-	for _, raw := range list.Evidence {
-		entry := &computeChutesEvidenceEntry{}
-		if json.Unmarshal(raw, entry) != nil || entry.InstanceId == nil {
-			return nil, fmt.Errorf("%w: evidence has an entry without its instance id", errComputeChutesProvider)
-		}
-		if *entry.InstanceId != instanceId {
-			continue
-		}
-		if found != nil {
-			return nil, fmt.Errorf("%w: evidence names the instance twice", errComputeChutesProvider)
-		}
-		found = raw
-	}
-	if found == nil {
-		return nil, fmt.Errorf("%w: evidence names no such instance", errComputeChutesProvider)
-	}
-	return &ComputeEvidence{Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: bytes.Clone(found)}, nil
+	return document, nil
 }
 
 // Query the deployment's authenticated lookup. A missing binding or a mismatched reply
@@ -379,9 +436,4 @@ func (self *chutesProvider) Usage(ctx context.Context, requestId string) (*Compu
 	}
 	answer := *usage
 	return &answer, nil
-}
-
-// See ComputeProvider: refused (the file header's Catalog row).
-func (self *chutesProvider) Catalog(ctx context.Context) (*ComputeProviderCatalog, error) {
-	return nil, fmt.Errorf("%w: no catalog read of Chutes' models and gamma prices is built", errComputeChutesProvider)
 }
