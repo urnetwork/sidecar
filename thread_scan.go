@@ -62,6 +62,8 @@ type ThreadScanSettings struct {
 	DeltaChainCount int
 	// The most packs a repository may hold: 1,000.
 	PackCount int
+	// The most object directories a repository may borrow from, directly or through one another: 16.
+	AlternateCount int
 	// The resolved packed objects a scan keeps for the deltas that follow: 64 MiB.
 	PackCacheByteCount int64
 	// The most stashes, linked worktrees and local branches one repository's scan reads: 1,000, 256 and 2,000.
@@ -85,6 +87,7 @@ func DefaultThreadScanSettings() *ThreadScanSettings {
 		PatchBlobByteCount:  1024 * 1024,
 		DeltaChainCount:     10000,
 		PackCount:           1000,
+		AlternateCount:      16,
 		PackCacheByteCount:  64 * 1024 * 1024,
 		StashCount:          1000,
 		WorktreeCount:       256,

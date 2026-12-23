@@ -19,6 +19,7 @@
 package sidecar
 
 import (
+	"runtime"
 	"time"
 )
 
@@ -126,11 +127,31 @@ type GitSettings struct {
 
 	// GIT-M14-01's stash, tag and grep. The largest reflog read back, refs/stash's: 16 MiB.
 	ReflogByteCount int64
+
+	// The device's packed store (§52.2; git_store.go). The largest pack index read whole: 64 MiB, some two million
+	// objects; a larger one is searched on disk.
+	PackIndexCacheByteCount int64
+	// The resolved objects one command keeps for the deltas that follow: 64 MiB, and 16 MiB on a phone. Non-positive
+	// keeps none.
+	PackCacheByteCount int64
+	// The longest delta chain a read follows: 4,095, the longest git writes.
+	PackReadChainCount int
+	// Our own packing. The earlier objects each is tried against: 10, git's default, and 4 on a phone; non-positive
+	// writes every object whole.
+	PackTryCount int
+	// The longest chain it writes: 50, git's default.
+	PackChainCount int
+	// The most content the tries hold at once: 64 MiB, and 16 MiB on a phone.
+	PackWindowByteCount int64
+	// The largest object a delta is tried for: 16 MiB, and 4 MiB on a phone. A larger one is written whole, streamed.
+	PackDeltaObjectByteCount int64
+	// zlib's level in a pack: 6, git's default.
+	PackCompressionLevel int
 }
 
 // The component's defaults, the only place one is set.
 func DefaultGitSettings() *GitSettings {
-	return &GitSettings{
+	settings := &GitSettings{
 		FileByteCount:         50 * 1024 * 1024,
 		FileCount:             100000,
 		ObjectByteCount:       16 * 1024 * 1024,
@@ -171,5 +192,22 @@ func DefaultGitSettings() *GitSettings {
 		UnsupportedNameByteCount: 64,
 
 		ReflogByteCount: 16 * 1024 * 1024,
+
+		PackIndexCacheByteCount:  64 * 1024 * 1024,
+		PackCacheByteCount:       64 * 1024 * 1024,
+		PackReadChainCount:       4095,
+		PackTryCount:             10,
+		PackChainCount:           50,
+		PackWindowByteCount:      64 * 1024 * 1024,
+		PackDeltaObjectByteCount: 16 * 1024 * 1024,
+		PackCompressionLevel:     6,
 	}
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		// a phone packs in less memory (§52.2's packing row)
+		settings.PackCacheByteCount = 16 * 1024 * 1024
+		settings.PackTryCount = 4
+		settings.PackWindowByteCount = 16 * 1024 * 1024
+		settings.PackDeltaObjectByteCount = 4 * 1024 * 1024
+	}
+	return settings
 }
