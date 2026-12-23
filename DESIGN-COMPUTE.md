@@ -19344,6 +19344,10 @@ host       the person's connection whose service's signed rules list the push, `
 stage      commits that lost a trailer replace the branch in the store, from the person's device, tainted and in
            the import's agent's name, only while it is where the review read it; their committer is that device,
            as for any commit a device writes, and their author stays
+card       the request's summary, set out for a person: the line "Open pull request: gstack, Add rate limits in
+           acme/api", then the description whole, the branch and what it goes into, each commit with its message, and
+           each file. Whoever filed the request wrote it, so it stays under the untrusted heading, each line after a
+           bar; the action above it, as the device built it, is what a yes signs
 tap        one yes to the card, on whichever of the person's devices, is the whole of it: the device that filed it
            then delivers, with nothing left to press on the import's page. One proposal of an import waits at a time,
            and a push meanwhile gives the fetch; a proposal refused, past its not_after or not delivered gives its
