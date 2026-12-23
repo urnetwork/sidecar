@@ -213,6 +213,7 @@ func (self *mailSendOutboxQueue) queue(ctx context.Context, args *mailSendQueueA
 		Source:           args.message,
 		Flags:            args.flags,
 		ApprovalNotAfter: args.notAfter,
+		SendBefore:       args.sendBefore,
 	}, true, self.sent)
 	switch {
 	case err == nil:

@@ -5521,7 +5521,11 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     generation keeps each verified GenRotate's Signed bytes beside its RK_g (§10.5)
     authlog/        §7.9's retained log, as its retain row says: on a member device, every entry from
                     api's retention point on, or on Community from its store holder's, for a site loss
-                    (§19.10) or a lost holder
+                    (§19.10) or a lost holder. One directory a store: once the log goes on in another
+                    store (§11.13.1's whole moves) it is kept in that store's too, so a restart there
+                    still holds the store to the pin this device had. A device that joined the log at its
+                    holder goes on in the hosted store on that join's genesis and head, its enrollment's
+                    naming the island it had before
     approvals/ runs/ restore/ <component>/   §16's approval ledger, run taint and restore points, and
                     each component's state, under keys derived from R_n, evs's with §11.9's pins and a
                     head reader's read records: one per path read (ref_id, path, entry version, pin at
@@ -8084,7 +8088,9 @@ apply(e)   every admitted sidecar: e.n = my.n + 1 and e.prev_chain = my.A, else 
              follower stands; once it holds the key it re-reads every base it applied rows-only, from its
              anchor, judging each head in full, and stands only when that pass agrees, a head that fails
              withholding as ever; the network's first device and a device restarting with its keys keep the
-             full check from the start
+             full check from the start, but where a device lost its kept log and a head is sealed under a
+             generation newer than any it holds, it takes that generation as a device with none does, and
+             then stands on the same full pass alone
     follower (owner decision 317) ur daemon runs one config follower per network it hosts, the device's one
              judge of this log: its projection reader over that Sidecar's api, on Community over its current
              store's holder, and while a migration moves its old store, over that one's too until it ends
@@ -9203,6 +9209,8 @@ message AclComputeRows {
   // JSON for "custodian" or one allow or deny list. Require a broker that enforces it and independent evidence
   // of the allowed place. The person's narrowing, private marks and anonymous exceptions stay on devices.
   string residency = 10;
+  // The block turns off attaching between a member's own devices (DESIGN-COMPUTE.md §7.10, QD-2006). Devices read it.
+  bool own_device_attach_off = 11;
 }
 enum ProgramsShareMode {
   PROGRAMS_SHARE_MODE_UNSPECIFIED = 0;    // the block leaves it out: anyone
@@ -15487,7 +15495,9 @@ paid      under its claim the mover asks for the plan again. One that came back 
           plan does, its store open and taken into use though the tier names the hosted one
 again     a store that moved down and whose plan comes back moves up whole again. Its holder, any Owner's device and
           not the log's founder alone, stops the log and hands api what follows api's own tip, or that tip alone
-          where nothing does (QD-1569); its repos arrive in the tombstones they left once their frees are done
+          where nothing does (QD-1569); its repos arrive in the tombstones they left once their frees are done.
+          A device's store that takes a log back holds its gate at the log's tip before any repo follows, as for an
+          entry it appends, since the repos bring statements signed at the entries the other store took
 unclaimed where no device took the log, an Owner's device that still uses the hosted store hands api the tip it
           verified, so the log goes on. It stops the config repo first, under an id every Owner's device derives from
           that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It is due
@@ -19095,7 +19105,8 @@ group:<group>       a general repo on a file-mode ref, whose readers are the gro
                         TL4 domains, tl4_domains, with the approval's id (§14.4); its bytes u32be(length)
                         || Signed || the message, the Signed of type SIGNED_SMTP_OUTBOX (0x1601, purpose
                         smtp-outbox) over SmtpOutboxEntry{effect_key, message_sha256, sender, recipients,
-                        flags, tl4_domains, create_time_ms, approval_not_after}; mailboxes only
+                        flags, tl4_domains, create_time_ms, approval_not_after,
+                        send_before_ms}; mailboxes only
   or/<h>/<effect_key>   MailOutcomeRecord{outcomes, send_id}: that send's MailOutcome{domain, mode,
                         byte_count, cap_byte_count, outcome, reply_code, retry_after_ms,
                         update_time_ms, tls_level} per recipient domain (§14.5), and its send_id, the
@@ -22823,7 +22834,8 @@ claim    a sidecar's BridgeAddress files the first of its derivations that no ot
 stated   a device that has claimed no address states the derivation a claim would file now in its reach
          answers, and signs no claim for it: its own hook answers its paired devices' Harness attach there, on
          TCP 22 under its island's policy, and nothing else, no hosted port, map, listener or name, which wait
-         for the person's own claim as on any device (BridgeRules.paired_ssh_address); a claim replaces it
+         for the person's own claim as on any device (BridgeRules.paired_ssh_address, 15, which QD-2105's
+         restriction covers: only a sink that reads the private Harness fields gets it); a claim replaces it
 meet     where a paired device's address equals a sidecar of the other device's own island, which that
          device finds as it takes the reach answer, it routes its own island's sidecar and says so in its own
          reach answer, and of the two the one with the greater sidecar_id moves to its next derivation, its
@@ -25577,7 +25589,7 @@ disclosed   script running in https://ur.io (served code, Cloudflare's altered p
 ```
 
 - **Islands ([owner decision 816](#od-816); D-SDK-36).** From M13a, when ur.io's page Worker is a full member device, a Community network with no store indexer gives it an island of its own, the storage service's local backend over the origin private file system (storage, above), and one with a store indexer has it reach the network store over C4's `evs/store` socket, the one socket a browser dials (D-SOCK-18), its sockets component answering every other dial and every listen unavailable, keeping the cache, 2 GiB by `Storage.CacheByteCount` (18.4), where its mirror is, in its IndexedDB database; before M13a an HTTPS-only Worker reaches no Community store. The page of a full member device makes its island's Genesis at first use (§7.9's Bootstrap) in its own browser's store and nowhere else: never at api, never in a store another device holds, and never as a quick burner or a page without member operations, which hold no island. Its member has no vault then, so the first session it starts makes one (§11.12) before it claims the run there (§24.7), as on any device that is its member's first and files a vault by itself. Where the network has a store on another device, the browser stands on its own island until the person joins it to that store, as any device does (§11.13.1): its storage screen shows the store it found by number, and a quick burner, which holds no island, shows it while it waits. The browser's disk keeps `StorageFs`'s contract but for a directory's sync, which no browser offers: a name is as durable as the browser makes its own record of it, and one lost to a power cut reads as a write that never landed. A name missing under a store the browser cleared is an error, never a missing object, so nothing the browser took reads as deleted. A browser without `createSyncAccessHandle` or `move` holds no island and says so. An island's room is the smaller of its cap and what `navigator.storage.estimate()` leaves the origin, at which the service refuses as at its cap, and the browser may clear it whole, under storage pressure or by Safari's seven-day rule (storage, above), so `Status` reports it `Clearable` and the storage screen says that this browser holds the data and may clear it, whether `navigator.storage.persisted()` granted persistence, and that an export or a store indexer keeps a copy, ur.io saying the same wherever the browser device is listed. Export streams the island's sealed files from the frame to the page over a `MessagePort`; the page writes them into a folder by `showDirectoryPicker()` where the browser has it (Chromium), else downloads them as tar parts of at most 256 MiB, each staged in the origin private file system and deleted once saved, so an export needs at most one part's room beside the island; Import reads a folder the person picks (`<input webkitdirectory>`) or those parts, whose files are the folder's, as `ur storage import` reads them once unpacked. The page sees only sealed bytes, as evs does. A move into another store (11.13.1; D-SDK-33) runs in the open page as an app's does, stops with it, and goes on from its record once the person continues it; a settings merge's review stays with a device's app or `ur`. The extension's own Worker (Later) takes the same rule in its origin.
-- **Quick burner (Q-SDK-4).** An ephemeral sidecar: a memory-only keychain (§5.6) on an `ephemeral` client (§7.7), never a genesis signer, reading the member's mailbox by ReaderWraps through an `EvsShare` (§8.8, §15.7) that the consented device admitting it signs, and reaped 30-36 min after its last poll (the lease below, §7.10); with no consented device of its member online, the page waits. It searches the mailbox's two buckets in memory only and never fetches all. On Community the mailbox lives in a local store, so a quick burner reaches it only over C4's `evs/store`, from M13a (D-SOCK-18), while its holder is online ([owner decision 816](#od-816)). It then has the page's client generation and that one dial, no engine, no disk, no island and no other page operation. While it waits it shows the stores it found, each by its safety number, which the device that admits the burner shows too, and never the holder's identity; the person's word on one, the same or different, chooses the store to follow and grants nothing, since the burner is still admitted and the mailbox still shared by that device's signature. A page that finds no holder online shows no store and goes on waiting.
+- **Quick burner (Q-SDK-4).** An ephemeral sidecar: a memory-only keychain (§5.6) on an `ephemeral` client (§7.7), never a genesis signer, reading the member's mailbox by ReaderWraps through an `EvsShare` (§8.8, §15.7) that the consented device admitting it signs, and reaped 30-36 min after its last poll (the lease below, §7.10); with no consented device of its member online, the page waits. It searches the mailbox's two buckets in memory only and never fetches all. It runs no mail client, so its search reads the shared mailbox's own flags (§15.7) for itself, and passes over a message the mailbox only refers to in a group's repo, which its share does not open. On Community the mailbox lives in a local store, so a quick burner reaches it only over C4's `evs/store`, from M13a (D-SOCK-18), while its holder is online ([owner decision 816](#od-816)). It then has the page's client generation and that one dial, no engine, no disk, no island and no other page operation. While it waits it shows the stores it found, each by its safety number, which the device that admits the burner shows too, and never the holder's identity; the person's word on one, the same or different, chooses the store to follow and grants nothing, since the burner is still admitted and the mailbox still shared by that device's signature. A page that finds no holder online shows no store and goes on waiting.
 - **Lease (D-SDK-17).** No resident measures an HTTPS-only host's disconnect, so its polls carry its liveness, in a narrow table rather than `network_client.auth_time`, whose every write updates that table's ~10 indexes, so `ConnectNetworkClient` refreshes it at most hourly (server/model/network_client_model.go:3625-3634):
 
 ```text
@@ -25850,7 +25862,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-36 (proposed).** A browser's Community island is the store's place names in the origin private file system, in the bucket that holds the network's keys, written by the Web Lock's holder alone; its room is the smaller of its cap and the origin's quota; the storage screen says the browser may clear it and that an export or a store indexer keeps a copy; exports go to a picked folder or as tar parts staged one at a time; and a page Worker before M13a, HTTPS-only, reaches no Community store. *Why:* [owner decision 816](#od-816) puts a browser device's island in browser storage the browser may clear; the origin private file system reads and writes file-shaped objects in place; one bucket evicts the island with the keys that open it, never one without the other.
 
-**D-SDK-37 (proposed).** On Community, `SidecarEvs` reads the cache while the holder is unreachable, answering `EVS_HOLDER_OFFLINE` with the holder's name for content it lacks; `Write` queues, its result `queued`; and log statements, `CreateRepo` among them, need the holder, the log's sequencer. *Why:* [owner decision 816](#od-816)'s answer 3, work locally and sync later, with the words `on <indexer>, offline` and `N changes waiting for <indexer>` the app shows; a repo exists only once the holder has placed its `RepoCreate` in the log, so pushes queued into one it has not placed would have nothing to be checked against.
+**D-SDK-37 (proposed).** On Community, `SidecarEvs` reads the cache while the holder is unreachable, answering `EVS_HOLDER_OFFLINE` with the holder's name for content it lacks; `Write` queues, its result `queued`; and log statements, `CreateRepo` among them, need the holder, the log's sequencer. *Why:* [owner decision 816](#od-816)'s answer 3, work locally and sync later, with the words `on <indexer>, offline` and `N changes waiting for <indexer>` the app shows; a repo exists only once the holder has placed its `RepoCreate` in the log, so pushes queued into one it has not placed would have nothing to be checked against. A device that knows it is out, removed or refused by the platform, reads nothing of its cache and queues nothing; one that is only away, even past its sign-in's end, does both.
 
 **D-SDK-38 (proposed).** The apps' cloud setup wizard runs on `Sidecar.CloudSetup()` (18.5): `Clouds`, `SignIn`, `SignInTo`, `Projects`, `SignInProject`, `Plan`, `Create` and `Resume` with a listener, `Resource`, `Status`, `Start`, `Stop`, `Resize`, `Delete` and `SetCloudKeyHost`, bound types under gomobile and JSON in the C ABI, nil on js legs. `Create` is one act from the priced plan to the designation: a one-time invite in the VM's startup metadata or user data, single-use and expiring in minutes, the daemon's first-boot enrollment, a member device's admission after an enclave's verified evidence, and the IndexerSet. `Delete` refuses a store holder until its store moves or the person deletes the store too after an export offer. A remote-mode app drives its daemon's through §5.8's cloud methods, every act on the account confirmed, a start or a stop included. *Why:* [owner decision 817](#od-817)'s wizard (the clouds, sign-in, a priced plan, create with progress and status, lifecycle); gobind's limits; and a store must not vanish with a VM the person deletes in passing ([owner decision 816](#od-816)).
 

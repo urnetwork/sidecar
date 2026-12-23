@@ -11,6 +11,7 @@ package sidecar
 // directory. Synthetic values only.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -584,4 +585,90 @@ func TestStorageComponentIsActiveWhileAStreamIsOpen(t *testing.T) {
 	if !active.Active() {
 		t.Error("not active with a stream open")
 	}
+}
+
+// An app's island runs its jobs from its open, before any generation and off the network: with the person's cap set, its
+// files are counted, which the history's own caps wait for (§11.13.1's work row, §11.13's session caps).
+func TestStorageComponentCountsAnAppsIsland(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	// the app runs
+	sidecar.ctx = t.Context()
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+		record.CapSet, record.CapByteCount = true, 1<<20
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the app's island did not open")
+	}
+	deadline := time.Now().Add(sidecarTestTimeout)
+	for {
+		status, err := service.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.StoreCounted {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the app's island never counts its files: %+v", status)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// The jobs stop with the app role's generation when the app leaves the foreground and go on with the next one.
+func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
+	local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, PauseGrace: time.Second})
+	tasks := NewStorageTasks(t.Context(), clock, DefaultStorageTasksSettings())
+	tasks.SetInUse(false)
+	component := &storageComponent{sidecar: local, appHost: true, service: &StorageService{tasks: tasks}}
+	awaitInUse := func(want bool, when string) {
+		t.Helper()
+		deadline := time.Now().Add(sidecarTestTimeout)
+		for {
+			tasks.stateLock.Lock()
+			inUse := tasks.inUse
+			tasks.stateLock.Unlock()
+			if inUse == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s the jobs may run: %t", when, inUse)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	generationCtx, endGeneration := context.WithCancel(t.Context())
+	defer endGeneration()
+	if err := component.Attach(&SidecarEnv{Ctx: generationCtx, SidecarApi: local.sidecarApi}); err != nil {
+		t.Fatal(err)
+	}
+	awaitInUse(true, "with the app open")
+
+	local.SetForeground(false)
+	clock.Advance(2 * time.Second)
+	endGeneration()
+	awaitInUse(false, "with the app in the background past its grace")
+
+	local.SetForeground(true)
+	deadline := time.Now().Add(sidecarTestTimeout)
+	for local.ForegroundPaused() {
+		if time.Now().After(deadline) {
+			t.Fatal("the app came back and stays paused")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	nextCtx, endNext := context.WithCancel(t.Context())
+	defer endNext()
+	if err := component.Attach(&SidecarEnv{Ctx: nextCtx, SidecarApi: local.sidecarApi}); err != nil {
+		t.Fatal(err)
+	}
+	awaitInUse(true, "with the app back")
 }

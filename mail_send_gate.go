@@ -334,8 +334,15 @@ func (self *mailSendEffect) Run(ctx context.Context, effectKey []byte) ([]byte, 
 				queued = append(queued, recipient.Address)
 			}
 		}
+		if result.replayed && 0 < len(result.EffectKey) {
+			// the use's own envelope, queued by an earlier try whose answer never came: it went to all of them at once
+			queued = plan.outsideRecipients()
+		}
 		if 0 < len(queued) {
 			self.client.ApprovedRecipients().Record(ctx, plan.fromAddress, queued, spend.Decisions, spend.Action)
+		} else {
+			self.client.log.Infof("[mail]an approved send queued no internet mail, so it approves no recipient from now on: %d recipients, replayed %t",
+				len(result.Recipients), result.replayed)
 		}
 	}
 	func() {

@@ -521,11 +521,12 @@ func (self *bridgeCompiler) pairedPass() {
 }
 
 // The address this device states to the devices it is paired with while it has claimed none, where its hook answers
-// device SSH alone (BridgeRules.paired_ssh_address): 0 with an address of its own, with no paired device standing, and
-// outside the network's derived block, whose addresses are the only ones an answer states.
+// device SSH alone (BridgeRules.paired_ssh_address): 0 with an address of its own, with no paired device standing,
+// outside the network's derived block, whose addresses are the only ones an answer states, and for a sink that does not
+// say it reads the private Harness fields, as an app's VPN component, which serves no session: it would refuse the rules.
 func (self *bridgeCompiler) pairedUnclaimedAddress() uint32 {
 	derived, _ := bridgePrefixOf(CommunityBridgeBlock(self.state.NetworkId()))
-	if !self.local.Community || self.selfDenied || len(self.blocks) == 0 || self.blocks[0] != derived ||
+	if !self.local.DedicatedHarness || !self.local.Community || self.selfDenied || len(self.blocks) == 0 || self.blocks[0] != derived ||
 		!slices.ContainsFunc(self.reach, func(reach *bridgeCompileReach) bool { return configRowPaired(reach.row) }) {
 		return 0
 	}

@@ -85,6 +85,8 @@ func (self *EnclaveBroker) launch(req *ComputeRequest, id sidecar.Id) {
 	offer, err := self.authority.EnclaveOffer(req.Ctx, c, check)
 	if err != nil || offer == nil || offer.Shape == nil || offer.Shape.ShapeId != body.Shape || offer.Shape.Label != sidecar.ComputeLabelNone ||
 		offer.PricePerHourNanoUsd <= 0 || offer.Tier == "" {
+		// as in dispatch, the device reads unavailable alone
+		req.engine.log.Warningf("[compute] an enclave launch was not taken: no offer of the shape: %v", err)
 		req.Unavailable()
 		return
 	}

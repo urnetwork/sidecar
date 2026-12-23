@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -126,30 +127,87 @@ type mailBlockBook struct {
 
 // The decisions a device keeps between two reads of them, as they stood at mark. A mailbox may hold thousands, and each
 // is a file of its own: without them every message that lands would have a receiver read all of them again. In memory
-// alone, by shard and then by path; none is ever changed.
+// alone, by shard and then by path; none is ever changed. Those it wrote itself since stand beside them (savedBlocks).
 type mailBlockHeld struct {
 	mark   *evsHeadMark
 	shards map[string]map[string]*mailBlockDecision
 }
 
+// Held with the decisions this device wrote after its mark, up to head, laid over it.
+func (self *mailBlockHeld) with(saved map[uint64]map[string]*mailBlockDecision, head *evsHeadMark) *mailBlockHeld {
+	if self.mark == nil || head == nil {
+		return self
+	}
+	versions := []uint64{}
+	for version := range saved {
+		if self.mark.version < version && version <= head.version {
+			versions = append(versions, version)
+		}
+	}
+	if len(versions) == 0 {
+		return self
+	}
+	slices.Sort(versions)
+	held := &mailBlockHeld{mark: self.mark, shards: map[string]map[string]*mailBlockDecision{}}
+	for shard, decisions := range self.shards {
+		held.shards[shard] = maps.Clone(decisions)
+	}
+	for _, version := range versions {
+		for path, decision := range saved[version] {
+			shard, _, _ := strings.Cut(strings.TrimPrefix(path, mailBlockFamily+"/"), "/")
+			if held.shards[shard] == nil {
+				held.shards[shard] = map[string]*mailBlockDecision{}
+			}
+			held.shards[shard][path] = decision
+		}
+	}
+	return held
+}
+
+// Keeps the decisions one push of this device wrote, each as its file reads at its version, so the next look does not
+// read them again. Nothing is kept of a write that waits in this device's queue, or of a store that names no push.
+func (self *MailVault) keepSavedBlocks(writes []*mailStoreWrite, versions []uint64) {
+	push := writes[0].pushVersion
+	if push == 0 {
+		return
+	}
+	decisions := map[string]*mailBlockDecision{}
+	for i, write := range writes {
+		decision, err := self.openBlock(write.Path, write.Content, versions[i])
+		if err != nil {
+			return
+		}
+		decisions[write.Path] = decision
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.savedBlocks == nil {
+		self.savedBlocks = map[uint64]map[string]*mailBlockDecision{}
+	}
+	self.savedBlocks[push] = decisions
+}
+
 // The current choices, accessible only while the device has owner consent. Those this device holds that no push has
-// touched since are not read again.
+// touched since are not read again, nor those it wrote itself.
 func (self *MailVault) blockBook(ctx context.Context) (*mailBlockBook, error) {
-	held := func() *mailBlockHeld {
+	held, saved := func() (*mailBlockHeld, map[uint64]map[string]*mailBlockDecision) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.heldBlocks
+		return self.heldBlocks, maps.Clone(self.savedBlocks)
 	}()
-	read, err := self.readBlocks(ctx, held)
+	read, err := self.readBlocks(ctx, held, saved)
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		switch {
 		case errors.Is(err, ErrMailVaultNotConsented):
-			self.heldBlocks = nil
+			self.heldBlocks, self.savedBlocks = nil, nil
 		case err == nil && self.heldBlocks == held:
 			// where another read of this device ended first, the next one asks from its mark
 			self.heldBlocks = read
+			maps.DeleteFunc(self.savedBlocks, func(version uint64, _ map[string]*mailBlockDecision) bool {
+				return read.mark == nil || version <= read.mark.version
+			})
 		}
 	}()
 	if err != nil {
@@ -166,8 +224,8 @@ func (self *MailVault) blockBook(ctx context.Context) (*mailBlockBook, error) {
 	return book, nil
 }
 
-// Every decision that stands, those of held that did not move taken as they are.
-func (self *MailVault) readBlocks(ctx context.Context, held *mailBlockHeld) (*mailBlockHeld, error) {
+// Every decision that stands, those of held that did not move, and those of saved, taken as they are.
+func (self *MailVault) readBlocks(ctx context.Context, held *mailBlockHeld, saved map[uint64]map[string]*mailBlockDecision) (*mailBlockHeld, error) {
 	if err := self.consented(); err != nil {
 		return nil, err
 	}
@@ -175,7 +233,7 @@ func (self *MailVault) readBlocks(ctx context.Context, held *mailBlockHeld) (*ma
 		held = &mailBlockHeld{}
 	}
 	read := &mailBlockHeld{shards: map[string]map[string]*mailBlockDecision{}}
-	shards, moved, mark, err := mailStoreListMoves(ctx, self.store, mailBlockFamily, held.mark)
+	shards, moved, mark, err := mailStoreListMoves(ctx, self.store, mailBlockFamily, held.mark, func(version uint64) bool { return saved[version] != nil })
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
@@ -183,6 +241,7 @@ func (self *MailVault) readBlocks(ctx context.Context, held *mailBlockHeld) (*ma
 		return nil, err
 	}
 	read.mark = mark
+	held = held.with(saved, mark)
 	shards = slices.DeleteFunc(shards, func(shard string) bool {
 		return len(shard) != len(MailShard("")) || !isDnsLowerBytes(shard, "")
 	})
@@ -227,6 +286,11 @@ func (self *MailVault) readBlock(ctx context.Context, path string) (*mailBlockDe
 	if err != nil {
 		return nil, err
 	}
+	return self.openBlock(path, content, version)
+}
+
+// The decision whose file at path reads content at version.
+func (self *MailVault) openBlock(path string, content []byte, version uint64) (*mailBlockDecision, error) {
 	record := &mailBlockDecision{}
 	if json.Unmarshal(content, record) != nil || record.Sender.path() != path || record.Card.Key != record.Sender.key() || record.Batch == (Id{}) || record.Device == (Id{}) {
 		return nil, errMailBlockInvalid
@@ -291,6 +355,7 @@ func (self *mailBlockBook) save(ctx context.Context, records []*mailBlockDecisio
 	if err != nil {
 		return err
 	}
+	self.vault.keepSavedBlocks(writes, versions)
 	for i, record := range records {
 		record.settings = self.vault.settings.blockSettings()
 		record.version = versions[i]

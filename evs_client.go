@@ -98,7 +98,10 @@ type EvsClientArgs struct {
 	Sign EvsSignFunction
 	// This sidecar's ids and current client now.
 	Identity func() *SidecarIdentity
-	Gkm      GkmClient
+	// Whether this device knows that it is out of the network (Sidecar.out): away from the store's holder it then neither
+	// shows what its cache and queue hold nor queues a change. Nil is never.
+	Out func() bool
+	Gkm GkmClient
 	// The evs component's sealed directory.
 	Store SidecarStore
 	// Nil: no state verifies, so every read refuses.

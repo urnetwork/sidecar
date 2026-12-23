@@ -290,6 +290,12 @@ func TestProgramPackLiveSeal(t *testing.T) {
 	if err != nil || !list[0].Live.Talk || list[0].Live.TalkSession != f.active.session.String() || list[0].Live.TalkReview == nil {
 		t.Fatal(err)
 	}
+	// ready, and no turn starts before a device answers its enclave
+	f.active.unlinked = true
+	if list, err = s.InstalledPacks(t.Context(), ""); err != nil || list[0].Phase != "ready" || list[0].Live.Talk || list[0].Live.TalkReview != nil {
+		t.Fatal(list, err)
+	}
+	f.active.unlinked = false
 	f.config["agent/config"] = []byte("changed")
 	list, err = s.InstalledPacks(t.Context(), "")
 	if err != nil || list[0].Live.Talk || list[0].Live.TalkSession != "" || list[0].Live.TalkReview != nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -576,6 +577,92 @@ func TestNewestRefusesARecordThatIsNotItsStatement(t *testing.T) {
 	_, err := Newest(world.ctx, read, head, NewRecordPushSource(NewRecordCache(world.settings), nil, world.cluster, world.repoId, world.refId))
 	if !errors.Is(err, ErrEvsStatementMismatch) {
 		t.Errorf("a mismatched record: %v", err)
+	}
+}
+
+// A process checks a one-part push once: a second request's source takes the push the first one checked, still held to
+// its own window entry, repo and ref, and what is kept of it counts in the cache and leaves with its record.
+func TestRecordPushSourcesShareACheckedPush(t *testing.T) {
+	world := newEvsWorld(t)
+	file := worldPath("f")
+	world.push(&worldChange{path: file, version: 1})
+	world.push(&worldChange{path: file, base: 1, version: 2})
+	window, _ := EvsHeadWindow(CloneEvsHead(world.head.Head))
+	records := NewRecordCache(world.settings)
+	first := NewRecordPushSource(records, nil, world.cluster, world.repoId, world.refId)
+	if changes, err := first.ChangesAt(world.ctx, 1, window[0], file); err != nil || len(changes) != 1 {
+		t.Fatalf("the first read gave %d changes: %v", len(changes), err)
+	}
+	recordBytes, _ := records.Get(world.cluster.ClusterId(), window[0].Place)
+	if held := records.byteCount; held != 2*int64(len(recordBytes)) {
+		t.Errorf("a record of %d bytes and its push count for %d", len(recordBytes), held)
+	}
+	second := NewRecordPushSource(records, nil, world.cluster, world.repoId, world.refId)
+	if changes, err := second.ChangesAt(world.ctx, 1, window[0], file); err != nil || len(changes) != 1 || second.versionPushes[1] != first.versionPushes[1] {
+		t.Errorf("a second request checked the push again: %d changes, %v", len(changes), err)
+	}
+
+	misnamed := *window[1]
+	misnamed.Place = window[0].Place
+	for name, read := range map[string]func() error{
+		"another push's entry": func() error {
+			_, err := NewRecordPushSource(records, nil, world.cluster, world.repoId, world.refId).ChangesAt(world.ctx, 2, &misnamed, file)
+			return err
+		},
+		"another repo": func() error {
+			_, err := NewRecordPushSource(records, nil, world.cluster, sidecar.NewId(), world.refId).ChangesAt(world.ctx, 1, window[0], file)
+			return err
+		},
+		"another ref": func() error {
+			_, err := NewRecordPushSource(records, nil, world.cluster, world.repoId, sidecar.NewId()).ChangesAt(world.ctx, 1, window[0], file)
+			return err
+		},
+	} {
+		if err := read(); !errors.Is(err, ErrEvsStatementMismatch) {
+			t.Errorf("a kept push read for %s: %v", name, err)
+		}
+	}
+
+	settings := *world.settings
+	settings.RecordCacheByteCount = 2*int64(len(recordBytes)) + 1
+	small := NewRecordCache(&settings)
+	source := NewRecordPushSource(small, nil, world.cluster, world.repoId, world.refId)
+	for index, entry := range window {
+		if _, err := source.ChangesAt(world.ctx, uint64(index+1), entry, file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, held := small.Get(world.cluster.ClusterId(), window[0].Place); held || settings.RecordCacheByteCount < small.byteCount {
+		t.Errorf("the cache keeps %d bytes of %d, the older record among them: %t", small.byteCount, settings.RecordCacheByteCount, held)
+	}
+}
+
+// The changes on a path or on what holds it, found by their order as a look at every one finds them.
+func TestTouchingFindsAPathAndItsPrefixes(t *testing.T) {
+	paths := []sidecar.EvsTokenPath{{}}
+	for _, first := range []string{"a", "b", "c"} {
+		paths = append(paths, worldPath(first))
+		for _, second := range []string{"a", "b"} {
+			paths = append(paths, worldPath(first, second), worldPath(first, second, "a"))
+		}
+	}
+	slices.SortFunc(paths, sidecar.EvsTokenPath.Compare)
+	for held := range 1 << len(paths) {
+		if held%7 != 0 {
+			continue
+		}
+		changes := []*EvsCommittedChange{}
+		for index, path := range paths {
+			if held&(1<<index) != 0 {
+				changes = append(changes, &EvsCommittedChange{TokenPath: path})
+			}
+		}
+		for _, path := range paths {
+			want := slices.DeleteFunc(slices.Clone(changes), func(change *EvsCommittedChange) bool { return !path.HasPrefix(change.TokenPath) })
+			if got := touching(changes, path); !slices.Equal(got, want) {
+				t.Fatalf("of %d changes %d touch the path, not %d", len(changes), len(got), len(want))
+			}
+		}
 	}
 }
 

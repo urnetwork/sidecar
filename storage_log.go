@@ -96,6 +96,9 @@ type ConfigSequencerHooks struct {
 	Limiter        ConfigSequencerLimiter
 	Intent         func(context.Context, Id)
 	Landed         func(context.Context, Id, *bridge.AuthPin, *ConfigState, []byte)
+	// Runs in Landed's place for a run of another store's log written whole, once it is committed: its tip, the state
+	// there and the tip's entry.
+	Took func(context.Context, Id, *bridge.AuthPin, *ConfigState, []byte)
 	// Runs for both a new entry and a retry. A failure leaves the durable entry
 	// standing, so the next identical request can publish its answer again.
 	Answered func(context.Context, Id, *bridge.AuthPin, *ConfigState, bool) error

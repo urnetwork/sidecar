@@ -96,7 +96,7 @@ func (self *EvsRepo) heldFileNames(refId Id, reason string) (*FileNames, error) 
 	auth := state.Pin().GetChain()
 	age := max(time.Duration(0), self.client.clock.Now().Sub(pin.PinnedAt)).Round(time.Second)
 	if reason == "offline" {
-		if cached := self.cachedFileNames(pin, auth); cached != nil {
+		if cached := self.cachedFileNamesOf(pin, auth, self.readsEveryName(state)); cached != nil {
 			cached.Coverage = fmt.Sprintf("offline, last pin %d (%s old)", pin.Version, age)
 			cached.OfflineSince = fileAsOf(pin.PinnedAt, self.client.clock.Now())
 			return cached, nil

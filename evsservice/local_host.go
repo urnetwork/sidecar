@@ -106,7 +106,8 @@ func NewLocalEvs(ctx context.Context, host *sidecar.ServiceHost, settings *Local
 	if _, ok := receipts.issuing(clock.Now()); !ok {
 		return nil, errors.New("local evs could not create a receipt key")
 	}
-	self := &LocalEvs{gate: sidecar.NewAclGateCache(ctx, sidecar.NewAclGateDirectSource(host.Redis, host.Blobs, settings.Gate), clock, settings.Gate)}
+	gateSettings := sidecar.StorageAclGateSettings(settings.Gate)
+	self := &LocalEvs{gate: sidecar.NewAclGateCache(ctx, sidecar.NewAclGateDirectSource(host.Redis, host.Blobs, gateSettings), clock, gateSettings)}
 	fail := func(err error) (*LocalEvs, error) {
 		self.Close()
 		return nil, err
