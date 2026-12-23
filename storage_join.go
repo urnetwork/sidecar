@@ -187,6 +187,19 @@ type StorageJoinCandidate struct {
 	networkId        Id
 	joiningSidecarId Id
 	joiningKeySha256 [sha256.Size]byte
+	// The store an export brought back to this device, which is its holder: an island of its own, with no designation to
+	// verify and no holder to follow (storage_restore.go).
+	restored bool
+}
+
+// The store the candidate names once it is in use.
+func (self *StorageJoinCandidate) storeRef() StorageStoreRef {
+	holderId := self.HolderId
+	ref := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: slices.Clone(self.GenesisSha256)}
+	if self.restored {
+		ref.Mode = StorageModeIsland
+	}
+	return ref
 }
 
 // A copy sharing nothing.
@@ -798,6 +811,10 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	if wait, waits := self.storageJoinServe(ctx, settings, device); waits {
 		return wait
 	}
+	if self.storageRestoredPass(ctx, settings, device) {
+		join.resetRetry()
+		return interval
+	}
 	if !self.storageJoinHoldsIsland() {
 		join.listIdentities.close()
 		if askLimits {
@@ -1222,7 +1239,7 @@ func (self *Sidecar) storageJoinComplete(ctx context.Context, candidate *Storage
 	}
 	// the island this device leaves keeps its content outside the store it joins: its merge is recorded while the
 	// island's verified log still lists its repos, and a record that fails holds the join (storage_migrate_designate.go)
-	if err := self.proposeIslandMerge(ctx, candidate.HolderId, candidate.GenesisSha256); err != nil {
+	if err := self.proposeIslandMerge(ctx, candidate.storeRef()); err != nil {
 		self.log.Warningf("[storage]the island's move into the joined store was not recorded: %s", err)
 		return false
 	}
@@ -1233,6 +1250,12 @@ func (self *Sidecar) storageJoinComplete(ctx context.Context, candidate *Storage
 // Saves the joined holder and Genesis for restart and notifies storage observers.
 func (self *Sidecar) keepCompletedStorageJoin(candidate *StorageJoinCandidate) {
 	holderId := candidate.HolderId
+	if candidate.restored {
+		// storage.state's store in use names it, and it is no other device's
+		self.StorageChanged()
+		self.storageJoin().changed()
+		return
+	}
 	if err := self.writeStorageJoinRecord(&storageJoinRecord{HolderId: holderId, GenesisSha256: slices.Clone(candidate.GenesisSha256)}); err != nil &&
 		!errors.Is(err, errStorageStateNoNetwork) {
 		self.log.Warningf("[storage]the joined store was not kept: %s", err)
@@ -1260,6 +1283,13 @@ func (self *Sidecar) moveToVerifiedStorageJoin(candidate *StorageJoinCandidate) 
 	if !self.storageJoinIdentityMatches(candidate) {
 		return false
 	}
+	if candidate.restored {
+		err := self.completeStoreRestore(candidate.GenesisSha256)
+		if err != nil && !errors.Is(err, ErrStorageMoveOpen) {
+			self.log.Warningf("[storage]the store an export brought back did not come into use: %s", err)
+		}
+		return err == nil
+	}
 	join := self.storageJoin()
 	join.stateLock.Lock()
 	if join.declined[[sha256.Size]byte(candidate.GenesisSha256)] {
@@ -1280,6 +1310,9 @@ func (self *Sidecar) moveToVerifiedStorageJoin(candidate *StorageJoinCandidate) 
 
 // Records the completed join in memory and marks the network store as used.
 func (self *Sidecar) markStorageJoinComplete(candidate *StorageJoinCandidate) {
+	if candidate.restored {
+		return
+	}
 	join := self.storageJoin()
 	join.stateLock.Lock()
 	join.joined = candidate.clone()
@@ -1467,6 +1500,10 @@ type storageJoinVerified struct {
 
 // The dial of holder's evs/store a join reads through: a test's (setStorageRemoteDial), or the socket's.
 func (self *Sidecar) storageJoinDial(holder *StorageHolder) StorageHolderDial {
+	if identity := self.currentIdentity(); identity != nil && holder.SidecarId == identity.SidecarId {
+		// the store an export brought back, the one store of its own a device reads as a join would
+		return self.dialRestoredStore
+	}
 	tracker := self.storeTracker()
 	tracker.stateLock.Lock()
 	dial, _ := tracker.remoteDial.(storageRemoteDial)
@@ -1503,6 +1540,9 @@ func (self *Sidecar) storageJoinRead(ctx context.Context, networkId Id, entry *S
 // The log routes of the store entry names, dialed under its store_genesis, and what ends their connections.
 func (self *Sidecar) storageJoinLogClient(entry *SocketListenerInfo, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) (*StorageLogClient, func(), error) {
 	holder := &StorageHolder{SidecarId: entry.SidecarId, Mark: SocketStoreAppModeNetwork, StoreGenesis: slices.Clone(entry.StoreGenesis)}
+	if entry.AppMode == SocketStoreAppModeIsland {
+		holder.Mark = SocketStoreAppModeIsland
+	}
 	if err := holder.check(); err != nil {
 		return nil, nil, storageJoinRefused("the listing names no store")
 	}

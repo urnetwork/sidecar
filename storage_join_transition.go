@@ -169,7 +169,7 @@ func (self *Sidecar) reconcileStorageJoin(ctx context.Context, tier string) bool
 	if transition.resuming == nil {
 		if transition.selected {
 			candidate := transition.candidate
-			if ref.Mode == StorageModeNetwork && ref.HolderId != nil && *ref.HolderId == candidate.HolderId &&
+			if ref.Mode == candidate.storeRef().Mode && ref.HolderId != nil && *ref.HolderId == candidate.HolderId &&
 				bytes.Equal(ref.GenesisSha256, candidate.GenesisSha256) {
 				return self.advanceStorageJoin(ctx)
 			}
@@ -244,8 +244,10 @@ func checkStorageJoinFollower(sidecar *Sidecar, anchor *SidecarAnchor, state *Co
 	inUse, active := sidecar.storeTracker().activeSelection(selection, false)
 	identity := sidecar.currentIdentity()
 	indexer, designated := state.StoreIndexer()
-	if !active || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
-		!bytes.Equal(inUse.GenesisSha256, anchor.GenesisSha256) || !designated || indexer.SidecarId != *inUse.HolderId ||
+	held := designated && inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && indexer.SidecarId == *inUse.HolderId ||
+		// a store an export brought back is this device's own, whatever its log designated before
+		identity != nil && inUse.Mode == StorageModeIsland && inUse.HolderId != nil && *inUse.HolderId == identity.SidecarId
+	if !active || !held || !bytes.Equal(inUse.GenesisSha256, anchor.GenesisSha256) ||
 		identity == nil || !storageJoinAdmits(state, identity, sidecar.clock.Now()) {
 		return StorageStoreRef{}, fmt.Errorf("%w: the joined store's selection, designation or admission no longer holds", ErrSidecarAnchorMismatch)
 	}

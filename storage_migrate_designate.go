@@ -125,31 +125,26 @@ func storageMoveDesignatedProposal(thisId Id, inUse StorageStoreRef, initialized
 	}
 }
 
-// The join row's proposal for the store at holderId under genesisSha256 this device's join completes into: its own
-// island in use, under islandGenesis, merging into a store of another Genesis. Nil where it does not hold: the island's
-// own store (the designating device's, which moves whole), another device's store in use, or a Genesis unknown.
-func storageMoveIslandMergeProposal(thisId Id, inUse StorageStoreRef, initialized bool, islandGenesis []byte, holderId Id, genesisSha256 []byte) *StorageMigrationProposal {
+// The join row's proposal for the store this device's join completes into: its own island in use, under islandGenesis,
+// merging into a store of another Genesis: the network's at another holder, or the one an export brought back to this
+// device (storage_restore.go). Nil where it does not hold: the island's own store (the designating device's, which moves
+// whole), another device's store in use, or a Genesis unknown.
+func storageMoveIslandMergeProposal(thisId Id, inUse StorageStoreRef, initialized bool, islandGenesis []byte, destination StorageStoreRef) *StorageMigrationProposal {
+	holderId := storageMigrateHolder(destination)
 	if !initialized || inUse.Mode != StorageModeIsland || inUse.HolderId == nil || *inUse.HolderId != thisId ||
-		len(islandGenesis) != sha256.Size || len(genesisSha256) != sha256.Size || bytes.Equal(islandGenesis, genesisSha256) ||
-		holderId == (Id{}) || holderId == thisId {
+		len(islandGenesis) != sha256.Size || len(destination.GenesisSha256) != sha256.Size || bytes.Equal(islandGenesis, destination.GenesisSha256) ||
+		holderId == (Id{}) || (holderId == thisId) != (destination.Mode == StorageModeIsland) {
 		return nil
 	}
 	source := inUse.clone()
 	source.GenesisSha256 = bytes.Clone(islandGenesis)
-	holder := holderId
-	return &StorageMigrationProposal{
-		Reason: SidecarMigrationDesignated,
-		Source: source,
-		Destinations: []StorageStoreRef{{
-			Mode: StorageModeNetwork, HolderId: &holder, GenesisSha256: bytes.Clone(genesisSha256),
-		}},
-	}
+	return &StorageMigrationProposal{Reason: SidecarMigrationDesignated, Source: source, Destinations: []StorageStoreRef{destination.clone()}}
 }
 
-// Records this device's island's merge into the network store at holderId, under genesisSha256, which its join is
+// Records this device's island's merge into the store destination names, which its join, or an export's return, is
 // completing (the file header's join row). Nil where nothing is due: no engine (no storage on this Sidecar), no island
 // of this device's in use or its log not verified, the island's own store, or an island with no repos.
-func (self *Sidecar) proposeIslandMerge(ctx context.Context, holderId Id, genesisSha256 []byte) error {
+func (self *Sidecar) proposeIslandMerge(ctx context.Context, destination StorageStoreRef) error {
 	identity := self.currentIdentity()
 	engine := self.StorageMigrations()
 	if identity == nil || engine == nil {
@@ -160,7 +155,7 @@ func (self *Sidecar) proposeIslandMerge(ctx context.Context, holderId Id, genesi
 		return nil
 	}
 	inUse, initialized := self.storageJoinInUse()
-	proposal := storageMoveIslandMergeProposal(identity.SidecarId, inUse, initialized, islandGenesis, holderId, genesisSha256)
+	proposal := storageMoveIslandMergeProposal(identity.SidecarId, inUse, initialized, islandGenesis, destination)
 	if proposal == nil {
 		return nil
 	}
