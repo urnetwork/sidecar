@@ -122,6 +122,21 @@ func TestProgramImportRecoveryKeepsInstalled(t *testing.T) {
 	if err := errors.Join(held.Commit(), held.Close(), world.rooms.importSweep()); err != nil {
 		t.Fatal(err)
 	}
+	// a record that does not read holds back no other
+	unreadable := NewId().String()
+	damaged, err := store.Create(unreadable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(damaged.Commit(), damaged.Close()); err != nil {
+		t.Fatal(err)
+	}
+	if records, err := world.rooms.importRooms(); !errors.Is(err, ErrSidecarStoreFailed) || len(records) != 1 || records[0].EnclaveId != world.target.EnclaveId {
+		t.Fatal(records, err)
+	}
+	if err := store.Remove(unreadable); err != nil {
+		t.Fatal(err)
+	}
 	entries, err := store.List("")
 	if err != nil || len(entries) != 1 || entries[0].Name != world.target.EnclaveId.String() {
 		t.Fatal(entries, err)
