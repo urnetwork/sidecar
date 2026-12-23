@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A lost holder's recovery (D-EVS-81; §11.13.1's lost-holder paragraph, R-EVS-33; FS-138's lost-holder twin; STORAGE-814
 // T48): a holder lost with its disk is a site loss for its store, recovered from the newest whole copy of it, an export,

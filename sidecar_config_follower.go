@@ -148,6 +148,10 @@ type SidecarConfigFollowerArgs struct {
 	// This host's device may propose Genesis on an empty log (§7.9's Bootstrap), an app's sidecar too. At api only the
 	// network owner's may, which api checks.
 	BootstrapFirstOwner bool
+	// This host is a page Worker admitted as a full member device, whose first use may make the Genesis of the island
+	// this browser holds (§18.8's Islands; D-SDK-36) and no other: never at api, nor in a store another device holds,
+	// nor before the network's storage mode is known.
+	BootstrapOwnIsland bool
 	// The config repo's head reader through evs: each base's head is checked by it, and the acl follower's local
 	// policy and the bridge's compile read heads through it. Nil holds every base withheld.
 	Heads ConfigHeadReader
@@ -875,7 +879,7 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.AnchorReadTimeout)
 	defer cancel()
-	if self.args.BootstrapFirstOwner {
+	if self.args.BootstrapFirstOwner || self.args.BootstrapOwnIsland {
 		if err := self.sidecar.learnStorageMode(ctx); err != nil {
 			return err
 		}
@@ -889,7 +893,7 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 		return err
 	}
 	projection, err := logClient.ReadConfigProjection(ctx, 0)
-	bootstrap := self.args.BootstrapFirstOwner && self.sidecar.firstUseMakesGenesis()
+	bootstrap := self.firstUseBootstraps()
 	if err != nil && !bootstrap {
 		return err
 	}
@@ -900,6 +904,13 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 		return self.trustFirstOwnerGenesis(ctx, source, projection.SignedGenesis, err)
 	}
 	return self.trustFirstUseGenesis(source, projection.SignedGenesis, nil)
+}
+
+// Whether this host's first use makes a Genesis where its store has none: a host that may propose the network's, by
+// where that Genesis may be made (firstUseMakesGenesis), and a full member page, for its own browser's island alone.
+func (self *SidecarConfigFollower) firstUseBootstraps() bool {
+	return self.args.BootstrapFirstOwner && self.sidecar.firstUseMakesGenesis() ||
+		self.args.BootstrapOwnIsland && self.sidecar.StorageIslandFirstUse()
 }
 
 // Verifies the signed first-use Genesis and binds the enrollment anchor to the store that served it.
