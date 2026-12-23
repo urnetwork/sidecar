@@ -155,6 +155,30 @@ func TestMailSpamReportSendsTheHeadersOnceAfterTheNotice(t *testing.T) {
 	}
 }
 
+// A sender may end the header section with a bare line feed, which a reader of the message takes for its end, and put a
+// CRLF blank line further down in the text. The report never carries that text: such a message is reported to nobody and
+// stays the person's spam.
+func TestMailSpamReportNeverTakesTextForHeaders(t *testing.T) {
+	world, api, mailboxId := newTestMailSpamReportWorld(t)
+	for subject, blankLine := range map[string]string{"Bare": "\n\n", "Mixed": "\r\n\n"} {
+		message := bytes.Replace(testMailSpamReportMessage("eve@globex.root.example", subject), []byte("\r\n\r\n"), []byte(blankLine), 1)
+		message = append(message, "\r\nMore of the text.\r\n"...)
+		if !bytes.Contains(message, []byte("\r\n\r\n")) {
+			t.Fatal("the text holds no CRLF blank line, so this test shows nothing")
+		}
+		ref := testMailSpamReportDeposit(t, world, mailboxId, message, "b.globex.root.example", "globex.root.example")
+		if _, states := testMailSpamReportStates(t, world, ref, true); states != "refused off" {
+			t.Errorf("%s: %s", subject, states)
+		}
+		if shown := testMailSpamReportListed(t, world, ref); shown.Verdict != MailInboxVerdictSpam || shown.Reported {
+			t.Errorf("%s is shown as %+v", subject, shown)
+		}
+	}
+	for _, report := range api.taken() {
+		t.Errorf("a report left: %q", report)
+	}
+}
+
 // Only what reception sealed says URnetwork carried a message: a network's signature, or an envelope of one, which a
 // custom domain's mail keeps. A header that claims it, and every other sender, sends URnetwork nothing.
 func TestMailSpamReportSendsUrnetworkOnlyWhatItCarried(t *testing.T) {

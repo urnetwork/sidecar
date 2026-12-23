@@ -1365,6 +1365,37 @@ func TestBridgeEgressUseEndsWithItsMode(t *testing.T) {
 			}
 		}
 	}
+
+	// a change this device's config does not hold yet has not ended, so its command run again asks nobody a second time;
+	// one it held and lost has, and so has one that can land no more
+	call := world.lastGateCall()
+	outcome, err := world.filer.LookupEgress(ctx, call.canonical, call.effectKey)
+	if err != nil || outcome.State != ApprovalOutcomeDone {
+		t.Fatalf("the last change: %+v, %v", outcome, err)
+	}
+	last := &bridgeEgressEffect{filer: world.filer, origin: world.confirmed(), request: requests[len(requests)-1]}
+	// a change asked for the first time: the fake gate answers a use it has seen by its first run
+	if _, err := world.filer.SetEgress(ctx, world.confirmed(), exits(true, world.net.owner.sidecarId)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.UnixMilli(world.net.log.State().TimeMs())
+	kept := world.filer.settings.StandingMarkerKeepTimeout
+	unseen := sha256.Sum256([]byte("a statement on its way"))
+	for _, c := range []struct {
+		name   string
+		ref    []byte
+		doneAt time.Time
+		want   bool
+	}{
+		{name: "held and replaced", ref: outcome.EffectRef, doneAt: now, want: true},
+		{name: "not seen yet", ref: unseen[:], doneAt: now},
+		{name: "never seen in time", ref: unseen[:], doneAt: now.Add(-kept - time.Second), want: true},
+		{name: "naming no statement", doneAt: now},
+	} {
+		if ended := last.Ended(ctx, c.ref, c.doneAt); ended != c.want {
+			t.Errorf("a change %s has ended: %t", c.name, ended)
+		}
+	}
 }
 
 // An egress change runs once per effect key. An answer lost after its statement applied reads uncertain, the retry

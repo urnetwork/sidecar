@@ -135,7 +135,10 @@ func TestScheduledRunTakesNoAlternate(t *testing.T) {
 	if events != nil {
 		t.Fatal("a scheduled call reached the alternate")
 	}
-	testInferDisclosureRequired(t, err, InferDisclosureReasonUnacknowledged)
+	if refused := testInferErrorOf(t, err, InferErrorDisclosureRequired); refused.DisclosureId != "inference:saygm" ||
+		refused.Reason != InferDisclosureReasonUnacknowledged {
+		t.Fatalf("the move was refused as %+v, want for the disclosure the schedule's approval does not name", refused)
+	}
 	if world.dispatched() != 0 || len(world.asker.asked()) != 0 {
 		t.Fatal("a refused move reached a provider or a person")
 	}

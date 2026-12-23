@@ -365,6 +365,43 @@ func TestSessionClaimNewAgentRequiresVerifiedVault(t *testing.T) {
 	}
 }
 
+// The first session of a member no device of whose has made a vault: the device that starts it makes the vault once and
+// claims the session there. One that may make none starts nothing.
+func TestSessionClaimMakesTheFirstVault(t *testing.T) {
+	runId, nextRunId := NewId(), NewId()
+	writer, claims, _ := testSessionClaimPair(t, runId)
+	writer.server.know(sessionClaimPath(nextRunId))
+	open, stands, asked := claims.open, false, 0
+	claims.open = func() (*sessionClaimVault, error) {
+		if !stands {
+			return nil, ErrSessionClaimUnavailable
+		}
+		return open()
+	}
+	claims.makeVault = func(ctx context.Context) error {
+		asked++
+		return ErrRecordVaultNotCreator
+	}
+	if lease, err := claims.acquire(t.Context(), runId); lease != nil || !errors.Is(err, ErrSessionClaimUnavailable) || asked != 1 {
+		t.Fatalf("a device that makes no vault claimed %v after asking %d times: %v", lease, asked, err)
+	}
+	claims.makeVault = func(ctx context.Context) error {
+		asked++
+		stands = true
+		return nil
+	}
+	for _, runId := range []Id{runId, nextRunId} {
+		lease, err := claims.acquire(t.Context(), runId)
+		if err != nil || lease == nil {
+			t.Fatalf("the first session of a member with no vault: %v", err)
+		}
+		defer lease.release()
+	}
+	if asked != 2 {
+		t.Fatalf("the vault was asked for %d times, not once for the first session", asked-1)
+	}
+}
+
 // Wait for the new term's exact deadline. A temporary network wait is
 // also a timer and cannot establish that the renewal completed.
 func awaitSessionExpiryTimer(t *testing.T, ctx context.Context, clock *harnessTestClock, want time.Time) {

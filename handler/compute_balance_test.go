@@ -1,9 +1,11 @@
 // GET /compute/balance's hosted storage deletion day (DESIGN-SECOND-PASS.md §48.11, Q-TIER-22;
-// tier-storage-suspend-warnings): answered in Unix milliseconds while the account is suspended, absent otherwise.
+// tier-storage-suspend-warnings): answered in Unix milliseconds while the account is suspended, absent otherwise; and
+// when the account entered its state (DESIGN-COMPUTE §11.11).
 package handler
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +45,32 @@ func TestComputeBalanceAnswersTheStorageDeleteTime(t *testing.T) {
 	}
 	if _, ok := fields["storage_delete_time_ms"]; ok {
 		t.Error("an active account answers a deletion day")
+	}
+}
+
+// The answer names when the account entered its state, whatever the state, and no time where none is known.
+func TestComputeBalanceAnswersTheStatesTime(t *testing.T) {
+	stateTime := time.Date(2026, time.December, 1, 9, 30, 0, 0, time.UTC)
+	autoRenew := &controller.ComputeAutoRenewState{Threshold: &controller.ComputeThresholdState{}, Monthly: &controller.ComputeMonthlyState{}}
+	for _, state := range []model.ComputeAccountState{model.ComputeAccountStateSuspended, model.ComputeAccountStateActive} {
+		data, err := json.Marshal(ComputeBalanceAnswerOf(&controller.ComputeBalanceState{State: state, StateTime: &stateTime}, autoRenew, true, true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fields := map[string]any{}
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := fields["state_time_ms"].(float64); !ok || int64(got) != stateTime.UnixMilli() {
+			t.Errorf("%s since %v", state, fields["state_time_ms"])
+		}
+	}
+	data, err := json.Marshal(ComputeBalanceAnswerOf(&controller.ComputeBalanceState{State: model.ComputeAccountStateActive}, autoRenew, true, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "state_time_ms") {
+		t.Errorf("an account of no known time answers %s", data)
 	}
 }
 

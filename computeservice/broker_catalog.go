@@ -1102,6 +1102,10 @@ type ComputeProviderPricesJobArgs struct {
 	Db operator.Db
 	// The newest immutable policy verified under the deployment's trust roots (§5.4). TEE rows require it.
 	Policy func() *sidecar.ComputePolicy
+	// Policy with the reason where it answers none (sidecar.ComputePolicyFollower.Current), read in Policy's place. A
+	// run that finds the policy unconfirmed at any of its reads fails and publishes nothing, since a policy that may
+	// stand takes no model out. nil: Policy is always known.
+	CurrentPolicy func() (*sidecar.ComputePolicy, error)
 	// Under a production policy, until when each TEE provider it pins passes its production gate
 	// (broker_catalog_eligibility.go). nil passes none, so a production policy lists no TEE row.
 	TeeEligibility ComputeCatalogTeeEligibility
@@ -1266,6 +1270,30 @@ func (self *ComputeProviderPricesJob) rebuildDue(ctx context.Context, current *C
 	}
 }
 
+// The policy as a build, a prune or a publication reads it now; an error where it is not confirmed, so the run stops
+// rather than take a standing policy's models out.
+func (self *ComputeProviderPricesJob) policyView(ctx context.Context) (*computeCatalogPolicyView, error) {
+	read := self.args.Policy
+	var unconfirmed error
+	if self.args.CurrentPolicy != nil {
+		read = func() *sidecar.ComputePolicy {
+			policy, err := self.args.CurrentPolicy()
+			if errors.Is(err, sidecar.ErrComputePolicyUnconfirmed) {
+				unconfirmed = err
+			}
+			if err != nil {
+				return nil
+			}
+			return policy
+		}
+	}
+	view := computeCatalogReadPolicyView(ctx, read, self.args.TeeEligibility, self.clock.Now)
+	if unconfirmed != nil {
+		return nil, fmt.Errorf("compute_provider_prices waits, and the published catalog stands: %w", unconfirmed)
+	}
+	return view, nil
+}
+
 // One hourly run: the reads stored, the catalog rebuilt or pruned and published where it changed, and the direct
 // exposures recomputed, published and gauged. A run that cannot store the hour's reads publishes nothing, since a charge
 // prices from the read a version was admitted under.
@@ -1340,7 +1368,9 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 	built := false
 	// a confirmation no version carries yet rebuilds at once, so the list follows the bill at its next read
 	if due || 0 < len(cachedConfirmed) {
-		buildArgs.Policy = computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now)
+		if buildArgs.Policy, err = self.policyView(ctx); err != nil {
+			return err
+		}
 		rebuilt, faults, err := computeCatalogBuild(ctx, buildArgs)
 		for _, fault := range faults {
 			self.log.Warningf("[compute] compute_provider_prices left out %s", fault)
@@ -1353,7 +1383,9 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 	}
 	// If a rebuild fails, only publish removals from the existing version, using the usual price and policy checks.
 	if answer == nil && current != nil {
-		buildArgs.Policy = computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now)
+		if buildArgs.Policy, err = self.policyView(ctx); err != nil {
+			return err
+		}
 		pruned, reasons, changed := computeCatalogPrune(current.Answer, reads, buildArgs)
 		for _, reason := range reasons {
 			self.log.Infof("[compute] compute_provider_prices took out %s", reason)
@@ -1376,8 +1408,12 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		answer.BrokerTimeMs = 0
 		versionKey := strconv.FormatUint(version, 10)
 		testHookBarrier(BarrierComputeCatalogPublishBefore, versionKey)
-		computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now).filter(answer)
-		err := self.store.Publish(ctx, &ComputeCatalogVersion{
+		published, err := self.policyView(ctx)
+		if err != nil {
+			return err
+		}
+		published.filter(answer)
+		err = self.store.Publish(ctx, &ComputeCatalogVersion{
 			Version:       version,
 			PublishedTime: now,
 			Answer:        answer,

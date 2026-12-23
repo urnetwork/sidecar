@@ -24,11 +24,16 @@
 // incarnation's lines are the ones past the last boot line the console held before the start (Prior.BootSidecarId).
 //
 // A restart cut off after its evidence cannot go on, since the nonce is spent (QD-1669): the person restarts again,
-// which takes the next number. A restart the person denies while the enclave still runs puts the record back.
+// which takes the next number. So does one whose request no longer says what it would start, the machine resized, its
+// price changed or its image unpinned while the person had not decided. A restart the person denies or withdraws while
+// the enclave still runs puts the record back.
 //
-// The enclave that holds the network's store is not restarted. Its disk opens only for an incarnation the network
-// admitted, and the network's log, which would file that admission, is on that disk; so with the holder stopped nothing
-// could admit its successor. The restart answers CLOUD_HOLDS_STORE, and the person moves the store first.
+// The person's Stop ends the incarnation too (§11.11): it is revoked, then its VM stopped.
+//
+// The enclave that holds the network's store is neither restarted nor stopped. Its disk opens only for an incarnation
+// the network admitted, and the network's log, which would file that admission, is on that disk; so with the holder
+// stopped nothing could admit its successor. Both answer CLOUD_HOLDS_STORE, and the person moves the store first. A
+// store that came to the enclave while the person decided on its restart is found before anything is revoked.
 
 package sidecar
 
@@ -94,17 +99,15 @@ func (self *CloudWizard) prepareRestart(ctx context.Context, read *CloudStackRea
 	if record.updating() {
 		return nil, errCloudUpdating
 	}
-	if record.Prior != nil && record.Step == CloudStepNone && record.InviteCount == 0 {
+	if record.awaitsNext() && self.requestStands(ctx, record, adapter) {
 		return read, nil
 	}
 	if err := self.checkHoldsNoStore(record); err != nil {
 		return nil, err
 	}
-	if err := self.args.Enclaves.checkMachine(record.Cloud, record.MachineType); err != nil {
-		return nil, err
-	}
 	bootstrap, nonce, err := self.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
-		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId, Incarnation: record.incarnation() + 1, Current: record.Bootstrap,
+		Cloud: record.Cloud, Cpu: cloudEnclaveCpu(record), Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId,
+		Incarnation: record.incarnation() + 1, Current: record.Bootstrap,
 	})
 	if err != nil {
 		return nil, cloudBootstrapRefusal(err)
@@ -112,7 +115,25 @@ func (self *CloudWizard) prepareRestart(ctx context.Context, read *CloudStackRea
 	return self.writeNext(ctx, read, nextCloudIncarnation(record, bootstrap, nonce))
 }
 
-// Refuses a restart or an image update of the enclave that holds the network's store (the file's comment).
+// Whether the record's next incarnation still waits for the person's decision, with nothing asked of the cloud for it.
+func (self *CloudStackRecord) awaitsNext() bool {
+	return self.Prior != nil && self.Step == CloudStepNone && self.InviteCount == 0
+}
+
+// Whether a review's refusal is of what the request names: the machine, price or image changed since it was made, so no
+// decision on it can start the enclave any more.
+func cloudRequestStale(err error) bool {
+	return errors.Is(err, ErrSidecarGateDenied) || errors.Is(err, ErrCloudEnclaveEvidence)
+}
+
+// Whether the waiting request of record's next incarnation is what this device would ask for now. One that is not is
+// asked anew under the next number.
+func (self *CloudWizard) requestStands(ctx context.Context, record *CloudStackRecord, adapter CloudAdapter) bool {
+	_, err := (&cloudCreateRun{wizard: self, adapter: adapter}).reviewEnclave(ctx, record)
+	return !cloudRequestStale(err)
+}
+
+// Refuses a restart, a stop or an image update of the enclave that holds the network's store (the file's comment).
 func (self *CloudWizard) checkHoldsNoStore(record *CloudStackRecord) error {
 	for _, sidecarId := range record.sidecarIds() {
 		keeps, err := self.network.cloudKeepsStore(sidecarId)
@@ -122,6 +143,23 @@ func (self *CloudWizard) checkHoldsNoStore(record *CloudStackRecord) error {
 		if keeps {
 			return cloudRefusal(CloudCodeHoldsStore, "the enclave holds the network's store, and nothing could admit its next incarnation while it is stopped: move the store first")
 		}
+	}
+	return nil
+}
+
+// Ends the enclave's standing incarnations for the person's Stop, before its VM stops. A revocation that is signed and
+// whose post goes again is as good as made: the stop does not wait for the network.
+func (self *CloudWizard) endForStop(ctx context.Context, record *CloudStackRecord) error {
+	if err := self.checkHoldsNoStore(record); err != nil {
+		return err
+	}
+	return self.end(ctx, record)
+}
+
+// Ends the enclave's standing incarnations under the person's confirmed act, a revocation on its way included.
+func (self *CloudWizard) end(ctx context.Context, record *CloudStackRecord) error {
+	if err := self.retire(ctx, record, Id{}); err != nil && !errors.Is(err, ErrSidecarActPending) {
+		return err
 	}
 	return nil
 }
@@ -155,6 +193,19 @@ func (self *CloudWizard) writeNext(ctx context.Context, read *CloudStackRead, ne
 	return written, nil
 }
 
+// Whether the network still admits an incarnation of the record's enclave: one the record names, or one a restart cut
+// off after its admission left, which the record's later number no longer names.
+func (self *CloudWizard) stillStands(record *CloudStackRecord) (bool, error) {
+	if slices.ContainsFunc(record.sidecarIds(), self.network.cloudAdmitted) {
+		return true, nil
+	}
+	if !self.enclaveSteps(record) {
+		return false, nil
+	}
+	standing, err := self.args.Enclaves.standing(*record.EnclaveId)
+	return 0 < len(standing), err
+}
+
 // The sidecars the record names: the VM's, and while a restart is under way the one it replaces.
 func (self *CloudStackRecord) sidecarIds() []Id {
 	sidecarIds := []Id{}
@@ -167,6 +218,22 @@ func (self *CloudStackRecord) sidecarIds() []Id {
 	return sidecarIds
 }
 
+// The refusal of a next incarnation whose request can no longer be granted (cloudRequestStale).
+var errCloudRequestStale = cloudRefusal(CloudCodeConflict, "the enclave's machine, price or image changed since this start was asked for: ask again")
+
+// Puts a restart refused at step for the store that came to its enclave meanwhile back to the incarnation that runs,
+// which nothing has touched. Every other refusal leaves the restart to be gone on with.
+func (self *CloudWizard) undoRestart(ctx context.Context, read *CloudStackRead, step string, err error) (*CloudStackRead, error) {
+	if step != CloudStepCreate || read.Record.Prior == nil || read.Record.updating() || CloudErrorCode(err) != CloudCodeHoldsStore {
+		return read, nil
+	}
+	serves, err := self.priorServes(read.Record)
+	if err != nil || !serves {
+		return read, err
+	}
+	return self.args.Stacks.Write(ctx, read, priorCloudIncarnation(read.Record))
+}
+
 // A denied restart's or image update's record: the incarnation it would have replaced, where that one still stands and
 // so runs on untouched; else the same restart without its request, so the next try asks anew.
 func (self *CloudWizard) denyRestart(ctx context.Context, read *CloudStackRead, adapter CloudAdapter) (*CloudStackRead, error) {
@@ -175,6 +242,13 @@ func (self *CloudWizard) denyRestart(ctx context.Context, read *CloudStackRead, 
 		return nil, err
 	}
 	if serves && read.Record.updating() {
+		if mover, ok := adapter.(CloudVmMover); ok && !sameCloudStackResources(read.Record.Resources, read.Record.Prior.Resources) {
+			// a VM an earlier try was cut off making may not be the kept credential's to see yet, which takes one it
+			// cannot see for gone: the person's sign-in deletes it, or it would run on unseen at their cost
+			if err := mover.MoveReady(read.Record.Prior.Resources); err != nil {
+				return nil, err
+			}
+		}
 		return self.abandonUpdate(ctx, read, adapter)
 	}
 	if serves {
@@ -221,6 +295,9 @@ func (self *cloudCreateRun) restartVm(ctx context.Context, record *CloudStackRec
 			return err
 		}
 	}
+	if err := wizard.checkHoldsNoStore(record); err != nil {
+		return err
+	}
 	// a stopped VM may have no console to read; the boot line known already then stands
 	output, err := self.adapter.ReadConsole(ctx, record.Resources, wizard.settings.ConsoleReadMaxByteCount)
 	if ctx.Err() != nil {
@@ -231,7 +308,7 @@ func (self *cloudCreateRun) restartVm(ctx context.Context, record *CloudStackRec
 			record.Prior.BootSidecarId = sidecarId
 		}
 	}
-	if err := self.retire(ctx, record, Id{}); err != nil {
+	if err := wizard.retire(ctx, record, Id{}); err != nil {
 		return err
 	}
 	err = restarter.RestartVm(ctx, record.Resources, &CloudVmBoot{
@@ -244,8 +321,8 @@ func (self *cloudCreateRun) restartVm(ctx context.Context, record *CloudStackRec
 
 // Revokes the enclave's standing incarnations but keep under the person's confirmed act; CLOUD_REVOKE_FIRST where the
 // log wants more than that act for it.
-func (self *cloudCreateRun) retire(ctx context.Context, record *CloudStackRecord, keep Id) error {
-	err := self.wizard.args.Enclaves.Retire(ctx, record.Bootstrap, keep, SidecarActConfirmed, nil)
+func (self *CloudWizard) retire(ctx context.Context, record *CloudStackRecord, keep Id) error {
+	err := self.args.Enclaves.Retire(ctx, record.Bootstrap, keep, SidecarActConfirmed, nil)
 	if errors.Is(err, ErrSidecarActPresence) || errors.Is(err, ErrSidecarActRefused) {
 		return cloudRefusal(CloudCodeRevokeFirst, "this device cannot end the enclave's earlier incarnation by itself: revoke that device, then go on")
 	}
@@ -261,7 +338,8 @@ func cloudRecordConsole(record *CloudStackRecord, output []byte) []byte {
 }
 
 // Revokes every standing incarnation of the enclave B names but keep, the zero id keeping none. The revocation is the
-// confirmed act's; one the log wants a presence check or another's authority for is refused.
+// confirmed act's; one the log wants a presence check or another's authority for is refused. ErrSidecarActPending says
+// that all are signed and the post of one or more goes again.
 func (self *CloudEnclaveProvider) Retire(ctx context.Context, bootstrapBytes []byte, keep Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	bootstrap, err := ParseEnclaveBootstrap(bootstrapBytes, self.settings.Formats)
 	if err != nil || bootstrap.GetCloud() == "" {
@@ -275,6 +353,7 @@ func (self *CloudEnclaveProvider) Retire(ctx context.Context, bootstrapBytes []b
 	if err != nil {
 		return err
 	}
+	var pending error
 	for _, sidecarId := range standing {
 		if sidecarId == keep {
 			continue
@@ -291,11 +370,15 @@ func (self *CloudEnclaveProvider) Retire(ctx context.Context, bootstrapBytes []b
 		testHookBarrier("cloud.enclave.retire.before", sidecarId.String())
 		_, err = act.Run(ctx, check)
 		testHookBarrier("cloud.enclave.retire.after", sidecarId.String())
+		if errors.Is(err, ErrSidecarActPending) {
+			pending = err
+			continue
+		}
 		if err != nil {
 			return err
 		}
 	}
-	return nil
+	return pending
 }
 
 // The enclave's incarnations the newest verified state admits and nothing has revoked.

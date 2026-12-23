@@ -253,7 +253,7 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 	if run != nil {
 		result.Fixed, result.Left, result.Attempts = run.fixed, run.left, run.attempts
 		result.Checks = slices.Clone(run.checks)
-		result.Refusals = slices.Clone(run.refusals)
+		result.Refusals = slices.Concat(run.refusals, run.outward)
 		result.Failures = slices.Clone(run.failures)
 		result.Notes = slices.Clone(run.notes)
 		if run.score != nil {

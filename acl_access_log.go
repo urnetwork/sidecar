@@ -522,6 +522,21 @@ func AclRepoAdminStands(admin *protocol.AclRepoAdminRow) bool {
 	return admin.GetRemovedAt() == 0
 }
 
+// Whether the sidecar's RepoAdmin row in the repo stands and counts now, whether or not the device itself still stands,
+// for what it signed before it left: every standing row, and in the network's admin inbox only one of an untagged
+// device whose member is an Owner or Admin (aclRepoState.administeredBy).
+func (self *AclState) RepoAdminCounts(repoId Id, sidecarId Id) bool {
+	repo := self.repos[repoId]
+	if repo == nil || !repo.admins[sidecarId] {
+		return false
+	}
+	if repo.row.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN {
+		return true
+	}
+	facts := self.view.Sidecar(sidecarId)
+	return facts != nil && len(facts.TagIds) == 0 && self.memberAdmin(facts.MemberId)
+}
+
 // The repo's standing admins, sorted (QD-743's rows that are not removed).
 func aclRepoStandingAdmins(repo *protocol.AclRepo) []Id {
 	adminIds := []Id{}

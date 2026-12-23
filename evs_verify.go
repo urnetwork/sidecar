@@ -297,14 +297,26 @@ func EvsRepoKindRecordClass(kind protocol.RepoKind) bool {
 }
 
 // Whether sidecarId is one of the repo's admins in state: its access log's RepoAdmins that stand, and for the config
-// repo its writers.
+// repo its writers. In the network's admin inbox a row counts only while it names an untagged device of an Owner or
+// Admin, as aclRepoState.administeredBy has it (§15.8), so one that outlived its member's role erases, drops, moves and
+// re-seeds nothing.
 func evsRepoAdmin(state GkmAuthView, repo *protocol.AclRepo, sidecarId Id) bool {
-	for _, admin := range repo.GetAdmins() {
-		if AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes()) {
-			return true
-		}
+	standing := slices.ContainsFunc(repo.GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+		return AclRepoAdminStands(admin) && bytes.Equal(admin.GetSidecarId(), sidecarId.Bytes())
+	})
+	if !standing || repo.GetInbox() != protocol.RepoInbox_REPO_INBOX_ADMIN {
+		return standing
 	}
-	return false
+	row := state.SidecarRow(sidecarId)
+	if row == nil || len(row.GetTagIds()) != 0 {
+		return false
+	}
+	memberId, err := IdFromBytes(row.GetMemberId())
+	if err != nil {
+		return false
+	}
+	member := state.Member(memberId)
+	return member != nil && aclRoleAutogroups(member.GetRole())&aclAutogroupBit(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) != 0
 }
 
 // Checks whether sidecarId is one of repoId's standing admins in state, as re-seed and unpinned moved statements require.

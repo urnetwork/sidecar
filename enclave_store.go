@@ -194,6 +194,12 @@ func enclaveSettingsRole(role string) (protocol.EnclaveRole, bool) {
 	return protocol.EnclaveRole_ENCLAVE_ROLE_UNSPECIFIED, false
 }
 
+// Adds the enclave's next incarnation, the oldest leaving a file that holds as many as it may.
+func (self *EnclaveSettingsFile) addIncarnation(state *EnclaveProvisionState, settings *EnclaveSettings) {
+	incarnations := append(slices.Clone(self.Incarnations), state)
+	self.Incarnations = incarnations[max(len(incarnations)-max(settings.SettingsIncarnationMaxCount, 1), 0):]
+}
+
 // The file in its form for enclaveId: version 1; its id; a role; each incarnation once, oldest first, from 1, at a step
 // of §11.7's, its B this enclave's and this incarnation's in the one encoding, its nonce and secret of their sizes, its
 // keys and attestation decodable; and each list within its bound.

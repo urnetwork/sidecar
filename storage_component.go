@@ -92,6 +92,9 @@ type storageComponent struct {
 	// D-PROTO-25's switch, Sidecar.SetRestrictedSessions; nil on a build without it
 	restrictedSessions func(on bool)
 
+	// held while the open store takes the person's choice of format 2 from storage.state, so the newest one stands last
+	format2Lock sync.Mutex
+
 	stateLock sync.Mutex
 	networkId *Id
 	service   *StorageService
@@ -443,7 +446,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
-	format2 := record.format2(self.sidecar.storageSettings())
+	format2 := record.format2(self.sidecar.storageSettings(), network)
 	settings.Format2, settings.Format2Purge, settings.Format2Drop = format2.On, format2.Purge, format2.Drop
 	stateDirectory := ""
 	if self.fs == nil {
@@ -544,6 +547,10 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.removeSource = removeSource
 	self.closeDriver = closeDriver
 	self.stateLock.Unlock()
+	// a choice the person made while the store was opening
+	if err := self.syncFormat2(context.Background()); err != nil {
+		self.sidecar.log.Warningf("[storage]format 2 did not follow the person's choice: %s", err)
+	}
 	self.sidecar.ownStoreOpened()
 	self.sidecar.StorageChanged()
 	// a pass that came before the store, the limits having answered first, found nothing to listen for, and the next

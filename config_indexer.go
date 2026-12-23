@@ -297,8 +297,9 @@ func configRowStorePaired(row *bridge.SidecarRow) bool {
 }
 
 // Whether the sidecar is an Owner's consented device at now (§11.12's store row): admitted and standing, suspended by
-// nobody, its member an Owner of the network and its consent that member's (§8.5). A holder asks it of the store's own
-// log before it hands the store out whole (evsservice/store_objects.go).
+// nobody, its member an Owner of the network and its signature that member's (§16.6's config_signer). So a read_only
+// device, a paired one and an agents' enclave are none, as for the device a storage wizard runs on (§11.13.1's driver).
+// A holder asks it of the store's own log before it hands the store out whole (evsservice/store_objects.go).
 func (self *ConfigState) OwnersConsentedDevice(sidecarId Id, now time.Time) bool {
 	acl, err := self.Acl()
 	if err != nil || acl.Suspended(sidecarId) {
@@ -309,7 +310,7 @@ func (self *ConfigState) OwnersConsentedDevice(sidecarId Id, now time.Time) bool
 		return false
 	}
 	memberId, untagged := configRowMember(row)
-	return untagged && self.members[memberId].GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConsentedFor(sidecarId, memberId)
+	return untagged && self.members[memberId].GetRole() == bridge.MemberRole_MEMBER_ROLE_OWNER && acl.ConfigSigner(sidecarId, memberId)
 }
 
 // The store indexer at this state (Indexers; owner decision 816): of the store designations that hold and serve, the

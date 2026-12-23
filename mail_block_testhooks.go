@@ -18,8 +18,8 @@ func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses [
 	if err != nil {
 		return err
 	}
-	// a push takes this many files, and Done never comes near it
-	const saveMaxCount = 250
+	// nearer to the few that Done commits than a push's bound: who reads one is served its push's whole statement
+	const saveMaxCount = 50
 	now := self.clock.Now().UnixMilli()
 	batch := NewId()
 	records := []*mailBlockDecision{}

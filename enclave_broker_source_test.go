@@ -196,9 +196,14 @@ func TestEnclaveBrokerSourceQuote(t *testing.T) {
 			t.Errorf("a start after %s: %+v, %v", state, quote, err)
 		}
 	}
-	test.seen.State, test.seen.Incarnation = protocol.EnclaveState_ENCLAVE_STATE_STOPPED, 2
+	// a launch cut off before its settings were saved left a later one at the broker, which the start follows
+	test.seen.State, test.seen.Incarnation = protocol.EnclaveState_ENCLAVE_STATE_FAILED, 2
+	if quote, err := test.Quote(ctx, next); err != nil || quote.StoppedIncarnation != 2 {
+		t.Errorf("a start after an incarnation the settings never named: %+v, %v", quote, err)
+	}
+	next.Incarnation = 4
 	if _, err := test.Quote(ctx, next); !errors.Is(err, ErrEnclaveLaunchChanged) {
-		t.Errorf("a start after another incarnation: %v", err)
+		t.Errorf("a start past the broker's newest: %v", err)
 	}
 }
 
@@ -397,6 +402,98 @@ func TestEnclaveBrokerSourceRemovalStatus(t *testing.T) {
 		test.file = test.saved(t)
 		change(test.file)
 		expect(name, EnclaveRemovalStatus{})
+	}
+}
+
+// §11.11: a removal cut off after the broker's delete is asked for again. The keeper's card shows the incarnation as
+// deleted, from the settings, where the broker holds no such enclave, and the person may remove it. Any other refusal,
+// another provider's room and erased settings show nothing.
+func TestEnclaveBrokerSourceShowsADeletedRoomFromItsSettings(t *testing.T) {
+	test := newTestEnclaveBrokerSource(t)
+	ctx := t.Context()
+	test.file = test.saved(t)
+	hash := EnclaveBootstrapSha256(test.file.Incarnations[0].Bootstrap)
+	test.viewErr = &ComputeServiceError{Status: http.StatusNotFound, Code: "not_found"}
+	seen, err := test.observe(ctx, test.target)
+	if err != nil || seen.View.GetState() != protocol.EnclaveState_ENCLAVE_STATE_DELETED || seen.View.GetIncarnation() != 1 ||
+		seen.View.GetProvider() != EnclaveProviderCathedral || !bytes.Equal(seen.View.GetBootstrapSha256(), hash[:]) {
+		t.Errorf("an enclave the broker no longer holds: %+v, %v", seen, err)
+	}
+	test.viewErr = &ComputeServiceError{Status: http.StatusForbidden, Code: "scope"}
+	if seen, err := test.observe(ctx, test.target); !errors.Is(err, test.viewErr) {
+		t.Errorf("a refused read: %+v, %v", seen, err)
+	}
+	test.viewErr = &ComputeServiceError{Status: http.StatusNotFound, Code: "not_found"}
+	test.file.Provider = "chutes"
+	if seen, err := test.observe(ctx, test.target); !errors.Is(err, ErrEnclaveSettingsConflict) {
+		t.Errorf("another provider's: %+v, %v", seen, err)
+	}
+	test.file = nil
+	if seen, err := test.observe(ctx, test.target); !errors.Is(err, ErrEnclaveSettingsUnavailable) {
+		t.Errorf("erased settings: %+v, %v", seen, err)
+	}
+}
+
+// §11.11: an enclave whose newest incarnation was never admitted is removed too. Its status counts every incarnation
+// still admitted, its cards are those of the last one that was, and a room on its way is not ready to be removed. One
+// the settings call admitted waits until this device has followed that admission.
+func TestEnclaveBrokerSourceRemovesOneThatNeverRan(t *testing.T) {
+	test := newTestEnclaveBrokerSource(t)
+	ctx := t.Context()
+	expect := func(name string, target EnclaveLifecycleTarget, want EnclaveRemovalStatus) {
+		t.Helper()
+		if status, err := test.status(ctx, target); err != nil || status != want {
+			t.Errorf("%s: %+v, %v", name, status, err)
+		}
+	}
+	// the first incarnation was admitted, and the second ended before it was
+	test.file = test.saved(t)
+	second := *test.file.Incarnations[0]
+	second.Incarnation, second.Step, second.SidecarId = 2, EnclaveStepCreate, nil
+	fields := testEnclaveBootstrapVectorFields()[0].args(t)
+	fields.EnclaveId, fields.NetworkId, fields.Incarnation = test.enclaveId, test.net.networkId, 2
+	bootstrap, err := NewEnclaveBootstrap(fields, DefaultEnclaveFormatSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second.Bootstrap = bootstrap
+	test.file.Incarnations = append(test.file.Incarnations, &second)
+	target, _, err := enclaveRemovalSubject(test.file, DefaultEnclaveSettings())
+	if want := (EnclaveLifecycleTarget{EnclaveId: test.enclaveId, SidecarId: test.incarnate.sidecarId, Incarnation: 2}); err != nil || target != want {
+		t.Fatalf("the removal addresses %+v, %v", target, err)
+	}
+	test.seen.Incarnation, test.seen.State = 2, protocol.EnclaveState_ENCLAVE_STATE_ATTESTING
+	expect("on its way", target, EnclaveRemovalStatus{Known: true, Starting: true})
+	test.seen.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+	expect("failed, with the first still admitted", target, EnclaveRemovalStatus{Known: true})
+	test.revoked()
+	test.seen.State, test.cards = protocol.EnclaveState_ENCLAVE_STATE_DELETED, true
+	expect("revoked and deleted", target, EnclaveRemovalStatus{Known: true, Revoked: true, VmGone: true, CardsRetired: true})
+	if err := test.retire(ctx, target, nil); err != nil || !slices.Equal(test.retired, []Id{test.incarnate.sidecarId}) {
+		t.Errorf("its cards' retirement: %v, %v", test.retired, err)
+	}
+
+	// an enclave of which nothing was ever admitted: its settings and the broker's record are all there is
+	never := newTestEnclaveBrokerSource(t)
+	never.enclaveId = testConfigId("never admitted enclave")
+	never.file = never.saved(t)
+	never.file.Incarnations[0].Step, never.file.Incarnations[0].SidecarId = EnclaveStepCreate, nil
+	target, _, err = enclaveRemovalSubject(never.file, DefaultEnclaveSettings())
+	if want := (EnclaveLifecycleTarget{EnclaveId: never.enclaveId, SidecarId: never.enclaveId, Incarnation: 1}); err != nil || target != want {
+		t.Fatalf("the removal addresses %+v, %v", target, err)
+	}
+	test = never
+	test.seen.State = protocol.EnclaveState_ENCLAVE_STATE_FAILED
+	expect("never admitted", target, EnclaveRemovalStatus{Known: true, Revoked: true, CardsRetired: true})
+	if err := errors.Join(test.revoke(ctx, target, nil), test.retire(ctx, target, nil)); err != nil || len(test.retired) != 0 {
+		t.Errorf("with nothing to revoke or retire: %v, %v", test.retired, err)
+	}
+	// the settings know of an admission this device has not followed yet
+	late := testConfigId("late incarnation")
+	test.file.Incarnations[0].Step, test.file.Incarnations[0].SidecarId = EnclaveStepAdmitted, &late
+	target.SidecarId = late
+	if status, err := test.status(ctx, target); !errors.Is(err, ErrEnclaveSettingsConflict) || status != (EnclaveRemovalStatus{}) {
+		t.Errorf("behind the settings: %+v, %v", status, err)
 	}
 }
 

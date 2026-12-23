@@ -1198,15 +1198,31 @@ func gkmFormsEnclaveAgentRepo(view GkmAuthView, repo *protocol.AclRepo, repoId I
 	return agentRepo, nil
 }
 
-// The devices that may form the group of an agent repo an agents' enclave created, its standing admins (see
-// gkmFormsEnclaveAgentRepo): whom gkm's pending hint about it reaches. False for any other repo.
-func GkmEnclaveAgentRepoFormers(view GkmAuthView, repoId Id) ([]Id, bool) {
+// An agent repo an agents' enclave created, as gkm's reconciler reads one that has no group yet (DESIGN-COMPUTE §16.6).
+type GkmEnclaveAgentRepo struct {
+	// The devices that may form the group now, the repo's standing admins (see gkmFormsEnclaveAgentRepo): whom gkm's
+	// pending hint about it reaches. Empty while the incarnation is parked, when none of them forms it.
+	FormerIds []Id
+	// The incarnation was revoked or its admission ran out, so nobody forms the group any more.
+	Ended bool
+}
+
+// What the state says at now of repoId, an agent repo an agents' enclave created. False for any other repo.
+func GkmEnclaveAgentRepoAt(view GkmAuthView, repoId Id, now time.Time) (*GkmEnclaveAgentRepo, bool) {
 	repo := view.Repo(repoId)
 	if repo == nil {
 		return nil, false
 	}
-	if _, ok := aclAgentRepoEnclave(repo, view.SidecarRow); !ok {
+	enclaveId, ok := aclAgentRepoEnclave(repo, view.SidecarRow)
+	if !ok {
 		return nil, false
 	}
-	return aclRepoStandingAdmins(repo), true
+	creator := view.SidecarRow(enclaveId)
+	switch {
+	case creator.GetRevokedAt() != 0 || creator.GetNotAfter() <= now.UnixMilli():
+		return &GkmEnclaveAgentRepo{Ended: true}, true
+	case !gkmRowStanding(creator):
+		return &GkmEnclaveAgentRepo{}, true
+	}
+	return &GkmEnclaveAgentRepo{FormerIds: aclRepoStandingAdmins(repo)}, true
 }

@@ -208,9 +208,9 @@ func MailScopeReceiver(acl *AclState, scopeMemberId Id, receiverId Id) SidecarMa
 	return SidecarMailReceiverAlarmScope
 }
 
-// Whether a mail indexer covers sidecarId's member's mail at state, as MailBinding.MailIndexer answers it:
-// errMailIndexerServicesSealed where none covers and a designation stands whose services do not open, so who covers
-// cannot be told.
+// Whether a designated device covers sidecarId's member's mail at state, which MailBinding.MailIndexer answers beside
+// the network's enclave (enclaveReceivers): errMailIndexerServicesSealed where none covers and a designation stands
+// whose services do not open, so who covers cannot be told.
 func mailIndexerCovers(state *ConfigState, sidecarId Id, services MailIndexerServices) (bool, error) {
 	memberId := Id{}
 	if row, ok := state.sidecars[sidecarId]; ok {
@@ -245,51 +245,6 @@ func (self *MailClient) raiseReceiverAlarm(reason SidecarMailReceiverAlarm, side
 	self.log.Warningf("[mail]%s %s: %s on %s", SidecarEventMailReceiverAlarm, reason, sidecarId, repoId)
 	if binding != nil && binding.Event != nil {
 		binding.Event(SidecarEvent{Kind: SidecarEventMailReceiverAlarm, SidecarId: &sidecarId, RepoId: &repoId, MailReceiverAlarm: reason})
-	}
-}
-
-// The alarm a reader raises over one message its ingest wrote (the file header's alarm row): internet mail an
-// undesignated receiver took, or a member scope's deposit from a receiver that is no consented device of the scope's
-// member, the member read through the binding's MailScopeSource (mail_scope.go). A scope the source does not list,
-// and every scope while no source can tell its member, alarms: no state carries TeamScopeRow yet, so in production
-// none is expected, and a scope's route waits on the same source server side.
-func (self *MailClient) judgeReceiver(binding *MailBinding, message *MailMessage) {
-	if binding == nil || message == nil || !message.ReceiverDeposit {
-		return
-	}
-	if storage := self.storageState(); mailCommunityStorage(storage) {
-		// the one receiver is the holder of the store the mailbox is in (D-MAIL-17): a holder not known yet alarms on
-		// nothing, since it cannot tell
-		if storage.HolderId != nil && message.DepositorId != *storage.HolderId {
-			self.raiseReceiverAlarm(SidecarMailReceiverAlarmNotHolder, message.DepositorId, message.RepoId)
-		}
-		if mailCommunityReaderRelist != nil {
-			mailCommunityReaderRelist(self)
-		}
-	}
-	if label, scoped := mailSniScope(self.networkRow().Root, message.Sni); scoped {
-		var acl *AclState
-		if binding.Engine != nil {
-			acl = binding.Engine.State()
-		}
-		memberId := Id{}
-		if scope, ok := mailScopeOf(binding.Scopes, acl, label); ok {
-			memberId = scope.MemberId
-		}
-		if reason := MailScopeReceiver(acl, memberId, message.DepositorId); reason != "" {
-			self.raiseReceiverAlarm(reason, message.DepositorId, message.RepoId)
-		}
-		return
-	}
-	if binding.Config == nil {
-		return
-	}
-	state, err := binding.Config()
-	if err != nil {
-		return
-	}
-	if reason := MailUndesignatedReceiver(state, message.DepositorId, binding.IndexerServices); reason != "" {
-		self.raiseReceiverAlarm(reason, message.DepositorId, message.RepoId)
 	}
 }
 

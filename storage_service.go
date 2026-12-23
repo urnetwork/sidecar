@@ -298,13 +298,15 @@ type StorageService struct {
 	routesLock sync.RWMutex
 	routes     []*storageRoute
 
-	stateLock  sync.Mutex
-	closed     bool
-	streams    sync.WaitGroup
-	migrations map[Id]*storageServiceMigration
-	landed     func()
-	closeOnce  sync.Once
-	closeErr   error
+	stateLock sync.Mutex
+	closed    bool
+	streams   sync.WaitGroup
+	// the purge turned on and the pass that deletes what observing kept is not queued yet
+	purgeTurnOnOwed bool
+	migrations      map[Id]*storageServiceMigration
+	landed          func()
+	closeOnce       sync.Once
+	closeErr        error
 }
 
 // Opens the store and its service. See the file header.
@@ -596,14 +598,26 @@ func (self *StorageService) SetCap(capByteCount int64) error {
 }
 
 // Turns storage format 2 and its deletions on or off in the open store (storage.format2; storage_format2.go), for every
-// request and job from now on, and queues the purge's turn-on pass where this turned the purge on.
+// request and job from now on, and queues the purge's turn-on pass where this turned the purge on. A pass that was not
+// queued is owed while the purge is on, so the same act again queues it.
 func (self *StorageService) SetFormat2(ctx context.Context, format2 StorageFormat2) error {
-	if !self.gates.SetFormat2(format2) {
+	turnedOn := self.gates.SetFormat2(format2)
+	owed := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.purgeTurnOnOwed = format2.normalized().Purge && (self.purgeTurnOnOwed || turnedOn)
+		return self.purgeTurnOnOwed
+	}()
+	engine, ok := self.evs.(StorageFormat2Engine)
+	if !owed || !ok {
 		return nil
 	}
-	if engine, ok := self.evs.(StorageFormat2Engine); ok {
-		return engine.PurgeTurnedOn(ctx)
+	if err := engine.PurgeTurnedOn(ctx); err != nil {
+		return err
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.purgeTurnOnOwed = false
 	return nil
 }
 

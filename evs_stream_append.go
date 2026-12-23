@@ -129,7 +129,11 @@ func (self *EvsRepo) BuildStreamPush(ctx context.Context, args *EvsStreamPushArg
 	case args.PushId == (Id{}) || (args.SlotId == (Id{})) != (args.SlotKeys == nil):
 		return nil, fmt.Errorf("%w: a stream push of no push id, or of a slot id or slot keys alone", ErrEvsWriteInvalid)
 	}
-	sidecarId := self.client.args.Identity().SidecarId
+	identity := self.client.args.Identity()
+	if identity == nil {
+		return nil, fmt.Errorf("evs write: %w: %w", ErrEvsNoConfig, ErrSidecarNoIdentity)
+	}
+	sidecarId := identity.SidecarId
 	writes := make([]*EvsPathWrite, 0, len(args.Files))
 	// each file's content in a blob of the push's one budget, held to its size (the file header's files row)
 	budget := self.client.newBlobBudget()

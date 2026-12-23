@@ -15,7 +15,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -617,6 +619,35 @@ func TestDaemonBuildsAFollowedNetworksBridgeWithoutTun(t *testing.T) {
 	}
 }
 
+// The posture of a store a device holds is that store's alone, so a device that leaves its island's log for its network's
+// own store is not held to the island's chain. Hosted's is one, whichever genesis is served, and so is a log's that no
+// store names.
+func TestUrBridgePostureDirectoryIsOnePerStore(t *testing.T) {
+	networkId := sidecar.NewId()
+	island, network := sha256.Sum256([]byte("the island's genesis")), sha256.Sum256([]byte("the store's genesis"))
+	stores := []sidecar.StorageStoreRef{
+		{Mode: sidecar.StorageModeNetwork, GenesisSha256: network[:]}, {Mode: sidecar.StorageModeIsland, GenesisSha256: island[:]},
+	}
+	base := filepath.Join("state", "bridge", networkId.String())
+	for _, each := range []struct {
+		name    string
+		genesis []byte
+		stores  []sidecar.StorageStoreRef
+		want    string
+	}{
+		{"the store it joined", network[:], stores, fmt.Sprintf("%s-network-%x", base, network[:8])},
+		{"the island it left", island[:], stores, fmt.Sprintf("%s-island-%x", base, island[:8])},
+		{"hosted", network[:], []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeHosted, GenesisSha256: network[:]}}, base},
+		{"another chain than any store's", island[:], stores[:1], base},
+		{"a store whose genesis is not read yet", network[:], []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeNetwork}}, base},
+		{"no log yet", nil, []sidecar.StorageStoreRef{{Mode: sidecar.StorageModeNetwork}}, base},
+	} {
+		if got := urBridgePostureDirectory("state", networkId, each.genesis, each.stores...); got != each.want {
+			t.Errorf("%s: %s, not %s", each.name, got, each.want)
+		}
+	}
+}
+
 // A device that joins its network's own store follows it with another follower, the first one closed with its clients
 // (NET-1 on a NAS's store). The bridge built over the first is then retired with its component, its tun and its filer,
 // and the network's next one is built over the follower that stands now, the tun up again over it.
@@ -744,7 +775,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	service := &urDesktopTls{
 		running: running, follower: running.ConfigFollower(), stateDirectory: t.TempDir(), network: &urDaemonNetwork{},
 	}
-	if _, err := service.clientNames(world.ctx); err != nil {
+	if _, err := urTlsClientNames(world.ctx, running.ConfigFollower()); err != nil {
 		t.Fatalf("client names from the verified config head: %v", err)
 	}
 	var publish *sidecar.DaemonMethod
@@ -760,7 +791,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	if _, err := publish.Handler(world.ctx, call); !errors.Is(err, sidecar.ErrTlsComponentAbsent) {
 		t.Fatalf("publish before TLS installation: %v", err)
 	}
-	remove, err := service.install(world.ctx, sidecar.NewNoopLogger())
+	remove, err := service.install(world.ctx, running.ConfigFollower(), sidecar.NewNoopLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
