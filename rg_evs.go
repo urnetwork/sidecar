@@ -288,7 +288,7 @@ func (self *rgEvsRef) list(ctx context.Context, dir string) error {
 	args := &EvsReadArgs{RefName: self.ref, Path: name, Fresh: dir == ".", NoWait: true}
 	listing, err := (*EvsListing)(nil), error(nil)
 	if repo, ok := self.repo.Reader.(*EvsRepo); ok && dir != "." && !self.offline {
-		listing = repo.heldListing(self.refId, self.head, name)
+		listing = repo.listingKnownAt(self.refId, self.head, name)
 	}
 	if listing == nil {
 		listing, err = self.repo.Reader.List(ctx, args)

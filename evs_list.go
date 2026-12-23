@@ -83,7 +83,7 @@ func (self *EvsRepo) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, 
 // A directory below the root as an earlier read verified it at version, the ref's head, kept in memory: nil where none
 // is, or where the repo's listings need the checks that a read of its own makes. A search visits every directory, and
 // each would cost it a round trip that shows the same names.
-func (self *EvsRepo) heldListing(refId Id, version uint64, directory string) *EvsListing {
+func (self *EvsRepo) listingKnownAt(refId Id, version uint64, directory string) *EvsListing {
 	row, err := self.repoRow()
 	if err != nil || row.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || AclRepoIsInbox(row) || len(row.GetPrefixRules()) != 0 {
 		return nil
