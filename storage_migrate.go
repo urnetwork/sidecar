@@ -478,6 +478,8 @@ type StorageMigrationMergeAccess struct {
 	// the source's with it, unasked.
 	ConfigRepos func(ctx context.Context) (source Id, destination Id, err error)
 	Config      StorageConfigMergeSeam
+	// The merge of a member's vault over these two stores (storage_migrate_merge_vault.go); nil offers none.
+	MergeVault StorageMergeFunc
 	// Releases the store clients if this access opened them for the migration.
 	Close func()
 }
@@ -1817,7 +1819,9 @@ func (self *storageMigrationRun) repoStep(ctx context.Context, repo *SidecarMigr
 	case storageMigrateRouteMerge, storageMigrateRoutePrefix, storageMigrateRouteExtends:
 		// A saved protected arrival cannot resume through the ordinary logical merge's cut or free, nor one into
 		// another log without the stores that check its release.
-		across := self.mergeAccess != nil && route == storageMigrateRouteMerge && storageMigrateMergesAcross(storageMigrateMergeKind(repo))
+		mergeKind := storageMigrateMergeKind(repo)
+		across := self.mergeAccess != nil && route == storageMigrateRouteMerge && storageMigrateMergesAcross(mergeKind) &&
+			(mergeKind != protocol.RepoKind_REPO_KIND_VAULT || self.mergeOf(mergeKind) != nil)
 		if !across && (self.mergeAccess != nil || repo.SourceCutId != nil) || repo.GrantsRefiled || repo.BoundaryFiled || len(repo.ActivationDigest) != 0 {
 			return repo.Step, fmt.Errorf("%w: merging into an existing repo needs a verified source release", ErrStorageMigrationIncomplete)
 		}
