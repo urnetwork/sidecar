@@ -12,14 +12,34 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/urnetwork/sidecar/sidecartest/scrubcorpus"
 )
 
+// RedactCorpusForTest is sidecartest/scrubcorpus as these tests use it. The external test package installs it, since the
+// root and its internal tests import no sidecartest (§4.4).
+type RedactCorpusForTest struct {
+	// The matches in the benign texts a rule may have before its allowlist has to grow.
+	FalsePositiveCap int
+	Positives        []RedactSpecimenForTest
+	Negatives        []string
+	// Fills every placeholder of text from seed, and answers where the secret between « and » then stands.
+	Expand func(text string, seed uint64) (expanded string, start int, end int, err error)
+	// An ASCII text as written and in each encoding the redactor decodes.
+	Forms func(text string) map[string][]byte
+}
+
+// RedactSpecimenForTest is one text that holds a secret of Rule's kind between « and ».
+type RedactSpecimenForTest struct {
+	Rule string
+	Text string
+}
+
+// LoadRedactCorpusForTest reads the corpus (record_redact_corpus_test.go).
+var LoadRedactCorpusForTest func() (*RedactCorpusForTest, error)
+
 // The corpus, which must decode.
-func loadRedactTestCorpus(t *testing.T) *scrubcorpus.Corpus {
+func loadRedactTestCorpus(t *testing.T) *RedactCorpusForTest {
 	t.Helper()
-	corpus, err := scrubcorpus.Load()
+	corpus, err := LoadRedactCorpusForTest()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +49,7 @@ func loadRedactTestCorpus(t *testing.T) *scrubcorpus.Corpus {
 // A corpus text expanded from its seed: every placeholder filled, and the secret's span between « and ».
 func expandRedactTestText(t *testing.T, text string, seed uint64) (string, int, int) {
 	t.Helper()
-	expanded, start, end, err := scrubcorpus.Expand(text, seed)
+	expanded, start, end, err := loadRedactTestCorpus(t).Expand(text, seed)
 	if err != nil {
 		t.Fatal(err)
 	}

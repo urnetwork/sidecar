@@ -1,13 +1,14 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // The guest's vTPM quote (enclave_guest_vtpm.go; DESIGN-COMPUTE §11.7, QD-1667, QD-2043) on sidecartest/shieldedvtpm,
-// which decodes the guest's wire commands itself, and through the device's own check of it (attest_gce_vtpm.go). The
+// which decodes the guest's wire commands itself (enclave_guest_vtpm_standin_test.go installs it), and through the device's own check of it (attest_gce_vtpm.go). The
 // boot that binds and sends it is enclave_guest_cloud_test.go's.
 
 package sidecar
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -20,13 +21,45 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/sidecartest/shieldedvtpm"
 )
 
+// ShieldedVtpmForTest is sidecartest/shieldedvtpm's Vtpm as these tests use it. The external test package installs it,
+// since the root and its internal tests import no sidecartest (§4.4, DESIGN-COMPUTE §3.3).
+type ShieldedVtpmForTest interface {
+	transport.TPM
+	// Extends PCR index by digest, as what boots before the guest does.
+	Extend(index int, digest [sha256.Size]byte)
+	// Every TPM2_PCR_Extend the guest sent, in order.
+	GuestExtends() []ShieldedVtpmExtendForTest
+	// How many commands the guest sent.
+	CommandCount() int
+	// Whether a key made for the guest is still loaded.
+	Loaded() bool
+	// Has fail answer for each command before it runs. An error breaks the connection there, and nil ends it.
+	Fail(fail func(command uint32) error)
+}
+
+// ShieldedVtpmKeyForTest is an attestation key of the vTPM's: its private half and its certificate, DER.
+type ShieldedVtpmKeyForTest struct {
+	Key         crypto.Signer
+	Certificate []byte
+	// Its template makes a key that signs whatever it is handed, no attestation key at all.
+	Unrestricted bool
+}
+
+// ShieldedVtpmExtendForTest is one TPM2_PCR_Extend.
+type ShieldedVtpmExtendForTest struct {
+	Pcr    int
+	Digest [sha256.Size]byte
+}
+
+// NewShieldedVtpmForTest makes a vTPM holding keys, one of each kind at most, its PCRs at zero.
+var NewShieldedVtpmForTest func(keys ...*ShieldedVtpmKeyForTest) (ShieldedVtpmForTest, error)
+
 // A vTPM holding this stand-in's attestation key, the image's events already measured into its PCRs.
-func (self *testGceVtpm) shielded(t *testing.T) *shieldedvtpm.Vtpm {
+func (self *testGceVtpm) shielded(t *testing.T) ShieldedVtpmForTest {
 	t.Helper()
-	vtpm, err := shieldedvtpm.New(&shieldedvtpm.AttestationKey{Key: self.ak.key, Certificate: self.ak.certificate.Raw})
+	vtpm, err := NewShieldedVtpmForTest(&ShieldedVtpmKeyForTest{Key: self.ak.key, Certificate: self.ak.certificate.Raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,11 +102,11 @@ func TestEnclaveGuestVtpmQuotes(t *testing.T) {
 	nonce := bytes.Repeat([]byte{0x6e}, 32)
 	keysSha256 := sha256.Sum256([]byte("a cloud enclave's public fields"))
 	settings, formats := DefaultEnclaveGuestCloudSettings(), DefaultEnclaveFormatSettings()
-	key := func(google *testGceVtpm) *shieldedvtpm.AttestationKey {
-		return &shieldedvtpm.AttestationKey{Key: google.ak.key, Certificate: google.ak.certificate.Raw}
+	key := func(google *testGceVtpm) *ShieldedVtpmKeyForTest {
+		return &ShieldedVtpmKeyForTest{Key: google.ak.key, Certificate: google.ak.certificate.Raw}
 	}
 	ecdsaKey, rsaKey := newTestGceVtpm(t, false), newTestGceVtpm(t, true)
-	quoted := func(google *testGceVtpm, vtpm *shieldedvtpm.Vtpm) *protocol.EnclaveVtpmQuote {
+	quoted := func(google *testGceVtpm, vtpm ShieldedVtpmForTest) *protocol.EnclaveVtpmQuote {
 		t.Helper()
 		vtpm.Extend(attestGceVtpmBindingPcr, sha256.Sum256(keysSha256[:]))
 		quote, err := quoteEnclaveGceVtpm(vtpm, nonce, settings, formats)
@@ -85,7 +118,7 @@ func TestEnclaveGuestVtpmQuotes(t *testing.T) {
 	}
 	quoted(ecdsaKey, ecdsaKey.shielded(t))
 	quoted(rsaKey, rsaKey.shielded(t))
-	both, err := shieldedvtpm.New(key(rsaKey), key(ecdsaKey))
+	both, err := NewShieldedVtpmForTest(key(rsaKey), key(ecdsaKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,12 +133,12 @@ func TestEnclaveGuestVtpmQuotes(t *testing.T) {
 			t.Errorf("%s: %v, %v", name, quote, err)
 		}
 	}
-	none, err := shieldedvtpm.New()
+	none, err := NewShieldedVtpmForTest()
 	if err != nil {
 		t.Fatal(err)
 	}
 	refused("no attestation key", none, "certificate")
-	other, err := shieldedvtpm.New(&shieldedvtpm.AttestationKey{Key: ecdsaKey.ak.key, Certificate: newTestGceVtpm(t, false).ak.certificate.Raw})
+	other, err := NewShieldedVtpmForTest(&ShieldedVtpmKeyForTest{Key: ecdsaKey.ak.key, Certificate: newTestGceVtpm(t, false).ak.certificate.Raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,13 +147,13 @@ func TestEnclaveGuestVtpmQuotes(t *testing.T) {
 
 	// what the kernel measures while the guest quotes reaches the PCRs' values and not the quote
 	moving := ecdsaKey.shielded(t)
-	refused("PCRs that move", &testEnclaveMovingVtpm{Vtpm: moving}, "not the ones quoted")
+	refused("PCRs that move", &testEnclaveMovingVtpm{ShieldedVtpmForTest: moving}, "not the ones quoted")
 	if moving.Loaded() {
 		t.Error("the attestation key stays loaded after a refusal")
 	}
 	unrestrictedKey := key(ecdsaKey)
 	unrestrictedKey.Unrestricted = true
-	unrestricted, err := shieldedvtpm.New(unrestrictedKey)
+	unrestricted, err := NewShieldedVtpmForTest(unrestrictedKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,14 +165,14 @@ func TestEnclaveGuestVtpmQuotes(t *testing.T) {
 
 // A vTPM whose PCR 9 is extended once it quoted.
 type testEnclaveMovingVtpm struct {
-	*shieldedvtpm.Vtpm
+	ShieldedVtpmForTest
 }
 
 // See transport.TPM.
 func (self *testEnclaveMovingVtpm) Send(command []byte) ([]byte, error) {
-	response, err := self.Vtpm.Send(command)
+	response, err := self.ShieldedVtpmForTest.Send(command)
 	if 10 <= len(command) && binary.BigEndian.Uint32(command[6:10]) == uint32(tpm2.TPMCCQuote) {
-		self.Vtpm.Extend(9, [sha256.Size]byte{0x09})
+		self.ShieldedVtpmForTest.Extend(9, [sha256.Size]byte{0x09})
 	}
 	return response, err
 }

@@ -5,14 +5,12 @@ package sidecar
 import (
 	"errors"
 	"testing"
-
-	"github.com/urnetwork/sidecar/sidecartest/importharness"
 )
 
 // The room's own start reaches the pack's harness whole, each message asks the room's owner first, and a start that
 // fails answers no import at all.
 func TestProgramImportDriver(t *testing.T) {
-	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(string) []*importharness.Step { return []*importharness.Step{{Say: "Hello."}} })
+	world := newHarnessDrivenTestWorld(t, HarnessDrivenClaude, func(string) []*HarnessDrivenStepForTest { return []*HarnessDrivenStepForTest{{Say: "Hello."}} })
 	world.driven.Close()
 	<-world.driven.Done()
 	var standing error = ErrComputeComponentUnavailable

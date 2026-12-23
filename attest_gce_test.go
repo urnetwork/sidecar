@@ -418,7 +418,7 @@ func TestAttestGceSnpReportAndVtpmQuote(t *testing.T) {
 	}
 	answer := guest.answer(t, EnclaveProviderGcp)
 	asked := quoter.asked()
-	extends := guest.vtpm.Extends()
+	extends := guest.vtpm.GuestExtends()
 	if len(asked) != 1 || len(extends) != 1 {
 		t.Fatalf("report requests %d, PCR extensions %d", len(asked), len(extends))
 	}
