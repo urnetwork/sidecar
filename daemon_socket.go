@@ -85,6 +85,8 @@ const (
 	DaemonSocketSessionFailed = "failed"
 	// §9.9's ErrSocketReset, which a dial answers when its stream reset before it was handed back.
 	DaemonSocketSessionReset = "reset"
+	// ErrSocketOffline: the daemon has no connection to the platform.
+	DaemonSocketSessionOffline = "offline"
 )
 
 var (
@@ -127,6 +129,8 @@ type DaemonSocketStatus struct {
 	Draining bool `json:"draining"`
 	// The streams in flight.
 	Inflight int `json:"inflight"`
+	// The daemon has no connection to the platform now, so a listen forward is registered and nobody reaches it.
+	Offline bool `json:"offline,omitempty"`
 	// A tls/ or smtp/ listen forward's grant end, in milliseconds since the epoch: the end its listen asked, where its
 	// grant is the one a decision on that listen activated (owner decision 687), after which the service ends the
 	// listen. 0 where a standing grant passed it and for a name whose listen asks no grant.
@@ -221,6 +225,8 @@ type daemonSocketBackend interface {
 	keyRing() *SocketKeyRing
 	// The network's 10-character label, "" while none is set.
 	label() string
+	// Whether the network's Sidecar has no connection to the platform now.
+	offline() bool
 	// The label, read from api first where none is set, as a listen or a dial reads it: a new device's first socket
 	// call may be ur share add.
 	readLabel(ctx context.Context) (string, error)
@@ -317,6 +323,11 @@ func (self *sidecarSocketBackend) label() string {
 		return ""
 	}
 	return labels.Label
+}
+
+// See daemonSocketBackend.
+func (self *sidecarSocketBackend) offline() bool {
+	return self.sidecar.lifecycleState() == SidecarStateOffline
 }
 
 // See daemonSocketBackend.
@@ -515,6 +526,8 @@ func daemonSocketErrorStatus(err error) (string, uint32) {
 		retryAfterMs = uint32(codeErr.RetryAfter.Milliseconds())
 	}
 	switch {
+	case errors.Is(err, ErrSocketOffline):
+		return DaemonSocketSessionOffline, 0
 	case errors.Is(err, ErrSocketNoListener):
 		return string(SocketErrorCodeNoListener), retryAfterMs
 	case errors.Is(err, ErrSocketBusy):
@@ -560,6 +573,8 @@ func DaemonSocketSessionError(answer *DaemonSocketSessionAnswer) error {
 		codeErr.Err = ErrSocketUnavailable
 	case DaemonSocketSessionReset:
 		codeErr.Err = ErrSocketReset
+	case DaemonSocketSessionOffline:
+		codeErr.Err = ErrSocketOffline
 	case DaemonSocketSessionNoNetwork:
 		return ErrDaemonSocketNoNetwork
 	default:
@@ -667,6 +682,7 @@ func (self *DaemonSockets) listenForward(ctx context.Context, networkId Id, addr
 		target:    net.JoinHostPort(host, strconv.Itoa(port)),
 		settings:  backend.settings(),
 		listener:  listener,
+		offline:   backend.offline,
 		ctx:       listenCtx,
 		cancel:    cancel,
 		serving:   true,
@@ -1142,6 +1158,8 @@ type daemonSocketListen struct {
 	target   string
 	settings *SidecarSocketSettings
 	listener daemonSocketListener
+	// the backend's
+	offline func() bool
 	// ends with the listener or the daemon
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -1263,6 +1281,7 @@ func (self *daemonSocketListen) status() *DaemonSocketStatus {
 		Serving:   serving,
 		Draining:  draining,
 		Inflight:  self.listener.inflightCount(),
+		Offline:   self.offline(),
 	}
 	if grantExpires := self.listener.GrantExpires(); !grantExpires.IsZero() {
 		status.GrantExpiresMs = grantExpires.UnixMilli()

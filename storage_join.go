@@ -188,6 +188,8 @@ type StorageJoinCandidate struct {
 	MovedTo *Id
 	// Why the entry was refused, "" for none. Names no id or digest.
 	Refused string
+	// It was refused because this device has no connection to the platform, which alone reaches the store's device.
+	Offline bool
 	// The list that last named it.
 	ListedAt time.Time
 	// The verified pin at which admission and designation were checked.
@@ -1111,6 +1113,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 		candidate.MovedTo = nil
 		candidate.head = nil
 		candidate.Verified, candidate.Admitted, candidate.Refused = false, false, ""
+		candidate.Offline = errors.Is(err, ErrSocketOffline)
 		var moved *StorageLogMovedError
 		switch {
 		case errors.As(err, &moved):
@@ -1486,6 +1489,8 @@ func storageJoinRefusal(err error) string {
 	switch {
 	case errors.As(err, &refused):
 		return refused.reason
+	case errors.Is(err, ErrSocketOffline):
+		return ErrSocketOffline.Error()
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return "the holder did not answer in time"
 	case errors.As(err, &offline), errors.Is(err, ErrStorageHolderOffline):

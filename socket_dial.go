@@ -191,6 +191,8 @@ type socketDialer struct {
 	storeHolder *StorageHolder
 	// DialStoreHolder's: the StoreOpen header its OPEN carries as early data (storeOpenEarlyData)
 	storeOpen []byte
+	// whether this device has no connection to the platform now, nil for a dialer that does not know
+	offline func() bool
 }
 
 // How one ticket ended.
@@ -696,6 +698,10 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 				// every Find marks the network's tickets alike until a grant reopens it (§20.6), so none is asked again
 				return nil, &SocketCodeError{Err: ErrSocketQuota}
 			case socketAttemptTimeout:
+				if self.offline != nil && self.offline() {
+					// no other ticket's listener is reached either, and the listeners are not at fault
+					return nil, &SocketCodeError{Err: ErrSocketOffline}
+				}
 				reason = SocketFailedReasonTimeout
 				note(&SocketCodeError{Err: ErrSocketNoListener})
 			case socketAttemptBusy:
@@ -766,7 +772,13 @@ func (self *SocketComponent) dialer() (*socketDialer, error) {
 		policy:        policy,
 		ownPolicy:     self.judgesOwnPolicy(),
 		sidecarId:     generation.identity.SidecarId,
+		offline:       self.offline,
 	}, nil
+}
+
+// Whether the host has no connection to the platform now; false for a component with no host.
+func (self *SocketComponent) offline() bool {
+	return self.host != nil && self.host.lifecycleState() == SidecarStateOffline
 }
 
 // A Dial on this component; allowShare lets share/ through for `ur share get` (SOCK-M5-15).
