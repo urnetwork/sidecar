@@ -84,7 +84,7 @@ var (
 	ErrDirectoryRunsClaimsOff = errors.New("directory claims are off for this run's project")
 	// No run of this sidecar's is open under that id: a session no run binds, or a run that ended or was withdrawn.
 	ErrDirectoryRunUnknown = errors.New("directory run not open")
-	// The harness config, where SetRuns keeps a member's value (QD-577), cannot be written yet: the value is not kept.
+	// The harness config, where SetRuns keeps a member's value (QD-577), did not take it, and the error says why.
 	ErrDirectoryRunsConfigUnavailable = errors.New("directory runs value cannot be kept")
 	// The runs closed: nothing more is written in this process.
 	ErrDirectoryRunsClosed = errors.New("directory runs closed")
@@ -158,7 +158,7 @@ func DefaultDirectoryRunsSettings() *DirectoryRunsSettings {
 }
 
 // Where SetRuns keeps a member's claims value: the harness config in the author's vault, per project, "" its
-// default (plan-RECORD-small-readings #11; plan-MCP-harness-config-schema #1). Nil until its writer is built.
+// default (plan-RECORD-small-readings #11; plan-MCP-harness-config-schema #1): directory_runs_config.go's.
 type DirectoryRunsConfig interface {
 	SetMemberClaims(ctx context.Context, projectKey string, claims DirectoryRunClaims) error
 }
@@ -363,6 +363,7 @@ func (self *DirectoryClient) Runs() *DirectoryRuns {
 	if self.store != nil {
 		store = self.store.store
 	}
+	runsConfig, _ := self.runsConfig.(DirectoryRunsConfig)
 	runs, err := NewDirectoryRuns(&DirectoryRunsArgs{
 		SidecarId: self.sidecarId,
 		// announce entries at format 1, this sidecar's card from format 2 (directory_format2.go)
@@ -374,6 +375,7 @@ func (self *DirectoryClient) Runs() *DirectoryRuns {
 		Store:    store,
 		// what this sidecar's card leaves out, an erasure having taken it (directory_cards_erasure.go)
 		Moderated:         self.cardItemModerated,
+		Config:            runsConfig,
 		Clock:             self.clock,
 		DirectorySettings: self.settings,
 		Log:               self.log,
@@ -794,9 +796,14 @@ func (self *DirectoryRuns) withdrawProject(projectKey string) error {
 // The member's claims value for a project, "" its default (§16.10's claims row; `ur directory runs`, the SDK's
 // SetRuns), the person's act on /dev/tty or in an app and never through MCP: off withdraws every running item of the
 // project at once, a narrower value applies from each run's next session, and the value is kept in the harness config
-// (QD-577), whose writer is not bound yet, so keeping it answers ErrDirectoryRunsConfigUnavailable after any
-// withdrawal.
+// (QD-577), which every device of the member's reads. A value the config did not take answers
+// ErrDirectoryRunsConfigUnavailable, after any withdrawal.
 func (self *DirectoryClient) SetRuns(ctx context.Context, projectKey string, claims DirectoryRunClaims) error {
+	if claims.effective() == DirectoryRunClaimsOff {
+		if err := self.WithdrawRuns(projectKey); err != nil {
+			return err
+		}
+	}
 	if self.readOnly {
 		return ErrDirectoryReadOnly
 	}
@@ -804,15 +811,25 @@ func (self *DirectoryClient) SetRuns(ctx context.Context, projectKey string, cla
 	if runs == nil {
 		return ErrDirectoryNoWriter
 	}
-	if claims.effective() == DirectoryRunClaimsOff {
-		if err := runs.withdrawProject(projectKey); err != nil {
-			return err
-		}
-	}
 	if runs.config == nil {
 		return ErrDirectoryRunsConfigUnavailable
 	}
-	return runs.config.SetMemberClaims(ctx, projectKey, claims.effective())
+	if err := runs.config.SetMemberClaims(ctx, projectKey, claims.effective()); err != nil {
+		return fmt.Errorf("%w: %w", ErrDirectoryRunsConfigUnavailable, err)
+	}
+	return nil
+}
+
+// Withdraws every running item of the project, "" every project's, as SetRuns does at off, and keeps no value.
+func (self *DirectoryClient) WithdrawRuns(projectKey string) error {
+	if self.readOnly {
+		return ErrDirectoryReadOnly
+	}
+	runs := self.Runs()
+	if runs == nil {
+		return ErrDirectoryNoWriter
+	}
+	return runs.withdrawProject(projectKey)
 }
 
 // `ur directory withdraw <id>` and the app's toggle: withdraws this sidecar's run item of announcementId.
