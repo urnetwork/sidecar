@@ -13,6 +13,7 @@
 //	            that can show each: the app says which check refused it, the VM is gone and its disk is kept
 //	store       the holder of the network's store: no delete before the store moved, or before the person said "delete
 //	            the store too", its device revoked or not, and none before its device is revoked
+//	update      a newer image: fs145_app_update.go
 //
 // What the schedule leaves out: the store's designation, its move and the device's revocation are the Owner's signed
 // statements, posted as another of their devices posts them, since a guest here mounts no block device and so serves no
@@ -48,6 +49,8 @@ type Fs145App interface {
 	Resume(ctx context.Context, stackId sidecar.Id) (<-chan *Fs145AppResource, error)
 	// The machine's card.
 	Resource(ctx context.Context, stackId sidecar.Id) (*Fs145AppResource, error)
+	// The person moves the enclave to the newest image, and the app follows the move as it does a create.
+	Update(ctx context.Context, stackId sidecar.Id) (<-chan *Fs145AppResource, error)
 	// The person deletes the machine, and with deleteStore says "delete the store too".
 	Delete(ctx context.Context, stackId sidecar.Id, deleteStore bool) error
 	Close()
@@ -74,6 +77,8 @@ type Fs145AppResource struct {
 	Step   string
 	Label  string
 	Holder string
+	// whether the app offers to move the enclave to a newer image
+	UpdateOffered bool
 	// failed's
 	Code    string
 	Message string
@@ -150,6 +155,11 @@ type fs145AppRun struct {
 	name  string
 	plan  *sidecar.CloudPlanArgs
 	want  *Fs145AppPlan
+	// the run moves an enclave that runs to the newest image (fs145_app_update.go), and the phone says no to it
+	update bool
+	deny   bool
+	// an update showed both VMs up before the takeover
+	beside bool
 	// the last the app showed
 	shown *Fs145AppResource
 	// the kind-19 card was approved on the phone, and the person tried a create again
@@ -178,6 +188,12 @@ func fs145AppCreate(ctx context.Context, world *fs145World, args *sidecar.CloudP
 	if err != nil {
 		return nil, err
 	}
+	return run.follow(ctx, steps)
+}
+
+// Follows what the app tells of the run to its end (fs145AppCreate).
+func (run *fs145AppRun) follow(ctx context.Context, steps <-chan *Fs145AppResource) (*sidecar.CloudCreateResult, error) {
+	world, name := run.world, run.name
 	until := time.After(sidecartest.Scaled(fs145AppTimeout))
 	for {
 		step, open, err := run.next(ctx, steps, until)
@@ -190,6 +206,10 @@ func fs145AppCreate(ctx context.Context, world *fs145World, args *sidecar.CloudP
 			}
 			switch step.State {
 			case fs145AppRunning:
+				if step.Code != "" {
+					// an update that ended before its takeover leaves the machine it had
+					return nil, &Fs145AppError{Code: step.Code, Message: step.Message}
+				}
 				record := world.world.Stacks().Record(step.StackId)
 				if !run.approved || record == nil {
 					return nil, fmt.Errorf("%s runs without its approval or its record", name)
@@ -292,8 +312,17 @@ func (self *fs145AppRun) attend(ctx context.Context) error {
 	record := status.Record
 	switch {
 	case status.Running || status.Code != "" || record == nil:
+	case status.Pending == "approval" && !self.approved && self.update:
+		self.approved = true
+		return fs145DecideRestart(ctx, self.world, self.name, status, !self.deny)
 	case status.Pending == "approval" && !self.approved:
 		return self.approve(ctx, record)
+	case status.Pending == "admission" && self.update && record.SidecarId != nil && !self.world.world.Admitted(*record.SidecarId):
+		if err := fs145AppBeside(self.world, self.name, record); err != nil {
+			return err
+		}
+		self.beside = true
+		self.world.world.Settle()
 	case status.Pending == "admission" && record.SidecarId != nil && !self.world.world.Admitted(*record.SidecarId):
 		// each settle moves the shared clock on, so one is enough
 		self.world.world.Settle()

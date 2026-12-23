@@ -53,9 +53,11 @@ type ProgramTemplateResult struct {
 	Schedule    Id     `json:"schedule"`
 	Pending     string `json:"pending,omitempty"`
 	Branch      string `json:"branch,omitempty"`
-	Parked      bool   `json:"parked"`
-	Draft       bool   `json:"draft"`
-	Findings    int    `json:"findings"`
+	// The approved enclave has the first run and has not ended it yet. No branch stands so far.
+	Running  bool `json:"running,omitempty"`
+	Parked   bool `json:"parked"`
+	Draft    bool `json:"draft"`
+	Findings int  `json:"findings"`
 }
 
 // The install's own choices form part of the comparison, including later changes to scope.
@@ -185,11 +187,18 @@ func (self *ProgramStanding) InstallTemplate(ctx context.Context, request *Progr
 	if err != nil {
 		if pending := (*ApprovalPendingError)(nil); errors.As(err, &pending) {
 			result.Pending = pending.ApprovalId.String()
+			// the approval starts the first run by itself (§41.7)
+			self.filings.follow()
 			return result, nil
 		}
 		return nil, err
 	}
-	return self.ResumeTemplate(ctx, filed.ScheduleId, filed.ScheduleEntryId)
+	done, err := self.ResumeTemplate(ctx, filed.ScheduleId, filed.ScheduleEntryId)
+	if errors.Is(err, errTemplateInstallRunning) {
+		result.Running = true
+		return result, nil
+	}
+	return done, err
 }
 
 // The checks run in the enclave only, with all binaries verified before any invocation.

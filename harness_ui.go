@@ -61,6 +61,7 @@ type HarnessUiRequest struct {
 	stopWitness [32]byte
 	// Only a native caller can specialize the wait.
 	waitRow      string
+	waitHolds    HarnessWaitHolds
 	waitCall     string
 	waitDeadline time.Time
 	// A continuation can only be confirmed by this device's native view.
@@ -442,6 +443,9 @@ func (self *HarnessUiBroker) Ask(ctx context.Context, runId Id, agentId Id, requ
 	}
 	if request.waitRow != "" {
 		wait.Row = request.waitRow
+	}
+	if request.waitHolds != "" {
+		wait.Holds = request.waitHolds
 	}
 	if request.waitCall != "" {
 		wait.CallId = request.waitCall

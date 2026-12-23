@@ -347,8 +347,9 @@ func (self *Harness) runThreadContainerGit(ctx context.Context, container thread
 	return &threadContainerWorked{}, nil
 }
 
-// Commits exactly the work of the inventory the person approved. The device checks the commit's tree again once it is
-// pushed, so work that changed in between is published nowhere the person did not approve.
+// Commits the work of the inventory the person approved. A file that changes between the look and the commit can reach
+// this branch, as anything the agents push can, and nothing past it: the device holds the pushed commit's tree to the
+// approved one before it merges.
 func (self *Harness) commitThreadContainer(ctx context.Context, container threadContainerWorker, work *threadContainerWork, settings *ThreadSettings) (*threadContainerWorked, error) {
 	if work.Thread.What != ThreadWhatUncommitted || work.Thread.Worktree != work.Thread.Repository {
 		return nil, ErrThreadNeedsOwner

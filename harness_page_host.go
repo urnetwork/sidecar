@@ -12,15 +12,18 @@
 //	                   verified (§40.16), as the apps' Models().Picker answers it
 //	harness_pick       {task, combination}: the person's pick for that type, kept in their vault as the apps keep it.
 //	                   An empty combination forgets it. A row whose second model asks for its disclosure to be read is
-//	                   refused: that acknowledgment is no page's to give (D-HARN-10), and one of their apps takes it
+//	                   refused until the person acknowledged it, on this page (page_disclosures.go) or on one of their
+//	                   devices: a pick itself acknowledges nothing (D-HARN-10)
 //	harness_remote {remote}: one closed person operation on a view owned by this Worker (QD-2095).
 //	harness_remote_list {}: this member's remote Harnesses from the verified local roster. Opens no link.
-//	harness_agents     {}: the open agents' views. One this page has neither started nor prompted since its Worker
+//	harness_agents     {}: the open agents' views, each with the dialogs its run waits on, so a page that opens or
+//	                   reloads after one was raised shows it too. An agent this page has neither started nor prompted since its Worker
 //	                   opened was reopened from the record after its page closed or was discarded (harness_reopen.go):
 //	                   it answers stop reason page_closed until the person's next word, which takes it up again
 //	harness_prompt     {agent, text, mode}: mode prompt (the default), steer, follow_up or abort
-//	harness_respond_ui {agent, response}: a select, confirm or input's answer, or a disclosure's decline; a
-//	                   disclosure's acknowledgment is CTRUST's act, never this (D-HARN-10)
+//	harness_respond_ui {agent, response}: the answer to a select, confirm or input of that agent's, or a disclosure's
+//	                   decline; a disclosure's acknowledgment is CTRUST's act (page_disclosures.go's disclosure_ack),
+//	                   never this (D-HARN-10)
 //	harness_close      {agent}: ends the agent's run for good
 //	harness_continue   {run, act?, at?, model?, name?}: one of the person's runs read from the vault, another device's
 //	                   or this page's, continued (the default), forked or cloned here as a new agent's run that hangs
@@ -53,6 +56,7 @@ import (
 	"fmt"
 	"regexp"
 	"sync"
+	"time"
 )
 
 // The page host's operations.
@@ -350,6 +354,10 @@ type HarnessPageAgentView struct {
 	Running  bool            `json:"running"`
 	// page_closed for a run reopened after its page closed, until the person's next word; empty otherwise.
 	StopReason string `json:"stop_reason,omitempty"`
+	// What that run waits on, in words, beside its stop reason.
+	Waits string `json:"waits,omitempty"`
+	// The dialogs the run waits on (§7.6), as their ui_request events carried them.
+	Dialogs []*HarnessUiRequest `json:"dialogs,omitempty"`
 }
 
 // harness_prompt's answer.
@@ -503,11 +511,13 @@ func (self *HarnessPageHost) operate(ctx context.Context, request *harnessPageRe
 		if request.Name != "" || request.Model != "" || request.Text != "" || request.Mode != "" || request.Response == nil {
 			return nil, ErrHarnessSpecInvalid
 		}
-		if _, err := self.agent(request.Agent); err != nil {
+		agent, err := self.agent(request.Agent)
+		if err != nil {
 			return nil, err
 		}
 		response := request.Response
-		return nil, self.harness.UiBroker().Respond(&HarnessUiResponse{Id: response.Id, Value: response.Value,
+		// for the agent named alone, whose card the person answered on this device
+		return nil, self.harness.UiBroker().RespondOnDevice(agent.Id().String(), &HarnessUiResponse{Id: response.Id, Value: response.Value,
 			Confirmed: response.Confirmed, Cancelled: response.Cancelled})
 	case HarnessPageOpClose:
 		if request.Name != "" || request.Model != "" || request.Text != "" || request.Mode != "" || request.Response != nil {
@@ -743,12 +753,14 @@ func (self *HarnessPageHost) view(agent HarnessAgent, created bool) *HarnessPage
 		Strength: HarnessAgentStrength(agent),
 		Created:  created,
 		Running:  running,
+		Dialogs:  self.harness.UiBroker().Pending(agent.Run().Id()),
 	}
 	self.stateLock.Lock()
 	taken := self.taken[agent.Id()]
 	self.stateLock.Unlock()
 	if !taken && !running {
 		view.StopReason = HarnessStopPageClosed
+		view.Waits = heldWaitOn(&HarnessWait{Row: "K-16", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsRun, On: "your next word"}, time.Time{})
 	}
 	return view
 }
