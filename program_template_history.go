@@ -38,6 +38,8 @@ type templateHistoryFile struct {
 	path          string
 	before, after string
 	stood, stands bool
+	// Whether what stands may be run.
+	executable bool
 }
 
 // One commit on the branch's first-parent line, as a pull request's merge or squash leaves it.
@@ -139,8 +141,8 @@ func (self *templateHistory) commit(ctx context.Context, oid EvsGitOid) (*templa
 	return commit, decoded, nil
 }
 
-// Fills in what a commit changed. A file past the settings' bound, a link and a directory are left out: none of them is
-// a text a signal or a test is read from.
+// Fills in what a commit changed. A file past the settings' bound, a link, another repository's commit, which this one
+// doesn't hold, and a directory are left out: none of them is a text a signal or a test is read from.
 func (self *templateHistory) changed(ctx context.Context, commit *templateHistoryCommit, decoded *EvsGitCommit) error {
 	var stood *EvsGitOid
 	if len(decoded.ParentOids) != 0 {
@@ -155,7 +157,10 @@ func (self *templateHistory) changed(ctx context.Context, commit *templateHistor
 		return err
 	}
 	remaining := self.settings.TemplateHistoryCommitMaxByteCount
-	text := func(oid EvsGitOid) (string, bool, error) {
+	text := func(mode uint32, oid EvsGitOid) (string, bool, error) {
+		if mode == EvsGitModeSymlink || mode == EvsGitModeGitlink {
+			return "", false, nil
+		}
 		kind, content, err := self.ReadGitObject(ctx, oid)
 		if errors.Is(err, ErrEvsGitObjectInvalid) || err == nil && (kind != evsGitBlobKind || remaining < len(content)) {
 			return "", false, nil
@@ -172,14 +177,15 @@ func (self *templateHistory) changed(ctx context.Context, commit *templateHistor
 			continue
 		}
 		if change.Stood == protocol.EvsEntryKind_EVS_ENTRY_FILE {
-			if file.before, file.stood, err = text(change.StoodOid); err != nil {
+			if file.before, file.stood, err = text(change.StoodMode, change.StoodOid); err != nil {
 				return err
 			}
 		}
 		if change.Kind == protocol.EvsEntryKind_EVS_ENTRY_FILE {
-			if file.after, file.stands, err = text(change.Oid); err != nil {
+			if file.after, file.stands, err = text(change.Mode, change.Oid); err != nil {
 				return err
 			}
+			file.executable = file.stands && change.Mode == EvsGitModeExecutable
 		}
 		if file.stood || file.stands {
 			commit.files = append(commit.files, file)
