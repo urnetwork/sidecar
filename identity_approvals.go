@@ -2,8 +2,10 @@
 // approve <id>`, for the kinds §5.6's alarms and admissions open, dispatched by kind in one table that §16's track
 // (the request kind, MCP-M3-07) and CORE-M6-04 (cleanup, identity_cleanup.go) join:
 //
-//	admission         approve signs this device's member's new device's SidecarAdmit, after the safety number;
-//	                  deny dismisses
+//	admission         approve signs a new device's SidecarAdmit, after the safety number: for this device's own member,
+//	                  or on an Owner's, Admin's or IT admin's device for any member outside the AdminSet, one
+//	                  signature admits it (owner decision 110); for an AdminSet member's it proposes or cosigns
+//	                  the k of n (identity_approve_admission.go); deny dismisses
 //	admission_alarm   approve signs OwnerConfirm{sidecar_id}, after the safety number; revoke signs the device's
 //	                  compromise revocation from the alarm's entry through RevokeDevice
 //	                  (identity_revoke_device.go); deny dismisses it, and a parked device stays parked
@@ -19,9 +21,10 @@
 // Every decision runs as a sidecarAct of the person's confirmation, on /dev/tty or in an app's UI, never MCP, a hook
 // or an unconfirmed control call (D-CORE-13), and a covered act takes its one presence check (identity_act.go).
 // Whether this device may sign is read from the verified state, never decided here: a read_only, ephemeral or tagged
-// device signs none of these (§7.9), only the member's consented device signs its OwnerConfirm and scoped admission
-// (§8.5), and only an AdminSet member's device vetoes. What needs k of n, an admin's admission of another member's
-// device or a cosign, refuses until the verified state exposes §7.9's counted rule (TEAM-M2-10).
+// device signs none of these (§7.9), only the member's consented device signs its OwnerConfirm (§8.5), who admits is
+// the signers row's answer (SidecarAdmissionAuthority), and only an AdminSet member's device vetoes. An admin's
+// admission makes no device its member's reader: the member's owner-bound repos wait for the OwnerConfirm that the
+// alarm on the member's own devices asks for (owner decision 126).
 //
 // On every leg: root Id, no connect type.
 
@@ -57,8 +60,8 @@ var (
 	// This device may not sign it: read_only, ephemeral or tagged, not consented for the member, or not an AdminSet
 	// member's device.
 	ErrSidecarApprovalNotEligible = errors.New("this device may not sign it")
-	// The signature needs k of n, which the verified state does not yet say how to count (TEAM-M2-10).
-	ErrSidecarApprovalAuthority = errors.New("this needs more than one counted signer, which this device cannot gather yet")
+	// This device's signature does not count for it at the newest verified state.
+	ErrSidecarApprovalAuthority = errors.New("this device's signature does not count for it")
 	// The decision's effect is another task's, not built yet. No kind of this file answers it now: a track whose
 	// kind's effect waits on another task does.
 	ErrSidecarApprovalUnbuilt = errors.New("that decision's effect is not built yet")
@@ -81,8 +84,13 @@ type SidecarApprovalItem struct {
 	// The safety number the person compares before approving an admission or an OwnerConfirm (§5.6's genesis row),
 	// 60 digits; empty where none applies or none is known.
 	SafetyNumber string
-	// What this device may answer it: approve, deny, revoke.
+	// What this device may answer it: approve, deny, revoke. Empty for an admission this device's member has signed
+	// that waits for others.
 	Decisions []string
+	// An admission's signatures: how many count so far and how many it needs, 1 or the k of an AdminSet member's
+	// device (§7.9). Both 0 for any other kind.
+	SignatureCount   int
+	SignaturesNeeded int
 }
 
 // The browser mode and mailbox grant carried in a sealed admission approval.
@@ -92,8 +100,8 @@ type BrowserAdmissionTerms struct {
 	NotAfterMs int64  `json:"not_after_ms"`
 }
 
-// A request to admit a new device of this device's member, which the device's enrollment surfaced (a `ur login`
-// device's safety number shown beside it, or an invite's): opened with OpenAdmission.
+// A request to admit a member's new device, which the device's enrollment surfaced (a `ur login` device's safety number
+// shown beside it, or an invite's): opened with OpenAdmission, or from the device's id with OpenDeviceAdmission.
 type SidecarAdmissionRequest struct {
 	browser           *BrowserAdmissionTerms
 	SidecarId         Id
@@ -179,9 +187,13 @@ func (self *Sidecar) consentedFor(authority SidecarAuthority, memberId Id) bool 
 	return identity != nil && authority.Consented(identity.SidecarId, memberId)
 }
 
-// An admission: only the member's consented device approves it; anyone may dismiss.
+// An admission: a device whose signature counts for it approves; anyone may dismiss, but one whose member signed
+// already decides nothing more.
 func sidecarAdmissionEligible(self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord) []string {
-	if item.MemberId == nil || !self.consentedFor(authority, *item.MemberId) {
+	if item.signed {
+		return []string{}
+	}
+	if !self.admissionSigning(authority, item).Counts {
 		return []string{SidecarDecisionDeny}
 	}
 	return []string{SidecarDecisionApprove, SidecarDecisionDeny}
@@ -248,6 +260,12 @@ func (self *Sidecar) runAdmissionAct(ctx context.Context, origin SidecarActOrigi
 	if err := act.Add(signedType, statement); err != nil {
 		return err
 	}
+	return self.runWorkerAct(ctx, act, check, memberId, workerId, confirm)
+}
+
+// Runs act, which admits or confirms a device of memberId's: with confirm joined to it, nil for none, and, for a page
+// Worker, the stale revocations runAdmissionAct says.
+func (self *Sidecar) runWorkerAct(ctx context.Context, act *sidecarAct, check SidecarPresenceCheck, memberId Id, workerId *Id, confirm *protocol.OwnerConfirm) error {
 	if confirm != nil {
 		act.browserTarget = workerId
 		if err := act.Add(bridge.SignedType_SIGNED_OWNER_CONFIRM, confirm); err != nil {
@@ -263,7 +281,7 @@ func (self *Sidecar) runAdmissionAct(ctx context.Context, origin SidecarActOrigi
 			self.log.Infof("[identity]%d stale Workers revoked with this admission, %d offered", len(revocations.Revoked), len(revocations.Offered))
 		}
 	}
-	_, err = act.Run(ctx, check)
+	_, err := act.Run(ctx, check)
 	return err
 }
 
@@ -395,9 +413,9 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 		return nil, err
 	}
 	items := []*SidecarApprovalItem{}
-	for _, item := range record.Items {
+	for _, item := range self.openApprovals(authority, record) {
 		kind := sidecarApprovalKinds[item.Kind]
-		if item.Decided || kind == nil {
+		if kind == nil {
 			continue
 		}
 		approvalItem := &SidecarApprovalItem{
@@ -412,6 +430,10 @@ func (self *Sidecar) PendingApprovals() ([]*SidecarApprovalItem, error) {
 		}
 		if item.ProposalId != "" {
 			approvalItem.ProposalId, _ = hex.DecodeString(item.ProposalId)
+		}
+		if item.Kind == SidecarApprovalAdmission {
+			approvalItem.SignatureCount = item.signatureCount
+			approvalItem.SignaturesNeeded = self.admissionSigning(authority, item).SignaturesNeeded
 		}
 		items = append(items, approvalItem)
 	}
@@ -430,23 +452,22 @@ func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision
 	if authority == nil {
 		return ErrSidecarActNoAuthority
 	}
-	item, err := func() (*sidecarApprovalRecord, error) {
+	record, err := func() (*sidecarAlarmRecord, error) {
 		self.alarms.stateLock.Lock()
 		defer self.alarms.stateLock.Unlock()
-		record, err := self.loadAlarmRecord()
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range record.Items {
-			if item.ItemId == approvalId && !item.Decided {
-				copied := *item
-				return &copied, nil
-			}
-		}
-		return nil, ErrSidecarApprovalUnknown
+		return self.loadAlarmRecord()
 	}()
 	if err != nil {
 		return err
+	}
+	var item *sidecarApprovalRecord
+	for _, open := range self.openApprovals(authority, record) {
+		if open.ItemId == approvalId {
+			item = open
+		}
+	}
+	if item == nil {
+		return ErrSidecarApprovalUnknown
 	}
 	kind := sidecarApprovalKinds[item.Kind]
 	if kind == nil || !slices.Contains(kind.decisions, decision) {
@@ -462,10 +483,12 @@ func (self *Sidecar) DecideApproval(ctx context.Context, approvalId Id, decision
 	}
 	self.alarms.stateLock.Lock()
 	defer self.alarms.stateLock.Unlock()
-	record, err := self.loadAlarmRecord()
+	record, err = self.loadAlarmRecord()
 	if err != nil {
 		return err
 	}
+	// an admission proposal's item comes from the log, so the record first holds it once it is decided
+	record.open(item)
 	for _, held := range record.Items {
 		if held.ItemId == approvalId {
 			held.Decided = true
