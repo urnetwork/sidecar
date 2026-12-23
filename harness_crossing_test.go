@@ -261,6 +261,38 @@ func TestHarnessPrivateCrossingCountsAParkedCalendarWrite(t *testing.T) {
 	}
 }
 
+// The notes the Harness writes of its own keep no crossing from its person. What may hold an earlier result does.
+func TestHarnessPrivateCrossingCountsTheHarnessNotes(t *testing.T) {
+	run, role, _ := newTestHarnessCrossing(t)
+	with := func(customType string) (*protocol.ContextFields, error) {
+		work := testHarnessCrossingWork(t, run, role.view.guest)
+		plan, tip := work.plan, work.tip
+		entry := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), "", time.Unix(1, 0), customType, "synthetic note", false)
+		item, err := entry.Json()
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := &SessionReadNode{EntryId: NewId(), Source: RecordSourceObserved, WriterSidecarId: role.view.guest,
+			Body: &protocol.SessionEntryBody{NodeId: NewId().Bytes(), Item: item}}
+		plan.NodeCount++
+		// before the run's last message, which stays the tip
+		work.context = append(slices.Clone(work.context[:len(work.context)-1]), &sessionContinueNode{runId: run.Id(), entry: entry, read: read, itemNode: read}, tip)
+		fields, _, err := harnessCrossingContext(work)
+		return fields, err
+	}
+	for _, customType := range []string{harnessOpeningCustomType, harnessSituationCustomType, harnessGraphReminderCustomType, harnessBatchReminderCustomType,
+		harnessDeadlineCustomType, harnessGuardCustomType} {
+		if fields, err := with(customType); err != nil || fields.Nodes != 6 || fields.CalendarEvents != 2 || fields.MailMessages != 1 {
+			t.Errorf("a context with a note %s counted %+v, %v", customType, fields, err)
+		}
+	}
+	for _, customType := range []string{harnessCompactionSummaryCustomType, harnessThreadsCheckType, "ur-harness-program-problems", "ur-synthetic"} {
+		if fields, err := with(customType); !errors.Is(err, ErrConnectionPrivateContainer) || fields != nil {
+			t.Errorf("a context with a %s counted %+v, %v", customType, fields, err)
+		}
+	}
+}
+
 // Model a previously verified spend. The approvals gate still owns all
 // signature and request validation before supplying this private context.
 func testHarnessPrivateSpend(t *testing.T, view *harnessCrossingView, action *StoredCanonicalAction, channel protocol.ApprovalChannel) context.Context {
