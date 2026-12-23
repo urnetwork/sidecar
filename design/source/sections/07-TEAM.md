@@ -66,6 +66,8 @@ allowlist  a strict_exp bearer reaches only:
                answers only the client of the sidecar scim_signer names (7.6; owner decision 321)
              POST /sidecar/cloud-invite requires 7.8's additional checks and a fresh ClientKey DPoP proof.
                It cannot mint a tagged or pre-approved key or grant admission (QD-2030).
+             GET /hello, as every caller does: it reads no credential, and connect's client strategy asks it
+               with the token of the request it goes beside
            every other route answers 403 "A sidecar token cannot call this route." (403, so the sdk does not
            sign out): no payment, purchase, redemption, rename, account, stats, provider or extender route;
            TestSidecarTokenRoutes runs §22.7's S1-S10 and an approval cancel with the allowlist on, so a
