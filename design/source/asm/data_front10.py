@@ -3752,7 +3752,7 @@ STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with ow
 
 
 # Preserve the designer's allocation through 934 and the reserved interval above 822.
-INDEX_INTRO += ' Decisions 935 to 1138 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
+INDEX_INTRO += ' Decisions 935 to 1141 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
         INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
@@ -3942,6 +3942,9 @@ INDEX += [
     (1136, 'May people connect their own provider API keys?', "Yes, for tuning runs and for their agents, and for another agent program by a switch that is off at first. It changes DESIGN-COMPUTE.md §8.12's “never”. Runs on such a key don't use the compute balance. Not built."),
     (1137, "Where do the bench's tasks live?", "In this repository under `bench/`, in the open, the held-out ones and the skills' opening requests included. There is no private repository. A report names its tasks' version and date, and a tuned setting is also tried on tasks written after it was made."),
     (1138, 'Does the web app send a person on a computer to the desktop app?', 'It suggests the desktop app on Mac, Windows and Linux, and can still be used. “Remember my choice” ends the question and keeps the last answer. Not built.'),
+    (1139, 'Does the raw log export mask sign-in secrets too?', 'Yes, those alone: tokens, codes and keys. Addresses, ports and client ids stay, and the README in the export says so. Not released.'),
+    (1140, "How long does the server keep what people send through the form on ur.io's Services page?", '12 months, then a daily job deletes it. The page says so. Not deployed.'),
+    (1141, 'What about the copies of those requests in Slack?', "The owner sets that Slack channel to delete its messages after 12 months too. URnetwork's server can't delete them there."),
 ]
 _i = [r[0] for r in INDEX].index(197)
 INDEX[_i] = (197, INDEX[_i][1], INDEX[_i][2] + ' Refined by @@OD:1097@@: one the person leaves is paused for 5 minutes, then closes.')
@@ -3990,7 +3993,7 @@ DATES.update({
     1099: '2026-12-23',
     1100: '2026-12-23',
     1101: '2026-12-23',
-    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23',
+    **{_n: '2026-12-23' for _n in range(1120, 1129)}, 1136: '2026-12-23', 1137: '2026-12-23', 1138: '2026-12-23', 1139: '2026-12-23', 1140: '2026-12-23', 1141: '2026-12-23',
 })
 DECISION_SOURCES = {
     **{_n: 'DESIGN-COMPUTE.md' for _n in range(935, 1024)},

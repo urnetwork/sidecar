@@ -7342,3 +7342,21 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: It suggests the desktop app on Mac, Windows and Linux, and can still be used there. “Remember my choice” ends the question, and the last answer holds from then on.
     - It adds to UI-7, by which a computer gets the web app and a phone the apps. Phones are unchanged.
     - Not built (2026-12-23). DESIGN-UI.md holds the page and its words.
+
+1139. **Does the raw log export mask sign-in secrets too?**
+    - Statement: asked whether sign-in tokens and codes should be masked in “Export all logs (raw)” as well, the owner chose “Mask only sign-in secrets” (2026-12-23).
+    - Answer: Yes, those alone. The raw export and the export of selected logs mask tokens, codes and keys. Addresses, ports and client ids stay as they were logged, and the README in the export says so.
+    - Reason: the normal export and log uploads already mask them. Whoever got a raw export could sign in as that person while a code or token in it was still valid, and nothing told the person.
+    - Not in a release yet (2026-12-23).
+
+1140. **How long does the server keep what people send through the form on ur.io's Services page?**
+    - Statement: the owner chose “Delete after 12 months” (2026-12-23).
+    - Answer: 12 months. A daily job then deletes the entry: the name, email address, company and message. The page says so.
+    - Reason: nothing deleted them, not even when a person deleted their URnetwork account, since the entries aren't linked to accounts.
+    - The copy that goes to URnetwork's Slack is entry 1141's.
+    - Not deployed (2026-12-23). Nothing is deleted before the server with the job runs.
+
+1141. **What about the copies of those requests in Slack?**
+    - Statement: each request from the Services form (entry 1140) is also posted to a channel of URnetwork's Slack, where the server can't delete it. Asked whether they set that channel to delete its messages after 12 months, the owner chose “Yes, I'll set it” (2026-12-23).
+    - Answer: The owner sets it in Slack, before the new Services page goes live. Nobody else can see or change the setting.
+    - Not known to be set yet (2026-12-23).
