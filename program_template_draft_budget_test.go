@@ -1,22 +1,26 @@
 //go:build !ios_extension && !sidecar_http
 
-// Checked arithmetic keeps a quote under both limits.
+// Checked arithmetic keeps a run under both limits, whatever its drafts cost.
 package sidecar
 
 import "testing"
 
-// The final nanodollar fits, the next one requires a separate budget change.
+// A run's budget takes the quote in up to the lower limit and never past it, also where it stands at that limit already,
+// as an eval suite's does under the default budgets. A quote that no approval could carry is refused.
 func TestProgramTemplateDraftBudget(t *testing.T) {
-	quote := &ProgramTemplateDraftQuote{Model: "fixture", Label: "A1", ExtraNanoUsd: 7}
-	for _, limits := range [][2]uint64{{11, 12}, {12, 11}, {12, 12}} {
-		preview := ProgramTemplatePreview{RunNanoUsd: 5, MonthNanoUsd: limits[0]}
-		err := preview.includeDrafts(quote, limits[1])
-		if limits[0] == 12 && limits[1] == 12 {
-			if err != nil || preview.RunNanoUsd != 12 || preview.MonthNanoUsd != 12 || preview.Drafts != quote {
-				t.Fatal(err)
+	for _, limits := range []struct{ month, ceiling, extra, run uint64 }{
+		{12, 12, 7, 12}, {20, 20, 7, 12}, {11, 12, 7, 11}, {12, 11, 7, 11}, {40, 5, 4, 5}, {40, 5, 5, 5},
+		{40, 5, 6, 0}, {6, 40, 7, 0}, {40, 4, 1, 0}, {12, 12, 1<<64 - 1, 0},
+	} {
+		quote := &ProgramTemplateDraftQuote{Model: "fixture", Label: "A1", ExtraNanoUsd: limits.extra}
+		preview := ProgramTemplatePreview{RunNanoUsd: 5, MonthNanoUsd: limits.month}
+		err := preview.includeDrafts(quote, limits.ceiling)
+		if limits.run == 0 {
+			if err == nil || preview.RunNanoUsd != 5 || preview.Drafts != nil {
+				t.Errorf("%+v let a run cost %d", limits, preview.RunNanoUsd)
 			}
-		} else if err == nil || preview.RunNanoUsd != 5 || preview.Drafts != nil {
-			t.Fatal("changed the limit")
+		} else if err != nil || preview.RunNanoUsd != limits.run || preview.MonthNanoUsd != limits.month || preview.Drafts != quote {
+			t.Errorf("%+v let a run cost %d: %v", limits, preview.RunNanoUsd, err)
 		}
 	}
 }

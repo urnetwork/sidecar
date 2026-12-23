@@ -36,17 +36,18 @@ func (self *ProgramStanding) quoteDrafts(snapshot *ProgramTemplateRepository, te
 	return &quote, nil
 }
 
-// Even if the amount would wrap to a small integer, it cannot increase
-// the existing run or monthly limit. A higher limit takes its own approval.
+// Adds the drafts' price to what a run may cost, as far as the person's ceiling and the month allow: neither ever rises
+// for a quote. What a run costs beyond that is asked for once, before anything is spent (§41.19), as it is where drafts
+// are turned on later. A price that alone passes a limit is refused, since no approval could carry it.
 func (self *ProgramTemplatePreview) includeDrafts(quote *ProgramTemplateDraftQuote, ceiling uint64) error {
 	if quote == nil {
 		return nil
 	}
 	room := min(ceiling, self.MonthNanoUsd)
-	if self.RunNanoUsd > room || quote.ExtraNanoUsd > room-self.RunNanoUsd {
+	if self.RunNanoUsd > room || quote.ExtraNanoUsd > room {
 		return ErrProgramStandingNotCovered
 	}
-	self.RunNanoUsd += quote.ExtraNanoUsd
+	self.RunNanoUsd += min(quote.ExtraNanoUsd, room-self.RunNanoUsd)
 	self.Drafts = quote
 	return nil
 }
