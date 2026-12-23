@@ -32,6 +32,24 @@ type EnclaveProvisionSource interface {
 	RoomHarnessConfig(context.Context, EnclaveLaunchReview) ([]byte, error)
 }
 
+// A source that only adds to another one, which it answers.
+type enclaveProvisionSourceWrapper interface {
+	wrappedProvisionSource() EnclaveProvisionSource
+}
+
+// Source as T, or the source it wraps: whoever asks whether a provision source can do more than its interface asks each
+// of them.
+func enclaveProvisionSourceAs[T any](source EnclaveProvisionSource) (T, bool) {
+	if found, ok := source.(T); ok {
+		return found, true
+	}
+	if wrapper, ok := source.(enclaveProvisionSourceWrapper); ok {
+		return enclaveProvisionSourceAs[T](wrapper.wrappedProvisionSource())
+	}
+	var none T
+	return none, false
+}
+
 // Values pinned by the selected current policy and image inventory.
 type EnclaveRoomImage struct {
 	// True only for a reviewed volume which outlives this incarnation.
@@ -53,6 +71,7 @@ type EnclaveProvisioner struct {
 	verifier  *EnclaveVerifier
 	admitter  *EnclaveAdmitter
 	recorder  *EnclaveRecorder
+	stops     *EnclaveStopReader
 	gate      *ComputePolicyGate
 	lifecycle *EnclaveLifecycle
 }
@@ -87,6 +106,10 @@ func (self *Sidecar) InstallEnclaveProvisioner(source EnclaveProvisionSource, co
 	if err != nil {
 		return nil, err
 	}
+	stops, err := self.EnclaveStopReader(store)
+	if err != nil {
+		return nil, err
+	}
 	admitter, err := NewEnclaveAdmitter(&EnclaveAdmitterArgs{Sidecar: self, State: self.verifiedConfigState, AdminCommands: source, Settings: store.settings})
 	if err != nil {
 		return nil, err
@@ -94,7 +117,7 @@ func (self *Sidecar) InstallEnclaveProvisioner(source EnclaveProvisionSource, co
 	client := newEnclaveClient(&enclaveClientArgs{Compute: base.compute, Shapes: source, Formats: base.formats, Settings: base.settings})
 	lifecycle := *controls
 	host := &EnclaveProvisioner{EnclaveProvisionSource: source, device: self, client: client, store: store, verifier: verifier,
-		admitter: admitter, recorder: record, gate: gate, lifecycle: &lifecycle}
+		admitter: admitter, recorder: record, stops: stops, gate: gate, lifecycle: &lifecycle}
 	lifecycle.RecordStop = record.Stop
 	host.bindLifecycle()
 	return self.InstallEnclaveLaunchHost(host)
@@ -107,7 +130,7 @@ func (self *EnclaveProvisioner) DeviceLifecycle() *EnclaveLifecycle { return sel
 // settings name (EnclaveInspector). A broker that doesn't answer, or holds another incarnation, leaves the card its
 // settings alone, so one enclave between two incarnations never hides the others.
 func (self *EnclaveProvisioner) InspectEnclave(ctx context.Context, enclaveId Id, incarnation uint64) (*EnclaveInspection, error) {
-	if source, ok := self.EnclaveProvisionSource.(EnclaveInspector); ok {
+	if source, ok := enclaveProvisionSourceAs[EnclaveInspector](self.EnclaveProvisionSource); ok {
 		return source.InspectEnclave(ctx, enclaveId, incarnation)
 	}
 	view, err := self.client.Get(ctx, enclaveId)
@@ -331,7 +354,7 @@ func (self *enclaveAttempt) verify(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	answer, err := p.client.roomKeys(ctx, self.review.EnclaveId, nonce, p.store.settings.AttestingTimeout)
+	answer, err := p.client.awaitRoomKeys(ctx, self.review.EnclaveId, nonce, p.device.clock, p.store.settings)
 	if err != nil {
 		return err
 	}
@@ -700,7 +723,7 @@ type EnclaveStartAuthority interface {
 // The standing form can only restart an unchanged, already placed room.
 func (self *EnclaveProvisioner) restart(ctx context.Context, target EnclaveLifecycleTarget, mode uint32) (EnclaveLifecycleTarget, error) {
 	none := EnclaveLifecycleTarget{}
-	source, ok := self.EnclaveProvisionSource.(EnclaveStartAuthority)
+	source, ok := enclaveProvisionSourceAs[EnclaveStartAuthority](self.EnclaveProvisionSource)
 	if !ok || (mode != EnclaveStartPerson && mode != EnclaveStartKeeper) {
 		return none, ErrSidecarGateDenied
 	}

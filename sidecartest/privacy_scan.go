@@ -189,7 +189,7 @@ func (self *privacyMatcher) scanItem(item *PrivacyItem) []*PrivacyFinding {
 		}
 		return findings
 	}
-	self.scanView(item.Body, 0, nil, emit)
+	self.scanView(item.heldBody(), 0, nil, emit)
 	return findings
 }
 

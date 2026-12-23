@@ -8,10 +8,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
-	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"google.golang.org/protobuf/proto"
@@ -59,17 +59,43 @@ func (self *EnclaveClient) effectView(ctx context.Context, id Id, key []byte) (*
 	return parseEnclaveView(id, raw)
 }
 
+// The keys of a room that may take minutes to boot. The broker takes one
+// nonce for a room and holds an ask for it only as long as a load balancer
+// lets an answer take, so the device asks for the same one until the room
+// answers or the broker, whose AttestingTimeout ends the room, refuses. A
+// broker that does neither is left after its time and one more ask.
+func (self *EnclaveClient) awaitRoomKeys(ctx context.Context, id Id, nonce []byte, clock Clock, settings *EnclaveSettings) (*protocol.EnclaveEvidenceAnswer, error) {
+	start := clock.Now()
+	for {
+		asked := clock.Now()
+		answer, err := self.roomKeys(ctx, id, nonce)
+		if !errors.Is(err, ErrEnclaveEvidencePending) || settings.AttestingTimeout+settings.EvidencePollTimeout <= clock.Now().Sub(start) {
+			return answer, err
+		}
+		// a broker that held the ask is asked again at once, and any other no more often than this
+		if pause := settings.ReadinessPollInterval - clock.Now().Sub(asked); 0 < pause {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-clock.After(pause):
+			}
+		}
+	}
+}
+
 // Step 5 carries the whole identity only in the boot relay. A room
-// providing no TEE has a separate, strictly key-only response shape. The
-// broker takes one nonce for a room and holds its answer while the room
-// boots, up to hold, so the request outlasts that.
-func (self *EnclaveClient) roomKeys(ctx context.Context, id Id, nonce []byte, hold time.Duration) (*protocol.EnclaveEvidenceAnswer, error) {
+// providing no TEE has a separate, strictly key-only response shape.
+// ErrEnclaveEvidencePending while the room has given none.
+func (self *EnclaveClient) roomKeys(ctx context.Context, id Id, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 	if id == (Id{}) || CheckEnclaveEvidenceRequest(&protocol.EnclaveEvidenceRequest{Nonce: nonce}, self.formats) != nil {
 		return nil, ErrComputeServiceRequest
 	}
-	raw, err := self.sendHeld(ctx, hold, enclaveEvidenceRoute, http.MethodGet, enclaveViewPath+EvsKeyId(id)+enclaveEvidenceTail, url.Values{enclaveNonceQuery: []string{hex.EncodeToString(nonce)}}, "", nil, self.settings.EvidenceAnswerMaxByteCount)
+	raw, err := self.send(ctx, enclaveEvidenceRoute, http.MethodGet, enclaveViewPath+EvsKeyId(id)+enclaveEvidenceTail, url.Values{enclaveNonceQuery: []string{hex.EncodeToString(nonce)}}, "", nil, self.settings.EvidenceAnswerMaxByteCount)
 	if err != nil {
 		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, ErrEnclaveEvidencePending
 	}
 	answer := &protocol.EnclaveEvidenceAnswer{}
 	if !enclaveReadCanonical(raw, answer) || !enclaveProvisionIdentity(answer) || !enclaveRoomAnswer(answer, true) {
@@ -150,6 +176,9 @@ func (self *EnclaveClient) provisionHost(device *Sidecar) error {
 	}
 	source, controls, err := self.settings.Provision(device)
 	if err != nil {
+		return err
+	}
+	if source, err = programImportRoomsAround(device, source); err != nil {
 		return err
 	}
 	remove, err := device.InstallEnclaveProvisioner(source, controls)

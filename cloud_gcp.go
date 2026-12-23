@@ -14,7 +14,8 @@
 //	           leaf to the STS's mTLS endpoint, then generateAccessToken on the stack's service account for 900 s, which
 //	           can start, stop, resize and delete the stack's VM and disk, read its serial console, replace its invite,
 //	           and add or remove the stack's providers, and nothing else
-//	prices     the Cloud Billing Catalog's list prices, read as a stream (cloud_gcp_price.go)
+//	prices     the Cloud Billing Catalog's list prices, read as a stream (cloud_gcp_price.go), and a plan's price from
+//	           them (cloud_gcp_rate.go)
 //
 // Every resource carries the stack's names, derived from the stack id (cloudGcpStack), and the VM and disk the label
 // ur-stack, so a rerun finds what an earlier run made and makes nothing twice. No cloud credential, token or key
@@ -208,6 +209,17 @@ type CloudGcpSettings struct {
 	PriceServiceId string
 	// The Billing Catalog reader's budgets.
 	Price *CloudGcpPriceSettings
+	// How each machine family is billed, and the catalog's name of each disk type's capacity (cloud_gcp_rate.go). A family
+	// or disk type not here has no price.
+	PriceFamilies map[string]*CloudGcpFamilyPrice
+	PriceDisks    map[string]string
+	// The hours a price by the month is spread over.
+	PriceHoursPerMonth int64
+	// How long one whole read of the catalog prices plans, the most time one read takes, and how long after a failed read
+	// the next is tried.
+	PriceMaxAge        time.Duration
+	PriceReadTimeout   time.Duration
+	PriceRetryInterval time.Duration
 }
 
 // A new instance on every call, so no caller shares another's maps or lists.
@@ -259,6 +271,30 @@ func DefaultCloudGcpSettings() *CloudGcpSettings {
 		ListPageMaxCount:           64,
 		PriceServiceId:             "6F81-5844-456A",
 		Price:                      DefaultCloudGcpPriceSettings(),
+		// the confidential fees' names have met no page of Google's: one it spells otherwise leaves an enclave unpriced
+		PriceFamilies: map[string]*CloudGcpFamilyPrice{
+			"n2d": {
+				Machine: CloudGcpMachineSkus{Core: "N2D AMD Instance Core", Ram: "N2D AMD Instance Ram"},
+				Confidential: map[string]CloudGcpMachineSkus{
+					CloudGcpConfidentialSevSnp: {Core: "Confidential Computing SEV-SNP N2D AMD Instance Core", Ram: "Confidential Computing SEV-SNP N2D AMD Instance Ram"},
+				},
+				StandardMibPerVcpu: 4096,
+			},
+			"c3": {
+				Machine: CloudGcpMachineSkus{Core: "C3 Instance Core", Ram: "C3 Instance Ram"},
+				Confidential: map[string]CloudGcpMachineSkus{
+					CloudGcpConfidentialTdx: {Core: "Confidential Computing TDX C3 Instance Core", Ram: "Confidential Computing TDX C3 Instance Ram"},
+				},
+				StandardMibPerVcpu: 4096,
+			},
+		},
+		PriceDisks: map[string]string{
+			"pd-balanced": "Balanced PD Capacity",
+		},
+		PriceHoursPerMonth: 730,
+		PriceMaxAge:        24 * time.Hour,
+		PriceReadTimeout:   45 * time.Second,
+		PriceRetryInterval: time.Minute,
 	}
 }
 
@@ -762,6 +798,13 @@ type CloudGcpAdapter struct {
 	kept map[Id]*cloudGcpKept
 	// the sign-ins begun and not yet ended or lapsed, by the key their CloudSignInStart holds
 	openSignIns map[Id]*cloudGcpOpenSignIn
+	// the newest whole read of the Billing Catalog (cloud_gcp_rate.go), nil for none
+	catalog *cloudGcpCatalog
+
+	// holds one element while a plan reads the catalog, so that one read serves every plan that waits
+	catalogRead chan struct{}
+	// when the next read may be tried after one failed; its reader's alone
+	catalogRetry time.Time
 }
 
 // A completed sign-in's setup: its token, in memory alone, and the project the person picked.
@@ -836,6 +879,7 @@ func NewCloudGcpAdapter(args *CloudGcpAdapterArgs) (*CloudGcpAdapter, error) {
 		setups:      map[Id]*cloudGcpSetup{},
 		kept:        map[Id]*cloudGcpKept{},
 		openSignIns: map[Id]*cloudGcpOpenSignIn{},
+		catalogRead: make(chan struct{}, 1),
 	}, nil
 }
 
@@ -921,7 +965,8 @@ func (self *CloudGcpAdapter) Cloud() string {
 }
 
 // The plan's machine type from the offer, on a family the settings give disks to and, for an enclave, a confidential
-// type. No price yet: the catalog is read (cloud_gcp_price.go), but choosing the plan's SKUs from it is not built.
+// type; and its price from the Billing Catalog, nil where no sign-in reads it or it prices the plan's machine or disk in
+// part (cloud_gcp_rate.go).
 func (self *CloudGcpAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*CloudPlan, error) {
 	offer := self.offer
 	if args == nil || args.Cloud != CloudGcp || !slices.Contains(offer.Kinds, args.Kind) ||
@@ -939,9 +984,17 @@ func (self *CloudGcpAdapter) Plan(ctx context.Context, args *CloudPlanArgs) (*Cl
 	if _, _, _, _, err := self.api.vmShape(args.Kind, machineType); err != nil {
 		return nil, cloudGcpEngineError(err)
 	}
-	return &CloudPlan{
+	plan := &CloudPlan{
 		Cloud: CloudGcp, Kind: args.Kind, Shape: args.Shape, Region: args.Region, MachineType: machineType, DataDiskGiB: disk,
-	}, nil
+	}
+	catalog, err := self.planCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if rate := self.rateIn(catalog, plan.Kind, plan.MachineType, plan.Region, plan.DataDiskGiB); rate != nil {
+		plan.Price = &rate.price
+	}
+	return plan, nil
 }
 
 // The setup for stackId: its own, else, where newStack holds, the new stack's; nil where none lives. Whether it is the

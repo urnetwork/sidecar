@@ -252,6 +252,14 @@ func TestMemberLeaveKeepsWhatWasNotEnded(t *testing.T) {
 		t.Fatal("a refused Leave did something")
 	}
 
+	if _, err := desktop.Leave().Leave(ctx, &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed, RepoIds: []sidecar.Id{world.google},
+		LinkRepoIds: append(slices.Clone(linkRepoIds), since)}); !errors.Is(err, sidecar.ErrConnectionDisconnectChanged) {
+		t.Fatalf("a connection the confirmation did not list: %v", err)
+	}
+	if len(connect.google.Requests()) != requests || connect.world.Connection(world.google).State != sidecar.ConnectionStateActive {
+		t.Fatal("a Leave refused for a connection did something")
+	}
+
 	linkRepoIds = append(linkRepoIds, since)
 	connect.google.FailNext(&computetest.FakeOauthFailure{Endpoint: computetest.FakeOauthEndpointRevocation, Status: http.StatusServiceUnavailable})
 	leaving, err := desktop.Leave().Leave(ctx, &sidecar.ConnectionLeaveArgs{Origin: sidecar.SidecarActConfirmed, LinkRepoIds: linkRepoIds})

@@ -88,6 +88,8 @@ func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
 	if err != nil {
 		return nil, err
 	}
+	// a state that does not read leaves them out: the list itself still stands
+	view.Stores, _ = self.acceptedStores()
 	runs, err := self.Runs()
 	if err != nil {
 		// the ids still say which run each is
@@ -282,6 +284,30 @@ func (self *RedactionPreview) fileWarnings(value []byte, list *RedactionList, re
 	slices.Sort(self.FileRepositories)
 }
 
+// The person's answers (RedactionList.Decide), and for the ones that redact, each file an attached harness keeps itself
+// that holds a value (§37.13). A search that fails or runs out of time never undoes an answer.
+func (self *Sidecar) DecideRedactions(ctx context.Context, decisions []*RedactionDecision) (*RedactionDecided, error) {
+	if !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	decided, err := list.Decide(decisions)
+	if err != nil {
+		return nil, err
+	}
+	redacted := []string{}
+	for i, decision := range decisions {
+		if decision.Answer == RedactionAnswerRedact {
+			redacted = append(redacted, decided.EntryIds[i])
+		}
+	}
+	decided.Stores = self.decidedStores(ctx, redacted)
+	return decided, nil
+}
+
 // Apply the owner's confirmed value even when some history is unavailable.
 // A later local preview can add warnings but cannot roll back that decision.
 func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionDecided, error) {
@@ -302,6 +328,7 @@ func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionD
 		decided.Exports = preview.Exports
 		decided.NeverLeft = preview.NeverLeft
 	}
+	decided.Stores = self.decidedStores(ctx, decided.EntryIds)
 	return decided, nil
 }
 
