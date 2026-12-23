@@ -572,7 +572,7 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 		}
 		self.evs.pins.stateLock.Unlock()
 	}
-	if unrestricted && !repo.privateScan && defaultFileRef != "" && !memberSearchRecordKind(repo.Kind) {
+	if unrestricted && !repo.privateScan && defaultFileRef != "" && (!memberSearchRecordKind(repo.Kind) || self.seatedMailbox(repo)) {
 		id, err := EvsRefId(key, []byte(defaultFileRef))
 		if err != nil {
 			return nil, err
