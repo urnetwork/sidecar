@@ -187,7 +187,7 @@ func TestMailSentShowsACopyThatWaits(t *testing.T) {
 	if err != nil || len(page.Entries) != 1 || !bytes.Equal(page.Entries[0].Entry.GetId(), result.SendId.Bytes()) {
 		t.Fatalf("Sent away from the holder: %+v, %v", page, err)
 	}
-	message, err := world.client.Read(t.Context(), &MailReadArgs{Month: world.month, Id: result.SendId})
+	message, err := world.client.ReadMessage(t.Context(), MailMessageRef{Month: world.month, Id: result.SendId})
 	if err != nil || !strings.Contains(message.Text, "Eight works.") {
 		t.Fatalf("the waiting message opened: %+v, %v", message, err)
 	}
