@@ -761,6 +761,14 @@ func (self *FakeBtauthSigner) PublicKey() ed25519.PublicKey {
 	return self.key.Public().(ed25519.PublicKey)
 }
 
+// The seed its key is made from, for a test that gives it to a signer of the product's. nil for a sender with no key.
+func (self *FakeBtauthSigner) Seed() []byte {
+	if self.key == nil {
+		return nil
+	}
+	return self.key.Seed()
+}
+
 // Signs the bytes a test broker constructs for a provider request.
 func (self *FakeBtauthSigner) SignMessage(message []byte) ([]byte, error) {
 	if self.key == nil {
