@@ -740,10 +740,15 @@ func TestMailBlockContactsMakeNoCard(t *testing.T) {
 		{contacts: []string{"someone-else@example.net", strings.ToUpper(messages[0].address)}, want: 0},
 		{contacts: nil, want: 1},
 	} {
-		client.SetContactAddresses(test.contacts)
+		if _, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "contacts", Contacts: test.contacts}); err != nil {
+			t.Fatal(err)
+		}
 		if count, err := client.BlockPreviewCount(ctx); err != nil || count != test.want {
 			t.Fatalf("with contacts %q the wizard offers %d senders, not %d: %v", test.contacts, count, test.want, err)
 		}
+	}
+	if _, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "count", Contacts: []string{messages[0].address}}); !errors.Is(err, ErrMailBlockChoice) {
+		t.Fatalf("another action took contacts: %v", err)
 	}
 }
 

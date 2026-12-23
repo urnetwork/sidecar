@@ -19633,7 +19633,7 @@ Its actions are Keep, Unsubscribe and block (or Block, where no unsubscribe is o
 
 **Which senders (D-BW-1, D-BW-12).** The device builds a batch from its own index (15.7): the person's inboxes' mail of the last 60 days, the Inbox and Spam folders, never categories (Q-BW-15) or group inboxes (Q-BW-17). A sender is a candidate when its mail is list mail (a List-Id or List-Unsubscribe header) or the spam detector scores it as spam, it holds at least 3 messages in the window, and no decision covers it. Each candidate's score is its messages × (1 − the share the person opened), from `f/`'s seen flags and never from tracking pixels; ties go to the newest. Senders are grouped by their key (below). Never on a card, protected:
 - an address the person has written to or replied to, from their sent copies (`f/`'s label `sent`);
-- a contact, where the app may read the device's contacts;
+- a contact, where the app may read the device's contacts and hands their addresses over (`GetMail.SetContactAddresses`), which stay in the device's memory;
 - the network's own members;
 - any sender with mail that holds a one-time code (`IndexEntry.one_time_code`), or that the detector reads as a receipt, an order, a bill, a statement, a delivery or a security alert, in the 60 days.
 
