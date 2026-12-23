@@ -13,14 +13,15 @@ type recordPinIndex struct {
 	retainedGap bool
 }
 
-// Only Sync touches scratch. Its per-log lock serializes every access and
-// replacement. Host teardown separately excludes local I/O by all aliases.
+// Only the holder of a log's sync lock touches its scratch, a sync or a view of what one read. That lock serializes
+// every access and replacement. Host teardown separately excludes local I/O by all aliases.
 type recordPinSession interface {
 	check() error
 	enter() error
 	leave()
 	load(ctx context.Context, reader *RecordReader, auth RecordAuthView, log *recordReadLog) error
 	version(index *recordPinIndex, stream Id) (uint64, error)
+	head(index *recordPinIndex, writer Id) (RecordChainHead, error)
 	pin(ctx context.Context, reader *RecordReader, log *recordReadLog) error
 	close() error
 }
@@ -76,4 +77,13 @@ func (self *RecordReader) pinnedVersion(log *recordReadLog, stream Id) (uint64, 
 		return self.pinSession.version(log.pinIndex, stream)
 	}
 	return log.pins.streamVersions[stream], nil
+}
+
+// The pinned head of any writer of log, zero where none is pinned. Beside an index, log.pins holds only this device's
+// own. The caller holds the log's sync lock.
+func (self *RecordReader) pinnedHead(log *recordReadLog, writer Id) (RecordChainHead, error) {
+	if log.pinIndex != nil {
+		return self.pinSession.head(log.pinIndex, writer)
+	}
+	return log.pins.writerHeads[writer], nil
 }
