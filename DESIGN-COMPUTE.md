@@ -4382,7 +4382,7 @@ Network deletion after closure removes only the four compute records in DESIGN �
 
 **Spend** (CO-22). The spend view says where a network's credits went: for each service, its total since the network's first charge and its last 30 days, and both for all services together. `GET api/compute/spend` serves it (§14.3); `ur compute spend` (§15.1), the sdk's `Compute().Spend()` and the apps' compute screen (§15.4) show it; the person's own bot reads it through `compute_spend` (§7.5).
 
-**The window (DESIGN-UI.md UI-5, Q-UI-13).** The owner chose 30 days and all time everywhere, in place of 7 days: the spend screen, `Compute().Spend()` and `compute_spend`. As built on 2026-12-23, the apps, `ur compute spend` and `compute_spend` ask `GET api/compute/spend` for `days=30`. So do the bot tab's list of programs and the lines for personal plans in `ur compute spend`, which the device counts itself (§30.7). A request without `days` gets 7 UTC days, for older clients.
+**The window (DESIGN-UI.md UI-5, Q-UI-13).** The owner chose 30 days and all time everywhere, in place of 7 days: the spend screen, `Compute().Spend()` and `compute_spend`. As built on 2026-12-23, the apps, `ur compute spend` and `compute_spend` ask `GET api/compute/spend` for `days=30`. A request without `days` gets 7 UTC days, for older clients. The lines for personal plans in `ur compute spend`, which the device counts itself (§30.7), cover 30 days too, and so does each run's spend on a program's page; the list of programs shows today's spend alone. An older server that refuses `days` is asked again without it and answers with its 7.
 
 | Service | Charges (9.6) | Breakdowns (`--by`; agent: the last 30 days only) |
 |---|---|---|
