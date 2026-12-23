@@ -398,10 +398,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	published := false
 	defer func() {
 		if !published {
+			self.forgetRun(open.RunId)
 			lease.release()
 		}
 	}()
-	nodes, err := self.runReader.Nodes(ctx, open.RunId)
+	nodes, recorded, err := self.recordedRun(ctx, open.RunId)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrHarnessReopenUnread, err)
 	}
@@ -678,6 +679,9 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			lifeCancel()
 			return nil, err
 		}
+	}
+	if resumer, ok := self.journal.(harnessRunResumer); ok {
+		resumer.resumed(open.RunId, open.AgentId, model, originals, recorded)
 	}
 	if !trustedSalt {
 		if err := agent.journalReopenedSalt(ctx, recordedSkill); err != nil {

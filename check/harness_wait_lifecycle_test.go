@@ -151,7 +151,7 @@ func harnessLifecycleWaits(path string, fileSet *token.FileSet, fn *ast.FuncDecl
 				}
 			case "harness_remote_child.go:*HarnessRemoteChild:follow:<-ctx.Done() | <-h.clock.After(h.settings.WorkEventInterval)":
 				// Pace authenticated status observations. A waiting parent uses K-32.
-			case "harness_remote_event_stream.go:*HarnessRemoteSession:receiveEvents:<-self.closed | event := <-events",
+			case "harness_remote_event_stream.go:*HarnessRemoteSession:receiveEvents:<-self.closed | <-events.Wake()",
 				"harness_remote_event_stream.go:*HarnessRemoteSession:receiveEvents:<-self.closed | stream.replies <- response",
 				"harness_remote_event_stream.go:*HarnessRemoteSession:receiveReply:<-ctx.Done() | <-self.closed | response := <-self.stream.replies":
 				// One transport reader separates replies from the bounded UI queue.

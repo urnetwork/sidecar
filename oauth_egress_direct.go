@@ -24,21 +24,24 @@
 //	hosts      a credential only to the hosts the caller lists, https on 443, no redirect followed: the rules of
 //	           ServiceEgressSession, which every call through this dialer passes (oauth_egress.go)
 //	sessions   each owns its resolver, which ends with the session or with the dialer's context; at most
-//	           DirectSessionMaxCount at once, a session past them refused, never queued
+//	           DirectSessionMaxCount at once, a session past them waiting for one to close as its call may, then refused
+//	           (device_limit.go; DESIGN-THIRD-PASS §53.6). Model calls' are counted apart, DirectModelSessionMaxCount
+//	           (§53.7)
 //
 // js has no own-stack dial (ur.io's page Worker reaches the internet only through its connect client), so the js leg
 // builds oauth_egress_direct_js.go's stand-in instead, which refuses every session.
 //
 // Logs name no host, path or address, only what happened (I-13).
 //
-// Safe for concurrent use: a dialer is fixed once made but for its session count, under stateLock, and a session is
-// fixed once open but for closed, under its own stateLock; neither lock is held across I/O.
+// Safe for concurrent use: a dialer is fixed once made, its sessions counted by a DeviceLimit, and a session is
+// fixed once open but for closed, under its own stateLock, never held across I/O.
 
 package sidecar
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -87,9 +90,9 @@ type ServiceEgressDirect struct {
 	clock      Clock
 	log        Logger
 
-	stateLock sync.Mutex
-	// the sessions open, each holding a slot until it closes
-	sessionCount int
+	// the sessions open at once, DirectSessionMaxCount, and the model calls', DirectModelSessionMaxCount
+	sessions      *DeviceLimit
+	modelSessions *DeviceLimit
 }
 
 var _ ServiceEgressDialer = (*ServiceEgressDirect)(nil)
@@ -103,7 +106,7 @@ func NewServiceEgressDirect(args *ServiceEgressDirectArgs) (*ServiceEgressDirect
 	if settings == nil {
 		settings = DefaultServiceEgressSettings()
 	}
-	if settings.DirectSessionMaxCount <= 0 || settings.DirectResolveTimeout <= 0 || settings.DirectDialTimeout <= 0 ||
+	if settings.DirectSessionMaxCount <= 0 || settings.DirectModelSessionMaxCount <= 0 || settings.DirectResolveTimeout <= 0 || settings.DirectDialTimeout <= 0 ||
 		settings.DirectDialFallbackDelay <= 0 {
 		return nil, errors.New("service egress direct: settings without a session bound, a lookup or dial bound, or a fallback delay")
 	}
@@ -145,6 +148,10 @@ func NewServiceEgressDirect(args *ServiceEgressDirectArgs) (*ServiceEgressDirect
 		pinnedDial:       pinnedDial,
 		clock:            clock,
 		log:              log,
+		sessions: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d direct sessions open", settings.DirectSessionMaxCount),
+			MaxCount: settings.DirectSessionMaxCount, Ctx: ctx, Settings: fetchSettings.DeviceLimit, Clock: clock}),
+		modelSessions: NewDeviceLimit(&DeviceLimitArgs{On: fmt.Sprintf("%d direct sessions of model calls open", settings.DirectModelSessionMaxCount),
+			MaxCount: settings.DirectModelSessionMaxCount, Ctx: ctx, Settings: fetchSettings.DeviceLimit, Clock: clock}),
 	}, nil
 }
 
@@ -213,7 +220,7 @@ func (self *ServiceEgressDirect) dohSettings() *connect.DohSettings {
 }
 
 // See ServiceEgressDialer: a session from the device's own address, for direct alone. A refusal wraps
-// ErrServiceEgressUnavailable: another mode or an exit asked for, every slot held, the dialer's context ended, or the
+// ErrServiceEgressUnavailable: another mode or an exit asked for, no slot free in time, the dialer's context ended, or the
 // network's addresses or private names not known.
 func (self *ServiceEgressDirect) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	session, err := self.open(ctx, args)
@@ -235,22 +242,28 @@ func (self *ServiceEgressDirect) open(ctx context.Context, args *ServiceEgressDi
 	if args.Exit != "" || args.ClientId != nil {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "a direct session names no exit")
 	}
-	if err := self.take(); err != nil {
+	sessions := self.sessions
+	if args.Model {
+		sessions = self.modelSessions
+	}
+	place, err := self.take(ctx, sessions)
+	if err != nil {
 		return nil, err
 	}
 	prefixes, err := self.network.Prefixes(ctx)
 	if err != nil {
-		self.release()
+		place.GiveBack()
 		return nil, sidecarEgressRefusal(SidecarEgressCodeNetworkUnknown, err, "the network's overlay and routed subnets are not known")
 	}
 	suffixes, err := self.network.PrivateSuffixes(ctx)
 	if err != nil {
-		self.release()
+		place.GiveBack()
 		return nil, sidecarEgressRefusal(SidecarEgressCodeNetworkUnknown, err, "the network's private names are not known")
 	}
 	sessionCtx, cancel := context.WithCancel(self.ctx)
 	session := &serviceEgressDirectSession{
 		direct:   self,
+		place:    place,
 		ctx:      sessionCtx,
 		cancel:   cancel,
 		check:    &EgressAddressCheck{NetworkPrefixes: slices.Clone(prefixes)},
@@ -262,30 +275,30 @@ func (self *ServiceEgressDirect) open(ctx context.Context, args *ServiceEgressDi
 	return session, nil
 }
 
-// Holds one of the dialer's session slots, or refuses as busy, or as unavailable once the dialer's context has ended.
-func (self *ServiceEgressDirect) take() error {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.ctx.Err() != nil {
-		return sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the direct route has ended")
+// A place among sessions, the dialer's or its model calls', waited for as the call ctx carries may, or a part of the
+// lookup's and the dial's timeouts where it carries none; refused as busy, or as unavailable once the dialer's context
+// has ended.
+func (self *ServiceEgressDirect) take(ctx context.Context, sessions *DeviceLimit) (*DevicePlace, error) {
+	call, _ := deviceCallOf(ctx, &DeviceCallArgs{Timeout: self.settings.DirectResolveTimeout + self.settings.DirectDialTimeout,
+		Settings: self.fetchSettings.DeviceLimit, Clock: self.clock})
+	place, err := sessions.takeWindow(ctx, call)
+	if err == nil {
+		return place, nil
 	}
-	if self.settings.DirectSessionMaxCount <= self.sessionCount {
-		return sidecarEgressRefusal(SidecarEgressCodeBusy, nil, "the direct route holds %d sessions", self.sessionCount)
+	limitErr, limited := deviceLimitErrorOf(err)
+	switch {
+	case self.ctx.Err() != nil:
+		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, nil, "the direct route has ended")
+	case limited && limitErr.Err != nil:
+		return nil, sidecarEgressRefusal(SidecarEgressCodeTimeout, err, "the caller ended before a direct session was free")
 	}
-	self.sessionCount += 1
-	return nil
-}
-
-// Gives a slot back.
-func (self *ServiceEgressDirect) release() {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.sessionCount -= 1
+	return nil, sidecarEgressRefusal(SidecarEgressCodeBusy, err, "every direct session is in use")
 }
 
 // One direct session (the file header). Resolve and DialPinned may run concurrently.
 type serviceEgressDirectSession struct {
 	direct       *ServiceEgressDirect
+	place        *DevicePlace
 	ctx          context.Context
 	cancel       context.CancelFunc
 	check        *EgressAddressCheck
@@ -342,7 +355,7 @@ func (self *serviceEgressDirectSession) Close() error {
 	self.stopResolver()
 	self.cancel()
 	self.resolver.Close()
-	self.direct.release()
+	self.place.GiveBack()
 	return nil
 }
 

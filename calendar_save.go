@@ -273,9 +273,12 @@ func (self *CalendarLinkSaves) check(ctx context.Context, args *CalendarLinkChec
 	if egress == "" {
 		egress = AclComputeEgressAuto
 	}
-	if err := transport.Admit(nil); err != nil {
+	device, err := transport.Admit(ctx, nil)
+	if err != nil {
 		return nil, err
 	}
+	defer device.end()
+	ctx = device.context(ctx)
 	var pin []byte
 	if args.Pin != "" {
 		if !calendarLinkPinValid(args.Pin) {

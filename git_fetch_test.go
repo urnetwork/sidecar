@@ -148,8 +148,8 @@ func TestFetchOfTaintedPushTaintsBeforeWorktree(t *testing.T) {
 // A clone of main whose repository then fetches with no taint to call.
 func gitWorldUntaintedClone(t *testing.T, world *evsgit.World, device *evsgit.Device) *sidecar.GitRepository {
 	t.Helper()
-	repository, _, _, _ := gitWorldClone(t, world, device, "main", "")
-	if err := repository.Connect(&sidecar.GitEvsArgs{Evs: device.Client}); err != nil {
+	repository, _, dir, _ := gitWorldClone(t, world, device, "main", "")
+	if err := repository.Connect(&sidecar.GitEvsArgs{Evs: device.Client, Directory: dir}); err != nil {
 		t.Fatal(err)
 	}
 	return repository

@@ -192,6 +192,16 @@ type HarnessPiMessage struct {
 	earlyReads []*harnessEarlyRead
 	// Only an admitted native read may count toward a batching reminder.
 	readResult bool
+	// The id of the entry the message was journaled as, empty until it is. Never part of the message's JSON.
+	entryId string
+	// What it was journaled with: an untrusted writer wrote its text.
+	entryUntrusted bool
+}
+
+// The message, which entry holds in the session, for its events to name it there (NewHarnessMessageEndEvent).
+func (self *HarnessPiMessage) journaledAs(entry *HarnessPiEntry, untrusted bool) *HarnessPiMessage {
+	self.entryId, self.entryUntrusted = entry.Id(), untrusted
+	return self
 }
 
 // A user message: content a string, or blocks where there are images (the text first).

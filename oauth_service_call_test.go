@@ -1364,9 +1364,11 @@ func TestServiceCallTimeoutAndUnreachable(t *testing.T) {
 }
 
 // The rates: 5 a second on the device, 30 a minute an agent, 300 a run, and 50 reads a tainted run, each past it
-// rate_limited with when to retry where time frees one, nothing sent; a refused call takes none.
+// rate_limited with when to retry where time frees one, nothing sent; a refused call takes none. No call waits here for
+// the device's (TestServiceCallsWaitTheirTurn).
 func TestServiceCallRates(t *testing.T) {
 	settings := sidecar.DefaultOauthSettings()
+	settings.DeviceLimit = &sidecar.DeviceLimitSettings{}
 	settings.RunCallMaxCount, settings.TaintedRunReadMaxCount = 40, 33
 	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{Settings: settings}})
 	calls.still = true
@@ -1411,6 +1413,94 @@ func TestServiceCallRates(t *testing.T) {
 	}
 	calls.testConnect.world.Advance(time.Hour)
 	calls.refused(read, sidecar.ServiceCodeRateLimited)
+}
+
+// A call past the device's rate waits its turn and goes, and one still waiting at half its time is refused with when to
+// retry, nothing sent and nothing counted: the run still makes every call it may (DESIGN-THIRD-PASS §53.6, R-MANY-4).
+func TestServiceCallsWaitTheirTurn(t *testing.T) {
+	settings := sidecar.DefaultOauthSettings()
+	// well before half a call's time
+	settings.DeviceCallWindow = 5 * time.Second
+	settings.RunCallMaxCount = settings.DeviceCallMaxCount + 2
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{Settings: settings}})
+	calls.still = true
+	write := `{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{}}`
+	for range settings.DeviceCallMaxCount {
+		calls.must(write)
+	}
+	start := func() chan error {
+		answered := make(chan error, 1)
+		waits := calls.testConnect.world.WaitCount()
+		go func() {
+			_, err := calls.world.Call(testConnectContext(t), sidecar.ServiceToolCall, write)
+			answered <- err
+		}()
+		sidecar.AwaitServiceTurnsForTest(t, calls.world.Component, 1)
+		// its deadline is set too, which this clock would set late if it moved first
+		calls.testConnect.world.AwaitWait(waits, settings.CallTimeout/2)
+		return answered
+	}
+	waiting := start()
+	if sent := len(calls.api.taken()); sent != settings.DeviceCallMaxCount {
+		t.Fatalf("%d requests while one waits", sent)
+	}
+	calls.testConnect.world.Advance(settings.DeviceCallWindow)
+	if err := <-waiting; err != nil {
+		t.Fatalf("a call whose turn came: %v", err)
+	}
+	// the rate held shut past half a call's time
+	shut := *settings
+	shut.DeviceCallWindow = time.Hour
+	settings = &shut
+	calls = newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{Settings: settings}})
+	calls.still = true
+	for range settings.DeviceCallMaxCount {
+		calls.must(write)
+	}
+	waiting = start()
+	calls.testConnect.world.Advance(settings.CallTimeout / 2)
+	told := (*sidecar.ServiceToolError)(nil)
+	if err := <-waiting; !errors.As(err, &told) || told.Code != sidecar.ServiceCodeRateLimited || told.RetryAfter <= 0 {
+		t.Fatalf("a call past its wait: %v", err)
+	}
+	if sent := len(calls.api.taken()); sent != settings.DeviceCallMaxCount {
+		t.Errorf("%d requests, one of them refused", sent)
+	}
+	calls.testConnect.world.Advance(settings.DeviceCallWindow)
+	for range settings.RunCallMaxCount - settings.DeviceCallMaxCount {
+		calls.must(write)
+	}
+	calls.refused(write, sidecar.ServiceCodeRateLimited)
+}
+
+// Each service_call's window is the connection's own to keep between calls, by its repo (DESIGN-THIRD-PASS §53.6); a
+// sign-in's is no one's.
+func TestServiceCallsKeepTheConnectionWindow(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	egress := calls.google.Egress()
+	signInCount := len(egress.Windows())
+	repoId := calls.connectMicrosoft("home", "notes").Entry.RepoId
+	windows := egress.Windows()
+	if len(windows) == signInCount {
+		t.Fatal("the sign-in opened no window")
+	}
+	for _, window := range windows {
+		if window.Keep != nil {
+			t.Errorf("window %d of a sign-in is kept for %s", window.Index, window.Keep)
+		}
+	}
+	for range 2 {
+		calls.must(`{"connection":"home","method":"GET","path":"/v1.0/me/notes/1"}`)
+	}
+	called := egress.Windows()[len(windows):]
+	if len(called) == 0 {
+		t.Fatal("the calls opened no window")
+	}
+	for _, window := range called {
+		if window.Keep == nil || *window.Keep != repoId {
+			t.Errorf("window %d is kept for %v, not the connection %s", window.Index, window.Keep, repoId)
+		}
+	}
 }
 
 // A canary refresh token, and the access tokens minted from it, reach no result, detail, error, approval, kept use, event,

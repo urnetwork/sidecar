@@ -2,6 +2,12 @@
 
 **Reconciled 2026-12-17.** The owner’s 15 December direction (QD-1838) superseded the 6 December freeze. [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md) indexes the later decisions and links their tests.
 
+**Checked again 2026-12-23.** [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md)'s two entries are folded at the owner's word, into DESIGN-COMPUTE.md §52 and §53, §5.9, §11.11 and §22.9 here, and DESIGN-DETAILS.md 8.2.11. No decided text waits in this file. Three things are still open:
+
+- the owner's own sketch of the command line, to be copied to `design/UI.md` (QD-024, below);
+- DESIGN-DETAILS.md section 16, the prefix write rules, which the owner moved to Later ([owner decision 586](DESIGN.md#od-586)), and which only a reversal would fold;
+- DESIGN-DETAILS.md 17.2.8's A10 and two-window replay, the design agent's own open item.
+
 Every design decision made since DESIGN.md was last rebuilt and not yet folded into it, ordered by the DESIGN.md section it amends. The decisions were taken in the run's question ledger (`.stack/decisions/LEDGER.json`, ids QD-001 to QD-651), which lives outside git; this file is their durable copy in the sidecar repo.
 
 **Precedence.** Where an item here and DESIGN.md differ, the item governs until it is folded. A complete section of DESIGN-DETAILS.md governs the tasks it names, and where an owner decision below answers one of its questions, the decision governs. Decided items are the owner's; proposed items are the agents' readings and fills, which work builds on until the owner says otherwise.

@@ -68,20 +68,20 @@ func TestHarnessSituationWorktreeSharesDiscoveryBudget(t *testing.T) {
 	harnessSituationGitTestRepository(t, agent, "checkout", "held")
 	settings := DefaultGitSettings()
 	settings.FileCount = 12
-	snapshot := harnessSituationReadWorktree(t.Context(), agent.workspace, settings, nil)
+	snapshot := harnessSituationReadWorktree(t.Context(), agent.workspace, settings, nil, nil)
 	if snapshot == nil || snapshot.branch != "held" || snapshot.status == nil {
 		t.Fatalf("the worktree fit the budget before more discovery entries: %+v", snapshot)
 	}
 	for index := range 7 {
 		harnessSituationGitTestWrite(t, agent.workspace.HostPath(), "unrelated-"+strconv.Itoa(index), "")
 	}
-	snapshot = harnessSituationReadWorktree(t.Context(), agent.workspace, settings, nil)
+	snapshot = harnessSituationReadWorktree(t.Context(), agent.workspace, settings, nil, nil)
 	if snapshot != nil && snapshot.status != nil {
 		t.Fatalf("the discovery and status reads exceeded their shared budget: %+v", snapshot.status)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if snapshot := harnessSituationReadWorktree(ctx, agent.workspace, DefaultGitSettings(), nil); snapshot != nil {
+	if snapshot := harnessSituationReadWorktree(ctx, agent.workspace, DefaultGitSettings(), nil, nil); snapshot != nil {
 		t.Fatalf("a canceled worktree read reported facts: %+v", snapshot)
 	}
 }

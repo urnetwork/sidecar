@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js && !windows
+//go:build !ios_extension && !sidecar_http && !js && !windows && !ios && !android && !sdk_mobile_bind
 
 // A writer can start from a local commit without contacting the remote.
 
@@ -7,6 +7,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -80,6 +82,97 @@ func TestHarnessWriterBranch(t *testing.T) {
 	child.write("repo/src/main", "child")
 	if data, _, err := world.workspace.ReadFile("repo/src/main", 100); err != nil || string(data) != "uncommitted" {
 		t.Fatalf("parent read %q: %v", data, err)
+	}
+}
+
+// JJ-11's child row: a child of a parent that borrows the device's store borrows it too, under the parent's roots, and
+// copies only the work no push carried; what it borrows stays readable once the parent is gone and the store pruned.
+func TestHarnessWriterBranchBorrowsStore(t *testing.T) {
+	ctx := t.Context()
+	world, parent := harnessTestWriterParent(t)
+	child := newGitTestToolWorld(t, nil)
+	directory := filepath.Join(t.TempDir(), "store.git")
+	storeOf := func(remote *GitRemoteUrl) string { return directory }
+	world.run.harness, child.run.harness = &Harness{gitStoreOf: storeOf}, &Harness{gitStoreOf: storeOf}
+	clock := &gitStoreTestClock{now: time.Now()}
+	settings := DefaultGitSettings()
+	settings.Clock = clock
+	repo, err := OpenGitRepository(ctx, &GitOpenArgs{FileSystem: world.fileSystem("repo"), Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.borrowFrom(directory, filepath.Join(world.workspace.HostPath(), "repo"), true, func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	head, err := repo.refs.ResolveHead()
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit, err := repo.objects.ReadCommit(ctx, *head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pushed := commit.ParentOids[0]
+	if err := repo.refs.Set("refs/remotes/origin/main", pushed); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.Close(); err != nil {
+		t.Fatal(err)
+	}
+	looseOids := func(fileSystem GitFileSystem) []EvsGitOid {
+		t.Helper()
+		loose, err := gitLooseObjects(fileSystem)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oids := []EvsGitOid{}
+		for _, object := range loose {
+			oids = append(oids, object.oid)
+		}
+		return oids
+	}
+	unpushed := looseOids(world.fileSystem("repo"))
+	if len(unpushed) == 0 || slices.Contains(unpushed, pushed) || !slices.Contains(unpushed, *head) {
+		t.Fatalf("the parent keeps %v, its pushed commit %s, its own %s", unpushed, pushed, head)
+	}
+
+	writer := &harnessAgent{workspace: child.workspace, run: child.run}
+	if err := writer.copyParentBranches(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	if len(writer.branches) != 1 || !writer.run.Tainted() || !gitWorktreeUntrusted(child.fileSystem("repo")) {
+		t.Fatalf("child branches %v, tainted %v", writer.branches, writer.run.Tainted())
+	}
+	if data, _, err := child.workspace.ReadFile("repo/src/main", 100); err != nil || string(data) != "unpushed" {
+		t.Fatalf("child read %q: %v", data, err)
+	}
+	for _, oid := range looseOids(child.fileSystem("repo")) {
+		if !slices.Contains(unpushed, oid) {
+			t.Fatalf("the child copied %s, which the store holds", oid)
+		}
+	}
+	if err := world.workspace.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	clock.now = clock.now.Add(settings.StorePruneAge + time.Hour)
+	if result, err := gitStoreTestOpen(t, directory, settings).upkeep(ctx, &gitStoreUpkeepArgs{prune: true, now: true}); err != nil || result.ForgottenCount != 1 || result.PrunedCount != 0 {
+		t.Fatalf("the upkeep once the parent is gone: %+v, %v", result, err)
+	}
+	host := filepath.Join(child.workspace.HostPath(), "repo")
+	gitStock(t, host, "fsck", "--full", "--strict", "--no-dangling")
+	if count := strings.TrimSpace(gitStock(t, host, "rev-list", "--count", "HEAD")); count != "2" {
+		t.Fatalf("the child's history is %s commits", count)
+	}
+	view, err := openGitView(child.fileSystem("repo"), settings, storeOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	if _, err := view.objects.ReadCommit(ctx, pushed); err != nil {
+		t.Fatalf("the Harness's view of the child: %v", err)
 	}
 }
 

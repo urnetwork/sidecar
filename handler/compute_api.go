@@ -44,10 +44,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
 	"sync"
+	"time"
 
 	operator "github.com/urnetwork/operator-core"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -59,6 +61,9 @@ const (
 	ComputeApiRefusalNotBuilt = "not_built"
 	// The caller may not buy (§9.10).
 	ComputeApiRefusalMayNotBuy = "may_not_buy"
+	// The buyer has no sign-in, so nothing could sign them back in to what they buy (support 7334; UI-88): the app adds
+	// one and buys again. The host's other purchase routes answer the same word.
+	ComputeApiRefusalGuestSignInRequired = "guest_sign_in_required"
 	// The caller sees no charges or spend view (§9.10).
 	ComputeApiRefusalMayNotSee = "may_not_see"
 	// The spend view asks for the person's consented device (§14.3; Q-BAL-11).
@@ -80,6 +85,9 @@ type ComputeApiRefusal struct {
 	Status       int
 	Code         string
 	RetryAfterMs uint32
+	// Beside balance_cap and daily_limit, what the limits still let through, zero for nothing: the device fills it in.
+	// Named only where it is one.
+	MaxNanoUsd int64
 }
 
 // The status and code, nothing else.
@@ -137,6 +145,17 @@ func computeApiRefusal(status int, code string) *ComputeApiRefusal {
 	return &ComputeApiRefusal{Status: status, Code: code}
 }
 
+// A conflict's refusal, 409: for a purchase past a limit, with the most the limits let through now, or the wait until
+// openTime, when they let any through, nil for none. The wait is at most what the field holds, some 49 days.
+func ComputeApiLimitRefusal(code string, maxNanoUsd int64, openTime *time.Time, now time.Time) *ComputeApiRefusal {
+	refusal := computeApiRefusal(http.StatusConflict, code)
+	refusal.MaxNanoUsd = max(maxNanoUsd, 0)
+	if openTime != nil && now.Before(*openTime) {
+		refusal.RetryAfterMs = uint32(min(openTime.Sub(now).Milliseconds(), math.MaxUint32))
+	}
+	return refusal
+}
+
 // The checks §14.3's Auth column names, by the caller's rights.
 var (
 	computeApiSidecarOrNetwork = func(caller *ComputeApiCaller) *ComputeApiRefusal {
@@ -192,6 +211,13 @@ var (
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
 	}
+	// Send request: a member's own device, or the member signed in on ur.io
+	computeApiMayRequest = func(caller *ComputeApiCaller) *ComputeApiRefusal {
+		if caller.Credential == ComputeApiCredentialNetwork && caller.WebSignedIn && caller.MemberId != nil {
+			return nil
+		}
+		return computeApiUntaggedMemberDevice(caller)
+	}
 	computeApiTiersMember = func(caller *ComputeApiCaller) *ComputeApiRefusal {
 		if caller.Credential == ComputeApiCredentialNetwork && !caller.CommunityOwnerSignedIn && !caller.WebSignedIn {
 			return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)
@@ -228,7 +254,7 @@ func computeApiRouteTable(settings *ComputeApiSettings) []*ComputeApiRoute {
 		route(http.MethodPost, "/compute/checkout", computeApiMayBuy),
 		route(http.MethodPost, "/compute/credits/crypto", computeApiInvoiceDevice),
 		route(http.MethodGet, "/compute/tiers", computeApiTiersMember),
-		route(http.MethodPost, "/compute/request", computeApiUntaggedMemberDevice),
+		route(http.MethodPost, "/compute/request", computeApiMayRequest),
 		route(http.MethodGet, "/compute/paygo", computeApiPaygoRead),
 		route(http.MethodPost, "/compute/paygo", computeApiPaygoSetup),
 		route(http.MethodGet, "/compute/charges", computeApiMaySee, "cursor", "limit"),
@@ -293,7 +319,11 @@ func ComputeApiRoutes(settings *ComputeApiSettings) []*ComputeApiRoute {
 
 // A refusal as the client reads one.
 func computeApiRefusalAnswer(refusal *ComputeApiRefusal) *ComputeApiAnswer {
-	body, _ := json.Marshal(map[string]any{"code": refusal.Code, "retry_after_ms": refusal.RetryAfterMs})
+	fields := map[string]any{"code": refusal.Code, "retry_after_ms": refusal.RetryAfterMs}
+	if 0 < refusal.MaxNanoUsd {
+		fields["max_nano_usd"] = refusal.MaxNanoUsd
+	}
+	body, _ := json.Marshal(fields)
 	return &ComputeApiAnswer{Status: refusal.Status, Body: body}
 }
 

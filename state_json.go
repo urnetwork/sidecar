@@ -15,8 +15,12 @@ import (
 	"slices"
 )
 
-// The sidecar.json format version.
-const stateJsonVersion = 1
+// The sidecar.json format versions: the first, and the one a version that knows no network log refuses, which stands
+// while LoggedNetworkIds names any.
+const (
+	stateJsonVersion       = 1
+	stateJsonLoggedVersion = 2
+)
 
 // The machine-id hash's domain. The instance id salts it, so two instances on one machine do not
 // correlate.
@@ -87,6 +91,16 @@ type sidecarStateDocument struct {
 	PassAttemptMillis []int64 `json:"pass_attempt_millis,omitempty"`
 	// Sealed network trees held apart from live keychains after the person confirmed a loss.
 	RetainedNetworks []sidecarRetainedNetwork `json:"retained_networks,omitempty"`
+	// The networks whose files may be behind their logs or their documents' changes (state_document.go).
+	LoggedNetworkIds []Id `json:"logged_network_ids,omitempty"`
+}
+
+// Names the networks whose files may be behind, and the version that says so.
+func (self *sidecarStateDocument) setLogged(networkIds []Id) {
+	self.LoggedNetworkIds, self.Version = networkIds, stateJsonVersion
+	if len(networkIds) != 0 {
+		self.Version = stateJsonLoggedVersion
+	}
 }
 
 // A retained tree is eligible for removal only when the new enrollment commits its own network record.
@@ -103,6 +117,7 @@ func (self *sidecarStateDocument) clone() *sidecarStateDocument {
 	clone.NetworkRecords = slices.Clone(self.NetworkRecords)
 	clone.PassAttemptMillis = slices.Clone(self.PassAttemptMillis)
 	clone.RetainedNetworks = slices.Clone(self.RetainedNetworks)
+	clone.LoggedNetworkIds = slices.Clone(self.LoggedNetworkIds)
 	return &clone
 }
 
@@ -129,7 +144,7 @@ func (self *sidecarStateDocument) encode() ([]byte, error) {
 	return append(encoded, '\n'), nil
 }
 
-// Exactly one document of this version, with every id set and no network listed twice, or
+// Exactly one document of a version above, with every id set and no network listed twice, or
 // ErrSidecarStoreFailed. The error never repeats the file.
 func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 	decoder := json.NewDecoder(bytes.NewReader(encoded))
@@ -141,8 +156,19 @@ func decodeStateDocument(encoded []byte) (*sidecarStateDocument, error) {
 	if _, err := decoder.Token(); err != io.EOF {
 		return nil, errStateJsonFormat
 	}
-	if document.Version != stateJsonVersion || document.InstanceId == (Id{}) {
+	version := stateJsonVersion
+	if len(document.LoggedNetworkIds) != 0 {
+		version = stateJsonLoggedVersion
+	}
+	if document.Version != version || document.InstanceId == (Id{}) {
 		return nil, errStateJsonFormat
+	}
+	loggedNetworkIds := map[Id]bool{}
+	for _, networkId := range document.LoggedNetworkIds {
+		if networkId == (Id{}) || loggedNetworkIds[networkId] {
+			return nil, errStateJsonFormat
+		}
+		loggedNetworkIds[networkId] = true
 	}
 	networkIds := map[Id]bool{}
 	for _, record := range document.NetworkRecords {

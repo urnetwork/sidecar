@@ -532,7 +532,7 @@ func (self *budgetRunSettlementStore) commit(replay budgetRunSettlementReplay, f
 	if err != nil {
 		return empty, err
 	}
-	if _, err := writeBudgetLedgerState(self.store, self.settings, data, true); err != nil {
+	if _, err := writeBudgetLedgerState(self.store, self.settings, data); err != nil {
 		return empty, err
 	}
 	publication := budgetRunSettlementPublication{owner: self.floor.owner, head: replay.head, result: replay.result}

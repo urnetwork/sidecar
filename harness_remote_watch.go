@@ -100,6 +100,7 @@ func harnessRelayedDialog(request *HarnessUiRequest) *HarnessUiRequest {
 		clean.DisclosureVersion = request.DisclosureVersion
 	case HarnessUiSelect:
 		clean.Title = "Remote model failure"
+		clean.Purpose = HarnessUiPurposeModelFailure
 		for _, choice := range request.Options {
 			switch choice {
 			case HarnessFailureRetry, HarnessFailureAnotherModel, HarnessFailureLocal:

@@ -6,13 +6,16 @@
 // (D-CORE-3), and ends with it.
 //
 // Hints arrive through the generation's Subprotocol.Subscribe on the evs: family (§6.8): a notice carrying an
-// EvsHeadChanged goes to ReceiveHint, and a reset's notice to ReceiveResync, each through the generation's queue, and
-// the client's subscriptions read what they call for (evs_hint.go). Hints carry no authority either way: every read
-// verifies whatever it finds. A hint's work on the queue does no I/O: the mapper's tick it asks for runs on the
-// mapper's loop (runMapper), since a tick reads the head fresh and may build, upload and commit a map, which on the
-// queue would hold every later hint behind it until the bounded queue dropped them, each a commit no subscriber
-// heard of until a later hint or the hourly resync. Whichever call raises the pin first, the tick's read or the
-// subscriber's, the subscriptions raise the changes it passed (evs_subscribe.go's marks row).
+// EvsHeadChanged goes to ReceiveHint, and a reset's notice to receiveResync, each through the generation's queue, and
+// the client's subscriptions read what they call for (evs_hint.go). What every read relies on of a notice is taken as it
+// arrives, before the queue and before any other subscriber of the feed hears of it (subscribeFirst), since what that
+// one wakes may read the ref at once; a reconnect, a new generation and a holder's stream that opens are taken so too,
+// for the notices lost before them. Hints carry no authority either way: every read verifies whatever it finds. A
+// hint's work on the queue does no I/O: the mapper's tick it asks for runs on the mapper's loop (runMapper), since a
+// tick reads the head fresh and may build, upload and commit a map, which on the queue would hold every later hint
+// behind it until the bounded queue dropped them, each a commit no subscriber heard of until a later hint or the hourly
+// resync. Whichever call raises the pin first, the tick's read or the subscriber's, the subscriptions raise the changes
+// it passed (evs_subscribe.go's marks row).
 //
 // The repo's prefix write rules (EVS1-M6-04, EVS1-M6-05): each generation runs the prefix timer, which on a device
 // whose composition repairs passes the repair runner and the owed pin pushes every RepairPassInterval; the Sidecar
@@ -191,6 +194,7 @@ func (self *EvsComponent) runHolderHints(env *SidecarEnv) {
 // A store's handful of devices makes no storm of it, so no random wait comes first, as one does after api's incomplete
 // reset on a background daemon. A device with no subscription asks nothing. It never blocks.
 func (self *EvsComponent) holderHintsOpened() {
+	self.client.notices.noteAll()
 	subscriber := self.client.subscriber
 	owed := func() bool {
 		subscriber.stateLock.Lock()
@@ -219,17 +223,19 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	}()
 	remove := func() {}
 	if env.Subprotocol != nil {
-		if unsubscribe, err := env.Subprotocol.Subscribe(PushTopicEvsPrefix, func(notice PushNotice) {
+		if unsubscribe, err := env.Subprotocol.subscribeFirst(PushTopicEvsPrefix, func(notice PushNotice) {
 			switch {
-			case notice.Kind == uint32(protocol.MessageType_EVS_HEAD_CHANGED) && 0 < len(notice.Hint):
+			case notice.Kind == uint32(protocol.MessageType_EVS_HEAD_CHANGED):
 				self.ReceiveHint(notice.Topic, notice.Version, notice.Hint)
 			case notice.Resync:
 				self.receiveResync(notice.Topic, notice.Version)
 			}
-		}); err == nil {
+		}, self.client.notices.noteAll); err == nil {
 			remove = unsubscribe
 		}
 	}
+	// what came between the last generation's feed and this one's was heard by neither
+	self.client.notices.noteAll()
 	// the subscriptions' rounds, once for the network: a reconnect starts nothing again, and renews nothing
 	if err := self.client.StartSubscriptions(); err != nil {
 		self.client.log.Warningf("[evs]subscriptions did not start: %v", err)
@@ -241,6 +247,8 @@ func (self *EvsComponent) Attach(env *SidecarEnv) error {
 	go self.runPrefixRepair(env.Ctx)
 	// the write queue's delivery, where a store another device holds is reached (evs_queue_deliver.go)
 	go self.client.runQueue(env.Ctx)
+	// the packing and pruning of the bundled git's stores (git_store_directory.go)
+	go self.client.runGitStores(env.Ctx)
 	// a reconnect: the owned refs' queues held for want of an enrolled client build on this generation (DESIGN-DETAILS
 	// 8.2.8's offline row; evs_local_receive.go)
 	localTier := func() interface{ reconnected() } {
@@ -285,8 +293,8 @@ func (self *EvsComponent) Close() {
 	self.client.Close()
 }
 
-// A reset's notice on evs:<repo_id>: handed to the running generation's queue without waiting, as a hint is, false
-// when there is none or the topic is not an evs repo's.
+// A reset's notice on evs:<repo_id>: counted at once (evs_hint.go's joined row), then handed to the running
+// generation's queue without waiting, as a hint is, false when there is none or the topic is not an evs repo's.
 func (self *EvsComponent) receiveResync(topic string, version uint64) bool {
 	idText, found := strings.CutPrefix(topic, PushTopicEvsPrefix)
 	if !found {
@@ -304,14 +312,16 @@ func (self *EvsComponent) receiveResync(topic string, version uint64) bool {
 	if env == nil {
 		return false
 	}
+	self.client.notices.noteRepo(repoId)
 	return env.Enqueue(0, func(ctx context.Context) {
-		self.client.ReceiveResync(repoId, version)
+		self.client.subscriber.noteResync(repoId, version)
 	})
 }
 
-// A hint on evs:<repo_id>: topic, PushHint.version and its delta. Hands it to the running generation's queue without
-// waiting, false when there is none, the topic is not an evs repo's, or the queue is full, in which case it is dropped
-// and counted there: a hint is a prompt, and the hourly resync covers a lost one (§11.10's gap row).
+// A hint on evs:<repo_id>: topic, PushHint.version and its delta. Takes what reads rely on of it at once
+// (EvsClient.takeHint), then hands it to the running generation's queue without waiting, false when there is none, the
+// topic is not an evs repo's, or the queue is full, in which case it is dropped and counted there: a hint is a prompt,
+// and the hourly resync covers a lost one (§11.10's gap row).
 func (self *EvsComponent) ReceiveHint(topic string, version uint64, delta []byte) bool {
 	idText, found := strings.CutPrefix(topic, PushTopicEvsPrefix)
 	if !found {
@@ -329,9 +339,12 @@ func (self *EvsComponent) ReceiveHint(topic string, version uint64, delta []byte
 	if env == nil {
 		return false
 	}
+	refId, named := self.client.takeHint(repoId, delta)
 	deltaCopy := append([]byte{}, delta...)
 	return env.Enqueue(len(deltaCopy), func(ctx context.Context) {
-		self.client.ReceiveHint(repoId, version, deltaCopy)
+		if named {
+			self.client.subscriber.noteHint(repoId, version, refId)
+		}
 		self.askMapper(repoId, deltaCopy)
 	})
 }
