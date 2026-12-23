@@ -287,29 +287,28 @@ func TestTunnelRefusesAnEnclaveEverySetupAddress(t *testing.T) {
 	conn.Close()
 }
 
+// Named apart, since a field named Redis would hide the Env's method.
+type testBudgetReadRedis = operator.Redis
+
 // An Env whose Redis answers a budget read alone, and whose database does not answer.
 type testBudgetReadEnv struct {
 	operator.Env
+	testBudgetReadRedis
 	clock operator.Clock
-	redis *testBudgetReadRedis
+	// the reply's values
+	counted []string
+	keys    []string
 }
 
 var errTestBudgetReadDb = errors.New("the test's database does not answer")
 
 func (self *testBudgetReadEnv) Clock() (operator.Clock, error) { return self.clock, nil }
 
-func (self *testBudgetReadEnv) Redis() (operator.Redis, error) { return self.redis, nil }
+func (self *testBudgetReadEnv) Redis() (operator.Redis, error) { return self, nil }
 
 func (self *testBudgetReadEnv) Db() (operator.Db, error) { return nil, errTestBudgetReadDb }
 
-// The Redis of a testBudgetReadEnv: every script answers counted, and its keys are kept.
-type testBudgetReadRedis struct {
-	operator.Redis
-	counted []string
-	keys    []string
-}
-
-func (self *testBudgetReadRedis) RunScript(ctx context.Context, script *operator.RedisScript, keys []string, args []string) (*operator.RedisReply, error) {
+func (self *testBudgetReadEnv) RunScript(ctx context.Context, script *operator.RedisScript, keys []string, args []string) (*operator.RedisReply, error) {
 	self.keys = keys
 	reply := &operator.RedisReply{Kind: operator.RedisReplyArray}
 	for _, value := range self.counted {
@@ -322,7 +321,7 @@ func (self *testBudgetReadRedis) RunScript(ctx context.Context, script *operator
 // spent past, it is zero, and where their spend cannot be read there are no lines to hold a call by.
 func TestComputeCallBudgetsCountAnEnclavesIncarnations(t *testing.T) {
 	settings := model.DefaultComputeLedgerSettings()
-	env := &testBudgetReadEnv{clock: sidecartest.NewFakeClock(sidecartest.DefaultClockStart()), redis: &testBudgetReadRedis{}}
+	env := &testBudgetReadEnv{clock: sidecartest.NewFakeClock(sidecartest.DefaultClockStart())}
 	enclaveId, lostId := testComputeId("incarnation-2"), testComputeId("incarnation-1")
 	budgets := func(incarnationIds []sidecar.Id) *computeCallBudgets {
 		return &computeCallBudgets{
@@ -342,7 +341,7 @@ func TestComputeCallBudgetsCountAnEnclavesIncarnations(t *testing.T) {
 		{name: "past the day", counted: []string{"3", "", "0", "900000000000", "0", "900000000000"}, day: 0, month: 0},
 	}
 	for _, c := range cases {
-		env.redis.counted = c.counted
+		env.counted = c.counted
 		lines, err := budgets([]sidecar.Id{lostId}).lines(env, t.Context(), settings)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
@@ -359,13 +358,13 @@ func TestComputeCallBudgetsCountAnEnclavesIncarnations(t *testing.T) {
 		}
 	}
 	for _, counted := range [][]string{{"", "", "", "", "", ""}, {"3", "1", "1", "1", "1", "1"}} {
-		env.redis.counted = counted
+		env.counted = counted
 		if lines, err := budgets([]sidecar.Id{lostId}).lines(env, t.Context(), settings); err == nil {
 			t.Errorf("a projection that does not stand gives the lines %+v", lines)
 		}
 	}
-	env.redis.keys = nil
-	if lines, err := budgets(nil).lines(env, t.Context(), settings); err != nil || len(testCappedBudgetLines(lines)) != 2 || lines[0].CapNanoUsd != settings.DefaultAgentDayNanoUsd || env.redis.keys != nil {
-		t.Errorf("a first incarnation's lines %+v %v, read %v", lines, err, env.redis.keys)
+	env.keys = nil
+	if lines, err := budgets(nil).lines(env, t.Context(), settings); err != nil || len(testCappedBudgetLines(lines)) != 2 || lines[0].CapNanoUsd != settings.DefaultAgentDayNanoUsd || env.keys != nil {
+		t.Errorf("a first incarnation's lines %+v %v, read %v", lines, err, env.keys)
 	}
 }
