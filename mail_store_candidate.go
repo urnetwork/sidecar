@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -56,10 +57,31 @@ func (self *mailStoreCandidateRequest) matches(reply *mailStoreCandidateReply) b
 		len(self.Nonce) == 16 && bytes.Equal(self.Nonce, reply.Nonce) && reply.FreeBytes > 0
 }
 
+// Who may ask: a consented device of this mailbox's own member, or that member's own standing pair (D-ACL-29). Nobody
+// consents a paired admission, so every other call asks for consent and refuses one; this read answers a nonce, an id and
+// free bytes, and shows nothing of the mailbox.
+func (self *MailClient) storeCandidatePeer(ctx context.Context) error {
+	refused := self.remotePeerConsented(ctx)
+	if !errors.Is(refused, ErrMailVaultNotConsented) {
+		return refused
+	}
+	peer, ok := StoragePeerOf(ctx)
+	if !ok {
+		return refused
+	}
+	_, _, state, err := self.state()
+	if err != nil {
+		return err
+	}
+	if memberId, ok := mailMemberOf(state, self.sidecarId); !ok || !state.pairedFor(peer.SidecarId, memberId) {
+		return refused
+	}
+	return nil
+}
+
 // The paired route already checks a current authenticated peer and actual mailbox custody.
-// The peer must also be a consented device of this mailbox's member.
 func (self *MailClient) serveStoreCandidate(ctx context.Context, request *mailStoreCandidateRequest) (*mailStoreCandidateReply, error) {
-	if err := self.remotePeerConsented(ctx); err != nil {
+	if err := self.storeCandidatePeer(ctx); err != nil {
 		return nil, err
 	}
 	if request == nil || self.sidecar == nil || self.sidecarId != request.SidecarId {
