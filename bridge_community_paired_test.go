@@ -375,16 +375,52 @@ func TestBridgePairedDialsAnExposedPortWithNoDocument(t *testing.T) {
 	net := newTestBridgePairedNet(t)
 	phone, own := net.paired("paired phone"), net.ownDevice("own laptop")
 	answer := testBridgePairedAnswer(t, net.networkId, phone.sidecarId, 0)
-	_, rules := testBridgeCompile(t, net.view(), net.pairedLocal(answer))
+	implicit, _ := testImplicitAclRows(t)
+	view := net.policyView(&testBridgePolicy{rows: implicit})
+	_, rules := testBridgeCompile(t, view, net.pairedLocal(answer))
 	rows, ownRows := testBridgeCompileSubject(rules, phone.sidecarId).GetDial(), testBridgeCompileSubject(rules, own.sidecarId).GetDial()
 	if len(rows) == 0 || !reflect.DeepEqual(rows, ownRows) {
 		t.Errorf("a paired device's dial rows are %v, the member's own device's %v", rows, ownRows)
 	}
 	local := net.pairedLocal(answer)
 	local.RefusedPairedPeers = []Id{phone.sidecarId}
-	_, rules = testBridgeCompile(t, net.view(), local)
+	_, rules = testBridgeCompile(t, view, local)
 	if rows := testBridgeCompileSubject(rules, phone.sidecarId).GetDial(); len(rows) != 0 {
 		t.Errorf("a refused paired device keeps the dial rows %v", rows)
+	}
+}
+
+// A host whose island is paired with a phone, compiled with no document: its state while the pairing stands and once the
+// phone is refused, and what a flow of the phone's own window to the host's SSH port carries.
+type PairedHostFixture struct {
+	Standing, Refused            *bridge.BridgeState
+	Clock                        Clock
+	NetworkId, HostId, PhoneId   Id
+	PhoneClientId, OtherClientId Id
+	Address                      netip.Addr
+}
+
+func CompilePairedHost(t testing.TB) *PairedHostFixture {
+	t.Helper()
+	net := newTestBridgePairedNet(t)
+	phone := net.paired("paired phone")
+	own := net.ownDevice("own laptop")
+	answer := testBridgePairedAnswer(t, net.networkId, phone.sidecarId, 0)
+	implicit, _ := testImplicitAclRows(t)
+	view := net.policyView(&testBridgePolicy{rows: implicit})
+	standing, rules := testBridgeCompile(t, view, net.pairedLocal(answer))
+	if len(rules.GetAddresses()) == 0 {
+		t.Fatal("the host has no address of its own")
+	}
+	local := net.pairedLocal(answer)
+	local.RefusedPairedPeers = []Id{phone.sidecarId}
+	refused, _ := testBridgeCompile(t, view, local)
+	address := rules.GetAddresses()[0]
+	return &PairedHostFixture{
+		Standing: standing.State, Refused: refused.State, Clock: &identityTestClock{current: time.UnixMilli(net.log.State().TimeMs())},
+		NetworkId: net.networkId, HostId: net.host.sidecarId, PhoneId: phone.sidecarId,
+		PhoneClientId: testBridgeCompileClientId(phone, 1), OtherClientId: testBridgeCompileClientId(own, 1),
+		Address: netip.AddrFrom4([4]byte{byte(address >> 24), byte(address >> 16), byte(address >> 8), byte(address)}),
 	}
 }
 

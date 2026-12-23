@@ -158,6 +158,18 @@ func TestPairedDeviceIsForReachAlone(t *testing.T) {
 	net.everyVerifierAgrees()
 }
 
+// The implicit document's rows, as base 1 carries them on a network that has saved none, and an application socket's
+// token path under their world's key.
+func testImplicitAclRows(t *testing.T) (rows *protocol.AclRows, tokenPath []byte) {
+	t.Helper()
+	world := newAclCompileWorld("paired implicit")
+	rows, err := CompileAcl(world.input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows, world.tokenPath(t, "app/home")
+}
+
 // With no document the implicit allow-all is one rule of every action, of which a paired device takes the dial and the
 // route and nothing else (D-ACL-29's "or with no document I-10's disclosed allow-all"): what it dials, a service among
 // it, is what the member's own device dials, while it sends, publishes, listens, reads and administers nothing by the
@@ -169,7 +181,15 @@ func TestPairedDeviceTakesTheImplicitReachAlone(t *testing.T) {
 	paired := net.admitPaired("paired phone")
 	now := time.UnixMilli(net.timeMs)
 	ownerSubject, ownSubject, pairedSubject := AclSidecarSubject(net.owner.sidecarId), AclSidecarSubject(own.sidecarId), AclSidecarSubject(paired.sidecarId)
-	socket := slices.Repeat([]byte{7}, 32)
+	rows, socket := testImplicitAclRows(t)
+	// the owner's device serves a subnet route that the implicit allow-all takes
+	routed := &bridge.BridgeRouteRow{RouteId: slices.Repeat(testConfigId("a served route").Bytes(), 2), Advertiser: net.owner.sidecarId.Bytes()}
+	for _, rule := range rows.GetRules() {
+		if slices.Contains(rule.GetActions(), uint32(protocol.AclAction_ACL_ACTION_ROUTE)) {
+			routed.RouteRuleIds = append(routed.RouteRuleIds, rule.GetRuleId())
+		}
+	}
+	rows.Bridge = testConfigMarshal(t, &bridge.BridgeRows{Routes: []*bridge.BridgeRouteRow{routed}})
 	type reach struct{ dial, route, socket bool }
 	reachOf := func(acl *AclState, subject AclSubject) reach {
 		return reach{
@@ -188,12 +208,12 @@ func TestPairedDeviceTakesTheImplicitReachAlone(t *testing.T) {
 			acl.ComputeAllows(subject, AclComputeTarget{Subject: ownerSubject}, protocol.AclAction_ACL_ACTION_SSH, now).Allowed,
 		}
 	}
-	acl, err := net.log.State().Acl()
+	acl, err := NewAclState(rows, net.log.State())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if acl.HasDocument() {
-		t.Fatal("the net has a document")
+		t.Fatal("the implicit rows read as a document's")
 	}
 	if got, want := reachOf(acl, pairedSubject), reachOf(acl, ownSubject); got != want || !got.dial || !got.route || !got.socket {
 		t.Errorf("with no document a paired device reaches %+v, the member's own device %+v", got, want)
@@ -233,7 +253,7 @@ func TestPairedDeviceTakesTheImplicitReachAlone(t *testing.T) {
 	}
 
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(paired, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
-	if acl, err = net.log.State().Acl(); err != nil {
+	if acl, err = NewAclState(rows, net.log.State()); err != nil {
 		t.Fatal(err)
 	}
 	if got := reachOf(acl, pairedSubject); got != (reach{}) {

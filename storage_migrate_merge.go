@@ -396,7 +396,7 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 	}
 	merge := storageMigrateReplay
 	if route != storageMigrateRouteExtends || repo.GroupAddress != "" || repo.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
-		merge = self.engine.merges().Lookup(storageMigrateMergeKind(repo))
+		merge = self.mergeOf(storageMigrateMergeKind(repo))
 		if merge == nil {
 			return self.reopen(ctx, repo, SidecarMigrationMerge, fmt.Errorf("%w: no merge of a %s repo", ErrStorageMergeRefused, repo.Kind))
 		}

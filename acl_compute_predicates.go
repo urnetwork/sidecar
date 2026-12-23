@@ -110,7 +110,7 @@ func (self *AclState) AgentsEnclaveSponsor(sidecarId Id, nowMs int64) (Id, bool)
 // for which the admission counts are decided by the caller.
 func (self *AclState) agentsEnclaveAdmission(sidecar *aclSidecarState) bool {
 	row := sidecar.facts.Row
-	if row.GetCapabilities() != configCapabilityEnclave || self.view.Member(sidecar.memberId) == nil {
+	if !configRowAgentsShape(row) || self.view.Member(sidecar.memberId) == nil {
 		return false
 	}
 	if features, tells := self.view.(aclAuthFeatureView); !tells || !features.AuthFeatureOn(AuthFeatureEnclaves) {

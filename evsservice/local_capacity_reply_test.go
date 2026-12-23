@@ -25,8 +25,8 @@ func TestEvsQuotaRefusalReplyLocalCapacity(t *testing.T) {
 		code       protocol.EvsRefusalCode
 		retryAfter string
 	}{
-		{"local_cap", "store_cap", false, 0, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, ""},
-		{"local_disk", "store_disk", false, 0, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, ""},
+		{"local_cap", "store_cap", false, 0, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, ""},
+		{"local_disk", "store_disk", false, 0, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, ""},
 		{"hosted_limit", "storage", false, 0, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT, ""},
 		{"hosted_payment", "storage", true, 0, http.StatusPaymentRequired, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_PAYMENT, ""},
 		{"hosted_rate", "evs_closure_uploads_per_s", false, 1500, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, "2"},
@@ -73,7 +73,7 @@ func TestUploadSegmentLocalCapacityQuotaReply(t *testing.T) {
 			add := testSegment(fixture.repoId, 4096, 2)
 			addId := sha256.Sum256(add)
 			recorder := fixture.upload(fixture.writer, "rw", add, addId, false)
-			requireRefusal(t, recorder, http.StatusTooManyRequests, protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED)
+			requireRefusal(t, recorder, http.StatusForbidden, protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT)
 			reply := refusalOf(t, recorder)
 			want := &protocol.EvsQuotaRefusal{LimitKey: limitKey, Limit: refusal.Limit, Used: refusal.Used}
 			if !proto.Equal(reply.GetQuota(), want) || reply.GetRetryAfterMs() != 0 || recorder.Result().Header.Values("Retry-After") != nil || reply.GetRecorded() {

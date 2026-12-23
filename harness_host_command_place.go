@@ -25,7 +25,9 @@ type harnessHostPlacer interface {
 type harnessCommandHost struct {
 	name   string
 	source HarnessHostSource
-	// What brings the command's data there, nil where it is there already.
+	// The call names it beside the host that holds the command's data.
+	other bool
+	// What brings that data to another host, nil where the call says nothing of it.
 	setup *harnessCommandSetup
 }
 
@@ -249,7 +251,7 @@ func (self *harnessAgent) commandTargets(ctx context.Context, hosts []harnessCom
 	for i, host := range hosts {
 		if answered[i] {
 			target := harnessHostTarget{id: host.source.SidecarId}
-			if host.setup != nil && !host.setup.complete() {
+			if host.other && (host.setup == nil || !host.setup.complete()) {
 				target.transfer = 1
 			}
 			targets = append(targets, target)
@@ -260,7 +262,8 @@ func (self *harnessAgent) commandTargets(ctx context.Context, hosts []harnessCom
 
 // Keep the reports fresh while a command waits. The run's reporter does this
 // in a turn, and a waiting command may outlive its turn as a job. While it
-// waits for its data's host, a place there must show before the wait ends.
+// waits for its data's host, a place there must show before the wait ends. A
+// run that read something meanwhile asks no more, and its command stops waiting.
 func (self *harnessAgent) watchCommandHosts(ctx context.Context, targets []harnessHostTarget) func() {
 	pool := self.harness.hostPool()
 	watch, cancel := context.WithCancel(context.WithValue(ctx, harnessSchedulerAgent{}, self))
@@ -278,6 +281,12 @@ func (self *harnessAgent) watchCommandHosts(ctx context.Context, targets []harne
 			case <-due:
 			case <-watch.Done():
 				stop()
+				return
+			}
+			if !self.placesCommands() {
+				pool.stateLock.Lock()
+				pool.changedWithLock()
+				pool.stateLock.Unlock()
 				return
 			}
 			sources := pool.sourceSnapshot()
@@ -314,6 +323,7 @@ func (self *harnessAgent) placeCommand(ctx context.Context, work harnessHostWork
 		return nil, nil, ctx.Err()
 	}
 	self.rankWork(&work)
+	work.allowed = self.placesCommands
 	unwatch := self.watchCommandHosts(ctx, work.targets)
 	lease, err := self.harness.reserveHost(ctx, work)
 	unwatch()
@@ -325,7 +335,7 @@ func (self *harnessAgent) placeCommand(ctx context.Context, work harnessHostWork
 	}
 	for i, host := range held {
 		if host.source.SidecarId == lease.host.source.SidecarId {
-			if host.name != hosts[0].name && !self.placesCommands() {
+			if host.other && !self.placesCommands() {
 				// Another agent's answer reached the run while it waited.
 				break
 			}

@@ -88,11 +88,8 @@ const (
 	mailSpamReportBoundaryPrefix = "ur-spam-report-"
 )
 
-// What ends a header section, and what opens the field that says who gave this message to the receiver.
-var (
-	mailSpamReportBlankLine = []byte("\r\n\r\n")
-	mailSpamReportReceived  = []byte("Received: ")
-)
+// What opens the field that says who gave this message to the receiver.
+var mailSpamReportReceived = []byte("Received: ")
 
 var (
 	// The call was not a person's confirmed tap.
@@ -345,7 +342,8 @@ type mailSpamReport struct {
 	// The registrable domain of the provider that signed it, "" for none.
 	provider string
 	// The Received field ingest wrote, empty where it wrote none, then the message's own header section through its
-	// blank line; nil where the section does not end within the bound.
+	// blank line; nil where the section does not end within the bound, or ends in a bare line feed, past which a report
+	// would carry the message's text.
 	headers  []byte
 	received []byte
 	original *io.SectionReader
@@ -381,8 +379,11 @@ func readMailSpamReport(content *Blob, entry *protocol.IndexEntry, root string, 
 	if _, err := report.original.ReadAt(section, 0); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
-	if end := bytes.Index(section, mailSpamReportBlankLine); 0 < end {
-		report.headers = slices.Concat(report.received, section[:end+len(mailSpamReportBlankLine)])
+	if end := bytes.Index(section, abuseMailReportBlankLine); 0 < end {
+		headers := slices.Concat(report.received, section[:end+len(abuseMailReportBlankLine)])
+		if AbuseMailReportHeadersWhole(headers) {
+			report.headers = headers
+		}
 	}
 	digest := sha256.New()
 	scan := &mailSpamReportScan{out: digest}

@@ -216,6 +216,12 @@ func TestProgramTemplateRecurringChecks(t *testing.T) {
 			t.Errorf("accepted %s", name)
 		}
 	}
+	// the suite is no check of the install's preview, so the run says which build its release has none of
+	missing := *repo
+	missing.ReleaseTool = func(tool, version string) (ProgramSha256, bool) { return ProgramSha256{1}, tool != suite.Tool }
+	if _, err := service.recurringChecks(ctx, program, &missing, card); !errors.Is(err, ErrProgramTemplateUnavailable) || !strings.HasSuffix(err.Error(), "pins no build of "+suite.Tool+"@"+suite.Version) {
+		t.Errorf("a suite without a pin: %v", err)
+	}
 	card.Drafts = &ProgramTemplateDraftQuote{}
 	if _, err := service.recurringChecks(ctx, program, repo, card); !errors.Is(err, ErrProgramStandingNotCovered) {
 		t.Fatal("draft scope changed", err)

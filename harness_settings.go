@@ -442,7 +442,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
 			QuickCount: 4, QuickInterval: 30 * time.Second,
 			PersonIdle: 5 * time.Minute, MoveWait: 10 * time.Second, MoveCount: 1, CommandHostCount: 8, EngineSlowdown: .10, FitPassCount: 3,
-			PrefetchBytes: 4 << 20, PrefetchEntries: 32,
+			PrefetchBytes: 4 << 20, PrefetchEntries: 32, PrefetchBlockBytes: 64 << 10,
 		},
 		RefineByteCount: 16 * 1024,
 		RefineTurnCount: 3,

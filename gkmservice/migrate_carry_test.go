@@ -31,7 +31,7 @@ func TestGkmMovedFormAndRecoveryUseTheDestinationPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	move := &sidecar.GkmMovedLadder{MigrationId: migrationId, SourceGenesis: genesis, Digest: ladder.Digest(), Cause: sidecar.GkmCauseRemove}
-	updateRepo := func(object *protocol.EvsRepoObject) {
+	replaceRepo := func(object *protocol.EvsRepoObject) {
 		t.Helper()
 		cluster := fixture.cluster("meta-2")
 		repoKey := GkmEvsRepoKey(world.repoId)
@@ -46,6 +46,10 @@ func TestGkmMovedFormAndRecoveryUseTheDestinationPolicy(t *testing.T) {
 		if _, err := cluster.PutIfMatch(fixture.ctx, repoKey, info.Etag, fixture.marshal(object), nil); err != nil {
 			t.Fatal(err)
 		}
+	}
+	updateRepo := func(object *protocol.EvsRepoObject) {
+		t.Helper()
+		replaceRepo(object)
 		fixture.clock.Advance(fixture.settings.RepoCacheTtl)
 	}
 	postForm := func(token string, carry *sidecar.GkmMovedLadder) int {
@@ -91,7 +95,15 @@ func TestGkmMovedFormAndRecoveryUseTheDestinationPolicy(t *testing.T) {
 	if code := world.postWrap(world.adminToken, 1, gkmTestC8(key), late); code != http.StatusForbidden {
 		t.Fatalf("a LATE delivery without the verified activation floor: %d", code)
 	}
-	updateRepo(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE, MovedGkmFloor: 1})
+	updateRepo(&protocol.EvsRepoObject{
+		State:       protocol.EvsRepoState_EVS_REPO_MERGE_SEALED,
+		MigrationId: migrationId.Bytes(), MigrationSourceGenesis: genesis[:],
+	})
+	if code := world.postWrap(world.adminToken, 1, gkmTestC8(key), late); code != http.StatusForbidden {
+		t.Fatalf("a LATE delivery to an arriving repo: %d", code)
+	}
+	// the driver delivers the moment evs has the repo active, with the arrival gkm has just read behind it
+	replaceRepo(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE, MovedGkmFloor: 1})
 	if code := world.postWrap(world.adminToken, 1, gkmTestC8(key), late); code != http.StatusCreated {
 		t.Fatalf("a LATE delivery at the destination form's pin: %d", code)
 	}

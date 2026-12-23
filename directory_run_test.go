@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"errors"
 	mathrand "math/rand/v2"
+	"net"
 	"reflect"
 	"strings"
 	"sync"
@@ -616,6 +617,45 @@ func TestDirectoryRunModeratedStaysOutAcrossARestart(t *testing.T) {
 		t.Fatal("a card after the restart read the erasure set again")
 	}
 	runs.Close()
+}
+
+// A claim made while the directory cannot be reached is kept as it was written, through a restart, and the first sync
+// that reaches the directory writes it once. Any other failure is the caller's.
+func TestDirectoryRunClaimOutlastsAnOutage(t *testing.T) {
+	for _, away := range []error{
+		&sidecar.RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE},
+		&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("the device has no network")},
+	} {
+		env := newTestRunsEnv(t)
+		start := env.start(sidecar.DirectoryRunClaimsAuto)
+		env.clock.Advance(10 * time.Second)
+		refused := &sidecar.RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE}
+		env.writer.appendErr = refused
+		if _, err := testRunsClaim(t, env.runs, start.RunId, []string{"src/billing"}, 0); !errors.Is(err, refused) {
+			t.Fatalf("a claim the directory refuses: %v", err)
+		}
+		env.writer.appendErr = away
+		claim, err := testRunsClaim(t, env.runs, start.RunId, []string{"src/launch"}, 0)
+		if err != nil || !claim.Spooled || claim.AnnouncementId == nil {
+			t.Fatalf("a claim while the directory is away (%v): %+v %v", away, claim, err)
+		}
+		owed := env.writer.refused
+		if err := env.runs.Reconcile(); !errors.Is(err, away) {
+			t.Fatalf("a sync while the directory is away: %v", err)
+		}
+		env.runs.Close()
+		env.runs = env.open()
+		env.clock.Advance(time.Minute)
+		env.writer.appendErr = nil
+		for range 2 {
+			if err := env.runs.Reconcile(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if items := env.writer.items(t); len(items) != 2 || owed.GetVersion() != claim.Version || !proto.Equal(owed, items[1]) {
+			t.Fatalf("the directory took %d items after the outage, want the start and the claim as it was written", len(items))
+		}
+	}
 }
 
 // A failed withdrawal survives a process restart with its original bytes and is delivered once.

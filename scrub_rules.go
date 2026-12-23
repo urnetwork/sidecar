@@ -55,6 +55,7 @@ const (
 var scrubAlwaysRuleIds = map[string]bool{
 	"private-key":     true,
 	"ur-authkey":      true,
+	"ur-invite":       true,
 	"urn-api-key":     true,
 	"ur-oauth-secret": true,
 }

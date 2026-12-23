@@ -365,6 +365,27 @@ func TestTemplateDeliveryWaitsForCiAndNoLonger(t *testing.T) {
 	}
 }
 
+// CI passed on a draft that main has left behind: the mark waits for CI on the update, which turns it red.
+func TestTemplateDeliveryMarksNoDraftItMustUpdate(t *testing.T) {
+	world := newTemplateTestDelivery(t)
+	world.host.checks = []func() (int, bool, bool, error){templateTestChecks(0, true, true)}
+	first, err := world.deliver(t, map[string]string{"api/user.go": "fixed\n"}, templateTestFinding("api/user.go:1"))
+	if err != nil || first.State != ProgramTemplateDeliveryDraft {
+		t.Fatalf("the first run: %+v, %v", first, err)
+	}
+	world.advance(t, map[string]string{"README.md": "newer\n"})
+	world.host.checks = []func() (int, bool, bool, error){templateTestChecks(0, false, true), templateTestChecks(1, false, true)}
+	red, err := world.deliver(t, nil)
+	if err != nil || red.State != ProgramTemplateDeliveryDraft || red.CiText() != "CI failing: 1" || red.Head == first.Head || len(world.host.readied) != 0 {
+		t.Fatalf("a red update: %+v, marked %q, %v", red, world.host.readied, err)
+	}
+	world.advance(t, map[string]string{"README.md": "mended\n"})
+	world.host.checks = nil
+	if green, err := world.deliver(t, nil); err != nil || green.State != ProgramTemplateDeliveryReady || !slices.Equal(world.host.readied, []string{green.Head}) {
+		t.Fatalf("a mended update: %+v, marked %q, %v", green, world.host.readied, err)
+	}
+}
+
 // A host whose second look at CI gets no answer.
 type templateTestHungHost struct {
 	*templateTestHost

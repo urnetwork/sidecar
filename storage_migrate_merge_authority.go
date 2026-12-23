@@ -12,6 +12,10 @@
 //	grants   the source's RepoGrants and EvsShares for subjects the destination admits, with the same role and end,
 //	         an ended one left behind. Nothing else crosses: a repo admin, a rule of the source's policy, a tag or a
 //	         repo's settings gives nobody a right in the destination that its own log did not give
+//	vault    a member's vault merged into the one the destination has for them takes this device as its admin, where
+//	         another of the member's devices made it: this device's own RepoAdmin{add}, which that log takes from a
+//	         consented device of the vault's owner alone (§8.8), filed as part of the merge the person chose, since the
+//	         merge's EvsMoved is a repo admin's (§11.13.1's boundary row)
 //	again    each is judged against the destination's refreshed state first, so a run that repeats a step files
 //	         nothing twice
 //	presence a statement the destination's log asks a presence check for is refused: the engine has no person to ask
@@ -96,6 +100,8 @@ func (self *StorageMigrationStoreClients) file(ctx context.Context, signedType b
 	case *protocol.RepoGrant:
 		message.Header = header
 	case *protocol.EvsShare:
+		message.Header = header
+	case *protocol.RepoAdmin:
 		message.Header = header
 	default:
 		return fmt.Errorf("%w: type %#x is no statement a move files", ErrSidecarSignRefused, int32(signedType))

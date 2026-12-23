@@ -197,6 +197,21 @@ func testUrParams(t *testing.T, call *testUrStorageCall) map[string]string {
 	return params
 }
 
+// Keep both says which of the two takes the second name: the one that comes over, or, in a store an export brought
+// back, the one from the export.
+func TestUrStorageKeepBothSaysWhichRepoIsRenamed(t *testing.T) {
+	scene := newTestUrMigrationScene()
+	migration, clash := scene.migration(sidecar.SidecarMigrationClashed, false, "inventoried", "inventoried"), scene.notes("")
+	keepBoth := string(sidecar.SidecarMigrationKeepBoth)
+	if words := urStorageChoiceText(migration, clash, keepBoth); words != `keep-both: sam-phone's comes over beside nas's as "notes (sam-phone)"` {
+		t.Fatalf("beside another repo: %s", words)
+	}
+	clash.KeepBothName, clash.KeepBothHeld = "notes (export 20 Nov)", true
+	if words := urStorageChoiceText(migration, clash, keepBoth); words != `keep-both: sam-phone's comes over as "notes", and the one beside it becomes "notes (export 20 Nov)"` {
+		t.Fatalf("beside an export's copy: %s", words)
+	}
+}
+
 // The wizard on the terminal: what moves, the destination chosen by its number, Continue; the first clash by its
 // number in D-UI-5's order with only its choices, answered by its word; the second with its one choice; moving
 // followed through the events; done with what each clash became, what stayed and the readmit list. Each act is a

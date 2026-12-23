@@ -16,6 +16,7 @@ type testUrEnclaveSummary struct {
 	testUrDaemonTarget
 	stopped sidecar.Id
 	running sidecar.Id
+	lost    sidecar.Id
 }
 
 // A synthetic directory in the requested network.
@@ -25,6 +26,8 @@ func (self *testUrEnclaveSummary) enclaveSummaries(ctx context.Context, call *si
 	}
 	cards := []*sidecar.EnclaveSummary{
 		{EnclaveId: self.stopped, Name: "studio", Incarnation: 1, State: "stopped", StopCause: "balance", Role: "agents", Label: "AP"},
+		{EnclaveId: self.lost, Name: "attic", Incarnation: 2, State: "failed", StopCause: "loss", Role: "agents", Label: "AP",
+			Waits: []string{"a person's device to start the enclave again", "the enclave's next incarnation"}},
 		{EnclaveId: self.running, Name: "office", Incarnation: 3, State: "running", Unreachable: true, Role: "indexer",
 			Address: "2001:db8::1", PrivateName: "office.example", Shape: "cpu-1", Provider: sidecar.EnclaveProviderCathedral,
 			Badge: sidecar.EnclaveCathedralBadge, HourNanoUsd: 6_000_000, Egress: "auto", Disclosure: "The operator can read mail."},
@@ -42,7 +45,7 @@ func (self *testUrEnclaveSummary) enclaveSummaries(ctx context.Context, call *si
 
 // Both views retain the warning. Show cannot include another enclave.
 func TestUrEnclaveListAndShow(t *testing.T) {
-	target := &testUrEnclaveSummary{running: sidecar.NewId(), stopped: sidecar.NewId()}
+	target := &testUrEnclaveSummary{running: sidecar.NewId(), stopped: sidecar.NewId(), lost: sidecar.NewId()}
 	daemon := startTestControlDaemon(t, target, nil)
 	for _, args := range [][]string{
 		{"ur", "enclave", "ls", "--network=work"},
@@ -60,6 +63,11 @@ func TestUrEnclaveListAndShow(t *testing.T) {
 		}
 		if strings.Contains(stdout.String(), "stopped, reason balance") != (args[2] == "ls") {
 			t.Fatal("wrong member selection", stdout.String())
+		}
+		for _, wait := range []string{"  Waits for a person's device to start the enclave again\n", "  Waits for the enclave's next incarnation\n"} {
+			if strings.Contains(stdout.String(), wait) != (args[2] == "ls") {
+				t.Fatalf("the lost enclave's card shows its waits other than once for itself: %q", stdout.String())
+			}
 		}
 	}
 }

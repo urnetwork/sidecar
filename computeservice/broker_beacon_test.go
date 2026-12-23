@@ -459,7 +459,7 @@ func TestBrokerBeaconBounds(t *testing.T) {
 }
 
 // drand's relays over HTTP: the chain's latest round at <relay>/<chain hash>/public/latest, the next relay asked where
-// one fails.
+// one fails, sends the reader elsewhere, or answers a round the pinned chain does not verify.
 func TestBrokerBeaconHttpSource(t *testing.T) {
 	chain := newTestBeaconChain(t)
 	settings := chain.settings()
@@ -477,10 +477,32 @@ func TestBrokerBeaconHttpSource(t *testing.T) {
 		http.Error(writer, "down", http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(down.Close)
-	settings.BeaconDrandUrls = []string{down.URL, relay.URL}
+	// answers a round that parses, under another round's signature
+	forged := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		fmt.Fprintf(writer, `{"round":%d,"randomness":"00","signature":"%x"}`, round.Round, chain.round(1).Signature)
+	}))
+	t.Cleanup(forged.Close)
+	var redirected atomic.Bool
+	elsewhere := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/elsewhere" {
+			redirected.Store(true)
+		}
+		http.Redirect(writer, request, "/elsewhere", http.StatusFound)
+	}))
+	t.Cleanup(elsewhere.Close)
+	settings.BeaconDrandUrls = []string{down.URL, elsewhere.URL, forged.URL, relay.URL}
 	client := relay.Client()
-	client.Transport.(*http.Transport).TLSClientConfig.RootCAs.AddCert(down.Certificate())
-	source := &computeBeaconHttpSource{settings: settings, client: client}
+	for _, other := range []*httptest.Server{down, elsewhere, forged} {
+		client.Transport.(*http.Transport).TLSClientConfig.RootCAs.AddCert(other.Certificate())
+	}
+	beacon, err := sidecar.NewAttestBeacon(settings.attest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := newComputeBeaconHttpSource(settings, client, func(round *sidecar.AttestBeaconRound) error {
+		_, err := beacon.Verify(round, chain.clock.Now())
+		return err
+	})
 	got, err := source.Latest(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -491,8 +513,11 @@ func TestBrokerBeaconHttpSource(t *testing.T) {
 	if want := "/" + settings.Attest.BeaconChainHash + "/public/latest"; len(paths) != 1 || paths[0] != want {
 		t.Fatalf("asked %v", paths)
 	}
-	settings.BeaconDrandUrls = []string{down.URL}
+	if redirected.Load() {
+		t.Fatal("a relay's redirect was followed")
+	}
+	settings.BeaconDrandUrls = []string{down.URL, forged.URL}
 	if _, err := source.Latest(context.Background()); err == nil {
-		t.Fatal("a round from no relay")
+		t.Fatal("a round from no relay whose round verifies")
 	}
 }

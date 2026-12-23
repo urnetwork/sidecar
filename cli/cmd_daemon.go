@@ -387,8 +387,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			return 0, err
 		}
 	}
-	if err := target.Enroll(ctx, credential); err != nil {
-		return 0, err
+	enrollErr := target.Enroll(ctx, credential)
+	// a pre-approved key whose admission the log refused still enrolled the device, which waits for a person to admit it:
+	// it is hosted as any other, and the refusal is answered
+	if enrollErr != nil && !errors.Is(enrollErr, sidecar.ErrSidecarBundleRefused) {
+		return 0, enrollErr
 	}
 	if further {
 		networkId := target.NetworkId()
@@ -407,6 +410,9 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		self.stateLock.Lock()
 		self.enrolled = *networkId
 		self.stateLock.Unlock()
+	}
+	if enrollErr != nil {
+		return 0, enrollErr
 	}
 	// the keychain's, which the enrollment wrote: Status names it only once the run loop has moved to it
 	return target.BoundGeneration(), nil
