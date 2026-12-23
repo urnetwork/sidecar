@@ -15,12 +15,12 @@ func TestEnclaveReadsAParentsProgramByItsAdmission(t *testing.T) {
 	world := newTestSessionJournalWorld(t, nil, nil)
 	pair := newTestSessionEnclave(t, world.world)
 	program := testVaultProgram()
-	testPutVaultProgram(t, testOpenProgramStore(t, pair.sender.device.record), program, nil, sidecar.RecordSourceObserved)
-	if err := pair.sender.device.record.Flush(t.Context()); err != nil {
+	testPutVaultProgram(t, testOpenProgramStore(t, pair.sender.record), program, nil, sidecar.RecordSourceObserved)
+	if err := pair.sender.record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 
-	store := testOpenProgramStore(t, pair.host.device.record)
+	store := testOpenProgramStore(t, pair.host.record)
 	if _, err := store.Get(t.Context(), program.Id); !errors.Is(err, sidecar.ErrProgramVaultUnavailable) {
 		t.Errorf("the enclave's personal view of the programs: %v", err)
 	}
