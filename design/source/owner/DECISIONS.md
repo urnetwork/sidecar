@@ -7371,7 +7371,14 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Raised by the build (the tp-session track), 2026-12-23.
 
 1143. **What does ur.io's privacy page say about the Services form?**
-    - Statement: shown the whole text of a new section, “Services requests”, the owner chose “Yes, add it as written” (2026-12-23).
-    - Answer: The section goes in word for word. Its text is in ur.io/docs/legal/privacy.md, in mmm, and isn't repeated here. A change to it needs the owner again.
+    - Statement: shown the whole text of a new section, “Services requests”, the owner chose “Yes, add it as written” (2026-12-23). Shown a corrected last sentence the same day, on how long backups keep the keyed hash of an address block, they chose “Yes, use the new sentence”.
+    - Answer: The section goes in word for word, with the corrected last sentence. Its text is in ur.io/docs/legal/privacy.md, in mmm, and isn't repeated here. A change to it needs the owner again.
     - It goes live together with the deletion after 12 months (entry 1140), once the owner has set the Slack channel (entry 1141).
     - No lawyer has read it (2026-12-23). Not live yet.
+
+1144. **In a team, may people open the Bot sessions of their own other devices?**
+    - Statement: asked whether people in a team may, for example, read and continue on the phone what runs on their computer, the owner chose “Yes, admins can turn it off” (2026-12-23).
+    - Answer: Yes, for a person's own approved devices alone. A rule in the team's access policy allows it, and admins can remove it. DESIGN-COMPUTE.md §7.10 has the rule's form, which is the build's design.
+    - It amends QD-1417 and QD-2006, by which any access policy switched the person's own devices off, and no admin could switch them on again.
+    - Cost: a team whose policy is older than the rule stays off until an admin adds it.
+    - Not built (2026-12-23).
