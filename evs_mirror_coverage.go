@@ -67,6 +67,9 @@ type EvsMirrorCoverage struct {
 	StaleSlotCount int
 	// Generations a mirrored push names whose key gkm did not give.
 	KeyGenerationsMissing []uint64
+	// DROPs whose window passed by this device's clock and whose content the mirror still holds, each waiting for what
+	// it lacks to prove (evs_mirror_format2.go). No reason of coverage's: it holds more than it should, not less.
+	WaitingDropCount int
 	// The newest hash check, zero for none, and what it found wrong.
 	CheckedAt     time.Time
 	CheckFailures []string
@@ -102,6 +105,11 @@ func (self *EvsMirror) Coverage(ctx context.Context) (*EvsMirrorCoverage, error)
 	}
 	if state.SyncedMs != 0 {
 		coverage.SyncedAt = time.UnixMilli(state.SyncedMs).UTC()
+	}
+	for _, drop := range state.PendingDrops {
+		if !now.Before(evsTime(drop.NotBeforeMs)) {
+			coverage.WaitingDropCount += 1
+		}
 	}
 	refStates := map[Id]*EvsMirrorRefState{}
 	for _, refState := range state.Refs {
@@ -333,9 +341,12 @@ func EvsMirrorStatusLines(ctx context.Context, args *EvsMirrorStatusArgs) ([]str
 		}
 		if coverage.Full {
 			lines = append(lines, fmt.Sprintf("coverage:   repo %s full", repoId))
-			continue
+		} else {
+			lines = append(lines, fmt.Sprintf("coverage:   repo %s partial: %s", repoId, strings.Join(coverage.Reasons, "; ")))
 		}
-		lines = append(lines, fmt.Sprintf("coverage:   repo %s partial: %s", repoId, strings.Join(coverage.Reasons, "; ")))
+		if 0 < coverage.WaitingDropCount {
+			lines = append(lines, fmt.Sprintf("drops:      repo %s: %d past their window, their content still held here", repoId, coverage.WaitingDropCount))
+		}
 	}
 	mirrorIndexers := []ConfigIndexer{}
 	covered := map[Id]bool{}

@@ -382,13 +382,70 @@ func TestDropWaitsWhileTheMirrorLacksAVersion(t *testing.T) {
 	if err := device.mirror.Store().Remove(key); err != nil {
 		t.Fatal(err)
 	}
+	waiting := func(what string, count int) {
+		t.Helper()
+		coverage, err := device.mirror.Coverage(t.Context())
+		if err != nil || coverage.WaitingDropCount != count {
+			t.Errorf("%s: %+v, %v", what, coverage, err)
+		}
+	}
 	device.sync(t, "a mirror lacking another path's record", 0)
 	device.holds(t, "a mirror lacking another path's record", 4)
+	waiting("a drop that waits", 1)
 	if err := device.mirror.Store().Put(key, bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
 	device.sync(t, "the mirror whole again", 1)
 	device.holds(t, "the mirror whole again", 0)
+	waiting("a drop that applied", 0)
+}
+
+// A push validated just before an owner's drop may commit after it, naming a version the drop lists: evs refuses every
+// later one (evsservice's TestPushDroppedRefusesAListedReuseSource and TestPushDroppedRefusesASealAfterTheDrop) and keeps
+// what this one names. One that commits after a sync listed its heads is not known to that sync, whose drop takes the
+// segment; the next sync reads it again from evs, and no later one takes it. A device that syncs with the push listed
+// never takes it.
+func TestDropKeepsWhatAPushThatCrossedItNames(t *testing.T) {
+	device := newEvsTestDropDevice(t, true, nil)
+	later := device.second(t)
+	world := device.writer.world
+	crossed := &protocol.EvsEntryVersion{}
+	world.stateLock.Lock()
+	err := proto.Unmarshal(world.paths["notes/plan.md"].versions[2].entryBytes, crossed)
+	world.stateLock.Unlock()
+	if err != nil || len(crossed.GetChain()) != 1 {
+		t.Fatalf("the listed version: %d records, %v", len(crossed.GetChain()), err)
+	}
+	named := EvsMirrorSegmentKey(crossed.GetChain()[0].GetId())
+	pushed := false
+	device.reader.client.http.transport = wrapSidecarApiTransport(&evsTestTransport{handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.HasSuffix(request.URL.Path, "/drops") && !pushed {
+			pushed = true
+			world.push(&evsTestChange{path: "notes/copy.md", content: evsTestDropContent("plan 2"), segment: true, format2: func(entry *protocol.EvsEntryVersion) {
+				entry.Chain, entry.SealedFields, entry.PaddedSize = crossed.GetChain(), crossed.GetSealedFields(), crossed.GetPaddedSize()
+			}})
+		}
+		device.server.ServeHTTP(writer, request)
+	})})
+	device.sync(t, "the sync the push crossed", 1)
+	if !pushed || testDropHeld(t, device.mirror.Store(), named) {
+		t.Fatalf("the push crossed: %t, and its segment stayed", pushed)
+	}
+	for _, what := range []string{"the next sync", "the one after it"} {
+		device.sync(t, what, 0)
+		device.holds(t, what, 1)
+		if !testDropHeld(t, device.mirror.Store(), named) {
+			t.Errorf("%s: the segment the push names is not held", what)
+		}
+	}
+	if check, err := device.mirror.Check(t.Context()); err != nil || 0 < len(check.Failures) {
+		t.Errorf("the hash check: %+v, %v", check, err)
+	}
+	later.sync(t, "a device that lists the push", 1)
+	later.holds(t, "a device that lists the push", 1)
+	if !testDropHeld(t, later.mirror.Store(), named) {
+		t.Error("a device that lists the push took the segment it names")
+	}
 }
 
 // A drop stopped part way, its process killed before the sync kept anything, is finished by the next sync.
