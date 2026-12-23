@@ -24,8 +24,8 @@
 // Each names what its source holds of every repo, counted as it is recorded, which the bar shows before anyone starts
 // it. A host that runs no evs client counts nothing.
 //
-// A whole move's run fails closed (storage_migrate_whole.go), so these record the bar's moves and the wizard's
-// choices. A merge runs through the engine's merge provider (storage_migrate_scoped_merge.go), with the island the
+// A whole move into a store a device holds has no run (storage_migrate_whole.go), so these record the bar's moves and
+// the wizard's choices. A merge runs through the engine's merge provider (storage_migrate_scoped_merge.go), with the island the
 // device left reopened as its source (storage_component_source.go).
 //
 // Incomplete: the indexer's second store beside its own island; a merge proposal lost to a restart between a join's
@@ -70,8 +70,9 @@ type StorageMoveParams struct {
 // Proposals run one at a time in the process, so two callers never record one move twice.
 var storageMoveProposeLock sync.Mutex
 
-// The designating island's whole move, as this device's state stands: recorded pending, or the one already recorded;
-// nil with no error where none is due (the file header's designated row). Called at each limits answer.
+// The designating island's whole move, or an upgrade's (storage_migrate_upgrade.go), as this device's state stands:
+// recorded pending, or the one already recorded; nil with no error where none is due (the file header's designated
+// row). Called at each limits answer.
 func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration, error) {
 	identity := self.currentIdentity()
 	engine := self.StorageMigrations()
@@ -85,8 +86,9 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 	}
 	inUse, initialized := self.storageJoinInUse()
 	proposal := storageMoveDesignatedProposal(identity.SidecarId, inUse, initialized, state)
-	if proposal == nil {
-		return nil, nil
+	if proposal == nil || storageRefHosted(self.currentStoreRef()) {
+		// at a paid tier the store moves up instead (storage_migrate_upgrade.go)
+		return self.proposeStoreUpgrade(ctx, engine, identity, inUse, initialized, state)
 	}
 	repos, err := storageMigrationReposFrom(state, identity.SidecarId, self.clock.Now())
 	if err != nil {
