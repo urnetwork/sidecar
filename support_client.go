@@ -1745,7 +1745,7 @@ func (self *SupportClient) recordReceived(records RecordWriter, event *SupportSe
 	settings := DefaultRecordBodySettings()
 	text := event.Note
 	if text == "" {
-		text = event.Body
+		text = event.message()
 	}
 	message := &protocol.SupportMessageBody{
 		Direction: supportDirectionReceived,

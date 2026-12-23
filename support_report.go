@@ -223,10 +223,25 @@ func (self *SupportClient) reportBody(failure *supportLogFailure, host *SupportL
 // occurrences and first day; "" for a body that is no report.
 func supportReportSummary(encoded []byte) string {
 	body := &SupportReportBody{}
-	if err := json.Unmarshal(encoded, body); err != nil || body.Report == nil {
+	if err := json.Unmarshal(encoded, body); err != nil {
 		return ""
 	}
-	report := body.Report
-	return fmt.Sprintf("enumerated report %s.%s (%s): %s occurrences since %s", report.Component, report.Code, report.Severity,
-		report.Occurrences, report.FirstSeenDay)
+	return body.Report.summary()
+}
+
+// What a person reads of a report's fields; "" for none.
+func (self *SupportReportFields) summary() string {
+	if self == nil {
+		return ""
+	}
+	return fmt.Sprintf("enumerated report %s.%s (%s): %s occurrences since %s", self.Component, self.Code, self.Severity,
+		self.Occurrences, self.FirstSeenDay)
+}
+
+// What a person reads of the message an event brings: its text, or what its enumerated report says.
+func (self *SupportServiceEvent) message() string {
+	if self.Body == "" {
+		return self.Report.summary()
+	}
+	return self.Body
 }

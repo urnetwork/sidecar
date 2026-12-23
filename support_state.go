@@ -257,7 +257,7 @@ func (self *supportState) apply(event *SupportServiceEvent, now time.Time, maxCo
 		// A reply may accompany a status change (§28.5). Keep the sequence even when there is no text.
 		item.Messages = append(item.Messages, &supportItemMessage{Seq: event.Seq, Text: event.Note, Millis: at.UnixMilli(), Reply: true})
 	case "submitted", "followup":
-		message := &supportItemMessage{Seq: event.Seq, ClientRef: event.ClientRef, Agent: event.Agent, Tier: event.Tier, Text: event.Body, Millis: at.UnixMilli()}
+		message := &supportItemMessage{Seq: event.Seq, ClientRef: event.ClientRef, Agent: event.Agent, Tier: event.Tier, Text: event.message(), Millis: at.UnixMilli()}
 		for _, held := range item.Messages {
 			// this device's own message, which the view took as it was acknowledged
 			if supportSameClientRef(held.ClientRef, event.ClientRef) {

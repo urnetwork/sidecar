@@ -599,12 +599,21 @@ func TestSupportAutomaticReportOnAnotherDevice(t *testing.T) {
 	updates := []*SupportUpdate{}
 	world.client.AddListener(func(update *SupportUpdate) { updates = append(updates, update) })
 	world.service.addEvent(&SupportServiceEvent{Entry: "100200", Seq: 1, Type: "submitted", Status: "received", By: "customer",
-		Agent: auto.key.Agent(&testSupportReleaseBot, ""), Tier: SupportTierAuto, ClientRef: strings.Repeat("ab", 16)})
+		Agent: auto.key.Agent(&testSupportReleaseBot, ""), Tier: SupportTierAuto, ClientRef: strings.Repeat("ab", 16),
+		Report: &SupportReportFields{Registry: 1, Component: "app", Code: "failed", Severity: "failed", Occurrences: "2-9", FirstSeenDay: "2026-11-24"}})
 	world.service.addEvent(&SupportServiceEvent{Entry: "100200", Seq: 2, Type: "note", Status: "in_progress", By: "support", Note: "We see it."})
 	world.pass()
 	stubs, err := world.client.List(nil)
 	if err != nil || len(stubs) != 1 || !slices.Equal(stubs[0].Senders, []string{SupportSenderAutomatic}) {
 		t.Fatalf("the list: %+v, %v", stubs, err)
+	}
+	const said = "enumerated report app.failed (failed): 2-9 occurrences since 2026-11-24"
+	if read, err := world.client.Read(t.Context(), &SupportReadArgs{Entry: "100200"}); err != nil || len(read.Messages) != 2 || read.Messages[0].Text != said ||
+		read.Messages[0].From != SupportSenderAutomatic {
+		t.Fatalf("the report on this device: %+v, %v", read, err)
+	}
+	if drafts := testSupportDraftsOf(world.supportDrafts(), supportDirectionReceived); len(drafts) != 2 || drafts[0].GetText() != said {
+		t.Fatalf("the vault's entries: %v", drafts)
 	}
 	for _, update := range updates {
 		if len(update.Agents) != 0 {

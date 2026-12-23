@@ -114,6 +114,8 @@ type SupportServiceEvent struct {
 	// a note's text as support wrote it, or a message's body, with include
 	Note string `json:"note"`
 	Body string `json:"body"`
+	// an enumerated report's own fields in place of a body, with include
+	Report *SupportReportFields `json:"report"`
 	// support for a note; the person, or an agent's name, for a message
 	By        string      `json:"by"`
 	Agent     string      `json:"agent"`
