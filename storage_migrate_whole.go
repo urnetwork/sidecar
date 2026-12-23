@@ -61,6 +61,8 @@ var (
 	errStorageWholeOtherLog = fmt.Errorf("%w: the hosted store already holds another log of this network", ErrStorageMigrationIncomplete)
 	// A repo was made, or its rights changed, while the log was stopping: it goes on, and the move lists them again.
 	errStorageWholeReposChanged = fmt.Errorf("%w: the store's repos changed as its log stopped", errStorageMigrateRetryPending)
+	// Why this device cannot be made an admin of a repo it moves: api takes no entry of a network whose plan has ended.
+	errStorageWholeLogClosed = errors.New("the network's log takes no entry since its plan ended; take a plan again to move this, or leave it where it is")
 	// The destination refused the log and nothing moved: the migration waits as it did before its start.
 	ErrStorageMigrationHandoverRefused = errors.New("storage: the destination did not take the store's log")
 )
@@ -194,8 +196,9 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 			return errors.Join(errStorageMigrateRetryPending, err)
 		}
 	}
-	repos := make([]*SidecarMigrationRepo, 0, len(listed))
+	repos, listedErrors := make([]*SidecarMigrationRepo, 0, len(listed)), map[Id]string{}
 	for _, repo := range listed {
+		listedErrors[repo.RepoId] = repo.Error
 		held := migration.repo(repo.RepoId)
 		if held == nil {
 			// the person's start named none made since, their own among them
@@ -215,7 +218,7 @@ func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
 		}
 		clash := &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
 		repo.Error = clash.Error()
-		raised := &SidecarMigrationClash{RepoId: repo.RepoId, Reason: clash.reason, Name: repo.Name, Kind: repo.Kind}
+		raised := &SidecarMigrationClash{RepoId: repo.RepoId, Reason: clash.reason, Name: repo.Name, Kind: repo.Kind, Error: listedErrors[repo.RepoId]}
 		if self.whole.Administer != nil && repo.Joins {
 			raised.Choices = []SidecarMigrationResolution{SidecarMigrationTake}
 		}
@@ -248,6 +251,11 @@ func (self *storageMigrationRun) administerWholeRepos(ctx context.Context, liste
 			refused = map[Id]error{}
 		}
 		err := self.whole.Administer(ctx, repo.RepoId)
+		if api := (*SidecarApiError)(nil); errors.As(err, &api) && api.localStore() {
+			// the plan ended since the repos were listed: no later try lands before the move does
+			refused[repo.RepoId] = errStorageWholeLogClosed
+			continue
+		}
 		if errors.Is(err, ErrConfigRefused) || errors.Is(err, ErrSidecarActRefused) || errors.Is(err, ErrSidecarActPresence) {
 			refused[repo.RepoId] = err
 			continue

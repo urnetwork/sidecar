@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -65,6 +66,71 @@ func TestRecordAttestAsksOnTheTerminal(t *testing.T) {
 	}
 	if code := cli.main(context.Background(), []string{"ur", "record", "attest", "--statement=merged", "--commit=" + commits[0]}); code != urExitFailed || len(target.filed) != 1 {
 		t.Errorf("a statement no person makes: exit %d", code)
+	}
+}
+
+// A daemon target that files statements and makes vaults, as a test sets it.
+type testUrRecordAttestVaultTarget struct {
+	testUrRecordVaultTarget
+	waits  bool
+	refuse error
+	filed  int
+}
+
+func (self *testUrRecordAttestVaultTarget) recordAttest(ctx context.Context, params *urRecordAttestParams, pid int, confirmed bool) (*urRecordAttestReply, error) {
+	if self.refuse != nil {
+		return nil, self.refuse
+	}
+	if len(self.networks) != 0 {
+		return nil, errors.New("the vault was made before the record took the statement")
+	}
+	self.filed += 1
+	return &urRecordAttestReply{Entries: []*urRecordAttestEntry{{LogId: sidecar.NewId(), EntryId: sidecar.NewId(), Spooled: self.waits}}}, nil
+}
+
+// A person's first statement on a network whose devices all run ur has no vault to go in, and nothing else there makes
+// one: their yes to it does, once the record took the statement. A no, a refused caller and a statement a vault took
+// make none, and a vault that could not be made leaves the statement filed and says why it waits.
+func TestRecordAttestMakesTheVaultOnItsYes(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		answer string
+		waits  bool
+		refuse error
+		err    error
+		filed  int
+		vaults int
+		says   bool
+	}{
+		{name: "declined", answer: "n", waits: true},
+		{name: "with no vault", answer: "yes", waits: true, filed: 1, vaults: 1},
+		{name: "with a vault", answer: "yes", filed: 1},
+		{name: "refused", answer: "yes", waits: true, refuse: sidecar.ErrRecordAttestHarness},
+		{name: "vault failed", answer: "yes", waits: true, err: errors.New("no config stands yet"), filed: 1, vaults: 1, says: true},
+		{name: "another device's vault", answer: "yes", waits: true, err: sidecar.ErrRecordVaultNotCreator, filed: 1, vaults: 1},
+	} {
+		target := &testUrRecordAttestVaultTarget{testUrRecordVaultTarget: testUrRecordVaultTarget{err: test.err}, waits: test.waits, refuse: test.refuse}
+		daemon := startTestControlDaemon(t, target, nil)
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{test.answer}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		want := urExitOk
+		if test.refuse != nil {
+			want = urExitFailed
+		}
+		if code := cli.main(context.Background(), []string{"ur", "record", "attest", "--statement=reviewed", "--commit=" + strings.Repeat("1", 40)}); code != want {
+			t.Errorf("%s: exit %d: %s", test.name, code, stderr.String())
+		}
+		if target.filed != test.filed || len(target.networks) != test.vaults {
+			t.Errorf("%s: %d statements filed and the vault asked for on %q", test.name, target.filed, target.networks)
+		}
+		log := tty.written.String()
+		if line, question := strings.Index(log, urRecordAttestVaultLine), strings.Index(log, "[y/N]"); line < 0 || question < line {
+			t.Errorf("%s: the question comes before what its yes covers:\n%s", test.name, log)
+		}
+		if strings.Contains(stdout.String(), "your vault is not made yet") != test.says {
+			t.Errorf("%s: the command says %q", test.name, stdout.String())
+		}
 	}
 }
 

@@ -1606,7 +1606,7 @@ Each witness must have a name distinct from the log origin and a public key dist
 
 **Scope of "approved".** §16.8's approvals bind O actions. A merge or a commit is no O action, so no `approval` entry names one, and copy must not claim more than this table: P5:728's proof for a client is an `attestation`, below, and its copy says what one is (owner decision 453).
 
-**Attestations** (Q-RECORD-7; owner decision 453). An `attestation` entry, filed by `ur record attest` on /dev/tty or in an app's UI, is a person's signed statement, reviewed, tested or approved, about named commits, with an SSHSIG where the member holds a key (section 5.1's attestation sshsig). It sits outside the I-8 gate and is never called an approval: it shows who said so, not that a review happened, and it binds no merge. A packet opens it as it opens any entry it names.
+**Attestations** (Q-RECORD-7; owner decision 453). An `attestation` entry, filed by `ur record attest` on /dev/tty or in an app's UI, is a person's signed statement, reviewed, tested or approved, about named commits, with an SSHSIG where the member holds a key (section 5.1's attestation sshsig). It sits outside the I-8 gate and is never called an approval: it shows who said so, not that a review happened, and it binds no merge. The person's yes on /dev/tty also makes their vault where they have none, as `ur install`'s does (DESIGN.md §11.12): the terminal says so above the question, only a statement the record took asks for it, so a refused caller makes none, and where it cannot be made the statement waits in the device's spool and the command says why. A packet opens it as it opens any entry it names.
 
 ```proto
 message AttestationBody {                   // attestation (M6), by a person's device
