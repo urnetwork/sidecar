@@ -24265,7 +24265,8 @@ func (self *SidecarEvs) Write(repoId *Id, path string, data []byte, versioning s
 	// owner decision 167); a versionless path's 409 is surfaced, never retried by rebasing (§11.7);
 	// EVS_GIT_REF on a git-mode ref (§11.7)
 // Away from the holder (owner decision 816; D-SDK-37): on Community, while the holder of a store this device does
-// not hold is unreachable, ReadHead, ReadVersion and History answer from the cache, content the cache lacks
+// not hold is unreachable, ReadHead, ReadVersion and History answer from the cache, ReadHead with this device's own
+// waiting change of the path where it has one, marked queued, content the cache lacks
 // answering EVS_HOLDER_OFFLINE with the holder's name, which the app shows as on <holder>, offline, reading again
 // once a storage event says the holder is back; Write's push waits in the write queue (§11.11's journal), its
 // result's Value queued, and lands once the holder is back, a newer version there answering PATH_CONFLICT at
