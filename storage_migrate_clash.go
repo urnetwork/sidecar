@@ -683,7 +683,7 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 			return err
 		}
 	}
-	label := storageMigrateSourceLabel(migration)
+	label := self.sourceLabel()
 	clashes := []*SidecarMigrationClash{}
 	for _, repo := range storageMigrateClashOrder(migration.Repos) {
 		if !repo.needsClashDetection() {
@@ -757,7 +757,7 @@ func (self *storageMigrationRun) detect(ctx context.Context) error {
 				}
 				clash.Choices = storageMigrateChoices(keepBoth, hasMerge)
 				if keepBoth {
-					clash.KeepBothName = StorageMigrateKeepBothName(repo.Name, label)
+					clash.KeepBothName = storageMigrateKeptName(repo.Name, label)
 				}
 			default:
 				continue

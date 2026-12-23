@@ -1198,8 +1198,9 @@ func TestStorageMigrateClashByNameBetweenTwoLogs(t *testing.T) {
 		}
 		return &storageMigrationRun{engine: test.engine(), source: test.sourceClient, destination: test.destinationClient,
 			migration: &SidecarMigration{MigrationId: test.migrationId, Repos: repos,
-				Source: StorageStoreRef{Mode: StorageModeIsland, Name: "Pixel"}, Destination: &StorageStoreRef{Mode: StorageModeNetwork}},
+				Source: StorageStoreRef{Mode: StorageModeIsland}, Destination: &StorageStoreRef{Mode: StorageModeNetwork}},
 			mergeAccess: &StorageMigrationMergeAccess{
+				SourceLabel: "Pixel",
 				Repos:       func(ctx context.Context) ([]*SidecarMigrationRepo, error) { return test.held, nil },
 				SourceNames: func(ctx context.Context) (map[Id]string, error) { return sourceNames, nil },
 				Rename:      rename,
@@ -1238,6 +1239,9 @@ func TestStorageMigrateClashByNameBetweenTwoLogs(t *testing.T) {
 	want := map[Id]string{notes.RepoId: "notes (Pixel)", photos.RepoId: "photos", ledger.RepoId: "ledger"}
 	if len(signed) != 1 || !maps.Equal(signed[0], want) {
 		t.Fatalf("the names signed: %v, not once %v", signed, want)
+	}
+	if kept := storageMigrateKeptName(strings.Repeat("é", 64), "Pixel"); len(kept) != 128 || !strings.HasSuffix(kept, "é (Pixel)") {
+		t.Fatalf("a long name kept beside another: %d bytes, %q", len(kept), kept)
 	}
 	// keep both's own step names its repo through the same seam
 	if err := run.rename(t.Context(), run.migration.repo(notes.RepoId)); err != nil || len(signed) != 2 || !maps.Equal(signed[1], map[Id]string{notes.RepoId: "notes (Pixel)"}) {

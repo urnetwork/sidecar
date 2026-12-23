@@ -465,6 +465,8 @@ type StorageMigrationMergeAccess struct {
 	// Brings this device's own keys of a repo the destination has to the destination's client, which a merge into that
 	// repo reads and writes by. Nil where the client holds them already.
 	TargetKeys func(ctx context.Context, repoId Id) error
+	// The source device's name, for a kept repo's and a merge's suffixes where the migration was recorded without one.
+	SourceLabel string
 	// The display names the source's config gives its repos (config_repo_names.go); the destination's come with Repos.
 	// Nil where no names are read, so no two repos meet by name.
 	SourceNames func(ctx context.Context) (map[Id]string, error)

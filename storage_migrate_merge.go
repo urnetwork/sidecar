@@ -353,7 +353,7 @@ func (self *storageMigrationRun) mergeArgs(repo *SidecarMigrationRepo, clash *Si
 	args := &StorageMergeArgs{
 		MigrationId: self.migration.MigrationId, Kind: repo.Kind, GroupAddress: repo.GroupAddress,
 		Source: self.source.Repo(repo.RepoId), Destination: self.destination.Repo(destinationId), Targets: self.mergeTargets(),
-		SourceLabel: storageMigrateSourceLabel(self.migration), Store: self.engine.args.Store,
+		SourceLabel: self.sourceLabel(), Store: self.engine.args.Store,
 		Config: self.engine.args.Config, ScratchDir: self.engine.args.ScratchDir, GitPath: self.engine.args.GitPath,
 		Settings: self.engine.mergeSettings,
 	}

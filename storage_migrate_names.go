@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"unicode/utf8"
 )
 
 // The names the config at state gives the store's repos, its head read where this client does not hold it.
@@ -53,6 +54,38 @@ func (self *Sidecar) storageMigrationRename(genesis [32]byte) func(ctx context.C
 			return errors.Join(ErrStorageMergeRefused, err)
 		}
 		return err
+	}
+}
+
+// What the source is called beside the destination: as the config in use names its device, or an unnamed one's id cut
+// to its first eight digits, so a person can keep both of two repos before naming a device.
+func (self *Sidecar) storageMigrationSourceLabel(source StorageStoreRef) string {
+	if source.Name != "" || source.HolderId == nil {
+		return source.Name
+	}
+	if name := self.storageHolderConfigName(*source.HolderId); name != "" {
+		return name
+	}
+	return source.HolderId.String()[:8]
+}
+
+// The source's name a kept-both copy and a merge's suffixes carry.
+func (self *storageMigrationRun) sourceLabel() string {
+	if label := storageMigrateSourceLabel(self.migration); label != "" || self.mergeAccess == nil {
+		return label
+	}
+	return self.mergeAccess.SourceLabel
+}
+
+// Keep both's display name within a name's bound: the repo's own part gives way, the source's stays.
+func storageMigrateKeptName(name string, label string) string {
+	for {
+		kept := StorageMigrateKeepBothName(name, label)
+		if name == "" || len(kept) <= DefaultConfigRepoNameSettings().NameMaxByteCount {
+			return kept
+		}
+		_, size := utf8.DecodeLastRuneInString(name)
+		name = name[:len(name)-size]
 	}
 }
 
