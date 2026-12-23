@@ -340,6 +340,9 @@ func (self *mailRemoteCall) sendDraft(ctx context.Context, args *MailSendArgs, r
 	if 1 < args.Uses {
 		return nil, ErrMailRemoteSendGated
 	}
+	if 0 < len(args.Files) {
+		return nil, ErrMailRemoteSendFiles
+	}
 	tainted := args.Action.RunId != nil && binding.RunTainted != nil && binding.RunTainted(*args.Action.RunId)
 	if err := self.awayError(); err != nil {
 		return nil, err
@@ -561,6 +564,9 @@ func mailRemoteSendNotDone(err error) bool {
 func (self *mailRemoteCall) checkSend(ctx context.Context, args *MailSendArgs) (*SmtpSendCheck, error) {
 	if args == nil {
 		return nil, fmt.Errorf("%w: no message", ErrMailSendInvalid)
+	}
+	if 0 < len(args.Files) {
+		return nil, ErrMailRemoteSendFiles
 	}
 	request, err := mailRemoteJson(mailRemoteSendRequestOf(args))
 	if err != nil {

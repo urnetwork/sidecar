@@ -194,6 +194,10 @@ type MailSendArgs struct {
 	// MailSendSettings.ReferenceMaxCount: References names them and then InReplyTo, so a reader that finds a thread by
 	// its first id finds this one. A caller with more keeps the first and the last (RFC 5322 section 3.6.4).
 	References []string
+	// The files it goes out with, each attached to the draft DraftId on this device (AttachDraftFile); none for a
+	// message without files. A harness's send, and a paired device's, takes none.
+	DraftId Id
+	Files   []*MailDraftFile
 	// What the outward action carries to the gate (I-8) when the send needs one: the run and agent a decision binds,
 	// nil for a person's own command or a host's submission, which are no run and so untainted (§16.6's spend step
 	// 1), the agent's words and a decision in hand.
@@ -358,6 +362,9 @@ func (self *MailClient) planSendDraft(ctx context.Context, args *MailSendArgs, b
 		settings.ReferenceMaxCount < len(args.References) ||
 		slices.ContainsFunc(args.References, func(messageId string) bool { return !settings.messageIdValid(messageId) }) {
 		return nil, fmt.Errorf("%w: a reply's id out of shape", ErrMailSendInvalid)
+	}
+	if !self.draftSettings().filesValid(args.DraftId, args.Files) {
+		return nil, fmt.Errorf("%w: files out of shape", ErrMailSendInvalid)
 	}
 	return self.planSendFrom(ctx, args.From, burnerLabel, args.To, args.Cc, args.Bcc)
 }
@@ -974,22 +981,26 @@ func (self *mailSendContent) message(client *MailClient, plan *mailSendPlan, mes
 		return nil, nil
 	}
 	return writeBlob(client.store, budget, func(writer *BlobWriter) error {
-		return mailSendWriteMessage(writer, self.draft, plan.row, plan.fromAddress, messageId, now)
+		return mailSendWriteMessage(writer, self.draft, plan.row, plan.fromAddress, messageId, now, func(file *MailDraftFile) (io.ReadCloser, error) {
+			return client.store.Open(mailDraftFileName(self.draft.DraftId, file.Id))
+		})
 	})
 }
 
 // A draft's message with its send's Message-ID, and the same To and Cc addresses the planner used for delivery.
 func mailSendBuildMessageWithId(args *MailSendArgs, row NetworkLabelRow, fromAddress string, messageId string, now time.Time) ([]byte, error) {
 	message := &bytes.Buffer{}
-	if err := mailSendWriteMessage(message, args, row, fromAddress, messageId, now); err != nil {
+	if err := mailSendWriteMessage(message, args, row, fromAddress, messageId, now, nil); err != nil {
 		return nil, err
 	}
 	return message.Bytes(), nil
 }
 
 // mailSendBuildMessageWithId written to out as it is made: the header, then the text quoted-printable as it is read,
-// its line ends made CRLF on the way, so neither the text again nor the message is held whole (owner decision 815).
-func mailSendWriteMessage(out io.Writer, args *MailSendArgs, row NetworkLabelRow, fromAddress string, messageId string, now time.Time) error {
+// its line ends made CRLF on the way, so neither the text again nor the message is held whole (owner decision 815). Its
+// files, each of which open opens, are parts after the text's.
+func mailSendWriteMessage(out io.Writer, args *MailSendArgs, row NetworkLabelRow, fromAddress string, messageId string, now time.Time,
+	open func(file *MailDraftFile) (io.ReadCloser, error)) error {
 	headerAddresses := func(addresses []string) []string {
 		distinct := []string{}
 		for _, address := range addresses {
@@ -1028,6 +1039,11 @@ func mailSendWriteMessage(out io.Writer, args *MailSendArgs, row NetworkLabelRow
 		header("References", strings.Join(references, "\r\n "))
 	}
 	header("MIME-Version", "1.0")
+	boundary := ""
+	if 0 < len(args.Files) {
+		boundary = mailSendBoundary(messageId)
+		message.WriteString(mailSendMultipartHeader(boundary))
+	}
 	header("Content-Type", "text/plain; charset=utf-8")
 	header("Content-Transfer-Encoding", "quoted-printable")
 	message.WriteString("\r\n")
@@ -1077,6 +1093,9 @@ func mailSendWriteMessage(out io.Writer, args *MailSendArgs, row NetworkLabelRow
 		if _, err := out.Write([]byte("\r\n")); err != nil {
 			return err
 		}
+	}
+	if boundary != "" {
+		return mailSendWriteFiles(out, boundary, args.Files, open)
 	}
 	return nil
 }

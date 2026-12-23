@@ -14,6 +14,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -429,6 +430,34 @@ type testUrMailInboxClient struct {
 	// what is kept, and what the next keep answers
 	drafts   []*sidecar.MailDraft
 	draftErr error
+	// each file attached, by its draft, its name and its bytes
+	files     map[sidecar.Id]string
+	attachErr error
+}
+
+func (self *testUrMailInboxClient) AttachDraftFile(ctx context.Context, draftId sidecar.Id, name string, source io.Reader) (*sidecar.MailDraftFile, error) {
+	if self.attachErr != nil {
+		return nil, self.attachErr
+	}
+	data, err := io.ReadAll(source)
+	if err != nil {
+		return nil, err
+	}
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	file := &sidecar.MailDraftFile{Id: sidecar.NewId(), Name: name, Type: "text/plain", ByteCount: int64(len(data))}
+	if self.files == nil {
+		self.files = map[sidecar.Id]string{}
+	}
+	self.files[file.Id] = draftId.String() + " " + name + " " + string(data)
+	return file, nil
+}
+
+func (self *testUrMailInboxClient) DetachDraftFile(ctx context.Context, draftId sidecar.Id, fileId sidecar.Id) error {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	delete(self.files, fileId)
+	return nil
 }
 
 func (self *testUrMailInboxClient) Drafts(ctx context.Context) ([]*sidecar.MailDraft, error) {
@@ -717,6 +746,8 @@ func TestUrMailScreenIsNoAgents(t *testing.T) {
 		fields, screen := map[string]string{
 			urMethodMailReadSent: `,"id":"` + ref + `"`, urMethodMailReadPicture: `,"picture":1,"id":"` + ref + `"`, urMethodMailReadFile: `,"file":1,"id":"` + ref + `"`,
 			urMethodMailDrafts: "", urMethodMailKeepDraft: `,"draft":{"id":"` + draftId + `"}`, urMethodMailDropDraft: `,"id":"` + draftId + `"`,
+			urMethodMailAttachFile: `,"draft_id":"` + draftId + `","upload":"` + draftId + `","name":"a","last":true`,
+			urMethodMailDetachFile: `,"draft_id":"` + draftId + `","file":"` + draftId + `"`,
 		}[method.Name]
 		if !screen {
 			continue
@@ -735,7 +766,7 @@ func TestUrMailScreenIsNoAgents(t *testing.T) {
 			t.Errorf("%s asked after %+v", method.Name, checked)
 		}
 	}
-	if asked != 6 || len(client.reads) != 0 || len(client.drafts) != 0 {
+	if asked != 8 || len(client.reads) != 0 || len(client.drafts) != 0 {
 		t.Errorf("%d methods, %d reads, %d drafts", asked, len(client.reads), len(client.drafts))
 	}
 }

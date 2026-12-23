@@ -316,6 +316,8 @@ type MailClient struct {
 	views        map[Id]*MailView
 	// the messages agents have just read (mail_read_kept.go)
 	keptReads *mailKeptReads
+	// The drafts that this run attached a file to (mail_draft_file.go), nil for none.
+	draftAttached map[Id]bool
 	// held by the one read of a message as it was sent, or of a picture of one, that runs on this device (mail_sent.go)
 	sentTurn chan struct{}
 	// the search join of each mailbox's view, built at first use and made again when its view is (mail_search.go)

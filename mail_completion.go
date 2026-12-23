@@ -238,7 +238,8 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 		if effect.client != client || action.Kind != SidecarActionMail || wanted == nil || actual == nil ||
 			wanted.From != actual.From || wanted.Subject != actual.Subject || wanted.Text != actual.Text ||
 			wanted.InReplyTo != actual.InReplyTo || !slices.Equal(wanted.References, actual.References) || !slices.Equal(wanted.To, actual.To) ||
-			!slices.Equal(wanted.Cc, actual.Cc) || !slices.Equal(wanted.Bcc, actual.Bcc) {
+			!slices.Equal(wanted.Cc, actual.Cc) || !slices.Equal(wanted.Bcc, actual.Bcc) ||
+			wanted.DraftId != actual.DraftId || !mailDraftFilesEqual(wanted.Files, actual.Files) {
 			return ErrApprovalRefused
 		}
 		if self.approvalId != (Id{}) {

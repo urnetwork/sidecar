@@ -3,7 +3,7 @@
 // The messages a person is writing on this device (DESIGN-UI.md B1 and B12; §18.5's mail status, AN-74): kept across
 // the app's close, in the mail component's sealed directory and nowhere else.
 //
-//	drafts/<id>      one draft: its fields, and the member who writes it
+//	drafts/<id>      one draft: its fields, and the member who writes it. Its files stand apart (mail_draft_file.go)
 //
 // A draft is this device's alone. It is in no repo, goes to no other device and to no agent, and nothing here sends
 // one: a person opens it and presses Send, which is another call (MailClient.Send). MaybeSent says that they pressed it
@@ -45,15 +45,20 @@ type MailDraftSettings struct {
 	MaxByteCount int
 	// The longest the drafts wait to hear of erasures: 3 s. Offline there is no answer, and they are shown.
 	ErasedTimeout time.Duration
+	// The most files one message takes: 50. And the most bytes of them together: 35 MiB, which base64 makes 48, under
+	// the 50 a message comes to at most (MailSendSettings.MessageMaxByteCount).
+	FileMaxCount      int
+	FilesMaxByteCount int64
 }
 
 // The one default.
 func DefaultMailDraftSettings() *MailDraftSettings {
-	return &MailDraftSettings{MaxCount: 200, MaxByteCount: 4 * 1024 * 1024, ErasedTimeout: 3 * time.Second}
+	return &MailDraftSettings{MaxCount: 200, MaxByteCount: 4 * 1024 * 1024, ErasedTimeout: 3 * time.Second, FileMaxCount: 50, FilesMaxByteCount: 35 * 1024 * 1024}
 }
 
 func (self *MailDraftSettings) valid() bool {
-	return self != nil && 0 < self.MaxCount && 0 < self.MaxByteCount && 0 < self.ErasedTimeout
+	return self != nil && 0 < self.MaxCount && 0 < self.MaxByteCount && 0 < self.ErasedTimeout &&
+		0 < self.FileMaxCount && 0 < self.FilesMaxByteCount
 }
 
 // A message a person has not sent. Never logged.
@@ -81,6 +86,8 @@ type MailDraft struct {
 	// As MailSendArgs has them.
 	InReplyTo  string   `json:"in_reply_to,omitempty"`
 	References []string `json:"references,omitempty"`
+	// The files it goes out with, each attached on this device (AttachDraftFile).
+	Files []*MailDraftFile `json:"files,omitempty"`
 }
 
 // A draft's file: the draft, and who writes it.
@@ -137,7 +144,7 @@ func (self *MailClient) Drafts(ctx context.Context) ([]*MailDraft, error) {
 			self.log.Warningf("[mail]a draft did not read")
 			continue
 		case held.MemberId != memberId:
-			if err := self.store.Remove(file.Name); err != nil {
+			if err := self.removeDraft(held.Draft.Id); err != nil {
 				return nil, err
 			}
 			continue
@@ -147,7 +154,7 @@ func (self *MailClient) Drafts(ctx context.Context) ([]*MailDraft, error) {
 	erased := self.erasedDrafts(ctx, drafts)
 	drafts = slices.DeleteFunc(drafts, func(draft *MailDraft) bool { return erased[draft.Id] })
 	for id := range erased {
-		if err := self.store.Remove(mailDraftName(id)); err != nil {
+		if err := self.removeDraft(id); err != nil {
 			return nil, err
 		}
 	}
@@ -200,6 +207,9 @@ func (self *MailClient) KeepDraft(ctx context.Context, draft *MailDraft) error {
 	if err != nil {
 		return err
 	}
+	if !self.draftSettings().filesValid(draft.Id, draft.Files) {
+		return fmt.Errorf("%w: a draft's files out of shape", ErrMailClientInvalid)
+	}
 	kept := *draft
 	kept.UpdatedMillis = self.clock.Now().UnixMilli()
 	data, err := json.Marshal(&mailDraftFile{MemberId: memberId, Draft: &kept})
@@ -225,7 +235,7 @@ func (self *MailClient) KeepDraft(ctx context.Context, draft *MailDraft) error {
 	// what the person wrote is safe before anything is asked. Later keeps, one a pause in the typing, ask nothing: the
 	// sweep does
 	if added && self.erasedDrafts(ctx, []*MailDraft{&kept})[kept.Id] {
-		if err := self.store.Remove(name); err != nil {
+		if err := self.removeDraft(kept.Id); err != nil {
 			return err
 		}
 		return ErrMailDraftErased
@@ -250,7 +260,7 @@ func (self *MailClient) DropDraft(ctx context.Context, id Id) error {
 	if id == (Id{}) {
 		return fmt.Errorf("%w: a draft has an id", ErrMailClientInvalid)
 	}
-	return self.store.Remove(mailDraftName(id))
+	return self.removeDraft(id)
 }
 
 func (self *MailClient) readDraft(name string) (*mailDraftFile, error) {
