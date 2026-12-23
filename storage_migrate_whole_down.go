@@ -10,7 +10,8 @@
 //	log       api appended nothing since the plan ended, so its log is read whole, held to the tip this device had
 //	          verified before, verified from its Genesis with the config repo's pushes, and written to this device's
 //	          store, which continues it. Before that api stops its log at that tip for good (POST
-//	          /network/config/release): it appends nothing until the log is handed back, whatever the network pays
+//	          /network/config/release): it appends nothing until the log is handed back, whatever the network pays. A
+//	          store that sequences the log already, a kill having come before the record of it, reads nothing again
 //	back      a store that holds another log, a claim another migration holds, or a run that does not verify opens the
 //	          config repo again and leaves the hosted store as it was
 //	paid      the plan is asked for again under the claim. One that came back leaves the hosted store as it is; from
@@ -45,7 +46,7 @@ type storageWholeDown struct {
 	service     *StorageService
 	from        *EvsClient
 	to          *EvsClient
-	log         ConfigProjectionReader
+	log         storageLogReleaser
 }
 
 // Opens both stores of a whole move down; with no source needed, only what the switch asks.
@@ -188,51 +189,77 @@ func (self *Sidecar) storageMovesDownTo(destination StorageStoreRef) error {
 	return nil
 }
 
-// Reads, verifies and writes the hosted log, then reads its tip again.
+// Reads and verifies the hosted log, has api stop it at the tip read, and writes it here.
 func (self *storageWholeDown) takeLog(ctx context.Context, migrationId Id, configRepoId Id) error {
+	run, err := self.readRun(ctx, migrationId, configRepoId)
+	if err != nil || run == nil {
+		return err
+	}
+	released, err := self.log.PostConfigRelease(ctx, run.Tip())
+	if err != nil {
+		if configAdoptRefused(err) {
+			return errors.Join(errStorageWholeNotReleased, err)
+		}
+		// the stop may stand: the next run finds it
+		return err
+	}
+	if !equalConfigAdoptionPin(released, run.Tip()) {
+		return errors.Join(errStorageWholeNotReleased, ErrConfigAdoptDisagrees)
+	}
+	return self.service.ConfigSequencer().TakeRunBack(ctx, self.service.networkId, run)
+}
+
+// The source's log to the newest entry this device has verified, read whole and verified from its Genesis with the
+// config repo's pushes. Nil where this device's store has taken it already: a kill can fall between that and the
+// migration's record of it, and other devices may have filed here since.
+func (self *storageWholeDown) readRun(ctx context.Context, migrationId Id, configRepoId Id) (*ConfigAdoptedRun, error) {
 	client := self.sidecar.ConfigFollower().Client()
 	if err := client.CatchUp(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	state := client.State()
 	if state == nil || state.Base() == nil {
-		return fmt.Errorf("%w: this device has not verified the hosted log", ErrStorageMigrationIncomplete)
+		return nil, fmt.Errorf("%w: this device has not verified the source's log", ErrStorageMigrationIncomplete)
 	}
 	tip, networkId, sequencer := state.Pin(), self.service.networkId, self.service.ConfigSequencer()
-	if held, err := sequencer.Read(ctx, networkId, 0); err == nil && len(held.SignedGenesis) != 0 && bridge.GenesisChain(held.SignedGenesis) != state.genesisChain {
-		return errStorageWholeKeepsOther
+	if held, err := sequencer.State(ctx, networkId); err == nil && held != nil {
+		if held.genesisChain != state.genesisChain {
+			return nil, errStorageWholeKeepsOther
+		}
+		moved, err := sequencer.MovedTo(ctx, networkId)
+		if err != nil {
+			return nil, err
+		}
+		if moved == nil && held.OnChain(tip) {
+			return nil, nil
+		}
 	}
 	adoption, err := readConfigHandoffPages(ctx, self.log.ReadConfigProjection, 0, tip)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if adoption.ConfigPushes, err = readConfigHandoffPushes(ctx, self.from, migrationId, configRepoId, state.Base().GetConfigVersion()); err != nil {
-		return err
+		return nil, err
 	}
 	run, err := sequencer.VerifyConfigHandoff(adoption.SignedGenesis, adoption.Entries, adoption.Rows, adoption.ConfigPushes)
 	if err != nil {
-		return errors.Join(errStorageWholeRunInvalid, err)
+		return nil, errors.Join(errStorageWholeRunInvalid, err)
 	}
 	if !equalConfigAdoptionPin(run.Tip(), tip) || bridge.GenesisChain(adoption.SignedGenesis) != state.genesisChain {
-		return errors.Join(errStorageWholeRunInvalid, ErrConfigAdoptDisagrees)
+		return nil, errors.Join(errStorageWholeRunInvalid, ErrConfigAdoptDisagrees)
 	}
-	if err := self.checkHostedTip(ctx, tip); err != nil {
-		return err
-	}
-	return sequencer.TakeRunBack(ctx, networkId, run)
+	return run, nil
 }
 
-// api's log still ends at tip: one that took an entry since is no log this store may continue.
-func (self *storageWholeDown) checkHostedTip(ctx context.Context, tip *bridge.AuthPin) error {
-	page, err := self.log.ReadConfigProjection(ctx, tip.GetVersion())
-	if err != nil {
-		return err
-	}
-	if !equalConfigAdoptionPin(page.Tip, tip) {
-		return fmt.Errorf("%w: the hosted log moved past the tip read", errStorageMigrateRetryPending)
-	}
-	return nil
+// What a whole move asks of its source's log, api's or a holder's: its pages, and its stop at tip for this device's
+// store, which the same call again answers alike.
+type storageLogReleaser interface {
+	ConfigProjectionReader
+	PostConfigRelease(ctx context.Context, tip *bridge.AuthPin) (*bridge.AuthPin, error)
 }
+
+// The source goes on sequencing its log: its plan keeps it, or it is not this device's to take.
+var errStorageWholeNotReleased = errors.New("storage: the store's log was not released to this device")
 
 // The hosted log's run does not verify, or is another than the one this device had verified.
 var errStorageWholeRunInvalid = errors.New("storage: the hosted log does not verify as this device knows it")
@@ -241,7 +268,7 @@ var errStorageWholeRunInvalid = errors.New("storage: the hosted log does not ver
 // not one it may continue.
 func storageWholeRunRefused(err error) bool {
 	return errors.Is(err, errStorageWholeKeepsOther) || errors.Is(err, errStorageWholeRunInvalid) ||
-		errors.Is(err, ErrConfigAdoptDisagrees) || configLogMoved(err)
+		errors.Is(err, errStorageWholeNotReleased) || errors.Is(err, ErrConfigAdoptDisagrees) || configLogMoved(err)
 }
 
 // The config repo opens again at the hosted store and the move closes, nothing of the store having left it.
