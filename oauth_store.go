@@ -99,6 +99,9 @@ type connectionRepos interface {
 	deleteRepo(ctx context.Context, repoId Id) error
 	// Whether this network's evs takes versionless files (format 2's gate).
 	versionlessAdmitted() bool
+	// versionlessAdmitted once this device knows, asked for at most timeout: ErrEvsFormat2GateUnknown past it. Each
+	// change to the network's core has a device ask for the gate again, and until the answer it knows none.
+	awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error)
 }
 
 // What builds a ConnectionStore.
@@ -1197,4 +1200,13 @@ func (self *connectionSidecarRepos) createRepo(ctx context.Context, memberId Id,
 func (self *connectionSidecarRepos) versionlessAdmitted() bool {
 	client, err := self.evs()
 	return err == nil && client.Format2Admitted()
+}
+
+// See connectionRepos.
+func (self *connectionSidecarRepos) awaitVersionlessAdmitted(ctx context.Context, timeout time.Duration) (bool, error) {
+	client, err := self.evs()
+	if err != nil {
+		return false, err
+	}
+	return client.awaitFormat2Admitted(ctx, timeout)
 }

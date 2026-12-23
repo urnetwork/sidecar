@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"time"
 )
 
 // Use the current acknowledgment in the test world's personal scope.
@@ -37,4 +38,9 @@ func (self *PlanDeviceForTest) TestSignin(settings *PlanSettings, clock Clock, e
 // Whether the device's network takes the versionless files a login is kept in.
 func (self *ConnectDeviceForTest) AdmitVersionlessForTest(admitted bool) {
 	self.repos.versionless = admitted
+}
+
+// What the device's wait for that answer gives.
+func (self *ConnectDeviceForTest) AwaitVersionlessForTest(await func(ctx context.Context, timeout time.Duration) (bool, error)) {
+	self.repos.awaitVersionless = await
 }
