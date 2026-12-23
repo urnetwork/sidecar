@@ -7,6 +7,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Provides the source fence and destination grant writer for a confirmed migration.
@@ -70,6 +72,9 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 				for _, repo := range repos {
 					repo.Name = names[repo.RepoId]
 				}
+				if repoId, err := storageMigrationConfigRepoId(state); err == nil {
+					repos = append(repos, &SidecarMigrationRepo{RepoId: repoId, Kind: protocol.RepoKind_REPO_KIND_CONFIG})
+				}
 				return repos, nil
 			},
 			Rename: self.storageMigrationRename(destinationGenesis), SourceLabel: self.storageMigrationSourceLabel(source),
@@ -108,6 +113,22 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 					return nil, err
 				}
 				return StorageMigrateReadmitList(from, to), nil
+			}
+			if access.Rename != nil {
+				access.Config = &storageMigrationConfigSeam{sidecar: self, source: old, destination: target}
+				access.ConfigRepos = func(ctx context.Context) (Id, Id, error) {
+					repoIds := [2]Id{}
+					for i, clients := range []*StorageMigrationStoreClients{old, target} {
+						state, err := clients.Refresh(ctx)
+						if err != nil {
+							return Id{}, Id{}, err
+						}
+						if repoIds[i], err = storageMigrationConfigRepoId(state); err != nil {
+							return Id{}, Id{}, err
+						}
+					}
+					return repoIds[0], repoIds[1], nil
+				}
 			}
 			access.SourceNames = func(ctx context.Context) (map[Id]string, error) {
 				state, err := old.Refresh(ctx)

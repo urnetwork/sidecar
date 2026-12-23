@@ -20,20 +20,25 @@ import (
 	"unicode/utf8"
 )
 
-// The names the config at state gives the store's repos, its head read where this client does not hold it.
+// The names the config at state gives the store's repos.
 func (self *StorageMigrationStoreClients) repoNames(ctx context.Context, state *ConfigState) (map[Id]string, error) {
-	head := self.Config.heldHead(state)
-	if head == nil {
-		base := state.Base()
-		if base == nil || self.Config.args == nil || self.Config.args.Heads == nil {
-			return nil, fmt.Errorf("%w: the selected store's config has no head to read names from", ErrStorageMigrationIncomplete)
-		}
-		var err error
-		if head, err = self.Config.args.Heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256()); err != nil {
-			return nil, err
-		}
+	head, err := self.configHead(ctx, state)
+	if err != nil {
+		return nil, err
 	}
 	return head.RepoNames()
+}
+
+// The store's config at state, its head read where this client does not hold it.
+func (self *StorageMigrationStoreClients) configHead(ctx context.Context, state *ConfigState) (*ConfigHead, error) {
+	if head := self.Config.heldHead(state); head != nil {
+		return head, nil
+	}
+	base := state.Base()
+	if base == nil || self.Config.args == nil || self.Config.args.Heads == nil {
+		return nil, fmt.Errorf("%w: the selected store's config has no head to read", ErrStorageMigrationIncomplete)
+	}
+	return self.Config.args.Heads.ReadConfigHead(ctx, base.GetConfigVersion(), base.GetConfigHeadSha256())
 }
 
 // The writer of names into the config of the store with genesis, nil unless this Sidecar follows that log on an

@@ -354,7 +354,7 @@ func (self *storageMigrationRun) mergeArgs(repo *SidecarMigrationRepo, clash *Si
 		MigrationId: self.migration.MigrationId, Kind: repo.Kind, GroupAddress: repo.GroupAddress,
 		Source: self.source.Repo(repo.RepoId), Destination: self.destination.Repo(destinationId), Targets: self.mergeTargets(),
 		SourceLabel: self.sourceLabel(), Store: self.engine.args.Store,
-		Config: self.engine.args.Config, ScratchDir: self.engine.args.ScratchDir, GitPath: self.engine.args.GitPath,
+		Config: self.configSeam(), ScratchDir: self.engine.args.ScratchDir, GitPath: self.engine.args.GitPath,
 		Settings: self.engine.mergeSettings,
 	}
 	if destinationId == repo.RepoId {
@@ -411,8 +411,11 @@ func (self *storageMigrationRun) merge(ctx context.Context, repo *SidecarMigrati
 			return self.reopen(ctx, repo, "", err)
 		}
 	}
-	if err := self.prepareMergeAcross(ctx, args.Destination.RepoId()); err != nil {
-		return err
+	if repo.Kind != protocol.RepoKind_REPO_KIND_CONFIG {
+		// a config is signed through its writer, never deposited into
+		if err := self.prepareMergeAcross(ctx, args.Destination.RepoId()); err != nil {
+			return err
+		}
 	}
 	if _, err := merge(ctx, args); err != nil {
 		if self.mergeAccess != nil && (errors.Is(err, ErrGkmKeyMissing) || errors.Is(err, ErrEvsKeyMissing)) {

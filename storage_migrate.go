@@ -473,6 +473,11 @@ type StorageMigrationMergeAccess struct {
 	// Names repos in the destination's config, one base for them all, as the act the person confirmed by starting the
 	// merge. Nil where this device may not, which offers no keep both and leaves the source's names behind.
 	Rename func(ctx context.Context, names map[Id]string) error
+	// The two logs' config repos, and the seam their settings are read and signed through
+	// (storage_migrate_config_across.go). Nil where this device may not sign the destination's settings, which leaves
+	// the source's with it, unasked.
+	ConfigRepos func(ctx context.Context) (source Id, destination Id, err error)
+	Config      StorageConfigMergeSeam
 	// Releases the store clients if this access opened them for the migration.
 	Close func()
 }
@@ -1567,7 +1572,7 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			}
 			return err
 		}
-		if err := self.readSourceNames(ctx); err != nil {
+		if err := errors.Join(self.readSourceNames(ctx), self.offerConfig(ctx)); err != nil {
 			return errors.Join(errStorageMigrateRetryPending, err)
 		}
 		if err := self.save(); err != nil {
@@ -1793,6 +1798,9 @@ const (
 func (self *storageMigrationRun) repoStep(ctx context.Context, repo *SidecarMigrationRepo, route storageMigrateRoute) (SidecarMigrationStep, error) {
 	if self.whole != nil {
 		return self.wholeStep(ctx, repo)
+	}
+	if self.mergeAccess != nil && repo.Kind == protocol.RepoKind_REPO_KIND_CONFIG {
+		return self.configStep(ctx, repo, route)
 	}
 	switch route {
 	case storageMigrateRouteMove, storageMigrateRouteKeepBoth:

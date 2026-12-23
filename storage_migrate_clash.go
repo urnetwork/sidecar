@@ -394,7 +394,7 @@ func (self *storageMigrationRun) classifyRepo(ctx context.Context, ref StorageSt
 // its readers take the first alone.
 func storageMigrateSingletonRow(repo *SidecarMigrationRepo, row *protocol.AclRepo) bool {
 	switch row.GetKind() {
-	case protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_MAILBOX,
+	case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_MAILBOX,
 		protocol.RepoKind_REPO_KIND_VAULT, protocol.RepoKind_REPO_KIND_AGENTS:
 	default:
 		return false
@@ -785,14 +785,15 @@ func (self *storageMigrationRun) mergeOffered(kind protocol.RepoKind) bool {
 	if self.engine.merges().Lookup(kind) == nil || self.mergeAccess != nil && !storageMigrateMergesAcross(kind) {
 		return false
 	}
-	return kind != protocol.RepoKind_REPO_KIND_CONFIG || self.engine.args.Config != nil
+	return kind != protocol.RepoKind_REPO_KIND_CONFIG || self.configSeam() != nil
 }
 
 // The kinds whose merge writes everything it carries again, as this device, into a store of another log: what a reader
 // there takes it by is that log's alone, so the source goes once the destination answers with it (checkMerged).
 func storageMigrateMergesAcross(kind protocol.RepoKind) bool {
 	switch kind {
-	case protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_GENERAL:
+	case protocol.RepoKind_REPO_KIND_MAILCFG, protocol.RepoKind_REPO_KIND_MAILBOX, protocol.RepoKind_REPO_KIND_GENERAL,
+		protocol.RepoKind_REPO_KIND_CONFIG:
 		return true
 	}
 	return false
