@@ -419,6 +419,8 @@ multi-use    a decision with uses > 1 binds a template, a CanonicalAction with s
              If the native SDK has no installed host gate, this exact call alone may supply the same gate to
              Sidecar.Authorize (QD-2025), under the current verified config, policy, ledger and lookups.
              The host never exposes that gate to another action or replaces an installed gate.
+             For a desktop app the requesting device is its ur daemon, which holds the action for the app's
+             session that asked, never for another app or a ur command (owner decision 1099, §15.10).
              An older approver refuses an unknown version whole. A version-1 template names no count, so an
              app lists deny alone for it (owner decision 574); an agent asks for a template only through
              mail_send's uses, 2 or more, for which the daemon builds one of the call's from_alias and

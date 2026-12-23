@@ -145,7 +145,7 @@ func memberReviewScopeOf(ctx context.Context, call *DaemonCall, params *MemberRe
 	if params.Network != call.NetworkId.String() || params.SidecarId == (Id{}) || params.Generation <= 0 || params.MemberId == (Id{}) {
 		return nil, ErrMemberTeamScopeRefused
 	}
-	scope, err := call.Sidecar.CaptureMemberTeamScope(ctx, params.MemberId)
+	scope, err := call.Sidecar.captureDaemonMemberTeamScope(ctx, params.MemberId)
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +242,8 @@ func (self *memberReviewDaemon) openNetworkDisclosures(ctx context.Context, call
 	if err != nil {
 		return nil, err
 	}
-	network, list, err := call.Sidecar.CaptureNetworkDisclosureReview(ctx, call.NetworkId, params.MemberId, params.Generation, params.Locale)
+	network, list, err := call.Sidecar.captureNetworkDisclosureReviewFrom(ctx, call.Sidecar.captureDaemonMemberTeamScope,
+		call.NetworkId, params.MemberId, params.Generation, params.Locale)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +259,7 @@ func (self *memberReviewDaemon) openPersonalDisclosures(ctx context.Context, cal
 	if err != nil {
 		return nil, err
 	}
-	personal, list, err := call.Sidecar.OpenPersonalComputeDisclosureReview(ctx, &ComputePersonalDisclosureReviewArgs{
+	personal, list, err := call.Sidecar.openPersonalDisclosureReviewFrom(ctx, call.Sidecar.captureDaemonMemberTeamScope, &ComputePersonalDisclosureReviewArgs{
 		NetworkId:  call.NetworkId,
 		MemberId:   params.MemberId,
 		Generation: params.Generation,
@@ -291,7 +292,7 @@ func (self *memberReviewDaemon) openAutoApprovals(ctx context.Context, call *Dae
 	if err != nil {
 		return nil, err
 	}
-	approval, err := call.Sidecar.ReviewSafetyApprovalSettings(ctx, call.NetworkId, params.MemberId, params.Mode, params.Locale)
+	approval, err := call.Sidecar.reviewSafetyApprovalSettingsFrom(ctx, call.Sidecar.safetyApprovalSourceHere(), call.NetworkId, params.MemberId, params.Mode, params.Locale)
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +411,7 @@ func (self *memberReviewDaemon) openDevices(ctx context.Context, call *DaemonCal
 	if err != nil {
 		return nil, err
 	}
-	devices, err := call.Sidecar.CaptureMemberDeviceScope(ctx, call.NetworkId, params.MemberId, params.SidecarId)
+	devices, err := captureMemberDeviceScopeFrom(ctx, call.Sidecar.captureDaemonMemberTeamScope, call.NetworkId, params.MemberId, params.SidecarId)
 	if err != nil {
 		return nil, err
 	}

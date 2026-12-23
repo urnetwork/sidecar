@@ -364,6 +364,8 @@ func (self *SidecarStorage) SetMailStoreReceiver(expected *Id, callback SidecarR
 	// At the person's explicit confirmation recheck sign-in, Owner role, tier, island, service, receiver,
 	// pair, admission and a new challenge. Require CheckStoreDesignation before DesignateStoreHolder.
 	// Preserve presence, quorum and signer checks. Approvals and migrations require their own confirmations.
+	// A desktop app's daemon makes these checks for it through §15.4's mail.store.* (owner decision 1101). One older
+	// than that answers unsupported.
 func (self *SidecarStorage) SetStoreIndexer(sidecarId *Id, enclaveId *Id, callback SidecarResultCallback) // an
 	// Owner's act in the app's UI, as ur indexer add --store is at a terminal (§7.9's store indexer), by §5.8's
 	// confirmed path in remote mode; at most one set: sidecarId a ur daemon this device's store admits, a remote-mode
@@ -570,14 +572,16 @@ func (self *SidecarCloudSetup) EnclaveOffers(spec *SidecarCloudSpec, callback Si
 	// T3 (QD-2195). The enrolled device compares only kind, exact shape and disk against its current connected
 	// accounts. A row gives cloud, claimed region, shape, label, holder, disclosure and verified hourly price.
 	// No account or stack identifier, provider request, timing or plan. Missing proof gives no row.
-	// Order these with the current brokered offers by price. Selecting a cloud opens CL1 only.
+	// Order these with the current brokered offers by price. Selecting a cloud opens CL1 only. A desktop app's
+	// daemon matches them for it (owner decision 1100, §5.8's cloud.enclave_offers).
 func (self *SidecarCloudSetup) Regions(spec *SidecarCloudSpec, callback SidecarBytesCallback)
-	// CL5 (QD-2178). An explicit read on the enrolled local device after the person chooses the cloud, enclave
+	// CL5 (QD-2178). An explicit read on the enrolled device after the person chooses the cloud, enclave
 	// kind, size and disk, and sees that the cloud will see a connection. No plan or account ID. Each regional
 	// row gives the checked hourly list price, local TCP round trip, holder, label and disclosure. Suggest the
 	// cheapest within 50 ms. AWS can compare its published table before sign-in. GCP also needs a live Billing
-	// Catalog match for the exact SKU and a regional endpoint. CLOUD_NOT_OFFERED for missing or stale proof or
-	// a remote backend. No change to Clouds, Plan, Create, the personal approvals or the release checks.
+	// Catalog match for the exact SKU and a regional endpoint. CLOUD_NOT_OFFERED for missing or stale proof. A
+	// desktop app's daemon measures on this device for it (owner decision 1100, §5.8's cloud.regions), and one older
+	// than that answers unsupported. No change to Clouds, Plan, Create, the personal approvals or the release checks.
 func (self *SidecarCloudSetup) Plan(spec *SidecarCloudSpec, callback SidecarCloudPlanCallback) // what Create would
 	// make and the cloud's list-price estimate for its shape, disk and egress; CLOUD_NOT_OFFERED for a kind, size,
 	// region or confidential type the tier or the cloud lacks, CLOUD_SIGN_IN on gcp with no live sign-in
@@ -690,7 +694,9 @@ type SidecarMailApprovalListener interface {
 }
 // These two calls opt in to §16.6's one-use version 3 request (QD-2011, QD-2025). Approval sends this exact
 // message or creates this personal address. The app shows that consequence before the person approves.
-// A paired or remote call, an older host or a nil listener keeps the ordinary result and any second press.
+// A desktop app's daemon holds the action for it, and drops it when the app closes (owner decision 1099, §15.10).
+// Another paired or remote call, an older host or daemon, or a nil listener keeps the ordinary result and any second
+// press.
 // The app keeps the listener until the result callback. An edit must withdraw the waiting action first.
 // A late answer, reconnect or restart cannot initiate another send or create another address.
 func (self *SidecarMail) SendOnApproval(draft *SidecarDraft, listener SidecarMailApprovalListener, callback SidecarResultCallback)
