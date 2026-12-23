@@ -107,13 +107,14 @@ func TestDaemonMailCheckSendAnswersADraftsDomains(t *testing.T) {
 		},
 	})
 	params := &DaemonMailDraftParams{
-		Network: world.networkId.String(),
-		From:    "ann@acme.root.example",
-		To:      []string{"a@chunking.example"},
-		Cc:      []string{"b@plain.example"},
-		Bcc:     []string{"c@new.example"},
-		Subject: "Plans",
-		Text:    "Dinner at eight.",
+		Network:   world.networkId.String(),
+		From:      "ann@acme.root.example",
+		To:        []string{"a@chunking.example"},
+		Cc:        []string{"b@plain.example"},
+		Bcc:       []string{"c@new.example"},
+		Subject:   "Plans",
+		Text:      "Dinner at eight.",
+		InReplyTo: "b@x.example", References: []string{"a@x.example"},
 	}
 	response := world.call(t, DaemonMethodMailCheckSend, params)
 	if response.Error != nil {
@@ -127,7 +128,8 @@ func TestDaemonMailCheckSendAnswersADraftsDomains(t *testing.T) {
 		t.Errorf("the check answered %s", response.Result)
 	}
 	if len(checked) != 1 || checked[0].From != params.From || !slices.Equal(checked[0].To, params.To) || !slices.Equal(checked[0].Cc, params.Cc) ||
-		!slices.Equal(checked[0].Bcc, params.Bcc) || checked[0].Subject != params.Subject || checked[0].Text != params.Text {
+		!slices.Equal(checked[0].Bcc, params.Bcc) || checked[0].Subject != params.Subject || checked[0].Text != params.Text ||
+		checked[0].InReplyTo != params.InReplyTo || !slices.Equal(checked[0].References, params.References) {
 		t.Fatalf("the check took %+v", checked)
 	}
 

@@ -638,6 +638,8 @@ type mailRemoteSendRequest struct {
 	Subject   string   `json:"subject"`
 	Text      string   `json:"text"`
 	InReplyTo string   `json:"in_reply_to,omitempty"`
+	// The thread before it (MailSendArgs.References).
+	References []string `json:"references,omitempty"`
 	// A burner's reply (MailClient.Reply), its From a burner of the member's mailbox.
 	Reply bool `json:"reply,omitempty"`
 	// The mail_send use's key the paired device's gate reserved; none for a send to members alone in a run that is not
@@ -657,7 +659,7 @@ func mailRemoteSendRequestOf(args *MailSendArgs) *mailRemoteSendRequest {
 		Bcc:       args.Bcc,
 		Subject:   args.Subject,
 		Text:      args.Text,
-		InReplyTo: args.InReplyTo,
+		InReplyTo: args.InReplyTo, References: args.References,
 	}
 }
 
@@ -670,7 +672,7 @@ func (self *mailRemoteSendRequest) args() *MailSendArgs {
 		Bcc:       self.Bcc,
 		Subject:   self.Subject,
 		Text:      self.Text,
-		InReplyTo: self.InReplyTo,
+		InReplyTo: self.InReplyTo, References: self.References,
 	}
 }
 

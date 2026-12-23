@@ -56,6 +56,9 @@ type DaemonMailDraftParams struct {
 	// The subject and the plain-text body, UTF-8.
 	Subject string `json:"subject,omitempty"`
 	Text    string `json:"text,omitempty"`
+	// A reply's thread (MailSendArgs.InReplyTo, References).
+	InReplyTo  string   `json:"in_reply_to,omitempty"`
+	References []string `json:"references,omitempty"`
 }
 
 // The draft as MailSendArgs, ErrMailSendInvalid where it names no From or no recipient: the rest of its shape is the
@@ -64,7 +67,10 @@ func (self *DaemonMailDraftParams) sendArgs() (*MailSendArgs, error) {
 	if self.From == "" || len(self.To)+len(self.Cc)+len(self.Bcc) == 0 {
 		return nil, fmt.Errorf("%w: a message needs a From and a recipient", ErrMailSendInvalid)
 	}
-	return &MailSendArgs{From: self.From, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text}, nil
+	return &MailSendArgs{
+		From: self.From, To: self.To, Cc: self.Cc, Bcc: self.Bcc, Subject: self.Subject, Text: self.Text,
+		InReplyTo: self.InReplyTo, References: self.References,
+	}, nil
 }
 
 // mail.send_result's params.

@@ -777,7 +777,8 @@ func (self *MailClient) serveRemoteSend(ctx context.Context, request *mailRemote
 	var sent *MailSendResult
 	if request.Reply {
 		sent, err = self.Reply(ctx, &MailReplyArgs{
-			From: args.From, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text, InReplyTo: args.InReplyTo,
+			From: args.From, To: args.To, Cc: args.Cc, Bcc: args.Bcc, Subject: args.Subject, Text: args.Text,
+			InReplyTo: args.InReplyTo, References: args.References,
 		})
 	} else {
 		sent, err = self.Send(ctx, args)
