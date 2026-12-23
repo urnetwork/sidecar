@@ -221,7 +221,11 @@ func (self *ProgramStore) viewProgramWriterOnce(ctx context.Context, vaultId, wr
 		if log.pins == nil {
 			return
 		}
-		pin := log.pins.writerHeads[writer]
+		pin, err := self.record.Reader().pinnedHead(log, writer)
+		if err != nil {
+			result = err
+			return
+		}
 		behind.pinned = pin.Seq
 		if !log.complete || behind.forked || head.Seq == 0 || head.Seq != behind.highest || pin != head {
 			return
