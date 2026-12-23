@@ -478,6 +478,53 @@ func TestGkmUpkeepSendsItsKeysToANewStoreAtOnce(t *testing.T) {
 	}
 }
 
+// A re-formed group means that gkm may have lost the ReaderKeys with it: the check asked for reads gkm's copy within the
+// day of the last one, and the same pass sends the current key again where it is gone. Until gkm answers, no late ask
+// may name the key; one that gkm still serves is not sent again; and a check gkm refused is tried again as an upload is.
+func TestGkmUpkeepSendsTheReaderKeyAgainThatASiteLossTook(t *testing.T) {
+	fixture := newGkmUpkeepFixture(t, GkmUpkeepRole{})
+	fixture.pass()
+	digest := fixture.upkeep.CurrentReaderKeySha256()
+	if digest == nil {
+		t.Fatal("the first pass sent no ReaderKey")
+	}
+	fixture.pass()
+	if fixture.api.selfCheckReadCount != 1 {
+		t.Fatalf("%d checks within a day that nobody asked for", fixture.api.selfCheckReadCount)
+	}
+
+	fixture.upkeep.CheckReaderKey()
+	if fixture.upkeep.CurrentReaderKeySha256() != nil {
+		t.Error("a late ask may name a key that gkm may have lost")
+	}
+	fixture.pass()
+	if fixture.api.selfCheckReadCount != 2 || len(fixture.api.readerKeys) != 1 {
+		t.Errorf("a key gkm still serves: %d checks, %d uploads", fixture.api.selfCheckReadCount, len(fixture.api.readerKeys))
+	}
+	if !bytes.Equal(fixture.upkeep.CurrentReaderKeySha256(), digest) {
+		t.Error("the key gkm confirmed is not the current one")
+	}
+
+	fixture.api.servedSet = true
+	fixture.api.readerKeyErr = &GkmError{Status: http.StatusServiceUnavailable}
+	fixture.upkeep.CheckReaderKey()
+	fixture.pass()
+	if retry := fixture.readerKeyRetry(); retry == nil || fixture.upkeep.CurrentReaderKeySha256() != nil {
+		t.Errorf("after the refused upload of the lost key: retry %+v", retry)
+	}
+	fixture.api.readerKeyErr = nil
+	fixture.upkeep.retryReaderKey(context.Background())
+	if len(fixture.api.readerKeys) != 2 || !bytes.Equal(fixture.api.readerKeys[0].GetBody(), fixture.api.readerKeys[1].GetBody()) {
+		t.Fatalf("after gkm lost it: %d uploads", len(fixture.api.readerKeys))
+	}
+	if !bytes.Equal(fixture.upkeep.CurrentReaderKeySha256(), digest) || fixture.readerKeyRetry() != nil {
+		t.Error("the key sent again is not the current one, or a retry is still due")
+	}
+	if len(fixture.events) != 0 {
+		t.Errorf("events %+v", fixture.events)
+	}
+}
+
 // Agents upload only a ReaderKey, and a device recovering by its member's code none of its KeyPackages until it has
 // anchored (§7.9's anchor); a read_only member device keeps its upkeep under r, KeyPackages included (FS-106).
 func TestGkmUpkeepKeyPackagesOnlyFromAnchoredMemberDevices(t *testing.T) {

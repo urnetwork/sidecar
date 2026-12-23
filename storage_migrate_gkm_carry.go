@@ -22,6 +22,9 @@ type StorageMigrateGkmCarryArgs struct {
 	SourceGenesis      [sha256.Size]byte
 	DestinationGenesis [sha256.Size]byte
 	FreezeSource       func(ctx context.Context, migrationId Id, repoId Id) (release func(), err error)
+	// Brings the destination's client up to its log's tip, and to the keys this device's own clients of that store hold
+	// of the repo, for a delivery that waits; nil leaves it waiting.
+	CatchUp func(ctx context.Context, repoId Id) error
 }
 
 // A GKM carry over two independently authenticated stores. A source-less client can resume deliveries.
@@ -54,6 +57,33 @@ func NewStorageMigrateVerifiedGkmKeys(args *StorageMigrateGkmCarryArgs) (Storage
 type verifiedStorageMigrateGkmKeys struct {
 	storageMigrateGkmKeys
 	args StorageMigrateGkmCarryArgs
+}
+
+// The ordinary delivery, tried once more where it waits, once the destination's client caught up. The first device to use
+// a moved repo rotates it, and that is often this one, by its own clients of the store: gkm then takes deliveries of
+// the new generation alone, whose rotator holds the key and wraps none to itself, so the carry's client could not make
+// one on any later run either.
+func (self *verifiedStorageMigrateGkmKeys) Deliver(ctx context.Context, repoId Id, holder GkmHolder) error {
+	err := self.storageMigrateGkmKeys.Deliver(ctx, repoId, holder)
+	if !errors.Is(err, ErrStorageMigrateKeysWaits) || self.args.CatchUp == nil {
+		return err
+	}
+	if err := self.args.CatchUp(ctx, repoId); err != nil {
+		return err
+	}
+	return self.storageMigrateGkmKeys.Deliver(ctx, repoId, holder)
+}
+
+// The recovery wrap, tried once more where it waits, as Deliver is.
+func (self *verifiedStorageMigrateGkmKeys) recoveryWrap(ctx context.Context, migrationId Id, repoId Id, memberId []byte, completed string) (string, error) {
+	receipt, err := self.storageMigrateGkmKeys.recoveryWrap(ctx, migrationId, repoId, memberId, completed)
+	if !errors.Is(err, ErrStorageMigrateKeysWaits) || self.args.CatchUp == nil {
+		return receipt, err
+	}
+	if err := self.args.CatchUp(ctx, repoId); err != nil {
+		return "", err
+	}
+	return self.storageMigrateGkmKeys.recoveryWrap(ctx, migrationId, repoId, memberId, completed)
 }
 
 // The verified chain of the chosen store.

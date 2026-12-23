@@ -10818,7 +10818,8 @@ readerkey  every reader, leaves included, keeps a current ReaderKey at gkm/rk/<s
            where gkm serves it none though one went up, as after its log moved to a new store (§7.9), whose
            gkm starts with none of its devices' records, the device sends its ReaderKey again in that same
            upkeep, and a full set of KeyPackages (10.6). A device whose clients take another store checks at
-           once, trying again as for an upload until that store answers, and acks its groups there anew
+           once, trying again as for an upload until that store answers, and acks its groups there anew. So
+           does a device that follows a re-formed group (10.8), whose site loss took the ReaderKeys too
 covered    a covered agent reads R through its Delegation's wrap and holds no ReaderWrap there; it holds a key
            in its own right only where a grant names it
 dwraps     the device that signs a Delegation, an admin's or for a forwarding one its sidecar's (§18.6), writes
@@ -15385,7 +15386,13 @@ keys      repos keep their ids and keys: each moved repo's readers under the des
           §10.5's LATE deliveries, which the driver, or any device holding the repo's keys, makes, and after a merge
           its first writer there rotates the group at the destination's pin, cause REMOVE where a source holder is no
           destination holder, else REQUEST (§10.5's merge row), before writing, so no reader the destination does not
-          admit reads anything new; wraps to recipients the destination does not admit stay behind
+          admit reads anything new; wraps to recipients the destination does not admit stay behind. The first to
+          rotate is often the driver's own device, by its ordinary clients and before the driver's deliveries end:
+          gkm then takes deliveries of that newer generation alone, whose rotator wraps none to itself. So a delivery
+          or a recovery wrap that waits is tried once more in the same run, after the driver has read the
+          destination's log to its tip and, where the destination is the store its device uses, copied that device's
+          own keys of that one repo into the migration's namespace; nothing leaves the device's sealed keychain, and
+          one that still waits stays for the next run
 readmit   sidecars admitted only in the source (agents, tagged servers) are listed for re-admission under the
           destination's config, which a signer the destination's rules allow signs there; grants the source's
           access log held for subjects the destination admits, the driver files again there

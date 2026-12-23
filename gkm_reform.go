@@ -1072,6 +1072,7 @@ func (self *GkmGroupClient) movePinsToReform(repoId Id, form *gkmVerifiedForm, e
 		return err
 	}
 	self.pinsMoved(repoId, stored, &next)
+	self.checkReaderKey()
 	// a fork seen at the old group's epoch names nothing of the new one
 	return self.editSyncRecord(repoId, func(record *gkmSyncRecord) {
 		record.epochFork, record.forkedEpoch = false, 0

@@ -897,6 +897,27 @@ func (self *GkmGroupClient) askReaderKey(now time.Time) {
 	self.args.PublishReaderKey()
 }
 
+// Has the upkeep check gkm's copy of this sidecar's ReaderKey, at most once a LateAskInterval, however many of a lost
+// site's groups are followed at once (GkmGroupClientArgs.CheckReaderKey).
+func (self *GkmGroupClient) checkReaderKey() {
+	if self.args.CheckReaderKey == nil {
+		return
+	}
+	now := self.clock.Now()
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.readerKeyCheckedAt.IsZero() && now.Sub(self.readerKeyCheckedAt) < self.settings.LateAskInterval {
+			return false
+		}
+		self.readerKeyCheckedAt = now
+		return true
+	}()
+	if due {
+		self.args.CheckReaderKey()
+	}
+}
+
 // The keychain record of a moved repo's first-write rotation (§10.5's merge row, D-KEYS-29): one byte, its cause.
 func gkmMigrationRotationRecordName(repoId Id) string {
 	return gkmRepoRecordName(repoId, "migrate-rotate")

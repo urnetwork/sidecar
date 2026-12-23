@@ -18,6 +18,11 @@ func SessionEnclaveAuthForTest(view RecordAuthView, vault Id, target SessionEncl
 	return &sessionEnclaveAuth{scrubEnclaveAuth: enclave, target: target, unread: unread}
 }
 
+// How an enclave reads the program of a run that starts an agent in it (Harness.childProgram).
+func ProgramStoreAdmittedReadsForTest(store *ProgramStore) *ProgramStore {
+	return store.admittedReads()
+}
+
 // Only the one admitted agents' device may receive runs.
 func (self *sessionEnclaveAuth) AdmitsSessionEnclave(device Id, enclave Id, sponsor Id) bool {
 	return self.target.SidecarId == device && self.target.EnclaveId == enclave && self.target.SponsorId == sponsor
