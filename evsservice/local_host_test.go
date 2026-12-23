@@ -326,6 +326,37 @@ func TestLocalHolderRebuildsItsEpochCopyQueueAfterRestart(t *testing.T) {
 	}
 }
 
+// The walk a held store runs as it opens finds its authorization state not loaded yet. It walks again within a minute,
+// not a day on.
+func TestLocalEvsWalksItsReposAgainSoonAfterAFailedWalk(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	host := installFixtureLocalWriteOrder(t, fixture)
+	fixture.engine.Close()
+	tasks := sidecartest.NewFakeTasks(fixture.clock, sidecartest.NewFaultQueue(), nil)
+	host.Tasks = tasks
+	settings := LocalEvsSettings(sidecar.DefaultStorageMemorySettings().MemoryByteCount)
+	opened, err := NewLocalEvs(fixture.ctx, host, settings, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	if _, err := tasks.RunDue(fixture.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if tasks.RunCount(EvsReconcileTaskName) != 1 {
+		t.Fatalf("the walk ran %d times as the store opened", tasks.RunCount(EvsReconcileTaskName))
+	}
+	for _, request := range tasks.Pending() {
+		if request.Name == EvsReconcileTaskName {
+			if want := fixture.clock.Now().Add(settings.Jobs.ReconcileRetryInterval); !request.RunAt.Equal(want) {
+				t.Fatalf("the next walk comes at %s, not %s", request.RunAt, want)
+			}
+			return
+		}
+	}
+	t.Fatal("no walk is queued after the first")
+}
+
 func TestLocalDropCheckpointKeepsUsageInsideTheHolder(t *testing.T) {
 	fixture := newDropDeleteFixture(t)
 	world := fixture.world
