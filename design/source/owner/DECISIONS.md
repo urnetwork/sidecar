@@ -7360,3 +7360,18 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Statement: each request from the Services form (entry 1140) is also posted to a channel of URnetwork's Slack, where the server can't delete it. Asked whether they set that channel to delete its messages after 12 months, the owner chose “Yes, I'll set it” (2026-12-23).
     - Answer: The owner sets it in Slack, before the new Services page goes live. Nobody else can see or change the setting.
     - Not known to be set yet (2026-12-23).
+
+1142. **Which device has a session, and may it go on without a network?**
+    - Statement: the owner was not asked this one by itself. It takes the recommended answer under their word of 2026-12-23, “Accept the default/recommended answer to all questions until i say otherwise.” (DESIGN-COMPUTE.md's CO-188), and they can change it.
+    - Answer: A session on the person's own device starts and goes on while the network's store doesn't answer. Only silence counts as offline: any answer that doesn't confirm the claim stops the turn. What would act outside waits for the claim, except an act that the person approves on this device after the network went. A session is held while it works and given up after one idle minute, so that another device can take it.
+    - It carries out R-HARN-13 and amends QD-2094. DESIGN-COMPUTE.md §7.10 holds the rules.
+    - Reason: today a session ends 30 to 90 seconds after the network goes, and none starts without it. One left open on a laptop can't be continued on the phone.
+    - Cost: a network that lets nothing through looks the same as no network. So a revoked device whose connection is blocked can go on with a model on the device, with nothing going outward by itself.
+    - Not built (2026-12-23).
+    - Raised by the build (the tp-session track), 2026-12-23.
+
+1143. **What does ur.io's privacy page say about the Services form?**
+    - Statement: shown the whole text of a new section, “Services requests”, the owner chose “Yes, add it as written” (2026-12-23).
+    - Answer: The section goes in word for word. Its text is in ur.io/docs/legal/privacy.md, in mmm, and isn't repeated here. A change to it needs the owner again.
+    - It goes live together with the deletion after 12 months (entry 1140), once the owner has set the Slack channel (entry 1141).
+    - No lawyer has read it (2026-12-23). Not live yet.

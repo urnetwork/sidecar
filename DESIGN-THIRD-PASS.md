@@ -6,7 +6,7 @@ This file holds design changes that land after [DESIGN-SECOND-PASS.md](DESIGN-SE
 
 **Entry 3 is new and not folded.** None of it governs the current build, with one exception: its opening check, with 54.2's detector, runs before launch (CO-186). The rest waits for the third pass, and §54 is reserved for it in DESIGN-COMPUTE.md. Of its questions, only Q-SKO-1 is decided. The opening check is built on the recommended answers to Q-SKO-5 and Q-SKO-6, as [SKILL-OPENINGS-HANDOFF.md](SKILL-OPENINGS-HANDOFF.md) says, and both stay open. Q-SKO-4 waits with the eval suite's part. Q-SKO-2 and Q-SKO-3 are the owner's to answer, and the standing answer (CO-188) doesn't cover them, since the same note says not to start those parts on the recommendation alone.
 
-**Entry 4 is new and not folded.** §55 is reserved for it in DESIGN-COMPUTE.md. Its core is being built beside it on the recommended answers, and its open questions are in 55.13. How a result that someone sends in is checked (55.8) is a proposal too.
+**Entry 4 is new and not folded.** §55 is reserved for it in DESIGN-COMPUTE.md. It has been reviewed, and its core is being built on it. Its open questions are in 55.13. How a result that someone sends in is checked (55.8) is a proposal too.
 
 **Entry 5 is new and not folded.** It reverses Q-GW-4: a person may connect their own provider API keys (owner decision 1136). §56 is reserved for it in DESIGN-COMPUTE.md, and §55 for entry 4. Its core is built beside it, on the answers to its questions, and nothing shows it to a person until it has been reviewed.
 
@@ -405,7 +405,7 @@ SKO-1, SKO-4 and SKO-5 gate the opening check, before launch (Q-SKO-1). The othe
 
 > Owner decision 1137 (2026-12-23), on where the test tasks live: "if so the repo needs to be public. I prefer we just keep them at sidecar/bench", and then: "if they are bundled into the app they have to be public since the app requires reprodicible open source".
 
-**Status.** Drafted 2026-12-23. The core is being built from it on `ui-parity/tuning`. No model has been called and no price here was measured. The screens come later. Nine points are settled below as recommended, and six are open (55.13).
+**Status.** Drafted 2026-12-23. The core is being built from it on `ui-parity/tuning`. No model has been called and no price here was measured. The screens come later. Nine points are settled below as recommended. Of 55.13's six questions, Q-TUNE-5 is answered and five are open.
 
 ### Summary
 
@@ -663,6 +663,8 @@ tuned.<model>   model      the exact model measured: its name without the effort
 
 **Who writes the new tasks, and when.** One batch of 12 for each release that has claims, one of each kind. It is written after the last claim it judges came in, by a person on our side or by a model of another maker than the one tuned, who sees the twelve kinds and never the claims. A person reads each task, and the test for valid tasks passes. One batch judges every claim that came before it. Afterwards its tasks join `bench/check`, the 12 oldest there move to `bench/tuning`, and the 12 oldest there retire. So the sets keep their size and nothing gets old.
 
+**When they become public.** A batch stays out of every pushed branch until its verdicts are in. Then its tasks, each run's line and the verdicts are committed together. What makes the check mean something is the order, not the secrecy: a claim's settings are fixed when it comes in, and a batch judges only claims that came in before its first task was written. So a claim that waits keeps its settings and its runs, and the batch it was already judged on still counts, although it is public by then: nobody could have used it for settings that were already fixed. Changed settings are a new claim and start again, on tasks written after that. The verdict names the day the claim came in and the batch's date, so anyone can check the order.
+
 **How we notice settings that fit only the public tasks.** The report puts three gains side by side: on `bench/tuning` as claimed, on `bench/check`, and on the new tasks. A claim that gains on the first or the first two and not on the new ones is refused, with those words. The report also keeps a count over all claims. If claims lose more than half their gain from `bench/check` to the new tasks, `bench/check` is worn out, and the whole folder is renewed before the next release.
 
 **What "held out" means now.** It used to mean that nobody outside had seen a task. Since the owner's decision 1137 it means that the settings were made before the task was written. So every report names the tasks' date beside the model's, because a model may have been trained on tasks older than it.
@@ -749,7 +751,7 @@ Each takes `--json`. The status, for example:
 - **Q-TUNE-3. May an Owner of a Team use a tuning for everyone in it?** *Options:* (a) no; (b) yes, as a Team setting. *Recommended:* (a). A model's settings for others come signed from us, and every member can tune. *Decider:* owner.
 - **Q-TUNE-4. If a claim ships, do we name who sent it?** *Options:* (a) no; (b) in the release notes, if they ask for it. *Recommended:* (a) at first. The file has no name in it, and asking for one brings one in. *Decider:* owner.
 
-- **Q-TUNE-5. Is the bench's search record (§31.14.1) public too?** It says what a loop tried on which task. *Options:* (a) it stays out of git, and we publish each verdict with its numbers; (b) it goes into `bench/`. *Recommended:* (a). The tasks are public already, but a list of what was tried and nearly worked is a guide to fitting them. *Decider:* owner.
+- **Q-TUNE-5. Is the bench's search record (§31.14.1) public too?** It says what a loop tried on which task. *Options:* (a) it stays out of git, and we publish each verdict with its numbers; (b) it goes into `bench/`. *Recommended:* (a). The tasks are public already, but a list of what was tried and nearly worked is a guide to fitting them. *Decider:* owner. **Answered as recommended (2026-12-23, taken under CO-188).** Anyone who reads a published verdict must be able to repeat it, so it names the tasks' version, the settings compared, the model, the number of runs and the commit.
 
 - **Q-TUNE-6. How much less may better settings solve?** *Options:* (a) at most 3 points fewer as measured, with an interval no lower than 8 points; (b) the bench's own rule, an interval no lower than 3 points. *Recommended:* (a), for a person's tuning and for our repeat of a claim. With 36 tasks, (b) misses a true gain of 20% in 31 to 52% of tunings and (a) in 3 to 9%. The price: settings that are 30% cheaper and truly solve 5 points less pass in a third of tunings instead of one in thirty. The bench's rule for its own settings stays (b) until someone decides otherwise. *Decider:* lead.
 
