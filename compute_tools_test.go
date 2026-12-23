@@ -386,7 +386,7 @@ func TestComputeSpendToolWaitsOutOtherWork(t *testing.T) {
 					lock.Lock()
 					go func() {
 						defer lock.Unlock()
-						for t.Context().Err() == nil && !testParkedAt("sync.Mutex.Lock", "sidecar.(*ComputeTools).SpendView") {
+						for t.Context().Err() == nil && !testParkedAt("sync.Mutex.Lock", "sidecar.recordLockContext.func1") {
 							runtime.Gosched()
 						}
 					}()
