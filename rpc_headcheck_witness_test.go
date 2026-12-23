@@ -69,6 +69,24 @@ func TestHeadStopWitnessRefreshesOnlyWhatItCompared(t *testing.T) {
 	}
 }
 
+// An exchange is a sign of its peer whatever it compared (§11.13's status row): a peer behind is seen, one this device
+// had no exchange with is not.
+func TestHeadStopKnowsWhenAPeerWasLastSeen(t *testing.T) {
+	fixture := newTestHeadStop(t)
+	if at, seen := fixture.stop.PeerSeenAt(testHeadPeer); seen {
+		t.Fatalf("a peer seen at %v before any exchange", at)
+	}
+	fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(8)))
+	fixture.advance(time.Hour, false)
+	fixture.exchange(testHeadPeer, fixture.device.message(testMainChain.pin(8)))
+	if at, seen := fixture.stop.PeerSeenAt(testHeadPeer); !seen || !at.Equal(testHeadStart.Add(time.Hour)) || !fixture.stop.WitnessedAt().IsZero() {
+		t.Fatalf("the peer was seen %t at %v", seen, at)
+	}
+	if _, seen := fixture.stop.PeerSeenAt(testHeadPeerB); seen {
+		t.Fatal("a peer with no exchange was seen")
+	}
+}
+
 func TestHeadStopRevokerRetriesAlarmsAndClears(t *testing.T) {
 	fixture := newTestHeadStop(t)
 	fixture.device.follow(testMainChain, 1, 15)
