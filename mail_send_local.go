@@ -196,6 +196,8 @@ func (self *MailClient) depositSend(ctx context.Context, repo func(repoId Id) ma
 			plaintext.Close()
 			switch {
 			case err != nil:
+				// the sender reads the outcome alone, so why is told here
+				self.log.Infof("[mail]a same-network delivery failed: %v", err)
 			case result != nil && result.Queued != nil:
 				outcomes[index] = MailSendQueued
 				waitingFor[index] = self.storageHolderName()
