@@ -153,7 +153,7 @@ func TestUrHarnessConsoleThreadsPty(t *testing.T) {
 	const amber = "\x1b[38;5;214m"
 	show("[Balance]", amber+badge)
 	send("keep my draft" + down + strings.Repeat(right, 5) + "\r")
-	groups := []string{"Waiting on you (1)", waiting.Title, "app (2)", app.Title, amber + "192h0m0s", work.Title, "web (1)", web.Title, "Waiting on others (1)", pull.Title, "Recently closed (1)", closed.Title, "Dropped (1)", dropped.Title}
+	groups := []string{"Waiting on you (1)", waiting.Title, "app (2)", app.Title, amber + "8d", work.Title, "web (1)", web.Title, "Waiting on others (1)", pull.Title, "Recently closed (1)", closed.Title, "Dropped (1)", dropped.Title}
 	show(groups...)
 	send(strings.Repeat(down, 4) + "\r")
 	show(work.Title, work.Next, work.Repository, work.Source, "Finish", "Drop")

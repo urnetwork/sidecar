@@ -182,7 +182,7 @@ type threadDropLocal struct {
 }
 
 // Resolve the original registered folder, or the attached session's repository, again and refuse paths through
-// replacement links.
+// replacement links. What a run of the person's filed there is the folder's work as any other (§36.13's who).
 func (self *threadDropLocal) registered(ctx context.Context, t *Thread) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -229,10 +229,13 @@ func (self *threadDropLocal) registered(ctx context.Context, t *Thread) error {
 			return ErrThreadFolderRefused
 		}
 		if !held(name) {
+			if self.container == "" {
+				return ErrThreadFolderUnwatched
+			}
 			return ErrThreadFolderRefused
 		}
 	}
-	if t.Where.Repository == "" || t.Source.Kind == ThreadSourceRun && self.container == "" {
+	if t.Where.Repository == "" {
 		return ErrThreadNeedsOwner
 	}
 	return nil

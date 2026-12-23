@@ -95,7 +95,7 @@ func TestUrThreadsLinesSayWhatIsAtRiskAndHowOldTheRefsAre(t *testing.T) {
 			Source: "Claude Code on dana-laptop"},
 	}}}}
 	want := []string{"/src/app (1)", "  a  worktree try: 1 file not committed",
-		"    commit or discard the changes · /src/app /tmp/try · at risk in a temporary folder · remote refs read 3d ago · 1h0m0s · Claude Code on dana-laptop"}
+		"    commit or discard the changes · /src/app /tmp/try · at risk in a temporary folder · remote refs read 3d ago · 1h · Claude Code on dana-laptop"}
 	if lines := urThreadsLines(review); !slices.Equal(lines, want) {
 		t.Fatalf("ur threads prints %q, want %q", lines, want)
 	}

@@ -38,6 +38,8 @@ func copyThreadAttachedStep(step ThreadFinishStep) ThreadFinishStep {
 
 // Select the original authenticated session or its registered folder.
 // A user-edited path cannot choose another target on this device.
+// What a run of the person's filed for a folder of this device is that folder's work, whichever run it was: the one
+// session open in the repository takes it (§36.12), as for a folder's own finding.
 func threadAttachedTarget(v *ThreadVersion) (attachedFinishTarget, error) {
 	none := attachedFinishTarget{}
 	if v == nil || v.Thread == nil || v.Forked || v.Pending || v.WriterSidecarId == (Id{}) || v.EntryId == (Id{}) ||
@@ -46,6 +48,13 @@ func threadAttachedTarget(v *ThreadVersion) (attachedFinishTarget, error) {
 	}
 	row := v.Thread
 	source := row.Source
+	if source.Kind == ThreadSourceRun {
+		folder, err := threadMonitorFolder(row.Where.Repository)
+		if err != nil || folder != row.Where.Repository {
+			return none, ErrThreadNoSession
+		}
+		source = ThreadSource{Kind: ThreadSourceFolder, SidecarId: source.SidecarId, Folder: folder}
+	}
 	if row.Where.Oid == nil || row.What == ThreadWhatStash || row.What == ThreadWhatWorkspace || source.RunId != nil || source.AgentId != nil || source.Kind != ThreadSourceSession && source.Kind != ThreadSourceFolder || source.SidecarId != nil && *source.SidecarId != v.WriterSidecarId ||
 		source.Kind == ThreadSourceSession && (source.Session == "" || source.Harness == "") ||
 		source.Kind == ThreadSourceFolder && (source.Session != "" || source.Harness != "") {
