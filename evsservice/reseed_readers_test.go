@@ -1,8 +1,9 @@
-// A history drop that came with its repo from another store.
+// What this service's own readers take from a record its repo was re-seeded with, beside the devices' readers.
 
 package evsservice
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -16,7 +17,10 @@ func TestReseededDropGoesOnInTheStoreItsRepoWentTo(t *testing.T) {
 	drops := newDropTestFixture(t, 3)
 	fixture := reseedFixtureOf(drops.pushFixture)
 	fixture.gateFormat2(true)
+	writers := []sidecar.Id{fixture.check.signerId, fixture.adminId}
+	state := fixture.appendState(fixture.check.signingKey, writers, writers...)
 	plan, history := drops.dropPlan(false, drops.listedBelow(4))
+	plan.Auth = state.Pin()
 	body := drops.bodyFormat2(plan)
 	fixture.requireCommitted(fixture.reseed(&protocol.EvsReseedRequest{Statement: body.GetStatement(), Payload: body.GetPayload()}), 4)
 	fixture.awaitStepEights()
@@ -25,6 +29,7 @@ func TestReseededDropGoesOnInTheStoreItsRepoWentTo(t *testing.T) {
 	}
 
 	next := drops.plan()
+	next.Auth = state.Pin()
 	drops.create(next, "y")
 	fixture.requireCommitted(fixture.push(next), 5)
 	fixture.awaitStepEights()
@@ -33,5 +38,27 @@ func TestReseededDropGoesOnInTheStoreItsRepoWentTo(t *testing.T) {
 		t.Fatalf("the table holds %+v, want the re-seeded drop pending at version 4", entry)
 	}
 	listed := drops.citingPlan("z", 2)
+	listed.Auth = state.Pin()
 	requireRefusal(t, fixture.post(fixture.token(fixture.check.signerId), fixture.bodyFormat2(listed)), 409, protocol.EvsRefusalCode_EVS_REFUSAL_DROPPED)
+}
+
+// The purge's check reads what a re-seeded version names as it reads a pushed one's, so a list that would delete a
+// segment that version still names is caught.
+func TestPurgeObserveReadsAReseededVersion(t *testing.T) {
+	fixture := reseedFixtureOf(newPushFixture(t, nil))
+	writers := []sidecar.Id{fixture.check.signerId, fixture.adminId}
+	state := fixture.appendState(fixture.check.signingKey, writers, writers...)
+	plan := fixture.kept()
+	plan.Auth = state.Pin()
+	fixture.create(plan, "x")
+	fixture.requireCommitted(fixture.reseed(fixture.reseedBody(plan)), 1)
+	fixture.awaitStepEights()
+	check, _ := fixture.observeCheck()
+	entries, err := check.entryVersionsAt(fixture.ctx, fixture.cluster, fixture.check.repoId, fixture.check.refId, fixture.windowEntryAt(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != len(plan.Changes) || !bytes.Equal(entries[0], plan.Changes[0].EntryVersion) {
+		t.Fatalf("the check read %d entries of the re-seeded version, not %d", len(entries), len(plan.Changes))
+	}
 }
