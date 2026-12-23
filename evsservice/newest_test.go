@@ -594,8 +594,9 @@ func TestRecordPushSourcesShareACheckedPush(t *testing.T) {
 		t.Fatalf("the first read gave %d changes: %v", len(changes), err)
 	}
 	recordBytes, _ := records.Get(world.cluster.ClusterId(), window[0].Place)
-	if held := records.byteCount; held != 2*int64(len(recordBytes)) {
-		t.Errorf("a record of %d bytes and its push count for %d", len(recordBytes), held)
+	keptByteCount := int64(len(recordBytes)) + first.versionPushes[1].byteCount()
+	if records.byteCount != keptByteCount {
+		t.Errorf("a record and its push count for %d bytes, not %d", records.byteCount, keptByteCount)
 	}
 	second := NewRecordPushSource(records, nil, world.cluster, world.repoId, world.refId)
 	if changes, err := second.ChangesAt(world.ctx, 1, window[0], file); err != nil || len(changes) != 1 || second.versionPushes[1] != first.versionPushes[1] {
@@ -624,7 +625,7 @@ func TestRecordPushSourcesShareACheckedPush(t *testing.T) {
 	}
 
 	settings := *world.settings
-	settings.RecordCacheByteCount = 2*int64(len(recordBytes)) + 1
+	settings.RecordCacheByteCount = keptByteCount + 1
 	small := NewRecordCache(&settings)
 	source := NewRecordPushSource(small, nil, world.cluster, world.repoId, world.refId)
 	for index, entry := range window {
@@ -634,6 +635,104 @@ func TestRecordPushSourcesShareACheckedPush(t *testing.T) {
 	}
 	if _, held := small.Get(world.cluster.ClusterId(), window[0].Place); held || settings.RecordCacheByteCount < small.byteCount {
 		t.Errorf("the cache keeps %d bytes of %d, the older record among them: %t", small.byteCount, settings.RecordCacheByteCount, held)
+	}
+}
+
+// What a push changes is kept apart from its record: a later look for another path passes over the push without its
+// record, whether or not the push wrote the names of a directory above it, one for a path below what it removed reads
+// it, and a push the entry does not name is never passed over.
+func TestRecordPushSourcePassesOverPushesOfOtherPaths(t *testing.T) {
+	world := newEvsWorld(t)
+	world.push(&worldChange{path: worldPath("d"), directory: true, version: 1, names: []sidecar.EvsToken{worldToken("a")}}, &worldChange{path: worldPath("d", "a"), version: 1})
+	world.push(&worldChange{path: worldPath("e"), version: 1})
+	world.push(&worldChange{path: worldPath("d"), base: 1})
+	window, _ := EvsHeadWindow(CloneEvsHead(world.head.Head))
+	settings := *world.settings
+	records := NewRecordCache(&settings)
+	source := func() *RecordPushSource {
+		return NewRecordPushSource(records, nil, world.cluster, world.repoId, world.refId)
+	}
+	if _, err := source().ChangesAt(world.ctx, 1, window[0], worldPath("d", "a")); err != nil {
+		t.Fatal(err)
+	}
+	reads := func() int {
+		hitCount, readCount, _ := records.Counts()
+		return hitCount + readCount
+	}
+	if _, err := source().ChangesAt(world.ctx, 3, window[2], worldPath("d")); err != nil {
+		t.Fatal(err)
+	}
+	for name, each := range map[string]struct {
+		version     uint64
+		path        sidecar.EvsTokenPath
+		changeCount int
+		passed      bool
+	}{
+		"the directory":                 {version: 1, path: worldPath("d"), changeCount: 1},
+		"the file":                      {version: 1, path: worldPath("d", "a"), changeCount: 1},
+		"a file beside it":              {version: 1, path: worldPath("d", "b"), passed: true},
+		"below the file":                {version: 1, path: worldPath("d", "a", "x"), passed: true},
+		"another path":                  {version: 1, path: worldPath("e"), passed: true},
+		"a file by its suffix":          {version: 1, path: worldPath("a"), passed: true},
+		"the removed directory":         {version: 3, path: worldPath("d"), changeCount: 1},
+		"a file of a removed directory": {version: 3, path: worldPath("d", "a"), changeCount: 1},
+		"another path beside a removal": {version: 3, path: worldPath("e"), passed: true},
+	} {
+		before := reads()
+		changes, err := source().ChangesAt(world.ctx, each.version, window[each.version-1], each.path)
+		if err != nil || len(changes) != each.changeCount || (reads() == before) != each.passed {
+			t.Errorf("%s: %d changes on %d looks at the record, %v", name, len(changes), reads()-before, err)
+		}
+	}
+	misnamed := *window[1]
+	misnamed.Place = window[0].Place
+	if _, err := source().ChangesAt(world.ctx, 2, &misnamed, worldPath("f")); !errors.Is(err, ErrEvsStatementMismatch) {
+		t.Errorf("a push its entry does not name was passed over: %v", err)
+	}
+
+	settings.ChangedPathsCacheByteCount = records.paths.byteCount
+	if _, err := source().ChangesAt(world.ctx, 2, window[1], worldPath("e")); err != nil {
+		t.Fatal(err)
+	}
+	if count := len(records.paths.keyItems); count != 2 || settings.ChangedPathsCacheByteCount < records.paths.byteCount {
+		t.Errorf("the cache keeps the paths of %d pushes in %d bytes of %d", count, records.paths.byteCount, settings.ChangedPathsCacheByteCount)
+	}
+}
+
+// A read shows a version from the push the look for it checked, and checks the record itself where that isn't the push
+// its window names, of its repo and ref.
+func TestReadPushesTakeTheCheckedPush(t *testing.T) {
+	world := newEvsWorld(t)
+	world.push(&worldChange{path: worldPath("d"), directory: true, version: 1, names: []sidecar.EvsToken{worldToken("a")}}, &worldChange{path: worldPath("d", "a"), version: 1})
+	world.push(&worldChange{path: worldPath("e"), version: 1})
+	window, _ := EvsHeadWindow(CloneEvsHead(world.head.Head))
+	settings := *world.settings
+	records := NewRecordCache(&settings)
+	pushesOf := func(repoId sidecar.Id, head *protocol.EvsHead) *readPushes {
+		return newReadPushes(&EvsEngine{records: records}, world.ctx, world.cluster, repoId, world.refId, head)
+	}
+	fresh, err := pushesOf(world.repoId, world.head.Head).at(1)
+	if err != nil || len(fresh.payload.Changes) != 2 {
+		t.Fatalf("a push no one checked: %+v, %v", fresh, err)
+	}
+	if _, err := NewRecordPushSource(records, nil, world.cluster, world.repoId, world.refId).ChangesAt(world.ctx, 1, window[0], worldPath("d", "a")); err != nil {
+		t.Fatal(err)
+	}
+	checked := records.checkedPush(world.cluster.ClusterId(), window[0].Place)
+	if checked == nil {
+		t.Fatal("the look kept no push")
+	}
+	taken, err := pushesOf(world.repoId, world.head.Head).at(1)
+	if err != nil || taken.statement != checked.statement || len(taken.payload.Changes) != 2 || taken.payload != checked.payload {
+		t.Errorf("a read checked the push again: %+v, %v", taken, err)
+	}
+	for index, change := range taken.payload.Changes {
+		if !change.TokenPath.Equal(fresh.payload.Changes[index].TokenPath) || !bytes.Equal(change.Leaf, fresh.payload.Changes[index].Leaf) {
+			t.Errorf("change %d is another's", index)
+		}
+	}
+	if _, err := pushesOf(sidecar.NewId(), world.head.Head).at(1); !errors.Is(err, ErrEvsStatementMismatch) {
+		t.Errorf("another repo's push was taken: %v", err)
 	}
 }
 

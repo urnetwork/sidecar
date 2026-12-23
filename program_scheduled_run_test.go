@@ -290,6 +290,70 @@ func TestSchedulerReadsPastAnEntrySentBetween(t *testing.T) {
 	}
 }
 
+// The context of a read that ends with its caller, as a view closed while it loads does.
+type testScheduleCutOffKey struct{}
+
+// Streams that list a new push to a read of the key above, and then end it.
+type testScheduleCutOffs struct {
+	*testScheduleListings
+}
+
+func (self *testScheduleCutOffs) Streams(ctx context.Context, logId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
+	if ctx.Value(testScheduleCutOffKey{}) == nil {
+		return self.testScheduleListings.Streams(ctx, logId)
+	}
+	heads, err := self.RecordStreams.Streams(ctx, logId)
+	for i, head := range heads {
+		ahead := *head
+		ahead.Version++
+		heads[i] = &ahead
+	}
+	return heads, err
+}
+
+func (self *testScheduleCutOffs) ReadStream(ctx context.Context, logId, writerId sidecar.Id, after uint64) ([]*sidecar.RecordStreamVersion, error) {
+	if ctx.Value(testScheduleCutOffKey{}) != nil {
+		return nil, context.Canceled
+	}
+	return self.testScheduleListings.ReadStream(ctx, logId, writerId, after)
+}
+
+// Nor does another read of the vault that waits for one of the occurrence's reads and is then cut off, which leaves the
+// reader's log with a push unread until the next read. The run starts once, and its end gets in.
+func TestSchedulerReadsPastAReadCutOff(t *testing.T) {
+	r := newTestProgramRunner(t, 30*time.Minute)
+	world := r.world
+	at := 0
+	var others sync.WaitGroup
+	streams := &testScheduleCutOffs{testScheduleListings: &testScheduleListings{RecordStreams: world.device.tap.RecordStreams}}
+	streams.between = func(listing int) {
+		if listing != at {
+			return
+		}
+		for range 4 {
+			others.Add(1)
+			go func() {
+				defer others.Done()
+				if err := world.record.Reader().Sync(context.WithValue(t.Context(), testScheduleCutOffKey{}, true), world.records.vaultId); !errors.Is(err, context.Canceled) {
+					t.Errorf("the read cut off: %v", err)
+				}
+			}()
+		}
+	}
+	world.device.tap.RecordStreams = streams
+	r.at(time.Hour)
+	reads := streams.count
+	for read := range reads {
+		streams.count, at = 0, read+1
+		world.records.clock.AdvanceTo(r.activated.Add(time.Duration(read+2) * time.Hour))
+		result, err := r.scheduler.RunDue(t.Context(), r.schedule)
+		if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || int(r.calls.Load()) != read+2 {
+			t.Errorf("with reads cut off after listing %d of %d: %+v, %v, after %d runs", at, reads, result, err, r.calls.Load())
+		}
+		others.Wait()
+	}
+}
+
 // A second fire cannot overtake an earlier run. Its skipped time remains
 // the high-water mark after the first run finishes.
 func TestSchedulerSkipsWhilePreviousRuns(t *testing.T) {

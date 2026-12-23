@@ -30,7 +30,7 @@ type RgRepoReader interface {
 // current path again, including paths supplied by the stored listing.
 type RgRepo struct {
 	Remote EvsRepoRemote
-	// The same remote by its network's canonical id, which git takes for it too (GitRemoteUrl); empty for none.
+	// The same remote by its network's canonical id (EvsRepoIdUrl), which git takes for it too; empty for none.
 	IdUrl  string
 	Reader RgRepoReader
 	// An authorized marked node requires the private mark before any lookup.
@@ -148,12 +148,7 @@ func (self *RgAccess) operand(text string) (*rgEvsRef, rgWalkOperand, error) {
 		if repo == nil || repo.Reader == nil || repo.Allow == nil || repo.Remote.Url == "" {
 			continue
 		}
-		root := repo.Remote.Url
-		rest, ok := strings.CutPrefix(text, root)
-		if !ok && repo.IdUrl != "" {
-			root = repo.IdUrl
-			rest, ok = strings.CutPrefix(text, root)
-		}
+		root, rest, ok := cutEvsRepoUrl(text, repo.Remote.Url, repo.IdUrl)
 		if !ok {
 			continue
 		}
@@ -266,9 +261,9 @@ func (self *rgEvsRef) open(ctx context.Context, args *rgArgs, query *SearchQuery
 	if err := self.retainFrame(); err != nil {
 		return err
 	}
-	if !query.Empty() && self.coverage == "" {
+	if !query.Empty() && (self.coverage == "" || self.offline) {
 		if repo, ok := self.repo.Reader.(*EvsRepo); ok {
-			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, self.repo.Remote.RefMode == "git")
+			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, self.repo.Remote.RefMode == "git", self.offline)
 			if self.candidates != nil {
 				self.candidates.ahead = self.filesAfter
 			}
@@ -416,6 +411,11 @@ func (self *rgEvsDirectory) readFileCounted(ctx context.Context, name string, li
 	}
 	if !ref.repo.Allow(string(ref.ref), full) {
 		return rgWalkRead{}, errRgWalkWithheld
+	}
+	// A head that moved also takes the index from the search, so the next file may be one it would have ruled out: start
+	// over before a body is fetched for an answer that is dropped.
+	if err := ref.checkFrame(); err != nil {
+		return rgWalkRead{}, &rgWalkSourceError{cause: err}
 	}
 	sink := &rgEvsGuardedBuffer{harnessLimitedBuffer: harnessLimitedBuffer{limit: limit}, ref: ref, path: full}
 	info, err := ref.repo.Reader.ReadHead(ctx, &EvsReadArgs{RefName: ref.ref, Path: full, NoWait: true, MaxByteCount: limit, Provenance: true}, sink)

@@ -502,7 +502,7 @@ func (self *RecordEvsStreams) ReadMerged(ctx context.Context, repoId Id, ingeste
 		return nil, fmt.Errorf("%w: a merge stream of no migration", ErrRecordDraftInvalid)
 	}
 	key := recordStreamKey{repoId: repoId, writerSidecarId: ingesterSidecarId, migrationId: migrationId}
-	versions, err := self.readStreamTo(ctx, key, afterVersion, nil, nil, nil)
+	versions, err := self.readStreamTo(ctx, key, afterVersion, nil, nil, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -627,7 +627,12 @@ func (self *RecordEvsStreams) mergeStreamHead(ctx context.Context, key recordStr
 	if err != nil {
 		return nil, err
 	}
-	head, err := self.streamHead(ctx, repo, refId, key, true, nil)
+	replay := self.savedReplay(key)
+	var start *recordStreamWalk
+	if replay != nil {
+		start = replay.walk
+	}
+	head, walk, err := self.streamHead(ctx, repo, refId, key, start, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -637,17 +642,8 @@ func (self *RecordEvsStreams) mergeStreamHead(ctx context.Context, key recordStr
 	if head.Version == 0 {
 		return merged, nil
 	}
-	// a head the last replay reached came with no walk (streamHead)
-	replay := self.savedReplay(key)
 	if replay == nil || replay.through != head.Version || replay.chain != head.Chain {
-		if len(head.Statements) == 0 {
-			// another read left an older replay since
-			if head, err = self.streamHead(ctx, repo, refId, key, false, nil); err != nil {
-				return nil, err
-			}
-			merged.Version, merged.Chain = head.Version, bytes.Clone(head.Chain[:])
-		}
-		if replay, err = self.replayStream(ctx, repo, refId, key, head); err != nil {
+		if replay, err = self.replayStream(ctx, repo, refId, key, replay, head, walk); err != nil {
 			return nil, err
 		}
 	}
@@ -667,9 +663,10 @@ func (self *RecordEvsStreams) mergeStreamHead(ctx context.Context, key recordStr
 	return merged, nil
 }
 
-// Replays a stream's pushes past what the binding's replay of it holds, through head, and keeps the replay.
-func (self *RecordEvsStreams) replayStream(ctx context.Context, repo *EvsRepo, refId Id, key recordStreamKey, head *EvsVerifiedHead) (*recordStreamReplay, error) {
-	replay := self.streamReplayOf(key, refId, head.Statements)
+// Replays a stream's pushes past what saved, the replay head was walked on from, holds, through head, and keeps the
+// replay with that walk.
+func (self *RecordEvsStreams) replayStream(ctx context.Context, repo *EvsRepo, refId Id, key recordStreamKey, saved *recordStreamReplay, head *EvsVerifiedHead, walk *recordStreamWalk) (*recordStreamReplay, error) {
+	replay := streamReplayOf(saved, key, head)
 	keys := newEvsReadKeys(repo)
 	epochCounters := map[uint64]*recordStreamCounters{}
 	countersOf := func(pathEpoch uint64) (*recordStreamCounters, error) {
@@ -695,7 +692,7 @@ func (self *RecordEvsStreams) replayStream(ctx context.Context, repo *EvsRepo, r
 			return nil, err
 		}
 	}
-	self.keepStreamReplay(key, replay)
+	self.keepStreamReplay(key, replay, walk)
 	return replay, nil
 }
 

@@ -527,7 +527,9 @@ func testHarnessStrongPrompt(t *testing.T, scenario string) {
 		t.Fatalf("unexpected ordinary completion: %d assistant ends, %q", ended, stop)
 	}
 	wantReceipt := scenario == "admit the replacement" || scenario == "keep the admitted selection" || scenario == "replaced public messages" ||
-		scenario == "measured effort" || scenario == "redacted output"
+		scenario == "measured effort" || scenario == "redacted output" ||
+		// a call that failed or was stopped after output is signed too, over what had come by then (§6.8)
+		scenario == "partial" || scenario == "canceled"
 	wantCall := wantReceipt || scenario == "legacy"
 	wantCatalogReads, wantAttempts := 0, wantEnd
 	if scenario == "legacy" {
@@ -543,6 +545,19 @@ func testHarnessStrongPrompt(t *testing.T, scenario string) {
 	}
 	if wantCall {
 		validateHarnessStrongCall(t, calls[0].Request, laterRequest, system, input, output, call, runId, agentId, budgetId, scenario == "redacted output")
+	}
+	if missed := testHarnessReceiptMissedEvents(t, runs, runId); wantReceipt && missed != 0 {
+		t.Fatalf("a signed call left its run %d missed events", missed)
+	}
+	if scenario == "partial" || scenario == "canceled" {
+		pi := &HarnessPiEntry{}
+		if err := json.Unmarshal(output.body.(*protocol.SessionEntryBody).GetItem(), pi); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"partial": HarnessPiStopError, "canceled": HarnessPiStopAborted}[scenario]
+		if reason := pi.Message().StopReason(); reason != want {
+			t.Fatalf("the output of a call that did not finish ends %q, want %q", reason, want)
+		}
 	}
 	if wantReceipt {
 		admitted := calls[0]

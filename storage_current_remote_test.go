@@ -375,6 +375,23 @@ func (self *storageHolderNameTestAuthority) ClientNames() map[Id]string {
 	return self.names
 }
 
+// The list of pairings names a paired device as this device's own config does, and none it does not name.
+func TestIslandPairingNamesThePeerFromTheConfig(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId, nasId, otherId := NewId(), NewId(), NewId()
+	device := newTestStorageSidecar(t, instance, thisId)
+	device.setIdentity(nil, &SidecarIdentity{SidecarId: thisId, NetworkId: testNetworkId})
+	defer device.closeIslandPairings()
+	device.authorities.authority = &storageHolderNameTestAuthority{names: map[Id]string{nasId: "nas"}}
+	for peerId, want := range map[Id]string{nasId: "nas", otherId: ""} {
+		listed := &IslandPairing{PairingId: peerId, PeerId: peerId, State: IslandPairingPaired}
+		device.islandPairings().describe(t.Context(), listed)
+		if listed.DeviceName != want {
+			t.Errorf("the paired device is named %q, want %q", listed.DeviceName, want)
+		}
+	}
+}
+
 // The mode names a store's holder by its id alone. What a person reads has the name the config gives that device: the
 // storage status and the answer of a holder that is away, which the changes that wait are told by.
 func TestStorageStatusNamesTheHolderFromTheConfig(t *testing.T) {

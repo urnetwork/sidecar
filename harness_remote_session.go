@@ -219,6 +219,9 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 			self.runHosts && (cmd.Type != HarnessRpcHosts || explicit != nil || watch != nil || len(cmd.fields) != 0)) {
 		return nil, ErrHarnessRpcRefused
 	}
+	if self.runLaunch && cmd.Type == HarnessRpcLaunchAgent && sshLaunchWasTaken(self.codec.link) {
+		return nil, ErrHarnessRpcRefused
+	}
 	if join := sshJoinedRun(self.codec.link); join != (Id{}) {
 		check := *cmd
 		check.Origin = self.codec.Header().Origin
@@ -277,6 +280,9 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	response, err := self.exchange(ctx, cmd)
 	if err != nil {
 		return nil, err
+	}
+	if self.runLaunch && cmd.Type == HarnessRpcLaunchAgent && response.Success {
+		sshLaunchTaken(self.codec.link)
 	}
 	refused := self.refusal(ctx, self.codec.Mode())
 	if !stop() || refused != nil {

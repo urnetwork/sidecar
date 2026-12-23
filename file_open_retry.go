@@ -138,7 +138,9 @@ func (self *Sidecar) fileDraftSession(ctx context.Context, vault *filePersonDraf
 		return nil, nil, ErrFileDraftChanged
 	}
 	store := &fileOpenStore{sidecar: self, fileOpenTarget: target, checkpoint: checkpoint, route: route}
-	return &fileEditorSession{settings: vault.settings, store: store, base: base, mine: edit, waiting: waiting}, store, nil
+	session := &fileEditorSession{settings: vault.settings, store: store}
+	session.resume(base, edit, waiting)
+	return session, store, nil
 }
 
 // Whether an editor that is open on this device holds the draft.

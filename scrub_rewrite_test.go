@@ -285,6 +285,63 @@ func TestRedactionWaitsForNoRemovedDevice(t *testing.T) {
 	}
 }
 
+// A phone whose list is full cannot take what the laptop redacts, so the redaction stays open, and both say why it waits
+// for the phone. Said once; and once the phone's list has room it takes the value and the redaction ends.
+func TestRedactionSaysThatAListIsFull(t *testing.T) {
+	world := newTestRecordWorld(t)
+	laptop, phone := world.shareDevice(1, nil), world.shareDevice(2, nil)
+	world.admit(laptop.testRecordDevice)
+	laptop.write(testRecordNote(nil, "the violet key"))
+	if err := phone.list.JoinKeysForTest(laptop.list); err != nil {
+		t.Fatal(err)
+	}
+	phone.seal("password="+testShareToken(3), sidecar.NewId())
+	settings := phone.list.Settings()
+	count := settings.ListEntryCount
+	settings.ListEntryCount = 1
+	laptop.redact("violet key")
+	// beside the phone's question, which the laptop shows too
+	redaction := func() *sidecar.RedactionProgress {
+		view := laptop.view()
+		for _, entry := range view.Entries {
+			if entry.State == sidecar.RedactionStateRedact && view.Progress[entry.Id] != nil {
+				return view.Progress[entry.Id]
+			}
+		}
+		t.Fatalf("the laptop says nothing of its redaction: %+v", view)
+		return nil
+	}
+	testShareSettle(4, laptop, phone)
+	progress := redaction()
+	if progress.Done || len(progress.WaitingFor) != 1 || progress.WaitingFor[0].SidecarId != phone.sidecarId || !progress.WaitingFor[0].ListFull {
+		t.Fatalf("with the phone's list full: %+v", progress)
+	}
+	if said := progress.Text(); said != "Redacting: waits for "+phone.sidecarId.String()[:8]+" (its redaction list is full)" {
+		t.Fatalf("the laptop says %q", said)
+	}
+	confirms := func() int {
+		count := 0
+		for _, stored := range world.storedEntries(phone.sidecarId) {
+			if sidecar.RecordKind(stored.header.GetKind()) == sidecar.RecordKindRedactionConfirm {
+				count += 1
+			}
+		}
+		return count
+	}
+	said := confirms()
+	testShareSettle(2, phone, laptop)
+	if again := confirms(); again != said {
+		t.Fatalf("the phone said it %d times, then %d", said, again)
+	}
+	testShareAlarms(t, laptop.testRecordDevice, phone.testRecordDevice)
+
+	settings.ListEntryCount = count
+	testShareSettle(4, phone, laptop)
+	if progress := redaction(); !progress.Done || progress.Text() != "Redacted from 1 place on 2 devices" {
+		t.Fatalf("once the phone's list has room: %+v", progress)
+	}
+}
+
 // A phone that may not erase decides, and two admins of the vault could rewrite: the one with the lower id is first, the
 // other leaves it to it, and takes over once it stayed away for the takeover time. Each place is rewritten once.
 func TestRedactionRewriteIsTakenOver(t *testing.T) {

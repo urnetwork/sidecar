@@ -157,12 +157,12 @@ func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
 	device := newStorageJoinTestDeviceWith(t, net.networkId, net.owner, &QuotaLimits{Tier: "team"})
 	clock := &identityTestClock{current: time.UnixMilli(net.timeMs)}
 	device.sidecar.clock = clock
-	asked := 0
+	asked, status := 0, http.StatusOK
 	answered := `{"entries":[],"rows":[],"genesis":"bm90IHRoaXMgbG9n","tip":{"n":1,"chain":"` + strings.Repeat("A", 43) + `="}}`
 	device.sidecar.sidecarApi = newTestSidecarApi(t, &scriptedApiTransport{
 		answer: func(request *http.Request, requestBody []byte) (*http.Response, error) {
 			asked++
-			return syntheticResponse(request, 200, answered, nil), nil
+			return syntheticResponse(request, status, answered, nil), nil
 		},
 	})
 	component := newTestStorageComponent(t, device.sidecar, false)
@@ -189,7 +189,8 @@ func TestADeviceOffersTheMoveUpOnceItsLogStands(t *testing.T) {
 	if moves := offered(); len(moves) != 0 || asked != 1 {
 		t.Fatalf("with another log at api the device offers %d moves, api asked %d times", len(moves), asked)
 	}
-	answered = `{"entries":[],"rows":[]}`
+	// the device enrolled at home before the plan, so its store keeps the log and api holds none of it
+	status, answered = http.StatusConflict, `{"code":"local_store"}`
 	if moves := offered(); len(moves) != 0 || asked != 1 {
 		t.Fatalf("api was asked %d times inside one interval, %d moves", asked, len(moves))
 	}

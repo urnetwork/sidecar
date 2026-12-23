@@ -31,21 +31,21 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// Notes that the harness's own model read text, which held what matched, and that its vendor keeps it where it does.
-// The run's lock is held.
-func (self *Ingest) noteReadWithLock(run *ingestRun, redactor *sidecar.Redactor, text []byte) {
+// Who had the run's text as written before a hook or its transcript brought it here: the harness's own model, and its
+// vendor where that keeps the session. The run's lock is held.
+func (self *Ingest) readersWithLock(run *ingestRun) []*sidecar.RedactionSentTo {
 	if run.state.Harness == "" {
-		return
+		return nil
 	}
-	listed := redactor.ListedIn(text)
+	readers := []*sidecar.RedactionSentTo{}
 	if sync := self.vendorSyncWithLock(run); sync != nil {
 		// the harness syncs its own session, whoever answers its model calls
-		redactor.NoteSent(listed, sync)
+		readers = append(readers, sync)
 	}
 	if gateway, ok := run.network.(ingestGatewayNetwork); ok && gateway.SessionGatewayRecorded(run.runId) {
-		return
+		return readers
 	}
-	redactor.NoteSent(listed, sidecar.RedactionSentToOwnModel(run.state.Harness, run.runId, self.clock.Now().UnixMilli()))
+	return append(readers, sidecar.RedactionSentToOwnModel(run.state.Harness, run.runId, self.clock.Now().UnixMilli()))
 }
 
 // The copy the harness's vendor keeps of the run's session as it goes, nil where none is known.

@@ -204,9 +204,10 @@ func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool
 	if err != nil {
 		return nil, err
 	}
-	if view.head.chain != head.chain || view.erasureSetUnreadable || view.newerFormat || view.writeRoot().off() {
+	if view.head.chain != head.chain || view.erasureSetUnreadable || view.newerFormat {
 		return nil, ErrEvsIndexExcluded
 	}
+	indexOff := view.writeRoot().off()
 	key, err := self.client.args.Gkm.CurrentRepoKey(ctx, self.repoId)
 	if err != nil {
 		return nil, err
@@ -215,12 +216,16 @@ func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool
 	if err != nil {
 		return nil, err
 	}
-	_, names, err := view.readNames(ctx, refKey)
-	if err != nil {
-		return nil, err
+	names, after, covered := map[[indexIdByteCount]byte]*FileName(nil), uint64(0), (func(uint64, Id) bool)(nil)
+	if !indexOff {
+		// with the index off no writer keeps the partition, and what may be left of one says nothing: the ref's own
+		// pushes hold every name then
+		if _, names, err = view.readNames(ctx, refKey); err != nil {
+			return nil, err
+		}
+		after = view.namesThrough()
 	}
-	after, covered := view.namesThrough(), (func(uint64, Id) bool)(nil)
-	if git {
+	if git && !indexOff {
 		// the companion commits on its own ref, and says in its rows what it holds of this one
 		horizon, writers := indexCoverageRows(view.writeRoot(), refId)
 		after = horizon
@@ -232,8 +237,12 @@ func (self *EvsRepo) readFileNames(ctx context.Context, refName []byte, git bool
 	}
 	out := &FileNames{HeadVersion: contentVersion, RepoId: self.repoId, RefId: refId}
 	if !since.complete {
-		if view.writeRoot().namesManifestFile == nil {
-			if out, err = self.heldFileNames(refId, "indexing"); err != nil {
+		reason := "indexing"
+		if indexOff {
+			reason = "index off"
+		}
+		if indexOff || view.writeRoot().namesManifestFile == nil {
+			if out, err = self.heldFileNames(refId, reason); err != nil {
 				return nil, err
 			}
 		} else {
@@ -311,7 +320,9 @@ func (self *EvsRepo) HeldFileNames(ctx context.Context, refName []byte) (*FileNa
 // A caller must supply both the authenticated repo handle and its path guard.
 type FileFindRepo struct {
 	Remote EvsRepoRemote
-	Names  func(context.Context, []byte, bool) (*FileNames, error)
+	// The same repo by its network's canonical id (EvsRepoIdUrl), which a path may name it by; empty for none.
+	IdUrl string
+	Names func(context.Context, []byte, bool) (*FileNames, error)
 	// The names this device holds, for a store known to be out of reach. Nil asks the store again.
 	Held func(context.Context, []byte) (*FileNames, error)
 	// Whether the repo may be read at all, for the empty name, asked before its names are read and again after, and
@@ -353,10 +364,11 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 		var ref []byte
 		prefix := ""
 		if args.Path != "" {
-			rest, ok := strings.CutPrefix(args.Path, remote)
+			root, rest, ok := cutEvsRepoUrl(args.Path, repo.Remote.Url, repo.IdUrl)
 			if !ok {
 				continue
 			}
+			remote = root
 			if named, ok := strings.CutPrefix(rest, "@"); ok {
 				branch, inside, _ := strings.Cut(named, "/")
 				if branch == "" || !indexNameAllowed(branch) {
@@ -480,7 +492,7 @@ func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock C
 		if !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
 			continue
 		}
-		repo := &FileFindRepo{Remote: remote, Names: reader.FileNames, Allow: func(name string) bool {
+		repo := &FileFindRepo{Remote: remote, IdUrl: EvsRepoIdUrl(network.Identity(), id), Names: reader.FileNames, Allow: func(name string) bool {
 			if name != "" {
 				// the grant is of the whole repo, so it is asked once a reading and not once a name
 				return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, harnessRepoRead, name)}) == nil

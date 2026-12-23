@@ -142,6 +142,46 @@ func sshDeviceRunLaunch(link HarnessAttachLink, origin *HarnessOrigin) bool {
 	return header.Mode == HarnessAttachModeCarried && sshSameLaunchRun(header.Origin, origin)
 }
 
+// The host took the link's one launch, so the link now only brings the child's end.
+func sshLaunchTaken(link HarnessAttachLink) {
+	if device, ok := link.(*sshDeviceLink); ok && device != nil {
+		device.launched.Store(true)
+	}
+}
+
+// Whether the host took the link's one launch.
+func sshLaunchWasTaken(link HarnessAttachLink) bool {
+	device, ok := link.(*sshDeviceLink)
+	return ok && device != nil && device.launched.Load()
+}
+
+// Whether the link still serves the run it was opened for, whose origin now is
+// given. Until the host took the launch, that must be the origin the link was
+// signed with. From then on nothing of the run goes to the host, and the run may
+// have read something untrusted meanwhile, as another child's answer: its taint
+// may have been added, and may not be gone.
+func sshDeviceRunFollow(link HarnessAttachLink, origin *HarnessOrigin) bool {
+	if sshDeviceRunLaunch(link, origin) {
+		return true
+	}
+	if !sshLaunchWasTaken(link) || origin == nil || !origin.Tainted {
+		return false
+	}
+	signed := *origin
+	signed.Tainted = false
+	return sshDeviceRunLaunch(link, &signed)
+}
+
+// Hold a launch link to its target and to the parent's run as it is now.
+func sshLaunchAuthorize(opening context.Context, target, caller Id, authorize func(context.Context, HarnessAttachLink, Id) error) func(context.Context, HarnessAttachLink, Id) error {
+	return func(ctx context.Context, link HarnessAttachLink, peer Id) error {
+		if authorize == nil || peer != caller || !sshDeviceRunFollow(link, sshLaunchOrigin(opening, target)) {
+			return ErrHarnessRpcRefused
+		}
+		return authorize(ctx, link, peer)
+	}
+}
+
 // Open the selected writer and only while its parent is current.
 func (self *Sidecar) launchChannel(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, dial, dialEnclave SshDeviceDial) (*HarnessRemoteSession, error) {
 	ctx = context.WithValue(ctx, sshLaunchAgent{}, parent)
@@ -170,10 +210,9 @@ func (self *Sidecar) launchChannel(ctx context.Context, parent *harnessAgent, ta
 	if err != nil {
 		return nil, err
 	}
-	opening := ctx
-	authorize := args.Authorize
+	authorize := sshLaunchAuthorize(ctx, target.writer, target.CallerId, args.Authorize)
 	args.Authorize = func(ctx context.Context, link HarnessAttachLink, peer Id) error {
-		if authorize == nil || !target.standing() || peer != target.CallerId || !sshDeviceRunLaunch(link, sshLaunchOrigin(opening, target.writer)) {
+		if !target.standing() {
 			return ErrHarnessRpcRefused
 		}
 		return authorize(ctx, link, peer)

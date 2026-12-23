@@ -231,6 +231,10 @@ const (
 	RedactionAnswerKeep   = "keep"
 )
 
+// What no program reaches once a value is redacted (§37.11's named row). A display text.
+const RedactionUnreached = "Earlier main-screen output, terminal logs and saved windows, multiplexer history and paste buffers, " +
+	"notifications, screenshots, and pasted copies may still contain the text."
+
 // What a decision or a `redact` did.
 type RedactionDecided struct {
 	EntryIds []string `json:"entry_ids"`
@@ -241,6 +245,9 @@ type RedactionDecided struct {
 	HistoryRewritePending bool `json:"history_rewrite_pending,omitempty"`
 	// The affected files keep their actual names. Only the repo is shown.
 	FileRepositories []string `json:"file_repositories,omitempty"`
+	// RedactionUnreached where a value turned to redact: the places its result names, on whichever screen the person
+	// answered.
+	Unreached string `json:"unreached,omitempty"`
 	// Where the value had gone by the time it was redacted, which redacting it cannot take back (§37.10).
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
 	// As RedactionPreview's.
@@ -387,12 +394,16 @@ type redactionListFile struct {
 	// A new mandatory rule can mask history despite an earlier Keep.
 	MandatoryHistory bool `json:"mandatory_history,omitempty"`
 	// The person has decided about a value on this device, which lets it make the repo the shared key lives in.
-	ShareConfirmed bool              `json:"share_confirmed,omitempty"`
-	Version        int               `json:"version"`
-	RulesVersion   int               `json:"rules_version"`
-	Epochs         []*redactionEpoch `json:"epochs"`
-	Entries        []*RedactionEntry `json:"entries"`
-	Asks           []*RedactionAsk   `json:"asks"`
+	ShareConfirmed bool `json:"share_confirmed,omitempty"`
+	// By value, the notes of the person's memory this device's rewrite met it in, of the vault that memory is in
+	// (scrub_rewrite_memory.go): once a note is written again nothing in the vault says that it held the value.
+	MemoryVaultId *Id               `json:"memory_vault_id,omitempty"`
+	MemoryNotes   map[string][]Id   `json:"memory_notes,omitempty"`
+	Version       int               `json:"version"`
+	RulesVersion  int               `json:"rules_version"`
+	Epochs        []*redactionEpoch `json:"epochs"`
+	Entries       []*RedactionEntry `json:"entries"`
+	Asks          []*RedactionAsk   `json:"asks"`
 }
 
 // A secret-named variable's value, matched exactly for a session: its length, fingerprint and HMAC under the list's
@@ -1146,7 +1157,7 @@ func (self *RedactionList) decide(decisions []*RedactionDecision) (*RedactionDec
 		state := RedactionStateKept
 		if answer.answer == RedactionAnswerRedact {
 			state = RedactionStateRedact
-			decided.HistoryRewritePending = true
+			decided.HistoryRewritePending, decided.Unreached = true, RedactionUnreached
 			decided.Caveats = append(decided.Caveats, entry.Caveats()...)
 		}
 		entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs = state, RedactionDeciderYou, RedactionDecidedCard, now.UnixMilli()
@@ -1390,7 +1401,7 @@ func (self *RedactionList) redact(value []byte) (*RedactionDecided, error) {
 			other.LastCharacters = ""
 		}
 	}
-	decided := &RedactionDecided{EntryIds: []string{entry.Id}, HistoryRewritePending: true}
+	decided := &RedactionDecided{EntryIds: []string{entry.Id}, HistoryRewritePending: true, Unreached: RedactionUnreached}
 	self.historyRevision++
 	if decided.HistoryRewritePending {
 		self.historyRedacted = true

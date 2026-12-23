@@ -72,6 +72,11 @@ func (self *codex) run() error {
 				if err := self.turn(line["id"], params); err != nil {
 					return err
 				}
+				if self.program.Own && self.turns == 1 {
+					if err := self.own(); err != nil {
+						return nil
+					}
+				}
 			}
 		}
 	}
@@ -126,6 +131,18 @@ func (self *codex) turn(id json.RawMessage, params map[string]json.RawMessage) e
 		}
 	}
 	self.completed("completed", nil)
+	return nil
+}
+
+// A turn no message started, as a schedule of its own would: it speaks, asks for a command and works until it is stopped.
+func (self *codex) own() error {
+	self.turnId = "standin-own"
+	self.wire.write(map[string]any{"method": "turn/started", "params": map[string]any{"threadId": codexThread, "turn": map[string]any{"id": self.turnId, "status": "inProgress"}}})
+	err := self.step(&Step{Say: "Nobody asked.", Wait: true})
+	if err != errStopped {
+		return err
+	}
+	self.completed("interrupted", nil)
 	return nil
 }
 

@@ -362,8 +362,8 @@ func (self *gkmGroupManager) draftCreate(ctx context.Context, state GkmAuthView,
 	return &gkmCreateDraft{groupId: groupId, repoKey: bytes.Clone(key.repoKey), request: request}, nil
 }
 
-// Step 3: POST /gkm/groups with the draft's bytes, sent again while its answer is lost. taken says the owner marker
-// holds another repo.
+// Step 3: POST /gkm/groups with the draft's bytes, sent again while its answer is lost or gkm sheds it. taken says the
+// owner marker holds another repo.
 func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDraft) (taken bool, err error) {
 	client := self.client
 	request := &protocol.GkmGroupCreateRequest{}
@@ -382,6 +382,11 @@ func (self *gkmGroupManager) postCreate(ctx context.Context, draft *gkmCreateDra
 			return false, nil
 		case refused && gkmError.Status == http.StatusConflict:
 			return true, nil
+		case refused && gkmError.Status == http.StatusTooManyRequests && sendCount+1 < client.settings.CommitSendCount:
+			if err := client.waitShed(ctx, gkmError); err != nil {
+				return false, err
+			}
+			continue
 		case refused:
 			return false, err
 		case ctx.Err() != nil:

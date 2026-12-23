@@ -57,7 +57,8 @@ func (self *RecordEvsStreams) bodyReads() recordBodyReads {
 func (self *recordEvsBodyReads) take(key recordStreamKey, version uint64) (*recordBodyWalk, *evsReadObjects) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.walk == nil || self.walk.streamKey != key || self.walk.head.Version < version {
+	if self.walk == nil || self.walk.streamKey != key || self.walk.head.Version < version ||
+		version <= self.walk.head.FromVersion {
 		return nil, nil
 	}
 	segments := self.segments

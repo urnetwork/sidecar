@@ -285,4 +285,8 @@ func TestSearchSignerDrainEndsThePasses(t *testing.T) {
 	if served.engine.Waiting() != "draining" {
 		t.Fatalf("waiting %q", served.engine.Waiting())
 	}
+	// a stop is no failure of the passes it cuts (TOOL-1)
+	if lines := world.log.Lines(); slices.ContainsFunc(lines, func(line string) bool { return strings.Contains(line, "pass failed") }) {
+		t.Fatalf("the drain is logged as the jobs' failure: %q", lines)
+	}
 }

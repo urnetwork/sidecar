@@ -44,19 +44,19 @@ func (self *harnessContinueLink) resolve(ctx context.Context, name string, captu
 	core := self.owner
 	local, err := core.sshAttachIdentity()
 	if err != nil {
-		return none, ErrSessionContinueEnclave
+		return none, core.noContinuation("this device's SSH key does not stand")
 	}
 	store, err := core.EnclaveSettingsStore()
 	if err != nil || store == nil {
-		return none, ErrSessionContinueEnclave
+		return none, core.noContinuation("no store of the enclaves' settings")
 	}
 	place, err := store.place()
 	if err != nil || place == nil || place.sidecarId != local.device {
-		return none, ErrSessionContinueEnclave
+		return none, core.noContinuation("no vault to read the enclaves' settings in")
 	}
 	scope, err := core.CaptureMemberTeamScope(ctx, place.memberId)
 	if err != nil || scope == nil || !scope.Current() {
-		return none, ErrSessionContinueEnclave
+		return none, core.noContinuation("the member's scope does not stand")
 	}
 	id, err := store.ResolveName(ctx, name)
 	if err != nil {
@@ -64,34 +64,43 @@ func (self *harnessContinueLink) resolve(ctx context.Context, name string, captu
 	}
 	read, err := store.readAt(ctx, place, id)
 	if err != nil || read == nil || read.File == nil || read.File.Name != name || read.File.Role != "agents" || len(read.File.Incarnations) == 0 || len(read.PassedOver) != 0 || read.Version != read.base {
-		return none, ErrSessionContinueEnclave
+		return none, core.noContinuation("the enclave's settings do not stand")
 	}
 	last := read.File.Incarnations[len(read.File.Incarnations)-1]
 	if last == nil || last.SidecarId == nil || *last.SidecarId == (Id{}) || last.Step != EnclaveStepRunning {
-		return none, ErrSessionContinueEnclave
+		return none, core.noContinuation("the enclave does not run")
 	}
 	target := RemoteHarnessTarget{Name: "enclave:" + name, NetworkId: local.network, MemberId: place.memberId, CallerId: local.device, EnclaveId: id, Incarnation: last.Incarnation, writer: *last.SidecarId, scope: scope}
 	verifier, err := core.EnclaveVerifier()
 	if err != nil || verifier == nil {
-		return none, ErrSessionContinueEnclave
+		return none, core.noContinuation("nothing here verifies an enclave's evidence")
 	}
 	instance, err := sshEnclaveFromSettings(read.File, target, verifier.formats)
 	if err != nil {
-		return none, ErrSessionContinueEnclave
+		return none, core.noContinuation("the enclave's evidence does not hold")
 	}
 	key, err := local.registry.HostKey(id, target.writer, instance.keys.GetSshHostPublicKey())
 	if err != nil || key == nil {
-		return none, ErrSessionContinueEnclave
+		return none, core.noContinuation("the enclave's host key does not stand")
 	}
 	grant := &sshDeviceGrant{local: local, enclave: instance, source: AclSidecarSubject(local.device), target: target.writer, sourceKey: local.signer.PublicKey(), targetKey: key}
 	view, err := core.childReach(ctx, target)
 	if err != nil || !view.valid() || view.read == nil || view.read.Version != read.Version || grant.verify() != nil || !scope.Current() {
-		return none, ErrSessionContinueEnclave
+		return none, core.noContinuation("this device may not reach the enclave, or its settings moved")
 	}
 	if captured != nil {
 		*captured = view
 	}
 	return harnessContinuationTarget(view, instance)
+}
+
+// The refusal a person hears, which says nothing of the enclave. What was missing is for this device's own log, in
+// fixed words, as a command's route has it (sshNoRoute).
+func (self *Sidecar) noContinuation(why string) error {
+	if self.log != nil {
+		self.log.Infof("[harness]no enclave to continue a run in: %s", why)
+	}
+	return ErrSessionContinueEnclave
 }
 
 // Current guest policy includes service and listener dials even when

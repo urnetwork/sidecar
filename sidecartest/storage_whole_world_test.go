@@ -266,7 +266,8 @@ func testWholeMoveGoesOnFromEveryKill(t *testing.T, down bool) {
 }
 
 // A store that moved away comes back whole into the tombstone it left (§11.13.1's again row), once its frees are done:
-// the history it left with and what the other store took since, at the one that held it first.
+// the history it left with and what the other store took since, at the one that held it first. Started before that, the
+// move waits, says why, and goes on when it is started again.
 func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 	world := newWholeWorld(t)
 	engine := world.wholeEngine(nil)
@@ -280,15 +281,6 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 
 	home, away := world.source, world.destination
 	world.clock.Advance(time.Minute)
-	outcome, err := evsservice.RunShred(world.ctx, home.host.ServiceHost(), &evsservice.EvsShredDeps{
-		// the world's one gkm keeps its groups on this cluster for both stores
-		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
-			return nil
-		},
-	}, evsservice.EvsShredArgs(world.repoId, world.migrationId, false))
-	if err != nil || outcome != evsservice.EvsShredFirstPassDone {
-		t.Fatalf("the moved repo's frees: %v, %v", outcome, err)
-	}
 	world.useStore(away)
 	writer := world.device("w", nil)
 	for _, path := range []string{"ledger/c", "ledger/d"} {
@@ -297,11 +289,25 @@ func TestStorageWholeMoveComesBackIntoItsTombstone(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	left := world.migrationId
 	world.source, world.destination, world.down = away, home, true
 	world.migrationId, world.held, world.verified = sidecar.NewId(), nil, map[sidecar.Id]bool{}
 	engine = world.wholeEngine(nil)
 	world.proposeWhole(engine)
 	migration, err = engine.Start(world.ctx, world.migrationId, world.holderId, sidecar.SidecarActConfirmed)
+	if err == nil || !strings.Contains(err.Error(), "still deletes the copy of this repo") || migration != nil && migration.State != sidecar.SidecarMigrationPaused {
+		t.Fatalf("before the store freed its copy the move is %+v: %v", migration, err)
+	}
+	outcome, err := evsservice.RunShred(world.ctx, home.host.ServiceHost(), &evsservice.EvsShredDeps{
+		// the world's one gkm keeps its groups on this cluster for both stores
+		ShredGroup: func(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, final bool) error {
+			return nil
+		},
+	}, evsservice.EvsShredArgs(world.repoId, left, false))
+	if err != nil || outcome != evsservice.EvsShredFirstPassDone {
+		t.Fatalf("the moved repo's frees: %v, %v", outcome, err)
+	}
+	migration, err = engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
 	if err != nil {
 		t.Fatal(err)
 	}

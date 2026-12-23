@@ -166,3 +166,41 @@ func TestMailBlockChoiceWaitsForItsReceivers(t *testing.T) {
 		}
 	})
 }
+
+// Two of a person's devices hear of one choice at once, and one files the set's shares. The other leaves them to it for
+// as long as the claim stands, and takes over from a device that went away or whose clock runs ahead.
+func TestMailBlockSharesAreFiledByOneDevice(t *testing.T) {
+	ctx, store := t.Context(), newMailVaultTestStore()
+	first := newMailVaultTestDevice(t, store, testMailVaultDeviceId, nil)
+	second := newMailVaultTestDevice(t, store, testMailVaultOtherId, nil)
+	read := func(device *mailVaultTestDevice) *mailBlockPublication {
+		t.Helper()
+		publication, err := device.vault.blockPublication(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return publication
+	}
+	mine, late := read(first), read(second)
+	if err := mine.claimShares(ctx, first.vault, testMailVaultDeviceId); err != nil {
+		t.Fatal(err)
+	}
+	if err := late.claimShares(ctx, second.vault, testMailVaultOtherId); !errors.Is(err, ErrMailStoreConflict) {
+		t.Fatalf("a claim over another that it had not read answered %v", err)
+	}
+	if err := read(second).claimShares(ctx, second.vault, testMailVaultOtherId); !errors.Is(err, errMailBlockSharesTaken) || !mailBlockRepoForming(err) {
+		t.Fatalf("a claim beside one that stands answered %v", err)
+	}
+	if err := read(first).claimShares(ctx, first.vault, testMailVaultDeviceId); err != nil {
+		t.Fatalf("the device that holds the claim: %v", err)
+	}
+	second.clock.now = second.clock.now.Add(first.vault.settings.blockSettings().ReceiverTimeout / 2)
+	if err := read(second).claimShares(ctx, second.vault, testMailVaultOtherId); err != nil {
+		t.Fatalf("a claim that has lapsed was not taken over: %v", err)
+	}
+	ahead := read(first)
+	ahead.SharesUntil = first.clock.Now().Add(time.Hour).UnixMilli()
+	if err := ahead.claimShares(ctx, first.vault, testMailVaultDeviceId); err != nil || ahead.SharesBy != testMailVaultDeviceId {
+		t.Fatalf("a claim an hour ahead held the shares: %v", err)
+	}
+}

@@ -73,12 +73,29 @@ func TestHarnessPersonTextReachesAPairedDevicesAgent(t *testing.T) {
 			t.Fatalf("a text arrived as %+v", origin)
 		}
 	}
+	// a prompt for an agent at work is refused and joins no queue, and the link takes the next text
+	working := func(running bool) {
+		paired.agent.stateLock.Lock()
+		defer paired.agent.stateLock.Unlock()
+		paired.agent.running = running
+	}
+	working(true)
+	if _, err := session.ManageAgent(ctx, paired.agent.id, HarnessRpcPrompt, "while it works"); !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatalf("a prompt for an agent at work: %v", err)
+	}
+	if texts, _ := paired.queued(); len(texts) != 2 {
+		t.Fatalf("after the refused prompt the agent holds %q", texts)
+	}
+	if _, err := session.ManageAgent(ctx, paired.agent.id, HarnessRpcSteer, "one day more"); err != nil {
+		t.Fatalf("a steer after the refused prompt: %v", err)
+	}
+	working(false)
 	// the pairing's end is the texts' end, on the open link too
 	paired.net.mustPost(paired.net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, paired.net.revocation(paired.laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_UNPAIRED))
 	if _, err := session.ManageAgent(ctx, paired.agent.id, HarnessRpcSteer, "after the unpairing"); err == nil {
 		t.Fatal("an unpaired device's agent took a text")
 	}
-	if texts, _ := paired.queued(); len(texts) != 2 {
+	if texts, _ := paired.queued(); len(texts) != 3 {
 		t.Fatalf("after the unpairing the agent holds %q", texts)
 	}
 }
@@ -184,6 +201,71 @@ func TestHarnessPairedTextIsTakenOnceForWhatItWasSignedOver(t *testing.T) {
 		change(changed)
 		if _, ok := changed.takePairedText(good(1), row); ok {
 			t.Errorf("%s took a person's text", what)
+		}
+	}
+}
+
+// A text reaches the run it was signed for alone: one the agent took up while the signature was checked gets none of
+// it, and neither does the agent once the caller's rights ended meanwhile.
+func TestHarnessPairedTextReachesNoOtherRun(t *testing.T) {
+	for what, during := range map[string]func(paired *testSshPaired) error{
+		"": func(*testSshPaired) error { return nil },
+		"another run": func(paired *testSshPaired) error {
+			_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+			run := newHarnessTestRun(t, runs, &HarnessRunArgs{AgentId: paired.agent.id})
+			paired.agent.stateLock.Lock()
+			defer paired.agent.stateLock.Unlock()
+			paired.agent.run = run
+			return nil
+		},
+		"rights that ended": func(*testSshPaired) error { return ErrHarnessRpcRefused },
+	} {
+		paired := newTestSshPaired(t)
+		paired.running(t)
+		caller, host := paired.laptop, paired.net.owner
+		row, _ := paired.agent.manageListRow()
+		link := &sshDeviceLink{
+			exchange: []byte("this link's exchange"),
+			header:   HarnessAttachHeader{SidecarId: caller.sidecarId, Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin()},
+			grant: &sshDeviceGrant{
+				local: paired.identity(t, host, "own ssh"), source: AclSidecarSubject(caller.sidecarId), target: host.sidecarId, identity: caller.publicKey(),
+			},
+		}
+		statement, err := NewHarnessAttachOrigin(&HarnessAttachOriginArgs{
+			NetworkId: paired.net.networkId, SidecarId: caller.sidecarId, DeviceSidecarId: host.sidecarId,
+			ExchangeHash: harnessPairedTextExchange(link.exchange, HarnessRpcSteer, row.Id, row.Run, 1, "exact"), Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		signed, err := testSshPairedSign(caller)(statement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := NewHarnessRpcCommand("text", HarnessRpcSteer)
+		cmd.Origin = HarnessPersonOrigin()
+		for name, value := range map[string]any{"agent": row.Id.String(), "message": "exact", "text_seq": 1, "text_signed": data} {
+			if err := cmd.SetField(name, value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		server, err := NewHarnessRpcServer(paired.harness, func(context.Context, HarnessAttachLink, Id, *Harness) error {
+			if link.textSeq == 0 {
+				return nil
+			}
+			// the text's signature was checked and its place taken
+			return during(paired)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = server.manageExisting(t.Context(), link, caller.sidecarId, cmd, nil)
+		if texts, _ := paired.queued(); (what == "") != (err == nil) || (what == "") != (len(texts) == 1) {
+			t.Errorf("with %q meanwhile the agent holds %q, %v", what, texts, err)
 		}
 	}
 }

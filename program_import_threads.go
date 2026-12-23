@@ -7,7 +7,9 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strings"
 )
 
@@ -83,6 +85,53 @@ func fileImportPull(ctx context.Context, store HarnessThreads, thread *Thread, p
 	opened(again)
 	_, err = store.File(ctx, &ThreadFileArgs{Thread: again, Source: RecordSourceObserved})
 	return err
+}
+
+// See programImportBranchHost. The page waits no longer for the vault than a run does.
+func (self *programImportOwner) importBranches(ctx context.Context, name string) ([]ProgramImportBranchRow, error) {
+	store, err := self.importThreads()
+	if err != nil {
+		return nil, err
+	}
+	return listImportBranches(threadRunContext(ctx, store.Settings()), store, name)
+}
+
+// The import's branches and pull requests in store, the open ones first and each newest first, a branch once however often
+// it was filed: as its open thread has it, else as its last one. One the person dropped is off the page, as it is off Left open.
+func listImportBranches(ctx context.Context, store HarnessThreads, name string) ([]ProgramImportBranchRow, error) {
+	versions, err := store.List(ctx)
+	versions = slices.DeleteFunc(versions, func(version *ThreadVersion) bool {
+		thread := version.Thread
+		return thread.What != ThreadWhatChildBranch && thread.What != ThreadWhatPullRequest ||
+			!strings.HasPrefix(thread.Where.Branch, "ur/"+name+"/") || !strings.HasPrefix(thread.Where.Repository, gitRemoteScheme)
+	})
+	slices.SortStableFunc(versions, func(a, b *ThreadVersion) int {
+		if open := a.Thread.State.Counted(); open != b.Thread.State.Counted() {
+			if open {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(b.Thread.ActivityMillis, a.Thread.ActivityMillis)
+	})
+	seen := map[[2]string]bool{}
+	versions = slices.DeleteFunc(versions, func(version *ThreadVersion) bool {
+		at := [2]string{version.Thread.Where.Repository, version.Thread.Where.Branch}
+		again := seen[at]
+		seen[at] = true
+		return again || version.Thread.State == ThreadStateDropped
+	})
+	rows := []ProgramImportBranchRow{}
+	for _, version := range versions {
+		thread := version.Thread
+		row := ProgramImportBranchRow{Repository: thread.Where.Repository, Branch: thread.Where.Branch, PullRequest: thread.Where.PullRequest,
+			State: harnessThreadStateNames[thread.State]}
+		if thread.State.Counted() {
+			row.Fetch = gitFetchCommand(row.Repository, row.Branch)
+		}
+		rows = append(rows, row)
+	}
+	return rows, err
 }
 
 // Files what a run just pushed. The branch stands in the person's store whatever comes of this, so a vault that takes

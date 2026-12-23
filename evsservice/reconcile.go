@@ -8,7 +8,8 @@
 //	       deletion repo/ shows as restore would (decideRestore), each P0 lifecycle
 //	queue  each deleted repo's start, 7 d 10 min after its RepoDelete's entry, each shredding repo's shred, and the
 //	       frees of each moved repo that has objects or keys left, under the shred's once keys (shred.go). The hosted
-//	       evs has no queue of its own (it holds no Postgres), so there this walk is what frees a repo that moved home
+//	       evs has no queue of its own (it holds no Postgres), so there this walk is what frees a repo that moved home.
+//	       A moved repo's frees ask nothing of the projection, which a device's store has yet to load as it opens
 //
 // The walk lists repo/ a page at a time and reads each object from the cluster. A repo/ that names no network is
 // held to plan-EVSB-repo-network: nothing is applied to it, though a shred it already shows is queued, which keeps
@@ -115,7 +116,9 @@ func reconcileRepo(ctx context.Context, host *sidecar.ServiceHost, deletions Evs
 		return err
 	}
 	object := read.Object
-	if deletions != nil && len(object.GetNetworkId()) == 16 {
+	// a statement of the projection changes no repo/ in another state
+	applies := object.GetState() == protocol.EvsRepoState_EVS_REPO_ACTIVE || object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED
+	if deletions != nil && applies && len(object.GetNetworkId()) == 16 {
 		deletion, err := deletions.RepoDeletion(ctx, sidecar.Id(object.GetNetworkId()), repoId)
 		if err != nil {
 			return err

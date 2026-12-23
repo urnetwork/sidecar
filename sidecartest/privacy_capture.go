@@ -584,9 +584,11 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 		}) || slices.ContainsFunc(credentialRules, func(rule *privacyCredentialRule) bool {
 			return finding.NeedleKind == privacyNeedleSecret && finding.Class == rule.class &&
 				strings.HasPrefix(finding.Needle, rule.kindPrefix) && strings.HasPrefix(finding.Source, rule.sourcePrefix) &&
-				(rule.says == nil || rule.says.Match(item.Body))
+				(rule.says == nil || rule.says.Match(item.heldBody()))
 		})
 	}
+	givenItems := items
+	items, itemAts := privacyDistinctItems(givenItems)
 	// the matcher is only read from here on; the findings keep the items' order
 	itemFindings := make([][]*PrivacyFinding, len(items))
 	var taken atomic.Int64
@@ -610,9 +612,13 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 		})
 	}
 	scans.Wait()
-	for at, item := range items {
+	for i, item := range givenItems {
 		classItemCounts[item.Class] += 1
-		for _, finding := range itemFindings[at] {
+		for _, bodyFinding := range itemFindings[itemAts[i]] {
+			// under this item's own name, where the body was read for another
+			itemFinding := *bodyFinding
+			itemFinding.Class, itemFinding.Source = item.Class, item.Name
+			finding := &itemFinding
 			if !declared(item, finding) {
 				findings = append(findings, finding)
 			}

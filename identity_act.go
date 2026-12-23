@@ -340,6 +340,40 @@ func (self *Sidecar) statementTime() time.Time {
 	return self.clock.Now()
 }
 
+// The clock of a network's key client, its MLS engine and its reader key's upkeep: this device's waits, and the time
+// its statements are dated by. A key delivery dated by a clock ten minutes fast stands at gkm, which takes one delivery
+// for a recipient, and the recipient judges none before its time has come (§10.9): a device admitted beside that one
+// would wait those minutes for its first key.
+func (self *Sidecar) statementClock() Clock {
+	return &sidecarStatementClock{Clock: self.clock, sidecar: self}
+}
+
+type sidecarStatementClock struct {
+	Clock
+	sidecar *Sidecar
+}
+
+func (self *sidecarStatementClock) Now() time.Time {
+	return self.sidecar.statementTime()
+}
+
+// See ClockAt: a wait for a time of this clock is one on the device's, for what that shows then.
+func (self *sidecarStatementClock) AfterAt(at time.Time) <-chan time.Time {
+	return ClockAfterAt(self.Clock, self.deviceTime(at))
+}
+
+func (self *sidecarStatementClock) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
+	return ClockAfterFuncAt(self.Clock, self.deviceTime(at), function)
+}
+
+// What the device's clock shows when this one shows at.
+func (self *sidecarStatementClock) deviceTime(at time.Time) time.Time {
+	if self.sidecar.sidecarApi == nil {
+		return at
+	}
+	return at.Add(-self.sidecar.sidecarApi.statementOffset())
+}
+
 // Adds the configured timeout to the statement clock, limiting the timeout to the verifier's maximum lifetime less
 // StatementClockMargin, which a clock set forward since the sequencer's last answer uses up.
 func (self *Sidecar) statementNotAfterMs() int64 {
@@ -658,6 +692,7 @@ func (self *sidecarAct) file(ctx context.Context, signedStatements []*sidecarPen
 			if errors.Is(err, ErrSidecarActRefused) {
 				return pins, err
 			}
+			self.sidecar.retryPendingStatements(err)
 			return pins, fmt.Errorf("%w: %w", ErrSidecarActPending, err)
 		}
 		// nil for a stale revocation dropped unposted, its Worker holding a leaf again

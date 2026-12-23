@@ -893,7 +893,7 @@ func (self *Sidecar) GkmUpkeepArgs(api GkmUpkeepApi, hints *GkmHints) (*GkmUpkee
 		Held:       self.gkmReaderKeyHeld,
 		Emit:       self.emitEvent,
 		Settings:   self.settings.Gkm,
-		Clock:      self.clock,
+		Clock:      self.statementClock(),
 		Log:        self.log,
 		beforeWork: self.awaitWorkItem,
 	}, nil

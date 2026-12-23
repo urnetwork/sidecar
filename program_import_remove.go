@@ -32,6 +32,13 @@ type ProgramImportRemovalHost interface {
 	DeleteImport(ctx context.Context, entryId Id, before, removed *ProgramImportReference, action *StoredCanonicalAction) error
 }
 
+// The reference that the removal of an installed import signs.
+func (self *ProgramImportReference) removal() *ProgramImportReference {
+	removed := self.clone()
+	removed.Enclave, removed.Snapshot, removed.Removed = "", "", true
+	return removed
+}
+
 // The display can name what is removed without revealing other imports.
 type ProgramImportRemoval struct {
 	Name    string `json:"name"`
@@ -139,16 +146,12 @@ func (self *ProgramSettings) RemovePack(ctx context.Context, name string, review
 		if version != nil && version.EntryId != entryId {
 			return ErrProgramImportChanged
 		}
-		removed := *ref
-		removed.Fields = proto.Clone(ref.Fields).(*protocol.ImportFields)
-		removed.Enclave = ""
-		removed.Snapshot = ""
-		removed.Removed = true
-		if err := host.DeleteImport(ctx, entryId, ref, &removed, verified); err != nil {
+		removed := ref.removal()
+		if err := host.DeleteImport(ctx, entryId, ref, removed, verified); err != nil {
 			return err
 		}
 		if version != nil {
-			if err := self.importStore.replaceImport(ctx, version, &ProgramImportProgress{Phase: "removed", Reference: &removed}); err != nil {
+			if err := self.importStore.replaceImport(ctx, version, &ProgramImportProgress{Phase: "removed", Reference: removed}); err != nil {
 				return err
 			}
 		}

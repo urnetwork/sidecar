@@ -685,6 +685,11 @@ type recordInitialVersions interface {
 	close() error
 }
 
+// A binding whose streams take long to read gives them in parts, so a sync that is canceled keeps those it took.
+type recordStreamsInParts interface {
+	readStreamParts(ctx context.Context, repoId Id, writerSidecarId Id, afterVersion uint64, visit func(versions []*RecordStreamVersion) (bool, error)) error
+}
+
 // A binding may decline to stage and return nil before doing work. A failed read never falls back.
 type recordInitialStreams interface {
 	initialVersions(ctx context.Context, direct RecordStreams, logId Id, writer Id) (recordInitialVersions, error)
@@ -700,6 +705,11 @@ var errRecordPayloadMode = errors.New("record: payload storage mode does not mat
 
 // Syncs logId, filing payloads into payloads where a private generation passes one, after checking the pin session.
 func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recordPayloadSink) error {
+	return self.syncLogThen(ctx, logId, payloads, nil)
+}
+
+// syncLog, then, once it read the log, then unless nil, before the log's sync lock is let go.
+func (self *RecordReader) syncLogThen(ctx context.Context, logId Id, payloads *recordPayloadSink, then func(log *recordReadLog) error) error {
 	if self.pinSession != nil {
 		if err := self.pinSession.check(); err != nil {
 			return err
@@ -790,10 +800,15 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 		if binding, ok := streams.(recordInitialStreams); ok && self.forVaultMerge && readVersion == 0 {
 			staged, err = binding.initialVersions(ctx, streams, logId, head.SidecarId)
 		}
-		if staged == nil && err == nil {
+		inParts, _ := streams.(recordStreamsInParts)
+		if staged != nil || err != nil {
+			inParts = nil
+		} else if inParts == nil {
 			versions, err = streams.ReadStream(ctx, logId, head.SidecarId, readVersion)
 		}
-		testHookBarrier("record.read.after", hookKey)
+		if inParts == nil {
+			testHookBarrier("record.read.after", hookKey)
+		}
 		if err != nil {
 			return err
 		}
@@ -817,14 +832,26 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 				}()
 				return staged.walk(ctx, visit)
 			}
-			defer CloseRecordStreamVersions(versions)
-			for _, version := range versions {
-				ahead, err := visit(version, nil)
-				if err != nil || ahead {
-					return ahead, err
+			take := func(versions []*RecordStreamVersion) (bool, error) {
+				defer CloseRecordStreamVersions(versions)
+				for _, version := range versions {
+					ahead, err := visit(version, nil)
+					if err != nil || ahead {
+						return ahead, err
+					}
 				}
+				return false, nil
 			}
-			return false, nil
+			if inParts == nil {
+				return take(versions)
+			}
+			err = inParts.readStreamParts(ctx, logId, head.SidecarId, readVersion, func(versions []*RecordStreamVersion) (bool, error) {
+				var err error
+				ahead, err = take(versions)
+				return ahead, err
+			})
+			testHookBarrier("record.read.after", hookKey)
+			return ahead, err
 		}()
 		if err != nil {
 			return err
@@ -903,6 +930,9 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 	for _, hook := range hooks {
 		hook(ctx, logId)
 	}
+	if then != nil {
+		return then(log)
+	}
 	return nil
 }
 
@@ -920,14 +950,31 @@ func (self *RecordReader) addSyncHook(hook func(ctx context.Context, logId Id)) 
 // where ctx ends first. Where there is a wait, bound, unless nil, gives the context that ends it and a release run after
 // (search_sync_wait.go). view only reads the log, and never calls this reader.
 func (self *RecordReader) viewSynced(ctx context.Context, logId Id, bound func(ctx context.Context) (context.Context, func()), view func(log *recordReadLog)) error {
+	log, err := self.lockViewed(ctx, logId, bound)
+	if err != nil {
+		return err
+	}
+	if log == nil {
+		view(nil)
+		return nil
+	}
+	defer log.syncLock.Unlock()
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	view(log)
+	return nil
+}
+
+// The log of a view, its sync lock taken as viewSynced says, for the caller to let go; nil, and no lock taken, for a
+// log this reader has never read.
+func (self *RecordReader) lockViewed(ctx context.Context, logId Id, bound func(ctx context.Context) (context.Context, func())) (*recordReadLog, error) {
 	log := func() *recordReadLog {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.logs[logId]
 	}()
 	if log == nil {
-		view(nil)
-		return nil
+		return nil, nil
 	}
 	if !log.syncLock.TryLock() {
 		testHookBarrier("record.view.wait", recordChainIdText(logId))
@@ -937,14 +984,10 @@ func (self *RecordReader) viewSynced(ctx context.Context, logId Id, bound func(c
 			ctx = waitCtx
 		}
 		if err := recordLockContext(ctx, &log.syncLock); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	defer log.syncLock.Unlock()
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	view(log)
-	return nil
+	return log, nil
 }
 
 // Takes the log's sync lock once the sync or body fetch now holding it ends, or answers ctx's error where ctx ends

@@ -200,7 +200,7 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 	other := slices.Clone(checked)
 	checked, failures = append(checked, tested.checked...), append(failures, tested.failures...)
 	if guard.readback.verified > 0 {
-		verified := fmt.Sprintf("%d writes verified by readback", guard.readback.verified)
+		verified := guard.readback.verifiedText()
 		checked, other = append(checked, verified), append(other, verified)
 	}
 	if len(parsed) > 0 {
@@ -208,7 +208,7 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 		checked, other = append(checked, parse), append(other, parse)
 	}
 	if guard.readback.different > 0 {
-		failures = append(failures, fmt.Sprintf("%d writes differ on readback. Do not repeat an outward action.", guard.readback.different))
+		failures = append(failures, guard.readback.differenceText())
 	}
 	if guard.readback.unknown > 0 && len(failures) == 0 {
 		return harnessOutcome{status: "none", detail: "A write could not be read back.", test: tested.test, other: "A write could not be read back."}

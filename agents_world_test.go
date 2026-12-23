@@ -94,7 +94,7 @@ func (self *testAgentsRepoAs) History(ctx context.Context, args *EvsReadArgs) (*
 		version := versions[i]
 		history.Versions = append(history.Versions, &EvsHistoryVersion{
 			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Time: version.time,
-			Removed: version.removed, Created: version.created,
+			Removed: version.removed, Created: version.created, AuthPosition: version.version,
 		})
 		if args.NewestLife && version.created {
 			break
@@ -256,6 +256,13 @@ func (self *testAgentsAuthority) UntaggedConsented(sidecarId Id, memberId Id) bo
 	return self.world.consented[sidecarId] && self.world.members[sidecarId] == memberId
 }
 
+func (self *testAgentsAuthority) FormerDevice(sidecarId Id, memberId Id, authPosition uint64) bool {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	device, found := self.world.formerDevices[sidecarId]
+	return found && device.memberId == memberId && authPosition < device.removedAt
+}
+
 func (self *testAgentsAuthority) AgentsRepo(memberId Id) (Id, bool) {
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
@@ -356,6 +363,8 @@ type testAgentCardsWorld struct {
 	agentIds map[Id]map[string]Id
 	revoked  map[Id]bool
 	alarms   []*RecordAlarm
+	// the devices a member removed; a path version stands in for the position its push signed at
+	formerDevices map[Id]testAgentsFormerDevice
 	// a clock a test moves, whose timers fire, in place of clock; nil for clock
 	timers *harnessTestClock
 	// each repo's subscriptions: called with each path a version lands at
@@ -430,6 +439,7 @@ func newTestAgentCardsWorld(t *testing.T) *testAgentCardsWorld {
 		writeRefused:  map[Id]bool{},
 		agentIds:      map[Id]map[string]Id{},
 		revoked:       map[Id]bool{},
+		formerDevices: map[Id]testAgentsFormerDevice{},
 		watchers:      map[Id][]*testAgentsWatcher{},
 		stores:        map[Id]SidecarStore{},
 		deposits:      map[Id]map[Id][]*testAgentsDeposit{},
@@ -597,6 +607,21 @@ func (self *testAgentCardsWorld) forge(signer Id, card *AgentCard) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	repo.put(signer, AgentCardPath(card.Name), data)
+}
+
+// A device its member removed, and the first position it was no device at.
+type testAgentsFormerDevice struct {
+	memberId  Id
+	removedAt uint64
+}
+
+// The member removes sidecarId at removedAt.
+func (self *testAgentCardsWorld) removeDevice(sidecarId Id, removedAt uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.formerDevices[sidecarId] = testAgentsFormerDevice{memberId: self.members[sidecarId], removedAt: removedAt}
+	delete(self.members, sidecarId)
+	delete(self.consented, sidecarId)
 }
 
 // The alarms raised so far.

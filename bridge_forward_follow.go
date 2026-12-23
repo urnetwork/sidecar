@@ -7,7 +7,9 @@
 // ends at the first follow that api answers on the anchored chain, as another genesis does (bridge_forward.go's
 // conditions). Rows are stored before the entries that name them. Each kept page goes to the sink's
 // ApplyDeltas while it is enforcing, tier 1's chain, base and denial checks, and a compile is wanted when the sink took
-// an entry it did not apply as a denial, when it is pending on its anchor, or while narrowing entries wait.
+// an entry it did not apply as a denial, when it is pending on its anchor, while narrowing entries wait, or after a
+// device's or a member's revocation: the sink denies it at once, and only a compile takes its names and its addresses out
+// of the state (§12.9), as on a computer (bridge_component.go).
 //
 // The records, under the component's sealed store (4.2.2's layout):
 //
@@ -583,10 +585,10 @@ func (self *Forwarder) keepPageRows(entries []*forwarderPageEntry, pageRows [][]
 }
 
 // Tier 1: hands the sink, while it is enforcing, every stored entry above its pin, and wants a compile when it took
-// one it did not apply as a denial, refused the run, or the store no longer reaches back to its pin. from and through
-// are the store's range, and the compile is wanted from at, read before the page's tip or the sink's take of it could
-// be seen: the sink shows its new pin before ApplyDeltas returns, so a reading after it would be later than a clock
-// moved by whoever saw the pin (wantCompileAt).
+// one it did not apply as a denial, or one that revokes a device or a member, refused the run, or the store no longer
+// reaches back to its pin. from and through are the store's range, and the compile is wanted from at, read before the
+// page's tip or the sink's take of it could be seen: the sink shows its new pin before ApplyDeltas returns, so a
+// reading after it would be later than a clock moved by whoever saw the pin (wantCompileAt).
 func (self *Forwarder) handDeltas(from uint64, through uint64, at time.Time) {
 	decision := self.readDecision()
 	if decision.State != BridgeSinkEnforcing {
@@ -611,9 +613,26 @@ func (self *Forwarder) handDeltas(from uint64, through uint64, at time.Time) {
 		self.log.Warningf("[forward]%s the device role refused entries from %d: %v", self.args.NetworkId, next, err)
 		self.wantCompileAt(at)
 	}
-	if self.readDecision().CompileWanted {
+	// a sign-out that left the sink legacy compiles nothing
+	if decision := self.readDecision(); decision.CompileWanted || (decision.State == BridgeSinkEnforcing && forwarderEntriesRemove(entries)) {
 		self.wantCompileAt(at)
 	}
+}
+
+// Whether a statement takes its subject out of the network for good, with the names and the addresses the state gives it. The
+// denial closes its flows at once; without a compile the state would go on naming it until some later entry wanted one.
+func bridgeStatementRemoves(signedType bridge.SignedType) bool {
+	return signedType == bridge.SignedType_SIGNED_SIDECAR_REVOKE || signedType == bridge.SignedType_SIGNED_MEMBER_REVOKE
+}
+
+// Whether a run of entries revokes a device or a member, which leaves the network with its names and addresses
+// (bridgeStatementRemoves). Read by type alone: the sink checked the statement, and one it refused compiles all the same.
+func forwarderEntriesRemove(entries [][]byte) bool {
+	return slices.ContainsFunc(entries, func(entryBytes []byte) bool {
+		entry, signed := &bridge.AuthEntry{}, &bridge.Signed{}
+		return proto.Unmarshal(entryBytes, entry) == nil && entry.GetKind() == bridge.AuthEntryKindStatement &&
+			proto.Unmarshal(entry.GetBody(), signed) == nil && bridgeStatementRemoves(bridge.SignedType(signed.GetType()))
+	})
 }
 
 // DESIGN-DETAILS 4.2.5's Witness: follows up to the app's pin, raises head_alarm where that pin is off this chain

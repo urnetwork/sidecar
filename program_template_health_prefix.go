@@ -106,8 +106,8 @@ func (self *templateHealthOrigin) following(log *recordReadLog, at templateHealt
 
 // Reconstruct only this schedule at the observed position. An unreadable
 // earlier cancellation, decision or schedule cannot be treated as absent.
-func (self *templateHealthOrigin) prefix(log *recordReadLog, at templateHealthPosition) (*templateHealthPrefix, error) {
-	if !self.valid() || log == nil || !log.complete || !programDefinitionChainsComplete(log) {
+func (self *templateHealthOrigin) prefix(log *recordReadLog, pins *recordPins, at templateHealthPosition) (*templateHealthPrefix, error) {
+	if !self.valid() || log == nil || !log.complete || !programDefinitionChainsComplete(log, pins) {
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	prefix := &templateHealthPrefix{schedule: programScheduleCatalog{complete: true}}
@@ -310,7 +310,7 @@ func (self programHistory) coveredTemplate(previous *programHistoryEntry, approv
 // Tie each authority to the observed writer and the exact historical
 // parent. Neither the latest active schedule nor today's wall clock is
 // used when replaying an older signed observation.
-func (self programHistory) verifiedObservation(log *recordReadLog, auth RecordAuthView, records map[Id]*RecordReadEntry, entry, previous *programHistoryEntry) bool {
+func (self programHistory) verifiedObservation(log *recordReadLog, pins *recordPins, auth RecordAuthView, records map[Id]*RecordReadEntry, entry, previous *programHistoryEntry) bool {
 	if auth == nil || entry.pending || entry.version == nil || entry.version.health == nil {
 		return false
 	}
@@ -336,7 +336,7 @@ func (self programHistory) verifiedObservation(log *recordReadLog, auth RecordAu
 		}
 		member = owner
 	}
-	writers, err := templateHealthWriters(log, state)
+	writers, err := templateHealthWriters(log, pins, state)
 	if err != nil || !proof.provesHeads(log, writers, records[entry.ref.EntryId]) {
 		return false
 	}
@@ -344,7 +344,7 @@ func (self programHistory) verifiedObservation(log *recordReadLog, auth RecordAu
 	if !proof.contains(before) {
 		return false
 	}
-	prefix, err := proof.prefix(log, at)
+	prefix, err := proof.prefix(log, pins, at)
 	if err != nil {
 		return false
 	}

@@ -4045,8 +4045,9 @@ type Coverage struct {
 	LastSeq       uint64      `protobuf:"varint,7,opt,name=last_seq,json=lastSeq,proto3" json:"last_seq,omitempty"`
 	BodiesDropped []*SeqRange `protobuf:"bytes,8,rep,name=bodies_dropped,json=bodiesDropped,proto3" json:"bodies_dropped,omitempty"` // DESIGN-COMPUTE §24.5, §24.10: the writer's seqs in this log whose
 	// session bodies its spool dropped, gap spool_drop, ascending, apart
-	Files         *FileCounts    `protobuf:"bytes,9,opt,name=files,proto3" json:"files,omitempty"`      // absent where the run found, opened and saved nothing
-	Private       *PrivateCounts `protobuf:"bytes,10,opt,name=private,proto3" json:"private,omitempty"` // V: absent where the run met no such value and asked for none
+	Files         *FileCounts    `protobuf:"bytes,9,opt,name=files,proto3" json:"files,omitempty"`                                     // absent where the run found, opened and saved nothing
+	Private       *PrivateCounts `protobuf:"bytes,10,opt,name=private,proto3" json:"private,omitempty"`                                // V: absent where the run met no such value and asked for none
+	RulesVersion  uint32         `protobuf:"varint,11,opt,name=rules_version,json=rulesVersion,proto3" json:"rules_version,omitempty"` // DESIGN-COMPUTE §37.5: the version of the redaction rules the run's
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4149,6 +4150,13 @@ func (x *Coverage) GetPrivate() *PrivateCounts {
 		return x.Private
 	}
 	return nil
+}
+
+func (x *Coverage) GetRulesVersion() uint32 {
+	if x != nil {
+		return x.RulesVersion
+	}
+	return 0
 }
 
 type FileCounts struct {
@@ -10397,6 +10405,7 @@ type RedactionConfirmBody struct {
 	DecisionIds   [][]byte               `protobuf:"bytes,1,rep,name=decision_ids,json=decisionIds,proto3" json:"decision_ids,omitempty"` // <= 256 redaction entries this holder applies to all it writes after this
 	ErasureIds    [][]byte               `protobuf:"bytes,2,rep,name=erasure_ids,json=erasureIds,proto3" json:"erasure_ids,omitempty"`    // <= 256 reason-5 erasures no copy this holder keeps outlives
 	Sweeps        []*RedactionSweep      `protobuf:"bytes,3,rep,name=sweeps,proto3" json:"sweeps,omitempty"`                              // <= 64, by the device that rewrote
+	FullIds       [][]byte               `protobuf:"bytes,4,rep,name=full_ids,json=fullIds,proto3" json:"full_ids,omitempty"`             // <= 256 redaction entries this holder's list has no room for, so it cannot apply
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10448,6 +10457,13 @@ func (x *RedactionConfirmBody) GetErasureIds() [][]byte {
 func (x *RedactionConfirmBody) GetSweeps() []*RedactionSweep {
 	if x != nil {
 		return x.Sweeps
+	}
+	return nil
+}
+
+func (x *RedactionConfirmBody) GetFullIds() [][]byte {
+	if x != nil {
+		return x.FullIds
 	}
 	return nil
 }
@@ -10911,7 +10927,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\ropened_millis\x18\r \x01(\x03R\fopenedMillis\x12#\n" +
 	"\rclosed_millis\x18\x0e \x01(\x03R\fclosedMillis\x12*\n" +
 	"\x11client_byte_count\x18\x0f \x01(\x04R\x0fclientByteCount\x12*\n" +
-	"\x11server_byte_count\x18\x10 \x01(\x04R\x0fserverByteCount\"\xf0\x02\n" +
+	"\x11server_byte_count\x18\x10 \x01(\x04R\x0fserverByteCount\"\x95\x03\n" +
 	"\bCoverage\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\fR\x05runId\x12\x18\n" +
 	"\aharness\x18\x02 \x01(\tR\aharness\x12\x18\n" +
@@ -10923,7 +10939,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x0ebodies_dropped\x18\b \x03(\v2\x1b.urnetwork.sidecar.SeqRangeR\rbodiesDropped\x123\n" +
 	"\x05files\x18\t \x01(\v2\x1d.urnetwork.sidecar.FileCountsR\x05files\x12:\n" +
 	"\aprivate\x18\n" +
-	" \x01(\v2 .urnetwork.sidecar.PrivateCountsR\aprivate\"\xd8\x01\n" +
+	" \x01(\v2 .urnetwork.sidecar.PrivateCountsR\aprivate\x12#\n" +
+	"\rrules_version\x18\v \x01(\rR\frulesVersion\"\xd8\x01\n" +
 	"\n" +
 	"FileCounts\x126\n" +
 	"\x05finds\x18\x01 \x03(\v2 .urnetwork.sidecar.FileFindCountR\x05finds\x12\x14\n" +
@@ -11558,12 +11575,13 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\n" +
 	"erasure_id\x18\x04 \x01(\fR\terasureId\x123\n" +
 	"\x05first\x18\x05 \x01(\v2\x1d.urnetwork.sidecar.ContentRefR\x05first\x12+\n" +
-	"\x11reasoning_dropped\x18\x06 \x01(\bR\x10reasoningDropped\"\x95\x01\n" +
+	"\x11reasoning_dropped\x18\x06 \x01(\bR\x10reasoningDropped\"\xb0\x01\n" +
 	"\x14RedactionConfirmBody\x12!\n" +
 	"\fdecision_ids\x18\x01 \x03(\fR\vdecisionIds\x12\x1f\n" +
 	"\verasure_ids\x18\x02 \x03(\fR\n" +
 	"erasureIds\x129\n" +
-	"\x06sweeps\x18\x03 \x03(\v2!.urnetwork.sidecar.RedactionSweepR\x06sweeps\"\xd6\x01\n" +
+	"\x06sweeps\x18\x03 \x03(\v2!.urnetwork.sidecar.RedactionSweepR\x06sweeps\x12\x19\n" +
+	"\bfull_ids\x18\x04 \x03(\fR\afullIds\"\xd6\x01\n" +
 	"\x0eRedactionSweep\x12\x1f\n" +
 	"\vdecision_id\x18\x01 \x01(\fR\n" +
 	"decisionId\x12\x1f\n" +

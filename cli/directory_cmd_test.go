@@ -402,3 +402,26 @@ func TestUrDirectoryFlagsParse(t *testing.T) {
 		t.Fatalf("a repo request: %+v %v", ask, err)
 	}
 }
+
+// A run's line names its agent, project and branch where it has them, and leaves out what it has not.
+func TestUrDirectoryRunLineLeavesOutWhatIsNotSet(t *testing.T) {
+	for _, c := range []struct {
+		who   *protocol.AnnounceWho
+		where *protocol.AnnounceWhere
+		want  string
+	}{
+		{who: &protocol.AnnounceWho{AgentLabel: "builder", Harness: "claude"}, where: &protocol.AnnounceWhere{Project: "tide-notes", Branch: "main"},
+			want: ", agent builder (claude), tide-notes on main\n"},
+		{who: &protocol.AnnounceWho{Harness: "claude"}, where: &protocol.AnnounceWhere{Project: "tide-notes"}, want: ", agent claude, tide-notes\n"},
+	} {
+		announcement, err := protojson.Marshal(&protocol.Announcement{Who: c.who, Where: c.where})
+		if err != nil {
+			t.Fatal(err)
+		}
+		output := &bytes.Buffer{}
+		printUrDirectoryItem(&urCli{stdout: output}, &sidecar.DaemonDirectoryListItem{Kind: "run", Announcement: announcement}, false)
+		if !strings.HasSuffix(output.String(), c.want) {
+			t.Errorf("the line %q does not end with %q", output, c.want)
+		}
+	}
+}

@@ -256,8 +256,10 @@ func inferPickerRow(pair PickerCombination, worker *InferModelsEntry, mentor *In
 		if inferPickerGroup(other) > inferPickerGroup(group) {
 			row.Group = other
 		}
-		if row.Disabled == "" {
-			row.Disabled, row.Connect = mentor.pickerRefusal(device), mentor.connect
+		refusal := mentor.pickerRefusal(device)
+		if row.Disabled == "" || row.Connect != "" && refusal != "" && mentor.connect == "" {
+			// the worker's sign-in is no fix where the mentor stays refused after it
+			row.Disabled, row.Connect = refusal, mentor.connect
 		}
 		row.Price += " + " + strings.TrimPrefix(cost, "On ")
 		if worker.Label != mentor.Label || worker.Provider != mentor.Provider {

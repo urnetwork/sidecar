@@ -45,15 +45,18 @@
 // Errors map onto §6.6's: tee_unverified for any failure of §5's checks, the signed transport or the envelope;
 // capacity, held and insufficient_quota from the broker's refusals and the provider's status; context_length for a body
 // past its bound. An instance that answers 429 moves the call to the other of its verified pair, then to a fresh pair of
-// those not tried, up to CapacityMoveCount further tries, and then the call ends capacity (§6.6, §6.6.1). Each try takes
-// an admission of its own, under a request id of its own, since the broker spends a call's request id with its first send
-// (§9.7), and is sealed afresh to its own verified key and one-use nonce. No failure moves the call to an instance its
-// admission did not verify, another route, model or provider, or another path (R-INFER-3, D-TEEP-4).
+// those not tried, up to CapacityMoveCount further tries, and then the call ends capacity (§6.6, §6.6.1). One that
+// answers 404 was taken down after its admission, as a kept instance can be while its nonces for the run's next call
+// live: it has left the provider's list, so the call draws a fresh pair within the same tries (D-TEE-8), and ends
+// model_refused where every instance it was sent to was gone. Each try takes an admission of its own, under a request id
+// of its own, since the broker spends a call's request id with its first send (§9.7), and is sealed afresh to its own
+// verified key and one-use nonce. No failure moves the call to an instance its admission did not verify, another route,
+// model or provider, or another path (R-INFER-3, D-TEEP-4).
 //
 // The path writes its codes to the support log (DESIGN-COMPUTE §28.7; support/registry/infer.yml): each refusal as
-// tee_refused with the class of the step that refused it, each move at capacity, a call that ended at capacity, an answer
-// that sealed no usage and a charge it could not check. A code and its enumerated fields are all it writes: never a
-// name, a host, an id or a refusal's text.
+// tee_refused with the class of the step that refused it, each instance at capacity or gone, a call that ended at
+// capacity, an answer that sealed no usage and a charge it could not check. A code and its enumerated fields are all it
+// writes: never a name, a host, an id or a refusal's text.
 //
 // The broker's TEE routes, POST compute/v1/infer/prepare and POST compute/v1/infer (teep-m12b-broker-relay's), reach
 // the path through inferTeeBroker, which the device client of those routes (infer_tee_broker_client.go) registers with
@@ -414,8 +417,10 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 	}
 	timing := self.pins.timing(call)
 	sent := 0
+	// how many of the instances it was sent to answered at capacity, the others being gone
+	busyCount := 0
 	limit := 1 + max(self.teeSettings.CapacityMoveCount, 0)
-	// the instances that answered this call at capacity, which it does not try again
+	// the instances that answered this call at capacity or were gone, which it does not try again
 	tried := []inferTeeTarget{}
 	for sent < limit && 0 < len(remaining) {
 		var pair inferTeePair
@@ -448,7 +453,8 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 				emit(event)
 			})
 			claimed := call.Request.teeRace.ended()
-			if !errors.Is(err, errInferTeeInstanceBusy) {
+			gone := errors.Is(err, errInferTeeInstanceGone)
+			if !gone && !errors.Is(err, errInferTeeInstanceBusy) {
 				if pinned && err == nil && call.Request.teeHedge == nil {
 					self.fetchAhead(pinKey, call)
 				}
@@ -457,11 +463,17 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 				}
 				return err
 			}
+			if gone {
+				self.supportLog.Event(SupportLogCodeInferTeeInstanceGone)
+			} else {
+				busyCount++
+			}
 			tried = append(tried, attempt.target())
 			remaining = slices.DeleteFunc(remaining, func(candidate *inferTeeVerifiedInvocation) bool { return candidate == attempt })
 			moves := sent < limit && 0 < len(remaining)
+			// a gone instance's run draws a fresh pair, one at capacity moves to its second
 			var next *inferTeeVerifiedInvocation
-			if pair.first == attempt && (moves || claimed) {
+			if !gone && pair.first == attempt && (moves || claimed) {
 				next = pair.second
 			}
 			if pinned {
@@ -473,7 +485,9 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 			if !moves {
 				break
 			}
-			self.supportLog.Event(SupportLogCodeInferTeeInstanceBusy)
+			if !gone {
+				self.supportLog.Event(SupportLogCodeInferTeeInstanceBusy)
+			}
 			remaining, err = self.readmit(ctx, call, plan, tried)
 			if err != nil {
 				return err
@@ -485,8 +499,11 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 			attempt, pair.second = next, next
 		}
 	}
-	self.supportLog.Event(SupportLogCodeInferTeeCapacity, SupportLogFieldCount(int64(sent)))
-	return newInferError(InferErrorCapacity, "every verified instance the call was sent to answered at capacity")
+	if 0 < sent && busyCount == 0 {
+		return inferTeeRefuse(SupportLogTeeRefusalAnswerStatus, inferDirectStatusError(call, http.StatusNotFound))
+	}
+	self.supportLog.Event(SupportLogCodeInferTeeCapacity, SupportLogFieldCount(int64(busyCount)))
+	return newInferError(InferErrorCapacity, "every verified instance the call was sent to answered at capacity or was gone")
 }
 
 // Every instance of invocation's selection the call may go to as the vault and the policy stand now, invocation's own
@@ -576,6 +593,10 @@ func inferTeeBrokerRefusal(ctx context.Context, call *InferCall, class SupportLo
 // The instance a send went to answered at capacity, before any of its answer reached the caller: the call may move to
 // the next instance of its selection.
 var errInferTeeInstanceBusy = errors.New("the TEE instance answered at capacity")
+
+// The provider no longer has the instance a send went to, before any of its answer reached the caller: the call may
+// move to a fresh pair.
+var errInferTeeInstanceGone = errors.New("the provider no longer has the TEE instance")
 
 // Steps 1 and 2: nothing has left the device when it returns, and an error refuses the call.
 func (self *inferTeePath) plan(ctx context.Context, call *InferCall) (*inferTeePlan, error) {
@@ -695,7 +716,8 @@ func (self *inferTeePath) admit(ctx context.Context, call *InferCall, plan *infe
 }
 
 // Steps 6 and 7 for one instance of the selection: the checks at the send, the sealed request through the broker to the
-// signed route alone, and the opened answer; errInferTeeInstanceBusy where the instance answered at capacity.
+// signed route alone, and the opened answer; errInferTeeInstanceBusy where the instance answered at capacity and
+// errInferTeeInstanceGone where the provider no longer has it.
 func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *inferTeePlan, invocation *inferTeeVerifiedInvocation, emit InferEmit) error {
 	scope := invocation.scope
 	if err := self.gate.RemoteWork(ctx, ComputeRemoteModelCallTee); err != nil {
@@ -780,6 +802,8 @@ func (self *inferTeePath) send(ctx context.Context, call *InferCall, plan *infer
 	case http.StatusOK:
 	case http.StatusTooManyRequests:
 		return errInferTeeInstanceBusy
+	case http.StatusNotFound:
+		return errInferTeeInstanceGone
 	default:
 		return inferTeeRefuse(SupportLogTeeRefusalAnswerStatus, inferDirectStatusError(call, relayed.StatusCode))
 	}

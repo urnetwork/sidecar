@@ -619,6 +619,29 @@ func (self *ApprovalInbox) filedRequests(kind SidecarActionKind, runId *Id, agen
 	return requests
 }
 
+// The requests for actions of kind, whoever's, newest first, decided or not. None where the ledger cannot be read.
+func (self *ApprovalInbox) requestsOf(kind SidecarActionKind) []*StoredApprovalRequest {
+	if err := self.ensureLoaded(); err != nil {
+		return nil
+	}
+	requests := func() []*StoredApprovalRequest {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		requests := []*StoredApprovalRequest{}
+		for _, indexed := range self.approvalIdRequests {
+			if SidecarActionKind(indexed.request.Action.Action.GetKind()) == kind {
+				requests = append(requests, indexed.request)
+			}
+		}
+		return requests
+	}()
+	// ids are ULIDs, so this is newest first
+	slices.SortFunc(requests, func(a *StoredApprovalRequest, b *StoredApprovalRequest) int {
+		return b.ApprovalId().Cmp(a.ApprovalId())
+	})
+	return requests
+}
+
 // The request for exactly this action, its detail, run and agent that still waits for a decision at now: filed
 // tainted when the run is tainted, since a decision on an untainted request spends nothing in a tainted run (TS1),
 // and asking for uses, since an approver signs the count its request names (QD-1010), so a template asked again for

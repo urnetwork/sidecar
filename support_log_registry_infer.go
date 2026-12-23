@@ -4,7 +4,7 @@
 
 package sidecar
 
-const supportLogRegistryVersionInfer = 2
+const supportLogRegistryVersionInfer = 3
 
 // The infer component.
 const SupportLogComponentInfer SupportLogComponent = 24
@@ -20,6 +20,8 @@ const (
 	SupportLogCodeInferTeeUsageUnsealed SupportLogCode = 24003
 	// infer.tee_charge_unchecked, degraded: tee_charge
 	SupportLogCodeInferTeeChargeUnchecked SupportLogCode = 24004
+	// infer.tee_instance_gone, info: no fields
+	SupportLogCodeInferTeeInstanceGone SupportLogCode = 24005
 )
 
 // The registry's enum tee_charge.
@@ -86,5 +88,6 @@ var supportLogRegistryPartInfer = supportLogRegistryPart{
 		SupportLogCodeInferTeeCapacity:        {component: SupportLogComponentInfer, name: "tee_capacity", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberCount}},
 		SupportLogCodeInferTeeUsageUnsealed:   {component: SupportLogComponentInfer, name: "tee_usage_unsealed", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{}},
 		SupportLogCodeInferTeeChargeUnchecked: {component: SupportLogComponentInfer, name: "tee_charge_unchecked", severity: SupportLogSeverityDegraded, fields: []SupportLogFieldNumber{supportLogFieldNumberTeeCharge}},
+		SupportLogCodeInferTeeInstanceGone:    {component: SupportLogComponentInfer, name: "tee_instance_gone", severity: SupportLogSeverityInfo, fields: []SupportLogFieldNumber{}},
 	},
 }

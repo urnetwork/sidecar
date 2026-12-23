@@ -1,9 +1,11 @@
 // What a capture holds of the bodies a server answers more than once. A device that reads a path again after a hundred
 // pushes is answered every one of their statements again, so a case with hundreds of agents in one repo is answered
-// gigabytes of the same few megabytes. PrivacyCapture.HoldChunks cuts each response body where its own content says, so
-// that the same bytes are cut the same way wherever they stand in a body, and holds each chunk once. A scan puts each
-// body together again and opens its views as it does a body's that is held whole. The body itself it looks through but
-// for the chunks that followed each other in a body before, where they held nothing (privacyCleanChunks).
+// gigabytes of the same few megabytes. PrivacyCapture.HoldChunks cuts each response body and request head where its own
+// content says, so that the same bytes are cut the same way wherever they stand in a body, and holds each chunk once,
+// and a body that is given again whole once too. A scan reads a body given many times once, and finds in every item what
+// it found (matchItems). It puts each body together again and opens its views as it does a body's that is held whole. The
+// body itself it looks through but for the chunks that followed each other in a body before, where they held nothing
+// (privacyCleanChunks).
 //
 // Safe for concurrent use.
 
@@ -41,6 +43,8 @@ type privacyChunks struct {
 	places    map[[sha256.Size]byte]uint32
 	// each chunk at its place; one is only ever added
 	held [][]byte
+	// each body held, by its own hash
+	bodies map[[sha256.Size]byte]*privacyChunkedBody
 }
 
 // The chunks held so far, by their places.
@@ -80,14 +84,29 @@ func (self *privacyChunks) firstByteCount(body []byte) int {
 	return end
 }
 
-// body as chunks, those not held yet copied, so that body itself is let go.
+// body as chunks, those not held yet copied, so that body itself is let go. The same body is answered the same value.
 func (self *privacyChunks) hold(body []byte) *privacyChunkedBody {
+	key := sha256.Sum256(body)
+	held := func() *privacyChunkedBody {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.bodies[key]
+	}()
+	if held != nil {
+		return held
+	}
 	chunked := &privacyChunkedBody{chunks: self, places: make([]uint32, 0, len(body)/self.byteCount+1), byteCount: len(body)}
 	for 0 < len(body) {
 		byteCount := self.firstByteCount(body)
 		chunked.places = append(chunked.places, self.chunk(body[:byteCount]))
 		body = body[byteCount:]
 	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if held := self.bodies[key]; held != nil {
+		return held
+	}
+	self.bodies[key] = chunked
 	return chunked
 }
 
@@ -111,12 +130,10 @@ type privacyCleanChunks struct {
 	chunks *privacyChunks
 	// a chunk and those after it that hold the rest of what may start in it, by their places
 	windows map[string]struct{}
-	// whole bodies, in which no view held anything either
-	bodies map[[sha256.Size]byte]struct{}
 }
 
 func newPrivacyCleanChunks() *privacyCleanChunks {
-	return &privacyCleanChunks{windows: map[string]struct{}{}, bodies: map[[sha256.Size]byte]struct{}{}}
+	return &privacyCleanChunks{windows: map[string]struct{}{}}
 }
 
 func privacyPlacesKey(key []byte, places []uint32) []byte {
@@ -126,25 +143,14 @@ func privacyPlacesKey(key []byte, places []uint32) []byte {
 	return key
 }
 
-// Whether the whole body was read before, and the key it is kept by. ok is false for a body of another capture's chunks.
-func (self *privacyCleanChunks) body(chunked *privacyChunkedBody) (key [sha256.Size]byte, read bool, ok bool) {
-	key = sha256.Sum256(privacyPlacesKey(make([]byte, 0, 4*len(chunked.places)), chunked.places))
+// Whether chunked is of the chunks whose places these are, as every body of one capture is.
+func (self *privacyCleanChunks) of(chunked *privacyChunkedBody) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.chunks == nil {
 		self.chunks = chunked.chunks
 	}
-	if self.chunks != chunked.chunks {
-		return key, false, false
-	}
-	_, read = self.bodies[key]
-	return key, read, true
-}
-
-func (self *privacyCleanChunks) addBody(key [sha256.Size]byte) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.bodies[key] = struct{}{}
+	return self.chunks == chunked.chunks
 }
 
 // One chunk of a body: where it stands, how long it is, and the chunks from it on that hold all that may start in it.
@@ -189,18 +195,18 @@ func (self *privacyCleanChunks) addWindows(windows []privacyChunkWindow) {
 	}
 }
 
-// Holds each response body from here on by its chunks, a chunk that stands in several bodies once. Off unless a case
-// asks: what it saves is memory, where a server gives the same bytes over and over.
+// Holds each response body and request head from here on by its chunks, a chunk that stands in several once. Off unless
+// a case asks: what it saves is memory and the scan's time, where a server gives the same bytes over and over.
 func (self *PrivacyCapture) HoldChunks() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.chunks == nil {
-		self.chunks = &privacyChunks{byteCount: self.settings.ChunkByteCount, places: map[[sha256.Size]byte]uint32{}}
+		self.chunks = &privacyChunks{byteCount: self.settings.ChunkByteCount, places: map[[sha256.Size]byte]uint32{}, bodies: map[[sha256.Size]byte]*privacyChunkedBody{}}
 	}
 }
 
-// The item of a response body, which the item may hold as it is given.
-func (self *PrivacyCapture) responseItem(name string, body []byte) *PrivacyItem {
+// The item of a handler's body or head, which the item may hold as it is given.
+func (self *PrivacyCapture) handlerItem(name string, body []byte) *PrivacyItem {
 	chunks := func() *privacyChunks {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -210,4 +216,23 @@ func (self *PrivacyCapture) responseItem(name string, body []byte) *PrivacyItem 
 		return &PrivacyItem{Class: PrivacyClassHandler, Name: name, Body: body}
 	}
 	return &PrivacyItem{Class: PrivacyClassHandler, Name: name, chunked: chunks.hold(body)}
+}
+
+// items without those whose held body an item before them has, and where in the answer each of items is, or the item that
+// has its body: what is found in one is in the other.
+func privacyDistinctItems(items []*PrivacyItem) (distinct []*PrivacyItem, ats []int) {
+	bodyAts := map[*privacyChunkedBody]int{}
+	ats = make([]int, len(items))
+	for i, item := range items {
+		if item.chunked != nil {
+			if at, ok := bodyAts[item.chunked]; ok {
+				ats[i] = at
+				continue
+			}
+			bodyAts[item.chunked] = len(distinct)
+		}
+		ats[i] = len(distinct)
+		distinct = append(distinct, item)
+	}
+	return distinct, ats
 }

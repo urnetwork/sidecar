@@ -1218,6 +1218,30 @@ func TestTlsFrontCountsOlderVisitorSessions(t *testing.T) {
 	}
 }
 
+// A listen on a tls/ name that states no ALPN ids serves the two that http's visitors offer, as its publish does, or the
+// find would give no visitor who offers one to it; raw's none, stated ids and another namespace's name stay as they are.
+func TestSocketListenTlsAlpnDefaults(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		namespace SocketNamespace
+		settings  SocketListenSettings
+		want      []string
+	}{
+		{name: tlsFrontTestName, namespace: SocketNamespaceTls, want: []string{tlsAlpnH2, tlsAlpnHttp11}},
+		{name: tlsFrontTestName, namespace: SocketNamespaceTls, settings: SocketListenSettings{Alpn: []string{tlsAlpnHttp11}}, want: []string{tlsAlpnHttp11}},
+		{name: tlsFrontTestName, namespace: SocketNamespaceTls, settings: SocketListenSettings{AppMode: socketListenTlsAppModeRaw}},
+		{name: "db/primary", namespace: SocketNamespaceApplication},
+	} {
+		args, err := socketListenArgs(DefaultSocketFormatSettings(), DefaultSidecarSocketSettings(), c.name, c.namespace, &c.settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(args.Alpns, c.want) {
+			t.Errorf("%s with %+v registers %q, want %q", c.name, c.settings, args.Alpns, c.want)
+		}
+	}
+}
+
 // §9.5's registration: protocol tls, the signed mode, what it serves, and acme-tls/1 while a challenge is pending.
 func TestTlsFrontListenSettings(t *testing.T) {
 	target := &TlsFrontTarget{Name: tlsFrontTestName, AppMode: "raw", Alpn: []string{"mqtt"}, MaxStreams: 32}

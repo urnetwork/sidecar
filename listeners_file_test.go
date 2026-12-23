@@ -367,6 +367,7 @@ func TestDefaultListenersSettings(t *testing.T) {
 		ViewReadTimeout:               time.Minute,
 		ViewSubnetMaxCount:            512,
 		AskTimeout:                    15 * time.Second,
+		AskStoredReadTimeout:          2 * time.Second,
 		MapTimeout:                    11 * time.Minute,
 		DaemonWatchWait:               25 * time.Second,
 		RulePlanTimeout:               10 * time.Minute,

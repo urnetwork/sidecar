@@ -7,7 +7,9 @@
 //
 // When the page-out cannot finish within step 7's 5 s rule (its budget says no, its deadline passes, a statement is
 // out of reach), the commit pages nothing and the window grows, up to 255 versions; past that, pushes to the ref get
-// 429 FOLD_BEHIND with retry_after_ms (EvsFoldBehindError).
+// 429 FOLD_BEHIND with retry_after_ms (EvsFoldBehindError). The process that could not finish it goes on with it off
+// the reply path, waiting for its turn in the budget at the page-out's rank: it folds the page's versions and writes the
+// page ahead (runPageAhead), and its next commit on the ref only drops the entries.
 //
 // A page read back (ReadLogPage) is held to its shape and chain before use: one entry a version, each naming its
 // statement by push id and hash prefix, every statement this repo's and ref's, and C carried forward from first_chain
@@ -385,6 +387,9 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if errors.Is(reason, ErrEvsFoldDeferred) && request.arrival == nil {
+			self.startPageAhead(foldRef{repoId: request.RepoId, refId: request.RefId}, request.Cluster.ClusterId())
+		}
 		if sidecar.EvsWindowMaxEntryCount < entryCount+1 {
 			// the ref takes no push until a page-out finishes, so what stops it is said whatever the verbosity
 			self.log.Warningf("[evs] page-out of repo %s ref %s stands in the way of its pushes at %d entries: %v",
@@ -438,28 +443,22 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 	}
 
 	// the page, from step 4's window and the statements its entries name
-	window, err := EvsHeadWindow(head)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEvsHeadInvalid, err)
+	logPage, err := self.windowPage(ctx, request.Cluster, request.RepoId, request.RefId, head)
+	if errors.Is(err, ErrEvsHeadInvalid) {
+		return nil, err
 	}
-	firstChain, err := sidecar.EvsChainFromBytes(head.GetWindowBaseChain())
 	if err != nil {
-		return nil, fmt.Errorf("%w: a window base chain of %d bytes", ErrEvsHeadInvalid, len(head.GetWindowBaseChain()))
-	}
-	pushes := NewRecordPushSource(self.records, self.locator, request.Cluster, request.RepoId, request.RefId)
-	statements := make([][]byte, 0, pageLast-pageFirst+1)
-	for version := pageFirst; version <= pageLast; version += 1 {
-		statement, err := pushes.statementAt(ctx, version, window[version-firstVersion])
-		if err != nil {
-			return behind(err)
-		}
-		statements = append(statements, statement.Bytes)
-	}
-	pageEntryCount := int(pageLast - pageFirst + 1)
-	logPage, err := buildLogPage(request.RepoId, request.RefId, page, firstChain, head.GetWindow()[:pageEntryCount*sidecar.EvsWindowEntryByteCount], statements, self.settings.logPageMaxByteCount())
-	if err != nil {
-		self.log.Errorf("[evs] alarm log_page: repo %s ref %s page %d: %v", sidecar.EvsKeyId(request.RepoId), sidecar.EvsKeyId(request.RefId), page, err)
 		return behind(err)
+	}
+	paged := func() (*EvsPageOut, error) {
+		pageOut.Paged = true
+		pageOut.Page = page
+		pageOut.EntryCount = int(pageLast - firstVersion + 1)
+		pageOut.BaseChain = logPage.LastChain
+		return pageOut, nil
+	}
+	if self.wrotePageAhead(foldRef{repoId: request.RepoId, refId: request.RefId}, logPage) {
+		return paged()
 	}
 	if !request.Deadline.IsZero() && !self.clock.Now().Before(request.Deadline) {
 		return behind(fmt.Errorf("%w: the page is past its deadline", ErrEvsFoldDeferred))
@@ -488,22 +487,167 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 	if !request.Deadline.IsZero() {
 		writeCtx = sidecar.WithBlobDeadline(writeCtx, request.Deadline)
 	}
-	barrierKey := barrierRefKey(request.RepoId, request.RefId)
-	testHookBarrier(BarrierLogPagePutBefore, barrierKey)
-	_, err = sidecar.PutImmutable(writeCtx, request.Cluster, LogPageKey(request.RepoId, request.RefId, page), logPage.Bytes, nil)
-	testHookBarrier(BarrierLogPagePutAfter, barrierKey)
-	if errors.Is(err, sidecar.ErrBlobImmutableMismatch) {
-		self.log.Errorf("[evs] alarm log_page_mismatch: repo %s ref %s page %d holds other bytes", sidecar.EvsKeyId(request.RepoId), sidecar.EvsKeyId(request.RefId), page)
-	}
-	if err != nil {
+	if err := self.putPage(writeCtx, request.Cluster, request.RepoId, request.RefId, logPage); err != nil {
 		return behind(err)
 	}
-	self.logPages.Put(request.Cluster.ClusterId(), request.RepoId, request.RefId, logPage)
-	pageOut.Paged = true
-	pageOut.Page = page
-	pageOut.EntryCount = int(pageLast - firstVersion + 1)
-	pageOut.BaseChain = logPage.LastChain
-	return pageOut, nil
+	return paged()
+}
+
+// The page head's window starts with, which holds all of its versions, from the statements its entries name.
+func (self *Folder) windowPage(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, head *protocol.EvsHead) (*LogPage, error) {
+	firstVersion := EvsHeadWindowFirstVersion(head)
+	page := EvsLogPageOf(firstVersion)
+	_, pageLast := EvsLogPageVersions(page)
+	window, err := EvsHeadWindow(head)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrEvsHeadInvalid, err)
+	}
+	firstChain, err := sidecar.EvsChainFromBytes(head.GetWindowBaseChain())
+	if err != nil {
+		return nil, fmt.Errorf("%w: a window base chain of %d bytes", ErrEvsHeadInvalid, len(head.GetWindowBaseChain()))
+	}
+	pushes := NewRecordPushSource(self.records, self.locator, cluster, repoId, refId)
+	statements := make([][]byte, 0, pageLast-firstVersion+1)
+	for version := firstVersion; version <= pageLast; version += 1 {
+		statement, err := pushes.statementAt(ctx, version, window[version-firstVersion])
+		if err != nil {
+			return nil, err
+		}
+		statements = append(statements, statement.Bytes)
+	}
+	logPage, err := buildLogPage(repoId, refId, page, firstChain, head.GetWindow()[:len(statements)*sidecar.EvsWindowEntryByteCount], statements, self.settings.logPageMaxByteCount())
+	if err != nil {
+		self.log.Errorf("[evs] alarm log_page: repo %s ref %s page %d: %v", sidecar.EvsKeyId(repoId), sidecar.EvsKeyId(refId), page, err)
+		return nil, err
+	}
+	return logPage, nil
+}
+
+// Writes a page whose bytes the budget has passed, and keeps it.
+func (self *Folder) putPage(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id, refId sidecar.Id, logPage *LogPage) error {
+	barrierKey := barrierRefKey(repoId, refId)
+	testHookBarrier(BarrierLogPagePutBefore, barrierKey)
+	_, err := sidecar.PutImmutable(ctx, cluster, LogPageKey(repoId, refId, logPage.Page), logPage.Bytes, nil)
+	testHookBarrier(BarrierLogPagePutAfter, barrierKey)
+	if errors.Is(err, sidecar.ErrBlobImmutableMismatch) {
+		self.log.Errorf("[evs] alarm log_page_mismatch: repo %s ref %s page %d holds other bytes", sidecar.EvsKeyId(repoId), sidecar.EvsKeyId(refId), logPage.Page)
+	}
+	if err != nil {
+		return err
+	}
+	self.logPages.Put(cluster.ClusterId(), repoId, refId, logPage)
+	return nil
+}
+
+// Whether this process wrote exactly this page of the ref ahead of its page-out.
+func (self *Folder) wrotePageAhead(ref foldRef, logPage *LogPage) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state, ok := self.refStates[ref]
+	return ok && state.aheadPage != nil && *state.aheadPage == sha256.Sum256(logPage.Bytes)
+}
+
+// Starts runPageAhead unless it runs for the ref already. Returns at once.
+func (self *Folder) startPageAhead(ref foldRef, clusterId string) {
+	start := false
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		state := self.refStateWithLock(ref, clusterId)
+		// a state no one keeps can't say that one runs
+		if state.unkept || state.pagingAhead {
+			return
+		}
+		state.pagingAhead = true
+		start = true
+	}()
+	if start {
+		go self.runPageAhead(ref, clusterId)
+	}
+}
+
+// The page-out a commit of this process had to leave, off the reply path: it folds the versions of the page the ref's
+// window starts with and writes the page, each write queued in the budget at the page-out's rank. A page-out on the
+// reply path only asks, and a budget that funds what is queued or declared would never have a share for it once its
+// versions are folded. The page is what any page-out of the ref writes, so one that no commit drops is only early.
+// Errors are logged; the next commit that cannot page out tries again.
+func (self *Folder) runPageAhead(ref foldRef, clusterId string) {
+	defer func() {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			if state, ok := self.refStates[ref]; ok {
+				state.pagingAhead = false
+			}
+		}()
+		self.declareBacklog(clusterId)
+		self.backgroundCount.Update(func(count int) int { return count + 1 })
+	}()
+	err := func() error {
+		cluster, err := self.blobs.Cluster(clusterId)
+		if err != nil {
+			return err
+		}
+		startedAt := self.clock.Now()
+		head, err := self.heads.ReadCluster(self.ctx, cluster, ref.repoId, ref.refId)
+		if err != nil || head.Absent() {
+			return err
+		}
+		firstVersion := EvsHeadWindowFirstVersion(head.Head)
+		pageFirst, pageLast := EvsLogPageVersions(EvsLogPageOf(firstVersion))
+		if firstVersion != pageFirst || head.Version() < pageLast || len(head.Head.GetWindow())/sidecar.EvsWindowEntryByteCount < EvsWindowPageOutEntryCount {
+			// another process paged it out meanwhile
+			return nil
+		}
+		if self.Horizon(ref.repoId, ref.refId, head.Head) < pageLast {
+			result, err := self.Fold(self.ctx, &EvsFoldRequest{
+				Cluster:    cluster,
+				RepoId:     ref.repoId,
+				RefId:      ref.refId,
+				Head:       head,
+				HeadReadAt: startedAt,
+				Through:    pageLast,
+				Rank:       sidecar.WriteP2RankPageOutFold,
+			})
+			if err != nil || result.Superseded {
+				return err
+			}
+		}
+		logPage, err := self.windowPage(self.ctx, cluster, ref.repoId, ref.refId, head.Head)
+		if err != nil {
+			return err
+		}
+		price, err := self.priceTable.Price(WriteOperation{Kind: WriteOperationCreate, ObjectByteCount: int64(len(logPage.Bytes)), Count: 1})
+		if err != nil {
+			return err
+		}
+		grant, err := self.budget.AcquireP2(self.ctx, clusterId, &sidecar.WriteP2Work{
+			Rank:      sidecar.WriteP2RankPageOutFold,
+			Due:       startedAt,
+			ByteCount: price,
+			Funded:    true,
+			Recheck: func(ctx context.Context) error {
+				return self.recheckRepo(ctx, cluster, ref.repoId)
+			},
+		})
+		if err != nil {
+			return err
+		}
+		defer grant.Close()
+		if err := self.putPage(grant.Context(), cluster, ref.repoId, ref.refId, logPage); err != nil {
+			return err
+		}
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if state, ok := self.refStates[ref]; ok {
+			sum := sha256.Sum256(logPage.Bytes)
+			state.aheadPage = &sum
+		}
+		return nil
+	}()
+	if err != nil && self.ctx.Err() == nil {
+		self.log.Warningf("[evs] the page-out behind repo %s ref %s: %v", sidecar.EvsKeyId(ref.repoId), sidecar.EvsKeyId(ref.refId), err)
+	}
 }
 
 // §11.13's skip row for a P2 write of the repo: repo/, cached at most 5 s, active or deleted, and of a format this

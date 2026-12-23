@@ -614,6 +614,13 @@ func TestFakeTeeProviderNoncesAreOneUse(t *testing.T) {
 		t.Fatalf("an envelope for a key rotated away: %d", status)
 	}
 	expect("the new key", http.StatusOK, instances[0], fresh[1])
+	instances[0].Withdraw()
+	expect("an instance taken down", http.StatusNotFound, instances[0], fresh[2])
+	expect("a spent nonce of one taken down", http.StatusNotFound, instances[0], fresh[1])
+	served, gone := sha256.Sum256([]byte(fresh[1])), sha256.Sum256([]byte(fresh[2]))
+	if !world.chutes.Records().Unserved(gone[:]) || world.chutes.Records().Unserved(served[:]) {
+		t.Fatal("the provider does not vouch the one call unserved that it answered was gone")
+	}
 	if len(world.chutes.Calls()) != 3 || world.chutes.Remaining() != 0 {
 		t.Fatalf("%d calls, %d turns left", len(world.chutes.Calls()), world.chutes.Remaining())
 	}

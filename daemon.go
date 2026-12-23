@@ -71,8 +71,8 @@ type DaemonSettings struct {
 	// `.ur`'s format limits and the bounds on reading a project's git config (daemon_project.go). Nil:
 	// DefaultSidecarProjectSettings().
 	Project *SidecarProjectSettings
-	// The member's claims setting from the harness config in the author's vault (daemon_claims.go). Nil reads none, so
-	// the team's default and `.ur` decide, as plan-MCP-harness-config-schema #3's interim reads no vault config.
+	// The member's claims setting from the harness config in the author's vault (daemon_claims.go). Nil reads each
+	// hosted network's own (daemon_claims_config.go).
 	Claims SidecarClaimsConfig
 	// Nil is real time.
 	Clock Clock

@@ -365,22 +365,13 @@ func (self *privacyMatcher) scanItem(item *PrivacyItem, probeByteCount int64, lo
 		}
 		return findings
 	}
-	if item.chunked != nil {
-		if key, read, ok := self.clean.body(item.chunked); ok {
-			if read {
-				self.repeatedByteCount.Add(int64(item.chunked.byteCount))
-				return findings
-			}
-			buffer := privacyChunkedBuffers.Get().(*[]byte)
-			defer privacyChunkedBuffers.Put(buffer)
-			*buffer = item.chunked.bytes(*buffer)
-			self.scanChunked(item.chunked, *buffer, emit(nil))
-			self.scanViews(*buffer, 1, nil, emit)
-			if len(findings) == 0 {
-				self.clean.addBody(key)
-			}
-			return findings
-		}
+	if item.chunked != nil && self.clean.of(item.chunked) {
+		buffer := privacyChunkedBuffers.Get().(*[]byte)
+		defer privacyChunkedBuffers.Put(buffer)
+		*buffer = item.chunked.bytes(*buffer)
+		self.scanChunked(item.chunked, *buffer, emit(nil))
+		self.scanViews(*buffer, 1, nil, emit)
+		return findings
 	}
 	body := item.heldBody()
 	self.readByteCount.Add(int64(len(body)))

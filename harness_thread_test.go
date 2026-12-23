@@ -166,6 +166,47 @@ func TestThreadEndCheckStrongSendsOneFollowUpThenFilesTheRest(t *testing.T) {
 	}
 }
 
+// The follow-up comes after an answer that needed no plan, so the filing it asks for needs none either. The first write
+// of a prompt still does.
+func TestThreadEndCheckFollowUpNeedsNoPlan(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, false)
+	t.Cleanup(func() { world.world.clock.Advance(time.Second) })
+	filing := func(title string) string {
+		return `{"threads":[{"kind":"work","title":"` + title + `","why":"you merge it","next":"push fix-cache","where":{"repository":"app","branch":"fix-cache"}}]}`
+	}
+	log := harnessCollect(t, world.agent)
+	world.router.script(
+		harnessTextCall("The cache is on branch fix-cache."),
+		harnessToolsCall([3]string{"asked", HarnessToolThreadFile, filing("fix-cache waits")}),
+		harnessTextCall("Filed what I left."),
+	)
+	if err := world.agent.Prompt(context.Background(), "Where is the cache?", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if requests := world.router.made(); len(requests) != 3 {
+		t.Fatalf("%d model calls, want 3", len(requests))
+	}
+	counted := world.counted(t)
+	if branch := counted["fix-cache waits"]; len(counted) != 1 || branch == nil || branch.Found || branch.Why != "you merge it" {
+		t.Fatalf("the agent's filing: %+v", counted)
+	}
+	world.router.script(
+		harnessToolsCall([3]string{"unasked", HarnessToolThreadFile, filing("fix-cache still waits")}),
+		harnessTextCall("It is as it was."),
+	)
+	if err := world.agent.Prompt(context.Background(), "And now?", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if requests := world.router.made(); len(requests) != 5 || !harnessThreadTestRequestHolds(requests[4], errHarnessFirstPass.Error()) {
+		t.Fatalf("%d model calls, or the prompt's first write went without a plan", len(requests))
+	}
+	if counted := world.counted(t); counted["fix-cache waits"] == nil {
+		t.Fatalf("the refused filing changed the thread: %+v", counted)
+	}
+}
+
 // A strong agent launched without thread_file is not asked for that call: its open work is filed for it.
 func TestThreadEndCheckFilesForAnAgentWithoutThreadFile(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, false, HarnessToolThreadsList)

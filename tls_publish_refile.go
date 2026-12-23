@@ -149,7 +149,10 @@ func (self *tlsPublisher) refile(ctx context.Context, settings *TlsRefileSetting
 	publish := func() *tlsPublish {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.publishes[name]
+		if publish := self.publishes[name]; publish != nil && !publish.isOver() {
+			return publish
+		}
+		return nil
 	}()
 	if publish == nil {
 		return nil, ErrTlsPublishAbsent

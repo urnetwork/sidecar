@@ -163,7 +163,7 @@ func testForwarderCommunityWholePage(t *testing.T, world *testForwarderWorld) *F
 // FS-146's Community clause on the root's fakes: api marks the network's log local_store, so the component's
 // Forwarder follows only what the role hands; between the role's runs it keeps its last state, so a narrowing signed
 // on another device applies at the role's next run (owner decision 816), reaching the sink as api's would: a delta at
-// its own position and no compile.
+// its own position before the compile that takes the revoked device's names out.
 func TestForwarderCommunityNarrowingAppliesAtTheRolesNextRun(t *testing.T) {
 	world := newTestForwarderWorld(t)
 	world.rotate(world.recipient())
@@ -223,10 +223,10 @@ func TestForwarderCommunityNarrowingAppliesAtTheRolesNextRun(t *testing.T) {
 	if count := community.run(); count != 1 {
 		t.Fatalf("the next run handed %d entries", count)
 	}
-	if events := testForwarderCommunityEventsSince(world, from); !slices.Equal(events, []string{fmt.Sprint("deltas ", revoked)}) {
+	if events := testForwarderCommunityEventsSince(world, from); !slices.Equal(events, []string{fmt.Sprint("deltas ", revoked), fmt.Sprintf("state %d of %d entries", revoked, revoked)}) {
 		t.Fatalf("the next run's calls: %v", events)
 	}
-	if status := forwarder.Status(); status.Tip.GetVersion() != revoked || status.Decision.Pin.GetVersion() != revoked || status.CompileCount != compiles {
+	if status := forwarder.Status(); status.Tip.GetVersion() != revoked || status.Decision.Pin.GetVersion() != revoked || status.CompileCount != compiles+1 {
 		t.Fatalf("after the next run: %+v", status)
 	}
 
@@ -292,14 +292,43 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 	// the narrowing, with no run: api serves it
 	revoked := net.mustPost(world.host, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(world.peer, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST)).Pin.GetVersion()
 	world.hint(forwarder)
-	if events := world.events.list(); events[len(events)-1] != fmt.Sprint("deltas ", revoked) {
+	if events := world.events.list(); events[len(events)-2] != fmt.Sprint("deltas ", revoked) || !strings.HasPrefix(events[len(events)-1], fmt.Sprintf("state %d of ", revoked)) {
 		t.Fatalf("the narrowing's calls: %v", events)
 	}
-	if status := forwarder.Status(); status.Decision.Pin.GetVersion() != revoked || status.CompileCount != 1 {
+	if status := forwarder.Status(); status.Decision.Pin.GetVersion() != revoked || status.CompileCount != 2 {
 		t.Fatalf("after the narrowing: %+v", status)
 	}
 	if names := world.stored("community-"); len(names) != 0 {
 		t.Fatalf("a Pro component's store holds %v", names)
+	}
+}
+
+// A store's records say its log is one the network's own devices hold only while api's last answer was its local_store
+// marker: never before api answered, on a network api serves, once api serves the log, or once it refused the client.
+func TestAForwarderStoreIsHeldLocallyOnlyByApisMarker(t *testing.T) {
+	world := newTestForwarderWorld(t)
+	held := func(want bool, when string) {
+		t.Helper()
+		if local, err := ForwarderStoreHeldLocally(world.forwardStore); err != nil || local != want {
+			t.Errorf("%s the store is held locally: %t, %v", when, local, err)
+		}
+	}
+	held(false, "before any answer")
+	api := &testForwarderLocalStoreApi{}
+	feed := newTestForwarderCommunity(t, world, api).feed
+	held(true, "after the marker")
+	for _, answer := range []struct {
+		mode string
+		want bool
+	}{
+		{forwarderCommunityModeRefused, false},
+		{forwarderCommunityModeOn, true},
+		{forwarderCommunityModeHosted, false},
+	} {
+		if err := feed.setMode(answer.mode); err != nil {
+			t.Fatal(err)
+		}
+		held(answer.want, "after "+answer.mode)
 	}
 }
 
@@ -1281,7 +1310,8 @@ func TestForwarderCommunityHandsALongLogWorkingSetStaysUnder4MiB(t *testing.T) {
 		return
 	}
 	ctx := context.Background()
-	store := evsReadWorkingSetDiskStore(t)
+	// 65,536 records are written and removed one by one
+	store := evsReadWorkingSetUnflushedStore(t)
 	signedGenesis := []byte("a long log's signed genesis")
 	genesisChain := bridge.GenesisChain(signedGenesis)
 	feed, err := NewForwarderCommunity(&ForwarderCommunityArgs{

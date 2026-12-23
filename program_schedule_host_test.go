@@ -12,6 +12,37 @@ import (
 	"time"
 )
 
+// A run with drafts on names one model more than its approval has agents, and starts and proves itself like any other. A
+// model that neither the agents nor the drafts account for still refuses both.
+func TestScheduledHostTakesAnEvaluationsDrafts(t *testing.T) {
+	for _, drafts := range []*ProgramTemplateDraftQuote{nil, {Model: "none-drafter", Label: string(ComputeLabelA1), ExtraNanoUsd: 1}} {
+		start, _, clock := testScheduledExecution(t)
+		device := NewId()
+		start.Approval.Schedule.RunnerSidecarId = device
+		start.Approval.Template = &ProgramTemplateApproval{Id: "evals", Drafts: drafts}
+		origin := start.origin()
+		origin.clock = clock
+		origin.refresh = func(context.Context) (*ProgramScheduledStart, error) { return start, nil }
+		ctx := origin.bind(t.Context())
+		agents := []string{}
+		host := &ProgramScheduleHost{CheckModel: func(ctx context.Context, model ProgramScheduledModel) error {
+			agents = append(agents, model.Agent)
+			return nil
+		}}
+		current := func() bool { return true }
+		if err := host.preflight(ctx, start, device, current); err != nil || len(agents) != len(start.Approval.Agents) {
+			t.Fatalf("with the drafts %+v a run of %d agents asked about %v: %v", drafts, len(start.Approval.Agents), agents, err)
+		}
+		if !origin.currentInference(ctx) {
+			t.Fatalf("with the drafts %+v the run can't prove its approval", drafts)
+		}
+		origin.models["unnamed"] = "none-drafter"
+		if err := host.preflight(ctx, start, device, current); !errors.Is(err, ErrProgramScheduleRefused) || origin.currentInference(ctx) {
+			t.Fatalf("with the drafts %+v a run took a model its approval doesn't name: %v", drafts, err)
+		}
+	}
+}
+
 // Every model, including a child, must match the signed selection.
 // A terminal refusal cannot disclose the provider's opaque error.
 func TestScheduledHostChecksEachApprovedModel(t *testing.T) {

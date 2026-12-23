@@ -54,6 +54,8 @@ type scrubConfirms struct {
 	decisions map[Id]map[Id]scrubConfirm
 	// by holder: the erasures it confirmed
 	erasures map[Id]map[Id]bool
+	// by holder: the decisions its full list has no room for, as it said
+	full map[Id]map[Id]bool
 	// by decision version
 	sweeps map[Id][]*scrubSweep
 	// every erasure a redaction made that this device's reader applied, in read order
@@ -73,7 +75,8 @@ type scrubConfirm struct {
 // them. rewrites says whether an entry's writer could rewrite the vault's history when it was pushed: any other one's
 // sweeps count for nothing.
 func scrubConfirmFold(entries []*RecordReadEntry, rewrites func(entry *RecordReadEntry) bool) *scrubConfirms {
-	confirms := &scrubConfirms{decisions: map[Id]map[Id]scrubConfirm{}, erasures: map[Id]map[Id]bool{}, sweeps: map[Id][]*scrubSweep{}}
+	confirms := &scrubConfirms{decisions: map[Id]map[Id]scrubConfirm{}, erasures: map[Id]map[Id]bool{}, full: map[Id]map[Id]bool{},
+		sweeps: map[Id][]*scrubSweep{}}
 	for _, entry := range entries {
 		if entry.Header == nil || entry.Header.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid {
 			continue
@@ -99,7 +102,7 @@ func scrubConfirmFold(entries []*RecordReadEntry, rewrites func(entry *RecordRea
 				continue
 			}
 			if confirms.decisions[writerId] == nil {
-				confirms.decisions[writerId], confirms.erasures[writerId] = map[Id]scrubConfirm{}, map[Id]bool{}
+				confirms.decisions[writerId], confirms.erasures[writerId], confirms.full[writerId] = map[Id]scrubConfirm{}, map[Id]bool{}, map[Id]bool{}
 			}
 			for _, id := range body.GetDecisionIds() {
 				if _, held := confirms.decisions[writerId][Id(id)]; !held {
@@ -108,6 +111,9 @@ func scrubConfirmFold(entries []*RecordReadEntry, rewrites func(entry *RecordRea
 			}
 			for _, id := range body.GetErasureIds() {
 				confirms.erasures[writerId][Id(id)] = true
+			}
+			for _, id := range body.GetFullIds() {
+				confirms.full[writerId][Id(id)] = true
 			}
 			if len(body.GetSweeps()) == 0 || !rewrites(entry) {
 				continue
@@ -145,6 +151,11 @@ func (self *scrubConfirms) confirmed(device Id, value *scrubShareValue) (scrubCo
 		}
 	}
 	return first, found
+}
+
+// Whether device said that its full list has no room for value.
+func (self *scrubConfirms) refused(device Id, value *scrubShareValue) bool {
+	return slices.ContainsFunc(value.redactIds, func(id Id) bool { return self.full[device][id] })
 }
 
 // Every confirmation of value the holders made that is among those read, and whether every device among them made one.
@@ -201,7 +212,7 @@ func (self *scrubConfirms) progress(value *scrubShareValue, holders []scrubHolde
 			waits = waits || !self.erasures[holder.id][erasureId]
 		}
 		if waits {
-			progress.WaitingFor = append(progress.WaitingFor, RedactionHolder{SidecarId: holder.id})
+			progress.WaitingFor = append(progress.WaitingFor, RedactionHolder{SidecarId: holder.id, ListFull: !confirmed && self.refused(holder.id, value)})
 		}
 	}
 	ids, all := self.confirmsOf(value, holders)
@@ -222,9 +233,9 @@ func (self *scrubConfirms) unconfirmed(holders []scrubHolder) []Id {
 }
 
 // What the holder id has still to confirm: one version that redacts each value of applied it has confirmed none of, and
-// each erasure a redaction made, those of unread among them. Nil for nothing; at most a body's caps, the rest at the
-// next pass.
-func (self *scrubConfirms) owes(id Id, applied []*scrubShareValue, unread []Id) *protocol.RedactionConfirmBody {
+// each erasure a redaction made, those of unread among them; and that its list has no room for each value of refused,
+// where it has not said so. Nil for nothing; at most a body's caps, the rest at the next pass.
+func (self *scrubConfirms) owes(id Id, applied []*scrubShareValue, unread []Id, refused []*scrubShareValue) *protocol.RedactionConfirmBody {
 	limit := DefaultRecordBodySettings().RedactionConfirmCount
 	body := &protocol.RedactionConfirmBody{}
 	for _, value := range applied {
@@ -237,7 +248,12 @@ func (self *scrubConfirms) owes(id Id, applied []*scrubShareValue, unread []Id) 
 			body.ErasureIds = append(body.ErasureIds, erasureId.Bytes())
 		}
 	}
-	if len(body.DecisionIds)+len(body.ErasureIds) == 0 {
+	for _, value := range refused {
+		if len(value.redactIds) != 0 && !self.refused(id, value) && len(body.FullIds) < limit {
+			body.FullIds = append(body.FullIds, value.redactIds[0].Bytes())
+		}
+	}
+	if len(body.DecisionIds)+len(body.ErasureIds)+len(body.FullIds) == 0 {
 		return nil
 	}
 	slices.SortFunc(body.DecisionIds, bytes.Compare)

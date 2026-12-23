@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -13,8 +14,10 @@ import (
 // A synthetic member device with one studio enclave.
 type testUrEnclaveEgress struct {
 	testUrEnclaveResolver
-	guest     sidecar.Id
-	warning   string
+	guest   sidecar.Id
+	warning string
+	// Closed once the person has approved the change, nil where they approve at once.
+	approved  chan struct{}
 	stateLock sync.Mutex
 	filed     bool
 }
@@ -39,6 +42,13 @@ func (self *testUrEnclaveEgress) Plan(ctx context.Context, id sidecar.Id, choice
 
 // Only the exact confirmed action reaches this fake filer.
 func (self *testUrEnclaveEgress) Confirm(ctx context.Context, review sidecar.EnclaveEgressReview, origin sidecar.SidecarActOrigin) error {
+	if self.approved != nil {
+		select {
+		case <-self.approved:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	expected, err := self.Plan(ctx, self.id, "auto")
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -84,5 +94,26 @@ func TestUrEnclaveEgressWarning(t *testing.T) {
 				t.Fatal("missing", part, tty.written.String())
 			}
 		}
+	}
+}
+
+// A person may take longer over the change's approval than any request to the daemon may take.
+func TestUrEnclaveEgressWaitsForItsPerson(t *testing.T) {
+	target := &testUrEnclaveEgress{guest: sidecar.NewId(), warning: "This guest received untrusted input.", approved: make(chan struct{})}
+	target.id = sidecar.NewId()
+	for _, method := range urEnclaveEgressMethods(target) {
+		if method.Finishes != (method.Name == urEnclaveEgressMethod) {
+			t.Errorf("%s is bounded as no wait for a person is: %t", method.Name, method.Finishes)
+		}
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, output, stderr := newTestUrCli(daemon.socketPath)
+	cli.settings.CallTimeout = 2 * time.Second
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	approving := time.AfterFunc(3*time.Second, func() { close(target.approved) })
+	defer approving.Stop()
+	if code := cli.main(t.Context(), []string{"ur", "enclave", "egress", "studio", "auto", "--network=work"}); code != urExitOk ||
+		!strings.Contains(output.String(), "egress change filed") || !target.result() {
+		t.Fatalf("a change approved after three seconds ended with %d: %s%s", code, output.String(), stderr.String())
 	}
 }

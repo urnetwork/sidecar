@@ -82,7 +82,7 @@ const (
 	FilePageReasonReadOnly = "read_only"
 	// The draft named is not the file's, or the file has more than one.
 	FilePageReasonDraftChanged = "draft_changed"
-	// The host took the save and could not say how it ended.
+	// The file's host, or this page, took the save and could not say how it ended.
 	FilePageReasonUnconfirmed = "unconfirmed"
 	// The contents travel beside the request, and this operation takes some or takes none.
 	FilePageReasonContents = "contents"
@@ -437,6 +437,10 @@ func (self *FilePageHost) operate(ctx context.Context, request *filePageRequest,
 			// the page never learns of this editor
 			self.forget(view.Editor.SessionId)
 			self.leave(view.Editor.SessionId)
+		}
+		if request.Operation == FilePageOpSave {
+			// what the save came to is not told, and it was not refused
+			return nil, errFileSaveUnconfirmed
 		}
 		return nil, err
 	}

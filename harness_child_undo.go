@@ -10,7 +10,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"io/fs"
 	"maps"
 	"slices"
@@ -104,7 +103,7 @@ func (self *harnessAgent) settleChanges(ctx context.Context, finished bool) erro
 		}
 	}
 	// Without the branch the undo would lose the work, so its failure leaves the files.
-	if _, err := self.journalOutputs(ctx, harnessCheckedFiles{Branch: fmt.Sprintf("ur/%s/tried/1", self.run.Id()), Files: tried}); err != nil {
+	if _, err := self.journalOutputs(ctx, harnessCheckedFiles{Branch: self.passBranch("tried/1"), Files: tried}); err != nil {
 		return err
 	}
 	failures := []error{}

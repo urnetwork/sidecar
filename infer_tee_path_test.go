@@ -373,6 +373,8 @@ type testTeeProvider struct {
 	truncate bool
 	// the instances that answer at capacity
 	busy map[string]bool
+	// the instances taken down after their admission, by id: each still verifies and answers 404
+	gone map[string]bool
 	// where set, the status its TEE route answers in place of its answer
 	status int
 	// where set, its answer stops after the first token until the request ends, which closes it
@@ -1299,6 +1301,10 @@ func (self *testTeePathWorld) serveInvoke(provider *testTeeProvider, writer http
 		writer.WriteHeader(http.StatusForbidden)
 		return
 	}
+	if provider.gone[instance.id] {
+		writer.WriteHeader(http.StatusNotFound)
+		return
+	}
 	if provider.busy[instance.id] {
 		writer.WriteHeader(http.StatusTooManyRequests)
 		return
@@ -2048,6 +2054,64 @@ func TestTeePathMovesToAnotherVerifiedInstanceAtCapacity(t *testing.T) {
 	}
 }
 
+// An instance the provider took down after its admission answers that it is not there: the call moves to another verified
+// instance under an admission of its own. Where every one it was sent to is gone it ends model_refused, and capacity
+// where one of them only had no room, within the same tries and nowhere else.
+func TestTeePathMovesPastAnInstanceTakenDown(t *testing.T) {
+	for _, test := range []struct {
+		why        string
+		gone, busy []string
+		// the error's code, empty for a call the third instance serves
+		want InferErrorCode
+	}{
+		{why: "two gone", gone: []string{"instance-a1", "instance-a2"}},
+		{why: "one gone and one busy", gone: []string{"instance-a1"}, busy: []string{"instance-a2"}},
+		{why: "all gone", gone: []string{"instance-a1", "instance-a2", "instance-a3"}, want: InferErrorModelRefused},
+		{why: "gone or busy", gone: []string{"instance-a1", "instance-a2"}, busy: []string{"instance-a3"}, want: InferErrorCapacity},
+	} {
+		world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
+			provider := world.provider("teeone")
+			provider.gone, provider.busy = map[string]bool{}, map[string]bool{}
+			for _, id := range test.gone {
+				provider.gone[id] = true
+			}
+			for _, id := range test.busy {
+				provider.busy[id] = true
+			}
+		})
+		events, err := world.infer(t, "teeone")
+		prepares, invokes := world.broker.asked()
+		instances, requestIds := map[string]bool{}, map[Id]bool{}
+		for _, invoke := range invokes {
+			instances[invoke.InstanceId], requestIds[invoke.RequestId] = true, true
+		}
+		if len(instances) != len(invokes) || len(requestIds) != len(invokes) || 3 < len(invokes) {
+			t.Fatalf("%s: %d sends went to %v under %d request ids", test.why, len(invokes), instances, len(requestIds))
+		}
+		for _, invoke := range invokes {
+			if !slices.ContainsFunc(prepares, func(prepare *inferTeePrepareRequest) bool { return prepare.RequestId == invoke.RequestId }) {
+				t.Fatalf("%s: a send had no prepare of its own", test.why)
+			}
+		}
+		attestations := testTeeEventsOf(events, InferEventAttestation)
+		if test.want == "" {
+			if err != nil || len(attestations) != 1 || attestations[0].Attest.GetInstanceId() != "instance-a3" {
+				t.Fatalf("%s: the call ended %v with %d attestations", test.why, err, len(attestations))
+			}
+		} else {
+			testInferErrorOf(t, err, test.want)
+			if len(invokes) != 3 || len(attestations) != 0 {
+				t.Fatalf("%s: %d sends and %d attestations", test.why, len(invokes), len(attestations))
+			}
+		}
+		world.requireNoPromptOutside(t)
+		world.requireNoOtherPath(t)
+		if 0 < len(world.endpointsOf("teetwo")) {
+			t.Fatalf("%s: the call reached the other provider", test.why)
+		}
+	}
+}
+
 // With every instance of the selection at capacity the call ends capacity after trying each once, and nothing moves to
 // another provider, route or path.
 func TestTeePathEndsCapacityWhenEveryInstanceIsBusy(t *testing.T) {
@@ -2367,6 +2431,9 @@ func TestTeePathWritesItsCodesToTheSupportLog(t *testing.T) {
 		{why: "every instance busy", change: func(world *testTeePathWorld) {
 			world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
 		}, want: []string{"tee_instance_busy", "tee_instance_busy", "tee_capacity 2-9"}},
+		{why: "every instance gone", change: func(world *testTeePathWorld) {
+			world.provider("teeone").gone = map[string]bool{"instance-a1": true, "instance-a2": true, "instance-a3": true}
+		}, want: []string{"tee_instance_gone", "tee_instance_gone", "tee_instance_gone", "tee_refused answer_status"}},
 		{why: "no sealed usage", change: func(world *testTeePathWorld) { world.provider("teeone").sealedUsage = nil },
 			want: []string{"tee_usage_unsealed", "tee_refused answer_sealing"}},
 	} {

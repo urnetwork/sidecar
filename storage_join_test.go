@@ -393,6 +393,8 @@ type storageJoinTestDevice struct {
 	instance  *SidecarInstance
 	// the limits each Sidecar starts with, nil for none read yet
 	limits *QuotaLimits
+	// what api serves as the hosted log, nil for no api (serveHosted)
+	hosted *storageJoinTestStore
 }
 
 // A device of a Community network whose limits each Sidecar has read.
@@ -471,15 +473,21 @@ func (self *storageJoinTestDevice) followJoinedStore(sidecar *Sidecar) error {
 	}
 	handle := sidecar.CurrentStore()
 	ref := handle.Ref()
-	anchor, err := sidecar.joinedStorageAnchor(ref)
+	anchor, err := sidecar.storageLogAnchor(ref)
 	if err != nil || anchor == nil {
 		return err
 	}
-	log := self.holders.log(*ref.HolderId)
+	var log *ConfigLog
+	check := checkStorageJoinFollower
+	if storageRefHosted(ref) {
+		log, check = self.hosted.log, checkHostedJoinFollower
+	} else {
+		log = self.holders.log(*ref.HolderId)
+	}
 	if log == nil {
 		return ErrStorageStoreUnreachable
 	}
-	if _, err := checkStorageJoinFollower(sidecar, anchor, log.State(), handle.selection); err != nil {
+	if _, err := check(sidecar, anchor, log.State(), handle.selection); err != nil {
 		return err
 	}
 	client := &ConfigClient{cancel: follower.cancel}
@@ -2329,6 +2337,39 @@ func TestStorageJoinOwnAndPairedStoresNeedNoComparison(t *testing.T) {
 			t.Fatalf("a pairing under another key confirmed: %+v", status)
 		}
 	}(t)
+}
+
+// A plan that ends leaves the hosted store in use, and the network's store is again the one its log designates: at its
+// holder, which can then move it home, and at a device that never joined it there, across a restart too. A hosted store
+// of another log than the verified one names nobody.
+func TestStorageJoinHolderOnceThePlanEnded(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	holderId := world.holder.sidecarId
+	for name, device := range map[string]testConfigDevice{"the holder": world.holder, "another device": world.net.owner} {
+		t.Run(name, func(t *testing.T) {
+			joining := newStorageJoinTestDeviceWith(t, world.net.networkId, device, &QuotaLimits{Tier: "pro"})
+			state := joining.ownIsland(world.net)
+			joining.sidecar.RefreshCurrentStore()
+			joining.sidecar.SetCurrentStoreGenesis(storageJoinTestGenesis(world.net))
+			joining.limits = &QuotaLimits{Tier: storageTierCommunity}
+			for _, running := range []*Sidecar{joining.sidecar, joining.restart()} {
+				running.InstallAuthority(state)
+				running.installStorageJoinHolder()
+				running.setStorageLimits(joining.limits)
+				if mode, holder, _ := running.storageModeAndHolder(); mode != StorageModeNetwork || holder == nil || *holder != holderId {
+					t.Fatalf("after the plan the store is %s at %v", mode, holder)
+				}
+				if _, inUse := running.StorageStoreRefs(); inUse.Mode != StorageModeHosted {
+					t.Fatalf("the plan's end moved the store in use to %+v", inUse)
+				}
+			}
+			other := sha256.Sum256([]byte("another log's Genesis"))
+			joining.sidecar.SetCurrentStoreGenesis(other[:])
+			if mode, _, _ := joining.sidecar.storageModeAndHolder(); mode != StorageModeIsland {
+				t.Fatalf("with another log in the hosted store the mode is %s", mode)
+			}
+		})
+	}
 }
 
 // The holder source: an island whose own log designates another device stays an island; one whose own log designates

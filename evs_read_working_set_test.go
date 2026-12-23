@@ -107,6 +107,48 @@ func evsReadWorkingSetDiskStore(t *testing.T) SidecarStore {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return evsReadWorkingSetStoreOn(t, backend)
+}
+
+// evsReadWorkingSetDiskStore with no flush of the drive, for a test that writes many small records. A flush decides
+// what a power cut leaves, not what the heap holds, and each write asks for two: on a drive that takes 15 ms for one, a
+// log of 65,536 entries waits half an hour for them.
+func evsReadWorkingSetUnflushedStore(t *testing.T) SidecarStore {
+	t.Helper()
+	backend, err := NewSidecarOsBackend(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evsReadWorkingSetStoreOn(t, &evsTestUnflushedBackend{SidecarStoreBackend: backend})
+}
+
+// A backend whose files and directories are written and swapped in as the one below does, and never flushed.
+type evsTestUnflushedBackend struct {
+	SidecarStoreBackend
+}
+
+func (self *evsTestUnflushedBackend) CreateTemp() (SidecarStoreBackendFile, error) {
+	file, err := self.SidecarStoreBackend.CreateTemp()
+	if err != nil {
+		return nil, err
+	}
+	return &evsTestUnflushedFile{SidecarStoreBackendFile: file}, nil
+}
+
+func (self *evsTestUnflushedBackend) SyncDirectory(path string) error {
+	return nil
+}
+
+type evsTestUnflushedFile struct {
+	SidecarStoreBackendFile
+}
+
+func (self *evsTestUnflushedFile) Sync() error {
+	return nil
+}
+
+func evsReadWorkingSetStoreOn(t *testing.T, backend SidecarStoreBackend) SidecarStore {
+	t.Helper()
 	instance := newInstanceOn(t, backend, newFakeKeyStore())
 	if err := instance.Unlock(nil); err != nil {
 		t.Fatal(err)

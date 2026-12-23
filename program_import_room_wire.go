@@ -41,6 +41,8 @@ var (
 	ErrProgramImportSnapshotSize = errors.New("the installed import is too large to keep")
 	// The sealed snapshot could not be read, or is not the one that was installed.
 	ErrProgramImportSnapshot = errors.New("the import's snapshot could not be read back whole")
+	// A link among the files a seal covers leads where none can.
+	ErrProgramImportLink = errors.New("a link among the import's settings leads to a folder that no seal can cover")
 	// This release's enclave cannot run the harness the import is set to.
 	ErrProgramImportNoDriver = errors.New("this enclave's release cannot run an import's harness")
 )
@@ -73,21 +75,6 @@ const (
 	programImportOpRuntime       = "runtime"
 )
 
-// The bounds of a room's streams.
-type ProgramImportWireSettings struct {
-	// The most of a JSON frame, and the size of a part of a body.
-	MessageMaxByteCount int
-	PartByteCount       int
-	// How often a side with nothing to say shows it is there, and how long the other waits without a word.
-	AliveInterval  time.Duration
-	SilenceTimeout time.Duration
-}
-
-// The defaults: a reviewed pack's list of items and its trust files fit one message.
-func DefaultProgramImportWireSettings() *ProgramImportWireSettings {
-	return &ProgramImportWireSettings{MessageMaxByteCount: 8 * 1024 * 1024, PartByteCount: 32 * 1024, AliveInterval: 10 * time.Second, SilenceTimeout: 45 * time.Second}
-}
-
 // The first frame of a stream.
 type programImportRoomCall struct {
 	Op          string          `json:"op"`
@@ -112,7 +99,7 @@ func programImportRoomErrors() []struct {
 		err  error
 	}{
 		{"setup_failed", ErrProgramImportSetupFailed}, {"install_failed", ErrProgramImportInstallFailed}, {"snapshot_size", ErrProgramImportSnapshotSize},
-		{"snapshot", ErrProgramImportSnapshot}, {"no_driver", ErrProgramImportNoDriver}, {"held", ErrProgramImportHeld}, {"budget", ErrProgramImportBudget},
+		{"snapshot", ErrProgramImportSnapshot}, {"link", ErrProgramImportLink}, {"no_driver", ErrProgramImportNoDriver}, {"held", ErrProgramImportHeld}, {"budget", ErrProgramImportBudget},
 		{"tree", ErrProgramImportTree}, {"changed", ErrProgramImportChanged}, {"timeout", context.DeadlineExceeded}, {"unavailable", ErrProgramImportUnavailable},
 	}
 }

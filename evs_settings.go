@@ -62,6 +62,12 @@ type EvsSettings struct {
 	// The per-path read records a head reader keeps for one network, least recently used out
 	// (g0-recheck-0-head-reader-read-paths#1): 16,384.
 	HeadReadRecordCount int
+	// How many records past the excess an eviction takes, at most a sixteenth of HeadReadRecordCount, so a reader of
+	// more paths than that count evicts once in as many reads: 1,024. Non-positive takes the excess alone.
+	HeadReadEvictCount int
+	// How many of a repo's read records raised since its whole file was written are kept in the file beside it
+	// before all are written again: 256. Non-positive writes all at every read.
+	HeadReadChangeCount int
 	// The in-memory bytes the blobs of one operation share, a read's, a plan's, a push's or an export's (BlobBudget;
 	// owner decision 814), a delta base's among them: 1 MiB (§11.7). Past it a blob goes to the sealed local store, so
 	// a whole path streams within R-EVS-14's 4 MiB on phones.
@@ -120,6 +126,12 @@ type EvsSettings struct {
 	GitCommandTimeout time.Duration
 	// How long a per-ref daemon lock waits before it gives up: 3 min, the hook's own bound (§11.11's journal row).
 	RefLockTimeout time.Duration
+
+	// How long a git session that names its repo by the config's name waits until this device holds the config, which a
+	// daemon that has just started is still opening, and how often it looks: 20 s, as long as ur mount waits for the
+	// same, and 100 ms.
+	GitNamesWaitTimeout  time.Duration
+	GitNamesPollInterval time.Duration
 
 	// DESIGN-DETAILS 8.2.2's receive and sync settings (evs_local_receive.go, evs_local_sync.go). The time an update
 	// may spend waiting on evs to take what it refused for now (429, PATH_EPOCH_DUE, a lease), and on
@@ -207,6 +219,20 @@ type EvsSettings struct {
 	ReadPathMaxEpochCount int
 	// The verified listings a client keeps in memory for lookups, by ref, directory and head version: 256.
 	ListingCacheCount int
+	// The checked provenances of pushes a client keeps in memory, by ref and statement, so that opening many files of
+	// one push reads its record once: 1,024.
+	ProvenanceCacheCount int
+	// The checked file versions a client keeps in memory, each ref's at its newest head searched, so that the searches
+	// of one run ask evs once which files an index still speaks for: 65,536.
+	FileVersionCacheCount int
+	// The merged indexes a client keeps in memory, each ref's at its newest head searched, so that a run's next search
+	// reads no shard again, nor any at all once the store is out of reach: 32 MiB of them, each for an hour after its
+	// last search.
+	SearchIndexCacheByteCount int64
+	SearchIndexKeepTimeout    time.Duration
+	// The memory a client gives to what it holds for a person's looks at their repos (evs_look.go), all repos
+	// together: 8 MiB. A look past it asks evs, as any other read does.
+	LookHeldByteCount int64
 	// The pushes past a ref's names partition a find reads, the newest first, and a writer folds in: 256. Zero reads
 	// none, so a ref any writer without the partition pushed to reads "indexing".
 	NamePushCount int
@@ -486,6 +512,8 @@ func DefaultEvsSettings() *EvsSettings {
 		LogRequestStatementCount: 128,
 		CatchUpByteCount:         4 * 1024 * 1024,
 		HeadReadRecordCount:      16384,
+		HeadReadEvictCount:       1024,
+		HeadReadChangeCount:      256,
 		DeltaBaseMemoryByteCount: 1024 * 1024,
 		PushPartReadCount:        64,
 		HistoryVersionCount:      1000,
@@ -509,6 +537,8 @@ func DefaultEvsSettings() *EvsSettings {
 		SegmentWholeByteCount:    256 * 1024,
 		GitCommandTimeout:        5 * time.Minute,
 		RefLockTimeout:           3 * time.Minute,
+		GitNamesWaitTimeout:      20 * time.Second,
+		GitNamesPollInterval:     100 * time.Millisecond,
 		ReceiveWaitTimeout:       3 * time.Minute,
 		ReceiveBlobMaxByteCount:  EvsFileMaxByteCount,
 		ReceivePublishTimeout:    30 * time.Minute,
@@ -537,12 +567,17 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
 		ListingCacheCount:        256,
+		ProvenanceCacheCount:     1024,
+		FileVersionCacheCount:    65536,
+		LookHeldByteCount:        8 * 1024 * 1024,
 		NamePushCount:            256,
 		NameChangeCount:          4096,
 		NamesHeldCount:           250_000,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
+		SearchIndexCacheByteCount:      32 << 20,
+		SearchIndexKeepTimeout:         time.Hour,
 		ReadPathMaxEpochCount:          DefaultEvsFormatSettings().ReadPathMaxEpochCount,
 		EpochOverdueAlarmInterval:      24 * time.Hour,
 		PathEpochMaxSourceCount:        DefaultEvsFormatSettings().PathEpochMaxSourceCount,

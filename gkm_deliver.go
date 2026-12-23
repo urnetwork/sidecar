@@ -426,6 +426,19 @@ func (self *gkmGroupManager) ownStagedWinner(state GkmAuthView, winner []byte, s
 		held.Body.GetDeliveryKind() == uint32(GkmDeliveryStaged)
 }
 
+// Waits until what gkm shed may be sent again: the time refusal names, else ShedRetryWait. gkm wrote nothing of it.
+// Answers refusal at once where it names more than ReadRetryMaxWait.
+func (self *GkmGroupClient) waitShed(ctx context.Context, refusal *GkmError) error {
+	wait := refusal.RetryAfter
+	if wait <= 0 {
+		wait = self.settings.ShedRetryWait
+	}
+	if self.settings.ReadRetryMaxWait < wait {
+		return refusal
+	}
+	return self.wait(ctx, wait)
+}
+
 // Stages every delivery of key, generation g+1's RK', to the targets: step 2 of Rotate, and KF1's step 4 for
 // generation 1. Returns once every one stands at gkm, this call's or an earlier try's.
 func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthView, groupId Id, key *EvsRepoKey, targets []*gkmDeliveryTarget) error {
@@ -502,6 +515,7 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 				return fmt.Errorf("%w: %d results for %d deliveries", ErrGkmReplyInvalid, len(reply.GetResults()), len(pending))
 			}
 			again := []*gkmStagedItem{}
+			shed := false
 			for index, result := range reply.GetResults() {
 				item := pending[index]
 				if err := client.confirmStagedMigrationRecovery(item, result); err != nil {
@@ -518,6 +532,10 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 					}
 				case 0:
 					again = append(again, item)
+				case http.StatusTooManyRequests:
+					// shed under load, nothing written: the same bytes go again once there is room
+					again = append(again, item)
+					shed = true
 				case http.StatusConflict, http.StatusForbidden:
 					return fmt.Errorf("%w: %w", ErrGkmWait, errGkmStagedRefused)
 				default:
@@ -525,6 +543,15 @@ func (self *gkmGroupManager) stageDeliveries(ctx context.Context, state GkmAuthV
 				}
 			}
 			pending = again
+			if shed {
+				refusal := &GkmError{Status: http.StatusTooManyRequests}
+				if client.settings.RotateStageSendCount <= sendCount+1 {
+					return refusal
+				}
+				if err := client.waitShed(ctx, refusal); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	}
@@ -929,6 +956,14 @@ func (self *gkmGroupManager) deliverLateOnceInFlow(ctx context.Context, late *gk
 		case 0:
 			// not tried: the same bytes go again
 			continue
+		case http.StatusTooManyRequests:
+			refusal := &GkmError{Status: http.StatusTooManyRequests}
+			if client.settings.RotateStageSendCount <= sendCount+1 {
+				return 0, refusal
+			}
+			if err := client.waitShed(ctx, refusal); err != nil {
+				return 0, err
+			}
 		case http.StatusPreconditionFailed:
 			return gkmLateStood, self.judgeLateWinner(late, args, result.GetWinner())
 		case http.StatusConflict:

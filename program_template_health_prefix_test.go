@@ -123,7 +123,7 @@ func TestProgramTemplateVaultIncomparable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := origin.prefix(log, at); err == nil {
+	if _, err := origin.prefix(log, log.pins, at); err == nil {
 		t.Fatal("ordered an incomparable close")
 	}
 	other.ScheduleId = NewId().Bytes()
@@ -131,7 +131,7 @@ func TestProgramTemplateVaultIncomparable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := origin.prefix(log, at); err != nil {
+	if _, err := origin.prefix(log, log.pins, at); err != nil {
 		t.Fatal("independent schedule interfered", err)
 	}
 	other.ScheduleId = origin.ScheduleId.Bytes()
@@ -142,7 +142,7 @@ func TestProgramTemplateVaultIncomparable(t *testing.T) {
 	entry.Copies[0].StreamSidecarId = runner
 	entry.Header.Header.WriterSidecarId = runner.Bytes()
 	entry.Header.Header.Seq = 3
-	if _, err := origin.prefix(log, at); err != nil {
+	if _, err := origin.prefix(log, log.pins, at); err != nil {
 		t.Fatal("later close altered historical proof", err)
 	}
 }
@@ -178,7 +178,7 @@ func TestProgramTemplateVaultFollowing(t *testing.T) {
 		{name: "a claim's id signed again later", entries: []*RecordReadEntry{version(paused, member, 1, origin.ClaimId), version(origin.ClaimId, runner, 4, outcome), settled}, ordered: false},
 	} {
 		log := &recordReadLog{logId: vault, complete: true, pins: &recordPins{}, ordered: append([]*RecordReadEntry{claim}, row.entries...)}
-		prefix, err := origin.prefix(log, templateHealthPosition{writer: runner, sequence: 2})
+		prefix, err := origin.prefix(log, log.pins, templateHealthPosition{writer: runner, sequence: 2})
 		if (err == nil) != row.ordered {
 			t.Fatalf("%s: %v", row.name, err)
 		}

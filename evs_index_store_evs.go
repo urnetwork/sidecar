@@ -244,7 +244,7 @@ func (self *indexEvsStore) fileVersion(ctx context.Context, result *evsReadResul
 	}
 	file := &indexFileVersion{
 		path: path, version: entry.GetVersion(), commitVersion: verified.CommitVersion, byteCount: int(fields.GetSize()),
-		signerSidecarId: signer, signedTimeMs: push.GetTimeMs(),
+		mode: fields.GetMode(), signerSidecarId: signer, signedTimeMs: push.GetTimeMs(),
 	}
 	if fields.GetOidKind() == protocol.EvsOidKind_EVS_OID_SHA1 && len(fields.GetGitOid()) == len(file.gitOid) {
 		file.gitOid = EvsGitOid(fields.GetGitOid())
