@@ -640,8 +640,8 @@ func TestAStaleItemCannotShadowANewInstance(t *testing.T) {
 	}
 }
 
-// Only a loss that the open instance itself reads is one: a store that is locked, that fails or that lost the instance's
-// own key says nothing of one network's, and nothing moves or goes.
+// A store that is locked or that fails says nothing of a network's loss, and nothing moves or goes. One that lost the
+// instance's own key is keys_lost_test.go's.
 func TestConfirmNewNetworkDeviceRefusesWhileTheInstanceIsNotOpen(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -650,7 +650,6 @@ func TestConfirmNewNetworkDeviceRefusesWhileTheInstanceIsNotOpen(t *testing.T) {
 	}{
 		{name: "locked", close: func(keyStore *fakeKeyStore) { keyStore.answer(SidecarKeyStoreLocked) }, want: ErrSidecarStoreLocked},
 		{name: "failed", close: func(keyStore *fakeKeyStore) { keyStore.answer(SidecarKeyStoreFailed) }, want: ErrSidecarStoreFailed},
-		{name: "lost", close: func(keyStore *fakeKeyStore) { keyStore.lose() }, want: ErrSidecarKeystoreLost},
 	} {
 		instance, backend, keyStore := enrolledInstance(t)
 		instance.Close()

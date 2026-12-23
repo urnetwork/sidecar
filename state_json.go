@@ -94,6 +94,9 @@ type sidecarStateDocument struct {
 	PassAttemptMillis []int64 `json:"pass_attempt_millis,omitempty"`
 	// Sealed network trees held apart from live keychains after the person confirmed a loss.
 	RetainedNetworks []sidecarRetainedNetwork `json:"retained_networks,omitempty"`
+	// Every U up to this generation was lost and the person gave it up, so a file that names one reads as its network's
+	// loss (keys_lost.go). Zero while none is.
+	LostUnlockGeneration uint64 `json:"lost_unlock_generation,omitempty"`
 	// The networks whose files may be behind their logs or their documents' changes (state_document.go).
 	LoggedNetworkIds []Id `json:"logged_network_ids,omitempty"`
 }

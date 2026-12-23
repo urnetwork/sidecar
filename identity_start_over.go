@@ -5,7 +5,10 @@
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // Starts over only for this Sidecar's lost network, and only for the person whose sidecar it is: signIn
 // is the host's own (ErrSidecarOtherMember). The host must supply the person's app or
@@ -42,7 +45,8 @@ func (self *Sidecar) startOverConfirmed(ctx context.Context, signIn SidecarSignI
 		if lifecycle.state == SidecarStateRevoked {
 			return ErrSidecarRevoked
 		}
-		if err := self.instance.stateError(); err != nil {
+		// the instance's own key may be what is lost
+		if err := self.instance.stateError(); err != nil && !errors.Is(err, ErrSidecarKeystoreLost) {
 			return err
 		}
 		if lifecycle.state == SidecarStateLocked {

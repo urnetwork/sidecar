@@ -251,11 +251,8 @@ func TestUnlockWithRecoveryCodeRefusesWithoutWrites(t *testing.T) {
 		{name: "no recovery copy", want: ErrRecoveryCopyAbsent},
 		{name: "missing keychain wrap", want: ErrSidecarKeystoreLost},
 		{name: "mismatched identity", want: ErrSidecarStoreFailed, tried: true},
-		{name: "another recorded network", want: ErrSidecarRecoveryUnlockUnavailable},
-		{name: "another unrecorded network", want: ErrSidecarRecoveryUnlockUnavailable},
 		{name: "unrelated instance name", want: ErrSidecarRecoveryUnlockUnavailable},
 		{name: "copied device", want: ErrSidecarRestored},
-		{name: "pass wrap", want: ErrSidecarRecoveryUnlockUnavailable},
 		{name: "present", want: ErrSidecarRecoveryUnlockUnavailable, keepItem: true},
 		{name: "present corrupt", want: ErrSidecarStoreFailed, keepItem: true},
 		{name: "locked", want: ErrSidecarStoreLocked},
@@ -272,11 +269,7 @@ func requireRecoveryUnlockRefusalWritesNothing(t *testing.T, name string, want e
 	backend := NewSidecarMemoryBackend()
 	keyStore := newFakeKeyStore()
 	first := newInstanceOn(t, backend, keyStore)
-	var passphrase []byte
-	if name == "pass wrap" {
-		passphrase = []byte("fixture pass")
-	}
-	if err := first.Unlock(passphrase); err != nil {
+	if err := first.Unlock(nil); err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
 	record, words := recordRecoveryUnlockTestNetwork(t, first, testNetworkId, 0x10)
@@ -302,12 +295,6 @@ func requireRecoveryUnlockRefusalWritesNothing(t *testing.T, name string, want e
 	case "mismatched identity":
 		record.SidecarId = NewId()
 		if err := first.RecordNetwork(record); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-	case "another recorded network":
-		enrollTestNetwork(t, first, NewId())
-	case "another unrecorded network":
-		if _, err := first.createKeychain(NewId()); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 	case "copied device":
@@ -580,8 +567,8 @@ func TestUnlockWithRecoveryCodeRetriesAcrossCommitInterruptions(t *testing.T) {
 }
 
 // One case of TestUnlockWithRecoveryCodeRetriesAcrossCommitInterruptions, named in each of its failures: a kill at any
-// write of a recovery unlock from an unlock wrap at generation leaves either the loss, which a retry recovers, or the
-// recorded sidecar opening normally.
+// write of a recovery unlock from an unlock wrap at generation leaves either the loss, the instance's or the network's own,
+// which a retry recovers, or the recorded sidecar opening normally.
 func requireRecoveryUnlockRetriesAcrossKills(t *testing.T, name string, generation uint64) {
 	world := newCrashWorld(t)
 	first := world.open(world.keyStore())
@@ -606,7 +593,11 @@ func requireRecoveryUnlockRetriesAcrossKills(t *testing.T, name string, generati
 		return recoveryUnlockTestSidecar(instance, record.NetworkId).UnlockWithRecoveryCode(words, testRecoveryMemberId)
 	}, func(world *crashWorld, trace []string, died bool) {
 		instance := world.open(world.keyStore())
-		if err := instance.Unlock(nil); errors.Is(err, ErrSidecarKeystoreLost) && died {
+		err := instance.Unlock(nil)
+		if err == nil {
+			_, err = instance.keychainFor(record.NetworkId)
+		}
+		if errors.Is(err, ErrSidecarKeystoreLost) && died {
 			if err := recoveryUnlockTestSidecar(instance, record.NetworkId).UnlockWithRecoveryCode(words, testRecoveryMemberId); err != nil {
 				t.Fatalf("%s: the recovery retry after %q: %v", name, trace, err)
 			}

@@ -19,8 +19,9 @@
 // every keychain.wrap has moved off them.
 //
 // D-CORE-15's table is exact, and unlockWithLock is it, row for row: only Absent with no sidecar_id
-// recorded creates U, Locked and Failed create, overwrite and delete nothing, and a value failing
-// decoding or AEAD is Failed. A kill in any step below leaves a file that opens.
+// recorded creates U, or after a loss the person gave the lost one up (keys_lost.go), Locked and Failed
+// create, overwrite and delete nothing, and a value failing decoding or AEAD is Failed. A kill in any
+// step below leaves a file that opens.
 
 package sidecar
 
@@ -492,7 +493,7 @@ func (self *SidecarInstance) unlockWithLock(passphrase []byte) error {
 	case SidecarKeyStorePresent:
 		if wrap == nil {
 			// W with nothing it wraps: U went with unlock.wrap
-			return self.settle(SidecarInstanceLost, ErrSidecarKeystoreLost)
+			return self.loseUnlockKeyWithLock(wrap, passphrase)
 		}
 		if wrap.store == nil {
 			// this file holds U under the pass alone, so only the pass opens it
@@ -514,7 +515,11 @@ func (self *SidecarInstance) unlockWithLock(passphrase []byte) error {
 			return self.settle(SidecarInstanceLocked, ErrSidecarStoreLocked)
 		}
 		if recorded {
-			return self.settle(SidecarInstanceLost, ErrSidecarKeystoreLost)
+			return self.loseUnlockKeyWithLock(wrap, passphrase)
+		}
+		if self.currentDocument().LostUnlockGeneration != 0 {
+			// nothing is enrolled, and the new U still goes past every one that was given up
+			return self.renewUnlockKeyWithLock(wrap, passphrase)
 		}
 		if self.keyStore == nil && len(passphrase) == 0 {
 			// pass only, and nothing to make U with yet
@@ -732,27 +737,9 @@ func (self *SidecarInstance) createUnlockKeyWithLock(passphrase []byte) error {
 
 // Moves to Open on unlockKey, which this takes, opening any older U a rotation left behind it.
 func (self *SidecarInstance) openWithLock(wrap *unlockWrap, unlockKey []byte) error {
-	generationUnlockKeys := map[uint64][]byte{wrap.generation: unlockKey}
-	if len(wrap.previousKeys) != 0 {
-		chainKey, err := deriveLocalKey(unlockKey, unlockPreviousClass)
-		if err != nil {
-			clear(unlockKey)
-			return self.settle(SidecarInstanceFailed, storeFault(err))
-		}
-		defer clear(chainKey)
-		testHookSecret("K_unlock_previous", chainKey)
-		for i := range wrap.previousKeys {
-			previous := &wrap.previousKeys[i]
-			previousKey, err := previous.wrapped.open(chainKey, unlockPreviousAdditionalData(wrap.generation, previous.generation))
-			if err != nil {
-				for _, key := range generationUnlockKeys {
-					clear(key)
-				}
-				return self.settle(SidecarInstanceFailed, err)
-			}
-			testHookSecret("U", previousKey)
-			generationUnlockKeys[previous.generation] = previousKey
-		}
+	generationUnlockKeys, err := wrap.openKeys(unlockKey)
+	if err != nil {
+		return self.settle(SidecarInstanceFailed, err)
 	}
 	func() {
 		self.stateLock.Lock()
@@ -763,6 +750,7 @@ func (self *SidecarInstance) openWithLock(wrap *unlockWrap, unlockKey []byte) er
 	self.touch()
 	self.personLocked.Store(false)
 	self.state.Set(SidecarInstanceOpen)
+	self.forgetLostUnlocksWithLock()
 	return nil
 }
 

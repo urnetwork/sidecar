@@ -87,10 +87,12 @@ type SidecarInstanceArgs struct {
 
 // One instance's state. Safe for concurrent use.
 type SidecarInstance struct {
-	ctx       context.Context
-	cancel    context.CancelFunc
-	backend   SidecarStoreBackend
-	keyStore  SidecarKeyStore
+	ctx      context.Context
+	cancel   context.CancelFunc
+	backend  SidecarStoreBackend
+	keyStore SidecarKeyStore
+	// Only reads the state (SidecarStateMember), so no new U is made in it.
+	onlyReads bool
 	machineId []byte
 	urls      sidecarStateUrls
 	settings  *SidecarKeychainSettings
@@ -501,6 +503,14 @@ func (self *SidecarInstance) keychainWithLock(networkId Id) (*keychain, error) {
 	if err != nil {
 		return nil, err
 	}
+	if slices.ContainsFunc(wrap.roots, func(root keychainRoot) bool { return self.unlockKeyGivenUp(root.unlockGeneration) }) {
+		// the key store has the lost U's item again: from here on the network is under the new one
+		if wrap, err = self.rewrapRootsWithLock(wrap, opened.generationRoots); err != nil {
+			opened.close()
+			return nil, err
+		}
+		defer self.forgetLostUnlocksWithLock()
+	}
 	// A write goes under the newest root, which must outlive what goes under it.
 	if err := self.requireDurableWrapWithLock(keychainWrapPath(networkId), wrap.encode()); err != nil {
 		opened.close()
@@ -530,6 +540,10 @@ func (self *SidecarInstance) readNetworkKeychainWithLock(networkId Id) (*keychai
 		return nil, nil, err
 	}
 	roots, err := self.openRoots(wrap)
+	if errors.Is(err, ErrSidecarKeystoreLost) && !recorded {
+		// an enrollment that never finished, under a U that was given up
+		return nil, nil, ErrSidecarStoreAbsent
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -564,8 +578,13 @@ func (self *SidecarInstance) readKeychainWrap(networkId Id) (*keychainWrap, erro
 }
 
 // Every root in wrap, each under the U it names. A file naming a U this instance never had is damaged,
-// which is a failure and not a lock.
+// which is a failure and not a lock. One naming a U that was given up is lost while the key store has not got it back.
 func (self *SidecarInstance) openRoots(wrap *keychainWrap) (map[uint64][]byte, error) {
+	return self.openRootsUnder(wrap, self.namedUnlockKeyWithLock)
+}
+
+// openRoots with what answers a copy of U of a generation.
+func (self *SidecarInstance) openRootsUnder(wrap *keychainWrap, unlockKeyOf func(generation uint64) ([]byte, error)) (map[uint64][]byte, error) {
 	roots := map[uint64][]byte{}
 	fail := func(err error) (map[uint64][]byte, error) {
 		for _, opened := range roots {
@@ -575,7 +594,7 @@ func (self *SidecarInstance) openRoots(wrap *keychainWrap) (map[uint64][]byte, e
 	}
 	for i := range wrap.roots {
 		root := &wrap.roots[i]
-		unlockKey, err := self.unlockKeyOf(root.unlockGeneration)
+		unlockKey, err := unlockKeyOf(root.unlockGeneration)
 		if err != nil {
 			return fail(err)
 		}
@@ -644,6 +663,12 @@ func (self *SidecarInstance) createKeychain(networkId Id) (*keychain, error) {
 		var err error
 		opened, err = self.keychainWithLock(networkId)
 		if errors.Is(err, ErrSidecarStoreAbsent) {
+			if self.currentDocument().LostUnlockGeneration != 0 {
+				// what an enrollment that never finished left under a U that was given up opens for nobody
+				if err := self.removeTreeWithLock(networkDirectoryPath(networkId) + "/"); err != nil {
+					return err
+				}
+			}
 			opened, err = self.createKeychainWithLock(networkId)
 		}
 		return err
