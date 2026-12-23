@@ -50,13 +50,13 @@ func TestHarnessOwnedRenderKeepsSameParentAttemptsSeparate(t *testing.T) {
 	if snapshot, err := world.journal.renderSnapshot(&absentRun); snapshot != nil || !errors.Is(err, ErrSessionRenderRefused) {
 		t.Fatalf("an absent run with known node keys returned snapshot %v with error %v", snapshot, err)
 	}
-	if world.journal.callContext(runId, "") != nil || world.journal.callContext(absentRun.RunId, "") != nil {
+	if world.journal.callContext(runId) != nil || world.journal.callContext(absentRun.RunId) != nil {
 		t.Fatal("the failed snapshot populated the legacy cache")
 	}
 	if _, err := world.journal.Render(ctx, &args); err != nil {
 		t.Fatal(err)
 	}
-	seed := world.journal.callContext(runId, "")
+	seed := world.journal.callContext(runId)
 	if seed == nil {
 		t.Fatal("the ordinary render did not populate the cache")
 	}
@@ -85,7 +85,7 @@ func TestHarnessOwnedRenderKeepsSameParentAttemptsSeparate(t *testing.T) {
 	if bytes.Equal(firstContext.GetRequestSha256(), secondContext.GetRequestSha256()) {
 		t.Fatal("different limits produced the same recorded request hash")
 	}
-	if !proto.Equal(world.journal.callContext(runId, ""), seed) {
+	if !proto.Equal(world.journal.callContext(runId), seed) {
 		t.Fatal("the snapshots changed the seeded legacy context")
 	}
 
@@ -108,7 +108,7 @@ func TestHarnessOwnedRenderKeepsSameParentAttemptsSeparate(t *testing.T) {
 		}
 		hash := sha256.Sum256(canonical)
 		recorded := snapshot.recordedContext()
-		if !proto.Equal(recorded, world.journal.callContext(runId, "")) || !recorded.GetExact() ||
+		if !proto.Equal(recorded, world.journal.callContext(runId)) || !recorded.GetExact() ||
 			recorded.GetRenderer() != SessionRendererHarness3 || len(recorded.GetOutputNodeIds()) != 0 ||
 			!bytes.Equal(recorded.GetInputNodeId(), inputNodeId.Bytes()) || !bytes.Equal(recorded.GetSystemNodeId(), systemNodeId.Bytes()) ||
 			!bytes.Equal(recorded.GetRequestSha256(), hash[:]) || len(recorded.GetParams()) == 0 {
@@ -125,7 +125,7 @@ func TestHarnessOwnedRenderKeepsSameParentAttemptsSeparate(t *testing.T) {
 	}
 	checkAgainstRender(first, &firstArgs)
 	checkAgainstRender(second, &secondArgs)
-	if current := world.journal.callContext(runId, ""); proto.Equal(current, seed) || !proto.Equal(current, secondContext) {
+	if current := world.journal.callContext(runId); proto.Equal(current, seed) || !proto.Equal(current, secondContext) {
 		t.Fatal("the later ordinary render did not replace the legacy context")
 	}
 
@@ -158,7 +158,7 @@ func TestHarnessOwnedRenderPreservesRecordedMailReference(t *testing.T) {
 	toolCall := &HarnessPiToolCall{Id: toolCallId, Name: HarnessToolMailRead, Arguments: json.RawMessage(`{}`)}
 	assistant := NewHarnessPiAssistantMessage(&HarnessPiAssistant{
 		Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(toolCall)},
-		Api: HarnessPiApi, Provider: "engy", Model: harnessTestModel, StopReason: HarnessPiStopToolUse, TimestampMs: stamp,
+		Api:     HarnessPiApi, Provider: "engy", Model: harnessTestModel, StopReason: HarnessPiStopToolUse, TimestampMs: stamp,
 	})
 	if _, err := agent.journalMessage(ctx, assistant, false, ""); err != nil {
 		t.Fatal(err)

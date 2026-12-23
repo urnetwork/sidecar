@@ -7,9 +7,7 @@ package sidecar
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -80,7 +78,6 @@ func (self *EvsClient) runGitStores(ctx context.Context) {
 type gitStoreTier interface {
 	gitStorePacker() GitStorePacker
 	mountedAt(directory string) bool
-	holdMountAt(ctx context.Context, directory string) (func(), error)
 }
 
 // See gitStoreTier.
@@ -97,53 +94,6 @@ func gitStorePackerOf(tier gitStoreTier) GitStorePacker {
 		return nil
 	}
 	return tier.gitStorePacker()
-}
-
-// Takes the content an executed drop lists out of its repo's store on this device and out of every worktree registered
-// with it (D-JJ-1's erase row). Nothing where the device keeps no store of the repo.
-func (self *Sidecar) applyDropToGitStore(ctx context.Context, drop *SidecarExecutedDrop) error {
-	networkId := self.enrolledNetworkId()
-	if networkId == nil || len(drop.Versions) == 0 {
-		return nil
-	}
-	directory := self.gitDirectory(*networkId)
-	if directory == "" {
-		return nil
-	}
-	directory = filepath.Join(directory, evsUrlId(drop.RepoId)+evsLocalBareRepoExtension)
-	if _, err := os.Stat(filepath.Join(directory, "HEAD")); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	var tier gitStoreTier
-	if client := self.EvsClient(); client != nil {
-		tier = client.gitStoreTier()
-	}
-	if tier != nil {
-		release, err := tier.holdMountAt(ctx, directory)
-		if err != nil {
-			return err
-		}
-		defer release()
-	}
-	settings := self.settings.Git
-	if settings == nil {
-		settings = DefaultGitSettings()
-	}
-	store, err := openGitStore(directory, settings)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-	_, err = store.erase(ctx, gitStorePackerOf(tier), func(ctx context.Context, content io.Reader) (bool, error) {
-		sum := sha256.New()
-		if _, err := io.Copy(sum, content); err != nil {
-			return false, err
-		}
-		return drop.DroppedContent(ctx, [sha256.Size]byte(sum.Sum(nil)))
-	})
-	return err
 }
 
 // Packs and prunes what is due in each of the network's stores on this device but a mount's, whose sync engine does,
