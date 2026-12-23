@@ -231,6 +231,11 @@ type EvsSettings struct {
 	// last search.
 	SearchIndexCacheByteCount int64
 	SearchIndexKeepTimeout    time.Duration
+	// The text a client keeps in memory of the files its reads showed, against which its device's searches confirm
+	// their hits: 16 MiB, none of a file past 4 MiB, each for an hour after its last use.
+	SearchTextCacheByteCount int64
+	SearchTextMaxByteCount   int64
+	SearchTextKeepTimeout    time.Duration
 	// The memory a client gives to what it holds for a person's looks at their repos (evs_look.go), all repos
 	// together: 8 MiB. A look past it asks evs, as any other read does.
 	LookHeldByteCount int64
@@ -309,6 +314,15 @@ type EvsSettings struct {
 	// ResumeRepoId waits on again. A non-positive count asks once.
 	GroupFormWait      time.Duration
 	GroupFormWaitCount int
+	// A Team's directory and team record (team_repos.go): the network's first Owner device files them at once, and any
+	// other device that may waits TeamRepoOtherWait, 1 min, first, so that two do not file at once. A filing that fails
+	// goes again after TeamRepoRetryWait, 10 s, doubled to at most TeamRepoMaxRetryWait, 10 min. Where the log shows
+	// members and api's last word is no Team, this device asks api again as the log moves, TeamRepoTierWait, 1 min,
+	// apart.
+	TeamRepoOtherWait    time.Duration
+	TeamRepoRetryWait    time.Duration
+	TeamRepoMaxRetryWait time.Duration
+	TeamRepoTierWait     time.Duration
 	// How many times CreateRepo files and places again under another id after evs answers 409 REPO_PLACED, another
 	// creator having placed its id first (§11.8's place row; QD-927): 2. Each files a RepoCreate of its own.
 	RepoPlacedRetryCount int
@@ -459,6 +473,9 @@ type EvsSettings struct {
 	// A cancel is refused on this device within DropCancelMargin of its drop's not_before_ms, 60 s, as evs refuses one
 	// (§11.7's action row; owner decision 183).
 	DropCancelMargin time.Duration
+	// A drop or cancel this device committed is listed as committed for DropWordKeepDuration, 26 h, where evs's drop table
+	// does not say it yet: evs appends it after its reply, and evacuation within 26 h where that is lost (§11.13's who row).
+	DropWordKeepDuration time.Duration
 	// The checked DROP bodies a device keeps sealed on storage, 4 MiB a client, least recently used out, which a read
 	// names in held_drops so evs sends none of them again (DESIGN-DETAILS 10.2.2's DropBodyKeepByteCount, 10.2.3).
 	DropBodyKeepByteCount int64
@@ -589,6 +606,9 @@ func DefaultEvsSettings() *EvsSettings {
 
 		SearchIndexCacheByteCount:      32 << 20,
 		SearchIndexKeepTimeout:         time.Hour,
+		SearchTextCacheByteCount:       16 << 20,
+		SearchTextMaxByteCount:         4 << 20,
+		SearchTextKeepTimeout:          time.Hour,
 		ReadPathMaxEpochCount:          DefaultEvsFormatSettings().ReadPathMaxEpochCount,
 		EpochOverdueAlarmInterval:      24 * time.Hour,
 		PathEpochMaxSourceCount:        DefaultEvsFormatSettings().PathEpochMaxSourceCount,
@@ -612,6 +632,10 @@ func DefaultEvsSettings() *EvsSettings {
 		DropKeyWaitCount:               20,
 		GroupFormWait:                  10 * time.Second,
 		GroupFormWaitCount:             12,
+		TeamRepoOtherWait:              time.Minute,
+		TeamRepoRetryWait:              10 * time.Second,
+		TeamRepoMaxRetryWait:           10 * time.Minute,
+		TeamRepoTierWait:               time.Minute,
 		RepoPlacedRetryCount:           2,
 		ReseedDeleteWait:               time.Second,
 		ReseedDeleteWaitCount:          30,
@@ -665,6 +689,7 @@ func DefaultEvsSettings() *EvsSettings {
 		DropNamesCount:                 1024,
 		DropPreviewKeepCount:           16,
 		DropCancelMargin:               60 * time.Second,
+		DropWordKeepDuration:           26 * time.Hour,
 		DropBodyKeepByteCount:          4 * 1024 * 1024,
 		DropBodyReadCount:              4,
 		StatusPathCount:                5,

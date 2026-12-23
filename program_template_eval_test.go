@@ -342,12 +342,9 @@ func TestProgramTemplateEvalTreesHeld(t *testing.T) {
 			reads[commit]++
 			return &programTemplateEvalTree{at: commit, byteCount: byteCount}, nil
 		})
-		if err != nil || tree.at != commit || trees.last() != tree {
+		if err != nil || tree.at != commit || trees.held[len(trees.held)-1] != tree {
 			t.Fatalf("%s reads as %+v: %v", commit, tree, err)
 		}
-	}
-	if trees.last() != nil {
-		t.Fatal("a commit is held before one was read")
 	}
 	var asks sync.WaitGroup
 	for range 8 {
@@ -378,7 +375,7 @@ func TestProgramTemplateEvalTreesHeld(t *testing.T) {
 	if reads["whole"] != 1 || len(trees.held) != 1 {
 		t.Fatalf("a tree past the bound was read %d times, with %d held", reads["whole"], len(trees.held))
 	}
-	if _, err := trees.at("gone", 100, func() (*programTemplateEvalTree, error) { return nil, context.Canceled }); !errors.Is(err, context.Canceled) || trees.last().at != "whole" {
+	if _, err := trees.at("gone", 100, func() (*programTemplateEvalTree, error) { return nil, context.Canceled }); !errors.Is(err, context.Canceled) || trees.held[len(trees.held)-1].at != "whole" {
 		t.Fatalf("a commit that couldn't be read is held: %v", err)
 	}
 }

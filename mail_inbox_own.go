@@ -71,6 +71,9 @@ func (self *MailClient) SetInboxSettings(ctx context.Context, update *MailInboxP
 	if update.DisplayName != nil && !format.validDisplayName(*update.DisplayName) {
 		return fmt.Errorf("%w: invalid inbox display name", ErrMailClientInvalid)
 	}
+	if err := self.awaitSeat(ctx, mailSeatMailbox); err != nil {
+		return err
+	}
 	mailbox, err := self.inboxPreferenceMailbox(AclEvsWrite)
 	if err != nil {
 		return err

@@ -108,6 +108,9 @@ func (self *MailClient) WithdrawApproval(approvalId Id) bool {
 
 // A supported local caller, with room reserved before holding a draft.
 func (self *MailClient) newCompletion(ctx context.Context, pending func(Id)) (*mailCompletion, error) {
+	if err := self.awaitSeat(ctx, mailSeatBound); err != nil {
+		return nil, err
+	}
 	remote, err := self.remoteFor(ctx)
 	if err != nil || remote != nil {
 		return nil, err

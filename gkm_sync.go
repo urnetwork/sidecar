@@ -150,9 +150,12 @@ func (self *GkmGroupClient) SyncRepo(ctx context.Context, repoId Id) error {
 		}
 	}
 	// this device's own re-form left at its finishing phase is finished once gkm takes its rotation, tried at most once
-	// a ReformResumeInterval; one gkm refuses, repo/ not active yet, leaves the sync to go on in the group it holds
-	if err := manager.resumeReformInFlow(ctx, state); err != nil && self.log.V(1).Enabled() {
-		self.log.Infof("[gkm]the re-form did not finish: %v", err)
+	// a ReformResumeInterval; one gkm refuses, repo/ not active yet, leaves the sync to go on in the group it holds. It
+	// signs, so an unconfirmed state waits here for the verified one
+	if verified, _ := self.currentState(); verified == state {
+		if err := manager.resumeReformInFlow(ctx, state); err != nil && self.log.V(1).Enabled() {
+			self.log.Infof("[gkm]the re-form did not finish: %v", err)
+		}
 	}
 	if self.args.Mls == nil {
 		if err := manager.takeGenerationsInFlow(ctx, state); err != nil {

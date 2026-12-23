@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"fmt"
+	mathrand "math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -18,25 +19,31 @@ import (
 )
 
 // Saves a document whose one rule lets a member dial its own devices' port, as an admin's save does: the base stands at
-// the answered position and the component has heard of it, while the rule's port is only in the answered policy.
+// the answered position and the world's client holds it, while the rule's port is only in the answered policy.
 func (self *testBridgeComponentWorld) savePortRule(port uint32) (uint64, *AclLocalPolicy) {
 	self.t.Helper()
-	ruleId := testConfigId(fmt.Sprintf("the dial rule of port %d", port))
-	self.net.withAclRows(func(rows *protocol.AclRows) {
-		rows.HasDocument = true
-		rows.Rules = []*protocol.AclRule{{
-			RuleId:       ruleId.Bytes(),
-			SrcAtoms:     [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_MEMBER).Bytes()},
-			Targets:      []*protocol.AclTarget{aclAutogroupTarget(protocol.AclAutogroup_ACL_AUTOGROUP_SELF)},
-			Actions:      []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
-			PortsLimited: true,
-		}}
+	ctx := self.t.Context()
+	state := self.net.log.State()
+	head, err := self.heads.ReadConfigHead(ctx, state.Base().GetConfigVersion(), state.Base().GetConfigHeadSha256())
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	plan, err := PlanAclSave(ctx, &AclSaveInput{
+		Policy: []byte(fmt.Sprintf(`{"grants":[{"src":["autogroup:member"],"dst":["autogroup:self"],"allow":["dial"],"ip":["tcp:%d"]}]}`, port)),
+		Head:   head, State: state, Now: self.clock.Now(), Random: mathrand.NewChaCha8([32]byte{byte(port)}),
 	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.net.writerFold(self.net.owner, plan.Head, state.Base().GetFoldedThrough())
+	func() {
+		self.heads.stateLock.Lock()
+		defer self.heads.stateLock.Unlock()
+		self.heads.forged = plan.Head
+	}()
 	self.publish()
 	self.caughtUp(self.client)
-	return self.net.n, &AclLocalPolicy{HasDocument: true, Rules: []AclLocalRule{{
-		RuleId: ruleId, Ports: []AclPortRange{{Protocol: bridgeProtocolTcp, First: port, Last: port}},
-	}}}
+	return self.net.n, plan.Local
 }
 
 // The position of the state the device role holds and the ports it lets the member's other device dial, once the
@@ -73,7 +80,15 @@ func (self *testBridgeComponentWorld) portsInForce(component *BridgeComponent, n
 // rule after DetailTimeout. The compile used to run without them, dropping every flow of a rule with ports at every
 // save, and stayed without them until the log's next entry.
 func TestACompileWaitsForANewBasesPorts(t *testing.T) {
+	aclCompiler := configAclCompiler.Load()
 	world := newTestBridgeComponentWorld(t)
+	// the world's own keeps the log's rows as they are, which a saved document is compiled over
+	t.Cleanup(RegisterConfigAclCompiler(func(head *ConfigHead, rows *ConfigCompileRows) (*protocol.AclRows, error) {
+		if len(head.File(ConfigHeadPolicyPath)) == 0 {
+			return rows.AclStatements, nil
+		}
+		return (*aclCompiler)(head, rows)
+	}))
 	world.aclLocal = NewMonitorValue[*AclLocalPolicy](nil)
 	component := world.component()
 	// what the device role holds once the tip is n, handedCount states at which were handed to it
@@ -86,12 +101,20 @@ func TestACompileWaitsForANewBasesPorts(t *testing.T) {
 			})
 		}
 		if at, ports := world.portsInForce(component, n); at != wantN || !slices.Equal(ports, want) {
-			t.Fatalf("%s: the state at %d opens the ports %v, want the one at %d and %v", what, at, ports, wantN, want)
+			t.Fatalf("%s: the state at %d opens the ports %v, want the one at %d and %v after %v", what, at, ports, wantN, want, world.events.list())
 		}
 	}
+	// a state names a sidecar that may dial only once its client is known
+	component.bindings.Record(&BridgeBinding{
+		SidecarId: world.peer.sidecarId, ClientId: testBridgeCompileClientId(world.peer, 1), IdentityPublicKey: world.peer.publicKey(), Generation: 1,
+	}, world.clock.Now())
 	if err := component.SetDeviceRole(world.sink); err != nil {
 		t.Fatal(err)
 	}
+	// the first state's head is read before a save replaces the one the world's heads answer
+	start := world.net.n
+	world.events.waitFor(t, "the first state", func(event string) bool { return strings.HasPrefix(event, fmt.Sprintf("state %d ", start)) })
+	world.settle(component)
 
 	first, local := world.savePortRule(8080)
 	// no document before it, whose rules every device holds: this one waits too

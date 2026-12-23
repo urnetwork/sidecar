@@ -207,7 +207,9 @@ type testConfigProjection struct {
 	pageCount     int
 	retainedFrom  uint64
 	withheldFrom  uint64
-	reads         int
+	// an older holder, which names no tip on a page with no entry
+	tipUnnamed bool
+	reads      int
 }
 
 func newTestConfigProjection(net *testConfigNet) *testConfigProjection {
@@ -234,6 +236,38 @@ func (self *testConfigProjection) readCount() int {
 	return self.reads
 }
 
+// The newest position served, 0 for none.
+func (self *testConfigProjection) newestWithLock() uint64 {
+	newest := uint64(len(self.entries))
+	if self.withheldFrom != 0 {
+		newest = min(newest, self.withheldFrom-1)
+	}
+	return newest
+}
+
+// The pin of the entry at n, nil for 0.
+func (self *testConfigProjection) pinWithLock(n uint64) (*bridge.AuthPin, error) {
+	if n == 0 {
+		return nil, nil
+	}
+	entry := &bridge.AuthEntry{}
+	if err := proto.Unmarshal(self.entries[n-1], entry); err != nil {
+		return nil, err
+	}
+	chain, err := bridge.AuthChainDigest(entry.GetN(), entry.GetPrevChain(), entry.GetKind(), entry.GetTimeMs(), entry.GetBody())
+	if err != nil {
+		return nil, err
+	}
+	return &bridge.AuthPin{Version: n, Chain: chain[:]}, nil
+}
+
+// Serves nothing from n on, 0 for all of it, as a holder whose log ends at n-1.
+func (self *testConfigProjection) endBefore(n uint64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.withheldFrom = n
+}
+
 func (self *testConfigProjection) ReadConfigProjection(ctx context.Context, after uint64) (*ConfigProjection, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -241,6 +275,17 @@ func (self *testConfigProjection) ReadConfigProjection(ctx context.Context, afte
 	projection := &ConfigProjection{}
 	if after == 0 {
 		projection.SignedGenesis = bytes.Clone(self.signedGenesis)
+	}
+	if newest := self.newestWithLock(); newest <= after {
+		// nothing past after: the tip alone, below after where the log ends there, as a holder names it
+		tip, err := self.pinWithLock(newest)
+		if err != nil {
+			return nil, err
+		}
+		if !self.tipUnnamed {
+			projection.Tip = tip
+		}
+		return projection, nil
 	}
 	for n := max(after+1, self.retainedFrom); n <= uint64(len(self.entries)); n += 1 {
 		if self.withheldFrom != 0 && self.withheldFrom <= n {

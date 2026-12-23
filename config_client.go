@@ -26,6 +26,13 @@
 // run the rows-only pass and keep the full check from base 1. Once the keychain takes a config generation the follower
 // wakes at once (GkmConfigJoiner.RepoKeyHeld's channel) for the full pass.
 //
+// A device that stands meets the same where the config's key changed while it had no ReaderKey at gkm, a computer off
+// for longer than its ReaderKey lives or one whose site was lost: the late delivery of the newer key is signed at a
+// state past its own (§10.9), and the base that would take it there names a head under that key. So the pages after its
+// pin are applied rows-only on a log of their own (followAhead), kept nowhere, whose newest state goes to
+// Joiner.AuthUnconfirmed as above. The log it stands on stays as it is, and judges each of those heads in full once the
+// keychain has the key.
+//
 // It neither signs nor posts (C-01): CORE-M2-02's acts do, and read back what landed through State and WaitFor. After
 // each applied entry it calls GkmClient.AuthAdvanced and every AddEntryCallback once, in log order, with the entry's
 // verdict, so CORE-M2-03's alarms and ACL's AclFollower need no second follower. A fork stops the log: the client
@@ -90,7 +97,8 @@ type ConfigProjection struct {
 	Entries [][]byte
 	// The rows of each base among Entries, verbatim.
 	Rows [][]byte
-	// The store's newest entry, nil before base 1.
+	// The newest entry served, or on a page with none the store's own newest one, below the position asked where its log
+	// ends there (checkRollback). Nil before base 1, and from an older holder, which names none on a page with no entry.
 	Tip *bridge.AuthPin
 	// More entries follow the last one.
 	More bool
@@ -228,6 +236,10 @@ type ConfigClientSettings struct {
 	FollowTimeout time.Duration
 	// The wait after a failed follow, doubling on each failure up to FollowInterval: 10 s.
 	RetryInterval time.Duration
+	// How long after a holder first names a tip below this device's pin it is asked again, and still names one, before
+	// the rollback head_alarm (§6.4): 1 minute, past a holder that restarts, moves or lags for a moment and is then
+	// current.
+	RollbackConfirmInterval time.Duration
 	// The most pages one follow reads before the next pass takes over: 64, some 65,000 entries, past the 4,096 a base
 	// may leave unfolded.
 	MaxPagesPerFollow int
@@ -246,14 +258,15 @@ type ConfigClientSettings struct {
 	Log Logger
 }
 
-// §7.9's values: hourly, a 60 s follow, 10 s retries, 64 pages, 1 MiB kept, and the phone's retention.
+// §7.9's values: hourly, a 60 s follow, 10 s retries, a rollback asked again a minute on, 64 pages, 1 MiB kept, and the phone's retention.
 func DefaultConfigClientSettings() *ConfigClientSettings {
 	return &ConfigClientSettings{
-		FollowInterval:         time.Hour,
-		FollowTimeout:          60 * time.Second,
-		RetryInterval:          10 * time.Second,
-		MaxPagesPerFollow:      64,
-		RetainedEntryByteCount: 1024 * 1024,
+		FollowInterval:          time.Hour,
+		FollowTimeout:           60 * time.Second,
+		RetryInterval:           10 * time.Second,
+		RollbackConfirmInterval: 1 * time.Minute,
+		MaxPagesPerFollow:       64,
+		RetainedEntryByteCount:  1024 * 1024,
 	}
 }
 
@@ -324,6 +337,9 @@ type ConfigClient struct {
 	starting atomic.Pointer[ConfigLog]
 	// a joining device's rows-only log (the file header's rows-only pass), nil outside one and once a base is confirmed
 	unconfirmed atomic.Pointer[ConfigLog]
+	// the rows-only log of a device that stands and lacks a later base's config key (followAhead), nil outside that; under
+	// followLock
+	ahead *ConfigLog
 	// the fork a start met, nil until one does (QD-1209): held beside the logs, since a start publishes nothing, the
 	// first only, and set by the follower alone (holdStartFork)
 	startFork atomic.Pointer[ConfigForkError]
@@ -354,6 +370,10 @@ type ConfigClient struct {
 	readHinted uint64
 	// set once api serves less than this device holds proof of
 	withheldSince time.Time
+	// when the holder first named a tip below floor, zero while its log reaches it (checkRollback)
+	rollbackSince time.Time
+	// the lowest tip the rollback head_alarm was raised for since then, nil before it is
+	rollbackTip *bridge.AuthPin
 	// the heads this device verified, by config_head_sha256, with the settings each held: a restart from authlog/
 	// trusts what it verified before rather than reading the head again
 	verifiedHeads map[[sha256.Size]byte]*configVerifiedHead
@@ -763,6 +783,9 @@ func (self *ConfigClient) run() {
 		} else {
 			retry = 0
 		}
+		if confirm := self.rollbackConfirmWait(); 0 < confirm {
+			wait = min(wait, confirm)
+		}
 		select {
 		case <-self.ctx.Done():
 			return
@@ -879,7 +902,42 @@ func (self *ConfigClient) followPages(ctx context.Context) error {
 	if self.joining() {
 		return self.followJoining(ctx)
 	}
-	return self.followConfirmed(ctx)
+	err := self.followConfirmed(ctx)
+	if !errors.Is(err, ErrGkmKeyMissing) {
+		self.ahead = nil
+		return err
+	}
+	if aheadErr := self.followAhead(ctx); aheadErr != nil {
+		self.log.Infof("[config]%s the state a newer config key comes at was not reached: %v", self.args.NetworkId, aheadErr)
+	}
+	return err
+}
+
+// The rows-only pass of a device that stands and lacks the key of a later base's head (the file header), under
+// followLock. The next key the keychain takes wakes the follower, whose confirmed follow then goes on. A fork found here
+// stops the client as one a start meets does, since a full reader would refuse it too.
+func (self *ConfigClient) followAhead(ctx context.Context) error {
+	configRepoId, known := self.configRepoId()
+	if !known || self.args.Joiner == nil {
+		return nil
+	}
+	_, taken := self.args.Joiner.RepoKeyHeld(configRepoId)
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.configKeyWait = taken
+	}()
+	_, err := self.followRowsOnly(ctx, self.ahead, func(log *ConfigLog) error {
+		self.ahead = log
+		self.args.Joiner.AuthUnconfirmed(log.State(), configRepoId)
+		return nil
+	})
+	if log := self.ahead; log != nil {
+		if fork := log.Fork(); fork != nil {
+			self.startFork.CompareAndSwap(nil, fork)
+		}
+	}
+	return err
 }
 
 // Pages of entries after the confirmed log's pin until api has no more, the first starting that log, under followLock.
@@ -903,6 +961,7 @@ func (self *ConfigClient) followConfirmed(ctx context.Context) error {
 		}
 		if !more {
 			self.checkWithheld(last)
+			self.checkRollback(last.Tip)
 			self.cover(last)
 			self.rejudgeBridgeBodies()
 			return nil
@@ -1128,53 +1187,63 @@ func (self *ConfigClient) confirm(ctx context.Context) error {
 // Each page's newest state goes to Joiner.AuthUnconfirmed and its pin becomes the floor, kept in authlog/; a fork stops
 // it, as a full reader's would.
 func (self *ConfigClient) followUnconfirmed(ctx context.Context, configRepoId Id) error {
+	last, err := self.followRowsOnly(ctx, self.unconfirmed.Load(), func(log *ConfigLog) error {
+		return self.publishUnconfirmed(log, configRepoId)
+	})
+	if last != nil {
+		self.checkWithheld(last)
+		self.checkRollback(last.Tip)
+	}
+	return err
+}
+
+// Pages after log's pin, applied rows-only, publish hearing of the log after each: a log nil or behind api's retention
+// point is started afresh. Answers the page that ended the pass, nil where none did, and with it publish's last error.
+func (self *ConfigClient) followRowsOnly(ctx context.Context, log *ConfigLog, publish func(log *ConfigLog) error) (*ConfigProjection, error) {
 	for range max(self.settings.MaxPagesPerFollow, 1) {
-		log := self.unconfirmed.Load()
 		after := uint64(0)
 		if log != nil {
 			after = log.Pin().GetVersion()
 		}
 		projection, err := self.readProjection(ctx, after)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		first, err := configProjectionFirst(projection)
 		if err != nil {
-			return projection.finish(err)
+			return nil, projection.finish(err)
 		}
 		if log == nil || (0 < first && log.Pin().GetVersion()+1 < first) {
 			// the first page, or one past the log's next position once api's retention point passed its pin
 			started, last, err := self.start(ctx, log, projection, true)
 			if err = projection.finish(err); err != nil {
-				return err
+				return nil, err
 			}
 			if started == nil {
-				return nil
+				return nil, nil
 			}
-			saveErr := self.publishUnconfirmed(started, configRepoId)
+			log = started
+			saveErr := publish(log)
 			if !last.More {
-				self.checkWithheld(last)
-				return saveErr
+				return last, saveErr
 			}
 			continue
 		}
 		if projection.entryCount() == 0 {
-			self.checkWithheld(projection)
-			return projection.finish(nil)
+			return projection, projection.finish(nil)
 		}
 		_, err = log.applyRun(projection, self.pageRowsSource(ctx, projection))
 		err = projection.finish(err)
-		saveErr := self.publishUnconfirmed(log, configRepoId)
+		saveErr := publish(log)
 		if err != nil {
 			self.onApplyError(log, err)
-			return err
+			return nil, err
 		}
 		if !projection.More {
-			self.checkWithheld(projection)
-			return saveErr
+			return projection, saveErr
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // Keeps a joining device's rows-only log (QD-817): its pin becomes the floor no later start lands below, the log is kept
@@ -1324,6 +1393,55 @@ func (self *ConfigClient) checkWithheld(projection *ConfigProjection) {
 	}
 }
 
+// Whether the holder's log, which served ends, still reaches the newest pin this device held (§7.9's restore row): one
+// that ends below it was rolled back, since a log only grows, and takes this device nowhere. The first follow to read it
+// so asks again RollbackConfirmInterval later, and one that then still names a tip below the pin raises head_alarm
+// rollback (§6.4), once until the holder reaches the pin again or falls lower still. A holder that is slow or cut off
+// answers no page, and an older one names no tip on a page with no entry: neither says anything of the log. The tip is
+// the holder's word and no entry, so it stops no log and no sealing. Under followLock.
+func (self *ConfigClient) checkRollback(served *bridge.AuthPin) {
+	if served.GetVersion() == 0 {
+		return
+	}
+	floor, alarm := func() (*bridge.AuthPin, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.floor.GetVersion() <= served.GetVersion() {
+			self.rollbackSince = time.Time{}
+			self.rollbackTip = nil
+			return nil, false
+		}
+		now := self.clock.Now()
+		if self.rollbackSince.IsZero() {
+			self.rollbackSince = now
+			// a CatchUp's follow found it: the follower, waiting out its hour, takes rollbackConfirmWait's instead
+			self.requestFollow()
+		}
+		if now.Sub(self.rollbackSince) < self.settings.RollbackConfirmInterval ||
+			(self.rollbackTip != nil && self.rollbackTip.GetVersion() <= served.GetVersion()) {
+			return nil, false
+		}
+		self.rollbackTip = served
+		return self.floor, true
+	}()
+	if alarm {
+		vaultSupport{log: self.args.SupportLog}.configRolledBack()
+		self.log.Warningf("[config]%s the log ends at %d, below this device's pin at %d", self.args.NetworkId, served.GetVersion(), floor.GetVersion())
+		self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmRollback,
+			Evidence: [2][]byte{configPinBytes(floor), configPinBytes(served)}})
+	}
+}
+
+// How long until the follower asks a holder that named a tip below the pin again, zero or less when none waits on it.
+func (self *ConfigClient) rollbackConfirmWait() time.Duration {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.rollbackSince.IsZero() || self.rollbackTip != nil {
+		return 0
+	}
+	return self.rollbackSince.Add(self.settings.RollbackConfirmInterval).Sub(self.clock.Now())
+}
+
 // Applies one page: the first one starts the log at genesis or at the newest base it holds; a page that starts past
 // this log's next position, as one does once api's retention point passed this device's pin, starts the log again at
 // that page's newest base, held to the pin; any other applies on. Answers whether api has more, and the last page read,
@@ -1432,6 +1550,7 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 			return nil, projection, nil
 		}
 		if err := started.checkFloor(floor); err != nil {
+			self.checkRollback(projection.Tip)
 			return nil, nil, err
 		}
 		return started, projection, nil
@@ -1457,7 +1576,7 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 			self.raiseUpgradeRequired(hold)
 			return err
 		}
-		if atBase && (errors.Is(err, ErrConfigFork) || errors.Is(err, ErrConfigRunRefused) || errors.Is(err, ErrConfigBelowPin)) {
+		if atBase && (errors.Is(err, ErrConfigFork) || errors.Is(err, ErrConfigRunRefused)) {
 			self.log.Errorf("[config]%s a start at api's newest base refused: %v", self.args.NetworkId, err)
 			self.emit(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmFork, Evidence: [2][]byte{configPinBytes(floor), nil}})
 		}
@@ -1498,6 +1617,10 @@ func (self *ConfigClient) start(ctx context.Context, log *ConfigLog, projection 
 	// a start below the floor, or at another A_n there, is a page below the pin or a run refused, never a held fork: the
 	// next follow starts again
 	if err := started.checkFloor(floor); err != nil {
+		if !last.More {
+			// the entries themselves say where the holder's log ends
+			self.checkRollback(started.Pin())
+		}
 		return nil, nil, refused(err)
 	}
 	if atBase && !rowsOnly {

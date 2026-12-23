@@ -74,6 +74,8 @@ type templateEvalTestSource struct {
 	t          *testing.T
 	runs       int
 	fail       error
+	// The modes each tree was run with, by the tree's own tests.
+	modes []templateEvalModes
 }
 
 func (self *templateEvalTestSource) EvalTree(ctx context.Context, commit string) (map[string]string, error) {
@@ -81,8 +83,9 @@ func (self *templateEvalTestSource) EvalTree(ctx context.Context, commit string)
 	return files, nil
 }
 
-func (self *templateEvalTestSource) EvalSuites(ctx context.Context, tree map[string]string) (map[string]bool, error) {
+func (self *templateEvalTestSource) EvalSuites(ctx context.Context, modes templateEvalModes, tree map[string]string) (map[string]bool, error) {
 	self.runs++
+	self.modes = append(self.modes, modes)
 	return templateEvalTestSuites(tree), self.fail
 }
 
@@ -186,7 +189,49 @@ func TestProgramTemplateEvalTasks(t *testing.T) {
 	}
 }
 
-// Forty are mined and no more, and what is older than the settings allow isn't read.
+// Each tree runs with the modes of its own commit, the merged tests with their own over the base's, though another
+// commit was read since. A link in a pull request, or another repository's commit, is no text of it.
+func TestProgramTemplateEvalTaskModes(t *testing.T) {
+	repository := newTemplateTestRepository()
+	files := map[string]string{"go.mod": "module acme\n", "api/a.go": "one\n", "run.sh": "make\n"}
+	base := repository.commitOn(t, 0, "start\n", files, "")
+	files = maps.Clone(files)
+	files["api/a.go"], files["tests/run.sh"], files["tests/plain.txt"] = "one two\n", "want api/a.go two\n", "notes\n"
+	merged := repository.commitOn(t, 1, "Read the second value (#1)\n\nThe reader stops after one value.\n", files, base)
+	source := &templateEvalTestSource{repository: repository, t: t}
+	tasks, _, err := repository.history().evalTasks(t.Context(), merged, nil, source, DefaultProgramTemplateEvalSettings())
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("mined %d tasks: %v", len(tasks), err)
+	}
+	tests := map[string]bool{"tests/run.sh": true, "tests/plain.txt": false}
+	if len(source.modes) != 2 || source.modes[0].commit != merged || len(source.modes[0].tests) != 0 || source.modes[1].commit != base || !maps.Equal(source.modes[1].tests, tests) {
+		t.Fatalf("the proof ran with %+v", source.modes)
+	}
+	if _, err := tasks[0].grade(t.Context(), source, map[string]string{"api/a.go": "two\n"}); err != nil || source.modes[2].commit != base || !maps.Equal(source.modes[2].tests, tests) {
+		t.Fatalf("the grade ran with %+v: %v", source.modes, err)
+	}
+	// the merged tests' modes stand over what the base has there, and the base's own are left as they are
+	stood := &programTemplateTree{entries: map[string]EvsGitRawEntry{"run.sh": {CanonMode: EvsGitModeExecutable}, "tests/plain.txt": {CanonMode: EvsGitModeExecutable}}}
+	laid := stood.withTests(tests)
+	if laid.entries["run.sh"].CanonMode != EvsGitModeExecutable || laid.entries["tests/run.sh"].CanonMode != EvsGitModeExecutable || laid.entries["tests/plain.txt"].CanonMode != EvsGitModeFile ||
+		len(stood.entries) != 2 || stood.entries["tests/plain.txt"].CanonMode != EvsGitModeExecutable {
+		t.Fatalf("the tests are laid as %+v over %+v", laid.entries, stood.entries)
+	}
+	if laid := (&programTemplateTree{}).withTests(tests); len(laid.entries) != 2 {
+		t.Fatalf("over an empty tree they are %+v", laid.entries)
+	}
+}
+
+// A rule's name stands in the record and in what the person is asked, so one that shows as something else isn't measured.
+func TestProgramTemplateEvalRuleName(t *testing.T) {
+	files := map[string]string{"AGENTS.md": "# Build\nmake\n# Te\u202est\nmake test\n", templateEvalPlanPath: "rule AGENTS.md#Build\nrule AGENTS.md#Te\u202est\n"}
+	choice := templateEvalRules(files, DefaultProgramSettings())
+	if len(choice.rules) != 1 || choice.rules[0].name() != "AGENTS.md#Build" || !strings.Contains(strings.Join(choice.left, "\n"), "characters that don't show") {
+		t.Fatalf("the rules are %+v, left %q", choice.rules, choice.left)
+	}
+}
+
+// As many are mined as the settings say and no more, and what is older than the settings allow isn't read.
 func TestProgramTemplateEvalTasksEnd(t *testing.T) {
 	repository := newTemplateTestRepository()
 	files, last := map[string]string{"go.mod": "module acme\n"}, ""
@@ -200,9 +245,14 @@ func TestProgramTemplateEvalTasksEnd(t *testing.T) {
 	source := &templateEvalTestSource{repository: repository, t: t}
 	settings := DefaultProgramTemplateEvalSettings()
 	tasks, left, err := repository.history().evalTasks(t.Context(), last, nil, source, settings)
-	if err != nil || len(tasks) != templateEvalMinedTasks || len(left) != 0 || source.runs != 2*templateEvalMinedTasks || tasks[0].commit != last {
+	if err != nil || len(tasks) != settings.TaskMaxCount || len(left) != 0 || source.runs != 2*settings.TaskMaxCount || tasks[0].commit != last {
 		t.Fatalf("mined %d tasks with %d runs, left %q: %v", len(tasks), source.runs, left, err)
 	}
+	settings.TaskMaxCount = 3
+	if tasks, _, err := repository.history().evalTasks(t.Context(), last, nil, source, settings); err != nil || len(tasks) != 3 {
+		t.Fatalf("three allowed and %d mined: %v", len(tasks), err)
+	}
+	settings.TaskMaxCount = 40
 	settings.HistoryMaxAge = 10 * 24 * 3600 * 1e9
 	if tasks, _, err := repository.history().evalTasks(t.Context(), last, nil, source, settings); err != nil || len(tasks) != 11 {
 		t.Fatalf("ten days hold %d tasks: %v", len(tasks), err)

@@ -16,6 +16,9 @@
 //	failing      a lookup that errs leaves the hold pending in {cmpp_<k_p>}, neither charged nor released, and marks
 //	             the provider's lookups failing, so the authorization signs it no new call (capacity); pending calls
 //	             are asked again by nonce at every run
+//	unread       a process that cannot ask the provider at all, its adapter not Reachable there, leaves the call as a
+//	             lookup in progress would and marks no lookup failing, since the provider did not fail one;
+//	             compute_direct_settle says so loudly while such a call is due
 //	24 hours     a call no lookup answered within DirectPendingMaxAge of its nonce is released at no charge, its cost
 //	             URnetwork's (§10.7), by the last run within its day, since its pending field lives exactly that day
 //	             (compute-1's at most 24 hours); no unanswered hold becomes a charge (§9.7)
@@ -187,7 +190,8 @@ func (self *envComputeDirectLedger) HeldFor(ctx context.Context, networkId sidec
 }
 
 // Where a settlement reaches a provider's adapter for work under way: the registry's Reachable, which serves a
-// suspended or out provider's calls too, or a test's.
+// suspended or out provider's calls too, or a test's. An error is this process's, which cannot ask the provider: its
+// calls stand, uncharged, until their day ends.
 type ComputeDirectSettleProviders interface {
 	Reachable(ctx context.Context, id ComputeProviderId) (ComputeProvider, error)
 }
@@ -277,6 +281,7 @@ func (self *computeDirectSettler) computeDirectSettle(ctx context.Context, call 
 	adapter, err := self.providers.Reachable(ctx, call.provider)
 	if err != nil {
 		// no adapter here reads the provider: the call stands, and its day's bound releases it
+		self.keepPastHash(ctx, flights, call, nonceTime, now)
 		return self.pendingResult(), nil
 	}
 	usage := (*ComputeUsage)(nil)
@@ -302,10 +307,7 @@ func (self *computeDirectSettler) computeDirectSettle(ctx context.Context, call 
 			}
 			return self.release(ctx, flights, call, networkId, opKey, requestId)
 		case ComputeUsageInProgress:
-			if !call.pending && !now.Before(nonceTime.Add(self.settings.DirectHashTtl)) {
-				// its hash is gone: kept by nonce in the pending set, past the in-flight index's life
-				self.movePending(ctx, flights, call, now)
-			}
+			self.keepPastHash(ctx, flights, call, nonceTime, now)
 			return self.pendingResult(), nil
 		case ComputeUsageFinished:
 			usage = looked
@@ -554,6 +556,13 @@ func (self *computeDirectSettler) release(ctx context.Context, flights *computeD
 func (self *computeDirectSettler) forget(ctx context.Context, flights *computeDirectFlights, call *computeDirectSettleCall, networkId sidecar.Id, requestId sidecar.Id) {
 	flights.forget(ctx, call.nonce, networkId, requestId)
 	flights.forgetPending(ctx, call.nonce)
+}
+
+// Keeps an open call whose hash is gone by nonce in the pending set, past the in-flight index's life.
+func (self *computeDirectSettler) keepPastHash(ctx context.Context, flights *computeDirectFlights, call *computeDirectSettleCall, nonceTime time.Time, now time.Time) {
+	if !call.pending && !now.Before(nonceTime.Add(self.settings.DirectHashTtl)) {
+		self.movePending(ctx, flights, call, now)
+	}
 }
 
 // Moves the call from the in-flight index to the pending set, its field living until DirectPendingMaxAge from its
@@ -966,7 +975,7 @@ func NewComputeDirectSettleJob(args *ComputeDirectSettleJobArgs) (*ComputeDirect
 		log:     log,
 		alarm: func(kind string, format string, args ...any) {
 			if metrics != nil {
-				metrics.Counter(computeDirectSettleAlarmMetric, "compute_direct_settle's alarms, by kind", "kind").Add(1, kind)
+				metrics.Counter(computeDirectSettleAlarmMetric, "compute faults that alarm, by kind", "kind").Add(1, kind)
 			}
 			log.Errorf("[compute_direct_settle] "+format, args...)
 		},
@@ -974,27 +983,38 @@ func NewComputeDirectSettleJob(args *ComputeDirectSettleJobArgs) (*ComputeDirect
 	return job, nil
 }
 
-// The alarms compute_direct_settle raises on taskworker, by kind, which the monitor's compute family pages from.
-const computeDirectSettleAlarmMetric = "urnetwork_compute_direct_settle_alarms_total"
+// The alarms compute_direct_settle raises on taskworker, by kind: the broker's own metric and kinds, which the
+// monitor's compute families read.
+const computeDirectSettleAlarmMetric = "urnetwork_compute_alarms_total"
 
-// One run (see the type): every direct provider this process reaches, its calls in flight past their windows and its
-// pending calls, each settled, a call whose settlement failed left for the next run. An error is a K_P's Redis not
-// answering; the other providers still run.
+// The kind of a direct provider that the process settling its calls cannot ask about them, which pages.
+const ComputeAlarmDirectSettleUnread = "direct_settle_unread"
+
+// One run (see the type): every provider whose K_P this process knows, its calls in flight past their windows and its
+// pending calls, each settled, a call whose settlement failed left for the next run. A provider with no K_P here was
+// signed no direct call, and costs nothing. An error is a K_P's Redis not answering, or calls due at a provider this
+// process cannot ask, which it charges nobody for and releases when their day ends; the other providers still run.
 func (self *ComputeDirectSettleJob) Run(ctx context.Context) error {
 	errs := []error{}
 	for _, spec := range computeProviderSpecs {
 		if spec.kind != ComputeProviderKindInference {
 			continue
 		}
-		if _, err := self.providers.Reachable(ctx, spec.id); err != nil {
-			continue
-		}
 		hotkey, err := self.hotkeys.Hotkey(spec.id)
 		if err != nil || hotkey == nil || len(hotkey.PublicKey) == 0 {
 			continue
 		}
-		if err := self.runProvider(ctx, spec.id, hotkey.PublicKey); err != nil {
+		_, unread := self.providers.Reachable(ctx, spec.id)
+		openCount, err := self.runProvider(ctx, spec.id, hotkey.PublicKey)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", spec.id, err))
+		}
+		if unread != nil && 0 < openCount {
+			if !errors.Is(unread, sidecar.ErrComputePolicyUnconfirmed) {
+				// a process that just started waits for its policy with calls open, which is no fault of a deployment's
+				self.settler.alarm(ComputeAlarmDirectSettleUnread, "%d direct calls of %s are due and cannot be asked about here, so they stay held and uncharged until their day ends: %v", openCount, spec.id, unread)
+			}
+			errs = append(errs, fmt.Errorf("%s: %d direct calls are due and cannot be asked about: %w", spec.id, openCount, unread))
 		}
 		if ctx.Err() != nil {
 			break
@@ -1003,17 +1023,17 @@ func (self *ComputeDirectSettleJob) Run(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// One provider's calls in flight past their windows, then its pending ones.
-func (self *ComputeDirectSettleJob) runProvider(ctx context.Context, provider ComputeProviderId, hotkey []byte) error {
+// One provider's calls in flight past their windows, then its pending ones. Answers how many of them stay open.
+func (self *ComputeDirectSettleJob) runProvider(ctx context.Context, provider ComputeProviderId, hotkey []byte) (openCount int, err error) {
 	flights := self.settler.flights(hotkey)
 	now := self.settler.clock.Now()
 	inFlight, inFlightRecords, err := flights.listCalls(ctx, computeDirectCallsKey(hotkey), self.settings.DirectSettleBatchMaxCount)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	pendingNonces, pendingRecords, err := flights.listCalls(ctx, computeDirectPendingKey(hotkey), self.settings.DirectSettleBatchMaxCount)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	settled := map[int64]bool{}
 	settle := func(nonce int64, record *computeDirectRecord, pending bool) {
@@ -1027,8 +1047,12 @@ func (self *ComputeDirectSettleJob) runProvider(ctx context.Context, provider Co
 				call.bodySha256 = hash
 			}
 		}
-		if _, err := self.settler.computeDirectSettle(ctx, call); err != nil {
+		result, err := self.settler.computeDirectSettle(ctx, call)
+		if err != nil {
 			self.log.Warningf("[compute_direct_settle]a call of %s was not settled this run: %s", provider, err)
+		}
+		if err != nil || result.state == protocol.InferSettleState_INFER_SETTLE_STATE_PENDING {
+			openCount += 1
 		}
 	}
 	for _, nonce := range inFlight {
@@ -1041,7 +1065,7 @@ func (self *ComputeDirectSettleJob) runProvider(ctx context.Context, provider Co
 	for _, nonce := range pendingNonces {
 		settle(nonce, pendingRecords[nonce], true)
 	}
-	return nil
+	return openCount, nil
 }
 
 // One gamma's USD value as provider's newest price read gave it.

@@ -146,11 +146,10 @@ func (self *programImportRuntime) fileBranch(ctx context.Context, run ProgramImp
 	}
 }
 
-// Files the pull request a delivery opened, read back from its host.
-func (self *programImportDraft) filePull(ctx context.Context) {
+// Files the pull request a delivery opened, as it read it back from the host at its end.
+func (self *programImportDraft) filePull(ctx context.Context, opened string) {
 	err := func() error {
-		view, err := self.Read(ctx, self.review.proposal.clone())
-		if err != nil {
+		if err := self.current(ctx); err != nil {
 			return err
 		}
 		tip, err := evsGitOidDecodeHex([]byte(self.review.proposal.NewHead))
@@ -163,7 +162,7 @@ func (self *programImportDraft) filePull(ctx context.Context) {
 		}
 		proposal := self.review.proposal
 		branch := &programImportBranch{Repository: self.store, Branch: proposal.Branch, Commits: make([]EvsGitOid, len(proposal.Commits))}
-		return fileImportPull(ctx, store, importBranchThread(self.runtime.ref, self.execution, branch, tip, store.Settings()), "#"+strings.TrimPrefix(strings.TrimSpace(view.OpenPull), "#"))
+		return fileImportPull(ctx, store, importBranchThread(self.runtime.ref, self.execution, branch, tip, store.Settings()), "#"+strings.TrimPrefix(strings.TrimSpace(opened), "#"))
 	}()
 	if err != nil {
 		self.runtime.owner.member.log.Warningf("[programs]an import's pull request could not be filed: %v", err)

@@ -824,7 +824,8 @@ func (self *MailClient) registerConfigLookups(config *MailConfig) {
 	}
 }
 
-// The network's MailConfig synced at least once.
+// The network's MailConfig synced at least once; ErrMailConfigUnseated while its key is on its way to this device, which
+// an act a person asks for waits out first (awaitSeat).
 func (self *MailClient) syncedConfig(ctx context.Context) (*MailConfig, error) {
 	config, err := self.mailConfig()
 	if err != nil {
@@ -832,6 +833,9 @@ func (self *MailClient) syncedConfig(ctx context.Context) (*MailConfig, error) {
 	}
 	if _, err := config.Addresses(); errors.Is(err, ErrMailConfigNotSynced) {
 		if err := config.Sync(ctx); err != nil {
+			if mailKeyOnItsWay(err) {
+				return nil, fmt.Errorf("mail is still being set up on this device, try again in a moment: %w: %w", ErrMailConfigUnseated, err)
+			}
 			return nil, err
 		}
 	}
@@ -1175,6 +1179,9 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 	if args == nil {
 		return nil, fmt.Errorf("%w: no alias", ErrMailClientInvalid)
 	}
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -1200,6 +1207,9 @@ func (self *MailClient) CreateAlias(ctx context.Context, args *MailAliasCreateAr
 
 // Deletes an alias (`ur id rm`, mail_alias_delete), an outward action as its creation is.
 func (self *MailClient) DeleteAlias(ctx context.Context, localPart string, action MailConfigActionArgs) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return err
@@ -1211,6 +1221,9 @@ func (self *MailClient) DeleteAlias(ctx context.Context, localPart string, actio
 
 // Deletes the address of the selected group through the alias approval gate.
 func (self *MailClient) DeleteGroupAddress(ctx context.Context, localPart string, expectedGroupRepoId Id, action MailConfigActionArgs) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return err
@@ -1243,6 +1256,9 @@ type MailAgentAddressArgs struct {
 func (self *MailClient) CreateAgentAddress(ctx context.Context, args *MailAgentAddressArgs) (*MailAddressLookup, error) {
 	if args == nil || args.SponsorMemberId == (Id{}) {
 		return nil, fmt.Errorf("%w: no agent or sponsor", ErrMailClientInvalid)
+	}
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return nil, err
 	}
 	repos, _, err := self.mailRepos()
 	if err != nil {
@@ -1283,6 +1299,9 @@ func (self *MailClient) CreateGroup(ctx context.Context, args *MailCreateGroupAr
 
 // CreateGroup, its statements filed by fileStatement, nil for the binding's own (MailClientFiledBy).
 func (self *MailClient) createGroup(ctx context.Context, args *MailCreateGroupArgs, fileStatement EvsFileStatementFunction) (*EvsRepo, error) {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return nil, err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return nil, err
@@ -1314,6 +1333,9 @@ func (self *MailClient) AddGroupMemberForRepo(ctx context.Context, group string,
 // Runs add with the member's mail configuration and optional selected repo, its grant filed by fileStatement, nil for
 // the binding's own.
 func (self *MailClient) addGroupMember(ctx context.Context, group string, expectedGroupRepoId *Id, memberId Id, fileStatement EvsFileStatementFunction) error {
+	if err := self.awaitSeat(ctx, mailSeatConfig); err != nil {
+		return err
+	}
 	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
 		if err != nil {
 			return err

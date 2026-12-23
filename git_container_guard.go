@@ -47,6 +47,10 @@ func (self *gitContainerGuard) refuse(why string) error {
 // Read every push first. Never let an early accepted object reach the
 // worktree before learning that this history also contains a held one.
 // The list is a hint. Every accepted ref requires its own verified walk.
+// The search index and the LFS objects are refs of their own, which devices
+// keep in a repository beside its branches: no Git history, and none of it
+// passes the pipe, since a ref that is not in refs is refused (statement,
+// checkHead).
 func (self *gitContainerGuard) prepare(ctx context.Context) error {
 	if self == nil || self.repo == nil || self.authorize == nil || self.hold == nil || self.refs != nil {
 		return ErrHarnessHoldUnavailable
@@ -61,13 +65,20 @@ func (self *gitContainerGuard) prepare(ctx context.Context) error {
 	}
 	listing, err := self.repo.ListRefs(ctx, nil)
 	if err != nil || listing == nil || !listing.All {
-		return self.refuse("its branches could not be listed")
+		return self.refuse(fmt.Sprintf("its branches could not be listed: %v", err))
+	}
+	reserved, err := self.repo.reservedRefIds(ctx)
+	if err != nil {
+		return self.refuse(fmt.Sprintf("its reserved refs are not known: %v", err))
 	}
 	self.refs = map[Id]*gitContainerRef{}
 	for _, hint := range listing.Refs {
 		id, err := IdFromBytes(hint.GetRefId())
 		if err != nil || self.refs[id] != nil {
-			return ErrHarnessHoldUnavailable
+			return self.refuse("its list of branches is not whole")
+		}
+		if id == reserved.indexRefId || id == reserved.lfsRefId {
+			continue
 		}
 		if err := self.history(ctx, id); err != nil {
 			return ErrHarnessHoldUnavailable
@@ -82,12 +93,15 @@ func (self *gitContainerGuard) history(ctx context.Context, id Id) error {
 	done := repo.client.pins.beginRead(repo.repoId, id)
 	defer done()
 	head, err := repo.pinnedHead(ctx, id)
-	if err != nil || head == nil || head.Version == 0 || protocol.EvsRefMode(head.Head.GetRefMode()) != protocol.EvsRefMode_EVS_REF_GIT {
-		return self.refuse("a branch has no head to read as Git")
+	if err != nil || head == nil || head.Version == 0 {
+		return self.refuse(fmt.Sprintf("a branch's head could not be read: %v", err))
+	}
+	if protocol.EvsRefMode(head.Head.GetRefMode()) != protocol.EvsRefMode_EVS_REF_GIT {
+		return self.refuse("a ref that is no Git branch")
 	}
 	verified, err := repo.verifiedHistory(ctx, head)
 	if err != nil || verified == nil || uint64(len(verified.Statements)) != head.Version {
-		return self.refuse("a branch's history could not be verified")
+		return self.refuse(fmt.Sprintf("a branch's history could not be verified: %v", err))
 	}
 	ref := &gitContainerRef{version: verified.Version, chain: verified.Chain, statements: map[[sha256.Size]byte]bool{}, chains: map[uint64][sha256.Size]byte{}}
 	reads := newEvsProvenanceReads(repo, id, verified, newEvsReadKeys(repo))

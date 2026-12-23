@@ -4765,7 +4765,9 @@ type SidecarEvent struct { // AddEventCallback, `ur status`, the sdk listener (�
 	                             // (24 h without a consistent witness; 1 h for a revocation it signed), or
 	                             // rollback: a push reset presenting a durable topic below the version this
 	                             // client holds (§6.8; owner decision 300), SidecarId nil and Evidence the
-	                             // two TopicVersions as protobuf bytes, the held one first
+	                             // two TopicVersions as protobuf bytes, the held one first; or an authorization
+	                             // log whose holder names a tip below this device's pin (§6.4, §7.9's restore
+	                             // row), SidecarId nil and Evidence the two AuthPins, this device's first
 	Evidence    [2][]byte        // head_alarm: my pin and the peer's or api's (on Community the store holder's,
 	                             // owner decision 816), as §6.5 encodes them (AuthPin,
 	                             // GroupHead, GenHead or RefHead); recovery_rebind at a void: the AuthPins
@@ -4913,6 +4915,8 @@ type SidecarSettings struct { // validate refuses every number that is not posit
 	Ingest                *SidecarIngestSettings       // §16.7
 	Record                *SidecarRecordSettings       // §16.8
 	Search                *SidecarSearchSettings       // §16.10; 5.9's index cache; §11.14's remote search
+	RepoIndex             *RepoIndexSettings           // the index files of the general repos this device writes
+	                             // (below; §11.14)
 	Directory             *SidecarDirectorySettings    // §16.11
 	Storage               *SidecarStorageSettings      // Community's storage service and cache (below; owner
 	                             // decision 816)
@@ -5000,6 +5004,30 @@ type SidecarSearchSettings struct { // §16.10's limits, 5.9's cache and §11.14
 	                                        // decision 294)
 	CompanionInterval      time.Duration    // 5 min on every host: the companion push's cadence (§11.14); 1 min once
 	                                        // D-TEST-11's M2 run fixes 1 KiB blocks; no server signal carries it
+	CompanionLogCount       int             // 4,096: the versions of a git ref past what ur/index holds that one
+	                                        // companion push looks through; a ref further behind is a backfill's
+	CompanionBuildByteCount int             // 8 MiB of entries one companion push carries, the rest the next one's
+	CompanionNamesByteCount int64           // 32 MiB: the names partition a device that may not merge reads, §18.4's
+	                                        // cap; past it the names are left to a device that may
+	CompanionMissedCount    int             // 64: a device that may not merge indexes this many of its own pushes
+	                                        // whose journal was lost, from the ref's log; more are a backfill's
+	CompanionJournalWait    time.Duration   // 30 s: a push of this device that no journal unit holds is left this
+	                                        // long to the process still journaling it (these five are readings)
+}
+
+type RepoIndexSettings struct { // the index host of a device that writes general repos: each git push's companion push
+	// after it, and the upkeep, backfills and roll-ups, of its repos' indexes (§11.14); every value a reading
+	TickInterval time.Duration // 1 min: how often upkeep looks whether a hint named one of its repos
+	LookInterval time.Duration // 1 h: how often a repo is looked at though no hint named it
+	StartWait    time.Duration // 1 min: upkeep begins this long after the device starts; zero begins at once
+	MoveTimeout  time.Duration // 10 s: how long a committed git push looks for the files it moved, whose contents a
+	                           // sparse clone may have to fetch; past it a moved file that also changed is a new one
+	Schedule     *IndexerSearchSettings // TickInterval 1 min; IndexerGrace 24 h, §11.14's day past a bucket's expiry
+	Backfill     *IndexBackfillSettings // BackfillAge 10 min (§11.14's coverage row) and AttemptCount 8; a push of a
+	                           // git ref's backfill looks through BuildVersionCount 4,096 versions and stops at the
+	                           // end of the push that passes BuildChangeCount 4,096 changed paths; NamesVersionCount
+	                           // 128: a file-mode ref's names manifest is written again this many versions on, though
+	                           // no name changed
 }
 
 type SidecarRate struct { // Count per Interval, bursting to Burst
@@ -5960,7 +5988,13 @@ stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealin
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
            withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id; Status() shows
            witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the
-           event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree
+           event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree;
+           so does a log rolled back: api or the store's holder names, on a page with no entry past my pin, a
+           newest entry below it (§7.9's restore row), and still does when asked again a minute on
+           (ConfigClientSettings.RollbackConfirmInterval), so a holder behind for a moment raises nothing; once
+           until it reaches the pin again or falls lower still, with my pin and the tip it names; a holder that
+           answers nothing, or an older one that names no tip, raises nothing; the alarm stops no sealing, the
+           tip being the holder's word and no entry
 revoker  the signer of a revocation shows it unwitnessed until a HeadCheck peer holds an auth pin at or past
            its position, retrying every 10 min and at each start; the console alarms after 1 h
 ```
@@ -8095,7 +8129,10 @@ apply(e)   every admitted sidecar: e.n = my.n + 1 and e.prev_chain = my.A, else 
              withholding as ever; the network's first device and a device restarting with its keys keep the
              full check from the start, but where a device lost its kept log and a head is sealed under a
              generation newer than any it holds, it takes that generation as a device with none does, and
-             then stands on the same full pass alone
+             then stands on the same full pass alone; and a device that stands, whose ReaderKey gkm did not
+             serve while the config key changed (off for longer than a ReaderKey lives, or after a site loss),
+             reads the bases past its own rows-only for that key's late delivery, signed at a state past its
+             own, and goes on from where it stands once it holds the key
     follower (owner decision 317) ur daemon runs one config follower per network it hosts, the device's one
              judge of this log: its projection reader over that Sidecar's api, on Community over its current
              store's holder, and while a migration moves its old store, over that one's too until it ends
@@ -8411,7 +8448,9 @@ downgrade  from NetworkDowngradeTime api appends no more, answering 409 local_st
 restore    a store restored from an export (§11.13.1), or a holder whose tip lies below a device's pin, as
            after a host rolled an indexer enclave's disk back, appends nothing until it has adopted devices'
            retained entries past its tip by site loss's local row; a device refuses its lower head meanwhile,
-           with an alarm (§6.4), and re-delivers what its write queue holds (§11.11)
+           with an alarm (§6.4's rollback), and re-delivers what its write queue holds (§11.11); a device that
+           kept its log takes nothing of a lower one, so a read past the end of a log answers no entry and the
+           log's own newest one as its tip, which tells the two apart
 removal    a signed revocation binds the holder and every device, never api, which sees no log, and the
            revoking device also removes the revoked client at api (7.10)
 ```
@@ -13893,7 +13932,10 @@ The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon kee
 ```text
 store     one per repo: the shared file-mode ref ur/lfs, each object at <oid[0:2]>/<oid[2:4]>/<oid> (names sealed and
           tokenized), versioning 1, or 0 in a locked repo (§8.8); its content is uploaded once, and later versions
-          (touch, below) only cite it; pointers stay ordinary git blobs, so oids stay exact
+          (touch, below) only cite it; pointers stay ordinary git blobs, so oids stay exact; while §19.11's format2
+          gate is closed an unlocked repo takes no object: the put is refused with its reason, which git-lfs prints
+          and git stops the push on before its ref moves, since versioning 1 cannot be written yet and readers
+          ignore an object at 0 there (setting, below), so it would look stored and open nowhere
 agent     ur mount and git-remote-ur configure a standalone custom transfer agent (lfs.standalonetransferagent,
           lfs.customtransfer.<name>.path; git-lfs-config(5), https://www.mankier.com/5/git-lfs-config), so git-lfs
           moves objects through the daemon with no LFS server; uploads run in git-lfs's pre-push hook, before the
@@ -15852,7 +15894,11 @@ companion git-mode refs hold no versionless file (11.7) and record-class streams
 settings  <root>/settings, a versioned IndexSettings (files and format, below); a version counts only if one of
           the repo's admins (§8.8) signed it, else devices alarm and use the newest version an admin signed; absent,
           the index is on, with 30-day windows; `ur evs index on|off|window <days>` writes every root's settings in
-          a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock
+          a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock: a
+          general repo's from the text at evs's head, a file-mode ref's own index or, for a git ref, ur/index
+          whole with every branch, inside §19.11's format2 gate; a mailbox's or group inbox's from its mail; a
+          record log's and a directory's are their writers' own, and refuse, as do a repo with prefix rules
+          (§8.8) and one with no ref the index covers
 files     every other index file is versionless, versioning 2 (11.7), whatever the repo's versioning rules say
           (owner decision 159), and a repo lock does not refuse 2 (owner decision 168)
 never     config, mailcfg and secret repos; .ur-index/ paths and index files; binaries' text, their names being
@@ -16155,7 +16201,9 @@ companion for git-mode refs and streams, the committer journals the entries in i
           push commits, and pushes its head on ur/index at most once a minute on 1 KiB XFS blocks, else once every 5
           minutes, while it holds any (owner decision 172), at once when its head fills, and before it sleeps or
           exits; the head's coverage names, per content ref, the newest version whose changes it holds; its own
-          device searches the journal meanwhile; a git FORCE indexes the trees' difference, and a ref DELETE
+          device searches the journal meanwhile, the documents of a push whose texts fit
+          Search.CompanionBuildByteCount kept in memory from its commit until ur/index covers it, any other counted
+          as not yet searchable, as after a restart; a git FORCE indexes the trees' difference, and a ref DELETE
           journals a ref tombstone; a companion push is built in one order: its signed time taken, the head of
           ur/index read, then each content ref's head read from evs, the pin; it carries, per document of the
           committer's journaled versions at or below the pin, the newest, and drops one whose path the content ref
@@ -16193,7 +16241,12 @@ coverage  a push is indexed when it changes its writer's head (in-ref), a covera
           signer and re-enter it as a backfill, an old client's push having no mark and staying unindexed until
           backfilled, and a reader may classify a mailbox's non-m/ token prefixes with no fetch; readers derive
           indexed_through, the newest version up to which every push is indexed, and show later ones as not yet
-          searchable; an indexer serving the repo for search (above), else the next capable writer, backfills a push
+          searchable; a find (DESIGN-COMPUTE.md §39.5), which reads no slot for its names, takes a git ref's from
+          the headers of each writer's newest slot in the newest two buckets of ur/index
+          (EvsSettings.NameCoverageBucketCount 2, a reading, so a month's first days still show the month before;
+          none reads the ref's log from its start), and each companion push names again the horizon it read, so
+          the newest slots hold it; a file-mode ref's names commit with its pushes and need no such read; an
+          indexer serving the repo for search (above), else the next capable writer, backfills a push
           still unindexed 10 min after its commit into its own head and raises its horizon, from the content at a
           pin read as a companion push reads it, each path at its state there, a path changed again after the
           horizon left to that change's own entry, skipping the erasure set's documents and any whose content an
@@ -20446,7 +20499,8 @@ control mode       (CLI, apps) authority statements, admissions, OwnerConfirm, K
                    owner decision 817);
                    the own-resource filings, and the RepoCreate of an agents or an agent repo above, are signed
                    from any mode, an outward action's only through §5.4's gate
-                   (§5.8); CLI admin commands also need §7.8's one-command admin token; a member's revocation
+                   (§5.8); a Team's directory and team record get their RepoCreate from the config writer's device
+                   that §7.5 names, unasked and for no tool, hook or control call (owner decision 303); CLI admin commands also need §7.8's one-command admin token; a member's revocation
                    of another of its own devices is signed the same way and takes §5.6's presence check
                    wherever the member holds a live presence key whose KeyRegister this sidecar signed; and
                    every act that signs a statement §7.9's presence row covers, §7.10's stale revocations in
@@ -25605,7 +25659,9 @@ messages    postMessage, accepted only when event.origin is exactly https://ur.i
             lists; never localhost or http:); requests name an operation (sign-in, list, read view, record
             view, directory view, drop states, search, search more, search cancel, search status, search
             policy, from M13a storage status, storage caps, export, import, migrations and a migration's
-            start, answer, pause and resume (owner decision 816), the files' find, card, mentions, open,
+            start, answer, pause and resume, and the person's word, same or different, on a store found on
+            another device, named by its number alone, from a member's page and from a quick burner's (owner
+            decision 816), the files' find, card, mentions, open,
             status, draft, save, discard, leave, export and disclose (DESIGN-COMPUTE.md §39.20), sign-out); a
             file's text travels beside the request's JSON and an exported file's bytes come back as a Blob,
             only after the person's Share or Export; replies carry plaintext views
@@ -25692,8 +25748,8 @@ disclosed   script running in https://ur.io (served code, Cloudflare's altered p
             as the member while a page is open (§2.8's EX7; owner decision 794)
 ```
 
-- **Islands ([owner decision 816](#od-816); D-SDK-36).** From M13a, when ur.io's page Worker is a full member device, a Community network with no store indexer gives it an island of its own, the storage service's local backend over the origin private file system (storage, above), and one with a store indexer has it reach the network store over C4's `evs/store` socket, the one socket a browser dials (D-SOCK-18), its sockets component answering every other dial and every listen unavailable, keeping the cache, 2 GiB by `Storage.CacheByteCount` (18.4), where its mirror is, in its IndexedDB database; before M13a an HTTPS-only Worker reaches no Community store. The page of a full member device makes its island's Genesis at first use (§7.9's Bootstrap) in its own browser's store and nowhere else: never at api, never in a store another device holds, and never as a quick burner or a page without member operations, which hold no island. Its member has no vault then, so the first session it starts makes one (§11.12) before it claims the run there (§24.7), as on any device that is its member's first and files a vault by itself. Where the network has a store on another device, the browser stands on its own island until the person joins it to that store, as any device does (§11.13.1): its storage screen shows the store it found by number, and a quick burner, which holds no island, shows it while it waits. The browser's disk keeps `StorageFs`'s contract but for a directory's sync, which no browser offers: a name is as durable as the browser makes its own record of it, and one lost to a power cut reads as a write that never landed. A name missing under a store the browser cleared is an error, never a missing object, so nothing the browser took reads as deleted. A browser without `createSyncAccessHandle` or `move` holds no island and says so. The store's own jobs run there as on any device's island (§11.13.1); what they spool goes to the Worker's memory, since a browser has no temporary directory. An evacuation run takes no further minute once it spooled 32 MiB of records, and what it leaves waits for the next; a path map's part is at most 8 MiB; an epoch copy's index grows with the repo's paths and has no bound of its own there. An island's room is the smaller of its cap and what `navigator.storage.estimate()` leaves the origin, at which the service refuses as at its cap, and the browser may clear it whole, under storage pressure or by Safari's seven-day rule (storage, above), so `Status` reports it `Clearable` and the storage screen says that this browser holds the data and may clear it, whether `navigator.storage.persisted()` granted persistence, and that an export or a store indexer keeps a copy, ur.io saying the same wherever the browser device is listed. Export streams the island's sealed files from the frame to the page over a `MessagePort`; the page writes them into a folder by `showDirectoryPicker()` where the browser has it (Chromium), else downloads them as tar parts of at most 256 MiB, each staged in the origin private file system and deleted once saved, so an export needs at most one part's room beside the island; Import reads a folder the person picks (`<input webkitdirectory>`) or those parts, whose files are the folder's, as `ur storage import` reads them once unpacked. The page sees only sealed bytes, as evs does. A move into another store (11.13.1; D-SDK-33) runs in the open page as an app's does, stops with it, and goes on from its record once the person continues it; a settings merge's review stays with a device's app or `ur`. The extension's own Worker (Later) takes the same rule in its origin.
-- **Quick burner (Q-SDK-4).** An ephemeral sidecar: a memory-only keychain (§5.6) on an `ephemeral` client (§7.7), never a genesis signer, reading the member's mailbox by ReaderWraps through an `EvsShare` (§8.8, §15.7) that the consented device admitting it signs, and reaped 30-36 min after its last poll (the lease below, §7.10); with no consented device of its member online, the page waits. It searches the mailbox's two buckets in memory only and never fetches all. It runs no mail client, so its search reads the shared mailbox's own flags (§15.7) for itself, and passes over a message the mailbox only refers to in a group's repo, which its share does not open. That search reads the mailbox's index alone (§16.10's receipts), and an index is written in storage format 2 (§11.14): in a held store whose person has not turned format 2 on (§11.13.1) it finds nothing and says that it left the mailbox out, while the page still opens each message. On Community the mailbox lives in a local store, so a quick burner reaches it only over C4's `evs/store`, from M13a (D-SOCK-18), while its holder is online ([owner decision 816](#od-816)). It then has the page's client generation and that one dial, no engine, no disk, no island and no other page operation. While it waits it shows the stores it found, each by its safety number, which the device that admits the burner shows too, and never the holder's identity; the person's word on one, the same or different, chooses the store to follow and grants nothing, since the burner is still admitted and the mailbox still shared by that device's signature. A page that finds no holder online shows no store and goes on waiting.
+- **Islands ([owner decision 816](#od-816); D-SDK-36).** From M13a, when ur.io's page Worker is a full member device, a Community network with no store indexer gives it an island of its own, the storage service's local backend over the origin private file system (storage, above), and one with a store indexer has it reach the network store over C4's `evs/store` socket, the one socket a browser dials (D-SOCK-18), its sockets component answering every other dial and every listen unavailable, keeping the cache, 2 GiB by `Storage.CacheByteCount` (18.4), where its mirror is, in its IndexedDB database; before M13a an HTTPS-only Worker reaches no Community store. The page of a full member device makes its island's Genesis at first use (§7.9's Bootstrap) in its own browser's store and nowhere else: never at api, never in a store another device holds, and never as a quick burner or a page without member operations, which hold no island. Its member has no vault then, so the first session it starts makes one (§11.12) before it claims the run there (§24.7), as on any device that is its member's first and files a vault by itself. Where the network has a store on another device, the browser stands on its own island until the person joins it to that store, as any device does (§11.13.1): its storage screen shows the store it found by number, and a quick burner, which holds no island, shows it while it waits. The browser's disk keeps `StorageFs`'s contract but for a directory's sync, which no browser offers: a name is as durable as the browser makes its own record of it, and one lost to a power cut reads as a write that never landed. A name missing under a store the browser cleared is an error, never a missing object, so nothing the browser took reads as deleted. A browser without `createSyncAccessHandle` or `move`, or one that gives a page no files of its own, as some do in a private window, holds no island and says so: while it waits its `admission_status` carries `no_island`, for that cause alone and never for a full disk, and the page asks the person for another browser in place of an approval that could not let it in, unless a store on another device was found, which it may still join. The store's own jobs run there as on any device's island (§11.13.1); what they spool goes to the Worker's memory, since a browser has no temporary directory. An evacuation run takes no further minute once it spooled 32 MiB of records, and what it leaves waits for the next; a path map's part is at most 8 MiB; an epoch copy's index grows with the repo's paths and has no bound of its own there. An island's room is the smaller of its cap and what `navigator.storage.estimate()` leaves the origin, at which the service refuses as at its cap, and the browser may clear it whole, under storage pressure or by Safari's seven-day rule (storage, above), so `Status` reports it `Clearable` and the storage screen says that this browser holds the data and may clear it, whether `navigator.storage.persisted()` granted persistence, and that an export or a store indexer keeps a copy, ur.io saying the same wherever the browser device is listed. Export streams the island's sealed files from the frame to the page over a `MessagePort`; the page writes them into a folder by `showDirectoryPicker()` where the browser has it (Chromium), else downloads them as tar parts of at most 256 MiB, each staged in the origin private file system and deleted once saved, so an export needs at most one part's room beside the island; Import reads a folder the person picks (`<input webkitdirectory>`) or those parts, whose files are the folder's, as `ur storage import` reads them once unpacked. Until the key origin has a dialog of its own for the member's 12 words, the page checks an export and imports none, and says so: a restored store opens with those words alone (§11.13.1), they outlast every page and every device, and they are never typed into the page or sent through it. The page sees only sealed bytes, as evs does. A move into another store (11.13.1; D-SDK-33) runs in the open page as an app's does, stops with it, and goes on from its record once the person continues it; a settings merge's review stays with a device's app or `ur`. The extension's own Worker (Later) takes the same rule in its origin.
+- **Quick burner (Q-SDK-4).** An ephemeral sidecar: a memory-only keychain (§5.6) on an `ephemeral` client (§7.7), never a genesis signer, reading the member's mailbox by ReaderWraps through an `EvsShare` (§8.8, §15.7) that the consented device admitting it signs, and reaped 30-36 min after its last poll (the lease below, §7.10); with no consented device of its member online, the page waits. It searches the mailbox's two buckets in memory only and never fetches all. It runs no mail client, so its search reads the shared mailbox's own flags (§15.7) for itself, and passes over a message the mailbox only refers to in a group's repo, which its share does not open. That search reads the mailbox's index alone (§16.10's receipts), and an index is written in storage format 2 (§11.14): in a held store whose person has not turned format 2 on (§11.13.1) it finds nothing and says that it left the mailbox out, while the page still opens each message. On Community the mailbox lives in a local store, so a quick burner reaches it only over C4's `evs/store`, from M13a (D-SOCK-18), while its holder is online ([owner decision 816](#od-816)). It then has the page's client generation and that one dial, no engine, no disk, no island and no other page operation; it checks the holder's heads against its witness as any follower does (§4.6; I-16). While it waits it shows the stores it found, each by its safety number, which the device that admits the burner shows too, and never the holder's identity; the person's word on one, the same or different, chooses the store to follow and grants nothing, since the burner is still admitted and the mailbox still shared by that device's signature. A page that finds no holder online shows no store and goes on waiting.
 - **Lease (D-SDK-17).** No resident measures an HTTPS-only host's disconnect, so its polls carry its liveness, in a narrow table rather than `network_client.auth_time`, whose every write updates that table's ~10 indexes, so `ConnectNetworkClient` refreshes it at most hourly (server/model/network_client_model.go:3625-3634):
 
 ```text
@@ -32126,8 +32182,9 @@ FS-140 §6,7   HeadCheck with a holder that lies (owner decision 816; a modified
               device, both report FORK with both A_{n+1}, refresh no witnessed_at and raise
               head_alarm; H withholding D's entries past HeadCheckFetchTimeout: D's proof
               request to P verifies, PROOF OF WITHHOLDING, and D stops sealing at once; H
-              serving D a log below D's pin: refused as a rollback; FS-17's relay and proven
-              cases with H in api's place; twin: an honest H's devices witness each other at
+              serving D a log below D's pin: refused as a rollback, with one rollback head_alarm
+              once H still names that tip a minute on, whether D kept its log or its pin alone;
+              FS-17's relay and proven cases with H in api's place; twin: an honest H's devices witness each other at
               one pin; an island's device, its own holder, compares no other device's log
 FS-141 §18    the migration bar, the sync status and the wizard (owner decision 816), on a     R-TEST-13   T2+T3  M2-out;
               fake clock, through Storage() and kind storage events in the gomobile, C-ABI and             +T4    network
@@ -34386,7 +34443,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `POST /gkm/key-packages`, `/gkm/key-packages/claim`, `/gkm/reader-key`; `GET /gkm/reader-key/<sidecar_id>` | Client (gkm token: uploads under any of the sidecar's own, claims under rw; §10.6's scopes) | Upload and claim member devices' KeyPackages; register a ReaderKey, valid 7 days, at most once per 24 h after the first, and read any sidecar's, a public record ([owner decision 114](#od-114)) | §10.14 |
 | `POST /gkm/groups`; `GET /gkm/groups/<id>`; `POST /gkm/repos/<id>/forms` | Client (gkm token) | Create groups; GroupForm create and re-form, the only gkm write a repo re-seeded as deleted takes (§11.12) | §10.14 |
 | `GET /gkm/repos/<id>/migrate?migration=<id>` | Client (gkm token, `admin`) | The source's side of that copy where the mover does not hold the source, the hosted store of a downgrade: a moving repo's state, pages of its own prefixes and one object's bytes as stored, served only under the migration that stopped the repo; never kp, rk or welcome objects | §11.13.1 |
-| `POST /gkm/repos/<id>/migrate?key=<key>` | Client (gkm token, `admin`; on a local store its holder's service) | A whole move's gkm object byte for byte, one object a call, its body the object's bytes as stored, create-once while the repo is arriving; the per-sidecar kp, rk and welcome objects are re-published by each device's upkeep (QD-1547) | §11.13.1 |
+| `POST /gkm/repos/<id>/migrate?key=<key>` | Client (gkm token, `admin`; on a local store its holder's service) | A whole move's gkm object byte for byte, one object a call, its body the object's bytes as stored, create-once while the repo is arriving; the per-sidecar kp, rk and welcome objects are re-published by each device's upkeep (QD-1547). Until the repo is active, `GET .../gen` and `GET .../drop-key` answer 503: the forms arrive before the generations, and a device that read a part of the ladder would take it for a fork | §11.13.1 |
 | `GET /gkm/groups/<id>/epochs?after=`; `POST /gkm/groups/<id>/epochs/<n>` | Client (gkm token) | Epoch objects in order, with their sizes; submit a commit (200, 409 with the winner, 403, 429) | §10.14 |
 | `POST /gkm/groups/<id>/gen/<g>` | Client (gkm token) | Claim generation g with its GenRotate: 201, or 412 with the winner | §10.14 |
 | `POST /gkm/groups/<id>/wraps/<g>/<c8>`; `/welcome/<n>`, `/group-info`, `/ack` | Client (gkm token) | Staged or late ReaderWraps and DelegationWraps (201, 412 with the winner, 403, 409 for a stale kind, generation or key, 429); Welcomes, sealed GroupInfo, acks (Redis soft state) | §10.14 |

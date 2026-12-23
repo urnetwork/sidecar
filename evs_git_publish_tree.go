@@ -178,7 +178,7 @@ func (self *evsGitNetWalk) gone(path string, entry EvsGitRawEntry) error {
 		self.changes = append(self.changes, &EvsGitPathChange{Path: path, Stood: protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY})
 		return self.directory(path, &entry.Oid, nil, false)
 	}
-	self.changes = append(self.changes, &EvsGitPathChange{Path: path, Stood: protocol.EvsEntryKind_EVS_ENTRY_FILE, StoodOid: entry.Oid})
+	self.changes = append(self.changes, &EvsGitPathChange{Path: path, Stood: protocol.EvsEntryKind_EVS_ENTRY_FILE, StoodMode: entry.CanonMode, StoodOid: entry.Oid})
 	return nil
 }
 
@@ -213,7 +213,7 @@ func (self *evsGitNetWalk) both(path string, a EvsGitRawEntry, b EvsGitRawEntry)
 	case !aDirectory && !bDirectory:
 		self.changes = append(self.changes, &EvsGitPathChange{
 			Path: path, Stood: protocol.EvsEntryKind_EVS_ENTRY_FILE, Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE,
-			Mode: b.CanonMode, Oid: b.Oid, StoodOid: a.Oid,
+			Mode: b.CanonMode, Oid: b.Oid, StoodMode: a.CanonMode, StoodOid: a.Oid,
 		})
 		return nil
 	case aDirectory:
