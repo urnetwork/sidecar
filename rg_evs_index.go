@@ -8,6 +8,7 @@ import (
 	"context"
 	"math"
 	"slices"
+	"unsafe"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -62,6 +63,11 @@ func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, versio
 	content.searchMetadata = true
 	store := newIndexEvsStore(self, ref, false)
 	indexId, indexVersion := refId, version
+	contentHead := (*evsFileVersionHead)(nil)
+	if pin, found, err := self.client.pins.Pin(self.repoId, refId); err == nil && found && pin.Version == version {
+		contentHead = &evsFileVersionHead{repoId: self.repoId, refId: refId, version: version, chain: pin.Chain}
+	}
+	indexHead := contentHead
 	if git {
 		store = newIndexEvsStore(self, nil, true)
 		indexId, err = store.refId(ctx)
@@ -73,9 +79,46 @@ func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, versio
 			return nil
 		}
 		indexVersion = head.version
+		indexHead = &evsFileVersionHead{repoId: self.repoId, refId: indexId, version: head.version, chain: head.chain}
 	}
 	settings := DefaultIndexFormatSettings()
-	view, err := indexLoadView(ctx, &indexViewArgs{store: store, repoId: self.repoId, refId: indexId, refVersion: indexVersion, repoKind: row.GetKind(), companion: git, isAdmin: admin, settings: settings})
+	read := func() *indexMergeWinners {
+		return rgMergedIndex(ctx, &indexViewArgs{store: store, repoId: self.repoId, refId: indexId, refVersion: indexVersion, repoKind: row.GetKind(), companion: git, isAdmin: admin, settings: settings})
+	}
+	winners := (*indexMergeWinners)(nil)
+	if policy := self.searchPolicy(); contentHead == nil || policy == "" {
+		winners = read()
+	} else {
+		limits := self.client.settings
+		kept := self.client.searchIndexes.get(ctx, evsIndexCacheKey{content: *contentHead, index: *indexHead, policy: policy}, limits.SearchIndexCacheByteCount, limits.SearchIndexKeepTimeout,
+			func() (any, int64) {
+				winners := read()
+				if winners == nil {
+					return nil, 0
+				}
+				return winners, winners.byteCount()
+			})
+		winners, _ = kept.(*indexMergeWinners)
+	}
+	if winners == nil {
+		return nil
+	}
+	return &rgIndexCandidates{content: content, refKey: refKey, refId: refId, version: version, query: query, chunkBytes: uint64(settings.ChunkByteCount), winners: winners, head: contentHead}
+}
+
+// The signed configuration this device judges the network by, by its chain; empty where it holds none.
+func (self *EvsRepo) searchPolicy() string {
+	state, err := self.client.verifier.config()
+	if err != nil || state == nil {
+		return ""
+	}
+	return string(state.Pin().GetChain())
+}
+
+// Every document of the one root args names, merged, whatever is asked of it; nil where a missing shard, an alarm or a
+// format this build does not read leaves the index no authority. Searches share it, and none may change it.
+func rgMergedIndex(ctx context.Context, args *indexViewArgs) *indexMergeWinners {
+	view, err := indexLoadView(ctx, args)
 	if err != nil || view.erasureSetUnreadable || view.newerFormat || len(view.alarms) != 0 || len(view.roots) != 1 {
 		return nil
 	}
@@ -83,7 +126,7 @@ func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, versio
 	if root.off() {
 		return nil
 	}
-	candidates := &rgIndexCandidates{content: content, refKey: refKey, refId: refId, version: version, query: query, chunkBytes: uint64(settings.ChunkByteCount), winners: indexNewMergeWinners()}
+	merged := indexNewMergeWinners()
 	merge := func(bucket *indexViewBucket, files []*indexViewShard) bool {
 		shards := []*indexShard{}
 		for _, file := range files {
@@ -98,10 +141,10 @@ func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, versio
 			return false
 		}
 		for _, candidate := range winners.documents {
-			candidates.winners.consider(candidate)
+			merged.consider(candidate)
 		}
 		for _, candidate := range winners.refs {
-			candidates.winners.consider(candidate)
+			merged.consider(candidate)
 		}
 		return true
 	}
@@ -113,11 +156,23 @@ func (self *EvsRepo) rgIndexAt(ctx context.Context, ref []byte, refId Id, versio
 			return nil
 		}
 	}
-	candidates.winners.dropRefRows()
-	if pin, found, err := self.client.pins.Pin(self.repoId, refId); err == nil && found && pin.Version == version {
-		candidates.head = &evsFileVersionHead{repoId: self.repoId, refId: refId, version: version, chain: pin.Chain}
+	merged.dropRefRows()
+	return merged
+}
+
+// About what the documents take in memory: each one's row, words and place in the map.
+func (self *indexMergeWinners) byteCount() int64 {
+	byteCount := int64(0)
+	for _, candidate := range self.documents {
+		byteCount += int64(unsafe.Sizeof(*candidate)) + int64(len(candidate.keys))*int64(unsafe.Sizeof(uint32(0))) + 64
+		if row := candidate.row; row != nil {
+			byteCount += int64(unsafe.Sizeof(*row)) + int64(len(row.locator)+len(row.refId))
+			for _, field := range row.fields {
+				byteCount += int64(len(field))
+			}
+		}
 	}
-	return candidates
+	return byteCount
 }
 
 // Check the current sealed path version at the held pin before narrowing. A search asks this of every file it visits, so
