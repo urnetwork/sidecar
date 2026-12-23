@@ -7234,3 +7234,9 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Cost: none. The cloud sees one connection to each region from this device, as it does for a phone, once the person asked.
     - Not taken: kept measurements, which would age, and measuring before the person asks.
     - Raised by: the desktop apps' daemon calls, 2026-12-23.
+1101. **Can a desktop app set up another device as the mail store?**
+    - Statement: asked with owner decision 1099’s question, the owner answered “Yes, all three (Recommended)”. This entry is the third of the three.
+    - Answer: Yes. B8 offers it on a desktop as on a phone (QD-2037, QD-2039). `ur daemon` checks the Owner, the island, the pairing, the receiver's own answer, the signer's rules and the quorum, asks the receiver again at confirmation, and answers the bytes of the one designation to sign. The app's presence key signs them, and the daemon signs nothing before that evidence. An agent, a hook, MCP and a harness process are refused. Amends QD-2037's and QD-2039's limit to a device that runs the sidecar in the app's own process.
+    - Cost: none. The receiver learns no more than it does from a phone.
+    - Not taken: one confirmed call that names a device, which would sign without the person's presence over what is signed.
+    - Raised by: the desktop apps' daemon calls, 2026-12-23.

@@ -364,6 +364,8 @@ func (self *SidecarStorage) SetMailStoreReceiver(expected *Id, callback SidecarR
 	// At the person's explicit confirmation recheck sign-in, Owner role, tier, island, service, receiver,
 	// pair, admission and a new challenge. Require CheckStoreDesignation before DesignateStoreHolder.
 	// Preserve presence, quorum and signer checks. Approvals and migrations require their own confirmations.
+	// A desktop app's daemon makes these checks for it through §15.4's mail.store.* (owner decision 1101). One older
+	// than that answers unsupported.
 func (self *SidecarStorage) SetStoreIndexer(sidecarId *Id, enclaveId *Id, callback SidecarResultCallback) // an
 	// Owner's act in the app's UI, as ur indexer add --store is at a terminal (§7.9's store indexer), by §5.8's
 	// confirmed path in remote mode; at most one set: sidecarId a ur daemon this device's store admits, a remote-mode
