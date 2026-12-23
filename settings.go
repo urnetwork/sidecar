@@ -687,6 +687,9 @@ type SidecarTlsSettings struct {
 	CertRetryMinInterval time.Duration
 	// The longest that wait grows to: 1 h.
 	CertRetryMaxInterval time.Duration
+	// How long a save of an endpoint's routes or invites waits for this device to compile them before it answers
+	// (tls_publish_rules.go): 5 s. The rules stand saved past it, and the policy that holds them follows.
+	RulesCompileTimeout time.Duration
 	// The most certificates a chain may hold, leaf first: 8 (DESIGN-DETAILS 17.2.15's ChainMaxCount).
 	CertChainMaxCount int
 	// The most bytes the chains and orders the manager keeps may take in its store: 1 MiB, some hundreds of chains.
@@ -782,6 +785,7 @@ func DefaultSidecarTlsSettings() *SidecarTlsSettings {
 		CertOrderPollMaxInterval:       5 * time.Minute,
 		CertRetryMinInterval:           time.Minute,
 		CertRetryMaxInterval:           time.Hour,
+		RulesCompileTimeout:            5 * time.Second,
 		CertChainMaxCount:              8,
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,
