@@ -57,6 +57,14 @@ func (self *testOfflineVault) load(ctx context.Context, id Id) ([]byte, uint64, 
 	return self.shared[id].load(ctx, id)
 }
 
+// Each draft closes on its own.
+func (self *testOfflineVault) close(ctx context.Context, id Id, dropped bool) error {
+	if self.away {
+		return ErrFileHostAway
+	}
+	return self.shared[id].close(ctx, id, dropped)
+}
+
 // Simulate an unreachable thread store as well.
 func (self *testOfflineVault) file(ctx context.Context, id Id, name string) error {
 	if self.away {

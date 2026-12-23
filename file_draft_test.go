@@ -169,3 +169,42 @@ func TestFileEditorDraftRecovery(t *testing.T) {
 		t.Fatalf("finish %v", err)
 	}
 }
+
+// Take theirs keeps the person's text as the draft it is. What they type next, a save of it included, is a draft of its
+// own, so the kept one is still there, and open, after it.
+func TestFileEditorKeptDraftIsNotWrittenOver(t *testing.T) {
+	ctx := t.Context()
+	vault := &testOfflineVault{shared: map[Id]*testFileDraftVault{}}
+	store := &fileOpenStore{checkpoint: &fileDraftCheckpoint{vault: vault}}
+	base := &fileEditorVersion{data: []byte("old"), path: "notes.md"}
+	hash := sha256.Sum256(base.data)
+	base.link = &protocol.FileLink{Where: 3, Who: 1, Kind: 7, SidecarId: NewId().Bytes(), FileId: NewId().Bytes(), Path: "notes.md", Sha256: hash[:]}
+	base.token = fileVersionToken(base.link)
+	if err := store.draft(ctx, base, []byte("mine"), false); err != nil {
+		t.Fatal(err)
+	}
+	kept := store.checkpoint.id
+	store.keep()
+	if err := store.draft(ctx, base, []byte("next"), false); err != nil {
+		t.Fatal(err)
+	}
+	next := store.checkpoint.id
+	if next == kept || len(vault.shared) != 2 {
+		t.Fatalf("the next edit is draft %s of %d, over the kept %s", next, len(vault.shared), kept)
+	}
+	if err := store.checkpoint.finish(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := fileDraftDecode(vault.shared[kept].data, kept, base.link, base.path, DefaultFileEditorSettings(), time.Now()); err != nil || string(body.Edited) != "mine" || !vault.shared[kept].filed || vault.shared[next].filed {
+		t.Fatalf("the kept draft holds %+v, %v", body, err)
+	}
+}
+
+// Text the file has from somebody else is their version, never recorded as the person's save.
+func TestFileEditorSettlesOnlyThePersonsSave(t *testing.T) {
+	// a store with no sidecar has no record to write to
+	store := &fileOpenStore{}
+	if err := store.settle(t.Context(), &fileEditorVersion{}, &fileEditorVersion{writer: "build-helper"}); err != nil {
+		t.Fatal(err)
+	}
+}

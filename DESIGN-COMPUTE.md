@@ -17184,8 +17184,12 @@ merge     where the file changed since it opened, by an agent, another device or
           person's and the current one, by lines (§13.5), and the merge saves without asking only where every
           two changed regions are separated by a line that occurs exactly once in each of the three, diff3's
           safe condition (39.4): "Merged with build-helper's change of 14:02"
+lost      a save whose answer was lost is looked for before it is sent again: where the file's current version is
+          the person's own and holds what was sent, it is that save, recorded then (39.17) and not written
+          twice, and an edit made since goes on from it
 conflict  otherwise the person sees the merge and chooses, nothing lost either way: Keep mine, a new version
-          over theirs, which stays in history; Take theirs, mine kept as a draft; Save mine as a copy, `123
+          over theirs, which stays in history; Take theirs, mine kept as a draft that no later edit in the same
+          editor writes over; Save mine as a copy, `123
           (my copy).md` beside it; or Resolve here, the merged text with diff3's markers, which Save refuses
           while one is left; a merge runs once, never again over its own output (Q-OPEN-6)
 draft     the editor keeps unsaved changes as a draft continuously, every few seconds, apart from the file, so
@@ -17265,6 +17269,10 @@ who       the person's own acts, in the app's UI or the console, never an agent'
           or a download, and the file's version and hash, never its content (RECORD.md section 6.4); a sheet
           the person closed records nothing as exported, and a browser names no target, so ur.io's entry
           holds its kind alone
+owed      a copy that left is owed to the record until the record has it: where the entry can't be written, no
+          further copy leaves that editor before it is, and leaving the editor tries once more; a browser says
+          nothing of a download, so ur.io records one just before it starts, and one it can't record doesn't
+          start
 staging   where a platform shares only a file, the app writes it to its own cache folder, 0600, and deletes it
           once the share sheet closes, or at the app's next start
 ```
@@ -17283,7 +17291,6 @@ ur.io     the same, its page Worker a full member device (CO-48), its names inde
           holds four editors at most, one file's contents in hand at a time; a page that is not the member's
           admitted device, or a tab that does not hold the network, is refused; that device reads its network's
           label from api as `ur daemon` and the apps do (DESIGN §12.5), so a `ur://` name reads the same on
-          each device, and a page that is no member's device reads none
           each device, and a page that is no member's device reads none; a repo another device made is found
           once the page has read the log entry that made it, at once by the hint over its platform socket
           (C4), and only at its hourly read where the environment's `connect.yml` names no `browser_origins`
