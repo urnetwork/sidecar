@@ -676,7 +676,8 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 		written := map[string]string{}
 		if previous != nil {
 			prior := &ProgramTemplatePreview{Template: template.Id, Name: previous.Program.Name, Actions: preview.Actions, Baseline: preview.Baseline}
-			priorOptions := prior.detectChecks(previous.Program.Template, snapshot)
+			// its own pins are in its signed definition, where this release no longer carries the tools it moved
+			priorOptions := prior.detectChecks(previous.Program.Template, snapshot.withInstalledPins(previous.Program.Template, self.program.TemplateToolPlatform))
 			prior.addFinders(snapshot)
 			priorFiles, err := prior.writtenFiles(previous.Program.Template, snapshot.Files, priorOptions)
 			if err != nil {
