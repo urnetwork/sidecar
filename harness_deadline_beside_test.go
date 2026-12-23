@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -119,6 +120,64 @@ func TestHarnessDeadlineLaterItemHoldsWhatItMayNotTake(t *testing.T) {
 	}
 }
 
+// DUE-5, DESIGN 7.8. A run file that does not take the marks or the taint is no refusal: nothing of the item is read or
+// told. It is kept once the file holds them, and not on what memory alone has.
+func TestHarnessDeadlineLaterItemWaitsForItsMarks(t *testing.T) {
+	device := newTestLaterDevice(t, "Index")
+	ctx, agent := t.Context(), device.agent
+	item := device.item(t, "Index", "index.json", "[]")
+	if err := item.child.run.Mark(ctx, HarnessMarkPrivate); err != nil {
+		t.Fatal(err)
+	}
+	if err := item.child.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	agent.delivery.ended, item.done = []*harnessLaterItem{item}, true
+	runs, full := agent.run.runs, errors.New("the disk is full")
+	for _, fails := range []string{"mark", "taint"} {
+		agent.run.runs = &testFullDiskRuns{RunStore: runs.(*RunStore), fails: fails, err: full}
+		if err := agent.settleLaterItems(ctx); !errors.Is(err, full) {
+			t.Fatalf("with no %s written the item settled with %v", fails, err)
+		}
+		if outputs := device.outputs(t); len(agent.delivery.ended) != 1 || len(agent.delivery.results) != 0 || len(outputs) != 0 {
+			t.Fatalf("%d outputs hold the child's files, and the item came to %+v", len(outputs), agent.delivery.results)
+		}
+	}
+	agent.run.runs = runs
+	if err := agent.settleLaterItems(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if results := agent.delivery.results; len(results) != 1 || results[0].Stage != "kept" {
+		t.Fatalf("the item came to %+v", results)
+	}
+	if file, err := runs.Get(agent.run.Id()); err != nil || !file.Tainted || !slices.Contains(file.Marks, "private") {
+		t.Fatalf("the run's file holds %+v, %v", file, err)
+	}
+}
+
+// A run store whose marks or taints reach memory and not the file.
+type testFullDiskRuns struct {
+	*RunStore
+	fails string
+	err   error
+}
+
+func (self *testFullDiskRuns) Mark(ctx context.Context, runId Id, mark string) error {
+	if self.fails != "mark" {
+		return self.RunStore.Mark(ctx, runId, mark)
+	}
+	self.markInMemory(runId, mark)
+	return self.err
+}
+
+func (self *testFullDiskRuns) Taint(ctx context.Context, runId Id, reason RunTaintReason) error {
+	if self.fails != "taint" {
+		return self.RunStore.Taint(ctx, runId, reason)
+	}
+	self.markTainted(runId, reason)
+	return self.err
+}
+
 // DUE-5. A journal that fails once the item is in the delivery doesn't have it settled a second time, as only tried.
 // One that fails before leaves the item for the end of the run, whose own failure still removes its copy.
 func TestHarnessDeadlineLaterItemSettlesOnce(t *testing.T) {
@@ -138,20 +197,20 @@ func TestHarnessDeadlineLaterItemSettlesOnce(t *testing.T) {
 		}
 		device.world.journal.stateLock.Unlock()
 		if err := agent.settleLaterItems(ctx); !errors.Is(err, broken) {
-			t.Fatalf("kept %t: the item settled with %v", kept, err)
+			t.Errorf("kept %t: the item settled with %v", kept, err)
 		}
 		if left := len(agent.delivery.ended); (left == 0) != kept || agent.deadline.laterTaken != 1-left {
-			t.Fatalf("kept %t: %d items are left and %d taken", kept, left, agent.deadline.laterTaken)
+			t.Errorf("kept %t: %d items are left and %d taken", kept, left, agent.deadline.laterTaken)
 		}
 		if err := agent.leaveLaterItems(ctx); (err == nil) != kept {
-			t.Fatalf("kept %t: the run's end answered %v", kept, err)
+			t.Errorf("kept %t: the run's end answered %v", kept, err)
 		}
 		_, _, err := agent.workspace.ReadFile("index.json", agent.workspace.CapByteCount())
 		if (err == nil) != kept || len(agent.delivery.results) != 0 || len(agent.delivery.ended) != 0 {
-			t.Fatalf("kept %t: the delivery's file is %v, and the results are %+v", kept, err, agent.delivery.results)
+			t.Errorf("kept %t: the delivery's file is %v, and the results are %+v", kept, err, agent.delivery.results)
 		}
 		if item.copied.files.workspace.usable() == nil {
-			t.Fatalf("kept %t: the item's copy is still there", kept)
+			t.Errorf("kept %t: the item's copy is still there", kept)
 		}
 	}
 }

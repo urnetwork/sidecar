@@ -202,6 +202,9 @@ type EvsClient struct {
 	// The pushes past each ref's names partition that a find read, by evsRefKey (evs_index_names_since.go): a map of no
 	// type, since the extension's legs build no names.
 	namesSince sync.Map
+	// The names a find read last of each ref, by evsRefKey, within EvsSettings.NamesHeldCount (file_names_cache.go):
+	// of no type for the same reason. namesCacheLock serializes its writers.
+	namesHeld sync.Map
 
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache

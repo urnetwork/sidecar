@@ -1,0 +1,133 @@
+//go:build !ios_extension && !sidecar_http
+
+// How long an evaluation's proof of its authority holds in the enclave's rooms (DESIGN-COMPUTE §41.19).
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"maps"
+	"testing"
+	"time"
+)
+
+// A guest whose rooms hold nothing.
+type templateEvalProofGuest struct {
+	*testTemplateCheckGuest
+}
+
+var _ templateEvalRooms = (*templateEvalProofGuest)(nil)
+
+func (self *templateEvalProofGuest) EvalTree(ctx context.Context, commit string) (map[string]string, error) {
+	return map[string]string{"api/a.go": "one"}, ctx.Err()
+}
+
+func (self *templateEvalProofGuest) EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+	return []byte("{}"), 0, ctx.Err()
+}
+
+func (self *templateEvalProofGuest) EvalRoom(ctx context.Context, guest Id, slot int, commit string, env map[string]string) (*programTemplateRoom, error) {
+	return &programTemplateRoom{guest: guest}, ctx.Err()
+}
+
+func (self *templateEvalProofGuest) EvalWrite(ctx context.Context, room *programTemplateRoom, file, text string, stands bool) error {
+	return ctx.Err()
+}
+
+func (self *templateEvalProofGuest) EvalLeft(ctx context.Context, room *programTemplateRoom) (map[string]string, error) {
+	return map[string]string{"api/a.go": "two"}, ctx.Err()
+}
+
+func (self *templateEvalProofGuest) EvalKeep(ctx context.Context, files map[string]string, message string) (string, error) {
+	return "commit", ctx.Err()
+}
+
+// The scheduler's clock, moved by hand.
+type templateEvalProofClock struct {
+	RealClock
+	now time.Time
+}
+
+func (self *templateEvalProofClock) Now() time.Time { return self.now }
+
+func TestProgramTemplateEvalProofAge(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	run, tools := testTemplateRepair("clean")
+	target := ProgramTemplateCheckout{Scope: ProgramTemplateRunScope{RunId: NewId()}, Template: "evals", Revision: NewId()}
+	guest := &templateEvalProofGuest{&testTemplateCheckGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}}}
+	clock := &templateEvalProofClock{now: time.UnixMilli(1_790_000_000_000)}
+	proofs, withdrawn := 0, false
+	work := &programTemplateRun{private: guest, guard: &run.guard, clock: clock,
+		programTemplateGuest: programTemplateGuest{target: target, guest: guest, settings: run.settings, pins: run.pins, verified: maps.Clone(run.pins), checks: run.checks,
+			recheck: func(ctx context.Context, observed Id) error {
+				proofs++
+				if withdrawn {
+					return ErrProgramStandingNotCovered
+				}
+				return ctx.Err()
+			}}}
+	// one agent's whole way through a room
+	agent := func() error {
+		if _, err := work.EvalTree(ctx, "base"); err != nil {
+			return err
+		}
+		room, err := work.EvalRoom(ctx, NewId(), 0, "base", nil)
+		if err != nil {
+			return err
+		}
+		if err := work.EvalWrite(ctx, room, "AGENTS.md", "Run make.", true); err != nil {
+			return err
+		}
+		tree, err := work.EvalLeft(ctx, room)
+		if err != nil {
+			return err
+		}
+		_, _, err = work.EvalCheck(ctx, tree, run.checks[1], run.pins["suite@1"], templateCheckEnvironment())
+		return err
+	}
+	proved := func(what string, want int, refused bool, step func() error) {
+		t.Helper()
+		before := proofs
+		if err := step(); refused != errors.Is(err, ErrProgramStandingNotCovered) || !refused && err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		if proofs-before != want {
+			t.Fatalf("%s took %d proofs, want %d", what, proofs-before, want)
+		}
+	}
+	keep := func() error {
+		_, err := work.EvalKeep(ctx, map[string]string{templateEvalFolder + "a.json": "{}"}, "Report")
+		return err
+	}
+	age := run.settings.templateEval().ProofMaxAge
+	proved("the first agent", 1, false, agent)
+	clock.now = clock.now.Add(age - time.Nanosecond)
+	proved("an agent just before the proof is too old", 0, false, agent)
+	proved("a report kept meanwhile", 1, false, keep)
+	clock.now = clock.now.Add(time.Nanosecond)
+	proved("an agent once the proof is too old", 1, false, agent)
+	clock.now = clock.now.Add(-time.Second)
+	proved("an agent after the clock went back", 1, false, agent)
+
+	// a withdrawn approval keeps no report, and ends the agents with the proof's age
+	withdrawn = true
+	proved("a report after the withdrawal", 1, true, keep)
+	clock.now = clock.now.Add(age)
+	proved("an agent after the withdrawal", 1, true, agent)
+	proved("the next one", 1, true, agent)
+	withdrawn = false
+
+	settings := *run.settings.templateEval()
+	settings.ProofMaxAge = 0
+	run.settings.TemplateEval = &settings
+	proved("an agent whose every step is proved", 6, false, agent)
+	settings.ProofMaxAge = age
+	proved("an agent with the age back", 0, false, agent)
+	if err := work.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent(); err == nil {
+		t.Fatal("a closed run opened a room on its last proof")
+	}
+}

@@ -44,6 +44,11 @@ func FileApprovedTemplateForTest(ctx context.Context, standing *ProgramStanding,
 	return standing.fileApproved(ctx, approvalId, canonical, approval)
 }
 
+// Has open be how standing makes the person's agents repo.
+func ProgramAgentsRepoForTest(standing *ProgramStanding, open func(context.Context) error) {
+	standing.agentsRepo = open
+}
+
 // The tip of a member's log at which runner is an enclave of the member's agents, which reads and writes their vault, and
 // no device of theirs. What it says of an earlier pin stays.
 type templateEnclaveAuth struct {
@@ -69,6 +74,16 @@ func (self *templateEnclaveAuth) Member(sidecarId Id) (Id, bool) {
 // See RecordAuthView.
 func (self *templateEnclaveAuth) Consented(repoId Id, sidecarId Id) bool {
 	return sidecarId != self.runner && self.RecordAuthView.Consented(repoId, sidecarId)
+}
+
+// See RecordAuthView.
+func (self *templateEnclaveAuth) Reads(repoId Id, sidecarId Id) bool {
+	return repoId == self.vault && sidecarId == self.runner || self.RecordAuthView.Reads(repoId, sidecarId)
+}
+
+// See RecordAuthView.
+func (self *templateEnclaveAuth) Writes(repoId Id, sidecarId Id) bool {
+	return repoId == self.vault && sidecarId == self.runner || self.RecordAuthView.Writes(repoId, sidecarId)
 }
 
 // The member and vault the enclave's runs are recorded for.

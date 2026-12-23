@@ -144,6 +144,8 @@ func importFailure(code string) (string, string) {
 		return "start", "The enclave did not start."
 	case "run":
 		return "run", "The import's harness ended by itself."
+	case "silent":
+		return "run", "The import's enclave can't be reached. It still runs and is charged until you stop it."
 	}
 	return "", ""
 }
@@ -179,7 +181,9 @@ func (self *programImportState) view(ctx context.Context, record *ProgramImportP
 	visible := *budget
 	visible.BillingAgentId = ""
 	live := &ProgramImportLive{Commands: maps.Clone(self.commands), PricePerHour: self.pricePerHour, Budget: &visible}
-	if budget.BillingAgentId != "" && budget.BillingAgentId == self.binding.BillingAgentId.String() &&
+	// what a silent import's calls hold is not known, so only its stop is offered
+	silent := self.binding.Phase == "failed" && self.failure == "silent"
+	if !silent && budget.BillingAgentId != "" && budget.BillingAgentId == self.binding.BillingAgentId.String() &&
 		self.binding.BillingAgentId != (Id{}) && budget.LimitNanoUsd < math.MaxInt64 && budget.SpentNanoUsd >= budget.LimitNanoUsd {
 		raw, err := programCanonicalJson(visible)
 		if err != nil {
@@ -207,6 +211,9 @@ func (self *programImportState) view(ctx context.Context, record *ProgramImportP
 		}
 	case "failed":
 		live.SetupStep, live.Log = importFailure(self.failure)
+		if silent && self.canStop {
+			operations = append(operations, "stop")
+		}
 		if self.canRetry && live.SetupStep != "" && available {
 			operations = append(operations, "retry")
 			if self.canWake && (live.SetupStep == "snapshot" || live.SetupStep == "install") {
@@ -276,6 +283,14 @@ func (self *programImportMovedError) Unwrap() []error {
 	return []error{ErrProgramImportChanged, self.err}
 }
 
+// What moved between two looks of one import, nil where they agree.
+func (self *programImportState) moved(after *programImportState) error {
+	if after.binding != self.binding || after.runId != self.runId || after.session != self.session {
+		return importMoved(importReportMoved(self.report, after.report), nil)
+	}
+	return nil
+}
+
 // What two reads of an import's enclave say of it that differs, each a list of the same statements in the same order.
 func importReportMoved(before, after []string) string {
 	for i, statement := range before {
@@ -284,27 +299,6 @@ func importReportMoved(before, after []string) string {
 		}
 	}
 	return "its record or its enclave"
-}
-
-// Reads one import's page for the person, again where the import moved under the read: nothing was shown or done yet, and
-// each read is whole, so what they get is one moment's. An act never reads again (ControlPack).
-func (self *ProgramSettings) shownPack(ctx context.Context, host programImportLiveHost, item *ProgramImportProgress) (*ProgramImportProgress, error) {
-	clock := host.importClock()
-	if clock == nil {
-		return nil, ErrProgramImportUnavailable
-	}
-	began := clock.Now()
-	for try := 1; ; try++ {
-		live, _, err := self.livePack(ctx, host, item)
-		var moved *programImportMovedError
-		if err == nil || !errors.As(err, &moved) || ctx.Err() != nil || self.ImportReadTryMaxCount <= try ||
-			self.ImportReadRetryWindow <= clock.Now().Sub(began) {
-			return live, err
-		}
-		if self.importReread != nil {
-			self.importReread(err)
-		}
-	}
 }
 
 // A card is never a write-back channel for old controls. The owner and
@@ -323,7 +317,7 @@ func (self *ProgramSettings) livePack(ctx context.Context, host programImportLiv
 	copy.Live = nil
 	v, err := self.importVersion(ctx, copy.Reference)
 	if err != nil || v == nil || v.EntryId == (Id{}) || v.Program.Id == (Id{}) {
-		return nil, nil, ErrProgramImportChanged
+		return nil, nil, importMoved("its record", err)
 	}
 	active, err := host.importState(ctx, v.EntryId)
 	if errors.As(err, new(*programImportMovedError)) {
@@ -338,7 +332,7 @@ func (self *ProgramSettings) livePack(ctx context.Context, host programImportLiv
 	if b.ProgramId != v.Program.Id || b.EntryId != v.EntryId || b.EnclaveId.String() != copy.Reference.Enclave ||
 		b.Snapshot.String() != copy.Reference.Snapshot || b.Seal != copy.Seal ||
 		b.Revision == (Id{}) || b.Incarnation == 0 || b.MemberId == (Id{}) {
-		return nil, nil, ErrProgramImportChanged
+		return nil, nil, importMoved("its record", nil)
 	}
 	charges, err := host.ImportCharges(ctx, b.EnclaveId, b.Snapshot)
 	if errors.As(err, new(*programImportMovedError)) {
@@ -366,7 +360,7 @@ func (self *ProgramSettings) livePack(ctx context.Context, host programImportLiv
 	}
 	entry, err := self.packCopyEntry(ctx, copy.Reference)
 	if err != nil || entry != b.EntryId {
-		return nil, nil, ErrProgramImportChanged
+		return nil, nil, importMoved("its record", err)
 	}
 	return &copy, s, ctx.Err()
 }

@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"strings"
 )
 
@@ -61,12 +62,21 @@ func (self *programImportOwner) runtimeSettings(ctx context.Context, ref *Progra
 		return nil, ErrProgramImportChanged
 	}
 	state, err := self.importState(ctx, version.EntryId)
+	if errors.As(err, new(*programImportMovedError)) {
+		return nil, err
+	}
 	if err != nil || state == nil {
 		return nil, ErrProgramImportUnavailable
 	}
 	runtime.binding = state.binding
 	active, err := runtime.verified(ctx)
-	if err != nil || active.binding != runtime.binding {
+	if err == nil {
+		err = state.moved(active)
+	}
+	if errors.As(err, new(*programImportMovedError)) {
+		return nil, err
+	}
+	if err != nil {
 		return nil, ErrProgramImportChanged
 	}
 	settings, err := self.settings.ImportRuntimeSettings(ctx, runtime.ref, self.networkId, runtime, self.importClock())
@@ -78,7 +88,12 @@ func (self *programImportOwner) runtimeSettings(ctx context.Context, ref *Progra
 
 // Re-read on both sides of registration. A failed or replaced instance
 // cannot use any earlier callback even if its transport remains alive.
+// An import that only moved under those reads, as each page read beside a Get's last step can find it, is read again.
 func (self *programImportOwner) bindImportRuntime(ctx context.Context, ref *ProgramImportReference) error {
+	return self.settings.readImport(ctx, self.importClock(), func() error { return self.bindImportRuntimeOnce(ctx, ref) })
+}
+
+func (self *programImportOwner) bindImportRuntimeOnce(ctx context.Context, ref *ProgramImportReference) error {
 	settings, err := self.runtimeSettings(ctx, ref)
 	if err != nil {
 		return err
@@ -113,6 +128,9 @@ func (self *programImportRuntime) verified(ctx context.Context) (*programImportS
 		return nil, ErrProgramImportChanged
 	}
 	state, err := owner.importState(ctx, b.EntryId)
+	if errors.As(err, new(*programImportMovedError)) {
+		return nil, err
+	}
 	if err != nil || state == nil || state.uncertain || state.binding.Revision == (Id{}) ||
 		state.binding.Phase != "ready" && state.binding.Phase != "running" {
 		return nil, ErrProgramImportUnavailable
@@ -126,9 +144,14 @@ func (self *programImportRuntime) verified(ctx context.Context) (*programImportS
 		return nil, err
 	}
 	current, err := owner.importState(ctx, b.EntryId)
-	if err != nil || current == nil || current.uncertain || current.binding != b || current.runId != state.runId ||
-		current.session != state.session || owner.current(ctx) != nil {
+	if err != nil {
+		return nil, importMoved("its last look", err)
+	}
+	if current == nil || current.uncertain || owner.current(ctx) != nil {
 		return nil, ErrProgramImportChanged
+	}
+	if err := state.moved(current); err != nil {
+		return nil, err
 	}
 	return current, nil
 }
@@ -136,12 +159,35 @@ func (self *programImportRuntime) verified(ctx context.Context) (*programImportS
 // An idle, stopped or unbound agent never inherits the previous turn.
 func (self *programImportRuntime) CurrentImportRun(ctx context.Context) (*ProgramImportExecution, error) {
 	state, err := self.verified(ctx)
-	if err != nil || state.session == (Id{}) || state.runId == (Id{}) || state.binding.Phase != "running" {
+	if err != nil {
 		return nil, ErrProgramImportHeld
 	}
-	b := state.binding
-	return &ProgramImportExecution{NetworkId: self.owner.networkId, MemberId: b.MemberId, ProgramId: b.ProgramId, EntryId: b.EntryId,
-		EnclaveId: b.EnclaveId, AgentId: b.AgentId, Incarnation: b.Incarnation, RunId: state.runId, Tainted: true}, nil
+	return state.execution(self.owner.networkId, true)
+}
+
+// The run an import is in. What the import does itself needs it at work; what its person decides about work it pushed
+// needs only that this run still stands, since they decide after the turn that made it as well as during it (§43.12).
+func (self *programImportState) execution(networkId Id, atWork bool) (*ProgramImportExecution, error) {
+	b := self.binding
+	if self.session == (Id{}) || self.runId == (Id{}) || !b.awake() || atWork && b.Phase != "running" {
+		return nil, ErrProgramImportHeld
+	}
+	return &ProgramImportExecution{NetworkId: networkId, MemberId: b.MemberId, ProgramId: b.ProgramId, EntryId: b.EntryId,
+		EnclaveId: b.EnclaveId, AgentId: b.AgentId, Incarnation: b.Incarnation, RunId: self.runId, Tainted: true}, nil
+}
+
+// Whether the import runs, at rest or at work.
+func (self programImportBinding) awake() bool {
+	return self.Phase == "ready" || self.Phase == "running"
+}
+
+// Whether both are of one start of one installation. Only what a turn changes as it begins or ends may differ.
+func (self programImportBinding) sameStart(other programImportBinding) bool {
+	if !self.awake() || !other.awake() {
+		return false
+	}
+	self.Phase, self.Revision = other.Phase, other.Revision
+	return self == other
 }
 
 // See ProgramImportWriteHost. The settings, the guest's egress in force and the rules are read again at each call, so an

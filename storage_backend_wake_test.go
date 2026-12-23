@@ -235,6 +235,52 @@ func TestStorageWakeSleepingPhoneIsAskedForByItsSidecar(t *testing.T) {
 	}
 }
 
+// A phone the system suspends closes nothing: the hint its standing stream took goes to api once the stream is lost, and
+// an older one, one of a stream that closed, and one a new stream carries go nowhere.
+func TestStorageWakeAsksForWhatALostStreamTook(t *testing.T) {
+	api := &storageWakeTestApi{}
+	world := storageWakeTestNew(t, api, nil)
+	networkId := sidecar.NewId()
+	leased := func(context.Context, sidecar.Id, sidecar.Id) bool { return true }
+	open := func(peer *sidecar.StoragePeer) *sidecar.StorageHintStream {
+		t.Helper()
+		stream, err := world.push.OpenStream(peer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stream
+	}
+	hint := func(peer *sidecar.StoragePeer, topic string, version uint64) {
+		t.Helper()
+		if err := world.push.HintEvs(t.Context(), []connect.Id{connect.Id(peer.ClientId)}, storageTestHint(topic, version, ""),
+			map[sidecar.Id]sidecar.Id{peer.ClientId: peer.SidecarId}, leased); err != nil {
+			t.Fatal(err)
+		}
+	}
+	phone, closed, back := storageTestAdmittedPeer(networkId), storageTestAdmittedPeer(networkId), storageTestAdmittedPeer(networkId)
+	phoneStream, closedStream, backStream := open(phone), open(closed), open(back)
+	old, topic := sidecar.PushTopicEvs(sidecar.NewId()), sidecar.PushTopicEvs(sidecar.NewId())
+	hint(phone, old, 3)
+	world.clock.Advance(2 * time.Minute)
+	for _, peer := range []*sidecar.StoragePeer{phone, closed, back} {
+		hint(peer, topic, 4)
+		hint(peer, topic, 5)
+	}
+	if stats, _ := world.wake.Stats(); stats.PendingCount != 0 {
+		t.Fatalf("an open stream was woken: %+v", stats)
+	}
+	world.clock.Advance(45 * time.Second)
+	open(back)
+	backStream.Lose()
+	closedStream.Close()
+	phoneStream.Lose()
+	world.sendBatch(t, 1)
+	want := sidecar.SidecarHintItem{SidecarId: phone.SidecarId, Topic: topic, Version: "5", Kind: "EVS_HEAD_CHANGED"}
+	if items := api.call(t, 0); len(items) != 1 || *items[0] != want {
+		t.Fatalf("api was asked for %+v, want %+v", items, want)
+	}
+}
+
 // A 429 puts the call's items back and waits its retry_after_ms, the next call carrying the newest version; an item
 // api refuses alone is dropped.
 func TestStorageWakeWaitsRetryAfterOnRateLimit(t *testing.T) {

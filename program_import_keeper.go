@@ -185,7 +185,7 @@ func (self *programImportOwner) keepImport(ctx context.Context, receipt *Program
 		return false, self.resumeImport(ctx, state.binding)
 	case state.binding.Phase == "waking":
 		return true, nil
-	case state.binding.Phase == "failed" && state.canStop:
+	case state.harnessEnded():
 		self.live.refuseStart(state.binding, state.binding.Incarnation, observed.failure)
 		return false, self.stopImport(checkCtx, state.binding)
 	case state.binding.Phase != "ready" && state.binding.Phase != "running":
@@ -200,6 +200,12 @@ func (self *programImportOwner) keepImport(ctx context.Context, receipt *Program
 		return false, nil
 	}
 	return false, self.stopIdleImport(checkCtx, state.binding)
+}
+
+// Whether its harness ended in an enclave that still runs, the one failure the device itself stops an import for. One
+// that is only silent goes on, as every silent enclave does (§11.11), until its person stops it.
+func (self *programImportState) harnessEnded() bool {
+	return self.binding.Phase == "failed" && self.failure == "run" && self.canStop
 }
 
 // An installed import's state as this device's own controls see it, nil where another change of an import is under way.

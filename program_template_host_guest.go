@@ -111,6 +111,14 @@ func (self *programTemplateGuest) ready() bool {
 // No additional flags, environment, checker version or command can be
 // supplied through a repository. Both paths turn telemetry off.
 func (self *programTemplateGuest) command(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) error {
+	if err := self.approved(ctx, check, pin, env); err != nil {
+		return err
+	}
+	return self.current(ctx, Id{})
+}
+
+// Whether the command is one of the release's, by its verified tool and in the one environment.
+func (self *programTemplateGuest) approved(ctx context.Context, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) error {
 	_, bounded := ctx.Deadline()
 	if !bounded || !self.ready() || pin == (ProgramSha256{}) || pin != self.verified[check.Tool+"@"+check.Version] ||
 		!slices.ContainsFunc(self.checks, func(allowed ProgramTemplateCheck) bool {
@@ -127,7 +135,7 @@ func (self *programTemplateGuest) command(ctx context.Context, check ProgramTemp
 	if !maps.Equal(want, env) {
 		return ErrProgramStandingNotCovered
 	}
-	return self.current(ctx, Id{})
+	return nil
 }
 
 // An unparseable or oversized check cannot yield a green result.

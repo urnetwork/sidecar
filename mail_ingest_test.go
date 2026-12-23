@@ -762,6 +762,37 @@ func TestMailIngestErasedDepositConsumesWithNoMessage(t *testing.T) {
 	}
 }
 
+// A deposit that another of the member's devices consumes between this device's list and its open does not open here,
+// since the CONSUME took its slot. It raises no alarm and is not counted as left: the other device has the message.
+func TestMailIngestDepositAnotherDeviceConsumedFirstRaisesNoAlarm(t *testing.T) {
+	world := newMailIngestTestWorld(t)
+	taken := world.depositMessage(testMailIngestMessage("Taken", "body"))
+	after := world.depositMessage(testMailIngestMessage("After", "body"))
+	world.repo.slotHeld = func(slotId Id) bool {
+		if slotId != taken.slotId {
+			return true
+		}
+		if err := world.repo.Consume(context.Background(), world.receiverId, []Id{taken.id}, taken.version); err != nil {
+			t.Fatal(err)
+		}
+		return false
+	}
+
+	pass := world.ingest(world.ingestor(nil))
+	if pass.Ingested != 1 || pass.Left != 0 || pass.Consumed != 1 {
+		t.Fatalf("pass %+v", pass)
+	}
+	if len(world.alarms) != 0 {
+		t.Errorf("alarms %v", world.alarmKinds())
+	}
+	if consume := world.repo.consumes[len(world.repo.consumes)-1]; !slices.Equal(consume.depositIds, []Id{after.id}) {
+		t.Errorf("consume %+v", consume)
+	}
+	if world.repo.standingCount(world.receiverId) != 0 {
+		t.Errorf("standing %d", world.repo.standingCount(world.receiverId))
+	}
+}
+
 // A deposit that does not open and that no erasure names stands, with an alarm, and holds nothing back: the
 // deposits after it are ingested, and consumed_through stops below it. A transport's failure stops the ref's read.
 func TestMailIngestUnopenedDepositStandsAndHoldsNothingBack(t *testing.T) {

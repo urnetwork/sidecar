@@ -27,6 +27,7 @@ var Exceptions = map[string]string{
 	"harness_session_lease.go:maintain:<-self.vault.swapped":                       "An enrollment change terminates the former lease writer.",
 	"harness_session_lease.go:maintain:<-renew":                                    "Wake the independent lease writer before its expiry.",
 	"harness_session_lease.go:maintain:<-self.asked":                               "Read the claim again beside a turn, which goes on meanwhile.",
+	"harness_session_lease.go:maintain:<-moved":                                    "Renew as the link to the store's holder returns, while the run goes on.",
 	"harness_session_lease.go:release:<-self.done":                                 "Join the canceled writer before releasing its last signed version.",
 	"harness_subagent.go:Wait:<-ctx.Done()":                                        "An MCP caller's bounded poll of its run ends with the caller. A Harness agent's own harness_run_wait is K-40.",
 	"harness_subagent.go:Wait:<-changed":                                           "The MCP caller reads the run's next progress; the run's own waits have their rows.",

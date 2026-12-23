@@ -76,7 +76,7 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 				continue
 			}
 			if thread.Kind != ThreadKindWork || !thread.State.Counted() || threadRepositoryKey(thread.Where.Repository) != threadRepositoryKey(scan.Repository) ||
-				threadElsewhere(version, device) {
+				threadElsewhere(version, device) || scan.Folder && thread.What != ThreadWhatUnreadable {
 				continue
 			}
 			// a pull request the host closed is decided though its branch still stands

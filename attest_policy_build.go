@@ -982,6 +982,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 	if err := computePolicyCheckProbeMoves(policy, previous); err != nil {
 		return nil, err
 	}
+	notes = append(notes, computePolicyFailedProbesDropped(policy, previous)...)
 	return notes, nil
 }
 

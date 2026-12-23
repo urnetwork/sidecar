@@ -112,6 +112,48 @@ func TestFileNamesOfARefWithoutAPartition(t *testing.T) {
 	}
 }
 
+// A find reads a ref's names again only once the ref moved, and within the bound on what stays in memory.
+func TestFileNamesAreHeldWhileTheRefStands(t *testing.T) {
+	writer := newEvsTestWriter(t)
+	settings := writer.test.client.settings
+	// The answer's own array, made anew by each reading of the index. Its rows can also come from the pushes read before.
+	read := func(want ...string) **FileName {
+		t.Helper()
+		names, err := writer.repo.FileNames(t.Context(), nil, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := []string{}
+		for _, file := range names.Files {
+			found = append(found, file.Path)
+		}
+		slices.Sort(found)
+		if !slices.Equal(found, want) || names.Coverage != "" {
+			t.Fatalf("read %q, %q, want %q", found, names.Coverage, want)
+		}
+		// a caller's own answer
+		names.Coverage = "changed"
+		return &names.Files[0]
+	}
+	if _, err := writer.write(t, "one.md", []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	if first := read("one.md"); read("one.md") != first {
+		t.Fatal("a second find read the names of a ref that had not moved")
+	}
+	if _, err := writer.write(t, "two.md", []byte("two")); err != nil {
+		t.Fatal(err)
+	}
+	read("one.md", "two.md")
+	settings.NamesHeldCount = 1
+	if _, err := writer.write(t, "three.md", []byte("three")); err != nil {
+		t.Fatal(err)
+	}
+	if first := read("one.md", "three.md", "two.md"); read("one.md", "three.md", "two.md") == first {
+		t.Fatal("more names stayed in memory than the bound")
+	}
+}
+
 // The next writer of the partition folds in what the pushes before it changed, and leaves the partition alone where
 // that is more than one reading takes.
 func TestIndexNamesFoldThePushesBefore(t *testing.T) {

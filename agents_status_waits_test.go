@@ -182,4 +182,12 @@ func TestAgentStatusWaitNativeWriter(t *testing.T) {
 	if clear.WorkWaits != nil || clear.Work == nil || clear.Work.NeedsYou != 0 || clear.Work.Oldest != nil || env.statusVersions("planner") != 4 {
 		t.Fatal("clearing the wait lost the plan or left a stale target")
 	}
+
+	// what the writer measures as it writes calls an idle agent idle, as every other status does
+	operation.finish()
+	note()
+	env.world.timers.Advance(env.world.settings.StatusMinInterval)
+	if idle := read().Status; idle.State != AgentStateIdle || idle.Activity != "idle" {
+		t.Fatalf("the finished agent's status reads %s, %q", idle.State, idle.Activity)
+	}
 }

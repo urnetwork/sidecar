@@ -277,9 +277,12 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 		}
 	}
 	state := &self.deadline
+	// a question waits for the person however long they take, and their answer goes on with a run whose time was up long
+	// before it (§36.6)
+	answered := input.person && self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop"
 	state.lock.Lock()
 	defer state.lock.Unlock()
-	if input.wake && state.current.Revision != 0 {
+	if input.wake && !answered && state.current.Revision != 0 {
 		return
 	}
 	// Older actions keep their timers when a new prompt starts.

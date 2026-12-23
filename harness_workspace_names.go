@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"io/fs"
 	"maps"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -59,6 +60,22 @@ func workspaceFileCandidate(name string, data []byte, now time.Time, info fs.Fil
 	sum := sha256.Sum256(data)
 	file := &FileName{Path: name, Kind: "file", Size: uint64(len(data)), ChangedSeconds: now.Unix(), Binary: !text, Hidden: strings.Contains("/"+name, "/.")}
 	return &fileCandidate{file: file, folded: fileFoldName(name), digest: sum[:], info: info}
+}
+
+// Keeps the hash of a file the scan found, once a tool has read it whole through the handle info is of: the links to it
+// then say which content they are of (RECORD.md 6.4). A row of another file, size or time keeps what it has.
+func (self *workspaceNames) noteDigest(name string, info fs.FileInfo, digest []byte) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	row := self.paths[name]
+	if info == nil || row == nil || row.info == nil || len(row.digest) != 0 || row.file.Kind != "file" ||
+		!os.SameFile(info, row.info) || info.Size() != row.info.Size() || !info.ModTime().Equal(row.info.ModTime()) {
+		return
+	}
+	// rows are immutable, and no find reads the digest, so its layout stands
+	known := *row
+	known.digest = digest
+	self.paths[name] = &known
 }
 
 // A move within the same workspace supplies the verified source id.

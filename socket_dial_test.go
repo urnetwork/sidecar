@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -519,6 +520,30 @@ func TestSocketDialReportsTimeoutsAndRefusals(t *testing.T) {
 	}
 	if finds[1].FailedTickets[0].Reason != SocketFailedReasonTimeout || finds[1].FailedTickets[1].Reason != SocketFailedReasonRefused {
 		t.Errorf("reasons %q %q", finds[1].FailedTickets[0].Reason, finds[1].FailedTickets[1].Reason)
+	}
+}
+
+// On a device with no connection to the platform Find answers and no stream opens: the first ticket's timeout ends the
+// dial, which says so instead of blaming the listener, and no other ticket or Find is tried.
+func TestSocketDialSaysThatTheDeviceIsOffline(t *testing.T) {
+	primary := newTestDialListener("primary")
+	primary.timeout = true
+	fixture := newTestDialFixture(t, primary, newTestDialListener("backup"))
+	fixture.dialer.offline = func() bool { return true }
+	fixture.service.answers = [][]*testDialListener{{primary}, {newTestDialListener("backup")}}
+	results := make(chan error, 1)
+	go func() {
+		_, err := fixture.dial(testDialName)
+		results <- err
+	}()
+	testSocketAwait(t, fixture.opener.waiting, "the open")
+	fixture.clock.advance(DefaultSidecarSocketSettings().DialAcceptTimeout)
+	err := testSocketAwait(t, results, "the dial")
+	if !errors.Is(err, ErrSocketOffline) || !errors.Is(err, ErrSocketNoListener) || !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Errorf("the offline dial: %v", err)
+	}
+	if finds := fixture.service.findArgs(); len(finds) != 1 {
+		t.Errorf("finds %d", len(finds))
 	}
 }
 

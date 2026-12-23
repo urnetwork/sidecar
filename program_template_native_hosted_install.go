@@ -18,6 +18,7 @@ import (
 	"maps"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // What an install needs of its repository's host beside a run's delivery.
@@ -66,6 +67,33 @@ func templateInstallLine(title, repository string, unlisted []string, most int) 
 	return line + ", which the preview didn't list"
 }
 
+// What a parked install changes in the files its preview didn't list, for the tap: the files that its line names, each
+// with the numbered lines that go and come.
+func templateInstallDifference(unlisted []string, before, after map[string]string, settings *ProgramTemplateDeliverySettings) string {
+	lines := []string{}
+	for _, name := range unlisted[:min(len(unlisted), max(settings.UnlistedMaxCount, 1))] {
+		state := "new"
+		if _, known := before[name]; known {
+			state = "changed"
+		}
+		lines = append(lines, name+", "+state)
+		if difference, _ := harnessEditDiff(before[name], after[name]); difference != "" {
+			for line := range strings.SplitSeq(difference, "\n") {
+				lines = append(lines, "  "+line)
+			}
+		}
+	}
+	text := strings.Join(lines, "\n")
+	if len(text) <= settings.DifferenceMaxByteCount {
+		return text
+	}
+	cut := max(settings.DifferenceMaxByteCount, 0)
+	for 0 < cut && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + "\nThe rest isn't shown here."
+}
+
 // Builds the install's one commit from the checkout, and sends it where the approval covers it.
 func (self *programTemplateNativeInstall) commitHosted(ctx context.Context, delivery *ProgramTemplateDelivery) error {
 	native, claim, base := self.native, self.claim, self.checkout.Scope.Base
@@ -106,6 +134,7 @@ func (self *programTemplateNativeInstall) commitHosted(ctx context.Context, deli
 	install := &programTemplateHostedInstall{host: host, settings: settings, claim: claim,
 		record: ProgramTemplateInstallRecord{Entry: claim.entry, Branch: delivery.Branch, Findings: delivery.Result.Findings, Parked: delivery.Parked},
 		args: &templateDeliverArgs{branch: built.branch, pack: built.pack, line: templateInstallLine(delivery.Title, self.place.host.name(), self.unlistedFor(delivery), settings.UnlistedMaxCount),
+			difference: templateInstallDifference(self.unlistedFor(delivery), self.texts, delivery.Files, settings),
 			proposal: programPullProposal{Program: claim.program, Run: claim.run, Connection: self.place.connection(), Repository: self.place.host.name(),
 				Target: state.Target, Base: base, Branch: delivery.Branch, NewHead: built.branch.Head, Commits: built.commits, Files: built.files,
 				Title: delivery.Title, Body: delivery.Body}}}
