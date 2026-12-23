@@ -135,7 +135,15 @@ func (self *EvsRepo) namesSince(ctx context.Context, refId Id, refKey []byte, af
 		}
 	}
 	for batch := range slices.Chunk(names, DefaultEvsFormatSettings().ReadMaxPathCount) {
-		files, err := self.namesStanding(ctx, refId, refKey, batch, through, pushes)
+		files, err := self.namesStanding(ctx, refId, refKey, batch, func(_ *evsReadResult, verified *EvsVerifiedPath) (*evsNamesPush, error) {
+			push := pushes[verified.CommitVersion]
+			if push == nil && through < verified.CommitVersion {
+				// another push landed under the read, whose provenance nothing here has read
+				return nil, errEvsIndexMoved
+			}
+			// nil where a later push the partition holds wrote it over
+			return push, nil
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -269,7 +277,7 @@ func (self *EvsRepo) pushPayloads(ctx context.Context, head *EvsVerifiedHead, st
 		if err != nil {
 			return nil, fmt.Errorf("%w: a push record that does not parse", ErrEvsEntryRefused)
 		}
-		if payloads[index], err = self.checkReadPushPayload(statement.Statement, batchRecord, tail); err != nil {
+		if payloads[index], err = self.checkReadPushPayload(statement.Statement, batchRecord, tail, true); err != nil {
 			return nil, err
 		}
 	}
@@ -286,7 +294,7 @@ func (self *EvsRepo) namesPush(ctx context.Context, head *EvsVerifiedHead, state
 	content := &evsPushContent{Payload: payload}
 	if payload == nil {
 		var err error
-		if content, err = self.pushContentWalked(ctx, head, statement); err != nil {
+		if content, err = self.pushContentElided(ctx, head, statement); err != nil {
 			return nil, err
 		}
 	}
@@ -375,8 +383,60 @@ func (self *EvsRepo) namesUnder(ctx context.Context, refId Id, keys *evsReadKeys
 	return nil
 }
 
-// The changed names as rows of the partition: each from its entry at the head, its id the one a build gives it.
-func (self *EvsRepo) namesStanding(ctx context.Context, refId Id, refKey []byte, names []string, through uint64, pushes map[uint64]*evsNamesPush) ([]*FileName, error) {
+// Every name at version, the ref's head, from its directories alone: a ref whose index is off has no partition, however
+// many pushes it took. What the pushes' provenance says of each comes with it, one nothing is known of tainted, as the
+// tools read it.
+func (self *EvsRepo) namesListed(ctx context.Context, refId Id, refKey []byte, version uint64) ([]*FileName, error) {
+	names := []string{}
+	for directories := []string{""}; 0 < len(directories); directories = directories[1:] {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		listing, err := self.listingAt(ctx, refId, directories[0])
+		if err != nil {
+			return nil, err
+		}
+		if listing.headVersion != version {
+			return nil, errEvsIndexMoved
+		}
+		for name, row := range listing.rows {
+			full := strings.TrimPrefix(directories[0]+"/"+name, "/")
+			if !indexNameAllowed(full) {
+				continue
+			}
+			names = append(names, full)
+			if row.kind == protocol.EvsEntryKind_EVS_ENTRY_DIRECTORY {
+				directories = append(directories, full)
+			}
+		}
+	}
+	slices.Sort(names)
+	files := []*FileName{}
+	for batch := range slices.Chunk(names, DefaultEvsFormatSettings().ReadMaxPathCount) {
+		listed, err := self.namesStanding(ctx, refId, refKey, batch, func(result *evsReadResult, verified *EvsVerifiedPath) (*evsNamesPush, error) {
+			if result.head.Version != version {
+				return nil, errEvsIndexMoved
+			}
+			provenance, err := evsProvenanceRead(ctx, self, result, verified)
+			if err != nil {
+				return nil, err
+			}
+			if provenance == nil {
+				return &evsNamesPush{tainted: true}, nil
+			}
+			return &evsNamesPush{tainted: provenance.Tainted, outside: provenance.Imported}, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, listed...)
+	}
+	return files, nil
+}
+
+// Names as rows of the partition: each from its entry at the head, its id the one a build gives it. pushOf answers the
+// push that wrote an entry, nil to leave the name out.
+func (self *EvsRepo) namesStanding(ctx context.Context, refId Id, refKey []byte, names []string, pushOf func(*evsReadResult, *EvsVerifiedPath) (*evsNamesPush, error)) ([]*FileName, error) {
 	result, err := self.read(ctx, refId, names, 0, false)
 	if err != nil {
 		return nil, err
@@ -391,13 +451,11 @@ func (self *EvsRepo) namesStanding(ctx context.Context, refId Id, refKey []byte,
 		if entry == nil || verified.Removal != nil || verified.Absent {
 			continue
 		}
-		push := pushes[verified.CommitVersion]
-		if push == nil && through < verified.CommitVersion {
-			// another push landed under the read, whose provenance nothing here has read
-			return nil, errEvsIndexMoved
+		push, err := pushOf(result, verified)
+		if err != nil {
+			return nil, err
 		}
 		if push == nil {
-			// a later push the partition holds wrote it over
 			continue
 		}
 		signer, err := IdFromBytes(verified.Statement.Push.GetSignerSidecarId())
