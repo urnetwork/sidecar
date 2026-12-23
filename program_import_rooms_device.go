@@ -74,7 +74,7 @@ func newHarnessImportWakes(harness *Harness) *harnessImportWakes {
 			return ""
 		},
 		start: func(ctx context.Context, call *HarnessCall, name string) (*HarnessAuthorizeRequest, error) {
-			return harness.enclaveLaunchRequest(ctx, call, func(tools *EnclaveTools) (*HarnessAuthorizeRequest, error) { return tools.Start(ctx, name) })
+			return harness.enclaveStartRequest(ctx, call, name)
 		},
 		look: func() {
 			if keeper := keeper(); keeper != nil {
