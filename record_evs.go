@@ -59,7 +59,8 @@
 //	          change nothing, at its newest version. So a directory's delta adds rows only, on that version, to a path
 //	          standing as a directory; no directory is created twice; and no file lands where the stream keeps a
 //	          directory. A read continues the replay its stream's last read left, on the same history, kept for
-//	          StreamReplayCount streams; else it replays from the first push, reading each push's payload once
+//	          StreamReplayCount streams; else it replays from the first push, reading each push's payload once. Its
+//	          signed history is read on from there too, not from its start (record_evs_walk.go)
 //	counter   a token path's names are section 5.2's e/<n div 4,194,304>/<(n div 2,048) mod 2,048>/<n>: the level and
 //	          leaf directories are found once each by trying their names under the push epoch's K_path, at most
 //	          StreamLevelCount and 2,048 tries, and n by trying the leaf's 2,048 names from the one after the last
@@ -96,6 +97,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -195,8 +197,9 @@ type RecordEvsStreamsSettings struct {
 	StreamLevelCount int
 	// How many streams' replays of their directories the binding keeps between reads, so a later read continues one
 	// from the version it reached rather than reading every push of the stream again; past it the stream read least
-	// recently goes. A replay holds a few directories per 2,048 entries. Non-positive keeps none, so every read
-	// replays its stream from the first push.
+	// recently goes. A replay holds a few directories per 2,048 entries, and with it goes the walk of the signed
+	// history, some KiB, of which the newest is kept as well (record_evs_walk.go). Non-positive keeps none, so every
+	// read walks and replays its stream from the first push.
 	StreamReplayCount int
 	// The most bytes the Signed EvsMoved that closes a merge stream takes; a longer one closes a stream no reader
 	// takes (record_evs_merge.go).
@@ -238,8 +241,10 @@ type RecordEvsStreams struct {
 	subscriberCount   uint64
 	// the leases and listeners each repo's first subscriber started, ended with its last
 	repoIdHints map[Id]func()
-	// each stream's replay as its newest read left it, and the count of reads that orders them for eviction
+	// each stream's replay as its newest read left it, the newest walk of its signed history (record_evs_walk.go), and
+	// the count of reads that orders both for eviction
 	streamKeyReplays map[recordStreamKey]*recordStreamReplay
+	streamKeyWalks   map[recordStreamKey]*recordStreamWalk
 	replayReadCount  uint64
 	// the merge streams (record_evs_merge.go): what each owned ref's name said it is, what is kept of each stream,
 	// and each repo's last listing until its merge streams' read takes it
@@ -267,6 +272,7 @@ func NewRecordEvsStreams(args *RecordEvsStreamsArgs) (*RecordEvsStreams, error) 
 		repoIdSubscribers: map[Id]map[uint64]func(repoId Id){},
 		repoIdHints:       map[Id]func(){},
 		streamKeyReplays:  map[recordStreamKey]*recordStreamReplay{},
+		streamKeyWalks:    map[recordStreamKey]*recordStreamWalk{},
 		refMergeStreams:   map[recordEvsRef]recordStreamKey{},
 		mergeStreams:      map[recordStreamKey]*recordEvsMergeStream{},
 		repoIdListings:    map[Id]*recordEvsListing{},
@@ -767,7 +773,9 @@ func (self *RecordEvsStreams) Streams(ctx context.Context, repoId Id) ([]*Record
 			// another ref of the owner's, which no stream is
 			continue
 		}
-		verified, err := self.streamHead(ctx, repo, refId, recordStreamKey{repoId: repoId, writerSidecarId: ownerId}, true, nil)
+		// a look at the head needs its version alone, so it reads on from the newest walk: an unchanged ref costs no log
+		streamKey := recordStreamKey{repoId: repoId, writerSidecarId: ownerId}
+		verified, _, err := self.streamHead(ctx, repo, refId, streamKey, self.savedWalk(streamKey), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -984,6 +992,12 @@ type recordStreamReplay struct {
 	// stream's close and what must not come with it (record_evs_merge.go)
 	bodyVersion    uint64
 	filedAfterBody bool
+	// the token paths a BASE removed, which a later read of their files finds gone. A clone shares them until its first
+	// BASE, and only the one that copied them (removedOwned) writes them.
+	removed      map[string]bool
+	removedOwned bool
+	// the walk of the signed history through through, which a later read goes on from, nil for a replay no read kept
+	walk *recordStreamWalk
 	// the binding's read count when a read last kept it, which orders the kept replays for eviction
 	readCount uint64
 }
@@ -1007,7 +1021,24 @@ func (self *recordStreamReplay) clone() *recordStreamReplay {
 	}
 	return &recordStreamReplay{
 		through: self.through, chain: self.chain, pathDirectories: pathDirectories,
-		bodyVersion: self.bodyVersion, filedAfterBody: self.filedAfterBody,
+		bodyVersion: self.bodyVersion, filedAfterBody: self.filedAfterBody, removed: self.removed, walk: self.walk,
+	}
+}
+
+// Notes the token paths a BASE's checked changes removed.
+func (self *recordStreamReplay) removePaths(changes []*EvsCheckedChange) {
+	for _, change := range changes {
+		if change.WritesEntry() {
+			continue
+		}
+		if !self.removedOwned {
+			removed := maps.Clone(self.removed)
+			if removed == nil {
+				removed = map[string]bool{}
+			}
+			self.removed, self.removedOwned = removed, true
+		}
+		self.removed[string(change.TokenPath.Bytes())] = true
 	}
 }
 
@@ -1080,6 +1111,8 @@ func (self *recordStreamReplay) apply(verifier *EvsVerifier, repoId Id, refId Id
 		case filedBody:
 			self.bodyVersion, self.filedAfterBody = statement.Version, filedEntry
 		}
+	} else {
+		self.removePaths(payload.Changes)
 	}
 	self.through = statement.Version
 	self.chain = statement.Chain
@@ -1097,25 +1130,28 @@ func (self *RecordEvsStreams) savedReplay(key recordStreamKey) *recordStreamRepl
 	return nil
 }
 
-// The replay a read of the stream key names continues: the one the binding keeps when walked, the stream's statements
-// from its first, passes through its version with its chain, else one of no push.
-func (self *RecordEvsStreams) streamReplayOf(key recordStreamKey, refId Id, walked []*EvsVerifiedStatement) *recordStreamReplay {
-	kept := self.savedReplay(key)
-	if kept == nil || uint64(len(walked)) < kept.through || (0 < kept.through && walked[kept.through-1].Chain != kept.chain) {
-		return newRecordStreamReplay(key.repoId, refId)
+// The replay a read that walked to head continues: saved, the one its walk was asked with, where the walk starts at or
+// passes through its version with its chain, else one of no push. A walk that starts past the first statement starts at
+// saved's, so the replay of no push always has the walk from C_0 it needs.
+func streamReplayOf(saved *recordStreamReplay, key recordStreamKey, head *EvsVerifiedHead) *recordStreamReplay {
+	if saved != nil {
+		if chain, ok := head.chainAt(saved.through); ok && chain == saved.chain {
+			return saved
+		}
 	}
-	return kept
+	return newRecordStreamReplay(key.repoId, head.RefId)
 }
 
-// Keeps replay as the stream key's, the newest read's on the history that read walked, dropping the stream read least
+// Keeps replay as the stream key's, the newest read's on the history walk reached, dropping the stream read least
 // recently past StreamReplayCount. Of two reads at once the later to finish is kept, which a third read continues
 // from wherever it stands, its own history checked.
-func (self *RecordEvsStreams) keepStreamReplay(key recordStreamKey, replay *recordStreamReplay) {
+func (self *RecordEvsStreams) keepStreamReplay(key recordStreamKey, replay *recordStreamReplay, walk *recordStreamWalk) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.settings.StreamReplayCount <= 0 {
 		return
 	}
+	replay.walk = walk
 	self.replayReadCount += 1
 	replay.readCount = self.replayReadCount
 	self.streamKeyReplays[key] = replay
@@ -1131,63 +1167,74 @@ func (self *RecordEvsStreams) keepStreamReplay(key recordStreamKey, replay *reco
 	}
 }
 
-// Verifies the canonical ref's complete signed history through its fresh head before pinning it. The walk holds
-// kind, mode and owner constant. Check the last statement for those values, including when the head was already pinned.
-// The head is held to the pin its read asked at and pinned with the walk, the read in flight until then, so a head
-// another call of the client raised the pin past meanwhile stands where that raise's walk places it (evs_pin_walk.go).
+// Verifies the canonical ref's signed history through its fresh head before pinning it, and answers the head with the
+// walk that reached it. The walk holds kind, mode and owner constant. Check the last statement for those values,
+// including when the head was already pinned. The head is held to the pin its read asked at and pinned with the walk, the
+// read in flight until then, so a head another call of the client raised the pin past meanwhile stands where that
+// raise's walk places it (evs_pin_walk.go).
+//
+// The history is walked on from start, a walk this binding made, where the head stands on it, and else from its first
+// statement (record_evs_walk.go): the head's Statements are those after its FromVersion.
 func (self *RecordEvsStreams) streamHead(
-	ctx context.Context, repo *EvsRepo, refId Id, key recordStreamKey, headOnly bool, history *recordWriterHistory,
-) (*EvsVerifiedHead, error) {
+	ctx context.Context, repo *EvsRepo, refId Id, key recordStreamKey, start *recordStreamWalk, history *recordWriterHistory,
+) (*EvsVerifiedHead, *recordStreamWalk, error) {
 	done := self.client.pins.beginRead(repo.repoId, refId)
 	defer done()
 	head, err := repo.pinnedHead(ctx, refId)
 	if err != nil {
-		return nil, recordEvsRefusal(err)
+		return nil, nil, recordEvsRefusal(err)
 	}
 	if !bytes.Equal(head.Head.GetRefId(), refId[:]) {
-		return nil, fmt.Errorf("%w: a record stream head of another ref", ErrEvsReplyInvalid)
-	}
-	if headOnly {
-		// An unchanged ref was already fully authenticated by the last replay. Discovery needs only its
-		// version, so a fresh read at that same chain saves re-reading the entire log on each sync.
-		known := func() bool {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			replay := self.streamKeyReplays[key]
-			return replay != nil && replay.through == head.Version && replay.chain == head.Chain
-		}()
-		if known {
-			return head, nil
-		}
+		return nil, nil, fmt.Errorf("%w: a record stream head of another ref", ErrEvsReplyInvalid)
 	}
 	if history != nil {
-		if err := history.verify(ctx, self, head, key.writerSidecarId); err != nil {
-			return nil, err
+		walk, err := history.verify(ctx, self, head, key.writerSidecarId)
+		if err != nil {
+			return nil, nil, err
 		}
 		self.client.noteVerifiedHead(repo.repoId, refId, head.Head)
-		return head, nil
+		self.keepStreamWalk(key, walk)
+		return head, walk, nil
 	}
-	chain := EvsChainStart(repo.repoId, refId)
-	walked, err := self.client.verifier.Walk(ctx, repo.repoId, refId, 0, chain, head.Version)
-	if err != nil {
-		return nil, recordEvsRefusal(err)
+	boundary := self.client.MovedBoundary(repo.repoId, refId)
+	if start.leadsTo(head, boundary) && start.version == head.Version && start.chain() == head.Chain {
+		// an unchanged ref, walked whole and pinned already: its fresh head alone is held to the walk's last push
+		if err := recordCheckStreamHead(head, key.writerSidecarId, start.before.push, start.chain()); err != nil {
+			return nil, nil, err
+		}
+		head.FromVersion, head.fromChain = start.version, start.chain()
+		return head, start, nil
 	}
-	var push *protocol.EvsPush
-	if len(walked) != 0 {
-		last := walked[len(walked)-1]
-		push, chain = last.Statement.Push, last.Chain
+	var walked []*EvsVerifiedStatement
+	on := false
+	if start.leadsTo(head, boundary) {
+		if walked, on, err = self.walkOn(ctx, head, start); err != nil {
+			return nil, nil, recordEvsRefusal(err)
+		}
 	}
-	if err := recordCheckStreamHead(head, key.writerSidecarId, push, chain); err != nil {
-		return nil, err
+	if !on {
+		start = nil
+		walked, err = self.client.verifier.Walk(ctx, repo.repoId, refId, 0, EvsChainStart(repo.repoId, refId), head.Version)
+		if err != nil {
+			return nil, nil, recordEvsRefusal(err)
+		}
 	}
-	// the walk from C_0, which Pin holds to the pin as it stands and the chains other raises kept: a version of it on
-	// another chain than the store holds is a fork, alarmed
+	// the walk from C_0 or from this binding's own, which Pin holds to the pin as it stands and the chains other raises
+	// kept: a version of it on another chain than the store holds is a fork, alarmed
 	head.Statements = walked
+	if start != nil {
+		head.FromVersion, head.fromChain = start.version, start.chain()
+	}
+	walk := newRecordStreamWalk(head, start, boundary)
+	if err := recordCheckStreamHead(head, key.writerSidecarId, walk.before.push, walk.chain()); err != nil {
+		return nil, nil, err
+	}
 	if err := self.client.verifier.Pin(head); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	self.client.noteVerifiedHead(repo.repoId, refId, head.Head)
-	return head, nil
+	self.keepStreamWalk(key, walk)
+	return head, walk, nil
 }
 
 // A stream's committed pushes after afterVersion, oldest first: see the file header's read and counter rows.
@@ -1314,10 +1361,21 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, streamKey record
 		held = body.held
 	}
 	var head *EvsVerifiedHead
+	var walk *recordStreamWalk
+	var saved *recordStreamReplay
 	if held != nil {
 		head = held.head
-	} else if head, err = self.streamHead(ctx, repo, refId, streamKey, false, history); err != nil {
-		return nil, err
+	} else {
+		var start *recordStreamWalk
+		if history == nil {
+			// the statements past the replay kept serve a read of what comes after it, and one from before it needs them all
+			if saved = self.savedReplay(streamKey); saved != nil && saved.through <= afterVersion {
+				start = saved.walk
+			}
+		}
+		if head, walk, err = self.streamHead(ctx, repo, refId, streamKey, start, history); err != nil {
+			return nil, err
+		}
 	}
 	if head.Version <= afterVersion {
 		if stage != nil {
@@ -1349,12 +1407,7 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, streamKey record
 	if history != nil {
 		replay = history.replay
 	} else if held == nil {
-		replay = self.streamReplayOf(streamKey, refId, head.Statements)
-	}
-	// the token paths a BASE removed, which a later read of their files finds gone
-	removed := map[string]bool{}
-	if held != nil {
-		removed = held.removed
+		replay = streamReplayOf(saved, streamKey, head)
 	}
 	// the payloads of the versions this read answers
 	payloads := map[uint64]*EvsCheckedPayload{}
@@ -1365,7 +1418,7 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, streamKey record
 		base := statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_BASE) != 0
 		answered := afterVersion < statement.Version && !base && (body == nil || statement.Version == body.version)
 		replayed := held == nil && replay.through < statement.Version
-		if !answered && !replayed && (!base || held != nil) {
+		if !answered && !replayed {
 			continue
 		}
 		var payload *EvsCheckedPayload
@@ -1373,13 +1426,6 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, streamKey record
 			payload = held.payload
 		} else if payload, err = repo.pushPayload(ctx, head, statement); err != nil {
 			return nil, recordEvsRefusal(err)
-		}
-		if base {
-			for _, change := range payload.Changes {
-				if !change.WritesEntry() {
-					removed[string(change.TokenPath.Bytes())] = true
-				}
-			}
 		}
 		if replayed {
 			if err := self.replayPush(replay, repoId, refId, statement, payload, countersOf); err != nil {
@@ -1411,8 +1457,13 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, streamKey record
 			return nil, err
 		}
 	}
-	if held == nil {
-		self.keepStreamReplay(streamKey, replay)
+	// the token paths a BASE removed, which a read of their files finds gone
+	var removed map[string]bool
+	if held != nil {
+		removed = held.removed
+	} else {
+		removed = replay.removed
+		self.keepStreamReplay(streamKey, replay, walk)
 	}
 	if body != nil {
 		body.walk = &recordBodyWalk{streamKey: streamKey, head: head, removed: removed, version: body.version, payload: payloads[body.version]}

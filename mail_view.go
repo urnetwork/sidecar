@@ -820,8 +820,9 @@ func (self *MailView) segment(ctx context.Context, viewMonth *mailViewMonth, key
 
 // The verified tombstones of one source, brought up to date even for a cached page.
 // A transient read error withholds the page. Memory-only stores without an erasure ref have no tombstones.
-// Away from the store's holder (D-EVS-76) the page is masked by the tombstones this view read before, and is withheld
-// where it never read them or the device has since learned of one it did not read.
+// Away from the store's holder (D-EVS-76) the page is masked by the tombstones this view read before, or else by those
+// this device's cache keeps from an earlier read, the app's last run's among them, and is withheld where neither holds
+// every one the device has learned of.
 func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedView, error) {
 	store := self.args.Mailbox
 	if repoId != self.args.MailboxId {
@@ -851,12 +852,29 @@ func (self *MailView) readErased(ctx context.Context, repoId Id) (*mailErasedVie
 	if !errors.Is(err, ErrEvsHolderOffline) {
 		return mask, err
 	}
-	if learner, ok := store.(interface{ learnedErasureVersion() (uint64, error) }); ok {
-		if learned, learnErr := learner.learnedErasureVersion(); learnErr == nil && mask.holdsThrough(learned) {
-			return mask, nil
-		}
+	learner, ok := store.(interface{ learnedErasureVersion() (uint64, error) })
+	if !ok {
+		return mask, err
 	}
-	return mask, err
+	holds := func() bool {
+		learned, learnErr := learner.learnedErasureVersion()
+		return learnErr == nil && mask.holdsThrough(learned)
+	}
+	if holds() {
+		return mask, nil
+	}
+	offline, isOffline := EvsHolderOfflineOf(err)
+	cache, caches := store.(interface {
+		cachedErasures(offline *EvsHolderOfflineError) ([]*EvsErasure, error)
+	})
+	if !isOffline || !caches {
+		return mask, err
+	}
+	kept := func(context.Context, uint64) ([]*EvsErasure, error) { return cache.cachedErasures(offline) }
+	if _, cacheErr := mask.refresh(ctx, kept); cacheErr != nil || !holds() {
+		return mask, err
+	}
+	return mask, nil
 }
 
 // Checks only the previously synced erasure ref, for joins whose query must select no reads.

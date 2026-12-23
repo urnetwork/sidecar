@@ -137,7 +137,7 @@ func newTestRecordIndexSchedule(t *testing.T) *testRecordIndexSchedule {
 	self := &testRecordIndexSchedule{clock: newTestConfigClock(), logId: evsTestId("vault")}
 	host, err := newRecordIndexHost(&recordIndexArgs{
 		record: &SidecarRecord{}, client: &EvsClient{}, auth: func() RecordAuthView { return RecordAuthUnavailable{} }, interval: 5 * time.Minute,
-		settings: &RecordIndexSettings{RunCount: 2, LookInterval: 5 * time.Second}, clock: self.clock,
+		settings: &RecordIndexSettings{RunCount: 2, LookInterval: 5 * time.Second, FlushTimeout: 3 * time.Second}, clock: self.clock,
 	})
 	if err != nil {
 		t.Fatal(err)
