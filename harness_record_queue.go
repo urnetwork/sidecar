@@ -33,6 +33,8 @@ type harnessRecordQueue struct {
 	// how many writes were added, and how many returned
 	addedCount   uint64
 	writtenCount uint64
+	// the writes on their way to the queue, waiting for room among them
+	expectedCount uint64
 	// closed at the next change, nil while no one waits
 	changed chan struct{}
 }
@@ -58,9 +60,22 @@ func (self *harnessRecordQueue) watchWithLock() <-chan struct{} {
 	return self.changed
 }
 
-// Adds an entry's write, which runs after every one added before it. Waits while the queue is full. The caller holds no
-// lock a write needs.
+// Says a write follows, so its run is not freed before it is added.
+func (self *harnessRecordQueue) expect() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.expectedCount += 1
+}
+
+// Adds an entry's write.
 func (self *harnessRecordQueue) add(write func()) {
+	self.expect()
+	self.addExpected(write)
+}
+
+// Adds an expected entry's write, which runs after every one added before it. Waits while the queue is full. The caller
+// holds no lock a write needs.
+func (self *harnessRecordQueue) addExpected(write func()) {
 	for {
 		full := func() <-chan struct{} {
 			self.stateLock.Lock()
@@ -69,6 +84,7 @@ func (self *harnessRecordQueue) add(write func()) {
 				return self.watchWithLock()
 			}
 			self.writes = append(self.writes, write)
+			self.expectedCount -= 1
 			self.addedCount += 1
 			if !self.writing {
 				self.writing = true
@@ -111,19 +127,19 @@ func (self *harnessRecordQueue) run() {
 	}
 }
 
-// Whether every entry added was written.
+// Whether every entry added was written, and none is on its way.
 func (self *harnessRecordQueue) idle() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.writtenCount == self.addedCount
+	return self.expectedCount == 0 && self.writtenCount == self.addedCount
 }
 
-// Waits until every entry added before it was written, or ctx ends.
+// Waits until every entry added before it was written, and as many more as were on their way, or ctx ends.
 func (self *harnessRecordQueue) wait(ctx context.Context) error {
 	target := func() uint64 {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.addedCount
+		return self.addedCount + self.expectedCount
 	}()
 	for {
 		changed := func() <-chan struct{} {
@@ -158,9 +174,11 @@ func (self *harnessRecorder) enqueue(runId Id, agentId Id, write func(run *harne
 	run := func() *harnessRecordRun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.runWithLock(runId, agentId)
+		run := self.runWithLock(runId, agentId)
+		run.queue.expect()
+		return run
 	}()
-	run.queue.add(func() { write(run) })
+	run.queue.addExpected(func() { write(run) })
 }
 
 // Waits until the run's entries so far are recorded, or ctx ends.

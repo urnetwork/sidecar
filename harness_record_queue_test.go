@@ -270,3 +270,37 @@ func TestHarnessRecordQueueWait(t *testing.T) {
 		t.Fatalf("the later entry: %v", err)
 	}
 }
+
+// A run whose entry is on its way to the queue is not freed before the entry is recorded, so no second queue of the run
+// begins beside it.
+func TestHarnessRecordQueueExpectedEntryHoldsItsRun(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	runId, agentId := NewId(), NewId()
+	run := func() *harnessRecordRun {
+		world.recorder.stateLock.Lock()
+		defer world.recorder.stateLock.Unlock()
+		return world.recorder.runWithLock(runId, agentId)
+	}()
+	run.queue.expect()
+	if run.queue.idle() {
+		t.Fatal("a queue with an entry on its way is idle")
+	}
+	forgotten := make(chan bool, 1)
+	written := false
+	go func() {
+		world.recorder.forget(runId)
+		forgotten <- written
+	}()
+	for watched := false; !watched; runtime.Gosched() {
+		run.queue.stateLock.Lock()
+		watched = run.queue.changed != nil
+		run.queue.stateLock.Unlock()
+	}
+	if world.recorder.heldRun(runId) != run {
+		t.Fatal("the run was freed before its entry was added")
+	}
+	run.queue.addExpected(func() { written = true })
+	if !<-forgotten || world.recorder.heldRun(runId) != nil {
+		t.Fatal("the run was freed before its entry was written, or kept after")
+	}
+}
