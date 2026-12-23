@@ -21,13 +21,16 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
-// What the runner takes from an attempt besides its tree: the agent's last words, which decide nothing.
+// What the runner takes from an attempt besides its tree: the agent's last words, and the pushes and merges it was
+// refused so far, in the Harness's own (§41.12). Neither decides anything.
 type ProgramTemplateFixReply struct {
-	Text string
+	Text    string
+	Refused []string
 }
 
 // The facts of a template's program its agent's Harness holds.
@@ -41,6 +44,10 @@ type harnessTemplateTask struct {
 	// An evaluation's agent (program_template_eval_agent.go), and the room its commands run in, nil for one without a tool.
 	measured bool
 	room     *programTemplateRoom
+
+	stateLock sync.Mutex
+	// The pushes and merges it tried, as it was refused them (program_template_outward.go).
+	refused []string
 }
 
 // Whether an evaluation reads the agent's end, and nothing of the run's own judges it.
@@ -103,6 +110,10 @@ func (self *programTemplateAgent) attempt(ctx context.Context, request *ProgramT
 		return ErrProgramStandingNotCovered
 	}
 	self.task.turns.Store(int64(request.Turns))
+	if request.Reply != nil {
+		// an attempt that ends in an error tried what it tried
+		defer func() { request.Reply.Refused = self.task.refusals() }()
+	}
 	if self.agent == nil {
 		if err := self.open(ctx, request); err != nil {
 			return err
