@@ -167,6 +167,10 @@ type GitStore struct {
 	loose     *GitObjectStore
 	refs      *GitRefs
 	packs     *gitPackSet
+	// What the upkeep and a settle read and write by, for files past FileByteCount that the system git wrote: the loose
+	// objects, and the most bytes of a delta's result (GitSettings.StoreObjectByteCount). A borrower reads by loose.
+	wide          *GitObjectStore
+	wideByteCount int64
 	// when the pack directory was last read, by its own modification time and by the clock
 	packsModTime time.Time
 	packsReadAt  time.Time
@@ -207,6 +211,10 @@ func newGitStore(directory string, host gitStoreHost, closeFileSystem func() err
 		}),
 	}
 	self.loose.durable = true
+	self.wide, self.wideByteCount = self.loose, self.packs.limits.objectByteCount
+	if settings.FileByteCount < settings.StoreObjectByteCount {
+		self.wide, self.wideByteCount = self.loose.unlimited(), max(self.wideByteCount, settings.StoreObjectByteCount)
+	}
 	self.packs.base = func(ctx context.Context, oid EvsGitOid, depth int) (*gitPackedObject, error) {
 		kind, content, err := self.loose.ReadGitObject(ctx, oid)
 		if errors.Is(err, ErrEvsGitObjectMissing) {
@@ -501,7 +509,17 @@ func (self *GitStore) kind(ctx context.Context, oid EvsGitOid) (string, error) {
 
 // The object's kind, size and content, its oid checked as it is read; ErrEvsGitObjectMissing for one it does not hold.
 func (self *GitStore) open(ctx context.Context, oid EvsGitOid) (string, int64, io.ReadCloser, error) {
-	kind, size, content, err := self.loose.OpenGitObject(ctx, oid)
+	return self.openWithin(ctx, oid, self.loose, self.packs.limits.objectByteCount)
+}
+
+// As open, for the upkeep: a file of any size (see wide).
+func (self *GitStore) openWide(ctx context.Context, oid EvsGitOid) (string, int64, io.ReadCloser, error) {
+	return self.openWithin(ctx, oid, self.wide, self.wideByteCount)
+}
+
+// See open: what is loose through loose, whose limits a packed object is held to as well, a delta's result to byteCount.
+func (self *GitStore) openWithin(ctx context.Context, oid EvsGitOid, loose *GitObjectStore, byteCount int64) (string, int64, io.ReadCloser, error) {
+	kind, size, content, err := loose.OpenGitObject(ctx, oid)
 	if !errors.Is(err, ErrEvsGitObjectMissing) {
 		return kind, size, content, err
 	}
@@ -511,7 +529,7 @@ func (self *GitStore) open(ctx context.Context, oid EvsGitOid) (string, int64, i
 	}
 	if !found {
 		// packed and then unpacked, or written, between the two looks
-		return self.loose.OpenGitObject(ctx, oid)
+		return loose.OpenGitObject(ctx, oid)
 	}
 	entry, err := place.pack.entry(place.offset)
 	if err != nil {
@@ -519,8 +537,8 @@ func (self *GitStore) open(ctx context.Context, oid EvsGitOid) (string, int64, i
 	}
 	if kind := gitPackKind(entry.packType); kind == evsGitBlobKind && self.settings.PackCacheByteCount/4 < entry.size {
 		// a large blob that stands whole is streamed, never whole in memory
-		if self.loose.kindLimit(kind) < entry.size {
-			return "", 0, nil, fmt.Errorf("%w: a %s of %d bytes, past %d", ErrGitFileTooLarge, kind, entry.size, self.loose.kindLimit(kind))
+		if loose.kindLimit(kind) < entry.size {
+			return "", 0, nil, fmt.Errorf("%w: a %s of %d bytes, past %d", ErrGitFileTooLarge, kind, entry.size, loose.kindLimit(kind))
 		}
 		inflater, err := place.pack.inflater(entry.dataOffset)
 		if err != nil {
@@ -531,13 +549,13 @@ func (self *GitStore) open(ctx context.Context, oid EvsGitOid) (string, int64, i
 			hash: newEvsGitObjectHash(kind, entry.size), oid: oid,
 		}, nil
 	}
-	object, err := self.packs.object(ctx, place, 0)
+	object, err := self.packs.objectWithin(ctx, place, 0, byteCount)
 	if err != nil {
 		return "", 0, nil, err
 	}
 	size = int64(len(object.content))
-	if self.loose.kindLimit(object.kind) < size {
-		return "", 0, nil, fmt.Errorf("%w: a %s of %d bytes, past %d", ErrGitFileTooLarge, object.kind, size, self.loose.kindLimit(object.kind))
+	if loose.kindLimit(object.kind) < size {
+		return "", 0, nil, fmt.Errorf("%w: a %s of %d bytes, past %d", ErrGitFileTooLarge, object.kind, size, loose.kindLimit(object.kind))
 	}
 	if evsGitObjectOid(object.kind, object.content) != oid {
 		return "", 0, nil, fmt.Errorf("%w: a packed object's content is not its oid", ErrGitObjectCorrupt)
@@ -580,7 +598,9 @@ func (self *GitStore) prefixed(prefix EvsGitOid, digitCount int, limit int) ([]E
 // What a command writes into the store, under its shared lock: objects spooled as they come, readable at once, and
 // standing in the store once Finish answers, or at each StoreSpoolByteCount. Not safe for concurrent use.
 type gitStoreWriter struct {
-	store     *GitStore
+	store *GitStore
+	// The store's loose objects, by whose limits it writes.
+	loose     *GitObjectStore
 	spoolName string
 	spool     gitSpoolFile
 	reader    gitPackFile
@@ -604,7 +624,7 @@ func (self *GitStore) writer() (*gitStoreWriter, error) {
 	if self.held == nil {
 		return nil, fmt.Errorf("%w: a write with no lock", ErrGitStoreBusy)
 	}
-	return &gitStoreWriter{store: self, entries: map[EvsGitOid]*gitSpoolEntry{}}, nil
+	return &gitStoreWriter{store: self, loose: self.loose, entries: map[EvsGitOid]*gitSpoolEntry{}}, nil
 }
 
 // Opens the spool, a file of its own beside the packs, which stock git's prune takes for a pack left half written.
@@ -648,7 +668,7 @@ func (self *gitStoreWriter) Write(ctx context.Context, kind string, content io.R
 	if err != nil {
 		return EvsGitOid{}, err
 	}
-	if limit := self.store.loose.kindLimit(kind); size < 0 || limit < size {
+	if limit := self.loose.kindLimit(kind); size < 0 || limit < size {
 		return EvsGitOid{}, fmt.Errorf("%w: a %s of %d bytes, past %d", ErrGitFileTooLarge, kind, size, limit)
 	}
 	if err := self.openSpool(); err != nil {
@@ -727,7 +747,7 @@ func (self *gitStoreWriter) flush(ctx context.Context) error {
 					return err
 				}
 				defer content.Close()
-				written, err := self.store.loose.WriteGitObjectFrom(kind, content, size)
+				written, err := self.loose.WriteGitObjectFrom(kind, content, size)
 				if err == nil && written != oid {
 					err = fmt.Errorf("%w: a spooled object that is not its oid", ErrGitObjectCorrupt)
 				}
@@ -900,7 +920,9 @@ func (self *GitStore) checkPack(ctx context.Context, packTemp string, indexTemp 
 		return err
 	}
 	defer pack.Close()
-	return gitCheckPack(ctx, pack, count, self.packs.limits)
+	limits := self.packs.limits
+	limits.objectByteCount = self.wideByteCount
+	return gitCheckPack(ctx, pack, count, limits)
 }
 
 // A worktree as the store registers it (ur/worktrees/<id>).
