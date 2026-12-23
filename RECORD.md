@@ -1896,6 +1896,7 @@ type SidecarRecordSettings struct { // defaults only from DefaultSidecarSettings
 	ReadBodyWholeByteCount   int           // 2 MiB a kind with no streamed caps check is read whole
 	ReadAgentVersion2ByteCount int         // 8 MiB + 64 KiB a version-2 agent body is read whole (D-RECORD-17)
 	ReadAgentFieldByteCount  int           // 64 KiB an AgentSignedBody's small field
+	SignatureCheckCount      int           // half the device's cores: header signatures a sync checks at once (section 5.5)
 	TimeSkewTimeout          time.Duration // 10 min past its push reads as skewed (section 5.3)
 	ChainGapTimeout          time.Duration // 1 h a depositing writer's gap stays open (section 5.5)
 	CardInterval             time.Duration // 5 min (§16.10's re-index)
