@@ -60,7 +60,7 @@ func (self *Sidecar) proposeStoreUpgrade(ctx context.Context, engine *StorageMig
 	if proposal == nil {
 		return nil, nil
 	}
-	if inUse.Mode == StorageModeIsland && self.storageJoinNetworkListed() {
+	if inUse.Mode == StorageModeIsland && !self.storageJoinIslandFirst() {
 		// the network store moves up first, and this island then merges into it (storage_join_hosted.go)
 		return nil, engine.withdrawPending(SidecarMigrationUpgrade)
 	}
