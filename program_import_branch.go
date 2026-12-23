@@ -183,7 +183,7 @@ func (self *programImportBranch) prepare(ctx context.Context, request, connectio
 	}
 	proposal := &programPullProposal{Request: request, Connection: connection, Program: self.Version.Program.Id, Run: self.Run,
 		ImportName: self.Version.Program.Name, ImportEntry: self.Version.EntryId.String(),
-		Repository: repository, Target: self.Target, Branch: self.Branch, Base: self.Base.String(), Title: title, Body: body}
+		Repository: repository, Store: self.Repository, Target: self.Target, Branch: self.Branch, Base: self.Base.String(), Title: title, Body: body}
 	parent, rewritten := self.Base, self.Base
 	seen := map[EvsGitOid]bool{self.Base: true}
 	files := map[string]bool{}

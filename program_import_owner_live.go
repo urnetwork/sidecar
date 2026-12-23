@@ -93,8 +93,6 @@ type programImportFacts struct {
 type programImportControl struct {
 	source   programImportBinding
 	revision Id
-	pull     *programPullReview
-	service  programPullHost
 	pending  bool
 	raise    *programImportRaiseReview
 }
@@ -195,7 +193,11 @@ type programImportLiveRegistry struct {
 	programIdControls map[Id]*programImportControl
 	// Each import's newest refused start, until a later incarnation.
 	programIdRefusedStarts map[Id]*programImportRefusedStart
-	removal                *programImportRemovalGrant
+	// The one pull request of each import that waits for its person, and when a request is tried again
+	// (program_import_pull_wait.go).
+	programIdPulls      map[Id]*programImportWaitingPull
+	approvalIdPullTries map[Id]*programImportPullTry
+	removal             *programImportRemovalGrant
 	// The new imports under way on this device, in the order they were asked for.
 	setups []*programImportSetupRun
 	// The enclaves set up for an import that no signed record names, each stopped once by this process.
@@ -385,7 +387,7 @@ func (self *programImportFacts) state(receipt *ProgramImportProgress) (*programI
 }
 
 // Merge a provider revision and a local proposal without exposing a
-// process credential. Any different incarnation discards the proposal.
+// process credential. The proposal is the version's own, whatever its enclave does.
 // A machine stopped because its start was refused is a failed import, with why.
 func (self *programImportLiveRegistry) attach(state *programImportState) error {
 	self.stateLock.Lock()
@@ -399,16 +401,14 @@ func (self *programImportLiveRegistry) attach(state *programImportState) error {
 		if control != nil && control.source.EntryId == b.EntryId && control.source.Incarnation > b.Incarnation {
 			return ErrProgramImportChanged
 		}
-		held := control
 		control = &programImportControl{source: b, revision: NewId()}
-		// a turn that begins or ends leaves what the person has not decided yet
-		if held != nil && held.pull != nil && !held.pending && held.source.sameStart(b) && held.pull.proposal.Run == state.runId {
-			control.pull, control.service = held.pull, held.service
-		}
 		self.programIdControls[b.ProgramId] = control
 	}
 	state.binding.Revision = control.revision
-	state.pull, state.service = control.pull, control.service
+	state.pull, state.service = nil, nil
+	if pull := self.pullWithLock(b.ProgramId, b.EntryId); pull != nil && pull.draft.review != nil {
+		state.pull, state.service = pull.draft.review, pull.draft
+	}
 	if control.pending {
 		state.canRetry, state.canStop, state.canWake = false, false, false
 		state.session = Id{}
@@ -524,15 +524,6 @@ func (self *programImportLiveRegistry) claim(b programImportBinding, action stri
 	return self.programIdControls[b.ProgramId].claim(b, action)
 }
 
-// Takes host's proposal back where it is still the one that waits, so the import's next one can.
-func (self *programImportLiveRegistry) dropPull(programId Id, host programPullHost) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if control := self.programIdControls[programId]; control != nil && control.pull != nil && control.service == host {
-		control.pull, control.service, control.revision = nil, nil, NewId()
-	}
-}
-
 // The registry lock protects the revision and pending reviews together.
 func (self *programImportControl) claim(b programImportBinding, action string) error {
 	if self == nil || self.pending || b.Revision != self.revision {
@@ -545,9 +536,6 @@ func (self *programImportControl) claim(b programImportBinding, action string) e
 	switch action {
 	case "stop", "start":
 		self.pending = true
-		self.pull, self.service = nil, nil
-	case "pull":
-		self.pull, self.service = nil, nil
 	case "raise":
 		// The person can still review a waiting pull against fresh terms.
 	default:
@@ -920,40 +908,6 @@ func importRestoreFailure(err error) string {
 	return "start"
 }
 
-// Store one immutable checked proposal under the exact installed run.
-// Another proposal must wait for a decision or a new run.
-func (self *programImportOwner) stageImportPull(ctx context.Context, b programImportBinding, review *programPullReview, host programPullHost) error {
-	if review == nil || host == nil || !self.live.mutation.TryLock() {
-		return ErrProgramImportChanged
-	}
-	defer self.live.mutation.Unlock()
-	facts, receipt, err := self.currentControl(ctx, b)
-	if err != nil {
-		return err
-	}
-	p := review.proposal.clone()
-	if p.Program != b.ProgramId || p.ImportEntry != b.EntryId.String() || p.ImportName != receipt.Reference.Name ||
-		p.Run == (Id{}) || p.Run != facts.observation.agent.Run {
-		return ErrProgramImportChanged
-	}
-	checked, err := p.review(ctx, host, review.secrets)
-	if err != nil || checked.digest != review.digest {
-		return ErrProgramImportChanged
-	}
-	if err := self.checkLiveEntry(ctx, receipt); err != nil {
-		return err
-	}
-	self.live.stateLock.Lock()
-	defer self.live.stateLock.Unlock()
-	control := self.live.programIdControls[b.ProgramId]
-	if control == nil || control.revision != b.Revision || control.pull != nil || control.pending {
-		return ErrProgramImportChanged
-	}
-	control.pull, control.service, control.revision = checked, host, NewId()
-	control.raise = nil
-	return nil
-}
-
 // The person's tap binds both exact branch bytes and the full kind 26
 // action. Delivery repeats the independent permit and branch checks.
 func (self *programImportOwner) confirmImportPull(ctx context.Context, b programImportBinding, proposal programPullProposal) error {
@@ -965,7 +919,11 @@ func (self *programImportOwner) confirmImportPull(ctx context.Context, b program
 	if err != nil || state.binding != b {
 		return ErrProgramImportChanged
 	}
-	return self.confirmPull(ctx, state, proposal)
+	draft, ok := state.service.(*programImportDraft)
+	if !ok {
+		return ErrProgramImportChanged
+	}
+	return self.confirmPull(ctx, draft, proposal)
 }
 
 // Delivers draft, whose card its person approved, if it is still what waits. A press on the import's page may hold the
@@ -975,28 +933,35 @@ func (self *programImportOwner) deliverImportPull(ctx context.Context, draft *pr
 		return err
 	}
 	defer self.live.mutation.Unlock()
-	state, err := self.importState(ctx, draft.execution.EntryId)
-	if err != nil || state.pull == nil || state.service != programPullHost(draft) {
-		return ErrProgramImportChanged
-	}
-	return self.confirmPull(ctx, state, state.pull.proposal)
+	return self.confirmPull(ctx, draft, draft.review.proposal)
 }
 
-// Under the turn, with state just read.
-func (self *programImportOwner) confirmPull(ctx context.Context, state *programImportState, proposal programPullProposal) error {
-	if state.pull == nil || state.service == nil || proposal.Run != state.runId {
+// Under the turn.
+func (self *programImportOwner) confirmPull(ctx context.Context, draft *programImportDraft, proposal programPullProposal) error {
+	if !self.live.pullWaits(draft) {
 		return ErrProgramImportChanged
 	}
-	checked, err := proposal.clone().review(ctx, state.service, state.pull.secrets)
-	if err != nil || checked.digest != state.pull.digest {
-		return ErrProgramImportChanged
+	gate, err := self.member.ApprovalGate()
+	if err != nil || gate == nil {
+		return ErrProgramImportUnavailable
 	}
-	if err := self.authorizeImportPull(ctx, state.binding, checked, state.service); err != nil {
+	status, err := gate.Inbox().Status(draft.request.ApprovalId())
+	if err != nil {
 		return err
 	}
-	// it is open; an import that began or ended a turn meanwhile has another revision, and the proposal still goes
-	if self.live.claim(state.binding, "pull") != nil {
-		self.live.dropPull(state.binding.ProgramId, state.service)
+	review := programPullProposal.review
+	if status.State == ApprovalStatusUncertain {
+		// a delivery of it began before, so the host may hold a part of it
+		review = programPullProposal.resume
 	}
+	checked, err := review(proposal, ctx, draft, draft.review.secrets)
+	if err != nil || checked.digest != draft.review.digest {
+		return ErrProgramImportChanged
+	}
+	if err := self.authorizeImportPull(ctx, draft, checked); err != nil {
+		return err
+	}
+	// it is open, and the import's page has another revision from here on
+	self.live.dropPull(draft)
 	return nil
 }

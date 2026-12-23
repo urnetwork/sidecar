@@ -44,8 +44,14 @@ func (self *programImportRuntimeEffect) Run(ctx context.Context, key []byte) ([]
 	id := self.request.ApprovalId()
 	action := self.request.Action.ActionId(id)
 	expected := ApprovalEffectKey(id, action)
-	if !bytes.Equal(key, expected[:]) || self.current(ctx) != nil || ctx.Err() != nil ||
-		!self.clock.Now().Before(self.expires) || !self.consumed.CompareAndSwap(false, true) {
+	if !bytes.Equal(key, expected[:]) || !self.clock.Now().Before(self.expires) {
+		return nil, ErrSidecarEffectNotDone
+	}
+	if self.current(ctx) != nil || ctx.Err() != nil || !self.consumed.CompareAndSwap(false, true) {
+		if self.deliver != nil {
+			// a store out of reach now: the same yes delivers it once the store answers (resumePulls)
+			return nil, errProgramPullParked
+		}
 		return nil, ErrSidecarEffectNotDone
 	}
 	if self.deliver != nil {
@@ -93,7 +99,8 @@ func (self *programImportRuntime) file(ctx context.Context, action *SidecarActio
 
 // Waits for the person's decision on request and answers their approval: an error where they refused it, at its
 // not_after, or where the request no longer reads. The notification is armed before the ledger is read. pull tells the tap
-// on a pull request, whose branch stays, from a write, which expires unrun (Appendix K's K-125 and K-126).
+// on a pull request, whose branch stays, from a write, which expires unrun (Appendix K's K-125 and K-126). A pull request
+// whose delivery began and did not come to its end is approved still: what it did is read back before anything is sent.
 func (self *programImportRuntime) approved(ctx context.Context, gate *ApprovalGate, request *StoredApprovalRequest, pull bool) (*ApprovalStatus, error) {
 	id, clock := request.ApprovalId(), gate.args.Clock
 	changed := make(chan struct{}, 1)
@@ -122,6 +129,11 @@ func (self *programImportRuntime) approved(ctx context.Context, gate *ApprovalGa
 		switch status.State {
 		case ApprovalStatusApproved:
 			return status, nil
+		case ApprovalStatusUncertain:
+			if pull {
+				return status, nil
+			}
+			return nil, ErrProgramImportHeld
 		case ApprovalStatusPending:
 		default:
 			return nil, ErrProgramImportHeld

@@ -19930,9 +19930,17 @@ card       the request's summary, set out for a person: the line "Open pull requ
 tap        one yes to the card, on whichever of the person's devices, is the whole of it: the device that filed it
            then delivers, with nothing left to press on the import's page. One proposal of an import waits at a time,
            and a push meanwhile gives the fetch; a proposal refused, past its not_after or not delivered gives its
-           place to the next. It waits through the turns the import begins and ends, since the person comes to the
-           card when they come to it. A yes that comes once the import has stopped, started again or runs another
-           version opens nothing, and the branch stays in Left open
+           place to the next. The person comes to the card when they come to it, so it waits through the turns the
+           import begins and ends, its idle stop and its next starts: the enclave has no part in the delivery. It is
+           the installed version's: once the import is updated or removed, a yes opens nothing and the branch stays
+           in Left open. A yes to a card whose branch has moved since opens nothing either, and the newer head gets
+           a card of its own; a head once asked about isn't asked about again by a push that moves nothing
+later      the request, in the person's approvals, is all that a proposal is made of again. The device that filed it
+           looks through those still open, before their not_after, at each of its keeper's looks (43.7), and takes up
+           one that no proposal of this process holds: it waits for the card as before, or after a yes delivers what
+           the host doesn't have yet, the push and the draft each read at the host first. So a yes given while the
+           device was off, a crash or a lost connection between the two delivers once. Where the host or the store is
+           out of reach the pause between two looks at that one doubles, up to `PullRetryMaxWait` (1 h)
 push       one ref, created only where the host has none of that name; no force, no delete; sent once. A lost answer
            is read back from the host, never sent again
 draft      through a host whose API has GitHub's form, the one with a draft flag this version reads; another host
