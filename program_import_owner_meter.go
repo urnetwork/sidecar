@@ -124,7 +124,7 @@ func (self *programImportOwner) installation(ctx context.Context, entryId, encla
 	if err != nil {
 		return nil, err
 	}
-	receipt, err := self.importReceipt(ctx, v)
+	receipt, err := self.importReceiptIn(ctx, v, view)
 	if err != nil || receipt == nil || receipt.installedEntryId != v.EntryId || receipt.programId != v.Program.Id ||
 		receipt.billingAgentId == (Id{}) || receipt.billingAgentId == receipt.programId || !receipt.Reference.installed() ||
 		receipt.Reference.Removed || receipt.Seal == (ProgramSha256{}) {

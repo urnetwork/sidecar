@@ -361,6 +361,8 @@ type harnessAgent struct {
 	mergedTips map[harnessChildBranch]string
 	// the children this agent launched, by id
 	childIds map[Id]bool
+	// who had this child stopped, for what its parent hears of it (tellParent)
+	stoppedBy harnessStopper
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
 	workSlotHeld bool
 	runSlotsOnce sync.Once
@@ -1130,6 +1132,8 @@ type harnessQueued struct {
 	// The child's prompt this item answers for, nil for anything else. A wait that returns the same prompt's answer
 	// takes the item back (harness_child_delivery.go).
 	answers *harnessAgentWaitTarget
+	// the child on another host whose end this item tells
+	remote *HarnessRemoteChild
 	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
 	// The decided call whose result text tells, for the check of the prompt that hears it (§31.7); nil for a call that

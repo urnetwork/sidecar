@@ -57,7 +57,12 @@ func (self *ProgramSettings) importVersion(ctx context.Context, ref *ProgramImpo
 	if err != nil {
 		return nil, err
 	}
-	if view == nil {
+	return ref.versionIn(view)
+}
+
+// The member's current version of the import, as view shows it.
+func (ref *ProgramImportReference) versionIn(view *ProgramDefinitionSnapshot) (*ProgramVersion, error) {
+	if view == nil || ref == nil || ref.Removed || !ref.installed() {
 		return nil, ErrProgramImportChanged
 	}
 	var result *ProgramVersion

@@ -3,10 +3,12 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -253,5 +255,87 @@ func TestRecordStreamReplayKeepsWhatABaseRemoved(t *testing.T) {
 	next.removePaths([]*EvsCheckedChange{{TokenPath: path("c"), Change: &protocol.EvsChange{}}})
 	if len(next.removed) != 2 || len(replay.removed) != 1 {
 		t.Fatalf("a clone holds %d and its source %d", len(next.removed), len(replay.removed))
+	}
+}
+
+// A read canceled in a long stream keeps the parts it gave and asks for no further one, and the next read goes on after
+// them and asks evs for the payload of no push it was given before.
+func TestRecordStreamCanceledReadKeepsThePartsItGave(t *testing.T) {
+	world := testRecordWriterHistory(t)
+	for n := 1; n <= 40; n += 1 {
+		testRecordWalkPush(world, n)
+	}
+	reader := evsTestReaderThrough(t, world, world, newEvsTestStore(t), world.gkm, world.signer.sidecarId)
+	streams, err := NewRecordEvsStreams(&RecordEvsStreamsArgs{Client: reader.client, Store: newEvsTestStore(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var stateLock sync.Mutex
+	asked := []uint64{}
+	world.beforeRead = func(read *protocol.EvsReadRequest) {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		for _, push := range read.GetPushes() {
+			asked = append(asked, push.GetVersion())
+			if push.GetVersion() == 20 {
+				cancel()
+			}
+		}
+	}
+	took := []uint64{}
+	take := func(versions []*RecordStreamVersion) (bool, error) {
+		defer CloseRecordStreamVersions(versions)
+		for _, version := range versions {
+			took = append(took, version.Version)
+		}
+		return false, nil
+	}
+	pushes := func(from uint64, through uint64) []uint64 {
+		versions := []uint64{}
+		for n := from; n <= through; n += 1 {
+			versions = append(versions, n)
+		}
+		return versions
+	}
+	if err := streams.readStreamParts(ctx, world.repoId, world.signer.sidecarId, 0, take); !errors.Is(err, context.Canceled) || !slices.Equal(took, pushes(1, 32)) {
+		t.Fatalf("a read canceled at push 20 gave %v: %v", took, err)
+	}
+	func() {
+		stateLock.Lock()
+		defer stateLock.Unlock()
+		asked = nil
+	}()
+	if err := streams.readStreamParts(t.Context(), world.repoId, world.signer.sidecarId, 32, take); err != nil || !slices.Equal(took, pushes(1, 40)) {
+		t.Fatalf("the read after it gave %v: %v", took, err)
+	}
+	stateLock.Lock()
+	defer stateLock.Unlock()
+	if !slices.Equal(asked, pushes(33, 40)) {
+		t.Fatalf("the read after it asked for the pushes %v", asked)
+	}
+}
+
+// A part never ends before a BASE that is still to come, which removed files of the pushes before it.
+func TestRecordStreamPartsReachPastTheNewestBase(t *testing.T) {
+	head := &EvsVerifiedHead{Version: 60}
+	for n := uint64(1); n <= head.Version; n += 1 {
+		push := &protocol.EvsPush{}
+		if n == 10 || n == 25 {
+			push.Flags = uint32(protocol.EvsPushFlag_EVS_PUSH_BASE)
+		}
+		head.Statements = append(head.Statements, &EvsVerifiedStatement{Version: n, Statement: &EvsStatement{Push: push}})
+	}
+	parts := &recordStreamParts{pushCount: 16}
+	ends := []uint64{}
+	for after := uint64(0); after < head.Version; after = ends[len(ends)-1] {
+		ends = append(ends, parts.through(head, after))
+	}
+	if !slices.Equal(ends, []uint64{41, 57, 60}) {
+		t.Fatalf("the parts end at %v", ends)
+	}
+	if through := (&recordStreamParts{}).through(head, 0); through != head.Version {
+		t.Fatalf("a stream read whole ends at %d", through)
 	}
 }
