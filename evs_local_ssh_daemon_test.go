@@ -347,7 +347,7 @@ func TestDaemonGitSshFollowsTheConfigThatStands(t *testing.T) {
 	clock := newTestEnvelopeClock()
 	clock.firesWaits = true
 	running, _ := newTlsTestSidecar(t, clock)
-	interval := DefaultSidecarSettings().Local.GitSshRecheckInterval
+	interval := DefaultSidecarSettings().LocalSettings.GitSshRecheckInterval
 	first, second := newTestActAuthority(), newTestActAuthority()
 	running.InstallAuthority(first)
 	ctx, cancel := context.WithCancel(t.Context())

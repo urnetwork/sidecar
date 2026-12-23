@@ -170,6 +170,7 @@ func TestMigrateTakesFormat2HistoryIntoAHeldStoreWithFormat2Off(t *testing.T) {
 		// the repo at rest: what is new follows the person's choice
 		fixture.putRepoObject(&protocol.EvsRepoObject{State: protocol.EvsRepoState_EVS_REPO_ACTIVE})
 		next := fixture.plan()
+		next.PushId = testId("a push after the move")
 		requireRefusal(t, upload(reseedTestKind5Bytes(next, "new"), next.PushId), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
 		fixture.createVersionless(next, "new")
 		requireRefusal(t, fixture.post(fixture.token(fixture.check.signerId), fixture.bodyFormat2(next)), http.StatusConflict, protocol.EvsRefusalCode_EVS_REFUSAL_VERSIONING)
