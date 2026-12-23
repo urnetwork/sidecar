@@ -68,7 +68,7 @@ func newMailRemoteAppsTestPair(t *testing.T, consented bool) (*mailRemoteTestPai
 			return nil
 		}
 		return ErrMailRemoteRefused
-	})
+	}, nil)
 	binding, _, err := pair.paired.client.bound()
 	if err != nil {
 		t.Fatal(err)

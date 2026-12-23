@@ -29,7 +29,8 @@
 // reads each record's head and replays only the paths whose version moved; a Resolve that misses asks for one more
 // Sync, at most once each MissRefreshInterval, so a sender guessing addresses costs one read of the repo an
 // interval. Before the first Sync nothing is known or unknown: Resolve answers ErrMailConfigNotSynced, which a
-// receiver answers as a temporary failure rather than 550.
+// receiver answers as a temporary failure rather than 550. A receiver's 550 lasts, so it asks resolveSince, whose
+// miss rests on a Sync begun after the letter and waits for the interval's next one instead of the table as it was.
 //
 // On every leg but the extension's. MailConfig is safe for concurrent use.
 
@@ -103,7 +104,8 @@ type MailConfigSettings struct {
 	EpochDueRetryInterval time.Duration
 	// A Resolve that finds no record asks for a Sync when the last one is older than this: a record another device
 	// made is found within it, and a run of mail to addresses no record holds reads the repo once an interval.
-	// Non-positive syncs at every miss.
+	// Non-positive syncs at every miss. An answer that lasts waits at most this long for the Sync it rests on
+	// (resolveSince).
 	MissRefreshInterval time.Duration
 	// How long the follower waits after a failed Sync, or a failed subscription, before it tries again.
 	// Non-positive takes the default, so a failing store is never spun on.
@@ -351,6 +353,13 @@ type mailConfigRecord struct {
 	removedForever bool
 }
 
+// Whether no later version can make the record take mail again: a burner's label is never issued twice (§15.9). A
+// paused one can be live again, and an address removed can be made anew.
+func (self *mailConfigRecord) burnedForGood(now time.Time) bool {
+	return self.burner != nil && (self.removedForever ||
+		self.burner.GetState() == protocol.MailBurnerState_MAIL_BURNER_BURNED || mailBurnerEnded(self.burner, now))
+}
+
 // One mailcfg repo, followed. See the file header. Safe for concurrent use.
 type MailConfig struct {
 	store        mailConfigStore
@@ -373,7 +382,13 @@ type MailConfig struct {
 	// runs the gate's registration of this MailConfig's Lookups at most once (registerLookups)
 	registerOnce sync.Once
 
+	// raised as each Sync ends, whichever way
+	syncEnds *MonitorValue[uint64]
+
 	stateLock sync.Mutex
+	// the Syncs begun, and the number of the last one the tables come from: a miss is as fresh as that one's start
+	syncBeginCount uint64
+	syncedBegin    uint64
 	// each table by its key, an address or a label
 	addressEntries map[string]*mailConfigEntry
 	burnerEntries  map[string]*mailConfigEntry
@@ -433,6 +448,7 @@ func newMailConfig(store mailConfigStore, args *MailConfigArgs) *MailConfig {
 		syncToken:      make(chan struct{}, 1),
 		wake:           make(chan struct{}, 1),
 		finished:       make(chan struct{}),
+		syncEnds:       NewMonitorValue[uint64](0),
 		addressEntries: map[string]*mailConfigEntry{},
 		burnerEntries:  map[string]*mailConfigEntry{},
 		alarmed:        map[string]bool{},

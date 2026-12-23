@@ -211,6 +211,16 @@ func (self *ConfigScimSigner) Pass(ctx context.Context) (*ConfigScimSignerPass, 
 			pass.AdminSet = append(pass.AdminSet, memberId)
 			continue
 		}
+		// api ended the member's credentials already, so no device of theirs can hand a key on, and nobody is here to
+		// ask: the removal goes on, and what it may lose is told
+		if plan, err := self.sidecar.PlanMemberRevoke(memberId); err == nil {
+			inboxes, err := self.sidecar.inboxKeysAfter(ctx, state, plan.DeviceIds, &memberId, 0)
+			for _, inbox := range inboxes {
+				if err == nil && inbox.Holds() {
+					self.sidecar.log.Warningf("[config]the MemberRevoke of %s may lose a shared inbox: %s", memberId, inbox.Notice())
+				}
+			}
+		}
 		_, err = self.sidecar.signMemberRevoke(ctx, memberId, nil)
 		switch {
 		case errors.Is(err, ErrSidecarActPresence):

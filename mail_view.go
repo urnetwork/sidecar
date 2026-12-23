@@ -243,11 +243,16 @@ func (self *MailView) List(ctx context.Context, args *MailListArgs) (*MailListPa
 	}
 	page := &MailListPage{Entries: []*MailViewEntry{}}
 	masks := map[Id]*mailErasedView{}
+	listed := []MailYearMonth{}
 	for _, monthName := range monthNames {
-		if (args.After != nil && MailYearMonthOf(args.After.Time) < monthName) || !reads(monthName) {
-			continue
+		if (args.After == nil || monthName <= MailYearMonthOf(args.After.Time)) && reads(monthName) {
+			listed = append(listed, monthName)
 		}
-		month, err := self.month(ctx, monthName)
+	}
+	ahead := newMailMonthsAhead(ctx, self, listed)
+	defer ahead.close()
+	for index, monthName := range listed {
+		month, err := ahead.month(index)
 		if err != nil {
 			return nil, err
 		}
@@ -430,31 +435,101 @@ func (self *MailView) listMonths(ctx context.Context) ([]MailYearMonth, error) {
 
 // A month's order and flags, kept or built.
 func (self *MailView) month(ctx context.Context, month MailYearMonth) (*mailViewMonth, error) {
-	kept := func() *mailViewMonth {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		for index, viewMonth := range self.months {
-			if viewMonth.month == month {
-				self.months = append(append(self.months[:index:index], self.months[index+1:]...), viewMonth)
-				return viewMonth
-			}
-		}
-		return nil
-	}()
-	if kept != nil {
+	if kept := self.keptMonth(month); kept != nil {
 		return kept, nil
 	}
 	built, err := self.buildMonth(ctx, month)
 	if err != nil {
 		return nil, err
 	}
+	self.keepMonth(built)
+	return built, nil
+}
+
+// The month as kept, now the most recently used; nil where the view keeps none.
+func (self *MailView) keptMonth(month MailYearMonth) *mailViewMonth {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.months = append(slices.DeleteFunc(self.months, func(viewMonth *mailViewMonth) bool { return viewMonth.month == month }), built)
+	for index, viewMonth := range self.months {
+		if viewMonth.month == month {
+			self.months = append(append(self.months[:index:index], self.months[index+1:]...), viewMonth)
+			return viewMonth
+		}
+	}
+	return nil
+}
+
+// Keeps built as the most recently used month, in place of one of its name.
+func (self *MailView) keepMonth(built *mailViewMonth) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.months = append(slices.DeleteFunc(self.months, func(viewMonth *mailViewMonth) bool { return viewMonth.month == built.month }), built)
 	if keep := max(1, self.args.Settings.CachedMonthCount); keep < len(self.months) {
 		self.months = slices.Clone(self.months[len(self.months)-keep:])
 	}
-	return built, nil
+}
+
+// One list's months in its order. The first two are read alone: a page seldom ends where a month does, and a whole
+// month that did not fill it says that the folder is sparse. From the third on, MonthAheadCount more are read beside
+// the one the list is at. For the one goroutine that lists.
+type mailMonthsAhead struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	view    *MailView
+	names   []MailYearMonth
+	reads   []chan *mailMonthRead
+	running sync.WaitGroup
+}
+
+type mailMonthRead struct {
+	month *mailViewMonth
+	err   error
+}
+
+func newMailMonthsAhead(ctx context.Context, view *MailView, names []MailYearMonth) *mailMonthsAhead {
+	aheadCtx, cancel := context.WithCancel(ctx)
+	return &mailMonthsAhead{ctx: aheadCtx, cancel: cancel, view: view, names: names, reads: make([]chan *mailMonthRead, len(names))}
+}
+
+// The month at index, which the list calls for in order.
+func (self *mailMonthsAhead) month(index int) (*mailViewMonth, error) {
+	count := self.view.args.Settings.MonthAheadCount
+	if index < 2 || count <= 0 {
+		return self.view.month(self.ctx, self.names[index])
+	}
+	for next := index; next < len(self.names) && next <= index+count; next += 1 {
+		if self.reads[next] == nil {
+			self.start(next)
+		}
+	}
+	read := <-self.reads[index]
+	if read.err != nil {
+		return nil, read.err
+	}
+	// kept as the list comes to it, so months read ahead push out none it is still at
+	self.view.keepMonth(read.month)
+	return read.month, nil
+}
+
+func (self *mailMonthsAhead) start(index int) {
+	read := make(chan *mailMonthRead, 1)
+	self.reads[index] = read
+	self.running.Add(1)
+	go func() {
+		defer self.running.Done()
+		month := self.view.keptMonth(self.names[index])
+		var err error
+		if month == nil {
+			month, err = self.view.buildMonth(self.ctx, self.names[index])
+		}
+		read <- &mailMonthRead{month: month, err: err}
+	}()
+}
+
+// Ends the reads the list has no more use for, and waits for them.
+func (self *mailMonthsAhead) close() {
+	self.cancel()
+	self.running.Wait()
 }
 
 // Reads a month: its i/ segments, its r/ references and their group repos' segments, then the f/ ops of each.
