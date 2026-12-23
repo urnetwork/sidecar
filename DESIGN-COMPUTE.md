@@ -15180,6 +15180,7 @@ decodes   base64, at any offset inside a longer base64 string by its three align
           TruffleHog do; the same forms count for a value already on the list
 ends      a period that ends a sentence, or an ellipsis, is no part of the value before it, so a token written at
           a sentence's end is the value met everywhere else, asked about once and redacted everywhere by one answer
+          a token of a known format also ends before the comma, bracket, quote or other mark prose puts after it
 always    ur's own formats and PEM private keys are redacted at seal and before sending, with no ask, as §16.7
           does today (Q-SCRUB-11, CO-75: "Yes, always redacted (Recommended)")
 asked     every other match is kept as written until the person answers (37.7)
@@ -15449,7 +15450,7 @@ named     what no program reaches is named in the result: what `ur` printed to t
 away      a device away redraws when it returns, before it shows the run again
 ```
 
-**Built, on the device that holds the list (QD-1937).** A decision to redact masks the events the Harness keeps for its views, then gives each open agent's views a `redaction` event with `state: redacted` and no value. The console reads the kept events again and redraws from them. An app sends each text it holds to `redactions.display`, the sdk's `SidecarRedactions.Display`, and draws the answer in its place. A view opened later reads the masked events, and `ur harness show` masks a run sealed before the redaction. The event stays on its device: each other device sends its own once the shared decision reaches its list (37.6), before it confirms, so a device away redraws before it shows the run again. A view of a run on another device is masked by the list of the device that shows it, which sends the event for each agent it has shown. An answer's deltas from that device pass as they come, and the message that ends them is masked.
+**Built, on the device that holds the list (QD-1937).** A decision to redact masks the events the Harness keeps for its views, then gives each open agent's views a `redaction` event with `state: redacted` and no value. The console reads the kept events again and redraws from them. An app sends each text it holds to `redactions.display`, the sdk's `SidecarRedactions.Display`, and draws the answer in its place. A view opened later reads the masked events, and `ur harness show` masks a run sealed before the redaction. The event stays on its device: each other device sends its own once the shared decision reaches its list (37.6), before it confirms, so a device away redraws before it shows the run again. A view of a run on another device is masked by the list of the device that shows it, which sends the event for each agent it has shown. An answer's deltas from that device pass as they come, and the message that ends them is masked. The answer to a redaction carries the named row in `unreached`, so `ur` and the apps show the same text.
 
 ### 37.12 The `redact` command
 

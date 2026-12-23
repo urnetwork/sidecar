@@ -331,7 +331,7 @@ func TestScrubListAsksOnceARunAndRemembers(t *testing.T) {
 		t.Fatalf("asks %d", len(view.Asks))
 	}
 	decided, err := list.Decide([]*RedactionDecision{{EntryId: patEntry.Id[:10], Answer: RedactionAnswerKeep}})
-	if err != nil || len(decided.EntryIds) != 1 || len(decided.ClosedAskIds) != 0 || decided.HistoryRewritePending {
+	if err != nil || len(decided.EntryIds) != 1 || len(decided.ClosedAskIds) != 0 || decided.HistoryRewritePending || decided.Unreached != "" {
 		t.Fatalf("decided %+v: %v", decided, err)
 	}
 	if redacted, _ := redactor.Redact([]byte("now " + pat)); !bytes.Contains(redacted, []byte(pat)) {
@@ -361,7 +361,7 @@ func TestScrubListAsksOnceARunAndRemembers(t *testing.T) {
 		}
 	}
 	decided, err = again.Decide([]*RedactionDecision{{EntryId: slackId, Answer: RedactionAnswerRedact}})
-	if err != nil || !slices.Equal(decided.ClosedAskIds, []string{ask.Id}) || !decided.HistoryRewritePending {
+	if err != nil || !slices.Equal(decided.ClosedAskIds, []string{ask.Id}) || !decided.HistoryRewritePending || decided.Unreached != RedactionUnreached {
 		t.Fatalf("decided %+v: %v", decided, err)
 	}
 	if _, err := again.Decide([]*RedactionDecision{{EntryId: "abc", Answer: RedactionAnswerKeep}}); err == nil {
@@ -447,6 +447,53 @@ func TestScrubValueEndsBeforeSentencePeriod(t *testing.T) {
 	}
 }
 
+// A token of a known format is found whatever a sentence puts after it, and is the same value there: a comma, a closing
+// bracket or quote, a mark at the sentence's end, or an escape of JSON text. One that goes on is another word.
+func TestScrubKnownTokenEndsInProse(t *testing.T) {
+	corpus, err := scrubcorpus.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor, err := NewRedactor(bytes.NewReader(bytes.Repeat([]byte{7}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := func(text, token string) (rule string, exact bool) {
+		matches := redactor.Scan([]byte(text))
+		if len(matches) != 1 {
+			return "", false
+		}
+		return matches[0].Rule, text[matches[0].Start:matches[0].End] == token
+	}
+	rules := map[string]bool{}
+	for index, specimen := range corpus.Positives {
+		text, start, end, err := scrubcorpus.Expand(specimen.Text, uint64(index)+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		token := text[start:end]
+		// a value known only by the name before it is an assignment's
+		if rule, exact := taken("Use "+token+" today", token); !exact || rule != specimen.Rule {
+			continue
+		}
+		rules[specimen.Rule] = true
+		for _, after := range []string{", then deploy", ") today", "] today", "}", ">", "</b>", "|", "&x=1", ".", ". Then deploy", "...", "?", "!", ".)", ".\"",
+			": it is new", "\\n then", "\\\" then", "\\t then", "\u201d then", "\u3002", "**"} {
+			if rule, exact := taken("Use "+token+after, token); !exact || rule != specimen.Rule {
+				t.Errorf("a %s before %q is found as %q, its own value %v", specimen.Rule, after, rule, exact)
+			}
+		}
+	}
+	for _, rule := range []string{"jwt", "npm-access-token", "anthropic-api-key", "stripe-access-token", "gcp-api-key"} {
+		if !rules[rule] {
+			t.Errorf("no %s was tried", rule)
+		}
+	}
+	if matches := redactor.Scan([]byte("npm_" + strings.Repeat("a1b2", 9) + ".tgz")); len(matches) != 0 {
+		t.Errorf("a file's name is taken for a token: %+v", matches)
+	}
+}
+
 // A string the person redacts is found by a window wherever it is met, in any text, decoded or not, matched by its
 // HMAC; a short one only where it stands alone; the preview keeps nothing and says what it can't count yet.
 func TestScrubRedactedValueFoundByWindow(t *testing.T) {
@@ -458,7 +505,7 @@ func TestScrubRedactedValueFoundByWindow(t *testing.T) {
 		t.Fatalf("preview %+v: %v", preview, err)
 	}
 	decided, err := list.Redact([]byte(value))
-	if err != nil || len(decided.EntryIds) != 1 || !decided.HistoryRewritePending {
+	if err != nil || len(decided.EntryIds) != 1 || !decided.HistoryRewritePending || decided.Unreached != RedactionUnreached {
 		t.Fatalf("redact %+v: %v", decided, err)
 	}
 	if bytes.Contains(store.data, []byte(value)) {

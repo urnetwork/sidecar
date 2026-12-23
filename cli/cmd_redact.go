@@ -178,7 +178,7 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	if err := cli.callDaemon(ctx, sidecar.RedactionsDaemonMethodRedact, &sidecar.RedactionsValueParams{Network: network, Value: value}, true, decided); err != nil {
 		return err
 	}
-	cli.printf("Added to the redaction list on this device.\n%s\n", urRedactionOutsideConsole)
+	cli.printf("Added to the redaction list on this device.\n%s\n", sidecar.RedactionUnreached)
 	for _, repo := range decided.FileRepositories {
 		if !slices.Contains(preview.FileRepositories, repo) {
 			cli.printf("Also in a file's name in %s. The name has not changed.\n", repo)
@@ -274,7 +274,7 @@ func runUrRedactions(ctx context.Context, cli *urCli, options docopt.Opts) error
 			}
 		}
 		if decided.HistoryRewritePending {
-			cli.printf("Redacted from now on. Earlier history has not been rewritten. %s\n", urRedactionRewrites)
+			cli.printf("Redacted from now on. Earlier history has not been rewritten. %s\n%s\n", urRedactionRewrites, sidecar.RedactionUnreached)
 		}
 		return urRedactionStores(ctx, cli, network, decided.EntryIds, decided.Stores)
 	}
