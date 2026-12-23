@@ -333,7 +333,7 @@ func TestRedactionShareRefusesOtherWords(t *testing.T) {
 	} {
 		testRecordAppend(t, laptop.record, draft(change))
 	}
-	if _, err := laptop.record.Writer().Append(draft(func(row *protocol.RedactionBody) { row.Epoch = 0 })); !errors.Is(err, sidecar.ErrRecordBodyOverCap) {
+	if _, err := laptop.record.Writer().Append(draft(func(row *protocol.RedactionBody) { row.Epoch = 0 })); !errors.Is(err, sidecar.ErrRecordDraftInvalid) {
 		t.Fatalf("a decision of no epoch: %v", err)
 	}
 	agents := draft(func(row *protocol.RedactionBody) {})
