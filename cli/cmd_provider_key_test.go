@@ -18,6 +18,9 @@ import (
 // The typed key of these tests.
 const testUrProviderKeyCanary = "canary-own-key-typed-0123456789"
 
+// A device the person removed.
+var testUrProviderKeyFormer = sidecar.NewId()
+
 // A daemon's provider keys as a test sets them, and what was asked of them.
 type testUrProviderKeyStand struct {
 	stateLock sync.Mutex
@@ -103,7 +106,7 @@ func (self *testUrProviderKeyStand) run(t *testing.T, answers []string, args ...
 		confirms := map[string]bool{
 			sidecar.DaemonMethodProviderKeyList: false, sidecar.DaemonMethodProviderKeyText: false, sidecar.DaemonMethodProviderKeyRecheck: false,
 			sidecar.DaemonMethodProviderKeyConnect: true, sidecar.DaemonMethodProviderKeyChoose: true, sidecar.DaemonMethodProviderKeyAnswer: true,
-			sidecar.DaemonMethodProviderKeyRemove: true, sidecar.DaemonMethodComputeDisclosureAckShown: true,
+			sidecar.DaemonMethodProviderKeyRemove: true, sidecar.DaemonMethodProviderKeyKeep: true, sidecar.DaemonMethodComputeDisclosureAckShown: true,
 		}
 		for name, confirm := range confirms {
 			err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Confirm: confirm, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
@@ -142,8 +145,9 @@ func TestUrProviderKeyList(t *testing.T) {
 	stand.views[0].SpentNanoUsd = nil
 	stand.views[0].State = sidecar.ProviderKeyViewTypeAgain
 	stand.views[0].Unconfirmed = &sidecar.ProviderKeyUnconfirmedView{ProviderKeyLimitView: sidecar.ProviderKeyLimitView{NoLimit: true}, SavedMs: 7}
+	stand.views[0].FormerSidecarIds = []sidecar.Id{testUrProviderKeyFormer, sidecar.NewId()}
 	code, out, _ = stand.run(t, nil)
-	for _, words := range []string{"anthropickey", "use unknown", "up to $20.00 a month", "a device you removed typed it", "without a limit", "answer anthropickey (keep | drop)"} {
+	for _, words := range []string{"2 devices you removed had this key", "https://keys.example.com/page", "ur provider-key keep anthropickey", "anthropickey", "use unknown", "up to $20.00 a month", "a device you removed typed it", "without a limit", "answer anthropickey (keep | drop)"} {
 		if code != urExitOk || !strings.Contains(out, words) {
 			t.Errorf("exit %d, without %q: %s", code, words, out)
 		}
@@ -270,6 +274,11 @@ func TestUrProviderKeyChanged(t *testing.T) {
 			args: []string{"answer", "anthropickey", "drop"}, method: sidecar.DaemonMethodProviderKeyAnswer,
 			question: "Drop what a device you removed wrote on 1970-01-01: without a limit, with 0 models?", params: `{"slug":"anthropickey","saved_ms":7,"keep":false}`,
 		},
+		"used on": {
+			args: []string{"keep", "anthropickey"}, method: sidecar.DaemonMethodProviderKeyKeep,
+			question: "Go on with this key, though 1 device you removed had it and may still use it?",
+			params:   `{"slug":"anthropickey","sidecar_ids":["` + testUrProviderKeyFormer.String() + `"]}`,
+		},
 		"removed": {
 			args: []string{"rm", "anthropickey"}, method: sidecar.DaemonMethodProviderKeyRemove, question: "Remove your key for Anthropic from all your devices?", params: `{"slug":"anthropickey"}`,
 		},
@@ -278,6 +287,7 @@ func TestUrProviderKeyChanged(t *testing.T) {
 			for _, answer := range []string{"no", "yes"} {
 				view := testUrProviderKeyView()
 				view.Unconfirmed = &sidecar.ProviderKeyUnconfirmedView{ProviderKeyLimitView: sidecar.ProviderKeyLimitView{NoLimit: true}, SavedMs: 7}
+				view.FormerSidecarIds = []sidecar.Id{testUrProviderKeyFormer}
 				stand := &testUrProviderKeyStand{accepted: true, views: []*sidecar.ProviderKeyView{view}}
 				code, out, shown := stand.run(t, []string{answer}, test.args...)
 				names, params := stand.acts()
@@ -324,7 +334,7 @@ func TestUrProviderKeyModels(t *testing.T) {
 
 // Every method is there for a daemon that hosts networks, and for no other.
 func TestUrProviderKeyMethodsHosted(t *testing.T) {
-	if methods := urProviderKeyMethods(&urDaemonNetwork{}); len(methods) != 8 {
+	if methods := urProviderKeyMethods(&urDaemonNetwork{}); len(methods) != 9 {
 		t.Errorf("%d methods", len(methods))
 	}
 	if methods := urProviderKeyMethods(nil); methods != nil {

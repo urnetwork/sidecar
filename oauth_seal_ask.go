@@ -197,6 +197,12 @@ type DeviceSealRecord interface {
 	Marshal() ([]byte, error)
 }
 
+// A record that keeps which devices of its person held its value and no longer may. A keeper that drops the entry of such
+// a device tells it here, before it writes the record.
+type deviceSealFormerRecord interface {
+	formerHolder(holder Id)
+}
+
 // Every registered kind, in registration order. Written only during the package's init, so read without a lock after.
 var deviceSealRecordKinds = []*DeviceSealRecordKind{}
 
@@ -671,6 +677,9 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			}
 			if drop && secret.dropEntry(holder) {
 				dropped += 1
+				if former, ok := record.(deviceSealFormerRecord); ok && holder != me.SidecarId {
+					former.formerHolder(holder)
+				}
 			}
 		}
 	}

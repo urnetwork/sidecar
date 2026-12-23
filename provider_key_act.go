@@ -370,6 +370,16 @@ func (self *Sidecar) AnswerProviderKey(ctx context.Context, slug string, savedMs
 	return self.providerKeyActed(ctx, entry, err)
 }
 
+// The person's word that slug's key needn't be replaced though the devices shown had it (ProviderKeyStore.AcceptFormer).
+func (self *Sidecar) KeepProviderKey(ctx context.Context, slug string, sidecarIds []Id, origin SidecarActOrigin) (*ProviderKeyView, error) {
+	store, err := self.ProviderKeyStore()
+	if err != nil {
+		return nil, err
+	}
+	entry, err := store.AcceptFormer(ctx, slug, origin == SidecarActConfirmed, sidecarIds)
+	return self.providerKeyActed(ctx, entry, err)
+}
+
 // Asks the provider again whether it takes slug's key, and which models it has. It costs nothing and goes only where the
 // person already said yes to, so it needs no confirmation of its own.
 func (self *Sidecar) RecheckProviderKey(ctx context.Context, slug string) (*ProviderKeyCheckView, error) {

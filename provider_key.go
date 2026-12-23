@@ -112,7 +112,12 @@ type ProviderKeyRecord struct {
 	CheckMs    int64                 `json:"check_ms,omitempty"`
 	Key        *DeviceSealedSecret   `json:"key,omitempty"`
 	Exit       *ServiceExit          `json:"exit,omitempty"`
+	// The devices that held this generation's key and lost their entry since, because they are the person's no more.
+	FormerSidecarIds []Id `json:"former_sidecar_ids,omitempty"`
 }
+
+// The most devices kept of those that held a key once, and of those the person said are fine: the latest.
+const providerKeyFormerMaxCount = 64
 
 // provider-key-source.json. Not safe for concurrent use.
 type ProviderKeySource struct {
@@ -191,7 +196,9 @@ type ProviderKeyChoices struct {
 	NoLimit      bool                `json:"no_limit,omitempty"`
 	LimitNanoUsd int64               `json:"limit_nano_usd,omitempty"`
 	Models       []*ProviderKeyModel `json:"models"`
-	SavedMs      int64               `json:"saved_ms"`
+	// The devices the person removed that had this key, and that they said they needn't replace it for.
+	AcceptedSidecarIds []Id  `json:"accepted_sidecar_ids,omitempty"`
+	SavedMs            int64 `json:"saved_ms"`
 }
 
 // What a key of provider is sealed under.
@@ -210,6 +217,28 @@ func (self *ProviderKeyRecord) SealedSecrets() []*DeviceSealedSecret {
 // See DeviceSealRecord.
 func (self *ProviderKeyRecord) Marshal() ([]byte, error) {
 	return json.Marshal(self)
+}
+
+// See deviceSealFormerRecord.
+func (self *ProviderKeyRecord) formerHolder(holder Id) {
+	self.FormerSidecarIds = providerKeyFormerWith(self.FormerSidecarIds, holder)
+}
+
+// ids with id as its latest, each once and at most providerKeyFormerMaxCount.
+func providerKeyFormerWith(ids []Id, id Id) []Id {
+	kept := slices.DeleteFunc(slices.Clone(ids), func(standing Id) bool { return standing == id })
+	kept = append(kept, id)
+	return kept[max(0, len(kept)-providerKeyFormerMaxCount):]
+}
+
+// Whether ids is a list providerKeyFormerWith makes.
+func providerKeyFormerValid(ids []Id) bool {
+	for index, id := range ids {
+		if id == (Id{}) || slices.Contains(ids[:index], id) {
+			return false
+		}
+	}
+	return len(ids) <= providerKeyFormerMaxCount
 }
 
 // value's one JSON object of fields into, and no other field or value.
@@ -244,6 +273,8 @@ func parseProviderKeyRecord(content []byte) (*ProviderKeyRecord, error) {
 		return nil, refuse("no generation, or a time that is none")
 	case record.Exit != nil && !record.Exit.valid():
 		return nil, refuse("an exit this build does not read")
+	case !providerKeyFormerValid(record.FormerSidecarIds):
+		return nil, refuse("a former device twice, or too many")
 	}
 	switch record.Check {
 	case ProviderKeyCheckPassed, ProviderKeyCheckUnchecked, ProviderKeyCheckOpen:
@@ -354,6 +385,8 @@ func (self *ProviderKeyChoices) check(settings *ProviderKeySettings) error {
 		return refuse("no time")
 	case max(0, settings.ModelMaxCount) < len(self.Models):
 		return refuse("more models than a key may have")
+	case !providerKeyFormerValid(self.AcceptedSidecarIds):
+		return refuse("an accepted device twice, or too many")
 	}
 	ids, names := map[string]bool{}, map[string]bool{}
 	for _, model := range self.Models {
@@ -426,6 +459,7 @@ func (self *ProviderKeyChoices) Clone() *ProviderKeyChoices {
 		return nil
 	}
 	clone := *self
+	clone.AcceptedSidecarIds = slices.Clone(self.AcceptedSidecarIds)
 	clone.Models = make([]*ProviderKeyModel, 0, len(self.Models))
 	for _, model := range self.Models {
 		clone.Models = append(clone.Models, model.Clone())
@@ -476,7 +510,7 @@ func (self *ProviderKeyChoices) limitNanoUsd() int64 {
 
 // What counts of choices a device wrote that is no longer the person's, until they answer (owner decision 1135): the
 // lower of its limit and the default's, and of its models only those the default would have ticked, as the default has
-// them, so that neither a price nor a window it wrote is believed.
+// them, so that neither a price nor a window it wrote is believed. No device it calls fine is.
 func (self *ProviderKeyChoices) strictest(defaults *ProviderKeyChoices) *ProviderKeyChoices {
 	counting := defaults.Clone()
 	counting.NoLimit, counting.LimitNanoUsd = false, min(self.limitNanoUsd(), defaults.limitNanoUsd())

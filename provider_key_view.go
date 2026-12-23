@@ -45,6 +45,8 @@ type ProviderKeyView struct {
 	Models []*ProviderKeyModelView `json:"models"`
 	// What a device the person has removed wrote, until they answer; absent where nothing waits.
 	Unconfirmed *ProviderKeyUnconfirmedView `json:"unconfirmed,omitempty"`
+	// The devices the person removed that had this key, until they replace it or say it is fine.
+	FormerSidecarIds []Id `json:"former_sidecar_ids"`
 	// This calendar month (UTC) as 2026-12, what it cost about on all the person's devices as far as this one heard, null
 	// where that isn't known, and when it ends.
 	Month        string `json:"month"`
@@ -101,6 +103,7 @@ func providerKeyViewOf(entry *ProviderKeyEntry, sidecarId Id) *ProviderKeyView {
 		Slug: entry.Slug, State: ProviderKeyViewActive, StateMs: entry.StateMs, Check: entry.Check, CheckMs: entry.CheckMs,
 		ProviderKeyLimitView: ProviderKeyLimitView{NoLimit: entry.Choices.NoLimit, LimitNanoUsd: entry.Choices.LimitNanoUsd},
 		Models:               providerKeyModelViews(entry.Slug, entry.Choices.Models),
+		FormerSidecarIds:     append([]Id{}, entry.FormerSidecarIds...),
 	}
 	record := entry.record
 	if record != nil {

@@ -9,6 +9,7 @@
 //	ur provider-key limit <key> <usd>        the most it may cost in a calendar month (UTC)
 //	ur provider-key price <key> <model> ...  a price nobody else says, in dollars for a million tokens
 //	ur provider-key answer <key> ...         keeps or drops what a device the person removed wrote
+//	ur provider-key keep <key>               goes on with a key that a device the person removed had
 //	ur provider-key rm <key>                 from every device
 //
 // The key itself is read from the controlling terminal alone: never an argument, an environment variable or stdin. The
@@ -37,6 +38,7 @@ const urProviderKeyUsage = "  ur provider-key [ls] [--json] [--network=<net>]\n"
 	"  ur provider-key limit <key> (<usd> | --no-limit) [--json] [--network=<net>]\n" +
 	"  ur provider-key price <key> <model> <in> <out> [--cache-read=<usd>] [--cache-write=<usd>] [--window=<tokens>] [--json] [--network=<net>]\n" +
 	"  ur provider-key answer <key> (keep | drop) [--json] [--network=<net>]\n" +
+	"  ur provider-key keep <key> [--json] [--network=<net>]\n" +
 	"  ur provider-key rm <key> [--network=<net>]"
 
 func init() {
@@ -98,6 +100,8 @@ func runUrProviderKey(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return keys.price(ctx, slug, options)
 	case urOptionBool(options, "answer"):
 		return keys.answer(ctx, slug, urOptionBool(options, "keep"))
+	case urOptionBool(options, "keep"):
+		return keys.keep(ctx, slug)
 	case urOptionBool(options, "rm"):
 		return keys.remove(ctx, slug)
 	}
@@ -194,6 +198,22 @@ func (self *urProviderKeys) print(view *sidecar.ProviderKeyView) {
 		self.cli.printf("  a device you removed set it to run %s with %d models. Until you answer, the stricter of both counts: ur provider-key answer %s (keep | drop)\n",
 			urProviderKeyLimitWords(waits.ProviderKeyLimitView), len(waits.Models), sidecar.HarnessSanitizeLine(view.Slug))
 	}
+	if had := len(view.FormerSidecarIds); 0 < had && view.State != sidecar.ProviderKeyViewTypeAgain {
+		where := urProviderKeyReader(view)
+		if view.KeyPageUrl != "" {
+			where += ", " + sidecar.HarnessSanitizeLine(view.KeyPageUrl)
+		}
+		self.cli.printf("  %s you removed had this key. Make a new one at %s, and replace it: %s. Or go on with this one: ur provider-key keep %s\n",
+			urProviderKeyDevices(had), where, again, sidecar.HarnessSanitizeLine(view.Slug))
+	}
+}
+
+// count devices in words.
+func urProviderKeyDevices(count int) string {
+	if count == 1 {
+		return "1 device"
+	}
+	return strconv.Itoa(count) + " devices"
 }
 
 // What the last check could not say.
@@ -526,6 +546,26 @@ func (self *urProviderKeys) answer(ctx context.Context, slug string, keep bool) 
 	view := &sidecar.ProviderKeyView{}
 	params := &sidecar.DaemonProviderKeyAnswerParams{Network: self.network, Slug: slug, SavedMs: waits.SavedMs, Keep: keep}
 	if err := self.cli.callDaemon(ctx, sidecar.DaemonMethodProviderKeyAnswer, params, true, view); err != nil {
+		return err
+	}
+	return self.done(view)
+}
+
+// The person's word that the key needn't be replaced, for exactly the devices shown.
+func (self *urProviderKeys) keep(ctx context.Context, slug string) error {
+	key, err := self.find(ctx, slug)
+	if err != nil {
+		return err
+	}
+	if len(key.FormerSidecarIds) == 0 {
+		return fmt.Errorf("no device you removed had %s", sidecar.HarnessSanitizeLine(slug))
+	}
+	if err := self.confirm(fmt.Sprintf("Go on with this key, though %s you removed had it and may still use it?", urProviderKeyDevices(len(key.FormerSidecarIds)))); err != nil {
+		return err
+	}
+	view := &sidecar.ProviderKeyView{}
+	params := &sidecar.DaemonProviderKeyKeepParams{Network: self.network, Slug: slug, SidecarIds: key.FormerSidecarIds}
+	if err := self.cli.callDaemon(ctx, sidecar.DaemonMethodProviderKeyKeep, params, true, view); err != nil {
 		return err
 	}
 	return self.done(view)

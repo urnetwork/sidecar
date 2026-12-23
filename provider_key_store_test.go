@@ -649,3 +649,96 @@ func TestProviderKeyStrictestLimit(t *testing.T) {
 		t.Errorf("none counts as %d", none.limitNanoUsd())
 	}
 }
+
+// A device the person removes may still hold the key: every device of theirs says so, before and after the seal's keeper
+// drops that device's copy, until the person says it is fine or types a new key. What a removed device says is fine isn't.
+func TestProviderKeyThatARemovedDeviceHad(t *testing.T) {
+	world, member, desktop, laptop := newTestProviderKeyWorld(t, nil)
+	tablet := newTestProviderKeyDevice(t, world, &testProviderKeyDeviceArgs{device: &testDeviceSealDeviceArgs{member: &member, consented: true}})
+	ctx := t.Context()
+	entry := desktop.save(t, testProviderKeySave(testProviderKeyCanary))
+	testProviderKeyShare(t, entry.RepoId, desktop, laptop)
+	former := func(device *testProviderKeyDevice) []Id {
+		t.Helper()
+		entry, err := device.keys.Get(ctx, "anthropickey")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry.FormerSidecarIds
+	}
+	if had := former(desktop); len(had) != 0 {
+		t.Fatalf("while every device is the person's: %v", had)
+	}
+	world.withdraw(member, laptop.id)
+	if had := former(desktop); !slices.Equal(had, []Id{laptop.id}) {
+		t.Errorf("before the copy is dropped: %v", had)
+	}
+	// the desktop answers another device's ask, which drops the laptop's copy in the same write
+	testProviderKeyShare(t, entry.RepoId, desktop, tablet)
+	standing, err := desktop.keys.Get(ctx, "anthropickey")
+	if err != nil || slices.Contains(standing.record.Key.Holders(), laptop.id) || !slices.Contains(standing.record.Key.Holders(), tablet.id) {
+		t.Fatalf("the copies after the answer: %v %v", standing, err)
+	}
+	for _, device := range []*testProviderKeyDevice{desktop, tablet} {
+		if had := former(device); !slices.Equal(had, []Id{laptop.id}) {
+			t.Errorf("after the copy is dropped, %s: %v", device.id, had)
+		}
+	}
+
+	if _, err := desktop.keys.AcceptFormer(ctx, "anthropickey", false, []Id{laptop.id}); !errors.Is(err, ErrProviderKeyUnconfirmed) {
+		t.Errorf("a word nobody confirmed: %v", err)
+	}
+	for name, ids := range map[string][]Id{"no device": {}, "a device that is the person's": {tablet.id}, "one more than was shown": {laptop.id, NewId()}} {
+		if _, err := desktop.keys.AcceptFormer(ctx, "anthropickey", true, ids); !errors.Is(err, ErrProviderKeyNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if accepted, err := tablet.keys.AcceptFormer(ctx, "anthropickey", true, []Id{laptop.id}); err != nil || len(accepted.FormerSidecarIds) != 0 {
+		t.Fatalf("the person's word: %+v %v", accepted, err)
+	}
+	if had := former(desktop); len(had) != 0 {
+		t.Errorf("their word on another device: %v", had)
+	}
+
+	// the device they said it on is removed too: its word goes, and what it set waits for an answer first
+	world.withdraw(member, tablet.id)
+	had := former(desktop)
+	if len(had) != 2 || !slices.Contains(had, laptop.id) || !slices.Contains(had, tablet.id) {
+		t.Errorf("a removed device's word counts: %v", had)
+	}
+	if _, err := desktop.keys.AcceptFormer(ctx, "anthropickey", true, had); !errors.Is(err, ErrProviderKeyInvalid) {
+		t.Errorf("its choices settled unseen: %v", err)
+	}
+	standing, err = desktop.keys.Get(ctx, "anthropickey")
+	if err != nil || standing.Unconfirmed == nil {
+		t.Fatalf("what the tablet wrote: %+v %v", standing, err)
+	}
+	kept, err := desktop.keys.ConfirmChoices(ctx, "anthropickey", true, standing.Unconfirmed.SavedMs, true)
+	if err != nil || len(kept.FormerSidecarIds) != 2 {
+		t.Errorf("keeping its choices kept its word too: %+v %v", kept, err)
+	}
+
+	if replaced := desktop.save(t, testProviderKeySave(testProviderKeyCanaryNext)); len(replaced.FormerSidecarIds) != 0 || len(replaced.record.Key.Holders()) != 1 {
+		t.Errorf("a new key, which no removed device had: %v, sealed to %v", replaced.FormerSidecarIds, replaced.record.Key.Holders())
+	}
+}
+
+// The devices kept are the latest, each once, and a file with more or one twice doesn't read.
+func TestProviderKeyFormerDevicesBounded(t *testing.T) {
+	ids := []Id{}
+	for range providerKeyFormerMaxCount + 3 {
+		ids = providerKeyFormerWith(ids, NewId())
+	}
+	last := ids[len(ids)-1]
+	first := ids[0]
+	if len(ids) != providerKeyFormerMaxCount || !providerKeyFormerValid(ids) {
+		t.Errorf("%d devices", len(ids))
+	}
+	ids = providerKeyFormerWith(ids, first)
+	if len(ids) != providerKeyFormerMaxCount || ids[len(ids)-1] != first || ids[len(ids)-2] != last {
+		t.Error("a device seen again isn't the latest")
+	}
+	if providerKeyFormerValid([]Id{first, first}) || providerKeyFormerValid([]Id{{}}) || providerKeyFormerValid(append(ids, NewId())) {
+		t.Error("a list no keeper makes reads as one")
+	}
+}

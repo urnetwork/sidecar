@@ -214,6 +214,9 @@ type ProviderKeyEntry struct {
 	Choices *ProviderKeyChoices
 	// What a removed device wrote and nobody confirmed; nil where Choices is what was written.
 	Unconfirmed *ProviderKeyChoices
+	// The devices the person has removed that had this key and that they said nothing about yet: such a device may still
+	// hold a copy, which only a new key at the provider ends (§56.4).
+	FormerSidecarIds []Id
 	// The key has to be typed again, and until then nothing is sent with it.
 	TypeAgain bool
 	State     ProviderKeyState
@@ -384,7 +387,7 @@ func (self *ProviderKeyStore) read(ctx context.Context, repoId Id, memberId Id) 
 		if err := self.readChoices(ctx, entry, memberId); err != nil {
 			return nil, err
 		}
-		return entry, nil
+		return entry, self.readFormer(entry, memberId)
 	}
 }
 
@@ -450,6 +453,34 @@ func (self *ProviderKeyStore) readChoices(ctx context.Context, entry *ProviderKe
 		return nil
 	}
 	entry.Choices, entry.Unconfirmed = choices.strictest(defaults), choices
+	return nil
+}
+
+// Reads which devices had entry's key and are the person's no more: those a keeper dropped, and those whose entry stands
+// because nothing was written since. A device that is the person's again is none.
+func (self *ProviderKeyStore) readFormer(entry *ProviderKeyEntry, memberId Id) error {
+	if entry.record.Key == nil {
+		return nil
+	}
+	held := slices.Clone(entry.record.FormerSidecarIds)
+	for _, holder := range entry.record.Key.Holders() {
+		if !slices.Contains(held, holder) {
+			held = append(held, holder)
+		}
+	}
+	entry.FormerSidecarIds = []Id{}
+	for _, holder := range held {
+		if slices.Contains(entry.Choices.AcceptedSidecarIds, holder) {
+			continue
+		}
+		standing, err := self.sealer.host.consented(holder, memberId)
+		if err != nil {
+			return err
+		}
+		if !standing {
+			entry.FormerSidecarIds = append(entry.FormerSidecarIds, holder)
+		}
+	}
 	return nil
 }
 
@@ -761,7 +792,31 @@ func (self *ProviderKeyStore) ConfirmChoices(ctx context.Context, slug string, c
 			return ErrProviderKeyNotFound
 		}
 		if keep {
+			// what it says of other devices isn't what the person is asked about
+			accepted := choices.AcceptedSidecarIds
 			*choices = *entry.Unconfirmed.Clone()
+			choices.AcceptedSidecarIds = accepted
+		}
+		return nil
+	})
+}
+
+// The person's word that slug's key needn't be replaced though the devices of sidecarIds had it, which are the ones they
+// were shown. ErrProviderKeyNotFound where one of them isn't among those that wait for their word. What a removed device
+// wrote is answered first (ConfirmChoices), since this act would settle it unseen.
+func (self *ProviderKeyStore) AcceptFormer(ctx context.Context, slug string, confirmed bool, sidecarIds []Id) (*ProviderKeyEntry, error) {
+	return self.SetChoices(ctx, slug, confirmed, func(entry *ProviderKeyEntry, choices *ProviderKeyChoices) error {
+		if entry.Unconfirmed != nil {
+			return fmt.Errorf("%w: a device you removed changed the limit or the models, and that has to be answered first", ErrProviderKeyInvalid)
+		}
+		if len(sidecarIds) == 0 {
+			return ErrProviderKeyNotFound
+		}
+		for _, sidecarId := range sidecarIds {
+			if !slices.Contains(entry.FormerSidecarIds, sidecarId) {
+				return ErrProviderKeyNotFound
+			}
+			choices.AcceptedSidecarIds = providerKeyFormerWith(choices.AcceptedSidecarIds, sidecarId)
 		}
 		return nil
 	})

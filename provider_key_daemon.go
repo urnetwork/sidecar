@@ -10,6 +10,7 @@
 //	provider_key.connect the same, and saves it. Where the provider gave no word, the reply says why and nothing is kept
 //	provider_key.choose  the limit and the models
 //	provider_key.answer  the person's answer to what a device they removed wrote
+//	provider_key.keep    their word that a key needn't be replaced though devices they removed had it
 //	provider_key.recheck the free check of a saved key
 //	provider_key.remove  from every device
 //
@@ -36,6 +37,7 @@ const (
 	DaemonMethodProviderKeyConnect = "provider_key.connect"
 	DaemonMethodProviderKeyChoose  = "provider_key.choose"
 	DaemonMethodProviderKeyAnswer  = "provider_key.answer"
+	DaemonMethodProviderKeyKeep    = "provider_key.keep"
 	DaemonMethodProviderKeyRecheck = "provider_key.recheck"
 	DaemonMethodProviderKeyRemove  = "provider_key.remove"
 )
@@ -78,6 +80,13 @@ type DaemonProviderKeyAnswerParams struct {
 	Slug    string `json:"slug"`
 	SavedMs int64  `json:"saved_ms"`
 	Keep    bool   `json:"keep"`
+}
+
+// provider_key.keep's params: the devices that were shown.
+type DaemonProviderKeyKeepParams struct {
+	Network    string `json:"network,omitempty"`
+	Slug       string `json:"slug"`
+	SidecarIds []Id   `json:"sidecar_ids"`
 }
 
 // provider_key.recheck's and provider_key.remove's params.
@@ -172,6 +181,10 @@ func (self *ProviderKeyDaemonArgs) Methods() []*DaemonMethod {
 		method(DaemonMethodProviderKeyAnswer, true, func() any { return &DaemonProviderKeyAnswerParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
 			given := params.(*DaemonProviderKeyAnswerParams)
 			return sidecar.AnswerProviderKey(ctx, given.Slug, given.SavedMs, given.Keep, SidecarActConfirmed)
+		}),
+		method(DaemonMethodProviderKeyKeep, true, func() any { return &DaemonProviderKeyKeepParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
+			given := params.(*DaemonProviderKeyKeepParams)
+			return sidecar.KeepProviderKey(ctx, given.Slug, given.SidecarIds, SidecarActConfirmed)
 		}),
 		method(DaemonMethodProviderKeyRecheck, false, func() any { return &DaemonProviderKeySlugParams{} }, func(ctx context.Context, sidecar *Sidecar, params any) (any, error) {
 			return sidecar.RecheckProviderKey(ctx, params.(*DaemonProviderKeySlugParams).Slug)
