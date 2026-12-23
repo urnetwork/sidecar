@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -82,6 +83,32 @@ func (self *CloudEnclaveProvider) releaseOf(args *CloudEnclaveVerifyArgs, bootst
 // Google's SEV-SNP machines' evidence passes only beside a release's signed measurements, and this device reads none.
 func cloudReleaseSourceRefusal() error {
 	return cloudRefusal(CloudCodeEvidence, "this device has no signed measurements of the enclave image on Google Cloud's AMD machines, which their evidence is checked by")
+}
+
+// The confidential VM technology of a machine in an enclave offer.
+// A plain indexer uses no confidential mode, even on the same family.
+func CloudEnclaveMachine(cloud string, machineType string) string {
+	switch cloud {
+	case CloudGcp:
+		family, size, found := strings.Cut(machineType, "-")
+		if found && size != "" {
+			switch family {
+			case "n2d":
+				return "sev-snp"
+			case "c3", "c4":
+				return "tdx"
+			}
+		}
+	case CloudAws:
+		family, size, found := strings.Cut(machineType, ".")
+		if found && size != "" {
+			switch family {
+			case "m6a", "c6a", "r6a":
+				return "sev-snp"
+			}
+		}
+	}
+	return ""
 }
 
 // Refuses, before anything is made or started again, an enclave on a Google Cloud SEV-SNP machine that the policy pins an

@@ -178,7 +178,6 @@ evs_key.go
 evs_log_reply.go
 evs_log_transcript.go
 evs_merkle.go
-evs_mirror_host_extension.go
 evs_mirror_layout.go
 evs_moved_statement.go
 evs_name.go
@@ -415,6 +414,7 @@ service_tls.go
 service_tls_connect.go
 settings.go
 settings_connect.go
+settings_evs_upkeep.go
 settings_leg_ios.go
 settings_leg_other.go
 settings_mcp.go
