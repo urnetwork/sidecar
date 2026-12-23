@@ -287,10 +287,11 @@ func TestMcpCatalogNamesAreReviewed(t *testing.T) {
 		}
 	}
 
-	// Include the methods inherited from McpNetwork. LocalStore opens the daemon's sealed local state.
+	// Include the methods inherited from McpNetwork. LocalStore opens the daemon's sealed local state. ScanSharedWrite
+	// scans a text by the person's redaction list and returns the matches: it opens no store control and no enclave.
 	reviewedMethodNames := []string{
 		"Status", "Runs", "Spool", "LocalStore",
-		"Identity", "PolicyInstalled", "Allow", "RepoKind", "SecretMatcher",
+		"Identity", "PolicyInstalled", "Allow", "RepoKind", "SecretMatcher", "ScanSharedWrite",
 	}
 	networkType := reflect.TypeFor[McpToolNetwork]()
 	for i := range networkType.NumMethod() {
