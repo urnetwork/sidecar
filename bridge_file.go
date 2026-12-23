@@ -2515,6 +2515,33 @@ type bridgeEgressEffect struct {
 	approvalId Id
 }
 
+var _ SidecarEndedEffect = (*bridgeEgressEffect)(nil)
+
+// Whether another egress has taken the place of the one a use filed: none asked again after auto is a new change, which
+// takes a decision and files a statement of its own, where the first none's outcome would say done and change nothing.
+func (self *bridgeEgressEffect) Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool {
+	view, err := self.filer.view(ctx)
+	if err != nil {
+		return false
+	}
+	return !self.request.stands(view.ledger.Egress())
+}
+
+// Whether specs hold for the subject just what the request files; auto leaves its subject no spec.
+func (self *BridgeEgressRequest) stands(specs []*BridgeLedgerEgress) bool {
+	index := slices.IndexFunc(specs, func(spec *BridgeLedgerEgress) bool { return spec.Subject == self.Subject })
+	if index < 0 {
+		return self.Mode == bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO
+	}
+	exitTagId := []byte{}
+	if self.ExitTagId != (Id{}) {
+		exitTagId = self.ExitTagId.Bytes()
+	}
+	spec := specs[index]
+	return spec.Mode == self.Mode && slices.Equal(spec.ExitSidecarIds, self.ExitSidecarIds) &&
+		bytes.Equal(spec.ExitTagId, exitTagId) && spec.RequireDefaultEgress == self.RequireDefaultEgress
+}
+
 // What an egress change's marker keeps (the store's egress/<effect key>), JSON, its bytes in base64.
 type bridgeEgressMarker struct {
 	Version int `json:"version"`
