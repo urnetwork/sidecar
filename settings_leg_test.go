@@ -58,6 +58,8 @@ func TestMobileEvsSettingsMatchDesign(t *testing.T) {
 	want.PartConcurrency = 2
 	want.MapPartFillByteCount = 1024 * 1024
 	want.MapUploadCount = 2
+	want.ReadShareByteCount = 2 * 1024 * 1024
+	want.ReadShareValueByteCount = 256 * 1024
 	want.MapperMobile = true
 	want.SubscribeBackground = false
 	if *settings != *want {
@@ -85,12 +87,13 @@ func TestWorkerEvsSettingsMatchDesign(t *testing.T) {
 	settings := DefaultEvsSettings()
 	ApplyWorkerEvsSettings(settings)
 
-	// the defaults with one upload at a time written over them, so a value this leaves alone or one it should not touch
-	// both fail
+	// the defaults with one upload at a time and a Worker's shared reads written over them, so a value this leaves alone
+	// or one it should not touch both fail
 	want := DefaultEvsSettings()
 	want.UploadConcurrency = 1
 	want.PartConcurrency = 1
 	want.MapUploadCount = 1
+	want.ReadShareByteCount = 4 * 1024 * 1024
 	if *settings != *want {
 		t.Errorf("%+v, want %+v", *settings, *want)
 	}
