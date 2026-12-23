@@ -14,9 +14,11 @@
 //	push       the branch, by the enclave's own daemon, under its own client and grants, as the agents' own `ur git
 //	           push` is
 //	fetch      the default branch after a Finish, so the next scan sees the merge
+//	look       the repository's scan again, filed as the end check files it, where the work is no longer as its thread
+//	           says and no run is there to end
 //
-// The first five run in a worker of the measured ur in the agents' namespaces (thread_scan_container.go), the others
-// through QD-2070's Git worker. The container gets no key, no approval and no archive: an archive is sealed on the
+// The first five and look run in a worker of the measured ur in the agents' namespaces (thread_scan_container.go), the
+// others through QD-2070's Git worker. The container gets no key, no approval and no archive: an archive is sealed on the
 // person's device under a key of that device's alone, and the erasure of an expired one stays with an owner device
 // (QD-2064). All it answers is untrusted, held to a snapshot's own forms and to its objects' ids.
 
@@ -47,6 +49,7 @@ const (
 	threadContainerCommit     = "commit"
 	threadContainerPush       = "push"
 	threadContainerFetch      = "fetch"
+	threadContainerLook       = "look"
 )
 
 var (
@@ -54,6 +57,8 @@ var (
 	errThreadContainerUnreachable = errors.New("the enclave that holds this work can't be reached")
 	// Its Git refused what the person approved.
 	errThreadContainerGit = errors.New("the enclave could not publish this branch")
+	// The work was no longer the archived inventory, and all of it stands.
+	errThreadContainerKept = fmt.Errorf("%w: the enclave removed nothing", ErrThreadReviewChanged)
 )
 
 // One container's Git and its files, as the enclave's own daemon reaches them.
@@ -100,6 +105,7 @@ type threadContainerWorked struct {
 
 // The refusals that keep their meaning on the person's device. Any other is errThreadContainerScan.
 var threadContainerRefusals = map[string]error{
+	"kept":    errThreadContainerKept,
 	"changed": ErrThreadReviewChanged,
 	"owner":   ErrThreadNeedsOwner,
 	"folder":  ErrThreadFolderRefused,
@@ -110,7 +116,7 @@ var threadContainerRefusals = map[string]error{
 
 // The word that carries err.
 func threadContainerRefused(err error) string {
-	for _, word := range []string{"changed", "owner", "folder", "full", "git"} {
+	for _, word := range []string{"kept", "changed", "owner", "folder", "full", "git"} {
 		if errors.Is(err, threadContainerRefusals[word]) {
 			return word
 		}
@@ -184,6 +190,9 @@ func (self *threadContainerWork) serve(ctx context.Context, root string, setting
 	case threadContainerRead, threadContainerInspect, threadContainerRemove:
 		snapshot, err := local.inspect(ctx, thread)
 		if err != nil {
+			if self.Op == threadContainerRemove && errors.Is(err, ErrThreadReviewChanged) {
+				err = errThreadContainerKept
+			}
 			return nil, err
 		}
 		content, err := snapshot.encode(root)
@@ -201,7 +210,7 @@ func (self *threadContainerWork) serve(ctx context.Context, root string, setting
 			return worked, err
 		}
 		if self.Inventory != threadContainerDigest(content) {
-			return nil, ErrThreadReviewChanged
+			return nil, errThreadContainerKept
 		}
 		return &threadContainerWorked{}, local.remove(ctx, thread, snapshot)
 	case threadContainerRestorable, threadContainerRestore:
@@ -302,6 +311,9 @@ func (self *Harness) threadContainerWork(ctx context.Context, work *threadContai
 	if err != nil {
 		return nil, err
 	}
+	// what an agent put in the worker's way can hold it for good, and the device that asked waits no longer than this
+	ctx, cancel := context.WithTimeout(ctx, store.Settings().ContainerWorkTimeout)
+	defer cancel()
 	id, err := threadReviewParseId(work.Thread.Id)
 	if err != nil {
 		return nil, err
@@ -315,6 +327,9 @@ func (self *Harness) threadContainerWork(ctx context.Context, work *threadContai
 	if device := threadDeviceOf(self.threads.store); device == (Id{}) || threadHolder(version) != device || thread.Kind != ThreadKindWork ||
 		named.Repository != work.Thread.Repository || named.Branch != work.Thread.Branch || named.Worktree != work.Thread.Worktree {
 		// not this container's work, or not where the thread has it
+		if work.Op == threadContainerRemove {
+			return nil, errThreadContainerKept
+		}
 		return nil, ErrThreadReviewChanged
 	}
 	settings := store.Settings()
@@ -328,13 +343,58 @@ func (self *Harness) threadContainerWork(ctx context.Context, work *threadContai
 		return self.runThreadContainerGit(ctx, container, work, "push", GitRemoteName, GitBranchPrefix+work.Thread.Branch+":"+GitBranchPrefix+work.Thread.Branch)
 	case threadContainerFetch:
 		return self.runThreadContainerGit(ctx, container, work, "fetch", GitRemoteName, string(EvsMainRefName))
+	case threadContainerLook:
+		return self.lookThreadContainer(ctx, container, thread, settings)
 	}
 	return threadContainerAsk(ctx, container, work, settings)
 }
 
+// Reads the thread's repository again and files how it stands, for the person's next look at it. An agent can be at work
+// there, so of what nobody filed yet only that thread's own branch is.
+func (self *Harness) lookThreadContainer(ctx context.Context, container threadContainerWorker, thread *Thread, settings *ThreadSettings) (*threadContainerWorked, error) {
+	store, err := self.threadDecisionStore()
+	if err != nil {
+		return nil, err
+	}
+	versions, err := self.threads.store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	device := threadDeviceOf(self.threads.store)
+	before, filed := map[Id]Id{}, map[string]bool{}
+	for _, version := range versions {
+		before[version.Thread.Id] = version.EntryId
+		if version.Thread.State.Counted() && !threadElsewhere(version, device) {
+			filed[version.Thread.Key()] = true
+		}
+	}
+	tips, all := threadContainerTips(versions, device)
+	scans, err := threadContainerScans(ctx, container, thread.Where.Repository, tips, all, settings, store.Now().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	at := slices.IndexFunc(scans, func(scan *ThreadScanResult) bool { return scan.Repository == thread.Where.Repository })
+	if at < 0 || scans[at].Unverified != nil {
+		return nil, errThreadContainerScan
+	}
+	if _, err := ThreadReconcile(ctx, &ThreadReconcileArgs{
+		// the run that left the thread's work left this too, and its taint marks the words a container's scan gave
+		Store: self.threads.store, Scan: scans[at], Source: thread.Source, Before: before,
+		Found: func(string) bool { return true },
+		FileIf: func(finding *Thread) bool {
+			return filed[finding.Key()] || finding.Where.Branch != "" && finding.Where.Branch == thread.Where.Branch
+		},
+	}); err != nil {
+		return nil, err
+	}
+	// the device that asked reads the vault next
+	return &threadContainerWorked{}, store.log.flush(ctx)
+}
+
 // One command of the container's Git, whose refusal the person reads.
 func (self *Harness) runThreadContainerGit(ctx context.Context, container threadContainerWorker, work *threadContainerWork, args ...string) (*threadContainerWorked, error) {
-	if work.Op != threadContainerFetch && work.Thread.Branch == "" {
+	if work.Op != threadContainerFetch && (work.Thread.Branch == "" || work.Thread.Branch == string(EvsMainRefName)) {
+		// whichever device asks, the branch work is merged into is not the enclave's to move
 		return nil, ErrThreadNeedsOwner
 	}
 	result, err := container.threadContainerGit(ctx, self, work.Thread.Repository, args)
@@ -351,7 +411,7 @@ func (self *Harness) runThreadContainerGit(ctx context.Context, container thread
 // this branch, as anything the agents push can, and nothing past it: the device holds the pushed commit's tree to the
 // approved one before it merges.
 func (self *Harness) commitThreadContainer(ctx context.Context, container threadContainerWorker, work *threadContainerWork, settings *ThreadSettings) (*threadContainerWorked, error) {
-	if work.Thread.What != ThreadWhatUncommitted || work.Thread.Worktree != work.Thread.Repository {
+	if work.Thread.What != ThreadWhatUncommitted || work.Thread.Worktree != work.Thread.Repository || work.Thread.Branch == string(EvsMainRefName) {
 		return nil, ErrThreadNeedsOwner
 	}
 	read := *work
@@ -512,6 +572,12 @@ func (self *threadContainerFiles) restorable(ctx context.Context, thread *Thread
 // Puts the archived work back.
 func (self *threadContainerFiles) restore(ctx context.Context, thread *Thread, snapshot *threadDropSnapshot) error {
 	_, err := self.work(ctx, threadContainerRestore, thread, func(work *threadContainerWork) { work.Snapshot = snapshot })
+	return err
+}
+
+// Has the enclave read the thread's repository again and file how it stands.
+func (self *threadContainerFiles) look(ctx context.Context, thread *Thread) error {
+	_, err := self.work(ctx, threadContainerLook, thread, nil)
 	return err
 }
 

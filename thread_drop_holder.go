@@ -155,7 +155,7 @@ func (self *threadDropLocal) restore(ctx context.Context, t *Thread, s *threadDr
 	case ThreadWhatStash:
 		return s.changeStash(repo, true)
 	case ThreadWhatUncommitted:
-		return s.changeWorking(ctx, repo, true)
+		return s.changeWorking(ctx, repo, self.settings.Scan, true)
 	default:
 		return ErrThreadInvalid
 	}
@@ -191,7 +191,7 @@ func (self *threadDropLocal) remove(ctx context.Context, t *Thread, s *threadDro
 	case ThreadWhatStash:
 		return s.changeStash(repo, false)
 	case ThreadWhatUncommitted:
-		return s.changeWorking(ctx, repo, false)
+		return s.changeWorking(ctx, repo, self.settings.Scan, false)
 	default:
 		return ErrThreadInvalid
 	}
@@ -482,7 +482,7 @@ func (self *threadDropSnapshot) changeStash(repo *GitRepository, restore bool) e
 
 // Drop uncommitted work by reconciling only reviewed paths with the held HEAD. A clean restore applies
 // the reverse change and reinstates the saved index. An ignored path is never a candidate for either pass.
-func (self *threadDropSnapshot) changeWorking(ctx context.Context, repo *GitRepository, restore bool) error {
+func (self *threadDropSnapshot) changeWorking(ctx context.Context, repo *GitRepository, settings *ThreadScanSettings, restore bool) error {
 	if self.Loss.Worktree != self.Loss.Repository {
 		return ErrThreadNeedsOwner
 	}
@@ -504,7 +504,7 @@ func (self *threadDropSnapshot) changeWorking(ctx context.Context, repo *GitRepo
 		return err
 	}
 	// Read through the scanner so a packed tree is just as usable as a loose one.
-	view, err := openThreadGitFileSystem(self.Loss.Repository, DefaultThreadScanSettings())
+	view, err := openThreadGitFileSystem(self.Loss.Repository, settings)
 	if err != nil {
 		return err
 	}
