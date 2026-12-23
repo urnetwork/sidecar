@@ -366,10 +366,15 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkCold := func(fixture indexedRepo) {
+	// a reader follows the index of each repo in its scope without being asked (§16.10), so it may hold one before the
+	// sync that names it: that repo's files alone
+	checkOwn := func(fixture indexedRepo) {
 		t.Helper()
-		if held, err := cache.Ref(fixture.repoId, fixture.refId); err != nil || held != nil {
-			t.Fatalf("reader's cold search cache for repo %s: %+v, %v", fixture.repoId, held, err)
+		held, err := cache.Ref(fixture.repoId, fixture.refId)
+		if err != nil || held != nil && slices.ContainsFunc(held.Files, func(file sidecar.SearchCacheFile) bool {
+			return file.Key.RepoId != fixture.repoId || file.Key.RefId != fixture.refId
+		}) {
+			t.Fatalf("reader's search cache for repo %s before its sync: %+v, %v", fixture.repoId, held, err)
 		}
 	}
 	for index := range repos {
@@ -389,7 +394,7 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 			t.Fatalf("writer's main ref in repo %s: %s, %v", fixture.repoId, fixture.refId, err)
 		}
 		readerRepo := testDaemonGitReader(t, world, engines, writer, reader, fixture.repoId).Repo(fixture.repoId)
-		checkCold(*fixture)
+		checkOwn(*fixture)
 		listing, err := readerRepo.List(world.ctx, &sidecar.EvsReadArgs{RefName: sidecar.EvsMainRefName, Fresh: true})
 		if err != nil || listing == nil || listing.RefId != fixture.refId || listing.HeadVersion != commit.Version ||
 			!slices.ContainsFunc(listing.Entries, func(entry *sidecar.EvsListEntry) bool { return string(entry.Name) == path }) {
@@ -400,7 +405,7 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 	client := dialDaemonSearchReaders(t, world, devices)
 	defer client.Close()
 	syncDaemonReaderRepo(t, world, client, pair.networkId, repos[0].repoId)
-	checkCold(repos[1])
+	checkOwn(repos[1])
 	syncDaemonReaderRepo(t, world, client, pair.networkId, repos[1].repoId)
 	checkSynced := func(t *testing.T, fixture indexedRepo) *sidecar.SearchCacheRef {
 		t.Helper()
