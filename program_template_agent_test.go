@@ -173,7 +173,8 @@ func TestProgramTemplateAgentRun(t *testing.T) {
 		t.Errorf("the agent holds the tools %+v", requests[0].Tools)
 	}
 	second := templateAgentTexts(requests[2])
-	if !strings.Contains(second[len(second)-1], "Your change didn't pass.") || !strings.Contains(second[len(second)-1], HarnessUntrustedText("the checks", result.refusals[0])) ||
+	asked := slices.IndexFunc(second, func(text string) bool { return strings.HasPrefix(text, "Your change didn't pass.") })
+	if asked <= slices.Index(second, "All checks pass.") || !strings.Contains(second[asked], HarnessUntrustedText("the checks", result.refusals[0])) ||
 		!slices.Contains(second, "All checks pass.") {
 		t.Errorf("the second attempt reads %q", second)
 	}

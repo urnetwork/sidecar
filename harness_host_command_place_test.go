@@ -77,6 +77,14 @@ func (self *testCommandWorld) load(i int, load float64) {
 	self.loads[i] = load
 }
 
+// The enclave gives no more reports.
+func (self *testCommandWorld) sleep(i int) {
+	pool := self.world.harness.hosts
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	self.asleep[i] = true
+}
+
 // Where one command went.
 type testCommandPlaced struct {
 	lease *harnessHostLease
@@ -178,11 +186,44 @@ func TestHarnessHostsCommandLeavesOutSleepingHosts(t *testing.T) {
 	} else {
 		placed.lease.close()
 	}
+	// One that fell asleep since its last report takes nothing either.
+	world = newTestCommandWorld(t, .1, .1)
+	placed := <-world.place(t, false)
+	if placed.err != nil || placed.host != "build1" {
+		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
+	}
+	placed.lease.close()
+	world.sleep(0)
+	world.world.clock.Advance(2 * time.Second)
+	if placed = <-world.place(t, false); placed.err != nil || placed.host != "build2" {
+		t.Fatalf("the command went to the sleeping %q, %v", placed.host, placed.err)
+	}
+	placed.lease.close()
 	world = newTestCommandWorld(t, .1, .1)
 	world.asleep[0], world.asleep[1] = true, true
 	if placed := <-world.place(t, false); placed.err != nil || placed.lease != nil || placed.host != "" {
 		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
 	}
+}
+
+// An enclave whose report never comes holds a command up no longer than the
+// time between two reports.
+func TestHarnessHostsCommandLeavesOutSilentHosts(t *testing.T) {
+	world := newTestCommandWorld(t, .1, .1)
+	asked := make(chan struct{})
+	world.hosts[0].source.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
+		close(asked)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	command := world.place(t, false)
+	<-asked
+	world.world.clock.Advance(world.world.harness.hosts.settings.SampleInterval)
+	placed := <-command
+	if placed.err != nil || placed.host != "build2" {
+		t.Fatalf("the command went to %q, %v", placed.host, placed.err)
+	}
+	placed.lease.close()
 }
 
 // A run that read something untrusted or private spreads no command, and

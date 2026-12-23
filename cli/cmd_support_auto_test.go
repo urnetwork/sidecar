@@ -43,6 +43,10 @@ func (self *testUrSupportAuto) SupportAutoAgent(name string) (sidecar.Id, error)
 	return sidecar.Id{7}, nil
 }
 
+func (self *testUrSupportAuto) SupportAutoAgentRevoked(agentId sidecar.Id) (bool, error) {
+	return false, nil
+}
+
 func (self *testUrSupportAuto) SupportAutoSelf() (sidecar.Id, error) {
 	return sidecar.Id{5}, nil
 }
@@ -64,9 +68,8 @@ func TestUrSupportAutoIsThePersonsConfirmedAct(t *testing.T) {
 		t.Fatal(err)
 	}
 	auto := &testUrSupportAuto{}
-	client.SetSources(&sidecar.SupportSources{
-		Network: &testUrSupportNetwork{Egress: sidecar.SupportEgressOn, Agents: true}, Auto: auto, Disclosures: testUrSupportDisclosure{},
-	})
+	network := &testUrSupportNetwork{Egress: sidecar.SupportEgressOn, Agents: true}
+	client.SetSources(&sidecar.SupportSources{Network: network, Auto: auto, Disclosures: testUrSupportDisclosure{}})
 	started := startTestUrDaemon(t, shortTestDirectory(t), nil)
 	if err := started.daemon.AddSidecar(running.Identity().NetworkId, running); err != nil {
 		t.Fatal(err)
@@ -94,6 +97,11 @@ func TestUrSupportAutoIsThePersonsConfirmedAct(t *testing.T) {
 	if code, out, asked := run("no", "on"); code != urExitOk || out != "nothing changed\n" || len(auto.grants) != 0 || !strings.Contains(asked, "for 30 days? A report holds a failure's code") {
 		t.Fatalf("a no: exit %d: %s, %s", code, out, asked)
 	}
+	// the question names the days the daemon gives where the person names none
+	client.Settings().AutoGrantDefaultPeriod = 14 * 24 * time.Hour
+	if code, out, asked := run("no", "on"); code != urExitOk || out != "nothing changed\n" || !strings.Contains(asked, "for 14 days?") {
+		t.Fatalf("another default: exit %d: %s, %s", code, out, asked)
+	}
 	if code, out, _ := run("yes", "on"); code != urExitOk || !strings.HasPrefix(out, "automatic reports: on until ") || len(auto.grants) != 1 || auto.grants[0].AgentId != nil {
 		t.Fatalf("on: exit %d: %s%s", code, out, stderr.String())
 	}
@@ -109,7 +117,11 @@ func TestUrSupportAutoIsThePersonsConfirmedAct(t *testing.T) {
 	if code, out, _ := run("yes", "off", "--agent=release-bot"); code != urExitOk || strings.Contains(out, "release-bot") || len(auto.grants) != 1 {
 		t.Fatalf("off for the agent: exit %d: %s", code, out)
 	}
-	if code, out, _ := run("yes", "off"); code != urExitOk || out != "automatic reports: off\n" || len(auto.grants) != 0 {
+	network.Agents = false
+	if code, out, _ := run("yes"); code != urExitOk || !strings.Contains(out, "let no agent's go now\n") {
+		t.Fatalf("where the network lets no agent's go: exit %d: %s", code, out)
+	}
+	if code, out, _ := run("yes", "off"); code != urExitOk || out != "automatic reports: off\nthe network's support settings let no agent's go now\n" || len(auto.grants) != 0 {
 		t.Fatalf("off: exit %d: %s", code, out)
 	}
 
