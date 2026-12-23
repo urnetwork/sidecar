@@ -10,7 +10,7 @@
 //     which hold on any machine, so a regression fails make check; its time waits for a quiet T5 host.
 //
 // The size rows hold the numbers make size enforces, read from this package's settings, so the two never
-// part. This package imports no first-party package (TestNoQuotedFirstPartyPathHere), so it reads the
+// part. This package imports only sidecartest's own tables (TestNoQuotedFirstPartyPathHere), so it reads the
 // ledger's few fields it needs itself; sidecartest.ParseBudgets is the strict reader, and
 // sidecartest.CheckBudget the full one, which T5 runs.
 

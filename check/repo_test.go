@@ -31,8 +31,8 @@ import (
 
 // First-party module paths. Each is spelled in two pieces because the release rewrites every quoted
 // path of ours in every .go file (build/all/run.sh:1560-1566), which would turn a table here into
-// the release's spelling and a fixture's text into a module nothing provides.
-// TestNoQuotedFirstPartyPathHere holds that.
+// the release's spelling and a fixture's text into a module nothing provides. An import the release
+// rewrites with the module it names. TestNoQuotedFirstPartyPathHere holds that.
 const (
 	urnetworkPrefix    = "github.com/" + "urnetwork/"
 	urfoundationPrefix = "github.com/" + "urfoundation/"
