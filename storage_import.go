@@ -17,19 +17,17 @@
 //	          written, so an import never changes the export it reads
 //	offer     a checked export is a migration source. A whole move into a new holder, which continues its log, is
 //	          StorageImportOffer.RestoreInto: every object at its key, create-once and held to its SHA-256, into a
-//	          store that holds nothing else, so a rerun after a kill writes what it lacks. A merge into a store with a
-//	          log of its own is the migration engine's
+//	          store that holds nothing else, so a rerun after a kill writes what it lacks. The repos of a store
+//	          restored so move into one with a log of its own by the migration engine (storage_restore_merge.go)
 //	erasures  an export keeps the keys an erasure after it destroyed, so every device sends again each ERASE it holds
 //	          that the export predates (storage_import_residual.go)
 //
 // Only a person's confirmed act imports (storage.import is a Confirm method; never hook or mcp mode).
 //
-// Where the export comes back: storage_restore.go, on a device that keeps an island of its own.
+// Where the export comes back: storage_restore.go, on a device that keeps an island of its own, and
+// storage_restore_merge.go, on one that uses the network's store.
 //
-// Incomplete: the merge (StorageImportOffer.MergeInto answers ErrStorageMigrationIncomplete), and the wizard's bar:
-// the migration engine reads its sources as evs clients of a store (StorageMigrationStoreFunction), which an export is
-// not, and its whole moves are not built (storage-migrate-engine), so a restore here runs outside the engine's records
-// and shows no bar. An object's metadata is the holder's and no part of an export, so a restored slot has no origin
+// Incomplete: the restore itself shows no bar, since it runs before any move of the engine's is recorded. An object's metadata is the holder's and no part of an export, so a restored slot has no origin
 // and a restored index entry no state: no statement takes such a slot over and evacuation never deletes it, the
 // closed direction (evsservice's slot_origin.go), while an entry's state decides what a path reads as only where its
 // head lists path-epoch sources, so an export with such a head is not restored (RestoreInto refuses it as
@@ -690,12 +688,6 @@ func (self *StorageImportOffer) restore(ctx context.Context, cluster BlobCluster
 	return true, nil
 }
 
-// A merge of the export into a store with a log of its own: the migration engine's, which is not built for an export
-// (the file header's incomplete).
-func (self *StorageImportOffer) MergeInto(ctx context.Context, destination StorageStoreRef) error {
-	return ErrStorageMigrationIncomplete
-}
-
 // `ur storage import` and the storage screen's import: checks the network's export in folder whole, writing nothing,
 // and offers it as a migration source. Only a person's confirmed act (ErrStorageRefused otherwise). See the file
 // header.
@@ -713,10 +705,10 @@ func (self *Sidecar) StorageImport(ctx context.Context, folder StorageFolder, or
 			settings = service.ExportSettings()
 		}
 	}
-	// A device that keeps a store of its own takes another log's export too, held to its own Genesis alone here and to
-	// the words' genesis_sig before it is used; one whose store has no log yet knows no other. Every other device takes
-	// its own log's.
-	another := self.storageJoinHoldsIsland()
+	// A device that keeps a store of its own, or uses the network's, takes another log's export too, held to its own
+	// Genesis alone here and to the words' genesis_sig before it is used; one whose store has no log yet knows no other.
+	// Every other device takes its own log's.
+	another := self.storageJoinHoldsIsland() || self.storageImportsIntoUse()
 	if another && (check.Genesis != nil || check.AnchorGenesisSha256 != nil) {
 		if another, err = storageImportOfAnotherLog(folder, check, settings); err != nil {
 			return nil, err

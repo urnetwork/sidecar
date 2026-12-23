@@ -4844,12 +4844,13 @@ type SidecarErasure struct { // §11.12's erasure as its eraser's device, or a d
 	                      // done: every key destroyed; stalled: no device that may finish it is running
 	ObjectsLeft int64     // rekey objects not yet re-keyed (§11.13's wait row)
 	BytesLeft   int64     // their closure bytes
-	NextTry     time.Time // the last 429's retry_after_ms; zero when none waits
+	NextTry     time.Time // the last 429's retry_after_ms, or this device's next try of a file erasure it has not
+	                      // finished (§11.12's file row); zero when none waits
 	Finish      time.Time // §11.13's bound from BytesLeft, the allowance and the turns; zero below the limit
 	// Erasures' alone, an event leaving them out: what was erased and who may still hold it (§11.12's file and
 	// holders rows)
 	Path            string    // a file's erasure: the file, as this device names it
-	ErasedAt        time.Time // the newest ERASE's time, or the file's DROP's
+	ErasedAt        time.Time // the newest ERASE's time, or the file's DROP's; zero: nothing destroyed yet
 	EraserSidecarId Id
 	HoldersKnown    bool      // false: what Holders rests on could not be read
 	Holders         []*SidecarErasureHolder // each device not known to have synced since: its sidecar_id, member_id,
@@ -14076,23 +14077,38 @@ file      a person erases one file, standing or removed, of a general repo's sha
           table (DESIGN-DETAILS.md section 10), and deletes their segments 25 h 12 min to 26 h 12 min later (11.13),
           inline records staying sealed and unserved until a compaction. The
           latter needs format 2, and a file with versioning off has it turned on first, since a DROP lists no
-          versionless history; the preview's dry run refuses either before the removal. The erasure's id is the first
+          versionless history; the preview's dry run refuses either before the removal, and a DROP that would take
+          more than the versions below that removal, the path having been written and removed again since, is not
+          sent. The erasure's id is the first
           16 B of SHA-256 over a label, the repo, the ref, the newest version erased and the path, so a run again of
-          one erasure is that erasure, and one cut off after the removal is finished by erasing the path again. The
+          one erasure is that erasure. Before the removal the eraser's device keeps the erasure in its sealed store,
+          until its content is gone and its index rewritten, so one cut off after the removal goes on by itself at
+          that device's next start (the reconcile row below), under that id: at once, or after a try that failed
+          EvsSettings.FileEraseRetryInterval (10 min) later, doubling to 6 h. A try goes on only where the act would be
+          let through now and the path is still removed at the version confirmed. Where the file was written again, the
+          repo is locked or the device administers it no more, the erasure is held and shown stalled, no later right
+          resuming it, until a person erases the path again; and where the removal never committed nothing is done.
+          Until then only that device can list it, and erasing the path again finishes it from any admin's. The
           ERASE's erasure_note, and the DROP's, the one DROP that carries one, name in sealed metadata the ref, that
           version, the removal's ref version and the path, by which every reader lists the erasure with the drop's
-          state: rewriting until evs reports the drop done, stalled where a lock refused it
+          state: rewriting until evs reports the drop done, stalled where a lock refused it; a DROP whose note names a
+          path its lineages do not is listed as no erasure. What the path no longer names is not erased with it: a life
+          of it removed before a path epoch's cut-over and made again after is another lineage (11.7), and a copy or a
+          rename of the file is another path
 holders   which devices may still hold a copy is derived when asked and stored nowhere: every sidecar that read the
-          repo at the ERASE's or DROP's auth pin, or reads it now where a device no longer keeps that pin, less the
-          eraser, the device that asks, and each one shown to have synced past the erasure. Two things show it: its own
-          newest verified statement on the ref, signed after the erasure over a base that holds the removal, or on the
-          erasure ref over a base that holds the ERASE; and a ref head it named in a HeadCheck exchange (§6.4) at or
-          past either, its own word about itself, which each device keeps per peer and ref, sealed, for repos the peer
-          reads. Presence shows nothing and is not read. A device that lost its access since stays listed, marked so.
+          repo at the auth pin of any ERASE of the erasure or of its DROP, or reads it now where a device no longer
+          keeps that pin, less the newest one's eraser, the device that asks, and each one shown to have read past the
+          erasure: past its newest ERASE on the erasure ref, or past its DROP on the file's. The file's removal, which
+          comes before the ERASE, shows nothing of the keys a device holds. Two things show it: a verified statement of
+          its own over a base that holds that version, whatever its clock says; and a ref head it named in a HeadCheck
+          exchange (§6.4) at or past it, its own word about itself, which each device keeps per peer and ref, sealed,
+          for repos the peer reads. Either shows that the device read past the erasure, not that its copies are gone:
+          UR there deletes them as that sync ends, which no device reports, and the words shown say so.
+          Presence shows nothing and is not read. A device that lost its access since stays listed, marked so.
           The list errs toward listing: at most EvsSettings.HolderStatementCount (512) of a ref's newest statements
-          are read, and a device that writes nothing and exchanged no HeadCheck stays on it. No list can name a copy
-          made outside UR, a stock git clone's, a saved file's or a screenshot's, nor what a device removed before the
-          erasure had read, so every list is shown beside words that say a copy made outside UR cannot be known or
+          are read, and a device that signs nothing there and exchanged no HeadCheck stays on it. No list can name a
+          copy made outside UR, a stock git clone's, a saved file's or a screenshot's, nor what a device removed before
+          the erasure had read, so every list is shown beside words that say a copy made outside UR cannot be known or
           taken back. Record and mail erasures list their holders the same way
 reconcile an erasure resumes from evs's state, not one device's memory: its CUTs' sets list it until it is complete,
           which it is while its newest ERASE says so: where no ERASE with a key is left to say it, an index rewrite
@@ -14266,7 +14282,10 @@ cut       POST /evs/v1/repos/<id>/move (admin, source) {migration_id, to: moving
           route's 409 MOVED names (QD-1714)
 store     on a local store only, for an Owner's consented device: GET /evs/v1/store/objects?after=<key>, a page of up
           to 1,000 of the store's object keys with their sizes and SHA-256, and GET /evs/v1/store/object/<key>, one
-          object's bytes as stored, by which a device whose store another holds exports it (11.13.1's export);
+          object's bytes as stored, by which a device whose store another holds exports it (11.13.1's export).
+          That device is one whose signature counts as the Owner's (16.6's config_signer), so no read_only device,
+          paired device or agents' enclave, and it signs no export unless the snapshot's log holds the newest
+          position it had verified before it asked;
           ?snapshot=new on the list has the holder take one consistent snapshot for that device and name it in
           Evs-Store-Snapshot, with the time it was taken in Evs-Store-Snapshot-Time, and every later page and
           object read names it, ?snapshot=<id>. A store keeps one snapshot at a time, its holder's own export's
@@ -14275,7 +14294,7 @@ store     on a local store only, for an Owner's consented device: GET /evs/v1/st
           it lacks. GET /evs/v1/store/status for any sidecar the store admits (11.13.1's status row)
 ```
 
-A repo whose id the destination already holds is no clash where its history extends the destination's on every ref: only the versions the destination lacks move, as when repos moved down meet the hosted copies a payment restored in their grace (11.13.1's restore row); one that diverged on any ref, as an island's copy of a repo it took from the store (11.13.1's move row), is a clash. A clash is otherwise a repo being moved that meets one of the destination's of its kind and display name, or a singleton, which a network or a member has one of by kind: config, mailcfg, listeners, the mail repos (a member's mailbox, a group inbox by its address) and a member's vault and agents repos. The wizard asks about each clash in turn, none chosen ahead: keep both moves the repo whole beside the destination's, its display name suffixed with the source's name, the device's, as "notes (Pixel)", or "(hosted)" or "(`export <date>`)" where the source is no device; merge writes the source's content into the destination's repo by kind, through a device that reads both; skip leaves the source's copy where it is, never freed, and the bar with it, until the person deletes it there, readable and writable at its source, the device routing that repo to the old store's holder, its own island or the old holder while it lives (QD-1572). A singleton offers only merge or skip, another record repo or a `secret`, which have no merge, only keep both or skip, and a diverged repo of the same id only merge, which delivers the source's later pushes as a write queue (11.11), or skip. Merge by kind (D-EVS-78):
+A repo whose id the destination already holds is no clash where its history extends the destination's on every ref: only the versions the destination lacks move, as when repos moved down meet the hosted copies a payment restored in their grace (11.13.1's restore row); one that diverged on any ref, as an island's copy of a repo it took from the store (11.13.1's move row), is a clash. A clash is otherwise a repo being moved that meets one of the destination's of its kind and display name, or a singleton, which a network or a member has one of by kind: config, mailcfg, listeners, the mail repos (a member's mailbox, a group inbox by its address) and a member's vault and agents repos. The wizard asks about each clash in turn, none chosen ahead: keep both moves the repo whole beside the destination's, its display name suffixed with the source's name, the device's, as "notes (Pixel)", or "(hosted)" or "(`export <date>`)" where the source is no device, while into a store an export brought back (11.13.1) the repo that moves keeps its name and that store's own takes the export's, "notes (`export <date>`)", so the copy from the export is the dated one whichever way the merge runs; merge writes the source's content into the destination's repo by kind, through a device that reads both; skip leaves the source's copy where it is, never freed, and the bar with it, until the person deletes it there, readable and writable at its source, the device routing that repo to the old store's holder, its own island or the old holder while it lives (QD-1572). A singleton offers only merge or skip, another record repo or a `secret`, which have no merge, only keep both or skip, and a diverged repo of the same id only merge, which delivers the source's later pushes as a write queue (11.11), or skip. Merge by kind (D-EVS-78):
 
 ```text
 files      every file from both: each source path's newest version written into the destination's ref, and a path
@@ -14298,7 +14317,8 @@ vault      the member's one vault: every entry from both, in time order, each so
            signature and writer's chain under a new key slot, its right judged with no pin check, and its stream ends
            at the EvsMoved; an entry the source erased stays erased (§16.8; RECORD.md section 4.1). One device
            deposits, ingests and closes, so it keeps that ref in its own sealed store and evs holds none. The stream
-           is its owned ref ur/<sidecar_id>/merge/<migration_id>, whose last push files the EvsMoved as its one body
+           is its owned ref ur/<sidecar_id>/merge/<migration_id>, whose first push seals that name into the head (11.8's
+           sealed_ref_name), by which readers find it, and whose last push files the EvsMoved as its one body
            file, s/1, and names the head before it; a push that files anything after has readers refuse the stream
 agents     the member's one agents repo: the union of both repos' paths, an agent whose name the destination holds
            for another agent_id taking DESIGN-COMPUTE.md §20.5's next free suffix, its card, status and summary
@@ -14892,15 +14912,18 @@ status    `ur status` reports each repo's coverage: full when every ref is mirro
           and slots are complete, erasures are applied and a hash check ran within 7 days, the check streaming each
           segment and map part through its hash, never reading one whole (owner decision 815); otherwise partial,
           naming what is missing; an unmirrored record-class repo is named, as is a network no indexer mirrors, and
-          each indexer is listed with its services and the newest sign of it this device holds (§3.6)
+          each indexer is listed with its services and the newest sign of it this device holds (§3.6): the last
+          HeadCheck exchange, or the time in the last statement it signed, never the time that statement was read
 erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12)
 upkeep    `ur`'s daemon keeps the mirrors its designations ask for, a sync at once when a repo joins the plan, soon after
           a change its lease brings and at least every 20 min, and a hash check after the first sync and every 5 days;
           a personal network's one designation, network scope, covers its owner's repos too (§7.9). The device that
           holds the network's store keeps no mirror of it, so its designation covers nothing (11.11's cache row). A
-          mirror no designation asks for any longer is synced no more: it goes once evs answers a head at or above
-          each ref it holds, so the last copy of what evs lost stays, and at once when the device reads the repo no
-          longer or its deletion passed the restore window (5.9's delete row); while the device is suspended or
+          mirror no designation asks for any longer is synced no more: it goes once evs answers a later head of each
+          ref it holds, or the same one with the same chain, so the last copy of what evs lost or replaced stays, and
+          at once when the device reads the repo no longer or its deletion passed the restore window (5.9's delete
+          row), but never while the repo is mounted there, which reads the same objects, and then once it is not
+          mounted any more; while the device is suspended or
           parked, cannot open the designation, or the state holds the repo no longer, nothing is deleted
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
@@ -15536,8 +15559,9 @@ delete    at the end of an uncharged grace, after the warnings and rechecks in �
 ```
 who       a device whose clients use an island of its own and whose own log is another than the export's. An export of
           the log the device uses is a copy of the store in use and is refused, checked whole; so is any export on a
-          device that uses another device's store or the hosted one. Restoring a network's store there while one of its
-          devices lives, and merging an export into a store with a log of its own, are not built
+          device that uses the hosted store. One that uses the network's store, its own or another device's, brings the
+          export into that store instead (below). Restoring a network's store in its own place while one of its
+          devices lives is not built
 import    the person's confirmed act, a daemon call's or the app's (storage.import): the export checked whole, held to
           its own Genesis, then restored whole into store/<network_id>-<g8>/ of 5.9's store directory, g8 the first 8
           hex characters of its Genesis's SHA-256. storage.state names the restore before the first object, so a kill
@@ -15554,12 +15578,35 @@ window    Recovery's window holds as at any other store: 72 h in a personal netw
           export
 switch    once that log admits the device, the restored store becomes the store in use by one write of storage.state,
           as a join's does, at the same directory. The device's own island stays, and its repos move into the restored
-          store by the merge a join proposes
+          store by the merge a join proposes, where keep both names the export's copy by the export's date (11.12)
 anchor    the next RecoverWithCode checks the store's Genesis against the words' genesis_sig before the device seals
           anything. A failure, an export another made up, stops the Sidecar with the fork alarm, and signing out is
           what remains
 give up   until the switch, `ur storage import --give-up` or the storage screen deletes the restored copy, its files
           first and storage.state's row last, with the words' unfinished statement. The export is never touched
+```
+
+**An export read into the network's store** (D-EVS-79, D-EVS-81; DESIGN-UI ST16). A device whose clients use the network's store, its own or another device's, has a log and repos its other devices share, so an old store does not take that one's place: `ur storage import <dir>`, or the storage screen's import, restores it beside, the 12 words open it, and what it holds moves into the store in use with the wizard:
+
+```
+import    as above, into a directory of its own. Refused while another move of this device's is not done, since one held
+          store at a time is a move's source, and for a store this device already keeps or moves from. The hosted store
+          takes no store of another log, whose repos' release api has no route to verify
+words     typed while the imported store waits for them, they go to its log alone: the statement, the 72 h window and
+          the ticks are those above, and the recovery's record is the imported store's own, beside its keys. The store
+          in use, its log and this device's standing there never change, and no act there waits. A device the
+          imported log admits already, as one that used that store before, files nothing: the words are held to the
+          member's binding there, and the store opens with the keys the device's own keychain still has
+open      once the imported log admits this device, the storage status says words again. Typed again, they take that
+          log's config key from the member's recovery wrap, check its Genesis against the words' genesis_sig before any
+          key is kept (the anchor row), and then take each repo's key by its wrap. A failure stops this import for good
+          and raises no alarm of the network's, whose log is not the one that failed; giving it up is what remains
+admin     the device names itself, in the imported log alone, an admin of each repo that log lets it (§7.9), as a move
+          asks of its driver. A repo of another member's stays that member's, and the wizard says so
+move      the import is recorded as a move from the restored store, its reason `import`, which the person starts and
+          answers as any (11.12): keep both names the copy that comes in by the export's date. From then on the store
+          is that move's source and waits for no words
+give up   until the move is recorded, as above, with the keys and the recovery's record the words left
 ```
 
 **The storage wire** ([owner decision 816](#od-816); D-EVS-79). What a Community store's holder and the network's devices exchange, and what a store keeps beside its objects or an export beside its copies, is `sidecar/protocol/storage.proto`. Only devices and a holder's keyless storage service, on the person's own device or in the person's own cloud account, read it, so no server reads a field of it: a local store's status route is its own, an export is the person's files, the migrate/ record lives in a held store, and the stream header rides `evs/store` end to end (§9.9). Its numbers and names are the storage plan's (QD-1580), the manifest's shape QD-1553's and the rest the readings QD-1714 approved, and every one freezes with store format 1 at M2 (D-PHASE-7). It has no oneof and no map, so a value has one deterministic encoding; EVS-FORMAT.md's store chapter gives the fixed layouts beside it, §9.9's StoreOpen header and an export's object list. The migration routes' bodies, which the hosted services answer too, are evs.proto's, as 11.12's Migration rows write them.
@@ -24207,7 +24254,8 @@ func (self *SidecarEvs) EraseFile(repoId *Id, previewId *Id, confirmPath string,
 	callback SidecarFileErasedCallback)
 	// what the person typed, as typed: refused EVS_ERASE_CONFIRM unless both are the preview's, and EVS_ERASE_STALE
 	// where the file changed since, nothing erased; answers the erasure's SidecarErasure; EVS_ERASE_UNFINISHED: the
-	// file is removed and its versions stand, erasing the path again finishing it
+	// file is removed and its versions stand, this device going on by itself while the app runs its Sidecar, and
+	// erasing the path again at once
 // Storage (owner decision 816; D-SDK-33, D-SDK-34): a Community network's store is local, held by this device (its
 // island) or by the store indexer (the network store, §11.13.1); a Pro or Team network's is hosted. A remote-mode
 // Sidecar calls §5.8's storage method for each call below, so a desktop app shows and drives its daemon's, the
@@ -25490,7 +25538,7 @@ disclosed   script running in https://ur.io (served code, Cloudflare's altered p
             as the member while a page is open (§2.8's EX7; owner decision 794)
 ```
 
-- **Islands ([owner decision 816](#od-816); D-SDK-36).** From M13a, when ur.io's page Worker is a full member device, a Community network with no store indexer gives it an island of its own, the storage service's local backend over the origin private file system (storage, above), and one with a store indexer has it reach the network store over C4's `evs/store` socket, the one socket a browser dials (D-SOCK-18), its sockets component answering every other dial and every listen unavailable, keeping the cache, 2 GiB by `Storage.CacheByteCount` (18.4), where its mirror is, in its IndexedDB database; before M13a an HTTPS-only Worker reaches no Community store. The page of a full member device makes its island's Genesis at first use (§7.9's Bootstrap) in its own browser's store and nowhere else: never at api, never in a store another device holds, and never as a quick burner or a page without member operations, which hold no island. Its member has no vault then, so the first session it starts makes one (§11.12) before it claims the run there (§24.7), as on any device that is its member's first and files a vault by itself. The browser's disk keeps `StorageFs`'s contract but for a directory's sync, which no browser offers: a name is as durable as the browser makes its own record of it, and one lost to a power cut reads as a write that never landed. A name missing under a store the browser cleared is an error, never a missing object, so nothing the browser took reads as deleted. A browser without `createSyncAccessHandle` or `move` holds no island and says so. An island's room is the smaller of its cap and what `navigator.storage.estimate()` leaves the origin, at which the service refuses as at its cap, and the browser may clear it whole, under storage pressure or by Safari's seven-day rule (storage, above), so `Status` reports it `Clearable` and the storage screen says that this browser holds the data and may clear it, whether `navigator.storage.persisted()` granted persistence, and that an export or a store indexer keeps a copy, ur.io saying the same wherever the browser device is listed. Export streams the island's sealed files from the frame to the page over a `MessagePort`; the page writes them into a folder by `showDirectoryPicker()` where the browser has it (Chromium), else downloads them as tar parts of at most 256 MiB, each staged in the origin private file system and deleted once saved, so an export needs at most one part's room beside the island; Import reads a folder the person picks (`<input webkitdirectory>`) or those parts, whose files are the folder's, as `ur storage import` reads them once unpacked. The page sees only sealed bytes, as evs does. A move into another store (11.13.1; D-SDK-33) runs in the open page as an app's does, stops with it, and goes on from its record once the person continues it; a settings merge's review stays with a device's app or `ur`. The extension's own Worker (Later) takes the same rule in its origin.
+- **Islands ([owner decision 816](#od-816); D-SDK-36).** From M13a, when ur.io's page Worker is a full member device, a Community network with no store indexer gives it an island of its own, the storage service's local backend over the origin private file system (storage, above), and one with a store indexer has it reach the network store over C4's `evs/store` socket, the one socket a browser dials (D-SOCK-18), its sockets component answering every other dial and every listen unavailable, keeping the cache, 2 GiB by `Storage.CacheByteCount` (18.4), where its mirror is, in its IndexedDB database; before M13a an HTTPS-only Worker reaches no Community store. The page of a full member device makes its island's Genesis at first use (§7.9's Bootstrap) in its own browser's store and nowhere else: never at api, never in a store another device holds, and never as a quick burner or a page without member operations, which hold no island. Its member has no vault then, so the first session it starts makes one (§11.12) before it claims the run there (§24.7), as on any device that is its member's first and files a vault by itself. Where the network has a store on another device, the browser stands on its own island until the person joins it to that store, as any device does (§11.13.1): its storage screen shows the store it found by number, and a quick burner, which holds no island, shows it while it waits. The browser's disk keeps `StorageFs`'s contract but for a directory's sync, which no browser offers: a name is as durable as the browser makes its own record of it, and one lost to a power cut reads as a write that never landed. A name missing under a store the browser cleared is an error, never a missing object, so nothing the browser took reads as deleted. A browser without `createSyncAccessHandle` or `move` holds no island and says so. An island's room is the smaller of its cap and what `navigator.storage.estimate()` leaves the origin, at which the service refuses as at its cap, and the browser may clear it whole, under storage pressure or by Safari's seven-day rule (storage, above), so `Status` reports it `Clearable` and the storage screen says that this browser holds the data and may clear it, whether `navigator.storage.persisted()` granted persistence, and that an export or a store indexer keeps a copy, ur.io saying the same wherever the browser device is listed. Export streams the island's sealed files from the frame to the page over a `MessagePort`; the page writes them into a folder by `showDirectoryPicker()` where the browser has it (Chromium), else downloads them as tar parts of at most 256 MiB, each staged in the origin private file system and deleted once saved, so an export needs at most one part's room beside the island; Import reads a folder the person picks (`<input webkitdirectory>`) or those parts, whose files are the folder's, as `ur storage import` reads them once unpacked. The page sees only sealed bytes, as evs does. A move into another store (11.13.1; D-SDK-33) runs in the open page as an app's does, stops with it, and goes on from its record once the person continues it; a settings merge's review stays with a device's app or `ur`. The extension's own Worker (Later) takes the same rule in its origin.
 - **Quick burner (Q-SDK-4).** An ephemeral sidecar: a memory-only keychain (§5.6) on an `ephemeral` client (§7.7), never a genesis signer, reading the member's mailbox by ReaderWraps through an `EvsShare` (§8.8, §15.7) that the consented device admitting it signs, and reaped 30-36 min after its last poll (the lease below, §7.10); with no consented device of its member online, the page waits. It searches the mailbox's two buckets in memory only and never fetches all. On Community the mailbox lives in a local store, so a quick burner reaches it only over C4's `evs/store`, from M13a (D-SOCK-18), while its holder is online ([owner decision 816](#od-816)). It then has the page's client generation and that one dial, no engine, no disk, no island and no other page operation. While it waits it shows the stores it found, each by its safety number, which the device that admits the burner shows too, and never the holder's identity; the person's word on one, the same or different, chooses the store to follow and grants nothing, since the burner is still admitted and the mailbox still shared by that device's signature. A page that finds no holder online shows no store and goes on waiting.
 - **Lease (D-SDK-17).** No resident measures an HTTPS-only host's disconnect, so its polls carry its liveness, in a narrow table rather than `network_client.auth_time`, whose every write updates that table's ~10 indexes, so `ConnectNetworkClient` refreshes it at most hourly (server/model/network_client_model.go:3625-3634):
 

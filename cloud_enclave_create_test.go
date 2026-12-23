@@ -118,6 +118,8 @@ func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *te
 	t.Cleanup(sidecar.InstallGate(&testCloudApprovalGate{world: world.approvals}))
 	world.adapter.vmSidecarId, world.adapter.vmSafety = enrolledId, cloud.enrolled.SafetyNumber
 	world.adapter.enclaveConsole = world.boot
+	// the world's evidence is a TD quote's
+	world.adapter.machineType = "c3-standard-4"
 
 	memberId, vaultId := cloud.admit.device.memberId, testConfigId("the member's vault")
 	vault := newTestEnclaveVault()

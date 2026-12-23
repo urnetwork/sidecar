@@ -1091,6 +1091,10 @@ func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 			return nil
 		}
 	}
+	if len(names) == 1 && !strings.Contains(names[0], ":") {
+		// a branch named outright goes to its own name, whatever upstream it has, as stock git sends it
+		pushArgs.RemoteBranch = pushArgs.Branch
+	}
 	result, err := repository.Push(ctx, pushArgs)
 	rejected := (*GitPushRejectedError)(nil)
 	switch {

@@ -128,6 +128,9 @@ func urShowEnclaveHeld(ctx context.Context, cli *urCli, options docopt.Opts, ref
 		if version.CanReview() {
 			status = fmt.Sprintf("tainted, writer %s, agent %s, run %s", version.WriterId, version.AgentId, version.RunId)
 		}
+		if version.Waits != "" {
+			status += "  waits for " + sidecar.HarnessSanitizeLine(version.Waits)
+		}
 		cli.printf("%s  %s  %s  version %d  %s\n", version.Ref, version.RepoId, sidecar.HarnessSanitizeLine(version.Path), version.Version, status)
 	}
 	request.List, request.Refs = list, refs

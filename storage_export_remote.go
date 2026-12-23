@@ -7,6 +7,8 @@
 //
 //	who       an Owner's consented device alone (ConfigState.OwnersConsentedDevice): this device refuses itself before it
 //	          asks (ErrStorageExportOwner), and the holder judges the same by the store's own log, whatever this one says
+//	log       the snapshot's log must hold the newest position this device verified before it asked: a holder whose
+//	          store was put back to an earlier day, or that hands over another history, gets no signature on it
 //	list      pages of the snapshot's objects by key, the newest StorageExportRemotePageCount of them kept, so the log's
 //	          replay, the copy and a resume's checks, each of which goes by key, ask for a page once
 //	object    streamed, its length and SHA-256 held to the list's by the end of its body
@@ -35,6 +37,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // This device may not export a store another device holds: an Owner's consented device alone reads one whole.
@@ -320,6 +323,23 @@ func storageExportRemoteErr(err error, takes bool) error {
 	return err
 }
 
+// Takes the snapshot of networkId's store behind args.Endpoint and reads its log, which must hold follows, the newest
+// position this device has verified of it: ErrStorageExportInvalid where it does not.
+func NewStorageExportRemoteSnapshot(ctx context.Context, networkId Id, follows *bridge.AuthPin, args *StorageExportRemoteArgs) (*StorageExportSnapshot, error) {
+	remote, err := NewStorageExportRemote(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := NewStorageExportSnapshot(ctx, networkId, remote, args.Settings)
+	if err != nil {
+		return nil, err
+	}
+	if !snapshot.state.OnChain(follows) {
+		return nil, fmt.Errorf("%w: the holder's log, at %d, is not the one this device follows, at %d", ErrStorageExportInvalid, snapshot.tip.GetVersion(), follows.GetVersion())
+	}
+	return snapshot, nil
+}
+
 // The snapshot of the network's store that this device's export reads from its holder, where another device holds it.
 func (self *Sidecar) remoteExportSnapshot(ctx context.Context) (*StorageExportSnapshot, error) {
 	identity := self.currentIdentity()
@@ -339,9 +359,7 @@ func (self *Sidecar) remoteExportSnapshot(ctx context.Context) (*StorageExportSn
 	if state == nil || state.NetworkId() != identity.NetworkId || !state.OwnersConsentedDevice(identity.SidecarId, self.clock.Now()) {
 		return nil, ErrStorageExportOwner
 	}
-	remote, err := NewStorageExportRemote(ctx, &StorageExportRemoteArgs{Endpoint: handle.Evs(), Evs: self.settings.Evs, Clock: self.clock})
-	if err != nil {
-		return nil, err
-	}
-	return NewStorageExportSnapshot(ctx, identity.NetworkId, remote, nil)
+	return NewStorageExportRemoteSnapshot(ctx, identity.NetworkId, state.Pin(), &StorageExportRemoteArgs{
+		Endpoint: handle.Evs(), Evs: self.settings.Evs, Clock: self.clock,
+	})
 }

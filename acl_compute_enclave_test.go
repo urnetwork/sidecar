@@ -31,7 +31,8 @@ func newTestAclEnclaveTeam(t *testing.T) *testAclEnclaveTeam {
 	self.laptop = world.device("builder laptop", self.builder)
 	self.enclave = world.id("enclave")
 	self.incarnation = self.admit("incarnation 1")
-	world.tag("enclave")
+	// the network's own name for the tag every enclave's admission carries
+	world.tags.Atoms = append(world.tags.Atoms, &protocol.ConfigAtomName{Name: "enclave", AtomId: EnclaveTagAtom().Bytes()})
 	world.tag("printer")
 	world.setPolicy(t, strings.Replace(testAclComputeDocument, `"group:builders"`, `"user:builder@example.com"`, 1))
 	return self
@@ -171,5 +172,28 @@ func TestConfigAgentsEnclaveIncarnationIds(t *testing.T) {
 	}
 	if got := state.AgentsEnclaveIncarnationIds(EnclaveIdTagAtom(testConfigId("no enclave")), 0); len(got) != 0 {
 		t.Errorf("an unknown enclave has incarnations: %v", got)
+	}
+}
+
+// An agents' enclave's request is its sponsor's to decide, whoever administers the network (DESIGN §8.6, §17,
+// DESIGN-COMPUTE §9.7): autogroup:self and autogroup:sponsor name the sponsor alone, a lapsed enclave's fall to
+// the admins, as a tagged sidecar's whose sponsor is gone do, and a laptop has no sponsor to name.
+func TestAclEnclavesApproverIsItsSponsor(t *testing.T) {
+	team := newTestAclEnclaveTeam(t)
+	resolve := func(autogroup protocol.AclAutogroup, requester Id) *AclApprovers {
+		atom := AclAutogroupAtom(autogroup)
+		return team.state(t).ResolveApprovers([][]byte{atom.Bytes()}, AclSidecarSubject(requester), nil, aclTestNow)
+	}
+	for _, autogroup := range []protocol.AclAutogroup{protocol.AclAutogroup_ACL_AUTOGROUP_SELF, protocol.AclAutogroup_ACL_AUTOGROUP_SPONSOR} {
+		if got := resolve(autogroup, team.incarnation); !slices.Equal(got.MemberIds, []Id{team.builder}) || got.Autogroups != 0 {
+			t.Errorf("%s of the enclave is %+v, want its sponsor alone", autogroup, got)
+		}
+	}
+	if got := resolve(protocol.AclAutogroup_ACL_AUTOGROUP_SPONSOR, team.laptop); len(got.MemberIds) != 0 || !got.HasAutogroup(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) {
+		t.Errorf("a laptop's sponsor is %+v", got)
+	}
+	team.row(team.incarnation).NotAfter = aclTestNow.UnixMilli() - 1
+	if got := resolve(protocol.AclAutogroup_ACL_AUTOGROUP_SELF, team.incarnation); len(got.MemberIds) != 0 || !got.HasAutogroup(protocol.AclAutogroup_ACL_AUTOGROUP_ADMIN) {
+		t.Errorf("a lapsed enclave's approver is %+v", got)
 	}
 }

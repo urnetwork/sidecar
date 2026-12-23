@@ -472,9 +472,13 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 	var previous *ProgramVersion
 	var installed *Program
 	if request.Update {
-		_, store, err := self.open()
+		record, store, err := self.open()
 		if err != nil {
 			return nil, nil, nil, err
+		}
+		if start != nil {
+			// the approved enclave reads the same history as in templateActivation, which it is no member's device for
+			store.scheduleReader = record.writer.sidecarId
 		}
 		versions, err := store.List(ctx)
 		if err != nil {

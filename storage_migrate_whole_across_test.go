@@ -329,13 +329,15 @@ func TestANamedDeviceOffersTheStoresMoveAsItReadsTheLog(t *testing.T) {
 		}
 		return slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool { return migration.Reason != SidecarMigrationStoreMoved })
 	}
-	designate := func(device testConfigDevice, from testConfigDevice) {
+	designate := func(named testConfigDevice, from testConfigDevice) {
 		t.Helper()
-		log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(device))
+		log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, log.storeIndexerSet(named))
 		left := log.storeIndexerSet(from)
 		left.Store, left.Retire = false, true
 		log.mustPost(log.owner, bridge.SignedType_SIGNED_INDEXER_SET, left)
 		world.store.publish(log)
+		// what the device's follower reads next
+		device.ownIsland(log)
 	}
 	if moves := offered(); len(moves) != 0 {
 		t.Fatalf("a device the log does not name offers %+v", moves[0])

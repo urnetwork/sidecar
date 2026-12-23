@@ -590,6 +590,18 @@ func (self *AgentInboxWatch) pass() error {
 	self.heldLast, self.held = self.held, map[agentInboxReceiptKey]*HarnessWaitRecord{}
 	defer self.tellHeld(targets)
 	var firstErr error
+	// a thread this pass could not read whole still holds what the pass before it found waiting
+	read := map[AgentThreadId]bool{}
+	defer func() {
+		if firstErr == nil {
+			return
+		}
+		for key, held := range self.heldLast {
+			if !read[key.thread] && self.held[key] == nil {
+				self.held[key] = held
+			}
+		}
+	}()
 	for _, repoId := range repoIds {
 		repo := self.client.args.Repo(repoId)
 		if repo == nil {
@@ -611,7 +623,9 @@ func (self *AgentInboxWatch) pass() error {
 				}
 				continue
 			}
-			if err := self.deliverThread(ctx, place, targets, repoId, thread); err != nil && firstErr == nil {
+			if err := self.deliverThread(ctx, place, targets, repoId, thread); err == nil {
+				read[threadId] = true
+			} else if firstErr == nil {
 				firstErr = err
 			}
 		}
@@ -661,6 +675,7 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 				return err
 			}
 			if taken {
+				delete(self.heldLast, key)
 				continue
 			}
 			if target.person {
@@ -709,6 +724,7 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 			if err != nil {
 				return err
 			}
+			delete(self.heldLast, key)
 		}
 	}
 	return nil
