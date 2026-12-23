@@ -26,6 +26,8 @@ type testMcpSearchWorld struct {
 	env     *SearchToolEnv
 	// What the read grant answers from now on.
 	allowed bool
+	// The repos an agents call names; none searches them all.
+	repos []string
 	// Runs on a search's hits before they are grouped.
 	fold func(hits []SearchHit)
 }
@@ -65,7 +67,7 @@ func newTestMcpSearchWorld(t *testing.T, documents ...*indexPendingDocument) *te
 func (self *testMcpSearchWorld) agents(t *testing.T, task string) (*SearchAgentsToolResult, []byte) {
 	t.Helper()
 	wait := 0
-	result, err := self.tools.Agents(t.Context(), self.env, &SearchAgentsToolArgs{Task: task, Since: "2000-01-01T00:00:00Z", WaitMs: &wait})
+	result, err := self.tools.Agents(t.Context(), self.env, &SearchAgentsToolArgs{Task: task, Repos: self.repos, Since: "2000-01-01T00:00:00Z", WaitMs: &wait})
 	if err != nil {
 		t.Fatal(err)
 	}
