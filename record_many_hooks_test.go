@@ -6,6 +6,7 @@
 package sidecar_test
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // An entry reaches EVS only once it is durable: with a sync held, a flush pushes nothing of what waits for it.
@@ -140,4 +142,81 @@ func TestSessionJournalReleaseWaitsForItsAppend(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.check("after the free", []*sidecar.SessionRun{run}, map[sidecar.Id][]*sidecar.SessionJournaled{run.RunId: {first, second, third}})
+}
+
+// Another writer's sync failing under every append turns each round of a writer's away: it goes round LogAppendRounds
+// times and answers that the store failed, or stops at its context's end. An entry with no state beside it is spooled.
+func TestRecordAppendRoundsEnd(t *testing.T) {
+	world := newTestManyWorld(t)
+	run := testSessionRun()
+	first, err := world.toolCall(run, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := world.disk.Store("session")
+	rounds := 0
+	var onRound func()
+	sidecar.SetTestHooks(&sidecar.TestHooks{Barrier: func(name string, key string) {
+		if name != "record.chain.fsync.before" || onRound == nil {
+			return
+		}
+		rounds += 1
+		onRound()
+		batch := sidecar.NewSidecarStoreBatch(other)
+		batch.Put(other, "another-writer", []byte("held"))
+		if err := batch.Commit(); !errors.Is(err, sidecar.ErrSidecarStoreFailed) {
+			t.Errorf("another writer's sync: %v", err)
+		}
+	}})
+	t.Cleanup(func() { sidecar.SetTestHooks(nil) })
+	failing := func(each func(), call func()) {
+		world.disk.FailSyncs(true)
+		rounds, onRound = 0, each
+		call()
+		onRound = nil
+		world.disk.FailSyncs(false)
+	}
+	limit := world.disk.AppendRounds()
+
+	failing(func() {}, func() {
+		if _, err := world.toolCall(run, 1); !errors.Is(err, sidecar.ErrSidecarStoreFailed) || errors.Is(err, sidecar.ErrSidecarStoreBatchStale) {
+			t.Errorf("a tool call: %v", err)
+		}
+	})
+	if rounds != limit {
+		t.Errorf("a tool call went round %d times, want %d", rounds, limit)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	failing(cancel, func() {
+		if _, err := world.journal.Journal(ctx, run, testSessionToolResult("ended", "call 0", "read", "a synthetic result", "", nil)); !errors.Is(err, context.Canceled) {
+			t.Errorf("a journal whose context ended: %v", err)
+		}
+	})
+	if rounds != 1 {
+		t.Errorf("a journal whose context ended went round %d times", rounds)
+	}
+
+	alone := testSessionRun()
+	failing(func() {}, func() {
+		refs, err := world.record.Writer().Append(&sidecar.RecordDraft{
+			Kind: sidecar.RecordKindToolCall, Source: sidecar.RecordSourceObserved, RunId: &alone.RunId, AgentId: alone.AgentId,
+			Body: &protocol.ToolCallBody{ToolName: "read", ToolUseId: "alone"},
+		})
+		if err != nil || len(refs) != 1 || !refs[0].Spooled {
+			t.Errorf("an entry by itself: %+v %v", refs, err)
+		}
+	})
+	if rounds != limit {
+		t.Errorf("an entry by itself went round %d times, want %d", rounds, limit)
+	}
+
+	second, err := world.toolCall(run, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.check("once the disk syncs", []*sidecar.SessionRun{run}, map[sidecar.Id][]*sidecar.SessionJournaled{run.RunId: {first, second}})
+	if _, _, entries := world.stored(); len(entries) != 5 {
+		t.Errorf("%d entries, want two calls' and the one spooled", len(entries))
+	}
 }

@@ -637,42 +637,45 @@ func (self *recordChainAppend) wait() error {
 
 // One entry's append and its wait. build may be called again, with the same seq or another.
 func (self *RecordChainStore) append(logId Id, build func(seq uint64, prev [sha256.Size]byte) (*RecordSealedEntry, error)) (*RecordSealedEntry, error) {
-	for {
+	var entry *RecordSealedEntry
+	err := retryStaleSidecarStore(context.Background(), self.store, func() error {
 		appending := self.beginAppend()
-		entry, err := appending.stage(logId, build)
-		if err != nil {
+		var err error
+		if entry, err = appending.stage(logId, build); err != nil {
 			appending.abandon()
-			return nil, err
+			return err
 		}
-		err = appending.append()
-		if errors.Is(err, ErrSidecarStoreBatchStale) {
-			continue
+		if err := appending.append(); err != nil {
+			return err
 		}
-		if err == nil {
-			err = appending.wait()
-		}
-		if err != nil {
-			return nil, err
-		}
-		return entry, nil
+		return appending.wait()
+	})
+	if err != nil {
+		return nil, err
 	}
+	return entry, nil
 }
 
 // Every journaled entry of logId not yet acknowledged, in seq order, with exactly the bytes it was signed and sealed
 // with: what a restarted writer re-sends when it does not know a push's outcome (D-MCP-10). Each holds its key and
 // salt, which the caller clears once it is done with them.
 func (self *RecordChainStore) Pending(logId Id) ([]*RecordSealedEntry, error) {
-	for {
+	var entries []*RecordSealedEntry
+	err := retryStaleSidecarStore(context.Background(), self.store, func() error {
 		epoch := SidecarStoreEpoch(self.store)
-		entries, err := self.readPending(logId)
+		var err error
+		entries, err = self.readPending(logId)
 		if SidecarStoreEpoch(self.store) == epoch {
-			return entries, err
+			return err
 		}
 		// a failed sync took entries back while they were read
 		for _, entry := range entries {
 			entry.Clear()
 		}
-	}
+		entries = nil
+		return ErrSidecarStoreBatchStale
+	})
+	return entries, err
 }
 
 // Pending, as the chain stands: a file reads as it was appended, so an entry read here is durable.
@@ -766,11 +769,7 @@ func (self *RecordChainStore) PendingLogIds() ([]Id, error) {
 // dropped record holds a seq above the head file's, the head file takes it first, so the head survives the
 // record. A seq the journal does not hold is skipped, so an acknowledgment may repeat.
 func (self *RecordChainStore) Acknowledge(logId Id, seqs []uint64) error {
-	for {
-		if err := self.acknowledge(logId, seqs); !errors.Is(err, ErrSidecarStoreBatchStale) {
-			return err
-		}
-	}
+	return retryStaleSidecarStore(context.Background(), self.store, func() error { return self.acknowledge(logId, seqs) })
 }
 
 // Acknowledge in one batch, which a sync that fails first turns away.

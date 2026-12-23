@@ -31,7 +31,6 @@ import (
 	cryptorand "crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -337,11 +336,7 @@ type recordCounterDocument struct {
 
 // Records the committed path counter and the durable chain that accounts for the files through it.
 func (self *recordWriter) writeCounter(logId Id, counter uint64) error {
-	for {
-		if err := self.writeCounterOnce(logId, counter); !errors.Is(err, ErrSidecarStoreBatchStale) {
-			return err
-		}
-	}
+	return retryStaleSidecarStore(context.Background(), self.store, func() error { return self.writeCounterOnce(logId, counter) })
 }
 
 // writeCounter in a batch begun before it reads the head, which may name an entry whose sync is still to come: the

@@ -54,6 +54,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				AutoLockTimeout:       settings.KeychainSettings.AutoLockTimeout,
 				// §53.2 names the log and no size, so this is a reading
 				LogCheckpointByteCount:  16 * 1024 * 1024,
+				LogAppendRounds:         8,
 				DocumentChangeByteCount: 64 * 1024,
 				DocumentChangeCount:     256,
 			},

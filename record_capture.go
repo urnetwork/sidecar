@@ -413,17 +413,14 @@ type recordQueuedEntry struct {
 // they are durable, waiting with no lock held. The entries it answers are in their queues from the append, in seq
 // order, and no plan takes one before its sync. seal runs again when another writer's sync failed under it.
 func (self *recordWriter) appendSealed(seal func(appending *recordChainAppend, env *RecordSealEnv) ([]recordQueuedEntry, error)) error {
-	for {
+	return retryStaleSidecarStore(context.Background(), self.store, func() error {
+		// refused where it signed on entries a failed sync took back
 		appending, err := self.startSealed(SidecarStoreEpoch(self.store), seal)
-		if errors.Is(err, ErrSidecarStoreBatchStale) {
-			// it signed on entries that sync took back
-			continue
-		}
 		if err != nil {
 			return err
 		}
 		return self.finishSealed(appending)
-	}
+	})
 }
 
 // appendSealed up to its wait, which is finishSealed's: once, refused with ErrSidecarStoreBatchStale where a sync

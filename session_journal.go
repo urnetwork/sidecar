@@ -478,26 +478,24 @@ func (self *SessionJournal) JournalWith(ctx context.Context, run *SessionRun, co
 	}
 	journaled := []*SessionJournaled{}
 	hasFailed := false
-	for {
+	err := retryStaleSidecarStore(ctx, self.store, func() error {
 		appended, err := self.appendNodes(ctx, run, companion, nodes[len(journaled):])
 		durable, waitErr := self.awaitNodes(run.RunId, appended)
 		journaled = append(journaled, durable...)
-		if waitErr != nil {
-			if hasFailed {
-				return journaled, waitErr
-			}
-			// the sync took the rest back, and with them what they were built on: again from the files, once
-			hasFailed = true
-			continue
+		if waitErr == nil {
+			return err
 		}
-		if errors.Is(err, ErrSidecarStoreBatchStale) {
-			continue
+		if hasFailed {
+			return waitErr
 		}
-		if err == nil && companion != nil && len(journaled) == len(nodes) && 0 < len(nodes) {
-			self.appendCompanion(companion(), journaled[len(journaled)-1])
-		}
-		return journaled, err
+		// the sync took the rest back, and with them what they were built on: again from the files, once
+		hasFailed = true
+		return ErrSidecarStoreBatchStale
+	})
+	if err == nil && companion != nil && len(journaled) == len(nodes) && 0 < len(nodes) {
+		self.appendCompanion(companion(), journaled[len(journaled)-1])
 	}
+	return journaled, err
 }
 
 // Writes a companion its node's append did not take.
@@ -890,10 +888,14 @@ func (self *SessionJournal) drawNodeId() (Id, error) {
 
 // The node a key of a run names, false for one the run has not journaled: what a caller builds a call's context from.
 func (self *SessionJournal) Node(runId Id, key string) (Id, [sha256.Size]byte, bool) {
-	for {
+	var found *sessionJournalNodeState
+	err := retryStaleSidecarStore(context.Background(), self.store, func() error {
 		state, err := self.runState(runId)
-		if err != nil || self.confirmWorkKey(context.Background(), runId, state, key) != nil {
-			return Id{}, [sha256.Size]byte{}, false
+		if err != nil {
+			return err
+		}
+		if err := self.confirmWorkKey(context.Background(), runId, state, key); err != nil {
+			return err
 		}
 		node, appended := func() (*sessionJournalNodeState, *sessionJournalAppend) {
 			self.journalLock.Lock()
@@ -904,14 +906,17 @@ func (self *SessionJournal) Node(runId Id, key string) (Id, [sha256.Size]byte, b
 			}
 			return node, node.appended
 		}()
-		if node == nil {
-			return Id{}, [sha256.Size]byte{}, false
+		if appended.wait() != nil {
+			// a failed sync took the node back: what the files hold says whether the run has it now
+			return ErrSidecarStoreBatchStale
 		}
-		if appended.wait() == nil {
-			return node.NodeId, [sha256.Size]byte(node.ChainSha256), true
-		}
-		// a failed sync took the node back: what the files hold says whether the run has it now
+		found = node
+		return nil
+	})
+	if err != nil || found == nil {
+		return Id{}, [sha256.Size]byte{}, false
 	}
+	return found.NodeId, [sha256.Size]byte(found.ChainSha256), true
 }
 
 // Consults the record only for a prepared key missing from the normal index.

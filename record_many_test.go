@@ -7,6 +7,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"runtime"
@@ -461,4 +462,49 @@ func TestRecordManyGoOnAfterAFaultAtEveryStep(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A disk that fails every sync gives each of many agents its error, however many write at once, and none goes round for
+// ever. Once the disk syncs again each call takes, once.
+func TestRecordManyEndOnADiskThatFailsEverySync(t *testing.T) {
+	const agentCount = 32
+	world := newTestManyWorld(t)
+	// the process's first append marks the directory as one with a log, once
+	if _, err := world.toolCall(testSessionRun(), 0); err != nil {
+		t.Fatal(err)
+	}
+	runs := []*sidecar.SessionRun{}
+	for range agentCount {
+		runs = append(runs, testSessionRun())
+	}
+	told := map[sidecar.Id][]*sidecar.SessionJournaled{}
+	callAll := func() []error {
+		errs := make([]error, agentCount)
+		journaled := make([]*sidecar.SessionJournaled, agentCount)
+		var calls sync.WaitGroup
+		for i, run := range runs {
+			calls.Go(func() { journaled[i], errs[i] = world.toolCall(run, 0) })
+		}
+		calls.Wait()
+		for i, run := range runs {
+			if errs[i] == nil {
+				told[run.RunId] = append(told[run.RunId], journaled[i])
+			}
+		}
+		return errs
+	}
+	world.disk.FailSyncs(true)
+	for i, err := range callAll() {
+		if !errors.Is(err, sidecar.ErrSidecarStoreFailed) || errors.Is(err, sidecar.ErrSidecarStoreBatchStale) {
+			t.Errorf("agent %d on a disk that syncs nothing: %v", i, err)
+		}
+	}
+	world.disk.FailSyncs(false)
+	for i, err := range callAll() {
+		if err != nil {
+			t.Errorf("agent %d once the disk syncs: %v", i, err)
+		}
+	}
+	world.start(world.disk.Cut(sidecar.DiskCutsForTest[0]))
+	world.check("after the failures", runs, told)
 }
