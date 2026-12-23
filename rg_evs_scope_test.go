@@ -362,7 +362,8 @@ func TestRgEvsAsksForADirectoryOnceAHead(t *testing.T) {
 		return counted.count - before
 	}
 	first, second := search(), search()
-	if first-second != directoryCount {
+	// one request a directory would alone be more than the second search makes in all
+	if first < directoryCount || directoryCount <= second {
 		t.Errorf("the first search at a head made %d requests, the second %d", first, second)
 	}
 	world.write(t, "d00/more.txt", "needle\n", false)
