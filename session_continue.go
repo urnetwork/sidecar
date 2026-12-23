@@ -916,10 +916,12 @@ func (self *harnessSessionJournal) adoptNodes(path []*sessionContinueNode) error
 				updated := *held.node
 				updated.untrustedAccounting = untrustedAccounting
 				replaced := &harnessSessionNode{node: &updated, journaled: held.journaled}
+				replaced.shape.Store(held.shape.Load())
 				sessionRun.keyNodes[node.key] = replaced
+				sessionRun.replaced = true
 				for _, heir := range self.runs {
 					if heir.inherited[node.key] == held {
-						heir.inherited[node.key] = replaced
+						heir.inherited[node.key], heir.replaced = replaced, true
 					}
 				}
 			}

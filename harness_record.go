@@ -69,6 +69,10 @@ type harnessSessionNode struct {
 	node      *HarnessJournalNode
 	journaled *SessionJournaled
 	native    *SessionJournal
+	// its place on its path, the root's 1, 0 before a render finds it; under the journal's lock
+	depth int
+	// its place in a context, nil before its first render (harness_record_render.go)
+	shape atomic.Pointer[harnessNodeShape]
 }
 
 // One run's nodes, by key, and its last call's context.
@@ -81,6 +85,9 @@ type harnessSessionRun struct {
 	// continuations now starting from its adopted nodes
 	adoptionCount int
 	call          *protocol.CallContext
+	// the last call's render, under its own lock, and whether a node it holds was replaced since
+	render   harnessRunRender
+	replaced bool
 }
 
 // The Harness's context journal over CTXH's session journal and harness-3.
@@ -346,30 +353,38 @@ func (self *harnessSessionJournal) hasInterruptedStrengthTransition(runId Id, in
 	return len(harnessCompleteStrengthPath(nodes)) < len(nodes)
 }
 
-// A path's nodes as a render takes them: live, the entries as the loop journaled them, each with its trust, for the
-// request sent; or as recorded, the journal's items and parts, for the request's hash, a mail tool's result as its
-// reference, which names the hash of the text the model read in the text's place, as a rebuild reads it (§24.9;
-// QD-1631).
+// A path's nodes as a render takes them, one of harnessRenderNode for each.
 func harnessRenderNodes(path []*harnessSessionNode, recorded bool) ([]*SessionRenderNode, error) {
 	nodes := make([]*SessionRenderNode, 0, len(path))
 	for _, node := range path {
-		renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type())}
-		if node.node.fileEdit != nil {
-			renderNode.Type = SessionNodeFileEdit
-		}
-		if recorded {
-			renderNode.Item = node.journaled.Item
-			renderNode.Parts = node.journaled.Parts
-		} else {
-			item, err := SessionHarnessEntryWithTrust(node.node.Entry, node.node.Untrusted, node.node.Sender).Json()
-			if err != nil {
-				return nil, err
-			}
-			renderNode.Item = item
+		renderNode, err := harnessRenderNode(node, recorded)
+		if err != nil {
+			return nil, err
 		}
 		nodes = append(nodes, renderNode)
 	}
 	return nodes, nil
+}
+
+// A node as a render takes it: live, the entry as the loop journaled it, with its trust, for the request sent; or as
+// recorded, the journal's item and parts, for the request's hash, a mail tool's result as its reference, which names
+// the hash of the text the model read in the text's place, as a rebuild reads it (§24.9; QD-1631).
+func harnessRenderNode(node *harnessSessionNode, recorded bool) (*SessionRenderNode, error) {
+	renderNode := &SessionRenderNode{NodeId: node.journaled.NodeId, Type: SessionNodeTypeOfPi(node.node.Entry.Type())}
+	if node.node.fileEdit != nil {
+		renderNode.Type = SessionNodeFileEdit
+	}
+	if recorded {
+		renderNode.Item = node.journaled.Item
+		renderNode.Parts = node.journaled.Parts
+		return renderNode, nil
+	}
+	item, err := SessionHarnessEntryWithTrust(node.node.Entry, node.node.Untrusted, node.node.Sender).Json()
+	if err != nil {
+		return nil, err
+	}
+	renderNode.Item = item
+	return renderNode, nil
 }
 
 // The call's params as CallContext.params holds them: its model, maxima, run, agent and budget, RFC 8785.
@@ -408,13 +423,15 @@ func (self *harnessSessionJournal) renderTurn(ctx context.Context, args *Harness
 			return nil, err
 		}
 	}
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	request, recorded, err := self.renderCallWithLock(args, receipt)
+	request, recorded, err := self.render(args, receipt)
 	if err != nil {
 		return nil, err
 	}
-	self.runs[args.RunId].call = recorded
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if sessionRun, ok := self.runs[args.RunId]; ok {
+		sessionRun.call = recorded
+	}
 	return request, nil
 }
 
@@ -436,12 +453,7 @@ func (self *harnessRenderSnapshot) recordedContext() *protocol.CallContext {
 
 // Captures the native render and recorded context independently of the run's last-call cache.
 func (self *harnessSessionJournal) renderSnapshot(args *HarnessRenderArgs) (*harnessRenderSnapshot, error) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if self.runs[args.RunId] == nil {
-		return nil, fmt.Errorf("%w: the call's run is not journaled here", ErrSessionRenderRefused)
-	}
-	request, recorded, err := self.renderWithLock(args)
+	request, recorded, err := self.render(args, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -452,21 +464,11 @@ func (self *harnessSessionJournal) renderSnapshot(args *HarnessRenderArgs) (*har
 	return &harnessRenderSnapshot{requestJson: requestJson, recorded: recorded}, nil
 }
 
-// Renders the live request and its recorded context from one journal view.
-func (self *harnessSessionJournal) renderWithLock(args *HarnessRenderArgs) (*InferRequest, *protocol.CallContext, error) {
-	return self.renderCallWithLock(args, nil)
-}
-
-// Renders the journal view and takes the optional receipt's native path from that same view.
-func (self *harnessSessionJournal) renderCallWithLock(args *HarnessRenderArgs, receipt *harnessTurnReceipt) (*InferRequest, *protocol.CallContext, error) {
-	path, err := self.pathWithLock(args.RunId, args.InputNodeId)
-	if err != nil {
-		return nil, nil, err
-	}
-	system, ok := self.nodeWithLock(args.RunId, args.SystemNodeId)
-	if !ok {
-		return nil, nil, fmt.Errorf("%w: the call's system node is not journaled here", ErrSessionRenderRefused)
-	}
+// Renders the live request and its recorded context from the whole path, twice: harness_record_render.go's requests, for
+// a renderer it does not go on from and as its tests' reference.
+func (self *harnessSessionJournal) renderWhole(path []*harnessSessionNode, system *harnessSessionNode, args *HarnessRenderArgs,
+	receipt *harnessTurnReceipt) (*InferRequest, *protocol.CallContext, error) {
+	var err error
 	systemNodeId := system.journaled.NodeId
 	renderer := self.renderer
 	for _, node := range path {
@@ -535,18 +537,7 @@ func (self *harnessSessionJournal) renderCallWithLock(args *HarnessRenderArgs, r
 	if err != nil {
 		return nil, nil, err
 	}
-	exact := true
-	for _, node := range path {
-		// a marker, a stub or mail kept by reference stands where the request sent held something else
-		if 0 < node.journaled.Redactions || 0 < node.journaled.Stubs || node.journaled.Form == SessionItemMailReference {
-			exact = false
-		}
-		for _, part := range node.journaled.Parts {
-			if part.GetOmitted() {
-				exact = false
-			}
-		}
-	}
+	exact := !slices.ContainsFunc(path, func(node *harnessSessionNode) bool { return harnessNodeInexact(node.journaled) })
 	input := path[len(path)-1]
 	call := &protocol.CallContext{
 		InputNodeId:   input.journaled.NodeId.Bytes(),
@@ -604,11 +595,7 @@ func harnessSealedSessionEntry(entry *RecordEntryRef) bool {
 // verified from the same vault; the input is always one this journal sealed.
 func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*SessionRenderNode, request *InferRequest, call *protocol.CallContext) {
 	input := path[len(path)-1]
-	if !call.GetExact() || len(live) != len(path) || input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) {
-		return
-	}
-	record, ok := input.native.record.(*SidecarRecord)
-	if !ok || record == nil || record.writer == nil {
+	if len(live) != len(path) || input.native == nil || input.journaled.Entry == nil {
 		return
 	}
 	vault := input.journaled.Entry.LogId
@@ -621,8 +608,7 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 				held.journaled.Entry.LogId != vault {
 				return
 			}
-		} else if held.node.archived == nil || held.journaled != held.node.archived || held.node.recorded == nil ||
-			held.node.untrustedAccounting || held.node.archivedLogId != vault {
+		} else if !held.readBackOwn() || held.node.archivedLogId != vault {
 			// reopened: recorded is set only for the writer's own observed entry (harnessNodesFromSessionView)
 			return
 		}
@@ -632,7 +618,20 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 			return
 		}
 	}
-	sent, err := SessionRequestSha256Of(request)
+	self.takeOwned(input, vault, call, func() ([sha256.Size]byte, error) { return SessionRequestSha256Of(request) })
+}
+
+// Retains the call whose path, up to input, is this run's whole in vault, and the hash of its request as sent.
+func (self *harnessTurnReceipt) takeOwned(input *harnessSessionNode, vault Id, call *protocol.CallContext,
+	sentSha256 func() ([sha256.Size]byte, error)) {
+	if !call.GetExact() || input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) || input.journaled.Entry.LogId != vault {
+		return
+	}
+	record, ok := input.native.record.(*SidecarRecord)
+	if !ok || record == nil || record.writer == nil {
+		return
+	}
+	sent, err := sentSha256()
 	if err != nil {
 		return
 	}
@@ -1253,7 +1252,7 @@ func (self *harnessSessionJournal) Reopened(ctx context.Context, runId Id, nodes
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	sessionRun := self.runWithLock(runId)
-	sessionRun.keyNodes, sessionRun.open, sessionRun.call = keyNodes, true, nil
+	sessionRun.keyNodes, sessionRun.open, sessionRun.call, sessionRun.replaced = keyNodes, true, nil, true
 	return nil
 }
 

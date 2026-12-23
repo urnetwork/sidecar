@@ -259,13 +259,13 @@ func (self *testHarnessAssistantAppendWorld) prepareAppend(t *testing.T) *testHa
 		if attempt.input.key == "" || attempt.system.key == "" {
 			t.Fatal("the original input and system are not on the same path")
 		}
-		request, recorded, err := self.journal.renderWithLock(&args)
-		if err != nil {
-			t.Fatal(err)
-		}
-		attempt.prepared = &harnessTurnCall{request: request, selection: selection}
-		attempt.context = proto.Clone(recorded).(*protocol.CallContext)
 	}()
+	request, recorded, err := self.journal.render(&args, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt.prepared = &harnessTurnCall{request: request, selection: selection}
+	attempt.context = proto.Clone(recorded).(*protocol.CallContext)
 	attempt.requestSha, err = SessionRequestSha256Of(attempt.prepared.request)
 	if err != nil || !attempt.context.GetExact() || !bytes.Equal(attempt.context.GetInputNodeId(), attempt.input.nodeId.Bytes()) ||
 		!bytes.Equal(attempt.context.GetSystemNodeId(), attempt.system.nodeId.Bytes()) ||
