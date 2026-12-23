@@ -5525,8 +5525,9 @@ unpair  ur login -> top-level client as the next generation -> remove C
                     (§16.11; on phones in memory, while its view is open), deleted with a lost read; never a
                     query (owner decision 171)
     storage.state   file class storage: the person's cap and cache choices for this network, over 5.4's
-                    Storage settings (owner decision 816), the store in use, and the store an export
-                    brought back, its Genesis naming its directory below (§11.13.1)
+                    Storage settings (owner decision 816), the store in use, the store an export brought back
+                    and each store that arrived whole from another device, their Genesis naming their
+                    directories below, and whether a store this device held went to another one (§11.13.1)
   store/<network_id>/  Community's held store, the device's island or, on the store indexer, the network
                     store (owner decision 816; §11.13.1): §11.4's place names (repo/ head/ log/ pb/ idx/ slot/
                     hp/ pmap/ pidx/ drops/ gkm/ seg/ pack/, and what the first cluster holds for a network) as
@@ -15390,6 +15391,39 @@ unclaimed where no device took the log, an Owner's device that still uses the ho
 local Pro a paid plan whose store is local keeps its log at api, which goes on taking entries, so its hosted store does
           not move down whole; the move refuses and says so
 ```
+
+**A network store's whole move to another device** (D-EVS-77, D-TEAM-36; the narrowest readings of §7.9's Indexers and handoff rows; FS-132):
+
+```text
+named     an Owner's confirmed choice of another store indexer (`ur indexer add --store` there, or an app's
+          SetStoreIndexer) signs two designations in one act, with one presence check: the new device's with store,
+          then the old one's without, its services kept, or its retirement where it runs none. The new one is an
+          Owner's own consented daemon: never a member's device, a paired one or an app's, and no enclave on either
+          side. The choice moves nothing yet, and choosing the old holder again before the move starts takes it back
+who       the device chosen pulls the store by its own hand, with what the store already lets it read and administer.
+          It proposes the move once the log it follows names it, and takes the proposal back if the log stops doing so
+holder    until its log stops, the old holder goes on holding, sequencing and serving, and its devices go on using it
+          though the log names the next one. A device that joins meanwhile sees the store indexer offline
+claim     the config repo is cut first under the move's id, as in a move down
+log       the mover reads the log whole and verifies it from its Genesis. Its holder then stops it at exactly the tip
+          read, durably, asked by the one device its own log names, over that device's own evs/store stream
+          (POST /network/config/release {n, chain}). A log that took an entry meanwhile answers 409
+          config_tip_moved, goes on and is read again. Only a stopped log is written to the mover's store, which
+          continues it, so no two holders sequence it
+back      before the stop, another move's claim, a run that does not verify or a log that names another device by then
+          opens the config repo again and nothing moved. After it the move only goes on
+place     the store arrives at store/<network_id>-<g8>/, its directory for good, beside the mover's own island, which
+          stays what it was. A device whose island founded the store has it back in its own store directory, where it
+          stands stopped, continued with what its holder appended
+repos     as in a move down: each repo is cut at the holder, its key objects and history copied and verified by their
+          hashes, activated and freed
+switch    the mover takes its store into use once every repo is freed or left behind. The old holder's own clients
+          follow as soon as its log is released, and every other device at its first moved answer, only to the holder
+          the log names (§7.9's handoff row). The old holder's store stays open, in use by no one, to give the rest
+          and to say where it went
+```
+
+Not built, and refused as an incomplete migration: the first move of an island whole into another device's new store, and a removal's move into one device's island (§11.12).
 
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
@@ -34075,7 +34109,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `GET /network/config/projection?after=`; `POST /network/config/projection`, `/delta` | Client | Read authorization-log entries; publish a base or a statement, which api sequences into the log within §7.9's per-network append limits, answering 429 beyond them (revocations, `Suspend`, `BridgeWithdraw` and `RecoveryVeto` exempt) | §7.9, §7.17 |
 | `POST /network/config/reseed` | Client (member devices other than read_only ones; reseed mode only) | Resume the authorization log after a site loss from member devices' verbatim runs and pins: api checks links, signatures and signer rules against the restored `network_acl_head` and adopts each entry once devices of two members hold it, never re-sequencing | §7.9, §7.17 |
 | `POST /network/config/adopt` | Client (a Pro or Team network with no entry 0 at api, or one inside a downgrade's or lapse's grace) | An upgrade's first migration uploads its Community store's log, {genesis, entries from the retention point, their bases' rows, config_pushes from version 1}: api checks it as a new device would, as a site-loss upload and by descent from C_0, writes entry 0 and the entries at their positions and becomes the log's writer, refusing a second but for a renewal inside a grace, which returns its log's entries past api's tip at their positions, gates enforcing again (D-TEAM-36; [owner decision 816](#od-816)'s answer 20; §7.9's upgrade row; [owner decision 816](#od-816)) | §7.9, §7.17 |
-| `POST /network/config/release` | Client (an untagged, lasting device of an Owner's, of a Community network whose hosted log still stands) | Stops the hosted log at `{n, chain}`, its tip, for the store of that device that takes it over: api records the hand-back's pin and appends nothing until `POST /network/config/adopt` brings the log back, whatever the network pays meanwhile. 409 `config_adopted` while the plan keeps the log at api, 403 for another pin or another caller; the same call again answers the same tip (D-EVS-80; [owner decision 816](#od-816)) | §7.9, §11.13.1 |
+| `POST /network/config/release` | Client (an untagged, lasting device of an Owner's, of a Community network whose hosted log still stands) | Stops the hosted log at `{n, chain}`, its tip, for the store of that device that takes it over: api records the hand-back's pin and appends nothing until `POST /network/config/adopt` brings the log back, whatever the network pays meanwhile. 409 `config_adopted` while the plan keeps the log at api, 403 for another pin or another caller; the same call again answers the same tip (D-EVS-80; [owner decision 816](#od-816)). A network store's holder answers the same call on `evs/store`, to the one device its log names the store indexer, 409 `config_tip_moved` for a log past the pin (D-EVS-77) | §7.9, §11.13.1 |
 | `POST /acl/ack` | Client | Acknowledge an authorization-log position (propagation) | §8.17 |
 | `POST /acl/invite`, `/acl/accept-invite` | Client | Cross-network share invites, carrying sealed bridge tables | §8.17 |
 | `POST /socket/registrations` | Client (sidecar-classified, on the `strict_exp` allowlist) | Replace the full registration set, in pages of at most 1,024 entries over key ranges under one `set_version`, each taking a per-client bucket token; returns statuses, server time, keys; an `evs/store` registration carries `store_genesis`, its store Genesis's SHA-256, beside its mark in `app_mode`, both under its signed claim (D-SOCK-22; [owner decision 816](#od-816)'s answer 23) | §9.5, §9.15 |

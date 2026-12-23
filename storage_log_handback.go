@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A renewal's hosted log handed back to api where no store took it (§7.9's downgrade row; §11.13.1's downgrade row;
 // D-EVS-80; QD-1569). A payment within a grace leaves api's log stopped at its tip until the network says who

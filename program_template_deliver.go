@@ -117,6 +117,7 @@ func (self *templateDelivery) begin(ctx context.Context, run *templateRun, work 
 		}
 		run.start, run.guard.base = taken, taken
 	}
+	run.preview = self.preview
 	room := templateRunRoom{}
 	room.findings, room.lines = self.room()
 	run.room = &room
@@ -147,6 +148,9 @@ func (self *templateDelivery) retained(ctx context.Context, run *templateRun, re
 		maps.Copy(tree, result.written)
 	}
 	self.words.left, self.words.summary = result.left, result.reply
+	if result.tree != nil {
+		self.review = result.review
+	}
 	for _, check := range outcome.Checks {
 		line := check.Name + ": " + check.State
 		if check.Left != 0 {

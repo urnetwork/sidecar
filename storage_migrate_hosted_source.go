@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The hosted store's side of a whole move down, read as the copy reads a held store's snapshot (§11.13.1's copy row;
 // §7.9's downgrade row): one stopped repo's objects over the hosted services, since no device holds that store.

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 )
 
@@ -70,6 +71,12 @@ type StorageStateRecord struct {
 	// The store an export brought back to this device, from before its first object: beside the store in use until its
 	// log admits this device, and the one in use from then on, at a directory of its own (storage_restore.go).
 	StoreRestored *storageStateRestored `json:"store_restored,omitempty"`
+	// The Genesis digest of each store that arrived here whole from another device, whose directory is its own for good,
+	// beside the island this device founded (storage_migrate_whole_across.go).
+	StoresBeside [][]byte `json:"stores_beside,omitempty"`
+	// The network store this device held went whole to the device its log names: it stays open to give what is left of
+	// it and to say where it went, and it is no store in use (storage_migrate_whole_across.go).
+	StoreLeft bool `json:"store_left,omitempty"`
 	// The hosted log this device's clients still use was seen to stop with the plan, so a plan that comes back needs an
 	// Owner's device to hand it back to api (storage_log_handback.go).
 	HostedLogStopped bool `json:"hosted_log_stopped,omitempty"`
@@ -158,6 +165,10 @@ func (self *StorageStateRecord) clone() *StorageStateRecord {
 	record.StoreInUse = self.StoreInUse.clone()
 	record.StoreArriving = self.StoreArriving.clone()
 	record.StoreRestored = self.StoreRestored.clone()
+	record.StoresBeside = nil
+	for _, genesisSha256 := range self.StoresBeside {
+		record.StoresBeside = append(record.StoresBeside, bytes.Clone(genesisSha256))
+	}
 	if self.Format2 != nil {
 		format2 := *self.Format2
 		record.Format2 = &format2
@@ -234,7 +245,8 @@ func readStorageStateRecord(store SidecarStore) (*StorageStateRecord, error) {
 	}
 	record := &StorageStateRecord{}
 	if err := json.Unmarshal(content, record); err != nil || record.Version != storageStateVersion ||
-		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) {
+		(record.StoreInUse != nil && !record.StoreInUse.valid()) || (record.StoreRestored != nil && !record.StoreRestored.valid()) ||
+		slices.ContainsFunc(record.StoresBeside, func(genesisSha256 []byte) bool { return len(genesisSha256) != sha256.Size }) {
 		return nil, fmt.Errorf("%w: storage.state does not decode", ErrSidecarStoreFailed)
 	}
 	return record, nil

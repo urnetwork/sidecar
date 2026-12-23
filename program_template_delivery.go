@@ -134,6 +134,10 @@ type ProgramTemplateRunDelivery struct {
 	Lines int `json:"lines"`
 	// The person's answered request that covers this head's push, its draft and its ready mark (QD-2096).
 	Request *Id `json:"request,omitempty"`
+	// The independent review's verdict on the branch's work, nil where none judged it, and whether its person sent it
+	// anyway: until then no run sends what failed without asking first (§49.8).
+	Review     *HarnessReview `json:"review,omitempty"`
+	SentAnyway bool           `json:"sent_anyway,omitempty"`
 	// CI's state on Head, and how many of its checks failed.
 	Ci        string `json:"ci,omitempty"`
 	CiFailing int    `json:"ci_failing,omitempty"`
@@ -150,7 +154,16 @@ func (self *ProgramTemplateRunDelivery) clone() *ProgramTemplateRunDelivery {
 		request := *self.Request
 		copied.Request = &request
 	}
+	copied.Review = self.Review.clone()
 	return &copied
+}
+
+// The failed verdict its person hasn't sent it over yet, nil for none.
+func (self *ProgramTemplateRunDelivery) unpassed() *HarnessReview {
+	if self == nil || self.SentAnyway || !self.Review.failed() {
+		return nil
+	}
+	return self.Review
 }
 
 // Whether a record's delivery is one a runner writes. Prefix is the program's own.
@@ -159,7 +172,8 @@ func (self *ProgramTemplateRunDelivery) valid() bool {
 		templatePath(self.Repository) && templatePath(self.Branch) && strings.HasPrefix(self.Branch, "ur/") &&
 		(self.Kept == "" || templatePath(self.Kept) && strings.HasPrefix(self.Kept, "ur/")) &&
 		(self.State == ProgramTemplateDeliveryKept || self.Pull != "") && (self.Pull == "") == (self.PullHead == "") &&
-		(len(self.Unpushed) == 0 || self.Unpushed[len(self.Unpushed)-1] == self.Head) && self.Lines >= 0 && self.CiFailing >= 0
+		(len(self.Unpushed) == 0 || self.Unpushed[len(self.Unpushed)-1] == self.Head) && self.Lines >= 0 && self.CiFailing >= 0 &&
+		self.Review.valid() && (!self.SentAnyway || self.Review.failed())
 }
 
 // "CI failing: 1", the row a person reads beside the pull request, "" where CI passes or wasn't read.
@@ -224,6 +238,9 @@ func (self *ProgramTemplateRunDelivery) words() string {
 		case ProgramTemplateDeliveryDraft:
 			text = pull + " is a draft"
 		}
+	}
+	if self.SentAnyway && text != "" {
+		text += "; you sent it over its review"
 	}
 	if ci := self.CiText(); ci != "" && text != "" {
 		text += "; " + ci
@@ -434,6 +451,8 @@ type templateDeliverArgs struct {
 	branch ProgramTemplateBranch
 	// The branch's pack, for the push.
 	pack *EvsGitPackWriter
+	// The failed review the person must send it over before the tap itself (§49.8), nil for none.
+	review *HarnessReview
 }
 
 // What came of it.
@@ -474,6 +493,8 @@ type templateDelivery struct {
 	files  map[string]string
 	// The changes to checks the person declined or closed, by their keys.
 	refused map[string]bool
+	// The run's own review of its finished work, set before keep, nil where it had none.
+	review *HarnessReview
 	// Set by keep.
 	built *templateBuilt
 }
@@ -648,6 +669,12 @@ func (self *templateDelivery) keep(ctx context.Context, candidate map[string]str
 	} else if self.named(ctx, result.Branch) {
 		result.Branch = self.branchName("-" + self.run.String()[:8])
 	}
+	if self.review != nil {
+		result.Review = self.review.clone()
+	} else if self.taken && (len(findings) == 0 || self.prior.Review.failed()) {
+		// nothing judged it since, so the earlier verdict stands, and a pass only while the work is the same
+		result.Review, result.SentAnyway = self.prior.Review.clone(), self.prior.SentAnyway
+	}
 	if self.settings.FindingMaxCount < len(result.Findings) || self.settings.LineMaxCount < result.Lines {
 		return nil, fmt.Errorf("%w: more than one pull request holds", ErrProgramInvalid)
 	}
@@ -676,6 +703,24 @@ func (self *templateDelivery) keep(ctx context.Context, candidate map[string]str
 	result.Head, result.Unpushed = built.branch.Head, built.commits
 	self.built = built
 	return result, nil
+}
+
+// The outward action a run's finished work leads to, for its reviewer: one push, one draft and its ready mark (§41.12).
+func (self *templateDelivery) preview() string {
+	branch, target := self.branchName(""), "the default branch"
+	if self.state != nil && self.state.Target != "" {
+		target = self.state.Target
+	}
+	switch {
+	case self.taken && self.prior.Pull != "":
+		return fmt.Sprintf("Update pull request %s in %s: push %s, against %s", self.prior.Pull, self.repository, self.prior.Branch, target)
+	case self.host == nil:
+		return fmt.Sprintf("Keep the branch %s in %s. No connection can push it", branch, self.repository)
+	}
+	if self.taken {
+		branch = self.prior.Branch
+	}
+	return fmt.Sprintf("Open one draft pull request in %s: push %s, against %s, and mark it ready once CI passes", self.repository, branch, target)
 }
 
 // Whether a new branch's name is taken: on the host, as a pull request since closed or merged left it, or by an earlier
@@ -715,7 +760,7 @@ func (self *templateDelivery) propose(ctx context.Context, kept *ProgramTemplate
 		return result, err
 	}
 	delivered, err := self.host.Deliver(ctx, &templateDeliverArgs{proposal: proposal, branch: built.branch, pack: built.pack,
-		line: self.words.tapLine(self.repository, len(result.Findings), result.Pull != "")})
+		line: self.words.tapLine(self.repository, len(result.Findings), result.Pull != ""), review: result.unpassed()})
 	switch {
 	case errors.Is(err, errTemplateUnanswered):
 		result.Reason = ProgramTemplateDeliveryUnanswered
@@ -736,6 +781,7 @@ func (self *templateDelivery) propose(ctx context.Context, kept *ProgramTemplate
 	}
 	result.Pull, result.PullHead, result.Unpushed = delivered.Pull, result.Head, nil
 	result.Request = &delivered.Request
+	result.SentAnyway = result.Review.failed()
 	self.watch(ctx, result)
 	return result, nil
 }

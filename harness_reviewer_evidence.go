@@ -275,7 +275,8 @@ func (self *harnessAgent) reviewDirectory() string {
 // before it, as when the person turned the review on since, the tree that the first pass's gate pinned stands in.
 func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harnessDeliveryReviewer) {
 	reviewer := self.reviewer
-	if reviewer == nil {
+	if reviewer == nil || self.template != nil {
+		// a template's runner has both trees whole
 		return
 	}
 	if self.delivery.laterActive != 0 {
