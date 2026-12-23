@@ -64,6 +64,8 @@ type urEnclaveBootState struct {
 	Follower *sidecar.SidecarConfigFollower
 	Firewall *sidecar.EnclaveHostFirewall
 	Settings *sidecar.SidecarSettings
+	// Holds the container to an import's scope until its settings say that it is none's (DESIGN-COMPUTE 43.8).
+	ImportWrites *sidecar.ProgramImportWritesHolder
 	// AuthorityContext keeps the enrolled Sidecar alive for bounded stop cleanup.
 	AuthorityContext context.Context
 	ReleaseAuthority context.CancelFunc
@@ -102,6 +104,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return fmt.Errorf("%w: the managed boot has no authenticated lifecycle reader", sidecar.ErrEnclaveDaemonUnavailable)
 	}
 	log := newUrStderrLogger(cli.stderr)
+	defer sidecar.SetProcessLogger(log)()
 	if err := sidecar.EnclaveGuestHarden(); err != nil {
 		return err
 	}
@@ -167,6 +170,10 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	if err := settings.Harness.ReserveEnclaveProfile(); err != nil {
 		return err
 	}
+	importWrites, err := settings.Program.ReserveProgramImport(settings.ClockOrReal())
+	if err != nil {
+		return err
+	}
 	keyStore := sidecar.NewSidecarMemoryKeyStore()
 	instance, err := sidecar.NewSidecarInstance(authorityCtx, &sidecar.SidecarInstanceArgs{
 		Backend:  sidecar.NewSidecarMemoryBackend(),
@@ -181,7 +188,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return err
 	}
 	if cloud != "" {
-		state := &urEnclaveBootState{Instance: instance, Firewall: firewall, Settings: settings,
+		state := &urEnclaveBootState{Instance: instance, Firewall: firewall, Settings: settings, ImportWrites: importWrites,
 			AuthorityContext: authorityCtx, ReleaseAuthority: releaseAuthority}
 		return runUrEnclaveCloudGuest(ctx, cli, state, &urEnclaveCloudBoot{
 			cloud: cloud, image: image, quoter: quoter, keyStore: keyStore, detach: releaseOnBootCancellation,
@@ -200,7 +207,7 @@ func runUrEnclaveBoot(ctx context.Context, cli *urCli, options docopt.Opts) erro
 	}()
 
 	state := &urEnclaveBootState{
-		Instance: instance, Sidecar: running, Firewall: firewall, Settings: settings,
+		Instance: instance, Sidecar: running, Firewall: firewall, Settings: settings, ImportWrites: importWrites,
 		AuthorityContext: authorityCtx, ReleaseAuthority: releaseAuthority,
 	}
 	guest, err := sidecar.NewEnclaveGuest(&sidecar.EnclaveGuestArgs{

@@ -13,6 +13,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The vault as an enclave's daemon opens it.
@@ -46,6 +50,8 @@ type testThreadEnclave struct {
 	lost string
 	// stands in for the enclave's answer
 	forge func(answer []byte) []byte
+	// runs when the enclave hears a request, before it does anything
+	hears func(op string)
 	asked []string
 }
 
@@ -99,7 +105,12 @@ func (self *testThreadEnclave) ask(ctx context.Context, request []byte, limit in
 		return nil, err
 	}
 	self.asked = append(self.asked, work.Op)
+	if self.hears != nil {
+		self.hears(work.Op)
+	}
+	self.log.writer = self.enclave
 	answer, err := self.daemon.answerThreadContainerWork(ctx, request)
+	self.log.writer = self.laptop
 	if err != nil {
 		return nil, err
 	}
@@ -111,6 +122,15 @@ func (self *testThreadEnclave) ask(ctx context.Context, request []byte, limit in
 		answer = self.forge(answer)
 	}
 	return answer, nil
+}
+
+// One more commit on fix-cache by an agent, whose id it returns.
+func (self *testThreadEnclave) more(t *testing.T) string {
+	t.Helper()
+	threadTestGit(t, self.work, "checkout", "-q", "fix-cache")
+	threadTestGit(t, self.work, "commit", "-q", "--allow-empty", "-m", "one more")
+	threadTestGit(t, self.work, "checkout", "-q", "main")
+	return threadTestGit(t, self.work, "rev-parse", "fix-cache")
 }
 
 // Files what the container's scan finds as key, as the enclave's end check does.
@@ -128,7 +148,7 @@ func (self *testThreadEnclave) file(t *testing.T, key string) *ThreadVersion {
 	return threadActionFixture(t, self.store, finding)
 }
 
-// The person's decision, as they see it and then confirm it.
+// The person's decision, as they see it and then confirm it: the first sheet's digest is the one they confirm.
 func (self *testThreadEnclave) decide(t *testing.T, filed *ThreadVersion, verb string) *ThreadPreview {
 	t.Helper()
 	choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: verb}
@@ -190,12 +210,102 @@ func TestThreadContainerDropRefusesAMovedBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	threadTestGit(t, world.work, "branch", "-f", "fix-cache", "main")
+	moved := world.more(t)
 	if err := world.device.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); !errors.Is(err, ErrThreadReviewChanged) {
 		t.Fatalf("the moved branch's drop: %v", err)
 	}
-	if held := world.thread(t, filed); held.State != ThreadStateOpen || !strings.Contains(threadTestGit(t, world.work, "branch", "--list", "fix-cache"), "fix-cache") || slices.Contains(world.asked, threadContainerRemove) {
+	if held := world.thread(t, filed); held.State != ThreadStateOpen || threadTestGit(t, world.work, "rev-parse", "fix-cache") != moved || slices.Contains(world.asked, threadContainerRemove) {
 		t.Fatalf("the thread is %+v after %v", held, world.asked)
+	}
+}
+
+// Work that moved on where no run is left to end is read again for the sheet, by the enclave and under the run that left
+// it, and the person drops what is there now. What nobody filed is not filed by the way, except on that thread's branch.
+func TestThreadContainerDropLooksAgain(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	filed := world.file(t, "unmerged:fix-cache")
+	moved := strings.TrimSpace(world.more(t))
+	threadTestGit(t, world.work, "branch", "another", "fix-cache")
+	threadTestGit(t, world.work, "checkout", "-q", "another")
+	threadTestGit(t, world.work, "commit", "-q", "--allow-empty", "-m", "an agent at work")
+	threadTestGit(t, world.work, "checkout", "-q", "main")
+	sheet := world.decide(t, filed, ThreadDrop)
+	if sheet.Loss == nil || sheet.Loss.Tip != moved || !slices.Contains(world.asked, threadContainerLook) {
+		t.Fatalf("the sheet %+v after %v", sheet.Loss, world.asked)
+	}
+	dropped := world.thread(t, filed)
+	if dropped.State != ThreadStateDropped || dropped.Where.Oid.String() != moved || *dropped.Source.RunId != *filed.Thread.Source.RunId || *dropped.Source.SidecarId != world.enclave {
+		t.Fatalf("dropped as %+v", dropped)
+	}
+	versions, err := world.store.List(t.Context())
+	if err != nil || len(versions) != 1 {
+		t.Fatalf("the look filed %d threads, %v", len(versions), err)
+	}
+	world.decide(t, filed, ThreadRestore)
+	if tip := strings.TrimSpace(threadTestGit(t, world.work, "rev-parse", "fix-cache")); tip != moved {
+		t.Fatalf("restored at %s", tip)
+	}
+}
+
+// An enclave that takes its time over its work holds up no other thread of the person's and no other sheet.
+func TestThreadContainerDropHoldsNothingWhileTheEnclaveWorks(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	filed := world.file(t, "unmerged:fix-cache")
+	drops, heard := world.device.threads.work.drops, map[string]int{}
+	world.hears = func(op string) {
+		heard[op]++
+		for name, lock := range map[string]interface {
+			TryLock() bool
+			Unlock()
+		}{"the threads": &world.store.writeLock, "the journals": &drops.stateLock} {
+			if !lock.TryLock() {
+				t.Errorf("%s are held while the enclave works on %s", name, op)
+				continue
+			}
+			lock.Unlock()
+		}
+	}
+	world.decide(t, filed, ThreadDrop)
+	world.decide(t, filed, ThreadRestore)
+	for _, op := range []string{threadContainerInspect, threadContainerRemove, threadContainerRestorable, threadContainerRestore} {
+		if heard[op] == 0 {
+			t.Errorf("the enclave never heard %s", op)
+		}
+	}
+}
+
+// The work changes between the device's last look and the removal: the enclave removes nothing and says so, and the
+// person can look at the work and drop it as it is now.
+func TestThreadContainerDropAgainAfterNothingWasRemoved(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	filed := world.file(t, "unmerged:fix-cache")
+	choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: ThreadDrop}
+	sheet, err := world.device.PreviewThread(t.Context(), choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := ""
+	world.hears = func(op string) {
+		if op == threadContainerRemove && moved == "" {
+			moved = strings.TrimSpace(world.more(t))
+		}
+	}
+	if err := world.device.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); !errors.Is(err, errThreadContainerKept) || !errors.Is(err, ErrThreadReviewChanged) {
+		t.Fatalf("a drop of work that changed: %v", err)
+	}
+	if held := world.thread(t, filed); held.State != ThreadStateOpen || strings.TrimSpace(threadTestGit(t, world.work, "rev-parse", "fix-cache")) != moved {
+		t.Fatalf("the thread is %+v", held)
+	}
+	if err := world.device.threads.work.drops.cleanup(t.Context()); err != nil || len(world.archive.proofs) != 1 || len(world.archive.body) != 0 {
+		t.Fatalf("the archive of a drop that removed nothing is still there: %d bytes, %v", len(world.archive.body), err)
+	}
+	// each Drop writes a path of its own, and the fixture holds one
+	world.archive.path, world.archive.history, world.archive.proofs = "", nil, nil
+	if sheet := world.decide(t, filed, ThreadDrop); sheet.Loss.Tip != moved {
+		t.Fatalf("the second sheet %+v", sheet.Loss)
+	}
+	if dropped := world.thread(t, filed); dropped.State != ThreadStateDropped {
+		t.Fatalf("dropped as %+v", dropped)
 	}
 }
 
@@ -314,6 +424,80 @@ func TestThreadContainerDropSurvivesALostAnswer(t *testing.T) {
 	}
 }
 
+// The enclave's own check sees the work gone before the device hears that it was removed, and the person renames the
+// thread meanwhile. Neither takes the drop back: it settles with its archive, and Restore puts the work back.
+func TestThreadContainerDropSettlesAfterTheEnclavesOwnCheck(t *testing.T) {
+	for _, key := range []string{"unmerged:fix-cache", "uncommitted:workspace"} {
+		world := newTestThreadEnclave(t)
+		if key == "uncommitted:workspace" {
+			threadTestGit(t, world.work, "checkout", "-q", "fix-cache")
+			threadTestWrite(t, world.work, "notes.txt", "loose\n")
+		}
+		filed := world.file(t, key)
+		choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: ThreadDrop}
+		sheet, err := world.device.PreviewThread(t.Context(), choice)
+		if err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		world.lost = threadContainerRemove
+		if err := world.device.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); !errors.Is(err, errThreadContainerUnreachable) {
+			t.Fatalf("%s: the lost answer: %v", key, err)
+		}
+		world.away, world.lost = false, ""
+		if _, err := world.store.Change(t.Context(), filed.Thread.Id, RecordSourceApprover, func(thread *Thread) error {
+			thread.Title = "the cache"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := world.files(t.Context(), world.enclave).look(t.Context(), filed.Thread); err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		seen, err := world.store.Get(t.Context(), filed.Thread.Id)
+		if err != nil || seen.WriterSidecarId != world.enclave || seen.Thread.State == ThreadStateOpen {
+			t.Fatalf("%s: the enclave's check left %+v, %v", key, seen, err)
+		}
+		if err := world.device.threads.work.drops.reconcile(t.Context()); err != nil {
+			t.Fatalf("%s: %v", key, err)
+		}
+		if dropped := world.thread(t, filed); dropped.State != ThreadStateDropped || dropped.Close.By != ThreadCloserPerson {
+			t.Fatalf("%s: settled as %+v", key, dropped)
+		}
+		world.decide(t, filed, ThreadRestore)
+		if key == "unmerged:fix-cache" && !world.holds(t, filed) {
+			t.Errorf("%s: the branch was not restored", key)
+		}
+		if content, err := os.ReadFile(filepath.Join(world.work, "notes.txt")); key != "unmerged:fix-cache" && (err != nil || string(content) != "loose\n") {
+			t.Errorf("%s: the file came back as %q, %v", key, content, err)
+		}
+	}
+}
+
+// A person who closed the thread another way before the drop settled closed it: the drop does not write over that.
+func TestThreadContainerDropLeavesAnotherCloseAlone(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	filed := world.file(t, "unmerged:fix-cache")
+	choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: ThreadDrop}
+	sheet, err := world.device.PreviewThread(t.Context(), choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.lost = threadContainerRemove
+	if err := world.device.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); err == nil {
+		t.Fatal("the lost answer was a success")
+	}
+	world.away, world.lost = false, ""
+	if _, err := world.store.Close(t.Context(), filed.Thread.Id, ThreadStateFinished, &ThreadClose{By: ThreadCloserPerson, Evidence: ThreadEvidenceReachable, AtMillis: world.store.Now().UnixMilli()}, RecordSourceApprover); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.device.threads.work.drops.reconcile(t.Context()); !errors.Is(err, ErrThreadReviewChanged) {
+		t.Fatalf("settled over the person's close: %v", err)
+	}
+	if held := world.thread(t, filed); held.State != ThreadStateFinished {
+		t.Fatalf("the thread is %+v", held)
+	}
+}
+
 // The enclave stopped before the device heard whether the work was removed. It was archived, and its disk is no more.
 func TestThreadContainerDropSettlesOnceTheEnclaveStopped(t *testing.T) {
 	world := newTestThreadEnclave(t)
@@ -355,6 +539,111 @@ func TestThreadContainerDropOfAStoppedEnclave(t *testing.T) {
 	sheet, err := world.device.PreviewThread(t.Context(), &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: ThreadFinish})
 	if err != nil || sheet.Blocked != "build1 was stopped, and the disk this work was on ended with it. There is nothing to finish" {
 		t.Fatalf("Finish of a stopped enclave's work: %+v, %v", sheet, err)
+	}
+}
+
+// What the last check could not read before the enclave stopped, no check ever will. The person can let go of it.
+func TestThreadContainerDropOfWhatAStoppedEnclaveNeverRead(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	run, agent := NewId(), NewId()
+	world.log.writer = world.enclave
+	filed := threadActionFixture(t, world.store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnreadable, Unverified: true, Found: true, Title: "workspace could not be read",
+		Where: ThreadWhere{Repository: "/workspace"}, Source: ThreadSource{Kind: ThreadSourceRun, RunId: &run, AgentId: &agent, SidecarId: &world.enclave}})
+	world.log.writer = world.laptop
+	choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id), Verb: ThreadDrop}
+	if sheet, err := world.device.PreviewThread(t.Context(), choice); !errors.Is(err, ErrThreadReviewChanged) {
+		t.Fatalf("a running enclave's unread folder: %+v, %v", sheet, err)
+	}
+	world.gone = true
+	world.decide(t, filed, ThreadDrop)
+	if dropped := world.thread(t, filed); dropped.State != ThreadStateDropped || len(world.archive.body) != 0 {
+		t.Fatalf("dropped as %+v", dropped)
+	}
+}
+
+// The sheet of a Finish looks again too, and the thread is finished in the vault before the enclave hears of the merge.
+func TestThreadContainerFinishLooksAgainAndSettlesLast(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	filed := world.file(t, "unmerged:fix-cache")
+	moved, approvals := strings.TrimSpace(world.more(t)), 0
+	runner := &testThreadSettlingRunner{threadRecordedRunner: &threadRecordedRunner{calls: map[string][]string{}}, tip: moved}
+	runner.settled = func(version *ThreadVersion) {
+		runner.note(ThreadFinishStep{Repository: "/workspace", Branch: "fix-cache"}, "settle")
+		if held := world.thread(t, filed); held.State != ThreadStateFinished || version.Thread.State != ThreadStateFinished {
+			t.Errorf("the enclave hears of the merge while the thread is %+v", held)
+		}
+	}
+	host := &world.device.threads.work
+	host.branch = func(*threadContainerFiles) ThreadFinishRunner { return runner }
+	host.approve = threadTestGate(&approvals)
+	sheet := world.decide(t, filed, ThreadFinish)
+	if len(sheet.Plan.Items) != 1 || sheet.Plan.Items[0].Tip != moved || approvals != 1 || !slices.Contains(world.asked, threadContainerLook) {
+		t.Fatalf("the sheet %+v under %d approvals, asked %v", sheet.Plan, approvals, world.asked)
+	}
+	if calls := runner.calls["/workspace"]; len(calls) == 0 || !slices.Contains(calls, "fix-cache publish") ||
+		slices.Index(calls, "fix-cache settle") < slices.Index(calls, "fix-cache publish") {
+		t.Errorf("the runner did %v", calls)
+	}
+	if finished := world.thread(t, filed); finished.State != ThreadStateFinished {
+		t.Errorf("finished as %+v", finished)
+	}
+}
+
+// A runner of a branch whose tip is known, told when to settle.
+type testThreadSettlingRunner struct {
+	*threadRecordedRunner
+	tip     string
+	settled func(version *ThreadVersion)
+}
+
+func (self *testThreadSettlingRunner) Inspect(ctx context.Context, v *ThreadVersion, practice string) (*ThreadFinishStep, error) {
+	if v.Thread.Where.Oid.String() != self.tip {
+		return nil, ErrThreadReviewChanged
+	}
+	step, err := self.threadRecordedRunner.Inspect(ctx, v, practice)
+	if err == nil {
+		step.Tip, step.Practice, step.Destination = self.tip, ThreadFinishMerge, "git.example/app"
+	}
+	return step, err
+}
+
+func (self *testThreadSettlingRunner) settle(ctx context.Context, version *ThreadVersion) {
+	self.settled(version)
+}
+
+// The enclave moves no default branch, whichever device asks: neither a commit there nor a push of it.
+func TestThreadContainerMovesNoDefaultBranch(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	threadTestWrite(t, world.work, "main.txt", "changed\n")
+	filed := world.file(t, "uncommitted:workspace")
+	ran := []string{}
+	world.container.git = func(_ context.Context, _ string, args []string) (*GitResult, error) {
+		ran = append(ran, args[0])
+		return &GitResult{}, nil
+	}
+	snapshot, err := world.files(t.Context(), world.enclave).work(t.Context(), threadContainerRead, filed.Thread, nil)
+	if err != nil || filed.Thread.Where.Branch != "main" {
+		t.Fatalf("the work on %s: %v", filed.Thread.Where.Branch, err)
+	}
+	for _, op := range []string{threadContainerCommit, threadContainerPush} {
+		if _, err := world.files(t.Context(), world.enclave).work(t.Context(), op, filed.Thread, func(work *threadContainerWork) {
+			work.Inventory = threadContainerDigest(snapshot.Snapshot)
+		}); !errors.Is(err, ErrThreadNeedsOwner) || len(ran) != 0 {
+			t.Errorf("%s of main: %v after git %v", op, err, ran)
+		}
+	}
+}
+
+// An agent that holds the worker up is given no longer than a request has.
+func TestThreadContainerWorkEnds(t *testing.T) {
+	world := newTestThreadEnclave(t)
+	filed := world.file(t, "unmerged:fix-cache")
+	world.container.stalls = true
+	world.store.Settings().ContainerWorkTimeout = time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	if _, err := world.files(ctx, world.enclave).work(ctx, threadContainerInspect, filed.Thread, nil); !errors.Is(err, errThreadContainerScan) {
+		t.Errorf("a stalled worker answers %v", err)
 	}
 }
 
@@ -411,13 +700,48 @@ func TestThreadContainerDropUncommitted(t *testing.T) {
 	}
 }
 
+// The person's bounds hold for the change of the working tree as they do for the look before it.
+func TestThreadContainerDropKeepsTheScansBounds(t *testing.T) {
+	container := newTestThreadContainer(t, "workspace")
+	work := container.repository(t, "workspace")
+	threadTestGit(t, work, "repack", "-q", "-a", "-d")
+	threadTestWrite(t, work, "main.txt", "changed\n")
+	settings := DefaultThreadSettings()
+	thread := threadTestFindings(container.scans(t, "/workspace", settings)[0])["uncommitted:workspace"]
+	thread.Where.Repository, thread.Where.Worktree = work, work
+	local := &threadDropLocal{settings: settings, container: container.root}
+	snapshot, err := local.inspect(t.Context(), thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, closeRepo, err := local.writable(t.Context(), thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeRepo()
+	settings.Scan.PackCount = 0
+	if err := snapshot.changeWorking(t.Context(), repo, settings.Scan, false); !errors.Is(err, ErrThreadScanPack) {
+		t.Errorf("a tree in a pack past the bound: %v", err)
+	}
+	if content, err := os.ReadFile(filepath.Join(work, "main.txt")); err != nil || string(content) != "changed\n" {
+		t.Errorf("the file is %q, %v", content, err)
+	}
+}
+
 // The container's agents can answer for its worker. An inventory that is no scan's is archived nowhere and asks for no
 // removal.
 func TestThreadContainerDropRefusesForgedInventories(t *testing.T) {
 	forged := func(change func(snapshot *threadDropSnapshot)) func([]byte) []byte {
 		return func(answer []byte) []byte {
 			worked, snapshot := &threadContainerWorked{}, &threadDropSnapshot{}
-			if err := errors.Join(json.Unmarshal(answer, worked), json.Unmarshal(worked.Snapshot, snapshot)); err != nil {
+			if err := json.Unmarshal(answer, worked); err != nil {
+				t.Fatal(err)
+			}
+			if len(worked.Snapshot) == 0 {
+				// the look a refused inventory leads to
+				return answer
+			}
+			if err := json.Unmarshal(worked.Snapshot, snapshot); err != nil {
 				t.Fatal(err)
 			}
 			change(snapshot)
@@ -466,14 +790,15 @@ func TestThreadContainerWorkIsTheThreadsOwn(t *testing.T) {
 		foreign bool
 		want    string
 	}{
-		"another repository":   {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Thread.Repository = "/home" }, want: "changed"},
-		"another branch":       {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Thread.Branch = "main" }, want: "changed"},
-		"another worktree":     {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Thread.Worktree = "/home" }, want: "changed"},
-		"another device's":     {foreign: true, change: func(*testThreadEnclave, *threadContainerWork) {}, want: "changed"},
-		"another inventory":    {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Inventory = threadContainerDigest(nil) }, want: "changed"},
-		"no thread":            {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Thread.Id = threadReviewId(NewId()) }, want: "failed"},
-		"no such request":      {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Op = "erase" }, want: "failed"},
-		"a commit of a branch": {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Op = threadContainerCommit }, want: "owner"},
+		"another repository":    {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Thread.Repository = "/home" }, want: "kept"},
+		"another branch":        {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Thread.Branch = "main" }, want: "kept"},
+		"another worktree":      {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Thread.Worktree = "/home" }, want: "kept"},
+		"another device's":      {foreign: true, change: func(*testThreadEnclave, *threadContainerWork) {}, want: "kept"},
+		"another device's look": {foreign: true, change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Op = threadContainerLook }, want: "changed"},
+		"another inventory":     {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Inventory = threadContainerDigest(nil) }, want: "kept"},
+		"no thread":             {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Thread.Id = threadReviewId(NewId()) }, want: "failed"},
+		"no such request":       {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Op = "erase" }, want: "failed"},
+		"a commit of a branch":  {change: func(_ *testThreadEnclave, work *threadContainerWork) { work.Op = threadContainerCommit }, want: "owner"},
 	} {
 		world := newTestThreadEnclave(t)
 		filed := world.file(t, "unmerged:fix-cache")
@@ -494,5 +819,82 @@ func TestThreadContainerWorkIsTheThreadsOwn(t *testing.T) {
 		if !world.holds(t, filed) {
 			t.Errorf("%s: the branch is gone", name)
 		}
+	}
+}
+
+// A container's Git reaches a repository by the network's id alone, and the person's device lists the same one by the
+// network's label. A Finish takes both, and no other network's and no other repository's address.
+func TestThreadContainerOriginIsTheListedRepository(t *testing.T) {
+	network, repo := NewId(), NewId()
+	address := func(name string, id Id) string { return (&GitRemoteUrl{Network: name, RepoId: id}).String() }
+	for _, variant := range []struct {
+		name    string
+		origin  string
+		listed  string
+		network Id
+		want    bool
+	}{
+		{name: "the network's id, listed by its label", origin: address(network.String(), repo), listed: address("dana", repo), network: network, want: true},
+		{name: "the label itself", origin: address("dana", repo), listed: address("dana", repo), network: network, want: true},
+		{name: "a network with no label", origin: address(network.String(), repo), listed: address(network.String(), repo), network: network, want: true},
+		{name: "another label", origin: address("mallory", repo), listed: address("dana", repo), network: network},
+		{name: "another network's id", origin: address(NewId().String(), repo), listed: address("dana", repo), network: network},
+		{name: "another repository", origin: address(network.String(), NewId()), listed: address("dana", repo), network: network},
+		{name: "no listed address", origin: address(network.String(), repo), network: network},
+		{name: "a device of no network", origin: address(Id{}.String(), repo), listed: address("dana", repo)},
+	} {
+		remote, err := ParseGitRemoteUrl(variant.origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if taken := threadContainerOriginListed(remote, variant.listed, variant.network); taken != variant.want {
+			t.Errorf("%s: taken %t", variant.name, taken)
+		}
+	}
+}
+
+// A Finish takes an origin only where the enclave itself may read and write it in EVS: what its sponsor is granted there and
+// no more, inside its own admission, and nothing once that is taken back.
+func TestThreadContainerHolderReachesWhatItsSponsorWrites(t *testing.T) {
+	net := newTestEnclaveAgentsNet(t)
+	stranger, _ := net.consentedMember("another member")
+	writer, reader := protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER
+	written, read := net.grantedRepo("written", net.member, writer), net.grantedRepo("read", net.member, reader)
+	others := net.grantedRepo("another member's", stranger, writer)
+	_, runner := net.sponsorVaultRunner(true)
+	holder := runner.sidecarId
+	check := func(when string, wrote bool) {
+		t.Helper()
+		for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+			row := phase.state.SidecarRow(holder)
+			start, end := time.UnixMilli(row.GetAdmittedTimeMs()), time.UnixMilli(row.GetNotAfter())
+			for _, variant := range []struct {
+				name   string
+				holder Id
+				repoId Id
+				at     time.Time
+				want   bool
+			}{
+				{name: "a repository its sponsor writes", holder: holder, repoId: written, at: start, want: wrote},
+				{name: "one its sponsor only reads", holder: holder, repoId: read, at: start},
+				{name: "another member's", holder: holder, repoId: others, at: start},
+				{name: "no repository", holder: holder, repoId: NewId(), at: start},
+				{name: "before its admission", holder: holder, repoId: written, at: start.Add(-time.Millisecond)},
+				{name: "after its admission", holder: holder, repoId: written, at: end},
+				{name: "no device of the network", holder: NewId(), repoId: written, at: start},
+			} {
+				if reaches := threadContainerHolderReaches(phase.state, variant.holder, variant.repoId, variant.at); reaches != variant.want {
+					t.Errorf("%s, %s, %s: %t", when, phase.name, variant.name, reaches)
+				}
+			}
+		}
+	}
+	check("granted", true)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_REVOKE, &protocol.RepoRevoke{
+		Header: net.header(), RepoId: written.Bytes(), Subject: net.member.Bytes(),
+	})
+	check("taken back", false)
+	if threadContainerHolderReaches(nil, holder, written, time.Now()) {
+		t.Error("an enclave reaches a repository of no verified network")
 	}
 }

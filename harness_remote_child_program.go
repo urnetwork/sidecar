@@ -31,9 +31,8 @@ func (self *ProgramStore) childPromptRoot(ctx context.Context, version *ProgramV
 		return err
 	}
 	run := *origin.RunId
-	fetch := map[[sha256.Size]byte]bool{}
-	verify := func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
-		if root.State == RecordEntryDeferred && fetch != nil {
+	verify := func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry, fetch map[[sha256.Size]byte]bool) error {
+		if root.State == RecordEntryDeferred {
 			fetch[root.Leaf] = true
 			for _, entry := range entries {
 				if entry.State == RecordEntryDeferred {
@@ -70,17 +69,12 @@ func (self *ProgramStore) childPromptRoot(ctx context.Context, version *ProgramV
 		}
 		return nil
 	}
-	if err := self.viewProgramWriter(ctx, vault, peer, run, verify); err != nil {
+	if err := self.viewFetched(ctx, vault, func(fetch map[[sha256.Size]byte]bool) error {
+		return self.viewProgramWriter(ctx, vault, peer, run, func(log *recordReadLog, root *RecordReadEntry, entries []*RecordReadEntry) error {
+			return verify(log, root, entries, fetch)
+		})
+	}); err != nil {
 		return err
-	}
-	if len(fetch) > 0 {
-		if _, err := self.record.Reader().FetchBodies(ctx, vault, func(entry *RecordReadEntry) bool { return fetch[entry.Leaf] }); err != nil {
-			return err
-		}
-		fetch = nil
-		if err := self.viewProgramWriter(ctx, vault, peer, run, verify); err != nil {
-			return err
-		}
 	}
 	current, err := self.Get(ctx, version.Program.Id)
 	if err != nil || current == nil || current.EntryId != version.EntryId {

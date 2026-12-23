@@ -36,6 +36,10 @@ func cloudEnclaveEstimate(price *CloudPrice) (uint64, error) {
 	return uint64(price.VmNanoUsdPerHour + price.DiskNanoUsdPerHour), nil
 }
 
+// The gate's refusal where the price alone differs between what the person approved and what the machine costs now.
+var errCloudEnclavePrice = fmt.Errorf("%w: %w", ErrSidecarGateDenied,
+	cloudRefusal(CloudCodeInvalid, "the machine's price is no longer the one that was approved, so nothing starts under that approval"))
+
 // The stack's immutable instructions. Step progress, the admission card,
 // earlier invite count and returned resource names vary across retries.
 func cloudEnclaveInstruction(device *Sidecar, record *CloudStackRecord) (*cloudCreateInstruction, error) {
@@ -43,7 +47,7 @@ func cloudEnclaveInstruction(device *Sidecar, record *CloudStackRecord) (*cloudC
 		Version: record.Version, StackId: record.StackId, Cloud: record.Cloud, Kind: record.Kind, Name: record.Name, Shape: record.Shape,
 		Region: record.Region, MachineType: record.MachineType, DataDiskGiB: record.DataDiskGiB, Services: record.Services,
 		Store: record.Store, CreatorSidecarId: record.CreatorSidecarId, EnclaveId: record.EnclaveId,
-		Bootstrap: record.Bootstrap, Nonce: record.Nonce, EnclaveAction: record.EnclaveAction,
+		Bootstrap: record.Bootstrap, Nonce: record.Nonce, EnclaveAction: record.EnclaveAction, Incarnation: record.Incarnation,
 	}
 	data, err := json.Marshal(bound)
 	if err != nil {
@@ -54,7 +58,8 @@ func cloudEnclaveInstruction(device *Sidecar, record *CloudStackRecord) (*cloudC
 
 // The signed action, newly sealed for a fresh stack alone. A retried or
 // resumed stack must open the same action, including its private identity
-// and role. A new price before VM creation requires a new review.
+// and role. A new price before VM creation requires a new review, which a
+// create nothing was made for yet asks for here, in the old request's place.
 func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStackRecord) (*StoredCanonicalAction, error) {
 	wizard := self.wizard
 	provider := wizard.args.Enclaves
@@ -84,7 +89,7 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 	}
 	bootstrap, err := ParseEnclaveBootstrap(record.Bootstrap, provider.settings.Formats)
 	if err != nil || bootstrap.GetCloud() != record.Cloud || bootstrap.GetRole() != cloudEnclaveRole(record.Kind) ||
-		bootstrap.GetIncarnation() != 1 || !bytes.Equal(bootstrap.GetEnclaveId(), record.EnclaveId.Bytes()) ||
+		bootstrap.GetIncarnation() != record.incarnation() || !bytes.Equal(bootstrap.GetEnclaveId(), record.EnclaveId.Bytes()) ||
 		!bytes.Equal(bootstrap.GetNetworkId(), identity.NetworkId.Bytes()) || !bytes.Equal(bootstrap.GetSidecarId(), record.CreatorSidecarId.Bytes()) {
 		return nil, ErrCloudEnclaveInvalid
 	}
@@ -103,7 +108,7 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 		return nil, err
 	}
 	fields := &protocol.EnclaveFields{
-		EnclaveId: record.EnclaveId.Bytes(), Incarnation: 1, Provider: record.Cloud, Region: record.Region, Shape: record.Shape,
+		EnclaveId: record.EnclaveId.Bytes(), Incarnation: record.incarnation(), Provider: record.Cloud, Region: record.Region, Shape: record.Shape,
 		Label: string(cloudMachineLabel(rules.Entry.Label, record.Cloud, record.MachineType)),
 	}
 	if cloudStepIndex(record.Step) < cloudStepIndex(CloudStepCreate) {
@@ -120,9 +125,9 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 		}
 	}
 	clear := &protocol.CanonicalAction{Kind: uint32(SidecarActionEnclaveCreate), Enclave: fields, EgressMode: uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO)}
-	detail := &protocol.CanonicalActionDetail5{Name: fmt.Sprintf("stack %s (%s, %d GiB)", record.StackId, record.MachineType, record.DataDiskGiB), Role: uint32(cloudEnclaveRole(record.Kind))}
+	detail := &protocol.CanonicalActionDetail5{Name: cloudEnclaveCardName(record), Role: uint32(cloudEnclaveRole(record.Kind))}
 	if len(record.EnclaveAction) == 0 {
-		if record.Step != CloudStepNone || record.InviteCount != 0 || record.Resources != nil {
+		if record.Step != CloudStepNone || record.InviteCount != 0 || (record.Resources != nil && record.Prior == nil) {
 			return nil, ErrSidecarGateDenied
 		}
 		return device.SealActionDetail5(ctx, clear, detail)
@@ -139,6 +144,8 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 		// price to review, but nor is the approved one still known to hold.
 		return nil, cloudRefusal(CloudCodeSignIn, "the price this enclave was approved at cannot be checked: sign in to Google Cloud again")
 	}
+	pricePerHour := fields.PricePerHour
+	fields.PricePerHour = stored.Action.GetEnclave().GetPricePerHour()
 	if stored.Action.GetKind() != clear.GetKind() || stored.Action.GetEgressMode() != clear.GetEgressMode() ||
 		!proto.Equal(stored.Action.GetEnclave(), fields) || fields.Region == "" {
 		return nil, ErrSidecarGateDenied
@@ -147,7 +154,24 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 	if err != nil || !proto.Equal(opened, detail) {
 		return nil, ErrSidecarGateDenied
 	}
-	return stored, nil
+	if fields.PricePerHour == pricePerHour {
+		return stored, nil
+	}
+	if pricePerHour == 0 || record.Prior != nil || record.Step != CloudStepNone || record.InviteCount != 0 {
+		return nil, errCloudEnclavePrice
+	}
+	fields.PricePerHour, record.ApprovalId = pricePerHour, nil
+	return device.SealActionDetail5(ctx, clear, detail)
+}
+
+// What the approval calls record's enclave: the name the person gave it (§16.3), then the stack and machine it is made of.
+// The decision covers this text, so it does not carry over to another name.
+func cloudEnclaveCardName(record *CloudStackRecord) string {
+	machine := fmt.Sprintf("stack %s (%s, %d GiB)", record.StackId, record.MachineType, record.DataDiskGiB)
+	if record.Name == "" {
+		return machine
+	}
+	return record.Name + ", " + machine
 }
 
 // Persist the request before the first claim on the gate. A crash or
@@ -162,6 +186,9 @@ func (self *cloudCreateRun) approveEnclave(ctx context.Context, read *CloudStack
 		return read, "", err
 	}
 	stored, err := self.reviewEnclave(ctx, record)
+	if record.awaitsNext() && cloudRequestStale(err) {
+		return read, "", errCloudRequestStale
+	}
 	if err != nil {
 		return read, "", err
 	}

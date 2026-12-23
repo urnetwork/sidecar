@@ -72,6 +72,8 @@ type epochWorld struct {
 	deviceClock sidecar.Clock
 	// called before a device's request is served, nil for none; an error fails the request as a transport would
 	intercept func(device *epochDevice, request *http.Request) error
+	// called with each answer before the device has it, nil for none
+	answered func(device *epochDevice, request *http.Request, response *http.Response)
 }
 
 // evs's view of the authorization state, the world's newest.
@@ -341,7 +343,7 @@ type epochTransport struct {
 
 func (self *epochTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	self.world.stateLock.Lock()
-	intercept := self.world.intercept
+	intercept, answered := self.world.intercept, self.world.answered
 	self.world.stateLock.Unlock()
 	if intercept != nil {
 		if err := intercept(self.device, request); err != nil {
@@ -359,7 +361,11 @@ func (self *epochTransport) RoundTrip(request *http.Request) (*http.Response, er
 			<-changed
 		}
 	}
-	return recorder.Result(), nil
+	response := recorder.Result()
+	if answered != nil {
+		answered(self.device, request, response)
+	}
+	return response, nil
 }
 
 // Sets the request hook, nil to clear it.
@@ -367,6 +373,13 @@ func (self *epochWorld) setIntercept(intercept func(device *epochDevice, request
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.intercept = intercept
+}
+
+// Sets what happens to each answer before a device has it, nil for nothing.
+func (self *epochWorld) setAnswered(answered func(device *epochDevice, request *http.Request, response *http.Response)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.answered = answered
 }
 
 // The main ref's id.

@@ -29,6 +29,13 @@ const (
 // its sender picked. Its card offers no switch.
 const harnessQueuedNoStart = "queued: this harness can't start another session"
 
+// Why Auto queued a run: it goes on with work under way, or would write where
+// that work may.
+const (
+	harnessQueuedContinues  = "queued: it continues the current work"
+	harnessQueuedSameFolder = "queued: it would write in the same folder"
+)
+
 var (
 	ErrHarnessBusyChoice       = errors.New("when_busy must be auto, new_session or queue")
 	ErrHarnessSessionQueueFull = errors.New("the connected harness's queue is full")
@@ -72,6 +79,10 @@ type HarnessSessionRequest struct {
 	Directory string
 	ReadOnly  bool
 	WhenBusy  HarnessWhenBusy
+	// The open session can't take the run as its sender asked for it: it works
+	// in another folder, or only reads and the session may write. It runs in a
+	// session of its own, or not at all.
+	Apart bool
 }
 
 // A card's disposition. A reservation counts toward the device limit until
@@ -90,6 +101,13 @@ type harnessSessionReservation struct {
 	session  string
 	decision HarnessSessionDecision
 	started  bool
+	// The folder it works in, as the queue compares it.
+	folder *harnessFolder
+	// Why the run would start a session of its own, in the words its card says.
+	why string
+	// Only the sessions this device started for runs hold it back, by their count
+	// or by their work, so the end of one starts it.
+	extras bool
 }
 
 // Share one across every attachment on the device. A caller takes the
@@ -113,76 +131,144 @@ func NewHarnessSessionQueue(settings *HarnessSettings) *HarnessSessionQueue {
 		reservations: map[Id]*harnessSessionReservation{}, active: map[string]Id{}, waiting: map[string][]Id{}}
 }
 
-// Resolve links before comparison. An unresolved directory, a parent,
-// a descendant or a case-only difference cannot prove disjoint work.
-func harnessSeparateFolders(current, requested string) bool {
-	if !filepath.IsAbs(current) || !filepath.IsAbs(requested) {
-		return false
+// One folder as two runs' work is told apart by it, its links resolved. It is
+// read before the queue is locked, since a hook waits on that lock.
+type harnessFolder struct {
+	path string
+	info os.FileInfo
+}
+
+// The folder as it is now, nil where it can't be resolved.
+func newHarnessFolder(directory string) *harnessFolder {
+	if !filepath.IsAbs(directory) {
+		return nil
 	}
-	a, err := filepath.EvalSymlinks(current)
+	path, err := filepath.EvalSymlinks(directory)
 	if err != nil {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	return &harnessFolder{path: strings.ToLower(path), info: info}
+}
+
+// Whether work in the two folders is disjoint. An unresolved directory, a
+// parent, a descendant or a case-only difference cannot prove it.
+func (self *harnessFolder) apart(other *harnessFolder) bool {
+	if self == nil || other == nil || os.SameFile(self.info, other.info) {
 		return false
 	}
-	b, err := filepath.EvalSymlinks(requested)
-	if err != nil {
-		return false
-	}
-	currentInfo, err := os.Stat(a)
-	if err != nil || !currentInfo.IsDir() {
-		return false
-	}
-	requestedInfo, err := os.Stat(b)
-	if err != nil || !requestedInfo.IsDir() || os.SameFile(currentInfo, requestedInfo) {
-		return false
-	}
-	a, b = strings.ToLower(a), strings.ToLower(b)
 	outside := func(parent, child string) bool {
 		relative, err := filepath.Rel(parent, child)
 		return err == nil && strings.HasPrefix(relative, ".."+string(filepath.Separator))
 	}
-	return outside(a, b) && outside(b, a)
+	return outside(self.path, other.path) && outside(other.path, self.path)
 }
 
-// Honor the sender's choice within the attachment's actual permissions and remaining capacity.
-func (self *HarnessSessionQueue) decide(facts HarnessSessionFacts, request HarnessSessionRequest, separate bool) HarnessSessionDecision {
-	decision := HarnessSessionDecision{Id: request.Id, ReadOnly: request.ReadOnly}
-	if !facts.Busy && self.active[facts.Session] == (Id{}) && len(self.waiting[facts.Session]) == 0 {
-		decision.Reason = "started in the open session"
-		return decision
+// Why a run starts a session of its own: what sets it apart from the busy
+// session's work, or its sender's pick.
+func harnessNewSessionWhy(request HarnessSessionRequest, separate bool) string {
+	why := "the sender chose a new session"
+	switch {
+	case request.WhenBusy == HarnessWhenBusyNew:
+	case request.ReadOnly:
+		why = "it only reads"
+	case separate || request.Apart:
+		why = "it works in another folder"
 	}
-	queueAs := func(reason string) HarnessSessionDecision {
+	return "started in a new session: " + why
+}
+
+// What a run left to Auto would collide with in the sessions this device
+// started for runs, in its card's words, empty for nothing: one of them is as
+// busy as the session it was started beside (§34.11). A sender who picked, picked.
+func (self *HarnessSessionQueue) beside(session string, request HarnessSessionRequest, folder *harnessFolder) string {
+	if request.WhenBusy == HarnessWhenBusyNew || request.WhenBusy == HarnessWhenBusyQueue {
+		return ""
+	}
+	reason := ""
+	for _, held := range self.reservations {
+		if held.request.Id == request.Id || !held.decision.NewSession {
+			continue
+		}
+		if held.session == session && request.Program != (Id{}) && request.Program == held.request.Program {
+			return harnessQueuedContinues
+		}
+		if !request.ReadOnly && !held.request.ReadOnly && !folder.apart(held.folder) {
+			reason = harnessQueuedSameFolder
+		}
+	}
+	return reason
+}
+
+// Whether a waiting run has to go on waiting though its place is free: for work
+// under way in another session, or for a run of its program sent before it.
+func (self *HarnessSessionQueue) waits(held *harnessSessionReservation) bool {
+	if held.request.WhenBusy == HarnessWhenBusyNew {
+		return false
+	}
+	if self.beside(held.session, held.request, held.folder) != "" {
+		return true
+	}
+	for _, id := range self.waiting[held.session] {
+		if id == held.request.Id {
+			break
+		}
+		if held.request.Program != (Id{}) && self.reservations[id].request.Program == held.request.Program {
+			return true
+		}
+	}
+	return false
+}
+
+// Honor the sender's choice within the attachment's actual permissions and remaining capacity. extras says that only the
+// sessions this device started for runs hold a queued run back.
+func (self *HarnessSessionQueue) decide(facts HarnessSessionFacts, request HarnessSessionRequest, separate bool, folder *harnessFolder) (decision HarnessSessionDecision, extras bool) {
+	decision = HarnessSessionDecision{Id: request.Id, ReadOnly: request.ReadOnly}
+	idle := !facts.Busy && self.active[facts.Session] == (Id{}) && len(self.waiting[facts.Session]) == 0
+	beside := self.beside(facts.Session, request, folder)
+	if idle && !request.Apart && beside == "" {
+		decision.Reason = "started in the open session"
+		return decision, false
+	}
+	queue := func(reason string, extras bool) (HarnessSessionDecision, bool) {
 		decision.Queued = true
 		decision.Reason = reason
-		return decision
+		return decision, extras
 	}
-	queue := func(reason string) HarnessSessionDecision { return queueAs("queued: " + reason) }
-	if request.WhenBusy == HarnessWhenBusyQueue {
-		return queue("the sender chose to queue")
+	if idle && !request.Apart {
+		return queue(beside, false)
 	}
-	reason := "the sender chose a new session"
-	if request.WhenBusy != HarnessWhenBusyNew {
-		switch {
-		case request.FollowUp || request.Thread != (Id{}) && request.Thread == facts.Thread || request.Program != (Id{}) && request.Program == facts.Program:
-			return queue("it continues the current work")
-		case request.ReadOnly:
-			reason = "it only reads"
-		case separate:
-			reason = "it works in another folder"
-		default:
-			return queue("it would write in the same folder")
+	// Nothing is ahead of a run for an idle session, so only what it needs counts.
+	if !idle {
+		if request.WhenBusy == HarnessWhenBusyQueue {
+			return queue("queued: the sender chose to queue", false)
+		}
+		if request.WhenBusy != HarnessWhenBusyNew {
+			if request.FollowUp || request.Thread != (Id{}) && request.Thread == facts.Thread || request.Program != (Id{}) && request.Program == facts.Program {
+				return queue(harnessQueuedContinues, false)
+			}
+			if !request.ReadOnly && !separate {
+				return queue(harnessQueuedSameFolder, false)
+			}
 		}
 	}
 	// Auto's own reason to queue stands whatever the harness can do; only a
 	// session this run would start asks for the harness to start one (K-35).
 	if !facts.CanStart || !facts.CanPrompt || request.ReadOnly && !facts.CanReadOnly {
-		return queueAs(harnessQueuedNoStart)
+		return queue(harnessQueuedNoStart, false)
+	}
+	if beside != "" {
+		return queue(beside, true)
 	}
 	if self.extraLimit <= self.extra {
-		return queue(fmt.Sprintf("%d extra sessions already running", self.extra))
+		return queue(fmt.Sprintf("queued: %d extra sessions already running", self.extra), true)
 	}
 	decision.NewSession = true
-	decision.Reason = "started in a new session: " + reason
-	return decision
+	decision.Reason = harnessNewSessionWhy(request, separate)
+	return decision, false
 }
 
 // Reserve exactly one position. A queued request is never lost when
@@ -193,17 +279,19 @@ func (self *HarnessSessionQueue) Offer(facts HarnessSessionFacts, request Harnes
 	default:
 		return HarnessSessionDecision{}, ErrHarnessBusyChoice
 	}
-	separate := !request.ReadOnly && (request.WhenBusy == "" || request.WhenBusy == HarnessWhenBusyAuto) && harnessSeparateFolders(facts.Directory, request.Directory)
+	folder := newHarnessFolder(request.Directory)
+	separate := !request.ReadOnly && (request.WhenBusy == "" || request.WhenBusy == HarnessWhenBusyAuto) && folder.apart(newHarnessFolder(facts.Directory))
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if facts.Session == "" || request.Id == (Id{}) || self.reservations[request.Id] != nil {
 		return HarnessSessionDecision{}, ErrHarnessBusyRequest
 	}
-	decision := self.decide(facts, request, separate)
+	decision, extras := self.decide(facts, request, separate, folder)
 	if err := self.reserve(facts.Session, decision); err != nil {
 		return HarnessSessionDecision{}, err
 	}
-	self.reservations[request.Id] = &harnessSessionReservation{request: request, session: facts.Session, decision: decision}
+	self.reservations[request.Id] = &harnessSessionReservation{request: request, session: facts.Session, decision: decision,
+		folder: folder, why: harnessNewSessionWhy(request, separate), extras: extras}
 	return decision, nil
 }
 
@@ -255,7 +343,7 @@ func (self *HarnessSessionQueue) Switch(facts HarnessSessionFacts, id Id, choice
 	}
 	request := held.request
 	request.WhenBusy = choice
-	decision := self.decide(facts, request, false)
+	decision, extras := self.decide(facts, request, false, held.folder)
 	if held.decision.Queued == decision.Queued || held.decision.NewSession == decision.NewSession {
 		return held.decision, nil
 	}
@@ -263,7 +351,7 @@ func (self *HarnessSessionQueue) Switch(facts HarnessSessionFacts, id Id, choice
 		return held.decision, err
 	}
 	self.remove(held)
-	held.request, held.decision = request, decision
+	held.request, held.decision, held.extras, held.why = request, decision, extras, harnessNewSessionWhy(request, false)
 	self.reservations[id] = held
 	return decision, nil
 }
@@ -319,19 +407,51 @@ func (self *HarnessSessionQueue) Running(session string) Id {
 	return id
 }
 
-// Admit the oldest waiting run when the attachment reports it is idle.
+// Admit the oldest waiting run when the attachment reports it is idle. One the
+// open session can't take as asked is Extra's. That one, and one that waits for
+// another session's work, holds back none but a later run of its program.
 func (self *HarnessSessionQueue) Idle(session string) (HarnessSessionDecision, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	ids := self.waiting[session]
-	if self.active[session] != (Id{}) || len(ids) == 0 {
+	if self.active[session] != (Id{}) {
 		return HarnessSessionDecision{}, false
 	}
-	held := self.reservations[ids[0]]
-	self.remove(held)
-	held.decision.Queued = false
-	held.decision.Reason = "started in the open session"
-	self.active[session] = held.request.Id
-	self.reservations[held.request.Id] = held
-	return held.decision, true
+	for _, id := range self.waiting[session] {
+		held := self.reservations[id]
+		if held.request.Apart || self.waits(held) {
+			continue
+		}
+		self.remove(held)
+		held.decision.Queued = false
+		held.decision.Reason = "started in the open session"
+		self.active[session] = held.request.Id
+		self.reservations[held.request.Id] = held
+		return held.decision, true
+	}
+	return HarnessSessionDecision{}, false
+}
+
+// Give the device's next free place to the session's oldest waiting run that
+// starts a session of its own: one that only the device's other such sessions
+// held back, at any time, and one the open session can't take as asked, once
+// that session is idle.
+func (self *HarnessSessionQueue) Extra(session string, idle bool) (HarnessSessionDecision, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.extraLimit <= self.extra {
+		return HarnessSessionDecision{}, false
+	}
+	for _, id := range self.waiting[session] {
+		held := self.reservations[id]
+		if !held.extras && !(held.request.Apart && idle && self.active[session] == (Id{})) || self.waits(held) {
+			continue
+		}
+		self.remove(held)
+		held.decision.Queued, held.decision.NewSession, held.decision.Reason = false, true, held.why
+		held.extras = false
+		self.extra += 1
+		self.reservations[held.request.Id] = held
+		return held.decision, true
+	}
+	return HarnessSessionDecision{}, false
 }

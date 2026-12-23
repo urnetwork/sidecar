@@ -600,6 +600,22 @@ func (self *EnclaveStore) withLockedRecord(ctx context.Context, lease *enclaveLe
 	return record, nil
 }
 
+// Moves only a running row's time forward, under its row lock and without the enclave's lease. A row in another state,
+// or one heard from later, stays as it is.
+func (self *EnclaveStore) seen(ctx context.Context, ref EnclaveIncarnation, at time.Time) error {
+	db, err := self.env.Db()
+	if err != nil {
+		return err
+	}
+	return db.Tx(ctx, func(tx operator.DbTx) error {
+		_, err := tx.Exec(ctx, `UPDATE compute_enclave SET last_seen_time = $1
+			WHERE enclave_id = $2 AND incarnation = $3 AND network_id = $4 AND state = $5
+			AND (last_seen_time IS NULL OR last_seen_time < $1)`,
+			at, ref.EnclaveId, int64(ref.Incarnation), ref.NetworkId, int16(enclaveRunning))
+		return err
+	})
+}
+
 // Updates one fenced incarnation. A state change appends its event in the same transaction.
 func (self *EnclaveStore) change(ctx context.Context, lease *enclaveLease, change func(*EnclaveRecord) error) (*EnclaveRecord, error) {
 	return self.changeInTx(ctx, lease, func(_ operator.DbTx, row *EnclaveRecord) error {

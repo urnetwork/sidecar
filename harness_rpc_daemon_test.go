@@ -138,9 +138,9 @@ func TestHarnessRpcDaemonUnconfirmedOrUnderHarnessRefused(t *testing.T) {
 	}
 }
 
-// The session mode, a harness but ur and a network that reaches no Harness are refused in the link's protocol, the
-// first two before any network is resolved. pig is no such harness, as any other name is (HIMP-12).
-func TestHarnessRpcDaemonRefusesSessionModeOtherHarnessAndUnresolved(t *testing.T) {
+// A link mode there is none of, a harness but ur and a network that reaches no Harness are refused in the link's
+// protocol, the first two before any network is resolved. pig is no such harness, as any other name is (HIMP-12).
+func TestHarnessRpcDaemonRefusesOtherModeOtherHarnessAndUnresolved(t *testing.T) {
 	unresolved := errors.New("fixture: no Harness runs for that network")
 	started, resolved := startTestHarnessRpcDaemon(t, func(ctx context.Context, hello *DaemonHello) (*harnessRpcDaemonTarget, error) {
 		return nil, unresolved
@@ -152,10 +152,10 @@ func TestHarnessRpcDaemonRefusesSessionModeOtherHarnessAndUnresolved(t *testing.
 		refusal string
 	}{
 		{
-			name:    "session mode",
-			edit:    func(hello *DaemonHello) { hello.RpcMode = string(HarnessRpcModeSession) },
+			name:    "another mode",
+			edit:    func(hello *DaemonHello) { hello.RpcMode = "all" },
 			hello:   NewHarnessRpcHelloArgs(HarnessRpcModeSession, HarnessRpcHarnessUr),
-			refusal: "not built yet",
+			refusal: "no such link mode",
 		},
 		{
 			name:    "pig",
@@ -249,6 +249,11 @@ func TestDaemonHelloHarnessRpcFields(t *testing.T) {
 		`{"ur_local":1,"mode":"harness-rpc","version":"synthetic-version","rpc_harness":"ur"}`,
 		`{"ur_local":1,"mode":"harness-rpc","version":"synthetic-version","rpc_mode":"manage"}`,
 		`{"ur_local":1,"mode":"harness-rpc","version":"synthetic-version","rpc_mode":"manage","rpc_harness":"ur","repo":"k7q2m9/repo"}`,
+		// a session's id belongs to the session mode, and is an id
+		`{"ur_local":1,"mode":"harness-rpc","version":"synthetic-version","rpc_mode":"manage","rpc_harness":"ur","rpc_session":"01010101-0101-0101-0101-010101010101"}`,
+		`{"ur_local":1,"mode":"harness-rpc","version":"synthetic-version","rpc_mode":"session","rpc_harness":"ur","rpc_session":"newest"}`,
+		`{"ur_local":1,"mode":"harness-rpc","version":"synthetic-version","rpc_mode":"session","rpc_harness":"ur","rpc_session":"00000000-0000-0000-0000-000000000000"}`,
+		`{"ur_local":1,"mode":"control","version":"synthetic-version","rpc_session":"01010101-0101-0101-0101-010101010101"}`,
 	} {
 		if hello, code, err := parseDaemonHello([]byte(line), "synthetic-version", bound); err == nil || hello != nil || code != DaemonHelloErrorMalformed {
 			t.Errorf("accepted %s: %+v %q", line, hello, code)
@@ -257,6 +262,11 @@ func TestDaemonHelloHarnessRpcFields(t *testing.T) {
 	line := `{"ur_local":1,"mode":"harness-rpc","version":"synthetic-version","network":"k7q2m9","rpc_mode":"manage","rpc_harness":"ur","ur_confirmed":true}`
 	hello, _, err := parseDaemonHello([]byte(line), "synthetic-version", bound)
 	if err != nil || hello.Network != "k7q2m9" || hello.RpcMode != "manage" || hello.RpcHarness != "ur" || !hello.Confirmed {
+		t.Fatalf("refused or misread %s: %+v %v", line, hello, err)
+	}
+	line = `{"ur_local":1,"mode":"harness-rpc","version":"synthetic-version","rpc_mode":"session","rpc_harness":"ur","rpc_session":"01010101-0101-0101-0101-010101010101"}`
+	hello, _, err = parseDaemonHello([]byte(line), "synthetic-version", bound)
+	if err != nil || hello.RpcSession != "01010101-0101-0101-0101-010101010101" {
 		t.Fatalf("refused or misread %s: %+v %v", line, hello, err)
 	}
 }

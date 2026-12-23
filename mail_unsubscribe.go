@@ -30,6 +30,9 @@
 //	lookup     kind 30's Lookup retains its one recorded effect reference. Network retries live in the
 //	           owner's encrypted bw/ record with a conditional claim.
 //	answer     MailUnsubscribeResult, or *ApprovalPendingError while a person's decision is awaited
+//	one call   UnsubscribeOnApproval waits for the decision itself, as a send may (mail_completion.go; QD-2011). Where the
+//	           host installed no gate, that one call alone has a private one (QD-2025), and the yes spends on nothing
+//	           else: the message and the list's destination are read again after it, and a changed one refuses
 //
 // Nothing here logs an address, a URL or a header, and no refusal carries a value the sender wrote (I-13). The
 // incoming message's body stays on the device. Safe for concurrent use.
@@ -181,19 +184,41 @@ func (self *MailClient) Unsubscribe(ctx context.Context, ref MailMessageRef, arg
 	return self.requestUnsubscribe(ctx, ref, args, nil, nil)
 }
 
-// A new request must spend the ordinary kind-30 approval. A retry must
-// rebuild the identical approved action from the stored message (QD-1978).
-func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageRef, args *MailUnsubscribeArgs, book *mailBlockBook, job *mailBlockDecision) (*MailUnsubscribeResult, error) {
-	if args == nil || !args.Confirmed {
+// Unsubscribe, waiting for the person's decision in this one call (the file header's one call row). pending gets the new
+// request's id before the wait, which WithdrawApproval can stop. A request that already left is answered with nobody
+// asked again. Other hosts keep Unsubscribe's result.
+func (self *MailClient) UnsubscribeOnApproval(ctx context.Context, ref MailMessageRef, args *MailUnsubscribeArgs, pending func(Id)) (*MailUnsubscribeResult, error) {
+	if args == nil || !args.Confirmed || args.Decision != nil || pending == nil {
 		return nil, ErrMailUnsubscribeConfirmation
 	}
-	binding, parts, err := self.bound()
+	completion, err := self.newCompletion(ctx, pending)
 	if err != nil {
 		return nil, err
 	}
-	gate := binding.Gate
-	if gate == nil {
-		return nil, ErrSidecarGateDenied
+	if completion != nil {
+		defer completion.remove()
+		completion.message = ref
+		ctx = context.WithValue(ctx, mailCompletionKey{}, completion)
+	}
+	return self.requestUnsubscribe(ctx, ref, args, nil, nil)
+}
+
+// What one unsubscribe would send, as the stored message and the network's rules have it at the time of reading.
+type mailUnsubscribePlan struct {
+	// a signed mailto request, which takes the outbox's path and has none of the fields below
+	reply    *mailBlockMessage
+	prepared *mailUnsubscribePrepared
+	stored   *StoredCanonicalAction
+	fetcher  *FetchClient
+	open     FetchSessionOpener
+}
+
+// Reads ref's message and holds it to every gate of the file header. A retry of an approved job skips the card's own
+// checks: its message may have left the window since.
+func (self *MailClient) planUnsubscribe(ctx context.Context, ref MailMessageRef, retry bool) (*mailUnsubscribePlan, error) {
+	_, parts, err := self.bound()
+	if err != nil {
+		return nil, err
 	}
 	view, _, _, err := self.inboxView(nil)
 	if err != nil {
@@ -216,7 +241,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 	if parseSettings == nil {
 		parseSettings = DefaultMailParseSettings()
 	}
-	if job == nil {
+	if !retry {
 		item, _, err := mailBlockRead(ctx, self.settings.Vault.blockSettings(), content, viewEntry, message)
 		if err != nil {
 			return nil, err
@@ -225,7 +250,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 			if err := self.checkUnsubscribeCard(ctx, ref, "mailto", item.target); err != nil {
 				return nil, err
 			}
-			return self.queueUnsubscribeReply(ctx, ref, item)
+			return &mailUnsubscribePlan{reply: item}, nil
 		}
 	}
 	fetcher, open, err := self.unsubscribeEgress()
@@ -236,7 +261,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 	if err != nil {
 		return nil, err
 	}
-	if job == nil {
+	if !retry {
 		if err := self.checkUnsubscribeCard(ctx, ref, "post", prepared.target.String()); err != nil {
 			return nil, err
 		}
@@ -245,6 +270,31 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 	if err != nil {
 		return nil, err
 	}
+	return &mailUnsubscribePlan{prepared: prepared, stored: stored, fetcher: fetcher, open: open}, nil
+}
+
+// A new request must spend the ordinary kind-30 approval. A retry must
+// rebuild the identical approved action from the stored message (QD-1978).
+func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageRef, args *MailUnsubscribeArgs, book *mailBlockBook, job *mailBlockDecision) (*MailUnsubscribeResult, error) {
+	if args == nil || !args.Confirmed {
+		return nil, ErrMailUnsubscribeConfirmation
+	}
+	binding, _, err := self.bound()
+	if err != nil {
+		return nil, err
+	}
+	gate := binding.Gate
+	if gate == nil {
+		return nil, ErrSidecarGateDenied
+	}
+	plan, err := self.planUnsubscribe(ctx, ref, job != nil)
+	if err != nil {
+		return nil, err
+	}
+	if plan.reply != nil {
+		return self.queueUnsubscribeReply(ctx, ref, plan.reply)
+	}
+	stored := plan.stored
 	state := self.unsubscribeState()
 	state.registerLookup(gate)
 	settings := self.inboxSettings().unsubscribeSettings()
@@ -253,8 +303,15 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		return nil, err
 	}
 	digest := sha256.Sum256(stored.Bytes)
-	if job != nil && job.Target != prepared.target.String() {
+	target := plan.prepared.target
+	if job != nil && job.Target != target.String() {
 		return nil, ErrMailUnsubscribeTarget
+	}
+	oneCall := mailCompletionOf(ctx) != nil
+	if oneCall {
+		if result, err := self.unsubscribed(ctx, digest[:]); err != nil || result != nil {
+			return result, err
+		}
 	}
 	post := func(ctx context.Context) (int, error) {
 		// A B19 request is a standalone job. The wizard owns the job it
@@ -268,14 +325,15 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 			}
 			sender := mailBlockSender{Kind: "request", Value: mailBinaryName(digest[:])}
 			existing := book.decisions[sender.key()]
-			if existing != nil && (existing.State == "pending" || existing.State == "approval") {
+			if existing != nil && (existing.State == "pending" || existing.State == "approval" || oneCall && existing.State == "unsubscribed") {
+				// under way, or another one-call tap's request went while this one waited
 				return 0, ErrMailBlockChoice
 			}
 			job = &mailBlockDecision{
 				Sender: sender, Device: self.sidecarId, Batch: NewId(), Created: now.UnixMilli(), Finished: now.UnixMilli(),
 				Card:  MailBlockCard{Key: sender.key(), Decision: "unsubscribe", Unsubscribe: "post"},
 				Claim: self.sidecarId, ClaimUntil: now.Add(book.vault.settings.blockSettings().ClaimTimeout).UnixMilli(), Refs: []string{ref.String()},
-				State: "pending", Target: prepared.target.String(),
+				State: "pending", Target: target.String(),
 			}
 			if existing != nil {
 				job.version = existing.version
@@ -295,7 +353,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		// Save the provider before DNS or HTTP. A device taking over an
 		// interrupted send will still take a different exit.
 		egress := func(ctx context.Context) (FetchSession, error) {
-			session, err := job.differentExit(open)(ctx)
+			session, err := job.differentExit(plan.open)(ctx)
 			if err != nil {
 				return nil, err
 			}
@@ -305,7 +363,7 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 			}
 			return session, nil
 		}
-		status, sendErr := fetcher.postUnsubscribe(ctx, prepared.target, egress, settings)
+		status, sendErr := plan.fetcher.postUnsubscribe(ctx, target, egress, settings)
 		if sendErr != nil {
 			status = 0
 		}
@@ -327,14 +385,44 @@ func (self *MailClient) requestUnsubscribe(ctx context.Context, ref MailMessageR
 		status, err := post(ctx)
 		return mailUnsubscribeAnswer(status), err
 	}
-	action.Effect = &mailUnsubscribeEffect{entries: state.entries, post: post}
+	action.Effect = &mailUnsubscribeEffect{entries: state.entries, post: post, client: self, ref: ref, replan: func(ctx context.Context) error {
+		current, err := self.planUnsubscribe(ctx, ref, false)
+		if err != nil {
+			return err
+		}
+		if current.stored == nil || !bytes.Equal(current.stored.Bytes, stored.Bytes) {
+			return ErrMailUnsubscribeTarget
+		}
+		plan = current
+		return nil
+	}}
 	testHookBarrier("mail.unsubscribe.gate.before", "")
-	err = gate.Authorize(ctx, action, args.Decision)
+	err = gate.Authorize(mailCompletionAction(ctx, action), action, args.Decision)
 	testHookBarrier("mail.unsubscribe.gate.after", "")
 	if err != nil {
 		return nil, err
 	}
 	return mailUnsubscribeOutcome(action.Outcome)
+}
+
+// What became of the request this device's person already sent for the action digest names, nil for none that a new
+// approval could repeat.
+func (self *MailClient) unsubscribed(ctx context.Context, digest []byte) (*MailUnsubscribeResult, error) {
+	book, err := self.blockBook(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sender := mailBlockSender{Kind: "request", Value: mailBinaryName(digest)}
+	job := book.decisions[sender.key()]
+	switch {
+	case job == nil || job.FirstAttempt == 0:
+		return nil, nil
+	case job.State == "unsubscribed":
+		return &MailUnsubscribeResult{State: MailUnsubscribeStateSent}, nil
+	case job.State == "pending":
+		return &MailUnsubscribeResult{State: MailUnsubscribeStateQueued}, nil
+	}
+	return nil, nil
 }
 
 // The result an outcome names: a done use's recorded answer; a not_done use's error; anything else uncertain.
@@ -472,24 +560,23 @@ type mailUnsubscribeSigner struct {
 	selector string
 }
 
-// The signatures that passed at reception, from the Authentication-Results field ingest wrote first in prefix
-// (mail_ingest_headers.go): its clauses each follow ";\r\n\t", which no value it writes can hold, since each is one
-// line. A clause in any other shape, a quoted d= or s=, or a prefix that does not open with that field, gives none.
-// ok is false where DMARC did not pass or no signature did.
-func mailUnsubscribeSealedPasses(prefix []byte) ([]mailUnsubscribeSigner, bool) {
+// The clauses of the Authentication-Results field ingest wrote first in prefix (mail_ingest_headers.go), and the
+// offset the next field starts at. Each clause follows ";\r\n\t", which no value ingest writes can hold, since each is
+// one line. ok is false for a prefix that does not open with that field, or whose field holds no clause.
+func mailSealedAuthClauses(prefix []byte) (clauses []string, next int, ok bool) {
 	text := string(prefix)
 	opening := mailUnsubscribeAuthResultsName + ": "
 	if !strings.HasPrefix(text, opening) {
-		return nil, false
+		return nil, 0, false
 	}
 	// the field runs to the first line break not followed by a continuation
 	end := -1
 	for offset := len(opening); offset < len(text); {
 		index := strings.Index(text[offset:], "\r\n")
 		if index < 0 {
-			return nil, false
+			return nil, 0, false
 		}
-		next := offset + index + 2
+		next = offset + index + 2
 		if next == len(text) || (text[next] != ' ' && text[next] != '\t') {
 			end = next - 2
 			break
@@ -497,16 +584,26 @@ func mailUnsubscribeSealedPasses(prefix []byte) ([]mailUnsubscribeSigner, bool) 
 		offset = next
 	}
 	if end < 0 {
-		return nil, false
+		return nil, 0, false
 	}
 	value := strings.TrimSuffix(text[len(opening):end], "\r\n\t(checks incomplete)")
-	clauses := strings.Split(value, ";\r\n\t")
+	clauses = strings.Split(value, ";\r\n\t")
 	if len(clauses) < 2 || (!isMailHostName(clauses[0]) && clauses[0] != mailUnknownAuthservId) {
+		return nil, 0, false
+	}
+	return clauses[1:], next, true
+}
+
+// The signatures that passed at reception, from the clauses ingest sealed (mailSealedAuthClauses). A clause in any
+// other shape, or a quoted d= or s=, gives none. ok is false where DMARC did not pass or no signature did.
+func mailUnsubscribeSealedPasses(prefix []byte) ([]mailUnsubscribeSigner, bool) {
+	clauses, _, ok := mailSealedAuthClauses(prefix)
+	if !ok {
 		return nil, false
 	}
 	passes := []mailUnsubscribeSigner{}
 	dmarc := false
-	for _, clause := range clauses[1:] {
+	for _, clause := range clauses {
 		words := strings.Split(clause, " ")
 		switch {
 		case len(words) == 3 && words[0] == "dkim=pass":
@@ -663,9 +760,27 @@ func mailUnsubscribeAction(repoId Id, ref MailMessageRef, prepared *mailUnsubscr
 type mailUnsubscribeEffect struct {
 	entries *fetchMemoryEffectEntries
 	post    func(ctx context.Context) (int, error)
+	// whose message it leaves by, and what reads both again
+	client *MailClient
+	ref    MailMessageRef
+	replan func(ctx context.Context) error
 }
 
-var _ SidecarEffect = (*mailUnsubscribeEffect)(nil)
+var (
+	_ SidecarEffect               = (*mailUnsubscribeEffect)(nil)
+	_ mailCompletionMessageEffect = (*mailUnsubscribeEffect)(nil)
+)
+
+// See mailCompletionMessageEffect.
+func (self *mailUnsubscribeEffect) completes(ctx context.Context, client *MailClient, ref MailMessageRef, approved bool) error {
+	if self.client != client || self.ref != ref {
+		return ErrApprovalRefused
+	}
+	if !approved {
+		return nil
+	}
+	return self.replan(ctx)
+}
 
 // See SidecarEffect and the file header's effect row.
 func (self *mailUnsubscribeEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {

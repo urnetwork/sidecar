@@ -85,6 +85,9 @@ type ThreadScanSettings struct {
 	RepositoryCount int
 	// The most bytes an enclave's container answers for all its repositories: 16 MiB.
 	ContainerAnswerByteCount int64
+	// The longest a scan in an enclave's container takes before its folder is filed unverified: 90 seconds, which leaves
+	// ThreadSettings.EndCheckTimeout time to file it and the run's questions.
+	ContainerScanTimeout time.Duration
 }
 
 // The scan's defaults.
@@ -108,6 +111,7 @@ func DefaultThreadScanSettings() *ThreadScanSettings {
 			"/usr", "/var"},
 		RepositoryCount:          256,
 		ContainerAnswerByteCount: 16 * 1024 * 1024,
+		ContainerScanTimeout:     90 * time.Second,
 	}
 }
 
@@ -202,6 +206,11 @@ type ThreadScanResult struct {
 	commitTimes map[EvsGitOid]int64
 	// The repository's folder: its main worktree's, as threads name it.
 	Repository string
+	// Whether that is a folder of an enclave's container (thread_scan_container.go).
+	Container bool
+	// Repository is a place a search passed and found no repository at: it closes the thread of a search that failed
+	// there, and says nothing of any other.
+	Folder bool
 	// The default branch, "" where none could be named.
 	DefaultBranch string
 	// Each finding as a work thread, open, with its where, title and next step; the caller sets its source.

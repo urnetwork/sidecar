@@ -59,7 +59,7 @@ func urProgramTemplateProgram(ctx context.Context, cli *urCli, options docopt.Op
 // One line for each check, then its findings, then the fast loop and the program's pull requests. Every word a tool or
 // the repository wrote is data.
 func urProgramChecksText(view *sidecar.ProgramTemplateChecksView) string {
-	var lines []string
+	lines := urProgramResultLines(view.Last)
 	for _, row := range view.Rows {
 		state, rates := row.State, fmt.Sprintf("  acted on %d of %d, not useful %d", row.Health.ActedOn, row.Health.Reported, row.Health.NotUseful)
 		if row.Health.Paused {
@@ -70,6 +70,9 @@ func urProgramChecksText(view *sidecar.ProgramTemplateChecksView) string {
 		line := fmt.Sprintf("%s  %s  %d fixed, %d left", row.Health.Rule, state, row.Fixed, row.Left)
 		if row.Health.Measured {
 			line += rates
+		}
+		if row.Waits != "" {
+			line += "  waits for " + row.Waits
 		}
 		if row.Fixed != 0 && row.NanoUsdPerFix != 0 {
 			line += fmt.Sprintf("  %s a fix", urProgramUsd(int64(row.NanoUsdPerFix)))
@@ -105,6 +108,33 @@ func urProgramChecksText(view *sidecar.ProgramTemplateChecksView) string {
 		lines[i] = sidecar.HarnessSanitizeLine(line) + "\n"
 	}
 	return strings.Join(lines, "")
+}
+
+// What a template's last run came to (§41.8): its words, then every refusal, failed attempt and note, and the mutation
+// score with what the run took. None for a program with no such run.
+func urProgramResultLines(result *sidecar.ProgramTemplateRunResult) []string {
+	if result == nil {
+		return nil
+	}
+	lines := []string{"Last run: " + result.Words}
+	for _, refusal := range result.Refusals {
+		lines = append(lines, "  "+refusal)
+	}
+	for i, failure := range result.Failures {
+		lines = append(lines, fmt.Sprintf("  Failed attempt %d: %s", i+1, failure))
+	}
+	for _, note := range result.Notes {
+		line := "  " + note.Text
+		if note.Reason != "" {
+			// the agent's words, which nothing acts on
+			line += " The agent says: " + note.Reason
+		}
+		lines = append(lines, line)
+	}
+	if score := result.Score; score != nil && score.Covered != 0 {
+		lines = append(lines, fmt.Sprintf("  Mutation score %d%%: %d of %d covered mutants caught", score.Percent(), score.Killed, score.Covered))
+	}
+	return append(lines, fmt.Sprintf("  %d attempts, %s, %s", result.Attempts, urProgramMillis(result.Millis), urProgramUsd(int64(result.NanoUsd))))
 }
 
 func urProgramMillis(millis int64) string {

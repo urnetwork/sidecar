@@ -607,6 +607,31 @@ func TestCancelReachesRequesterThroughThePoll(t *testing.T) {
 	}
 }
 
+// A person's cancel of a request still waiting stops the agent as a denial does: the same action is refused, and asks for
+// no second yes.
+func TestCancelOfAWaitingRequestRefuses(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	stored := world.mailAction("someone@example.com")
+	request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+	func() {
+		world.log.stateLock.Lock()
+		defer world.log.stateLock.Unlock()
+		world.log.approvalIdCancelled[request.ApprovalId()] = true
+	}()
+	if err := world.inbox.Poll(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := world.status(request.ApprovalId()); got != ApprovalStatusCancelled {
+		t.Fatalf("status %s", got)
+	}
+	if err := world.gate.Authorize(t.Context(), world.action(stored), nil); !errors.Is(err, ErrApprovalCancelled) {
+		t.Errorf("the cancelled action: %v", err)
+	}
+	if world.log.filedCount() != 1 {
+		t.Errorf("%d requests filed", world.log.filedCount())
+	}
+}
+
 // A person's denial of the tainted request a stale approval led to refuses the action, and no older untainted approval
 // asks again around it.
 func TestDenialInATaintedRunRefuses(t *testing.T) {

@@ -21,6 +21,8 @@ type ProgramTemplateReadScope struct {
 	ScheduleId    Id
 	Repository    string
 	ReleaseSha256 string
+	// The rule whose report is asked for, "" for the one that asks something of the person, else the newest.
+	Rule string
 }
 
 // The host reads the private checks without starting a model or a new run.
@@ -62,6 +64,8 @@ type ProgramTemplateReportEvidence struct {
 	Report  *ProgramTemplateEvalReport
 	Removal *ProgramTemplatePullStatus
 	Drafts  []ProgramTemplateDraftEvidence
+	// The newest report of every rule, as the schedule's record names them.
+	Reports []ProgramTemplateEvalRef
 }
 
 // The personal comparison includes the held-out grades of this draft only.
@@ -115,6 +119,7 @@ func (self *ProgramStore) checkTemplateRead(ctx context.Context, scope ProgramTe
 	if err != nil {
 		return err
 	}
+	after.Rule = scope.Rule
 	if after != scope {
 		return ErrProgramVersionConflict
 	}
@@ -142,7 +147,7 @@ func (self *ProgramTemplateReportEvidence) snapshot(scope ProgramTemplateReadSco
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	plan := &templateEvalPlan{preview: self.Preview, tasks: slices.Clone(self.Tasks), arms: slices.Clone(self.Arms)}
-	detail := &templateEvalSnapshot{program: scope.ProgramId, entry: scope.EntryId, plan: plan, report: self.Report, removal: self.Removal}
+	detail := &templateEvalSnapshot{program: scope.ProgramId, entry: scope.EntryId, plan: plan, report: self.Report, removal: self.Removal, reports: slices.Clone(self.Reports)}
 	for _, draft := range self.Drafts {
 		detail.drafts = append(detail.drafts, templateDraftResult{draft: draft.Draft, grades: slices.Clone(draft.Grades), pull: draft.Pull})
 	}

@@ -199,7 +199,7 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 	goal, ready := self.run.work.readyChildren(weak)
 	if self.harness.hostPool() != nil && !weak && len(ready) > 1 {
 		if plan, _ := self.run.work.deadlinePlan(); plan != nil {
-			if forecast, err := self.harness.hostPool().forecast(plan, self.profile == HarnessProfileEnclave); err == nil {
+			if forecast, err := self.forecast(plan); err == nil {
 				slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
 					return slices.Index(forecast.Order, a.Id) - slices.Index(forecast.Order, b.Id)
 				})
@@ -227,7 +227,7 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 		if plan, _ := self.run.work.deadlinePlan(); self.checkSkeletonFirst(plan, step) != nil {
 			continue
 		}
-		if self.holdsLaterStep(step) {
+		if self.offersLaterStep(step) || self.holdsLaterStep(step) {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -275,7 +275,7 @@ func (self *harnessAgent) launchWorkStep(ctx context.Context, receipt *harnessSt
 	if self.separatesStep(step) {
 		return self.launchLaterItem(ctx, receipt, step, specification)
 	}
-	place := &harnessStepPlace{receipt: receipt, step: step, spec: specification}
+	place := self.newStepPlace(receipt, step, specification)
 	if placed, err := self.placeStep(ctx, place); placed {
 		return err
 	}

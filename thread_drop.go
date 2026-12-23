@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -73,10 +74,12 @@ type threadDrops struct {
 	stateLock     sync.Mutex
 	wake          chan struct{}
 	resolve       threadArchiveResolve
-	local         threadFoldersLocal
-	clock         Clock
-	settings      *ThreadSettings
-	files         threadDropFiles
+	// has this device erase in the vault, before an archive it will have to erase is written; nil where it already does
+	admin    func(ctx context.Context) error
+	local    threadFoldersLocal
+	clock    Clock
+	settings *ThreadSettings
+	files    threadDropFiles
 	// the files of the enclave of the person's that writes as holder, nil where none does (thread_container_work.go)
 	container func(ctx context.Context, holder Id) *threadContainerFiles
 	// carries out the drops made on another device (thread_drop_waiting.go); nil where none can come
@@ -244,11 +247,23 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 	}
 	v := d.version
 	t := v.Thread
-	if t.Unverified || t.What == ThreadWhatUnreadable {
+	place, _, err := drops.resolve()
+	if err != nil {
+		return err
+	}
+	holder := threadHolder(v)
+	container := drops.containerOf(ctx, place, holder)
+	if container != nil && t.What == ThreadWhatWorkspace {
+		// EVS holds it, not the enclave
+		container = nil
+	}
+	ended := container != nil && container.gone && choice.Verb == ThreadDrop
+	if (t.Unverified || t.What == ThreadWhatUnreadable) && !ended {
+		// no check will ever read a stopped enclave's repository
 		return ErrThreadReviewChanged
 	}
 	switch t.What {
-	case ThreadWhatUnpushed, ThreadWhatUnmerged, ThreadWhatWorktree, ThreadWhatStash, ThreadWhatUncommitted:
+	case ThreadWhatUnpushed, ThreadWhatUnmerged, ThreadWhatWorktree, ThreadWhatStash, ThreadWhatUncommitted, ThreadWhatUnreadable:
 	case ThreadWhatWorkspace:
 		if v.Flagged || v.Pending || v.Forked {
 			return ErrThreadReviewChanged
@@ -256,21 +271,12 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 	default:
 		return ErrThreadNeedsOwner
 	}
-	place, _, err := drops.resolve()
-	if err != nil {
-		return err
-	}
-	holder := v.WriterSidecarId
-	if t.Source.SidecarId != nil {
-		holder = *t.Source.SidecarId
-	}
 	if holder == (Id{}) {
 		return ErrThreadVaultUnavailable
 	}
 	holderId, holderName := threadReviewId(holder), drops.deviceName(holder)
 	files, keeperName := drops.files, holderName
 	var snapshot *threadDropSnapshot
-	container := drops.containerOf(ctx, place, holder)
 	if container != nil {
 		files, holderName, keeperName = container, container.name, drops.deviceName(place.Holder)
 		if choice.Verb == ThreadDrop {
@@ -280,10 +286,10 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 			}
 		}
 	}
-	// an enclave has answered by now: nothing waits for its link with the journals' lock but a Restore's last look
 	drops.stateLock.Lock()
-	defer drops.stateLock.Unlock()
-	if container != nil && container.gone && choice.Verb == ThreadDrop {
+	unlock := sync.OnceFunc(drops.stateLock.Unlock)
+	defer unlock()
+	if ended {
 		if choice.ClosePull {
 			return ErrThreadNoSession
 		}
@@ -318,6 +324,10 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 	j, err := drops.journals()
 	if err != nil {
 		return err
+	}
+	if container != nil {
+		// no other sheet waits for an enclave's answer
+		unlock()
 	}
 	op := &threadDropDecision{files: files, snapshot: snapshot}
 	d.work.drop = op
@@ -429,10 +439,17 @@ func (self *threadWorkHost) applyDrop(ctx context.Context, d *threadDecision, ch
 		if err != nil || choice.Verb != ThreadDrop {
 			return ErrThreadInvalid
 		}
+		now := d.store.Now()
+		// the thread itself keeps the wait: the holder carries the drop out when it is back (thread_drop_waiting.go)
+		waiting, err := HoldWait(&HarnessWait{Row: "K-99", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall,
+			On: cmp.Or(drops.holderName(ctx, holder), "the device that holds the work")}, now)
+		if err != nil {
+			return err
+		}
 		_, err = d.store.changeReviewed(ctx, v.Thread.Id, &v.EntryId, RecordSourceApprover, func(t *Thread) error {
 			t.Source.SidecarId = &holder
-			t.DropMillis = d.store.Now().UnixMilli()
-			t.Next = threadTextCut(threadDropWaits+drops.holderName(ctx, holder), drops.settings.NextMaxCharCount)
+			t.DropMillis = waiting.Started.UnixMilli()
+			t.Next = threadTextCut(threadDropWaits+waiting.On, drops.settings.NextMaxCharCount)
 			return nil
 		})
 		if err == nil {
@@ -457,16 +474,25 @@ func (self *threadWorkHost) applyDrop(ctx context.Context, d *threadDecision, ch
 	return drops.commitDrop(ctx, d, restoring)
 }
 
-// With the operation lock held, change exactly one inventory under the sealed archive receipt.
+// With the operation lock held, change exactly one inventory under the sealed archive receipt. A folder of this device's
+// changes with its thread, in one step. An enclave's agents can hold its answer up, which nothing here but another drop
+// waits for: its work changes with neither the threads nor the journals locked, and then the thread. What comes between
+// the two is reconcileOne's.
 func (self *threadDrops) commitDrop(ctx context.Context, d *threadDecision, restoring bool) error {
 	drops := self
 	op := d.work.drop
 	v := d.version
 	journal := &op.journal
 	receipt := &journal.Receipt
-	after, err := d.store.changeReviewed(ctx, v.Thread.Id, &v.EntryId, RecordSourceApprover, func(t *Thread) error {
-		drops.stateLock.Lock()
-		defer drops.stateLock.Unlock()
+	_, held := op.files.(*threadContainerFiles)
+	keep := func() error {
+		if held {
+			drops.stateLock.Lock()
+			defer drops.stateLock.Unlock()
+		}
+		return drops.save(journal)
+	}
+	change := func(t *Thread) error {
 		plain, err := receipt.read(ctx, drops.resolve, drops.clock.Now(), drops.settings.ArchiveByteCount)
 		if err != nil || !bytes.Equal(plain, op.raw) {
 			return errors.Join(err, ErrThreadVaultUnavailable)
@@ -483,14 +509,13 @@ func (self *threadDrops) commitDrop(ctx context.Context, d *threadDecision, rest
 				return err
 			}
 			journal.Phase = "restoring"
-			if err := drops.save(journal); err != nil {
+			if err := keep(); err != nil {
 				return err
 			}
 			if err := op.files.restore(ctx, t, snapshot); err != nil {
 				return err
 			}
 			journal.Phase = "reopening"
-			journal.applyRecord(t, true)
 		} else {
 			fresh, err := op.files.inspect(ctx, t)
 			if err != nil {
@@ -502,23 +527,52 @@ func (self *threadDrops) commitDrop(ctx context.Context, d *threadDecision, rest
 			}
 			journal.Phase = "removing"
 			journal.RemovingMillis = drops.clock.Now().UnixMilli()
-			if err := drops.save(journal); err != nil {
+			if err := keep(); err != nil {
 				return err
 			}
 			if _, _, err := receipt.open(ctx, drops.resolve); err != nil {
 				return err
 			}
 			if err := op.files.remove(ctx, t, snapshot); err != nil {
+				if errors.Is(err, errThreadContainerKept) {
+					// nothing went, so this archive ends here and the work can be looked at again
+					drops.stateLock.Lock()
+					defer drops.stateLock.Unlock()
+					err = errors.Join(err, drops.retire(journal))
+				}
 				return err
 			}
 			now := drops.clock.Now()
 			receipt.ClosedMillis = now.UnixMilli()
 			receipt.UntilMillis = now.Add(drops.settings.DroppedKept).UnixMilli()
 			journal.Phase = "removed"
-			journal.applyRecord(t, false)
 		}
+		return keep()
+	}
+	record := func(t *Thread) error {
+		journal.applyRecord(t, restoring)
 		t.ActivityMillis = max(t.ActivityMillis, drops.clock.Now().UnixMilli())
-		return drops.save(journal)
+		return nil
+	}
+	if held {
+		// still the version the person decided on, which this reads from the vault
+		current, err := d.store.changeReviewed(ctx, v.Thread.Id, &v.EntryId, RecordSourceApprover, func(*Thread) error { return nil })
+		if err != nil {
+			return err
+		}
+		if err := change(current.Thread.Clone()); err != nil {
+			return err
+		}
+	}
+	after, err := d.store.changeReviewed(ctx, v.Thread.Id, &v.EntryId, RecordSourceApprover, func(t *Thread) error {
+		if !held {
+			drops.stateLock.Lock()
+			defer drops.stateLock.Unlock()
+			if err := change(t); err != nil {
+				return err
+			}
+		}
+		return record(t)
 	})
 	if err != nil {
 		return err
@@ -547,6 +601,11 @@ func (self *threadDrops) seal(ctx context.Context, op *threadDropDecision) error
 	for _, prev := range journals {
 		if prev.Receipt.Label.Thread == j.Receipt.Label.Thread && !prev.Receipt.Restored && prev.Phase != "retired" {
 			return ErrThreadReviewChanged
+		}
+	}
+	if self.admin != nil {
+		if err := self.admin(ctx); err != nil {
+			return err
 		}
 	}
 	j.Receipt.Label.Archive = NewId()

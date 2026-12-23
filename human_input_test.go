@@ -88,6 +88,9 @@ func TestHumanInputFields(t *testing.T) {
 		accepted bool
 	}{
 		{tool: "bash", data: `{"command":"read < ⟦ask:password:Docker Hub⟧"}`, accepted: true},
+		{tool: "ssh_exec", data: `{"host":"studio","command":"read < ⟦ask:password:Docker Hub⟧"}`, accepted: true},
+		{tool: "ssh_exec", data: `{"host":"studio","command":"read","stdin":"⟦ask:password:Docker Hub⟧"}`},
+		{tool: "ssh_exec", data: `{"host":"⟦ask:text:Name⟧","command":"read"}`},
 		{tool: "service_call", data: `{"body":{"x":["⟦ask:code:First⟧","⟦secret:other⟧"]}}`, accepted: true},
 		{tool: "service_call", data: `{"query":{"x":"\u27e6ask:password:Docker\u27e7"}}`},
 		{tool: "service_call", data: `{"body":{"⟦ask:code:Name⟧":"x"}}`},
@@ -182,6 +185,30 @@ func TestHumanInputReuseAndEcho(t *testing.T) {
 	request.Tainted = false
 	input.EndRun(request.RunId)
 	check(4)
+}
+
+// A run that read outside content is asked for every call, so its dialog offers no reuse and nothing is held for it.
+func TestHumanInputTaintedHoldsNothing(t *testing.T) {
+	field := HumanInputField{Kind: "password", Label: "Secret"}
+	for _, tainted := range []bool{false, true} {
+		host := &testHumanHost{text: "fictional violet 13579", use: HumanInputUseRun}
+		input := newTestHuman(t, host)
+		request := HumanInputRequest{RunId: NewId(), Tool: "ssh_exec", Tainted: tainted, Destination: HumanDestination{Origin: "studio", EnclaveId: NewId()}}
+		values, err := input.resolve(t.Context(), request, []HumanInputField{field})
+		if err != nil {
+			t.Fatal(err)
+		}
+		values.close()
+		if held := len(input.runs[request.RunId].held); held != map[bool]int{false: 1, true: 0}[tainted] || request.CanUseForRun(field) == tainted {
+			t.Errorf("tainted %t: %d values held, offered %t", tainted, held, request.CanUseForRun(field))
+		}
+		input.EndRun(request.RunId)
+	}
+	for _, field := range []HumanInputField{{Kind: "code", Label: "Code"}, {Label: "saved", Saved: true}} {
+		if (&HumanInputRequest{}).CanUseForRun(field) {
+			t.Errorf("a reuse is offered for %+v", field)
+		}
+	}
 }
 
 // A value kept for the run is erased eight hours after the person gave it,

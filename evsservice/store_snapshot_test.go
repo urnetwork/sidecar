@@ -186,12 +186,16 @@ func (self *storeSnapshotTransport) RoundTrip(request *http.Request) (*http.Resp
 
 // The snapshot as device's export takes it.
 func (self *storeSnapshotFixture) remote(device sidecar.Id) (sidecar.StorageExportFrozen, error) {
-	return sidecar.NewStorageExportRemote(self.ctx, &sidecar.StorageExportRemoteArgs{
+	return sidecar.NewStorageExportRemote(self.ctx, self.remoteArgs(device))
+}
+
+func (self *storeSnapshotFixture) remoteArgs(device sidecar.Id) *sidecar.StorageExportRemoteArgs {
+	return &sidecar.StorageExportRemoteArgs{
 		Endpoint: sidecar.StorageEndpoint{
 			Url: sidecar.StorageServiceUrl, Transport: &storeSnapshotTransport{fixture: self, device: device}, PeerAuthenticated: true,
 		},
 		Clock: self.clock,
-	})
+	}
 }
 
 func TestStoreSnapshotReadsTheStoreAsItWasTaken(t *testing.T) {
@@ -363,6 +367,36 @@ func TestStorageExportReadsAStoreAnotherDeviceHolds(t *testing.T) {
 	}
 	if !maps.Equal(exported, fixture.stood) {
 		t.Fatalf("the export holds %d objects of %d, or other bytes", len(exported), len(fixture.stood))
+	}
+}
+
+// A device signs no export of a store whose log is not the one it follows: a holder's store put back to an earlier day
+// ends before what the device verified, and one with another history holds another chain there.
+func TestStorageExportRefusesAHoldersOtherLog(t *testing.T) {
+	fixture := newStoreSnapshotFixture(t, nil)
+	take := func(follows *bridge.AuthPin) (*sidecar.StorageExportSnapshot, error) {
+		return sidecar.NewStorageExportRemoteSnapshot(fixture.ctx, fixture.world.NetworkId(), follows, fixture.remoteArgs(fixture.device))
+	}
+	remote, err := fixture.remote(fixture.device)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stands, err := sidecar.NewStorageExportSnapshot(fixture.ctx, fixture.world.NetworkId(), remote, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tip := stands.Tip()
+	if snapshot, err := take(tip); err != nil || snapshot.Tip().GetVersion() != tip.GetVersion() {
+		t.Fatalf("the store this device follows: %+v, %v", snapshot, err)
+	}
+	for name, follows := range map[string]*bridge.AuthPin{
+		"a store behind this device": {Version: tip.GetVersion() + 1, Chain: bytes.Repeat([]byte{1}, sha256.Size)},
+		"another history":            {Version: tip.GetVersion(), Chain: bytes.Repeat([]byte{1}, sha256.Size)},
+		"a device that follows none": nil,
+	} {
+		if snapshot, err := take(follows); !errors.Is(err, sidecar.ErrStorageExportInvalid) || snapshot != nil {
+			t.Errorf("%s: %+v, %v", name, snapshot, err)
+		}
 	}
 }
 

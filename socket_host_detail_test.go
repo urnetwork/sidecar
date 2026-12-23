@@ -1,0 +1,144 @@
+//go:build !sidecar_http && !ios_extension && !js
+
+package sidecar
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A device whose sockets follow its engine through saves of the network's config, as installSocketConfig is told of
+// each: the rows of a save first, and the detail compiled from its head after.
+type testSocketDetailWorld struct {
+	*aclEngineWorld
+	fixture  *testListenFixture
+	engine   *AclEngine
+	listener *SocketListener
+	version  uint64
+}
+
+// The device listens on app/db1, which its config lets the worker dial by a glob whose rows name no exact socket.
+func newTestSocketDetailWorld(t *testing.T) *testSocketDetailWorld {
+	t.Helper()
+	world := &testSocketDetailWorld{aclEngineWorld: newAclEngineWorld(t), version: 5}
+	world.fixture = newTestListenFixtureIn(t, world.world.networkId)
+	world.fixture.dialer.SidecarId = world.agent
+	world.engine = NewAclEngine(world.laptop, nil, nil, nil)
+	world.save(t, true)
+	world.listener = world.fixture.listen(t, "app/db1", nil)
+	t.Cleanup(func() { world.listener.Close() })
+	return world
+}
+
+// One more base of the config, with its detail read or still to come.
+func (self *testSocketDetailWorld) save(t *testing.T, detail bool) {
+	t.Helper()
+	self.version += 1
+	state, local := self.install(t, aclTestEnginePin(self.version, "detail"))
+	self.hold(t, state, nil)
+	if detail {
+		self.hold(t, state, local)
+	}
+}
+
+// The engine holds state, with local its detail or nil while that is read.
+func (self *testSocketDetailWorld) hold(t *testing.T, state *AclState, local *AclLocalPolicy) {
+	t.Helper()
+	if err := self.engine.Install(state, local); err != nil {
+		t.Fatal(err)
+	}
+	component := self.fixture.component
+	component.configLock.Lock()
+	defer component.configLock.Unlock()
+	if local == nil {
+		component.installSocketConfig(self.engine, nil, state)
+		return
+	}
+	component.installSocketConfig(self.engine, self.engine.installed.Load(), nil)
+}
+
+// The worker's stream to the device.
+func (self *testSocketDetailWorld) open(t *testing.T) *socketPipeEnd {
+	t.Helper()
+	stream, err := self.fixture.open(self.listener, self.fixture.request(self.fixture.ticket(t, self.listener, nil)))
+	if err != nil {
+		t.Fatalf("the worker's stream: %v", err)
+	}
+	return stream
+}
+
+// The stream was reset as revoked.
+func (self *testSocketDetailWorld) requireRevoked(t *testing.T, what string, stream *socketPipeEnd) {
+	t.Helper()
+	if inflight := self.listener.inflightCount(); inflight != 0 {
+		t.Errorf("%s: %d streams in flight", what, inflight)
+		return
+	}
+	var resetErr *socketStreamResetError
+	if _, err := stream.Read(make([]byte, 1)); !errors.As(err, &resetErr) || resetErr.Code != protocol.StreamResetCode_RST_REVOKED {
+		t.Errorf("%s: the stream ended with %v", what, err)
+	}
+}
+
+// A save of the config that takes nothing from an open stream leaves it as it was, through the moment in which the
+// device holds the save's rows and not yet its detail. Nothing new opens in that moment (HOME-10).
+func TestSocketStreamsOutliveASaveThatKeepsTheirGrant(t *testing.T) {
+	world := newTestSocketDetailWorld(t)
+	world.open(t)
+	// made now, since the name's paths are withdrawn with the policy
+	next := world.fixture.request(world.fixture.ticket(t, world.listener, nil))
+	state, local := world.install(t, aclTestEnginePin(20, "kept"))
+	world.hold(t, state, nil)
+	if inflight := world.listener.inflightCount(); inflight != 1 {
+		t.Fatalf("a save that kept the grant left %d streams before its detail was read", inflight)
+	}
+	if _, err := world.fixture.open(world.listener, next); err == nil {
+		t.Error("a new stream opened before the detail was read")
+	}
+	world.hold(t, state, local)
+	if inflight := world.listener.inflightCount(); inflight != 1 {
+		t.Errorf("a save that kept the grant left %d streams", inflight)
+	}
+	// the wait for the detail ended with it
+	world.fixture.clock.advance(world.fixture.component.settings.ListenDetailTimeout)
+	if inflight := world.listener.inflightCount(); inflight != 1 {
+		t.Errorf("%d streams once the wait's time was up", inflight)
+	}
+}
+
+// What ends an open stream: a save whose rows take its grant, at once; a detail that does not come in time, however
+// many saves come meanwhile; and a config that no longer stands.
+func TestSocketStreamsEndWithTheirConfig(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		end  func(t *testing.T, world *testSocketDetailWorld)
+	}{
+		{name: "rows that take the grant", end: func(t *testing.T, world *testSocketDetailWorld) {
+			world.world.setPolicy(t, `{"grants":[{"src":["autogroup:member"],"dst":["autogroup:member"],"allow":["dial"],"ip":["tcp:22"]}]}`)
+			world.save(t, false)
+		}},
+		{name: "a detail that does not come", end: func(t *testing.T, world *testSocketDetailWorld) {
+			wait := world.fixture.component.settings.ListenDetailTimeout
+			world.save(t, false)
+			world.fixture.clock.advance(wait / 2)
+			world.save(t, false)
+			if inflight := world.listener.inflightCount(); inflight != 1 {
+				t.Errorf("%d streams halfway through the wait", inflight)
+			}
+			world.fixture.clock.advance(wait / 2)
+		}},
+		{name: "a refusal", end: func(t *testing.T, world *testSocketDetailWorld) {
+			component := world.fixture.component
+			component.configLock.Lock()
+			defer component.configLock.Unlock()
+			component.installSocketConfig(world.engine, nil, nil)
+		}},
+	} {
+		world := newTestSocketDetailWorld(t)
+		stream := world.open(t)
+		c.end(t, world)
+		world.requireRevoked(t, c.name, stream)
+	}
+}

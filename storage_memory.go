@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A Community holder's soft state in process (§11.13.1's memory row, D-EVS-72; owner decision 816): the
 // ServiceHost.Redis of a held store, wherever hosted evs and gkm use Redis: leases, the push sequence, hints'

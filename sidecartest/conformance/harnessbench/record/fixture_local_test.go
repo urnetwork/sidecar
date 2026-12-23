@@ -122,6 +122,29 @@ func TestReadLocalFixtureTasksUsesSignedCut(t *testing.T) {
 	}
 }
 
+// A read that ran before its response ended has an entry of its own beside the response's, and is one call with one
+// result. An early entry the response does not name leaves the evidence incomplete.
+func TestReadLocalFixtureTasksTakesAnEarlyRead(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		named string
+		err   error
+	}{{name: "named by its response", named: "fixture-tool"}, {name: "named by no response", named: "another-tool", err: ErrLocalFixtureEvidence}} {
+		world, input := newLocalFixtureTranscript(t)
+		world.message(input.Key, world.assistantBlocks(sidecar.HarnessPiStopPending, testStreakBlock("fixture-tool", testToolName, `{}`)), 0)
+		attempt, _ := appendLocalFixtureAttempt(world, input, test.named)
+		_, lastSeq := appendLocalFixtureResult(world, attempt, test.named, false, true)
+		task := sealLocalFixtureTask(world, "early", input.Entry.Seq, lastSeq)
+		task.Checker = func(context.Context, *Observation) (harnessbench.CheckerVerdict, harnessbench.RecordVerdict, error) {
+			return harnessbench.CheckerPass, harnessbench.RecordClean, nil
+		}
+		rows, err := ReadLocalFixtureTasks(t.Context(), localFixtureLabels(), []LocalFixtureTask{task})
+		if !errors.Is(err, test.err) || (err == nil) != (len(rows) == 1) {
+			t.Errorf("a read started early and %s answers %+v, %v", test.name, rows, err)
+		}
+	}
+}
+
 // A denied attempt still refuses the batch, including an earlier decided trial.
 func TestReadLocalFixtureTasksRejectsBlockedAttempt(t *testing.T) {
 	clean, _ := newLocalFixtureTask(t, "clean", false, true)

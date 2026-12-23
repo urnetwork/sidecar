@@ -45,8 +45,10 @@ type ProgramImportSession struct {
 	limits     *EnclaveTierLimits
 	snapshot   ProgramSha256
 	idle       time.Duration
-	last       time.Time
-	phase      string
+	// How long a start and its restore may take, past which the message that woke the import isn't sent (K-123).
+	wakeTimeout time.Duration
+	last        time.Time
+	phase       string
 }
 
 // Opens a finished setup. A restart from a stopped record never implies a running VM.
@@ -63,7 +65,8 @@ func NewProgramImportSession(reference *ProgramImportReference, runtime ProgramI
 	if stopped {
 		phase = "stopped"
 	}
-	return &ProgramImportSession{id: id, approved: reference.Fields.BudgetMonth, runtime: runtime, clock: clock, limits: DefaultEnclaveTierLimits(), snapshot: digest, idle: time.Duration(reference.Fields.IdleStop) * time.Minute, last: clock.Now(), phase: phase}, nil
+	enclave := DefaultEnclaveSettings()
+	return &ProgramImportSession{wakeTimeout: enclave.AttestingTimeout + enclave.JoiningTimeout, id: id, approved: reference.Fields.BudgetMonth, runtime: runtime, clock: clock, limits: DefaultEnclaveTierLimits(), snapshot: digest, idle: time.Duration(reference.Fields.IdleStop) * time.Minute, last: clock.Now(), phase: phase}, nil
 }
 
 // The current lifecycle state, independent of any model output.
@@ -168,22 +171,18 @@ func (self *ProgramImportSession) Begin(ctx context.Context, person bool) error 
 	if err := self.checkBudget(ctx); err != nil {
 		return err
 	}
-	if err := self.runtime.Start(ctx, self.id); err != nil {
+	started := false
+	wait := &HarnessWait{Row: "K-123", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the import to start again",
+		Deadline: self.clock.Now().Add(self.wakeTimeout)}
+	_, err = waitForWork(ctx, self.clock, wait, func(ctx context.Context) (struct{}, error) {
+		if err := self.runtime.Start(ctx, self.id); err != nil {
+			return struct{}{}, err
+		}
+		started = true
+		return struct{}{}, self.restore(ctx)
+	})
+	if !started && !errors.Is(err, ErrHarnessWaitDeadline) {
 		return err
-	}
-	err = ctx.Err()
-	if err == nil {
-		var got ProgramSha256
-		got, err = self.runtime.Restore(ctx, self.id, self.snapshot)
-		if err == nil && got != self.snapshot {
-			err = ErrProgramImportChanged
-		}
-		if err == nil {
-			err = ctx.Err()
-		}
-		if err == nil {
-			err = self.checkBudget(ctx)
-		}
 	}
 	if err != nil {
 		// Starting the VM can race a cancellation. Always revoke that
@@ -199,6 +198,24 @@ func (self *ProgramImportSession) Begin(ctx context.Context, person bool) error 
 	}
 	next = "running"
 	return nil
+}
+
+// Restores the snapshot into the incarnation that started, its digest checked, while the budget still holds.
+func (self *ProgramImportSession) restore(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	got, err := self.runtime.Restore(ctx, self.id, self.snapshot)
+	if err != nil {
+		return err
+	}
+	if got != self.snapshot {
+		return ErrProgramImportChanged
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return self.checkBudget(ctx)
 }
 
 // The idle timer starts when the last turn or attachment finishes.

@@ -1,14 +1,12 @@
 //go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind && !ios_extension
 
 // One submission session (mail_submission.go's auth, rcpt and data rows; MAIL-M9-01), on go-smtp's Session and
-// AuthSession, and what it submits through: MailClient.SubmitMessage, a mail client's message taken through §15.10's
-// steps as Send takes a draft, and MailClient.CheckSubmitRecipient, the RCPT check. No reply names an address, a
-// subject or a credential, and nothing here logs one (I-7, I-13).
+// AuthSession, and what it submits through: MailClient.SubmitMessage (mail_submit.go) and MailClient.CheckSubmitRecipient,
+// the RCPT check. No reply names an address, a subject or a credential, and nothing here logs one (I-7, I-13).
 
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -248,17 +246,6 @@ func (self *mailSubmissionSession) Logout() error {
 	return nil
 }
 
-// What SubmitMessage sends.
-type MailSubmitArgs struct {
-	// The message as its client wrote it, RFC 5322.
-	Message []byte
-	// The message in place of Message, read at offsets and never held whole (R-EVS-14, owner decision 815): the
-	// blob a session took DATA into, which its caller closes once SubmitMessage has answered.
-	Source BlobSource
-	// The envelope's recipients, RCPT TO's addresses: who gets it, Bcc included.
-	Recipients []string
-}
-
 // A submitter that takes a session's DATA into a blob of its own sealed store: MailClient.
 type mailSubmitBlobs interface {
 	submissionBlob(reader io.Reader) (*Blob, error)
@@ -281,59 +268,6 @@ func mailSubmissionBlob(submitter MailSubmitter, reader io.Reader) (*Blob, error
 // holds it to MaxMessageBytes, and SubmitMessage to MessageMaxByteCount.
 func (self *MailClient) submissionBlob(reader io.Reader) (*Blob, error) {
 	return CopyToBlob(self.store, self.newBlobBudget(), reader, -1)
-}
-
-// The one From address of message's header, lowercase: ErrMailSendInvalid where it names none or several. The header
-// alone is read, at most mailHeaderMaxByteCount.
-func mailSubmitFrom(message BlobSource) (string, error) {
-	header := mailHeaderReader(message)
-	defer header.Close()
-	parsed, err := mail.ReadMessage(header)
-	if err != nil {
-		return "", fmt.Errorf("%w: no header", ErrMailSendInvalid)
-	}
-	addresses, err := parsed.Header.AddressList("From")
-	if err != nil || len(addresses) != 1 {
-		return "", fmt.Errorf("%w: not one From", ErrMailSendInvalid)
-	}
-	return dnsAsciiLower(addresses[0].Address), nil
-}
-
-// Sends a submitted message to its envelope's recipients through §15.10's steps (mail_send.go): its From held to
-// mail:<alias>#send, its member part deposited, its internet part queued at o/ once the gate passes the send. A
-// submission is no run, so untainted (§16.6's spend step 1).
-func (self *MailClient) SubmitMessage(ctx context.Context, args *MailSubmitArgs) (*MailSendResult, error) {
-	settings := self.sendSettings()
-	if args == nil {
-		return nil, fmt.Errorf("%w: no message", ErrMailSendInvalid)
-	}
-	// the message read at offsets wherever the send reads it, no copy of it made (owner decision 815)
-	message := args.Source
-	if message == nil {
-		message = bytes.NewReader(args.Message)
-	}
-	if message.Size() == 0 || int64(settings.MessageMaxByteCount) < message.Size() {
-		return nil, fmt.Errorf("%w: no message, or one past its bound", ErrMailSendInvalid)
-	}
-	// a header past the bound has a Bcc no bounded read strips, so it is refused before the gate, not after
-	if _, _, _, err := mailSourceHeader(message); errors.Is(err, errMailHeaderUnbounded) {
-		return nil, fmt.Errorf("%w: %w", ErrMailSendInvalid, err)
-	} else if err != nil {
-		return nil, err
-	}
-	recipients := slices.Clone(args.Recipients)
-	from, err := mailSubmitFrom(message)
-	if err != nil {
-		return nil, err
-	}
-	plan, err := self.planSendFrom(ctx, from, "", recipients)
-	if err != nil {
-		return nil, err
-	}
-	content := &mailSendContent{raw: message}
-	return self.sendPlanned(ctx, plan, content, MailConfigActionArgs{}, func(ctx context.Context) (*mailSendPlan, error) {
-		return self.planSendFrom(ctx, from, "", recipients)
-	})
 }
 
 // Whether a submission may name recipient (mail_submission.go's rcpt row): an internet address is taken, and a

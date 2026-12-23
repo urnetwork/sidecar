@@ -100,12 +100,15 @@ type testEnrollApi struct {
 	generationsBy map[Id]int64
 	bindingsBy    map[Id][]byte
 	loseBindReply bool
-	// POST /network/config/delta's next answers, "ok", "lost" or "refused", ok when they run out; and its posts
+	// POST /network/config/delta's next answers, "ok", "lost", "refused" or "restoring", the 409 of a log being restored,
+	// ok when they run out; and its posts
 	deltaAnswers []string
 	deltaPosts   [][]byte
 	// GET /network/config/projection's log and the log POST /network/config/delta appends to, nil for a network that has
 	// none (identity_bundle_test.go)
 	log *testEnrollLog
+	// the close capability of an ephemeral key's client, empty for any other key's
+	closeCapability string
 	// what it saw
 	paths    []string
 	bodies   [][]byte
@@ -182,6 +185,7 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			"client_id":      clientId,
 			"approval_state": "approved",
 			"admin_refused":  self.adminRefused,
+			"close":          self.closeCapability,
 		})
 	case "/sidecar/bind":
 		if self.onBind != nil {
@@ -229,6 +233,8 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			return nil, errors.New("the answer was lost")
 		case "refused":
 			return testApiAnswer(http.StatusForbidden, map[string]string{"error": "refused at the tip", "code": "config_refused"})
+		case "restoring":
+			return testApiAnswer(http.StatusConflict, map[string]string{"error": "the log is restored first", "code": "restore_required"})
 		}
 		if self.log != nil {
 			return self.log.append(wire.Signed)

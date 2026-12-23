@@ -57,6 +57,8 @@ const (
 	ThreadWhatAsk ThreadWhat = 3
 	// the redactor's question about a value it found (§37.7)
 	ThreadWhatRedacted ThreadWhat = 4
+	// a template's finding its agent left for the person, with yes or no (§41.11, §41.18)
+	ThreadWhatFinding ThreadWhat = 5
 
 	// uncommitted changes, staged or not, and untracked files git does not ignore
 	ThreadWhatUncommitted ThreadWhat = 10
@@ -459,6 +461,9 @@ type ThreadSettings struct {
 	// The longest one such request takes, the link's dial included, before the enclave counts as out of reach: 5
 	// minutes.
 	ContainerWorkTimeout time.Duration
+	// The longest a Finish waits, once the merge is published and its thread closed, for the enclave that held the branch
+	// to fetch the merge and look at the repository again: 30 seconds. Its next end check does what it did not.
+	ContainerSettleTimeout time.Duration
 	// The scan's bounds (thread_scan.go).
 	Scan *ThreadScanSettings
 }
@@ -507,6 +512,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		ContainerReplyByteCount: 64 * 1024,
 		ContainerPartByteCount:  4 * 1024 * 1024,
 		ContainerWorkTimeout:    5 * time.Minute,
+		ContainerSettleTimeout:  30 * time.Second,
 		Scan:                    DefaultThreadScanSettings(),
 	}
 }

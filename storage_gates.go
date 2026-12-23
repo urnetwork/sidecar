@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A held store's ServiceHost.Gates (§19.11's gates as a local store has them; §11.13.1's runs and work rows). A
 // holder reads no config/<env>/sidecar.yml: it serves one store, its network's, which its person chose to hold, so
@@ -7,8 +7,11 @@
 //
 //	evs, gkm   enabled for the store's network alone, writes on: the holder serves its store whenever its service
 //	           runs, and a network it does not hold is admitted by neither
-//	format 2   §11.6's format 2 for the store's network, and v1's purge and drop modes, from the settings: off and
-//	           observe until the owner turns them on (a reading, STORAGE-814.md section 7), as the hosted file has them
+//	format 2   §11.6's format 2 for the store's network, and v1's purge and drop modes: off and observe until the person
+//	           who holds the store, its operator, turns them on (SetStorageFormat2, kept in storage.state), as an
+//	           operator's edit does the hosted file's; SetFormat2 moves them while the store is open, and the engines,
+//	           which ask on each request, follow at once. History a migration or a recovery brings is taken either way
+//	           (TakesFormat2History)
 //	reseed     on while an inbound migration runs into the store (BeginInbound): a migration's destination takes the
 //	           source's history through evs's and gkm's re-seed mode, for repos placed arriving under its id
 //	           (§11.13.1's copy row; §11.12's Migration), and nothing else turns it on, since a holder's site loss is
@@ -32,11 +35,11 @@ import (
 
 // The store gates' tunables.
 type StorageGatesSettings struct {
-	// Whether the store's pushes may carry format 2 (§11.6): off until the owner turns it on.
+	// Whether the store's pushes may carry format 2 (§11.6): off until the person who holds it turns it on.
 	Format2 bool
-	// v1's purge mode for the store: observe until the owner turns it on.
+	// v1's purge mode for the store: observe until that person turns it on.
 	Format2Purge Format2Mode
-	// v1's drop mode for the store: observe until the owner turns it on.
+	// v1's drop mode for the store: observe until that person turns it on.
 	Format2Drop Format2Mode
 	// §19.11's switches on for the store, by name: none, since a holder's engines read none.
 	Switches []string
@@ -61,7 +64,10 @@ func DefaultStorageGatesSettings() *StorageGatesSettings {
 func StorageGatesSettingsOf(settings *SidecarStorageSettings) *StorageGatesSettings {
 	gates := DefaultStorageGatesSettings()
 	if settings != nil {
-		gates.Format2 = settings.Format2
+		format2 := StorageFormat2{On: settings.Format2, Purge: settings.Format2Purge, Drop: settings.Format2Drop}.normalized()
+		gates.Format2 = format2.On
+		gates.Format2Purge = storageFormat2Mode(format2.Purge)
+		gates.Format2Drop = storageFormat2Mode(format2.Drop)
 	}
 	return gates
 }
@@ -71,9 +77,9 @@ type StorageGates struct {
 	networkId Id
 	settings  *StorageGatesSettings
 	service   ServiceGate
-	format2   Format2Gate
 
 	stateLock sync.Mutex
+	format2   Format2Gate
 	// each inbound migration running, by id, with how many began under it and have not ended
 	inboundMigrationCounts map[Id]int
 }
@@ -108,9 +114,42 @@ func (self *StorageGates) Service(service string) ServiceGate {
 	return ServiceGate{}
 }
 
-// Format 2 and its modes, as the settings set them.
+// Format 2 and its modes, as the settings, or the last SetFormat2, set them.
 func (self *StorageGates) Format2() Format2Gate {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
 	return self.format2
+}
+
+var _ Format2HistoryGates = (*StorageGates)(nil)
+
+// A held store takes format-2 history with its format 2 off too.
+func (self *StorageGates) TakesFormat2History() bool {
+	return true
+}
+
+// Moves format 2 and its modes for the store's network, for every request and job that asks from now on. Answers
+// whether the purge turned on by it, whose turn-on pass the caller then queues.
+func (self *StorageGates) SetFormat2(format2 StorageFormat2) (purgeTurnedOn bool) {
+	format2 = format2.normalized()
+	gate := NewFormat2Gate(
+		NewServiceGate(format2.On, true, []connect.Id{connect.Id(self.networkId)}, 0),
+		string(storageFormat2Mode(format2.Purge)),
+		string(storageFormat2Mode(format2.Drop)),
+	)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	purgeTurnedOn = format2.Purge && self.format2.Purge() != Format2On
+	self.format2 = gate
+	return purgeTurnedOn
+}
+
+// The file's word for a mode that deletes, or observes.
+func storageFormat2Mode(on bool) Format2Mode {
+	if on {
+		return Format2On
+	}
+	return Format2Observe
 }
 
 // Whether the settings name the switch.

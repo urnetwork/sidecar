@@ -20,7 +20,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -113,44 +112,6 @@ func (self *sidecarMirrors) plan() *EvsMirrorHostPlan {
 	return plan
 }
 
-// The fate at state of the mirror sidecarId keeps of repoId, which its designations cover no longer (the file's
-// table). now is what a deletion's window is measured to.
-func evsMirrorFateAt(state *ConfigState, sidecarId Id, repoId Id, services EvsMirrorServicesFunction, holdsStore bool, now time.Time) EvsMirrorFate {
-	acl, err := state.Acl()
-	row := state.SidecarRow(sidecarId)
-	if err != nil || row == nil || row.GetRevokedAt() != 0 || row.GetParkedAt() != 0 || acl.Suspended(sidecarId) {
-		return EvsMirrorPaused
-	}
-	repo := acl.Repo(repoId)
-	if repo == nil {
-		return EvsMirrorPaused
-	}
-	if !aclRepoRowStands(repo) {
-		deletion := repo.GetDeletion()
-		if deletion.GetNow() || DefaultAclAccessLogSettings().RepoRestoreWindow < now.Sub(time.UnixMilli(deletion.GetDeletedTimeMs())) {
-			return EvsMirrorGone
-		}
-		return EvsMirrorPaused
-	}
-	if !slices.Contains(state.RepoReaders(repoId), sidecarId) {
-		return EvsMirrorGone
-	}
-	unreadable := slices.ContainsFunc(state.Indexers(), func(indexer ConfigIndexer) bool {
-		if indexer.SidecarId != sidecarId {
-			return false
-		}
-		if services == nil {
-			return true
-		}
-		_, opened := services(indexer)
-		return !opened
-	})
-	if unreadable && !holdsStore {
-		return EvsMirrorPaused
-	}
-	return EvsMirrorEnded
-}
-
 // Gives this device's record the mirrors, once it opens: its reader then keeps every body a mirrored log's sessions
 // name (DESIGN-COMPUTE §24.5).
 func (self *sidecarMirrors) bindRecord() {
@@ -181,7 +142,8 @@ func (self *sidecarMirrors) bindRecord() {
 }
 
 // The newest statement or witness of sidecarId this device holds: itself now, another by its last HeadCheck exchange
-// with this device or the last change this device read that it signed, since this process started.
+// with this device or the last change it signed among those this device read, since this process started, at the times
+// of the exchange and of the signature.
 func (self *sidecarMirrors) newestSign(selfId Id, sidecarId Id) (time.Time, bool) {
 	if sidecarId == selfId {
 		return self.running.clock.Now(), true

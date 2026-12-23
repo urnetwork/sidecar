@@ -415,14 +415,14 @@ func (self *ConnectionClient) askHere(ctx context.Context, args *ConnectionToken
 	if err != nil {
 		return err
 	}
-	askCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	stop := self.clock.AfterFunc(self.settings.ConnectOnDeviceWait, cancel)
-	defer stop()
-	answer, err := args.Ask(askCtx, &HarnessUiRequest{
-		Method:  HarnessUiConnect,
-		Title:   "Use " + connection.Label + " on this device",
-		Connect: body,
+	wait := &HarnessWait{Row: "K-75", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall,
+		On: connection.Label + " to be usable on this device", Deadline: self.clock.Now().Add(self.settings.ConnectOnDeviceWait)}
+	answer, err := waitForWork(ctx, self.clock, wait, func(ctx context.Context) (*HarnessUiResponse, error) {
+		return args.Ask(ctx, &HarnessUiRequest{
+			Method:  HarnessUiConnect,
+			Title:   "Use " + connection.Label + " on this device",
+			Connect: body,
+		})
 	})
 	if ctx.Err() != nil {
 		return ctx.Err()

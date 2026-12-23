@@ -20,6 +20,8 @@ type testHumanWaiting struct {
 	release chan struct{}
 	// the request's own id, readable once opened answered
 	request Id
+	// the device lost its standing with the dialog open
+	gone bool
 }
 
 // A named trigger, without a timer or any ordinary UI response.
@@ -28,6 +30,9 @@ func (self *testHumanWaiting) Prompt(ctx context.Context, request *HumanInputReq
 	self.opened <- request.NotAfterMs
 	select {
 	case <-self.release:
+		if self.gone {
+			return nil, ErrHumanInputUnavailable
+		}
 		return self.testHumanHost.Prompt(ctx, request)
 	case <-ctx.Done():
 		return nil, ErrHumanInputDeclined
@@ -56,6 +61,16 @@ func TestHumanInputParkedNativeExpired(t *testing.T) {
 	testHumanInputParkedNative(t, "expire")
 }
 
+// A device that lost its standing with the dialog open answers nothing, and the person declined nothing.
+func TestHumanInputParkedNativeGone(t *testing.T) {
+	testHumanInputParkedNative(t, "gone")
+}
+
+// The broker's run ended with the dialog open, long before the request's own deadline.
+func TestHumanInputParkedNativeEnded(t *testing.T) {
+	testHumanInputParkedNative(t, "end")
+}
+
 // With no schedule cap the prompt waits as an approval does (K-100): it is still open past the eight hours a value may
 // be held, and the answer runs the call.
 func TestHumanInputParkedNativeOvernight(t *testing.T) {
@@ -68,7 +83,7 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 	const sample = "synthetic-private-park-test"
 	host := &testHumanWaiting{
 		testHumanHost: testHumanHost{text: sample, declined: action == "decline"},
-		opened:        make(chan int64, 1), release: make(chan struct{}),
+		opened:        make(chan int64, 1), release: make(chan struct{}), gone: action == "gone",
 	}
 	var input *HumanInput
 	var checks, effects, other atomic.Int32
@@ -148,7 +163,7 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 		wanted = HarnessParkedRefused
 	case "decline":
 		wanted = HarnessParkedDenied
-	case "expire":
+	case "expire", "gone", "end":
 		wanted = HarnessParkedExpired
 	}
 	switch action {
@@ -157,6 +172,8 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 	case "overnight":
 		world.clock.Advance(settings.RunLifetime + time.Hour)
 		close(host.release)
+	case "end":
+		input.EndRun(agent.Run().Id())
 	default:
 		close(host.release)
 	}
@@ -172,9 +189,9 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 		if err != nil || bytes.Contains(data, []byte(sample)) || bytes.Contains(data, []byte(host.request.String())) {
 			t.Fatal("a private response, or what a dialog answers by, reached an event")
 		}
-		// where the value goes is human_input's alone to say (DESIGN-COMPUTE 7.6)
-		if event.Type != HarnessEventHumanInput && bytes.Contains(data, []byte("first.example")) {
-			t.Fatal("the private request reached an ordinary event")
+		// where the value goes is the dialog's alone to say (DESIGN-COMPUTE 7.6)
+		if bytes.Contains(data, []byte("first.example")) {
+			t.Fatal("the private request reached an event")
 		}
 	}
 	testHumanInputEnd(t, world, agent, events, action)
@@ -198,10 +215,11 @@ func testHumanInputEnd(t *testing.T, world *harnessTestWorld, agent HarnessAgent
 		state, filled, why = HarnessHumanInputDeclined, "", harnessHumanWhyDeclined
 	case "expire":
 		state, filled, why = HarnessHumanInputDeclined, "", harnessHumanWhyExpired
+	case "gone", "end":
+		state, filled, why = HarnessHumanInputDeclined, "", harnessHumanWhyEnded
 	}
 	shown := testHumanInputEvents(events)
-	if len(shown) != 2 || shown[0].State != HarnessHumanInputWaiting || shown[0].CallId != "secret" ||
-		shown[0].Destination.Origin != "https://first.example:443" || shown[0].RunId != agent.Run().Id() {
+	if len(shown) != 2 || shown[0].State != HarnessHumanInputWaiting || shown[0].CallId != "secret" || shown[0].RunId != agent.Run().Id() {
 		t.Fatalf("%d private input events for one wait", len(shown))
 	}
 	entries := testHumanInputEntries(t, world.journal, agent.Run().Id())
@@ -209,8 +227,7 @@ func testHumanInputEnd(t *testing.T, world *harnessTestWorld, agent HarnessAgent
 		t.Fatalf("%d record entries for one stand-in", len(entries))
 	}
 	for _, input := range []*HarnessHumanInput{shown[1], testHumanInputEntry(t, entries[0])} {
-		if input.State != state || input.Why != why || input.CallId != "secret" || len(input.Fields) != 1 ||
-			input.Fields[0].Label != "synthetic field" || input.Fields[0].Filled != filled {
+		if input.State != state || input.Why != why || input.CallId != "secret" || len(input.Fields) != 1 || input.Fields[0].Filled != filled {
 			t.Fatalf("%s ended as %+v", action, input)
 		}
 	}

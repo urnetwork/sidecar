@@ -1,0 +1,506 @@
+// Erasing one file on the real engine (§11.12's file and holders rows; STORE-4; evs_file_erase.go, evs_erase_holders.go):
+// sidecar.EvsClient devices in the format2 gate against an evsservice.EvsEngine over FakeHost's stores, in a group
+// inbox, whose files keep their keys in slots.
+//
+//	keys     w previews a file of two versions, types its path and the word, and the path is removed, no version of it
+//	         opens on any device, its slots hold no key, its search documents are cut and the erasure reads done; a
+//	         second file is untouched
+//	holders  the preview lists every other device that reads the repo. After the erasure the list leaves out w; v and r
+//	         leave it by the head of the erasure ref each names in a HeadCheck, and only by one at or past the ERASE; v's
+//	         next write, which stands on the removal, shows nothing of the keys v holds; d, removed since, stays and is
+//	         marked so, a later ERASE of the same erasure, which d could no longer read, taking it off no list
+//	again    the same path refuses as erased, and a run cut off after the removal is finished by the same act
+//	carried  a run cut off before the ERASE is carried on by the device's next start, at once, one that failed once its
+//	         wait is over, and one whose file was written again since by nobody until the person erases it again; a
+//	         removal that never landed leaves the file as it was; and an erasure another admin's device ended meanwhile
+//	         is answered as erased
+//	refuse   a device that administers nothing, a wrong path or word, and a write that landed since the preview change
+//	         nothing
+
+package sidecartest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// The labels of holders, sorted, each removed one marked with a minus.
+func (self *epochWorld) holderLabels(holders []*sidecar.SidecarErasureHolder) []string {
+	labels := []string{}
+	for _, holder := range holders {
+		for label, signer := range self.signers {
+			if signer.SidecarId == holder.SidecarId {
+				if holder.Removed {
+					label = "-" + label
+				}
+				labels = append(labels, label)
+			}
+		}
+	}
+	slices.Sort(labels)
+	return labels
+}
+
+// The one erasure device lists.
+func (self *epochDevice) onlyErasure() *sidecar.SidecarErasure {
+	self.world.t.Helper()
+	erasures, err := self.repo.Erasures(self.world.ctx)
+	if err != nil || len(erasures) != 1 {
+		self.world.t.Fatalf("%s lists the erasures %v: %v", self.label, erasures, err)
+	}
+	return erasures[0]
+}
+
+// Previews path and erases it as a person who typed what the preview shows.
+func (self *epochDevice) eraseFile(path string) (*sidecar.EvsFileErased, error) {
+	preview, err := self.repo.PreviewFileErase(self.world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: path})
+	if err != nil {
+		return nil, err
+	}
+	return self.repo.EraseFile(self.world.ctx, &sidecar.EvsFileEraseArgs{
+		PreviewId: preview.PreviewId, ConfirmPath: path, ConfirmWord: sidecar.EvsFileEraseConfirmWord,
+	})
+}
+
+func newFileEraseWorld(t *testing.T) *epochWorld {
+	t.Helper()
+	return newVersionlessWorldWithInbox(t, protocol.RepoKind_REPO_KIND_GENERAL, protocol.RepoInbox_REPO_INBOX_GROUP)
+}
+
+func TestEvsFileEraseOfAnInboxFileDestroysItsKeysEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	w := world.format2Device("w")
+	kept := versionlessContent("kept", 2*1024)
+	if _, err := w.write("team/keep.bin", kept); err != nil {
+		t.Fatal(err)
+	}
+	before := world.slotKeys()
+	path := "team/secret.bin"
+	for _, label := range []string{"secret one", "secret two"} {
+		if _, err := w.write(path, versionlessContent(label, 2*1024)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slots := epochNewSlots(before, world.slotKeys())
+	if len(slots) == 0 {
+		t.Fatal("the file's versions added no slot")
+	}
+	preview, err := w.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Route != sidecar.EvsFileEraseKeys || preview.VersionCount != 2 || preview.Removed {
+		t.Fatalf("the preview %+v", preview)
+	}
+	if labels := world.holderLabels(preview.Holders); !slices.Equal(labels, []string{"d", "m", "r", "v"}) {
+		t.Fatalf("the preview's holders %v", labels)
+	}
+	// nothing changed yet
+	world.requireReads("after the preview", path, versionlessContent("secret two", 2*1024))
+
+	erased, err := w.repo.EraseFile(world.ctx, &sidecar.EvsFileEraseArgs{
+		PreviewId: preview.PreviewId, ConfirmPath: path, ConfirmWord: sidecar.EvsFileEraseConfirmWord,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if erased.State != sidecar.SidecarErasureDone || erased.Route != sidecar.EvsFileEraseKeys {
+		t.Fatalf("the erasure %+v", erased)
+	}
+	for _, slotId := range slots {
+		if count := world.slotKeyCount(slotId); 0 < count {
+			t.Fatalf("slot %s holds %d keys after the erasure", slotId, count)
+		}
+	}
+	// the two versions and the removal, none of them opening
+	world.requireNoVersionOpens("after the erasure", path, 3)
+	world.requireReads("after the erasure", "team/keep.bin", kept)
+
+	listed := world.format2Device("m").onlyErasure()
+	if listed.ErasureId != erased.ErasureId || listed.State != sidecar.SidecarErasureDone || listed.Path != path ||
+		listed.EraserSidecarId != w.signer.SidecarId || listed.ErasedAt.IsZero() {
+		t.Fatalf("the erasure as another device lists it: %+v", listed)
+	}
+	if _, err := w.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: path}); !errors.Is(err, sidecar.ErrEvsFileErased) {
+		t.Fatalf("erased again: %v", err)
+	}
+}
+
+func TestEvsFileEraseHoldersLeaveOnlyOnProofEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	w, v, m := world.format2Device("w"), world.format2Device("v"), world.format2Device("m")
+	if _, err := v.write("team/v.txt", []byte("v before")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.write("team/secret.txt", []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(time.Hour)
+	if _, err := w.eraseFile("team/secret.txt"); err != nil {
+		t.Fatal(err)
+	}
+	refId := world.mainRefId(w)
+	removal := world.head(refId).GetVersion()
+	list := func(when string, want ...string) *sidecar.SidecarErasure {
+		t.Helper()
+		erasure := w.onlyErasure()
+		if labels := world.holderLabels(erasure.Holders); !erasure.HoldersKnown || !slices.Equal(labels, want) {
+			t.Fatalf("%s: holders %v (known %t), want %v", when, labels, erasure.HoldersKnown, want)
+		}
+		return erasure
+	}
+	first := list("just erased", "d", "m", "r", "v")
+	for _, holder := range first.Holders {
+		// v's write before the erasure is the last this device knows of it, and it knows of no other's
+		if (holder.SidecarId == v.signer.SidecarId) == holder.LastSync.IsZero() || first.ErasedAt.Before(holder.LastSync) {
+			t.Fatalf("holder %+v of an erasure at %s", holder, first.ErasedAt)
+		}
+		if holder.MemberId == nil || *holder.MemberId != world.memberId {
+			t.Fatalf("holder %+v names no member", holder)
+		}
+	}
+
+	world.clock.Advance(time.Minute)
+	if _, err := v.write("team/v.txt", []byte("v after")); err != nil {
+		t.Fatal(err)
+	}
+	// v read the removal, which says nothing of the keys it holds, and its last sync shown stays the one before
+	for _, holder := range list("after v's write", "d", "m", "r", "v").Holders {
+		if holder.SidecarId == v.signer.SidecarId && (holder.LastSync.IsZero() || first.ErasedAt.Before(holder.LastSync)) {
+			t.Fatalf("v of an erasure at %s: %+v", first.ErasedAt, holder)
+		}
+	}
+
+	// what a peer names in a HeadCheck: the removal, or a head of the erasure ref below the ERASE, proves nothing
+	erasureRefId := sidecar.EvsErasureRefId(world.repoId)
+	named := func(refId sidecar.Id, version uint64) []*protocol.RefHead {
+		return []*protocol.RefHead{{RepoId: world.repoId.Bytes(), RefId: refId.Bytes(), Version: version, Chain: bytes.Repeat([]byte{1}, 32)}}
+	}
+	erase := world.head(erasureRefId).GetVersion()
+	w.client.NotePeerRefs(world.signers["r"].SidecarId, named(refId, removal))
+	list("after r named the removal", "d", "m", "r", "v")
+	w.client.NotePeerRefs(world.signers["r"].SidecarId, named(erasureRefId, erase-1))
+	list("after r named an old erasure", "d", "m", "r", "v")
+	w.client.NotePeerRefs(world.signers["r"].SidecarId, named(erasureRefId, erase))
+	list("after r named the ERASE", "d", "m", "v")
+	w.client.NotePeerRefs(v.signer.SidecarId, named(erasureRefId, erase))
+	list("after v named the ERASE", "d", "m")
+
+	// d loses its access without syncing: its copy is not recalled
+	world.advance([]string{"w", "v", "m", "r"}, 0, nil)
+	list("after d was removed", "-d", "m")
+	// what m itself holds is not its own to list
+	if labels := world.holderLabels(m.onlyErasure().Holders); slices.Contains(labels, "m") || slices.Contains(labels, "w") {
+		t.Fatalf("m lists %v", labels)
+	}
+}
+
+func TestEvsFileEraseCutOffAfterTheRemovalIsFinishedByTheSameActEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	w := world.format2Device("w")
+	path := "team/secret.txt"
+	before := world.slotKeys()
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	slots := epochNewSlots(before, world.slotKeys())
+	// what a device killed after its removal leaves: the path gone, its kept version standing
+	if _, err := w.repo.Write(world.ctx, &sidecar.EvsWriteArgs{Path: path, Remove: true}); err != nil {
+		t.Fatal(err)
+	}
+	if count := world.slotKeyCount(slots[0]); count == 0 {
+		t.Fatal("a removal alone took the key")
+	}
+	erased, err := w.eraseFile(path)
+	if err != nil || erased.State != sidecar.SidecarErasureDone {
+		t.Fatalf("the erasure of a removed file: %+v %v", erased, err)
+	}
+	for _, slotId := range slots {
+		if count := world.slotKeyCount(slotId); 0 < count {
+			t.Fatalf("slot %s holds %d keys", slotId, count)
+		}
+	}
+	if listed := w.onlyErasure(); listed.Path != path || listed.ErasureId != erased.ErasureId {
+		t.Fatalf("the erasure listed %+v", listed)
+	}
+}
+
+func TestEvsFileEraseRefusalsChangeNothingEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	path := "team/secret.txt"
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := w.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := func() uint64 { return world.head(world.mainRefId(w)).GetVersion() }
+	standing := head()
+	if _, err := v.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: path}); !errors.Is(err, sidecar.ErrEvsFileEraseRefused) {
+		t.Fatalf("a device that administers nothing: %v", err)
+	}
+	for _, args := range []*sidecar.EvsFileEraseArgs{
+		{PreviewId: preview.PreviewId, ConfirmPath: "team/secret", ConfirmWord: sidecar.EvsFileEraseConfirmWord},
+		{PreviewId: preview.PreviewId, ConfirmPath: path},
+	} {
+		if _, err := w.repo.EraseFile(world.ctx, args); !errors.Is(err, sidecar.ErrEvsFileEraseConfirm) {
+			t.Fatalf("confirmed by %q and %q: %v", args.ConfirmPath, args.ConfirmWord, err)
+		}
+	}
+	if _, err := w.repo.EraseFile(world.ctx, &sidecar.EvsFileEraseArgs{PreviewId: sidecar.NewId(), ConfirmPath: path, ConfirmWord: sidecar.EvsFileEraseConfirmWord}); !errors.Is(err, sidecar.ErrEvsFileErasePreviewMissing) {
+		t.Fatalf("an unknown preview: %v", err)
+	}
+	for _, reserved := range []string{"m/202612/00/x", "vault/00/x", ".ur-index/i1/settings", "team"} {
+		if _, err := w.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: reserved}); !errors.Is(err, sidecar.ErrEvsFileErasePath) {
+			t.Fatalf("%s: %v", reserved, err)
+		}
+	}
+	if head() != standing {
+		t.Fatalf("a refusal moved the head from %d to %d", standing, head())
+	}
+	// another device's write since the preview: the person was shown another file
+	if _, err := v.write(path, []byte("newer")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.repo.EraseFile(world.ctx, &sidecar.EvsFileEraseArgs{PreviewId: preview.PreviewId, ConfirmPath: path, ConfirmWord: sidecar.EvsFileEraseConfirmWord}); !errors.Is(err, sidecar.ErrEvsFileEraseStale) {
+		t.Fatalf("a file written since: %v", err)
+	}
+	world.requireReads("after the refusals", path, []byte("newer"))
+	if erasures, err := w.repo.Erasures(world.ctx); err != nil || len(erasures) != 0 {
+		t.Fatalf("erasures after refusals: %v %v", erasures, err)
+	}
+}
+
+// An erasure's index rewrite sends ERASEs of its own after the first, so a device that read the repo at the first and
+// lost its access before the last keeps its place.
+func TestEvsErasureHoldersCountTheReadersAtEachEraseEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	w := world.format2Device("w")
+	erasureId := sidecar.NewId()
+	erase := func(path string, complete bool) {
+		t.Helper()
+		if _, err := w.write(path, []byte(path)); err != nil {
+			t.Fatal(err)
+		}
+		keys, err := w.repo.SlotKeysOf(world.ctx, nil, []string{path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: erasureId, Keys: keys, Complete: complete}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	erase("team/first.txt", false)
+	world.advance([]string{"w", "v", "m", "r"}, 0, nil)
+	world.clock.Advance(time.Hour)
+	erase("team/last.txt", true)
+	if labels := world.holderLabels(w.onlyErasure().Holders); !slices.Equal(labels, []string{"-d", "m", "r", "v"}) {
+		t.Fatalf("the holders %v", labels)
+	}
+}
+
+// Whether a request destroys keys: an ERASE.
+func fileEraseIsErase(request *http.Request) bool {
+	return strings.HasSuffix(request.URL.Path, "/slots/delete")
+}
+
+func TestEvsFileEraseCutOffIsCarriedOnAtTheNextStartEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	w := world.format2Device("w")
+	path := "team/secret.txt"
+	before := world.slotKeys()
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	slots := epochNewSlots(before, world.slotKeys())
+	preview, err := w.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the device dies as it sends the ERASE, its removal committed
+	killed, kill := context.WithCancel(world.ctx)
+	defer kill()
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if fileEraseIsErase(request) {
+			kill()
+			return context.Canceled
+		}
+		return nil
+	})
+	if _, err := w.repo.EraseFile(killed, &sidecar.EvsFileEraseArgs{PreviewId: preview.PreviewId, ConfirmPath: path, ConfirmWord: sidecar.EvsFileEraseConfirmWord}); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+		t.Fatalf("an erasure cut off: %v", err)
+	}
+	world.setIntercept(nil)
+	if count := world.slotKeyCount(slots[0]); count == 0 {
+		t.Fatal("the key went with no ERASE")
+	}
+
+	restart := func() *epochDevice {
+		device := world.deviceOn("w", w.store, nil)
+		device.client.SetFormat2Source(func() bool { return true })
+		device.client.EnableFormat2Reader()
+		return device
+	}
+	started := restart()
+	cut := started.onlyErasure()
+	// nothing carries it on until the client's loop, or its caller, does
+	if cut.State != sidecar.SidecarErasureStalled || cut.Path != path || cut.EraserSidecarId != w.signer.SidecarId || cut.HoldersKnown {
+		t.Fatalf("the erasure cut off is listed %+v", cut)
+	}
+	if next, err := started.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Fatalf("the next start: due %s, %v", next, err)
+	}
+	for _, slotId := range slots {
+		if count := world.slotKeyCount(slotId); 0 < count {
+			t.Fatalf("slot %s holds %d keys", slotId, count)
+		}
+	}
+	if done := restart().onlyErasure(); done.State != sidecar.SidecarErasureDone || done.ErasureId != cut.ErasureId || done.Path != path || !done.HoldersKnown {
+		t.Fatalf("the erasure carried on is listed %+v", done)
+	}
+	world.requireNoVersionOpens("carried on", path, 2)
+}
+
+func TestEvsFileEraseThatFailedWaitsAndIsHeldOnceTheFileChangedEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	w, v := world.format2Device("w"), world.format2Device("v")
+	path := "team/secret.txt"
+	fail := func() {
+		t.Helper()
+		world.setIntercept(func(device *epochDevice, request *http.Request) error {
+			if device == w && fileEraseIsErase(request) {
+				return errors.New("the ERASE was not sent")
+			}
+			return nil
+		})
+		if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+			t.Fatalf("an erasure whose ERASE fails: %v", err)
+		}
+		world.setIntercept(nil)
+	}
+	wait := sidecar.DefaultEvsSettings().FileEraseRetryInterval
+	before := world.slotKeys()
+	if _, err := w.write(path, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	slots := epochNewSlots(before, world.slotKeys())
+	fail()
+	due := world.clock.Now().Add(wait)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || next.IsZero() || due.Before(next) || world.slotKeyCount(slots[0]) == 0 {
+		t.Fatalf("before its wait is over: due %s, %v", next, err)
+	}
+	world.clock.Advance(wait)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || 0 < world.slotKeyCount(slots[0]) {
+		t.Fatalf("once its wait is over: due %s, %v", next, err)
+	}
+
+	// v writes the path again before the next is carried on: the person confirmed another file
+	path = "team/other.txt"
+	before = world.slotKeys()
+	if _, err := w.write(path, []byte("one")); err != nil {
+		t.Fatal(err)
+	}
+	slots = epochNewSlots(before, world.slotKeys())
+	fail()
+	if _, err := v.write(path, []byte("newer")); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(wait)
+	for range 2 {
+		if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() || world.slotKeyCount(slots[0]) == 0 {
+			t.Fatalf("a file written since: due %s, %v", next, err)
+		}
+		world.clock.Advance(wait)
+	}
+	world.requireReads("held", path, []byte("newer"))
+	erasures, err := w.repo.Erasures(world.ctx)
+	if err != nil || len(erasures) != 2 || erasures[1].State != sidecar.SidecarErasureStalled || erasures[1].Path != path {
+		t.Fatalf("the held erasure is listed %v: %v", erasures, err)
+	}
+	// erased again as it now stands, both versions go and the held one with them
+	if erased, err := w.eraseFile(path); err != nil || erased.State != sidecar.SidecarErasureDone || 0 < world.slotKeyCount(slots[0]) {
+		t.Fatalf("erased again: %+v, %v", erased, err)
+	}
+	if erasures, err = w.repo.Erasures(world.ctx); err != nil || len(erasures) != 2 || erasures[1].State != sidecar.SidecarErasureDone {
+		t.Fatalf("the erasures at the end %v: %v", erasures, err)
+	}
+}
+
+func TestEvsFileEraseWhoseRemovalNeverLandedLeavesTheFileEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	w := world.format2Device("w")
+	path := "team/secret.txt"
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := w.repo.PreviewFileErase(world.ctx, &sidecar.EvsFileErasePreviewArgs{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	killed, kill := context.WithCancel(world.ctx)
+	defer kill()
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if strings.HasSuffix(request.URL.Path, "/push") {
+			kill()
+			return context.Canceled
+		}
+		return nil
+	})
+	if _, err := w.repo.EraseFile(killed, &sidecar.EvsFileEraseArgs{PreviewId: preview.PreviewId, ConfirmPath: path, ConfirmWord: sidecar.EvsFileEraseConfirmWord}); err == nil {
+		t.Fatal("an erasure whose removal was not sent answered as done")
+	}
+	world.setIntercept(nil)
+	// a removal still on its way may land yet
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || next.IsZero() {
+		t.Fatalf("just cut off: due %s, %v", next, err)
+	}
+	world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Fatalf("once it must have landed: due %s, %v", next, err)
+	}
+	world.requireReads("after the tries", path, []byte("secret"))
+	if erasures, err := w.repo.Erasures(world.ctx); err != nil || len(erasures) != 0 {
+		t.Fatalf("the erasures %v: %v", erasures, err)
+	}
+}
+
+// Another admin's device ends the same erasure while this one's ERASE is lost: the file is erased, and nothing is left to
+// carry on.
+func TestEvsFileEraseThatAnotherDeviceEndedReadsErasedEndToEnd(t *testing.T) {
+	world := newFileEraseWorld(t)
+	w, second := world.format2Device("w"), world.format2Device("w")
+	path := "team/secret.txt"
+	if _, err := w.write(path, []byte("secret")); err != nil {
+		t.Fatal(err)
+	}
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device != w || !fileEraseIsErase(request) {
+			return nil
+		}
+		if _, err := second.eraseFile(path); err != nil && !errors.Is(err, sidecar.ErrEvsFileErased) {
+			t.Errorf("the second device: %v", err)
+		}
+		return errors.New("the ERASE was not sent")
+	})
+	if _, err := w.eraseFile(path); !errors.Is(err, sidecar.ErrEvsFileErased) || errors.Is(err, sidecar.ErrEvsFileEraseUnfinished) {
+		t.Fatalf("a file another device erased: %v", err)
+	}
+	world.setIntercept(nil)
+	if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
+		t.Fatalf("what is left: due %s, %v", next, err)
+	}
+	if listed := w.onlyErasure(); listed.State != sidecar.SidecarErasureDone {
+		t.Fatalf("the erasure %+v", listed)
+	}
+}

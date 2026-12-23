@@ -88,6 +88,25 @@ func TestShareFrozenFileWaitsForAKeychainWrite(t *testing.T) {
 	gate.Unlock()
 }
 
+// Any statement of the network moves the configuration's head while a person decides, so an approved share is held to
+// their enrollment under the newest head, not to the head it was reviewed under.
+func TestShareFrozenFileStandsUnderALaterHead(t *testing.T) {
+	fixture := newTestProgramExport(t, true, nil)
+	review, _ := fixture.review(t, testProgramDefinition())
+	fixture.net.consentedMember("new member while the person decides")
+	if fixture.scope.Current() || !review.current(t.Context()) {
+		t.Fatal("a later head refused the share")
+	}
+	if data, err := fixture.write(t, review); err != nil || len(data) == 0 {
+		t.Fatalf("the file under a later head: %d bytes, %v", len(data), err)
+	}
+	review, _ = fixture.review(t, testProgramDefinition())
+	fixture.scope.generation.cancel()
+	if review.current(t.Context()) {
+		t.Fatal("the review stands past its enrollment's end")
+	}
+}
+
 // The read behind a review captures the person's scope across the device's own keychain write.
 func TestProgramExportCapturesPastAKeychainWrite(t *testing.T) {
 	fixture := newTestProgramExport(t, true, nil)
