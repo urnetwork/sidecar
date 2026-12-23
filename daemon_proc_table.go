@@ -30,6 +30,9 @@ type ProcessInfo struct {
 	SessionPid int
 	// The executable's base name as the system reports it: at most 15 bytes on Linux and 16 on macOS.
 	Name string
+	// The variable that marks it as an agent's program (agent_mark.go), where toldProcessAncestors answered it as the
+	// caller or as a leader of the caller's. Empty says nothing.
+	Mark string
 }
 
 // What reads the process table: the system's (SystemProcessTable), or a test's. Safe for concurrent use.

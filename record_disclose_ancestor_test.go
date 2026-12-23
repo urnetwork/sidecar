@@ -47,6 +47,29 @@ func TestHarnessAncestorReadsTheCallersAncestry(t *testing.T) {
 	}
 }
 
+// A daemon that hosts no network has no run file, so a harness's program or mark alone tells an agent there, and a
+// caller whose ancestry does not read is one.
+func TestHarnessAncestorWithoutANetwork(t *testing.T) {
+	table := &testMarkTable{testProcessTable: testProcessTable{}, marks: map[int]string{40: "", 50: agentMarkVariable, 60: ""}}
+	table.add(10, 1, 100, "zsh")
+	table.add(20, 10, 200, "codex")
+	table.add(40, 20, 400, "ur")
+	table.add(50, 10, 500, "ur")
+	table.add(60, 10, 600, "ur")
+	ingest := DefaultSidecarSettings().Ingest
+	ingest.Processes = table
+	underHarness := programDaemonUnderHarness(&Daemon{settings: &DaemonSettings{Ingest: ingest}})
+	for pid, under := range map[int]bool{40: true, 50: true, 60: false, 70: true, 0: true} {
+		call := &DaemonCall{Hello: &DaemonHello{PeerPid: int64(pid)}}
+		if got := underHarness(t.Context(), call); got != under {
+			t.Errorf("process %d is under a harness: %t", pid, got)
+		}
+	}
+	if !underHarness(t.Context(), &DaemonCall{}) {
+		t.Error("a caller without a hello is not under a harness")
+	}
+}
+
 // An agent that starts ur through other programs, however many, is an agent still: where the walk to it ends early the
 // caller cannot be told from one. The same holds for the taint, which fails rather than find no run.
 func TestHarnessAncestorIsNotLostBehindOtherPrograms(t *testing.T) {

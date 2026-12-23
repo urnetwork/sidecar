@@ -54,7 +54,7 @@ func (self *Sidecar) TaintAncestorRuns(ctx context.Context, pid int) error {
 	if err != nil {
 		return err
 	}
-	return taintAncestorRunsOn(ctx, runs, SystemProcessTable(), self.settings.Ingest, pid)
+	return taintAncestorRunsOn(ctx, runs, self.settings.Ingest.processTable(), self.settings.Ingest, pid)
 }
 
 // Gives every run of the network whose harness process is an ancestor of pid the mark, fsynced (RunStore.Mark): what a
@@ -65,7 +65,7 @@ func (self *Sidecar) MarkAncestorRuns(ctx context.Context, pid int, mark string)
 	if err != nil {
 		return err
 	}
-	return ancestorRunsOn(ctx, runs, SystemProcessTable(), self.settings.Ingest, pid, func(runId Id) error {
+	return ancestorRunsOn(ctx, runs, self.settings.Ingest.processTable(), self.settings.Ingest, pid, func(runId Id) error {
 		return runs.Mark(ctx, runId, mark)
 	})
 }
@@ -146,6 +146,9 @@ func processRunsOn(ctx context.Context, runs *RunStore, processes []runProcess, 
 	runIds, err := runs.processRuns(ctx, processes)
 	if err != nil {
 		return err
+	}
+	if len(runIds) == 0 {
+		return agentRunUntold(ctx, ancestors)
 	}
 	errs := []error{}
 	for _, runId := range runIds {

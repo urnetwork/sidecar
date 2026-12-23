@@ -209,23 +209,14 @@ func ProgramDaemonMethods(daemon *Daemon) []*DaemonMethod {
 	})
 }
 
-// Whether a call's process runs under a harness of any of daemon's hosted networks, the closed reading where the caller
-// cannot be named. A network that lost its keys cannot say which sessions were its own, so while the daemon hosts one
-// every caller reads as a harness's, the person's own app too. For a login's secret that is meant (owner decision
-// 1102): a session of that network may run still, and a program's name does not tell for certain. A method that gives
-// the keys back needs another rule, or nobody could reach it.
+// Whether a call's process runs under a harness (Daemon.HarnessAncestor), the closed reading where the caller cannot be
+// named. A network that lost its keys cannot say which sessions were its own, so while the daemon hosts one every caller
+// reads as a harness's, the person's own app too. For a login's secret that is meant (owner decision 1102): a session of
+// that network may run still, and a program's name does not tell for certain. A method that gives the keys back needs
+// another rule, or nobody could reach it.
 func programDaemonUnderHarness(daemon *Daemon) func(ctx context.Context, call *DaemonCall) bool {
 	return func(ctx context.Context, call *DaemonCall) bool {
-		if call.Hello == nil || call.Hello.PeerPid <= 0 {
-			return true
-		}
-		// a harness of any hosted network's runs counts, wherever the call acts
-		for _, network := range daemon.Sidecars() {
-			if network.Sidecar.HarnessAncestor(ctx, int(call.Hello.PeerPid)) {
-				return true
-			}
-		}
-		return false
+		return call.Hello == nil || call.Hello.PeerPid <= 0 || daemon.HarnessAncestor(ctx, int(call.Hello.PeerPid))
 	}
 }
 

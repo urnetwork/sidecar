@@ -275,8 +275,12 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return answer(daemonRpcInvalidParams, err.Error())
 	}
 	call.Agent = agent
+	var sign *agentSign
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
-		ctx, err := self.ruledContext(withDaemonPeer(ctx, hello), method, call)
+		peerCtx := withDaemonPeer(ctx, hello)
+		// also of a call that is refused before its handler
+		defer func() { sign = notedAgentSign(peerCtx) }()
+		ctx, err := self.ruledContext(peerCtx, method, call)
 		if err != nil {
 			return nil, err
 		}
@@ -293,6 +297,9 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 				failure = call.Sidecar.StorageFailure(err)
 			}
 			response.Error.Data = newDaemonRpcErrorData(failure)
+			if sign != nil {
+				response.Error.AgentMark, response.Error.AgentProgram = sign.mark, sign.program
+			}
 		}
 		return response
 	}

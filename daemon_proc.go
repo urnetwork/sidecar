@@ -20,10 +20,15 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
+	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 var (
@@ -31,7 +36,16 @@ var (
 	ErrProcessUnknown = errors.New("no such process")
 	// A process whose ancestry does not read up to its top, so what started it cannot be told.
 	ErrProcessAncestryUntold = errors.New("the programs that started the caller can't be read")
+	// The same of an agent's program that its harness no longer stands above (agentRunUntold).
+	ErrProcessAgentUntold = fmt.Errorf("%w: an agent left it running", ErrProcessAncestryUntold)
 )
+
+// What a ProcessTable has beside that reads environments; a table without it answers no mark.
+type processMarkTable interface {
+	// The variable in pid's environment that marks an agent's program, empty for none; ErrProcessUnknown where the
+	// environment cannot be read.
+	Mark(pid int) (string, error)
+}
 
 // The system's process table.
 type systemProcessTable struct{}
@@ -55,6 +69,18 @@ func (self systemProcessTable) Process(pid int) (*ProcessInfo, error) {
 		return nil, ErrProcessUnknown
 	}
 	return systemProcess(pid)
+}
+
+// The mark in pid's environment, from the system. This process has none: a daemon that an agent's command started has
+// dropped the agent's as it started (DropAgentMarks), and the system still shows what it was started with.
+func (self systemProcessTable) Mark(pid int) (string, error) {
+	switch {
+	case pid <= 0:
+		return "", ErrProcessUnknown
+	case pid == os.Getpid():
+		return "", nil
+	}
+	return systemProcessMark(pid)
 }
 
 // pid's ancestry: its own entry first, then each parent's, at most depthCount entries. The walk ends at the
@@ -99,8 +125,14 @@ const processAncestorsTryCount = 4
 // process of another account's reads as an exited one does. It keeps its group and its session, and what leads them
 // counts as what started it. That a harness is in the same session is no sign: a person's terminal has both.
 //
-// What it cannot tell is such a process whose leaders are no part of the harness's either: they have ended, it has a
-// session of its own, or Windows, which has neither. It looks like the person's own.
+// Where the leaders are no part of the harness's either, since they have ended or the process has a session of its own,
+// the environment may still say that an agent started it: Mark, of the caller and of its two leaders (agent_mark.go). A
+// caller whose environment cannot be read is ErrProcessAncestryUntold, except where the system hides those of programs
+// that a person runs as well (processHidesEnvironment): there only one whose session's leader has ended, or on Windows,
+// which has none, whose starter has. A leader whose environment cannot be read adds nothing: it may be root's, of a
+// person who became this user with su, and on macOS every person's shell is one.
+//
+// What it cannot tell is a process without a mark whose leaders are gone. It looks like the person's own.
 //
 // ErrProcessUnknown where pid is the caller's of the call ctx carries and its process has ended, though another has the
 // pid by now (daemon_peer.go).
@@ -126,11 +158,66 @@ func toldProcessStartersOn(table ProcessTable, pid int, depthCount int, keepsExi
 		if err != nil {
 			return nil, err
 		}
-		if whole != nil {
-			return whole, nil
+		if whole == nil {
+			continue
 		}
+		if err := markProcesses(table, whole, processHidesEnvironment); err != nil {
+			return nil, err
+		}
+		return whole, nil
 	}
 	return nil, ErrProcessAncestryUntold
+}
+
+// Sets the Mark of starters' first, the caller, and of the leaders of its group and its session; see
+// toldProcessAncestors for a caller whose environment does not read. What was read of a pid that another process has by
+// then is dropped, and a caller that ended so is ErrProcessUnknown.
+func markProcesses(table ProcessTable, starters []*ProcessInfo, hidesEnvironment bool) error {
+	marks, ok := table.(processMarkTable)
+	if !ok {
+		return nil
+	}
+	caller := starters[0]
+	for i, starter := range starters {
+		if pid := starter.Identity.Pid; i != 0 && pid != caller.GroupPid && pid != caller.SessionPid {
+			continue
+		}
+		mark, markErr := marks.Mark(starter.Identity.Pid)
+		again, err := table.Process(starter.Identity.Pid)
+		stands := err == nil && again.Identity == starter.Identity
+		switch {
+		case i == 0 && !stands:
+			return ErrProcessUnknown
+		case i == 0 && markErr != nil:
+			if !hidesEnvironment {
+				return ErrProcessAncestryUntold
+			}
+			if parentPid := starter.ParentPid; 1 < parentPid && !slices.ContainsFunc(starters[1:], func(above *ProcessInfo) bool { return above.Identity.Pid == parentPid }) {
+				return ErrProcessAncestryUntold
+			}
+			if _, err := table.Process(starter.SessionPid); 1 < starter.SessionPid && err != nil {
+				return ErrProcessAncestryUntold
+			}
+		case stands && markErr == nil:
+			starter.Mark = mark
+		}
+	}
+	return nil
+}
+
+// ErrProcessAgentUntold where an agent started the caller of starters, as toldProcessAncestors answers them, and nothing
+// among them says which: a mark, and no harness's program above the caller or leading it. Each rule asks it once it
+// found no run there: the caller is an agent's, and the run to taint cannot be told. A harness whose program is there
+// and that has no run is one ur's hooks do not reach, and every rule takes it as it does without marks.
+func agentRunUntold(ctx context.Context, starters []*ProcessInfo) error {
+	index := slices.IndexFunc(starters, func(starter *ProcessInfo) bool { return starter.Mark != "" })
+	if index < 0 || slices.ContainsFunc(starters[1:], func(starter *ProcessInfo) bool {
+		return agentProgramNamed(processBaseName(starter.Name), starter.Mark != "")
+	}) {
+		return nil
+	}
+	noteAgentSign(ctx, &agentSign{mark: starters[index].Mark})
+	return ErrProcessAgentUntold
 }
 
 // starters with the leaders of each one's group and session and what started those. Nil where one of them ended or
@@ -258,4 +345,45 @@ func parseProcStat(pid int, stat []byte) (*ProcessInfo, error) {
 		SessionPid: sessionPid,
 		Name:       name,
 	}, nil
+}
+
+// The environment in a Windows environment block, UTF-16 in the machine's order, little-endian on every Windows ur runs
+// on: the same entries in UTF-8, each ended by a NUL.
+func utf16Environment(block []byte) []byte {
+	environment := make([]byte, 0, len(block)/2*utf8.UTFMax)
+	units := make([]uint16, 0, len(block)/2)
+	for i := 0; i+1 < len(block); i += 2 {
+		units = append(units, binary.LittleEndian.Uint16(block[i:]))
+	}
+	chars := utf16.Decode(units)
+	defer clear(units)
+	defer clear(chars)
+	for _, char := range chars {
+		environment = utf8.AppendRune(environment, char)
+	}
+	return environment
+}
+
+// The environment in what macOS's kern.procargs2 answers: the argument count, a 32-bit integer in the machine's order,
+// little-endian on every Mac; the program's path, ended by NULs up to a word's end; that many arguments, each ended by a
+// NUL; then the environment's entries. ErrProcessUnknown where it holds none: the system leaves out what it hides
+// without an error, and a program that was started with none looks the same.
+func procArgumentsEnvironment(arguments []byte) ([]byte, error) {
+	if len(arguments) < 4 {
+		return nil, ErrProcessUnknown
+	}
+	argumentCount := int(binary.LittleEndian.Uint32(arguments))
+	_, rest, ok := bytes.Cut(arguments[4:], []byte{0})
+	if !ok {
+		return nil, ErrProcessUnknown
+	}
+	for rest = bytes.TrimLeft(rest, "\x00"); 0 < argumentCount; argumentCount -= 1 {
+		if _, rest, ok = bytes.Cut(rest, []byte{0}); !ok {
+			return nil, ErrProcessUnknown
+		}
+	}
+	if len(bytes.Trim(rest, "\x00")) == 0 {
+		return nil, ErrProcessUnknown
+	}
+	return rest, nil
 }

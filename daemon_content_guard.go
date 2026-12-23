@@ -16,13 +16,11 @@
 //	         at its end, when its client has often ended and its context with it
 //	unknown  a caller whose process has ended (daemon_peer.go), or whose ancestry cannot be read up to its top, is judged
 //	         as a run, and what must taint it is refused, since no run is found to taint (toldProcessAncestors)
-//	lost     while a hosted network's keys are lost its runs do not read, and it judges a caller by the names of the
-//	         harness programs instead, so a person's git, exports and mail of the other networks go on (HarnessAncestorOrNamed)
+//	lost     while a hosted network's keys are lost its runs do not read, and it judges a caller by the harnesses' programs
+//	         above it and by the marks they give what they start (agent_mark.go), so a person's git, exports and mail of
+//	         the other networks go on (HarnessAncestorOrNamed)
 //	none     a daemon that hosts no network has no runs, and the first network is started, joined or recovered on one: there
-//	         the same names judge a caller (harnessNamedUnhosted)
-//
-// The names are a stopgap in both places. They know Claude Code and Codex alone, a program that was renamed or that left
-// its harness has none, and a person's own node has one. The marks a harness gives what it starts take their place.
+//	         the same programs and marks judge a caller (Daemon.HarnessAncestor)
 //
 // Which run a caller is, and whether it is one, is read once, at the first content the call opens: a call that opens
 // none pays nothing. See evs_content_guard.go for what the guard cannot stop.
@@ -87,10 +85,10 @@ type daemonContentRuns interface {
 var _ daemonCallGuard = (*daemonContentGuard)(nil)
 
 // HarnessAncestor, except while this network's keys are lost and its runs with them: then pid is under a harness where a
-// process above it, or its own, has a harness program's name (GatewaySettings.HarnessProcessNames), and an ancestry
-// that cannot be read counts as one. For what a person needs of the daemon's other networks meanwhile, and for the way
-// back to the keys. The name is the weaker sign (see the file header). So it is a check against misuse, and a login's
-// secret never asks it: there every caller is refused until the keys are back (owner decision 1102).
+// harness's own program stands above it or it has a harness's mark (agentAboveOn), and an ancestry that cannot be read
+// counts as one. For what a person needs of the daemon's other networks meanwhile, and for the way back to the keys. A
+// program that gives no mark is not known there, so it is a check against misuse, and a login's secret never asks it:
+// there every caller is refused until the keys are back (owner decision 1102).
 func (self *Sidecar) HarnessAncestorOrNamed(ctx context.Context, pid int) bool {
 	if self.instance == nil {
 		// a Sidecar with no store keeps no runs: only a caller nobody can tell counts
@@ -101,17 +99,7 @@ func (self *Sidecar) HarnessAncestorOrNamed(ctx context.Context, pid int) bool {
 	if !self.lostKeys(err) {
 		return under || err != nil
 	}
-	gateway := self.settings.Gateway
-	if gateway == nil {
-		gateway = DefaultGatewaySettings()
-	}
-	return harnessNamedOn(ctx, self.settings.Ingest.processTable(), self.settings.Ingest, gateway.HarnessProcessNames, pid)
-}
-
-// HarnessAncestorOrNamed's names on a daemon that hosts no network.
-func (self *Daemon) harnessNamedUnhosted(ctx context.Context, pid int) bool {
-	ingest := self.ingestSettings()
-	return harnessNamedOn(ctx, ingest.processTable(), ingest, DefaultGatewaySettings().HarnessProcessNames, pid)
+	return agentAboveOn(ctx, self.settings.Ingest.processTable(), self.settings.Ingest, pid)
 }
 
 // How the daemon reads the programs above a caller.
@@ -120,22 +108,6 @@ func (self *Daemon) ingestSettings() *SidecarIngestSettings {
 		return self.settings.Ingest
 	}
 	return DefaultSidecarSettings().Ingest
-}
-
-// Whether pid or a process above it in table has one of the names of a harness's programs, or none can be read.
-func harnessNamedOn(ctx context.Context, table ProcessTable, ingest *SidecarIngestSettings, harnessNames map[string][]string, pid int) bool {
-	ancestors, err := toldProcessAncestors(ctx, table, pid, ingest.AncestorDepthCount)
-	if err != nil {
-		return true
-	}
-	return slices.ContainsFunc(ancestors, func(ancestor *ProcessInfo) bool {
-		for _, names := range harnessNames {
-			if gatewayHarnessNameMatches(names, ancestor.Name) {
-				return true
-			}
-		}
-		return false
-	})
 }
 
 // Registers the guard with the dispatch and the git mode, and the judge of a push with the evs client.
@@ -151,9 +123,10 @@ func init() {
 				}
 				return runs
 			},
-			unhosted: daemon.harnessNamedUnhosted,
+			unhosted: daemon.HarnessAncestor,
 			ancestorsOf: func(ctx context.Context, pid int) ([]runProcess, error) {
-				ancestors, err := toldProcessAncestors(ctx, SystemProcessTable(), pid, daemon.ingestSettings().AncestorDepthCount)
+				ingest := daemon.ingestSettings()
+				ancestors, err := toldProcessAncestors(ctx, ingest.processTable(), pid, ingest.AncestorDepthCount)
 				return ancestorRunProcesses(ancestors), err
 			},
 			networkOf: func(repo *EvsRepo) harnessDesignNetwork {

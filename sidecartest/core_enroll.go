@@ -557,6 +557,7 @@ func (self *Net) fillTestSidecarSettings(name string, settings *sidecar.SidecarS
 	settings.Clock = self.clock
 	settings.Log = &testSidecarLogger{capture: self.capture.Logger("sidecar " + name), maxLevel: 1}
 	settings.KeychainSettings.AutoLockTimeout = 0
+	fillTestProcesses(settings)
 	clientSettings := netClientSettings()
 	clientSettings.DefaultTransferOpts = settings.Connect.ClientSettings.DefaultTransferOpts
 	sidecar.ApplySidecarClientSettings(clientSettings)
@@ -571,6 +572,17 @@ func (self *Net) fillTierSidecarSettings(name string, settings *sidecar.SidecarS
 	settings.Clock = self.clock
 	settings.Log = &testSidecarLogger{capture: self.capture.Logger("sidecar " + name), maxLevel: 1}
 	settings.KeychainSettings.AutoLockTimeout = 0
+	fillTestProcesses(settings)
+}
+
+// What a test's Sidecars read their callers' ancestry from; nil where the system gives none (process_top.go).
+var ownProcesses sidecar.ProcessTable
+
+// Gives settings the test's own processes unless the test gave it others.
+func fillTestProcesses(settings *sidecar.SidecarSettings) {
+	if settings.Ingest.Processes == nil {
+		settings.Ingest.Processes = ownProcesses
+	}
 }
 
 // A running sidecar on its own memory instance, Unenrolled, on the Net's api and exchange, or on a Net given

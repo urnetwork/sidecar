@@ -830,7 +830,7 @@ func TestContentGuardReadsAnUnknownCallerAsAnAgent(t *testing.T) {
 }
 
 // While a hosted network's keys are lost, a person works on in the other networks as before, and an agent's shell is
-// known by its harness program's name. What would have to taint the lost network's runs is refused to it.
+// known by its harness's program above it. What would have to taint the lost network's runs is refused to it.
 func TestContentGuardWhileANetworksKeysAreLost(t *testing.T) {
 	table := testProcessTable{}
 	table.add(10, 1, 100, "zsh")
@@ -844,39 +844,34 @@ func TestContentGuardWhileANetworksKeysAreLost(t *testing.T) {
 		table.add(1001+i, 1000+i, 600, "bash")
 	}
 	deep := 1000 + DefaultSidecarSettings().Ingest.AncestorDepthCount
-	names, ingest := DefaultGatewaySettings().HarnessProcessNames, DefaultSidecarSettings().Ingest
+	ingest := *DefaultSidecarSettings().Ingest
+	ingest.Processes = table
 	for pid, under := range map[int]bool{50: false, 40: true, 20: true, 999: true, 0: true, deep: true} {
-		if harnessNamedOn(t.Context(), table, ingest, names, pid) != under {
+		if agentAboveOn(t.Context(), table, &ingest, pid) != under {
 			t.Errorf("process %d is under a harness: %v", pid, !under)
 		}
 	}
 
 	world := newStartOverTestWorld(t)
-	own, err := SystemProcessTable().Process(os.Getpid())
-	if err != nil {
-		t.Skipf("this system names no process: %v", err)
-	}
-	guardOf := func(name string) *daemonContentGuard {
-		gateway := *DefaultGatewaySettings()
-		gateway.HarnessProcessNames = map[string][]string{"claude": {name}}
-		world.sidecar.settings.Gateway = &gateway
+	world.sidecar.settings.Ingest = &ingest
+	guardOf := func(pid int) *daemonContentGuard {
 		guard := newTestContentGuard(&testContentRuns{}, map[Id]protocol.RepoKind{})
-		guard.pid = own.Identity.Pid
+		guard.pid = pid
 		healthy := guard.sidecars
 		guard.sidecars = func() []daemonContentRuns { return append(healthy(), world.sidecar) }
 		return guard
 	}
-	if !world.sidecar.HarnessAncestor(t.Context(), own.Identity.Pid) {
+	if !world.sidecar.HarnessAncestor(t.Context(), 50) {
 		t.Fatal("the lost network's runs read")
 	}
-	person := guardOf("no program has this name")
+	person := guardOf(50)
 	if person.harness(t.Context()) {
 		t.Error("a person is read as an agent while another network's keys are lost")
 	}
 	if err := person.taintContent(t.Context()); err != nil {
 		t.Errorf("a person's fetch: %v", err)
 	}
-	agent := guardOf(own.Name)
+	agent := guardOf(40)
 	if !agent.harness(t.Context()) {
 		t.Error("an agent's shell is read as a person")
 	}
@@ -886,11 +881,11 @@ func TestContentGuardWhileANetworksKeysAreLost(t *testing.T) {
 }
 
 // A daemon that hosts no network, as the one the first network is started or recovered on, knows an agent's shell by its
-// harness program's name: every method that is the person's alone, each that takes a confirmation among them, is refused
-// to it before its handler runs, and the person in their own terminal reaches each. A harness under another name passes,
-// which is why the names are a stopgap.
+// harness's program above it or by the mark that the harness gave it: every method that is the person's alone, each that
+// takes a confirmation among them, is refused to it before its handler runs, and the person in their own terminal
+// reaches each. A program of a harness that isn't listed and gives no mark passes.
 func TestContentGuardWithNoNetworkHosted(t *testing.T) {
-	table := testProcessTable{}
+	table := &testMarkTable{testProcessTable: testProcessTable{}, marks: map[int]string{20: "", 40: "", 50: "", 70: "", 80: "CLAUDE_CODE_CHILD_SESSION"}}
 	table.add(10, 1, 100, "zsh")
 	table.add(20, 10, 200, "claude")
 	table.add(30, 20, 300, "bash")
@@ -898,6 +893,7 @@ func TestContentGuardWithNoNetworkHosted(t *testing.T) {
 	table.add(50, 10, 500, "ur")
 	table.add(60, 10, 600, "renamed")
 	table.add(70, 60, 700, "ur")
+	table.add(80, 60, 800, "ur")
 	daemon := newDispatchTestDaemon(t)
 	daemon.settings.Ingest.Processes = table
 	ran := map[string]int{}
@@ -919,7 +915,7 @@ func TestContentGuardWithNoNetworkHosted(t *testing.T) {
 	}
 	for _, name := range names {
 		line := `{"jsonrpc":"2.0","id":1,"method":"` + name + `","ur_confirmed":true}`
-		for _, pid := range []int{40, 20, 0, 999} {
+		for _, pid := range []int{40, 20, 80, 0, 999} {
 			if response := dispatchTestFrom(daemon, DaemonModeControl, line, pid); response.Error == nil || !strings.HasPrefix(response.Error.Message, ErrDaemonMethodPersonOnly.Error()) || ran[name] != 0 {
 				t.Fatalf("%s from process %d: %v, ran %d times", name, pid, response.Error, ran[name])
 			}
@@ -1126,7 +1122,7 @@ func TestAnAgentsShellReadsAndSendsNoMail(t *testing.T) {
 }
 
 // One network that knows the caller as an agent's is enough, whatever the others say: a network whose keys are lost
-// judges by names alone and finds none. Without the first, the person gets back to the keys.
+// judges by programs and marks alone and finds none. Without the first, the person gets back to the keys.
 func TestOneNetworkIsEnoughToRefuseAConfirmation(t *testing.T) {
 	lost, other := &testContentRuns{}, &testContentRuns{under: true}
 	daemon := newTestRuledDaemon(t, lost, other)

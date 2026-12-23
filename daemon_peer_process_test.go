@@ -41,6 +41,10 @@ const (
 	daemonPeerScriptName  = "UR_TEST_DAEMON_PEER_SCRIPT"
 	// the shell gets a session of its own
 	daemonPeerSessionName = "UR_TEST_DAEMON_PEER_SESSION"
+	// what the harness adds to its shell's environment
+	daemonPeerMarkName = "UR_TEST_DAEMON_PEER_MARK"
+	// makes TestDaemonThatAnAgentStarted the daemon
+	daemonPeerDaemonName = "UR_TEST_DAEMON_PEER_DAEMON"
 )
 
 // Not a test: the programs the tests here start.
@@ -124,6 +128,9 @@ func TestDaemonPeerProgram(t *testing.T) {
 		program := daemonPeerProgram(daemonPeerStepAlone, os.Getenv(daemonPeerSocketName), os.Getenv(daemonPeerMethodName))
 		shell := daemonPeerShell(t, program, os.Getenv(daemonPeerScriptName))
 		shell.Stdin, shell.ExtraFiles = os.Stdin, []*os.File{gate, result, ready}
+		if mark := os.Getenv(daemonPeerMarkName); mark != "" {
+			shell.Env = append(shell.Env, mark)
+		}
 		shell.SysProcAttr = &syscall.SysProcAttr{Setsid: os.Getenv(daemonPeerSessionName) != ""}
 		if err := shell.Start(); err != nil {
 			t.Fatal(err)
@@ -150,10 +157,15 @@ func daemonPeerShell(t *testing.T, command *exec.Cmd, script string) *exec.Cmd {
 	return command
 }
 
-// This test binary as the program of step.
+// This test binary as the program of step, with none of the marks that the agent which runs this test gave it.
 func daemonPeerProgram(step string, socketPath string, method string, files ...*os.File) *exec.Cmd {
+	return daemonPeerProgramIn(EnvironmentWithoutAgentMarks(os.Environ()), step, socketPath, method, files...)
+}
+
+// This test binary as the program of step, in environment.
+func daemonPeerProgramIn(environment []string, step string, socketPath string, method string, files ...*os.File) *exec.Cmd {
 	command := exec.Command(os.Args[0], "-test.run=^TestDaemonPeerProgram$")
-	command.Env = append(os.Environ(), daemonPeerStepName+"="+step, daemonPeerSocketName+"="+socketPath, daemonPeerMethodName+"="+method)
+	command.Env = append(environment, daemonPeerStepName+"="+step, daemonPeerSocketName+"="+socketPath, daemonPeerMethodName+"="+method)
 	command.ExtraFiles = files
 	return command
 }
@@ -162,8 +174,8 @@ func init() {
 	testSettingsProcesses = testTopProcessTable{}
 }
 
-// The system's processes with this one at the top, as a terminal's shell is: it has no starter, so that whoever runs the
-// tests, a person or an agent, is no part of what they show.
+// The system's processes with this one at the top, as a terminal's shell is: it has no starter and leads its group and
+// its session, so that whoever runs the tests, a person or an agent, is no part of what they show.
 type testTopProcessTable struct {
 	systemProcessTable
 }
@@ -173,7 +185,17 @@ func (self testTopProcessTable) Process(pid int) (*ProcessInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	if pid == os.Getpid() {
+	top, err := self.systemProcessTable.Process(os.Getpid())
+	if err != nil {
+		return nil, err
+	}
+	if process.GroupPid == top.GroupPid {
+		process.GroupPid = top.Identity.Pid
+	}
+	if process.SessionPid == top.SessionPid {
+		process.SessionPid = top.Identity.Pid
+	}
+	if pid == top.Identity.Pid {
 		process.ParentPid = 1
 	}
 	return process, nil
@@ -207,15 +229,16 @@ func newTestDaemonPeerWorldOf(t *testing.T) *testDaemonPeerWorld {
 	withoutTestDaemonRules(t)
 	world := &testDaemonPeerWorld{started: startTestDaemon(t, nil), runs: runs, runId: NewId()}
 	ingest := DefaultSidecarSettings().Ingest
+	table := testSettingsProcesses
 	for _, method := range []*DaemonMethod{
 		{Name: "synthetic.letter", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-			if err := taintAncestorRunsOn(ctx, runs, SystemProcessTable(), ingest, int(call.Hello.PeerPid)); err != nil {
+			if err := taintAncestorRunsOn(ctx, runs, table, ingest, int(call.Hello.PeerPid)); err != nil {
 				return nil, err
 			}
 			return "outside text", nil
 		}},
 		{Name: "synthetic.person", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-			return !harnessAncestorOn(ctx, runs, SystemProcessTable(), ingest, int(call.Hello.PeerPid)), nil
+			return !harnessAncestorOn(ctx, runs, table, ingest, int(call.Hello.PeerPid)), nil
 		}},
 	} {
 		if err := world.started.daemon.RegisterMethod(method); err != nil {
@@ -288,8 +311,8 @@ func TestDaemonCallerThatEndedLeavesItsConnectionNoRights(t *testing.T) {
 }
 
 // What a harness, a process of its own group with a run, is answered through a shell of its own that runs script; the
-// shell in a session of its own where detached.
-func (self *testDaemonPeerWorld) answerInHarness(t *testing.T, method string, script string, detached bool) *daemonRpcResponse {
+// shell in a session of its own where detached, and with mark in its environment unless that is empty.
+func (self *testDaemonPeerWorld) answerInHarness(t *testing.T, method string, script string, detached bool, mark string) *daemonRpcResponse {
 	t.Helper()
 	files := map[string][2]*os.File{}
 	for _, name := range []string{"gate", "result", "ready"} {
@@ -302,7 +325,7 @@ func (self *testDaemonPeerWorld) answerInHarness(t *testing.T, method string, sc
 		files[name] = [2]*os.File{reader, writer}
 	}
 	harness := daemonPeerProgram(daemonPeerStepHarness, self.started.socketPath, method, files["gate"][0], files["result"][1], files["ready"][1])
-	harness.Env = append(harness.Env, daemonPeerScriptName+"="+script)
+	harness.Env = append(harness.Env, daemonPeerScriptName+"="+script, daemonPeerMarkName+"="+mark)
 	if detached {
 		harness.Env = append(harness.Env, daemonPeerSessionName+"=1")
 	}
@@ -365,11 +388,11 @@ func TestDaemonCallerWhoseStarterEndedIsPlacedByItsLeaders(t *testing.T) {
 	} {
 		t.Run(each.name, func(t *testing.T) {
 			world := newTestDaemonPeerWorldOf(t)
-			if person := world.answerInHarness(t, "synthetic.person", each.script, each.detached); person.Error != nil || string(person.Result) != "false" {
+			if person := world.answerInHarness(t, "synthetic.person", each.script, each.detached, ""); person.Error != nil || string(person.Result) != "false" {
 				t.Errorf("whether the agent's program is the person: %s %+v", person.Result, person.Error)
 			}
 			world = newTestDaemonPeerWorldOf(t)
-			letter := world.answerInHarness(t, "synthetic.letter", each.script, each.detached)
+			letter := world.answerInHarness(t, "synthetic.letter", each.script, each.detached, "")
 			if letter.Error != nil || !world.runs.TaintRecorded(world.runId) {
 				t.Errorf("the agent was given %s and its run is untainted, %+v", letter.Result, letter.Error)
 			}
@@ -406,16 +429,75 @@ func TestDaemonCallerThePersonLeftBesideAHarness(t *testing.T) {
 	}
 }
 
-// The limit of every rule that reads a caller's ancestry (toldProcessAncestors), shown so that nobody takes it for
-// closed: `(ur ... &)` in an agent's shell that had a session of its own and has ended. Nothing that leads the program
-// is left, and the daemon takes what an agent started for the person. Whoever closes it turns the two answers round.
-func TestDaemonCallerWhoseLeadersEndedLooksLikeThePerson(t *testing.T) {
+// The same in a shell that had a session of its own and has ended, as Claude Code's have: nothing that leads the program
+// is left, and the harness's mark in its environment says that an agent started it. No run can be named, so nothing that
+// had to taint one is answered.
+func TestDaemonCallerWhoseLeadersEndedIsPlacedByItsMark(t *testing.T) {
+	for _, mark := range []string{AgentMarkEnvironment, "CLAUDE_CODE_CHILD_SESSION=1"} {
+		world := newTestDaemonPeerWorldOf(t)
+		if person := world.answerInHarness(t, "synthetic.person", testShellLeaves, true, mark); person.Error != nil || string(person.Result) != "false" {
+			t.Errorf("%s: whether the agent's program is the person: %s %+v", mark, person.Result, person.Error)
+		}
+		world = newTestDaemonPeerWorldOf(t)
+		letter := world.answerInHarness(t, "synthetic.letter", testShellLeaves, true, mark)
+		variable, _, _ := strings.Cut(mark, "=")
+		if letter.Error == nil || letter.Result != nil || letter.Error.AgentMark != variable || !strings.Contains(letter.Error.Error(), variable+" is set") {
+			t.Errorf("%s: the agent's program was given %s, %+v", mark, letter.Result, letter.Error)
+		}
+	}
+}
+
+// A daemon that an agent's ur command started is the person's: it drops the agent's marks as it starts, so what it
+// starts later is no agent's. The agent's own calls to that daemon still are. The daemon here is a process of its own.
+func TestDaemonThatAnAgentStarted(t *testing.T) {
+	const mark = "CLAUDE_CODE_CHILD_SESSION"
+	if os.Getenv(daemonPeerDaemonName) == "" {
+		daemon := exec.Command(os.Args[0], "-test.run=^TestDaemonThatAnAgentStarted$")
+		daemon.Env = append(os.Environ(), daemonPeerDaemonName+"=1", mark+"=1", AgentMarkEnvironment)
+		daemon.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if output, err := daemon.CombinedOutput(); err != nil {
+			t.Errorf("the daemon: %v\n%s", err, output)
+		}
+		return
+	}
+	if started, err := systemProcessMark(os.Getpid()); err != nil || started == "" {
+		t.Fatalf("the daemon was started with no mark: %v", err)
+	}
+	if err := DropAgentMarks(); err != nil {
+		t.Fatal(err)
+	}
 	world := newTestDaemonPeerWorldOf(t)
-	if person := world.answerInHarness(t, "synthetic.person", testShellLeaves, true); person.Error != nil || string(person.Result) != "true" {
+	answer := func(method string, environment []string, script string) *daemonRpcResponse {
+		return world.answerAfter(t, func(gate *os.File, result *os.File) *exec.Cmd {
+			return daemonPeerShell(t, daemonPeerProgramIn(environment, daemonPeerStepAlone, world.started.socketPath, method, gate, result), script)
+		})
+	}
+	if person := answer("synthetic.person", os.Environ(), testShellLeaves); person.Error != nil || string(person.Result) != "true" {
+		t.Errorf("whether what the daemon started is the person's: %s %+v", person.Result, person.Error)
+	}
+	if letter := answer("synthetic.letter", os.Environ(), testShellLeaves); letter.Error != nil || !strings.Contains(string(letter.Result), "outside text") {
+		t.Errorf("what the daemon started was given %s, %+v", letter.Result, letter.Error)
+	}
+	agents := append(os.Environ(), mark+"=1")
+	if person := answer("synthetic.person", agents, testShellLeaves); person.Error != nil || string(person.Result) != "false" {
+		t.Errorf("whether the agent's own call is the person's: %s %+v", person.Result, person.Error)
+	}
+	if letter := answer("synthetic.letter", agents, testShellLeaves); letter.Error == nil || letter.Error.AgentMark != mark || letter.Result != nil {
+		t.Errorf("the agent's own call was given %s, %+v", letter.Result, letter.Error)
+	}
+}
+
+// The limit of every rule that reads a caller's ancestry (toldProcessAncestors), shown so that nobody takes it for
+// closed: `(ur ... &)` in an agent's shell that had a session of its own and has ended, of a harness that gives no mark
+// or with the mark taken out (`env -i`). Nothing that leads the program is left, and the daemon takes what an agent
+// started for the person. Whoever closes it turns the two answers round.
+func TestDaemonCallerWithNothingLeftLooksLikeThePerson(t *testing.T) {
+	world := newTestDaemonPeerWorldOf(t)
+	if person := world.answerInHarness(t, "synthetic.person", testShellLeaves, true, ""); person.Error != nil || string(person.Result) != "true" {
 		t.Errorf("the limit is closed, or the test no longer shows it: %s %+v", person.Result, person.Error)
 	}
 	world = newTestDaemonPeerWorldOf(t)
-	letter := world.answerInHarness(t, "synthetic.letter", testShellLeaves, true)
+	letter := world.answerInHarness(t, "synthetic.letter", testShellLeaves, true, "")
 	if letter.Error != nil || !strings.Contains(string(letter.Result), "outside text") || world.runs.TaintRecorded(world.runId) {
 		t.Errorf("the limit is closed, or the test no longer shows it: %s %+v", letter.Result, letter.Error)
 	}
