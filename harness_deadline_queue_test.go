@@ -121,6 +121,41 @@ func testHarnessDeadlineBoundary(t *testing.T, own bool) {
 	}
 }
 
+// DUE-13. A child that delivered its first pass still owes its parent's the
+// answer, which is first-pass work until the parent has delivered too.
+func TestHarnessDeadlineChildOwesItsAnswer(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	parent := value.(*harnessAgent)
+	child := world.agent(t, &HarnessAgentSpec{Name: "check"}).(*harnessAgent)
+	set := func(agent *harnessAgent, change func(clock *HarnessDeadline)) {
+		agent.deadline.lock.Lock()
+		defer agent.deadline.lock.Unlock()
+		change(&agent.deadline.current)
+	}
+	for _, agent := range []*harnessAgent{parent, child} {
+		agent.startDeadline(&harnessInput{requested: world.clock.Now(), text: "in one hour", origin: HarnessPersonOrigin()})
+	}
+	deliver := func(clock *HarnessDeadline) { clock.FirstReady = world.clock.Now() }
+	check := func(what string, later bool) {
+		t.Helper()
+		if rank := child.workRank(); rank.later != later {
+			t.Fatalf("%s ranks later %t", what, rank.later)
+		}
+	}
+	set(child, deliver)
+	check("an agent of its own past its first pass", true)
+	child.parent = parent
+	check("a child that has only its answer left", false)
+	set(child, func(clock *HarnessDeadline) { clock.LaterCount = 1 })
+	check("a child with later items of its own", true)
+	set(child, func(clock *HarnessDeadline) { clock.LaterCount = 0 })
+	child.spec.laterStep = true
+	check("a later step's child", true)
+	child.spec.laterStep = false
+	set(parent, deliver)
+	check("a child whose parent delivered", true)
+}
+
 // DUE-9. A change re-arms the run limit on a real K-33 wait.
 func TestHarnessDeadlineQueuedWaitMovesWithClock(t *testing.T) {
 	settings := DefaultHarnessSettings()

@@ -49,6 +49,7 @@ package evsservice
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -137,6 +138,9 @@ type foldRefState struct {
 	lastTriggerAt time.Time
 	stopIdle      func() bool
 	running       bool
+	// Whether runPageAhead runs for the ref, and the SHA-256 of the page it last wrote, nil for none.
+	pagingAhead bool
+	aheadPage   *[sha256.Size]byte
 	// the versions it holds unfolded, as its cluster's sum counts them
 	unfoldedCount uint64
 	// not in the map, FoldRefStateCount keeping none, so no sum counts it
@@ -254,7 +258,7 @@ func (self *Folder) refStateWithLock(ref foldRef, clusterId string) *foldRefStat
 	}
 	if self.settings.FoldRefStateCount <= len(self.refStates) {
 		for evictedRef, evicted := range self.refStates {
-			if evicted.running {
+			if evicted.running || evicted.pagingAhead {
 				continue
 			}
 			if evicted.stopIdle != nil {
