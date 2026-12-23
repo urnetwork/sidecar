@@ -458,6 +458,11 @@ func (self *EnclaveLauncher) plan(ctx context.Context, spec EnclaveLaunchSpec, i
 	if err != nil {
 		return nil, err
 	}
+	if 1 < review.Incarnation && review.Incarnation <= quote.StoppedIncarnation && quote.StoppedIncarnation != ^uint64(0) {
+		// The broker made a room that this enclave's settings never named, since its launch was cut off first. A start
+		// follows that one, and the person approves its number.
+		review.Incarnation = quote.StoppedIncarnation + 1
+	}
 	if !enclaveRegionClaim(quote.RegionClaim) || quote.StoppedIncarnation != review.Incarnation-1 || ((quote.Store || quote.NeedsKey) && review.Role != "indexer") {
 		return nil, ErrEnclaveLaunchChanged
 	}

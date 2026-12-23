@@ -444,6 +444,18 @@ func TestEnclaveLaunchStartRechecksStoppedIncarnation(t *testing.T) {
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); !errors.Is(err, ErrEnclaveLaunchChanged) || test.request != nil {
 		t.Fatal("raced start", err)
 	}
+	// a new review follows the room a cut off launch left at the broker, by its number, and nothing below the settings'
+	if raised, err := test.launch.Plan(t.Context(), spec); err != nil || raised.Incarnation != review.Incarnation+1 {
+		t.Fatal("a start after a room the settings never named", raised, err)
+	}
+	for _, stopped := range []uint64{0, ^uint64(0)} {
+		kept := test.quote.StoppedIncarnation
+		test.quote.StoppedIncarnation = stopped
+		if refused, err := test.launch.Plan(t.Context(), spec); !errors.Is(err, ErrEnclaveLaunchChanged) {
+			t.Fatal("a start after incarnation", stopped, refused, err)
+		}
+		test.quote.StoppedIncarnation = kept
+	}
 	test.quote.StoppedIncarnation--
 	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err != nil {
 		t.Fatal(err)
