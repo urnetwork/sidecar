@@ -374,6 +374,8 @@ message SmtpOutboxEntry {
   repeated string tl4_domains = 6; // recipient domains the composing device's approval lets go at TL4 (§14.4)
   uint64 create_time_ms = 7;
   uint64 approval_not_after = 8;   // ms since the epoch, whence its retry window (§16 D-MCP-11); 0 for no approval
+  uint64 send_before_ms = 9;       // ms since the epoch from which no host sends it: an automatic unsubscribe reply's
+                                   //   7 days (§15.9.2 D-BW-9, K-133); 0 for a message that waits as long as it takes
 }
 
 enum MailSendMode {

@@ -15,7 +15,7 @@ import (
 // calls. Do not cancel any work if it would not admit this request, or
 // if the actual shortage is a device limit, cooling or another process.
 func (self *HarnessHostPool) yieldWithLock(request *harnessHostRequest, fit *harnessHostFit, now time.Time) []context.CancelFunc {
-	if request.work.rank > harnessHostCheck || fit.resource != "CPU" && fit.resource != "memory" && fit.resource != "storage" {
+	if request.work.rank.yields() || fit.resource != "CPU" && fit.resource != "memory" && fit.resource != "storage" {
 		return nil
 	}
 	host := fit.host
@@ -35,7 +35,7 @@ func (self *HarnessHostPool) yieldWithLock(request *harnessHostRequest, fit *har
 			continue
 		}
 		simulated.active[lease] = true
-		if work.rank >= harnessHostLater && work.restartable && !lease.retained && !work.writer && !work.model {
+		if work.rank.yields() && work.restartable && !lease.retained && !work.writer && !work.model {
 			candidates = append(candidates, lease)
 		}
 	}

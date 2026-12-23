@@ -6,8 +6,8 @@
 //
 //	sent      ListSends: the Sent folder's copies, newest first, a page at a time. Each names its send by its own
 //	          Message-ID (MailOutboxMessageId) and carries the outcomes or/ holds for it now, each recipient domain's.
-//	          Mail to the network's own addresses alone, a mail client's submission under its own Message-ID, and a
-//	          send past or/'s 30 days have none to show, and say so by an empty state
+//	          Mail to the network's own addresses alone, and a send past or/'s 30 days, have none to show, and say so
+//	          by an empty state
 //	open      with Open, the sends still on their way or needing the person alone, for B1's row and the Outbox, whether
 //	          or not this mailbox keeps a copy: every or/ record with such an outcome, every o/ entry no host has
 //	          started and this device's own sends its queue still holds. A failed send whose copy the person moved to
@@ -78,8 +78,8 @@ type MailSendPage struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 	// With Open: more sends are open than one answer holds, the newest kept.
 	More bool `json:"more,omitempty"`
-	// Some outcomes could not be read now, as while the mail's holder is away: an open list may lack a send, and an
-	// entry in state unread is one.
+	// Something could not be read now, as while the mail's holder is away: an open list may lack a send, an entry in
+	// state unread is one, and a page may lack a send whose copy still waits on this device, which Open tells of.
 	Untold bool `json:"untold,omitempty"`
 	// Records passed over in the months the page read, never shown (MailView).
 	Unreadable int `json:"unreadable"`
@@ -171,6 +171,11 @@ func (self *MailClient) listSentSends(ctx context.Context, args *MailSendListArg
 		return nil, err
 	}
 	page.Untold = untold
+	if args.After == nil && !page.Untold {
+		if page.Untold, err = self.sentCopyWaits(wanted); err != nil {
+			return nil, err
+		}
+	}
 	for _, send := range page.Sends {
 		if send.SendId == nil {
 			continue
@@ -277,6 +282,26 @@ func (self *MailClient) findSendCopies(ctx context.Context, open map[Id]*MailSen
 	return nil
 }
 
+// Whether a send's copy still waits in this device's own queue and is not among listed: while the mailbox's holder is
+// away the Sent folder's cached list lacks it, and only the open list tells of the send.
+func (self *MailClient) sentCopyWaits(listed map[Id]bool) (bool, error) {
+	files, err := self.store.List(mailSentChangePrefix)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(files, func(file SidecarStoreEntry) bool {
+		sendId, ok := mailSentChangeSendId(file.Name)
+		return ok && !listed[sendId]
+	}), nil
+}
+
+// The send whose waiting copy the store keeps under name.
+func mailSentChangeSendId(name string) (Id, bool) {
+	text, _, _ := strings.Cut(strings.TrimPrefix(name, mailSentChangePrefix), "/")
+	sendId, err := ParseId(text)
+	return sendId, err == nil
+}
+
 // What turns a listed copy into the message an app shows, a burner's naming its category's current label (B14).
 func (self *MailClient) sendMessages(ctx context.Context) func(entry *MailViewEntry) *MailInboxMessage {
 	root, kinds := self.inboxRoot(), self.inboxAddressKinds(ctx)
@@ -350,9 +375,8 @@ func (self *MailClient) sendOutcomes(ctx context.Context, mailbox *mailSmtpMailb
 		return nil, false, err
 	}
 	for _, file := range files {
-		text, _, _ := strings.Cut(strings.TrimPrefix(file.Name, mailSentChangePrefix), "/")
-		sendId, err := ParseId(text)
-		if err != nil || !looks(sendId) {
+		sendId, ok := mailSentChangeSendId(file.Name)
+		if !ok || !looks(sendId) {
 			continue
 		}
 		result, err := self.pendingSentResult(ctx, mailbox, sendId)

@@ -499,6 +499,32 @@ func evsUnjudgedSignerKey(newest GkmAuthView, signerId Id, pin *bridge.AuthPin) 
 	return identityKey, nil
 }
 
+// The state a verified statement is judged in: its own auth pin's in newest's log. Unjudged, newest itself, for a pin
+// before what newest retains (QD-1178) and for a merged ref's statement at or below its EvsMoved, whose pin lies in the
+// source store's log (storage_migrate_boundary.go).
+func evsStatementState(newest GkmAuthView, statement *EvsStatement) (state GkmAuthView, unjudged bool, err error) {
+	if statement.movedUnjudged {
+		return newest, true, nil
+	}
+	state, err = newest.At(statement.Push.GetAuth())
+	switch {
+	case errors.Is(err, ErrGkmAuthNotRetained):
+		return newest, true, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
+	}
+	return state, false, nil
+}
+
+// The identity key signerId had at the pin of a statement that evsStatementState judged unjudged. A merged ref's signer
+// has this log's key, and none where this log does not admit it: the EvsMoved's signer vouches for what it signed.
+func evsStatementUnjudgedKey(newest GkmAuthView, statement *EvsStatement, signerId Id) ([]byte, error) {
+	if statement.movedUnjudged {
+		return newest.IdentityKey(signerId), nil
+	}
+	return evsUnjudgedSignerKey(newest, signerId, statement.Push.GetAuth())
+}
+
 // evsUnjudgedSignerKey for a gate that takes a statement pinned before what its state retains as a reader does: evs's
 // re-seed (evsservice/reseed.go), whose gate state is a *ConfigState, so the same rows give the same key and the same
 // refusal on both sides.
@@ -525,14 +551,9 @@ func (self *EvsVerifier) verifyPayloadRefRulesWalked(statement *EvsStatement, re
 	if err != nil {
 		return err
 	}
-	var state GkmAuthView
-	unjudged := statement.movedUnjudged
-	if !unjudged {
-		state, err = newest.At(push.GetAuth())
-		unjudged = errors.Is(err, ErrGkmAuthNotRetained)
-		if err != nil && !unjudged {
-			return fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
-		}
+	state, unjudged, err := evsStatementState(newest, statement)
+	if err != nil {
+		return err
 	}
 	signerId, err := IdFromBytes(push.GetSignerSidecarId())
 	if err != nil {

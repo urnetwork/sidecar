@@ -387,8 +387,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 			return 0, err
 		}
 	}
-	if err := target.Enroll(ctx, credential); err != nil {
-		return 0, err
+	enrollErr := target.Enroll(ctx, credential)
+	// a pre-approved key whose admission the log refused still enrolled the device, which waits for a person to admit it:
+	// it is hosted as any other, and the refusal is answered
+	if enrollErr != nil && !errors.Is(enrollErr, sidecar.ErrSidecarBundleRefused) {
+		return 0, enrollErr
 	}
 	if further {
 		networkId := target.NetworkId()
@@ -407,6 +410,9 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		self.stateLock.Lock()
 		self.enrolled = *networkId
 		self.stateLock.Unlock()
+	}
+	if enrollErr != nil {
+		return 0, enrollErr
 	}
 	// the keychain's, which the enrollment wrote: Status names it only once the run loop has moved to it
 	return target.BoundGeneration(), nil
@@ -834,6 +840,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 
 	var localInference *urLocalInference
 	gatewayBusy := urDaemonGatewayBusy(gateway)
+	// set once the bridges stand
+	bridged := atomic.Pointer[urDaemonNetwork]{}
 	hosted := newUrDaemonHosted(ctx)
 	defer hosted.stop()
 	daemon, err := sidecar.NewDaemon(ctx, &sidecar.DaemonSettings{
@@ -847,7 +855,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		// settings name, which each network's label refresh files its label under too (daemon_labels.go)
 		LabelRoot: settings.UserRoot,
 		Busy: func() bool {
-			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy())
+			return localInference.pulling() || (gatewayBusy != nil && gatewayBusy()) || bridged.Load().carriesOverBridge()
 		},
 		BeforeUnlock: func() {
 			localInference.closePulls()
@@ -1012,6 +1020,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	network.bridges = newUrBridgeDaemon(ctx, bridgeArgs)
 	defer network.bridges.close()
+	bridged.Store(network)
 	// each hosted Sidecar's own wall-clock ends, its socket listeners' streams' grant ends among them, and ur share's
 	// expiries read the clock again beside the bridges' at each resume and at the desktop's cap (resume.go; sidecar's
 	// core_clock_check.go)

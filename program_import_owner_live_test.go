@@ -586,6 +586,57 @@ func TestProgramImportOwnerConcurrentRaise(t *testing.T) {
 	}
 }
 
+// A pull request waits for its person through the turns the import begins and ends, for they come to its card when they
+// come to it. Another run, start or version, or a stop, discards it (IMP-9; DESIGN-COMPUTE 43.12).
+func TestProgramImportPullOutlivesItsTurn(t *testing.T) {
+	run, networkId := NewId(), NewId()
+	source := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), EnclaveId: NewId(), AgentId: NewId(),
+		Incarnation: 2, Revision: NewId(), Phase: "running"}
+	for name, change := range map[string]struct {
+		edit  func(state *programImportState, held *programImportControl)
+		waits bool
+	}{
+		"at rest":         {edit: func(state *programImportState, _ *programImportControl) { state.binding.Phase = "ready" }, waits: true},
+		"next turn":       {edit: func(*programImportState, *programImportControl) {}, waits: true},
+		"another run":     {edit: func(state *programImportState, _ *programImportControl) { state.runId = NewId() }},
+		"another agent":   {edit: func(state *programImportState, _ *programImportControl) { state.binding.AgentId = NewId() }},
+		"another start":   {edit: func(state *programImportState, _ *programImportControl) { state.binding.Incarnation++ }},
+		"another version": {edit: func(state *programImportState, _ *programImportControl) { state.binding.EntryId = NewId() }},
+		"stopping":        {edit: func(state *programImportState, _ *programImportControl) { state.binding.Phase = "stopping" }},
+		"stopped":         {edit: func(state *programImportState, _ *programImportControl) { state.binding.Phase = "stopped" }},
+		"failed":          {edit: func(state *programImportState, _ *programImportControl) { state.binding.Phase = "failed" }},
+		"stop asked":      {edit: func(_ *programImportState, held *programImportControl) { held.pending = true }},
+	} {
+		draft, pull := &programImportDraft{}, &programPullReview{proposal: programPullProposal{Run: run}}
+		held := &programImportControl{source: source, revision: NewId(), pull: pull, service: draft}
+		registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{source.ProgramId: held}}
+		state := &programImportState{binding: source, runId: run, session: run}
+		state.binding.Revision = NewId()
+		change.edit(state, held)
+		if err := registry.attach(state); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if waits := state.pull == pull && state.service == programPullHost(draft); waits != change.waits {
+			t.Errorf("%s: the proposal waits: %t", name, waits)
+		}
+		if state.binding.Revision == held.revision {
+			t.Errorf("%s: the import's page kept its old revision", name)
+		}
+	}
+	// the person's yes finds the run at rest, where the import itself may do nothing
+	state := &programImportState{binding: source, runId: run, session: run}
+	for phase, want := range map[string][2]bool{"running": {true, true}, "ready": {true, false}, "stopping": {}, "stopped": {}, "waking": {}, "failed": {}} {
+		state.binding.Phase = phase
+		decided, err := state.execution(networkId, false)
+		if (err == nil) != want[0] || err == nil && (decided.RunId != run || decided.NetworkId != networkId || !decided.Tainted) {
+			t.Errorf("%s: decided for %+v, %v", phase, decided, err)
+		}
+		if _, err := state.execution(networkId, true); (err == nil) != want[1] {
+			t.Errorf("%s: the import's own act: %v", phase, err)
+		}
+	}
+}
+
 // A private wake cannot attach a prior tool call by name or id. Changing
 // the active installation, authenticated session or request loses it.
 func TestProgramImportOwnerWakeReview(t *testing.T) {

@@ -77,6 +77,25 @@ func (self *ImportRepositoryForTest) Protected(ctx context.Context, branch strin
 	return err != nil || protection.blocked(self.run.NetworkId, self.repository.repoId, branch)
 }
 
+// Whether the import's room may run a Git command on the repository now (gitContainerGuard), its enclave reaching the
+// internet and having run as devices.
+func (self *ImportRepositoryForTest) OpensInRoom(ctx context.Context, devices ...Id) error {
+	scope, host := testImportWrites()
+	host.active = self.run
+	scope.entryId, scope.programId, scope.networkId, scope.enclaveId = self.run.EntryId, self.run.ProgramId, self.run.NetworkId, self.run.EnclaveId
+	file := &EnclaveSettingsFile{EnclaveId: self.run.EnclaveId, Role: "agents", Name: self.Name()}
+	for i := range devices {
+		file.Incarnations = append(file.Incarnations, &EnclaveProvisionState{Incarnation: uint64(i + 1), Step: EnclaveStepRunning, SidecarId: &devices[i]})
+	}
+	host.active.Incarnation = uint64(len(devices))
+	view := &HarnessHoldView{SponsorId: self.run.MemberId, EnclaveId: self.run.EnclaveId, DeviceId: devices[len(devices)-1],
+		Incarnation: uint64(len(devices)), Egress: "auto", Settings: &EnclaveSettingsRead{EnclaveId: self.run.EnclaveId, Version: 1, WriterSidecarId: NewId(), File: file}}
+	guard := &gitContainerGuard{repo: self.repository.client.Repo(self.repository.repoId), importWrites: scope, execution: host.active,
+		hold:      &HarnessHold{Observe: func(context.Context) (*HarnessHoldView, error) { return view, nil }, Repo: func(Id) HarnessHoldRepo { return nil }},
+		authorize: func(context.Context, bool) error { return nil }}
+	return guard.prepare(ctx)
+}
+
 // Reads branch at tip.
 func (self *ImportRepositoryForTest) Branch(ctx context.Context, name string, tip EvsGitOid) (*ImportBranchForTest, error) {
 	branch, connection, _, err := self.repository.branch(ctx, self.run, name, tip)

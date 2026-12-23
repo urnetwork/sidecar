@@ -71,6 +71,28 @@ func TestFileNamesCacheKeepsTheMostRecentRepos(t *testing.T) {
 	}
 }
 
+// A find lists and reads the index of every repo, and only a read of a file of the person's says they opened the repo.
+func TestFileNamesCacheCountsNoIndexReadAsAnOpening(t *testing.T) {
+	repoId, listedId, refId := NewId(), NewId(), NewId()
+	pins := NewEvsPinStore(newEvsTestStore(t), DefaultEvsSettings())
+	read := func(id Id, path string, ms int64) {
+		t.Helper()
+		if err := pins.RaiseReadRecords(id, []*EvsReadRecord{{RefId: refId, Path: path, EntryVersion: 1, PinVersion: 1, UsedAt: time.UnixMilli(ms)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(repoId, "notes/plan.md", 100)
+	for _, id := range []Id{repoId, listedId} {
+		read(id, "", 150)
+		read(id, ".ur-index", 200)
+		read(id, ".ur-index/manifest", 300)
+	}
+	opened, err := pins.openedNames()
+	if err != nil || len(opened) != 1 || opened[fileNamesCacheKey(repoId, refId)] != 100 {
+		t.Fatalf("the repos count as opened at %v, %v", opened, err)
+	}
+}
+
 // A phone and a browser keep 32 MiB of names and say which device lacks the rest. Every other device keeps them all.
 func TestNamesCacheSettings(t *testing.T) {
 	if settings := DefaultEvsSettings(); settings.NamesCacheByteCount != 0 || settings.NamesCacheWhere != "" {
@@ -79,7 +101,7 @@ func TestNamesCacheSettings(t *testing.T) {
 	for where, apply := range map[string]func(*EvsSettings){"on this phone": ApplyMobileEvsSettings, "in this browser": ApplyWorkerEvsSettings} {
 		settings := DefaultEvsSettings()
 		apply(settings)
-		if settings.NamesCacheByteCount != 32*1024*1024 || settings.NamesCacheWhere != where {
+		if settings.NamesCacheByteCount != 32*1024*1024 || settings.NamesCacheWhere != where || DefaultEvsSettings().NamesHeldCount <= settings.NamesHeldCount {
 			t.Fatalf("a device keeps %d bytes of names %q, want 32 MiB %s", settings.NamesCacheByteCount, settings.NamesCacheWhere, where)
 		}
 	}

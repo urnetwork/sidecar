@@ -1849,14 +1849,12 @@ func (self *CloudGcpAdapter) EndSignIn(ctx context.Context, start *CloudSignInSt
 // project holds the stack's VM, this device's provider is added to the stack's pool under the setup token, its key and
 // CA made where it has none, and the credential names the stack. Where it holds none (a create that stopped before its
 // VM, or a delete that removed it), the credential this device keeps for the stack in that project stands, else one
-// naming the project alone, which CreateStack or Delete completes under the setup.
+// naming the project alone, which CreateStack or Delete completes under the setup. existingResource is an answer that
+// picked no project (QD-2045): a device that keeps no credential is then refused, as nothing is there to sign in to.
 func (self *CloudGcpAdapter) joinStack(ctx context.Context, stackId Id, setup *cloudGcpSetup, token []byte, start *CloudSignInStart, existingResource bool) (*CloudCredential, error) {
 	instance, err := self.api.findInstance(ctx, token, setup.project, stackId)
 	if err != nil {
 		return nil, cloudGcpEngineError(err)
-	}
-	if instance == nil && existingResource {
-		return nil, cloudRefusal(CloudCodeSignIn, "the recorded VM no longer exists")
 	}
 	if instance == nil {
 		kept, err := self.args.Credentials.Get(stackId)
@@ -1865,6 +1863,9 @@ func (self *CloudGcpAdapter) joinStack(ctx context.Context, stackId Id, setup *c
 		}
 		if kept != nil && kept.Cloud == CloudGcp && kept.Account == setup.project {
 			return kept, nil
+		}
+		if existingResource {
+			return nil, cloudRefusal(CloudCodeSignIn, "the recorded VM no longer exists")
 		}
 		return &CloudCredential{Cloud: CloudGcp, StackId: stackId, Account: setup.project}, nil
 	}

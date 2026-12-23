@@ -147,6 +147,7 @@ type enclaveLifecycleStore interface {
 	claimFence(context.Context, *enclaveLease) error
 	change(context.Context, *enclaveLease, func(*EnclaveRecord) error) (*EnclaveRecord, error)
 	Read(context.Context, EnclaveIncarnation) (*EnclaveRecord, error)
+	seen(context.Context, EnclaveIncarnation, time.Time) error
 }
 
 // Acts on authenticated, authorized broker work. Safe for concurrent use.
@@ -190,7 +191,8 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		settings.Enclave.TryMaxCount <= 0 || settings.LeaseRenewInterval <= 0 ||
 		settings.LeaseLifetime <= settings.LeaseRenewInterval || settings.ProviderTimeout <= 0 ||
 		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 ||
-		settings.ReviewInterval <= 0 || settings.SweepInterval <= 0 || settings.StopGrace < 0 {
+		settings.ReviewInterval <= 0 || settings.SweepInterval <= 0 || settings.StopGrace < 0 ||
+		settings.SeenInterval < 0 || settings.Enclave.UnreachableAfter <= settings.SeenInterval {
 		return nil, ErrEnclaveInvalid
 	}
 	clock := args.Clock
@@ -547,17 +549,19 @@ func (self *EnclaveOrchestrator) transition(ctx context.Context, ref EnclaveInca
 	})
 }
 
-// Updates a running incarnation's liveness from its authenticated device.
-func (self *EnclaveOrchestrator) Observe(ctx context.Context, ref EnclaveIncarnation) (*EnclaveRecord, error) {
-	return self.own(ctx, ref, func(ctx context.Context, lease *enclaveLease) (*EnclaveRecord, error) {
-		return self.store.change(ctx, lease, func(record *EnclaveRecord) error {
-			if record.State != enclaveRunning {
-				return ErrEnclaveConflict
-			}
-			record.LastSeenTime = maxEnclaveTime(self.clock.Now().UTC(), record.LastSeenTime)
-			return nil
-		})
-	})
+// Keeps the time a running incarnation was last heard from, from its authenticated device. It takes no lease, since a
+// stop or a review that met a room's routine read holding one would be refused, and it changes nothing but the time.
+func (self *EnclaveOrchestrator) Observe(ctx context.Context, ref EnclaveIncarnation) error {
+	if !ref.valid() {
+		return ErrEnclaveInvalid
+	}
+	return self.store.seen(ctx, ref, self.clock.Now().UTC())
+}
+
+// Whether a running room's own read is far enough from the last one kept to be written.
+func (self *EnclaveOrchestrator) seenDue(record *EnclaveRecord) bool {
+	return record != nil && record.State == enclaveRunning &&
+		!self.clock.Now().Before(record.LastSeenTime.Add(self.settings.SeenInterval))
 }
 
 // The effect's stored row, including its time for liveness. A silent running room stays charged.

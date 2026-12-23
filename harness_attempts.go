@@ -243,9 +243,9 @@ func (self *harnessAgent) parallelAttempts(ctx context.Context, task string, mes
 		test = self.repositoryTest
 	}
 	const preflight = `set -eu
-[[ "$PWD" = /workspace && -d .git && ! -L .git ]]
+[[ "$PWD" = /workspace && -d .git && ! -L .git ]] || exit 1
 state=$(git status --porcelain=v1 --untracked-files=all)
-[[ -z "$state" ]]
+[[ -z "$state" ]] || exit 1
 git rev-parse --verify HEAD`
 	if _, ok := self.attemptCommand(ctx, preflight); !ok {
 		return ctx.Err()

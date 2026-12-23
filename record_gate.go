@@ -445,10 +445,11 @@ func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonical
 			}
 			return approvalId, true, nil
 		}
-		if !candidate.decided {
+		// a person's cancel of a request still waiting is their no as well: it has no decision, and refuses
+		logCancelled := self.inbox.logCancelled(approvalId)
+		if !candidate.decided && !logCancelled {
 			continue
 		}
-		logCancelled := self.inbox.logCancelled(approvalId)
 		taintMatch := candidate.request.Request.GetTainted() == tainted
 		if approvalUsable(state, logCancelled, now) {
 			approved = append(approved, approvalId)

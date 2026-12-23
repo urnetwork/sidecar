@@ -19,6 +19,9 @@ type ProgramTemplateEvalSettings struct {
 	TaskMinCharCount int
 	// Runs at work at once, each in a room of its own.
 	ParallelCount int
+	// How long one proof of the run's approval, runner and enrollment holds for the steps inside the enclave's rooms.
+	// What is kept or proposed is proved again whatever its age. Zero proves every step.
+	ProofMaxAge time.Duration `settings:"zero"`
 	// The longest one agent works, and its turns.
 	RunTimeout      time.Duration
 	RunTurnMaxCount int
@@ -49,6 +52,7 @@ func DefaultProgramTemplateEvalSettings() *ProgramTemplateEvalSettings {
 		TaskMaxCharCount:           8000,
 		TaskMinCharCount:           20,
 		ParallelCount:              8,
+		ProofMaxAge:                10 * time.Second,
 		RunTimeout:                 20 * time.Minute,
 		RunTurnMaxCount:            60,
 		RunInputTokenCount:         300_000,

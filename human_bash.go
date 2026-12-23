@@ -26,6 +26,14 @@ const HumanBashOwnTool = "ur bash"
 // own terminal, which shows them nothing to approve.
 var ErrHumanBashConfirm = errors.New("this command asks for nothing in ur's dialog, so confirm it in a terminal on that device: run it there with ur bash")
 
+// The enclave started the command and its result never came whole, so it may
+// have done all of its work. Whoever reads this must not take it for a
+// command that never ran and send it again unlooked.
+var ErrHumanBashLost error = &humanEnclaveRefusal{reason: "the command started in your enclave, but ur has no result of it; check what it did before you run it again"}
+
+// What was shown to the person no longer stands. Nothing was sent.
+var errHumanEnclaveMoved = &humanEnclaveRefusal{reason: "your enclave or your network changed while ur checked it; try again"}
+
 // The daemon command contains just the user's choice of enclave and the
 // command with the stand-ins intact. It never takes input from stdin.
 type HumanBashParams struct {
@@ -171,7 +179,7 @@ func (self *HumanInput) bash(ctx context.Context, host HumanEnclaveHost, enclave
 		native.givenPrivate(values)
 	}
 	if ctx.Err() != nil || session.Destination() != destination {
-		return nil, ErrHumanInputEnclave
+		return nil, errHumanEnclaveMoved
 	}
 	command, descriptors := humanCommand(request.Call, found, values)
 	stdout, stderr, code, err := session.Run(ctx, command, descriptors)
@@ -184,7 +192,8 @@ func (self *HumanInput) bash(ctx context.Context, host HumanEnclaveHost, enclave
 	if outcome, ok := session.(HumanEnclaveOutcome); ok {
 		result.Truncated, result.TimedOut = outcome.Outcome()
 	}
-	if result.Truncated {
+	if result.Truncated || result.TimedOut {
+		// either end can fall inside a value
 		stdout, stderr = values.uncut(stdout), values.uncut(stderr)
 	}
 	result.Stdout, result.Stderr = string(values.mask(stdout)), string(values.mask(stderr))

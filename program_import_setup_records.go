@@ -266,6 +266,10 @@ func (self *programImportOwner) setupViews(name string) ([]*programImportSetupVi
 			if name != "" && run.reference.Name != name || step == "" {
 				continue
 			}
+			if step == "ready" {
+				// the import is ready once its signed record is written, which can still fail
+				step = "snapshot"
+			}
 			running[run.reference.Name] = true
 			views = append(views, &programImportSetupView{revision: run.id, reference: run.reference, offer: run.offer, phase: step, log: log, usage: usage})
 		}

@@ -13,8 +13,9 @@
 //	placement  at a run's start, the picked seller's expected price and where its share of cached input came from,
 //	           written into the run's first model_change
 //
-// It holds ids, times and counts, never a prompt or a name. It stays on the device, in no listing: a list of models is read
-// by whoever may use the daemon, and a program's counts are the person's. A file that does not read is started again.
+// It holds ids, times, counts and the name a program's manifest gives its agent, never a prompt or the program's name. It
+// stays on the device, in no listing: a list of models is read by whoever may use the daemon, and a program's counts are
+// the person's. A file that does not read is started again.
 //
 // Which seller serves a run is not decided here. A run stays with the seller its person picked until another seller's
 // price can be checked against that seller itself (§6.6.1, infer_tee_seller.go), which this build has no reader for.

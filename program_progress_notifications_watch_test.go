@@ -11,7 +11,7 @@ import (
 // A settlement of agent with stopReason, as the Harness emits it.
 func testProgramFinishSettled(agent HarnessAgent, stopReason string) *HarnessEvent {
 	event := NewHarnessAgentSettledEvent(stopReason == HarnessStopAborted, stopReason)
-	event.Agent = agent.Id().String()
+	event.Agent, event.source = agent.Id().String(), agent.(*harnessAgent)
 	return event
 }
 
@@ -45,51 +45,90 @@ func TestProgramFinishObservesOnlyProgramEntries(t *testing.T) {
 		{stop: HarnessStopMaxTurns},
 		{stop: HarnessStopBackgrounded},
 	} {
-		observation, ok := programFinishObservationOf(world.harness, testProgramFinishSettled(entry, test.stop))
+		observation, ok := programFinishObservationOf(testProgramFinishSettled(entry, test.stop))
 		if ok != (test.outcome != "") || ok && (observation.outcome != test.outcome || observation.programId != programId ||
 			observation.runId != entry.run.Id() || observation.agentId != entry.id || observation.update != nil) {
 			t.Errorf("entry settled %q: %+v, %t", test.stop, observation, ok)
 		}
 		for _, other := range []HarnessAgent{plain, child} {
-			if observation, ok := programFinishObservationOf(world.harness, testProgramFinishSettled(other, test.stop)); ok {
+			if observation, ok := programFinishObservationOf(testProgramFinishSettled(other, test.stop)); ok {
 				t.Errorf("%s settled %q was observed: %+v", other.Name(), test.stop, observation)
 			}
 		}
 	}
-	if _, ok := programFinishObservationOf(world.harness, testProgramFinishSettled(entry, "")); ok {
+	if _, ok := programFinishObservationOf(testProgramFinishSettled(entry, "")); ok {
 		t.Error("a settlement with no stop reason was observed")
 	}
 	stranger := NewHarnessAgentSettledEvent(true, HarnessStopAborted)
 	stranger.Agent = NewId().String()
-	if _, ok := programFinishObservationOf(world.harness, stranger); ok {
+	if _, ok := programFinishObservationOf(stranger); ok {
 		t.Error("an agent this Harness does not hold was observed")
 	}
 
 	var work agentWorkRun
 	update := testProgramFinishGoal(t, &work, entry.run.Id(), "done", testProgramFinishDone)
 	event := NewHarnessWorkUpdateEvent(update)
-	event.Agent = entry.id.String()
-	if observation, ok := programFinishObservationOf(world.harness, event); !ok || observation.update == nil ||
+	event.Agent, event.source = entry.id.String(), entry
+	if observation, ok := programFinishObservationOf(event); !ok || observation.update == nil ||
 		observation.update.Work.GoalRevision != update.Work.GoalRevision || observation.programId != programId {
 		t.Errorf("the entry's own report: %+v, %t", observation, ok)
 	}
 	elsewhere := *update
 	elsewhere.RunId = NewId()
 	event = NewHarnessWorkUpdateEvent(&elsewhere)
-	event.Agent = entry.id.String()
-	if _, ok := programFinishObservationOf(world.harness, event); ok {
+	event.Agent, event.source = entry.id.String(), entry
+	if _, ok := programFinishObservationOf(event); ok {
 		t.Error("a report naming another run was observed")
 	}
 	cleared := &HarnessWorkUpdate{RunId: entry.run.Id(), Revision: update.Revision + 1}
 	event = NewHarnessWorkUpdateEvent(cleared)
-	event.Agent = entry.id.String()
-	if _, ok := programFinishObservationOf(world.harness, event); ok {
+	event.Agent, event.source = entry.id.String(), entry
+	if _, ok := programFinishObservationOf(event); ok {
 		t.Error("a cleared goal was observed")
 	}
 	event = NewHarnessWorkUpdateEvent(update)
-	event.Agent = child.Id().String()
-	if _, ok := programFinishObservationOf(world.harness, event); ok {
+	event.Agent, event.source = child.Id().String(), child.(*harnessAgent)
+	if _, ok := programFinishObservationOf(event); ok {
 		t.Error("a child's report was observed")
+	}
+}
+
+// A scheduled run closes its agent as it ends. A goal it finished is observed however late the listener hears of it.
+func TestProgramFinishObservesAnEntryThatClosed(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+	defer cancel()
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, nil)
+	programId := NewId()
+	entry := world.agent(t, &HarnessAgentSpec{Name: "entry", Program: &programId, Reviewer: &HarnessReviewer{Model: "auto", On: false}}).(*harnessAgent)
+	closed, finished := make(chan struct{}), make(chan programFinishObservation, 1)
+	t.Cleanup(world.harness.Subscribe(func(event *HarnessEvent) {
+		select {
+		case <-closed:
+		case <-ctx.Done():
+			return
+		}
+		observation, ok := programFinishObservationOf(event)
+		if !ok || observation.update == nil || observation.update.Work.Counts.Done != len(observation.update.Work.Steps) {
+			return
+		}
+		select {
+		case finished <- observation:
+		default:
+		}
+	}))
+	testProgramFinishReport(t, ctx, world, entry, "only", `{"goal":"Write the digest","steps":[{"id":"save","title":"Save it","state":"done"}]}`)
+	entry.Close()
+	if _, ok := world.harness.agentOf(entry.id); ok {
+		t.Fatal("the Harness still holds the agent that closed")
+	}
+	close(closed)
+	select {
+	case observation := <-finished:
+		if observation.programId != programId || observation.runId != entry.run.Id() || observation.agentId != entry.id {
+			t.Fatalf("observed %+v", observation)
+		}
+	case <-ctx.Done():
+		t.Fatal("the goal of an agent that closed was never observed")
 	}
 }
 

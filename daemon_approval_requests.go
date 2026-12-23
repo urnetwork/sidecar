@@ -31,13 +31,15 @@ const (
 
 // One item as approvals.list answers it: ids and kinds, never a secret.
 type DaemonApprovalItem struct {
-	ApprovalId   Id       `json:"approval_id"`
-	Kind         string   `json:"kind"`
-	SidecarId    *Id      `json:"sidecar_id,omitempty"`
-	MemberId     *Id      `json:"member_id,omitempty"`
-	Position     uint64   `json:"position,omitempty"`
-	SafetyNumber string   `json:"safety_number,omitempty"`
-	Decisions    []string `json:"decisions"`
+	ApprovalId   Id     `json:"approval_id"`
+	Kind         string `json:"kind"`
+	SidecarId    *Id    `json:"sidecar_id,omitempty"`
+	MemberId     *Id    `json:"member_id,omitempty"`
+	Position     uint64 `json:"position,omitempty"`
+	SafetyNumber string `json:"safety_number,omitempty"`
+	// SidecarApprovalItem's JoinsAs.
+	JoinsAs   string   `json:"joins_as,omitempty"`
+	Decisions []string `json:"decisions"`
 }
 
 // approvals.list's reply.
@@ -150,6 +152,7 @@ func DaemonApprovalListMethod(pending func() ([]*SidecarApprovalItem, error)) *D
 					MemberId:     item.MemberId,
 					Position:     item.Position,
 					SafetyNumber: item.SafetyNumber,
+					JoinsAs:      item.JoinsAs,
 					Decisions:    item.Decisions,
 				})
 			}

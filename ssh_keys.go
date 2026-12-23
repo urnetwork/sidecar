@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -221,8 +222,8 @@ func sshSameOwner(first *SidecarIdentity, second *SidecarIdentity) bool {
 
 // Takes the enrollment for a moment. The check of a member's scope holds it that long too (member_team_scope.go), and
 // every link to another device makes one, so a check is waited out. What holds it longer, as an enrollment or a logout
-// does, refuses.
-func (self *SshKeys) lockEnrollment() bool {
+// does, refuses. locks are taken in their order, or none of them.
+func (self *SshKeys) lockEnrollment(locks ...*sync.Mutex) bool {
 	sidecar, settings := self.sidecar, DefaultSshSettings()
 	if held := sidecar.settings; held != nil && held.Ssh != nil {
 		settings = held.Ssh
@@ -233,21 +234,32 @@ func (self *SshKeys) lockEnrollment() bool {
 	}
 	ctx, cancel := context.WithTimeout(ctx, settings.ScopeBusyTimeout)
 	defer cancel()
-	return sidecar.enrollLock.TryLock() || recordLockContext(ctx, &sidecar.enrollLock) == nil
+	for i, lock := range locks {
+		if !lock.TryLock() && recordLockContext(ctx, lock) != nil {
+			for _, held := range slices.Backward(locks[:i]) {
+				held.Unlock()
+			}
+			return false
+		}
+	}
+	return true
 }
 
-// Takes enrollment exclusion for local key use. A concurrent registration already provides that exclusion.
+// Takes enrollment exclusion for local key use. A concurrent registration already provides that exclusion. The use is
+// as short as a check of the enrollment, and counts as one (lockEnrollCheck): each link to another device signs, and a
+// run that reads its instructions meanwhile waits for it and is not refused.
 func (self *SshKeys) lockSigningEnrollment() (func(), error) {
 	self.signingLock.Lock()
 	if self.posting {
 		return self.signingLock.Unlock, nil
 	}
-	if !self.lockEnrollment() {
+	if !self.lockEnrollment(&self.sidecar.enrollCheckLock, &self.sidecar.enrollLock) {
 		self.signingLock.Unlock()
 		return nil, ErrSshDeviceKeyRefused
 	}
 	return func() {
 		self.sidecar.enrollLock.Unlock()
+		self.sidecar.enrollCheckLock.Unlock()
 		self.signingLock.Unlock()
 	}, nil
 }
@@ -484,7 +496,7 @@ func (self *SshKeys) postRegistration(ctx context.Context, authority *ConfigAuth
 ) (*bridge.AuthPin, error) {
 	sidecar := self.sidecar
 	self.signingLock.Lock()
-	if !self.lockEnrollment() {
+	if !self.lockEnrollment(&sidecar.enrollLock) {
 		self.signingLock.Unlock()
 		return nil, ErrSshDeviceKeyRefused
 	}

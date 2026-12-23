@@ -292,6 +292,9 @@ type balanceJobFixture struct {
 	observations  []computeservice.ComputeProviderBalanceObservation
 	// each delivery's time left before its deadline, or -1 where it had none
 	deliverBounds []time.Duration
+	// the recorded payments, and what the job suspended: the provider, then who and why
+	payments  []*model.ComputePayment
+	suspended []string
 }
 
 func (self *balanceJobFixture) EnabledProviders(ctx context.Context) ([]computeservice.ComputeProvider, error) {
@@ -328,6 +331,13 @@ func newBalanceJobFixture(t *testing.T) *balanceJobFixture {
 		Deliver: func(ctx context.Context, observation computeservice.ComputeProviderBalanceObservation) error {
 			self.deliverBounds = append(self.deliverBounds, testDeadlineLeft(ctx))
 			self.observations = append(self.observations, observation)
+			return nil
+		},
+		Payments: func(ctx context.Context, limit int) ([]*model.ComputePayment, error) {
+			return self.payments, nil
+		},
+		Suspend: func(ctx context.Context, id computeservice.ComputeProviderId, change *computeservice.ComputeProviderStatusChange) error {
+			self.suspended = append(self.suspended, string(id), change.By, change.Reason)
 			return nil
 		},
 	}
@@ -489,7 +499,7 @@ func TestProviderBalanceSettingsFitTheRunBudget(t *testing.T) {
 func TestProviderBalanceRunRetriesPerAccount(t *testing.T) {
 	f := newBalanceJobFixture(t)
 	f.job.Settings = computeservice.DefaultComputeProviderBalanceSettings()
-	f.job.Settings.ReadTryCount, f.job.Settings.RetryAfter = 3, 7*time.Second
+	f.job.Settings.ReadTryCount, f.job.Settings.RetryAfter = 3, 5*time.Second
 	f.manual.balance, f.manual.err = math.MaxInt64, errors.New("synthetic private provider detail")
 	f.gamma.balance, f.gamma.err = 600*testDollar, errors.New("transient")
 	f.clock.onWait = func() {
@@ -504,7 +514,7 @@ func TestProviderBalanceRunRetriesPerAccount(t *testing.T) {
 	}
 	if f.db.entries[0].Provider != int16(computeservice.ComputeProviderCodeEngy) || f.observations[0].Lasts != nil ||
 		f.observations[0].PageClass != "compute-provider-balance-low" || f.observations[1].Lasts == nil ||
-		f.observations[1].PageClass != "" || f.observations[1].CheckedAt.Sub(f.observations[0].CheckedAt) != 7*time.Second {
+		f.observations[1].PageClass != "" || f.observations[1].CheckedAt.Sub(f.observations[0].CheckedAt) != 5*time.Second {
 		t.Errorf("writes %+v, observations %+v", f.db.entries, f.observations)
 	}
 }

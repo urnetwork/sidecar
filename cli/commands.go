@@ -483,8 +483,8 @@ func parseUrCommandUsage(parser *docopt.Parser, usage string, args []string) (do
 // Reports a command's error after its view has returned and released its terminal.
 func (self *urCli) commandExit(name string, err error) int {
 	if err != nil {
-		// a credential never reaches an error's text: errors carry codes, and RedactAuthKey covers a key
-		reason := sidecar.RedactAuthKey(err.Error())
+		// a credential never reaches an error's text: errors carry codes, and RedactCredentials covers a key or an invite
+		reason := sidecar.RedactCredentials(err.Error())
 		// a command whose exit code is part of its contract names it (ur record verify's 2)
 		code := urExitFailed
 		var exit *urExitError

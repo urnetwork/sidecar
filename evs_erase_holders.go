@@ -31,6 +31,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"math"
 	"slices"
 	"time"
@@ -333,8 +334,12 @@ func (self *EvsRepo) signedSyncs(ctx context.Context, refId Id) (map[Id][]evsSyn
 	if err != nil {
 		return nil, err
 	}
+	// the head read above kept a merged ref's boundary: its statements there are proven together below
+	boundary := self.client.MovedBoundary(self.repoId, refId)
+	movedSha256s := map[uint64][sha256.Size]byte{}
 	for _, entry := range logged {
-		statement, err := self.client.verifier.VerifyStatement(ctx, entry.GetStatement(), self.repoId, refId)
+		version := entry.GetVersion()
+		statement, err := self.client.verifier.verifyWalked(ctx, entry.GetStatement(), self.repoId, refId, version, boundary)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -343,7 +348,13 @@ func (self *EvsRepo) signedSyncs(ctx context.Context, refId Id) (map[Id][]evsSyn
 		}
 		if signerId, err := IdFromBytes(statement.Push.GetSignerSidecarId()); err == nil {
 			syncs[signerId] = append(syncs[signerId], evsSyncMark{version: statement.Push.GetBaseVersion(), at: evsTime(statement.Push.GetTimeMs())})
+			if statement.movedUnjudged {
+				movedSha256s[version] = statement.Sha256
+			}
 		}
+	}
+	if err := self.client.verifier.vouchMovedStatements(ctx, boundary, movedSha256s); err != nil {
+		return nil, err
 	}
 	return syncs, nil
 }

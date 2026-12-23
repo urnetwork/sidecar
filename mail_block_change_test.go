@@ -150,6 +150,17 @@ func TestMailBlockChoiceWaitsForItsReceivers(t *testing.T) {
 		if _, took, err := publish(func(call int) error { return errMailReceiversUnknown }); !errors.Is(err, ErrMailUnbound) || took != settings.ReceiverTimeout {
 			t.Errorf("receivers never known: %v after %s", err, took)
 		}
+		// her laptop took the decision up in its own pass and makes the set's repo at the same moment
+		refused := fmt.Errorf("evs: RepoCreate: %w: 403 config_refused", ErrSidecarActRefused)
+		calls, _, err = publish(func(call int) error {
+			return []error{mailBlockRepoCreated(refused), ErrGkmNoRepo, errGkmGroupUnformed, ErrGkmKeyMissing, nil}[call-1]
+		})
+		if err != nil || calls != 5 {
+			t.Errorf("a repo another device makes: %v after %d looks", err, calls)
+		}
+		if _, took, err := publish(func(call int) error { return mailBlockRepoCreated(refused) }); !errors.Is(err, ErrSidecarActRefused) || took != settings.ReceiverTimeout {
+			t.Errorf("a repo the network never takes: %v after %s", err, took)
+		}
 		if calls, _, err := publish(func(call int) error { return ErrMailUnbound }); err != ErrMailUnbound || calls != 1 {
 			t.Errorf("a store that takes no block set: %v after %d looks", err, calls)
 		}

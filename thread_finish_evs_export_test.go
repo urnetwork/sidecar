@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -62,13 +63,41 @@ func (self *ContainerThreadsForTest) Finished(t *testing.T, version *ThreadVersi
 	}
 }
 
+// Ends the Finish of version, which runner published and Finished closed.
+func (self *ContainerThreadsForTest) Settle(t *testing.T, runner ThreadFinishRunner, version *ThreadVersion) {
+	t.Helper()
+	runner.(threadFinishSettler).settle(t.Context(), version)
+}
+
+// Has the enclave read version's repository again, and returns what is left open there.
+func (self *ContainerThreadsForTest) Look(t *testing.T, version *ThreadVersion) []*ThreadVersion {
+	t.Helper()
+	if err := self.files().look(t.Context(), version.Thread); err != nil {
+		t.Fatal(err)
+	}
+	return self.Open(t)
+}
+
+// The threads that count.
+func (self *ContainerThreadsForTest) Open(t *testing.T) []*ThreadVersion {
+	t.Helper()
+	versions, err := self.store.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return slices.DeleteFunc(versions, func(version *ThreadVersion) bool { return !version.Thread.State.Counted() })
+}
+
+func (self *ContainerThreadsForTest) files() *threadContainerFiles {
+	return &threadContainerFiles{settings: self.store.Settings(), name: "build1", ask: func(ctx context.Context, request []byte, limit int64) ([]byte, error) {
+		return self.daemon.answerThreadContainerWork(ctx, request)
+	}}
+}
+
 // The person's Finish of version, whose device publishes as client and reaches the origin the container names only
 // where may allows it.
 func (self *ContainerThreadsForTest) Runner(args *GitEvsArgs, client Id, may func(address string) error) ThreadFinishRunner {
-	files := &threadContainerFiles{settings: self.store.Settings(), name: "build1", ask: func(ctx context.Context, request []byte, limit int64) ([]byte, error) {
-		return self.daemon.answerThreadContainerWork(ctx, request)
-	}}
-	return newThreadContainerFinish(files, self.store.Settings(), func(ctx context.Context, holder Id, address string) (*GitEvsArgs, Id, error) {
+	return newThreadContainerFinish(self.files(), self.store.Settings(), func(ctx context.Context, holder Id, address string) (*GitEvsArgs, Id, error) {
 		if holder != self.enclave {
 			return nil, Id{}, ErrSidecarApprovalAuthority
 		}

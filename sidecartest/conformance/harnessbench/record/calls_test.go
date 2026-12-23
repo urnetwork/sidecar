@@ -79,6 +79,37 @@ func TestReadCheckpointCountsARunsCalls(t *testing.T) {
 	}
 }
 
+// A read the harness started before its response ended has an entry of its own beside the response's. The call is counted
+// once, by the response, and not at all where the response was cut and never came to name it.
+func TestReadCheckpointCountsAnEarlyReadOnce(t *testing.T) {
+	run := &testCallsRun{world: newCheckpointWorld(t)}
+	early := func(id string) *sidecar.SessionJournaled {
+		return run.world.message(run.last.Key, run.world.assistantBlocks(sidecar.HarnessPiStopPending, testStreakBlock(id, "read", `{"path":"jars.txt"}`)), 0)
+	}
+	run.call("a", "read", `{"file":"jars.txt"}`, true, map[string]any{"refusedCall": sidecar.HarnessRefusedCallArguments})
+	for _, id := range []string{"b", "c"} {
+		early(id)
+		run.call(id, "read", `{"path":"jars.txt"}`, false, nil)
+	}
+	cut := early("d")
+	run.world.message(cut.Key, sidecar.NewHarnessPiToolResultMessage("d", "read", []*sidecar.HarnessPiBlock{sidecar.NewHarnessPiTextBlock("result")}, nil, false,
+		run.world.clock.Now().UnixMilli()), 0)
+	run.add(run.world.assistantBlocks(sidecar.HarnessPiStopStop, sidecar.NewHarnessPiTextBlock("Three jars.")))
+	observed := run.observe()
+	if want := (CallCounts{Calls: 3, WellFormed: 2, LongestIdentical: 2, Answered: true}); observed.Calls != want {
+		t.Fatalf("a run with reads started early counts %+v, want %+v", observed.Calls, want)
+	}
+	started := 0
+	for _, attempt := range observed.ToolAttempts {
+		if attempt.Early {
+			started++
+		}
+	}
+	if started != 3 || len(observed.ToolAttempts) != 6 {
+		t.Fatalf("the reader names %d reads started early among %+v", started, observed.ToolAttempts)
+	}
+}
+
 // A run whose context the harness edited or compacted holds some of its turns twice. Each is counted once, where the model
 // made its calls, and a repeat goes on from the copies to the next call.
 func TestReadCheckpointCountsACopiedTurnOnce(t *testing.T) {

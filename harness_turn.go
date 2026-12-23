@@ -305,7 +305,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
-		self.lastStopReason, self.lastDisclosureStop, self.lastFailure = end.stopReason, "", end.failure
+		self.lastStopReason, self.lastDisclosureStop, self.lastFailure, self.lastError = end.stopReason, "", end.failure, end.errorMessage
 		if end.stopReason == HarnessStopDisclosureRequired {
 			self.lastDisclosureStop = end.errorMessage
 		}

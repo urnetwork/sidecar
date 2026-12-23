@@ -142,6 +142,10 @@ message BridgeRules {
   // admitted direct caller for TCP 22 are kept distinct. Absent on an unknown or older reader.
   repeated BridgeRuleEntry harness_targets = 13;
   repeated BridgeRuleSubject harness_callers = 14;
+  // The /32 this Community device states to the devices it is paired with while its ledger holds no address of its own
+  // (§7.9's PairedReach; §17.4), 0 for none. Device SSH alone is answered there: it is none of addresses, so no map,
+  // hosted port, listener or name is reached at it.
+  fixed32 paired_ssh_address = 15;
 }
 
 // The exits one exit selector of the network's compute block resolves to (DESIGN-COMPUTE §16.4's fetch, connect and

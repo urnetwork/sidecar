@@ -11,6 +11,7 @@ package sidecar
 // directory. Synthetic values only.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -157,6 +158,13 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 	if count := instance.holdCount.Load(); count != 0 {
 		t.Errorf("an island holds the instance: %d", count)
 	}
+	// a store still open here is not the holder's once another device holds the one in use
+	nasId := NewId()
+	setTestStorageMode(t, sidecar, StorageModeNetwork, nasId)
+	if given := sidecar.StorageStatus(); component.Service() != service || given.HolderThis || given.CapBytes != 0 || given.DiskBytes != 0 || given.HolderReachable {
+		t.Errorf("the nas's store, never dialed, reads as %+v", given)
+	}
+	setTestStorageMode(t, sidecar, StorageModeIsland, thisId)
 
 	component.Locked()
 	if component.Service() != nil {
@@ -238,6 +246,64 @@ func TestStorageComponentTellsTheListenersItsStoreOpened(t *testing.T) {
 	}
 	if !slices.Equal(served, []bool{false, true}) {
 		t.Fatalf("the listeners heard %v once the island opened", served)
+	}
+}
+
+// A paired island is listed for its peers again as soon as its log stands after a start. Its store opens before that,
+// with no pairing read yet, and the next limits answer is a refresh interval away, in which a peer that unpaired this
+// device could not tell it (HOME-9).
+func TestStorageComponentListsAPairedIslandOnceItsLogStands(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	component := newTestStorageComponent(t, sidecar, true)
+	leg := &sidecarConnectLeg{sidecar: sidecar}
+	if err := leg.addComponent(component); err != nil {
+		t.Fatal(err)
+	}
+	sidecar.leg = leg
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	peers := make(chan []PairedPeer, 1)
+	peers <- nil
+	listed := make(chan bool, 16)
+	func() {
+		sidecar.storage.pairingLock.Lock()
+		defer sidecar.storage.pairingLock.Unlock()
+		sidecar.storage.pairing = newIslandPairingEngine(islandPairingDeps{
+			clock:       sidecar.clock,
+			settings:    func() *SidecarStoragePairingSettings { return sidecar.storageSettings().Pairing },
+			networkId:   testNetworkId,
+			journalLock: &sidecar.storage.pairingJournal,
+			allowed:     func() error { return nil },
+			admitted: func() []PairedPeer {
+				admitted := <-peers
+				peers <- admitted
+				return admitted
+			},
+			listen: func(ctx context.Context, wanted bool) error {
+				listed <- wanted
+				return nil
+			},
+		})
+	}()
+
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	defer component.Close()
+	if component.Service() == nil {
+		t.Fatal("the island did not open")
+	}
+	if <-listed {
+		t.Fatal("an island whose log is not read yet is listed for a peer")
+	}
+	<-peers
+	peers <- []PairedPeer{{SidecarId: NewId()}}
+	storageJoinFollowerStanding(sidecar)
+	select {
+	case wanted := <-listed:
+		if !wanted {
+			t.Fatal("a paired island whose log stands is not listed for its peer")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("nothing lists a paired island once its log stands")
 	}
 }
 
@@ -519,4 +585,90 @@ func TestStorageComponentIsActiveWhileAStreamIsOpen(t *testing.T) {
 	if !active.Active() {
 		t.Error("not active with a stream open")
 	}
+}
+
+// An app's island runs its jobs from its open, before any generation and off the network: with the person's cap set, its
+// files are counted, which the history's own caps wait for (§11.13.1's work row, §11.13's session caps).
+func TestStorageComponentCountsAnAppsIsland(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	// the app runs
+	sidecar.ctx = t.Context()
+	if err := sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+		record.LastMode, record.LastHolderId = string(StorageModeIsland), &thisId
+		record.CapSet, record.CapByteCount = true, 1<<20
+	}); err != nil {
+		t.Fatal(err)
+	}
+	component := newTestStorageComponent(t, sidecar, true)
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the app's island did not open")
+	}
+	deadline := time.Now().Add(sidecarTestTimeout)
+	for {
+		status, err := service.Status()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.StoreCounted {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the app's island never counts its files: %+v", status)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// The jobs stop with the app role's generation when the app leaves the foreground and go on with the next one.
+func TestStorageComponentPausesAnAppsJobsWithTheApp(t *testing.T) {
+	local, _, _, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true, PauseGrace: time.Second})
+	tasks := NewStorageTasks(t.Context(), clock, DefaultStorageTasksSettings())
+	tasks.SetInUse(false)
+	component := &storageComponent{sidecar: local, appHost: true, service: &StorageService{tasks: tasks}}
+	awaitInUse := func(want bool, when string) {
+		t.Helper()
+		deadline := time.Now().Add(sidecarTestTimeout)
+		for {
+			tasks.stateLock.Lock()
+			inUse := tasks.inUse
+			tasks.stateLock.Unlock()
+			if inUse == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s the jobs may run: %t", when, inUse)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	generationCtx, endGeneration := context.WithCancel(t.Context())
+	defer endGeneration()
+	if err := component.Attach(&SidecarEnv{Ctx: generationCtx, SidecarApi: local.sidecarApi}); err != nil {
+		t.Fatal(err)
+	}
+	awaitInUse(true, "with the app open")
+
+	local.SetForeground(false)
+	clock.Advance(2 * time.Second)
+	endGeneration()
+	awaitInUse(false, "with the app in the background past its grace")
+
+	local.SetForeground(true)
+	deadline := time.Now().Add(sidecarTestTimeout)
+	for local.ForegroundPaused() {
+		if time.Now().After(deadline) {
+			t.Fatal("the app came back and stays paused")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	nextCtx, endNext := context.WithCancel(t.Context())
+	defer endNext()
+	if err := component.Attach(&SidecarEnv{Ctx: nextCtx, SidecarApi: local.sidecarApi}); err != nil {
+		t.Fatal(err)
+	}
+	awaitInUse(true, "with the app back")
 }

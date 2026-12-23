@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // The native SDK's local-only requester (QD-2025), built from the same verified sources as a host's gate.
-// No installation, no alternative approver or standing grant, and no route into other outward actions.
+// It serves one send, personal address or unsubscribe a call. No installation, no alternative approver or standing
+// grant, and no route into other outward actions.
 package sidecar
 
 import (

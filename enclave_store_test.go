@@ -247,6 +247,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"SettingsFileMaxByteCount":    {settings.SettingsFileMaxByteCount, 256 * 1024},
 		"SettingsReadVersionMaxCount": {settings.SettingsReadVersionMaxCount, 32},
 		"SettingsWalkMaxCount":        {settings.SettingsWalkMaxCount, 5},
+		"SettingsRemovedNameMaxCount": {settings.SettingsRemovedNameMaxCount, 64},
 		"SettingsIncarnationMaxCount": {settings.SettingsIncarnationMaxCount, 16},
 		"SettingsChipIdMaxCount":      {settings.SettingsChipIdMaxCount, 64},
 		"SettingsReleasedMaxCount":    {settings.SettingsReleasedMaxCount, 1024},

@@ -376,6 +376,13 @@ func (self *FakeGcp) Instance(name string) (map[string]any, string) {
 	return body, vm.status
 }
 
+// Deletes the VM alone, as its owner does in the console.
+func (self *FakeGcp) DeleteInstance(name string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.instances, name)
+}
+
 // The VM's metadata items now, by key.
 func (self *FakeGcp) InstanceMetadata(name string) map[string]string {
 	self.stateLock.Lock()

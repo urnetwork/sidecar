@@ -451,14 +451,15 @@ func TestCloudEnclaveRefusesOtherVmEvidence(t *testing.T) {
 	}
 }
 
-// The hardware makers' records, whose read the person ends.
-type testEndedRecords struct {
+// An egress whose first session the person ends.
+type testEndedEgress struct {
 	end context.CancelFunc
 }
 
-func (self *testEndedRecords) Get(ctx context.Context, ref *AttestCollateralRef, policy *ComputePolicy) (*AttestCollateralItem, error) {
+func (self *testEndedEgress) Session(ctx context.Context, args *ServiceEgressDialArgs) (ServiceEgressDialSession, error) {
 	self.end()
-	return nil, attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "its own fetch gave none: %w", ctx.Err())
+	<-ctx.Done()
+	return nil, ctx.Err()
 }
 
 // A check the person ends while it reads the hardware makers' records refused nothing: the VM stands, unverified, and is
@@ -467,10 +468,14 @@ func TestCloudEnclaveStandsWhenItsCheckIsEnded(t *testing.T) {
 	world := newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
 	console := append([]byte(world.bootLines()), world.framed(t, world.verify.nonce, world.bootstrap, world.verify.keys)...)
 	vm := &testCloudEnclaveVm{consoles: [][]byte{console}}
-	records := world.verify.verifier.attest.collateral
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	world.verify.verifier.attest.collateral = &testEndedRecords{end: cancel}
+	ended, err := NewAttestCollateralClient(&AttestCollateralClientArgs{Egress: &testEndedEgress{end: cancel}, Clock: world.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := world.verify.verifier.attest.collateral
+	world.verify.verifier.attest.collateral = ended
 	if verified, err := world.provider.Verify(ctx, world.args(vm)); verified != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("an ended check answered %v", err)
 	}

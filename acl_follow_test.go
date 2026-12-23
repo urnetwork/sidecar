@@ -12,8 +12,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -409,5 +411,84 @@ func TestAclFollowerWithdrawsDetailsFromThePreviousHead(t *testing.T) {
 	world.source.applied(state)
 	if world.follower.installedLocal() != newPolicy {
 		t.Fatal("the new detail did not install at the same pin")
+	}
+}
+
+// A head reader whose reads fail until open lets them through, which counts them.
+type aclTestHeadReader struct {
+	head *ConfigHead
+	fail atomic.Pointer[error]
+	read chan struct{}
+}
+
+func (self *aclTestHeadReader) ReadConfigHead(ctx context.Context, configVersion uint64, configHeadSha256 []byte) (*ConfigHead, error) {
+	defer func() { self.read <- struct{}{} }()
+	if err := self.fail.Load(); err != nil {
+		return nil, *err
+	}
+	return self.head, nil
+}
+
+// A device that starts asks for its config head before its store answers. It asks again by itself, ever less often to
+// the bound, so its ports open without a next base (BW-9 on a Community network, whose laptop is its own store).
+func TestAclFollowerAsksAgainForAHeadThatCouldNotBeRead(t *testing.T) {
+	net := newTestConfigNet(t)
+	clock := newTestConfigClock()
+	head, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unavailable := fmt.Errorf("%w: the pushes' records: EOF", ErrConfigHeadUnavailable)
+	reader := &aclTestHeadReader{head: head, read: make(chan struct{}, 8)}
+	reader.fail.Store(&unavailable)
+	settings := DefaultAclSettings()
+	settings.HeadRetryMinInterval, settings.HeadRetryMaxInterval = 2*time.Second, 5*time.Second
+	settings.Clock, settings.Log = clock, NewNoopLogger()
+	source := &aclTestFollowSource{state: net.log.State()}
+	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{
+		Source: source, Engine: NewAclEngine(net.owner.sidecarId, nil, nil, nil), Heads: reader, Settings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(follower.Close)
+	awaitRead := func(which string) {
+		t.Helper()
+		select {
+		case <-reader.read:
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("the follower did not make its %s read", which)
+		}
+	}
+	for index, wait := range []time.Duration{2 * time.Second, 4 * time.Second, 5 * time.Second} {
+		awaitRead(fmt.Sprintf("failing (%d)", index))
+		if armed := aclTestArmed(t, clock); armed != wait {
+			t.Fatalf("after failure %d the follower waits %s, not %s", index+1, armed, wait)
+		}
+		if follower.installedLocal() != nil {
+			t.Fatal("a head that could not be read installed a local policy")
+		}
+		if index == 2 {
+			reader.fail.Store(nil)
+		}
+		clock.Advance(wait)
+	}
+	awaitRead("last")
+	for {
+		local, changed := follower.localInstalled.Get()
+		if local != nil {
+			break
+		}
+		select {
+		case <-changed:
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatal("the head that reads again installed no local policy")
+		}
+	}
+	// a head that read is not asked for again
+	select {
+	case <-reader.read:
+		t.Fatal("the follower read a head it holds")
+	default:
 	}
 }

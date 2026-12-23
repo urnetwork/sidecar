@@ -108,3 +108,7 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-strong` d11ff7eadbb229f1bd3b7204e63cf0de778b683f39a91ca95e4e08b9baf0ca49: Say in ssh_exec that a build or test shard may run in one of several enclaves. Each run on this head rewrites its cache once.
 - `local-strong` abe8eb4c3db14395a9dc6867e0df051e221a1fcd9320417cbe0e017c8b7502fc: Say in ssh_exec that a build or test shard may run in one of several enclaves. Each run on this head rewrites its cache once.
 - `local-strong` 1d9160b588c972c80357846ec70dfc30e729ed0047830f9e95465e3a35e2cc49: Say in ssh_exec on a device that a command may read a private input its person types. Each run on this head rewrites its cache once.
+- `enclave-strong` 86ec0b023c45ce071fe59e7cc72b5dde022d68b1b63b2dc27e61da4b5a7e1dbd: Say in ssh_exec that a setup runs again after a failure. Each run on this head rewrites its cache once.
+- `local-strong` 5a9af2fbe181f83f49064d41e81622df2665ca1252e18bb116482ad5548e67d8: Say in ssh_exec that a setup runs again after a failure. Each run on this head rewrites its cache once.
+- `enclave-strong` f2a1ed16feb7be99912a32e6adfa013090f3740ea76a22814fa0fb81794b7c31: Say in agent_prompt that an agent of another Harness gets its prompt in a thread. Each run on this head rewrites its cache once.
+- `local-strong` 7b68569bb67cfc0b7e5e0520130863e38704bc0e8e74a73fd9bce481cc95b224: Say in agent_prompt that an agent of another Harness gets its prompt in a thread. Each run on this head rewrites its cache once.

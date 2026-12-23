@@ -200,7 +200,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v97; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v98; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -622,6 +622,8 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # they are booked under.
 # v97, updated 2026-12-22 for a beacon's evidence and a model short of instances (DESIGN-COMPUTE §4.3, §5.6), adds no row:
 # compute-1 names whose nonce a TEE call's evidence answers, and compute-7 the mark on such a model.
+# v98, updated 2026-12-22 for a Team invitation accepted twice (§7.5). api-3 keeps, with a member, the opaque id of the invitation they accepted
+# or showed last, so a lost answer is given again and a device joins by its own member's invitation alone.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -711,7 +713,7 @@ api-2:
 api-3:
   service: api
   store: network_member, network_invite, network_idp, network_domain, network_scim_change, team_seat_wait; Redis {address_<hash>} attempt histories (existing; the ones every Public route's limit uses, under POST /auth/sso-discover's own key prefix)
-  sees: members (member_id, user, email, role, the role the invitation named until the config repo signs one, reauth_deadline, pending JIT state); invitations (hashed token, email, role, expiry, who invited); joins that wait for a bought seat (member, who invited, whether an admin admitted the person, since when; §20.9); IdP configuration (issuer, client, vault-encrypted secret); verified domains (domain, TXT challenge, verification and daily check times), with each domain's acme_token, public in the customer's CNAME (§13.8's delegated DNS-01), its mail delegation's state (none, copied or through Domain Connect) and time, its DNS host's Domain Connect provider id, read from the public _domainconnect record, and its DMARC management under Manage for me (off, managed or leaving), with the policy it started from, its step and since when (§15.9.1); SCIM changes awaiting an admin (Team v1); discovery attempts per caller address hash, for 10 minutes (POST /auth/sso-discover's per-address limit, 30 in 10 minutes, keyed by the address's peppered hash; no domain or address held); IdP sign-in flows in progress (state, nonce, PKCE verifier, IdP, network, the signed-in user that began one; 10 min, taken once)
+  sees: members (member_id, user, email, role, the invitation accepted or shown last by its id, the role it named until the config repo signs one, reauth_deadline, pending JIT state); invitations (hashed token, email, role, expiry, who invited); joins that wait for a bought seat (member, who invited, whether an admin admitted the person, since when; §20.9); IdP configuration (issuer, client, vault-encrypted secret); verified domains (domain, TXT challenge, verification and daily check times), with each domain's acme_token, public in the customer's CNAME (§13.8's delegated DNS-01), its mail delegation's state (none, copied or through Domain Connect) and time, its DNS host's Domain Connect provider id, read from the public _domainconnect record, and its DMARC management under Manage for me (off, managed or leaving), with the policy it started from, its step and since when (§15.9.1); SCIM changes awaiting an admin (Team v1); discovery attempts per caller address hash, for 10 minutes (POST /auth/sso-discover's per-address limit, 30 in 10 minutes, keyed by the address's peppered hash; no domain or address held); IdP sign-in flows in progress (state, nonce, PKCE verifier, IdP, network, the signed-in user that began one; 10 min, taken once)
   why: sign-in, roles and SSO (§7.5, §7.6); groups, tags, device names and admissions live only in the config repo (owner decision 46); discovery's limit bounds the IdP fetches a Public route makes api do
   ttl: members until removed; a waiting join until a seat lets it in or its member is removed; invitations until accepted or expired, at most 30 d; IdP rows until removed; domains, with their acme_token, while verified, dropped after 7 failed days; SCIM changes at most 7 d; discovery attempt histories 10 min, a family that exists today and so also sits in ops-3's bundles
   owner: §7.6

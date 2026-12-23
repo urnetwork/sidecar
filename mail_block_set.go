@@ -204,6 +204,27 @@ type mailBlockCache struct {
 	countsLock sync.Mutex
 	stateLock  sync.RWMutex
 	sets       map[Id]*mailBlockSet
+	// Why the newest file of a repo was not loaded, by the repo; none of one that was.
+	problems map[Id]string
+}
+
+// Takes what became of loading repo's newest file, nil where it was loaded. True where that is news, so a file that
+// stays unreadable is told of once and not at every pass.
+func (self *mailBlockCache) takeLoad(repo Id, err error) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err == nil {
+		delete(self.problems, repo)
+		return false
+	}
+	if problem := err.Error(); self.problems[repo] != problem {
+		if self.problems == nil {
+			self.problems = map[Id]string{}
+		}
+		self.problems[repo] = problem
+		return true
+	}
+	return false
 }
 
 // Keeps a private copy only when the received version advances.

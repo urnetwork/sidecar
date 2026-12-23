@@ -113,7 +113,13 @@ func (self *sshCommandRoute) reach(ctx context.Context) (*harnessCrossingView, e
 	if !self.current(ctx) {
 		return nil, ErrSshCommandRefused
 	}
-	view, err := self.core.childReach(ctx, self.target)
+	var view *harnessCrossingView
+	// a configuration that arrived since is followed, as current follows one
+	err := self.grant.local.checkFollowed(ctx, func() error {
+		var err error
+		view, err = self.core.childReach(ctx, self.target)
+		return err
+	})
 	if err != nil || !view.valid() || view.read == nil || view.read.Version != self.read.Version || view.read.vaultId != self.read.vaultId ||
 		view.read.WriterSidecarId != self.read.WriterSidecarId || !self.current(ctx) {
 		return nil, ErrSshCommandRefused
@@ -273,8 +279,8 @@ func (self *SshExecTool) current(ctx context.Context) bool {
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	file := self.tools.current(ctx)
-	begun := self.request == nil && !self.submitted && self.begun.Load()
-	if !sshExecSameRun(self.run, file, begun) || self.tools.commandMatcher(&self.op) == nil {
+	begun := self.request == nil && self.begun.Load()
+	if !self.sameRun(file) || self.tools.commandMatcher(&self.op) == nil {
 		return false
 	}
 	if self.request != nil && len(self.request.Action.GetAuto().GetRules()) == 0 && !self.nativeCommand() {
@@ -291,15 +297,23 @@ func (self *SshExecTool) current(ctx context.Context) bool {
 }
 
 // Whether the run is still what the command was prepared for. What the run
-// reads while a command that needed no approval runs is not in that command:
+// reads while a command that needed no kind 24 runs is not in that command:
 // a long one goes on beside other calls as a job, and its reply taints the
-// run anyway. Until the guest confirmed its start, anything read stops it.
+// run anyway. One a person submitted goes on for the same reason, since to
+// stop it would leave what its private value began half done. Until the guest
+// confirmed its start, anything read stops it.
 func sshExecSameRun(prepared, now *RunFile, begun bool) bool {
 	if now == nil || now.Scheduled != prepared.Scheduled || now.NativeHarness != prepared.NativeHarness || now.Harness != prepared.Harness {
 		return false
 	}
 	return begun && (now.Tainted || !prepared.Tainted) || now.Tainted == prepared.Tainted && slices.Equal(now.TaintReasons, prepared.TaintReasons) &&
 		slices.Equal(now.Marks, prepared.Marks) && slices.Equal(now.Gaps, prepared.Gaps)
+}
+
+// Whether now is the run this command is for: any change ends one that asks for kind 24, and one that asks for none until
+// the guest confirmed its start.
+func (self *SshExecTool) sameRun(now *RunFile) bool {
+	return sshExecSameRun(self.run, now, self.request == nil && self.begun.Load())
 }
 
 // An approval still being asked is for one configuration, and any later one ends it. A command that needs none, or that

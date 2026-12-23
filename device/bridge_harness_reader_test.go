@@ -18,7 +18,8 @@ func TestBridgeHarnessOldReader(t *testing.T) {
 	file := protodesc.ToFileDescriptorProto(current.ParentFile())
 	for _, message := range file.MessageType {
 		if message.GetName() == "BridgeRules" {
-			if len(message.Field) != 14 || message.Field[12].GetNumber() != 13 || message.Field[13].GetNumber() != 14 {
+			if len(message.Field) != 15 || message.Field[12].GetNumber() != 13 || message.Field[13].GetNumber() != 14 ||
+				message.Field[14].GetNumber() != 15 {
 				t.Fatal("unexpected witness field allocation")
 			}
 			message.Field = message.Field[:12]
@@ -28,13 +29,16 @@ func TestBridgeHarnessOldReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, role := range []string{"none", "caller", "target"} {
+	for _, role := range []string{"none", "caller", "target", "paired address"} {
 		rules := &bridge.BridgeRules{Block: &bridge.BridgeIpv4Prefix{Address: 0x64500000, Length: 16}}
 		if role == "caller" {
 			rules.HarnessCallers = []*bridge.BridgeRuleSubject{{}}
 		}
 		if role == "target" {
 			rules.HarnessTargets = []*bridge.BridgeRuleEntry{{}}
+		}
+		if role == "paired address" {
+			rules.PairedSshAddress = 0x64500102
 		}
 		data, err := proto.Marshal(rules)
 		if err != nil {

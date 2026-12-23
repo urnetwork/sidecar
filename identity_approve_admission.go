@@ -38,7 +38,7 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 		return self.admissionRefusal(authority, request.MemberId)
 	}
 	if request.inviteId != nil {
-		return self.admitInvitedDevice(ctx, authority, request, origin, check)
+		return self.admitInvitedDevice(ctx, request, origin, check)
 	}
 	if request.browser != nil {
 		confirmed, _ := ctx.Value(browserAdmissionConfirmation{}).(*BrowserAdmissionTerms)
@@ -104,6 +104,7 @@ func (self *Sidecar) OpenAdmission(request *SidecarAdmissionRequest) (Id, error)
 		Capabilities:      request.Capabilities,
 		Browser:           request.browser,
 		InviteId:          request.inviteId,
+		JoinsAs:           request.joinsAs,
 		RaisedAtMs:        self.clock.Now().UnixMilli(),
 	})
 	return itemId, self.persistAlarmRecord(record)

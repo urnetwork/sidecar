@@ -101,6 +101,33 @@ func testMailRemoteAppsBurner(t *testing.T, receiver *mailBurnerTestWorld, label
 	return nil
 }
 
+// Acts a standing grant lets through on the paired device, which spend no use of its gate's and so come with no key:
+// the receiver makes the burner and the address, and removes the address again.
+func TestMailRemoteAppsActsUnderAStandingGrant(t *testing.T) {
+	ctx := context.Background()
+	pair, receiver := newMailRemoteAppsTestPair(t, true)
+	device := pair.paired.client
+	pair.paired.gate.standing = true
+
+	first, err := device.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "https://www.shop.test/login"})
+	if err != nil || first == nil || first.EntryId == (Id{}) || testMailRemoteAppsBurner(t, receiver, first.Label) == nil {
+		t.Fatalf("a burner under a standing grant %+v: %v", first, err)
+	}
+	second, err := device.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "https://kettles.test"})
+	if err != nil || second == nil || second.Label == first.Label {
+		t.Fatalf("a second burner under a standing grant %+v: %v", second, err)
+	}
+	if burners, err := receiver.client.Burners(ctx); err != nil || len(burners) != 2 {
+		t.Fatalf("R holds %d burners: %v", len(burners), err)
+	}
+	if created, err := device.CreateAlias(ctx, &MailAliasCreateArgs{LocalPart: "cy"}); err != nil || created == nil {
+		t.Fatalf("an address under a standing grant %+v: %v", created, err)
+	}
+	if err := device.DeleteAlias(ctx, "cy", MailConfigActionArgs{}); err != nil {
+		t.Fatalf("the removal of an address under a standing grant: %v", err)
+	}
+}
+
 // E makes a burner through R: written into R's mailcfg and R's vault, under E's gate's use alone, a retry answering the
 // same burner with no second run; then E lists it, pauses it and burns it at R, the vault entry reading burned there.
 func TestMailRemoteAppsBurnerThroughThePairedReceiver(t *testing.T) {

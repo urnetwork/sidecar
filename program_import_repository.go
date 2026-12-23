@@ -113,13 +113,7 @@ func (self *programImportOwner) importDevices(ctx context.Context, run ProgramIm
 	if err != nil || read == nil || read.File == nil || read.File.EnclaveId != run.EnclaveId {
 		return nil, ErrProgramImportUnavailable
 	}
-	devices := []Id{}
-	for _, incarnation := range read.File.Incarnations {
-		if incarnation != nil && incarnation.SidecarId != nil {
-			devices = append(devices, *incarnation.SidecarId)
-		}
-	}
-	return devices, nil
+	return enclaveIncarnationDevices(read.File), nil
 }
 
 // See programImportRepository. A repository's main is its default branch (§11.11), and a name only a daemon writes is
@@ -232,9 +226,7 @@ func (self *programImportStoreRepository) owned(ctx context.Context, run Program
 		if err != nil {
 			return err
 		}
-		signer, err := IdFromBytes(statement.Statement.Push.GetSignerSidecarId())
-		if err != nil || !slices.Contains(devices, signer) || provenance == nil || provenance.Refused || provenance.Imported ||
-			!provenance.Tainted || provenance.AgentId == nil || *provenance.AgentId != run.AgentId {
+		if !programImportPushed(statement.Statement, provenance, devices, run.AgentId) {
 			return errProgramPullParked
 		}
 	}

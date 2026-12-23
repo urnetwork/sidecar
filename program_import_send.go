@@ -15,7 +15,7 @@ type harnessImportWakes struct {
 	// Whether this device ever held an import, so a send on one that never did reads nothing more.
 	any func() bool
 	// The name of the import of an enclave, empty where it is none of this device's or not stopped.
-	stopped func(ctx context.Context, enclaveId Id) string
+	stopped func(ctx context.Context, enclave *AgentsEnclave) string
 	// The kind 19 request for the import of name, as `enclave_start` files it.
 	start func(ctx context.Context, call *HarnessCall, name string) (*HarnessAuthorizeRequest, error)
 	// Has the device restore what was started.
@@ -26,16 +26,12 @@ type harnessImportWakes struct {
 	calls map[*HarnessCall]bool
 }
 
-// The name of the stopped import whose enclave reach is, else empty.
-func (self *harnessImportWakes) importOf(ctx context.Context, reach *AgentsEnclaveReach) string {
-	if self == nil || reach == nil || reach.Fields == nil {
+// The name of the stopped import whose enclave that is, else empty.
+func (self *harnessImportWakes) importOf(ctx context.Context, enclave *AgentsEnclave) string {
+	if self == nil || enclave == nil {
 		return ""
 	}
-	enclaveId, err := IdFromBytes(reach.Fields.GetEnclaveId())
-	if err != nil {
-		return ""
-	}
-	return self.stopped(ctx, enclaveId)
+	return self.stopped(ctx, enclave)
 }
 
 // The start's own request, for the import of name.

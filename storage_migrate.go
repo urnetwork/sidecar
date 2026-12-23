@@ -889,7 +889,9 @@ type StorageMigrationProposal struct {
 	Count bool
 	// With Count, leaves out each vault the source lists no object of, so no statement either: an app makes its
 	// member's vault by itself, and one nobody has put anything in is neither moved nor asked about. A proposal of
-	// nothing else is not recorded. Only for a merge, since a whole move carries the store as it is.
+	// nothing else, or of nothing but the list of what each device listens on, whose devices write their own again in
+	// the destination (listeners_merge.go), is not recorded. Only for a merge, since a whole move carries the store as
+	// it is.
 	LeaveEmptyVaults bool
 }
 
@@ -935,7 +937,8 @@ func (self *StorageMigrationEngine) propose(ctx context.Context, proposal *Stora
 		if repos, err = self.countRepos(ctx, proposal.Source, repos, proposal.LeaveEmptyVaults && !whole); err != nil {
 			return nil, err
 		}
-		if proposal.LeaveEmptyVaults && !whole && len(repos) == 0 {
+		if proposal.LeaveEmptyVaults && !whole &&
+			!slices.ContainsFunc(repos, func(repo *SidecarMigrationRepo) bool { return repo.Kind != protocol.RepoKind_REPO_KIND_LISTENERS }) {
 			return nil, nil
 		}
 	}

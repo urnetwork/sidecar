@@ -90,6 +90,24 @@ func (self *templateFirstRun) check(t *testing.T, want ...string) {
 	}
 }
 
+// Moves the clock over count waits of the scheduler's, and answers once they are over.
+func (self *templateFirstRun) advance(t *testing.T, count int) chan error {
+	t.Helper()
+	ended := make(chan error, 1)
+	go func() {
+		for range count {
+			at := self.world.records.clock.Now().Add(sidecar.DefaultProgramSettings().ScheduleReadRetryInterval)
+			if err := self.world.records.clock.AwaitDeadline(t.Context(), at); err != nil {
+				ended <- err
+				return
+			}
+			self.world.records.clock.AdvanceTo(at)
+		}
+		ended <- nil
+	}()
+	return ended
+}
+
 // The approval alone starts the install: once, under one signed claim, whose end is the proof every device reads. The
 // trigger's own occurrences stay as they were.
 func TestProgramTemplateFirstRunOnce(t *testing.T) {
@@ -154,27 +172,12 @@ func TestProgramTemplateFirstRunAfterRestart(t *testing.T) {
 	}
 }
 
-// A host out of reach is tried again within the settings' tries, under the one claim. Any other refusal ends the
+// A host out of reach and a vault that moved are tried again within the settings' tries, under the one claim. Any other refusal ends the
 // install at once, and nothing tries it again under that approval.
 func TestProgramTemplateFirstRunTries(t *testing.T) {
 	run := newTemplateFirstRun(t)
-	run.host.refuse = []error{sidecar.TemplatePassingForTest(), sidecar.TemplatePassingForTest()}
-	advance := func(count int) chan error {
-		ended := make(chan error, 1)
-		go func() {
-			for range count {
-				at := run.world.records.clock.Now().Add(sidecar.DefaultProgramSettings().ScheduleReadRetryInterval)
-				if err := run.world.records.clock.AwaitDeadline(t.Context(), at); err != nil {
-					ended <- err
-					return
-				}
-				run.world.records.clock.AdvanceTo(at)
-			}
-			ended <- nil
-		}()
-		return ended
-	}
-	ended := advance(2)
+	run.host.refuse = []error{sidecar.TemplatePassingForTest(), sidecar.ErrProgramStandingHistoryUnproved}
+	ended := run.advance(t, 2)
 	result, err := sidecar.InstallTemplateForTest(t.Context(), run.scheduler(), run.schedule)
 	if err != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted || run.host.opens != 1 {
 		t.Fatalf("the third try ended %+v %v", result, err)
@@ -264,4 +267,114 @@ func TestProgramTemplateUpdatesOnAnEnclave(t *testing.T) {
 	if err != nil || result.Branch != "ur/guardrails/update" || result.Program != initial.Program || host.opens != opens+1 {
 		t.Fatalf("the update on the enclave came to %+v after %d workspaces: %v", result, host.opens-opens, err)
 	}
+}
+
+// The person's no to the install's own pull request leaves nothing installed: the weekly run reads no install, and
+// neither does their own Run. A host that didn't answer is no such no, so the next try goes on with the same question.
+func TestProgramTemplateDeclinedInstallRunsNothing(t *testing.T) {
+	run := newTemplateFirstRun(t)
+	ctx := t.Context()
+	answers := &sidecar.TemplateInstallAnswersForTest{Answers: []error{sidecar.TemplateDeclinedForTest()}}
+	run.host.opened = func(ctx context.Context) { sidecar.ParkTemplateInstallForTest(ctx, "ur/guardrails/install", answers) }
+	result, err := sidecar.InstallTemplateForTest(ctx, run.scheduler(), run.schedule)
+	if err != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted || result.Template.State != sidecar.ProgramTemplateRunHeld || answers.Asked != 1 {
+		t.Fatalf("the declined install ended %+v %v after %d questions", result, err, answers.Asked)
+	}
+	if branch, err := sidecar.TemplateInstalledForTest(ctx, run.standing, run.program, run.schedule, run.release); err != nil || branch != "" {
+		t.Fatalf("a declined install reads as installed on %q: %v", branch, err)
+	}
+	started := func(context.Context) error { return nil }
+	if personal, err := sidecar.RunTemplateForPersonTest(ctx, run.scheduler(), run.program, started); !errors.Is(err, sidecar.ErrProgramTemplateNotInstalled) {
+		t.Fatalf("the person's Run of a declined install came to %+v %v", personal, err)
+	}
+
+	approved := newTemplateFirstRun(t)
+	answers = &sidecar.TemplateInstallAnswersForTest{Answers: []error{errors.New("the synthetic host did not answer")}}
+	approved.host.opened = func(ctx context.Context) { sidecar.ParkTemplateInstallForTest(ctx, "ur/guardrails/install", answers) }
+	ended := approved.advance(t, 1)
+	result, err = sidecar.InstallTemplateForTest(ctx, approved.scheduler(), approved.schedule)
+	if err != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted || result.Template.Install == nil || result.Template.Install.Pull != "8" || answers.Asked != 2 || approved.host.opens != 1 {
+		t.Fatalf("the install behind a slow host ended %+v %v after %d questions and %d workspaces", result, err, answers.Asked, approved.host.opens)
+	}
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	if branch, err := sidecar.TemplateInstalledForTest(ctx, approved.standing, approved.program, approved.schedule, approved.release); err != nil || branch != "ur/guardrails/install" {
+		t.Fatalf("the delivered install reads as %q: %v", branch, err)
+	}
+}
+
+// An approval names the one connection its branch may leave by. Another one in its place, even to a repository of the
+// same name at the same commit, starts nothing.
+func TestProgramTemplateFirstRunKeepsItsConnection(t *testing.T) {
+	run := newTemplateFirstRun(t)
+	run.host.snapshot.Connection = sidecar.NewId()
+	if result, err := sidecar.InstallTemplateForTest(t.Context(), run.scheduler(), run.schedule); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) || result == nil || result.Outcome != sidecar.ProgramScheduleStopped || run.host.opens != 0 {
+		t.Fatalf("the install over another connection ended %+v %v after %d workspaces", result, err, run.host.opens)
+	}
+}
+
+// A schedule the person turned off stays off: an approval that comes after files nothing by itself, also where they
+// turn it off in the very moment it is filed. It stays theirs to use, by pressing install again.
+func TestProgramTemplateApprovalLeavesAScheduleOff(t *testing.T) {
+	stopped := func(t *testing.T) (*templateFirstRun, *sidecar.ProgramTemplateRequest, []byte, func()) {
+		run := newTemplateFirstRun(t)
+		run.host.refuse = []error{sidecar.ErrProgramInvalid}
+		if result, err := sidecar.InstallTemplateForTest(t.Context(), run.scheduler(), run.schedule); !errors.Is(err, sidecar.ErrProgramInvalid) || result == nil {
+			t.Fatalf("the refused install ended %+v %v", result, err)
+		}
+		gate := run.world.gate
+		gate.approved, gate.approvalId = false, sidecar.NewId()
+		request := *run.request
+		request.Again = true
+		if pending, err := run.standing.InstallTemplate(t.Context(), &request, true); err != nil || pending.Pending == "" {
+			t.Fatalf("installing again answered %+v %v", pending, err)
+		}
+		gate.approved = true
+		sheet := sidecar.NewProgramSchedules(run.standing, run.world.records.clock, nil, nil)
+		return run, &request, gate.presented[len(gate.presented)-1], func() {
+			if _, err := sheet.Unschedule(t.Context(), run.program); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+
+	run, request, card, off := stopped(t)
+	off()
+	before := run.outcomes()
+	if err := sidecar.FileApprovedTemplateForTest(t.Context(), run.standing, run.world.gate.approvalId, card); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
+		t.Fatalf("filing over a schedule that is off answered %v", err)
+	}
+	if run.world.gate.decided[run.world.gate.approvalId] != nil || len(run.outcomes()) != len(before) {
+		t.Fatal("the approval was used on a schedule that is off")
+	}
+	if installed, err := run.standing.InstallTemplate(t.Context(), request, true); err != nil || installed.Pending != "" || len(run.outcomes()) <= len(before) {
+		t.Fatalf("the person's own press answered %+v %v", installed, err)
+	}
+
+	run, _, card, off = stopped(t)
+	run.world.gate.using = off
+	if err := sidecar.FileApprovedTemplateForTest(t.Context(), run.standing, run.world.gate.approvalId, card); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
+		t.Fatalf("filing as the schedule goes off answered %v", err)
+	}
+	if bodies := run.world.schedules(run.schedule); bodies[len(bodies)-1].GetState() == 1 {
+		t.Fatal("the approval turned the schedule on again")
+	}
+}
+
+// A vault out of reach as the install ends doesn't lose its end: it is written once the vault is back, and the program's
+// later runs don't wait for the daemon's next start.
+func TestProgramTemplateFirstRunWritesItsEnd(t *testing.T) {
+	run := newTemplateFirstRun(t)
+	answers := &sidecar.TemplateInstallAnswersForTest{Opened: func() { run.host.away = 1 }}
+	run.host.opened = func(ctx context.Context) { sidecar.ParkTemplateInstallForTest(ctx, "ur/guardrails/install", answers) }
+	ended := run.advance(t, 1)
+	result, err := sidecar.InstallTemplateForTest(t.Context(), run.scheduler(), run.schedule)
+	if err != nil || result == nil || result.Outcome != sidecar.ProgramScheduleCompleted || answers.Asked != 1 {
+		t.Fatalf("the install ended %+v %v after %d questions", result, err, answers.Asked)
+	}
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	run.check(t, "", sidecar.ProgramScheduleRunning, sidecar.ProgramScheduleCompleted)
 }

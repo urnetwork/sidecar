@@ -499,10 +499,10 @@ func (self *Harness) launchStep(ctx context.Context, parentId Id, spec *HarnessL
 	return child, nil
 }
 
-// Names a launched child in the tree. A step that moves starts beside the
-// parent's turn, whose path goes on from its own last node.
+// Names a launched child in the tree. A step that moves and an attempt on idle
+// cores start beside the parent's turn, whose path goes on from its own last node.
 func (self *harnessAgent) journalChild(ctx context.Context, entry *HarnessPiEntry, spec *HarnessLaunchSpec) error {
-	if spec.place != nil && len(spec.place.left) != 0 {
+	if spec.helps || spec.place != nil && len(spec.place.left) != 0 {
 		return self.appendJournalNode(ctx, entry, nil, false, "", nil)
 	}
 	return self.journalWith(ctx, entry, nil, false, "")

@@ -60,21 +60,37 @@ func (self *EnclaveClient) effectView(ctx context.Context, id Id, key []byte) (*
 	return parseEnclaveView(id, raw)
 }
 
-// Whether err says nothing of the enclave: the broker could not be reached, or could not answer now. The same ask may
-// be made again within its step's own bound. Every other answer, a refusal above all, is final.
-func enclaveAskAgain(ctx context.Context, err error) bool {
-	var refusal *ComputeServiceError
+// Whether the broker gave no answer at all: it could not be reached, or what it said was lost.
+func enclaveUnanswered(ctx context.Context, err error) bool {
 	return ctx.Err() == nil && (errors.Is(err, errEnclaveReadTransport) || errors.Is(err, context.DeadlineExceeded) ||
-		errors.Is(err, errComputeServiceCredentials) || errors.As(err, &refusal) && refusal.Code == "unavailable")
+		errors.Is(err, errComputeServiceCredentials))
 }
 
-// Makes ask again while enclaveAskAgain says so, no more often than pause and no longer than limit. Only for an ask
+// Whether err says nothing of the enclave: the broker gave no answer, or could not answer now. The same read may be
+// made again within its step's own bound. Every other answer, a refusal above all, is final.
+func enclaveAskAgain(ctx context.Context, err error) bool {
+	var refusal *ComputeServiceError
+	return enclaveUnanswered(ctx, err) || ctx.Err() == nil && errors.As(err, &refusal) && refusal.Code == "unavailable"
+}
+
+// Asks for the room of request until the broker answers, no longer than settings.EvidencePollTimeout. One effect key is
+// one room, however often it is asked for. Any answer is final here, one that the broker is unavailable too: that is
+// what it says while the enclave's last room still stands, and a start is not to wait for that room's end unasked.
+func (self *EnclaveClient) askRoom(ctx context.Context, request *protocol.EnclaveCreateRequest, effectKey string, start bool, clock Clock, settings *EnclaveSettings) (view *protocol.EnclaveView, err error) {
+	err = enclaveAsk(ctx, clock, settings.EvidencePollTimeout, settings.ReadinessPollInterval, enclaveUnanswered, func() (err error) {
+		view, err = self.launchRoom(ctx, request, effectKey, start)
+		return err
+	})
+	return view, err
+}
+
+// Makes ask again while again says so of its error, no more often than pause and no longer than limit. Only for an ask
 // that may arrive twice.
-func enclaveAsk(ctx context.Context, clock Clock, limit time.Duration, pause time.Duration, ask func() error) error {
+func enclaveAsk(ctx context.Context, clock Clock, limit time.Duration, pause time.Duration, again func(context.Context, error) bool, ask func() error) error {
 	end := clock.Now().Add(limit)
 	for {
 		err := ask()
-		if err == nil || !enclaveAskAgain(ctx, err) || !clock.Now().Before(end) {
+		if err == nil || !again(ctx, err) || !clock.Now().Before(end) {
 			return err
 		}
 		select {
@@ -174,7 +190,7 @@ func (self *EnclaveClient) handBundle(ctx context.Context, id Id, msg *protocol.
 		if !enclaveAskAgain(ctx, sent) {
 			return sent
 		}
-		if err := enclaveAsk(ctx, clock, settings.EvidencePollTimeout, settings.ReadinessPollInterval, func() (err error) {
+		if err := enclaveAsk(ctx, clock, settings.EvidencePollTimeout, settings.ReadinessPollInterval, enclaveAskAgain, func() (err error) {
 			view, err = self.Get(ctx, id)
 			return err
 		}); err != nil {

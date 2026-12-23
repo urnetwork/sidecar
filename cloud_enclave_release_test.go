@@ -204,7 +204,8 @@ func TestCloudEnclaveGoogleHeldToRelease(t *testing.T) {
 // Each thing that does not hold refuses the Milan VM by its check, deletes it and admits nothing: this device reads no
 // release, the release cannot be read, is not signed, carries no measurements, measures another payload, another PCR
 // event or another machine type; the answer has no vTPM quote or one for another nonce; Google publishes no endorsement;
-// and a region no custodian is named for, where Milan has no one to vouch for it.
+// and a region no custodian is named for, where Milan has no one to vouch for it, or one in a country of concern, whose
+// custodian's place refuses it.
 func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 	for _, refused := range []struct {
 		name  string
@@ -212,6 +213,8 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 		step  string
 		check string
 		cause error
+		// what the refusal says beside its check, empty where the check alone tells it apart
+		reason string
 	}{
 		{name: "no release source", step: EnclaveVerifyCheckForm, edit: func(world *testCloudReleaseWorld, answer *protocol.EnclaveEvidenceAnswer) {
 			world.settings.Release = nil
@@ -256,6 +259,11 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 		{name: "a region with no named place", check: AttestTeeCheckPolicy, edit: func(world *testCloudReleaseWorld, answer *protocol.EnclaveEvidenceAnswer) {
 			world.settings.GcpRegionPlaces = nil
 		}},
+		{name: "a region in a country of concern", check: AttestTeeCheckPolicy, reason: "the country-of-concern rule", edit: func(world *testCloudReleaseWorld, answer *protocol.EnclaveEvidenceAnswer) {
+			for region := range world.settings.GcpRegionPlaces {
+				world.settings.GcpRegionPlaces[region] = CloudRegionPlace{Country: "HK"}
+			}
+		}},
 	} {
 		world := newTestCloudReleaseWorld(t, ComputePolicyCpuSnp)
 		answer := world.answer(t)
@@ -274,6 +282,9 @@ func TestCloudEnclaveGoogleReleaseRefusals(t *testing.T) {
 		}
 		if refused.cause != nil && !errors.Is(err, refused.cause) {
 			t.Errorf("%s: %v is not %v", refused.name, err, refused.cause)
+		}
+		if !strings.Contains(err.Error(), refused.reason) {
+			t.Errorf("%s: %v does not say %q", refused.name, err, refused.reason)
 		}
 	}
 

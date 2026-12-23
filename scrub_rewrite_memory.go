@@ -104,6 +104,40 @@ func newScrubMemory(owner *Sidecar) *scrubMemory {
 	}}
 }
 
+// How many of the member's notes hold value, in the version that stands or in an older one that still reads (§37.12's
+// count row). Nothing is written.
+func (self *scrubMemory) count(ctx context.Context, value []byte, settings *ScrubSettings) (int, error) {
+	file, err := self.open()
+	if err != nil || file == nil {
+		return 0, err
+	}
+	list, err := NewRedactionList(&RedactionListArgs{Settings: settings})
+	if err != nil {
+		return 0, err
+	}
+	decided, err := list.Redact(value)
+	if err != nil {
+		return 0, err
+	}
+	values := map[string]*RedactionEntry{}
+	for _, id := range decided.EntryIds {
+		values[id] = &RedactionEntry{Id: id}
+	}
+	_, held, err := self.look(ctx, file, list, values)
+	if err != nil {
+		return 0, err
+	}
+	notes := map[Id]bool{}
+	for _, version := range held {
+		for _, noteIds := range version.held {
+			for _, noteId := range noteIds {
+				notes[noteId] = true
+			}
+		}
+	}
+	return len(notes), nil
+}
+
 // Takes each of values out of the memory and of its older versions. drawId makes the erasure's id.
 func (self *scrubMemory) rewrite(ctx context.Context, list *RedactionList, values map[string]*RedactionEntry, drawId func() (Id, error)) (*scrubMemoryRewritten, error) {
 	file, err := self.open()

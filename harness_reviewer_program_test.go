@@ -68,3 +68,36 @@ func TestHarnessReviewProgramQuote(t *testing.T) {
 		t.Fatalf("off %#v %v", card, err)
 	}
 }
+
+// One listing of an enclave's models reads its sponsor's picks once, and the next one reads them again.
+func TestProgramReviewersEnclaveConfig(t *testing.T) {
+	device, other := &Sidecar{}, &Sidecar{}
+	reads, fail := 0, errors.New("away")
+	read := func(config *MemberHarnessConfigRead, err error) func() (*MemberHarnessConfigRead, error) {
+		return func() (*MemberHarnessConfigRead, error) {
+			reads++
+			return config, err
+		}
+	}
+	ctx := device.withModelEnclaveConfigCheck(t.Context())
+	check := ctx.Value(modelEnclaveConfigCheckKey{}).(*modelEnclaveConfigCheck)
+	if config, err := check.config(read(nil, fail)); config != nil || !errors.Is(err, fail) {
+		t.Fatalf("a failed read answers %v, %v", config, err)
+	}
+	first := &MemberHarnessConfigRead{Version: 3}
+	for range 3 {
+		if config, err := check.config(read(first, nil)); err != nil || config != first {
+			t.Fatalf("the check reads %v, %v", config, err)
+		}
+	}
+	if config, err := device.modelEnclaveConfig(ctx); err != nil || config != first || reads != 2 {
+		t.Fatalf("a step of the check reads %v, %v after %d reads", config, err, reads)
+	}
+	// another device's step and the next check take nothing from it
+	if config, err := other.modelEnclaveConfig(ctx); err == nil {
+		t.Fatalf("another device reads %v", config)
+	}
+	if config, err := device.modelEnclaveConfig(device.withModelEnclaveConfigCheck(ctx)); err == nil {
+		t.Fatalf("the next check reads %v", config)
+	}
+}

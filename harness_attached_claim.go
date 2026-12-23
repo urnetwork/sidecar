@@ -141,6 +141,28 @@ func (self *AttachedHarnessHost) lostRegistration(ctx context.Context, vault *at
 	return !self.holdsRegistration(ctx, vault, row) && ctx.Err() == nil
 }
 
+// Whether this device was the last to hold the session. Unlike a lease's own
+// check it asks nothing of the harness, which is gone once its session is over,
+// and a claim this device has given up since is still its own.
+func (self *AttachedHarnessHost) heldLast(ctx context.Context, claim *attachedSessionClaim) (bool, error) {
+	source, err := self.claims.openCurrent()
+	if err != nil {
+		return false, err
+	}
+	if source.device != claim.device || source.repo.RepoId() != claim.vault || source.repo.Client().NetworkId() != claim.network {
+		return false, nil
+	}
+	// Only names the attached sessions' files. Nothing is claimed here.
+	bound := *source
+	bound.attached = func(context.Context) bool { return false }
+	operation, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stopWait := self.claims.clock.AfterFunc(self.claims.settings.SessionClaimTimeout, cancel)
+	defer stopWait()
+	last, _, err := bound.read(operation, claim.lease.claim.RunId, self.claims.settings)
+	return err == nil && last != nil && last.Holder == claim.device, err
+}
+
 // Reading any task, reusing a checkout or issuing a delivery requires the
 // full current gate, even when the registration still permits a refusal.
 func (self *AttachedHarnessHost) holdsSession(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {

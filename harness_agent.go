@@ -335,6 +335,10 @@ type harnessAgent struct {
 	step   *harnessStepReceipt
 	// The plan's step this agent was launched for, nil for any other agent.
 	place *harnessStepPlace
+	// How often the agent was told to stop, and what ends the moves of its
+	// plan's steps that are under way (harness_host_move.go).
+	stopCount int
+	moves     map[*harnessStepPlace]context.CancelFunc
 	// What a later child has written in its parent's folder, for its undo.
 	changes harnessChildChanges
 	depth   int
@@ -368,6 +372,8 @@ type harnessAgent struct {
 	lastDisclosureStop string
 	// The model call's refusal the last stop came from, nil for any other stop.
 	lastFailure *InferError
+	// What the last run's error said, for this device alone.
+	lastError string
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -597,6 +603,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	// the selected model's verified record picks the strength, and the strength the prompt and the tools (harness_strength_prompt.go)
 	strength := self.selectionStrength(resolution)
 	controls := self.selectedSettings(resolution)
+	if start.template.isMeasured() {
+		// how busy the host is decides which command becomes a job, and it must change nothing an arm reads (§41.19)
+		controls.Jobs = HarnessSwitchOff
+	}
 	skillText = self.withThreadGuidance(strength, controls, skillText)
 	toolSet, err := scheduled.toolSet(self.settings.parallelFor(controls), self.tools, strength, controls.TypedTools.enabled(false), profile, toolCeiling, skillText,
 		harnessToolBudget(self.settings, resolution.Entry))
@@ -640,7 +650,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
 		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent,
-		fileStatement: spec.fileStatement}
+		scheduled: scheduled != nil && program != nil, fileStatement: spec.fileStatement}
 	var name string
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)
@@ -1121,6 +1131,8 @@ type harnessQueued struct {
 	// never ran.
 	decided *harnessCallResult
 	wake    bool
+	// the person's own words, their answer to a question, which start the run's clock again once its time is up
+	person bool
 	// a wake that opens a prompt of its own once no work remains, rather than joining the turn that runs
 	followUp bool
 	// When a steer or follow-up came for a running agent, zero for any other item. The run may have read its queues for
@@ -1476,6 +1488,10 @@ func (self *harnessAgent) Abort() {
 	for _, child := range self.remoteChildren {
 		child.Cancel()
 	}
+	self.stopCount++
+	for _, cancel := range self.moves {
+		cancel()
+	}
 	if self.cancelRun != nil {
 		self.cancelRun()
 	}
@@ -1728,6 +1744,7 @@ type harnessInput struct {
 	calendar  *calendarParkedDelivery
 	requested time.Time
 	wake      bool
+	person    bool
 	job       string
 	step      *harnessStepReceipt
 	decisions []HarnessQuestionDecision

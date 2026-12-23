@@ -11,14 +11,26 @@ import (
 
 var (
 	errHumanBashCaller = &humanEnclaveRefusal{reason: "ur can't tell which run this command comes from, so it runs nothing"}
+	errHumanBashKept   = &humanEnclaveRefusal{reason: "the command ran in your enclave, but ur can no longer tell which run asked for it, so its output is kept back"}
 	errHumanBashAgent  = &humanEnclaveRefusal{reason: "this run names no agent, so its command runs nowhere; name one in the project's .ur"}
 )
 
 // What humanBash reads of its caller beyond ur ssh's rules.
 type humanBashDaemon struct {
 	*sshRunDaemon
-	// The label of the agent whose relay is open under the process's harness, empty for none.
-	agent func(pid int) string
+	// The label of the agent whose relay is open under the process's harness, empty where two differ, and whether any
+	// is open there at all.
+	agent func(pid int) (label string, open bool)
+}
+
+// Whether the process is under a harness that has ur's relay open, though no run of it is recorded, as where its hooks
+// are not installed or not yet trusted. Its command can be an agent's, so it never counts as the person's own.
+func (self *humanBashDaemon) unrecorded(pid int) bool {
+	if self.agent == nil {
+		return false
+	}
+	_, open := self.agent(pid)
+	return open
 }
 
 // The agent an attached run's command is attributed to: its session's own, by its hello or its project's .ur, else its
@@ -30,7 +42,8 @@ func (self *humanBashDaemon) agentOf(call *DaemonCall) (Id, error) {
 	if call.Agent != nil || self.agent == nil {
 		return Id{}, errHumanBashAgent
 	}
-	named, err := ParseSidecarAgent(self.agent(int(call.Hello.PeerPid)))
+	label, _ := self.agent(int(call.Hello.PeerPid))
+	named, err := ParseSidecarAgent(label)
 	if err != nil {
 		return Id{}, errHumanBashAgent
 	}
@@ -67,7 +80,7 @@ func (self *humanBashDaemon) humanBash(ctx context.Context, call *DaemonCall) (a
 	pid := int(call.Hello.PeerPid)
 	chain := sshProcessChain(self.table, pid, self.depth)
 	run, ok := self.actor(ctx, &asked, chain)
-	if !ok {
+	if !ok || run == (Id{}) && self.unrecorded(pid) {
 		return nil, errHumanBashCaller
 	}
 	same := func() bool {
@@ -103,15 +116,15 @@ func (self *humanBashDaemon) humanBash(ctx context.Context, call *DaemonCall) (a
 		return nil, err
 	}
 	if !same() {
-		return nil, errHumanBashCaller
+		return nil, errHumanBashKept
 	}
 	return &DaemonHumanBashReply{HumanBashResult: *result}, nil
 }
 
 // Register on the desktop daemon beside SshRunMethod, with the same binder. agent answers the label of the relay open
-// under a process's harness, and may be nil. A dialog or an approval can outlast a request, so the call ends with its
-// caller's session instead.
-func (self *Daemon) HumanBashMethod(ingest *SidecarIngestSettings, bound func(context.Context, *Sidecar, int) (*Id, error), agent func(pid int) string) *DaemonMethod {
+// under a process's harness and whether one is open, and may be nil. A dialog or an approval can outlast a request, so
+// the call ends with its caller's session instead.
+func (self *Daemon) HumanBashMethod(ingest *SidecarIngestSettings, bound func(context.Context, *Sidecar, int) (*Id, error), agent func(pid int) (string, bool)) *DaemonMethod {
 	host := &humanBashDaemon{sshRunDaemon: &sshRunDaemon{hosted: self.Sidecars, bound: bound, table: SystemProcessTable(), depth: ingest.AncestorDepthCount}, agent: agent}
 	return &DaemonMethod{Name: HumanBashMethod, Network: true, Long: true, Handler: host.humanBash}
 }

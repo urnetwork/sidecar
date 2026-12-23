@@ -106,6 +106,10 @@ func (self *MailClient) remoteHandler(judge MailRemoteJudge) http.Handler {
 		payload, replyBody, err := self.serveRemote(ctx, call, body)
 		if err != nil {
 			status, code := mailRemoteServerErrorCode(err)
+			if code == mailRemoteCodeInvalid {
+				// the paired device reads the code alone, so what was wrong with its call is told here
+				self.log.Infof("[mail]a paired device's %s call was refused: %v", call, err)
+			}
 			writeMailRemoteError(w, status, code)
 			return
 		}

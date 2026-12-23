@@ -43,6 +43,13 @@ func (self *MailClient) BlockSetForTest(mailbox Id) *MailBlockSetForTest {
 	return nil
 }
 
+// Why this device has not loaded the newest file of the secret repo repo, empty where it has.
+func (self *MailClient) BlockProblemForTest(repo Id) string {
+	self.blocks.stateLock.RLock()
+	defer self.blocks.stateLock.RUnlock()
+	return self.blocks.problems[repo]
+}
+
 // The owner's receipt of the last block set her devices wrote.
 type MailBlockPublicationForTest struct {
 	// The secret repo that holds the file.

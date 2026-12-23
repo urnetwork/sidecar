@@ -17,6 +17,8 @@
 //	cap       a domain the sender found too_large is left, as deferred with its bytes, to a consented host whose
 //	          recorded DATA cap fits, which takes it over by the same hash among the hosts that fit; too_large
 //	          stands only when none fits (§14.5)
+//	end       an entry past its send_before_ms is never sent: an automatic unsubscribe reply waits 7 days for a host,
+//	          then its decision fails and removes it (D-BW-9), which a device back after them would else race
 //	hold      a SmtpStatus hint on topic mail holds the whole queue until its retry_after_ms (SmtpStatusHold)
 //	remove    o/ goes once every domain's outcome is an end and the approval's retry window, its not_after, has
 //	          passed (§15.7, D-MCP-11); or/ stays its 30 days
@@ -158,6 +160,9 @@ func verifySmtpOutboxEntry(file *SmtpOutboxFile, memberDeviceKey func(sidecarId 
 	if notAfter := entry.GetApprovalNotAfter(); notAfter != 0 {
 		message.ApprovalNotAfter = time.UnixMilli(int64(min(notAfter, uint64(1)<<62)))
 	}
+	if sendBefore := entry.GetSendBeforeMs(); sendBefore != 0 {
+		message.SendBefore = time.UnixMilli(int64(min(sendBefore, uint64(1)<<62)))
+	}
 	if sendId, ok := mailOutboxSendIdOfSource(file.Message); ok {
 		message.SendId = sendId
 	}
@@ -203,6 +208,9 @@ func smtpOutboxEntryBody(message *SmtpOutboundMessage) ([]byte, error) {
 	}
 	if !message.ApprovalNotAfter.IsZero() {
 		entry.ApprovalNotAfter = uint64(max(message.ApprovalNotAfter.UnixMilli(), 0))
+	}
+	if !message.SendBefore.IsZero() {
+		entry.SendBeforeMs = uint64(max(message.SendBefore.UnixMilli(), 0))
 	}
 	return proto.MarshalOptions{Deterministic: true}.Marshal(entry)
 }
@@ -503,6 +511,11 @@ func (self *SmtpOutboxRunner) passEntry(ctx context.Context, effectKey []byte, r
 				pass.Removed += 1
 			}
 		}
+		return nil
+	}
+	if !message.SendBefore.IsZero() && !now.Before(message.SendBefore) {
+		// the file header's end row
+		pass.Left += 1
 		return nil
 	}
 	own := verified.SignerId == self.args.SidecarId

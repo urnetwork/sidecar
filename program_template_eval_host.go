@@ -1,17 +1,20 @@
 //go:build !ios_extension && !sidecar_http
 
 // An evaluation's place in the run of a template (DESIGN-COMPUTE §41.8, §41.19): the opened run's checkout answers the
-// commits, the suites, the rooms and the reports' branch, and the scheduler's checked launch puts them to work. Every
-// call rechecks the run's approval, its runner and its enrollment, as each check of any template does.
+// commits, the suites, the rooms and the reports' branch, and the scheduler's checked launch puts them to work. A proof
+// of the run's approval, its runner and its enrollment holds for the calls of the next ten seconds, since nothing that
+// they do leaves the enclave. What it keeps is proved again, as each check of any template is.
 package sidecar
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
 	"maps"
 	"math"
 	"slices"
+	"time"
 )
 
 var (
@@ -112,6 +115,21 @@ func (self *programTemplateNativeRun) EvalKeep(ctx context.Context, files map[st
 	return commit.String(), nil
 }
 
+// The run's authority for a step inside the enclave's rooms, proved at most ProofMaxAge ago. The age counts from before
+// the proof was read. The calls come one at a time.
+func (self *programTemplateRun) evalProved(ctx context.Context) error {
+	now := clockOrReal(self.clock).Now()
+	if age := now.Sub(self.proved); !self.closed && !self.proved.IsZero() && 0 <= age && age < self.settings.templateEval().ProofMaxAge {
+		return ctx.Err()
+	}
+	self.proved = time.Time{}
+	if err := self.current(ctx, Id{}); err != nil {
+		return err
+	}
+	self.proved = now
+	return nil
+}
+
 // The opened guest's evaluation, while the run's authority stands.
 func (self *programTemplateRun) evalRooms(ctx context.Context) (templateEvalRooms, error) {
 	rooms, ok := self.private.(templateEvalRooms)
@@ -121,7 +139,7 @@ func (self *programTemplateRun) evalRooms(ctx context.Context) (templateEvalRoom
 	if !ok {
 		return nil, templateRefusal(ErrProgramTemplateUnavailable, "This enclave can't measure a repository's rules.")
 	}
-	return rooms, self.current(ctx, Id{})
+	return rooms, self.evalProved(ctx)
 }
 
 // See templateEvalRooms.
@@ -146,11 +164,20 @@ func (self *programTemplateRun) EvalCheck(ctx context.Context, tree map[string]s
 	if !check.Whole || !templateGuestPaths(tree) {
 		return nil, 0, ErrProgramStandingNotCovered
 	}
-	if err := self.command(ctx, check, pin, env); err != nil {
+	if err := self.approved(ctx, check, pin, env); err != nil {
 		return nil, 0, err
 	}
 	data, exit, err := rooms.EvalCheck(ctx, tree, templateGuestCheck(check), pin, maps.Clone(env))
-	return self.output(ctx, data, exit, err)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(data) > self.settings.TemplateOutputMaxByteCount {
+		return nil, 0, errTemplateReport
+	}
+	if err := self.evalProved(ctx); err != nil {
+		return nil, 0, err
+	}
+	return bytes.Clone(data), exit, nil
 }
 
 // See templateEvalRooms.
@@ -184,6 +211,9 @@ func (self *programTemplateRun) EvalLeft(ctx context.Context, room *programTempl
 func (self *programTemplateRun) EvalKeep(ctx context.Context, files map[string]string, message string) (string, error) {
 	rooms, err := self.evalRooms(ctx)
 	if err != nil {
+		return "", err
+	}
+	if err := self.current(ctx, Id{}); err != nil {
 		return "", err
 	}
 	for name := range files {
@@ -249,7 +279,7 @@ func (self *programTemplateNative) TemplateQuote(ctx context.Context, owner Prog
 		return ProgramTemplateDraftQuote{}, err
 	}
 	limits := self.settings.templateEval()
-	extra := uint64(1)
+	extra := uint64(0)
 	add := func(entry *InferCatalogEntry, runs int) {
 		if harnessRunBudgetBinds(entry) {
 			_, _, each := limits.price(entry)
@@ -258,7 +288,13 @@ func (self *programTemplateNative) TemplateQuote(ctx context.Context, owner Prog
 	}
 	add(drafter.Entry, 2)
 	add(worker.Entry, 2*templateEvalHeldTasks*self.settings.EvalRunCount)
-	return ProgramTemplateDraftQuote{Model: model, Label: string(info.Label), DisclosureId: info.DisclosureId, DisclosureVersion: info.DisclosureVersion, ExtraNanoUsd: extra}, ctx.Err()
+	return ProgramTemplateDraftQuote{Model: model, Label: string(info.Label), DisclosureId: info.DisclosureId, DisclosureVersion: info.DisclosureVersion, ExtraNanoUsd: templateDraftCents(extra)}, ctx.Err()
+}
+
+// What a person approves for the drafts: whole cents, never less than they can cost, and one where the models are free.
+func templateDraftCents(nanoUsd uint64) uint64 {
+	const cent = 10_000_000
+	return max((nanoUsd+cent-1)/cent, 1) * cent
 }
 
 // The evaluation of one opened run. Its model and its command line's version are what the last reports are compared by.

@@ -223,7 +223,7 @@ func (self *programTemplateEvalAgents) Reword(ctx context.Context, name, rule st
 		if err != nil {
 			return "", err
 		}
-		if err := errors.Join(context.Cause(ctx), templateAgentStop(reason)); err != nil {
+		if err := errors.Join(context.Cause(ctx), templateAgentStop(self.writer, reason)); err != nil {
 			return "", err
 		}
 		if text := templateEvalText(reply); programEvalDraftText(text, self.settings.EvalDraftByteCount) && !same(text) {
@@ -260,7 +260,7 @@ func (self *programTemplateEvalAgents) Draft(ctx context.Context, model, scope, 
 	if err != nil {
 		return "", err
 	}
-	if err := errors.Join(context.Cause(ctx), templateAgentStop(reason)); err != nil {
+	if err := errors.Join(context.Cause(ctx), templateAgentStop(agent, reason)); err != nil {
 		return "", err
 	}
 	text := templateEvalText(reply)
@@ -319,7 +319,7 @@ func (self *programTemplateEvalAgents) Work(ctx context.Context, room *programTe
 		// how far it came is what the tests say
 	case (reason == string(InferErrorInsufficientQuota) || reason == HarnessStopCost) && self.ownCap(charged):
 	default:
-		return nil, templateAgentStop(reason)
+		return nil, templateAgentStop(agent, reason)
 	}
 	if attempt.usage.Tokens.raw() == 0 {
 		return nil, &templateRunStop{text: "its model answered nothing that can be counted; nothing was measured", err: ErrProgramScheduledStopped}
@@ -397,8 +397,11 @@ func (self *programTemplateEvalAgents) Raise(ctx context.Context, nanoUsd uint64
 		return ErrProgramSchedulePausedTimeout
 	case err != nil:
 		return err
-	case outcome == nil || outcome.State != ApprovalOutcomeDone:
-		return ErrHarnessApprovalRefused
+	case outcome == nil:
+		return ErrHarnessApprovalUnavailable
+	case outcome.State != ApprovalOutcomeDone:
+		// the person said yes, so this is no refusal of theirs: what the broker answered is under the words
+		return &templateRunStop{text: "the raise you approved didn't go through; nothing was measured", err: errors.Join(ErrProgramScheduledStopped, fmt.Errorf("the raise is %s", outcome.State), outcome.Err)}
 	}
 	writer.raiseRunBudget(nanoUsd)
 	self.origin.raiseRun(nanoUsd)

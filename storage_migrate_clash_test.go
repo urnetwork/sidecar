@@ -874,6 +874,50 @@ func TestStorageMigrateClashClaimsAnswerThroughCheckpoint(t *testing.T) {
 	}
 }
 
+// A repo created in the source that never got its first key, as an app's when its device joins the destination right
+// then, holds nothing to move: the others move without it, and a merge of it alone is done.
+func TestStorageMigrateLeavesAnUnkeyedRepoOut(t *testing.T) {
+	for _, alone := range []bool{false, true} {
+		test := newStorageClashTest(t)
+		unkeyed := []*SidecarMigrationRepo{
+			test.sourceRepo("letters", protocol.RepoKind_REPO_KIND_GENERAL, "letters", 0),
+			test.sourceRepo("drafts", protocol.RepoKind_REPO_KIND_GENERAL, "drafts", 0),
+		}
+		var notes *SidecarMigrationRepo
+		if !alone {
+			notes = test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+			test.heldRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes")
+		}
+		test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			if slices.ContainsFunc(unkeyed, func(repo *SidecarMigrationRepo) bool {
+				return strings.Contains(request.URL.Path, evsUrlId(repo.RepoId))
+			}) {
+				evsTestRefuse(writer, &evsTestRefusal{
+					status: http.StatusConflict, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
+				})
+				return
+			}
+			test.source.ServeHTTP(writer, request)
+		}), newEvsTestStore(t)).client
+		engine := test.engine()
+		test.propose(engine)
+		if alone {
+			if done, err := engine.Start(t.Context(), test.migrationId, Id{}, SidecarActConfirmed); err != nil || done.State != SidecarMigrationDone || len(done.Repos) != 0 {
+				t.Fatalf("a merge of unkeyed repos alone: %v, %v", done, err)
+			}
+			continue
+		}
+		migration := test.startClashed(engine)
+		if len(migration.Repos) != 1 || migration.Repos[0].RepoId != notes.RepoId {
+			t.Fatalf("the merge names %d repos beside the one that holds something", len(migration.Repos)-1)
+		}
+		done, err := engine.ResolveClash(t.Context(), *storageClashTestClashOf(t, migration, notes).ClashId, string(SidecarMigrationSkip), SidecarActConfirmed)
+		if err != nil || done.State != SidecarMigrationDone {
+			t.Fatalf("the merge beside unkeyed repos: %v, %v", done, err)
+		}
+	}
+}
+
 func TestStorageMigrateClashDestinationSelectionKeepsTrustedRefs(t *testing.T) {
 	test := newStorageClashTest(t)
 	engine := test.engine()

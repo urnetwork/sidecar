@@ -210,3 +210,29 @@ func TestSshExecGoesOnPastALaterTaint(t *testing.T) {
 		t.Fatal("another kind of run took the reply")
 	}
 }
+
+// What the run reads beside a command that started doesn't end it, with a kind 24 as its one exception: a command whose
+// private input its person submitted goes on, since to stop it would leave what the value began half done. Before the
+// guest confirmed the start, anything read ends each of them.
+func TestSshExecRunMoves(t *testing.T) {
+	prepared := &RunFile{Tainted: true, TaintReasons: []RunTaintReason{RunTaintUntrustedData}}
+	later := &RunFile{Tainted: true, TaintReasons: []RunTaintReason{RunTaintUntrustedData, RunTaintWebTool}, Marks: []string{"synthetic"}}
+	for _, test := range []struct {
+		name string
+		cmd  *SshExecTool
+		runs bool
+	}{
+		{name: "asks nothing", cmd: &SshExecTool{}, runs: true},
+		{name: "submitted", cmd: &SshExecTool{submitted: true}, runs: true},
+		{name: "kind 24", cmd: &SshExecTool{request: &StoredCanonicalAction{}}},
+	} {
+		test.cmd.run = prepared
+		if !test.cmd.sameRun(prepared) || test.cmd.sameRun(later) {
+			t.Errorf("%s: before its start", test.name)
+		}
+		test.cmd.begun.Store(true)
+		if !test.cmd.sameRun(prepared) || test.cmd.sameRun(later) != test.runs || test.cmd.sameRun(nil) || test.cmd.sameRun(&RunFile{Scheduled: true, Tainted: true}) {
+			t.Errorf("%s: after its start", test.name)
+		}
+	}
+}

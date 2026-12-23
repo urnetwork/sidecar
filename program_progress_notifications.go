@@ -709,7 +709,7 @@ func (self *ProgramFinishNotifier) Watch(harness *Harness) func() {
 		return func() {}
 	}
 	return harness.Subscribe(func(event *HarnessEvent) {
-		if observation, ok := programFinishObservationOf(harness, event); ok {
+		if observation, ok := programFinishObservationOf(event); ok {
 			self.enqueue(observation)
 		}
 	})
@@ -717,7 +717,7 @@ func (self *ProgramFinishNotifier) Watch(harness *Harness) func() {
 
 // The finish an event shows for a program's entry agent, if any. The entry is the agent the program's run started
 // with, which no other agent launched; its program is the one its spec and its run's root name.
-func programFinishObservationOf(harness *Harness, event *HarnessEvent) (programFinishObservation, bool) {
+func programFinishObservationOf(event *HarnessEvent) (programFinishObservation, bool) {
 	var observation programFinishObservation
 	switch event.Type {
 	case HarnessEventWorkUpdate:
@@ -738,15 +738,12 @@ func programFinishObservationOf(harness *Harness, event *HarnessEvent) (programF
 	default:
 		return observation, false
 	}
-	agentId, err := ParseId(event.Agent)
-	if err != nil {
+	// a scheduled run closes its agent as it ends, often before its last events are heard
+	agent := event.source
+	if agent == nil || agent.parent != nil || agent.spec == nil || agent.spec.Program == nil {
 		return observation, false
 	}
-	agent, ok := harness.agentOf(agentId)
-	if !ok || agent.parent != nil || agent.spec == nil || agent.spec.Program == nil {
-		return observation, false
-	}
-	observation.programId, observation.agentId, observation.runId = *agent.spec.Program, agentId, agent.Run().Id()
+	observation.programId, observation.agentId, observation.runId = *agent.spec.Program, agent.id, agent.Run().Id()
 	if observation.update != nil && observation.update.RunId != observation.runId {
 		return observation, false
 	}

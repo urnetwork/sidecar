@@ -174,6 +174,9 @@ type memberSearchSource struct {
 	lease  func(repoId Id, ref *SearchScopeRef) *memberSearchLease
 	leases map[[2]Id]*memberSearchLease
 	record *SidecarRecord
+	// the flags of the mailbox a share opens to a quick burner (search_member_mail.go), under sharedLock
+	sharedLock sync.Mutex
+	sharedJoin *MailSearchJoin
 }
 
 // Refuses pending, closed, locked, replaced or freshly revoked identities.

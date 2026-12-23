@@ -58,6 +58,10 @@ type testAttachedNewSession struct {
 	closed    int
 	fail      error
 	takesMid  bool
+	// It goes on with its turn whatever it is told.
+	deaf bool
+	// Called as the next event is read.
+	polled func()
 }
 
 func (self *testAttachedNewSession) Facts() AttachedNewSessionFacts { return self.facts }
@@ -81,7 +85,9 @@ func (self *testAttachedNewSession) Steer(ctx context.Context, text string) (boo
 
 func (self *testAttachedNewSession) Stop(context.Context) error {
 	self.stops += 1
-	self.events = append(self.events, &AttachedNewSessionEvent{Kind: "done"})
+	if !self.deaf {
+		self.events = append(self.events, &AttachedNewSessionEvent{Kind: "done"})
+	}
 	return nil
 }
 
@@ -96,6 +102,9 @@ func (self *testAttachedNewSession) Poll(context.Context) (*AttachedNewSessionEv
 	}
 	event := self.events[0]
 	self.events = self.events[1:]
+	if self.polled != nil {
+		self.polled()
+	}
 	return event, nil
 }
 
@@ -190,9 +199,8 @@ func TestAttachedNewSessionReads(t *testing.T) {
 	if progress := card.progress(); progress.Reason != card.Reason {
 		t.Fatalf("an agent that sent it reads %+v", progress)
 	}
-	// its own hooks offer it to nobody
-	hook := &AttachedHarnessHook{NetworkId: beside.relay.NetworkId, Binary: "claude", Session: session.facts.Session, Start: true}
-	if !beside.host.ownSessions[hook.Session] {
+	// its own hooks offer it to nobody while its run lasts
+	if !beside.host.ownSessions[session.facts.Session] {
 		t.Fatal("the host forgot the session it started")
 	}
 	// the busy session takes the next run itself, while the other goes on
@@ -232,38 +240,65 @@ func TestAttachedNewSessionReads(t *testing.T) {
 	if session.closed != 1 || beside.host.queue.extra != 0 || len(beside.session.tasks) != 1 {
 		t.Fatalf("the ended session was closed %d times, %d places are held and %d runs remain", session.closed, beside.host.queue.extra, len(beside.session.tasks))
 	}
+	// its person may open it again as theirs
+	if len(beside.host.ownSessions) != 0 {
+		t.Fatalf("the host still holds the sessions %v", beside.host.ownSessions)
+	}
 }
 
 // Work in another folder starts beside the busy session too. Two do at once on
-// a device: the next waits, says so, and starts when a place is free.
+// a device: the next waits, says so, and starts when a place is free. One that
+// would write where one of the two writes waits for that one's end.
 func TestAttachedNewSessionLimit(t *testing.T) {
 	beside := newTestAttachedBeside(t)
-	runs := []*AgentSendResult{}
-	for range 3 {
-		runs = append(runs, beside.send(t, func(request *AgentAttachedRun) { request.Dir = beside.site }))
-	}
+	site := func(request *AgentAttachedRun) { request.Dir = beside.site }
+	reads := func(request *AgentAttachedRun) { request.ReadOnly = true }
+	builds := beside.send(t, site)
+	beside.pass(t)
+	looks, waits, writes := beside.send(t, reads), beside.send(t, reads), beside.send(t, site)
 	beside.pass(t)
 	if len(beside.starter.opened) != 2 || beside.starter.openings[0].Directory != beside.site || beside.starter.openings[0].ReadOnly {
 		t.Fatalf("the harness was asked for %+v", beside.starter.openings)
 	}
-	if card := beside.cardOf(t, runs[0]); card.Reason != "started in a new session: it works in another folder" {
+	if card := beside.cardOf(t, builds); card.Reason != "started in a new session: it works in another folder" {
 		t.Fatalf("the first run reads %+v", card)
 	}
-	if card := beside.cardOf(t, runs[2]); card.State != "queued" || card.Reason != "queued: 2 extra sessions already running" || card.SwitchTo != "new_session" {
+	if card := beside.cardOf(t, looks); card.State != "started" {
+		t.Fatalf("the second run reads %+v", card)
+	}
+	if card := beside.cardOf(t, waits); card.State != "queued" || card.Reason != "queued: 2 extra sessions already running" || card.SwitchTo != "new_session" {
 		t.Fatalf("the third run reads %+v", card)
+	}
+	if card := beside.cardOf(t, writes); card.State != "queued" || card.Reason != "queued: it would write in the same folder" || card.SwitchTo != "new_session" {
+		t.Fatalf("the run that writes beside the first reads %+v", card)
 	}
 	// an idle session never takes work for another folder as its own
 	if delivery := beside.next(t, true); delivery != nil {
 		t.Fatalf("the open session was handed %+v", delivery)
 	}
 	beside.starter.opened[1].events = []*AttachedNewSessionEvent{{Kind: "done", Text: "done"}}
-	beside.pass(t)
-	beside.pass(t)
+	for range 3 {
+		beside.pass(t)
+	}
 	if len(beside.starter.opened) != 3 {
 		t.Fatalf("a free place started %d sessions", len(beside.starter.opened))
 	}
-	if card := beside.cardOf(t, runs[2]); card.Reason != "started in a new session: it works in another folder" || card.State != "started" {
+	if card := beside.cardOf(t, waits); card.Reason != "started in a new session: it only reads" || card.State != "started" {
 		t.Fatalf("the third run then reads %+v", card)
+	}
+	beside.starter.opened[2].events = []*AttachedNewSessionEvent{{Kind: "done", Text: "done"}}
+	for range 3 {
+		beside.pass(t)
+	}
+	if card := beside.cardOf(t, writes); card.State != "queued" {
+		t.Fatalf("beside the first run's work the last one reads %+v", card)
+	}
+	beside.starter.opened[0].events = []*AttachedNewSessionEvent{{Kind: "done", Text: "done"}}
+	for range 3 {
+		beside.pass(t)
+	}
+	if card := beside.cardOf(t, writes); card.State != "started" || card.Reason != "started in a new session: it works in another folder" {
+		t.Fatalf("the last run then reads %+v", card)
 	}
 }
 
@@ -484,5 +519,250 @@ func TestAttachedNewSessionEnds(t *testing.T) {
 	}
 	if card := beside.cardOf(t, run); card.Stopped != attachedSessionClosed || beside.starter.opened[0].closed != 1 || beside.host.queue.extra != 0 {
 		t.Fatalf("the run reads %+v and its session was closed %d times", card, beside.starter.opened[0].closed)
+	}
+}
+
+// The end of a run is told, once and whole, however the thread fails as it
+// comes: its session and its place don't wait for that, and its result does.
+func TestAttachedNewSessionEndIsTold(t *testing.T) {
+	for name, between := range map[string]func(*testAttachedBeside, *AgentSendResult){
+		"nothing": func(*testAttachedBeside, *AgentSendResult) {},
+		"a steer takes its place": func(beside *testAttachedBeside, run *AgentSendResult) {
+			if _, err := beside.sender.postPerson(t.Context(), "", beside.cardOf(t, run), &AgentAttachedRun{Op: "steer", Mode: "steer", Text: new("and the index")}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		beside := newTestAttachedBeside(t)
+		run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+		beside.pass(t)
+		session := beside.starter.opened[0]
+		session.events = []*AttachedNewSessionEvent{{Kind: "done", Text: "The plan is whole."}}
+		beside.world.writeRefused = map[Id]bool{beside.world.laptop: true}
+		beside.pass(t)
+		beside.pass(t)
+		if card := beside.cardOf(t, run); card.State != "started" || session.closed != 1 || beside.host.queue.extra != 0 || len(beside.session.tasks) != 1 {
+			t.Fatalf("%s: with its thread closed to this device the run reads %+v, its session closed %d times and %d places held",
+				name, card, session.closed, beside.host.queue.extra)
+		}
+		between(beside, run)
+		beside.world.writeRefused = nil
+		beside.pass(t)
+		beside.pass(t)
+		if card := beside.cardOf(t, run); card.State != "finished" || card.Result != "The plan is whole." || card.Stopped != "done" || len(beside.session.tasks) != 0 {
+			t.Fatalf("%s: the run then reads %+v", name, card)
+		}
+		if waiting, err := beside.local.agents.outboxList(); err != nil || len(waiting) != 0 || session.closed != 1 {
+			t.Fatalf("%s: %d messages still wait, %v", name, len(waiting), err)
+		}
+	}
+
+	// a message holds only so much of what a harness says
+	beside := newTestAttachedBeside(t)
+	run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	beside.pass(t)
+	beside.starter.opened[0].events = []*AttachedNewSessionEvent{{Kind: "done", Text: strings.Repeat("\"\n", beside.local.agents.settings.BodyByteCount)}}
+	beside.pass(t)
+	if card := beside.cardOf(t, run); card.State != "finished" || card.Result == "" {
+		t.Fatalf("the run with a long result reads %s with %d bytes", card.State, len(card.Result))
+	}
+
+	// the open session's end says how a run ended whose thread didn't yet
+	run = beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	beside.pass(t)
+	beside.starter.opened[1].events = []*AttachedNewSessionEvent{{Kind: "done", Text: "Ninety."}}
+	beside.world.writeRefused = map[Id]bool{beside.world.laptop: true}
+	beside.pass(t)
+	beside.world.writeRefused = nil
+	if err := beside.host.CloseRelay(t.Context(), beside.relay); err != nil {
+		t.Fatal(err)
+	}
+	if card := beside.cardOf(t, run); card.State != "finished" || card.Result != "Ninety." {
+		t.Fatalf("the run whose session closed next reads %+v", card)
+	}
+}
+
+// A model policy that refuses the harness meanwhile ends a run at work in its
+// own session by name, though it can't be told at once, and not one whose
+// result was already there.
+func TestAttachedNewSessionPolicyEnds(t *testing.T) {
+	refusal := &AttachedModelRefusal{binary: "claude", rule: ComputeModelRuleTeeOnly}
+	for _, done := range []bool{false, true} {
+		beside := newTestAttachedBeside(t)
+		run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+		beside.pass(t)
+		session := beside.starter.opened[0]
+		beside.world.writeRefused = map[Id]bool{beside.world.laptop: true}
+		if done {
+			session.events = []*AttachedNewSessionEvent{{Kind: "done", Text: "Ninety."}}
+			beside.pass(t)
+		}
+		beside.host.eligible = func(context.Context, *attachedVault, *AttachedHarnessRelay) error { return refusal }
+		if err := beside.host.closeIneligible(t.Context(), beside.local, beside.session, refusal); err != nil {
+			t.Fatal(err)
+		}
+		if session.closed != 1 || beside.host.queue.extra != 0 {
+			t.Fatalf("the refused session was closed %d times", session.closed)
+		}
+		beside.world.writeRefused = nil
+		beside.pass(t)
+		card := beside.cardOf(t, run)
+		if want := map[bool]string{false: refusal.Error(), true: "done"}[done]; card.Stopped != want || (card.Result == "Ninety.") != done {
+			t.Fatalf("the run reads %+v, want it ended by %q", card, want)
+		}
+	}
+	// one whose session is still opening is refused by the same name, and the session closed unused
+	beside := newTestAttachedBeside(t)
+	run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	beside.starter.before = func() {
+		beside.host.eligible = func(context.Context, *attachedVault, *AttachedHarnessRelay) error { return refusal }
+		if err := beside.host.closeIneligible(t.Context(), beside.local, beside.session, refusal); err != nil {
+			t.Error(err)
+		}
+	}
+	beside.pass(t)
+	if card := beside.cardOf(t, run); card.State != "failed" || !strings.Contains(card.Reason, refusal.reason()) || beside.starter.opened[0].closed != 1 ||
+		len(beside.starter.opened[0].submitted) != 0 || beside.host.queue.extra != 0 {
+		t.Fatalf("the run refused while its session opened reads %+v", card)
+	}
+}
+
+// A start that can't be told hands nothing over, and leaves no start behind to
+// be told later.
+func TestAttachedNewSessionStartUntold(t *testing.T) {
+	beside := newTestAttachedBeside(t)
+	run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	attempts := beside.local.agents.settings.MessageWriteAttemptCount
+	beside.starter.before = func() {
+		for range attempts {
+			beside.world.nextWriteErrs = append(beside.world.nextWriteErrs, ErrEvsWriteInvalid)
+		}
+	}
+	beside.pass(t)
+	session := beside.starter.opened[0]
+	if card := beside.cardOf(t, run); card.State != "failed" || len(session.submitted) != 0 || session.closed != 1 || beside.host.queue.extra != 0 {
+		t.Fatalf("the run reads %+v and the harness took %q", card, session.submitted)
+	}
+	if waiting, err := beside.local.agents.outboxList(); err != nil || len(waiting) != 0 {
+		t.Fatalf("%d messages still wait, %v", len(waiting), err)
+	}
+}
+
+// A thread that can't be read for a moment costs a run neither its place nor
+// its session.
+func TestAttachedNewSessionReadFails(t *testing.T) {
+	beside := newTestAttachedBeside(t)
+	run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	repo := beside.local.agents.args.Repo
+	beside.local.agents.args.Repo = func(Id) AgentsRepoAccess { return nil }
+	beside.pass(t)
+	if len(beside.starter.openings) != 0 || len(beside.session.tasks) != 1 {
+		t.Fatalf("the harness was asked for %+v with %d runs held", beside.starter.openings, len(beside.session.tasks))
+	}
+	beside.local.agents.args.Repo = repo
+	beside.pass(t)
+	if card := beside.cardOf(t, run); card.State != "started" || len(beside.starter.opened) != 1 {
+		t.Fatalf("the run then reads %+v", card)
+	}
+}
+
+// Every steer sent before the turn's end reaches the harness, one that came as
+// it ended too.
+func TestAttachedNewSessionSteerAtTheEnd(t *testing.T) {
+	beside := newTestAttachedBeside(t)
+	run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	beside.pass(t)
+	session := beside.starter.opened[0]
+	session.takesMid = true
+	for _, text := range []string{"read the index first", "then count the pages"} {
+		if _, err := beside.sender.postPerson(t.Context(), "", beside.cardOf(t, run), &AgentAttachedRun{Op: "steer", Mode: "steer", Text: &text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session.events = []*AttachedNewSessionEvent{{Kind: "done", Text: "first"}}
+	beside.pass(t)
+	if card := beside.cardOf(t, run); card.State != "started" || !slices.Equal(session.steered, []string{"read the index first"}) ||
+		!slices.Equal(session.submitted, []string{"read the project", "then count the pages"}) {
+		t.Fatalf("the run reads %+v, its harness steered with %q and handed %q", card, session.steered, session.submitted)
+	}
+
+	// nor is one lost where the thread can't be read as the turn ends
+	text, repo := "and name them", beside.local.agents.args.Repo
+	session.polled = func() {
+		session.polled = nil
+		if _, err := beside.sender.postPerson(t.Context(), "", beside.cardOf(t, run), &AgentAttachedRun{Op: "steer", Mode: "steer", Text: &text}); err != nil {
+			t.Error(err)
+		}
+		beside.local.agents.args.Repo = func(Id) AgentsRepoAccess { return nil }
+	}
+	session.events = []*AttachedNewSessionEvent{{Kind: "done", Text: "second"}}
+	beside.pass(t)
+	beside.pass(t)
+	beside.local.agents.args.Repo = repo
+	if card := beside.cardOf(t, run); card.State != "started" || len(session.submitted) != 2 || session.closed != 0 {
+		t.Fatalf("with its thread unread the run reads %+v", card)
+	}
+	beside.pass(t)
+	if len(session.submitted) != 3 || session.submitted[2] != text {
+		t.Fatalf("the harness was handed %q", session.submitted)
+	}
+	session.events = []*AttachedNewSessionEvent{{Kind: "done", Text: "third"}}
+	beside.pass(t)
+	if card := beside.cardOf(t, run); card.State != "finished" || card.Result != "third" {
+		t.Fatalf("the run then reads %+v", card)
+	}
+}
+
+// A stop holds though the harness doesn't follow it: the session is this
+// device's own, and it is closed.
+func TestAttachedNewSessionStopHolds(t *testing.T) {
+	beside := newTestAttachedBeside(t)
+	run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	beside.pass(t)
+	session := beside.starter.opened[0]
+	session.deaf = true
+	if _, err := beside.sender.postPerson(t.Context(), "", beside.cardOf(t, run), &AgentAttachedRun{Op: "stop"}); err != nil {
+		t.Fatal(err)
+	}
+	beside.pass(t)
+	beside.pass(t)
+	if card := beside.cardOf(t, run); card.finished() || session.stops != 1 || session.closed != 0 {
+		t.Fatalf("the run reads %+v after %d stops", card, session.stops)
+	}
+	clock := newHarnessTestClock()
+	clock.now = beside.host.clock.Now().Add(beside.local.agents.settings.Attached.NewSessionStopTimeout + time.Second)
+	beside.host.clock, beside.local.agents.clock = clock, clock
+	beside.pass(t)
+	if card := beside.cardOf(t, run); card.State != "stopped" || card.Stopped != "stopped" || session.stops != 1 || session.closed != 1 {
+		t.Fatalf("the run reads %+v after %d stops, its session closed %d times", card, session.stops, session.closed)
+	}
+}
+
+// A prompt the asker can't be shown is denied, and they are told so.
+func TestAttachedNewSessionPromptUnshown(t *testing.T) {
+	beside := newTestAttachedBeside(t)
+	run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	beside.pass(t)
+	session := beside.starter.opened[0]
+	session.events = []*AttachedNewSessionEvent{{Kind: "prompt", Prompt: "9", Tool: "Bash"}}
+	beside.pass(t)
+	if card := beside.cardOf(t, run); !slices.Equal(session.answers, []string{"9 deny"}) || card.State != "started" || !strings.Contains(card.LastWords, "couldn't be shown") {
+		t.Fatalf("the harness heard %q and the run reads %+v", session.answers, card)
+	}
+}
+
+// A daemon that stopped without a word ends the run its session had once the
+// open session is back, so its asker doesn't wait for it.
+func TestAttachedNewSessionAfterACrash(t *testing.T) {
+	beside := newTestAttachedBeside(t)
+	run := beside.send(t, func(request *AgentAttachedRun) { request.ReadOnly = true })
+	beside.pass(t)
+	beside.session.tasks, beside.host.queue = nil, NewHarnessSessionQueue(nil)
+	beside.next(t, false)
+	if card := beside.cardOf(t, run); card.State != "stopped" || card.Stopped != attachedSessionClosed {
+		t.Fatalf("the run reads %+v", card)
+	}
+	if beside.next(t, false); len(beside.session.tasks) != 0 || len(beside.starter.opened) != 1 {
+		t.Fatalf("the run was taken again: %d sessions", len(beside.starter.opened))
 	}
 }

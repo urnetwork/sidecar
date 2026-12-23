@@ -58,6 +58,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"iter"
@@ -67,6 +68,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -238,6 +241,8 @@ type AclEngine struct {
 	// installs serialize here; checks never take it
 	stateLock sync.Mutex
 	installed atomic.Pointer[aclEngineInstall]
+	// told of each install
+	installWake *connect.Monitor
 	// the subnet routes in force the bridge compile last answered, nil before the first InstallRoutes
 	servedRoutes atomic.Pointer[aclEngineServedRoutes]
 }
@@ -251,7 +256,7 @@ func NewAclEngine(sidecarId Id, states AclEngineStates, alarm func(alarm AclEngi
 	if alarm == nil {
 		alarm = func(alarm AclEngineAlarm) {}
 	}
-	return &AclEngine{settings: settings, sidecarId: sidecarId, states: states, alarm: alarm}
+	return &AclEngine{settings: settings, sidecarId: sidecarId, states: states, alarm: alarm, installWake: connect.NewMonitor()}
 }
 
 // Swaps in a state and its local policy, refusing a lower pin or a second A_n at the installed n, which keeps the
@@ -297,6 +302,7 @@ func (self *AclEngine) InstallWithGrants(state *AclState, local *AclLocalPolicy,
 		}
 		testHookBarrier("acl_engine.install.before", self.sidecarId.String())
 		self.installed.Store(next)
+		self.installWake.NotifyAll()
 		testHookBarrier("acl_engine.install.after", self.sidecarId.String())
 		return nil
 	}()
@@ -424,6 +430,24 @@ func (self *AclEngine) effectiveServedRoutes() *AclServedRoutes {
 		return snapshot.effective
 	}
 	return nil
+}
+
+// Waits until the installed state is at position or a later one, or ctx ends, and answers whether it is.
+func (self *AclEngine) WaitPosition(ctx context.Context, position uint64) bool {
+	for {
+		if position <= self.Pin().GetVersion() {
+			return true
+		}
+		installed := self.installWake.NotifyChannel()
+		if position <= self.Pin().GetVersion() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-installed:
+		}
+	}
 }
 
 // The installed state's (n, A_n), nil before the first Install.
@@ -610,9 +634,25 @@ func (self *AclEngine) AllowAlias(subject AclSubject, action protocol.AclAction,
 	if action != protocol.AclAction_ACL_ACTION_SEND && action != protocol.AclAction_ACL_ACTION_LISTEN {
 		return aclDeny(AclReasonNoGrant)
 	}
+	return installed.state.resourceDecision(subject, self.checkMs(now), action, installed.takesAlias(alias))
+}
+
+// Whether the mail address alias that creatorSidecarId created stands (D-ACL-12): its subject, the device's member or
+// its tags, may listen on it now. Unlike AllowAlias it asks nothing of the device, since a removed device's row keeps
+// both and its addresses go on taking mail (§15.8): revoking the grant is what ends them.
+func (self *AclEngine) AllowCreatorAlias(creatorSidecarId Id, alias string, now time.Time) AclDecision {
+	installed := self.installed.Load()
+	if installed == nil {
+		return aclDeny(AclReasonNoState)
+	}
+	return installed.state.creatorDecision(creatorSidecarId, self.checkMs(now), protocol.AclAction_ACL_ACTION_LISTEN, installed.takesAlias(alias))
+}
+
+// Whether a rule takes mail:<alias>, by the alias detail this device holds of it.
+func (self *aclEngineInstall) takesAlias(alias string) func(rule *aclRule) bool {
 	concrete := AclResource{Kind: AclResourceMail, Name: alias}
-	return installed.state.resourceDecision(subject, self.checkMs(now), action, func(rule *aclRule) bool {
-		local := installed.localRules[rule.index]
+	return func(rule *aclRule) bool {
+		local := self.localRules[rule.index]
 		if !rule.mailSend || local == nil {
 			return false
 		}
@@ -622,7 +662,7 @@ func (self *AclEngine) AllowAlias(subject AclSubject, action protocol.AclAction,
 			}
 		}
 		return false
-	})
+	}
 }
 
 // One Check answer: whether an active grant allows it, the rule or grant id that did, and why not.

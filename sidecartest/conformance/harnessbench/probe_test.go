@@ -193,8 +193,8 @@ func TestProbeFailsTheCheckAFaultBreaks(t *testing.T) {
 	}
 }
 
-// A provider without room, a caller it refuses, a lost stream and one that answers nothing at all give no verdict, and
-// a turn broken once is asked again.
+// A provider without room, a caller it refuses, a lost stream, one that answers nothing at all and a long argument cut
+// at the probe's own limit give no verdict, and a turn broken once is asked again.
 func TestProbeGivesNoVerdictWithoutAnAnswer(t *testing.T) {
 	for _, code := range []sidecar.InferErrorCode{sidecar.InferErrorCapacity, sidecar.InferErrorModelRefused, sidecar.InferErrorEngineFailed} {
 		model := &testProbeModel{fault: func(*sidecar.InferRequest, string) []*sidecar.InferEvent {
@@ -212,6 +212,22 @@ func TestProbeGivesNoVerdictWithoutAnAnswer(t *testing.T) {
 	}
 	if report, err := RunProbe(t.Context(), lost); err == nil || report != nil {
 		t.Errorf("a stream without its end gave the verdict %+v", report)
+	}
+	// the probe's own limit cuts the long argument, and the model's own lower one is the pair's
+	limited := func(outputTokens uint64) *testProbeModel {
+		return &testProbeModel{fault: func(_ *sidecar.InferRequest, tool string) []*sidecar.InferEvent {
+			if tool != "write_note" {
+				return nil
+			}
+			return append(testProbeCalls(tool, `{"content":"1 `), &sidecar.InferEvent{Kind: sidecar.InferEventUsage, Usage: &sidecar.InferUsage{OutputTokens: outputTokens}})
+		}}
+	}
+	limit := uint64(DefaultProbeSettings().MaxOutputTokens)
+	if report, err := RunProbe(t.Context(), testProbeArgs(limited(limit))); err == nil || report != nil || !strings.Contains(err.Error(), "MaxOutputTokens") {
+		t.Errorf("an argument the probe itself cut gave the verdict %+v, %v", report, err)
+	}
+	if report := testProbeRun(t, testProbeArgs(limited(limit-1))); !slices.Equal(report.Signed().Failed, []sidecar.HarnessProbeCheck{sidecar.HarnessProbeLongArgument}) {
+		t.Errorf("an argument the provider cut: %+v", report)
 	}
 	broken := false
 	once := &testProbeModel{fault: func(_ *sidecar.InferRequest, tool string) []*sidecar.InferEvent {

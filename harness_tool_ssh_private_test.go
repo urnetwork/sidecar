@@ -41,6 +41,7 @@ func TestHarnessSshPrivateRefusals(t *testing.T) {
 		"call_stdin": ErrHumanInputField.Error(),
 		"call_cwd":   errSshExecPrivate.Error(),
 		"call_limit": errSshExecPrivate.Error(),
+		"call_other": errSshExecPrivate.Error(),
 		"call_host":  ErrSshCommandRefused.Error(),
 	}
 	world := newHarnessTestWorld(t, router, tools, nil)
@@ -49,6 +50,7 @@ func TestHarnessSshPrivateRefusals(t *testing.T) {
 		[3]string{"call_stdin", "ssh_exec", `{"host":"build1","command":"login","stdin":"⟦ask:password:Registry⟧"}`},
 		[3]string{"call_cwd", "ssh_exec", `{"host":"build1","command":"login < ⟦ask:password:Registry⟧","cwd":"/srv"}`},
 		[3]string{"call_limit", "ssh_exec", `{"host":"build1","command":"login < ⟦ask:password:Registry⟧","timeout":5}`},
+		[3]string{"call_other", "ssh_exec", `{"host":"build1","command":"login < ⟦ask:password:Registry⟧","or_hosts":["build2"],"setup":"fetch"}`},
 		[3]string{"call_host", "ssh_exec", `{"host":"two words","command":"login < ⟦ask:password:Registry⟧"}`},
 	), harnessTextCall("None of them ran."))
 	agent := world.agent(t, nil)

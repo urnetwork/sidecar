@@ -148,6 +148,15 @@ func agentWorkProgressOf(plan *agentWorkSnapshot, runningAgents int) AgentWorkPr
 	return progress
 }
 
+// Whether a stop ends the run whatever its parked calls still wait for: the person stopped it, or it failed.
+func agentWorkStopFinal(stopReason string) bool {
+	switch stopReason {
+	case HarnessStopAborted, HarnessStopError, HarnessStopDisclosureRequired:
+		return true
+	}
+	return false
+}
+
 // Records when the run ends without treating the remaining steps as complete.
 func (self AgentWorkProgress) end(plan *agentWorkSnapshot, stopReason string, at time.Time) AgentWorkProgress {
 	var outcome AgentWorkOutcome
@@ -346,6 +355,7 @@ func (self *agentWorkTerminal) matches(plan *agentWorkSnapshot) bool {
 type agentWorkMeasurement struct {
 	working     time.Duration
 	running     int
+	parked      int
 	needsPerson bool
 }
 
@@ -365,6 +375,7 @@ func (self *agentWorkActivity) measureWithLock(agentId Id, forRun bool, at time.
 		if state.running {
 			measurement.running++
 		}
+		measurement.parked += state.parked
 		for operation := range state.operations {
 			for wait := range operation.waitActions {
 				measurement.needsPerson = measurement.needsPerson || wait.attention != nil
@@ -437,6 +448,10 @@ func (self *agentWorkActivity) endProgress(agentId Id, forRun bool, plan *agentW
 	if forRun && !closingAgent && 0 < measurement.running {
 		return false
 	}
+	if !stopping && (stopReason == "" && state.running || 0 < measurement.parked && !agentWorkStopFinal(state.pendingStop)) {
+		// it goes on already, or a parked call's answer will wake it: it waits, and its bar hasn't ended
+		return false
+	}
 	progress := agentWorkProgressOf(plan, 0).end(plan, state.pendingStop, at.UTC())
 	progress.SampledAt = at.UTC()
 	revision := state.reportRevision
@@ -491,6 +506,16 @@ func (self *harnessAgent) finishWorkProgress(stopReason string) {
 		stopReason = ""
 	}
 	entry.freezeWorkProgress(stopReason, false)
+}
+
+// Counts a parked call of the agent's. The last one to leave without waking the agent ends the bar that waited for it.
+func (self *harnessAgent) parkWork(delta int) {
+	entry := self.workEntryAgent()
+	entry.workActivity.addParked(self.id, delta)
+	if delta < 0 && !self.isClosed() {
+		self.freezeWorkProgress("", false)
+		self.refreshEntryWorkProgress()
+	}
 }
 
 // A helper leaving its work can finish the entry's already-settled run.

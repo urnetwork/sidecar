@@ -126,6 +126,9 @@ type ProgramImportRoomArgs struct {
 	// Has every model call of this enclave spend agentId's budget, whichever of its agents makes it. A second agent is
 	// refused.
 	Billing func(agentId Id) error
+	// Makes the gateway grant of the import's harness again, which its setup made in another incarnation's daemon and no
+	// snapshot holds.
+	Grant func(ctx context.Context, harness string) error
 	// What this enclave's own ledger still holds of paid calls, by call. Nil answers unknown.
 	Holds func() map[Id]uint64
 	Clock Clock
@@ -178,7 +181,7 @@ const (
 // A room that serves no call yet.
 func NewProgramImportRoom(ctx context.Context, args *ProgramImportRoomArgs) (*ProgramImportRoom, error) {
 	if args == nil || args.Settings == nil || args.EnclaveId == (Id{}) || args.Incarnation == 0 || args.Authorize == nil || args.Exits == nil ||
-		args.StartSetup == nil || args.StartAgents == nil || args.ReadVault == nil || args.Writes == nil || args.Egress == nil || args.Holds == nil || args.Billing == nil || args.Clock == nil ||
+		args.StartSetup == nil || args.StartAgents == nil || args.ReadVault == nil || args.Writes == nil || args.Egress == nil || args.Holds == nil || args.Billing == nil || args.Grant == nil || args.Clock == nil ||
 		args.LayerPath == "" || args.ScratchPath == "" {
 		return nil, ErrProgramImportUnavailable
 	}
@@ -914,6 +917,9 @@ func (self *ProgramImportRoom) restore(ctx context.Context, raw json.RawMessage)
 		defer self.stateLock.Unlock()
 		self.start, self.snapshot, self.seal, self.restored = args.Start, args.Snapshot, args.Seal, true
 	}()
+	if err := self.args.Grant(ctx, args.Start.Harness); err != nil {
+		return nil, fmt.Errorf("the gateway's grant for its harness: %w", err)
+	}
 	if err := self.drive(ctx); err != nil {
 		return nil, err
 	}

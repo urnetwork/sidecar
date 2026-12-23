@@ -132,6 +132,9 @@ func (self *harnessScheduleHost) take(start, width, duration int) {
 			use.taken += width
 		}
 	}
+	// A time at which nothing changes is not kept, or many rounds of shards
+	// would make each later look for a gap as long as all of them.
+	self.line = slices.CompactFunc(self.line, func(before, after harnessScheduleUse) bool { return before.taken == after.taken })
 }
 
 // Whether the step may run there.
@@ -288,6 +291,14 @@ func harnessSimulateHosts(plan *AgentWorkPlan, capacity []harnessForecastHost, p
 	return result, nil
 }
 
+// Whether agents here had the host report for their commands, also while the
+// person's own session with it is the link in use.
+func (self *HarnessHostPool) reportsForCommandsWithLock(id Id) bool {
+	return slices.ContainsFunc(self.links[id], func(link HarnessHostSource) bool {
+		return link.commands && link.attachment.ctx.Err() == nil
+	})
+}
+
 // Add capacity only when the schedule improves. Stale or sleeping hosts
 // and devices unable to execute enclave-only work add no cores. This
 // machine is awake to ask, so the age of its own sample costs it none.
@@ -323,7 +334,7 @@ func (self *HarnessHostPool) forecast(plan *AgentWorkPlan, enclave, places bool)
 			// Its own host is the only one its commands have, busy or not.
 			take.commands = host.source.Local
 		} else {
-			take.commands = places && free && host.source.Enclave && host.source.commands
+			take.commands = places && free && host.source.Enclave && self.reportsForCommandsWithLock(source.SidecarId)
 		}
 		cores := sample.cores(self.settings) * sample.target(host.source.classSettings(self.settings))
 		if cores > 0 && (take.steps || take.commands) {

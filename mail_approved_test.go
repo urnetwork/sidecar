@@ -367,3 +367,47 @@ func TestMailApprovedRecipientRecordedByAGatedSend(t *testing.T) {
 		t.Fatal("the gated send recorded no approval")
 	}
 }
+
+// A send whose first try queued it and lost its answer goes on at the next press as the same send, and the decision it
+// was approved on stands for its recipients from then on, as if the first answer had come.
+func TestMailApprovedRecipientRecordedByASendTriedAgain(t *testing.T) {
+	world, _, _ := newMailSendTestWorld(t)
+	ctx := context.Background()
+	recipient := "someone@outside.example"
+	draft := &MailSendArgs{From: testMailSendFrom, To: []string{recipient}, Subject: "Plans", Text: "Dinner at eight."}
+	plan, err := world.client.planSend(t.Context(), draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	action, err := mailSendAction(draft, plan, DefaultMailSendSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepting := &testMailApprovedState{}
+	gate := &testMailApprovedGate{}
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := *binding
+	copied.Gate = gate
+	copied.SpendState = func() (SpendState, error) { return accepting, nil }
+	world.client.Bind(&copied)
+
+	// the first try stops after its envelope is queued and before anything is written of the approval
+	first, err := world.client.Send(ctx, draft)
+	if err != nil || first.Recipients[0].Outcome != MailSendQueued {
+		t.Fatalf("the first try %+v: %v", first, err)
+	}
+	if world.client.ApprovedRecipients().ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Fatal("a send with no decision approved its recipient")
+	}
+	gate.decision = accepting.decision(t, action)
+	again, err := world.client.Send(ctx, draft)
+	if err != nil || again.SendId != first.SendId {
+		t.Fatalf("the second try %+v is not the first's send %s: %v", again, first.SendId, err)
+	}
+	if !world.client.ApprovedRecipients().ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Fatal("the send tried again recorded no approval")
+	}
+}

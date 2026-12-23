@@ -137,7 +137,7 @@ func TestProgramTemplateToolVerifiedBeforeKept(t *testing.T) {
 	moved.Tool, moved.Url = "moved", "https://example.com/moved-1.0"
 	other := *good
 	other.Sha256 = ProgramSha256(sha256.Sum256([]byte("another release"))).String()
-	if _, err := read(&other); err == nil || !strings.Contains(err.Error(), "checksum doesn't match the release") {
+	if _, err := read(&other); err == nil || !strings.Contains(err.Error(), "checksum doesn't match the lockfile") {
 		t.Fatalf("another release's bytes: %v", err)
 	}
 	host.moved["/plain-1.0"] = "http://example.com/lint-1.0"

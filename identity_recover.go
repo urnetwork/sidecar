@@ -616,6 +616,7 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 			return self.recoveryResult(record, self.authority()), ErrSidecarRecoveryStopped
 		}
 	}
+	filedAtStore := false
 	if recoveryConfirmedStore != nil && (record == nil || record.Phase == SidecarRecoveryPending) {
 		store, island, err := recoveryConfirmedStore(self, ctx)
 		if err != nil {
@@ -624,15 +625,17 @@ func (self *Sidecar) RecoverWithCode(ctx context.Context, code *RecoveryCode, or
 		if store != nil {
 			return self.recoverIntoStore(ctx, identity, secrets, keys, record, store)
 		}
-		if island && record != nil && len(record.StoreSigned) != 0 {
-			// filed at a store this device does not reach now: its own island's log says nothing of it
-			return self.recoveryResult(record, nil), nil
-		}
+		filedAtStore = island && record != nil && len(record.StoreSigned) != 0
 	}
 	authority := self.authority()
 	recoveryArgs := self.recoveryArgs()
 	if authority == nil && recoveryArgs != nil && recoveryArgs.JoiningAuthority != nil {
 		authority = recoveryArgs.JoiningAuthority()
+	}
+	if filedAtStore && (authority == nil || authority.CurrentBinding(record.MemberId) == nil) {
+		// filed at a store this device does not reach now: its own island's log says nothing of it, unless that island
+		// is the store itself, which an export brought back here
+		return self.recoveryResult(record, nil), nil
 	}
 	if authority == nil {
 		return nil, ErrSidecarActNoAuthority

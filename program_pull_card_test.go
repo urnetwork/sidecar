@@ -45,6 +45,31 @@ func TestProgramPullCard(t *testing.T) {
 	if text := render(card, SidecarActionServiceWrite); !strings.Contains(text, "summary: Update pull request: Add rate limits in acme/api\n") {
 		t.Errorf("the card of an update reads\n%s", text)
 	}
+	// a template's request says its own line first, and what a parked install's preview didn't list last
+	const line = "Open pull request: Install Guardrails 1.0 in acme/api. It also changes gen.go, which the preview didn't list"
+	proposal := programPullProposal{Repository: "acme/api", Target: "main", Base: first, Branch: "ur/guardrails/install", NewHead: second, Commits: []string{second},
+		Files: []string{"gen.go"}, Title: "Install Guardrails 1.0", Body: "Keep every change formatted."}
+	summary, err := templatePullSummary(line, "gen.go, new\n  +1 package {\"action\":\"x\"}", proposal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "  summary: " + line + `
+    | Keep every change formatted.
+    | 
+    | from ur/guardrails/install into main
+    | 1 commit:
+    |   ` + second + `
+    | 1 file:
+    |   gen.go
+    | what the preview didn't list:
+    |   gen.go, new
+    |     +1 package {"action":"x"}`
+	if text := (&ApprovalRender{Kind: SidecarActionServiceWrite, Summary: ApprovalPrintable(summary)}).Text(); !strings.HasSuffix(text, want) {
+		t.Errorf("a template's card reads\n%s\nwant its end to be\n%s", text, want)
+	}
+	if read, err := templatePullOfSummary(summary); err != nil || read.NewHead != second || read.Title != proposal.Title {
+		t.Errorf("the request's proposal reads back as %+v: %v", read, err)
+	}
 	// words of another kind's, and a proposal that names no head of its own, stay as they came
 	if text := render(card, SidecarActionDnsSet); !strings.Contains(text, `summary: {"import_name":""`) {
 		t.Errorf("another kind's summary reads\n%s", text)

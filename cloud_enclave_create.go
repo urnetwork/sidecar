@@ -414,7 +414,8 @@ func (self *Sidecar) cloudEnclaveCall(verified *CloudEnclaveVerified) (CloudEncl
 }
 
 // The checks that refused a VM's evidence, as the person's refusal names them, each an identifier and never a value of
-// the evidence; empty where no check did, as for evidence that never came.
+// the evidence; empty where no check did, as for evidence that never came. A custodian in an excluded place is refused by a
+// rule, which follows the check.
 func cloudEvidenceChecks(err error) string {
 	checks := []string{}
 	for _, check := range AttestChecksOf(err) {
@@ -428,5 +429,9 @@ func cloudEvidenceChecks(err error) string {
 	if len(checks) == 0 {
 		return ""
 	}
-	return " by the check " + strings.Join(checks, ", ")
+	line := " by the check " + strings.Join(checks, ", ")
+	if rule := inferTeePlaceError(""); errors.As(err, &rule) {
+		line += ": " + rule.Error()
+	}
+	return line
 }

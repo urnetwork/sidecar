@@ -127,6 +127,9 @@ func (self *EvsRepo) queuedContent(args *EvsReadArgs) (*EvsFileInfo, *Blob, erro
 	if queue == nil {
 		return nil, nil, nil
 	}
+	if err := self.client.checkNotOut(); err != nil {
+		return nil, nil, err
+	}
 	queue.lock.Lock()
 	defer queue.lock.Unlock()
 	record, count, err := self.queuedRecordWithLock(queue, args.RefName, args.Path)

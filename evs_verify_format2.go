@@ -204,20 +204,16 @@ func EvsCheckVersionShapeFormat2(entry *protocol.EvsEntryVersion) error {
 
 // The context of a version statement wrote in repoId, at the statement's own auth pin: the repo's kind and whether its
 // lock stands there. reserved is the ref's, as the reader knows it. A pin before what the reader retains is not judged
-// (QD-1178): the repo's kind is the newest state's, which its creation fixed, and its lock at the pin is left unjudged.
+// (QD-1178): the repo's kind is the newest state's, which its creation fixed, and its lock at the pin is left unjudged,
+// as a merged ref's at or below its EvsMoved.
 func (self *EvsVerifier) versioningContext(statement *EvsStatement, repoId Id, reserved EvsReservedRef) (*EvsVersioningContext, error) {
-	push := statement.Push
 	newest, err := self.config()
 	if err != nil {
 		return nil, err
 	}
-	state, err := newest.At(push.GetAuth())
-	unjudged := errors.Is(err, ErrGkmAuthNotRetained)
-	switch {
-	case unjudged:
-		state = newest
-	case err != nil:
-		return nil, fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
+	state, unjudged, err := evsStatementState(newest, statement)
+	if err != nil {
+		return nil, err
 	}
 	repo := state.Repo(repoId)
 	if repo == nil {
@@ -225,8 +221,8 @@ func (self *EvsVerifier) versioningContext(statement *EvsStatement, repoId Id, r
 	}
 	return &EvsVersioningContext{
 		RepoKind:     repo.GetKind(),
-		RefKind:      protocol.EvsRefKind(push.GetRefKind()),
-		RefMode:      protocol.EvsRefMode(push.GetRefMode()),
+		RefKind:      protocol.EvsRefKind(statement.Push.GetRefKind()),
+		RefMode:      protocol.EvsRefMode(statement.Push.GetRefMode()),
 		Reserved:     reserved,
 		Locked:       !unjudged && repo.GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED,
 		LockUnjudged: unjudged,

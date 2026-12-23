@@ -1,4 +1,5 @@
-// Device-local attach authorization for the implicit document (QD-1417, QD-2006).
+// Device-local attach authorization between a member's own devices (QD-1417, QD-2006). It stands with a policy document
+// or without, until the document's compute block turns it off (harness.own_devices).
 // A positive decision grants only the Harness RPC endpoint. It creates no SSH
 // rule in the signed projection and grants nothing to a general login.
 // A device paired with this island's own (capability bit 5, D-ACL-29) takes the
@@ -9,11 +10,11 @@ package sidecar
 
 import "time"
 
-// Whether the implicit owners rule covers this exact device-to-device
+// Whether the own-device default covers this exact device-to-device
 // Harness RPC. The endpoint still checks the command, both SSH keys, the
 // verified flow principal and the signed origin for this exchange.
 func (self *AclState) AllowsDeviceHarnessAttach(source AclSubject, destination AclSubject, user string, now time.Time) bool {
-	if self == nil || user != "agent" || source.Id == destination.Id || self.HasDocument() {
+	if self == nil || user != "agent" || source.Id == destination.Id || self.ComputeRows().GetOwnDeviceAttachOff() {
 		return false
 	}
 	features, ok := self.view.(aclAuthFeatureView)

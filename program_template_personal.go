@@ -84,7 +84,7 @@ func (self *programScheduleView) personalRun(ctx context.Context, program Id, no
 		return nil, err
 	}
 	installs := self.history.templateInstalls(head, programs.versions)
-	if len(installs) == 0 || installs[len(installs)-1].outcome != ProgramScheduleCompleted {
+	if len(installs) == 0 || !installs[len(installs)-1].delivered() {
 		return nil, ErrProgramTemplateNotInstalled
 	}
 	settings := &self.store.settings

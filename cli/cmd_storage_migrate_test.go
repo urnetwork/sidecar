@@ -203,7 +203,7 @@ func TestUrStorageKeepBothSaysWhichRepoIsRenamed(t *testing.T) {
 	scene := newTestUrMigrationScene()
 	migration, clash := scene.migration(sidecar.SidecarMigrationClashed, false, "inventoried", "inventoried"), scene.notes("")
 	keepBoth := string(sidecar.SidecarMigrationKeepBoth)
-	if words := urStorageChoiceText(migration, clash, keepBoth); words != `keep-both: sam-phone's comes over beside the destination's as "notes (sam-phone)"` {
+	if words := urStorageChoiceText(migration, clash, keepBoth); words != `keep-both: sam-phone's comes over beside nas's as "notes (sam-phone)"` {
 		t.Fatalf("beside another repo: %s", words)
 	}
 	clash.KeepBothName, clash.KeepBothHeld = "notes (export 20 Nov)", true

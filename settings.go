@@ -687,6 +687,9 @@ type SidecarTlsSettings struct {
 	CertRetryMinInterval time.Duration
 	// The longest that wait grows to: 1 h.
 	CertRetryMaxInterval time.Duration
+	// How long a save of an endpoint's routes or invites waits for this device to compile them before it answers
+	// (tls_publish_rules.go): 5 s. The rules stand saved past it, and the policy that holds them follows.
+	RulesCompileTimeout time.Duration
 	// The most certificates a chain may hold, leaf first: 8 (DESIGN-DETAILS 17.2.15's ChainMaxCount).
 	CertChainMaxCount int
 	// The most bytes the chains and orders the manager keeps may take in its store: 1 MiB, some hundreds of chains.
@@ -782,6 +785,7 @@ func DefaultSidecarTlsSettings() *SidecarTlsSettings {
 		CertOrderPollMaxInterval:       5 * time.Minute,
 		CertRetryMinInterval:           time.Minute,
 		CertRetryMaxInterval:           time.Hour,
+		RulesCompileTimeout:            5 * time.Second,
 		CertChainMaxCount:              8,
 		CertStateMaxByteCount:          1024 * 1024,
 		CtWatchInterval:                6 * time.Hour,
@@ -1157,6 +1161,10 @@ type SidecarSocketSettings struct {
 	// a reading, a publish's PublishGrantLandTimeout and a forward's AddressLandTimeout, well past §8.9's p99 of 5 s. A
 	// grant not held by then answers uncertain, naming the grant, which the listen asked again completes.
 	ListenGrantLandTimeout time.Duration
+	// How long the streams open on this device wait for it to read the local detail of a config base just saved, once
+	// the base's own rows still allow them (D-SOCK-14; installSocketConfig): 30 s, a reading, past the one read's own
+	// timeout. A detail not read by then says nothing for them any more, and they are reset.
+	ListenDetailTimeout time.Duration
 	// What an smtp/ listen's max_streams of 0 takes: 16, a receiver's (§15.5). Other names take the registration
 	// format's default (SocketFormatSettings.DefaultMaxStreams).
 	ReceiverMaxStreams int
@@ -1248,6 +1256,7 @@ func DefaultSidecarSocketSettings() *SidecarSocketSettings {
 		ListenPositionWait:      2 * time.Second,
 		TicketKeyOverlap:        60 * time.Second,
 		ListenGrantLandTimeout:  30 * time.Second,
+		ListenDetailTimeout:     30 * time.Second,
 		ReceiverMaxStreams:      16,
 		Forward: &SidecarSocketForwardSettings{
 			TargetDialTimeout:     2 * time.Second,
