@@ -143,8 +143,8 @@ type ComputeClient struct {
 	pausedProviders  []string
 	// Orders the overruns' notices and the days kept of them. Taken before stateLock; the device's store is read and
 	// written under it, never under stateLock.
-	noticeLock       sync.Mutex
-	lowListeners     *CallbackList[ComputeLowListener]
+	noticeLock   sync.Mutex
+	lowListeners *CallbackList[ComputeLowListener]
 	// A read asked for by a hint, a resync or a refused hold: one waits at most, so a burst asks once.
 	asks chan struct{}
 	// Closed when the loop has returned; closed at once for a manual client.
