@@ -158,6 +158,37 @@ func TestRecordIngestKeepsADepositItCannotJudge(t *testing.T) {
 	}
 }
 
+// A device consented while its deposit was on the way deposits at a pin where it writes: planned before, the deposit is
+// taken as any other of its, and nothing is alarmed.
+func TestRecordIngestTakesTheDepositOfADeviceConsentedMeanwhile(t *testing.T) {
+	world := newTestRecordWorld(t)
+	ingester := world.device(true)
+	depositor := world.device(false)
+	sealed := depositor.handChain().seal("written before the device was approved")
+	repo := world.fixture.Repos[world.vaultId]
+	repo.Depositors = slices.DeleteFunc(repo.Depositors, func(sidecarId sidecar.Id) bool { return sidecarId == depositor.sidecarId })
+	repo.Readers = append(repo.Readers, depositor.sidecarId)
+	repo.Writers = append(repo.Writers, depositor.sidecarId)
+	repo.Consented = append(repo.Consented, depositor.sidecarId)
+	world.publish()
+	world.depositAt(depositor, sealed, world.auth.Tip().Pin())
+
+	testRecordIngestThrough(t, ingester.open(), world)
+	if waiting := world.waitingIds(ingester, depositor); len(waiting) != 0 {
+		t.Fatalf("%d deposits wait", len(waiting))
+	}
+	if got := testRecordTexts(t, world.storedEntries(ingester.sidecarId)); !slices.Equal(got, []string{"written before the device was approved"}) {
+		t.Fatalf("the ingester wrote %v", got)
+	}
+	if reasons := ingester.alarmReasons(); len(reasons) != 0 {
+		t.Fatalf("the deposit raised %v", reasons)
+	}
+	entries := world.newReader(nil, nil)
+	if read := entries.sync(t, world); len(read) != 1 || len(entries.reasons()) != 0 {
+		t.Fatalf("a reader shows %d entries, alarms %v", len(read), entries.reasons())
+	}
+}
+
 // Beside a deposit that stands, what a state judges and refuses goes as before, each with bad_entry: another writer's
 // entry, and a deposit whose pin is off this chain, which this chain contradicts for good.
 func TestRecordIngestConsumesABadDepositBesideAStandingOne(t *testing.T) {

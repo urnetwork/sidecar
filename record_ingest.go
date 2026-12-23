@@ -7,7 +7,8 @@
 //	1 parse   a batch or entry that does not parse: consumed unrecorded, bad_entry
 //	2 signer  the header verifies under its writer's identity key as section 5.5's does, the writer is the deposit
 //	          ref's sidecar and log_id this log: else consumed unrecorded, bad_entry
-//	3 right   the writer could deposit here at the deposit push's own pin, never this ingester's; policy_version does
+//	3 right   the writer could deposit or write here at the deposit push's own pin, never this ingester's, since a
+//	          device consented while its deposit was on the way states a pin at which it writes; policy_version does
 //	          not pass that pin; no compromise revocation from a since_n at or before it; and no log entry after it
 //	          ended the right more than TimeSkewTimeout before the push's time_ms: else consumed unrecorded, bad_entry.
 //	          Only a judgement consumes: a pin off this chain is one; a pin ahead of this state waits, and one before
@@ -271,7 +272,7 @@ const (
 type recordDepositRight struct {
 	// The state at the push's own pin, nil for a pin off this chain, whose deposit is refused.
 	view RecordAuthView
-	// Whether the depositor could deposit there, no compromise reaches the pin and the right had not ended too long
+	// Whether the depositor could deposit or write there, no compromise reaches the pin and the right had not ended too long
 	// before the push. An entry's own policy_version is asked beside it.
 	held bool
 }
@@ -289,7 +290,9 @@ func recordDepositRightOf(auth RecordAuthView, logId Id, depositorId Id, deposit
 		return nil, err
 	}
 	pinVersion := deposit.AuthPin.GetVersion()
-	right := &recordDepositRight{view: view, held: view.Deposits(logId, depositorId)}
+	// one that writes there was consented while this deposit was on its way: planned before, or kept and deposited
+	// again after a site loss, it goes at its device's newest pin
+	right := &recordDepositRight{view: view, held: view.Deposits(logId, depositorId) || view.Writes(logId, depositorId)}
 	if since, compromised := auth.CompromisedSince(depositorId); compromised && since <= pinVersion {
 		right.held = false
 	}

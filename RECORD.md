@@ -396,8 +396,10 @@ order       per deposit ref, in version order (§11.12); per entry, no outcome h
   2 signer  VerifySigned as section 5.5; writer_sidecar_id equals the deposit ref's sidecar; log_id is this repo, but
             for a merged vault's entries, whose writer and log_id are the source's (D-RECORD-16); any failure:
             consume unrecorded, alarm
-  3 right   the writer could deposit here at the auth pin of the deposit's own push, never this ingester's, since a
-            member removed between deposit and ingest filed while admitted and §11.8's gate refused anything later;
+  3 right   the writer could deposit or write here at the auth pin of the deposit's own push, never this ingester's,
+            since a member removed between deposit and ingest filed while admitted and §11.8's gate refused anything
+            later; one that writes there is a device consented while its deposit was on the way, which goes at the
+            device's newest pin;
             policy_version does not pass that pin; §16.11's repo file checks apply: no compromise revocation from a
             since_n at or before it (§7.10), and no log entry after it ending the right more than 10 min before that
             push's time_ms; a merged vault's entry, whose right its source's log judged, at no pin (D-RECORD-16); any
