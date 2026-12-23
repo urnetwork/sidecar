@@ -12697,7 +12697,9 @@ horizon   folded_through: every file change at or below it, a removal as its mar
           name table; it rises only with a commit by the process that folded, so folds add no head write, and a stale
           value costs readers only statement reads
 lag       if a page-out's fold cannot finish within 11.8's 5 s rule, the commit proceeds without paging, the window
-          growing to at most 255 versions; past that, pushes to the ref get 429 FOLD_BEHIND with retry_after_ms
+          growing to at most 255 versions; past that, pushes to the ref get 429 FOLD_BEHIND with retry_after_ms; the
+          process goes on with that page off the reply path, and until it is written its commits on the ref leave the
+          page to it rather than fold the same entries beside it, except at 255 versions
 epochs    a fold writes the current path epoch's entries, each, while the head lists sources, with its state in its
           object metadata: carried, as the copy writes, when the change's source paths (its push record) name a
           source still holding the path, keeping that source's folded versions and drop mark and tagging its
