@@ -56,19 +56,29 @@ func (self *HarnessRun) prepareCrossing(ctx context.Context, call *HarnessCall, 
 	return self.crossingCard(call, view, private, fields, digest)
 }
 
-// The run as its record holds it, which ends with the entry its agent stands at. A turn's entries leave this device
-// when it ends, and the plan reads what left: they are sent first, or it would end before the turn that asks.
+// The run as its record holds it, up to the entry its agent stands at: what the record holds beside that path is state
+// the model reads nothing of. A turn's entries leave this device when it ends, and the plan reads what left, so they
+// are sent first.
 func (self *HarnessRun) planCrossing(ctx context.Context, agent *harnessAgent, record *SidecarRecord, reader *SessionContinue) (*sessionContinueWork, error) {
+	standing := func() string {
+		agent.stateLock.Lock()
+		defer agent.stateLock.Unlock()
+		if !agent.running || agent.closed {
+			return ""
+		}
+		return agent.leafNodeId
+	}
+	leaf := standing()
+	if leaf == "" {
+		return nil, fmt.Errorf("%w: its agent is not in a turn", ErrConnectionPrivateContainer)
+	}
 	sent := record.Flush(ctx)
-	work, err := reader.plan(ctx, &SessionContinueSpec{RunId: self.runId})
+	work, err := reader.plan(ctx, &SessionContinueSpec{RunId: self.runId, leaf: leaf})
 	if err != nil {
 		return nil, fmt.Errorf("%w: its run could not be planned: %w", ErrConnectionPrivateContainer, errors.Join(err, sent))
 	}
-	agent.stateLock.Lock()
-	same := agent.running && !agent.closed && agent.leafNodeId != "" && agent.leafNodeId == work.tip.entry.Id()
-	agent.stateLock.Unlock()
-	if !same {
-		return nil, fmt.Errorf("%w: its agent is not at the entry its record ends with, which was sent with %v", ErrConnectionPrivateContainer, sent)
+	if standing() != leaf || work.tip.entry.Id() != leaf {
+		return nil, fmt.Errorf("%w: its agent moved on from the entry", ErrConnectionPrivateContainer)
 	}
 	return work, nil
 }
