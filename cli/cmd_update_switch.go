@@ -424,7 +424,7 @@ func (self *urUpdater) selfTestThrough(ctx context.Context, link string, version
 	if err != nil {
 		return fmt.Errorf("%s --version failed: %w", link, err)
 	}
-	if strings.TrimSpace(string(output)) != urProgramName+" "+version {
+	if urReleaseName(strings.TrimSpace(string(output))) != urProgramName+" "+version {
 		return fmt.Errorf("%s --version named %q, not ur %s", link, strings.TrimSpace(string(output)), version)
 	}
 	if output, err := self.host.run(ctx, []string{link, "update", "--self-test"}); err != nil {
