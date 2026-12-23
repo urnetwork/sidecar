@@ -230,7 +230,8 @@ func (self *testCloudStoreKeeper) cloudKeepsStore(sidecarId Id) (bool, error) {
 }
 
 // A policy that no longer pins the image on the VM's boot disk starts it no more, and an enclave whose policy pins a
-// newer image beside its own starts again on its own, whose measurements the VM will show.
+// newer image beside its own starts again on its own, whose measurements the VM will show. Nor does an SEV-SNP machine of
+// Google's start for a device with no signed release to check it by.
 func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
 	first := world.finished(t, CloudKindAgentsEnclave)
@@ -246,6 +247,12 @@ func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 	}
 	if parsed, err := ParseEnclaveBootstrap(bootstrap, DefaultEnclaveFormatSettings()); err != nil || parsed.GetImageVersion() != own.GuestVersion || parsed.GetIncarnation() != 2 {
 		t.Fatalf("B %v, %v", parsed, err)
+	}
+	// this device could not check what the image shows on Google's SEV-SNP machines, which the stack's is by its type
+	world.verify.provider.Profiles = []*ComputePolicyProfile{own, testShieldedProfile(own)}
+	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
+		!strings.Contains(err.Error(), "no signed measurements") {
+		t.Fatalf("an SEV-SNP machine started with no release source: %v", err)
 	}
 	world.verify.provider.Profiles = []*ComputePolicyProfile{&newer}
 	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||

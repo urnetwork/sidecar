@@ -56,6 +56,7 @@ import (
 	"fmt"
 	"regexp"
 	"sync"
+	"time"
 )
 
 // The page host's operations.
@@ -353,6 +354,8 @@ type HarnessPageAgentView struct {
 	Running  bool            `json:"running"`
 	// page_closed for a run reopened after its page closed, until the person's next word; empty otherwise.
 	StopReason string `json:"stop_reason,omitempty"`
+	// What that run waits on, in words, beside its stop reason.
+	Waits string `json:"waits,omitempty"`
 	// The dialogs the run waits on (§7.6), as their ui_request events carried them.
 	Dialogs []*HarnessUiRequest `json:"dialogs,omitempty"`
 }
@@ -757,6 +760,7 @@ func (self *HarnessPageHost) view(agent HarnessAgent, created bool) *HarnessPage
 	self.stateLock.Unlock()
 	if !taken && !running {
 		view.StopReason = HarnessStopPageClosed
+		view.Waits = heldWaitOn(&HarnessWait{Row: "K-16", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsRun, On: "your next word"}, time.Time{})
 	}
 	return view
 }

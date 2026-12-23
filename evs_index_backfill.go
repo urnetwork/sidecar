@@ -28,6 +28,10 @@
 // DirectBytes merges its own entries. Who backfills is the schedule's (indexer_search.go): an indexer serving the
 // repo for search, else a desktop or the daemon where none serves it.
 //
+// A stream's own writer builds its companion push the same way (own; evs_index_record_content.go): it takes every push
+// its own row does not reach at once, waiting no BackfillAge, and raises that row alone, never a horizon, which speaks
+// for every writer.
+//
 // Barriers evs.index.backfill.built and .pushed, keyed <repo>:<ref>. No key is created, derived or unwrapped here: K_ref
 // comes derived, and doc_keys are MACs under it. A path is this device's own plaintext and goes into no log or
 // error's text (I-13). Not safe for concurrent use.
@@ -118,6 +122,9 @@ type indexBackfillArgs struct {
 	padKey func(ctx context.Context) (*indexPadKey, error)
 	// A record log's run cards, nil on every other ref.
 	cards indexBackfillCards
+	// The contents are this writer's own streams, which no other signs: the build is their companion push (1.2.6), with
+	// the units read from the replica rather than a journal.
+	own bool
 	// The DROPs a file-mode ref's own index is rewritten for (evs_index_drop.go); nil rewrites none.
 	drops *indexDropBackfill
 }
@@ -395,13 +402,19 @@ func (self *indexBackfillBuild) refWork(ctx context.Context, content indexConten
 	if args.verdictOf != nil {
 		verdict = args.verdictOf(refId)
 	}
+	floor := self.backfiller.floor(refId)
+	if args.own {
+		// every push of the stream is this writer's, so its own row reaches them as a horizon would
+		_, writerRows := indexCoverageRows(self.root, refId)
+		floor = max(floor, writerRows[args.writer])
+	}
 	coverage, err := indexCoverageOf(ctx, &indexCoverageArgs{
 		view:       view,
 		root:       self.root,
 		content:    content,
 		verdict:    verdict,
 		through:    ref.pin,
-		floor:      self.backfiller.floor(refId),
+		floor:      floor,
 		groupInbox: args.groupInbox,
 	})
 	if err != nil {
@@ -416,7 +429,7 @@ func (self *indexBackfillBuild) refWork(ctx context.Context, content indexConten
 		if counted.count != indexPushUnindexed {
 			continue
 		}
-		if counted.unjudged || cutoffMs < counted.push.signedTimeMs {
+		if counted.unjudged || !args.own && cutoffMs < counted.push.signedTimeMs {
 			h = counted.push.version - 1
 			break
 		}
@@ -443,7 +456,7 @@ func (self *indexBackfillBuild) refWork(ctx context.Context, content indexConten
 		if err := self.backfiller.readErasuresAt(ctx, epoch); err != nil {
 			return nil, err
 		}
-		blocked, err := args.cards.BlockedFrom(ctx, refId, max(coverage.horizon, self.backfiller.floor(refId)), ref.pin, epoch, view.erasureSet)
+		blocked, err := args.cards.BlockedFrom(ctx, refId, max(coverage.horizon, floor), ref.pin, epoch, view.erasureSet)
 		if err != nil {
 			return nil, err
 		}
@@ -530,6 +543,12 @@ func (self *indexBackfillBuild) refWork(ctx context.Context, content indexConten
 	}
 	ref.entryCount = len(self.pending) - entryCount
 
+	if args.own {
+		// 5 of a companion push: the writer's own row alone, below what it could not index yet
+		self.rows = append(self.rows, &protocol.IndexCoverage{RefId: refId.Bytes(), Version: h, Horizon: false})
+		return ref, nil
+	}
+
 	// 5: the horizon at h; on ur/index the writer's own row at the pin, where it signed nothing above h still unindexed
 	self.rows = append(self.rows, &protocol.IndexCoverage{RefId: refId.Bytes(), Version: h, Horizon: true})
 	if view.companion {
@@ -593,15 +612,18 @@ func (self *indexBackfillBuild) heldKeys(ctx context.Context) (*indexHeldKeys, e
 func (self *indexBackfillBuild) enter(ctx context.Context, refId Id, path string, state *indexContentState) error {
 	args := &self.backfiller.args
 	settings := self.view.settings
-	held, err := self.heldKeys(ctx)
-	if err != nil {
-		return err
-	}
 	name := []byte(path)
 	keyOf := func(chunk uint32) ([indexIdByteCount]byte, error) {
 		return indexDocKey(args.refKey, refId, name, chunk)
 	}
 	tombstonesFrom := func(chunk uint32) error {
+		if state.once {
+			return nil
+		}
+		held, err := self.heldKeys(ctx)
+		if err != nil {
+			return err
+		}
 		for ; ; chunk += 1 {
 			key, err := keyOf(chunk)
 			if err != nil {
@@ -624,6 +646,13 @@ func (self *indexBackfillBuild) enter(ctx context.Context, refId Id, path string
 		}
 		chunkCount = max(chunkCount, chunk+1)
 		if skipped {
+			if state.once {
+				return nil
+			}
+			held, err := self.heldKeys(ctx)
+			if err != nil {
+				return err
+			}
 			if held.live(key, state.version) {
 				self.pending = append(self.pending, &indexPendingDocument{kind: indexEntryTombstone, key: key, version: state.version})
 			}

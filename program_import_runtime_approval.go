@@ -92,8 +92,9 @@ func (self *programImportRuntime) file(ctx context.Context, action *SidecarActio
 }
 
 // Waits for the person's decision on request and answers their approval: an error where they refused it, at its
-// not_after, or where the request no longer reads. The notification is armed before the ledger is read.
-func (self *programImportRuntime) approved(ctx context.Context, gate *ApprovalGate, request *StoredApprovalRequest) (*ApprovalStatus, error) {
+// not_after, or where the request no longer reads. The notification is armed before the ledger is read. pull tells the tap
+// on a pull request, whose branch stays, from a write, which expires unrun (Appendix K's K-125 and K-126).
+func (self *programImportRuntime) approved(ctx context.Context, gate *ApprovalGate, request *StoredApprovalRequest, pull bool) (*ApprovalStatus, error) {
 	id, clock := request.ApprovalId(), gate.args.Clock
 	changed := make(chan struct{}, 1)
 	remove := gate.Inbox().AddUpdateCallback(func(updated Id) {
@@ -105,11 +106,14 @@ func (self *programImportRuntime) approved(ctx context.Context, gate *ApprovalGa
 		}
 	})
 	defer remove()
-	remaining := time.UnixMilli(request.Request.GetNotAfterMillis()).Sub(clock.Now())
-	if remaining <= 0 {
+	wait := &HarnessWait{Row: "K-126", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall, On: "your answer about an import's write",
+		Deadline: time.UnixMilli(request.Request.GetNotAfterMillis())}
+	if pull {
+		wait.Row, wait.On = "K-125", "your tap on an import's pull request"
+	}
+	if !clock.Now().Before(wait.Deadline) {
 		return nil, ErrProgramImportHeld
 	}
-	expired := clock.After(remaining)
 	for {
 		status, err := gate.Inbox().Status(id)
 		if err != nil || status == nil || !status.Tainted || ctx.Err() != nil || !clock.Now().Before(status.NotAfter) {
@@ -122,12 +126,10 @@ func (self *programImportRuntime) approved(ctx context.Context, gate *ApprovalGa
 		default:
 			return nil, ErrProgramImportHeld
 		}
-		select {
-		case <-ctx.Done():
+		if err := WaitRegistered(ctx, clock, wait, changed, nil); ctx.Err() != nil {
 			return nil, ctx.Err()
-		case <-expired:
+		} else if err != nil {
 			return nil, ErrProgramImportHeld
-		case <-changed:
 		}
 	}
 }
@@ -147,7 +149,7 @@ func (self *programImportRuntime) spend(ctx context.Context, action *SidecarActi
 	// the request's not_after bounds this wait, never the time its caller gives a call
 	resume := programImportWait(ctx)
 	defer resume()
-	status, err := self.approved(ctx, gate, effect.request)
+	status, err := self.approved(ctx, gate, effect.request, effect.deliver != nil)
 	if err != nil {
 		return err
 	}

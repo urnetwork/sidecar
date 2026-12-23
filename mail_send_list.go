@@ -12,7 +12,8 @@
 //	          or not this mailbox keeps a copy: every or/ record with such an outcome, every o/ entry no host has
 //	          started and this device's own sends its queue still holds. A failed send whose copy the person moved to
 //	          Trash is seen to and leaves this list, so the row need not stand for or/'s 30 days; one still on its way
-//	          stays, since moving a copy stops nothing
+//	          stays, since moving a copy stops nothing. While the mailbox's holder is away a send this device queued
+//	          is told without its copy where the cache holds none
 //	state     needs_attention where any domain's outcome is too_large, refused, tls_refused or failed, else on_its_way
 //	          where any is queued or deferred, else sent; unread where the send's record could not be read now, which
 //	          claims neither delivery nor failure
@@ -244,6 +245,11 @@ func (self *MailClient) findSendCopies(ctx context.Context, open map[Id]*MailSen
 		scan := &MailListArgs{Folder: folder, Limit: self.inboxSettings().ScanPageEntryCount}
 		for scanned := 0; scanned < scanMaxCount && 0 < len(missing); {
 			listed, err := view.List(ctx, scan)
+			if SmtpMailboxHolderAway(err) {
+				// the sends are told without their copies, which are on the holder
+				page.Untold = true
+				return nil
+			}
 			if err != nil {
 				return err
 			}
