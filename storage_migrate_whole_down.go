@@ -9,7 +9,8 @@
 //	          devices moving one store down only one goes on, and no log is ever continued twice
 //	log       api appended nothing since the plan ended, so its log is read whole, held to the tip this device had
 //	          verified before, verified from its Genesis with the config repo's pushes, and written to this device's
-//	          store, which continues it. api's tip is read again after, and must be the same
+//	          store, which continues it. Before that api stops its log at that tip for good (POST
+//	          /network/config/release): it appends nothing until the log is handed back, whatever the network pays
 //	back      a store that holds another log, a claim another migration holds, or a run that does not verify opens the
 //	          config repo again and leaves the hosted store as it was
 //	paid      the plan is asked for again under the claim. One that came back leaves the hosted store as it is; from

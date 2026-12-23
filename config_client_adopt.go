@@ -48,6 +48,31 @@ type sidecarConfigAdoptWire struct {
 	ConfigPushes [][]byte               `json:"config_pushes,omitempty"`
 }
 
+// POST /network/config/release with the client's token as bearer: api stops the network's hosted log at tip, for the
+// store of this Owner's device that takes it over, and appends nothing until it is handed back (§7.9's downgrade row).
+// A refusal is a *SidecarApiError: 409 config_adopted where the plan keeps the log hosted, 403 for a pin api's log does
+// not end at or a caller it refuses. The same call again answers the same tip.
+func (self *SidecarApi) PostConfigRelease(ctx context.Context, tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+	route := "POST /network/config/release"
+	if tip.GetVersion() == 0 || len(tip.GetChain()) != 32 {
+		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
+	}
+	reply := &sidecarConfigPinReply{}
+	if err := self.sendJson(ctx, &sidecarApiRequest{
+		route:     route,
+		operation: "config_release",
+		method:    "POST",
+		url:       self.settings.ApiUrl + "/network/config/release",
+		bearer:    true,
+	}, &sidecarConfigPinReply{N: tip.GetVersion(), Chain: tip.GetChain()}, reply); err != nil {
+		return nil, err
+	}
+	if reply.N == 0 || len(reply.Chain) != 32 {
+		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
+	}
+	return &bridge.AuthPin{Version: reply.N, Chain: reply.Chain}, nil
+}
+
 // POST /network/config/adopt with the client's token as bearer. A refusal is a *SidecarApiError: 409 local_store for a
 // network with no hosted store, 409 config_adopted where api holds another run, 403 for a run or a caller it refuses,
 // 503 while the store cannot be reached.

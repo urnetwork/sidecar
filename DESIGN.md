@@ -8331,7 +8331,10 @@ downgrade  from NetworkDowngradeTime api appends no more, answering 409 local_st
            call: the holder's continuation through VerifyContinuation, or an Owner device's empty
            continuation pinned at api's tip, which its own verified pin attests, the caller an untagged,
            not read_only device client whose sidecar the run admits standing at its tip, site loss's
-           uploader rule (QD-1569)
+           uploader rule (QD-1569). Before it sequences, the destination's holder, an Owner's device, has api
+           stop at its tip by POST /network/config/release, which records the hand-back's pin there and then:
+           hosted copies kept on credits have no grace whose payment would record it, so api would go on from
+           its own tip beside the holder. While the plan keeps the log hosted api refuses the release
 restore    a store restored from an export (§11.13.1), or a holder whose tip lies below a device's pin, as
            after a host rolled an indexer enclave's disk back, appends nothing until it has adopted devices'
            retained entries past its tip by site loss's local row; a device refuses its lower head meanwhile,
@@ -8706,7 +8709,8 @@ All three rename routes (server/controller/account_controller.go:13,160-256) cal
                        POST /network/config/reseed (member devices but read_only ones, reseed only; 7.9);
                        POST /network/config/adopt (a Pro or Team network with no entry 0 at api, an upgrade's
                        first migration, or a renewal's entries past api's tip; 7.9's Local stores; owner
-                       decision 816); on Community api answers the log's POSTs 409 local_store and keeps no
+                       decision 816); POST /network/config/release (an Owner's device of a Community network, api's
+                       log stopped at its tip for the store that takes it; 7.9's downgrade row); on Community api answers the log's POSTs 409 local_store and keeps no
                        route or row of its stores, each local store's holder answering the log's routes on
                        its evs/store socket with these bodies, and an island's holder POST
                        /evs/v1/store/pair to another member device while its pairing is open (7.9's Local
@@ -15246,7 +15250,7 @@ claim     the mover stops the config repo first, under the move's id. evs takes 
           devices only one goes on and no log is ever continued twice
 log       api takes no entry since the plan ended. Its log is read whole, verified from its Genesis with the config
           repo's pushes, held to the tip the mover had verified for itself, and written to the mover's store once
-          api's tip is read again and is the same
+          api has stopped at that tip for good (POST /network/config/release, §7.9's downgrade row)
 back      another move's claim, a store that keeps another log, or a run that does not verify opens the config repo
           again and leaves the hosted store as it was. An answer that was lost keeps the claim, and the same move
           goes on
@@ -33831,6 +33835,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `GET /network/config/projection?after=`; `POST /network/config/projection`, `/delta` | Client | Read authorization-log entries; publish a base or a statement, which api sequences into the log within §7.9's per-network append limits, answering 429 beyond them (revocations, `Suspend`, `BridgeWithdraw` and `RecoveryVeto` exempt) | §7.9, §7.17 |
 | `POST /network/config/reseed` | Client (member devices other than read_only ones; reseed mode only) | Resume the authorization log after a site loss from member devices' verbatim runs and pins: api checks links, signatures and signer rules against the restored `network_acl_head` and adopts each entry once devices of two members hold it, never re-sequencing | §7.9, §7.17 |
 | `POST /network/config/adopt` | Client (a Pro or Team network with no entry 0 at api, or one inside a downgrade's or lapse's grace) | An upgrade's first migration uploads its Community store's log, {genesis, entries from the retention point, their bases' rows, config_pushes from version 1}: api checks it as a new device would, as a site-loss upload and by descent from C_0, writes entry 0 and the entries at their positions and becomes the log's writer, refusing a second but for a renewal inside a grace, which returns its log's entries past api's tip at their positions, gates enforcing again (D-TEAM-36; [owner decision 816](#od-816)'s answer 20; §7.9's upgrade row; [owner decision 816](#od-816)) | §7.9, §7.17 |
+| `POST /network/config/release` | Client (an untagged, lasting device of an Owner's, of a Community network whose hosted log still stands) | Stops the hosted log at `{n, chain}`, its tip, for the store of that device that takes it over: api records the hand-back's pin and appends nothing until `POST /network/config/adopt` brings the log back, whatever the network pays meanwhile. 409 `config_adopted` while the plan keeps the log at api, 403 for another pin or another caller; the same call again answers the same tip (D-EVS-80; [owner decision 816](#od-816)) | §7.9, §11.13.1 |
 | `POST /acl/ack` | Client | Acknowledge an authorization-log position (propagation) | §8.17 |
 | `POST /acl/invite`, `/acl/accept-invite` | Client | Cross-network share invites, carrying sealed bridge tables | §8.17 |
 | `POST /socket/registrations` | Client (sidecar-classified, on the `strict_exp` allowlist) | Replace the full registration set, in pages of at most 1,024 entries over key ranges under one `set_version`, each taking a per-client bucket token; returns statuses, server time, keys; an `evs/store` registration carries `store_genesis`, its store Genesis's SHA-256, beside its mark in `app_mode`, both under its signed claim (D-SOCK-22; [owner decision 816](#od-816)'s answer 23) | §9.5, §9.15 |
