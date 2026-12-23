@@ -289,6 +289,39 @@ func TestEnclaveIndexerBootPrivateReceiver(t *testing.T) {
 	}
 }
 
+// The enclave's receiver runs outside the mail component's passes, so its host follows the block sets shared with it: it
+// looks again at each change, for as long as the receiver runs, and leaves no lease behind.
+func TestEnclaveIndexerFollowsTheBlockSets(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	client := world.client
+	ended := make(chan struct{})
+	run := &mailComponentRun{ctx: t.Context(), cancel: func() {}}
+	run.blockWatches.leases = map[Id]func(){NewId(): func() { close(ended) }}
+	receiver := &MailReceiver{done: make(chan struct{})}
+	changed := func() chan struct{} {
+		client.stateLock.Lock()
+		defer client.stateLock.Unlock()
+		return client.changed
+	}()
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		(&enclaveIndexerHost{}).followBlockSets(client, run, receiver)
+	}()
+	client.changedMailBlocks()
+	<-changed
+	select {
+	case <-left:
+		t.Fatal("a change ended what the receiver follows")
+	case <-ended:
+		t.Fatal("a change ended the lease of a set")
+	default:
+	}
+	close(receiver.done)
+	<-left
+	<-ended
+}
+
 // The status answer cannot activate an unassigned device or substitute
 // for the active listen grant, and an assignment cannot enable mail.
 func TestEnclaveIndexerBootListen(t *testing.T) {

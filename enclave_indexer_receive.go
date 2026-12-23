@@ -87,11 +87,38 @@ func (self *enclaveIndexerHost) receive(client *MailClient, run *mailComponentRu
 		return false
 	}
 	defer closeParts()
+	// before the first listen, or an incarnation that has just started would take a blocked sender's mail
+	client.loadFirstMailBlocks(run.ctx)
 	if !self.startReceiver(client, run, binding, receiver) {
 		return false
 	}
-	<-receiver.done
+	self.followBlockSets(client, run, receiver)
 	return true
+}
+
+// Keeps the block sets shared with this enclave until receiver ends, as the mail component's passes do for a device
+// (passMailBlocks): at each share or new set it hears of, and every CheckInterval. The wizard's own records are a member's
+// devices' alone, so that a pass ends before them here.
+func (self *enclaveIndexerHost) followBlockSets(client *MailClient, run *mailComponentRun, receiver *MailReceiver) {
+	defer client.watchMailBlocks(run)()
+	for {
+		// read before the pass, so a set that arrives meanwhile is not slept through
+		changed := func() chan struct{} {
+			client.stateLock.Lock()
+			defer client.stateLock.Unlock()
+			return client.changed
+		}()
+		wait := client.settings.CheckInterval
+		if retry := client.passMailBlocks(run); 0 < retry && retry < wait {
+			wait = retry
+		}
+		select {
+		case <-receiver.done:
+			return
+		case <-changed:
+		case <-client.clock.After(wait):
+		}
+	}
 }
 
 // The local health probe follows this exact receiver, including the
