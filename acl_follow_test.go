@@ -429,6 +429,80 @@ func (self *aclTestHeadReader) ReadConfigHead(ctx context.Context, configVersion
 	return self.head, nil
 }
 
+// A send of a device that has just started waits for the policy detail that names its addresses, for no longer than its
+// limit, and not at all where no detail is on its way (MAILDNS-10 with the laptop off).
+func TestMailSendWaitsForThePolicyDetail(t *testing.T) {
+	net := newTestConfigNet(t)
+	followerClock, clock := newTestConfigClock(), newTestConfigClock()
+	head, err := NewConfigHead(map[string][]byte{ConfigHeadGenesisPath: net.signedGenesis})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unavailable := fmt.Errorf("%w: the store does not answer yet", ErrConfigHeadUnavailable)
+	reader := &aclTestHeadReader{head: head, read: make(chan struct{}, 8)}
+	reader.fail.Store(&unavailable)
+	settings := DefaultAclSettings()
+	settings.Clock, settings.Log = followerClock, NewNoopLogger()
+	engine := NewAclEngine(net.owner.sidecarId, nil, nil, nil)
+	follower, err := NewAclFollower(context.Background(), &AclFollowerArgs{
+		Source: &aclTestFollowSource{state: net.log.State()}, Engine: engine, Heads: reader, Settings: settings,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(follower.Close)
+	retry := aclTestArmed(t, followerClock)
+	device := &Sidecar{}
+	device.configFollower.Store(&SidecarConfigFollower{
+		state: NewMonitorValue(SidecarConfigFollowerStanding), aclEngine: engine, aclFollower: follower,
+	})
+	mailSettings := DefaultMailSettings()
+	mailSettings.EnableBindTimeout = 13 * time.Second
+	client := &MailClient{sidecar: device, settings: mailSettings, clock: clock}
+	wait := func(ctx context.Context) chan error {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- client.awaitPolicyDetail(ctx, engine) }()
+		if armed := aclTestArmed(t, clock); armed != mailSettings.EnableBindTimeout {
+			t.Fatalf("a send waits %s for the policy's detail, not %s", armed, mailSettings.EnableBindTimeout)
+		}
+		return done
+	}
+	answer := func(done chan error, want error) {
+		t.Helper()
+		select {
+		case err := <-done:
+			if !errors.Is(err, want) {
+				t.Fatalf("a send that waited is answered %v, not %v", err, want)
+			}
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("a send still waits, not answered %v", want)
+		}
+	}
+
+	done := wait(t.Context())
+	clock.Advance(mailSettings.EnableBindTimeout)
+	answer(done, ErrMailUnbound)
+	ctx, cancel := context.WithCancel(t.Context())
+	done = wait(ctx)
+	cancel()
+	answer(done, context.Canceled)
+	if err := client.awaitPolicyDetail(t.Context(), NewAclEngine(net.owner.sidecarId, nil, nil, nil)); err != nil {
+		t.Fatalf("an engine of another follower was waited for: %v", err)
+	}
+
+	done = wait(t.Context())
+	reader.fail.Store(nil)
+	followerClock.Advance(retry)
+	answer(done, nil)
+	if follower.installedLocal() == nil {
+		t.Fatal("the send went on before the policy's detail was installed")
+	}
+	if err := client.awaitPolicyDetail(t.Context(), engine); err != nil {
+		t.Fatalf("with its detail here a send waits: %v", err)
+	}
+}
+
 // A device that starts asks for its config head before its store answers. It asks again by itself, ever less often to
 // the bound, so its ports open without a next base (BW-9 on a Community network, whose laptop is its own store).
 func TestAclFollowerAsksAgainForAHeadThatCouldNotBeRead(t *testing.T) {
