@@ -248,6 +248,12 @@ func TestHarnessDrivenTurn(t *testing.T) {
 		if !world.driven.agent.run.Tainted() {
 			t.Fatalf("%s: the run does not start tainted", name)
 		}
+		detach := world.harness.UiBroker().AttachPerson(world.driven.agent.run.Id())
+		open := world.driven.Attached()
+		detach()
+		if !open || world.driven.Attached() {
+			t.Errorf("%s: with a device on it the agent is open %v, without one %v", name, open, world.driven.Attached())
+		}
 
 		world.say(t, "/review the <b>change</b>")
 		events, card := world.card(t)
