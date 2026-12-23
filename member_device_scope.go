@@ -117,7 +117,7 @@ func (self *MemberDeviceScope) enrollmentEnded() bool {
 	if host.configFollower.Load() != opening.follower {
 		return true
 	}
-	if network, keychain := cachedMemberTeamNetwork(host.instance, identity.NetworkId); keychain != nil &&
+	if network, keychain, _ := cachedMemberTeamNetwork(host.instance, identity.NetworkId); keychain != nil &&
 		(network != opening.network || keychain != opening.keychain) {
 		return true
 	}
