@@ -64,18 +64,24 @@ func runUrSupportAutoSet(ctx context.Context, cli *urCli, options docopt.Opts, p
 	question := fmt.Sprintf("stop automatic reports of %s to URnetwork's support?", whose)
 	params.Auto = "off"
 	if options["on"] == true {
-		params.Auto = "on"
-		length := "30 days"
 		if days := urOptionString(options, "--days"); days != "" {
 			count, err := strconv.Atoi(days)
 			if err != nil || count < 1 {
 				return fmt.Errorf("%q is not a number of days", days)
 			}
 			params.Days = count
-			length = fmt.Sprintf("%d days", count)
-			if count == 1 {
-				length = "1 day"
+		} else {
+			// the daemon's own default, which the question names and the grant then takes
+			view := &sidecar.SupportAutoView{}
+			if err := cli.callDaemon(ctx, urMethodSupportAuto, params, false, view); err != nil {
+				return err
 			}
+			params.Days = view.DefaultDays
+		}
+		params.Auto = "on"
+		length := fmt.Sprintf("%d days", params.Days)
+		if params.Days == 1 {
+			length = "1 day"
 		}
 		question = fmt.Sprintf("send automatic reports of %s to URnetwork's support for %s? A report holds a failure's code, how often it came, sidecar's version and this system's kind, no text, no name and no address.",
 			whose, length)
@@ -141,7 +147,10 @@ func renderUrSupportAuto(cli *urCli, view *sidecar.SupportAutoView) {
 	for _, agent := range view.Agents {
 		cli.printf("agent %s: on until %s\n", sidecar.ApprovalPrintable(agent.Agent), until(agent.ExpiresMillis))
 	}
-	if !view.Network {
+	switch {
+	case !view.Network:
 		cli.printf("the network's support settings let none go now\n")
+	case !view.NetworkAgents:
+		cli.printf("the network's support settings let no agent's go now\n")
 	}
 }

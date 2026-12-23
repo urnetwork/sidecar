@@ -1177,6 +1177,8 @@ Text is the listed values in the listed order, one a line. Numbered enumerations
 | `program_schedule` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
 | `program_share` | empty | empty | none. The sealed version stays in V. Its run card identifies the program from the root session entry. |
 | `thread` | empty | empty | none. The member’s device reads the sealed entries from V to show the current thread. |
+| `redaction` | empty | empty | none. The member’s devices read the sealed decisions from V into their redaction lists. |
+| `redacted` | empty | empty | none. A reader shows it in the place of the entry it replaces. |
 
 ### 7.3 Claim state
 
@@ -1245,13 +1247,14 @@ A vault card reads its prompts from its context entries' `prompts`, which ingest
 class         1 capture        transcript, tool_call, hook_event, file_event, blob, model_call, session_entry
               2 action         context, change, permission, the approval family, route, publish, reach, restore,
                                model, cost, attestation, support_message, auto_verdict, enclave,
-                               program, program_schedule, program_share, thread
+                               program, program_schedule, program_share, thread, redaction, redacted
               3 coordination   claim, handoff, ask, answer, check, note
               4 announce       announce (§16.11's keep_days 30, from a newer entry or file or the item's expiry)
               5 request        request, decision, erasure_request
               6 accounting     membership, key, coverage, read, erasure, inventory, disclosure, copy
-              7 log            retention, log_settings, checkpoint, ledger_scope: no policy applies, and they last
-                               as long as the log, or a tree could no longer be rebuilt (section 10)
+              7 log            retention, log_settings, checkpoint, ledger_scope, redaction_confirm: no policy
+                               applies, and they last as long as the log, or a tree could no longer be rebuilt
+                               (section 10)
               8 bulk           session_blob: a run's large parts, which a policy of their own expires while the
                                nodes that name them stay, a pruned part reading by its size and hash in a rebuild
                                (DESIGN-COMPUTE.md 24.10)

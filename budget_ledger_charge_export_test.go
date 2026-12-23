@@ -69,31 +69,22 @@ func VerifyDeviceBudgetsCountChargesForTest(t *testing.T, device *Sidecar) {
 			t.Fatalf("the cap to raise for the %s is %d, want %d: %v", c.raise.Period, got, c.want, err)
 		}
 	}
+}
 
-	// an evaluation asks for its exact total, which is a raise of the cap or refused before anybody is asked
-	prior := computeBudgetRaiseEffectSource
-	t.Cleanup(func() { computeBudgetRaiseEffectSource = prior })
-	computeBudgetRaiseEffectSource = func(*ComputeClient, *StoredCanonicalAction) SidecarEffect { return &testComputeEffect{} }
-	client, err := device.ComputeClient()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct{ asked, want uint64 }{
-		{want: testBudgetUsd(20) * uint64(client.settings.BudgetRaiseCapMultiple)}, {asked: testBudgetUsd(31.50), want: testBudgetUsd(31.50)},
-		{asked: testBudgetUsd(20)}, {asked: testBudgetUsd(3)}, {asked: 1<<62 + 1},
+// An evaluation asks for its exact total, which is a raise of the cap or refused before anybody is asked.
+func TestBudgetRaiseAmount(t *testing.T) {
+	for _, c := range []struct {
+		current, asked uint64
+		want           int64
+	}{
+		{current: testBudgetUsd(20), want: 2 * int64(testBudgetUsd(20))},
+		{current: testBudgetUsd(20), asked: testBudgetUsd(31.50), want: int64(testBudgetUsd(31.50))},
+		{current: testBudgetUsd(20), asked: testBudgetUsd(20)}, {current: testBudgetUsd(20), asked: testBudgetUsd(3)},
+		{current: testBudgetUsd(20), asked: 1<<62 + 1}, {asked: testBudgetUsd(3)},
 	} {
-		request, err := host.BudgetRaise(t.Context(), &HarnessBudgetRaise{AgentId: active, Period: "run", Budget: &HarnessBudget{RunNanoUsd: testBudgetUsd(20)}, amountNanoUsd: c.asked})
-		if c.want == 0 {
-			if !errors.Is(err, ErrComputeBudgetRaiseInvalid) {
-				t.Fatalf("a raise from 20 USD to %d nano: %v", c.asked, err)
-			}
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if budget := request.Action.Action.GetBudget(); budget.GetAmount() != c.want || budget.GetCurrent() != testBudgetUsd(20) {
-			t.Fatalf("asked for %d nano, the request says %d over %d", c.asked, budget.GetAmount(), budget.GetCurrent())
+		raise := &HarnessBudgetRaise{Period: "run", amountNanoUsd: c.asked}
+		if got, err := raise.amount(c.current, 2); got != c.want || errors.Is(err, ErrComputeBudgetRaiseInvalid) != (c.want == 0) {
+			t.Errorf("a raise from %d to %d nano-USD asks for %d: %v", c.current, c.asked, got, err)
 		}
 	}
 }

@@ -223,7 +223,7 @@ func TestHarnessRunRecordsItsPlacement(t *testing.T) {
 	start := func(program Id) *InferRunPlacement {
 		t.Helper()
 		started, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "digest", Model: harnessStrengthTestWeakModel, Task: string(PickerBuild),
-			Program: &program, Budget: &HarnessBudget{Id: NewId()}})
+			Program: &program, Budget: &HarnessBudget{Id: NewId()}, Reviewer: &HarnessReviewer{Model: "auto"}})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -29,6 +29,8 @@ type testSupportAuto struct {
 	stateLock sync.Mutex
 	reads     int
 	err       error
+	// the registrations this device ended
+	revoked []Id
 }
 
 func (self *testSupportAuto) SupportAutoGrants(ctx context.Context) ([]*SupportAutoGrant, error) {
@@ -61,8 +63,20 @@ func (self *testSupportAuto) SupportAutoAgent(name string) (Id, error) {
 	return agentId, nil
 }
 
+func (self *testSupportAuto) SupportAutoAgentRevoked(agentId Id) (bool, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Contains(self.revoked, agentId), nil
+}
+
 func (self *testSupportAuto) SupportAutoSelf() (Id, error) {
 	return self.self, nil
+}
+
+func (self *testSupportAuto) revoke(agentId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.revoked = append(self.revoked, agentId)
 }
 
 func (self *testSupportAuto) readCount() int {
@@ -317,6 +331,232 @@ func TestSupportAutomaticReportsNeedTheGrantAsTheyLeave(t *testing.T) {
 	}
 	if view, err := laptop.client.AutomaticReports(t.Context()); err != nil || view.On {
 		t.Fatalf("a grant with no end: %+v, %v", view, err)
+	}
+}
+
+// The automatic reports that wait to be posted.
+func (self *testSupportWorld) waitingAutomatic() []string {
+	self.t.Helper()
+	items, err := self.client.outboxItems()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	codes := []string{}
+	for _, item := range items {
+		if item.Auto != nil && item.State == supportOutboxPending {
+			codes = append(codes, item.Auto.Code)
+		}
+	}
+	return codes
+}
+
+// A crash between the outbox and the state, on either side of the post, neither sends a failure twice nor forgets that
+// support closed its item.
+func TestSupportAutomaticReportGoesOnceAcrossACrash(t *testing.T) {
+	world, _, _ := newTestSupportAutoWorld(t, nil)
+	world.setAutoOnly(t)
+	world.service.failNext = 1
+	world.log.Event(SupportLogCodeStorageOpenFailed)
+	world.pass()
+	forget := func(change func(state *supportState)) {
+		t.Helper()
+		// what this process knew goes with it
+		world.client.autoRun = supportAutoRun{}
+		if err := world.client.changeState(func(state *supportState) error {
+			if len(state.AutoReports) != 1 {
+				t.Fatalf("the state counts %d reports", len(state.AutoReports))
+			}
+			change(state)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// it ended once the outbox took the report and before the state counted it
+	forget(func(state *supportState) { state.AutoReports = nil })
+	world.pass()
+	if waiting := world.waitingAutomatic(); !slices.Equal(waiting, []string{"storage.open_failed"}) {
+		t.Fatalf("after a crash the outbox holds %v", waiting)
+	}
+	world.clock.advance(time.Minute)
+	world.pass()
+	if codes := world.postedCodes(); len(codes) != 1 {
+		t.Fatalf("posted %v", codes)
+	}
+	// and once the outbox kept the service's answer and before the state noted the item
+	forget(func(state *supportState) { state.AutoReports[0].Entry = "" })
+	world.service.addEvent(&SupportServiceEvent{Entry: "100171", Seq: 2, Type: "status", Status: "closed", Final: true, By: "support"})
+	world.pass()
+	world.clock.advance(25 * time.Hour)
+	world.log.Event(SupportLogCodeStorageOpenFailed)
+	world.pass()
+	if codes := world.postedCodes(); len(codes) != 1 {
+		t.Fatalf("once support closed the item: %v", codes)
+	}
+}
+
+// The person's off holds from the next report on, though the pass that sends them has begun; a grant given again covers
+// nothing that waited from before it; and a report no pass could send within the window goes no more.
+func TestSupportAutomaticReportsStopWithTheGrant(t *testing.T) {
+	phone, _, configWorld := newTestSupportAutoWorld(t, nil)
+	laptop, _, _ := newTestSupportAutoWorld(t, configWorld)
+	laptop.setAutoOnly(t)
+	laptop.service.failNext = 2
+	laptop.log.Event(SupportLogCodeStorageOpenFailed)
+	laptop.log.Event(SupportLogCodeAppFailed, SupportLogFieldAppFailure(1))
+	laptop.pass()
+	if waiting := laptop.waitingAutomatic(); len(waiting) != 2 {
+		t.Fatalf("waiting %v", waiting)
+	}
+	laptop.clock.advance(time.Minute)
+	laptop.service.onEntry = func() {
+		if _, err := phone.client.SetAutomaticReports(context.Background(), &SupportAutoSetArgs{}); err != nil {
+			t.Error(err)
+		}
+	}
+	laptop.pass()
+	if codes, waiting := laptop.postedCodes(), laptop.waitingAutomatic(); len(codes) != 1 || len(waiting) != 0 {
+		t.Fatalf("turned off as the first went: posted %v, waiting %v", codes, waiting)
+	}
+	laptop.service.onEntry = nil
+
+	again, _, _ := newTestSupportAutoWorld(t, nil)
+	again.setAutoOnly(t)
+	again.service.failNext = 1
+	again.log.Event(SupportLogCodeStorageOpenFailed)
+	again.pass()
+	again.setAuto(&SupportAutoSetArgs{})
+	again.clock.advance(time.Minute)
+	again.setAutoOnly(t)
+	again.pass()
+	if codes, waiting := again.postedCodes(), again.waitingAutomatic(); len(codes) != 0 || len(waiting) != 0 {
+		t.Fatalf("off and on again: posted %v, waiting %v", codes, waiting)
+	}
+
+	held, _, _ := newTestSupportAutoWorld(t, nil)
+	held.setAutoOnly(t)
+	held.service.failNext = 1
+	held.log.Event(SupportLogCodeStorageOpenFailed)
+	held.pass()
+	held.sources.network = &SupportNetworkSettings{Egress: SupportEgressOff, Agents: true}
+	held.clock.advance(6 * 24 * time.Hour)
+	held.pass()
+	if waiting := held.waitingAutomatic(); len(waiting) != 1 {
+		t.Fatalf("held by the network within the window: %v", waiting)
+	}
+	held.sources.network = nil
+	held.clock.advance(24 * time.Hour)
+	held.pass()
+	if codes, waiting := held.postedCodes(), held.waitingAutomatic(); len(codes) != 0 || len(waiting) != 0 {
+		t.Fatalf("past the window: posted %v, waiting %v", codes, waiting)
+	}
+}
+
+// AgentRevoke ends an agent's reach at once: what waits is dropped, a session still open under the ended registration
+// is refused, under its own grant and the network's, and the settings show its grant no more.
+func TestSupportAutomaticReportsEndWithTheAgentsRegistration(t *testing.T) {
+	world, auto, configWorld := newTestSupportAutoWorld(t, nil)
+	world.log.Event(SupportLogCodeStorageOpenFailed)
+	world.setAuto(&SupportAutoSetArgs{On: true, Agent: "release-bot"})
+	world.setAuto(&SupportAutoSetArgs{On: true, Agent: "docs-bot"})
+	if _, err := world.agentReport("release-bot", "storage.open_failed"); err != nil {
+		t.Fatal(err)
+	}
+	auto.revoke(testSupportReleaseBot)
+	world.pass()
+	if codes, waiting := world.postedCodes(), world.waitingAutomatic(); len(codes) != 0 || len(waiting) != 0 {
+		t.Fatalf("a revoked agent's report: posted %v, waiting %v", codes, waiting)
+	}
+	if view, err := world.client.AutomaticReports(t.Context()); err != nil || len(view.Agents) != 1 || view.Agents[0].Agent != "docs-bot" {
+		t.Fatalf("the settings: %+v, %v", view, err)
+	}
+	world.clock.advance(25 * time.Hour)
+	if _, err := world.agentReport("release-bot", "storage.open_failed"); SupportRefusalOf(err) != SupportRefusalGrantRequired {
+		t.Fatalf("under its own grant: %v", err)
+	}
+	world.setAutoOnly(t)
+	if _, err := world.agentReport("release-bot", "storage.open_failed"); SupportRefusalOf(err) != SupportRefusalGrantRequired {
+		t.Fatalf("under the network's grant: %v", err)
+	}
+	if _, err := world.agentReport("docs-bot", "storage.open_failed"); err != nil {
+		t.Fatalf("another agent: %v", err)
+	}
+	// the person's next change takes the ended agent's grant out of their vault
+	read, err := configWorld.store.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grants, err := supportAutoGrantsOf(read); err != nil || len(grants) != 2 || slices.ContainsFunc(grants, func(grant *SupportAutoGrant) bool {
+		return grant.AgentId != nil && *grant.AgentId == testSupportReleaseBot
+	}) {
+		t.Fatalf("the vault's grants: %+v, %v", grants, err)
+	}
+
+	// the daemon's own source reads the registration AgentRevoke ended
+	sidecar, _, _ := newAgentTestSidecar(t)
+	source := &memberSupportAutoSource{sidecar: sidecar}
+	agentId, err := sidecar.ResolveAgentId("builder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revoked, err := source.SupportAutoAgentRevoked(agentId); err != nil || revoked {
+		t.Fatalf("a standing registration: %v, %v", revoked, err)
+	}
+	if err := sidecar.AgentRevoke(agentId); err != nil {
+		t.Fatal(err)
+	}
+	if revoked, err := source.SupportAutoAgentRevoked(agentId); err != nil || !revoked {
+		t.Fatalf("an ended registration: %v, %v", revoked, err)
+	}
+}
+
+// A repeat the service joins to a final item stops the code, though that item stands in another member's conversation
+// and no event of it reaches this device.
+func TestSupportAutomaticReportStopsAtAFinalAnswer(t *testing.T) {
+	world, _, _ := newTestSupportAutoWorld(t, nil)
+	world.setAutoOnly(t)
+	world.service.entryAnswer = map[string]any{"id": "100090", "status": "fixed", "fixed_in": "2026.11.30-1", "final": true, "coalesced": true}
+	world.log.Event(SupportLogCodeStorageOpenFailed)
+	world.pass()
+	if stubs, err := world.client.List(nil); err != nil || len(stubs) != 1 || !stubs[0].Final || stubs[0].FixedIn != "2026.11.30-1" {
+		t.Fatalf("the item: %+v, %v", stubs, err)
+	}
+	for range 2 {
+		world.clock.advance(25 * time.Hour)
+		world.log.Event(SupportLogCodeStorageOpenFailed)
+		world.pass()
+	}
+	if codes := world.postedCodes(); len(codes) != 1 {
+		t.Fatalf("after the service said the item is final: %v", codes)
+	}
+}
+
+// While the network's grant stands the preview shows what it would send, no failure from before it.
+func TestSupportAutomaticPreviewShowsWhatTheGrantCovers(t *testing.T) {
+	world, _, _ := newTestSupportAutoWorld(t, nil)
+	world.log.Event(SupportLogCodeStorageOpenFailed)
+	world.log.Event(SupportLogCodeAppFailed, SupportLogFieldAppFailure(1))
+	shown := func() []string {
+		t.Helper()
+		preview, err := world.client.PreviewAutomaticReports(t.Context(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		codes := []string{}
+		for _, report := range preview.Reports {
+			codes = append(codes, report.Report.Component+"."+report.Report.Code+" "+report.Report.Occurrences)
+		}
+		slices.Sort(codes)
+		return codes
+	}
+	if codes := shown(); !slices.Equal(codes, []string{"app.failed 1", "storage.open_failed 1"}) {
+		t.Fatalf("while it is off: %v", codes)
+	}
+	world.clock.advance(time.Minute)
+	world.setAutoOnly(t)
+	world.log.Event(SupportLogCodeAppFailed, SupportLogFieldAppFailure(1))
+	if codes := shown(); !slices.Equal(codes, []string{"app.failed 1"}) {
+		t.Fatalf("under the grant: %v", codes)
 	}
 }
 

@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The ordinary program launcher must never bypass the scoped template
 // checks or expose a finding from a paused rule.
