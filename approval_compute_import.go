@@ -33,6 +33,8 @@ type ProgramImportSettings struct {
 	NameMaxByteCount int
 	// Maximum number of host names per phase. Zero leaves no network.
 	HostMaxCount int
+	// Maximum hosts the setup's byte log names. Zero names only the approved ones.
+	UsageMaxCount int
 	// Maximum value in bytes of a non-secret environment variable. Zero permits only empty values.
 	EnvMaxByteCount int
 	// Minimum minutes before idle stop. Zero permits immediate stops.
@@ -80,7 +82,7 @@ func DefaultProgramImportSettings() *ProgramImportSettings {
 	return &ProgramImportSettings{
 		BranchCommitMaxCount: 250, PullTitleMaxCharCount: 256,
 		CommandMaxCount: 256, CommandNameMaxByteCount: 128, CommandDescriptionMaxByteCount: 1024,
-		NameMaxByteCount: 32, HostMaxCount: 20, EnvMaxByteCount: 256, IdleMinMinutes: 5, IdleMaxMinutes: 240, IdleMinutes: 30, MonthNanoUsd: 20_000_000_000, SetupTimeout: 20 * time.Minute}
+		NameMaxByteCount: 32, HostMaxCount: 20, UsageMaxCount: 256, EnvMaxByteCount: 256, IdleMinMinutes: 5, IdleMaxMinutes: 240, IdleMinutes: 30, MonthNanoUsd: 20_000_000_000, SetupTimeout: 20 * time.Minute}
 }
 
 // The protocol requires full commits and exact digests. A path through a branch is never a pin.

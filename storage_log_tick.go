@@ -149,6 +149,10 @@ func (self *storageLogTicks) activate(ctx context.Context, proposalId []byte) er
 	}
 	if tick != nil {
 		_, err := self.sequencer.AppendTickSpaced(ctx, self.networkId, tick, self.settings.TickInterval)
+		if configLogMoved(err) {
+			// the log's new holder activates it
+			return nil
+		}
 		spacing := &ConfigSequencerTickSpacingError{}
 		if !errors.As(err, &spacing) {
 			return err

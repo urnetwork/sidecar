@@ -216,6 +216,11 @@ func (self *programImportGuest) Install(ctx context.Context, request *ProgramImp
 		!maps.Equal(request.Environment, programImportEnvironment(fields)) {
 		return ErrProgramImportChanged
 	}
+	for _, item := range request.Off {
+		if item.Enabled || slices.Contains(fields.On, item.Path) {
+			return ErrProgramImportChanged
+		}
+	}
 	enabled := make([]string, 0, len(request.Items)+1)
 	if self.script != "" {
 		enabled = append(enabled, strings.TrimPrefix(self.script, "./"))

@@ -1193,12 +1193,15 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// Only the kernel peer's live, synchronized run may enter a
 	// noninteractive command. No shell or person grant crosses here.
-	sshRun := daemon.SshRunMethod(settings.Ingest, func(ctx context.Context, core *sidecar.Sidecar, pid int) (*sidecar.Id, error) {
+	runForPid := func(ctx context.Context, core *sidecar.Sidecar, pid int) (*sidecar.Id, error) {
 		return mcpServer.Binder().RunForPid(ctx, core, pid)
-	})
-	if err := daemon.RegisterMethod(sshRun); err != nil {
-		daemon.Close()
-		return err
+	}
+	// ur bash binds to the same runs, so an agent's is never taken for the person's (DESIGN-COMPUTE §37.16)
+	for _, method := range []*sidecar.DaemonMethod{daemon.SshRunMethod(settings.Ingest, runForPid), daemon.HumanBashMethod(settings.Ingest, runForPid, mcpServer.Binder().AgentForPid)} {
+		if err := daemon.RegisterMethod(method); err != nil {
+			daemon.Close()
+			return err
+		}
 	}
 	// ur hook's hook.event, which shares the server's run bindings (§16.7)
 	for _, method := range mcpServer.DaemonMethods() {

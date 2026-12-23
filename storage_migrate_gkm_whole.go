@@ -312,7 +312,8 @@ func (self *EvsRepo) PlaceWholeMigration(ctx context.Context, migrationId Id) er
 	}
 	call := evsPlaceCall(self.repoId)
 	call.path += "?migration=whole-" + evsUrlId(migrationId)
-	return self.callLifecycle(ctx, call)
+	// the destination adopted the log just now, which its gate may not hold yet
+	return self.callFreshAdmin(ctx, call, storageMergePlaceLagging)
 }
 
 // Ties the destination arrival to the exact group floor and form inventory read from
