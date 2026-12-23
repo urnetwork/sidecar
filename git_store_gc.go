@@ -355,8 +355,8 @@ func (self *GitStore) removePacks(packs []*gitPack, joined string) error {
 }
 
 // Packs oids into one pack, answering its name and those it holds: with packer where there is one, else in this process,
-// the deltas between objects of standing copied. One gone meanwhile is left out. The pack takes modTime, the latest of
-// what it replaces, so what nothing reaches does not grow young by being packed.
+// the deltas between objects of standing copied. One gone meanwhile, or past the store's limits, is left out. The pack
+// takes modTime, the latest of what it replaces, so what nothing reaches does not grow young by being packed.
 func (self *GitStore) repack(ctx context.Context, packer GitStorePacker, oids []EvsGitOid, standing []*gitPack, modTime time.Time) (string, []EvsGitOid, error) {
 	inputs := make([]*gitPackInput, 0, len(oids))
 	oidInputs := map[EvsGitOid]*gitPackInput{}
@@ -386,8 +386,8 @@ func (self *GitStore) repack(ctx context.Context, packer GitStorePacker, oids []
 		} else {
 			var content io.ReadCloser
 			var err error
-			kind, size, content, err = self.open(ctx, oid)
-			if errors.Is(err, ErrEvsGitObjectMissing) {
+			kind, size, content, err = self.openWide(ctx, oid)
+			if errors.Is(err, ErrEvsGitObjectMissing) || errors.Is(err, ErrGitFileTooLarge) {
 				continue
 			}
 			if err != nil {
@@ -420,13 +420,13 @@ func (self *GitStore) repack(ctx context.Context, packer GitStorePacker, oids []
 	if len(inputs) == 0 {
 		return "", nil, nil
 	}
-	if err := gitPackNames(ctx, inputs, oidInputs, self.open); err != nil {
+	if err := gitPackNames(ctx, inputs, oidInputs, self.openWide); err != nil {
 		return "", nil, err
 	}
 	name := ""
 	var err error
 	if packer == nil {
-		name, err = self.writePack(ctx, inputs, self.open)
+		name, err = self.writePack(ctx, inputs, self.openWide)
 	} else {
 		name, err = self.packWith(ctx, packer, inputs)
 	}
@@ -694,7 +694,7 @@ func (self *GitStore) reached(ctx context.Context, result *gitStoreUpkeepResult)
 	if head.Oid != nil {
 		roots = append(roots, *head.Oid)
 	}
-	return reached, gitWalkReached(ctx, self.open, roots, reached)
+	return reached, gitWalkReached(ctx, self.openWide, roots, reached)
 }
 
 // Marks what a registered worktree reaches and keeps when it was seen: false for one whose directory is gone.
@@ -720,7 +720,7 @@ func (self *GitStore) walkWorktree(ctx context.Context, id Id, worktree *gitStor
 	open := func(ctx context.Context, oid EvsGitOid) (string, int64, io.ReadCloser, error) {
 		kind, size, content, err := repository.objects.openLoose(oid)
 		if errors.Is(err, ErrEvsGitObjectMissing) {
-			return self.open(ctx, oid)
+			return self.openWide(ctx, oid)
 		}
 		return kind, size, content, err
 	}

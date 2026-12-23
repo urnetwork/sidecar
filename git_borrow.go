@@ -647,6 +647,11 @@ func (self *GitRepository) settle(ctx context.Context) error {
 		return err
 	}
 	defer writer.Abort()
+	// a person's own git commits files of any size, and all a pushed commit names goes where the commit does
+	loose := self.objects
+	if store.wide != store.loose {
+		loose, writer.loose = self.objects.unlimited(), store.wide
+	}
 	// the worktree's own objects a walk from the tips meets, each after the one that led to it
 	own := []EvsGitOid{}
 	seen := map[EvsGitOid]bool{}
@@ -663,8 +668,8 @@ func (self *GitRepository) settle(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		names, err := self.ownNames(oid)
-		if errors.Is(err, ErrGitObjectCorrupt) {
+		names, err := gitLooseNames(loose, oid)
+		if errors.Is(err, ErrGitObjectCorrupt) || errors.Is(err, ErrGitFileTooLarge) {
 			// it stays as it is, and is no one's to borrow
 			continue
 		}
@@ -681,7 +686,7 @@ func (self *GitRepository) settle(ctx context.Context) error {
 			return err
 		}
 		oid := own[at]
-		kind, size, content, err := self.objects.openLoose(oid)
+		kind, size, content, err := loose.openLoose(oid)
 		if err == nil {
 			held := false
 			if held, err = store.has(oid); err == nil && !held {
@@ -726,9 +731,9 @@ func (self *GitRepository) settle(ctx context.Context) error {
 	return self.writeBorrowState()
 }
 
-// What one of the worktree's own loose objects names, a blob's nothing.
-func (self *GitRepository) ownNames(oid EvsGitOid) ([]EvsGitOid, error) {
-	kind, _, content, err := self.objects.openLoose(oid)
+// What one of loose's objects names, a blob's nothing.
+func gitLooseNames(loose *GitObjectStore, oid EvsGitOid) ([]EvsGitOid, error) {
+	kind, _, content, err := loose.openLoose(oid)
 	if err != nil {
 		return nil, err
 	}
