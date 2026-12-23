@@ -388,8 +388,9 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 		if err != nil || fixture.refId == (sidecar.Id{}) {
 			t.Fatalf("writer's main ref in repo %s: %s, %v", fixture.repoId, fixture.refId, err)
 		}
-		readerRepo := testDaemonGitReader(t, world, engines, writer, reader, fixture.repoId).Repo(fixture.repoId)
+		// before the invitation: once in the repo, the reader's own rounds may bring its index at any time
 		checkCold(*fixture)
+		readerRepo := testDaemonGitReader(t, world, engines, writer, reader, fixture.repoId).Repo(fixture.repoId)
 		listing, err := readerRepo.List(world.ctx, &sidecar.EvsReadArgs{RefName: sidecar.EvsMainRefName, Fresh: true})
 		if err != nil || listing == nil || listing.RefId != fixture.refId || listing.HeadVersion != commit.Version ||
 			!slices.ContainsFunc(listing.Entries, func(entry *sidecar.EvsListEntry) bool { return string(entry.Name) == path }) {
@@ -399,8 +400,23 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 
 	client := dialDaemonSearchReaders(t, world, devices)
 	defer client.Close()
+	// what the cache holds of a ref is that ref's own files, whichever repo a sync named
+	checkSeparate := func(fixture indexedRepo, held *sidecar.SearchCacheRef) {
+		t.Helper()
+		if held.RepoId != fixture.repoId || held.RefId != fixture.refId || slices.ContainsFunc(held.Files, func(file sidecar.SearchCacheFile) bool {
+			return file.Key.RepoId != fixture.repoId || file.Key.RefId != fixture.refId
+		}) {
+			t.Fatalf("reader's index for repo %s holds another ref's files: %+v", fixture.repoId, held)
+		}
+	}
+	// The sync of one repo runs one round, that repo's (syncDaemonReaderRepo). The other's index may be here all the
+	// same: a change of the sidecar's state starts a round of every ref it reads (memberSearchHost.run).
 	syncDaemonReaderRepo(t, world, client, pair.networkId, repos[0].repoId)
-	checkCold(repos[1])
+	if held, err := cache.Ref(repos[1].repoId, repos[1].refId); err != nil {
+		t.Fatal(err)
+	} else if held != nil {
+		checkSeparate(repos[1], held)
+	}
 	syncDaemonReaderRepo(t, world, client, pair.networkId, repos[1].repoId)
 	checkSynced := func(t *testing.T, fixture indexedRepo) *sidecar.SearchCacheRef {
 		t.Helper()
@@ -411,6 +427,7 @@ func TestDaemonSearchRepoScopeKeepsGrantedReposSeparate(t *testing.T) {
 			}) {
 			t.Fatalf("reader's synchronized encrypted index for repo %s: %+v, %v", fixture.repoId, held, err)
 		}
+		checkSeparate(fixture, held)
 		return held
 	}
 	for _, fixture := range repos {
