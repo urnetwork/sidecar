@@ -595,11 +595,8 @@ func parseSafetyApprovalMode(raw []byte) (string, error) {
 // through the daemon's standing follower and its attached EVS component (the daemon's, and approvals.settings'). Either
 // owner must still hold the read when it returns, or it reads nothing.
 func (self *Sidecar) safetyApprovalSettingsHere(ctx context.Context) (*SafetyApprovalSettings, error) {
-	if self.MemberReplica() != nil {
-		return self.SafetyApprovalSettings(ctx)
-	}
-	return self.safetyApprovalSettingsFrom(ctx, self.daemonSafetyApprovalScope, self.observeDaemonApprovalEvs,
-		self.checkDaemonSafetyApprovalScope)
+	source := self.safetyApprovalSourceHere()
+	return self.safetyApprovalSettingsFrom(ctx, source.take, source.observe, source.check)
 }
 
 // The person's approvals key and acknowledgment as auto_ok reads them at each taint-driven decision (SafetyModeSource;

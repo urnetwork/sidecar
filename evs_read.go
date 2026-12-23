@@ -212,6 +212,26 @@ type evsProvenanceReadFunction func(ctx context.Context, repo *EvsRepo, result *
 // the forwarding role's legs, where a read gives no provenance. Written only by init.
 var evsProvenanceRead evsProvenanceReadFunction
 
+// What one client's reads do once and share (evs_read_shared.go; DESIGN-THIRD-PASS §53.4). Every method answers a caller
+// that has passed its own gates, and holds what it answers to none of them.
+type evsReadSharing interface {
+	// A request's reply that is not fresh, joined by an identical one whose caller's own pushes hold it to the same
+	// ownFloor. The reply is the caller's to change, and what its parts point at is not. Its objects are in budget, nil
+	// for one of their own.
+	reply(ctx context.Context, repo *EvsRepo, refId Id, request *protocol.EvsReadRequest, ownFloor uint64, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error)
+	// The checked content of the version verified answers, whose fields and file id the caller opened, and its oid;
+	// false for one that is read alone. The caller closes the content.
+	content(ctx context.Context, repo *EvsRepo, result *evsReadResult, verified *EvsVerifiedPath, fields *protocol.EvsSealedFields, fileId Id) (*Blob, EvsGitOid, bool, error)
+	// The sealed metadata of a verified statement's push, which read reads from its record and checks. Nobody writes it.
+	pushMetadata(ctx context.Context, repo *EvsRepo, refId Id, statement *EvsVerifiedStatement, read func(ctx context.Context) ([]byte, error)) ([]byte, error)
+	// Drops what is kept and keeps nothing more.
+	close()
+}
+
+// Makes a client's sharing, nil on the ios_extension legs, where each read works alone: a deliberate seam
+// (check/legs_closure_test.go's iosExtensionLegSeams). Written only by init.
+var newEvsReadSharing func(client *EvsClient) evsReadSharing
+
 // Keeps a verified read with the chain it used, under the cache context captured before the read started.
 type evsReadCacheFunction func(
 	ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, args *EvsReadArgs, info *EvsFileInfo,
@@ -538,6 +558,10 @@ type evsReadResult struct {
 	// set only by ReadHead and ReadVersion (EvsReadArgs.MaxByteCount): a file past it by its sealed size is refused
 	// before its chain is read, 0 for any size
 	maxByteCount int64
+	// set only by ReadHead and ReadVersion: the content may be another caller's work (evsReadSharing), and keepsObjects
+	// says the caller keeps the sealed ranges after, so they come with it
+	shares       bool
+	keepsObjects bool
 }
 
 // One round's reply: its parts as they arrived and their objects, its head verified but not pinned, and the ref pin
@@ -658,7 +682,12 @@ func (self *EvsRepo) readRoundFromPin(ctx context.Context, refId Id, keys *evsRe
 func (self *EvsRepo) postReadSeeingOwnPushes(ctx context.Context, refId Id, request *protocol.EvsReadRequest, budget *BlobBudget) (*evsReadReply, *evsReadObjects, error) {
 	epochs := self.client.epochs
 	committed := epochs.committedVersion(self.repoId, refId)
-	reply, objects, err := self.client.postReadWithin(ctx, self.repoId, request, budget)
+	reply, objects, err := func() (*evsReadReply, *evsReadObjects, error) {
+		if sharing := self.client.sharing; sharing != nil && !request.Fresh {
+			return sharing.reply(ctx, self, refId, request, epochs.ownFloor(self.repoId, refId), budget)
+		}
+		return self.client.postReadWithin(ctx, self.repoId, request, budget)
+	}()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1096,6 +1125,10 @@ func (self *EvsRepo) readFileOnline(ctx context.Context, refId Id, args *EvsRead
 	}
 	result.mailSegment = mailSegment
 	result.maxByteCount = args.MaxByteCount
+	// a version under prefix rules or a listeners repo's is held to more than its entry, and a mail segment's original
+	// bytes go to the mailbox's own readers alone
+	result.shares = !mailSegment && !listeners && view == nil && ruled == nil
+	result.keepsObjects = keep != nil
 	if !args.Provenance || evsProvenanceRead == nil {
 		info, err := self.reconstruct(ctx, result, verified, out)
 		if err != nil {

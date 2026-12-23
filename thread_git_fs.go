@@ -13,10 +13,11 @@
 //	walls      each of the three is an os.Root: no name escapes it by `..` or a link
 //	special    only a regular file opens: a FIFO, socket or device in a worktree is never opened, so the scan never
 //	           blocks on one
-//	packs      git's packs, which the bundled git never reads (git_objects.go), are read here: each .idx (version 2)
-//	           found by binary search, each object inflated and its deltas applied (EvsGitDeltaApply), up to
+//	packs      git's packs are read through the reader the device's store uses (git_pack_read.go), within
 //	           ThreadScanSettings' bounds, and served as the loose object git would have written, so the object
 //	           store checks its oid as it checks any (an object store's read is its check)
+//	borrowed   objects/info/alternates is followed as git follows it, for the objects this repository's own refs lead
+//	           to: a worktree `ur git` made keeps its pushed history in the device's store (git_borrow.go)
 //
 // Not safe for concurrent use: one scan reads one repository at a time (§36.8's when).
 
@@ -26,7 +27,6 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -56,16 +56,6 @@ var threadGitCommonNames = []string{
 // Names under a common name that are the worktree's own after all (path.c's exceptions).
 var threadGitWorktreeExceptions = []string{"logs/HEAD", "refs/bisect", "refs/worktree", "refs/rewritten", "info/sparse-checkout"}
 
-// pack object types (gitformat-pack)
-const (
-	threadPackCommit   = 1
-	threadPackTree     = 2
-	threadPackBlob     = 3
-	threadPackTag      = 4
-	threadPackOfsDelta = 6
-	threadPackRefDelta = 7
-)
-
 // A read-only GitFileSystem over a repository the person keeps.
 type threadGitFileSystem struct {
 	worktreePath string
@@ -77,37 +67,14 @@ type threadGitFileSystem struct {
 	settings     *ThreadScanSettings
 
 	// Verified objects from an EVS read, discarded with this scan.
-	replay    map[EvsGitOid]*threadPackObject
-	packsRead bool
-	packs     []*threadGitPack
+	replay map[EvsGitOid]*gitPackedObject
+	// The repository's packs and those of the object directories it borrows (objects/info/alternates), read at the
+	// first object that is not loose.
+	packs      *gitPackSet
+	packsRead  bool
+	alternates []*os.Root
 	// the views of the repository's linked worktrees a scan opened, closed with this one
 	linked []*threadGitFileSystem
-	// resolved packed objects by pack and offset, held to PackCacheByteCount
-	cache          map[threadPackKey]*threadPackObject
-	cacheOrder     []threadPackKey
-	cacheByteCount int64
-}
-
-// One packed object's place: the pack's index in the scan's list and the object's offset in it.
-type threadPackKey struct {
-	pack   int
-	offset int64
-}
-
-// One packed object read whole, its deltas applied.
-type threadPackObject struct {
-	kind    string
-	content []byte
-}
-
-// One pack and its index, open for the scan.
-type threadGitPack struct {
-	index     *os.File
-	pack      *os.File
-	packSize  int64
-	count     uint32
-	fanout    [256]uint32
-	bigOffset int64
 }
 
 // Opens the repository whose worktree is at worktreePath: its `.git` a directory, or a file naming its gitdir.
@@ -117,7 +84,12 @@ func openThreadGitFileSystem(worktreePath string, settings *ThreadScanSettings) 
 	if err != nil {
 		return nil, err
 	}
-	self := &threadGitFileSystem{worktreePath: worktreePath, worktree: worktree, settings: settings, cache: map[threadPackKey]*threadPackObject{}}
+	self := &threadGitFileSystem{worktreePath: worktreePath, worktree: worktree, settings: settings}
+	self.packs = newGitPackSet(gitPackLimits{
+		chainCount: settings.DeltaChainCount, cacheByteCount: settings.PackCacheByteCount, indexCacheByteCount: settings.PackCacheByteCount,
+		objectByteCount: max(settings.Git.FileByteCount, int64(settings.Git.ObjectByteCount)),
+	})
+	self.packs.base = self.looseObject
 	gitDirPath, err := threadGitDirOf(worktree, worktreePath, settings)
 	if err != nil {
 		self.Close()
@@ -202,12 +174,8 @@ func (self *threadGitFileSystem) Close() error {
 		linked.Close()
 	}
 	self.linked = nil
-	for _, pack := range self.packs {
-		pack.index.Close()
-		pack.pack.Close()
-	}
-	self.packs = nil
-	for _, root := range []*os.Root{self.worktree, self.gitDir, self.common} {
+	self.packs.Close()
+	for _, root := range append([]*os.Root{self.worktree, self.gitDir, self.common}, self.alternates...) {
 		if root != nil {
 			root.Close()
 		}
@@ -256,7 +224,7 @@ func (self *threadGitFileSystem) Open(name string) (io.ReadCloser, error) {
 	info, err := root.Lstat(within)
 	if errors.Is(err, fs.ErrNotExist) && root == self.common {
 		if oid, ok := threadLooseObjectOid(within); ok {
-			return self.openPacked(oid)
+			return self.openElsewhere(oid)
 		}
 	}
 	if err != nil {
@@ -339,18 +307,27 @@ func threadLooseObjectOid(within string) (EvsGitOid, bool) {
 	return EvsGitOid(decoded), true
 }
 
-// A packed object served as the loose object git would have written: `<kind> <size>\0<content>`, deflated stored.
-func (self *threadGitFileSystem) openPacked(oid EvsGitOid) (io.ReadCloser, error) {
+// An object the repository holds in no loose file of its own: from its packs or what it borrows, served as the loose
+// object git would have written, `<kind> <size>\0<content>`, deflated stored.
+func (self *threadGitFileSystem) openElsewhere(oid EvsGitOid) (io.ReadCloser, error) {
 	object := self.replay[oid]
 	if object == nil {
-		var err error
-		object, err = self.packedObject(oid, 0)
-		if err != nil {
+		if err := self.readPacks(); err != nil {
 			return nil, err
 		}
-	}
-	if object == nil {
-		return nil, fs.ErrNotExist
+		if file, err := self.openBorrowed(oid); err != nil || file != nil {
+			return file, err
+		}
+		place, found, err := self.packs.find(oid)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrThreadScanPack, err)
+		}
+		if !found {
+			return nil, fs.ErrNotExist
+		}
+		if object, err = self.packs.object(context.Background(), place, 0); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrThreadScanPack, err)
+		}
 	}
 	encoded := &bytes.Buffer{}
 	writer, err := zlib.NewWriterLevel(encoded, zlib.NoCompression)
@@ -365,23 +342,115 @@ func (self *threadGitFileSystem) openPacked(oid EvsGitOid) (io.ReadCloser, error
 	return io.NopCloser(encoded), nil
 }
 
-// Opens every pack in objects/pack once, up to PackCount: a pack whose index does not read fails the scan.
+// The loose file of an object the repository borrows, nil for none.
+func (self *threadGitFileSystem) openBorrowed(oid EvsGitOid) (io.ReadCloser, error) {
+	name := strings.TrimPrefix(gitObjectName(oid), gitObjectsDirectory+"/")
+	for _, alternate := range self.alternates {
+		info, err := alternate.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode().IsRegular() {
+			return alternate.Open(name)
+		}
+	}
+	return nil, nil
+}
+
+// A loose object, the repository's own or borrowed, for a delta's base outside its pack; nil for none.
+func (self *threadGitFileSystem) looseObject(ctx context.Context, oid EvsGitOid, depth int) (*gitPackedObject, error) {
+	kind, content, err := newGitObjectStore(self, self.settings.Git).ReadGitObject(ctx, oid)
+	if errors.Is(err, ErrEvsGitObjectMissing) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &gitPackedObject{kind: kind, content: content}, nil
+}
+
+// Opens every pack of the repository and of what it borrows once, up to PackCount: a pack whose index does not read
+// fails the scan.
 func (self *threadGitFileSystem) readPacks() error {
 	if self.packsRead {
 		return nil
 	}
 	self.packsRead = true
-	directory, err := self.common.Open("objects/pack")
+	if err := self.openAlternates(self.common, "objects/info/alternates", filepath.Join(self.commonPath, "objects")); err != nil {
+		return err
+	}
+	packs, err := self.openPacks(self.common, "objects/pack", nil)
+	if err == nil {
+		for _, alternate := range self.alternates {
+			if packs, err = self.openPacks(alternate, "pack", packs); err != nil {
+				break
+			}
+		}
+	}
+	self.packs.replace(packs)
+	return err
+}
+
+// Opens the object directories the alternates file at name in root names, each absolute or from directory, and those
+// they name in turn (gitrepository-layout), up to AlternateCount. The device's store of a repo is one such
+// (git_borrow.go). One that is gone is passed over, as git does.
+func (self *threadGitFileSystem) openAlternates(root *os.Root, name string, directory string) error {
+	content, err := threadReadSmall(root, name, self.settings.GitDirFileByteCount)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	names, err := directory.Readdirnames(-1)
-	directory.Close()
+	for _, line := range strings.Split(string(content), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "\"") {
+			unquoted, err := strconv.Unquote(line)
+			if err != nil {
+				return fmt.Errorf("%w: an alternates line that does not read", ErrThreadScanPack)
+			}
+			line = unquoted
+		}
+		line = filepath.FromSlash(line)
+		if !filepath.IsAbs(line) {
+			line = filepath.Join(directory, line)
+		}
+		if self.settings.AlternateCount <= len(self.alternates) {
+			return fmt.Errorf("%w: more than %d alternates", ErrThreadScanPack, self.settings.AlternateCount)
+		}
+		alternate, err := os.OpenRoot(line)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		self.alternates = append(self.alternates, alternate)
+		if err := self.openAlternates(alternate, "info/alternates", line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The packs in directory of root, by name, after held.
+func (self *threadGitFileSystem) openPacks(root *os.Root, directory string, held []*gitPack) ([]*gitPack, error) {
+	opened, err := root.Open(directory)
+	if errors.Is(err, fs.ErrNotExist) {
+		return held, nil
+	}
 	if err != nil {
-		return err
+		return held, err
+	}
+	names, err := opened.Readdirnames(-1)
+	opened.Close()
+	if err != nil {
+		return held, err
 	}
 	slices.Sort(names)
 	for _, name := range names {
@@ -389,334 +458,49 @@ func (self *threadGitFileSystem) readPacks() error {
 		if !found || !strings.HasPrefix(base, "pack-") {
 			continue
 		}
-		if self.settings.PackCount <= len(self.packs) {
-			return fmt.Errorf("%w: more than %d packs", ErrThreadScanPack, self.settings.PackCount)
+		if self.settings.PackCount <= len(held) {
+			return held, fmt.Errorf("%w: more than %d packs", ErrThreadScanPack, self.settings.PackCount)
 		}
-		pack, err := self.openPack("objects/pack/"+name, "objects/pack/"+base+".pack")
+		pack, err := threadOpenPack(root, directory+"/"+base)
 		if errors.Is(err, fs.ErrNotExist) {
 			// an index whose pack is gone (git removes the pack first): git skips it too
 			continue
 		}
 		if err != nil {
-			return err
+			return held, err
 		}
-		self.packs = append(self.packs, pack)
+		held = append(held, pack)
 	}
-	return nil
+	return held, nil
 }
 
-// Opens one pack and reads its index's header and fanout (gitformat-pack's version 2 index).
-func (self *threadGitFileSystem) openPack(indexName string, packName string) (*threadGitPack, error) {
-	for _, name := range []string{indexName, packName} {
-		info, err := self.common.Lstat(name)
+// One pack and its index, each a regular file, by their name with no extension.
+func threadOpenPack(root *os.Root, name string) (*gitPack, error) {
+	files := []*os.File{}
+	closeAll := func() {
+		for _, file := range files {
+			file.Close()
+		}
+	}
+	for _, extension := range []string{".idx", ".pack"} {
+		info, err := root.Lstat(name + extension)
+		if err == nil && !info.Mode().IsRegular() {
+			err = fmt.Errorf("%w: %s is not a regular file", ErrThreadScanPack, path.Base(name)+extension)
+		}
 		if err != nil {
+			closeAll()
 			return nil, err
 		}
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%w: %s is not a regular file", ErrThreadScanPack, name)
-		}
-	}
-	index, err := self.common.Open(indexName)
-	if err != nil {
-		return nil, err
-	}
-	pack, err := self.common.Open(packName)
-	if err != nil {
-		index.Close()
-		return nil, err
-	}
-	refused := func(what string) (*threadGitPack, error) {
-		index.Close()
-		pack.Close()
-		return nil, fmt.Errorf("%w: %s: %s", ErrThreadScanPack, indexName, what)
-	}
-	header := make([]byte, 8+256*4)
-	if _, err := index.ReadAt(header, 0); err != nil {
-		return refused("no header")
-	}
-	if !bytes.Equal(header[:4], []byte{0xff, 't', 'O', 'c'}) || binary.BigEndian.Uint32(header[4:8]) != 2 {
-		return refused("not a version 2 index")
-	}
-	opened := &threadGitPack{index: index, pack: pack}
-	previous := uint32(0)
-	for at := range 256 {
-		value := binary.BigEndian.Uint32(header[8+at*4:])
-		if value < previous {
-			return refused("a fanout that falls")
-		}
-		opened.fanout[at] = value
-		previous = value
-	}
-	opened.count = opened.fanout[255]
-	indexInfo, err := index.Stat()
-	if err != nil {
-		return refused("no size")
-	}
-	minimum := int64(8+256*4) + int64(opened.count)*(20+4+4) + 2*20
-	if indexInfo.Size() < minimum {
-		return refused("shorter than its object count")
-	}
-	opened.bigOffset = int64(8+256*4) + int64(opened.count)*(20+4+4)
-	packInfo, err := pack.Stat()
-	if err != nil {
-		return refused("no pack size")
-	}
-	opened.packSize = packInfo.Size()
-	packHeader := make([]byte, 12)
-	if _, err := pack.ReadAt(packHeader, 0); err != nil || string(packHeader[:4]) != "PACK" {
-		return refused("a pack with no header")
-	}
-	if version := binary.BigEndian.Uint32(packHeader[4:8]); version != 2 && version != 3 {
-		return refused("a pack of an unknown version")
-	}
-	return opened, nil
-}
-
-// Where the pack holds oid, or -1.
-func (self *threadGitPack) find(oid EvsGitOid) (int64, error) {
-	low := uint32(0)
-	if oid[0] != 0 {
-		low = self.fanout[oid[0]-1]
-	}
-	high := self.fanout[oid[0]]
-	entry := make([]byte, 20)
-	for low < high {
-		middle := low + (high-low)/2
-		if _, err := self.index.ReadAt(entry, int64(8+256*4)+int64(middle)*20); err != nil {
-			return -1, fmt.Errorf("%w: %v", ErrThreadScanPack, err)
-		}
-		switch compared := bytes.Compare(entry, oid[:]); {
-		case compared == 0:
-			return self.offsetAt(middle)
-		case compared < 0:
-			low = middle + 1
-		default:
-			high = middle
-		}
-	}
-	return -1, nil
-}
-
-// The pack offset of the index's at'th object.
-func (self *threadGitPack) offsetAt(at uint32) (int64, error) {
-	value := make([]byte, 8)
-	if _, err := self.index.ReadAt(value[:4], int64(8+256*4)+int64(self.count)*24+int64(at)*4); err != nil {
-		return -1, fmt.Errorf("%w: %v", ErrThreadScanPack, err)
-	}
-	offset := binary.BigEndian.Uint32(value[:4])
-	if offset&0x80000000 == 0 {
-		return int64(offset), nil
-	}
-	if _, err := self.index.ReadAt(value, self.bigOffset+int64(offset&0x7fffffff)*8); err != nil {
-		return -1, fmt.Errorf("%w: %v", ErrThreadScanPack, err)
-	}
-	big := binary.BigEndian.Uint64(value)
-	if big > 1<<62 {
-		return -1, fmt.Errorf("%w: an offset past any pack", ErrThreadScanPack)
-	}
-	return int64(big), nil
-}
-
-// The object oid names in any pack, its deltas applied; nil where no pack holds it. depth counts the ref-delta hops
-// that led here.
-func (self *threadGitFileSystem) packedObject(oid EvsGitOid, depth int) (*threadPackObject, error) {
-	if err := self.readPacks(); err != nil {
-		return nil, err
-	}
-	for at, pack := range self.packs {
-		offset, err := pack.find(oid)
+		file, err := root.Open(name + extension)
 		if err != nil {
+			closeAll()
 			return nil, err
 		}
-		if 0 <= offset {
-			return self.packObjectAt(at, offset, depth)
-		}
+		files = append(files, file)
 	}
-	return nil, nil
-}
-
-// The object at offset in the at'th pack, resolved through its delta chain.
-func (self *threadGitFileSystem) packObjectAt(at int, offset int64, depth int) (*threadPackObject, error) {
-	type pending struct {
-		key   threadPackKey
-		delta []byte
-	}
-	chain := []pending{}
-	var base *threadPackObject
-	pack := self.packs[at]
-	for base == nil {
-		key := threadPackKey{pack: at, offset: offset}
-		if cached := self.cache[key]; cached != nil {
-			base = cached
-			break
-		}
-		if self.settings.DeltaChainCount < len(chain)+depth {
-			return nil, fmt.Errorf("%w: a delta chain past %d", ErrThreadScanPack, self.settings.DeltaChainCount)
-		}
-		kind, size, dataOffset, err := pack.header(offset)
-		if err != nil {
-			return nil, err
-		}
-		limit := max(self.settings.Git.FileByteCount, int64(self.settings.Git.ObjectByteCount))
-		if limit < size {
-			return nil, fmt.Errorf("%w: an object of %d bytes, past %d", ErrGitFileTooLarge, size, limit)
-		}
-		switch kind {
-		case threadPackCommit, threadPackTree, threadPackBlob, threadPackTag:
-			content, err := pack.inflate(dataOffset, size)
-			if err != nil {
-				return nil, err
-			}
-			base = &threadPackObject{kind: []string{"", evsGitCommitKind, evsGitTreeKind, evsGitBlobKind, evsGitTagKind}[kind], content: content}
-			self.remember(key, base)
-		case threadPackOfsDelta:
-			distance, read, err := pack.ofsDistance(dataOffset)
-			if err != nil {
-				return nil, err
-			}
-			if offset <= distance {
-				return nil, fmt.Errorf("%w: a delta before its pack", ErrThreadScanPack)
-			}
-			delta, err := pack.inflate(dataOffset+read, size)
-			if err != nil {
-				return nil, err
-			}
-			chain = append(chain, pending{key: key, delta: delta})
-			offset -= distance
-		case threadPackRefDelta:
-			baseOid := EvsGitOid{}
-			if _, err := pack.pack.ReadAt(baseOid[:], dataOffset); err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrThreadScanPack, err)
-			}
-			delta, err := pack.inflate(dataOffset+20, size)
-			if err != nil {
-				return nil, err
-			}
-			chain = append(chain, pending{key: key, delta: delta})
-			if self.settings.DeltaChainCount < depth+len(chain) {
-				return nil, fmt.Errorf("%w: a delta chain past %d", ErrThreadScanPack, self.settings.DeltaChainCount)
-			}
-			resolved, err := self.anyObject(baseOid, depth+len(chain))
-			if err != nil {
-				return nil, err
-			}
-			if resolved == nil {
-				return nil, fmt.Errorf("%w: a delta's base %s is nowhere", ErrThreadScanPack, baseOid)
-			}
-			base = resolved
-		default:
-			return nil, fmt.Errorf("%w: an object of type %d", ErrThreadScanPack, kind)
-		}
-	}
-	limit := max(self.settings.Git.FileByteCount, int64(self.settings.Git.ObjectByteCount))
-	for at := len(chain) - 1; 0 <= at; at-- {
-		result := &bytes.Buffer{}
-		if _, err := EvsGitDeltaApply(bytes.NewReader(base.content), bytes.NewReader(chain[at].delta), limit, result, DefaultEvsGitDeltaSettings()); err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrThreadScanPack, err)
-		}
-		base = &threadPackObject{kind: base.kind, content: result.Bytes()}
-		self.remember(chain[at].key, base)
-	}
-	return base, nil
-}
-
-// An object from a pack or as a loose file, for a ref delta's base.
-func (self *threadGitFileSystem) anyObject(oid EvsGitOid, depth int) (*threadPackObject, error) {
-	object, err := self.packedObject(oid, depth)
-	if err != nil || object != nil {
-		return object, err
-	}
-	store := newGitObjectStore(self, self.settings.Git)
-	kind, content, err := store.ReadGitObject(context.Background(), oid)
-	if errors.Is(err, ErrEvsGitObjectMissing) {
-		return nil, nil
-	}
+	pack, err := newGitPack(path.Base(name), files[0], files[1])
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrThreadScanPack, err)
 	}
-	return &threadPackObject{kind: kind, content: content}, nil
-}
-
-// Keeps a resolved object for the deltas that follow, within PackCacheByteCount, the oldest dropped first.
-func (self *threadGitFileSystem) remember(key threadPackKey, object *threadPackObject) {
-	size := int64(len(object.content))
-	if self.settings.PackCacheByteCount < size {
-		return
-	}
-	if _, held := self.cache[key]; held {
-		return
-	}
-	for self.settings.PackCacheByteCount < self.cacheByteCount+size && 0 < len(self.cacheOrder) {
-		oldest := self.cacheOrder[0]
-		self.cacheOrder = self.cacheOrder[1:]
-		self.cacheByteCount -= int64(len(self.cache[oldest].content))
-		delete(self.cache, oldest)
-	}
-	self.cache[key] = object
-	self.cacheOrder = append(self.cacheOrder, key)
-	self.cacheByteCount += size
-}
-
-// An entry's type and size at offset, and where its data starts.
-func (self *threadGitPack) header(offset int64) (int, int64, int64, error) {
-	if offset < 12 || self.packSize-20 <= offset {
-		return 0, 0, 0, fmt.Errorf("%w: an offset outside the pack", ErrThreadScanPack)
-	}
-	buffer := make([]byte, 16)
-	read, err := self.pack.ReadAt(buffer, offset)
-	if read == 0 && err != nil {
-		return 0, 0, 0, fmt.Errorf("%w: %v", ErrThreadScanPack, err)
-	}
-	buffer = buffer[:read]
-	c := buffer[0]
-	kind := int(c>>4) & 7
-	size := int64(c & 15)
-	shift := 4
-	at := 1
-	for c&0x80 != 0 {
-		if len(buffer) <= at || 60 < shift {
-			return 0, 0, 0, fmt.Errorf("%w: an entry header cut short", ErrThreadScanPack)
-		}
-		c = buffer[at]
-		size |= int64(c&0x7f) << shift
-		shift += 7
-		at += 1
-	}
-	return kind, size, offset + int64(at), nil
-}
-
-// An offset delta's distance back to its base, and the bytes it took.
-func (self *threadGitPack) ofsDistance(offset int64) (int64, int64, error) {
-	buffer := make([]byte, 10)
-	read, err := self.pack.ReadAt(buffer, offset)
-	if read == 0 && err != nil {
-		return 0, 0, fmt.Errorf("%w: %v", ErrThreadScanPack, err)
-	}
-	buffer = buffer[:read]
-	c := buffer[0]
-	distance := int64(c & 0x7f)
-	at := 1
-	for c&0x80 != 0 {
-		if len(buffer) <= at {
-			return 0, 0, fmt.Errorf("%w: a delta offset cut short", ErrThreadScanPack)
-		}
-		c = buffer[at]
-		distance = ((distance + 1) << 7) | int64(c&0x7f)
-		at += 1
-	}
-	return distance, int64(at), nil
-}
-
-// Exactly size bytes inflated from the zlib stream at offset.
-func (self *threadGitPack) inflate(offset int64, size int64) ([]byte, error) {
-	inflater, err := zlib.NewReader(io.NewSectionReader(self.pack, offset, self.packSize-offset))
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrThreadScanPack, err)
-	}
-	defer inflater.Close()
-	content := make([]byte, size)
-	if _, err := io.ReadFull(inflater, content); err != nil {
-		return nil, fmt.Errorf("%w: an entry shorter than its size: %v", ErrThreadScanPack, err)
-	}
-	return content, nil
+	return pack, nil
 }

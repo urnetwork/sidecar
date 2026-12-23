@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // The verified local member scope an app's Team read publishes under (the sdk's SidecarTeam.MembersForMemberWithApi;
-// AN-86 of the Android needs): CaptureMemberTeamScope pins this device's committed enrollment (its network row, the
+// AN-86 of the Android needs), over the member replica an app opens or over ur daemon's own config follower, which
+// opens none: CaptureMemberTeamScope pins this device's committed enrollment (its network row, the
 // opened keychain and the hash of its signed identity record, whose inner binding it verifies again), the standing
 // config client with its log and state, and the installed ConfigAuthority, and refuses unless the expected member is
 // the signed, consented member this device's admission names, an admission with no deadline and no revocation (a
@@ -58,7 +59,7 @@ type MemberTeamScope struct {
 	authorityEpoch  uint64
 }
 
-// Verifies that the expected member owns the active local replica.
+// Verifies that the expected member owns the active local enrollment.
 func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -70,7 +71,11 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	if errors.Is(err, errConnectionStatusBusy) {
 		return nil, ErrMemberTeamScopeBusy
 	}
-	if err != nil || owner.replica == nil || owner.replica.follower == nil {
+	if err != nil {
+		return nil, ErrMemberTeamScopeRefused
+	}
+	follower := self.memberTeamFollower(owner)
+	if follower == nil {
 		return nil, ErrMemberTeamScopeRefused
 	}
 	identity := owner.identity
@@ -105,7 +110,6 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 		return nil, ErrMemberTeamScopeRefused
 	}
 
-	follower := owner.replica.follower
 	client, followerChanged, sampled := memberTeamFollowerClient(follower)
 	if !sampled {
 		return nil, ErrMemberTeamScopeBusy
@@ -174,7 +178,7 @@ func (self *MemberTeamScope) waitForKeychainIdle(ctx context.Context) error {
 	case <-self.host.ctx.Done():
 	case <-self.host.instance.ctx.Done():
 	case <-self.instanceChanged:
-	case <-self.owner.replica.ctx.Done():
+	case <-self.owner.done():
 	case <-self.follower.ctx.Done():
 	case <-self.followerChanged:
 	case <-self.client.ctx.Done():
@@ -222,6 +226,30 @@ func cachedMemberTeamNetwork(instance *SidecarInstance, networkId Id) (SidecarNe
 		}
 	}
 	return SidecarNetworkRecord{}, nil, true
+}
+
+// The follower owner's verified config comes from: its replica's, or the one a daemon runs. Nil for a stopped one.
+func (self *Sidecar) memberTeamFollower(owner connectionStatusOwner) *SidecarConfigFollower {
+	if owner.replica != nil {
+		return owner.replica.follower
+	}
+	follower := self.ConfigFollower()
+	if follower == nil || follower.sidecar != self {
+		return nil
+	}
+	return follower
+}
+
+// The file client of the captured owner: its replica's, or the daemon's own. Nil where it has none for this network.
+func (self *MemberTeamScope) evs() *EvsClient {
+	evs := self.host.EvsClient()
+	if replica := self.owner.replica; replica != nil {
+		evs = replica.Evs()
+	}
+	if evs == nil || evs.NetworkId() != self.NetworkId() {
+		return nil
+	}
+	return evs
 }
 
 // Samples the exact standing config client and its lifetime. False when the follower is busy.
@@ -310,17 +338,20 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return ErrMemberTeamScopeBusy
 	}
 	defer host.stateLock.Unlock()
-	replica := self.owner.replica
-	if host.closed || host.networkId == nil || *host.networkId != identity.NetworkId ||
+	registered, known := host.registeredMemberReplicaWithLock()
+	if !known || host.closed || host.networkId == nil || *host.networkId != identity.NetworkId ||
 		!connectionStatusIdentityMatches(host.identity, identity) || host.endedGeneration >= identity.Generation {
 		return ErrMemberTeamScopeRefused
 	}
-	if host.memberReplica != replica || host.generation != self.generation {
+	if registered != self.owner.replica || host.generation != self.generation {
 		return ErrMemberTeamScopeBusy
 	}
-	if replica.ctx.Err() != nil ||
-		replica.identity.NetworkId != identity.NetworkId || replica.identity.SidecarId != identity.SidecarId ||
-		!bytes.Equal(replica.identity.IdentityPublicKey, identity.IdentityPublicKey) {
+	if self.owner.ended() {
+		return ErrMemberTeamScopeRefused
+	}
+	if replica := self.owner.replica; replica != nil &&
+		(replica.identity.NetworkId != identity.NetworkId || replica.identity.SidecarId != identity.SidecarId ||
+			!bytes.Equal(replica.identity.IdentityPublicKey, identity.IdentityPublicKey)) {
 		return ErrMemberTeamScopeRefused
 	}
 	if generation := self.generation; generation != nil && (generation.ctx.Err() != nil ||
@@ -349,7 +380,7 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return ErrMemberTeamScopeBusy
 	default:
 	}
-	if host.ctx.Err() != nil || replica.ctx.Err() != nil || instance.ctx.Err() != nil ||
+	if host.ctx.Err() != nil || self.owner.ended() || instance.ctx.Err() != nil ||
 		self.follower.ctx.Err() != nil || client.ctx.Err() != nil || client.startFork.Load() != nil ||
 		client.unconfirmed.Load() != nil || self.log.fork != nil || self.log.rederive != nil {
 		return ErrMemberTeamScopeRefused

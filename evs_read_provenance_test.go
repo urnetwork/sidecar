@@ -133,8 +133,9 @@ func TestEvsReadGivesTheWritingRunsTaint(t *testing.T) {
 	if newest.Provenance == nil || newest.Provenance.Tainted || older.Provenance == nil || !older.Provenance.Tainted {
 		t.Fatalf("history's provenance: newest %+v, older %+v", newest.Provenance, older.Provenance)
 	}
-	if pushReads.pushReads() != before+2 {
-		t.Errorf("%d push reads for two versions", pushReads.pushReads()-before)
+	// the older version's push was read for the reads above, and its sealed metadata kept (evs_read_shared.go)
+	if pushReads.pushReads() != before+1 {
+		t.Errorf("%d push reads for two versions, one of them read before", pushReads.pushReads()-before)
 	}
 	plain, err := repo.History(ctx, &EvsReadArgs{Path: "notes.md"})
 	if err != nil || len(plain.Versions) != 2 || plain.Versions[0].Provenance != nil || plain.Versions[1].Provenance != nil {
