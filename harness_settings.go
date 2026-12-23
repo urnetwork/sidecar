@@ -247,6 +247,10 @@ type HarnessSettings struct {
 	WorkspaceDesktopByteCount int64
 	WorkspacePhoneByteCount   int64
 	WorkspaceBrowserByteCount int64
+	// How often a workspace on a disk counts what it holds again, and reads its names again when a git command next
+	// ends: 1 hour. Between counts it keeps a running total, so a program writing behind it passes the cap for at most
+	// this long. Non-positive counts again only after a command known to write so.
+	WorkspaceRecountInterval time.Duration
 
 	// Pi's file tools' limits, Pi 1.5.0's defaults (truncate.js, ls.js, grep.js, find.js), which models are trained
 	// on. The most lines read returns at once: 2000. Non-positive returns none.
@@ -489,6 +493,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		WorkspaceDesktopByteCount: 1024 * 1024 * 1024,
 		WorkspacePhoneByteCount:   256 * 1024 * 1024,
 		WorkspaceBrowserByteCount: 64 * 1024 * 1024,
+		WorkspaceRecountInterval:  time.Hour,
 
 		ReadLineCount:     2000,
 		OutputByteCount:   50 * 1024,
