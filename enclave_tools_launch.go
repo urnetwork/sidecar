@@ -168,7 +168,7 @@ func (self *EnclaveTools) prepareLaunch(ctx context.Context, spec EnclaveLaunchS
 		pin = &enclaveToolInvocation{
 			canonical: bytes.Clone(request.Action.Bytes), gate: gate, launch: launch, scope: self.scope,
 			run: self.run, agent: self.agent, vault: self.place.vaultId, tainted: file.Tainted, reasons: slices.Clone(file.TaintReasons),
-			spec: spec, review: effect.review, disclosure: version,
+			proposal: self.proposal, spec: spec, review: effect.review, disclosure: version,
 		}
 		if read != nil {
 			pin.writer, pin.version = read.WriterSidecarId, read.Version
@@ -179,6 +179,7 @@ func (self *EnclaveTools) prepareLaunch(ctx context.Context, spec EnclaveLaunchS
 		read != nil && !self.sameTarget(ctx, read, version) {
 		return nil, ErrEnclaveLaunchChanged
 	}
+	request.Summary = pin.proposal
 	request.Effect = &enclaveToolLaunchEffect{enclaveToolEffect: &enclaveToolEffect{tools: self, launch: launch, read: read, disclosure: version, effect: effect}, pin: pin}
 	return request, nil
 }
