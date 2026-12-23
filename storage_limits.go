@@ -31,6 +31,8 @@ type storageLimitsCache struct {
 	// guarded by sidecarStorageDevice.stateLock
 	limits    *QuotaLimits
 	networkId *Id
+	// the reason api gave with that answer's grace, "" for none (SidecarStorageState.GraceReason)
+	graceReason string
 	// who holds the network store while the network has a store indexer: its sidecar_id and config device name, and
 	// false while there is none; nil before storage-network-store sets it
 	holderSource func() (*Id, string, bool)
@@ -95,14 +97,27 @@ func (self *Sidecar) setStorageLimits(limits *QuotaLimits) {
 	self.setNetworkStorageLimits(self.enrolledNetworkId(), limits)
 }
 
-// Keeps an answer under the enrollment that requested it.
+// The reason api gave with its newest answer's grace, "" for none.
+func (self *Sidecar) storageGraceReason() string {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	return self.storage.limits.graceReason
+}
+
+// Keeps an answer that names no reason for its grace.
 func (self *Sidecar) setNetworkStorageLimits(networkId *Id, limits *QuotaLimits) {
+	self.setNetworkStorageLimitsWithReason(networkId, limits, "")
+}
+
+// Keeps an answer under the enrollment that requested it.
+func (self *Sidecar) setNetworkStorageLimitsWithReason(networkId *Id, limits *QuotaLimits, graceReason string) {
 	if limits == nil {
 		return
 	}
 	self.storage.stateLock.Lock()
 	self.storage.limits.limits = limits
 	self.storage.limits.networkId = networkId
+	self.storage.limits.graceReason = graceReason
 	self.storage.stateLock.Unlock()
 	mode, holderId, holderName := self.knownStorageModeAndHolder()
 	if mode == "" {
@@ -142,14 +157,14 @@ func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) 
 		return errors.New("storage limits: no api")
 	}
 	networkId := self.enrolledNetworkId()
-	limits, err := api.Limits(ctx)
+	limits, graceReason, err := api.limitsWithGraceReason(ctx)
 	if err != nil {
 		return err
 	}
 	if current := self.enrolledNetworkId(); networkId == nil || current == nil || *current != *networkId {
 		return errStorageStateNoNetwork
 	}
-	self.setNetworkStorageLimits(networkId, limits)
+	self.setNetworkStorageLimitsWithReason(networkId, limits, graceReason)
 	return nil
 }
 

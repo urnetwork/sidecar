@@ -4,9 +4,10 @@
 // 11.8, §16.3's field 49; QD-1991), since it booted: what its sponsor's device needs before it moves the enclave off
 // none.
 //
-//	marks     a run's taint, a file its Harness opens in the agents' container and a command begun there, by the Harness
-//	          or over SSH, each count as input where the firewall holds none, or cannot say what it holds. A command is
-//	          marked before it starts and again once it did, so one that starts as the mode moves is seen
+//	marks     a run's taint, a file its Harness opens in the agents' container, a command begun in any container of the
+//	          incarnation's, an import's setup among them (EnclaveContainer.Exec), and a root session's outside them each
+//	          count as input where the firewall holds none, or cannot say what it holds. A command is marked before it
+//	          starts and again once it did, so one that starts as the mode moves is seen
 //	survivors a command begun before the move to none that still runs then can read a tool's answer or its own input at
 //	          any time after, so it counts too. Its cgroup says whether one runs; a container that cannot say counts as
 //	          one where one does
@@ -17,6 +18,7 @@
 package sidecar
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -27,8 +29,8 @@ type EnclaveInputWatch struct {
 	mode func() (EnclaveEgressMode, error)
 
 	stateLock sync.Mutex
-	// whether no command runs in the container, nil while there is none
-	idle func() bool
+	// whether no command runs, for each container the incarnation made
+	idles []func() bool
 	// how many marks came so far, at any mode
 	markCount uint64
 	taken     bool
@@ -39,15 +41,21 @@ func NewEnclaveInputWatch(mode func() (EnclaveEgressMode, error)) *EnclaveInputW
 	return &EnclaveInputWatch{mode: mode}
 }
 
-// Watches container's commands from here on, before the first can start.
-func (self *EnclaveInputWatch) WatchContainer(container *EnclaveContainer) {
+// Watches container's commands from its making on. Nil watches nothing.
+func (self *EnclaveInputWatch) watchContainer(container *EnclaveContainer) {
+	if self == nil {
+		return
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.idle = container.ExecIdle
+	self.idles = append(self.idles, container.ExecIdle)
 }
 
-// See the file header's marks.
+// See the file header's marks. Nil marks nothing.
 func (self *EnclaveInputWatch) Mark() {
+	if self == nil {
+		return
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.markCount += 1
@@ -74,14 +82,18 @@ func (self *EnclaveInputWatch) closing() func() {
 	}
 }
 
-// Whether no command runs in the container now, and the marks so far.
+// Whether no command runs in any container now, and the marks before the first was asked.
 func (self *EnclaveInputWatch) look() (bool, uint64) {
-	idle, markCount := func() (func() bool, uint64) {
+	idles, markCount := func() ([]func() bool, uint64) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.idle, self.markCount
+		return slices.Clone(self.idles), self.markCount
 	}()
-	return idle == nil || idle(), markCount
+	quiet := true
+	for _, idle := range idles {
+		quiet = idle() && quiet
+	}
+	return quiet, markCount
 }
 
 // The report of an EVIDENCE answer to a device of the sponsor's.

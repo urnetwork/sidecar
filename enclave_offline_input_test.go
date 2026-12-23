@@ -26,6 +26,17 @@ func (self *testEnclaveIdleSystem) ExecIdle(plan *EnclaveContainerPlan) (bool, e
 	return self.idle()
 }
 
+// A container's system that calls run as a command starts.
+type testEnclaveOvertakenSystem struct {
+	*enclaveContainerTestSystem
+	run func()
+}
+
+func (self *testEnclaveOvertakenSystem) Run(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
+	self.run()
+	return self.enclaveContainerTestSystem.Run(ctx, command)
+}
+
 // A mark counts only where the firewall holds none or cannot say, and nothing clears it (DESIGN-COMPUTE §7.10, QD-1991).
 func TestEnclaveInputWatchCountsWhatCameAtNone(t *testing.T) {
 	mode, modeErr := EnclaveEgressAuto, error(nil)
@@ -86,6 +97,7 @@ func TestEnclaveInputWatchCountsWhatOutlivesTheMove(t *testing.T) {
 		follow.follower.args.Input = watch
 		follow.pass(t, name, EnclaveEgressAuto, false)
 		container, system, _ := newEnclaveContainerTest(t)
+		watch.watchContainer(container)
 		looks := 0
 		container.system = &testEnclaveIdleSystem{enclaveContainerTestSystem: system, idle: func() (bool, error) {
 			if looks += 1; looks == 1 {
@@ -96,7 +108,6 @@ func TestEnclaveInputWatchCountsWhatOutlivesTheMove(t *testing.T) {
 		if err := container.Start(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		watch.WatchContainer(container)
 		if test.before != nil {
 			test.before(watch)
 		}
@@ -133,11 +144,44 @@ func TestEnclaveInputWatchCountsAFailedReadsNone(t *testing.T) {
 	follow.follower.args.Input = watch
 	follow.pass(t, "at the start", EnclaveEgressAuto, false)
 	// its system cannot say whether a command runs
-	watch.WatchContainer(container)
+	watch.watchContainer(container)
 	follow.fileErr = errors.New("the vault did not answer")
 	follow.pass(t, "unread", EnclaveEgressNone, true)
 	if report := watch.Report(); report != testOfflineInputTaken {
 		t.Errorf("%s after the egress closed on a failed read", report)
+	}
+}
+
+// Every command of a container the incarnation made is a mark, whoever begins it: one overtaken by the move to none as it
+// starts among them.
+func TestEnclaveContainerExecMarksItsWatch(t *testing.T) {
+	mode := EnclaveEgressAuto
+	watch := NewEnclaveInputWatch(func() (EnclaveEgressMode, error) { return mode, nil })
+	system := &testEnclaveOvertakenSystem{enclaveContainerTestSystem: &enclaveContainerTestSystem{t: t, terminates: true}, run: func() {}}
+	container, err := NewEnclaveContainer(&EnclaveContainerArgs{
+		Role: EnclaveContainerRoleAgents, System: system, Firewall: &enclaveContainerTestFirewall{system: system.enclaveContainerTestSystem}, Input: watch,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := container.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer container.Stop(context.Background())
+	exec := func() {
+		t.Helper()
+		if _, err := container.Exec(t.Context(), &EnclaveContainerExec{Argv: []string{"fixture"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec()
+	if report := watch.Report(); report != testOfflineInputNone {
+		t.Fatalf("%s after a command at auto", report)
+	}
+	system.run = func() { mode = EnclaveEgressNone }
+	exec()
+	if report := watch.Report(); report != testOfflineInputTaken {
+		t.Errorf("%s after a command that the move to none overtook", report)
 	}
 }
 
@@ -160,13 +204,13 @@ func TestEnclaveHarnessTaintMarksItsEnclave(t *testing.T) {
 	if _, err := role.Exec(t.Context(), &EnclaveContainerExec{Argv: []string{"fixture"}}); err != nil {
 		t.Fatal(err)
 	}
-	if marks != 3 {
-		t.Errorf("a command made %d marks, want one before it starts and one after", marks-1)
+	if marks != 2 {
+		t.Errorf("a command made %d marks before its container's own", marks-1)
 	}
 	stop()
 	(&HarnessRun{harness: &Harness{container: role}}).noteTaint()
 	(&HarnessRun{harness: &Harness{container: newTestHarnessBashContainer()}}).noteTaint()
-	if marks != 3 {
+	if marks != 2 {
 		t.Error("a taint outside a serving enclave made a mark")
 	}
 }

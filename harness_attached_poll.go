@@ -30,7 +30,12 @@ func (self *AttachedHarnessHost) pollDelivery(ctx context.Context, candidate *at
 		return
 	}
 	route, err := self.Route(ctx, relay, session)
-	if err != nil || route.Path != path || route.Active != (AgentThreadId{}) {
+	if err != nil || route.Path != path {
+		return
+	}
+	if route.Active != (AgentThreadId{}) {
+		// what arrives behind the running task still queues, or starts beside it
+		self.Next(ctx, relay, session, path, false)
 		return
 	}
 	task, err := self.Next(ctx, relay, session, path, true)

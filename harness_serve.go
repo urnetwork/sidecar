@@ -53,8 +53,6 @@ func (self *enclaveHarnessRole) Exec(ctx context.Context, spec *EnclaveContainer
 	if self.active != service || service.ctx.Err() != nil || ctx.Err() != nil {
 		return nil, ErrHarnessContainerUnavailable
 	}
-	// again once it runs, which may be after the egress moved to none (EnclaveInputWatch)
-	defer service.mark()
 	return service.container.Exec(ctx, spec)
 }
 

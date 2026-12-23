@@ -23,6 +23,7 @@ func TestUrProgramSharePrintsLinkOnceApproved(t *testing.T) {
 	program := sidecar.NewId()
 	approval := sidecar.NewId()
 	const link = "https://programs-xzc4wjqf.net.example/abcdefghijklmnopqrstuvwxyz"
+	reviews := []*sidecar.DaemonProgramShareReviewParams{}
 	shares := []*sidecar.DaemonProgramShareParams{}
 	confirmedShares := []bool{}
 	pendingLeft := 0
@@ -30,6 +31,11 @@ func TestUrProgramSharePrintsLinkOnceApproved(t *testing.T) {
 	started := startTestUrDaemon(t, directory, func(daemon *sidecar.Daemon) {
 		for _, method := range []*sidecar.DaemonMethod{
 			{Name: sidecar.DaemonMethodProgramShareReview, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &sidecar.DaemonProgramShareReviewParams{}
+				if err := json.Unmarshal(call.Params, params); err != nil {
+					return nil, err
+				}
+				reviews = append(reviews, params)
 				return &sidecar.ProgramShareReview{
 					ReviewId: "synthetic-review", ProgramId: program, Name: "Weekly‮ report", Description: "Reviews the week.",
 					Agents:  []sidecar.ProgramExportSheetAgent{{Name: "drafter", Model: "model-a"}},
@@ -91,12 +97,15 @@ func TestUrProgramSharePrintsLinkOnceApproved(t *testing.T) {
 	stderr.Reset()
 	tty.lines = []string{"y"}
 	pendingLeft = 2
-	if code := cli.main(t.Context(), args); code != urExitOk {
+	if code := cli.main(t.Context(), append(args, "--description=Folds our sheets.")); code != urExitOk {
 		t.Fatalf("a yes: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 	if len(shares) != 3 || waits != 2 || !slices.Equal(confirmedShares, []bool{true, true, true}) ||
 		slices.ContainsFunc(shares, func(params *sidecar.DaemonProgramShareParams) bool { return params.Review != "synthetic-review" }) {
 		t.Fatalf("the filings: %+v, %d waits", shares, waits)
+	}
+	if len(reviews) != 2 || reviews[0].Description != "" || reviews[1].Description != "Folds our sheets." {
+		t.Fatalf("the reviews asked for: %+v", reviews)
 	}
 	if out := stdout.String(); out != "Shared program "+program.String()+": "+link+"\n" {
 		t.Fatalf("stdout: %q", out)
