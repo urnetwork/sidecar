@@ -149,6 +149,30 @@ func openThreadGitFileSystem(worktreePath string, settings *ThreadScanSettings) 
 	return self, nil
 }
 
+// Opens a folder of files over the git directory at gitDirPath that holds their commits, as a jj workspace is
+// (thread_jj.go). One that names a common directory elsewhere is refused.
+func openThreadGitFileSystemOver(worktreePath string, gitDirPath string, settings *ThreadScanSettings) (*threadGitFileSystem, error) {
+	self := &threadGitFileSystem{
+		worktreePath: filepath.Clean(worktreePath), gitDirPath: gitDirPath, commonPath: gitDirPath, settings: settings,
+		cache: map[threadPackKey]*threadPackObject{},
+	}
+	var err error
+	for _, opened := range []struct {
+		root **os.Root
+		path string
+	}{{root: &self.worktree, path: self.worktreePath}, {root: &self.gitDir, path: gitDirPath}, {root: &self.common, path: gitDirPath}} {
+		if *opened.root, err = os.OpenRoot(opened.path); err != nil {
+			self.Close()
+			return nil, err
+		}
+	}
+	if _, err := self.gitDir.Lstat("commondir"); !errors.Is(err, fs.ErrNotExist) {
+		self.Close()
+		return nil, errors.Join(fmt.Errorf("%w: a git directory over another", ErrGitNoRepository), err)
+	}
+	return self, nil
+}
+
 // The git directory of the worktree at worktreePath: `.git` itself, or the directory a `.git` file names.
 func threadGitDirOf(worktree *os.Root, worktreePath string, settings *ThreadScanSettings) (string, error) {
 	info, err := worktree.Lstat(".git")

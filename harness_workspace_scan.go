@@ -28,8 +28,9 @@ func (self *harnessWorkspace) rescanNames(held string) error {
 		if name == "." {
 			return nil
 		}
-		if !indexNameAllowed(name) || strings.HasPrefix(path.Base(name), ".ur-restore-") || strings.HasPrefix(path.Base(name), ".ur-save-") {
-			if strings.EqualFold(path.Base(name), ".git") && entry.Type()&fs.ModeSymlink == 0 {
+		if !workspaceNameIndexed(name) || strings.HasPrefix(path.Base(name), ".ur-restore-") || strings.HasPrefix(path.Base(name), ".ur-save-") {
+			// a jj workspace with no git beside it is read by its ignore files too (DESIGN-THIRD-PASS.md 52.5)
+			if (strings.EqualFold(path.Base(name), ".git") || path.Base(name) == threadJjName && entry.IsDir()) && entry.Type()&fs.ModeSymlink == 0 {
 				roots[path.Dir(name)] = true
 			}
 			if entry.IsDir() {

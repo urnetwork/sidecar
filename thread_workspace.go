@@ -130,7 +130,7 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 		return nil
 	}
 	for _, finding := range scan.Findings {
-		if finding.Unverified || finding.What == ThreadWhatStash || finding.What == ThreadWhatWorktree {
+		if finding.Unverified || finding.What == ThreadWhatStash || finding.What == ThreadWhatWorktree || finding.What == ThreadWhatChange {
 			return ErrThreadInvalid
 		}
 	}

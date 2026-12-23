@@ -84,7 +84,7 @@ func fileFolderAnchor(folder, home string) (string, fs.FileInfo, error) {
 		return "", nil, errHarnessDesignNotAllowed
 	}
 	for _, part := range strings.Split(filepath.ToSlash(canonical), "/") {
-		if strings.EqualFold(part, ".git") || strings.EqualFold(part, ".ur-index") {
+		if strings.EqualFold(part, ".git") || part == threadJjName || strings.EqualFold(part, ".ur-index") {
 			return "", nil, errHarnessDesignNotAllowed
 		}
 	}
@@ -287,10 +287,10 @@ type fileFolderBatch struct {
 	pending   chan struct{}
 }
 
-// Never follow an event into a hidden git directory or above the root.
+// Never follow an event into a repository's own directory or above the root.
 func (self *fileFolderBatch) changed(name string) {
 	dir := "."
-	if indexNameAllowed(name) {
+	if workspaceNameIndexed(name) {
 		dir = path.Dir(name)
 	}
 	self.stateLock.Lock()

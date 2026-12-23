@@ -280,6 +280,21 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		}
 		return decision, host.previewPullClose(ctx, decision, choice, place)
 	}
+	if t.Kind == ThreadKindWork && t.What == ThreadWhatChange {
+		// jj alone moves or abandons a change, so the review only puts its thread away
+		if choice.Practice != "" || choice.Always {
+			return nil, ErrThreadInvalid
+		}
+		switch choice.Verb {
+		case ThreadDrop:
+			decision.preview.Lines = append(decision.preview.Lines, "Drop only this thread. The work stays in jj. Restore the thread within 30 days.")
+		case ThreadRestore:
+			decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread")
+		default:
+			return nil, ErrThreadNeedsOwner
+		}
+		return decision, nil
+	}
 	if t.Kind == ThreadKindWork {
 		return decision, self.threadPreviewWork(ctx, choice, decision, []*ThreadVersion{v})
 	}
