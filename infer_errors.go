@@ -7,7 +7,8 @@
 // rule that refused. The Harness and the gateway turn a code into §7.4's choice or each API's own error; nothing turns
 // one into a call to another model (R-INFER-3).
 //
-// A message is the router's or a path's own words, never text a provider or a server sent.
+// A message is the router's or a path's own words, never text a provider or a server sent. What the provider of a
+// person's own key said has a field of its own, ProviderText.
 
 package sidecar
 
@@ -36,6 +37,17 @@ const (
 	InferErrorPlanNotAllowed InferErrorCode = "plan_not_allowed"
 	// The company gave the time at which the subscription's limit resets.
 	InferErrorPlanLimit InferErrorCode = "plan_limit"
+	// A call on the person's own provider key (DESIGN-THIRD-PASS §56.7): the key's monthly limit or the provider's own is
+	// reached, which Reason tells apart, with a time where one is known.
+	InferErrorKeyLimit InferErrorCode = "key_limit"
+	// The provider doesn't take the key, or this device has none it may use, which Reason says.
+	InferErrorKeyRefused InferErrorCode = "key_refused"
+	// The provider doesn't serve the place the call left from.
+	InferErrorKeyRegion InferErrorCode = "key_region"
+	// The model is not at the provider, or not open to this key.
+	InferErrorModelUnavailable InferErrorCode = "model_unavailable"
+	// The provider refused this very request, and another try would be refused too.
+	InferErrorRequestRefused InferErrorCode = "request_refused"
 	// The balance, a budget or open holds stand in the way: Reason says which (§6.6).
 	InferErrorInsufficientQuota InferErrorCode = "insufficient_quota"
 	// The request is too large for the model, or for the direct path's window.
@@ -93,6 +105,9 @@ type InferError struct {
 	// disclosure_required: the disclosure and its current version.
 	DisclosureId      string `json:"disclosure_id,omitempty"`
 	DisclosureVersion uint32 `json:"disclosure_version,omitempty"`
+	// What the provider of a person's own key said, for that person's screen alone: untrusted text, already without
+	// anything of the key (providerKeyErrorText). Never part of Message or Error, which a model may read.
+	ProviderText string `json:"provider_text,omitempty"`
 }
 
 // The code and why.

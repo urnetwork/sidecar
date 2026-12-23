@@ -39,7 +39,7 @@ const (
 	ProviderKeyFaultRefused ProviderKeyFault = "key_refused"
 	// The account's own money or limit is used up at the provider.
 	ProviderKeyFaultLimit ProviderKeyFault = "key_limit"
-	// Too many requests at once; RetryAfter says how long, where the provider did.
+	// Too many requests at once; RetryAfter says how long, where the provider did, as it may for a limit.
 	ProviderKeyFaultBusy ProviderKeyFault = "key_busy"
 	// The model is not there, or not for this key.
 	ProviderKeyFaultModel ProviderKeyFault = "model_unavailable"
@@ -177,6 +177,7 @@ func judgeProviderKeyAnswer(provider string, status int, header http.Header, con
 	switch {
 	case limited || status == http.StatusPaymentRequired || has("billing_error"):
 		judged.Fault = ProviderKeyFaultLimit
+		judged.RetryAfter = providerKeyRetryAfter(header)
 	case status == http.StatusUnauthorized || has("authentication_error") || has("API_KEY_INVALID"):
 		judged.Fault = ProviderKeyFaultRefused
 	case status == http.StatusBadRequest && provider == ProviderKeyAnthropic && strings.Contains(message, "anthropic-workspace-id"):
