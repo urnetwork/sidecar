@@ -7,8 +7,8 @@ package sidecar
 // holder is afterwards. Synthetic values only.
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"net/http"
