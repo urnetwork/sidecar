@@ -18,7 +18,7 @@ var urEnclaveImportDriver func(boot *urEnclaveBootState) (sidecar.ProgramImportD
 
 // startUrEnclaveImport hosts the room and answers it as the service the daemon watches: the room ends with its
 // container, and the enclave with the room. start starts the agents' container with its socket and Harness.
-func startUrEnclaveImport(ctx context.Context, boot *urEnclaveBootState, binding *sidecar.EnclaveSshBinding, enclaveId sidecar.Id, incarnation uint64,
+func startUrEnclaveImport(ctx context.Context, boot *urEnclaveBootState, binding *sidecar.EnclaveSshBinding, enclaveId sidecar.Id, incarnation uint64, input *sidecar.EnclaveInputWatch,
 	start func(ctx context.Context) (*sidecar.EnclaveContainer, *sidecar.EnclaveDaemonService, error)) (*sidecar.EnclaveDaemonService, error) {
 	settings := boot.Settings.Enclave.Container
 	plan, err := sidecar.NewEnclaveContainerPlan(settings, sidecar.EnclaveContainerRoleAgents, "")
@@ -37,7 +37,7 @@ func startUrEnclaveImport(ctx context.Context, boot *urEnclaveBootState, binding
 		LayerPath: plan.UpperPath, ScratchPath: filepath.Join(plan.StatePath, "import"), ResolverAddress: settings.SetupResolverAddress,
 		StartSetup: func(ctx context.Context) (sidecar.ProgramImportRoomContainer, error) {
 			container, err := sidecar.NewEnclaveContainer(&sidecar.EnclaveContainerArgs{
-				Settings: settings, Role: sidecar.EnclaveContainerRoleSetup, Firewall: boot.Firewall, Clock: boot.Settings.Clock, Log: boot.Settings.Log,
+				Settings: settings, Role: sidecar.EnclaveContainerRoleSetup, Firewall: boot.Firewall, Input: input, Clock: boot.Settings.Clock, Log: boot.Settings.Log,
 			})
 			if err != nil {
 				return nil, err
