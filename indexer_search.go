@@ -24,7 +24,6 @@ package sidecar
 import (
 	"context"
 	"sync"
-	"time"
 )
 
 // What a device is to the index's upkeep (§11.14's devices row).
