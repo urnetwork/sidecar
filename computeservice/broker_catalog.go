@@ -34,7 +34,8 @@
 // sign for them, which a device holds equal to its own policy's. The result holds to the device's own rules
 // (sidecar.InferCatalogAnswerEntries): an entry that is not whole is left out, and a build in which two entries share a
 // name publishes nothing. ENC's shapes and SRCH's search ids join as sections, each built by its area's own builder
-// (computeCatalogRegisterSection).
+// (computeCatalogRegisterSection); the shapes, which a launch takes at the price listed, follow every hour's reads
+// (computeCatalogRegisterHourlySection).
 //
 // Each version is a compute_catalog_version row (MG-C2, INFER's part; compute-plan-catalog-versions, QD-1237): public
 // prices and no user data, under compute-7, so every broker instance answers alike, and the version a request was
@@ -47,6 +48,7 @@
 package computeservice
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -58,6 +60,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -284,19 +287,26 @@ func (self *ComputeCatalogStore) SetExposure(ctx context.Context, version uint64
 type ComputeCatalogSectionArgs struct {
 	// Each enabled provider's catalog as the hour's read checked it, nil for one whose read failed.
 	Catalogs []*ComputeProviderCatalog
+	// The enabled providers whose read failed: what the standing section lists of them stands, as their models do.
+	Failed []ComputeProviderId
+	// This section's bytes in the version standing before, nil for none.
+	Standing []byte
 	// The ledger's price rule (§9.6).
 	Ledger *model.ComputeLedgerSettings
 	Now    time.Time
 }
 
 // Builds one area's section of a version, its own message's bytes, from that area's file: ENC's shapes, SRCH's search
-// ids. An error leaves the section out of the version, the models published regardless.
+// ids. An error leaves the section out of the version, the models published regardless, and so does a nil body, which
+// says there is nothing to list.
 type ComputeCatalogSectionBuilder func(ctx context.Context, args *ComputeCatalogSectionArgs) ([]byte, error)
 
 // One section's registration.
 type computeCatalogSection struct {
 	name  string
 	build ComputeCatalogSectionBuilder
+	// Built again at each hour's reads, not only by the day's full build (computeCatalogHourlySections).
+	hourly bool
 }
 
 // The registered sections, in name order once built. Written only during the package's init.
@@ -312,6 +322,86 @@ func computeCatalogRegisterSection(name string, build ComputeCatalogSectionBuild
 		panic(fmt.Errorf("compute catalog section %q registered twice or without a builder", name))
 	}
 	computeCatalogSections = append(computeCatalogSections, &computeCatalogSection{name: name, build: build})
+}
+
+// Registers a section whose rows follow each hour's reads: what a seller no longer offers, or offers at another price,
+// is gone from the list within the hour, since nobody can take it at the price listed.
+func computeCatalogRegisterHourlySection(name string, build ComputeCatalogSectionBuilder) {
+	computeCatalogRegisterSection(name, build)
+	computeCatalogSections[len(computeCatalogSections)-1].hourly = true
+}
+
+// The bytes of the section name in answer, nil for none.
+func computeCatalogSectionBody(answer *protocol.InferCatalogAnswer, name string) []byte {
+	for _, section := range answer.GetSections() {
+		if section.GetName() == name {
+			return section.GetBody()
+		}
+	}
+	return nil
+}
+
+// What a section's builder reads of args, for the section name.
+func computeCatalogSectionArgs(args *computeCatalogBuildArgs, name string) *ComputeCatalogSectionArgs {
+	sectionArgs := &ComputeCatalogSectionArgs{
+		Catalogs: []*ComputeProviderCatalog{},
+		Failed:   []ComputeProviderId{},
+		Standing: computeCatalogSectionBody(args.Standing, name),
+		Ledger:   args.Settings.ledger(),
+		Now:      args.Now,
+	}
+	for _, read := range args.Reads {
+		switch {
+		case read == nil:
+		case read.Catalog == nil:
+			sectionArgs.Failed = append(sectionArgs.Failed, read.Provider)
+		default:
+			sectionArgs.Catalogs = append(sectionArgs.Catalogs, read.Catalog)
+		}
+	}
+	return sectionArgs
+}
+
+// The sections a build takes, in name order.
+func (self *computeCatalogBuildArgs) sections() []*computeCatalogSection {
+	sections := self.Sections
+	if sections == nil {
+		sections = computeCatalogSections
+	}
+	sorted := slices.Clone(sections)
+	sort.Slice(sorted, func(i int, j int) bool { return sorted[i].name < sorted[j].name })
+	return sorted
+}
+
+// answer, a prune of the standing version, with each hourly section built from the hour's reads. Answers the sections
+// whose bytes changed and the faults; a section that does not build stands as it is.
+func computeCatalogHourlySections(ctx context.Context, answer *protocol.InferCatalogAnswer, args *computeCatalogBuildArgs) ([]string, []string) {
+	changed := []string{}
+	faults := []string{}
+	for _, section := range args.sections() {
+		if !section.hourly {
+			continue
+		}
+		body, err := section.build(ctx, computeCatalogSectionArgs(args, section.name))
+		if err != nil {
+			faults = append(faults, fmt.Sprintf("the %s section did not build: %s", section.name, err))
+			continue
+		}
+		if bytes.Equal(body, computeCatalogSectionBody(answer, section.name)) {
+			continue
+		}
+		changed = append(changed, section.name)
+		answer.Sections = slices.DeleteFunc(answer.Sections, func(standing *protocol.InferCatalogSection) bool {
+			return standing.GetName() == section.name
+		})
+		if body != nil {
+			answer.Sections = append(answer.Sections, &protocol.InferCatalogSection{Name: section.name, Body: body})
+			slices.SortFunc(answer.Sections, func(a *protocol.InferCatalogSection, b *protocol.InferCatalogSection) int {
+				return strings.Compare(a.GetName(), b.GetName())
+			})
+		}
+	}
+	return changed, faults
 }
 
 // What a build reads.
@@ -679,7 +769,6 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 		Sections:    []*protocol.InferCatalogSection{},
 	}
 	faults := []string{}
-	catalogs := []*ComputeProviderCatalog{}
 	failed := []*computeProviderCatalogRead{}
 	view := args.view()
 	for _, read := range args.Reads {
@@ -690,7 +779,6 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 			failed = append(failed, read)
 			continue
 		}
-		catalogs = append(catalogs, read.Catalog)
 		if kind, _ := ComputeProviderKindOf(read.Provider); kind != ComputeProviderKindInference {
 			continue
 		}
@@ -703,16 +791,13 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 		kept, _, _ := computeCatalogPrune(args.Standing, failed, args)
 		answer.Models = append(answer.Models, kept.Models...)
 	}
-	sections := args.Sections
-	if sections == nil {
-		sections = computeCatalogSections
-	}
-	sorted := slices.Clone(sections)
-	sort.Slice(sorted, func(i int, j int) bool { return sorted[i].name < sorted[j].name })
-	for _, section := range sorted {
-		body, err := section.build(ctx, &ComputeCatalogSectionArgs{Catalogs: catalogs, Ledger: args.Settings.ledger(), Now: args.Now})
+	for _, section := range args.sections() {
+		body, err := section.build(ctx, computeCatalogSectionArgs(args, section.name))
 		if err != nil {
 			faults = append(faults, fmt.Sprintf("the %s section did not build: %s", section.name, err))
+			continue
+		}
+		if body == nil {
 			continue
 		}
 		answer.Sections = append(answer.Sections, &protocol.InferCatalogSection{Name: section.name, Body: body})
@@ -1124,7 +1209,8 @@ func NewComputeProviderPricesJob(args *ComputeProviderPricesJobArgs) (*ComputePr
 	return self, nil
 }
 
-// Whether version, pruned from the one before it, took models out or their claims away and did nothing else. A build
+// Whether version, pruned from the one before it, took models out or their claims away, or took an hourly section's
+// new rows, and did nothing else. A build
 // that only did the same reads as a prune too: the next hour builds again and publishes the same models, a build.
 func computeCatalogPruned(version *protocol.InferCatalogAnswer, before *protocol.InferCatalogAnswer) bool {
 	type modelKey struct{ provider, providerModelId string }
@@ -1143,7 +1229,9 @@ func computeCatalogPruned(version *protocol.InferCatalogAnswer, before *protocol
 		}
 		changed = changed || !proto.Equal(stood, catalogModel)
 	}
-	return changed
+	return changed || !slices.EqualFunc(version.GetSections(), before.GetSections(), func(a *protocol.InferCatalogSection, b *protocol.InferCatalogSection) bool {
+		return proto.Equal(a, b)
+	})
 }
 
 // Whether the day's rebuild is due: the last full build is CatalogRebuildInterval old. A prune publishes a version of
@@ -1268,7 +1356,11 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		for _, reason := range reasons {
 			self.log.Infof("[compute] compute_provider_prices took out %s", reason)
 		}
-		if changed {
+		sections, faults := computeCatalogHourlySections(ctx, pruned, buildArgs)
+		for _, fault := range faults {
+			self.log.Warningf("[compute] compute_provider_prices kept a section as it stood: %s", fault)
+		}
+		if changed || 0 < len(sections) {
 			answer = pruned
 		}
 	}

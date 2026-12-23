@@ -155,9 +155,10 @@ type CaseLedgerState struct {
 	// What each account held before the case, and holds now.
 	OpeningAmounts map[string]int64
 	Amounts        map[string]int64
-	// The most a cause may have drawn, by cause, as another part of the product than the ledger's writer counted it: a
-	// meter that counts twice raises its line and its balance alike, and only this tells.
-	CauseMostDraws map[string]int64
+	// What a cause drew, by cause, as another part of the product than the ledger's writer counted it where it passed: a
+	// meter that counts twice, or that loses what a service held as it stopped, moves its line and its balance alike, and
+	// only this tells.
+	CauseDraws map[string]int64
 }
 
 type CaseLedgerRead func(ctx context.Context) (*CaseLedgerState, error)
@@ -367,15 +368,15 @@ func (self *CaseLedger) reconcile(ctx context.Context, reading *CaseReading) err
 			}
 		}
 	}
-	for _, cause := range slices.Sorted(maps.Keys(state.CauseMostDraws)) {
+	for _, cause := range slices.Sorted(maps.Keys(state.CauseDraws)) {
 		drawn := int64(0)
 		for _, line := range causeLines[cause] {
 			drawn -= line.Amount
 		}
-		most := state.CauseMostDraws[cause]
-		reading.Note(cause+" drew and may have", fmt.Sprintf("%d of %d %s", drawn, most, self.unit))
-		if most < drawn {
-			reading.Findf("%s drew %d %s on the %s ledger, and only %d were counted for it where they passed", cause, drawn, self.unit, self.name, most)
+		passed := state.CauseDraws[cause]
+		reading.Note(cause+" drew and passed", fmt.Sprintf("%d and %d %s", drawn, passed, self.unit))
+		if drawn != passed {
+			reading.Findf("%s drew %d %s on the %s ledger, and %d were counted for it where they passed", cause, drawn, self.unit, self.name, passed)
 		}
 	}
 	for _, cause := range slices.Sorted(maps.Keys(causeLines)) {
@@ -549,9 +550,11 @@ type CaseScreens struct {
 
 	stateLock sync.Mutex
 	devices   []string
-	showns    []*caseShown
-	sayings   []*caseSaying
-	readers   map[string]map[string]func(ctx context.Context) (string, error)
+	// the devices the case admitted, whether or not it says what they show
+	admitted []string
+	showns   []*caseShown
+	sayings  []*caseSaying
+	readers  map[string]map[string]func(ctx context.Context) (string, error)
 }
 
 func newCaseScreens(log *CaseLog) *CaseScreens {
@@ -569,6 +572,16 @@ func (self *CaseScreens) Device(device string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.addDeviceWithLock(device)
+}
+
+// A device the case admitted to one of its networks. The receipt names each that never has to say what happened: a
+// builder nobody looks at, or a screen the case forgot.
+func (self *CaseScreens) Admitted(device string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !slices.Contains(self.admitted, device) {
+		self.admitted = append(self.admitted, device)
+	}
 }
 
 // What device showed as the case ran: a CLI's output, a file as the app opened it, a view's rows. The privacy check
@@ -618,18 +631,23 @@ func (self *CaseScreens) showedText(text string) bool {
 }
 
 func (self *CaseScreens) read(ctx context.Context) (*CaseReading, error) {
-	devices, showns, sayings, readers := func() ([]string, []*caseShown, []*caseSaying, map[string]map[string]func(ctx context.Context) (string, error)) {
+	devices, admitted, showns, sayings, readers := func() ([]string, []string, []*caseShown, []*caseSaying, map[string]map[string]func(ctx context.Context) (string, error)) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		copied := map[string]map[string]func(ctx context.Context) (string, error){}
 		for device, whatReads := range self.readers {
 			copied[device] = maps.Clone(whatReads)
 		}
-		return slices.Clone(self.devices), slices.Clone(self.showns), slices.Clone(self.sayings), copied
+		return slices.Clone(self.devices), slices.Clone(self.admitted), slices.Clone(self.showns), slices.Clone(self.sayings), copied
 	}()
 	reading := NewCaseReading()
 	reading.Looked("devices", len(devices))
 	reading.Looked("sayings", len(sayings))
+	unasked := slices.DeleteFunc(admitted, func(device string) bool { return slices.Contains(devices, device) })
+	if 0 < len(unasked) {
+		slices.Sort(unasked)
+		reading.Note("admitted and never asked what they show", strings.Join(unasked, ", "))
+	}
 	texts := map[string][]string{}
 	for _, shown := range showns {
 		key := shown.device + "\x00" + shown.what
