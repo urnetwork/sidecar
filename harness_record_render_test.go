@@ -37,7 +37,11 @@ type harnessRenderTestSession struct {
 
 func newHarnessRenderTestSession(t *testing.T) *harnessRenderTestSession {
 	t.Helper()
-	world := newHarnessRecordTestWorld(t, nil, nil)
+	return newHarnessRenderTestSessionOn(t, newHarnessRecordTestWorld(t, nil, nil))
+}
+
+func newHarnessRenderTestSessionOn(t *testing.T, world *harnessRecordTestWorld) *harnessRenderTestSession {
+	t.Helper()
 	agent := world.agent(t, nil).(*harnessAgent)
 	if _, err := agent.journalMessage(t.Context(), NewHarnessPiUserMessage("a first question", nil, 1), false, ""); err != nil {
 		t.Fatal(err)
@@ -427,9 +431,9 @@ func (self *harnessBenchmarkNodeReader) keepsLocal() bool {
 	return true
 }
 
-func (self *harnessBenchmarkNodeReader) readNodes(ctx context.Context, runId Id, nodeIds []Id, local bool) (map[Id]*harnessReadNode, error) {
+func (self *harnessBenchmarkNodeReader) readNodes(ctx context.Context, runId Id, nodeSeqs map[Id]uint64, local bool) (map[Id]*harnessReadNode, error) {
 	read := map[Id]*harnessReadNode{}
-	for _, nodeId := range nodeIds {
+	for nodeId := range nodeSeqs {
 		read[nodeId] = self.builds[nodeId]()
 	}
 	return read, nil

@@ -158,7 +158,7 @@ func TestHarnessOwnedRenderPreservesRecordedMailReference(t *testing.T) {
 	toolCall := &HarnessPiToolCall{Id: toolCallId, Name: HarnessToolMailRead, Arguments: json.RawMessage(`{}`)}
 	assistant := NewHarnessPiAssistantMessage(&HarnessPiAssistant{
 		Content: []*HarnessPiBlock{NewHarnessPiToolCallBlock(toolCall)},
-		Api: HarnessPiApi, Provider: "engy", Model: harnessTestModel, StopReason: HarnessPiStopToolUse, TimestampMs: stamp,
+		Api:     HarnessPiApi, Provider: "engy", Model: harnessTestModel, StopReason: HarnessPiStopToolUse, TimestampMs: stamp,
 	})
 	if _, err := agent.journalMessage(ctx, assistant, false, ""); err != nil {
 		t.Fatal(err)

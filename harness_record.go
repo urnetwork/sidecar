@@ -1359,23 +1359,6 @@ func (self *harnessSidecarRunReader) Nodes(ctx context.Context, runId Id) ([]*Ha
 	return nodes, err
 }
 
-// See harnessNodeReader: this build's session read asks the network first, so no text is released on its word.
-func (self *harnessSidecarRunReader) keepsLocal() bool {
-	return false
-}
-
-// See harnessNodeReader.
-func (self *harnessSidecarRunReader) readNodes(ctx context.Context, runId Id, nodeIds []Id, local bool) (map[Id]*harnessReadNode, error) {
-	if local {
-		return nil, nil
-	}
-	nodes, err := self.Nodes(ctx, runId)
-	if err != nil {
-		return nil, err
-	}
-	return harnessReadNodesOf(nodes, nodeIds), nil
-}
-
 // Nodes, with what the same read holds of the recorder's state.
 func (self *harnessSidecarRunReader) recordedRun(ctx context.Context, runId Id) ([]*HarnessJournalNode, *harnessRecordedRun, error) {
 	record, err := self.sidecar.Record()
@@ -1442,12 +1425,10 @@ func harnessReopenReadNode(runId Id, read *SessionReadNode, held *SessionReadNod
 	if err != nil {
 		return nil, err
 	}
-	entry := &HarnessPiEntry{}
-	if err := json.Unmarshal(item, entry); err != nil {
+	entry, untrusted, sender, err := harnessRecordedEntry(item)
+	if err != nil {
 		return nil, err
 	}
-	untrusted, sender := sessionHarnessEntryTrust(entry)
-	entry.object.remove(sessionHarnessUntrustedMember)
 	// a flagged run keeps its flag on every node, and each entry keeps its own payload provenance
 	node := &HarnessJournalNode{RunId: runId, Entry: entry, Tainted: read.Flagged,
 		Untrusted: untrusted, Sender: sender, Marks: HarnessMark(read.Body.GetMarks())}
@@ -1456,6 +1437,17 @@ func harnessReopenReadNode(runId Id, read *SessionReadNode, held *SessionReadNod
 			Redactions: int(read.Body.GetRedactions()), Stubs: int(read.Body.GetStubs())}
 	}
 	return node, nil
+}
+
+// The live entry of a recorded item with its parts back, and whose text it holds, which the entry itself does not say.
+func harnessRecordedEntry(item []byte) (entry *HarnessPiEntry, untrusted bool, sender string, err error) {
+	entry = &HarnessPiEntry{}
+	if err := json.Unmarshal(item, entry); err != nil {
+		return nil, false, "", err
+	}
+	untrusted, sender = sessionHarnessEntryTrust(entry)
+	entry.object.remove(sessionHarnessUntrustedMember)
+	return entry, untrusted, sender, nil
 }
 
 // Registers the session journal and recorder as Harness sources.
@@ -1500,7 +1492,7 @@ func installHarnessSessionSources(sidecar *Sidecar, sources *HarnessSources) err
 			return router.Catalog(ctx)
 		},
 	}, journal)
-	journal.reader = &harnessSidecarRunReader{sidecar: sidecar}
+	journal.reader = &harnessRecordNodeReader{record: sidecar.Record}
 	sources.Journal = journal
 	return nil
 }

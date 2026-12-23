@@ -31,9 +31,9 @@ var errHarnessTextAway = errors.New("the node's text was not read back from its 
 type harnessNodeReader interface {
 	// Whether this device keeps a copy of its own sessions, which a local read answers from.
 	keepsLocal() bool
-	// The nodes of nodeIds the run's session holds, by their ids. A local read asks nothing of the network and leaves out
-	// what this device does not hold.
-	readNodes(ctx context.Context, runId Id, nodeIds []Id, local bool) (map[Id]*harnessReadNode, error)
+	// The nodes the run's session holds of those at nodeSeqs, by their ids. A local read asks nothing of the network and
+	// leaves out what this device does not hold.
+	readNodes(ctx context.Context, runId Id, nodeSeqs map[Id]uint64, local bool) (map[Id]*harnessReadNode, error)
 }
 
 // A node's two forms as its session holds them.
@@ -43,19 +43,41 @@ type harnessReadNode struct {
 	item []byte
 }
 
-// The nodes of nodeIds among a run's as read back.
-func harnessReadNodesOf(nodes []*HarnessJournalNode, nodeIds []Id) map[Id]*harnessReadNode {
-	wanted := map[Id]bool{}
-	for _, nodeId := range nodeIds {
-		wanted[nodeId] = true
+// Reads a run's nodes back from a Sidecar's record, a page's way (session_page_nodes.go).
+type harnessRecordNodeReader struct {
+	record func() (*SidecarRecord, error)
+}
+
+var _ harnessNodeReader = (*harnessRecordNodeReader)(nil)
+
+// See harnessNodeReader.
+func (self *harnessRecordNodeReader) keepsLocal() bool {
+	record, err := self.record()
+	return err == nil && record.SessionReader().localCopy().keeps()
+}
+
+// See harnessNodeReader.
+func (self *harnessRecordNodeReader) readNodes(ctx context.Context, runId Id, nodeSeqs map[Id]uint64, local bool) (map[Id]*harnessReadNode, error) {
+	record, err := self.record()
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := record.SessionReader().nodesAt(ctx, runId, slices.Collect(maps.Values(nodeSeqs)), local)
+	if err != nil {
+		return nil, err
 	}
 	read := map[Id]*harnessReadNode{}
 	for _, node := range nodes {
-		if node.archived != nil && wanted[node.archived.NodeId] {
-			read[node.archived.NodeId] = &harnessReadNode{entry: node.Entry, item: node.archived.Item}
+		if _, wanted := nodeSeqs[node.nodeId]; !wanted {
+			continue
 		}
+		entry, _, _, err := harnessRecordedEntry(node.whole)
+		if err != nil {
+			return nil, err
+		}
+		read[node.nodeId] = &harnessReadNode{entry: entry, item: node.item}
 	}
-	return read
+	return read, nil
 }
 
 // The nodes released at a time, and so read at once and swapped under one hold of the run's render lock.
@@ -81,6 +103,14 @@ func (self *harnessSessionNode) holdsText(byteCount int) bool {
 		recordedByteCount += part.GetSize()
 	}
 	return uint64(byteCount) <= recordedByteCount
+}
+
+// The node's place in its run's record.
+func (self *harnessSessionNode) recordSeq() uint64 {
+	if entry := self.journaled.Entry; entry != nil && !entry.Spooled {
+		return entry.Seq
+	}
+	return self.node.recordSequence
 }
 
 // Whether the node's text can go: recorded whole, and read by nothing but a call or result_read.
@@ -294,13 +324,18 @@ func (self *harnessSessionJournal) releaseBatch(sessionRun *harnessSessionRun, b
 
 // The nodes' text as their sessions hold it, by node, those answered.
 func (self *harnessSessionJournal) readText(ctx context.Context, nodes []*harnessSessionNode, local bool) (map[*harnessSessionNode]*harnessReadNode, error) {
-	runNodeIds := map[Id][]Id{}
+	runNodeSeqs := map[Id]map[Id]uint64{}
 	for _, node := range nodes {
-		runNodeIds[node.node.RunId] = append(runNodeIds[node.node.RunId], node.journaled.NodeId)
+		seqs := runNodeSeqs[node.node.RunId]
+		if seqs == nil {
+			seqs = map[Id]uint64{}
+			runNodeSeqs[node.node.RunId] = seqs
+		}
+		seqs[node.journaled.NodeId] = node.recordSeq()
 	}
 	answered := map[*harnessSessionNode]*harnessReadNode{}
-	for runId, nodeIds := range runNodeIds {
-		read, err := self.reader.readNodes(ctx, runId, nodeIds, local)
+	for runId, nodeSeqs := range runNodeSeqs {
+		read, err := self.reader.readNodes(ctx, runId, nodeSeqs, local)
 		if err != nil {
 			return answered, err
 		}

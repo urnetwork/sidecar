@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	crand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,11 +35,11 @@ func (self *harnessTestNodeReader) keepsLocal() bool {
 	return true
 }
 
-func (self *harnessTestNodeReader) readNodes(ctx context.Context, runId Id, nodeIds []Id, local bool) (map[Id]*harnessReadNode, error) {
+func (self *harnessTestNodeReader) readNodes(ctx context.Context, runId Id, nodeSeqs map[Id]uint64, local bool) (map[Id]*harnessReadNode, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	read := map[Id]*harnessReadNode{}
-	for _, nodeId := range nodeIds {
+	for nodeId := range nodeSeqs {
 		held := self.nodes[nodeId]
 		if held == nil || self.gone[nodeId] || local && self.away[nodeId] {
 			continue
@@ -60,14 +61,23 @@ func (self *harnessTestNodeReader) readNodes(ctx context.Context, runId Id, node
 func newHarnessReleaseTestSession(t *testing.T) (*harnessRenderTestSession, *harnessTestNodeReader) {
 	t.Helper()
 	session := newHarnessRenderTestSession(t)
-	reader := &harnessTestNodeReader{nodes: map[Id]*harnessReadNode{}, away: map[Id]bool{}, gone: map[Id]bool{}, changed: map[Id]bool{},
-		readCounts: map[Id]map[bool]int{}}
+	reader := newHarnessTestNodeReader()
 	session.journal.reader = reader
-	session.reader = reader
-	session.whole = newHarnessSessionJournal(session.journal.store)
-	session.harness.settings.ReleasedTextByteCount = 1
-	session.keepWhole()
+	session.keepAlso(reader)
 	return session, reader
+}
+
+func newHarnessTestNodeReader() *harnessTestNodeReader {
+	return &harnessTestNodeReader{nodes: map[Id]*harnessReadNode{}, away: map[Id]bool{}, gone: map[Id]bool{}, changed: map[Id]bool{},
+		readCounts: map[Id]map[bool]int{}}
+}
+
+// Holds every node whole beside the journal, in reader and in a second journal, and lets text of any size go.
+func (self *harnessRenderTestSession) keepAlso(reader *harnessTestNodeReader) {
+	self.reader = reader
+	self.whole = newHarnessSessionJournal(self.journal.store)
+	self.harness.settings.ReleasedTextByteCount = 1
+	self.keepWhole()
 }
 
 // Copies what the run's journal holds that the whole journal and the reader do not.
@@ -292,6 +302,79 @@ func TestHarnessReleasedNodeKeepsItsPlace(t *testing.T) {
 	args.InputNodeId = results[0]
 	session.check(t, args)
 	session.check(t, session.args())
+}
+
+// The same over a real record and this device's copy of its sessions, queued and pushed: every node a call leaves is
+// answered back as it was, long text in parts and redacted text among them, and comes back where a call carries it again.
+func TestHarnessReleasedTextComesBackFromTheRecord(t *testing.T) {
+	random := rand.New(rand.NewPCG(7, 531))
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	directory := func(name string) SidecarStore {
+		store, err := instance.Store(&testNetworkId).Directory(name, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	sessionStore := directory(sessionComponentName)
+	record := newTestRecordBodyWorld().recordWith(t, directory(recordComponentName), func(args *SidecarRecordArgs) {
+		args.Clock, args.Runs = world.clock, sessionGatewayRunStore{runs: world.runs}
+	})
+	record.KeepSessionText(sessionStore, nil)
+	redactor, err := NewRedactor(crand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions, err := NewSessionJournal(&SessionJournalArgs{Record: record, Store: sessionStore, Redactor: redactor, Clock: world.clock,
+		Ingest: DefaultSidecarSettings().Ingest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.journal.store = func() (harnessSessionStore, error) { return sessions, nil }
+	world.journal.reader = &harnessRecordNodeReader{record: func() (*SidecarRecord, error) { return record, nil }}
+	session := newHarnessRenderTestSessionOn(t, world)
+	session.keepAlso(newHarnessTestNodeReader())
+
+	releasedCount, restoredCount := 0, 0
+	leaves := []string{}
+	for i := range 60 {
+		session.addRandom(t, random)
+		if i%7 == 6 {
+			// as the Harness compacts: the last nodes alone stay
+			kept := session.message(t, NewHarnessPiUserMessage("go on", nil, 1), nil).Id()
+			session.add(t, func(id string, parentId string, at time.Time) *HarnessPiEntry {
+				return NewHarnessPiCompactionEntry(id, parentId, at, "what came before", kept, 1000)
+			}, nil)
+		}
+		leaves = append(leaves, session.leaf)
+		session.check(t, session.args())
+		before := session.released(t)
+		releasedCount = max(releasedCount, len(before))
+		if refused := len(session.journal.runs[session.runId].release.refused); refused != 0 {
+			t.Fatalf("step %d: %d nodes were not answered by this device", i, refused)
+		}
+		if i%10 == 9 {
+			if err := record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if i%5 == 4 {
+			args := session.args()
+			args.InputNodeId = leaves[random.IntN(len(leaves))]
+			session.check(t, args)
+			for key := range before {
+				if node, _ := session.journal.heldNode(session.runId, key); node.textSha256 == nil {
+					restoredCount += 1
+				}
+			}
+			session.check(t, session.args())
+			session.released(t)
+		}
+	}
+	if releasedCount < 20 || restoredCount == 0 {
+		t.Fatalf("at most %d nodes stood released and %d came back", releasedCount, restoredCount)
+	}
 }
 
 // Text goes only once this device answered it unchanged: a node not answered, answered changed, or not sealed stays,
