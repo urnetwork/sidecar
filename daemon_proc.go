@@ -89,18 +89,23 @@ func ProcessAncestors(table ProcessTable, pid int, depthCount int) ([]*ProcessIn
 // How often toldProcessAncestors walks again after a parent that exited while it walked.
 const processAncestorsTryCount = 4
 
-// ProcessAncestors for a rule that holds an agent off: ErrProcessAncestryUntold in place of an ancestry that ended
-// before its top, at depthCount entries, at a cycle or at a parent that stands and does not read. Else an agent that
-// started enough programs in a row would be read as the person.
+// ProcessAncestors for a rule that holds an agent off, and after them, for each, the leaders of its process group and of
+// its session with what started those. ErrProcessAncestryUntold in place of an ancestry that ended before its top, at
+// depthCount entries, at a cycle or at a parent that stands and does not read. Else an agent that started enough
+// programs in a row would be read as the person.
 //
-// What it cannot tell is a process whose starter exited. The system gives such a process another parent, which the walk
-// follows, and Windows leaves it the exited one's pid, where the walk ends; there a process of another account's reads
-// as an exited one does. Such a process looks like the person's own.
+// The leaders are for a process whose starter exited, `(ur ... &)` in an agent's shell. The system gives such a process
+// another parent, which the walk follows, and Windows leaves it the exited one's pid, where the walk ends; there a
+// process of another account's reads as an exited one does. It keeps its group and its session, and what leads them
+// counts as what started it. That a harness is in the same session is no sign: a person's terminal has both.
+//
+// What it cannot tell is such a process whose leaders are no part of the harness's either: they have ended, it has a
+// session of its own, or Windows, which has neither. It looks like the person's own.
 //
 // ErrProcessUnknown where pid is the caller's of the call ctx carries and its process has ended, though another has the
 // pid by now (daemon_peer.go).
 func toldProcessAncestors(ctx context.Context, table ProcessTable, pid int, depthCount int) ([]*ProcessInfo, error) {
-	ancestors, err := toldProcessAncestorsOn(table, pid, depthCount, processKeepsExitedParent)
+	ancestors, err := toldProcessStartersOn(table, pid, depthCount, processKeepsExitedParent)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +115,65 @@ func toldProcessAncestors(ctx context.Context, table ProcessTable, pid int, dept
 	return ancestors, nil
 }
 
-// toldProcessAncestors on a system that leaves a process its exited parent's pid, or one that does not.
+// toldProcessAncestorsOn, then each one's leaders and theirs, every process once and at most depthCount leaders.
+func toldProcessStartersOn(table ProcessTable, pid int, depthCount int, keepsExitedParent bool) ([]*ProcessInfo, error) {
+	for range processAncestorsTryCount {
+		starters, err := toldProcessAncestorsOn(table, pid, depthCount, keepsExitedParent)
+		if err != nil {
+			return nil, err
+		}
+		whole, err := addProcessLeaders(table, starters, depthCount, keepsExitedParent)
+		if err != nil {
+			return nil, err
+		}
+		if whole != nil {
+			return whole, nil
+		}
+	}
+	return nil, ErrProcessAncestryUntold
+}
+
+// starters with the leaders of each one's group and session and what started those. Nil where one of them ended or
+// moved to another group meanwhile, so that its leader's pid may have been handed on. A leader that has ended adds
+// nothing.
+func addProcessLeaders(table ProcessTable, starters []*ProcessInfo, depthCount int, keepsExitedParent bool) ([]*ProcessInfo, error) {
+	listed := func(pid int) bool {
+		return slices.ContainsFunc(starters, func(starter *ProcessInfo) bool { return starter.Identity.Pid == pid })
+	}
+	readPids := map[int]bool{}
+	for i := 0; i < len(starters); i += 1 {
+		member := starters[i]
+		for _, leaderPid := range []int{member.GroupPid, member.SessionPid} {
+			if leaderPid <= 1 || readPids[leaderPid] || listed(leaderPid) {
+				continue
+			}
+			if depthCount <= len(readPids) {
+				return nil, ErrProcessAncestryUntold
+			}
+			readPids[leaderPid] = true
+			above, err := toldProcessAncestorsOn(table, leaderPid, depthCount, keepsExitedParent)
+			if errors.Is(err, ErrProcessUnknown) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			again, err := table.Process(member.Identity.Pid)
+			if err != nil || again.Identity != member.Identity || again.GroupPid != member.GroupPid || again.SessionPid != member.SessionPid {
+				return nil, nil
+			}
+			for _, starter := range above {
+				if !listed(starter.Identity.Pid) {
+					starters = append(starters, starter)
+				}
+			}
+		}
+	}
+	return starters, nil
+}
+
+// What toldProcessAncestors reads by the parents alone, on a system that leaves a process its exited parent's pid or one
+// that does not.
 func toldProcessAncestorsOn(table ProcessTable, pid int, depthCount int, keepsExitedParent bool) ([]*ProcessInfo, error) {
 	for range processAncestorsTryCount {
 		ancestors, err := ProcessAncestors(table, pid, depthCount)
@@ -162,7 +225,7 @@ func HarnessProcessOf(ancestors []*ProcessInfo, shellNames []string) *ProcessInf
 const procClockTicksPerSecond = 100
 
 // One /proc/<pid>/stat line: "pid (comm) state ppid ...", where comm may hold spaces and parentheses, so the fields
-// are counted from the last ')'. starttime is field 22, the 20th after comm.
+// are counted from the last ')': pgrp is field 5, session 6, and starttime 22, the 20th after comm.
 func parseProcStat(pid int, stat []byte) (*ProcessInfo, error) {
 	nameStart := bytes.IndexByte(stat, '(')
 	nameEnd := bytes.LastIndexByte(stat, ')')
@@ -182,9 +245,17 @@ func parseProcStat(pid int, stat []byte) (*ProcessInfo, error) {
 	if err != nil || startTicks < 0 {
 		return nil, ErrProcessUnknown
 	}
+	// a group or a session outside this process's pid namespace reads 0
+	groupPid, groupErr := strconv.Atoi(string(fields[2]))
+	sessionPid, sessionErr := strconv.Atoi(string(fields[3]))
+	if groupErr != nil || sessionErr != nil {
+		return nil, ErrProcessUnknown
+	}
 	return &ProcessInfo{
-		Identity:  ProcessIdentity{Pid: pid, StartMillis: startTicks * 1000 / procClockTicksPerSecond},
-		ParentPid: parentPid,
-		Name:      name,
+		Identity:   ProcessIdentity{Pid: pid, StartMillis: startTicks * 1000 / procClockTicksPerSecond},
+		ParentPid:  parentPid,
+		GroupPid:   groupPid,
+		SessionPid: sessionPid,
+		Name:       name,
 	}, nil
 }

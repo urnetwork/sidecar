@@ -20498,9 +20498,14 @@ run file    <state>/net/<network_id>/runs/<run_id>, file class run (§5.9): {run
 write-ahead tainted = true is fsynced before the daemon returns untrusted data to the agent or acks a hook
             reporting a web tool; if that write fails, the call fails, and so does a ur command's call whose
             process has ended or whose ancestry does not read up to its top (5.8)
-limit       a program whose starter has ended has another parent, on Windows none that reads, so ur started by
-            `(ur ... &)` in an agent's shell reads as the person's: it taints no run and passes for the person
-            wherever a rule asks for the ancestry alone
+starter     a program whose starter has ended has another parent, on Windows none that reads. What leads its
+            process group and what leads its session count as what started it while they run, so ur started by
+            `(ur ... &)` in an agent's shell binds to the run while that shell runs, and afterwards where the
+            shell was in the harness's own group. A harness that only shares the session does not count: a
+            person's terminal has both
+limit       with those leaders ended, in a session of its own, or on Windows, which has neither, such a program
+            reads as the person's: it taints no run and passes for the person wherever a rule asks for the
+            ancestry alone. Claude Code gives each shell a session of its own
 rejoin      after a daemon or relay restart a session rejoins its run by (harness, session_id) at the next
             hook event; until one binds it, it is unbound and so tainted; a missing or unreadable run file
             means tainted; every session or event under a harness process binds to the union of that

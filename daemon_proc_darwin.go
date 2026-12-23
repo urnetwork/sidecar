@@ -1,7 +1,7 @@
 //go:build darwin && !ios && !sdk_mobile_bind
 
-// The process table on macOS (daemon_proc.go): kern.proc.pid's kinfo_proc, its p_comm, e_ppid and p_starttime, so a
-// start time is Unix milliseconds. The peer's pid is LOCAL_PEERPID's.
+// The process table on macOS (daemon_proc.go): kern.proc.pid's kinfo_proc, its p_comm, e_ppid, e_pgid and p_starttime,
+// so a start time is Unix milliseconds, and getsid for the session. The peer's pid is LOCAL_PEERPID's.
 
 package sidecar
 
@@ -28,13 +28,20 @@ func systemProcess(pid int) (*ProcessInfo, error) {
 		name = name[:end]
 	}
 	startTime := kinfo.Proc.P_starttime
+	sessionPid, err := unix.Getsid(pid)
+	if err != nil {
+		// it ended meanwhile
+		return nil, ErrProcessUnknown
+	}
 	return &ProcessInfo{
 		Identity: ProcessIdentity{
 			Pid:         pid,
 			StartMillis: int64(startTime.Sec)*1000 + int64(startTime.Usec)/1000,
 		},
-		ParentPid: int(kinfo.Eproc.Ppid),
-		Name:      string(name),
+		ParentPid:  int(kinfo.Eproc.Ppid),
+		GroupPid:   int(kinfo.Eproc.Pgid),
+		SessionPid: sessionPid,
+		Name:       string(name),
 	}, nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -152,6 +153,82 @@ func TestToldProcessAncestorsNeverAnswersAPart(t *testing.T) {
 	}
 }
 
+// A process that lost its starter is placed by its group's and its session's leader, and by what started those: an
+// agent's shell that still runs, or a harness whose own group it is. A harness that only shares the session, as in a
+// person's terminal, is not among them, and neither is what has a dead leader's pid by now.
+func TestToldProcessStartersFollowsTheLeaders(t *testing.T) {
+	add := func(table testProcessTable, pid int, parentPid int, groupPid int, sessionPid int, name string) {
+		table.add(pid, parentPid, int64(pid*10), name)
+		table[pid].GroupPid, table[pid].SessionPid = groupPid, sessionPid
+	}
+	table := testProcessTable{}
+	// a person's terminal, with a harness in a group of its own
+	add(table, 10, 1, 10, 10, "bash")
+	add(table, 20, 10, 20, 10, "claude")
+	// the harness's shell in a session of its own, and one in the harness's group
+	add(table, 30, 20, 30, 30, "bash")
+	add(table, 31, 20, 20, 10, "sh")
+	starters := func(pid int) []int {
+		t.Helper()
+		found, err := toldProcessStartersOn(table, pid, 64, false)
+		if err != nil {
+			t.Fatalf("%d: %v", pid, err)
+		}
+		return ancestorPids(found)
+	}
+	for _, each := range []struct {
+		name       string
+		groupPid   int
+		sessionPid int
+		want       []int
+	}{
+		{"left by a shell that still runs", 30, 30, []int{40, 30, 20, 10}},
+		{"in a group of its own there", 40, 30, []int{40, 30, 20, 10}},
+		{"left by a shell in the harness's group", 20, 10, []int{40, 20, 10}},
+		{"a person's, left in the harness's terminal", 40, 10, []int{40, 10}},
+		{"of a session of its own", 40, 40, []int{40}},
+		{"whose leaders have ended", 39, 38, []int{40}},
+		{"outside this process's pids", 0, 0, []int{40}},
+	} {
+		add(table, 40, 1, each.groupPid, each.sessionPid, "ur")
+		if pids := starters(40); !slices.Equal(pids, each.want) {
+			t.Errorf("a program %s: %v, not %v", each.name, pids, each.want)
+		}
+	}
+	// what such a program started itself
+	add(table, 40, 1, 30, 30, "sh")
+	add(table, 41, 40, 41, 41, "ur")
+	if pids := starters(41); !slices.Equal(pids, []int{41, 40, 30, 20, 10}) {
+		t.Errorf("a program that a left one started: %v", pids)
+	}
+
+	// a leader whose ancestry does not read, and more leaders than the bound
+	delete(table, 10)
+	if _, err := toldProcessStartersOn(table, 40, 64, false); !errors.Is(err, ErrProcessAncestryUntold) {
+		t.Errorf("a leader with a parent that does not read: %v", err)
+	}
+	many := testProcessTable{}
+	add(many, 5, 1, 8, 4, "bash")
+	add(many, 6, 5, 3, 4, "bash")
+	add(many, 7, 6, 7, 2, "ur")
+	if _, err := toldProcessStartersOn(many, 7, 3, false); !errors.Is(err, ErrProcessAncestryUntold) {
+		t.Errorf("more leaders than the bound: %v", err)
+	}
+
+	// 40 goes to another group once its leader's pid was read, and 30 is another program's by then
+	changing := &testChangingProcessTable{testProcessTable: testProcessTable{}}
+	add(changing.testProcessTable, 30, 1, 30, 30, "other")
+	add(changing.testProcessTable, 40, 1, 30, 40, "ur")
+	changing.read = func(pid int) {
+		if pid == 30 {
+			changing.testProcessTable[40] = &ProcessInfo{Identity: ProcessIdentity{Pid: 40, StartMillis: 400}, ParentPid: 1, Name: "ur", GroupPid: 40, SessionPid: 40}
+		}
+	}
+	if found, err := toldProcessStartersOn(changing, 40, 64, false); err != nil || !slices.Equal(ancestorPids(found), []int{40}) {
+		t.Errorf("a group left meanwhile: %v, %v", ancestorPids(found), err)
+	}
+}
+
 // This process's own ancestry reads up to its top on every system with a table.
 func TestToldProcessAncestorsOfThisProcess(t *testing.T) {
 	if _, err := SystemProcessTable().Process(os.Getpid()); err != nil {
@@ -185,12 +262,13 @@ func TestHarnessProcessSkipsShells(t *testing.T) {
 // /proc's stat line: a comm with spaces and parentheses is read from its last ')', and starttime's ticks become
 // milliseconds since boot.
 func TestParseProcStat(t *testing.T) {
-	line := "4242 (node (claude) x) S 4100 4242 4100 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 11 0 123456 0 0\n"
+	line := "4242 (node (claude) x) S 4100 4242 4099 0 -1 4194560 1 0 0 0 0 0 0 0 20 0 11 0 123456 0 0\n"
 	process, err := parseProcStat(4242, []byte(line))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if process.Name != "node (claude) x" || process.ParentPid != 4100 || process.Identity.StartMillis != 1234560 {
+	if process.Name != "node (claude) x" || process.ParentPid != 4100 || process.GroupPid != 4242 || process.SessionPid != 4099 ||
+		process.Identity.StartMillis != 1234560 {
 		t.Errorf("read %+v", process)
 	}
 	for _, bad := range []string{"", "4242 node S 1", "4242 (x) S", "4242 (x) S notapid 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0"} {

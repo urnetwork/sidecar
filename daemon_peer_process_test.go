@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -33,6 +34,13 @@ const (
 	daemonPeerStepHelloAsk = "hello-ask"
 	// opens a connection of its own and asks
 	daemonPeerStepAlone = "alone"
+	// stands for a harness in a process group of its own: once a byte comes in, runs the shell script that
+	// daemonPeerScriptName holds over the program of step alone, says that the shell has ended on descriptor 5, and
+	// stays until its input ends
+	daemonPeerStepHarness = "harness"
+	daemonPeerScriptName  = "UR_TEST_DAEMON_PEER_SCRIPT"
+	// the shell gets a session of its own
+	daemonPeerSessionName = "UR_TEST_DAEMON_PEER_SESSION"
 )
 
 // Not a test: the programs the tests here start.
@@ -108,7 +116,38 @@ func TestDaemonPeerProgram(t *testing.T) {
 		conn := dial()
 		sayHello(conn)
 		ask(conn)
+	case daemonPeerStepHarness:
+		ready := os.NewFile(5, "ready")
+		if _, err := os.Stdin.Read([]byte{0}); err != nil {
+			t.Fatal(err)
+		}
+		program := daemonPeerProgram(daemonPeerStepAlone, os.Getenv(daemonPeerSocketName), os.Getenv(daemonPeerMethodName))
+		shell := daemonPeerShell(t, program, os.Getenv(daemonPeerScriptName))
+		shell.Stdin, shell.ExtraFiles = os.Stdin, []*os.File{gate, result, ready}
+		shell.SysProcAttr = &syscall.SysProcAttr{Setsid: os.Getenv(daemonPeerSessionName) != ""}
+		if err := shell.Start(); err != nil {
+			t.Fatal(err)
+		}
+		// the test reads the answer until nobody holds it open
+		result.Close()
+		if err := shell.Wait(); err != nil {
+			t.Fatal(err)
+		}
+		ready.WriteString("\n")
+		io.Copy(io.Discard, os.Stdin)
 	}
+}
+
+// command as the arguments of a shell's script.
+func daemonPeerShell(t *testing.T, command *exec.Cmd, script string) *exec.Cmd {
+	t.Helper()
+	path, err := exec.LookPath("sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	command.Args = append([]string{"sh", "-c", script, "sh"}, command.Args...)
+	command.Path = path
+	return command
 }
 
 // This test binary as the program of step.
@@ -150,16 +189,23 @@ type testDaemonPeerWorld struct {
 
 func newTestDaemonPeerWorld(t *testing.T) *testDaemonPeerWorld {
 	t.Helper()
-	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	own, err := SystemProcessTable().Process(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	withoutTestDaemonRules(t)
-	world := &testDaemonPeerWorld{started: startTestDaemon(t, nil), runs: runs, runId: NewId()}
-	if err := runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude", ProcessId: own.Identity.Pid, ProcessStartMillis: own.Identity.StartMillis}); err != nil {
+	world := newTestDaemonPeerWorldOf(t)
+	if err := world.runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude", ProcessId: own.Identity.Pid, ProcessStartMillis: own.Identity.StartMillis}); err != nil {
 		t.Fatal(err)
 	}
+	return world
+}
+
+// newTestDaemonPeerWorld before any harness runs: the test creates the run of runId.
+func newTestDaemonPeerWorldOf(t *testing.T) *testDaemonPeerWorld {
+	t.Helper()
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	withoutTestDaemonRules(t)
+	world := &testDaemonPeerWorld{started: startTestDaemon(t, nil), runs: runs, runId: NewId()}
 	ingest := DefaultSidecarSettings().Ingest
 	for _, method := range []*DaemonMethod{
 		{Name: "synthetic.letter", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -241,28 +287,135 @@ func TestDaemonCallerThatEndedLeavesItsConnectionNoRights(t *testing.T) {
 	}
 }
 
-// The limit of every rule that reads a caller's ancestry (toldProcessAncestors), shown so that nobody takes it for
-// closed: `(ur ... &)` in an agent's shell. The shell ends, the system gives ur another parent, and the daemon takes
-// what an agent started for the person. Whoever closes it turns the two answers round.
-func TestDaemonCallerWhoseStarterEndedLooksLikeThePerson(t *testing.T) {
-	world := newTestDaemonPeerWorld(t)
-	answer := func(method string, script string) *daemonRpcResponse {
-		return world.answerAfter(t, func(gate *os.File, result *os.File) *exec.Cmd {
-			command := daemonPeerProgram(daemonPeerStepAlone, world.started.socketPath, method, gate, result)
-			command.Args = append([]string{"sh", "-c", script, "sh"}, command.Args...)
-			path, err := exec.LookPath("sh")
-			if err != nil {
-				t.Fatal(err)
+// What a harness, a process of its own group with a run, is answered through a shell of its own that runs script; the
+// shell in a session of its own where detached.
+func (self *testDaemonPeerWorld) answerInHarness(t *testing.T, method string, script string, detached bool) *daemonRpcResponse {
+	t.Helper()
+	files := map[string][2]*os.File{}
+	for _, name := range []string{"gate", "result", "ready"} {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reader.Close()
+		defer writer.Close()
+		files[name] = [2]*os.File{reader, writer}
+	}
+	harness := daemonPeerProgram(daemonPeerStepHarness, self.started.socketPath, method, files["gate"][0], files["result"][1], files["ready"][1])
+	harness.Env = append(harness.Env, daemonPeerScriptName+"="+script)
+	if detached {
+		harness.Env = append(harness.Env, daemonPeerSessionName+"=1")
+	}
+	harness.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	input, err := harness.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer harness.Wait()
+	defer input.Close()
+	files["result"][1].Close()
+	files["ready"][1].Close()
+	process, err := SystemProcessTable().Process(harness.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := self.runs.Create(t.Context(), &RunFile{RunId: self.runId, Harness: "claude", ProcessId: process.Identity.Pid, ProcessStartMillis: process.Identity.StartMillis}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := input.Write([]byte("\n")); err != nil {
+		t.Fatal(err)
+	}
+	// from here on the program has lost its starter
+	if _, err := files["ready"][0].Read([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	files["gate"][1].Close()
+	line, err := io.ReadAll(files["result"][0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := &daemonRpcResponse{}
+	if err := json.Unmarshal(line, response); err != nil {
+		t.Fatalf("the answer %q: %v", line, err)
+	}
+	return response
+}
+
+const (
+	// leaves a program behind and ends
+	testShellLeaves = `("$@" >/dev/null 2>&1 &)`
+	// leaves a program behind, says so and waits for its input's end
+	testShellLeavesAndStays = `("$@" >/dev/null 2>&1 &); exec 4>&-; echo >&5; cat >/dev/null`
+)
+
+// `(ur ... &)` in an agent's shell: the program has another parent by the time it asks, and its group or its session
+// still say whose it is.
+func TestDaemonCallerWhoseStarterEndedIsPlacedByItsLeaders(t *testing.T) {
+	for _, each := range []struct {
+		name     string
+		script   string
+		detached bool
+	}{
+		{"a shell in the harness's group", testShellLeaves, false},
+		{"a shell in the harness's group that stays", testShellLeavesAndStays, false},
+		{"a shell of its own session that stays", testShellLeavesAndStays, true},
+	} {
+		t.Run(each.name, func(t *testing.T) {
+			world := newTestDaemonPeerWorldOf(t)
+			if person := world.answerInHarness(t, "synthetic.person", each.script, each.detached); person.Error != nil || string(person.Result) != "false" {
+				t.Errorf("whether the agent's program is the person: %s %+v", person.Result, person.Error)
 			}
-			command.Path = path
-			return command
+			world = newTestDaemonPeerWorldOf(t)
+			letter := world.answerInHarness(t, "synthetic.letter", each.script, each.detached)
+			if letter.Error != nil || !world.runs.TaintRecorded(world.runId) {
+				t.Errorf("the agent was given %s and its run is untainted, %+v", letter.Result, letter.Error)
+			}
 		})
 	}
-	background := `("$@" >/dev/null 2>&1 &)`
-	if person := answer("synthetic.person", background); person.Error != nil || string(person.Result) != "true" {
+}
+
+// A person's own `(ur ... &)` in the terminal where a harness runs, whose session both are in: the harness is no
+// leader of the person's program, so the program stays the person's.
+func TestDaemonCallerThePersonLeftBesideAHarness(t *testing.T) {
+	world := newTestDaemonPeerWorldOf(t)
+	harness := exec.Command("sleep", "600")
+	harness.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := harness.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer harness.Wait()
+	defer harness.Process.Kill()
+	process, err := SystemProcessTable().Process(harness.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if own, err := SystemProcessTable().Process(os.Getpid()); err != nil || own.SessionPid != process.SessionPid {
+		t.Fatalf("the harness is in another session: %+v, %v", own, err)
+	}
+	if err := world.runs.Create(t.Context(), &RunFile{RunId: world.runId, Harness: "claude", ProcessId: process.Identity.Pid, ProcessStartMillis: process.Identity.StartMillis}); err != nil {
+		t.Fatal(err)
+	}
+	person := world.answerAfter(t, func(gate *os.File, result *os.File) *exec.Cmd {
+		return daemonPeerShell(t, daemonPeerProgram(daemonPeerStepAlone, world.started.socketPath, "synthetic.person", gate, result), testShellLeaves)
+	})
+	if person.Error != nil || string(person.Result) != "true" {
+		t.Errorf("whether the person's program is the person's: %s %+v", person.Result, person.Error)
+	}
+}
+
+// The limit of every rule that reads a caller's ancestry (toldProcessAncestors), shown so that nobody takes it for
+// closed: `(ur ... &)` in an agent's shell that had a session of its own and has ended. Nothing that leads the program
+// is left, and the daemon takes what an agent started for the person. Whoever closes it turns the two answers round.
+func TestDaemonCallerWhoseLeadersEndedLooksLikeThePerson(t *testing.T) {
+	world := newTestDaemonPeerWorldOf(t)
+	if person := world.answerInHarness(t, "synthetic.person", testShellLeaves, true); person.Error != nil || string(person.Result) != "true" {
 		t.Errorf("the limit is closed, or the test no longer shows it: %s %+v", person.Result, person.Error)
 	}
-	letter := answer("synthetic.letter", background)
+	world = newTestDaemonPeerWorldOf(t)
+	letter := world.answerInHarness(t, "synthetic.letter", testShellLeaves, true)
 	if letter.Error != nil || !strings.Contains(string(letter.Result), "outside text") || world.runs.TaintRecorded(world.runId) {
 		t.Errorf("the limit is closed, or the test no longer shows it: %s %+v", letter.Result, letter.Error)
 	}
