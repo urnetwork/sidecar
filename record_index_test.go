@@ -19,6 +19,8 @@ import (
 // A host of record's index files over client for the external tests, on a schedule the test steps itself.
 type RecordIndexTestHost struct {
 	host *recordIndexHost
+	// What the builds since the last step failed with.
+	failures []error
 }
 
 // A host as bindRecordIndex makes one, which hears record's pushes; admits stands for the person's choices.
@@ -32,7 +34,15 @@ func NewRecordIndexTestHost(record *SidecarRecord, client *EvsClient, clock Cloc
 	}
 	record.setIndexing(host)
 	record.writer.setPushedHook(host.pushed)
-	return &RecordIndexTestHost{host: host}, nil
+	self := &RecordIndexTestHost{host: host}
+	host.build = func(ctx context.Context, logId Id) (bool, bool, error) {
+		done, more, err := host.buildStream(ctx, logId)
+		if err != nil {
+			self.failures = append(self.failures, err)
+		}
+		return done, more, err
+	}
+	return self, nil
 }
 
 // Finds the logs a start owes a look, as Run does first.
@@ -40,9 +50,11 @@ func (self *RecordIndexTestHost) Begin() {
 	self.host.begin()
 }
 
-// Builds what is due now, and answers when the next is due.
-func (self *RecordIndexTestHost) Step(ctx context.Context) time.Time {
-	return self.host.step(ctx)
+// Builds what is due now, and answers when the next is due and what a build failed with.
+func (self *RecordIndexTestHost) Step(ctx context.Context) (time.Time, error) {
+	self.failures = nil
+	next := self.host.step(ctx)
+	return next, errors.Join(self.failures...)
 }
 
 // What logId's ur/index covers of stream refId in writerId's own row, and the names of its newest bucket's documents.
