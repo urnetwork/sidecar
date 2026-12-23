@@ -950,7 +950,7 @@ For a company's internal service, another aggregator, or a server they rent. It 
 
 **What the person is told,** before the key's field appears: "Whoever runs {host} can read everything your agents send there: your prompts, files and what tools return. URnetwork can't check who that is, or what they keep. Your key goes only to this address."
 
-**Added certificate authorities.** Android keeps its own authorities apart from added ones, so there only its own count. On the other systems the core sees one list, and can't tell. There the address's disclosure says so: "If this device trusts a certificate your company or a program added, whoever runs that can read these calls too." The listed providers' disclosures say the same, for the same reason.
+**Added certificate authorities.** Android keeps its own authorities apart from added ones, so there only its own count. On the other systems the core sees one list, and can't tell. There every key's disclosure says so, an address's and a listed provider's alike: "If a computer, iPhone or iPad of yours trusts a certificate your company or a program added, whoever runs that can read the calls it makes too." On ur.io the page brings its own list, and nobody adds to it.
 
 A model on the person's own network, such as a server at home, is refused by these rules. It is a good thing to want, and needs its own design: the person's own machine is a better place than any company's, and has another disclosure (Q-OWN-7).
 
@@ -1062,8 +1062,10 @@ Could be exposed
 - Each call costs you money at Anthropic. A limit here counts only what your devices run through URnetwork.
 - Anyone who can use one of your devices unlocked can spend from your key, and so can an agent you run on it.
 - Removing the key here doesn't end it. Only you can, in Anthropic's console.
-- Anthropic sees the address your calls leave from, which you choose: this device's unless you change it.
-- If this device trusts a certificate your company or a program added, whoever runs that can read these calls too.
+- Anthropic sees the address your calls leave from, which you choose: this device's unless you change it. On ur.io it
+  is always another one, because a page can't open its own connections.
+- If a computer, iPhone or iPad of yours trusts a certificate your company or a program added, whoever runs that can
+  read the calls it makes too.
 - If you use ur.io, the key is kept in that browser too, encrypted.
 
 Private
@@ -1071,15 +1073,17 @@ Private
 - Your key is encrypted to your own devices. No other member of your network can open it.
 ```
 
-The certificate's line is left out on Android, where only the system's own authorities count. The others are the same but for the company's name and the first item's last sentence:
+One text serves all of a person's devices, because one acknowledgment covers them all. So the certificate's line names the devices it holds for: on Android and on ur.io only the system's own authorities count, or the page's. The others say the same with these words of their own, and `key:custom` says "the address you entered" where a company would stand:
 
-| Id | That sentence |
-|---|---|
-| `key:openai` | "OpenAI says it doesn't train on what the API gets unless you opt in, and may keep it for up to 30 days to look for abuse." |
-| `key:gemini` | "If your key's project has no billing, Google uses what you send to improve its products and people may read it. With billing on, it doesn't. We can't tell which yours is." |
-| `key:xai` | "xAI says it never trains on what the API gets without your permission, and keeps it for 30 days to look for abuse." |
-| `key:openrouter` | "OpenRouter passes each call to a company it picks, and both can read it. It says it doesn't store your prompts unless you turn that on. We ask it to use only companies that don't collect data for training." |
-| `key:custom` | "Whoever runs {host} can read everything sent there. URnetwork can't check who that is, or what they keep." |
+| Id | The first item's last sentence | Its summary |
+|---|---|---|
+| `key:openai` | "OpenAI says it doesn't train on what the API gets unless you opt in, and may keep it for up to 30 days to look for abuse." | "Uses your own OpenAI API key from your own devices. OpenAI reads everything in these conversations." |
+| `key:gemini` | "If your key's project has no billing, Google uses what you send to improve its products and people may read it. With billing on, it doesn't. We can't tell which yours is." | "Uses your own Gemini API key from your own devices. Google reads everything in these conversations." |
+| `key:xai` | "xAI says it never trains on what the API gets without your permission, and keeps it for 30 days to look for abuse." | "Uses your own xAI API key from your own devices. xAI reads everything in these conversations." |
+| `key:openrouter` | "OpenRouter passes each call to a company it picks, and both can read it. It says it doesn't store your prompts unless you turn that on. We ask it to use only companies that don't collect data for training." | "Uses your own OpenRouter API key from your own devices. OpenRouter, and a company it picks for each call, read everything in these conversations." |
+| `key:custom` | "Whoever runs the address can read everything sent there. URnetwork can't check who that is, or what they keep." | "Uses an address you entered, and your key for it, from your own devices. Whoever runs that address reads everything in these conversations." |
+
+The text stands before a key is checked, not only before it is saved, since the check already sends the key. A policy's text takes the place of the core's only where its version, or at the same version its revision, is higher.
 
 - **TEE only** and a network floor of AP refuse every key, before anything is asked or sent, and hide its models.
 - **A Team's rule on providers** (`compute.providers`, §16.4) holds by slug. An admin who has a list has left keys out until they add them: `anthropickey`, `openaikey` and the others, and `customkey` for every address a member enters. With no list, any key is allowed, as any plan is. **So yes, an admin can forbid own keys**, with the list there is (Q-OWN-2). An admin never sees a member's keys, or whether they have one.
@@ -1168,7 +1172,7 @@ The certificate's line is left out on Android, where only the system's own autho
 | A provider changes its API | the release check reads each one against a key of ours, and a policy can turn a provider off |
 | People confuse these keys with URnetwork's own API keys (Account › API keys) | they are called "provider keys" everywhere, and sit with Plans |
 | Somebody blocks our policy to turn a provider back on | the device remembers what the last one took away |
-| A company's own certificate authority reads the calls | said in the disclosure where the system doesn't tell it apart; refused on Android |
+| A company's own certificate authority reads the calls | said in the disclosure for the devices that can't tell it apart; refused on Android |
 | Less is spent from the compute balance | the owner knew it when choosing |
 
 #### 56.17 Order
