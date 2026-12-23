@@ -394,9 +394,11 @@ type scrubShare struct {
 	confirmed map[Id]bool
 	// this device's rewrite of the vault's history, and the places it found that no replacement takes, by value
 	rewrite *scrubRewrite
+	memory  *scrubMemory
 	left    map[string]int
-	// the vault is read again before the next pass's fold
+	// the vault is read again before the next pass's fold, and when it is with nothing to say that it moved
 	syncDue bool
+	syncAt  time.Time
 	// when the key is looked at next with nothing to say so, and whether the last look left what this device needs
 	keysAt    time.Time
 	keysAsked bool
@@ -426,6 +428,7 @@ func newScrubShare(owner *Sidecar, record *SidecarRecord) *scrubShare {
 			return held.sync(ctx, confirmed)
 		},
 		holders: scrubHolders,
+		memory:  newScrubMemory(owner),
 		wake:    make(chan struct{}, 1), hints: make(chan struct{}, 1), syncDue: true,
 	}
 }
@@ -799,7 +802,7 @@ func (self *scrubShare) rewriteHistory(ctx context.Context, list *RedactionList,
 		return nil
 	}
 	if self.rewrite == nil {
-		self.rewrite = &scrubRewrite{record: self.record, vault: vault}
+		self.rewrite = &scrubRewrite{record: self.record, vault: vault, memory: self.memory}
 	}
 	made, err := self.rewrite.finish(ctx, now, settings)
 	if err != nil {

@@ -19,6 +19,7 @@
 //	          reason 5. That order loses nothing: a crash between the two leaves the replacement, which names what is
 //	          still to erase
 //	leaves    an entry of a kind no replacement takes keeps the redaction open and is counted, never passed over
+//	memory    the person's memory is a file of the vault beside its record: scrub_rewrite_memory.go's
 //
 // Nothing here logs, counts or writes anything of a value but its marker.
 
@@ -109,6 +110,9 @@ type scrubRewrite struct {
 	scanned map[Id]Id
 	// the erasures a replacement names that did not finish, by id: nothing counts as gone until each did
 	unmade map[Id]*RecordEraseArgs
+	// the person's memory, a file of the vault beside its record (scrub_rewrite_memory.go); nil for a record no Sidecar
+	// holds
+	memory *scrubMemory
 }
 
 // What a pass came to.
@@ -319,6 +323,16 @@ func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values m
 	}
 	for id := range values {
 		pass.result.reasoningCounts[id] = pass.reasoningCount(id)
+	}
+	if self.memory != nil {
+		memory, err := self.memory.rewrite(ctx, list, values, self.record.writer.drawId)
+		for id := range values {
+			maps.Copy(pass.result.places[id], memory.places[id])
+			maps.Copy(pass.result.left[id], memory.left[id])
+		}
+		if err != nil {
+			return pass.result, err
+		}
 	}
 	pass.result.finished = unread == 0 && !pass.result.unsettled
 	for _, left := range pass.result.left {
