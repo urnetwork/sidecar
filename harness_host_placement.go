@@ -530,6 +530,10 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 		// waits for the same thing goes on with the wait already shown.
 		on.again = func() <-chan struct{} {
 			answer, err = self.tryHost(ctx, pool, request)
+			if ctx.Err() != nil {
+				// Given up as it woke, so this wait ends as canceled and not as if there was room.
+				return make(chan struct{})
+			}
 			if err != nil || answer.lease != nil || answer.locality != waiting.locality || answer.on != waiting.on && !answer.behind {
 				return nil
 			}
