@@ -183,7 +183,7 @@ func TestPairedDeviceTakesTheImplicitReachAlone(t *testing.T) {
 	ownerSubject, ownSubject, pairedSubject := AclSidecarSubject(net.owner.sidecarId), AclSidecarSubject(own.sidecarId), AclSidecarSubject(paired.sidecarId)
 	rows, socket := testImplicitAclRows(t)
 	// the owner's device serves a subnet route that the implicit allow-all takes
-	routed := &bridge.BridgeRouteRow{RouteId: testConfigId("a served route").Bytes(), Advertiser: net.owner.sidecarId.Bytes()}
+	routed := &bridge.BridgeRouteRow{RouteId: slices.Repeat(testConfigId("a served route").Bytes(), 2), Advertiser: net.owner.sidecarId.Bytes()}
 	for _, rule := range rows.GetRules() {
 		if slices.Contains(rule.GetActions(), uint32(protocol.AclAction_ACL_ACTION_ROUTE)) {
 			routed.RouteRuleIds = append(routed.RouteRuleIds, rule.GetRuleId())
