@@ -135,6 +135,34 @@ func (self *testGateRun) helped(t *testing.T) <-chan struct{} {
 	return helped
 }
 
+// Waits until no command and no helper of the run holds a core or waits for one.
+func (self *testGateRun) quiet(ctx context.Context, helped <-chan struct{}) {
+	pool := self.world.harness.hosts
+	for ctx.Err() == nil {
+		pool.stateLock.Lock()
+		open, changed := len(pool.queue), pool.changed
+		for _, host := range pool.hosts {
+			open += len(host.active)
+		}
+		pool.stateLock.Unlock()
+		if open != 0 {
+			testLaterItemWait(ctx, changed)
+			continue
+		}
+		help := self.agent.idleHelp.Load()
+		if help == nil {
+			return
+		}
+		help.stateLock.Lock()
+		running := help.running
+		help.stateLock.Unlock()
+		if !running {
+			return
+		}
+		testLaterItemWait(ctx, helped)
+	}
+}
+
 // Makes a pipe in the container's home. A command that opens it waits for the test's own end, and the test for its.
 func (self *testGateRun) pipe(t *testing.T, name string) string {
 	t.Helper()
@@ -209,7 +237,9 @@ func TestHarnessDeadlineIdleCoresTestTheFirstPass(t *testing.T) {
 				t.Errorf("the repository held %q before the test began and %q after", objects, now)
 			}
 		case 4, 5:
-			testLaterItemWait(ctx, helped)
+			// The command that let the test go is a job once it waited for the core, so the model is asked again beside it.
+			// The test runs again from the turn that finds the core free, and nothing takes it while that call is held.
+			run.quiet(ctx, helped)
 		}
 	}
 	router.script(
@@ -217,7 +247,6 @@ func TestHarnessDeadlineIdleCoresTestTheFirstPass(t *testing.T) {
 		harnessToolsCall(testGateWrite(t, "break", [2]string{"login.py", broken})),
 		harnessToolsCall(testIdlePlan(t, AgentWorkDone, AgentWorkDoing)),
 		harnessToolsCall(testIdleBash(t, "let-go", `rm "$HOME/hold"`)),
-		// takes no core, so the test that runs again beside this call ends
 		harnessToolsCall(testIdlePlan(t, AgentWorkDone, AgentWorkDoing)),
 		harnessToolsCall(testGateWrite(t, "notes", [2]string{"notes.md", "The notes\n"})),
 		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed})),
