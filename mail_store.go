@@ -501,10 +501,12 @@ type mailEvsTogether struct {
 	store *mailEvsStore
 }
 
+// Reads of small files of this store, the outbox's queued changes among them.
 func (self *mailEvsStore) together() mailTogether {
 	return &mailEvsTogether{evsTogether: self.repo.together(self.refName), store: self}
 }
 
+// The files at paths, nil for one to read alone.
 func (self *mailEvsTogether) read(ctx context.Context, paths []string, maxByteCount int64) []*Blob {
 	blobs := make([]*Blob, len(paths))
 	asked := make([]int, 0, len(paths))

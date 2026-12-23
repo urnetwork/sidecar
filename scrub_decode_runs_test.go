@@ -40,7 +40,7 @@ func TestScrubRunsAreThePatterns(t *testing.T) {
 				pattern  *regexp.Regexp
 				member   func(b byte) bool
 				padCount int
-			}{{testScrubBase64RunPattern, scrubIsBase64, 2}, {testScrubHexRunPattern, scrubIsHex, 0}} {
+			}{{pattern: testScrubBase64RunPattern, member: scrubIsBase64, padCount: 2}, {pattern: testScrubHexRunPattern, member: scrubIsHex, padCount: 0}} {
 				wanted := [][2]int{}
 				for _, span := range testCase.pattern.FindAllIndex(text, -1) {
 					if minRun <= span[1]-span[0] {

@@ -148,7 +148,9 @@ func harnessEngineGroup(pid int) func() {
 		parent.Close()
 	}
 	for _, set := range []struct{ control, value string }{
-		{"cpu.weight", "1"}, {"memory.high", strconv.FormatInt(high, 10)}, {"cgroup.procs", strconv.Itoa(pid)},
+		{control: "cpu.weight", value: "1"},
+		{control: "memory.high", value: strconv.FormatInt(high, 10)},
+		{control: "cgroup.procs", value: strconv.Itoa(pid)},
 	} {
 		if err := harnessCgroupSet(group, set.control, set.value); err != nil {
 			release()

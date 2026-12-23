@@ -643,8 +643,8 @@ type IndexerDesignation struct {
 
 // A store designation the signer refuses before anything is signed (STORAGE_REFUSED at storage.designate): the
 // readers' own rules for a store designation (configCheckIndexerSet, checkStoreIndexerSet), beside the signer's: the
-// tier, the leg, and a store indexer already standing, whose store moves only by a migration. Its text names no id
-// (I-13).
+// tier, the leg, and a store indexer already standing, whose store only an Owner's own device takes over. Its text
+// names no id (I-13).
 var ErrIndexerStoreRefused = errors.New("store designation refused")
 
 // The refusal reasons, which storage.designate's refusal carries as its message.

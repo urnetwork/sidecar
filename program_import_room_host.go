@@ -119,6 +119,7 @@ type programImportConn struct {
 	once    sync.Once
 }
 
+// Closes the connection, and its egress session once.
 func (self *programImportConn) Close() error {
 	err := self.Conn.Close()
 	self.once.Do(func() { err = errors.Join(err, self.session.Close()) })

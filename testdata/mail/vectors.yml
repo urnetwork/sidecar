@@ -437,6 +437,16 @@ messages:
       tl4_domains: "outside.example"
       create_time_ms: 1793923200000
       approval_not_after: 1793926800000
+  - name: outbox-entry-unsubscribe-reply
+    type: SmtpOutboxEntry
+    hex: "0a20eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeef1220a79df8f2d5240dd888a3239e3c86d2338d5972ef5372be1a8244bd1a87ccd2581a21626f756e6365732b74306b656e40622e61636d652e726f6f742e6578616d706c6522126c65617665406c6973742e6578616d706c653880e89ef19a344880f0d0919d34"
+    text: |
+      effect_key: "\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xee\xef"
+      message_sha256: "\xa7\x9d\xf8\xf2\xd5\x24\x0d\xd8\x88\xa3\x23\x9e\x3c\x86\xd2\x33\x8d\x59\x72\xef\x53\x72\xbe\x1a\x82\x44\xbd\x1a\x87\xcc\xd2\x58"
+      sender: "bounces+t0ken@b.acme.root.example"
+      recipients: "leave@list.example"
+      create_time_ms: 1793923200000
+      send_before_ms: 1794528000000
   - name: outcome
     type: MailOutcome
     hex: "0a0f6f7574736964652e6578616d706c651002188080800120808040280430a60438e0d4034080e89ef19a344803"

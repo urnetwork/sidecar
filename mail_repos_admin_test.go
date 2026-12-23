@@ -220,11 +220,11 @@ func TestMailAdminInboxOfATeamIsReadByItsAdminsAlone(t *testing.T) {
 		sidecarId Id
 		rights    AclEvsRights
 	}{
-		"the owner's device":       {ownerId, AclEvsRead},
-		"an ordinary member's":     {memberDeviceId, 0},
-		"a network admin's":        {networkAdminId, 0},
-		"the Team's mail indexer":  {indexerId, AclEvsDeposit},
-		"the admin's that made it": {adminId, AclEvsRead | AclEvsWrite | AclEvsAdmin | AclEvsDeposit},
+		"the owner's device":       {sidecarId: ownerId, rights: AclEvsRead},
+		"an ordinary member's":     {sidecarId: memberDeviceId, rights: 0},
+		"a network admin's":        {sidecarId: networkAdminId, rights: 0},
+		"the Team's mail indexer":  {sidecarId: indexerId, rights: AclEvsDeposit},
+		"the admin's that made it": {sidecarId: adminId, rights: AclEvsRead | AclEvsWrite | AclEvsAdmin | AclEvsDeposit},
 	} {
 		if rights := aclTestRights(state, reader.sidecarId, inboxId, AclTokenAudienceEvs); rights != reader.rights {
 			t.Errorf("%s holds %b on the inbox, want %b", name, rights, reader.rights)
@@ -325,9 +325,9 @@ func TestMailAdminInboxEndsAFormerAdminsWayIn(t *testing.T) {
 		signedType bridge.SignedType
 		body       proto.Message
 	}{
-		"a RepoAdmin":  {bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{RepoId: inboxId.Bytes(), SidecarId: adminId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}},
-		"a RepoGrant":  {bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{RepoId: inboxId.Bytes(), Subject: memberSubject.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER}},
-		"a RepoDelete": {bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{RepoId: inboxId.Bytes(), DeletionId: NewId().Bytes()}},
+		"a RepoAdmin":  {signedType: bridge.SignedType_SIGNED_REPO_ADMIN, body: &protocol.RepoAdmin{RepoId: inboxId.Bytes(), SidecarId: adminId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}},
+		"a RepoGrant":  {signedType: bridge.SignedType_SIGNED_REPO_GRANT, body: &protocol.RepoGrant{RepoId: inboxId.Bytes(), Subject: memberSubject.Bytes(), Role: protocol.RepoGrantRole_REPO_GRANT_ROLE_READER}},
+		"a RepoDelete": {signedType: bridge.SignedType_SIGNED_REPO_DELETE, body: &protocol.RepoDelete{RepoId: inboxId.Bytes(), DeletionId: NewId().Bytes()}},
 	} {
 		if err := network.world.file(adminId, act.signedType, act.body); !errors.Is(err, ErrConfigAuthority) {
 			t.Errorf("the former admin files %s: %v", what, err)

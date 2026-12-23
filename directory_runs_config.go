@@ -25,6 +25,7 @@ const (
 	memberClaimsConfigAgentsKey   = "agents"
 )
 
+// Keeps the member's claims value in their harness config.
 func init() {
 	directoryRunsConfigOf = func(sidecar *Sidecar) any {
 		return &memberRunsConfig{store: sidecar.MemberHarnessConfig}

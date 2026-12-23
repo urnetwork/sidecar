@@ -31,7 +31,7 @@ func harnessWaiterOf(ctx context.Context, clock Clock) (*Harness, *HarnessWait) 
 	return &Harness{clock: clockOrReal(clock)}, &HarnessWait{}
 }
 
-// WaitRegistered is Harness.Wait for code that holds no agent: w is the run's whose call or agent ctx carries, else no
+// As Harness.Wait, for code that holds no agent: w is the run's whose call or agent ctx carries, else no
 // run's, and its deadline is read on clock.
 func WaitRegistered(ctx context.Context, clock Clock, w *HarnessWait, ready <-chan struct{}, atDeadline func() error) error {
 	if w == nil {
@@ -51,7 +51,7 @@ func WaitRegistered(ctx context.Context, clock Clock, w *HarnessWait, ready <-ch
 // Marks the context of work a wait stands for.
 type harnessWaitedWorkKey struct{}
 
-// waitForWork does work as the wait w, for a request whose answer is the whole wait: work starts once the wait stands,
+// Does work as the wait w, for a request whose answer is the whole wait: work starts once the wait stands,
 // and its context ends at w's deadline, at the run's, or with ctx. It answers what work answered: work the deadline cut
 // answers its own error, which then is ErrHarnessWaitDeadline too, and an answer that came as the deadline passed
 // stands. It returns only once work has, so nothing work used outlives the call, and nothing it answers may read by its
@@ -124,7 +124,7 @@ func harnessWaitUnanswered(err error) bool {
 	return errors.Is(err, ErrHarnessWaitDeadline) && !errors.Is(err, errHarnessWaitRunLimit)
 }
 
-// HoldWait answers the record of a wait nothing sits in, begun at started and checked against its row as Wait checks
+// The record of a wait nothing sits in, begun at started and checked against its row as Wait checks
 // one. A row with a deadline needs it here too.
 func HoldWait(w *HarnessWait, started time.Time) (*HarnessWaitRecord, error) {
 	checked, err := harnessWaitChecked(w, false)
@@ -139,7 +139,7 @@ func HoldWait(w *HarnessWait, started time.Time) (*HarnessWaitRecord, error) {
 		CallId: checked.CallId, Started: started}, nil
 }
 
-// heldWaitOn answers what w waits on, for the surface that tells the person of a wait it holds: "" where w is no wait of
+// What w waits on, for the surface that tells the person of a wait it holds: "" where w is no wait of
 // the register, so a surface never shows one nobody listed.
 func heldWaitOn(w *HarnessWait, started time.Time) string {
 	held, err := HoldWait(w, started)
@@ -149,7 +149,7 @@ func heldWaitOn(w *HarnessWait, started time.Time) string {
 	return held.On
 }
 
-// noteHeldWait holds a wait its owner tells of in its own answer, and writes it to this device's log by its row alone:
+// Holds a wait its owner tells of in its own answer, and writes it to this device's log by its row alone:
 // what it waits on can name a person, a device or a page.
 func (self *Sidecar) noteHeldWait(w *HarnessWait) {
 	if self == nil {
@@ -158,7 +158,7 @@ func (self *Sidecar) noteHeldWait(w *HarnessWait) {
 	noteHeldWaitTo(self.log, self.clock, w)
 }
 
-// noteHeldWaitOf is noteHeldWait for a part of the device that serves a run's call and holds no Sidecar: the wait names
+// As noteHeldWait, for a part of the device that serves a run's call and holds no Sidecar: the wait names
 // the run whose work ctx does, and that run's Harness logs it. Outside of any run it is logged nowhere.
 func noteHeldWaitOf(ctx context.Context, w *HarnessWait) {
 	owner, waiter := harnessWaiterOf(ctx, nil)
@@ -202,19 +202,19 @@ func redactionWaitOn(names string) string {
 	return heldWaitOn(&HarnessWait{Row: "K-101", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: names}, time.Time{})
 }
 
-// Over answers whether the wait has reached its deadline at now. One with none never does.
+// Whether the wait has reached its deadline at now. One with none never does.
 func (self *HarnessWaitRecord) Over(now time.Time) bool {
 	return !self.Deadline.IsZero() && !now.Before(self.Deadline)
 }
 
-// AwaitPerson reads the person's answer at a command's own terminal or screen (K-51), as long as they take: read answers
+// Reads the person's answer at a command's own terminal or screen (K-51), as long as they take: read answers
 // it, and nothing else of the command goes on meanwhile. With no terminal a command refuses before it asks.
 func AwaitPerson[T any](on string, read func() (T, error)) (T, error) {
 	wait := &HarnessWait{Row: "K-51", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: on}
 	return waitForWork(context.Background(), nil, wait, func(context.Context) (T, error) { return read() })
 }
 
-// AwaitRootLogin reads the person's confirmation of a root login (K-49), which holds the session it would open: until
+// Reads the person's confirmation of a root login (K-49), which holds the session it would open: until
 // they give it, none opens.
 func AwaitRootLogin[T any](read func() (T, error)) (T, error) {
 	wait := &HarnessWait{Row: "K-49", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsSession, On: "your confirmation of a root login"}

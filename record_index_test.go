@@ -261,9 +261,9 @@ func TestRecordIndexIsPushedAtOnceForARunThatMovedDuringABuild(t *testing.T) {
 		kind   RecordKind
 		answer testRecordIndexAnswer
 	}{
-		{"a run begins", RecordKindContext, testRecordIndexAnswer{done: true}},
-		{"the run ends", RecordKindCoverage, testRecordIndexAnswer{done: true}},
-		{"another begins, the build failing", RecordKindContext, testRecordIndexAnswer{err: errors.New("evs is away")}},
+		{when: "a run begins", kind: RecordKindContext, answer: testRecordIndexAnswer{done: true}},
+		{when: "the run ends", kind: RecordKindCoverage, answer: testRecordIndexAnswer{done: true}},
+		{when: "another begins, the build failing", kind: RecordKindContext, answer: testRecordIndexAnswer{err: errors.New("evs is away")}},
 	} {
 		schedule.answers = []testRecordIndexAnswer{moved.answer}
 		schedule.meanwhile = func() { schedule.push(moved.kind, "b") }

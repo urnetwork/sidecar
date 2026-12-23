@@ -67,10 +67,12 @@ type inferTeeAssignments struct {
 	assigned  map[inferTeeAssignmentKey]*inferTeeAssigned
 }
 
+// No assignment yet.
 func newInferTeeAssignments(settings *InferTeeSettings) *inferTeeAssignments {
 	return &inferTeeAssignments{settings: settings, assigned: map[inferTeeAssignmentKey]*inferTeeAssigned{}}
 }
 
+// What an assignment is kept under: the policy it was judged by, the provider and the provider's name of the model.
 func inferTeeAssignmentKeyOf(scope *inferTeeScope) inferTeeAssignmentKey {
 	return inferTeeAssignmentKey{
 		policySha256: sha256.Sum256(scope.policy.document), provider: scope.provider, providerModelId: scope.providerModelId,

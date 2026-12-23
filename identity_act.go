@@ -348,11 +348,13 @@ func (self *Sidecar) statementClock() Clock {
 	return &sidecarStatementClock{Clock: self.clock, sidecar: self}
 }
 
+// The device's clock, moved to the time its statements carry.
 type sidecarStatementClock struct {
 	Clock
 	sidecar *Sidecar
 }
 
+// The time a statement signed now carries.
 func (self *sidecarStatementClock) Now() time.Time {
 	return self.sidecar.statementTime()
 }
@@ -362,6 +364,7 @@ func (self *sidecarStatementClock) AfterAt(at time.Time) <-chan time.Time {
 	return ClockAfterAt(self.Clock, self.deviceTime(at))
 }
 
+// Calls function when statements carry at, set on the device's clock at the time that stands for it.
 func (self *sidecarStatementClock) AfterFuncAt(at time.Time, function func()) (stop func() bool) {
 	return ClockAfterFuncAt(self.Clock, self.deviceTime(at), function)
 }

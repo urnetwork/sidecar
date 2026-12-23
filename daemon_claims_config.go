@@ -8,6 +8,7 @@ import (
 	"fmt"
 )
 
+// Lets the claims reader see the harness configs of the networks a daemon hosts.
 func init() {
 	daemonClaimsConfigOf = func(daemon *Daemon) SidecarClaimsConfig {
 		return &daemonMemberClaims{daemon: daemon}

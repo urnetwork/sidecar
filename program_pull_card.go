@@ -78,6 +78,7 @@ func programPullCardLines(summary string) []string {
 	return lines
 }
 
+// A heading that counts, its noun in the plural past one.
 func programPullCardCount(count int, noun string) string {
 	if count == 1 {
 		return "1 " + noun + ":"

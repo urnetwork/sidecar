@@ -62,6 +62,7 @@ type harnessCodexLink struct {
 	message  string
 }
 
+// A link to driven with no request waiting and no turn under way.
 func newHarnessCodexLink(driven *HarnessDriven) *harnessCodexLink {
 	return &harnessCodexLink{driven: driven, waiting: map[string]func(result json.RawMessage, err error){},
 		underWay: map[string]bool{}, streamed: map[string]bool{}, changes: map[string][]*harnessCodexChange{}}
@@ -337,6 +338,7 @@ func (self *harnessCodexLink) stop() {
 	self.interrupt(threadId, turnId)
 }
 
+// Asks Codex to stop a turn, without waiting for its answer.
 func (self *harnessCodexLink) interrupt(threadId string, turnId string) {
 	if err := self.request("turn/interrupt", map[string]any{"threadId": threadId, "turnId": turnId}, func(json.RawMessage, error) {}); err != nil {
 		self.log(err)
