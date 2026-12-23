@@ -811,6 +811,15 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 		if wait, waits := self.storageJoinServe(ctx, settings, device); waits {
 			return wait
 		}
+		// A store another device held says where it went only while that device answers.
+		if _, silent := self.silentStoreBeforeUpgrade(); silent {
+			if err := self.followStoreUpgrade(ctx); err != nil && ctx.Err() == nil {
+				self.log.Infof("[storage]whether the store of a device that is away moved up is not known yet: %s", err)
+			}
+			if _, silent := self.silentStoreBeforeUpgrade(); silent {
+				return join.nextRetry(settings, interval)
+			}
+		}
 		join.resetRetry()
 		return interval
 	}
