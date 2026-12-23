@@ -38,15 +38,13 @@ func (self *HarnessRun) prepareCrossing(ctx context.Context, call *HarnessCall, 
 	if err != nil || reader.harness != self.harness {
 		return refuse("its record has no reader")
 	}
-	// A turn's entries leave this device when it ends, and the plan reads what left: they are sent now, or the plan
-	// would end before the call that asks.
-	record, sent := view.owner.Record()
-	if sent == nil {
-		sent = record.Flush(ctx)
-	}
-	work, err := reader.plan(ctx, &SessionContinueSpec{RunId: self.runId})
+	record, err := view.owner.Record()
 	if err != nil {
-		return nil, fmt.Errorf("%w: its run could not be planned: %w", ErrConnectionPrivateContainer, errors.Join(err, sent))
+		return refuse("its enclave keeps no record")
+	}
+	work, err := self.planCrossing(ctx, current, record, reader)
+	if err != nil {
+		return nil, err
 	}
 	fields, digest, err := harnessCrossingContext(work)
 	if err != nil {
@@ -55,13 +53,24 @@ func (self *HarnessRun) prepareCrossing(ctx context.Context, call *HarnessCall, 
 	if work.plan.WriterSidecarId != view.guest || work.plan.AgentId != self.agentId || work.plan.RunId != self.runId {
 		return refuse("its plan is of another run")
 	}
-	current.stateLock.Lock()
-	same := current.running && !current.closed && current.leafNodeId != "" && current.leafNodeId == work.tip.entry.Id()
-	current.stateLock.Unlock()
-	if !same {
-		return refuse(fmt.Sprintf("its agent is not at the entry its record ends with, which was sent with %v", sent))
-	}
 	return self.crossingCard(call, view, private, fields, digest)
+}
+
+// The run as its record holds it, which ends with the entry its agent stands at. A turn's entries leave this device
+// when it ends, and the plan reads what left: they are sent first, or it would end before the turn that asks.
+func (self *HarnessRun) planCrossing(ctx context.Context, agent *harnessAgent, record *SidecarRecord, reader *SessionContinue) (*sessionContinueWork, error) {
+	sent := record.Flush(ctx)
+	work, err := reader.plan(ctx, &SessionContinueSpec{RunId: self.runId})
+	if err != nil {
+		return nil, fmt.Errorf("%w: its run could not be planned: %w", ErrConnectionPrivateContainer, errors.Join(err, sent))
+	}
+	agent.stateLock.Lock()
+	same := agent.running && !agent.closed && agent.leafNodeId != "" && agent.leafNodeId == work.tip.entry.Id()
+	agent.stateLock.Unlock()
+	if !same {
+		return nil, fmt.Errorf("%w: its agent is not at the entry its record ends with, which was sent with %v", ErrConnectionPrivateContainer, sent)
+	}
+	return work, nil
 }
 
 // Keep the typed recipient, tool, direction and call bound to the
