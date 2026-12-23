@@ -364,6 +364,8 @@ type fs145World struct {
 
 	stateLock sync.Mutex
 	refused   map[sidecar.Id]bool
+	// the stacks whose enclave the person stopped, and has not started again
+	stopped map[sidecar.Id]bool
 	// the VMs an image update ends, by name
 	given map[string]bool
 }
@@ -391,6 +393,23 @@ func (self *fs145World) refuse(stackId sidecar.Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.refused[stackId] = true
+}
+
+// Notes whether the person stopped stackId's enclave, or started it again.
+func (self *fs145World) setStopped(stackId sidecar.Id, stopped bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.stopped == nil {
+		self.stopped = map[sidecar.Id]bool{}
+	}
+	self.stopped[stackId] = stopped
+}
+
+// See setStopped.
+func (self *fs145World) wasStopped(stackId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopped[stackId]
 }
 
 func (self *fs145World) wasRefused(stackId sidecar.Id) bool {

@@ -303,8 +303,12 @@ func TestCloudEnclaveRestartInterruptedAfterEvidenceTakesTheNextNumber(t *testin
 func (self *testCloudEnclaveDaemonWorld) decide(t *testing.T, waiting *CloudCreateResult, verdict protocol.ApprovalVerdict) {
 	t.Helper()
 	request := self.approvals.pendingRequest(&ApprovalPendingError{ApprovalId: *waiting.Record.ApprovalId})
+	uses := uint32(0)
+	if verdict == protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+		uses = 1
+	}
 	if _, err := self.approvals.inbox.Receive(t.Context(), self.approvals.decision(request, self.approvals.spend.phone,
-		protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, 0)); err != nil {
+		protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, uses)); err != nil {
 		t.Fatal(err)
 	}
 }
