@@ -92,9 +92,14 @@ func TestACompileWaitsForANewBasesPorts(t *testing.T) {
 			})
 		}
 		if at, ports := world.portsInForce(component, n); at != wantN || !slices.Equal(ports, want) {
-			t.Fatalf("%s: the state at %d opens the ports %v, want the one at %d and %v", what, at, ports, wantN, want)
+			t.Fatalf("%s: the state at %d opens the ports %v, want the one at %d and %v; compiled %+v after %v", what, at, ports, wantN, want,
+				component.Compiled(), world.events.list())
 		}
 	}
+	// a state names a sidecar that may dial only once its client is known
+	component.bindings.Record(&BridgeBinding{
+		SidecarId: world.peer.sidecarId, ClientId: testBridgeCompileClientId(world.peer, 1), IdentityPublicKey: world.peer.publicKey(), Generation: 1,
+	}, world.clock.Now())
 	if err := component.SetDeviceRole(world.sink); err != nil {
 		t.Fatal(err)
 	}

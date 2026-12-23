@@ -1137,9 +1137,13 @@ func (self *GkmApi) Epochs(ctx context.Context, repoId Id, groupId Id, after uin
 	if err != nil {
 		return nil, err
 	}
+	return self.epochs(ctx, scopes, gkmGroupPath(groupId, "/epochs?after="+strconv.FormatUint(after, 10)), true)
+}
+
+// One page of a group's epoch objects at path.
+func (self *GkmApi) epochs(ctx context.Context, scopes gkmCallScopes, path string, retry bool) (*protocol.GkmEpochsReply, error) {
 	reply := &protocol.GkmEpochsReply{}
-	path := gkmGroupPath(groupId, "/epochs?after="+strconv.FormatUint(after, 10))
-	call := &gkmCall{route: "GET /gkm/groups/{group_id}/epochs", method: http.MethodGet, path: path, scopes: scopes, retry: true}
+	call := &gkmCall{route: "GET /gkm/groups/{group_id}/epochs", method: http.MethodGet, path: path, scopes: scopes, retry: retry}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
 	}
@@ -1178,7 +1182,7 @@ func (self *GkmApi) CommitEpoch(ctx context.Context, repoId Id, groupId Id, epoc
 
 // GET /gkm/groups/<id>/gen?since=: the Signed GenRotates after a generation, in order, up to gkm's bound.
 func (self *GkmApi) Generations(ctx context.Context, repoId Id, groupId Id, since uint64) (*protocol.GkmGenerationsReply, error) {
-	return self.generations(ctx, repoId, groupId, since, 0, 0)
+	return self.generations(ctx, repoId, groupId, since, 0, 0, false)
 }
 
 // Signed generations for one bounded page of a moved ladder.
@@ -1187,11 +1191,12 @@ func (self *GkmApi) MovedLadderPage(ctx context.Context, repoId Id, groupId Id, 
 	if count <= 0 || limit <= 0 {
 		return nil, fmt.Errorf("%w: the moved ladder page needs positive reply bounds", errInvalidSettings)
 	}
-	return self.generations(ctx, repoId, groupId, since, count, limit)
+	return self.generations(ctx, repoId, groupId, since, count, limit, false)
 }
 
-// The generation listing, with the caller's optional reply bounds.
-func (self *GkmApi) generations(ctx context.Context, repoId Id, groupId Id, since uint64, count int, limit int64) (*protocol.GkmGenerationsReply, error) {
+// The generation listing, with the caller's optional reply bounds. pinned asks it of a repo the store holds whole
+// alone (gkm_pinned_read.go), once: its 503 is an answer to act on and no outage to wait out.
+func (self *GkmApi) generations(ctx context.Context, repoId Id, groupId Id, since uint64, count int, limit int64, pinned bool) (*protocol.GkmGenerationsReply, error) {
 	scopes, err := self.scopesFor(&repoId, GkmScopeRoleRead)
 	if err != nil {
 		return nil, err
@@ -1201,9 +1206,12 @@ func (self *GkmApi) generations(ctx context.Context, repoId Id, groupId Id, sinc
 	if count > 0 {
 		path += "&limit=" + strconv.Itoa(count)
 	}
+	if pinned {
+		path += gkmPinnedReadQuery
+	}
 	call := &gkmCall{
 		route: "GET /gkm/groups/{group_id}/gen", method: http.MethodGet, path: path,
-		scopes: scopes, replyMaxByteCount: limit, retry: true,
+		scopes: scopes, replyMaxByteCount: limit, retry: !pinned,
 	}
 	if count > 0 {
 		_, raw, err := self.do(ctx, call)
@@ -1496,9 +1504,13 @@ func (self *GkmApi) DropKeys(ctx context.Context, repoId Id, since uint64) (*pro
 	if err != nil {
 		return nil, err
 	}
+	return self.dropKeys(ctx, scopes, "/gkm/repos/"+gkmUrlId(repoId)+"/drop-key?since="+strconv.FormatUint(since, 10), true)
+}
+
+// One page of a repo's drop keys at path.
+func (self *GkmApi) dropKeys(ctx context.Context, scopes gkmCallScopes, path string, retry bool) (*protocol.GkmGenerationsReply, error) {
 	reply := &protocol.GkmGenerationsReply{}
-	path := "/gkm/repos/" + gkmUrlId(repoId) + "/drop-key?since=" + strconv.FormatUint(since, 10)
-	call := &gkmCall{route: "GET /gkm/repos/{repo_id}/drop-key", method: http.MethodGet, path: path, scopes: scopes, retry: true}
+	call := &gkmCall{route: "GET /gkm/repos/{repo_id}/drop-key", method: http.MethodGet, path: path, scopes: scopes, retry: retry}
 	if err := self.callMessage(ctx, call, reply); err != nil {
 		return nil, err
 	}

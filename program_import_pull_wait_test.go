@@ -42,6 +42,19 @@ type testImportPullWorld struct {
 	// the host goes out of reach as it takes the branch, or as it opens the pull request
 	loses string
 	away  bool
+	// what was asked since the person's yes, in order: look, read, push and draft. The import moves once it is movesAfter
+	did        []string
+	movesAfter []string
+	// what each look read the person's record through
+	looks []*recordSyncOnce
+}
+
+// Notes one thing asked, which stateLock covers.
+func (self *testImportPullWorld) does(what string) {
+	self.did = append(self.did, what)
+	if self.movesAfter != nil && slices.Equal(self.did, self.movesAfter) {
+		self.moved = errors.New("the import was stopped")
+	}
 }
 
 func newTestImportPullWorld(t *testing.T) *testImportPullWorld {
@@ -77,10 +90,13 @@ func (self *testImportPullWorld) start() {
 func (self *testImportPullWorld) runtime() *programImportRuntime {
 	return &programImportRuntime{owner: self.owner, ref: self.version.Program.Import.clone(),
 		binding: programImportBinding{MemberId: self.execution.MemberId, ProgramId: self.execution.ProgramId, EntryId: self.execution.EntryId},
-		stands: func(context.Context) error {
+		stands: func(ctx context.Context) error {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
-			return self.moved
+			moved := self.moved
+			self.looks = append(self.looks, recordSyncOnceOf(ctx))
+			self.does("look")
+			return moved
 		},
 		sends: func(_ context.Context, call ServiceCall) (SidecarEffect, error) {
 			return &testImportPullSend{world: self}, nil
@@ -217,6 +233,7 @@ func (self *testImportPullRepository) read(_ context.Context, p programPullPropo
 	if self.away {
 		return nil, errors.New("the host is out of reach")
 	}
+	self.does("read")
 	body, err := programCanonicalJson(map[string]any{"title": p.Title, "body": p.Body, "head": p.Branch, "base": p.Target, "draft": true})
 	if err != nil {
 		return nil, err
@@ -238,6 +255,7 @@ func (self *testImportPullRepository) push(_ context.Context, p programPullPropo
 	if self.away || self.hostHead != "" || p.NewHead != self.held.Tip.String() {
 		return errProgramPullParked
 	}
+	self.does("push")
 	self.pushes += 1
 	self.hostHead = p.NewHead
 	self.away = self.loses == "branch"
@@ -255,6 +273,7 @@ func (self *testImportPullSend) Run(_ context.Context, key []byte) ([]byte, erro
 		return nil, errors.New("it may have been sent before")
 	}
 	world.keys[string(key)] = true
+	world.does("draft")
 	world.sends += 1
 	world.opened = world.hostHead
 	if world.loses == "answer" {
@@ -323,6 +342,78 @@ func TestProgramImportPullDelivers(t *testing.T) {
 			}
 			world.host(1, 1, head)
 		}()
+	}
+}
+
+// A delivery proves its import by the person's record, which it reads from the store, so it looks once as it takes the
+// approved work up and once right before each thing it does: the yes it spends, the push, the draft and the branch's row.
+// Each look reads each log once, and none reads through another's. An import that moves under a delivery stops it at its
+// next act.
+func TestProgramImportPullLooksBeforeEachAct(t *testing.T) {
+	whole := []string{"look", "read", "look", "read", "look", "push", "read", "look", "draft", "read", "look"}
+	for name, each := range map[string]struct {
+		moves  int
+		pushes int
+		sends  int
+	}{
+		"delivered":                     {pushes: 1, sends: 1},
+		"moved before the yes is spent": {moves: 2},
+		"moved before the push":         {moves: 4},
+		"moved before the draft":        {moves: 7, pushes: 1},
+	} {
+		func() {
+			defer nameTestCase(t, name)()
+			world := newTestImportPullWorld(t)
+			if said := world.push(); said != "" || len(world.cards()) != 1 {
+				t.Fatalf("the import's push put %d cards to its person and said %q", len(world.cards()), said)
+			}
+			card, head, did := world.cards()[0], "", whole
+			if each.sends != 0 {
+				head = world.tip().String()
+			}
+			world.set(func() {
+				world.did, world.looks = nil, nil
+				if each.moves != 0 {
+					world.movesAfter = whole[:each.moves]
+					// the look that finds it moved is the last thing asked
+					did = whole[:each.moves+1]
+				}
+			})
+			world.approves(card)
+			world.until("over", func() bool { return !world.waits() })
+			world.host(each.pushes, each.sends, head)
+			world.set(func() {
+				if !slices.Equal(world.did, did) {
+					t.Errorf("the delivery asked for %v, not %v", world.did, did)
+				}
+				for i, once := range world.looks {
+					if once == nil || slices.Contains(world.looks[:i], once) || !once.ended {
+						t.Errorf("look %d does not read the person's record once and for itself", i+1)
+					}
+				}
+			})
+		}()
+	}
+}
+
+// A look the import only moved under is taken again, and reads the record again.
+func TestProgramImportLooksAgainWhereItMoved(t *testing.T) {
+	world := newTestImportPullWorld(t)
+	world.settings.ImportReadRetryWait = 0
+	looks := []*recordSyncOnce{}
+	if err := world.runtime().lookOnce(t.Context(), func(ctx context.Context) error {
+		once := recordSyncOnceOf(ctx)
+		for _, before := range looks {
+			if before == once || !before.ended {
+				t.Error("a second look reads through the first's")
+			}
+		}
+		if looks = append(looks, once); len(looks) < 2 {
+			return &programImportMovedError{}
+		}
+		return nil
+	}); err != nil || len(looks) != 2 || slices.Contains(looks, nil) {
+		t.Fatalf("%d looks, %v", len(looks), err)
 	}
 }
 

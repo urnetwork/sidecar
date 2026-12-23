@@ -40,7 +40,11 @@ func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 	if !ok {
 		return
 	}
-	form, err := self.forms.latest(request.Ctx, request.Cluster, request.RepoId)
+	pinned, ok := request.pinnedRead(request.Http.URL.Query())
+	if !ok || pinned && !request.checkRepoWhole() {
+		return
+	}
+	form, err := self.dropKeyForm(request, pinned)
 	if err != nil {
 		self.answerStoreError(request, err)
 		return
@@ -73,6 +77,9 @@ func (self *GkmEngine) serveDropKey(request *GkmRequest) {
 		if facts, err := self.generationFacts(request.Ctx, request.Cluster, groupId, newest); err == nil {
 			self.hintDropKeyRenewal(request, groupId, facts)
 		}
+	}
+	if pinned && !request.checkRepoWhole() {
+		return
 	}
 	request.Reply(&protocol.GkmGenerationsReply{Generations: signeds})
 }
