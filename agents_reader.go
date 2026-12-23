@@ -54,6 +54,9 @@ type AgentsAuthority interface {
 	MemberAgentRepo(memberId Id, repoId Id) bool
 	// Whether it is one whose RepoCreate filed labelMac, an agent name's keyed label (AclState.MemberAgentRepoLabeled).
 	MemberAgentRepoLabeled(memberId Id, repoId Id, labelMac []byte) bool
+	// The standing agent repo enclaveId itself created under labelMac, an agent name's keyed label
+	// (AclState.EnclaveAgentRepo): what a creation cut short, its repo still keying, goes on with. False for none.
+	EnclaveAgentRepo(enclaveId Id, labelMac []byte) (Id, bool)
 	// Whether the network's agent_repos feature is on (ConfigState.AuthFeatureOn).
 	AgentReposOn() bool
 	// Whether depositorId may deposit into repoId at now: a deposit or write right the policy gives it there, write
@@ -117,6 +120,11 @@ func (self *agentsStateAuthority) MemberAgentRepo(memberId Id, repoId Id) bool {
 // Whether the log binds the standing agent repo to memberId under labelMac.
 func (self *agentsStateAuthority) MemberAgentRepoLabeled(memberId Id, repoId Id, labelMac []byte) bool {
 	return self.acl.MemberAgentRepoLabeled(memberId, repoId, labelMac)
+}
+
+// See AgentsAuthority.
+func (self *agentsStateAuthority) EnclaveAgentRepo(enclaveId Id, labelMac []byte) (Id, bool) {
+	return self.acl.EnclaveAgentRepo(enclaveId, labelMac)
 }
 
 // Whether the state's newest base turns agent_repos on.

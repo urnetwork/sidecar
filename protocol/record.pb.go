@@ -6148,7 +6148,7 @@ type ErasureBody struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ErasureId       []byte                 `protobuf:"bytes,1,opt,name=erasure_id,json=erasureId,proto3" json:"erasure_id,omitempty"`                   // §11.12's id; its ERASE and CLOSURE notes name it
 	EntryIds        [][]byte               `protobuf:"bytes,2,rep,name=entry_ids,json=entryIds,proto3" json:"entry_ids,omitempty"`                      // <= 1,024; a larger erasure writes several
-	Reason          uint32                 `protobuf:"varint,3,opt,name=reason,proto3" json:"reason,omitempty"`                                         // 1 person, 2 retention, 3 moderation, 4 revocation
+	Reason          uint32                 `protobuf:"varint,3,opt,name=reason,proto3" json:"reason,omitempty"`                                         // 1 person, 2 retention, 3 moderation, 4 revocation, 5 redaction
 	RequestId       []byte                 `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`                   // reason 4: the DirectoryErasureRequest
 	AnnouncementIds [][]byte               `protobuf:"bytes,5,rep,name=announcement_ids,json=announcementIds,proto3" json:"announcement_ids,omitempty"` // reason 3 (QD-1148): the 16 B announcement ids a moderation took off a
 	unknownFields   protoimpl.UnknownFields

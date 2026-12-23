@@ -76,6 +76,35 @@ func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
 	}
 }
 
+// A full member page makes the Genesis of the island its browser holds and no other: not before it knows the store, not
+// at api, and not in a store another device holds. Before M13a, and on the HTTPS-only leg, a page makes none.
+func TestIslandFirstUseOfAFullMemberPage(t *testing.T) {
+	for _, page := range []bool{false, true} {
+		instance, _, _ := enrolledInstance(t)
+		thisId, indexerId := NewId(), NewId()
+		device := newTestStorageSidecar(t, instance, thisId)
+		follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: device, settings: DefaultSidecarConfigFollowerSettings(),
+			log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapOwnIsland: page}}
+		if follower.firstUseBootstraps() {
+			t.Fatalf("page %t before any limits read", page)
+		}
+		for _, tier := range []string{"pro", "team"} {
+			device.setStorageLimits(&QuotaLimits{Tier: tier})
+			if follower.firstUseBootstraps() {
+				t.Fatalf("page %t makes the Genesis of a %s network at api", page, tier)
+			}
+		}
+		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if follower.firstUseBootstraps() != page {
+			t.Fatalf("page %t on the island its browser holds", page)
+		}
+		device.setStorageHolderSource(func() (*Id, string, bool) { return &indexerId, "indexer", true })
+		if follower.firstUseBootstraps() {
+			t.Fatalf("page %t in a store another device holds", page)
+		}
+	}
+}
+
 // Hosted: today's handle and no island. Community: the island's own service or a refusal, never api's handle.
 func TestIslandBootstrapHandleNeverApi(t *testing.T) {
 	instance, _, _ := enrolledInstance(t)
