@@ -92,6 +92,8 @@ Times are medians. The 200-agent rows were run later the same day, at a load ave
 
 ### What was found
 
+"Now" in these tables is the code before the third pass. DESIGN-COMPUTE.md §53 says what became of each.
+
 Four reviews read the code at d0761af59 (2026-12-16): git and the workspace, search, the network tools, and the daemon with the enclaves. The line numbers are that commit's. The checked rows were then looked at again on `sidecar` at 880218b2e (2026-12-21): A5 and C4 are mostly fixed there, C1 has grown, and the rest stand. "Checked" means the code was read a second time for this entry. "Reported" means one reviewer read it and it was not checked again.
 
 **A. Shared by every agent on the device**
