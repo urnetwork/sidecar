@@ -11,6 +11,7 @@ package sidecar
 // directory. Synthetic values only.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
