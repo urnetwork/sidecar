@@ -11,6 +11,7 @@ package sidecar
 // directory. Synthetic values only.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -430,6 +431,56 @@ func TestStorageComponentKeepsItsStoreFromAnUpgradeUntilItsMove(t *testing.T) {
 				t.Fatalf("%s: the store stayed open after its move", mode)
 			}
 		}()
+	}
+}
+
+// A move another device drives ends on the store it came through: its last step closes that store, whose close waits for
+// the route's jobs, and it does not wait for itself.
+func TestStorageComponentClosesTheStoreAMoveWasDrivenThrough(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "nas", true })
+	component := newTestStorageComponent(t, sidecar, false)
+	sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if component.Service() == nil {
+		t.Fatal("the store did not open")
+	}
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	route := newStorageMigrateDriverRoute(sidecar)
+	component.stateLock.Lock()
+	mounted := component.closeDriver
+	component.closeDriver = route.close
+	component.stateLock.Unlock()
+	mounted()
+
+	// another job of the route is waited for
+	stopped := make(chan struct{})
+	route.job(func(ctx context.Context) {
+		<-ctx.Done()
+		close(stopped)
+	})
+	switched := make(chan error, 1)
+	route.job(func(ctx context.Context) {
+		switched <- sidecar.switchWholeStore(ctx, StorageStoreRef{Mode: StorageModeHosted, GenesisSha256: bytes.Repeat([]byte{0x28}, 32)})
+	})
+	select {
+	case err := <-switched:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the move waits for the store's close, and the close for the move")
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Error("the store closed under a job that had not stopped")
+	}
+	if _, inUse := sidecar.StorageStoreRefs(); component.Service() != nil || !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
+		t.Errorf("after the move the store is open or in use: %+v", inUse)
 	}
 }
 

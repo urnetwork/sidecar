@@ -57,7 +57,7 @@ func storageWholeAcrossStores(source StorageStoreRef, destination StorageStoreRe
 // Opens both stores of a whole move between two devices; with no source needed, only what the switch asks.
 func openStorageWholeAcross(ctx context.Context, sidecar *Sidecar, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error) {
 	whole := &storageWholeAcross{storageWholeDown: storageWholeDown{sidecar: sidecar, source: source, destination: destination}}
-	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(destination) }}
+	access := &StorageMigrationWholeAccess{Switch: func(ctx context.Context) error { return sidecar.switchWholeStore(ctx, destination) }}
 	if !sourceNeeded {
 		return access, nil
 	}
