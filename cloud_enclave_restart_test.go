@@ -50,6 +50,20 @@ func (self *testCloudEnclaveDaemonWorld) admitted(t *testing.T, stackId Id) *Clo
 	return finished.Record
 }
 
+// The stack's record names machineType from here on.
+func (self *testCloudEnclaveDaemonWorld) onMachine(t *testing.T, stackId Id, machineType string) {
+	t.Helper()
+	read, err := self.stacks.Read(t.Context(), stackId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := cloneCloudStackRecord(read.Record)
+	record.MachineType = machineType
+	if _, err := self.stacks.Write(t.Context(), read, record); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The VM's next boot enrolls as another sidecar, which label names.
 func (self *testCloudEnclaveDaemonWorld) enrollNext(t *testing.T, label string) {
 	t.Helper()
@@ -250,13 +264,15 @@ func TestCloudEnclaveRestartKeepsTheVmsImage(t *testing.T) {
 	if parsed, err := ParseEnclaveBootstrap(bootstrap, DefaultEnclaveFormatSettings()); err != nil || parsed.GetImageVersion() != own.GuestVersion || parsed.GetIncarnation() != 2 {
 		t.Fatalf("B %v, %v", parsed, err)
 	}
-	// this device could not check what the image shows on Google's SEV-SNP machines, which the stack's is by its type
+	// this device could not check what the image shows on Google's SEV-SNP machines
 	unpin := testPinShielded(world.verify.provider, own)
+	world.onMachine(t, first.StackId, "n2d-standard-2")
 	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
 		!strings.Contains(err.Error(), "no signed measurements") {
 		t.Fatalf("an SEV-SNP machine started with no release source: %v", err)
 	}
 	unpin()
+	world.onMachine(t, first.StackId, first.MachineType)
 	world.verify.provider.Profiles = []*ComputePolicyProfile{&newer}
 	if _, err := world.currentWizard().Restart(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeEvidence ||
 		!strings.Contains(err.Error(), "no longer pins the image") {

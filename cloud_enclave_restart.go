@@ -105,11 +105,9 @@ func (self *CloudWizard) prepareRestart(ctx context.Context, read *CloudStackRea
 	if err := self.checkHoldsNoStore(record); err != nil {
 		return nil, err
 	}
-	if err := self.args.Enclaves.checkMachine(record.Cloud, record.MachineType); err != nil {
-		return nil, err
-	}
 	bootstrap, nonce, err := self.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
-		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId, Incarnation: record.incarnation() + 1, Current: record.Bootstrap,
+		Cloud: record.Cloud, Cpu: cloudEnclaveCpu(record), Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId,
+		Incarnation: record.incarnation() + 1, Current: record.Bootstrap,
 	})
 	if err != nil {
 		return nil, cloudBootstrapRefusal(err)

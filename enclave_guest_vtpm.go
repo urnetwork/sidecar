@@ -10,8 +10,8 @@
 //	         the certificate's. ECDSA P-256's is taken before RSA's, whose certificate and signature are larger
 //	quote    TPM2_Quote over the device's nonce and the SHA-256 bank's VtpmPcrs, and the PCRs' values, whose digest must
 //	         be the quote's own, so no value read before or after another boot event is ever sent beside it
-//	binding  the boot's one extend of PCR 15 with SHA-256(H) comes before (enclave_guest_cloud.go's bindGcpSnp); a later
-//	         challenge quotes the same registers and extends nothing
+//	binding  the boot's one extend of PCR 15 with SHA-256(H) comes before (enclave_guest_cloud.go's bindGcpSnp), and that
+//	         boot's is the only quote: no later challenge reads the vTPM
 //
 // The NV indexes are the ones Google's own go-tpm-tools reads, never checked against a live VM here: another layout
 // gives no certificate and so no answer. The certificate's chain is not in the vTPM, so none is sent; the device holds
