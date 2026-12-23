@@ -19,6 +19,8 @@
 //	lifetime   an entry lives Lifetime from its write, LongLifetime for a marker asking the longer one, and a read
 //	           renews it where ReadRenews; past EntryMaxCount a scope drops its least recently used entry, and a test
 //	           evicts a scope's entries as load would
+//	deferral   with DeferredOutsidePrefix, a Messages tool with defer_loading is no part of the prefix as listed, and
+//	           its definition is read after the first tool result that refers to it (a tool_reference block)
 //	usage      Chat Completions' prompt_tokens with prompt_tokens_details.cached_tokens; Responses' input_tokens with
 //	           input_tokens_details' cached_tokens and cache_write_tokens; Messages' three input fields, input_tokens
 //	           left uncached, cache_creation_input_tokens and cache_read_input_tokens, with cache_creation by lifetime
@@ -90,6 +92,10 @@ type FakePrefixCacheSettings struct {
 	MarkerMaxCount int
 	// The most entries a scope keeps before it drops its least recently used; 0 for no bound.
 	EntryMaxCount int
+	// Whether a Messages tool with defer_loading stays out of the prefix until a result refers to it, and is read there,
+	// as Anthropic's API has it. Off, the listed definition is read where it was sent, so a test that holds the whole
+	// list to the same bytes sees any that moves.
+	DeferredOutsidePrefix bool
 	// Whether a request's routing key (prompt_cache_key) splits a scope's entries, where the provider keys by it.
 	RoutingKeyScoped bool
 	// Whether Responses' instructions are billed as uncached input outside the prefix, as on GPT-6.2 and later; else they
@@ -167,6 +173,78 @@ type fakePrefixCacheRequest struct {
 	markers             []fakePrefixCacheMarker
 	routingKey          string
 	uncachedInstruction []byte
+	// Messages' deferred tools: the block of each that no result has referred to yet, by name, and of each that one did,
+	// by the block of that result
+	deferred   map[string]int
+	references map[int][]int
+}
+
+// What a Messages tool says of its place in the prefix.
+type fakePrefixCacheTool struct {
+	Name         string `json:"name"`
+	DeferLoading bool   `json:"defer_loading"`
+}
+
+// The tools a Messages tool result refers to, among its content's blocks.
+type fakePrefixCacheResult struct {
+	Content []struct {
+		ToolName string `json:"tool_name"`
+	} `json:"content"`
+}
+
+// Notes that tool is deferred, where it is, its definition being the block at index.
+func (self *fakePrefixCacheRequest) noteTool(tool []byte, index int) {
+	named := &fakePrefixCacheTool{}
+	if json.Unmarshal(tool, named) == nil && named.DeferLoading {
+		self.deferred[named.Name] = index
+	}
+}
+
+// Notes the deferred tools the message block at index is the first to refer to.
+func (self *fakePrefixCacheRequest) noteReferences(block []byte, index int) {
+	result := &fakePrefixCacheResult{}
+	if len(self.deferred) == 0 || json.Unmarshal(block, result) != nil {
+		// a result whose content is one string refers to nothing
+		return
+	}
+	for _, part := range result.Content {
+		if tool, ok := self.deferred[part.ToolName]; ok {
+			self.references[index] = append(self.references[index], tool)
+			delete(self.deferred, part.ToolName)
+		}
+	}
+}
+
+// Has each deferred tool read after the result that first refers to it, under that result's marker, and one no result
+// refers to not at all.
+func (self *fakePrefixCacheRequest) placeDeferred() {
+	moved := map[int]bool{}
+	for _, tool := range self.deferred {
+		moved[tool] = true
+	}
+	for _, tools := range self.references {
+		for _, tool := range tools {
+			moved[tool] = true
+		}
+	}
+	blocks, ends := [][]byte{}, make([]int, len(self.blocks))
+	for index, block := range self.blocks {
+		if moved[index] {
+			continue
+		}
+		blocks = append(blocks, block)
+		for _, tool := range self.references[index] {
+			blocks = append(blocks, self.blocks[tool])
+		}
+		ends[index] = len(blocks) - 1
+	}
+	markers := []fakePrefixCacheMarker{}
+	for _, marker := range self.markers {
+		if !moved[marker.index] {
+			markers = append(markers, fakePrefixCacheMarker{index: ends[marker.index], long: marker.long})
+		}
+	}
+	self.blocks, self.markers = blocks, markers
 }
 
 // One kept entry: an automatic entry's whole prefix, or an explicit entry's prefix hash at a marked block.
@@ -250,6 +328,9 @@ func (self *FakePrefixCache) Observe(key FakePrefixCacheKey, body []byte) (*Fake
 	request, err := fakePrefixCacheRead(self.settings.Form, self.settings.InstructionsUncached, body)
 	if err != nil {
 		return nil, err
+	}
+	if self.settings.DeferredOutsidePrefix {
+		request.placeDeferred()
 	}
 	if self.settings.MarkerMaxCount < len(request.markers) {
 		return nil, fmt.Errorf("%w: %d markers, past the provider's %d", ErrFakePrefixCacheRequest, len(request.markers), self.settings.MarkerMaxCount)
@@ -595,8 +676,11 @@ func fakePrefixCacheRead(form FakePrefixCacheForm, instructionsUncached bool, bo
 		}
 	case FakePrefixCacheMessages:
 		// a marker is no part of what it marks: the provider keys its entries by the content alone
+		request.deferred, request.references = map[string]int{}, map[int][]int{}
 		for _, tool := range parsed.Tools {
-			mark(add(fakeWithoutMember(tool, fakePrefixCacheMarkerMember)), tool)
+			index := add(fakeWithoutMember(tool, fakePrefixCacheMarkerMember))
+			request.noteTool(tool, index)
+			mark(index, tool)
 		}
 		if 0 < len(parsed.System) {
 			blocks := []json.RawMessage{}
@@ -623,6 +707,7 @@ func fakePrefixCacheRead(form FakePrefixCacheForm, instructionsUncached bool, bo
 					head = []byte(message.Role + ":")
 				}
 				index := add(append(head, fakePrefixCacheWithoutMarkers(block)...))
+				request.noteReferences(block, index)
 				// an inner block's marker is counted at the block that holds it
 				for _, part := range fakePrefixCacheInnerBlocks(block) {
 					mark(index, part)

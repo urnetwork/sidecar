@@ -50,7 +50,10 @@ func TestProgramImportTransition(t *testing.T) {
 	for name, edit := range map[string]func(*ProgramImportReference){
 		"incarnation": func(ref *ProgramImportReference) { ref.Enclave = before.Enclave },
 		"previous":    func(ref *ProgramImportReference) { ref.Fields.UpdateOf = strings.Repeat("a", 40) },
-		"same commit": func(ref *ProgramImportReference) { ref.Fields.Commit = before.Fields.Commit },
+		"same commit, another budget": func(ref *ProgramImportReference) {
+			ref.Fields.Commit = before.Fields.Commit
+			ref.Fields.BudgetMonth++
+		},
 		"source": func(ref *ProgramImportReference) {
 			ref.Fields.Source = testProgramImportOtherSource(t, ref.Fields.Source, "another/repo")
 		},
@@ -62,6 +65,21 @@ func TestProgramImportTransition(t *testing.T) {
 		if validImportTransition(before, ref) {
 			t.Errorf("accepted %s", name)
 		}
+	}
+	// Set up again: the same commit with every choice the same, in another enclave
+	again := before.clone()
+	again.Fields.UpdateOf, again.Enclave = before.Fields.Commit, NewId().String()
+	if !validImportTransition(before, again) {
+		t.Error("refused the same commit set up again")
+	}
+	twice := again.clone()
+	twice.Enclave = NewId().String()
+	if !validImportTransition(again, twice) {
+		t.Error("refused a second set up again")
+	}
+	again.Enclave = before.Enclave
+	if validImportTransition(before, again) {
+		t.Error("set up again in the enclave it replaces")
 	}
 }
 

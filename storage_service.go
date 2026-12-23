@@ -62,6 +62,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -582,6 +584,28 @@ func (self *StorageService) SetCap(capByteCount int64) error {
 	return nil
 }
 
+// Turns storage format 2 and its deletions on or off in the open store (storage.format2; storage_format2.go), for every
+// request and job from now on, and queues the purge's turn-on pass where this turned the purge on.
+func (self *StorageService) SetFormat2(ctx context.Context, format2 StorageFormat2) error {
+	if !self.gates.SetFormat2(format2) {
+		return nil
+	}
+	if engine, ok := self.evs.(StorageFormat2Engine); ok {
+		return engine.PurgeTurnedOn(ctx)
+	}
+	return nil
+}
+
+// Storage format 2 as the store takes it now.
+func (self *StorageService) Format2() StorageFormat2 {
+	gate := self.gates.Format2()
+	return StorageFormat2{
+		On:    gate.Admits(connect.Id(self.networkId)),
+		Purge: gate.Purge() == Format2On,
+		Drop:  gate.Drop() == Format2On,
+	}.normalized()
+}
+
 // Starts and pauses the jobs of an app host's store as its app opens and closes; a daemon's store ignores nothing,
 // so a daemon host does not call it.
 func (self *StorageService) SetAppOpen(open bool) {
@@ -675,6 +699,10 @@ func (self *StorageService) ServeHTTP(w http.ResponseWriter, request *http.Reque
 	}
 	if !peer.InProcess {
 		request = request.WithContext(WithStoragePeer(request.Context(), classified))
+		if classified.Class == StoragePeerAdmitted {
+			// how the network's devices learn whether to write format 2 here (storage_format2.go)
+			w.Header().Set(StorageFormat2Header, self.Format2().headerValue())
+		}
 	}
 	route.handler.ServeHTTP(w, request)
 }
