@@ -9,11 +9,19 @@
 //	         push names go from the mirror, read from the replaced version's own entry in the record the mirror holds
 //	         of its push, never from evs's purge list. Staged content rides inside its push's record, which the mirror
 //	         keeps whole; a replaced version whose push the mirror holds in parts keeps its segments (not built)
-//	drops    a DROP the mirror holds is kept pending in its state, a cancel it holds removing it; once a pending drop's
-//	         window passed by this device's clock, the executed drop is built by Covers over every version the mirror
-//	         holds of every ref (EvsExecutedDropOf), so what a live version names stays, and handed to the client's
-//	         drop applier, Sidecar.ApplyExecutedDrop, which takes the listed versions' segment and slot copies out of
-//	         the mirror; with no applier set nothing is deleted and the drop stays pending. Statements, entry versions
+//	drops    a DROP the mirror holds is kept pending in its state, a cancel it holds removing it. It takes nothing until
+//	         all of this holds, and waits for a later sync otherwise:
+//	           - its window passed by this device's clock, and evs, by its own, reports it started: a clock that runs
+//	             fast deletes nothing a cancel can still save. A drop evs lists no more ended (its table keeps one 30 d,
+//	             and one cancelled or refused for good), which is taken DropUnlistedAge after its window
+//	           - its statement verifies, its signer may drop (evsDropSignedBy), and its lists are exactly the history the
+//	             mirror replayed (cacheDropExact); one that fails is history_drop invalid and never applies
+//	           - the mirror holds every version of every ref whole, up to the heads the sync listed: one it lacks may
+//	             name what the drop lists
+//	         Then the executed drop is built by Covers over every version the mirror holds of every ref
+//	         (EvsExecutedDropOf), so what a live version names stays, and handed to the client's drop applier,
+//	         Sidecar.ApplyExecutedDrop, which takes the listed versions' segment and slot copies out of the mirror. With
+//	         no applier set, or where it fails, the drop stays pending and the sync goes on. Statements, entry versions
 //	         and records stay: inline records of listed versions inside held records are not elided (not built)
 //
 //	missing  a segment evs does not serve is judged at the walk's end, once the mirror holds what follows its version
@@ -46,6 +54,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
+// A mirror that lacks what would prove no other version uses what a drop lists: nothing is deleted, and the drop waits.
+var ErrEvsDropUnproved = errors.New("evs: this device cannot prove what a drop may take")
+
 // A DROP the mirror holds whose window has not passed, or whose apply has not run.
 type EvsMirrorDrop struct {
 	RefId       Id     `json:"ref_id"`
@@ -67,6 +78,12 @@ func (self *evsMirrorRun) holdFormat2(ctx context.Context, head *EvsVerifiedHead
 			dropId, err := IdFromBytes(history.GetDropId())
 			if err != nil {
 				return fmt.Errorf("%w: a drop id", ErrEvsMirrorRecordInvalid)
+			}
+			// its signer is judged now, while the pin it signed at is likely held, and again before it applies
+			err = evsDropSignedBy(self.mirror.client.verifier, statement.Statement, self.mirror.repoId, false)
+			if errors.Is(err, ErrEvsStatementRefused) {
+				self.dropInvalid(head.RefId, dropId, statement.Statement)
+				break
 			}
 			// a version walked again, below a hole an earlier sync left, holds its DROP once
 			held := slices.ContainsFunc(self.drops, func(drop *EvsMirrorDrop) bool {
@@ -176,68 +193,141 @@ func (self *evsMirrorRun) heldEntry(ctx context.Context, refId Id, pushIdBytes [
 	return nil, nil
 }
 
-// At a sync's end: each pending drop whose window passed applied over what the mirror holds, the rest kept pending.
+// At a sync's end: each pending drop whose window passed applied over what the mirror holds, the rest kept pending. One
+// that waits or fails leaves the sync whole and is tried again at the next.
 func (self *evsMirrorRun) applyDrops(ctx context.Context, refStates []*EvsMirrorRefState) error {
-	now := self.mirror.client.clock.Now()
+	client := self.mirror.client
+	now := client.clock.Now()
 	pending := []*EvsMirrorDrop{}
+	var statuses []*protocol.EvsDropStatus
+	asked := false
 	for _, drop := range self.drops {
 		if now.Before(evsTime(drop.NotBeforeMs)) {
 			pending = append(pending, drop)
 			continue
 		}
-		applied, err := self.applyDrop(ctx, drop, refStates)
-		if err != nil {
-			return err
+		if !asked {
+			listed, err := client.Repo(self.mirror.repoId).dropStatuses(ctx)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if err != nil {
+				client.log.Warningf("[evs]the drops of repo %s wait: evs's list: %s", self.mirror.repoId, err)
+				return nil
+			}
+			statuses, asked = listed, true
 		}
-		if !applied {
+		started, void := drop.reported(statuses, now.Add(-self.mirror.settings.DropUnlistedAge))
+		if void {
+			continue
+		}
+		if !started {
 			pending = append(pending, drop)
 			continue
 		}
-		self.result.DropCount += 1
+		err := self.applyDrop(ctx, drop, refStates)
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case errors.Is(err, ErrEvsDropInvalid):
+			client.log.Warningf("[evs]drop %s of repo %s takes nothing: %s", drop.DropId, self.mirror.repoId, err)
+		case err != nil:
+			client.log.Warningf("[evs]drop %s of repo %s waits: %s", drop.DropId, self.mirror.repoId, err)
+			pending = append(pending, drop)
+		default:
+			self.result.DropCount += 1
+		}
 	}
 	self.drops = pending
 	return nil
 }
 
-// One executed drop applied: false where no applier is set, so nothing was deleted.
-func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, refStates []*EvsMirrorRefState) (bool, error) {
+// What evs's table says of the drop: started by evs's own clock, or void, cancelled or refused, for good. One it lists
+// no more ended there, which is taken once the drop's window passed before unlistedBy.
+func (self *EvsMirrorDrop) reported(statuses []*protocol.EvsDropStatus, unlistedBy time.Time) (started bool, void bool) {
+	for _, status := range statuses {
+		if !bytes.Equal(status.GetDropId(), self.DropId.Bytes()) {
+			continue
+		}
+		switch status.GetState() {
+		case protocol.EvsDropState_EVS_DROP_EXECUTING, protocol.EvsDropState_EVS_DROP_DONE, protocol.EvsDropState_EVS_DROP_OBSERVED:
+			return bytes.Equal(status.GetRefId(), self.RefId.Bytes()) && status.GetVersion() == self.Version, false
+		case protocol.EvsDropState_EVS_DROP_CANCELLED, protocol.EvsDropState_EVS_DROP_REFUSED:
+			return false, true
+		}
+		return false, false
+	}
+	return !unlistedBy.Before(evsTime(self.NotBeforeMs)), false
+}
+
+// Raises history_drop invalid for a DROP that fails this device's checks, naming its signer.
+func (self *evsMirrorRun) dropInvalid(refId Id, dropId Id, statement *EvsStatement) {
+	signerId, err := IdFromBytes(statement.Push.GetSignerSidecarId())
+	if err != nil {
+		return
+	}
+	self.mirror.client.raiseHistoryDropOnce(&SidecarHistoryDrop{
+		RepoId: self.mirror.repoId, RefId: refId, DropId: dropId, State: SidecarDropInvalid, SignerSidecarId: &signerId,
+	})
+}
+
+// One started drop applied: see the file header's drops row. An error leaves it waiting, or, ErrEvsDropInvalid, says it
+// never applies.
+func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, refStates []*EvsMirrorRefState) error {
+	client := self.mirror.client
 	held := []*EvsDropHeldVersion{}
-	var dropStatement *EvsStatement
-	var dropBody []byte
+	var walked *EvsVerifiedStatement
+	var checkedDrop *EvsCheckedDrop
 	for _, refState := range refStates {
-		for version := uint64(1); version <= refState.HeadVersion; version += 1 {
+		ref, ok, err := self.mirror.store.Ref(refState.RefId)
+		if err != nil {
+			return err
+		}
+		if refState.Lower || (refState.HeadVersion != 0 && (!ok || ref.Version < refState.HeadVersion)) {
+			return fmt.Errorf("%w: ref %s is held only in part", ErrEvsDropUnproved, refState.RefId)
+		}
+		if !ok {
+			continue
+		}
+		chain := EvsChainStart(self.mirror.repoId, refState.RefId)
+		for version := uint64(1); version <= ref.Version; version += 1 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			statementBytes, err := self.heldBytes(EvsMirrorStatementKey(refState.RefId, version))
 			if err != nil {
-				return false, err
+				return err
 			}
 			if statementBytes == nil {
-				continue
+				return fmt.Errorf("%w: version %d of ref %s has no statement here", ErrEvsDropUnproved, version, refState.RefId)
 			}
 			statement, err := ParseEvsStatementFormat2(statementBytes)
 			if err != nil {
-				return false, err
+				return err
 			}
 			pushId, err := IdFromBytes(statement.Push.GetPushId())
 			if err != nil {
-				return false, err
+				return err
 			}
+			chain = EvsChainNext(chain, pushId, statement.Sha256)
 			checked, whole, err := self.checkHeldRecords(statement, pushId)
 			if err != nil {
-				return false, err
+				return err
 			}
 			if !whole {
-				continue
+				return fmt.Errorf("%w: version %d of ref %s has no record here", ErrEvsDropUnproved, version, refState.RefId)
 			}
 			if refState.RefId == drop.RefId && version == drop.Version && checked.Drop != nil {
-				dropStatement, dropBody = statement, checked.Drop.Body
+				walked = &EvsVerifiedStatement{Version: version, Chain: chain, Statement: statement}
+				checkedDrop = checked.Drop
 			}
 			for _, change := range checked.Changes {
 				if !change.WritesEntry() {
 					continue
 				}
 				entry := &protocol.EvsEntryVersion{}
-				if proto.Unmarshal(change.EntryVersion, entry) != nil {
-					continue
+				if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
+					return fmt.Errorf("%w: an entry that does not parse", ErrEvsMirrorRecordInvalid)
 				}
 				held = append(held, &EvsDropHeldVersion{
 					RefId: refState.RefId, Epoch: max(1, statement.Push.GetPathEpoch()), TokenPath: change.TokenPath,
@@ -245,23 +335,46 @@ func (self *evsMirrorRun) applyDrop(ctx context.Context, drop *EvsMirrorDrop, re
 				})
 			}
 		}
+		if chain != ref.Chain {
+			return fmt.Errorf("%w: ref %s does not chain to its head here", ErrEvsDropUnproved, refState.RefId)
+		}
 	}
-	if dropStatement == nil {
-		// the DROP's own records are not held: it waits for a sync that holds them
-		return false, nil
+	if walked == nil {
+		return fmt.Errorf("%w: the DROP's own version is not held", ErrEvsDropUnproved)
 	}
-	executed, err := EvsExecutedDropOf(self.mirror.repoId, drop.RefId, dropStatement, dropBody, held, self.mirror.store)
+	if err := self.checkDrop(ctx, drop, walked, checkedDrop); err != nil {
+		if errors.Is(err, ErrEvsDropInvalid) {
+			self.dropInvalid(drop.RefId, drop.DropId, walked.Statement)
+		}
+		return err
+	}
+	executed, err := EvsExecutedDropOf(self.mirror.repoId, drop.RefId, walked.Statement, checkedDrop.Body, held, self.mirror.store)
 	if err != nil {
-		return false, err
+		return err
 	}
-	err = self.mirror.client.ApplyExecutedDrop(ctx, executed)
-	switch {
-	case errors.Is(err, ErrEvsDropApplierMissing):
-		return false, nil
-	case err != nil:
-		return false, err
+	return client.ApplyExecutedDrop(ctx, executed)
+}
+
+// Whether the held DROP may take anything: its signature, its signer at its own pin, and its lists against the history
+// the mirror replayed. ErrEvsDropInvalid for one that may not, ever.
+func (self *evsMirrorRun) checkDrop(ctx context.Context, drop *EvsMirrorDrop, walked *EvsVerifiedStatement, checkedDrop *EvsCheckedDrop) error {
+	verifier := self.mirror.client.verifier
+	if _, err := verifier.VerifyStatement(ctx, walked.Statement.Bytes, self.mirror.repoId, drop.RefId); err != nil {
+		return err
 	}
-	return true, nil
+	if err := evsDropSignedBy(verifier, walked.Statement, self.mirror.repoId, false); errors.Is(err, ErrEvsStatementRefused) {
+		return fmt.Errorf("%w: its signer: %w", ErrEvsDropInvalid, err)
+	} else if err != nil {
+		return err
+	}
+	exact, err := self.cacheDropExact(ctx, drop.RefId, walked, checkedDrop, self.mirror.client.newBlobBudget())
+	if err != nil {
+		return err
+	}
+	if !exact {
+		return fmt.Errorf("%w: its lists are not its history", ErrEvsDropInvalid)
+	}
+	return nil
 }
 
 // The records a format-2 mirror holds of a push, read a record at a time in part order through the checks

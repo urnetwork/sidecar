@@ -103,6 +103,9 @@ type EvsMirrorSettings struct {
 	ReadRangeByteCount int64
 	// The missing objects the state names, the rest only counted. 256. Positive.
 	MissingNameCount int
+	// How long after its window a drop evs no longer lists is taken as executed: evs lists one 30 d after it ends, and
+	// one cancelled or refused for the repo's life, so an entry absent past this ended by executing. 30 days. Positive.
+	DropUnlistedAge time.Duration
 }
 
 // §11.13's 1 h and 7 days, and the request bounds evs holds a read to.
@@ -114,6 +117,7 @@ func DefaultEvsMirrorSettings() *EvsMirrorSettings {
 		ReadRangeCount:     EvsReadMaxRangeCount,
 		ReadRangeByteCount: EvsReadMaxRangeByteCount,
 		MissingNameCount:   256,
+		DropUnlistedAge:    30 * 24 * time.Hour,
 	}
 }
 
@@ -135,8 +139,8 @@ func NewEvsMirror(client *EvsClient, repoId Id, settings *EvsMirrorSettings) (*E
 		settings = DefaultEvsMirrorSettings()
 	}
 	switch {
-	case settings.HeadLag <= 0 || settings.CheckMaxAge <= 0:
-		return nil, fmt.Errorf("%w: a mirror's lag and check age are positive", errInvalidSettings)
+	case settings.HeadLag <= 0 || settings.CheckMaxAge <= 0 || settings.DropUnlistedAge <= 0:
+		return nil, fmt.Errorf("%w: a mirror's lag and ages are positive", errInvalidSettings)
 	case settings.ReadObjectCount <= 0 || settings.ReadRangeCount <= 0 || settings.ReadRangeByteCount <= 0 || settings.MissingNameCount <= 0:
 		return nil, fmt.Errorf("%w: a mirror's read bounds are positive", errInvalidSettings)
 	}

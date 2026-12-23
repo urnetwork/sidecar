@@ -186,6 +186,7 @@ func TestEvsMirrorSettingsRefuseNonPositiveBounds(t *testing.T) {
 	for _, mutate := range []func(settings *EvsMirrorSettings){
 		func(settings *EvsMirrorSettings) { settings.HeadLag = 0 },
 		func(settings *EvsMirrorSettings) { settings.CheckMaxAge = -1 },
+		func(settings *EvsMirrorSettings) { settings.DropUnlistedAge = 0 },
 		func(settings *EvsMirrorSettings) { settings.ReadObjectCount = 0 },
 		func(settings *EvsMirrorSettings) { settings.ReadRangeCount = 0 },
 		func(settings *EvsMirrorSettings) { settings.ReadRangeByteCount = 0 },

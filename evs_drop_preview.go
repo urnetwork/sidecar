@@ -400,18 +400,28 @@ type EvsDropsArgs struct {
 	KnownPaths []string
 }
 
-// The repo's drops: see the file header.
-func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop, error) {
-	call := &evsCall{
+// evs's table of the repo's drops: those of the last 30 days oldest first, and, by its id and state alone, each one
+// cancelled or refused for the repo's life.
+func (self *EvsRepo) dropStatuses(ctx context.Context) ([]*protocol.EvsDropStatus, error) {
+	reply := &protocol.EvsDropsReply{}
+	err := self.client.http.callMessage(ctx, &evsCall{
 		route:  "GET /evs/v1/repos/{repo_id}/drops",
 		method: http.MethodGet,
 		path:   "/evs/v1/repos/" + evsUrlId(self.repoId) + "/drops",
 		repoId: self.repoId,
 		role:   evsScopeRead,
 		retry:  true,
+	}, reply)
+	if err != nil {
+		return nil, err
 	}
-	reply := &protocol.EvsDropsReply{}
-	if err := self.client.http.callMessage(ctx, call, reply); err != nil {
+	return reply.GetDrops(), nil
+}
+
+// The repo's drops: see the file header.
+func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop, error) {
+	statuses, err := self.dropStatuses(ctx)
+	if err != nil {
 		return nil, err
 	}
 	refName := args.RefName
@@ -432,7 +442,7 @@ func (self *EvsRepo) Drops(ctx context.Context, args *EvsDropsArgs) ([]*EvsDrop,
 		}
 		return head, headErr
 	}
-	for _, status := range reply.GetDrops() {
+	for _, status := range statuses {
 		drop := &EvsDrop{Status: status}
 		drops = append(drops, drop)
 		if bytes.Equal(status.GetRefId(), refId.Bytes()) && 0 < len(args.KnownPaths) {
