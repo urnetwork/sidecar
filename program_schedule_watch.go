@@ -61,6 +61,8 @@ type programScheduleWatch struct {
 	activation Id
 	head       Id
 	changes    chan struct{}
+	// The run held at its start, which the next activation takes over (program_schedule_pause.go).
+	hold *programScheduleHold
 }
 
 // A worker sends results serially to the owner's report callback. Its
@@ -188,6 +190,9 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 		for id, old := range active {
 			next := current[id]
 			if next == nil || old.activation != next.activation {
+				if next != nil {
+					next.hold = old.hold
+				}
 				close(old.changes)
 				delete(active, id)
 			}
@@ -204,9 +209,12 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 				continue
 			}
 			next.changes = make(chan struct{}, 1)
+			if next.hold == nil {
+				next.hold = &programScheduleHold{}
+			}
 			active[id] = next
 			worker := *self
-			worker.vault, worker.activation = vault, next.activation
+			worker.vault, worker.activation, worker.hold = vault, next.activation, next.hold
 			if worker.activity != nil {
 				worker.activity(1)
 			}

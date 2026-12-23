@@ -221,8 +221,8 @@ type ProgramStandingVerdict int
 const (
 	// Run Version.
 	ProgramStandingProceed ProgramStandingVerdict = 1
-	// The program changed since its approval: the run pauses at its start and a new kind 29 naming the current
-	// manifest is filed (Rereview).
+	// The program changed since its approval: the run pauses at its start until the person approves a kind 29 naming
+	// the current manifest (program_schedule_pause.go).
 	ProgramStandingChanged ProgramStandingVerdict = 2
 	// The program's history since its approval cannot be proved: the run pauses at its start.
 	ProgramStandingUnproved ProgramStandingVerdict = 3
@@ -732,8 +732,8 @@ func (self *ProgramStanding) Review(ctx context.Context, request *ProgramStandin
 	return &ProgramStandingReview{Approval: approval, Action: action, Version: version, timing: timing}, nil
 }
 
-// The review of the program's current version under the schedule and scope of the approval canonical holds, as a
-// paused run files it once the program changed (§29.10): the same schedule, windows, tools, scope and budgets, the
+// The review of the program's current version under the schedule and scope of the approval canonical holds, for a new
+// approval once the program changed (§29.10): the same schedule, windows, tools, scope and budgets, the
 // models read again, and the lines saying what widens.
 func (self *ProgramStanding) Rereview(ctx context.Context, canonical []byte) (*ProgramStandingReview, error) {
 	approval, err := ParseProgramScheduleAction(canonical, &self.actions)

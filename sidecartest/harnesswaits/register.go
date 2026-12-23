@@ -25,8 +25,8 @@ var Causes = []string{"person", "approval", "job", "agent", "provider", "store",
 // through Harness.Wait, each with the sections its code lives in. A row both named by the code and listed fails as
 // stale, so the list only shrinks.
 var RowsAwaitingCode = map[string]string{
-	"K-14": "§6.5", "K-15": "§6.5", "K-85": "§29.10", "K-101": "§37.9", "K-116": "§41.12", "K-117": "§41.17",
-	"K-118": "§41.12", "K-124": "§43.11, §7.12",
+	"K-14": "§6.5", "K-15": "§6.5", "K-101": "§37.9", "K-116": "§41.12", "K-117": "§41.17", "K-118": "§41.12",
+	"K-124": "§43.11, §7.12",
 }
 
 // Row is one row of Appendix K, or of a decided amendment to it, its cells as the design writes them.
