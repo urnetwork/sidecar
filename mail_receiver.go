@@ -124,13 +124,9 @@ type MailReceiverSettings struct {
 	HandshakeTimeout time.Duration
 }
 
-// The end-to-end build's change to the defaults (mail_receiver_e2e.go), which are all a stock daemon takes its receiver's
-// settings from. Nil in every release.
-var mailReceiverE2eDefaults func(settings *MailReceiverSettings)
-
 // The one default: §15.5's numbers.
 func DefaultMailReceiverSettings() *MailReceiverSettings {
-	settings := &MailReceiverSettings{
+	return &MailReceiverSettings{
 		MaxStreams:            16,
 		ListenExpires:         7 * 24 * time.Hour,
 		TlsaTtl:               300 * time.Second,
@@ -142,10 +138,6 @@ func DefaultMailReceiverSettings() *MailReceiverSettings {
 		KeyCheckInterval:      10 * time.Minute,
 		HandshakeTimeout:      60 * time.Second,
 	}
-	if mailReceiverE2eDefaults != nil {
-		mailReceiverE2eDefaults(settings)
-	}
-	return settings
 }
 
 // Whether every field is in range.
