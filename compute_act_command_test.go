@@ -26,6 +26,7 @@ func TestComputeActCommandNamesItsNetworkAndAct(t *testing.T) {
 		{made: func() (*AdminCommand, error) { return ComputeInvoiceCommand(networkId, ComputeInvoiceAssets()[0], 5) }, path: "/compute/credits/crypto",
 			body: `{"asset":"` + ComputeInvoiceAssets()[0] + `","quantity":5}`},
 		{made: func() (*AdminCommand, error) { return ComputeRefundCommand(networkId, lotId) }, path: "/compute/refund", body: `{"lot_id":"` + lotId.String() + `"}`},
+		{made: func() (*AdminCommand, error) { return ComputeAcceptTermsCommand(networkId, 3) }, path: "/compute/terms", body: `{"clause":"web_search","version":3}`},
 	} {
 		command, err := c.made()
 		if err != nil {
@@ -50,6 +51,8 @@ func TestComputeActCommandNamesItsNetworkAndAct(t *testing.T) {
 		{path: "/compute/credits/crypto", body: `{"asset":"synthetic","network":"` + id + `","quantity":"5"}`},
 		{path: "/compute/refund", body: `{"lot_id":"` + (Id{}).String() + `","network":"` + id + `"}`}, {path: "/compute/refund", body: `{"credits":"35","network":"` + id + `"}`},
 		{path: "/compute/promo/redeem", body: `{"code":"SYNTHETIC2026","network":"` + id + `"}`}, {path: "/compute/promo/redeem", body: `{"code_commitment":"AAAA","network":"` + id + `"}`},
+		{path: "/compute/terms", body: `{"clause":"compute","network":"` + id + `","version":"3"}`}, {path: "/compute/terms", body: `{"clause":"web_search","network":"` + id + `","version":"0"}`},
+		{path: "/compute/terms", body: `{"clause":"web_search","network":"` + id + `"}`},
 		{path: "/compute/spend", body: `{"credits":"35","network":"` + id + `"}`},
 	} {
 		if act, err := ParseComputeActCommand(c.path, []byte(c.body)); !errors.Is(err, ErrComputeActCommand) {

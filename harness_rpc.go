@@ -130,6 +130,9 @@ var (
 	ErrHarnessRpcHandshake = errors.New("the rpc handshake does not match, so the session ends")
 	// A command refused and answered with a failed response, the session going on.
 	ErrHarnessRpcRefused = errors.New("the rpc command was refused")
+	// A person's act on another device's Harness while the link to it is down: the view and its right stand, and the
+	// host is dialed again.
+	ErrHarnessRemoteReconnecting = errors.New("that device can't be reached now and is dialed again; nothing was sent")
 	// A line that is no command or response this build reads.
 	ErrHarnessRpcMalformed = errors.New("the rpc line is malformed")
 )

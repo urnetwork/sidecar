@@ -12695,7 +12695,9 @@ when      (1) after a commit that leaves 96 or more versions unfolded, the commi
           made it folds the rest; (3) a commit that pages versions out of the window first folds any of them still
           unfolded (11.8 step 6); (4) a PATH_EPOCH push's process first folds every unfolded version, as step 6
           does for a page-out (on a busy git-mode ref under the seal lease), and its step-7 head sets
-          folded_through = v, so an idle ref whose folded_through trails v still commits its epoch
+          folded_through = v, so an idle ref whose folded_through trails v still commits its epoch; a fold that
+          cannot finish by then answers 503, and the process goes on with it off the reply path at the page-out's
+          rank, the retries leaving it to that one until it ends
 horizon   folded_through: every file change at or below it, a removal as its marker, is in its path's entry or
           replaced by a newer window version of that file, and every directory delta at or below it is applied to its
           name table; it rises only with a commit by the process that folded, so folds add no head write, and a stale

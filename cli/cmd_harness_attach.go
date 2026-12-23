@@ -224,13 +224,25 @@ func (self *urHarnessAttach) run(ctx context.Context, tty urTty) error {
 			}
 			// a file's card says itself that the host is away
 			if _, opens := urHarnessOpens(text); self.reconnecting && !opens {
-				self.view.notice("Reconnecting. The line was not sent.")
-			} else if err := self.line(ctx, text); err != nil {
+				self.view.notice(urHarnessNotSent)
+			} else if err := self.line(ctx, text); urHarnessReconnects(err) {
+				// the link ended before a poll could say so; the next one does
+				self.view.notice(urHarnessNotSent)
+			} else if err != nil {
 				return err
 			}
 			next <- struct{}{}
 		}
 	}
+}
+
+// What the terminal says of a line its host could not take.
+const urHarnessNotSent = "Reconnecting. The line was not sent."
+
+// Whether err is the daemon's word that the host is dialed again and nothing was sent.
+func urHarnessReconnects(err error) bool {
+	var rpcErr *sidecar.DaemonRpcError
+	return errors.Is(err, sidecar.ErrHarnessRemoteReconnecting) || errors.As(err, &rpcErr) && rpcErr.Message == sidecar.ErrHarnessRemoteReconnecting.Error()
 }
 
 // Only these terminal commands address the selected agent. Model changes,
