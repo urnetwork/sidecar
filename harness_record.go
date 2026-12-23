@@ -1287,7 +1287,7 @@ func (self *harnessRecorder) writeCoverageWithLock(ctx context.Context, runId Id
 	firstSeq, lastSeq := run.firstSeq, run.lastSeq
 	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindCoverage, Body: &protocol.Coverage{
 		RunId: runId.Bytes(), Harness: harnessRecordHarness, Version: self.args.Version,
-		Sources: []string{RecordCoverageSourceHarness}, Gaps: gaps, Files: files, Private: private, FirstSeq: firstSeq, LastSeq: lastSeq,
+		Sources: []string{RecordCoverageSourceHarness}, Gaps: gaps, Files: files, Private: private, RulesVersion: ScrubRulesVersion, FirstSeq: firstSeq, LastSeq: lastSeq,
 	}})
 	return gaps
 }

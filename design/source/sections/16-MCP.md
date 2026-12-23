@@ -1190,6 +1190,7 @@ message Coverage {                          // at run end, or after 10 min idle 
                                             // whose session bodies its spool dropped, gap spool_drop, ascending
   FileCounts files = 9;                     // DESIGN-COMPUTE.md §39.21; absent for none
   PrivateCounts private = 10;               // V: DESIGN-COMPUTE.md §37.22; absent for none
+  uint32 rules_version = 11;                // DESIGN-COMPUTE.md §37.5: the redaction rules' version, 0 for none named
 }
 message FileCounts {                        // counts alone, never a path, a word of a find or a file's text
   repeated FileFindCount finds = 1;         // each tier and linked once, ascending
