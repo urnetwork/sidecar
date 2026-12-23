@@ -1,0 +1,328 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+// A member's files past the versions a removed device wrote, however many: the notes and settings are never locked by
+// them, no read does more than its bound, a setting that limits something never falls to its default while a stricter
+// version may stand unread, and the person's answer ends that for good.
+
+package sidecar
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The phone's versions over the laptop's one, the phone removed, and the store as the laptop reads it.
+func newTestRemovedPhoneWorld(t *testing.T, strict string, loose string, looseCount int) *testMemberConfigWorld {
+	t.Helper()
+	world := newTestMemberConfigWorld(t)
+	world.vault.put(world.laptop, []byte(strict))
+	for range looseCount {
+		world.vault.put(world.phone, []byte(loose))
+	}
+	world.vault.writer = world.laptop
+	world.authority.consented[world.phone], world.authority.approvalCapable[world.phone] = false, false
+	world.store = world.storeOf(t, world.laptop)
+	return world
+}
+
+// One version past the old limit, and thousands: the laptop's own version is found, in one read or in a few, each of
+// them bounded, and from then on a read asks for the newest version and the one that counts.
+func TestMemberFileIsReadPastARemovedDevicesVersions(t *testing.T) {
+	for _, looseCount := range []int{1, 33, 3000} {
+		world := newTestRemovedPhoneWorld(t, `{"version":1,"models":{"tee_only":true}}`, `{"version":1}`, looseCount)
+		bound := world.settings.ConfigReadVersionMaxCount
+		readCount := 0
+		for {
+			before := world.vault.roundCount
+			read, err := world.store.Read(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			readCount += 1
+			// the newest version again, the bound's, and the bytes of the one that counts
+			if rounds := world.vault.roundCount - before; bound+2 < rounds {
+				t.Fatalf("read %d over %d versions took %d rounds", readCount, looseCount, rounds)
+			}
+			if read.Source == MemberHarnessConfigSourceFile {
+				if read.Version != 1 || len(read.PassedOver) != looseCount || read.OlderBelow != 0 {
+					t.Fatalf("over %d versions read version %d past %d", looseCount, read.Version, len(read.PassedOver))
+				}
+				break
+			}
+			if read.Source != MemberHarnessConfigSourceNotReadToEnd || read.Bytes() != nil || looseCount < readCount*bound {
+				t.Fatalf("read %d over %d versions: %+v", readCount, looseCount, read)
+			}
+		}
+		if want := looseCount/bound + 1; readCount != want {
+			t.Errorf("%d reads over %d versions, not %d", readCount, looseCount, want)
+		}
+		before := world.vault.roundCount
+		if read, err := world.store.Read(t.Context()); err != nil || read.Version != 1 {
+			t.Fatalf("the read after: %+v, %v", read, err)
+		}
+		if rounds := world.vault.roundCount - before; rounds != 2 {
+			t.Errorf("a read of a file nobody changed took %d rounds", rounds)
+		}
+		// one alarm for the phone, naming its newest version, not one a version
+		if len(world.alarms) != 1 || *world.alarms[0].SidecarId != world.phone {
+			t.Errorf("%d alarms over %d versions", len(world.alarms), looseCount)
+		}
+		t.Logf("%d versions: %d reads, %d rounds", looseCount, readCount, before)
+	}
+}
+
+// A file whose newest version counts takes two rounds however long its history is.
+func TestMemberFileReadAsksForTheNewestVersionAlone(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	for range 1200 {
+		world.vault.put(world.laptop, []byte(`{"version":1}`))
+	}
+	if read, err := world.store.Read(t.Context()); err != nil || read.Version != 1200 {
+		t.Fatalf("read %+v, %v", read, err)
+	}
+	if world.vault.roundCount != 2 {
+		t.Errorf("%d rounds", world.vault.roundCount)
+	}
+}
+
+// No version signed before every device that counts now was admitted can be one of theirs, so a new laptop's first read
+// ends there and doesn't walk the old phone's years.
+func TestMemberFileWalkEndsBeforeTheFirstAdmission(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	for i := range 3000 {
+		world.vault.authVersion = uint64(1 + i/100)
+		world.vault.put(world.phone, []byte(`{"version":1}`))
+	}
+	tablet := testConfigId("harness tablet")
+	world.authority.members[tablet], world.authority.consented[tablet] = world.member, true
+	// the laptop and the read-only device stand from 28, the tablet from 30: the earliest of them counts
+	world.authority.admittedAt = map[Id]uint64{world.phone: 1, world.laptop: 28, world.readOnly: 29, tablet: 30}
+	world.authority.consented[world.phone] = false
+	world.store = world.storeOf(t, world.laptop)
+	read, err := world.store.Read(t.Context())
+	if err != nil || read.Source != MemberHarnessConfigSourceNotReadToEnd {
+		t.Fatalf("the first read: %+v, %v", read, err)
+	}
+	read, err = world.store.Read(t.Context())
+	if err != nil || read.Source != MemberHarnessConfigSourceMissing || read.OlderBelow != 0 {
+		t.Fatalf("the second read: %+v, %v", read, err)
+	}
+	// pins 30, 29 and 28, a hundred versions each, and the first version below them
+	if len(read.PassedOver) != 301 {
+		t.Errorf("passed over %d versions", len(read.PassedOver))
+	}
+
+	// a version one of them wrote at its own admission's pin is found
+	world = newTestMemberConfigWorld(t)
+	world.vault.authVersion = 27
+	world.vault.put(world.phone, []byte(`{"version":1}`))
+	world.vault.authVersion = 28
+	kept := world.vault.put(world.laptop, []byte(`{"version":1,"models":{"tee_only":true}}`))
+	world.vault.put(world.phone, []byte(`{"version":1}`))
+	world.authority.admittedAt = map[Id]uint64{world.phone: 1, world.laptop: 28, world.readOnly: 29}
+	world.authority.consented[world.phone] = false
+	world.store = world.storeOf(t, world.laptop)
+	if read, err := world.store.Read(t.Context()); err != nil || read.Version != kept {
+		t.Fatalf("the laptop's version at its admission: %+v, %v", read, err)
+	}
+}
+
+// The position a verified state gives is the earliest admission among the devices that count, and a device admitted a
+// second time stands from the second: before it the device was paired and had no right to write to the vault.
+func TestMemberConfigWritersStandFromTheirAdmission(t *testing.T) {
+	net := newTestConfigNet(t)
+	vaultId := testConfigId("owner vault")
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
+	since := func() uint64 {
+		t.Helper()
+		authority, err := NewMemberHarnessConfigAuthority(net.log.State())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return authority.(memberHarnessConfigAdmissions).ConfigWritersSince(net.ownerMemberId)
+	}
+	laptop := net.device("owner laptop", net.ownerMemberId)
+	net.admitDevice(net.owner, laptop, 0)
+	ownerSince := net.log.State().SidecarRow(net.owner.sidecarId).GetAdmittedAt()
+	if got := since(); got != ownerSince {
+		t.Fatalf("since %d with the owner's device from %d", got, ownerSince)
+	}
+
+	phone := net.admitPaired("owner phone")
+	pairedAt := net.n
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rights := acl.EvsAccess(AclSidecarSubject(phone.sidecarId), vaultId, AclTokenAudienceEvs, time.UnixMilli(net.timeMs)).Rights
+	if rights.Has(AclEvsWrite) {
+		t.Fatal("a paired device writes to the vault")
+	}
+	net.admitDevice(net.owner, phone, 0)
+	again := net.log.State().SidecarRow(phone.sidecarId).GetAdmittedAt()
+	if again <= pairedAt {
+		t.Fatalf("admitted again at %d, paired at %d", again, pairedAt)
+	}
+	authority, err := NewMemberHarnessConfigAuthority(net.log.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !authority.ConfigWriter(phone.sidecarId, net.ownerMemberId) {
+		t.Fatal("the device admitted again does not count")
+	}
+	if got := since(); got != ownerSince {
+		t.Errorf("since %d after the second admission, not %d", got, ownerSince)
+	}
+	// alone, it stands from the second admission, below which it wrote nothing here
+	net.mustPost(laptop, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(net.owner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	net.mustPost(phone, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(laptop, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	if got := since(); got != again {
+		t.Errorf("since %d with the device admitted again alone, not %d", got, again)
+	}
+}
+
+// Thousands of loose versions over a strict one: until the strict one is read or the person answers, no model may run,
+// decisions are asked for and the long cache is off. A write goes through all the same, settles the key it sets and no
+// other, and neither a restart nor a later read of the older versions brings the question back.
+func TestMemberSettingsStayStrictWhileVersionsAreUnread(t *testing.T) {
+	strict := `{"version":1,"approvals":{"mode":"ask"},"models":{"tee_only":true},"harness":{"cache_longer":"off"}}`
+	world := newTestRemovedPhoneWorld(t, strict, `{"version":1,"approvals":{"mode":"auto"},"models":{"allow":["*"]}}`, 3000)
+	check := func(label string, isModelsAnswered bool, mode string, isModeAnswered bool) *MemberHarnessConfigRead {
+		t.Helper()
+		config, err := world.store.Read(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if models := readHarnessModelsKey(config, world.settings, world.infer); models.Unreadable == isModelsAnswered ||
+			!isModelsAnswered && (models.Gap != MemberHarnessConfigGapUnreadable || models.Reason == "") {
+			t.Fatalf("%s: models %+v", label, models)
+		}
+		if got, err := safetyApprovalMode(config); err != nil || got != mode || config.isUnanswered(harnessApprovalsKey) == isModeAnswered {
+			t.Fatalf("%s: approvals %s, %v", label, got, err)
+		}
+		if got := harnessCacheLongerMode(config); got != HarnessCacheLongerOff {
+			t.Fatalf("%s: the long cache is %s", label, got)
+		}
+		return config
+	}
+	check("before a write", false, safetyApprovalModeAsk, false)
+
+	// the person sets the models alone
+	written, err := SetHarnessModelsKey(t.Context(), world.store, world.settings, world.infer, testMemberConfigConfirmed, func(key *HarnessModelsKey) error {
+		key.SignInMail = HarnessSignInMailAllow
+		return nil
+	})
+	if err != nil || written.SignInMail != HarnessSignInMailAllow {
+		t.Fatalf("a write over versions nobody read: %+v, %v", written, err)
+	}
+	config := check("after the models", true, safetyApprovalModeAsk, false)
+	if config.OlderBelow == 0 || config.WriterSidecarId != world.laptop {
+		t.Fatalf("the file forgot what was not read: %+v", config)
+	}
+	// ask, which is what counts already, is an answer all the same
+	writeCount := world.vault.writeCount
+	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAsk)); err != nil {
+		t.Fatal(err)
+	}
+	if world.vault.writeCount != writeCount+1 {
+		t.Fatal("the answer was not written")
+	}
+	check("after the approvals", true, safetyApprovalModeAsk, true)
+	if _, err := world.store.Update(t.Context(), testMemberConfigConfirmed, safetyApprovalModeChange(safetyApprovalModeAuto)); err != nil {
+		t.Fatal(err)
+	}
+	world.store = world.storeOf(t, world.laptop)
+	check("after a restart", true, safetyApprovalModeAuto, true)
+}
+
+// Notes go on at once over versions nobody read, and the ones the person had before are still there to read.
+func TestHarnessMemoryGoesOnOverUnreadVersions(t *testing.T) {
+	oldNote := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "human", Kind: harnessMemoryPreference, Text: "short answers"}
+	old, err := json.Marshal(map[string]any{"version": 1, "memory": &HarnessMemory{Entries: []HarnessMemoryEntry{oldNote}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := newTestRemovedPhoneWorld(t, string(old), `{"version":1}`, 700)
+	place, _, err := world.store.place()
+	if err != nil || place == nil {
+		t.Fatal(err)
+	}
+	place.vault = &harnessMemoryVault{data: world.vault}
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &harnessMemoryStore{store: world.store, place: place, redactor: redactor,
+		project: func(text []byte) ([]byte, int, error) { return text, 0, nil },
+		write: func(ctx context.Context, storage *harnessMemoryStore, change MemberHarnessConfigChange) (*MemberHarnessConfigRead, error) {
+			return storage.store.updateFileAt(ctx, storage.place, harnessMemoryPath, change, nil)
+		},
+	}
+	note := HarnessMemoryEntry{Id: NewId(), Run: NewId(), Source: "human", Kind: harnessMemoryPreference, Text: "use the sample file"}
+	if err := store.append(t.Context(), place.vaultId, []HarnessMemoryEntry{note}, DefaultHarnessSettings()); err != nil {
+		t.Fatalf("a note over versions nobody read: %v", err)
+	}
+	readBelow := func(below uint64) *HarnessMemory {
+		t.Helper()
+		read, err := world.store.readFileBelow(t.Context(), place, harnessMemoryPath, below)
+		if err != nil {
+			t.Fatal(err)
+		}
+		memory, err := store.read(read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return memory
+	}
+	memory := readBelow(0)
+	if len(memory.Entries) != 1 || memory.Entries[0].Id != note.Id || memory.OlderBelow == 0 {
+		t.Fatalf("the notes after the write: %+v", memory)
+	}
+	// 700 versions, 256 of them read before the write: the rest take two more reads
+	older := readBelow(memory.OlderBelow)
+	if len(older.Entries) != 0 || older.OlderBelow == 0 {
+		t.Fatalf("the first read below: %+v", older)
+	}
+	older = readBelow(memory.OlderBelow)
+	if len(older.Entries) != 1 || older.Entries[0].Id != oldNote.Id || older.OlderBelow != 0 {
+		t.Fatalf("the notes from before: %+v", older)
+	}
+	// and reading them changed nothing of the notes in use
+	if memory = readBelow(0); len(memory.Entries) != 1 || memory.Entries[0].Id != note.Id {
+		t.Fatalf("the notes after reading the older ones: %+v", memory)
+	}
+}
+
+// A read evs would not answer below keeps what was walked and asks again, and one whose newest version changed starts
+// from the new one.
+func TestMemberFileWalkGoesOnAfterAnError(t *testing.T) {
+	world := newTestRemovedPhoneWorld(t, `{"version":1,"models":{"tee_only":true}}`, `{"version":1}`, 600)
+	if read, err := world.store.Read(t.Context()); err != nil || read.Source != MemberHarnessConfigSourceNotReadToEnd {
+		t.Fatalf("the first read: %+v, %v", read, err)
+	}
+	world.vault.historyErr = errors.New("the network is down")
+	if _, err := world.store.Read(t.Context()); err == nil {
+		t.Fatal("a read with no answer reads as one")
+	}
+	world.vault.historyErr = nil
+	if read, err := world.store.Read(t.Context()); err != nil || len(read.PassedOver) != 2*world.settings.ConfigReadVersionMaxCount {
+		t.Fatalf("the read after it: %+v, %v", read, err)
+	}
+	// another device's version ends the walk
+	newest := world.vault.put(world.laptop, []byte(`{"version":1,"approvals":{"mode":"ask"}}`))
+	if read, err := world.store.Read(t.Context()); err != nil || read.Version != newest || len(read.PassedOver) != 0 {
+		t.Fatalf("over a new version: %+v, %v", read, err)
+	}
+	// its writer removed, the walk goes on below it and never answers with it again
+	world.authority.consented[world.laptop], world.authority.consented[world.readOnly] = false, true
+	if read, err := world.store.Read(t.Context()); err != nil || read.Version == newest || read.PassedOver[0] != newest {
+		t.Fatalf("after its writer was removed: %+v, %v", read, err)
+	}
+}
