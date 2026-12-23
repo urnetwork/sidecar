@@ -178,3 +178,58 @@ func TestStorageMigrationSourceStartsFromTheDevicesKeys(t *testing.T) {
 		t.Fatalf("the copy followed the device into another group: %+v", pins)
 	}
 }
+
+// A merge's destination that is the store this device uses starts from the device's own keys of its config repo, which
+// a device recovered by its words may be the only one to hold; any other store's clients, and one before the store in
+// use is known, take none of them.
+func TestStorageMigrationDestinationInUseStartsFromTheDevicesConfigKeys(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	signer := newGkmTestSigner("the config repo's keys")
+	keys, generations := gkmTestLadder(t, signer)
+	repoId, groupId := keys[0].RepoId(), NewId()
+	sidecar := newTestStorageSidecar(t, instance, signer.sidecarId)
+	identity := &SidecarIdentity{SidecarId: signer.sidecarId, NetworkId: testNetworkId}
+	held := instance.secrets(testNetworkId, gkmUpkeepSecretsNamespace)
+	scoped := instance.secrets(testNetworkId, "gkm/migrate/destination")
+	value, err := (&gkmHeldGeneration{generation: generations[0], key: keys[0]}).encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := held.Put(gkmGenerationRecordName(repoId, 1), value); err != nil {
+		t.Fatal(err)
+	}
+	pins := &gkmRepoPins{groupId: groupId, generation: 1, commitment: generations[0].Rotate.GetCommitment()}
+	if err := held.Put(gkmRepoRecordName(repoId, "pins"), pins.encode()); err != nil {
+		t.Fatal(err)
+	}
+
+	used := StorageStoreRef{Mode: StorageModeIsland, HolderId: &signer.sidecarId, GenesisSha256: bytes.Repeat([]byte{1}, 32)}
+	other := used.clone()
+	other.GenesisSha256 = bytes.Repeat([]byte{2}, 32)
+	if copies, err := sidecar.storageMigrationConfigKeys(used, identity, scoped); copies != nil || err != nil {
+		t.Fatalf("before the store in use is known: %v, %v", copies, err)
+	}
+	tracker := sidecar.storeTracker()
+	func() {
+		tracker.stateLock.Lock()
+		defer tracker.stateLock.Unlock()
+		tracker.initialized, tracker.inUse = true, used.clone()
+	}()
+	if copies, err := sidecar.storageMigrationConfigKeys(other, identity, scoped); copies != nil || err != nil {
+		t.Fatalf("a store the device does not use: %v, %v", copies, err)
+	}
+	copies, err := sidecar.storageMigrationConfigKeys(used, identity, scoped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := copies.copyRepos(t.Context(), []Id{repoId}); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := storageMigrationHeldGeneration(scoped, repoId, 1)
+	if err != nil || copied == nil || copied.key == nil {
+		t.Fatalf("the copied generation: %+v, %v", copied, err)
+	}
+	if pins, err := storageMigrationHeldPins(scoped, repoId); err != nil || pins == nil || pins.groupId != groupId {
+		t.Fatalf("the copied pin: %+v, %v", pins, err)
+	}
+}
