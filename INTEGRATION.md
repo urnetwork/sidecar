@@ -22615,7 +22615,7 @@ model that caches by itself.
 
 *P0 · third pass, on M13a · package tests · from CO-181, R-JJ-1, D-JJ-1*
 
-**It holds when** — Five worktrees made by `ur git clone` of one repo borrow one store. The store and the five worktrees' own files take at most 1.2 times stock git's one pack of the history, and each worktree adds under a twentieth of it. Stock git's `fsck` passes in the store and in every worktree. The history is 10,000 commits, and 1,000 in Go's short mode, the only size run so far.
+**It holds when** — Five worktrees made by `ur git clone` of one repo borrow one store. The store and the five worktrees' own files take at most 1.2 times stock git's one pack of the history, and each worktree adds under a twentieth of it. Stock git's `fsck` passes in the store and in every worktree. The history is 10,000 commits, and 1,000 in Go's short mode. The full size has passed on Linux, without the race detector.
 
 *In* git_store_world_test.go: `TestStoreHoldsManyWorktreesOnce`.
 
@@ -22705,9 +22705,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-181, D-JJ-1*
 
-**It holds when** — What our own writer packs passes stock git's `index-pack --strict` and `fsck`, and is at most 1.5 times git's own packing. A damaged pack is refused.
+**It holds when** — What our own writer packs passes stock git's `index-pack --strict` and `fsck`, and is at most 1.5 times git's own packing. A damaged pack is refused. A pack built by four workers passes the same checks, and the search for deltas stays within its budget of memory. The packs a large clone leaves are one after the next upkeep, and a hundred small fetches are not written again and again. A fetch that meets a full disk or is cancelled leaves nothing half written. A killed one's files go at the next command that writes, the next upkeep or the client's start.
 
-*In* git_pack_test.go: `TestPackWrittenPassesStockGit`, `TestPackReadMatchesStockGit`, `TestPackDamageIsRefused`.
+*In* git_pack_test.go: `TestPackWrittenPassesStockGit`, `TestPackReadMatchesStockGit`, `TestPackDamageIsRefused`; git_store_spool_test.go: `TestStorePacksInParts`, `TestStorePackingHoldsItsBudget`, `TestStoreJoinsAFetchOfManyPacks`, `TestStoreSmallFetchesAreNotWrittenAgainAndAgain`, `TestStoreSpoolGoesWithItsCommand`, `TestStoreSpoolOfAKilledProcess`; git_store_world_test.go: `TestMountJoinsLargePacks`.
 
 <a id="jj-11"></a>
 
@@ -22827,9 +22827,9 @@ model that caches by itself.
 
 *P1 · third pass, on M13a · package tests · from CO-182, R-MANY-5, D-MANY-5*
 
-**It holds when** — On 10,000 commits, with either side one or a few commits ahead, `status` and `merge` open fewer than 50 objects, and each walk's answer equals the whole graph's.
+**It holds when** — On 10,000 commits, with either side one or a few commits ahead, `status` and `merge` open fewer than 50 objects, and each walk's answer equals the whole graph's. The commit-graph stock git reads is the one it would write, and walks and merge bases agree with stock git's when it lacks recent commits, is whole or is absent.
 
-*In* git_history_walk_test.go: `TestCommandsReadTheCommitsApart`, `TestHistoryWalksStopNearTheFork`, `TestHistoryWalksMatchTheWholeGraph`.
+*In* git_history_walk_test.go: `TestCommandsReadTheCommitsApart`, `TestHistoryWalksStopNearTheFork`, `TestHistoryWalksMatchTheWholeGraph`; git_commit_graph_test.go: `TestCommitGraphMatchesStockGit`, `TestCommitGraphBehindWalksAlike`.
 
 <a id="many-11"></a>
 

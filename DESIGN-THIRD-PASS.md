@@ -43,7 +43,7 @@ DESIGN-COMPUTE.md 52.11 holds the sizes of each kind of clone, what each agent a
 | Our encoder, 10 tries | 4.0 MB | 5.2 s |
 | Our encoder, 4 tries | 4.3 MB | 2.4 s |
 
-It held every object in memory, which a phone can't, and was not run on this repo's larger history.
+It held every object in memory, which a phone can't, and was not run on this repo's larger history. The build makes 4 tries on every device and packs within a budget of memory (DESIGN-COMPUTE.md 52.2; its own sizes are in 52.11).
 
 **Over `ur://`.** A stand-in `git-remote-ur`, answering `connect` as ours does, served a local bare repository whose hook enforced [owner decision 81](DESIGN.md#od-81)'s committer rule. The real daemon, its proc-receive hook and EVS were not in the test.
 

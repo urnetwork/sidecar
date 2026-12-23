@@ -22054,11 +22054,20 @@ where      one store per repo and device, at net/<network_id>/git/<repo>.git in 
            repo it is the daemon's bare repository (DESIGN §11.11). Otherwise the first ur git clone makes one in
            the same place and layout, holding only the branches asked for, so a later mount adopts it
 format     git's packs, version 2, with version 2 indexes, both kinds of delta read, so stock git reads them. A
-           fetch of 100 objects or more writes one pack at once; a smaller one lands loose
-packing    loose objects are packed at 2,000 or at 64 MiB, whichever is first, and packs are joined past 50 by
-           git's geometric rule. Where the device has git, its pack-objects packs a list we give it. Elsewhere
-           our own writer does: 10 earlier objects tried for each, 4 on a phone, chains of at most 50. A pack of
-           more than 16,000,000 objects is never joined or pruned
+           fetch of 100 objects or more is written as packs; a smaller one lands loose
+spool      what a fetch brings waits in one plain file beside the packs until there is a pack's worth: 256 MiB of
+           objects, 64 MiB on a phone, or the fetch's end. It is the owner's alone, as open as the packs beside
+           it, and it goes with its command, also one that fails or is cancelled. A killed command's goes at the
+           client's start, at the next command that writes, or at the store's next upkeep, but never while a
+           command holds the store
+packing    our own writer packs a fetch, trying 4 earlier objects for each on every device, in chains of at most 50.
+           It uses up to 4 processors, and 1 on a phone and in a container. Its search for deltas holds at most
+           64 MiB for all of them together, 16 MiB on a phone. A file past 16 MiB, 4 MiB on a phone, is stored
+           whole. A page has the phone's values, for when it has a store
+repacking  the store's upkeep packs loose objects at 2,000 or at 64 MiB, whichever is first, and joins packs past 50
+           by git's geometric rule. Packs of 4 MiB or more, 1 MiB on a phone, which a large clone leaves, it joins
+           by that rule however few they are. Where the device has git, its pack-objects packs a list we give it.
+           Elsewhere our own writer does. A pack of more than 16,000,000 objects is never joined or pruned
 never      git's own gc: it fails on a blob a lazy clone has only promised, and it knows nothing of a borrowing
            worktree's index or stash
 worktree   keeps its own HEAD, refs, index, state and new objects. It names the store in
@@ -22070,7 +22079,9 @@ settle     at the end of a command that writes, the objects that are pushed move
 deferred   the blobs a lazy or sparse clone has not fetched are one sorted file a fetch, joined past 16 files,
            in place of one small file a blob
 graph      the store keeps git's commit-graph file, which orders a walk of the history and proves nothing. `push`,
-           `status` and the merge base take a commit's parents and time from it, and read a commit it lacks
+           `status` and the merge base take a commit's parents and time from it. It may lack recent commits: it is
+           written again once new packs hold one object for every four commits it names, and a walk reads what it
+           lacks as an object
 files      a checkout copies a file that another worktree of the repo already has, by clonefile (APFS) or
            FICLONE (btrfs, and XFS with reflink), from up to 4 worktrees and for files of 4 KiB or more, and
            reads the copy back against its oid. Elsewhere it writes every file
@@ -22080,10 +22091,12 @@ size       the upkeep takes a file of any size, since a mount's stock git has no
            whole, and reads a delta of one up to 512 MiB (StoreObjectByteCount), past which git makes none. A
            ur git command still refuses to read a file past 50 MiB (13.7). A container's store keeps that limit
            in its upkeep too, since a guest wrote it
-upkeep     every 5 minutes while connected, under the store's lock. Commands that point a ref at the store share
-           that lock, a prune takes it alone, and commands that only read take none. A command waits
-           up to 2 minutes for it
+upkeep     every 5 minutes while connected, and at most once a day for a mounted repo (DESIGN-DETAILS 8.2.11), under
+           the store's lock. Commands that point a ref at the store share that lock, a prune takes it alone, and
+           commands that only read take none. A command waits up to 2 minutes for it
 ```
+
+**Why 4 tries.** This table first had 10 on a desktop and 4 on a phone. Ten take about twice as long, and their packs were 7% smaller for ripgrep's history and 0.6% smaller for part of a larger repository. So every device makes 4.
 
 **Every `ur git` path shares it** (R-JJ-6):
 
@@ -22275,14 +22288,14 @@ Parts A and B were built on 2026-12-22 and 2026-12-23. These are not done:
 - `ur mount add --jj` clones that borrow the store (Q-JJ-6), the mirror's measurement (Q-JJ-9), and a store in the page Worker (GIT-M13-08).
 - The enclave image with jj in it: the pin is in the repository, and no image has been built with it. The release pipeline has to supply the archive.
 - The bench, and `ur jj` or not (52.4).
-- Runs of copy-on-write checkouts on APFS, btrfs and XFS, and of the whole on macOS and Windows, which so far only compile. Nothing has yet tested a repo of 10,000 commits in JJ-1's test, which ran at 1,000.
+- Runs of copy-on-write checkouts on APFS, btrfs and XFS, and of the whole on macOS and Windows, which so far only compile. JJ-1's test has passed at its full 10,000 commits on Linux. Under the race detector it has passed only at 1,000: the full size did not end within 30 minutes.
 - The security review of 52.9.
 
 INTEGRATION.md's [JJ tests](INTEGRATION.md#jj-1) hold what is built.
 
 ### 52.11 What was measured
 
-On an Apple silicon Mac (APFS, 4 KiB blocks) with git 2.56.1 and jj 0.48.0, on 2026-12-22, before any of this was built. "This repo" is a copy of the `sidecar` branch at d0761af59: 10,948 commits, 73,943 objects, 11,731 files, 232 MB checked out. Sizes are `du`'s, on disk.
+**Before it was built.** On an Apple silicon Mac (APFS, 4 KiB blocks) with git 2.56.1 and jj 0.48.0, on 2026-12-22. "This repo" is a copy of the `sidecar` branch at d0761af59: 10,948 commits, 73,943 objects, 11,731 files, 232 MB checked out. Sizes are `du`'s, on disk.
 
 | One clone's history | This repo | ripgrep (2,381 commits) |
 |---|---|---|
@@ -22303,6 +22316,17 @@ The loose rows are stock git's `unpack-objects` at zlib level 6, the format `ur 
 | git worktree on a shared store | about 2 MB + 232 MB of files |
 | jj workspace on a shared store | under 1 MB + 232 MB of files |
 | Either one, its files copied by APFS clonefile | about 2 MB or less, plus the files the agent changes |
+
+**As it was built** (2026-12-23), on Linux and ext4, with a real repository of 95,507 objects read from the same disk, so no download is in the times. Sizes are in millions of bytes. The machine was not quiet: take the times as a guide only. Copy-on-write checkouts are not in these numbers, since ext4 has none.
+
+| | Before | With the store |
+|---|---|---|
+| One worktree's `.git` | 3,449 MB, 3,686 MB on disk | 1.4 MB |
+| Five worktrees' `.git` and the store, on disk | 18,431 MB, reckoned as five times one | 193 MB for the store, 7 MB for the five |
+| Writing the first fetch | 4 min 49 s | 4 min 53 s |
+| Writing a first fetch of 8,290 objects, median of three runs | 10.1 s | 7.2 s |
+
+The first fetch left 30 packs of 469 MB together. The next upkeep joined them into the 193 MB in 5 min 20 s, with our own writer. The repository came as one git pack of 186 MB, so the store is 1.04 times that. On a device that has git, git's `pack-objects` does this join, which was not measured.
 
 **jj's automatic snapshots.** 100 edits to one file, each followed by `jj status`, added 19 MB, against 1.6 MB for git with a commit every 10 edits. `jj util gc` brought `.git` back to its cloned size in 2.5 s, and `.jj` did not shrink. Five workspaces on one store made 20 commits each at once: all 100 were kept, in 11 s.
 
@@ -22401,7 +22425,7 @@ One helper joins identical work in flight, by key (`WorkJoin`). The first caller
 ### 53.5 The workspace and `ur git`
 
 - **Byte count.** The workspace counts once when it opens, then adds and subtracts as its tools write. It counts again after a command that can write behind its back, and once an hour. The cap refuses a write only on a fresh count. The names index is kept the same way: `git` tells it which paths it changed, and it reads only those.
-- **History walks.** `status`, `push`, `merge`, `branch -d` and `commit --amend` walk the newest commit first and stop near the first commits both sides reach, as git's do. What one side alone holds is listed by commit time, with 5 more commits read past the end, as git does without a commit-graph. After a run of more than 5 commits with clocks far behind, that list can name commits the other side also has, so a push may carry commits already held. Merge bases stay exact. The store keeps git's commit-graph (§52.2).
+- **History walks.** `status`, `push`, `merge`, `branch -d` and `commit --amend` walk the newest commit first and stop near the first commits both sides reach, as git's do. What one side alone holds is listed by commit time, with 5 more commits read past the end, as git does without a commit-graph. After a run of more than 5 commits with clocks far behind, that list can name commits the other side also has, so a push may carry commits already held. Merge bases stay exact. The commit-graph may lack recent commits, which a walk reads as objects (52.2). The store keeps git's commit-graph (§52.2).
 - **Checkout.** It trusts the index's times and sizes under git's own rule, a file changed at or after the index's time being read, so an unchanged file is not opened.
 - **Not built:** writing and hashing a checkout on several threads, and one device-wide limit on the threads and bytes of all agents' file scans. `rg`, with `grep` as its alias (§32), bounds each call by itself. `find` still walks the tree alone.
 
@@ -22419,7 +22443,7 @@ On a desktop with 10 cores and 64 GB, on a repo of this one's size:
 
 | What | Before | Now |
 |---|---|---|
-| Git history | 340 GB: 1.7 GB of loose objects each | §52's shared store, 165 MB once by stock git's measure |
+| Git history | 340 GB: 1.7 GB of loose objects each | §52's shared store, 165 MB once by stock git's measure. Our own store of a repository of 95,507 objects was 1.04 times git's pack (52.11) |
 | Checked-out files | 46 GB: 232 MB each | Copy-on-write copies where the file system has them. Elsewhere, such as ext4 and NTFS, each agent has its own, and disk space limits the writers (§35.15). An agent launched with no tool that writes reads its parent's checkout and needs none of its own (§34.8) |
 | Agents at work | 32 a run, or half the cores if that is more | 200 a run on a desktop (`AgentDesktopConcurrentCount`; Q-MANY-8). Phones, browsers and enclaves keep theirs |
 | Network windows | 16, and a model call held one for its whole stream | Model calls have their own, 200 on a desktop and 16 on a phone or in a browser (`EgressModelWindowMaxCount`), and as many direct sessions of their own under `direct` (`DirectModelSessionMaxCount`), so connected services and calendar links keep their 16. A call past them waits as 53.6's do |
