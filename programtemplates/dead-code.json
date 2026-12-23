@@ -56,6 +56,60 @@
         "holds": false
       },
       {
+        "language": "Go",
+        "tool": "staticcheck",
+        "version": "2026.2.2",
+        "licence": "MIT",
+        "command": [
+          "staticcheck",
+          "-checks=U1000,SA1019",
+          "-f",
+          "json",
+          "./..."
+        ],
+        "reader": "json-lines",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "Go",
+        "tool": "unparam",
+        "version": "2.15.0",
+        "licence": "GPL-3.0",
+        "command": [
+          "golangci-lint",
+          "run",
+          "--enable-only=unparam",
+          "--max-issues-per-linter=0",
+          "--max-same-issues=0",
+          "--output.json.path=stdout"
+        ],
+        "reader": "golangci",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "Go",
+        "tool": "go mod tidy",
+        "version": "1.27.5",
+        "licence": "BSD-3-Clause",
+        "command": [
+          "go",
+          "mod",
+          "tidy",
+          "-diff"
+        ],
+        "reader": "diff",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
         "language": "TypeScript and JavaScript",
         "tool": "knip",
         "version": "6.54.0",
@@ -67,6 +121,28 @@
         ],
         "reader": "knip",
         "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "when": "eslint",
+        "language": "TypeScript and JavaScript",
+        "tool": "typescript-eslint",
+        "version": "8.75.0",
+        "licence": "MIT",
+        "command": [
+          "eslint",
+          "--format",
+          "json",
+          "--config",
+          ".ur/dead-code/no-deprecated.mjs",
+          "."
+        ],
+        "reader": "eslint",
+        "config": [
+          ".ur/dead-code/no-deprecated.mjs"
+        ],
         "whole": false,
         "seconds": 600,
         "holds": false
@@ -87,6 +163,42 @@
         "holds": false
       },
       {
+        "language": "Python",
+        "tool": "deptry",
+        "version": "0.25.1",
+        "licence": "MIT",
+        "command": [
+          "deptry",
+          ".",
+          "--json-output",
+          "deptry.json"
+        ],
+        "reader": "deptry",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false,
+        "report": "deptry.json"
+      },
+      {
+        "language": "Python",
+        "tool": "Ruff",
+        "version": "0.17.6",
+        "licence": "MIT",
+        "command": [
+          "ruff",
+          "check",
+          "--select=F401,F841,UP,TID251",
+          "--output-format=json",
+          "."
+        ],
+        "reader": "json",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
         "language": "Rust",
         "tool": "cargo-shear",
         "version": "1.14.1",
@@ -100,6 +212,97 @@
         "whole": false,
         "seconds": 600,
         "holds": false
+      },
+      {
+        "language": "Rust",
+        "tool": "Clippy",
+        "version": "1.100.1",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "cargo",
+          "clippy",
+          "--locked",
+          "--message-format=json",
+          "--",
+          "-A",
+          "warnings",
+          "-W",
+          "dead_code",
+          "-W",
+          "unreachable_pub"
+        ],
+        "reader": "cargo",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "Rust",
+        "tool": "cargo-semver-checks",
+        "version": "0.52.0",
+        "licence": "Apache-2.0 OR MIT",
+        "command": [
+          "cargo",
+          "semver-checks",
+          "check-release",
+          "--baseline-root",
+          ".ur-base"
+        ],
+        "reader": "semver-checks",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
+        "language": "Swift",
+        "tool": "SwiftLint",
+        "version": "0.65.1",
+        "licence": "MIT",
+        "command": [
+          "swiftlint",
+          "analyze",
+          "--lenient",
+          "--quiet",
+          "--only-rule",
+          "unused_declaration",
+          "--compile-commands",
+          ".build/debug.yaml",
+          "--reporter",
+          "json"
+        ],
+        "reader": "json",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false,
+        "setup": [
+          [
+            "swift",
+            "build"
+          ]
+        ]
+      },
+      {
+        "language": "Kotlin",
+        "tool": "detekt",
+        "version": "1.23.8",
+        "licence": "Apache-2.0",
+        "command": [
+          "detekt",
+          "--config",
+          ".ur/dead-code/detekt.yml",
+          "--report",
+          "sarif:.ur/dead-code/detekt.sarif"
+        ],
+        "reader": "sarif",
+        "config": [
+          ".ur/dead-code/detekt.yml"
+        ],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
       }
     ],
     "install": [
@@ -108,6 +311,19 @@
         "path": ".config/nextest.toml",
         "strategy": "merge",
         "content": "[profile.ci]\nflaky-result = \"fail\"\n[profile.ci.junit]\npath = \"junit.xml\"\n"
+      },
+      {
+        "language": "Kotlin",
+        "path": ".ur/dead-code/detekt.yml",
+        "strategy": "beside",
+        "content": "# Private code alone: a rule here reads no caller outside its file.\nstyle:\n  UnusedImports:\n    active: true\n  UnusedParameter:\n    active: true\n  UnusedPrivateClass:\n    active: true\n  UnusedPrivateMember:\n    active: true\n  UnusedPrivateProperty:\n    active: true\n"
+      },
+      {
+        "when": "eslint",
+        "language": "TypeScript and JavaScript",
+        "path": ".ur/dead-code/no-deprecated.mjs",
+        "strategy": "beside",
+        "content": "import tseslint from 'typescript-eslint'\n\nexport default tseslint.config({\n  files: ['**/*.{ts,tsx,mts,cts}'],\n  extends: [tseslint.configs.base],\n  languageOptions: { parserOptions: { projectService: true } },\n  rules: { '@typescript-eslint/no-deprecated': 'error' },\n})\n"
       },
       {
         "language": "Any",
@@ -119,10 +335,10 @@
         "language": "Any",
         "path": ".ur/dead-code/pins.json",
         "strategy": "adopt",
-        "content": "{\n  \"deadcode\": \"0.53.0\",\n  \"knip\": \"6.54.0\",\n  \"vulture\": \"2.16\",\n  \"cargo-shear\": \"1.14.1\",\n  \"go fix\": \"1.27.5\"\n}\n"
+        "content": "{\n  \"deadcode\": \"0.53.0\",\n  \"go fix\": \"1.27.5\",\n  \"staticcheck\": \"2026.2.2\",\n  \"unparam\": \"2.15.0\",\n  \"go mod tidy\": \"1.27.5\",\n  \"knip\": \"6.54.0\",\n  \"typescript-eslint\": \"8.75.0\",\n  \"vulture\": \"2.16\",\n  \"deptry\": \"0.25.1\",\n  \"Ruff\": \"0.17.6\",\n  \"cargo-shear\": \"1.14.1\",\n  \"Clippy\": \"1.100.1\",\n  \"cargo-semver-checks\": \"0.52.0\",\n  \"SwiftLint\": \"0.65.1\",\n  \"detekt\": \"1.23.8\"\n}\n"
       }
     ],
     "evals": []
   },
-  "checks": "deadcode, go fix, knip, vulture, cargo-shear."
+  "checks": "deadcode, go fix, staticcheck, unparam, go mod tidy, knip, typescript-eslint, vulture, deptry, Ruff, cargo-shear, Clippy, cargo-semver-checks, SwiftLint, detekt."
 }

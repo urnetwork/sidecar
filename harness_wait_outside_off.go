@@ -12,4 +12,9 @@ func (self *Sidecar) noteUpgradeWait() {}
 func (self *Sidecar) noteReachWait() {}
 
 // See harness_wait_outside.go.
+func redactionWaitOn(names string) string {
+	return names
+}
+
+// See harness_wait_outside.go.
 func noteStoreWait(log Logger, clock Clock) {}

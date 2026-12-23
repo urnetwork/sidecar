@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -78,7 +79,8 @@ func (self *Sidecar) attachRedactionsWithLock() {
 	}
 }
 
-// The list as the person reads it, with the names of its runs' agents (§37.7's card and again rows).
+// The list as the person reads it, with the names of its runs' agents (§37.7's card and again rows) and of the devices a
+// redaction still waits for (§37.9).
 func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
 	list, err := self.Redactions()
 	if err != nil {
@@ -90,6 +92,26 @@ func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
 	}
 	// a state that does not read leaves them out: the list itself still stands
 	view.Stores, _ = self.acceptedStores()
+	// a name is a person's or a parent agent's words, so it may hold what the list keeps out of view, or what a terminal
+	// acts on
+	shown := func(name string) bool {
+		if name == "" || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return false
+		}
+		clean, _, err := (scrubHistory{RedactionList: list}).projectHistory([]byte(name))
+		return err == nil && string(clean) == name
+	}
+	if slices.ContainsFunc(slices.Collect(maps.Values(view.Progress)), func(progress *RedactionProgress) bool { return len(progress.WaitingFor) != 0 }) {
+		// without a config read here yet, the start of its id says which device it is
+		names, _ := self.computeConfigSidecarNames(context.Background())
+		for _, progress := range view.Progress {
+			for i := range progress.WaitingFor {
+				if name := names[progress.WaitingFor[i].SidecarId]; shown(name) {
+					progress.WaitingFor[i].Name = name
+				}
+			}
+		}
+	}
 	runs, err := self.Runs()
 	if err != nil {
 		// the ids still say which run each is
@@ -97,15 +119,7 @@ func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
 	}
 	name := func(runId Id) {
 		run, err := runs.Get(runId)
-		if err != nil || run == nil || run.AgentName == "" {
-			return
-		}
-		// a name is a person's or a parent agent's words, so it may hold what the list keeps out of view, or what a
-		// terminal acts on
-		if strings.ContainsFunc(run.AgentName, func(r rune) bool { return !unicode.IsPrint(r) }) {
-			return
-		}
-		if clean, _, err := (scrubHistory{RedactionList: list}).projectHistory([]byte(run.AgentName)); err != nil || string(clean) != run.AgentName {
+		if err != nil || run == nil || !shown(run.AgentName) {
 			return
 		}
 		if view.RunNames == nil {

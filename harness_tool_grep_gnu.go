@@ -130,13 +130,21 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 	if err != nil {
 		return harnessGnuGrepFailure(ctx, output, err)
 	}
-	var plan *rgWalkPlan
-	if access != nil {
+	indexQuery := func() (*SearchQuery, error) {
 		normalizer, err := indexNewNormalizer(indexLinkedTables())
 		if err != nil {
 			return nil, err
 		}
-		query, err := rgIndexQuery(normalizer, &rgCompiledPatterns{expression: compiled.expression, program: compiled, invertMatch: args.InvertMatch})
+		return rgIndexQuery(normalizer, &rgCompiledPatterns{expression: compiled.expression, program: compiled, invertMatch: args.InvertMatch})
+	}
+	root := func(ctx context.Context, options rgWalkOptions) (rgWalkDirectory, error) {
+		return rgSparseRoot(ctx, self.sparseHost(ctx, workspace), search.sparse, indexQuery, func(ctx context.Context) (rgWalkDirectory, error) {
+			return rgWalkWorkspaceRoot(ctx, workspace, options, search.walk, 0 < len(args.Paths))
+		})
+	}
+	var plan *rgWalkPlan
+	if access != nil {
+		query, err := indexQuery()
 		if err != nil {
 			return nil, err
 		}
@@ -164,7 +172,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 			}
 			return rgPrintLineAccept
 		})
-	err = harnessGnuGrepWalk(ctx, workspace, args, search.walk, fileLimit, readRemaining, filter, printer, output, plan, &pipe)
+	err = harnessGnuGrepWalk(ctx, root, args, search.walk, fileLimit, readRemaining, filter, printer, output, plan, &pipe)
 	if err != nil {
 		return nil, err
 	}
@@ -244,8 +252,9 @@ func harnessGnuGrepContextRequested(argv []string) bool {
 }
 
 // Charges raw bytes inside each authorized file lease. Pattern files have already spent from readRemaining.
-// Effective -L -m0 checks an open through the same lease without admitting a file body.
-func harnessGnuGrepWalk(ctx context.Context, workspace *harnessWorkspace, args *rgGnuArgs, walk rgWalkSettings,
+// Effective -L -m0 checks an open through the same lease without admitting a file body. root opens the workspace for a
+// walk with no plan of its own.
+func harnessGnuGrepWalk(ctx context.Context, root func(context.Context, rgWalkOptions) (rgWalkDirectory, error), args *rgGnuArgs, walk rgWalkSettings,
 	fileLimit int64, readRemaining int64, cliFilter func(rgWalkCandidate) bool, printer *rgPrintGnuOutput, output *harnessRgOutput, plan *rgWalkPlan, pipe **harnessRgPipeOutput,
 ) error {
 	namesOnly := args.MaxCount != nil && *args.MaxCount == 0
@@ -275,6 +284,12 @@ func harnessGnuGrepWalk(ctx context.Context, workspace *harnessWorkspace, args *
 			}
 		}
 		return harnessGnuGrepWalkIssue(output, args.NoMessages, issue)
+	}
+	visitedUnfetched := func(file rgWalkFile) *rgSparseFile {
+		if sparse := rgSparseSearchOf(plan.roots[file.source]); sparse != nil {
+			return sparse.visited(ctx, file)
+		}
+		return nil
 	}
 	visit := func(file rgWalkFile) bool {
 		if !printer.continuing() {
@@ -317,6 +332,11 @@ func harnessGnuGrepWalk(ctx context.Context, workspace *harnessWorkspace, args *
 			}
 		} else if namesOnly {
 			err = file.probe()
+		} else if unfetched := visitedUnfetched(file); unfetched != nil && unfetched.ruledOut {
+			// no line of it is selected, which a count and a list of the files without a match still say
+			if args.Mode != rgArgsModeFilesWithoutMatch && args.Mode != rgArgsModeCount {
+				return true
+			}
 		} else {
 			content, err = file.read(limit)
 			readRemaining -= int64(len(content))
@@ -331,6 +351,9 @@ func harnessGnuGrepWalk(ctx context.Context, workspace *harnessWorkspace, args *
 		case !namesOnly && errors.Is(err, errRgWalkReadLimit) && limit < fileLimit:
 			output.stop = harnessRgReadLimit
 			return false
+		case errors.Is(err, errRgWalkWithheld):
+			// counted, and said once the search ends (rg_sparse.go)
+			return output.afterRead(readRemaining)
 		case err != nil:
 			return visitIssue(rgWalkIssue{Path: file.DisplayPath, Err: err}) && (namesOnly || output.afterRead(readRemaining))
 		}
@@ -370,23 +393,31 @@ func harnessGnuGrepWalk(ctx context.Context, workspace *harnessWorkspace, args *
 			options.LinkMode = rgWalkLinksAll
 		}
 	}
-	var result rgWalkResult
-	var err error
 	if plan == nil {
-		result, err = rgWalkWorkspace(ctx, workspace, args.Paths, options, walk, visit, visitIssue)
+		held, err := root(ctx, options)
+		if err != nil {
+			return err
+		}
+		plan = &rgWalkPlan{roots: []rgWalkDirectory{held}}
+		defer plan.close()
+		for _, name := range args.Paths {
+			plan.operands = append(plan.operands, rgWalkWorkspaceOperand(name))
+		}
 	} else {
 		// Remote names never follow links and never probe local descriptors.
 		options.LinkMode = rgWalkLinksNone
 		options.ProbeDirectoryOperands = false
 		options.ProbeExcludedDirectoryOperands = false
-		result, err = plan.walk(ctx, options, walk, visit, visitIssue)
 	}
+	plan.readySparse(options, walk)
+	result, err := plan.walk(ctx, options, walk, visit, visitIssue)
 	if err != nil {
 		return err
 	}
 	if terminal != nil {
 		return terminal
 	}
+	output.sparseNotices(*plan)
 	switch result.Stop {
 	case rgWalkDirectoryEntryLimit:
 		output.stop = harnessRgDirEntryLimit

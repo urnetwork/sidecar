@@ -80,3 +80,27 @@ func TestMemberRequesterWithholdsHitsWithoutThePhysicalIndexRef(t *testing.T) {
 		t.Fatal("a requester whose erasure mask cannot be located admitted a hit")
 	}
 }
+
+// A phone follows an index before the index's first run is made, and a member's indexer may answer for the same ref by
+// then: the rows are held against the erasure masks alone, and one the masks name is still withheld.
+func TestMemberRequesterReadsAnIndexWithNoVersionTable(t *testing.T) {
+	world := newTestSyncWorld(t, false)
+	world.round(t)
+	if world.snapshot(t).Versions() != nil {
+		t.Fatal("an index no run was made for has a version table")
+	}
+	ref, kept, erased := NewId(), testIndexId("doc", 0), testIndexId("doc", 1)
+	masked := func(key [16]byte) bool {
+		return searchRowMasked(world.sync, world.cache.cache, world.repoId, world.refId, ref, key, 1)
+	}
+	if masked(kept) || masked(erased) {
+		t.Fatal("a row nothing erased was withheld")
+	}
+	if err := world.cache.cache.ApplyErase(t.Context(), &SearchErase{RepoId: world.repoId, ErasureId: evsTestId("erasure"),
+		Documents: []*SearchErasedDocuments{{RefId: world.refId, Keys: [][indexIdByteCount]byte{erased}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if masked(kept) || !masked(erased) {
+		t.Fatalf("after the erasure of one row, the kept one masked %t and the erased one %t", masked(kept), masked(erased))
+	}
+}
