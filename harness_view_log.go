@@ -4,10 +4,10 @@
 // agent's newest events as each was emitted, bounded by HarnessSettings' DaemonView fields, so `ur harness` reattaching
 // to a run that stayed open after its terminal closed reads what it missed, and a long poll waits for the next.
 //
-// Emit feeds it on the emitting goroutine, under the Harness's emit lock and so in each agent's seq order, with an append
-// and a wake and nothing that blocks. Keeping a delta costs the delta alone: it joins the text before it and is encoded
-// only when a view reads it (harness_event_journal.go). A view of one agent is woken by that agent's events alone; a view
-// of every agent waits on changed.
+// Emit feeds it on the emitting goroutine, under the agent's emit lock and so in its seq order, with an append and a wake
+// and nothing that blocks. Keeping a delta costs the delta alone: it joins the text before it and is encoded only when a
+// view reads it (harness_event_journal.go). A view of one agent is woken by that agent's events alone; a view of every
+// agent waits on changed.
 //
 // It keeps two amounts. Until a view of the daemon first asks for it (Harness.viewLog), an agent no thread watches has its
 // current turn alone, within ViewEventByteCount, so a thread that opens while an answer is written shows what is written
@@ -15,6 +15,9 @@
 // within DaemonViewEventCount and DaemonViewEventByteCount. An agent whose events began before those did starts at the seq
 // it had reached, so a view asking for older ones is told of the gap. A closed agent's events stay until
 // DaemonViewClosedAgentCount newer ones closed, so a view sees a closed run's last events and then that it closed.
+//
+// All agents' events together keep within DaemonViewTotalByteCount (§53.7). Past it the oldest of any agent is dropped, a
+// joined text by its newest delta, and a view that had not read it is told of the gap.
 //
 // A thread starts where the log and the run's record agree (openThread): at the last turn_start or agent_settled, every
 // node up to the agent's leaf then is in the record, and all that came after is in the log. What an earlier event said
@@ -30,6 +33,7 @@ package sidecar
 
 import (
 	"cmp"
+	"container/heap"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -48,6 +52,11 @@ type harnessViewStanding struct {
 // One agent's kept events.
 type harnessViewRing struct {
 	journal harnessEventJournal
+	// the journal's bytes as the log last counted them, its oldest entry's order, 0 for none, and the ring's place among
+	// those that keep one
+	byteCount   int64
+	oldestOrder uint64
+	oldestIndex int
 	// the last place where the log and the record agree, a turn's start or its settling: the seq before the turn, or of
 	// the settling, and the agent's leaf node then, empty where none was seen
 	startAfter  uint64
@@ -91,6 +100,11 @@ type harnessViewLog struct {
 	keepsAll   bool
 	agentRings map[Id]*harnessViewRing
 	closedNext uint64
+	// the bytes the rings keep, as last counted, and the rings that keep any, the one with the oldest entry first
+	byteCount   int64
+	oldestRings harnessViewOldestRings
+	// the events ever added, which order them among the agents
+	orderCount uint64
 	// closed at the next change of any agent, for a view that follows them all, made at the first wait since the last
 	changed chan struct{}
 
@@ -159,6 +173,71 @@ func (self *harnessViewLog) ringWithLock(agentId Id, seq uint64) *harnessViewRin
 		ring = &harnessViewRing{journal: harnessEventJournal{base: seq, seq: seq}}
 		self.agentRings[agentId] = ring
 	}
+	return ring
+}
+
+// Forgets the agent's events. With stateLock held.
+func (self *harnessViewLog) dropRingWithLock(agentId Id) {
+	ring := self.agentRings[agentId]
+	delete(self.agentRings, agentId)
+	ring.journal = harnessEventJournal{base: ring.journal.seq, seq: ring.journal.seq}
+	self.countWithLock(ring)
+}
+
+// Counts what ring's journal keeps now, after a change of it. With stateLock held.
+func (self *harnessViewLog) countWithLock(ring *harnessViewRing) {
+	self.byteCount += ring.journal.byteCount - ring.byteCount
+	ring.byteCount = ring.journal.byteCount
+	order := uint64(0)
+	if entries := ring.journal.events; len(entries) != 0 {
+		order = entries[0].order
+	}
+	if order == ring.oldestOrder {
+		return
+	}
+	held := ring.oldestOrder != 0
+	ring.oldestOrder = order
+	switch {
+	case order == 0:
+		heap.Remove(&self.oldestRings, ring.oldestIndex)
+	case held:
+		heap.Fix(&self.oldestRings, ring.oldestIndex)
+	default:
+		heap.Push(&self.oldestRings, ring)
+	}
+}
+
+// The rings that keep an entry, a heap by the oldest entry of each.
+type harnessViewOldestRings []*harnessViewRing
+
+// See sort.Interface.
+func (self harnessViewOldestRings) Len() int {
+	return len(self)
+}
+
+// See sort.Interface.
+func (self harnessViewOldestRings) Less(i int, j int) bool {
+	return self[i].oldestOrder < self[j].oldestOrder
+}
+
+// See sort.Interface.
+func (self harnessViewOldestRings) Swap(i int, j int) {
+	self[i], self[j] = self[j], self[i]
+	self[i].oldestIndex, self[j].oldestIndex = i, j
+}
+
+// See heap.Interface.
+func (self *harnessViewOldestRings) Push(ring any) {
+	ring.(*harnessViewRing).oldestIndex = len(*self)
+	*self = append(*self, ring.(*harnessViewRing))
+}
+
+// See heap.Interface.
+func (self *harnessViewOldestRings) Pop() any {
+	last := len(*self) - 1
+	ring := (*self)[last]
+	(*self)[last] = nil
+	*self = (*self)[:last]
 	return ring
 }
 
@@ -328,6 +407,16 @@ func (self *harnessViewLog) add(agentId Id, event *HarnessEvent) {
 		self.standWithLock(ring, event, encoded)
 	}
 	if added {
+		self.orderCount += 1
+		if entries := ring.journal.events; len(entries) != 0 {
+			entries[len(entries)-1].order = self.orderCount
+		}
+		self.countWithLock(ring)
+		for settings.DaemonViewTotalByteCount < self.byteCount && 0 < len(self.oldestRings) {
+			oldest := self.oldestRings[0]
+			oldest.journal.dropOldest()
+			self.countWithLock(oldest)
+		}
 		self.notifyWithLock(ring)
 	}
 }
@@ -343,7 +432,7 @@ func (self *harnessViewLog) close(agentId Id) {
 	ring.closed, ring.running = true, false
 	if !self.keepsAll && ring.threadCount == 0 {
 		self.notifyWithLock(ring)
-		delete(self.agentRings, agentId)
+		self.dropRingWithLock(agentId)
 		return
 	}
 	self.closedNext += 1
@@ -363,7 +452,7 @@ func (self *harnessViewLog) close(agentId Id) {
 		}
 		// a view waiting on it reads that the log no longer holds it
 		self.notifyWithLock(oldest)
-		delete(self.agentRings, oldestId)
+		self.dropRingWithLock(oldestId)
 	}
 	self.notifyWithLock(ring)
 }
@@ -413,7 +502,7 @@ func (self *harnessViewLog) closeThread(agentId Id) {
 	}
 	ring.threadCount -= 1
 	if ring.closed && ring.threadCount == 0 && !self.keepsAll {
-		delete(self.agentRings, agentId)
+		self.dropRingWithLock(agentId)
 	}
 }
 

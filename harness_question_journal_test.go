@@ -1074,11 +1074,12 @@ func TestHarnessAskPersonNativeStopRequiresSignedAgentAndAllowsCollision(t *test
 	if !ok || !bytes.Equal(header.Header.Header.GetAgentId(), wrongAgentId[:]) {
 		t.Fatal("the vaulted collision did not have the deliberately wrong signed agent")
 	}
-	agent := &harnessAgent{id: agentId, run: run, leafNodeId: tailKey}
+	harness := &Harness{journal: journal, settings: DefaultHarnessSettings()}
+	agent := &harnessAgent{harness: harness, id: agentId, run: run, leafNodeId: tailKey}
 	openRuns := &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 		return localStore.Directory("harness", "harness")
 	}}
-	broker := newHarnessQuestions(&Harness{journal: journal, settings: DefaultHarnessSettings()}, openRuns, nil)
+	broker := newHarnessQuestions(harness, openRuns, nil)
 	questions, err := decodeHarnessQuestions([]byte(testHarnessAskArguments))
 	if err != nil {
 		t.Fatal(err)

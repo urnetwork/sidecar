@@ -118,6 +118,9 @@ type HarnessJournalNode struct {
 	// The verified run writer's sequence. Vault delivery can arrive in a
 	// different order. Meter restore uses this order independently of context.
 	recordSequence uint64
+	// The entry's text was released to the session: it names its calls and results, and holds no words
+	// (harness_record_release.go).
+	released bool
 }
 
 // The tool a journaled tool result came from, as the record's exceptions read it (§24.9): its name, whether it is built
@@ -267,7 +270,8 @@ type HarnessArgs struct {
 	// The workspace cap; 0 takes the settings' desktop cap.
 	WorkspaceByteCount int64
 	// Called with each event as it is emitted, on the emitting goroutine, before any subscriber has it: a recorder's or a
-	// test's view in the loop's own order. It must not block. Nil for none.
+	// test's view in the loop's own order. Two agents' events may call it at once. The time it takes holds its agent's
+	// events and no other's. Nil for none.
 	Observer func(agentId Id, event *HarnessEvent)
 	// The network's support client (DESIGN-COMPUTE §28.4), read at use: on a Sidecar its compute component, which
 	// constructs after the Harness. Nil while the release's support switch is off, which leaves the support tools,
@@ -525,8 +529,6 @@ type Harness struct {
 	liveCheck *ScrubLiveCheck
 	// the events a view reads after the fact (harness_view_log.go)
 	view atomic.Pointer[harnessViewLog]
-	// held across one emission: never stateLock
-	emitLock sync.Mutex
 	// Serializes opening a registered run and appending its initial salt when needed.
 	reopenLock sync.Mutex
 	// A shared capacity where this host imposes a narrower limit than the per-run backstop.
@@ -707,9 +709,8 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	if event != nil && event.localModelCall {
 		event = event.Clone()
 	}
-	// Give each queue the agent's events in stamp order, without waiting for its listeners.
-	self.emitLock.Lock()
-	defer self.emitLock.Unlock()
+	// Give each queue the agent's events in stamp order, without waiting for its listeners or for another agent's.
+	defer self.stamper.lockAgent(agentId)()
 	if event == nil {
 		return 0, ErrHarnessEventInvalid
 	}
