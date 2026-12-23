@@ -400,7 +400,7 @@ type PairedHostFixture struct {
 	Address                      netip.Addr
 }
 
-func CompilePairedHost(t testing.TB) *PairedHostFixture {
+func CompilePairedHost(t *testing.T) *PairedHostFixture {
 	t.Helper()
 	net := newTestBridgePairedNet(t)
 	phone := net.paired("paired phone")
