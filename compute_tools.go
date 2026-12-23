@@ -685,9 +685,16 @@ func (self *computeHarnessHost) BudgetRaise(ctx context.Context, raise *HarnessB
 	if current == 0 || multiple < 2 || uint64(1<<62)/uint64(multiple) < current {
 		return nil, fmt.Errorf("%w: the agent's cap for the %s is not held on this device", ErrComputeBudgetRaiseInvalid, raise.Period)
 	}
+	amount := int64(current) * multiple
+	if raise.amountNanoUsd != 0 {
+		if raise.amountNanoUsd <= current || uint64(1<<62) < raise.amountNanoUsd {
+			return nil, fmt.Errorf("%w: the amount asked for is no raise of the cap", ErrComputeBudgetRaiseInvalid)
+		}
+		amount = int64(raise.amountNanoUsd)
+	}
 	agentId := raise.budgetAgentId()
 	stored, effect, err := client.BudgetRaiseAction(ctx, &ComputeBudgetRaiseArgs{
-		AgentId: &agentId, Period: raise.Period, AmountNanoUsd: int64(current) * multiple, CurrentNanoUsd: int64(current),
+		AgentId: &agentId, Period: raise.Period, AmountNanoUsd: amount, CurrentNanoUsd: int64(current),
 	})
 	if err != nil {
 		return nil, err

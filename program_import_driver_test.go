@@ -39,7 +39,7 @@ func TestProgramImportDriver(t *testing.T) {
 	if agent := driven.Agent(); agent.Name != start.Name || agent.Status != AgentStateIdle || agent.Model != harnessTestModel {
 		t.Errorf("the import's agent is %+v", agent)
 	}
-	if about := driven.Commands()["office-hours"]; about == "" || driven.Attached() {
+	if about := driven.Commands()["/office-hours"]; about == "" || driven.Attached() {
 		t.Errorf("the import lists %v, attached %v", driven.Commands(), driven.Attached())
 	}
 	spec := container.spec(t)

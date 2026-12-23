@@ -10,8 +10,9 @@
 //	         bar row) and the wizard can name it: the source's Genesis must be known, and the destination's, where
 //	         given, must be the same, since the destination continues the source's log; a destination that names none
 //	         (the hosted store before an upgrade's first move) takes the source's
-//	run      up, a store this device holds into the network's empty hosted store, and down, the hosted store of a network
-//	         whose plan ended into the store this device holds (storageWholeBuilt). The log is handed over once, before
+//	run      up, a store this device holds into the network's empty hosted store; down, the hosted store of a network
+//	         whose plan ended into the store this device holds; and across, the network store another device holds into
+//	         this one, which its log names (storageWholeBuilt). The log is handed over once, before
 //	         any repo, and the record says so before the first repo is cut. Then each repo, the config repo first and a
 //	         move down's mail repos before it: its history synced to this device's mirror while the source still takes
 //	         pushes, then its cut, its arrival with its key objects (storage_migrate_whole_access.go), its last history,
@@ -25,10 +26,9 @@
 //	others   every other direction is refused (errStorageMigrateWholeIncomplete) before anything moves or is recorded,
 //	         at Start and at any later run
 //
-// Incomplete: a whole move between two stores devices hold. A held store's log routes are delta, projection and reseed
-// alone, so no route hands it a log (api's adopt is the hosted store's); and an indexer holding an island of its own
-// opens the network's store beside it only at StorageStoreDirectoryName(networkId, genesis), which the component does
-// not. A move up of a store another device holds waits for that holder's key objects and freeze over its routes.
+// Incomplete: an island's whole move into another device's store, and a store's into one device's island
+// (storage_migrate_whole_across.go's header). A move up of a store another device holds waits for that holder's key
+// objects and freeze over its routes.
 
 package sidecar
 
@@ -43,15 +43,15 @@ import (
 
 var (
 	// A whole move in a direction with no run, refused before anything moves: see the file header.
-	errStorageMigrateWholeIncomplete = fmt.Errorf("%w: a whole move runs only between a store this device holds and the network's hosted store", ErrStorageMigrationIncomplete)
+	errStorageMigrateWholeIncomplete = fmt.Errorf("%w: a whole move runs only between a device's store and the hosted one, or to the device the network now names to hold its storage", ErrStorageMigrationIncomplete)
 	// api takes its own log back from an Owner's device alone.
 	errStorageWholeNotOwner = fmt.Errorf("%w: only an Owner's device hands a store's log back", ErrStorageMigrationIncomplete)
 	// A paid plan whose store is local: api goes on taking the network's entries, so no store may continue its log.
 	errStorageWholeLogTaken = fmt.Errorf("%w: the service still keeps this plan's log, so its hosted store cannot move down", ErrStorageMigrationIncomplete)
 	// api adopts a log from the device its Genesis names alone, so that device moves the store.
 	errStorageWholeNotFounder = fmt.Errorf("%w: only the device that started this store's log can hand it over", ErrStorageMigrationIncomplete)
-	// A store moves down to the device that will hold it, by that device's own hand.
-	errStorageWholeNotHolder = fmt.Errorf("%w: only the device that will hold the store can move it down", ErrStorageMigrationIncomplete)
+	// A store moves to the device that will hold it by that device's own hand.
+	errStorageWholeNotHolder = fmt.Errorf("%w: only the device that will hold the store can move it there", ErrStorageMigrationIncomplete)
 	// The destination's directory holds another log's store, which joins the network's store by a merge.
 	errStorageWholeKeepsOther = fmt.Errorf("%w: this device still keeps a store of another log", ErrStorageMigrationIncomplete)
 	// Another migration stopped the config repo first, so another device is moving the store.
@@ -88,9 +88,11 @@ type StorageMigrationWholeAccessFunction func(ctx context.Context, source Storag
 // The whole moves a Sidecar runs, set by the leg that holds stores; nil elsewhere, where every whole move is refused.
 var storageMigrationWholeAccess func(ctx context.Context, sidecar *Sidecar, source StorageStoreRef, destination StorageStoreRef, sourceNeeded bool) (*StorageMigrationWholeAccess, error)
 
-// nil for a direction with a run: a store a device holds into the hosted one, or the hosted one into a device's.
+// nil for a direction with a run: a store a device holds into the hosted one, the hosted one into a device's, or the
+// network store from one device to another.
 func storageWholeBuilt(source StorageStoreRef, destination StorageStoreRef) error {
-	if storageRefHosted(source) == storageRefHosted(destination) || storageRefHosted(source) && storageMigrateHolder(destination) == (Id{}) ||
+	if storageRefHosted(source) == storageRefHosted(destination) && !storageWholeAcrossStores(source, destination) ||
+		storageRefHosted(source) && storageMigrateHolder(destination) == (Id{}) ||
 		len(source.GenesisSha256) != sha256.Size || !bytes.Equal(source.GenesisSha256, destination.GenesisSha256) {
 		return errStorageMigrateWholeIncomplete
 	}

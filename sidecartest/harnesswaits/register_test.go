@@ -77,6 +77,7 @@ func TestRowAllows(t *testing.T) {
 		{holds: "the versions, never the agent, which reads the last version", allowed: []string{"call"}},
 		{holds: "the restart", allowed: []string{"call"}},
 		{holds: "the session", allowed: []string{"session"}},
+		{holds: "the import's turn", allowed: []string{"agent"}},
 	} {
 		row := &Row{Id: "K-1", Holds: sample.holds}
 		allowed := []string{}

@@ -295,6 +295,16 @@ func TestProgramTemplateRunDeadline(t *testing.T) {
 			t.Fatalf("a run from %s with the window's end %s ends %s, want %s: %v", at, test.start, deadline, test.deadline, err)
 		}
 	}
+	// the eval suite's hundreds of runs take the settings' longer time, or a person's own longer default
+	evals := &ProgramVersion{Program: &Program{Template: &ProgramTemplate{Id: "evals"}}}
+	for _, test := range []struct{ own, want time.Duration }{{own: 40 * time.Minute, want: 12 * time.Hour}, {own: 20 * time.Hour, want: 20 * time.Hour}} {
+		harness := DefaultHarnessSettings()
+		harness.Deadline.Default = test.own
+		scheduler := &ProgramScheduler{Clock: testTemplateMoment{at: at}, runner: &Sidecar{settings: &SidecarSettings{Harness: harness}}, Standing: &ProgramStanding{program: *DefaultProgramSettings()}}
+		if deadline, err := scheduler.templateDeadline(t.Context(), &ProgramScheduledStart{Version: evals}); err != nil || !deadline.Equal(at.Add(test.want)) {
+			t.Fatalf("an evaluation ends %s, want %s after %s: %v", deadline, test.want, at, err)
+		}
+	}
 	for _, template := range readTemplateRelease(templateRelease) {
 		trigger, err := ParseProgramTrigger(template.Template.Trigger, "Etc/UTC", DefaultProgramSettings())
 		if err != nil || trigger.Window() != 0 {

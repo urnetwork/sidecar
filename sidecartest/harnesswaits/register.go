@@ -189,7 +189,7 @@ func (self *Row) EventDeadline() bool {
 // What a row's holds cell calls the four things a wait can hold (§34.5).
 var heldWords = map[string]string{
 	"call": "call", "calls": "call", "retry": "call", "job": "call", "action": "call", "request": "call", "command": "call",
-	"agent": "agent", "agents": "agent", "parent": "agent", "child": "agent",
+	"agent": "agent", "agents": "agent", "parent": "agent", "child": "agent", "turn": "agent",
 	"delivery": "agent", "run": "run", "runs": "run", "session": "session", "save": "session",
 }
 

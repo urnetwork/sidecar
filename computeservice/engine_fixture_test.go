@@ -450,7 +450,7 @@ func (self *computeFixture) principal(audience string) *sidecar.Principal {
 	networkId := connect.Id(self.networkId)
 	clientId := connect.Id(self.clientId)
 	sidecarId := connect.Id(self.sidecarId)
-	// a token names no member for a sidecar that has none, a tagged one or an enclave's: never a zero id
+	// a member's device alone: a tagged agent's token and an enclave's name none
 	var memberId *connect.Id
 	if self.memberId != (sidecar.Id{}) {
 		named := connect.Id(self.memberId)

@@ -333,8 +333,16 @@ func (self *templateDelivery) changed(ctx context.Context, run *templateRun, wor
 	if self == nil || result == nil {
 		return nil
 	}
+	return self.offer(ctx, work, files, outcome, result.proposes(run), templateChangesPath, func(tree map[string]string, room int) *templateChangesList {
+		return self.proposals(run, result, tree, room)
+	})
+}
+
+// Keeps what the run proposes on the pull request of its own that no work of the run waits for. proposes says whether there
+// is something before a host is asked, own which files such a branch may change, and list the proposals over its tree.
+func (self *templateDelivery) offer(ctx context.Context, work ProgramTemplateRunWorkspace, files map[string]string, outcome *ProgramTemplateRunResult, proposes bool, own func(string) bool, list func(tree map[string]string, room int) *templateChangesList) error {
 	workspace, ok := work.(templateDeliveryWorkspace)
-	if !ok || self.prior == nil && !result.proposes(run) {
+	if !ok || self.prior == nil && !proposes {
 		outcome.Changes = self.prior.clone()
 		return nil
 	}
@@ -343,7 +351,7 @@ func (self *templateDelivery) changed(ctx context.Context, run *templateRun, wor
 		self.refused = map[string]bool{}
 	}
 	stood := self.prior.clone()
-	taken, held, err := self.start(ctx, files, func(name string) bool { return !templateChangesPath(name) })
+	taken, held, err := self.start(ctx, files, func(name string) bool { return !own(name) })
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err()
@@ -370,15 +378,15 @@ func (self *templateDelivery) changed(ctx context.Context, run *templateRun, wor
 		tree = taken
 	}
 	room, _ := self.room()
-	list := self.proposals(run, result, tree, room)
+	proposed := list(tree, room)
 	outcome.Changes = self.prior.clone()
-	if len(list.findings) == 0 && !self.unasked() {
+	if len(proposed.findings) == 0 && !self.unasked() {
 		return nil
 	}
-	kept, err := self.keep(ctx, list.files, list.findings)
+	kept, err := self.keep(ctx, proposed.files, proposed.findings)
 	if err != nil {
 		if ctx.Err() == nil {
-			outcome.Words += "; its changes to checks couldn't be kept"
+			outcome.Words += "; " + self.words.unkept()
 		}
 		return ctx.Err()
 	}
