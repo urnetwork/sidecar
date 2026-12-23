@@ -5084,13 +5084,14 @@ Traffic the enclave sends through URnetwork (overlay flows, `auto`, `exits`) cou
 
 **The mode in force (ENC-1, IMP-10, IMP-11, PAR-15).** The incarnation's daemon opens the mode the precedence above gives, and holds `none` before it, between two modes and after any failure:
 
-- **When.** From its join on, at each change of the network's config, at each change of the enclave's rules in its bridge's state and at most 30 s after the sponsor's settings file changed. A read or an application that fails puts `none` in force at once and is tried again 5 s later.
-- **The sponsor's file.** Where no row names a mode, a file that says `none` or `exits` holds the enclave to it, since both are narrower than `auto`. The indexer enclave reads no sponsor's file, so it leaves only by a row that names an exit.
+- **When.** From its join on, at each change of the network's config, at each change of the enclave's rules in its bridge's state and at most 30 s after the sponsor's settings file changed. A read or an application that fails puts `none` in force at once and is tried again 5 s later, no sooner for a change that comes meanwhile, since each try itself moves the bridge's state.
+- **The sponsor's file.** Where no row names a mode, a file that says `none` or `exits` holds the enclave to it, since both are narrower than `auto`. The indexer enclave reads no sponsor's file, so it leaves only by a row that names an exit; `ur enclave egress` therefore refuses `auto` and `direct` for it, and its review shows the `none` it holds.
 - **The bridge's gate.** The enclave's bridge carries a flow out only under the mode its own compiled rules name and the daemon has opened. A config that names another closes the gate before the daemon has read it.
 - **`auto`.** One session with URnetwork's network with post-quantum keys. No packet leaves until the session has its public exit. Local addresses are never routed there.
 - **`exits`.** The one exit the plan chose, and no other when it goes away.
 - **The transport's mark.** It stays on the daemon's own sockets in every mode, since the host's firewall passes nothing else.
 - **`direct`.** Opened only for a sponsor's file that holds the effect key of `enclave_egress_direct`'s approval. A file that says `direct` with no such key reads as one that names no mode.
+- **What holds against `direct`.** The sponsor's approval opens it over the sponsor's own row alone. A row of the network's for `tag:enclave`, or of the incarnation's own sidecar, that says `none`, that requires default egress or whose exits do not read yet keeps the enclave from it: each of the two counts, whichever is in force, so a row for one sidecar, which its sponsor may file, lifts no rule of the network's here. A network's `exits` that requires nothing does not. The sponsor's device refuses it before it asks for the approval and again as the approval takes effect, and the daemon leaves `direct` at the next change of the config once such a row stands.
 
 **Moving off `none` (QD-1991).** The sponsor's device asks the running incarnation itself what it took while its egress was `none`, over the EVIDENCE call of its own session with it, whose answer carries `offline_input` only where the request asks for it.
 
