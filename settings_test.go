@@ -459,6 +459,7 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		t.Errorf("AutoLockTimeout %v", settings.KeychainSettings.AutoLockTimeout)
 	}
 	wantLocal := SidecarLocalSettings{
+		AppGroupLookInterval:   time.Minute,
 		IdleExitTimeout:        10 * time.Minute,
 		RequestByteCount:       4 * 1024 * 1024,
 		RequestTimeout:         30 * time.Second,
