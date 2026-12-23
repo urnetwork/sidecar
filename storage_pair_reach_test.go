@@ -446,6 +446,73 @@ func TestStoragePairReachUsesTheClaimedDerivation(t *testing.T) {
 	}
 }
 
+// A clock that tells of each timer as it is set.
+type testPairReachClock struct {
+	Clock
+	afterFunc func()
+}
+
+func (self *testPairReachClock) AfterFunc(timeout time.Duration, function func()) func() bool {
+	stop := self.Clock.AfterFunc(timeout, function)
+	self.afterFunc()
+	return stop
+}
+
+// The first ask of a device just paired finds the admission in the authority before the policy engine has taken the
+// state that holds it. The policy is asked once the engine has, so the answer is not that of a device nobody admitted.
+func TestStoragePairReachWaitsForThePolicyOfTheAdmission(t *testing.T) {
+	world := newTestBridgeFileWorld(t, true)
+	world.community()
+	install := func(engine *AclEngine) {
+		acl, err := world.net.log.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.Install(acl, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	engine := NewAclEngine(world.hostId, nil, nil, nil)
+	install(engine)
+	client := &ConfigClient{
+		args: &ConfigClientArgs{NetworkId: world.net.networkId}, clock: world.sidecar.clock, log: NewNoopLogger(),
+		callbacks: NewCallbackList[SidecarAuthorityEntryFunction](),
+	}
+	client.configLog.Store(world.net.log)
+	world.sidecar.configFollower.Store(&SidecarConfigFollower{
+		state: NewMonitorValue(SidecarConfigFollowerStanding), args: &SidecarConfigFollowerArgs{Heads: world.heads},
+		client: client, aclEngine: engine,
+	})
+	t.Cleanup(func() { world.sidecar.configFollower.Store((*SidecarConfigFollower)(nil)) })
+	asker := world.net.admitPaired("pair reach asker")
+	t.Cleanup(world.sidecar.InstallAuthority(client.Authority()))
+	admitted := client.Authority().Pin().GetVersion()
+	if held := engine.Pin().GetVersion(); admitted <= held {
+		t.Fatalf("the engine holds %d and the admission stands at %d", held, admitted)
+	}
+
+	previous := pairReachPolicyFor
+	t.Cleanup(func() { pairReachPolicyFor = previous })
+	asked := []uint64{}
+	pairReachPolicyFor = func(askedOf *Sidecar, askerId Id) ([]string, []*PairReachSocket) {
+		asked = append(asked, engine.Pin().GetVersion())
+		return nil, nil
+	}
+	timers := 0
+	world.sidecar.clock = &testPairReachClock{Clock: world.sidecar.clock, afterFunc: func() {
+		timers += 1
+		install(engine)
+	}}
+	for range 2 {
+		if _, err := world.sidecar.pairReach(t.Context(), asker.sidecarId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !slices.Equal(asked, []uint64{admitted, admitted}) || timers == 0 {
+		t.Fatalf("the policy was asked at %v with the admission at %d, after %d waits", asked, admitted, timers)
+	}
+}
+
 // The answer's types hold what reach needs and no more: a field added to either is a change to what a paired device is
 // given, which this test's list must then name.
 func TestStoragePairReachTypesHoldNoOtherField(t *testing.T) {
