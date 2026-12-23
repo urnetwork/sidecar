@@ -225,7 +225,7 @@ func TestProgramPackSetupAgainOffer(t *testing.T) {
 
 // A device that never held an import reads nothing and starts nothing.
 func TestProgramImportKeeperWithoutImports(t *testing.T) {
-	member, _, _ := newIdentityTestSidecar(t)
+	member := newImportTestMember(t)
 	keeper := &programImportKeeper{device: member}
 	if keeper.any() {
 		t.Fatal("a new device holds an import")

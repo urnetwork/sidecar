@@ -22,9 +22,18 @@ type importSetupFixture struct {
 	seen  []string
 }
 
+// A device with an identity, its network and the network's local store.
+func newImportTestMember(t *testing.T) *Sidecar {
+	t.Helper()
+	member, instance, _ := newIdentityTestSidecar(t)
+	networkId := member.Identity().NetworkId
+	member.instance, member.networkId = instance, &networkId
+	return member
+}
+
 func newImportSetupFixture(t *testing.T) *importSetupFixture {
 	t.Helper()
-	member, _, _ := newIdentityTestSidecar(t)
+	member := newImportTestMember(t)
 	network := member.knownNetworkId()
 	return &importSetupFixture{
 		importRunnerFixture: &importRunnerFixture{importFixture: testImportFixture(t)},
