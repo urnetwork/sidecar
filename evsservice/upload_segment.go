@@ -311,7 +311,7 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 			return
 		}
-		headerTail, refusal := self.readUploadKind5Header(request.Http.Body, header, byteCount, request.RepoId, pushId, sidecar.Id(networkId))
+		headerTail, refusal := self.readUploadKind5Header(request, header, byteCount, pushId, sidecar.Id(networkId))
 		if refusal != nil {
 			request.Refuse(refusal)
 			return
