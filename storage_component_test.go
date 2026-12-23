@@ -275,10 +275,21 @@ func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {
 		t.Fatalf("the hold outlived the store: %d", count)
 	}
 
-	// another device holds the network store: nothing opens here
+	// its log names another device: it holds the store until that one takes it over
 	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &otherId, "indexer", true })
 	daemon.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
-	if daemon.Service() != nil {
+	if daemon.Service() == nil {
+		t.Fatal("the store's holder closed it before its move")
+	}
+	daemon.Locked()
+	// another device holds the network store: nothing opens here
+	otherInstance, _, _ := enrolledInstance(t)
+	other := newTestStorageSidecar(t, otherInstance, thisId)
+	other.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	other.setStorageHolderSource(func() (*Id, string, bool) { return &otherId, "indexer", true })
+	otherDaemon := newTestStorageComponent(t, other, false)
+	otherDaemon.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
+	if otherDaemon.Service() != nil {
 		t.Fatal("a device that does not hold the network store opened it")
 	}
 	// a network hosted from its start: nothing opens

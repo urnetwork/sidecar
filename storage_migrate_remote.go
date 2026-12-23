@@ -262,7 +262,7 @@ func (self *storageMigrateDriverRoute) serve(ctx context.Context, engine *Storag
 		}
 		return answer, err
 	case StorageMigrateDriverStart:
-		if err := migration.wholeRefusal(); err != nil {
+		if err := migration.heldRefusal(); err != nil {
 			// refused at once, as Start would, so the driver hears why rather than a job's silence
 			return answer, err
 		}
