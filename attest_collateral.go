@@ -1060,14 +1060,12 @@ func (self *AttestCollateralClient) gceEndorsement(ctx context.Context, cpu stri
 	if err != nil {
 		return refuse(err)
 	}
-	ctx, cancel := self.bounded(ctx)
-	defer cancel()
 	request, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return refuse(errors.New("the settings' location is no url"))
 	}
 	var endorsement []byte
-	err = self.exchangeVendor(ctx, request, func(response *http.Response) error {
+	read := func(response *http.Response) error {
 		if response.StatusCode != http.StatusOK {
 			return fmt.Errorf("status %d", response.StatusCode)
 		}
@@ -1081,8 +1079,10 @@ func (self *AttestCollateralClient) gceEndorsement(ctx context.Context, cpu stri
 		}
 		endorsement = body
 		return nil
-	})
-	if err != nil {
+	}
+	if _, err := waitForWork(ctx, self.clock, self.recordsWait(), func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, self.exchangeVendor(ctx, request, read)
+	}); err != nil {
 		return refuse(err)
 	}
 	return endorsement, nil
@@ -1164,16 +1164,20 @@ func (self *AttestCollateralClient) answer(ref *AttestCollateralRef, response *h
 	return &attestCollateralAnswer{body: body, header: header, fromCache: fromCache}, nil
 }
 
-// One fetch's answer: the verification's call waits for it at most CollateralFetchTimeout (K-2).
-func (self *AttestCollateralClient) fetched(ctx context.Context, ref *AttestCollateralRef,
-	fetch func(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error)) (*attestCollateralAnswer, error) {
+// The verification's call waits for the maker's records at most CollateralFetchTimeout (K-2).
+func (self *AttestCollateralClient) recordsWait() *HarnessWait {
 	timeout := self.settings.CollateralFetchTimeout
 	if timeout <= 0 {
 		timeout = DefaultAttestSettings().CollateralFetchTimeout
 	}
-	wait := &HarnessWait{Row: "K-2", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+	return &HarnessWait{Row: "K-2", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
 		On: "the maker's records of the TEE's hardware", Deadline: self.clock.Now().Add(timeout)}
-	return waitForWork(ctx, self.clock, wait, func(ctx context.Context) (*attestCollateralAnswer, error) {
+}
+
+// One fetch's answer, waited for as the maker's records are.
+func (self *AttestCollateralClient) fetched(ctx context.Context, ref *AttestCollateralRef,
+	fetch func(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error)) (*attestCollateralAnswer, error) {
+	return waitForWork(ctx, self.clock, self.recordsWait(), func(ctx context.Context) (*attestCollateralAnswer, error) {
 		return fetch(ctx, ref)
 	})
 }
