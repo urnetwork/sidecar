@@ -548,6 +548,15 @@ func (self *AclFollower) GrantsChanged() (uint64, chan struct{}) {
 	return position.version, changed
 }
 
+// Two channels, of which one closes at the next install that changes what a rule opens: a newer state's, or the detail of
+// the head the installed one names, which is read after the state is in force. Whoever judges a rule's ports waits on
+// both, since GrantsChanged tells of no detail.
+func (self *AclFollower) RulesChanged() (state <-chan struct{}, detail <-chan struct{}) {
+	_, state = self.installed.Get()
+	_, detail = self.localInstalled.Get()
+	return state, detail
+}
+
 // One state's rules, members and admissions as ur://acl/grants carries them: ids, actions and expiries, never a
 // name, a socket name or a key (§16.6's views).
 type AclGrants struct {

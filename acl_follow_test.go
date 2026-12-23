@@ -406,11 +406,22 @@ func TestAclFollowerWithdrawsDetailsFromThePreviousHead(t *testing.T) {
 	if !proto.Equal(world.engine.Pin(), state.Pin()) || world.follower.installedLocal() != nil {
 		t.Fatal("the new rows retained the previous head's detailed policy")
 	}
+	stateChanged, detailChanged := world.follower.RulesChanged()
 	newPolicy := &AclLocalPolicy{}
 	world.follower.local.Store(&aclFollowerLocal{headSha256: [sha256.Size]byte(state.Base().GetConfigHeadSha256()), local: newPolicy})
 	world.source.applied(state)
 	if world.follower.installedLocal() != newPolicy {
 		t.Fatal("the new detail did not install at the same pin")
+	}
+	select {
+	case <-detailChanged:
+	default:
+		t.Fatal("nobody hears that the rules' ports are read")
+	}
+	select {
+	case <-stateChanged:
+		t.Fatal("the detail told of a newer state")
+	default:
 	}
 }
 
