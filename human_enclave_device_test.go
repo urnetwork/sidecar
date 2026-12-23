@@ -57,6 +57,32 @@ func TestHumanEnclaveDefault(t *testing.T) {
 	check("two", "", errHumanEnclaveSeveral)
 }
 
+// Only a person whose own settings hold the enclave is told to try again. Any other name reads as no enclave at all, so
+// the answer tells nobody of another member's.
+func TestHumanEnclaveUnresolved(t *testing.T) {
+	world := newTestEnclaveStoreWorld()
+	store, directory := testEnclaveDirectoryStore(t, world, world.phone)
+	directory.saveAt(t, world.laptop, "studio", EnclaveStepRunning)
+	directory.saveAt(t, world.other, "stranger", EnclaveStepRunning)
+	for _, test := range []struct {
+		store *EnclaveSettingsStore
+		name  string
+		want  error
+	}{
+		{store: store, name: "studio", want: errHumanEnclaveUnknown},
+		{store: store, name: "stranger", want: ErrHumanInputEnclave},
+		{store: store, name: "nowhere", want: ErrHumanInputEnclave},
+		{store: nil, name: "studio", want: ErrHumanInputEnclave},
+	} {
+		if err := humanEnclaveUnresolved(t.Context(), test.store, test.name); err != test.want {
+			t.Errorf("%q: %v", test.name, err)
+		}
+	}
+	if !errors.Is(errHumanEnclaveUnknown, ErrHumanInputEnclave) || !errors.Is(errHumanEnclaveMoved, ErrHumanInputEnclave) {
+		t.Error("a reason to try again is no refusal")
+	}
+}
+
 // The key the values are sealed to is the incarnation's own: signed by the identity key its evidence names, and still
 // valid. What the state or gkm says alone proves neither.
 func TestHumanEnclaveReaderKey(t *testing.T) {

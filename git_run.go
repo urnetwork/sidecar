@@ -1059,6 +1059,11 @@ func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 	case 0:
 	case 1:
 		local, remote, found := strings.Cut(names[0], ":")
+		if found && (local == "" || remote == "") {
+			// stock git deletes the remote branch of ":<branch>", where an empty name here would be the current branch
+			out.fail(128, fmt.Errorf("ur git pushes a branch to a name and deletes none: %s", names[0]))
+			return nil
+		}
 		pushArgs.Branch = strings.TrimPrefix(local, GitBranchPrefix)
 		if found {
 			pushArgs.RemoteBranch = strings.TrimPrefix(remote, GitBranchPrefix)
@@ -1090,6 +1095,10 @@ func gitRunPush(ctx context.Context, args *GitRunArgs, settings *GitSettings, re
 			out.err(gitPushTagLines(repository.Remote(), result, nil)...)
 			return nil
 		}
+	}
+	if len(names) == 1 && !strings.Contains(names[0], ":") {
+		// a branch named outright goes to its own name, whatever upstream it has, as stock git sends it
+		pushArgs.RemoteBranch = pushArgs.Branch
 	}
 	result, err := repository.Push(ctx, pushArgs)
 	rejected := (*GitPushRejectedError)(nil)

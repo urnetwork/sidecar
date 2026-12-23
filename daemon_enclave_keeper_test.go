@@ -190,3 +190,51 @@ func TestEnclaveKeeperDaemonIndependentTargets(t *testing.T) {
 		t.Fatal("independent targets", world.effects, unavailable, err)
 	}
 }
+
+// A pass closes what each enclave's launches left (§11.7), those that never ran among them, and leaves a room's end to
+// the keeper first, which records a loss it can prove. One enclave's failure holds back no other's.
+func TestEnclaveKeeperDaemonClosesCutOffLaunches(t *testing.T) {
+	world, lifecycle, directory := testEnclaveHousekeeping(t)
+	file, _, _ := testEnclaveSettingsFile(t, EnclaveStepCreate)
+	_, args := testEnclaveBootstrap(t)
+	args.EnclaveId = NewId()
+	file.EnclaveId, file.Name = args.EnclaveId, "never ran"
+	bootstrap, err := NewEnclaveBootstrap(args, lifecycle.Store.settings.Formats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Incarnations[0].Bootstrap = bootstrap
+	data, err := MarshalEnclaveSettingsFile(file, lifecycle.Store.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := EnclaveSettingsPath(file.EnclaveId)
+	directory.put(path, directory.writer, data)
+	directory.listing.Entries = append(directory.listing.Entries,
+		&EvsListEntry{Name: []byte(strings.TrimPrefix(path, enclaveSettingsDirectory)), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE})
+	names := map[Id]string{world.enclaveId: "ran", file.EnclaveId: "never ran"}
+	observe, away := world.keeper.Observe, errors.New("the synthetic broker is away")
+	calls := []string{}
+	world.keeper.Observe = func(ctx context.Context, target EnclaveLifecycleTarget) (*EnclaveKeeperObservation, error) {
+		calls = append(calls, "keep "+names[target.EnclaveId])
+		return observe(ctx, target)
+	}
+	lifecycle.finish = func(ctx context.Context, id Id) error {
+		calls = append(calls, "finish "+names[id])
+		return away
+	}
+	lifecycle.revokeEnded = func(ctx context.Context, id Id) error {
+		calls = append(calls, "revoke "+names[id])
+		return nil
+	}
+	host, live := &daemonEnclaveKeeper{}, true
+	ctx := context.WithValue(t.Context(), enclaveHousekeepKey{}, &enclaveHousekeepProof{live: func() bool { return live }, claim: host.claim})
+	want := []string{"finish ran", "finish never ran", "keep ran", "revoke ran", "revoke never ran"}
+	if err := lifecycle.Housekeep(ctx); !errors.Is(err, away) || !slices.Equal(calls, want) {
+		t.Errorf("the pass did %v, %v", calls, err)
+	}
+	live, calls = false, nil
+	if err := lifecycle.Housekeep(ctx); !errors.Is(err, ErrSidecarGateDenied) || len(calls) != 0 {
+		t.Errorf("a pass without its host did %v, %v", calls, err)
+	}
+}

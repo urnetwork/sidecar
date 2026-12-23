@@ -100,7 +100,21 @@ func (self *recoveryHeadKeys) RepoKey(ctx context.Context, repoId Id, generation
 
 // Opens the config key ladder and reads the named head with private pins. The returned lookup uses the same ladder.
 func (self *networkRecovery) ReadRecoveryHead(ctx context.Context, top *EvsRepoKey, version uint64, digest []byte) (*ConfigHead, func(uint64) *EvsRepoKey, error) {
-	view, configRepoId, confirmed, err := self.GkmGroupClient.joiningState()
+	return readGkmRecoveryHead(ctx, self.GkmGroupClient, func(source GkmClient, state GkmAuthView) (*EvsClientArgs, error) {
+		return self.running.EvsClientArgs(source, func() GkmAuthView { return state }, nil)
+	}, top, version, digest)
+}
+
+// ReadRecoveryHead over group's store, whose evs args evsArgs gives with the ladder's keys and the recovery's state.
+func readGkmRecoveryHead(
+	ctx context.Context,
+	group *GkmGroupClient,
+	evsArgs func(source GkmClient, state GkmAuthView) (*EvsClientArgs, error),
+	top *EvsRepoKey,
+	version uint64,
+	digest []byte,
+) (*ConfigHead, func(uint64) *EvsRepoKey, error) {
+	view, configRepoId, confirmed, err := group.joiningState()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -114,13 +128,13 @@ func (self *networkRecovery) ReadRecoveryHead(ctx context.Context, top *EvsRepoK
 	if err != nil || configRepoId != top.RepoId() {
 		return nil, nil, ErrGkmRecoveryAnchor
 	}
-	groupId, err := self.GkmGroupClient.manager(configRepoId).formedGroupId(ctx, state)
+	groupId, err := group.manager(configRepoId).formedGroupId(ctx, state)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrConfigHeadUnavailable, err)
 	}
 	generations := []*GkmGeneration{}
 	for number := uint64(1); number < top.Generation(); number++ {
-		generation, err := self.GkmGroupClient.fetchGeneration(ctx, state, configRepoId, groupId, number)
+		generation, err := group.fetchGeneration(ctx, state, configRepoId, groupId, number)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: %w", ErrConfigHeadUnavailable, err)
 		}
@@ -131,7 +145,7 @@ func (self *networkRecovery) ReadRecoveryHead(ctx context.Context, top *EvsRepoK
 		return nil, nil, err
 	}
 	source := &recoveryHeadKeys{keys: keys}
-	args, err := self.running.EvsClientArgs(source, func() GkmAuthView { return state }, nil)
+	args, err := evsArgs(source, state)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", ErrConfigHeadUnavailable, err)
 	}

@@ -153,6 +153,11 @@ func (self *CloudWizard) endForStop(ctx context.Context, record *CloudStackRecor
 	if err := self.checkHoldsNoStore(record); err != nil {
 		return err
 	}
+	return self.end(ctx, record)
+}
+
+// Ends the enclave's standing incarnations under the person's confirmed act, a revocation on its way included.
+func (self *CloudWizard) end(ctx context.Context, record *CloudStackRecord) error {
 	if err := self.retire(ctx, record, Id{}); err != nil && !errors.Is(err, ErrSidecarActPending) {
 		return err
 	}

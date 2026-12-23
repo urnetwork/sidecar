@@ -50,7 +50,8 @@ func storageRestoreTestObject(t *testing.T, service *StorageService, key string)
 	return content, true
 }
 
-func newStorageRestoreTestLoss(t *testing.T) *storageRestoreTestLoss {
+// labels name the owner's other devices the lost log admits.
+func newStorageRestoreTestLoss(t *testing.T, labels ...string) *storageRestoreTestLoss {
 	t.Helper()
 	net := newStorageJoinTestNet(t, "restored network", "lost phone")
 	words := recoverTestWords(t, 0x40)
@@ -60,6 +61,9 @@ func newStorageRestoreTestLoss(t *testing.T) *storageRestoreTestLoss {
 		SealedBody: []byte("sealed body: opened only by a reader holding RK_g"),
 	})
 	keys.Erase()
+	for _, label := range labels {
+		net.admitDevice(net.owner, net.device(label, net.ownerMemberId), 0)
+	}
 
 	lost := newStorageJoinTestDevice(t, net.networkId, net.owner)
 	lost.sidecar.clock = &identityTestClock{current: time.UnixMilli(net.timeMs)}
@@ -150,9 +154,18 @@ type storageRestoreTestPhone struct {
 	own       *testConfigNet
 	disk      StorageFs
 	memberId  Id
+	// the device whose store it uses, nil for its own island
+	storeHolderId *Id
 }
 
 func newStorageRestoreTestPhone(t *testing.T, loss *storageRestoreTestLoss) *storageRestoreTestPhone {
+	t.Helper()
+	return newStorageRestoreTestPhoneAt(t, loss, nil)
+}
+
+// The new phone on the store of storeHolderId, own then being that store's log, the zero id for its own network store;
+// nil for an island of its own.
+func newStorageRestoreTestPhoneAt(t *testing.T, loss *storageRestoreTestLoss, storeHolderId *Id) *storageRestoreTestPhone {
 	t.Helper()
 	disk, err := NewStorageOsFs(t.TempDir())
 	if err != nil {
@@ -164,8 +177,21 @@ func newStorageRestoreTestPhone(t *testing.T, loss *storageRestoreTestLoss) *sto
 		own:                   newStorageJoinTestNet(t, "restored network", "new phone"),
 		disk:                  disk,
 		memberId:              loss.net.ownerMemberId,
+		storeHolderId:         storeHolderId,
 	}
-	setTestStorageMode(t, phone.sidecar, StorageModeIsland, phone.device.sidecarId)
+	if storeHolderId != nil && *storeHolderId == (Id{}) {
+		*storeHolderId = phone.device.sidecarId
+	}
+	if storeHolderId == nil {
+		setTestStorageMode(t, phone.sidecar, StorageModeIsland, phone.device.sidecarId)
+	} else {
+		setTestStorageMode(t, phone.sidecar, StorageModeNetwork, *storeHolderId)
+		if err := phone.sidecar.updateStorageStateRecord(func(record *StorageStateRecord) {
+			record.StoreInUse = &storageStateStoreRef{Mode: StorageModeNetwork, HolderId: storeHolderId, GenesisSha256: storageJoinTestGenesis(phone.own)}
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	phone.start()
 	return phone
 }
@@ -179,6 +205,14 @@ func (self *storageRestoreTestPhone) start() {
 		self.t.Fatal(err)
 	}
 	self.sidecar.clock = self.clock
+	if self.storeHolderId != nil {
+		func() {
+			device := &self.sidecar.storage
+			device.stateLock.Lock()
+			defer device.stateLock.Unlock()
+			device.limits.holderSource = func() (*Id, string, bool) { return self.storeHolderId, "", true }
+		}()
+	}
 	self.sidecar.setIdentity(secrets, &SidecarIdentity{
 		NetworkId: self.networkId, SidecarId: self.device.sidecarId, IdentityPublicKey: self.device.publicKey(),
 	})
@@ -187,8 +221,8 @@ func (self *storageRestoreTestPhone) start() {
 	self.sidecar.leg = &sidecarConnectLeg{sidecar: self.sidecar, components: []SidecarComponent{self.component}}
 	self.ownIsland(self.own)
 	self.component.Opened(&SidecarStoreEnv{NetworkId: self.networkId, Log: self.sidecar.log})
-	if self.component.Service() == nil {
-		self.t.Fatal("no store is open")
+	if (self.component.Service() == nil) != (self.storeHolderId != nil && *self.storeHolderId != self.device.sidecarId) {
+		self.t.Fatalf("a store is open on the phone: %t", self.component.Service() != nil)
 	}
 }
 

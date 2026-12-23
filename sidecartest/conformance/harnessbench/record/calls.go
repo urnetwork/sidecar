@@ -57,9 +57,28 @@ func (self *observedPrefix) streakOf(node *checkedNode) callStreak {
 	return callStreak{}
 }
 
+// Marks a node the harness wrote again when it edited or compacted the run's context. The branch's start names the last
+// of its copies, and what follows that one is new.
+func (self *observedPrefix) markCopy(node *checkedNode, entry *sidecar.HarnessPiEntry) {
+	if parent := self.nodes[node.fact.ParentNodeId]; parent != nil && parent.copyTail != "" {
+		node.copied = true
+		if entry.Id() != parent.copyTail {
+			node.copyTail = parent.copyTail
+		}
+		return
+	}
+	if tail, ok := entry.ContextEditTail(); ok {
+		node.copyTail, node.streak = tail, self.streakOf(node)
+	}
+}
+
 // Counts one assistant item's calls. whole is false where the item lost any of its parts.
 func (self *observedPrefix) countAssistant(node *checkedNode, message *sidecar.HarnessPiMessage, blocks []*sidecar.HarnessPiBlock, whole bool) {
 	counts := &self.result.Calls
+	if node.copied {
+		// counted where the model made them: a copy only carries its branch's streak on
+		counts = &CallCounts{}
+	}
 	streak := self.streakOf(node)
 	called := false
 	for _, block := range blocks {
@@ -108,6 +127,9 @@ func (self *observedPrefix) countAssistant(node *checkedNode, message *sidecar.H
 // Counts one tool result. The harness marks a call it refused before the tool saw it, and a result it cut.
 func (self *observedPrefix) countResult(node *checkedNode, message *sidecar.HarnessPiMessage, result *ToolResult, whole bool) {
 	node.streak = self.streakOf(node)
+	if node.copied {
+		return
+	}
 	counts := &self.result.Calls
 	if !whole || result.IsError == nil {
 		counts.Unread++
