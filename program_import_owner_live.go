@@ -844,7 +844,7 @@ func (self *programImportOwner) restoreStarted(ctx context.Context, b programImp
 	}
 	restored, err := self.provider.importRestore(ctx, next, b.Snapshot)
 	if err != nil {
-		return fail(ErrProgramImportChanged, "start")
+		return fail(ErrProgramImportChanged, importRestoreFailure(err))
 	}
 	if restored != b.Snapshot {
 		return fail(ErrProgramImportChanged, "snapshot")
@@ -863,6 +863,15 @@ func (self *programImportOwner) restoreStarted(ctx context.Context, b programImp
 		return fail(err, "start")
 	}
 	return nil
+}
+
+// What a refused restore is shown as (importFailure): its snapshot where that or its files are what failed, so its page
+// offers Set up again too, else its start (§43.9).
+func importRestoreFailure(err error) string {
+	if errors.Is(err, ErrProgramImportSnapshot) || errors.Is(err, ErrProgramImportSnapshotSize) {
+		return "snapshot"
+	}
+	return "start"
 }
 
 // Store one immutable checked proposal under the exact installed run.
