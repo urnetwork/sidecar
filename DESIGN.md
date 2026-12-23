@@ -14282,7 +14282,10 @@ cut       POST /evs/v1/repos/<id>/move (admin, source) {migration_id, to: moving
           route's 409 MOVED names (QD-1714)
 store     on a local store only, for an Owner's consented device: GET /evs/v1/store/objects?after=<key>, a page of up
           to 1,000 of the store's object keys with their sizes and SHA-256, and GET /evs/v1/store/object/<key>, one
-          object's bytes as stored, by which a device whose store another holds exports it (11.13.1's export);
+          object's bytes as stored, by which a device whose store another holds exports it (11.13.1's export).
+          That device is one whose signature counts as the Owner's (16.6's config_signer), so no read_only device,
+          paired device or agents' enclave, and it signs no export unless the snapshot's log holds the newest
+          position it had verified before it asked;
           ?snapshot=new on the list has the holder take one consistent snapshot for that device and name it in
           Evs-Store-Snapshot, with the time it was taken in Evs-Store-Snapshot-Time, and every later page and
           object read names it, ?snapshot=<id>. A store keeps one snapshot at a time, its holder's own export's
@@ -14909,15 +14912,18 @@ status    `ur status` reports each repo's coverage: full when every ref is mirro
           and slots are complete, erasures are applied and a hash check ran within 7 days, the check streaming each
           segment and map part through its hash, never reading one whole (owner decision 815); otherwise partial,
           naming what is missing; an unmirrored record-class repo is named, as is a network no indexer mirrors, and
-          each indexer is listed with its services and the newest sign of it this device holds (§3.6)
+          each indexer is listed with its services and the newest sign of it this device holds (§3.6): the last
+          HeadCheck exchange, or the time in the last statement it signed, never the time that statement was read
 erasure   immediate on the server; on each mirror, which applies each ERASE push before its next sync (11.12)
 upkeep    `ur`'s daemon keeps the mirrors its designations ask for, a sync at once when a repo joins the plan, soon after
           a change its lease brings and at least every 20 min, and a hash check after the first sync and every 5 days;
           a personal network's one designation, network scope, covers its owner's repos too (§7.9). The device that
           holds the network's store keeps no mirror of it, so its designation covers nothing (11.11's cache row). A
-          mirror no designation asks for any longer is synced no more: it goes once evs answers a head at or above
-          each ref it holds, so the last copy of what evs lost stays, and at once when the device reads the repo no
-          longer or its deletion passed the restore window (5.9's delete row); while the device is suspended or
+          mirror no designation asks for any longer is synced no more: it goes once evs answers a later head of each
+          ref it holds, or the same one with the same chain, so the last copy of what evs lost or replaced stays, and
+          at once when the device reads the repo no longer or its deletion passed the restore window (5.9's delete
+          row), but never while the repo is mounted there, which reads the same objects, and then once it is not
+          mounted any more; while the device is suspended or
           parked, cannot open the designation, or the state holds the repo no longer, nothing is deleted
 re-seed   by §19.10's runbook (POST .../reseed): config first, then groups, then per repo, placed afresh (11.8), the
           ERASE pushes devices hold first, then statements, payloads, parts, segments and pack contents past the
