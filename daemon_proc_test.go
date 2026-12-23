@@ -266,8 +266,10 @@ func TestAgentMarkWhereNoStarterIsLeft(t *testing.T) {
 		aboveName   string
 		aboveParent int
 		marks       map[int]string
-		under       bool
-		untold      bool
+		// what is the person's alone is refused
+		under bool
+		// what had to taint a run is refused
+		untold bool
 	}{
 		{"an agent's, left running", "bash", 10, map[int]string{30: mark, 40: mark}, true, true},
 		{"the same with an emptied environment in a marked shell", "bash", 10, map[int]string{30: mark, 40: ""}, true, true},
@@ -276,10 +278,10 @@ func TestAgentMarkWhereNoStarterIsLeft(t *testing.T) {
 		{"left by an agent's ur", "ur", 10, map[int]string{30: mark, 40: mark}, true, true},
 		{"a person's", "bash", 10, map[int]string{30: "", 40: ""}, false, false},
 		{"a person's, whose shell's environment does not read", "bash", 10, map[int]string{40: ""}, false, false},
-		{"under a harness ur has no hooks in", "claude", 10, map[int]string{30: "", 40: mark}, false, false},
-		{"the same in node", "node", 10, map[int]string{30: "", 40: mark}, false, false},
-		{"the same in node 24", "MainThread", 10, map[int]string{30: "", 40: mark}, false, false},
-		{"under a harness that an agent left running", "claude", 10, map[int]string{30: mark, 40: mark}, false, false},
+		{"under a harness ur has no hooks in", "claude", 10, map[int]string{30: "", 40: mark}, true, false},
+		{"the same in node", "node", 10, map[int]string{30: "", 40: mark}, true, false},
+		{"the same in node 24", "MainThread", 10, map[int]string{30: "", 40: mark}, true, false},
+		{"under a harness that an agent left running", "claude", 10, map[int]string{30: mark, 40: mark}, true, false},
 		{"of the run", "bash", 20, map[int]string{30: mark, 40: mark}, true, false},
 	} {
 		table.add(30, each.aboveParent, 300, each.aboveName)
@@ -290,9 +292,10 @@ func TestAgentMarkWhereNoStarterIsLeft(t *testing.T) {
 		if under := harnessAncestorOn(ctx, runs, table, ingest, 40); under != each.under {
 			t.Errorf("a program %s: under a harness %t", each.name, under)
 		}
-		if sign := notedAgentSign(ctx); (sign != nil) != each.untold || sign != nil && sign.mark != mark {
+		if sign := notedAgentSign(ctx); (sign != nil) != (each.under && each.aboveParent != 20) || sign != nil && sign.mark != mark {
 			t.Errorf("a program %s: noted %+v", each.name, sign)
 		}
+		ctx = withDaemonPeer(t.Context(), nil)
 		tainted := []Id{}
 		err := ancestorRunsOn(ctx, runs, table, ingest, 40, func(id Id) error { tainted = append(tainted, id); return nil })
 		if errors.Is(err, ErrProcessAgentUntold) != each.untold || !each.untold && err != nil || slices.Contains(tainted, runId) != (each.aboveParent == 20) {
@@ -305,6 +308,9 @@ func TestAgentMarkWhereNoStarterIsLeft(t *testing.T) {
 		found, err := webSearchAncestorRunsOn(ctx, runs, table, ingest, 40)
 		if errors.Is(err, ErrProcessAgentUntold) != each.untold || (len(found) == 1) != (each.aboveParent == 20) {
 			t.Errorf("a program %s: the search's runs %v, %v", each.name, found, err)
+		}
+		if sign := notedAgentSign(ctx); (sign != nil) != each.untold {
+			t.Errorf("a program %s: a read noted %+v", each.name, sign)
 		}
 	}
 	if !errors.Is(ErrProcessAgentUntold, ErrProcessAncestryUntold) {
