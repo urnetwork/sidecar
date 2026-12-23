@@ -18,7 +18,12 @@ the owner's own words carry it, which govern, and the index below lists them.
 
 Since 2026-12-06 every other design change, fixes included, is an entry in [DESIGN-SECOND-PASS.md](DESIGN-SECOND-PASS.md)
 ([HANDOFF.md](HANDOFF.md) section 11), and nothing new is added here. The second pass's entries quote DESIGN-COMPUTE.md
-as the fold left it.
+as the fold left it. The third pass had its own file, [DESIGN-THIRD-PASS.md](DESIGN-THIRD-PASS.md), folded into
+DESIGN-COMPUTE.md §52 and §53 on 2026-12-23.
+
+**Checked again 2026-12-23.** No decided answer waits here. QD-1260 stays as the record of a refused answer, and the
+notes under "What the fold did not write" still hold. The third pass's questions are taken as recommended
+under the owner's words of 2026-12-23 (CO-185), and Appendix G.2 of DESIGN-COMPUTE.md holds the one that is left.
 
 ## Not folded
 

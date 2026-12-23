@@ -17,6 +17,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -105,7 +106,10 @@ func DaemonTeamReadRolesMethod() *DaemonMethod {
 				return nil, ErrMemberTeamScopeRefused
 			}
 			scope, own, err := params.capture(ctx, call)
-			if err != nil || own.Chain != params.Chain {
+			if err != nil {
+				return nil, err
+			}
+			if own.Chain != params.Chain {
 				return nil, ErrMemberTeamScopeRefused
 			}
 			reply := &daemonTeamReadRolesReply{Chain: own.Chain, Roles: []*daemonTeamReadRole{}}
@@ -152,13 +156,18 @@ func decodeDaemonTeamRead(call *DaemonCall, params any) bool {
 	return json.Valid(call.Params) && decoder.Decode(params) == nil
 }
 
-// The verified scope of exactly this enrollment and member, with the member's own role and the pin.
+// The verified scope of exactly this enrollment and member, with the member's own role and the pin. A lock held or a head
+// that moved while it was read says ErrMemberTeamScopeBusy, which is no answer about the member.
 func (self *daemonTeamReadParams) capture(ctx context.Context, call *DaemonCall) (*MemberTeamScope, *daemonTeamReadReply, error) {
 	if self.Network != call.NetworkId.String() || self.Network != call.Network || self.SidecarId == (Id{}) ||
 		self.Generation <= 0 || self.MemberId == (Id{}) {
 		return nil, nil, ErrMemberTeamScopeRefused
 	}
 	scope, err := call.Sidecar.captureDaemonMemberTeamScope(ctx, self.MemberId)
+	if errors.Is(err, ErrMemberTeamScopeBusy) {
+		// no answer about the member: the app asks again
+		return nil, nil, ErrMemberTeamScopeBusy
+	}
 	if err != nil || scope.NetworkId() != call.NetworkId || scope.owner.identity.SidecarId != self.SidecarId ||
 		scope.owner.identity.Generation != self.Generation {
 		return nil, nil, ErrMemberTeamScopeRefused
@@ -166,8 +175,11 @@ func (self *daemonTeamReadParams) capture(ctx context.Context, call *DaemonCall)
 	role, known := scope.MemberRole(self.MemberId)
 	state := call.Sidecar.lifecycleState()
 	if !known || role == bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED ||
-		(state != SidecarStateOnline && state != SidecarStateOffline) || !scope.Current() || ctx.Err() != nil {
+		(state != SidecarStateOnline && state != SidecarStateOffline) || ctx.Err() != nil {
 		return nil, nil, ErrMemberTeamScopeRefused
+	}
+	if !scope.Current() {
+		return nil, nil, ErrMemberTeamScopeBusy
 	}
 	return scope, &daemonTeamReadReply{Role: role, Chain: hex.EncodeToString(scope.state.Pin().GetChain())}, nil
 }
