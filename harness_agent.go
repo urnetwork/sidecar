@@ -372,6 +372,8 @@ type harnessAgent struct {
 	lastDisclosureStop string
 	// The model call's refusal the last stop came from, nil for any other stop.
 	lastFailure *InferError
+	// What the last run's error said, for this device alone.
+	lastError string
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.

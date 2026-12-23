@@ -137,7 +137,7 @@ func (self *programTemplateAgent) attempt(ctx context.Context, request *ProgramT
 	if request.Reply != nil {
 		request.Reply.Text = message
 	}
-	return templateAgentStop(reason)
+	return templateAgentStop(self.agent, reason)
 }
 
 // Starts the run's agent in its checkout, under the approval's model, tools and budget.
@@ -231,7 +231,7 @@ func (self *programTemplateAgent) close() {
 }
 
 // The words of a prompt that ended before its work was finished; nil for one that ended by itself.
-func templateAgentStop(reason string) error {
+func templateAgentStop(agent *harnessAgent, reason string) error {
 	switch reason {
 	case HarnessStopEnded:
 		return nil
@@ -246,7 +246,10 @@ func templateAgentStop(reason string) error {
 	case HarnessStopLoop, HarnessStopNoProgress:
 		return &templateRunStop{text: "stopped without progress; nothing was pushed", err: ErrProgramScheduledStopped}
 	}
-	return &templateRunStop{text: "its agent stopped before it finished; nothing was pushed", err: ErrProgramScheduledStopped}
+	agent.stateLock.Lock()
+	defer agent.stateLock.Unlock()
+	// the person reads the text alone; what broke is for the device's own log
+	return &templateRunStop{text: "its agent stopped before it finished; nothing was pushed", err: fmt.Errorf("%w: %s, %s", ErrProgramScheduledStopped, reason, agent.lastError)}
 }
 
 // The template's instructions with the run's checks and its limits (§41.9). A cell the bench hasn't measured gives the
