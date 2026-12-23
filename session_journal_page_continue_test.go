@@ -10,6 +10,7 @@ package sidecar_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -195,5 +196,80 @@ func TestPageRunContinuesOnDesktop(t *testing.T) {
 		if ok, code := testSessionPageCall(t, page, request, nil); ok || code != want {
 			t.Errorf("%s: %v %s, want %s", request, ok, code, want)
 		}
+	}
+}
+
+// A chat whose tab was lost at its end is taken up whole: its last words were still in the browser's record, unsent, and
+// harness_continue files them before it reads the run. A record that can't be filed stops no continue.
+func TestPageContinueFilesALostTabsLastWords(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	host := newTestSessionHarnessHost(t, world.world, false)
+	filings, refused := 0, errors.New("the store is away")
+	var fileErr error
+	page, err := sidecar.NewHarnessPageHost(&sidecar.HarnessPageHostArgs{Harness: host.harness, Port: testSessionPagePort{},
+		Continue: func() (*sidecar.SessionContinue, error) { return host.continues, nil },
+		File: func(ctx context.Context) error {
+			filings += 1
+			if fileErr != nil {
+				return fileErr
+			}
+			return host.record.Flush(ctx)
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(page.Close)
+	chat := &sidecar.HarnessPageAgentView{}
+	if ok, code := testSessionPageCall(t, page, `{"id":"a1","op":"harness_agent","name":"web","model":"`+testSessionContinueModel+`"}`, chat); !ok {
+		t.Fatalf("harness_agent: %s", code)
+	}
+	testSessionPageAnswers(host.router, "The loft on Fifth Street.", "It seats sixty.")
+	testSessionPagePrompt(t, host, page, chat.Agent, "Which venue fits forty people?")
+	if err := host.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	testSessionPagePrompt(t, host, page, chat.Agent, "How many does it seat?")
+	if ok, code := testSessionPageCall(t, page, `{"id":"c1","op":"harness_close","agent":"`+chat.Agent+`"}`, nil); !ok {
+		t.Fatalf("harness_close: %s", code)
+	}
+
+	// what the store holds of the chat ends before its last answer
+	runId, err := sidecar.ParseId(chat.Run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := func() int {
+		t.Helper()
+		reader := host.record.SessionReader()
+		vaultId, err := reader.VaultId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := reader.Open(t.Context(), vaultId, runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(view.Nodes)
+	}
+	filed := nodes()
+
+	taken := &sidecar.HarnessPageAgentView{}
+	if ok, code := testSessionPageCall(t, page, `{"id":"k1","op":"harness_continue","run":"`+chat.Run+`"}`, taken); !ok || filings != 1 {
+		t.Fatalf("harness_continue: %s, filed %d times", code, filings)
+	}
+	if whole := nodes(); whole <= filed {
+		t.Fatalf("the store held %d nodes of the chat before the continue and %d after it", filed, whole)
+	}
+	testSessionPageAnswers(host.router, "Yes, on Friday.")
+	testSessionPagePrompt(t, host, page, taken.Agent, "Is it free?")
+	made := host.router.made()
+	if texts := testSessionContinueTexts(made[len(made)-1]); !testSessionPageTextsHold(texts, "Which venue fits forty people?", "The loft on Fifth Street.",
+		"How many does it seat?", "It seats sixty.", "Is it free?") {
+		t.Fatalf("the continued call: %q", texts)
+	}
+
+	fileErr = refused
+	if ok, code := testSessionPageCall(t, page, `{"id":"k2","op":"harness_continue","run":"`+chat.Run+`"}`, nil); !ok || filings != 2 {
+		t.Fatalf("a continue whose record can't be filed: %s, filed %d times", code, filings)
 	}
 }
