@@ -114,6 +114,9 @@ type DaemonStorageMigrateParams struct {
 	Clash string `json:"clash,omitempty"`
 	// keep-both, merge or skip for a detected clash; retry or skip for a raised one.
 	Choice string `json:"choice,omitempty"`
+	// The answer to a clash's review of settings, in place of a choice: the ids of the review_items to sign, none for none.
+	Approve  bool     `json:"approve,omitempty"`
+	Approved []string `json:"approved,omitempty"`
 }
 
 // storage.pause's and storage.resume's params.
@@ -595,7 +598,9 @@ func daemonStorageMigrateReply(running *Sidecar, state *StorageMigrationJobState
 
 // storage.migrate: see the file header.
 func (self *daemonStorageJobs) migrate(ctx context.Context, running *Sidecar, params *DaemonStorageMigrateParams, origin SidecarActOrigin) (*DaemonStorageMigrateReply, error) {
-	act := &StorageMigrateParams{Destination: params.Destination, Choice: SidecarMigrationResolution(params.Choice)}
+	act := &StorageMigrateParams{
+		Destination: params.Destination, Choice: SidecarMigrationResolution(params.Choice), Approve: params.Approve, Approved: params.Approved,
+	}
 	for _, named := range []struct {
 		text string
 		id   **Id

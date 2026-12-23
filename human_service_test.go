@@ -76,3 +76,55 @@ func TestHumanInputServiceCountsAnAskedCallOnce(t *testing.T) {
 		t.Fatalf("one call made counts %d of the device's and %d of the run's", len(component.rates.deviceTimes), calls.calls)
 	}
 }
+
+// The services ur lists, as a verified policy names them.
+type testServiceListed []*ServiceDefinition
+
+func (self testServiceListed) ServiceDefinitions() (*ServiceDefinitions, error) {
+	return &ServiceDefinitions{definitions: self}, nil
+}
+
+// The dialog says when the host a value would go to can be taken for a listed service's (DESIGN-COMPUTE 37.15), as a
+// connection by a definition of the person's own can have, and the person's proof covers it. What a value is held for
+// stays the host's own, so a change of the list asks for nothing again.
+func TestHumanInputServiceFlagsALookalike(t *testing.T) {
+	listed := testServiceListed{{Id: "mail", Hosts: []string{"api.mail-demo.example", "login.mail-demo.example"}}, {Id: "notes", Hosts: []string{"notes.example"}}}
+	component := &ServiceComponent{definitions: func() (ServiceDefinitionSource, error) { return listed, nil }}
+	for _, step := range []struct {
+		host string
+		want string
+	}{
+		{host: "api.mail-demo.example"}, {host: "tenant.mail-demo.example"}, {host: "Notes.example"}, {host: "registry.example"},
+		{host: "192.0.2.7"}, {host: "footnotes.example"},
+		{host: "api.rnail-dem0.example", want: "mail-demo.example"}, {host: "maildemo.example", want: "mail-demo.example"},
+		{host: "n0tes.example", want: "notes.example"}, {host: "notes.example.evil.example", want: "notes.example"},
+	} {
+		if got := component.humanLookalike(step.host); got != step.want {
+			t.Errorf("%s resembles %q, want %q", step.host, got, step.want)
+		}
+	}
+
+	host := &testHumanHost{text: "fictional value", use: HumanInputUseRun}
+	input := newTestHuman(t, host)
+	run := NewId()
+	defer input.EndRun(run)
+	ask := func() {
+		t.Helper()
+		call := &ServiceCall{RepoId: Id{1}, Method: "POST", Host: "n0tes.example", Path: "/login", HasBody: true, Body: `{"password":"⟦ask:password:Registry⟧"}`, Class: ServiceRuleSend}
+		component.settings = DefaultOauthSettings()
+		env := &ServiceToolEnv{RunId: run, Tainted: func() bool { return false }}
+		_, values, err := component.humanBody(t.Context(), call, &url.URL{Scheme: "https", Host: call.Host, Path: call.Path}, &serviceCallArguments{env: env, input: input, human: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		values.close()
+	}
+	ask()
+	if warning := "This host is not notes.example, which it resembles. Check it carefully."; host.prompt.Destination.Warning != warning {
+		t.Fatalf("the dialog warns %q, want %q", host.prompt.Destination.Warning, warning)
+	}
+	listed[1].Hosts = nil
+	if ask(); host.calls != 1 {
+		t.Fatalf("the person was asked %d times for a value they kept for the run", host.calls)
+	}
+}

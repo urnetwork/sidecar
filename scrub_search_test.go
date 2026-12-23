@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !ios_extension
+//go:build !sidecar_http && !ios_extension && !js
 
 // Synthetic signed-reader fixtures. No network, enrollment or file updates.
 package sidecar

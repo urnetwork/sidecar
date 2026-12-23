@@ -300,7 +300,9 @@ func (self *urHarnessAttach) show(ctx context.Context, reply *sidecar.HarnessRem
 	}
 	for _, raw := range reply.Events {
 		var event sidecar.HarnessEvent
-		if reply.Reconnecting || json.Unmarshal(raw, &event) != nil || event.Enclave != self.name || event.Agent != self.view.agent.Agent || event.Seq <= self.last {
+		if reply.Reconnecting || json.Unmarshal(raw, &event) != nil || event.Enclave != self.name || event.Agent != self.view.agent.Agent || event.Seq == 0 ||
+			// this device's own word that what it showed is redacted comes under the seq it showed last
+			event.Seq < self.last || event.Seq == self.last && event.Type != sidecar.HarnessEventRedaction {
 			return sidecar.ErrHarnessRpcRefused
 		}
 		self.last = event.Seq

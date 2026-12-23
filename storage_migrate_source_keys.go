@@ -14,6 +14,9 @@
 //	never   over a generation the copy holds, across a group's change, or for a repo this device has no key of, whose
 //	        move waits as for any key it lacks
 //
+// A merge into a repo the destination has already (storage_migrate_merge.go) reads and writes that repo, so its
+// clients take the same copy of that one repo, from what this device holds of it as a device of the store it uses.
+//
 // The copy stays in the network's sealed keychain, under the store's own migration namespace.
 
 package sidecar
@@ -40,6 +43,11 @@ func (self *Sidecar) storageMigrationSourceKeys(ref StorageStoreRef, identity *S
 	if ref.HolderId == nil || *ref.HolderId != identity.SidecarId {
 		return nil, nil
 	}
+	return self.storageMigrationHeldKeys(identity, scoped)
+}
+
+// The copy into scope of what this device's keychain holds.
+func (self *Sidecar) storageMigrationHeldKeys(identity *SidecarIdentity, scoped SidecarSecrets) (*storageMigrationSourceKeys, error) {
 	held, heldNative := self.instance.secrets(identity.NetworkId, gkmUpkeepSecretsNamespace).(*keychainSecrets)
 	to, toNative := scoped.(*keychainSecrets)
 	if !heldNative || !toNative || held.prefix == to.prefix {

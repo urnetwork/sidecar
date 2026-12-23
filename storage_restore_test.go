@@ -351,6 +351,19 @@ func TestTheWordsTakeTheRestoredStoreIntoUse(t *testing.T) {
 	phone.expectRestored("after wrong words", StorageRestoredWords)
 
 	filed := recover()
+	if filed.Entry == nil {
+		// the post's own error, which a recovery keeps to its log since the statement goes again
+		record, err := loadSidecarRecoveryRecord(phone.sidecar.currentCoreSecrets())
+		if err != nil {
+			t.Fatal(err)
+		}
+		store, err := phone.sidecar.storageRestoredRecovery(t.Context())
+		if err != nil || store == nil {
+			t.Fatalf("the restored store: %v, %v", store, err)
+		}
+		_, err = store.postRecovery(t.Context(), record.StoreSigned)
+		t.Fatalf("the words' statement did not reach the restored store: %v", err)
+	}
 	if filed.Phase != SidecarRecoveryPending || filed.MemberId != loss.net.ownerMemberId ||
 		filed.ActivatesAfter.Before(phone.clock.Now().Add(DefaultConfigRecoverySettings().Window)) {
 		t.Fatalf("filed: %+v", filed)

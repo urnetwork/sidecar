@@ -344,12 +344,18 @@ func (self *EnclaveBroker) provision(req *ComputeRequest, row *EnclaveRecord) {
 	}
 	if report := body.Ready; report != nil {
 		// a born incarnation has no device to provision it, so its own report joins it (enclave_mcp_agent.go)
-		kind, err := self.rooms.agentReport(req.Ctx, req.Caller, row.Ref)
+		born, err := self.rooms.bornReport(req.Ctx, req.Caller, row.Ref)
 		if err != nil {
 			req.Unavailable()
 			return
 		}
-		if row.State != enclaveJoining && kind != enclaveAgentReportBorn || report.Role != row.Role ||
+		// a running incarnation's report counts again only while it ends a replacement
+		replacing, err := self.rooms.replacing(req.Ctx, row.Ref)
+		if err != nil {
+			req.Unavailable()
+			return
+		}
+		if row.State != enclaveJoining && !born && !(replacing && row.State == enclaveRunning) || report.Role != row.Role ||
 			row.Role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS && (report.MailReceiverUp || report.SearchUp) ||
 			row.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER && (report.HostKeyVerified || report.HarnessServing || report.CardsTakenOver) {
 			req.RefuseCode(ComputeRefusalInvalid)
@@ -362,14 +368,17 @@ func (self *EnclaveBroker) provision(req *ComputeRequest, row *EnclaveRecord) {
 			req.RefuseCode(ComputeRefusalScope)
 			return
 		}
-		switch kind {
-		case enclaveAgentReportBorn:
+		if born {
 			// no sealed bundle ends a born room's relay
 			self.relay.close(row.Ref)
-		case enclaveAgentReportSuccessor:
+		}
+		if replacing {
 			if err := self.rooms.agentReports.replaced(req.Ctx, row.Ref); err != nil {
-				// the successor runs, and the running incarnation's next report of it, or the next replacement, ends the old one
+				// the successor runs beside the one it replaces, and both are charged until the replacement ends. The
+				// refusal has the running incarnation report it again, which finishes it
 				req.engine.log.Warningf("[compute] an MCP enclave's replacement needs another report: %v", err)
+				req.Unavailable()
+				return
 			}
 		}
 		req.Reply(self.view(updated))
