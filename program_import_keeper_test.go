@@ -416,6 +416,7 @@ func TestAgentSendStartsAStoppedImport(t *testing.T) {
 // The keeper's bounds are its device's settings.
 func TestProgramImportKeeperSettings(t *testing.T) {
 	member := newImportTestMember(t)
+	member.ctx = t.Context()
 	for _, want := range []*ProgramImportKeeperSettings{nil, {CheckInterval: 3 * time.Second, WakingInterval: time.Second, CheckTimeout: time.Hour}} {
 		settings := *member.settings
 		settings.Program = &ProgramSettings{ImportKeeper: want}
