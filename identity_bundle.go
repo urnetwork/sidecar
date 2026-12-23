@@ -76,7 +76,7 @@ type sidecarBundleAdmission struct {
 	identity  *SidecarIdentity
 	bundle    *AuthKeyBundle
 	anchor    *SidecarAnchor
-	// the device keeps no state, so its admission is marked ephemeral as its client is
+	// the client an ephemeral key minted, whose admission is marked as it is
 	ephemeral bool
 }
 

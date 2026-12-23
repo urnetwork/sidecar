@@ -33,3 +33,34 @@ func TestUrBashStandIn(t *testing.T) {
 		t.Fatalf("exit %d, %s", code, stderr)
 	}
 }
+
+// A command that shows the person no dialog runs only after a yes on their
+// terminal, and once. The enclave command's own status becomes ur's.
+func TestUrBashConfirm(t *testing.T) {
+	calls := []bool{}
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: urBashMethod, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			calls = append(calls, call.Confirmed)
+			if !call.Confirmed {
+				return &sidecar.DaemonHumanBashReply{NeedsTerminal: true}, nil
+			}
+			return &sidecar.DaemonHumanBashReply{HumanBashResult: sidecar.HumanBashResult{Stdout: "out\x1b[2J", ExitCode: 7}}, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, answer := range []string{"no", "yes"} {
+		calls = nil
+		cli, stdout, _ := newTestUrCli(daemon.socketPath)
+		cli.stdin = strings.NewReader("yes\n")
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{answer}}, nil }
+		code := cli.main(t.Context(), []string{"ur", "bash", "echo hi"})
+		if answer == "no" && (code == urExitOk || len(calls) != 1 || calls[0] || stdout.Len() != 0) {
+			t.Fatalf("a declined command: exit %d, calls %v, %q", code, calls, stdout)
+		}
+		if answer == "yes" && (code != 7 || len(calls) != 2 || calls[0] || !calls[1] || strings.Contains(stdout.String(), "\x1b") || !strings.HasPrefix(stdout.String(), "out")) {
+			t.Fatalf("a confirmed command: exit %d, calls %v, %q", code, calls, stdout)
+		}
+	}
+}

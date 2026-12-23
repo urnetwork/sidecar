@@ -179,6 +179,15 @@ message EnclaveSetupStatement {
 // evidence on its own nonce.
 message EnclaveEvidenceRequest {
   bytes nonce = 1;                      // 32 random bytes
+  bool offline_input = 2;               // asks for the result's offline_input, which no answer carries unasked
+}
+
+// What an agents' incarnation says of the untrusted input it took while its egress was none, since it booted (§7.10,
+// §11.8, QD-1991). It answers a device of its sponsor's alone, and no report is never a clean one.
+enum EnclaveOfflineInput {
+  ENCLAVE_OFFLINE_INPUT_UNSPECIFIED = 0;  // no report
+  ENCLAVE_OFFLINE_INPUT_NONE = 1;         // it took none
+  ENCLAVE_OFFLINE_INPUT_TAKEN = 2;        // it took some, or a command that could take it ran meanwhile
 }
 
 // EVIDENCE_RESULT (0x1407): the answer on that nonce, B as the incarnation read it, and the role's health, which the
@@ -191,6 +200,7 @@ message EnclaveEvidenceResult {
   bool search_up = 4;                   // the indexer's
   bool harness_serving = 5;             // an agents' enclave's
   bool cards_taken_over = 6;            // an agents' enclave's
+  EnclaveOfflineInput offline_input = 7;  // an agents' enclave's, to a device of its sponsor's that asked
 }
 
 // ENCLAVE_SETTINGS's request (0x1408, storage-plan-cloud-settings-rpc's answer, QD-1543): in the person's own cloud,
