@@ -172,15 +172,20 @@ func (self *EvsRepo) pinnedHeadFromPin(ctx context.Context, refId Id, reseed boo
 	if err != nil {
 		return nil, err
 	}
-	reply, objects, err := self.client.postRead(ctx, self.repoId, &protocol.EvsReadRequest{RefId: refId.Bytes(), Fresh: true})
+	// evs answers with every statement past the version named, and the head alone is wanted here: a device that follows
+	// a long ref would be sent its whole history at each look
+	fromVersion := uint64(0)
+	if ask.pin != nil {
+		fromVersion = ask.pin.Version
+	}
+	reply, objects, err := self.client.postRead(ctx, self.repoId, &protocol.EvsReadRequest{RefId: refId.Bytes(), PinVersion: fromVersion, Fresh: true})
 	if err != nil {
 		return nil, err
 	}
 	objects.close()
 	head := reply.head
-	if reseed && ask.pin != nil && head.GetVersion() < ask.pin.Version {
-		// this read named no pin, so the statement comes with a second one that does
-		again, err := self.acceptReseedBelowPin(ctx, refId, ask.pin, reply, 0)
+	if reseed && head.GetVersion() < fromVersion {
+		again, err := self.acceptReseedBelowPin(ctx, refId, ask.pin, reply, fromVersion)
 		if err != nil {
 			return nil, err
 		}
