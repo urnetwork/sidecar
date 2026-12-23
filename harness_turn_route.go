@@ -310,7 +310,7 @@ func (self *harnessTurnRoute) race(ctx context.Context, first *harnessTurnAttemp
 // Keep the ordinary path for local engines and injected routers. The native
 // remote path routes this one turn without changing the agent's next model.
 func (self *harnessAgent) turnRoute(ctx context.Context, request *InferRequest, primary *InferCatalogResolution) *harnessTurnRoute {
-	if !primary.Entry.remote() || primary.Entry.Kind == InferCatalogKindPlan {
+	if !primary.Entry.remote() || primary.Entry.Kind.personal() {
 		return nil
 	}
 	router := self.harness.turnRouter()

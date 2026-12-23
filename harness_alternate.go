@@ -31,13 +31,13 @@ func (self *harnessAgent) offerProviders(ctx context.Context) []string {
 	}
 	catalog := router.brokerCatalog(ctx)
 	primary, err := catalog.Resolve(self.currentModel(), "")
-	if err != nil || !primary.Entry.remote() || primary.Entry.Kind == InferCatalogKindPlan {
+	if err != nil || !primary.Entry.remote() || primary.Entry.Kind.personal() {
 		return nil
 	}
 	facts := checker.read(ctx, true)
 	names := []string{}
 	for _, entry := range catalog.Entries() {
-		if !entry.remote() || entry.Kind == InferCatalogKindPlan || entry.Provider == primary.Entry.Provider || entry.Model != primary.Entry.Model || entry.Label != primary.Entry.Label {
+		if !entry.remote() || entry.Kind.personal() || entry.Provider == primary.Entry.Provider || entry.Model != primary.Entry.Model || entry.Label != primary.Entry.Label {
 			continue
 		}
 		route := &inferAlternate{name: entry.Name(primary.Effort), once: true}

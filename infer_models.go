@@ -77,6 +77,9 @@ type InferModelsEntry struct {
 	// A subscription has no price. The timestamp lets the picker show the age of a kept list.
 	PlanName   string `json:"plan_name,omitempty"`
 	ModelsAtMs int64  `json:"models_at_ms,omitempty"`
+	// What a person's own provider key adds (DESIGN-THIRD-PASS §56.5): whose it is, who reads, and its price, null for
+	// "price unknown".
+	Key *InferKeyModel `json:"key,omitempty"`
 	// The canonical name at the model's default effort, which a picker shows, and every canonical name it answers.
 	Name  string   `json:"name"`
 	Names []string `json:"names"`
@@ -196,7 +199,7 @@ func inferModelsListingOf(catalog *InferCatalog, filter *InferModelsFilter, poli
 		listed := &InferModelsEntry{
 			HolderLine: InferCatalogHolderLine(entry.Label, entry.Remote),
 			Family:     entry.Family,
-			PlanName:   entry.PlanName, ModelsAtMs: entry.ModelsAtMs,
+			PlanName:   entry.PlanName, ModelsAtMs: entry.ModelsAtMs, Key: entry.Key.clone(),
 			Name:            entry.Name(entry.DefaultEffort),
 			Names:           entry.Names(),
 			Alias:           entry.Alias(),
@@ -397,7 +400,7 @@ func (self *Sidecar) publishInferModelsTEE(catalog *InferCatalog, filter *InferM
 	}
 	listing.RemoteUnavailable = "no remote model is currently available"
 	for _, row := range listing.Entries {
-		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect || row.Kind == InferCatalogKindPlan) && row.Unavailable == "" {
+		if (row.Kind == InferCatalogKindTee || row.Kind == InferCatalogKindDirect || row.Kind.personal()) && row.Unavailable == "" {
 			listing.RemoteUnavailable = ""
 			return
 		}

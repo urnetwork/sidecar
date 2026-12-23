@@ -782,10 +782,12 @@ const (
 	RecordModelCallRouteTee    = "tee"
 	RecordModelCallRouteDirect = "direct"
 	RecordModelCallRoutePlan   = "plan"
+	// The person's own provider key (DESIGN-THIRD-PASS §56).
+	RecordModelCallRouteKey = "key"
 )
 
 // model_call (RECORD.md section 12, DESIGN-COMPUTE §6.8, D-INFER-4): model, provider and request id within their bytes;
-// a route, where there is one, of local, tee, direct or plan; an attestation only on the TEE route; and the platform field at
+// a route, where there is one, of local, tee, direct, plan or key; an attestation only on the TEE route; and the platform field at
 // evidence 4, attested, only on the TEE route with the attestation set and naming the profile it verified, else at
 // declared or reported. No other field of the body carries evidence, so nothing claims more than what is behind it:
 // weaker evidence is never presented as attested (D-RECORD-11). A writer holds a body to it before it seals, and a
@@ -797,10 +799,12 @@ func recordModelCallValidate(body *protocol.ModelCallBody) error {
 		recordBodyRule(len(body.GetModel()) <= settings.ModelCallFieldByteCount, "model of %d bytes", len(body.GetModel())),
 		recordBodyRule(len(body.GetProvider()) <= settings.ModelCallFieldByteCount, "provider of %d bytes", len(body.GetProvider())),
 		recordBodyRule(len(body.GetRequestId()) <= settings.ModelCallFieldByteCount, "request_id of %d bytes", len(body.GetRequestId())),
-		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan,
+		recordBodyRule(route == "" || route == RecordModelCallRouteLocal || route == RecordModelCallRouteTee || route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan || route == RecordModelCallRouteKey,
 			"unknown model route of %d bytes", len(route)),
 		recordBodyRule(route != RecordModelCallRoutePlan || ((body.GetProvider() == "chatgpt" || body.GetProvider() == "grok") && body.GetReportedMicroUsd() == 0 && body.GetCatalogVersion() == 0), "a plan call names a non-plan provider, broker catalog or charge"),
-		recordBodyRule(body.GetExit() == "" || ((route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan) && len(body.GetExit()) <= settings.ModelCallFieldByteCount && modelExitSyntax(body.GetExit())), "an invalid model exit or one on another route"),
+		recordBodyRule((route == RecordModelCallRouteKey) == ProviderKeySlug(body.GetProvider()) || route == "", "a key's call names another provider, or another call a key"),
+		recordBodyRule(route != RecordModelCallRouteKey || body.GetCatalogVersion() == 0, "a key's call names the broker's catalog"),
+		recordBodyRule(body.GetExit() == "" || ((route == RecordModelCallRouteDirect || route == RecordModelCallRoutePlan || route == RecordModelCallRouteKey) && len(body.GetExit()) <= settings.ModelCallFieldByteCount && modelExitSyntax(body.GetExit())), "an invalid model exit or one on another route"),
 		recordBodyRule(body.GetAttestation() == nil || route == RecordModelCallRouteTee, "an attestation off the tee route"),
 	}
 	if context := body.GetContext(); context != nil {

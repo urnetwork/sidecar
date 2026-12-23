@@ -14,7 +14,8 @@
 // The run's own record (the turn meter, restored from its writer's nodes on reopen) is a floor under the ledger, so a
 // tally the ledger pruned cannot give back room the record shows spent.
 //
-// A local model's call and a plan's spend no compute balance, so no budget binds them (CO-9, CO-54). A Harness with no
+// A local model's call and a plan's spend no money, so no budget binds them (CO-9, CO-54). A call on the person's own
+// provider key does, and the run's cap alone binds it, at its price (DESIGN-THIRD-PASS §56.6). A Harness with no
 // run budget ledger, as on ur.io's page, refuses a run with a run cap every priced call: the check fails closed.
 //
 // In weak harness that enforced budget is the run's turn limit, with HarnessSettings.WeakMaxTurnCount turns a prompt as
@@ -108,9 +109,11 @@ func (self *harnessAgent) observedRunBudgetRoom() (uint64, bool) {
 		CapNanoUsd: self.spec.Budget.RunNanoUsd, DeviceCounts: true}), true
 }
 
-// Whether a call on entry spends the compute balance, and so a run's budget: a TEE or direct model's.
+// Whether a call on entry spends money the run's budget counts: a TEE or direct model's, out of the compute balance, and
+// one on the person's own provider key, out of their account there, since they set the cap in money (DESIGN-THIRD-PASS
+// §56.6).
 func harnessRunBudgetBinds(entry *InferCatalogEntry) bool {
-	return entry != nil && (entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect)
+	return entry != nil && (entry.Kind == InferCatalogKindTee || entry.Kind == InferCatalogKindDirect || entry.Kind == InferCatalogKindKey)
 }
 
 // Admits one call on selection against the run budgets it spends: no hold for a call none binds, else the hold the
@@ -140,6 +143,9 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 		return nil, refuse("this device keeps no ledger of run budgets, so a run with a run budget sends no priced call")
 	}
 	worstCase, priced := budgets.WorstCase(selection.Entry)
+	if !priced && selection.Entry.Kind == InferCatalogKindKey {
+		return nil, refuse("nobody has said what the model costs, so the run's budget can't count it: enter its price at the key")
+	}
 	if !priced {
 		return nil, refuse("the model's worst case does not read, so the run's budget admits no call to it")
 	}

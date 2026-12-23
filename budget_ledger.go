@@ -879,6 +879,12 @@ func (self *sidecarRunBudgets) Ledger() (HarnessRunBudgetLedger, error) {
 
 // See HarnessRunBudgets.
 func (self *sidecarRunBudgets) WorstCase(entry *InferCatalogEntry) (uint64, bool) {
+	if entry != nil && entry.Kind == InferCatalogKindKey {
+		if entry.Key == nil || entry.Key.Price == nil {
+			return 0, false
+		}
+		return uint64(entry.Key.Price.worst(entry.ContextWindow, entry.MaxOutput)), true
+	}
 	return computeBudgetWorstCase(entry)
 }
 

@@ -275,6 +275,11 @@ func inferApiFormOf(entry *InferCatalogEntry) InferApiForm {
 	if entry != nil && entry.Kind == InferCatalogKindPlan {
 		return InferApiResponses
 	}
+	if entry != nil && entry.Kind == InferCatalogKindKey && entry.Key != nil {
+		if definition := ProviderKeyDefinitionOf(entry.Key.Provider); definition != nil {
+			return definition.Form
+		}
+	}
 	return InferApiChatCompletions
 }
 

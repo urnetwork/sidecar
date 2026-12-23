@@ -49,6 +49,7 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -439,15 +440,30 @@ func (self *ProviderKeyModel) Clone() *ProviderKeyModel {
 	}
 	clone := *self
 	clone.Efforts = slices.Clone(self.Efforts)
-	if self.Price != nil {
-		price := *self.Price
-		if price.Above != nil {
-			above := *price.Above
-			price.Above = &above
-		}
-		clone.Price = &price
+	clone.Price = self.Price.clone()
+	return &clone
+}
+
+// A deep copy; nil for nil.
+func (self *ProviderKeyPrice) clone() *ProviderKeyPrice {
+	if self == nil {
+		return nil
+	}
+	clone := *self
+	if self.Above != nil {
+		above := *self.Above
+		clone.Above = &above
 	}
 	return &clone
+}
+
+// The prices in a picker's words, "$4 in / $20 out per M", or "price unknown" for none.
+func (self *ProviderKeyPrice) words() string {
+	if self == nil {
+		return "price unknown"
+	}
+	amount := func(nanoUsd int64) string { return "$" + strconv.FormatFloat(float64(nanoUsd)/1e9, 'f', -1, 64) }
+	return amount(self.InputNanoUsdPerMillion) + " in / " + amount(self.OutputNanoUsdPerMillion) + " out per M"
 }
 
 // The limit as an amount, with none as the most an amount holds, for a comparison of two limits.

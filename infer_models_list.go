@@ -201,7 +201,7 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		// refused before any other check
 		signed := entry.Kind == InferCatalogKindLocal || entry.remote()
 		name, ok := self.nameText(entry.Name(effort), signed)
-		if ok && entry.Kind == InferCatalogKindPlan {
+		if ok && entry.Kind.personal() {
 			name = (&ComputeDisplayName{Text: name, Trust: ComputeNameMarked, Writer: entry.Provider}).ModelText()
 		}
 		if !ok {
@@ -213,7 +213,8 @@ func (self *inferModelsListTool) Execute(ctx context.Context, callId string, arg
 		listed.Tags = make(map[PickerTask]inferModelsListTag)
 		for _, task := range PickerTasks() {
 			tag := PickerTag{Status: "No tag yet"}
-			if table != nil && signed {
+			// no measured result is lent to a model of a person's own key, whatever the table names
+			if table != nil && signed && entry.Kind != InferCatalogKindKey {
 				tag = table.Lookup(task, entry.Name(effort))
 			}
 			listed.Tags[task] = inferModelsListTag{Display: tag.Display, Status: tag.Status, Projected: tag.Projected, Measured: tag.Measured}
