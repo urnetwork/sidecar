@@ -73,8 +73,8 @@ type ThreadFiling struct {
 	Opened bool
 	// a dropped thread standing as it was, which is not filed again (§36.9's again): Version is the dropped one
 	KeptDropped bool
-	// the work of a branch the person's Finish merged, standing as it was in a repository that has yet to fetch the
-	// merge, which is not filed again: Version is the finished one
+	// the work of a container's branch that the person's Finish merged, standing as it was there, which is not filed
+	// again: Version is the finished one
 	KeptFinished bool
 	// a thread open before the agent's work began, which its filing met and left as it was: Version is that thread
 	KeptOpen bool
@@ -98,6 +98,9 @@ type ThreadFileArgs struct {
 	// when the agent's run or session began, Unix milliseconds: another's thread that was open before then stands as it
 	// is (§36.14); 0 where that is not known
 	StartedMillis int64
+	// found in an enclave's container, whose refs may not hold the merge a Finish on the person's device published
+	// (thread_finish_container.go): what they finished at this very state is not filed again
+	Container bool
 }
 
 // Where a store's versions are kept: the member's vault (threadRecordLog), or a test's.
@@ -622,7 +625,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	if dropped != nil && dropped.Thread.sameStateAs(filing) && !threadNewPull(dropped.Thread, filing) && (filing.Kind != ThreadKindProblem || filing.Source.RunId != nil && slices.Contains(dropped.ProblemRunIds, *filing.Source.RunId)) {
 		return &ThreadFiling{Version: dropped, KeptDropped: true}, nil
 	}
-	if finished != nil && !args.Agent {
+	if finished != nil && args.Container {
 		return &ThreadFiling{Version: finished, KeptFinished: true}, nil
 	}
 	if filing.Id == (Id{}) {

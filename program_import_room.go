@@ -125,6 +125,7 @@ type ProgramImportRoomArgs struct {
 	Egress func() EnclaveEgressMode
 	// What this enclave's own ledger still holds of paid calls, by call. Nil answers unknown.
 	Holds func() map[Id]uint64
+	Clock Clock
 	Log   Logger
 }
 
@@ -154,6 +155,9 @@ type ProgramImportRoom struct {
 	// The last observation's content and the revision it was given.
 	observed string
 	revision Id
+	// Whether a turn or a person was there since the last look that found neither, and the first of those looks.
+	busy     bool
+	idleTime time.Time
 }
 
 // The steps a room has passed, in order. A failed one leaves the room failed until its enclave starts again.
@@ -168,7 +172,7 @@ const (
 // A room that serves no call yet.
 func NewProgramImportRoom(ctx context.Context, args *ProgramImportRoomArgs) (*ProgramImportRoom, error) {
 	if args == nil || args.Settings == nil || args.EnclaveId == (Id{}) || args.Incarnation == 0 || args.Authorize == nil || args.Exits == nil ||
-		args.StartSetup == nil || args.StartAgents == nil || args.ReadVault == nil || args.Writes == nil || args.Egress == nil || args.Holds == nil ||
+		args.StartSetup == nil || args.StartAgents == nil || args.ReadVault == nil || args.Writes == nil || args.Egress == nil || args.Holds == nil || args.Clock == nil ||
 		args.LayerPath == "" || args.ScratchPath == "" {
 		return nil, ErrProgramImportUnavailable
 	}
@@ -699,7 +703,7 @@ func (self *ProgramImportRoom) placeInstall(ctx context.Context, files *programI
 	if err := placing.place(ctx); err != nil {
 		return err
 	}
-	return step.run(ctx, "ur", "install", args.Start.Harness, "--gateway")
+	return step.run(ctx, importInstallCommand(args.Start.Harness)...)
 }
 
 // Writes a trust file, over what setup may have written of its name: a setup's own settings of the harness's stay beside
@@ -988,6 +992,9 @@ type programImportRoomObservation struct {
 	Holds map[string]uint64 `json:"holds"`
 	// Whether an owner's runtime link is bound, without which every write is refused.
 	Bound bool `json:"bound"`
+	// How long it has had no turn and nobody attached, nil while it has either and before its agent started. No part of
+	// what a revision stands for.
+	IdleMillis *int64 `json:"idle_millis,omitempty"`
 }
 
 func (self *ProgramImportRoom) observe(ctx context.Context) (*programImportRoomObservation, error) {
@@ -1012,6 +1019,7 @@ func (self *ProgramImportRoom) observe(ctx context.Context) (*programImportRoomO
 			observed.Agent, observed.Commands = self.driven.Agent(), self.driven.Commands()
 		}
 	}
+	idle := self.idle(observed)
 	// the same state keeps its revision, so a review stands until something it showed changed
 	raw, err := json.Marshal(observed)
 	if err != nil {
@@ -1020,6 +1028,24 @@ func (self *ProgramImportRoom) observe(ctx context.Context) (*programImportRoomO
 	if self.observed != string(raw) {
 		self.observed, self.revision = string(raw), NewId()
 	}
-	observed.Revision = self.revision
+	observed.Revision, observed.IdleMillis = self.revision, idle
 	return observed, ctx.Err()
+}
+
+// How long the import has been idle, from the first look that found it so: a turn is seen as it begins (checkPayment)
+// or while it runs, so its end is never taken for earlier than it was. The caller holds the lock.
+func (self *ProgramImportRoom) idle(observed *programImportRoomObservation) *int64 {
+	if observed.Phase != programImportRoomReady || self.driven == nil {
+		return nil
+	}
+	now := self.args.Clock.Now()
+	if observed.Agent.Status != AgentStateIdle || self.driven.Attached() {
+		self.busy = true
+		return nil
+	}
+	if self.busy || self.idleTime.IsZero() {
+		self.busy, self.idleTime = false, now
+	}
+	idle := now.Sub(self.idleTime).Milliseconds()
+	return &idle
 }

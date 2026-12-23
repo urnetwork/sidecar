@@ -120,7 +120,7 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 		}
 	}
 	clear := &protocol.CanonicalAction{Kind: uint32(SidecarActionEnclaveCreate), Enclave: fields, EgressMode: uint32(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_AUTO)}
-	detail := &protocol.CanonicalActionDetail5{Name: fmt.Sprintf("stack %s (%s, %d GiB)", record.StackId, record.MachineType, record.DataDiskGiB), Role: uint32(cloudEnclaveRole(record.Kind))}
+	detail := &protocol.CanonicalActionDetail5{Name: cloudEnclaveCardName(record), Role: uint32(cloudEnclaveRole(record.Kind))}
 	if len(record.EnclaveAction) == 0 {
 		if record.Step != CloudStepNone || record.InviteCount != 0 || record.Resources != nil {
 			return nil, ErrSidecarGateDenied
@@ -148,6 +148,16 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 		return nil, ErrSidecarGateDenied
 	}
 	return stored, nil
+}
+
+// What the approval calls record's enclave: the name the person gave it (§16.3), then the stack and machine it is made of.
+// The decision covers this text, so it does not carry over to another name.
+func cloudEnclaveCardName(record *CloudStackRecord) string {
+	machine := fmt.Sprintf("stack %s (%s, %d GiB)", record.StackId, record.MachineType, record.DataDiskGiB)
+	if record.Name == "" {
+		return machine
+	}
+	return record.Name + ", " + machine
 }
 
 // Persist the request before the first claim on the gate. A crash or

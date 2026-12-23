@@ -35,6 +35,25 @@ func (self *importRoomTestProcess) Signal(os.Signal) error { return nil }
 func (self *importRoomTestProcess) Terminate() error       { return nil }
 func (self *importRoomTestProcess) Kill() error            { return nil }
 
+// The enclave's clock, which stands until a test moves it.
+type importRoomTestClock struct {
+	RealClock
+	stateLock sync.Mutex
+	now       time.Time
+}
+
+func (self *importRoomTestClock) Now() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.now
+}
+
+func (self *importRoomTestClock) set(now time.Time) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.now = now
+}
+
 // A container whose root is a folder and whose programs are run.
 type importRoomTestContainer struct {
 	root  string
@@ -82,6 +101,7 @@ type importRoomTestDriver struct {
 	starts    []*ProgramImportDriverStart
 	agent     HarnessManageAgent
 	done      chan struct{}
+	attached  bool
 	closed    bool
 }
 
@@ -89,7 +109,7 @@ func (self *importRoomTestDriver) StartImport(ctx context.Context, start *Progra
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.starts = append(self.starts, start)
-	self.agent = HarnessManageAgent{Name: start.Name, Id: NewId(), Model: start.Model, Run: NewId()}
+	self.agent = HarnessManageAgent{Name: start.Name, Id: NewId(), Model: start.Model, Run: NewId(), Status: AgentStateIdle}
 	self.done = make(chan struct{})
 	return self, nil
 }
@@ -98,6 +118,7 @@ func (self *importRoomTestDriver) Agent() HarnessManageAgent { return self.agent
 func (self *importRoomTestDriver) Commands() map[string]string {
 	return map[string]string{"draw": "Draws a diagram"}
 }
+func (self *importRoomTestDriver) Attached() bool        { return self.attached }
 func (self *importRoomTestDriver) Done() <-chan struct{} { return self.done }
 func (self *importRoomTestDriver) Close()                { self.closed = true }
 
@@ -172,6 +193,8 @@ func (self *importRoomTestHost) ImportBranchPushed(ctx context.Context, run Prog
 
 // One import between its two ends.
 type importRoomsTestWorld struct {
+	// The enclave's.
+	clock   importRoomTestClock
 	t       *testing.T
 	ctx     context.Context
 	rooms   *ProgramImportRooms
@@ -239,6 +262,7 @@ func newImportRoomsTestWorld(t *testing.T) *importRoomsTestWorld {
 func (self *importRoomsTestWorld) start(incarnation uint64) {
 	self.t.Helper()
 	self.target.Incarnation = incarnation
+	self.clock.set(time.Unix(1_800_000_000, 0))
 	self.layer = filepath.Join(self.t.TempDir(), "layer")
 	if err := os.Mkdir(self.layer, 0o755); err != nil {
 		self.t.Fatal(err)
@@ -282,7 +306,7 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 			}
 			return container(), &EnclaveDaemonService{Done: make(chan struct{}), Close: func() {}}, nil
 		},
-		Driver: self.driver, Writes: self.writes, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
+		Driver: self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
 		ReadVault: func(ctx context.Context, vaultId Id, path string, out io.Writer) error {
 			return self.vault.read(ctx, vaultId, path, 0, out)
 		},

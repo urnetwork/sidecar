@@ -68,6 +68,10 @@ func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *Infer
 		}
 	}
 	call.cacheTaskType = self.agent.spec.Task
+	call.programUse = nil
+	if !hedge {
+		call.programUse = self.agent.programUse()
+	}
 	call.cacheFirstTokenP95 = self.router.tokenTimes.delay(attempt.key, selection.Entry, self.agent.harness.settings)
 	call.cacheBypassFanout = hedge
 	if !hedge && self.agent.run != nil {
