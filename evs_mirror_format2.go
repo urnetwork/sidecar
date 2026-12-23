@@ -18,7 +18,8 @@
 //	             took it or now, and its lists are exactly the history the mirror replayed (cacheDropExact); one that
 //	             fails is history_drop invalid and never applies
 //	           - the mirror holds every version of every ref whole, up to the heads the sync listed: one it lacks may
-//	             name what the drop lists
+//	             name what the drop lists. The sync listed them DropCiteBound after the mirror first held the drop, past
+//	             the pushes that crossed it: evs takes one validated just before it, and keeps what that one names
 //	         Then the executed drop is built by Covers over every version the mirror holds of every ref
 //	         (EvsExecutedDropOf), so what a live version names stays, and handed to the client's drop applier,
 //	         Sidecar.ApplyExecutedDrop, which takes the listed versions' segment and slot copies out of the mirror. With
@@ -61,6 +62,8 @@ type EvsMirrorDrop struct {
 	Version     uint64 `json:"version"`
 	DropId      Id     `json:"drop_id"`
 	NotBeforeMs int64  `json:"not_before_ms"`
+	// When the mirror first held it, by this device's clock.
+	HeldMs int64 `json:"held_ms"`
 	// Its signer's right to drop was shown as the mirror took it, which a later state may no longer show.
 	SignerProved bool `json:"signer_proved,omitempty"`
 }
@@ -90,7 +93,8 @@ func (self *evsMirrorRun) holdFormat2(ctx context.Context, head *EvsVerifiedHead
 			})
 			if !held {
 				self.drops = append(self.drops, &EvsMirrorDrop{
-					RefId: head.RefId, Version: statement.Version, DropId: dropId, NotBeforeMs: history.GetNotBeforeMs(), SignerProved: signerErr == nil,
+					RefId: head.RefId, Version: statement.Version, DropId: dropId, NotBeforeMs: history.GetNotBeforeMs(),
+					HeldMs: self.mirror.client.clock.Now().UnixMilli(), SignerProved: signerErr == nil,
 				})
 			}
 		case evsDropActionCancel:
@@ -203,7 +207,7 @@ func (self *evsMirrorRun) applyDrops(ctx context.Context, refStates []*EvsMirror
 	var statuses []*protocol.EvsDropStatus
 	asked := false
 	for _, drop := range self.drops {
-		if now.Before(evsTime(drop.NotBeforeMs)) {
+		if now.Before(evsTime(drop.NotBeforeMs)) || self.listedAt.Before(evsTime(drop.HeldMs).Add(self.mirror.settings.DropCiteBound)) {
 			pending = append(pending, drop)
 			continue
 		}
