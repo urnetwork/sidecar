@@ -13,6 +13,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -172,6 +173,7 @@ func TestEvsProvenanceOfOnePushIsReadOnce(t *testing.T) {
 		}
 	}
 	imported, own := []string{"a.md", "b.md", "c.md", "d.md"}, []string{"mine.md"}
+	writer.server.know(append(slices.Clone(imported), own...)...)
 	writes(true, imported...)
 	writes(false, own...)
 	reader := writer.provenanceReader(t, "one push reader")
