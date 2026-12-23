@@ -61,6 +61,8 @@ type harnessHostWork struct {
 	// Asked at each look at the hosts, outside the scheduler's lock. Work that
 	// may no longer go to any of them stops waiting. Nil always may.
 	allowed func() bool
+	// When it was first ready, for work that asks for a host again. Zero is now.
+	since time.Time
 	// The daemon's own call, whose memory its caps bound, so it needs no
 	// measured peak to run beside other work.
 	bounded bool
@@ -478,7 +480,10 @@ func (self *Harness) reserveHost(ctx context.Context, work harnessHostWork) (*ha
 		return nil, errors.New("invalid host request")
 	}
 	held := work.held
-	asked := self.clock.Now()
+	asked := work.since
+	if asked.IsZero() {
+		asked = self.clock.Now()
+	}
 	request := &harnessHostRequest{work: work, asked: asked, until: asked.Add(pool.settings.LocalityWait)}
 	pool.stateLock.Lock()
 	pool.next++
