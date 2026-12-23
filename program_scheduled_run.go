@@ -261,6 +261,13 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 	return head.entryId, nil
 }
 
+// Whether a schedule's catch-up and pause windows are ones this device runs under.
+func (self *ProgramSettings) scheduleWindows(body *protocol.ProgramScheduleBody) bool {
+	catchUp := time.Duration(body.GetCatchUpMinutes()) * time.Minute
+	pause := time.Duration(body.GetPauseLimitMinutes()) * time.Minute
+	return self.CatchUpMin <= catchUp && catchUp <= self.CatchUpMax && self.PauseLimitMin <= pause && pause <= self.PauseLimitMax
+}
+
 // Recompute the due time from verified history. Calls on the same device
 // serialize this read and the signed claim with every program publication.
 // The returned body belongs to the immutable view, outside the lock.
@@ -313,10 +320,10 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if err != nil {
 		return nil, nil, err
 	}
-	catchUp, _, err := programScheduleWindows(body, settings)
-	if err != nil {
-		return nil, nil, err
+	if !settings.scheduleWindows(body) {
+		return nil, nil, ErrProgramScheduleRefused
 	}
+	catchUp := time.Duration(body.GetCatchUpMinutes()) * time.Minute
 	switch {
 	case held == nil && programScheduleLate(times.due, max(catchUp, settings.ScheduleStartGrace), now):
 		result.Outcome = ProgramScheduleSkippedLate
