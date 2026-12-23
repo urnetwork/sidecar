@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"errors"
 	"io"
@@ -255,10 +256,15 @@ func TestAnIslandJoinsNoHostedLogOnApisWord(t *testing.T) {
 	})
 }
 
+// An engine that records and reaches no store.
+func storageMergeTestNoClient(context.Context, StorageStoreRef) (*EvsClient, error) {
+	return nil, ErrStorageStoreUnreachable
+}
+
 // A merge that waits names its destination where that store is now: a store that moved whole took its log and every
 // repo with it. One with a repo part done, one that runs and one into another log keep the place they were given.
 func TestAWaitingMergeFollowsItsDestination(t *testing.T) {
-	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{Store: newTestMemoryStore()})
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{Store: newTestMemoryStore(), Client: storageMergeTestNoClient})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +328,7 @@ func TestAWaitingMergeFollowsItsDestination(t *testing.T) {
 // A plan that ends before an island joined the hosted log takes the island's merge back: the island is still the store
 // in use.
 func TestAPlansEndWithdrawsTheMergeOfAnIslandStillInUse(t *testing.T) {
-	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{Store: newTestMemoryStore()})
+	engine, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{Store: newTestMemoryStore(), Client: storageMergeTestNoClient})
 	if err != nil {
 		t.Fatal(err)
 	}

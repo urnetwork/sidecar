@@ -99,7 +99,7 @@ func (self *Sidecar) storageJoinHostedList(ctx context.Context, settings *Sideca
 		}
 		kept[founderId] = candidate
 	}
-	return self.storageJoinDecide(ctx, kept, networkEntries, islandEntries, now, settings, device)
+	return self.storageJoinDecide(ctx, kept, false, networkEntries, islandEntries, now, settings, device)
 }
 
 // Whether the last list named a network store of another device's, live or not.

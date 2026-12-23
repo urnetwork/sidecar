@@ -1176,7 +1176,7 @@ func (self *Sidecar) storageJoinList(ctx context.Context, settings *SidecarStora
 		}
 	}
 
-	return self.storageJoinDecide(ctx, kept, listing.networkEntries, listing.islandEntries, now, settings, device)
+	return self.storageJoinDecide(ctx, kept, true, listing.networkEntries, listing.islandEntries, now, settings, device)
 }
 
 // The stores of other devices of the network that evs/store's listeners list names now; nil for no list.
@@ -1245,12 +1245,11 @@ func (self *Sidecar) storageJoinJudge(candidate *StorageJoinCandidate, verified 
 }
 
 // Keeps a list's candidates under the person's word on each, and completes the join of the one confirmed and admitted.
-// Answers the wait before the next list.
-func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*StorageJoinCandidate, networkEntries int, islandEntries int, now time.Time, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) time.Duration {
+// offline is what a list with no store that verified says of the store indexer. Answers the wait before the next list.
+func (self *Sidecar) storageJoinDecide(ctx context.Context, kept map[Id]*StorageJoinCandidate, offline bool, networkEntries int, islandEntries int, now time.Time, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) time.Duration {
 	join := self.storageJoin()
 	// what the person decided while the reads ran stands over what they saw
 	join.stateLock.Lock()
-	offline := true
 	waiting := false
 	var chosen *StorageJoinCandidate
 	holderIds := slices.SortedFunc(func(yield func(Id) bool) {
