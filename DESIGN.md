@@ -11570,6 +11570,12 @@ use       the recipient opens only a delivery to itself and to a key it holds wh
   POST /gkm/repos/<id>/migrate?key=<key>      admin: a whole move's gkm object byte for byte, one object a
                                                call, its body the object's bytes as stored, create-once while
                                                the repo is arriving (11.13.1's copy row; QD-1547)
+  GET  /gkm/repos/<id>/migrate?migration=<id>  admin: a moving repo's gkm objects, for the mover of a store it does
+                                               not hold: its state and floor; with prefix= and after=, a page of
+                                               one of the repo's own prefixes with each object's size and SHA-256;
+                                               with key=, one object as stored. Only while repo/ is moving under
+                                               that migration, read past the cache, 503 until the repo/ cache's
+                                               bound is past since the cut (11.13.1's copy row)
   GET  /gkm/groups/<id>/epochs?after=          epoch objects, in order, with their sizes, to gkm's bound, a
                                                client asking again after its last until none comes
   POST /gkm/groups/<id>/epochs/<n>             200, 409 (with the winner), 403, 429
@@ -33724,6 +33730,7 @@ Compiled from the sections' Interfaces subsections and the tables they point to 
 | `GET /socket/keys` | Public | Ticket verification keys | §9.15 |
 | `POST /gkm/key-packages`, `/gkm/key-packages/claim`, `/gkm/reader-key`; `GET /gkm/reader-key/<sidecar_id>` | Client (gkm token: uploads under any of the sidecar's own, claims under rw; §10.6's scopes) | Upload and claim member devices' KeyPackages; register a ReaderKey, valid 7 days, at most once per 24 h after the first, and read any sidecar's, a public record ([owner decision 114](#od-114)) | §10.14 |
 | `POST /gkm/groups`; `GET /gkm/groups/<id>`; `POST /gkm/repos/<id>/forms` | Client (gkm token) | Create groups; GroupForm create and re-form, the only gkm write a repo re-seeded as deleted takes (§11.12) | §10.14 |
+| `GET /gkm/repos/<id>/migrate?migration=<id>` | Client (gkm token, `admin`) | The source's side of that copy where the mover does not hold the source, the hosted store of a downgrade: a moving repo's state, pages of its own prefixes and one object's bytes as stored, served only under the migration that stopped the repo; never kp, rk or welcome objects | §11.13.1 |
 | `POST /gkm/repos/<id>/migrate?key=<key>` | Client (gkm token, `admin`; on a local store its holder's service) | A whole move's gkm object byte for byte, one object a call, its body the object's bytes as stored, create-once while the repo is arriving; the per-sidecar kp, rk and welcome objects are re-published by each device's upkeep (QD-1547) | §11.13.1 |
 | `GET /gkm/groups/<id>/epochs?after=`; `POST /gkm/groups/<id>/epochs/<n>` | Client (gkm token) | Epoch objects in order, with their sizes; submit a commit (200, 409 with the winner, 403, 429) | §10.14 |
 | `POST /gkm/groups/<id>/gen/<g>` | Client (gkm token) | Claim generation g with its GenRotate: 201, or 412 with the winner | §10.14 |
