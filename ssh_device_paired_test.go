@@ -244,13 +244,17 @@ func TestRemoteHarnessDevicesNameAPairedDevice(t *testing.T) {
 // made is not stated, and no statement makes or registers one.
 func TestSshPairedOwnKeyIsTheRegisteredOne(t *testing.T) {
 	device, net, client, _ := newTestSshRegistration(t)
+	// before its components stand nothing can be told, so nothing is stated
+	if public, err := pairedSshOwnKeyFor(device); !errors.Is(err, ErrComputeComponentUnavailable) || public != nil {
+		t.Fatalf("before the start: %x, %v", public, err)
+	}
+	keys := testSshComponent(t, device)
 	if public, err := pairedSshOwnKeyFor(device); err != nil || public != nil {
 		t.Fatalf("with no key: %x, %v", public, err)
 	}
 	if names, err := device.coreSecrets.List("ssh/client/"); err != nil || len(names) != 0 {
 		t.Fatalf("a statement made a key: %v, %v", names, err)
 	}
-	keys := testSshComponent(t, device)
 	signer, err := keys.Signer()
 	if err != nil {
 		t.Fatal(err)

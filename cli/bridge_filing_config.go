@@ -113,6 +113,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	}
 	filerArgs.Settings = sidecar.DefaultBridgeFilerSettings()
 	filerArgs.Settings.Compile = wire.componentSettings.Compile
+	filerArgs.Settings.DeviceSshPort = wire.deviceSshPort
 	filer, err := sidecar.NewBridgeFiler(filerArgs)
 	if err != nil {
 		wire.close()

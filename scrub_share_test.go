@@ -137,7 +137,12 @@ func TestRedactionShareKeptIsAskedOnce(t *testing.T) {
 	token := testShareToken(1)
 	laptop.seal("the deploy key is "+token+" for now", sidecar.NewId())
 	laptop.decide(sidecar.RedactionAnswerKeep)
-	laptop.step()
+	if wait, err := laptop.share.Step(t.Context()); !errors.Is(err, sidecar.ErrRedactionKeyUnavailable) || wait != laptop.list.Settings().ShareRetryTimeout {
+		t.Fatalf("with a key no other device has the next pass waits %s, %v", wait, err)
+	}
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if written := len(world.decisions(laptop.sidecarId)); written != 0 {
 		t.Fatalf("%d decisions left before another device could match one", written)
 	}
@@ -321,19 +326,20 @@ func TestRedactionShareRefusesOtherWords(t *testing.T) {
 		change(row)
 		return &sidecar.RecordDraft{Kind: sidecar.RecordKindRedaction, Source: sidecar.RecordSourceApprover, Body: row, LogId: &world.vaultId, NoSession: true}
 	}
-	for _, change := range []func(row *protocol.RedactionBody){
-		func(row *protocol.RedactionBody) { row.Rule = "violet-lantern" },
-		func(row *protocol.RedactionBody) { row.FirstSeenPlace = "in the violet room" },
-		func(row *protocol.RedactionBody) { row.DecidedBy = "claude" },
+	refused := map[sidecar.Id]string{}
+	for what, change := range map[string]func(row *protocol.RedactionBody){
+		"another rule":    func(row *protocol.RedactionBody) { row.Rule = "violet-lantern" },
+		"another place":   func(row *protocol.RedactionBody) { row.FirstSeenPlace = "in the violet room" },
+		"another decider": func(row *protocol.RedactionBody) { row.DecidedBy = "claude" },
 	} {
-		testRecordAppend(t, laptop.record, draft(change))
+		refused[testRecordAppend(t, laptop.record, draft(change)).EntryId] = what
 	}
-	if _, err := laptop.record.Writer().Append(draft(func(row *protocol.RedactionBody) { row.Epoch = 0 })); !errors.Is(err, sidecar.ErrRecordBodyInvalid) {
+	if _, err := laptop.record.Writer().Append(draft(func(row *protocol.RedactionBody) { row.Epoch = 0 })); !errors.Is(err, sidecar.ErrRecordDraftInvalid) {
 		t.Fatalf("a decision of no epoch: %v", err)
 	}
 	agents := draft(func(row *protocol.RedactionBody) {})
 	agents.Source = sidecar.RecordSourceAgent
-	testRecordAppend(t, laptop.record, agents)
+	refused[testRecordAppend(t, laptop.record, agents).EntryId] = "an agent's word"
 	if err := laptop.record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -344,18 +350,20 @@ func TestRedactionShareRefusesOtherWords(t *testing.T) {
 	laptop.step()
 	desktop.step()
 	desktop.entry(sidecar.RedactionStateRedact)
-	auditor := world.newReader(nil, nil)
-	read := 0
-	for _, entry := range auditor.sync(t, world) {
+	decisions := 0
+	for _, entry := range world.newReader(nil, nil).sync(t, world) {
 		if entry.Kind() == sidecar.RecordKindRedaction {
-			read += 1
+			if refused[entry.EntryId] == "" {
+				decisions += 1
+			}
+			delete(refused, entry.EntryId)
 			if !entry.BodyGeneric || entry.Body != nil || entry.Sealed != nil || entry.Salt != nil || entry.CommittedBlob != nil {
 				t.Fatalf("an auditor holds %+v", entry)
 			}
 		}
 	}
-	if read != 4 {
-		t.Fatalf("an auditor reads %d headers, want the three refused words' and the decision's", read)
+	if len(refused) != 0 || decisions != 1 {
+		t.Fatalf("an auditor reads %d decisions, and no header of %v", decisions, refused)
 	}
 }
 

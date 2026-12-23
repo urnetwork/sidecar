@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 )
 
@@ -65,6 +66,9 @@ type programScheduleWatch struct {
 	hold *programScheduleHold
 }
 
+// The schedule was approved again, so the timer of its earlier approval is over. ErrProgramScheduleRefused too, in its words.
+var errProgramScheduleReplaced = fmt.Errorf("%w", ErrProgramScheduleRefused)
+
 // A worker sends results serially to the owner's report callback. Its
 // channel stays open when idle and closes when the schedule goes off. A run
 // that stopped or reached its pause limit has used up its own occurrence, and
@@ -90,7 +94,8 @@ func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programS
 	}, func(err error) {
 		send(ProgramScheduleNotice{ScheduleId: id, Err: err})
 	})
-	if err != nil && ctx.Err() == nil {
+	// a replaced approval's timer refuses nothing of the person's: the new approval has its own
+	if err != nil && ctx.Err() == nil && !errors.Is(err, errProgramScheduleReplaced) {
 		send(ProgramScheduleNotice{ScheduleId: id, Err: err})
 	}
 }
