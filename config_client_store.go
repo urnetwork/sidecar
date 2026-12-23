@@ -32,8 +32,10 @@ package sidecar
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 
 	"google.golang.org/protobuf/proto"
@@ -204,6 +206,35 @@ func (self *ConfigClient) save(before *ConfigState, sourceSelection uint64) erro
 		return err
 	}
 	return writer.Commit()
+}
+
+// Whether store's authlog/ file is of the log genesisChain starts, by the Genesis it names before anything else of
+// size. Nothing kept, or a file that does not begin as one, is no.
+func configClientKeepsLogOf(store SidecarStore, genesisChain [sha256.Size]byte) bool {
+	reader, err := store.Open(configClientFileName)
+	if err != nil {
+		return false
+	}
+	defer reader.Close()
+	decoder := json.NewDecoder(io.LimitReader(reader, configClientDocumentMaxByteCount))
+	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
+		return false
+	}
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		if key == "signed_genesis" {
+			signedGenesis := []byte{}
+			return decoder.Decode(&signedGenesis) == nil && bridge.GenesisChain(signedGenesis) == genesisChain
+		}
+		value, err := decoder.Token()
+		if _, nested := value.(json.Delim); err != nil || nested {
+			return false
+		}
+	}
+	return false
 }
 
 // Reads authlog/'s file at construction: the pin no restart may land below, the heads verified before, and, where the

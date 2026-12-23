@@ -10,6 +10,8 @@ import (
 
 // What one evaluation may read, run and spend beside the approval's own budget.
 type ProgramTemplateEvalSettings struct {
+	// Merged pull requests that become tasks. What the person names comes beside them.
+	TaskMaxCount int
 	// How far back from the default branch's tip merged pull requests are read. Zero reads all the history settings allow.
 	HistoryMaxAge time.Duration `settings:"zero"`
 	// Rules and skills measured by one program, in their paths' order.
@@ -42,6 +44,9 @@ type ProgramTemplateEvalSettings struct {
 	Timeout time.Duration
 	// The first user id of the rooms in the agents' container, which no account there has. Zero opens no room.
 	RoomUserId int
+	// What of the checkout's home a room gets no copy of, by its path there: what the suites built of the merged commits,
+	// whose changes the agents are measured on.
+	RoomHomeLeftOut []string
 	// Bytes of one stored report, and of the reports a pull request's description quotes.
 	ReportMaxByteCount int
 	QuoteMaxByteCount  int
@@ -50,6 +55,7 @@ type ProgramTemplateEvalSettings struct {
 // The defaults: a year of history, eight agents at once for 20 minutes and 60 turns each, and half a day for all.
 func DefaultProgramTemplateEvalSettings() *ProgramTemplateEvalSettings {
 	return &ProgramTemplateEvalSettings{
+		TaskMaxCount:               40,
 		HistoryMaxAge:              365 * 24 * time.Hour,
 		RuleMaxCount:               24,
 		TaskMaxCharCount:           8000,
@@ -67,6 +73,7 @@ func DefaultProgramTemplateEvalSettings() *ProgramTemplateEvalSettings {
 		KwhNanoUsd:                 170_000_000,
 		Timeout:                    12 * time.Hour,
 		RoomUserId:                 52_000,
+		RoomHomeLeftOut:            []string{".cache/go-build", ".gradle/caches/build-cache-1", ".cache/sccache", ".cache/ccache"},
 		ReportMaxByteCount:         4 * 1024 * 1024,
 		QuoteMaxByteCount:          40_000,
 	}

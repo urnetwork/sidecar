@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -245,7 +246,7 @@ func TestStorageMoveDowngradeProposal(t *testing.T) {
 	}
 }
 
-// A hosted log api stops at one tip alone.
+// A log whose sequencer answers a release as the test says.
 type testLogReleaser struct {
 	ConfigProjectionReader
 	release func(tip *bridge.AuthPin) (*bridge.AuthPin, error)
@@ -253,6 +254,55 @@ type testLogReleaser struct {
 
 func (self *testLogReleaser) PostConfigRelease(ctx context.Context, tip *bridge.AuthPin) (*bridge.AuthPin, error) {
 	return self.release(tip)
+}
+
+// A move asks its own store first: one that does not take the log's run leaves the source sequencing it, to be given
+// back, and once the source has stopped no failure to write the run gives the store back.
+func TestStorageWholeStopsNoLogItsStoreRefuses(t *testing.T) {
+	net := newStorageJoinTestNet(t, "network of a held store", "owner")
+	ctx, networkId := t.Context(), net.networkId
+	device := newStorageJoinTestDevice(t, networkId, net.owner)
+	device.sidecar.clock = &identityTestClock{current: time.UnixMilli(net.timeMs)}
+	setTestStorageMode(t, device.sidecar, StorageModeIsland, net.owner.sidecarId)
+	component := newTestStorageComponent(t, device.sidecar, false)
+	component.Opened(&SidecarStoreEnv{NetworkId: networkId, Log: device.sidecar.log})
+	service := component.Service()
+	if service == nil {
+		t.Fatal("the island did not open")
+	}
+	sequencer := service.ConfigSequencer()
+	run, err := verifyConfigAdoptRun(sequencer.settings.Verifier, net.signedGenesis, net.entries, maps.Clone(net.source.rows))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.descended = true
+	if err := sequencer.WriteRun(ctx, networkId, run); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	whole := &storageWholeDown{
+		service: service,
+		source:  StorageStoreRef{Mode: StorageModeHosted},
+		log: &testLogReleaser{release: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+			asked += 1
+			return tip, nil
+		}},
+	}
+	if _, err := sequencer.StopMoved(ctx, networkId, NewId()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := whole.askRelease(ctx, run); !errors.Is(err, errStorageWholeNotTaken) || !storageWholeRunRefused(err) || asked != 0 {
+		t.Fatalf("a log this device's store refuses was stopped %d times: %v", asked, err)
+	}
+	if err := whole.writeReleased(ctx, run); !configLogMoved(err) || storageWholeRunRefused(err) {
+		t.Fatalf("a released run not written here gives the store back: %v", err)
+	}
+	if err := sequencer.ContinueMoved(ctx, networkId); err != nil {
+		t.Fatal(err)
+	}
+	if tip, err := whole.askRelease(ctx, run); err != nil || asked != 1 || !proto.Equal(tip, run.Tip()) {
+		t.Fatalf("a log this device's store takes was stopped %d times at %v: %v", asked, tip, err)
+	}
 }
 
 // On Pro api goes on with the log up to its stop (QD-1933): a log that moved on under the move is read again and
@@ -299,10 +349,10 @@ func TestStorageWholeStopsALogThatWentOnUnderTheMove(t *testing.T) {
 		"held here already": {reads: []*ConfigAdoptedRun{nil}},
 	} {
 		readCount, askCount := 0, 0
-		run, err := storageWholeStop(t.Context(), &testLogReleaser{release: func(tip *bridge.AuthPin) (*bridge.AuthPin, error) {
+		run, err := storageWholeStop(t.Context(), func(_ context.Context, run *ConfigAdoptedRun) (*bridge.AuthPin, error) {
 			askCount += 1
-			return test.stop(tip)
-		}}, func() (*ConfigAdoptedRun, error) {
+			return test.stop(run.Tip())
+		}, func() (*ConfigAdoptedRun, error) {
 			readCount += 1
 			return test.reads[readCount-1], nil
 		})

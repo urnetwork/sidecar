@@ -64,14 +64,21 @@ func (self *programTemplateEvalTrees) at(commit string, maxByteCount int64, read
 	return tree, nil
 }
 
-// The commit read last, nil before the first.
-func (self *programTemplateEvalTrees) last() *programTemplateEvalTree {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	if len(self.held) == 0 {
-		return nil
+// The tree with the merged tests' own modes, each a plain file that may be run or not, whatever stood there before.
+func (self *programTemplateTree) withTests(tests map[string]bool) *programTemplateTree {
+	tree := *self
+	tree.entries = maps.Clone(self.entries)
+	if tree.entries == nil {
+		tree.entries = map[string]EvsGitRawEntry{}
 	}
-	return self.held[len(self.held)-1]
+	for name, executable := range tests {
+		entry := EvsGitRawEntry{Name: []byte(name), Mode: EvsGitModeFile, CanonMode: EvsGitModeFile}
+		if executable {
+			entry.Mode, entry.CanonMode = EvsGitModeExecutable, EvsGitModeExecutable
+		}
+		tree.entries[name] = entry
+	}
+	return &tree
 }
 
 // Reads a commit of the default branch once for the runs on it.
@@ -107,13 +114,16 @@ func (self *programTemplateNativeRun) EvalTree(ctx context.Context, commit strin
 }
 
 // See templateEvalRooms.
-func (self *programTemplateNativeRun) EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
-	read := self.evals.last()
-	if self.closed || self.sandbox == nil || self.tree == nil || read == nil {
+func (self *programTemplateNativeRun) EvalCheck(ctx context.Context, modes templateEvalModes, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+	if self.tree == nil {
 		return nil, 0, ErrProgramStandingNotCovered
 	}
+	read, err := self.evalAt(ctx, modes.commit)
+	if err != nil {
+		return nil, 0, err
+	}
 	base := self.tree
-	self.tree = read.modes
+	self.tree = read.modes.withTests(modes.tests)
 	defer func() { self.tree = base }()
 	return self.check(ctx, tree, check, pin, env)
 }
@@ -231,7 +241,7 @@ func (self *programTemplateRun) EvalTree(ctx context.Context, commit string) (ma
 }
 
 // See templateEvalRooms. The commands and the pins are the approved ones, over the trees the evaluation lays.
-func (self *programTemplateRun) EvalCheck(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
+func (self *programTemplateRun) EvalCheck(ctx context.Context, modes templateEvalModes, tree map[string]string, check ProgramTemplateCheck, pin ProgramSha256, env map[string]string) ([]byte, int, error) {
 	rooms, err := self.evalRooms(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -242,7 +252,7 @@ func (self *programTemplateRun) EvalCheck(ctx context.Context, tree map[string]s
 	if err := self.approved(ctx, check, pin, env); err != nil {
 		return nil, 0, err
 	}
-	data, exit, err := rooms.EvalCheck(ctx, tree, templateGuestCheck(check), pin, maps.Clone(env))
+	data, exit, err := rooms.EvalCheck(ctx, modes, tree, templateGuestCheck(check), pin, maps.Clone(env))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -320,9 +330,6 @@ func (self *ProgramTemplateEvalSettings) price(entry *InferCatalogEntry) (Picker
 	return price, rates, max(uint64(math.Ceil(rates.charge(price, usage))), 1)
 }
 
-// The most tasks a draft is measured on: every mined one but a quarter.
-const templateEvalHeldTasks = templateEvalMinedTasks - templateEvalMinedTasks/4
-
 // See programTemplateDraftProvider: what up to two drafts of one rule add to a run, with the drafting model's two
 // sessions and every run of a draft on the held-out tasks (§41.19). A model without a published price has no quote.
 func (self *programTemplateNative) TemplateQuote(ctx context.Context, owner ProgramTemplateOwner, revision Id, task, model string) (ProgramTemplateDraftQuote, error) {
@@ -362,7 +369,8 @@ func (self *programTemplateNative) TemplateQuote(ctx context.Context, owner Prog
 		}
 	}
 	add(drafter.Entry, 2)
-	add(worker.Entry, 2*templateEvalHeldTasks*self.settings.EvalRunCount)
+	// a draft is measured on every mined task but the quarter it was written from
+	add(worker.Entry, 2*(limits.TaskMaxCount-limits.TaskMaxCount/4)*self.settings.EvalRunCount)
 	return ProgramTemplateDraftQuote{Model: model, Label: string(info.Label), DisclosureId: info.DisclosureId, DisclosureVersion: info.DisclosureVersion, ExtraNanoUsd: templateDraftCents(extra)}, ctx.Err()
 }
 
@@ -412,6 +420,9 @@ func (self *ProgramSettings) runTemplateEvaluation(ctx context.Context, start *P
 		return err
 	}
 	defer evaluation.agents.Close()
+	if start.keeps != nil {
+		evaluation.keeps = func(result *ProgramTemplateRunResult) error { return start.keeps(ProgramScheduleStopped, result) }
+	}
 	outcome, proposals, err := evaluation.evaluate(ctx)
 	if err != nil && outcome.Words == "" {
 		reports, spent := outcome.Reports, evaluation.agents.Spent()

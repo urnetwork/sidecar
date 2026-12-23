@@ -60,12 +60,16 @@ func storageConfigTestSeam() (*storageClashTestConfig, Id, Id) {
 	return seam, sourceId, destinationId
 }
 
-// The review's items by kind and label, and their ids by label.
+// The review's ids by each item's kind and label, a tag's by its name alone.
 func storageConfigTestItems(t *testing.T, items []*StorageConfigReviewItem) map[string]string {
 	t.Helper()
 	ids := map[string]string{}
 	for _, item := range items {
-		ids[item.Kind+" "+item.Label] = item.Id
+		label := item.Label
+		if item.Kind == StorageConfigItemTag {
+			label, _, _ = strings.Cut(label, ", owned by ")
+		}
+		ids[item.Kind+" "+label] = item.Id
 	}
 	return ids
 }
@@ -264,17 +268,77 @@ func TestStorageMigrateMergeConfigHoldsItsBounds(t *testing.T) {
 	}
 	settings = DefaultStorageMergeSettings()
 	settings.ConfigLabelMaxByteCount = 8
-	planned, err := storageConfigPlan(source, destination, "Pixel", settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, item := range planned {
-		if 8 < len(item.review.Label) {
-			t.Fatalf("a label past its bound: %q", item.review.Label)
-		}
+	if planned, err := storageConfigPlan(source, destination, "Pixel", settings); !errors.Is(err, ErrStorageMergeRefused) {
+		t.Fatalf("a review whose lines would be cut: %d items, %v", len(planned), err)
 	}
 	if _, err := storageConfigPlan(&StorageConfigState{Policy: []byte("{ not json")}, destination, "Pixel", DefaultStorageMergeSettings()); !errors.Is(err, ErrStorageMergeRefused) {
 		t.Fatalf("a policy that does not parse: %v", err)
+	}
+}
+
+// A line of the review says all that its approval signs: a tag with its owners, and a rule with whom it lets do what,
+// whatever id the source's config gave it. One a screen would not show as it is refuses the review.
+func TestStorageMigrateMergeConfigShowsWhatIsSigned(t *testing.T) {
+	plan := func(policy string) ([]*storageConfigItem, error) {
+		return storageConfigPlan(&StorageConfigState{Policy: []byte(policy)}, &StorageConfigState{Policy: []byte("{}")}, "Pixel", DefaultStorageMergeSettings())
+	}
+	items, err := plan(`{
+		"tagOwners": {"tag:ci": ["autogroup:member", "tag:other"], "tag:none": []},
+		"grants": [{"id":"harmless","src":["*"],"dst":["evs:payroll"],"allow":["write"]}],
+	}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	labels := []string{}
+	for _, item := range items {
+		labels = append(labels, item.review.Label)
+	}
+	for _, want := range []string{
+		"tag:ci, owned by autogroup:member, tag:other", "tag:none, owned by no one",
+		`grant {"allow":["write"],"dst":["evs:payroll"],"id":"harmless","src":["*"]}`,
+	} {
+		if !slices.Contains(labels, want) {
+			t.Errorf("the review lacks %q: %q", want, labels)
+		}
+	}
+	if _, err := plan("{\"grants\": [{\"src\":[\"tag:ci\u202e\"],\"dst\":[\"evs:builds\"],\"allow\":[\"read\"]}]}"); !errors.Is(err, ErrStorageMergeRefused) {
+		t.Errorf("a line that reads another way than it is written: %v", err)
+	}
+}
+
+// A policy another writer signed while the merge ran is never put back to what the merge had read: nothing is signed,
+// and the next run plans the approved items on the policy that stands.
+func TestStorageMigrateMergeConfigKeepsAnotherWritersPolicy(t *testing.T) {
+	seam, sourceId, destinationId := storageConfigTestSeam()
+	client := newEvsTestClient(t, newStorageClashTestStore(nil), newEvsTestStore(t)).client
+	settings := DefaultStorageMergeSettings()
+	items, _, err := storageConfigPlanOf(t.Context(), seam, client.Repo(sourceId), client.Repo(destinationId), "Pixel", settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tag := slices.IndexFunc(items, func(item *storageConfigItem) bool { return strings.HasPrefix(item.review.Label, "tag:ci, ") })
+	if tag < 0 {
+		t.Fatal("no tag to approve")
+	}
+	args := &StorageMergeArgs{
+		Kind: protocol.RepoKind_REPO_KIND_CONFIG, Source: client.Repo(sourceId), Destination: client.Repo(destinationId),
+		SourceLabel: "Pixel", Config: seam, Approved: []string{items[tag].review.Id}, Settings: settings, KeepBoth: true,
+	}
+	seam.meanwhile = func() {
+		seam.stateLock.Lock()
+		defer seam.stateLock.Unlock()
+		seam.configs[destinationId] = &StorageConfigState{
+			Policy: []byte(`{"tagOwners": {"tag:shared": ["autogroup:admin"]}}`), Names: seam.configs[destinationId].Names,
+		}
+	}
+	if _, err := storageMergeConfig(t.Context(), args); !errors.Is(err, errStorageMigrateSourcePending) || errors.Is(err, ErrStorageMergeRefused) || len(seam.signed) != 0 {
+		t.Fatalf("over another writer's policy: %v, %d signs", err, len(seam.signed))
+	}
+	if _, err := storageMergeConfig(t.Context(), args); err != nil || len(seam.signed) != 1 {
+		t.Fatalf("the next run: %v, %d signs", err, len(seam.signed))
+	}
+	if text := string(seam.signed[0].Policy); strings.Contains(text, "autogroup:self") || !strings.Contains(text, "tag:ci") {
+		t.Fatalf("the grant the other writer took out is back:\n%s", text)
 	}
 }
 

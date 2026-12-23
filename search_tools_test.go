@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -242,39 +243,46 @@ func TestSearchToolsSearchForTheCodeNeverReturnsIt(t *testing.T) {
 	}
 }
 
-// A search that ends before its call has answered, as when a repo's index goes off meanwhile, is begun anew, so often as
-// the settings say. One whose cursor was given out is not.
+// A search that ends before its call has answered, as when a repo's index goes off meanwhile, is begun anew by the time
+// the call started, so often as the settings say. One whose cursor was given out is not, nor one that failed otherwise.
 func TestSearchToolsBeginAnewWhereANewSearchEnded(t *testing.T) {
-	world := newTestEngineWorld(t, func(settings *SidecarSearchSettings) { settings.PageHitCount = 1 },
-		testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"), testEngineDocument(t, "doc", 2, 1, "notes/b.md", "harbor b"))
+	world := newTestEngineWorld(t, nil, testEngineDocument(t, "doc", 1, 1, "notes/a.md", "harbor a"))
 	settings := DefaultSearchToolSettings()
-	settings.RestartCount = 1
+	settings.RestartCount = 2
 	tools, err := NewSearchTools(world.engine, evsTestId("network"), testTrustReader, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	endCount := 0
-	env := &SearchToolEnv{Session: evsTestId("session"), Report: func(*SearchToolProgress) {
-		if 0 < endCount {
-			endCount -= 1
-			world.sync.sync.EndRepo(world.sync.repoId)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	for _, test := range []struct {
+		name     string
+		cursor   string
+		failures []error
+		wantErr  error
+		want     int
+	}{
+		{name: "none ended", want: 1},
+		{name: "two ended", failures: []error{ErrSearchCursorExpired, ErrSearchCursorExpired}, want: 3},
+		{name: "every one ended", failures: []error{ErrSearchCursorExpired, ErrSearchCursorExpired, ErrSearchCursorExpired}, wantErr: ErrSearchCursorExpired, want: 3},
+		{name: "a cursor's ended", cursor: "a cursor", failures: []error{ErrSearchCursorExpired}, wantErr: ErrSearchCursorExpired, want: 1},
+		{name: "one was refused", failures: []error{ErrSearchBusy}, wantErr: ErrSearchBusy, want: 1},
+	} {
+		times := []time.Time{}
+		_, err := searchToolAnew(ctx, tools, test.cursor, func(started time.Time) (int, error) {
+			times = append(times, started)
+			if len(times) <= len(test.failures) {
+				return 0, test.failures[len(times)-1]
+			}
+			return len(times), nil
+		})
+		if !errors.Is(err, test.wantErr) || len(times) != test.want || len(slices.Compact(times)) != 1 {
+			t.Fatalf("%s: %d searches by %v, %v", test.name, len(times), times, err)
 		}
-	}}
-	endCount = 1
-	if result, err := tools.Search(t.Context(), env, &SearchToolArgs{Query: "harbor"}); err != nil || len(result.Hits) != 2 || endCount != 0 {
-		t.Fatalf("a search that ended once answered %+v, %v", result, err)
 	}
-	endCount = 2
-	if result, err := tools.Search(t.Context(), env, &SearchToolArgs{Query: "harbor"}); !errors.Is(err, ErrSearchCursorExpired) || endCount != 0 {
-		t.Fatalf("a search that ended as often as it began answered %+v, %v", result, err)
-	}
-	first, err := tools.Search(t.Context(), env, &SearchToolArgs{Query: "harbor", Limit: 1})
-	if err != nil || first.Status.NextCursor == "" {
-		t.Fatalf("the first page is %+v, %v", first, err)
-	}
-	world.sync.sync.EndRepo(world.sync.repoId)
-	if result, err := tools.Search(t.Context(), env, &SearchToolArgs{Cursor: first.Status.NextCursor, Limit: 1}); !errors.Is(err, ErrSearchCursorExpired) {
-		t.Fatalf("a cursor whose search ended answered %+v, %v", result, err)
+	calls := 0
+	if _, err := searchToolAnew(ctx, tools, "", func(time.Time) (int, error) { calls += 1; cancel(); return 0, ErrSearchCursorExpired }); !errors.Is(err, ErrSearchCursorExpired) || calls != 1 {
+		t.Fatalf("a call that was stopped searched %d times: %v", calls, err)
 	}
 }
 
