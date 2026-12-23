@@ -17,8 +17,8 @@
 //	          answer outlives a restart, and is tried again at each look at the list and every RetryInterval
 //	capture   a transcript the ingest reads by offset moves under it when it is rewritten, and keeps its lines: the
 //	          ingest notices, and finds its place again by line (mcp/ingest_stores.go)
-//	kept      stores, in the sealed directory beside the list: paths, session ids and process ids, ids of entries, and
-//	          counts; never a value or a byte of a harness's file
+//	kept      stores, in the sealed directory beside the list: paths as they stand on disk, session ids and process ids,
+//	          ids of entries, and counts; never a byte of a harness's file. A view masks a path that holds a value
 //
 // One search or rewrite runs at a time, and one rewrite among the networks of a process (scrub_store_homes.go). Safe for
 // concurrent use.
