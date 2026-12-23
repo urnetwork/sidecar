@@ -433,6 +433,14 @@ type testUrMailInboxClient struct {
 	// each file attached, by its draft, its name and its bytes
 	files     map[sidecar.Id]string
 	attachErr error
+	found     []*sidecar.MailFindArgs
+}
+
+func (self *testUrMailInboxClient) Find(ctx context.Context, args *sidecar.MailFindArgs) (*sidecar.MailFindResult, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.found = append(self.found, args)
+	return &sidecar.MailFindResult{Hits: []*sidecar.MailFindHit{{Id: "202612/a", Subject: args.Text}}, Limited: true, Kept: true}, nil
 }
 
 func (self *testUrMailInboxClient) AttachDraftFile(ctx context.Context, draftId sidecar.Id, name string, source io.Reader) (*sidecar.MailDraftFile, error) {
@@ -747,6 +755,7 @@ func TestUrMailScreenIsNoAgents(t *testing.T) {
 			urMethodMailReadSent: `,"id":"` + ref + `"`, urMethodMailReadPicture: `,"picture":1,"id":"` + ref + `"`, urMethodMailReadFile: `,"file":1,"id":"` + ref + `"`,
 			urMethodMailDrafts: "", urMethodMailKeepDraft: `,"draft":{"id":"` + draftId + `"}`, urMethodMailDropDraft: `,"id":"` + draftId + `"`,
 			urMethodMailAttachFile: `,"draft_id":"` + draftId + `","upload":"` + draftId + `","name":"a","last":true`,
+			urMethodMailFind:       `,"text":"a"`,
 			urMethodMailDetachFile: `,"draft_id":"` + draftId + `","file":"` + draftId + `"`,
 		}[method.Name]
 		if !screen {
@@ -766,7 +775,7 @@ func TestUrMailScreenIsNoAgents(t *testing.T) {
 			t.Errorf("%s asked after %+v", method.Name, checked)
 		}
 	}
-	if asked != 8 || len(client.reads) != 0 || len(client.drafts) != 0 {
+	if asked != 9 || len(client.reads) != 0 || len(client.drafts) != 0 {
 		t.Errorf("%d methods, %d reads, %d drafts", asked, len(client.reads), len(client.drafts))
 	}
 }

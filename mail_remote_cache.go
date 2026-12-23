@@ -4,7 +4,7 @@
 // within its storage cache cap and evicted least recently used, as §11.11's cache is"; D-MAIL-22; STORAGE-814.md T60):
 // each read's reply as the receiver framed it, in the mail component's sealed directory, under remote/.
 //
-//	remote/index          the entries: each one's key, kind, message, size and last access, one small JSON file
+//	remote/index          the entries: each one's key, kind, call, message, size and last access, one small JSON file
 //	                      rewritten whole at each put and drop
 //	remote/e/<key>        one reply: its JSON's u32be length, the JSON, then its body, streamed in from the receiver
 //	                      and out to the caller, never held whole (§11.15's working set)
@@ -70,6 +70,8 @@ type MailRemoteCacheArgs struct {
 type mailRemoteCacheEntry struct {
 	Key  string `json:"key"`
 	Kind string `json:"kind"`
+	// The call it answers, which a search over what was kept reads by (mail_find.go); "" for one kept before it was.
+	Call string `json:"call,omitempty"`
 	// A message's <yyyymm>/<id>, for a message's reads alone.
 	Message   string `json:"message,omitempty"`
 	ByteCount int64  `json:"byte_count"`
@@ -249,6 +251,7 @@ func (self *MailRemoteCache) Put(call string, request []byte, message string, re
 	self.entries[key] = &mailRemoteCacheEntry{
 		Key:          key,
 		Kind:         kind,
+		Call:         call,
 		Message:      message,
 		ByteCount:    byteCount,
 		AccessMillis: self.clock.Now().UnixMilli(),

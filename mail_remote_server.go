@@ -238,6 +238,17 @@ func (self *MailClient) serveRemote(ctx context.Context, call string, body []byt
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(&mailRemoteErasedReply{Erased: erased}, nil)
+	case MailRemoteCallFind:
+		args := &MailFindArgs{}
+		if err := mailRemoteUnjsonRequest(body, args); err != nil || !self.findSettings().argsValid(args) {
+			return nil, nil, ErrMailClientInvalid
+		}
+		// this device's own engine and its member's mail, whatever is asked: it passes no search on
+		result, err := self.findHere(ctx, args)
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(result, nil)
 	case MailRemoteCallUnread:
 		if err := mailRemoteUnjsonRequest(body, &struct{}{}); err != nil {
 			return nil, nil, ErrMailClientInvalid

@@ -65,6 +65,8 @@ const (
 	mailRemoteCodeTooLarge = "too_large"
 	// The receiver does not show that picture of a message (ErrMailSentPicture).
 	mailRemoteCodePicture = "picture"
+	// The receiver has no search engine
+	mailRemoteCodeNoSearch = "no_search"
 	// A send names a recipient outside the network, and neither the receiver nor the paired device proves.
 	mailRemoteCodeInternetSend = "internet_send"
 	// The receiver's send mode is not the one the call assumed (mailRemoteSendModeFor): the paired device asks again.
@@ -302,6 +304,8 @@ func mailRemoteCodeError(code string) error {
 		return fmt.Errorf("%w: %w", ErrMailStoreTooLarge, ErrMailRemoteRefused)
 	case mailRemoteCodePicture:
 		return fmt.Errorf("%w: %w", ErrMailSentPicture, ErrMailRemoteRefused)
+	case mailRemoteCodeNoSearch:
+		return fmt.Errorf("%w: %w", ErrMailSearchUnavailable, ErrMailRemoteRefused)
 	case mailRemoteCodeInternetSend:
 		return ErrMailRemoteSendInternet
 	case mailRemoteCodeSendMode:
@@ -361,6 +365,8 @@ func mailRemoteErrorCode(err error) (int, string) {
 		return http.StatusRequestEntityTooLarge, mailRemoteCodeTooLarge
 	case errors.Is(err, ErrMailSentPicture):
 		return http.StatusUnprocessableEntity, mailRemoteCodePicture
+	case errors.Is(err, ErrMailSearchUnavailable):
+		return http.StatusServiceUnavailable, mailRemoteCodeNoSearch
 	case errors.Is(err, ErrMailRemoteSendInternet):
 		return http.StatusForbidden, mailRemoteCodeInternetSend
 	case errors.Is(err, ErrMailRemoteSendModeChanged):

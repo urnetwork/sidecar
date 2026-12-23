@@ -42,6 +42,8 @@ type MailSettings struct {
 	Burner *MailBurnerSettings
 	// Mail's search join (mail_search.go); nil takes DefaultMailSearchSettings.
 	Search *MailSearchSettings
+	// A search of the mail wherever it is, on Burner's page (mail_find.go); nil takes DefaultMailFindSettings.
+	Find *MailFindSettings
 	// The apps' inbox calls (mail_inbox.go): their scans and flag changes; nil takes DefaultMailInboxSettings.
 	Inbox *MailInboxSettings
 	// Remote mail on a Community device paired with the receiver, and the receiver's route (mail_remote.go); nil takes
@@ -142,7 +144,7 @@ func DefaultMailSettings() *MailSettings {
 func (self *MailSettings) valid() bool {
 	return self != nil && self.Config != nil && self.Ingest != nil && self.Store != nil && self.Receive != nil && self.Imap != nil &&
 		self.Send.valid() && self.Outbox.valid() && self.Forward.valid() && self.Vault != nil && self.Vault.blockSettings().valid() && self.Codes.valid() && self.Burner.valid() &&
-		(self.Inbox == nil || self.Inbox.valid()) && (self.Sent == nil || self.Sent.valid()) && (self.Draft == nil || self.Draft.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
+		(self.Inbox == nil || self.Inbox.valid()) && (self.Sent == nil || self.Sent.valid()) && (self.Draft == nil || self.Draft.valid()) && (self.Find == nil || self.Find.valid()) && (self.Password == nil || self.Password.valid()) && self.Community.valid() &&
 		(self.Remote == nil || self.Remote.valid()) && (self.RemoteWake == nil || self.RemoteWake.valid()) &&
 		0 < self.ReadMaxByteCount && 0 < self.ReadHeaderValueMaxByteCount && 0 < self.ReadHeaderMaxCount &&
 		0 < self.ApprovalPendingMaxCount && 0 < self.AddressScanMaxCount && 0 < self.CheckInterval && 0 < self.UnboundCheckInterval && 0 < self.GroupWatchMaxCount &&
