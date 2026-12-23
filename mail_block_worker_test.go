@@ -428,8 +428,8 @@ func TestMailBlockReplyUsesOneApprovedEnvelope(t *testing.T) {
 		t.Fatal(err)
 	}
 	message := verified.Message
-	if len(message.Recipients) != 1 || message.Recipients[0] != "remove@example.net" || !message.ApprovalNotAfter.Equal(now.Add(7*24*time.Hour)) {
-		t.Fatalf("recipients %v until %v", message.Recipients, message.ApprovalNotAfter)
+	if len(message.Recipients) != 1 || message.Recipients[0] != "remove@example.net" || !message.ApprovalNotAfter.Equal(now.Add(7*24*time.Hour)) || !message.SendBefore.Equal(now.Add(7*24*time.Hour)) {
+		t.Fatalf("recipients %v until %v, sent before %v", message.Recipients, message.ApprovalNotAfter, message.SendBefore)
 	}
 	if testMailSendRead(t, world, MailFolderSent, "leave") != nil {
 		t.Fatal("automatic reply started a thread")

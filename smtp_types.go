@@ -142,6 +142,8 @@ type SmtpOutboundMessage struct {
 	CreateTime time.Time
 	// The approval's not_after, whence its retry window (§16 D-MCP-11). Zero is no approval.
 	ApprovalNotAfter time.Time
+	// From when no host sends the message any more: an automatic unsubscribe reply's end (D-BW-9). Zero is never.
+	SendBefore time.Time
 }
 
 // The message as a sender reads it: Source, else Message.
