@@ -13771,7 +13771,10 @@ at once   a later step that names an agent runs beside the agent's own item, in 
           way as tried. On a device whose files hold a clone a child has a branch of its own already (§34.7),
           and a child that only reads shares its parent's files; a run opened again after a restart doesn't
           take its children's items up again. A child whose step names tools that write, but not work_plan,
-          has it too: no run writes before its plan (QD-2024)
+          has it too: no run writes before its plan (QD-2024). No child starts on an item the list only
+          offers, and the agent's own item that builds on one only tried is passed over. The run takes the
+          child's taint and marks (§7.8) before it reads its files, also of an item put aside with no answer;
+          where it may not take them, none of the files is read, and the item is told as tried
 replace   an item that would change the first pass's own work is kept only when its checks pass and it is
           low-risk, within one slice and touching only what the checks exercise; otherwise it is offered as its
           own change, for the person to take or leave (Fang et al.)
@@ -14176,13 +14179,16 @@ wider     the run's whole test, configured or the repository's, runs on a copy o
 compete   attempts start only at a step whose call waits for a key, once for each step, where §31.11's own
           conditions hold: a model the bench found gaining, the budget for every attempt, and the person's
           switch on; the agent's own work is the first of the 2 to 4 attempts the bench set, so one fewer
-          child starts; each works in its own copy and leaves the 10% of 35.20
+          child starts; each works in its own copy and leaves the 10% of 35.20; since each has a share of all
+          the budget has left, one step's attempts are under way at a time where a run budget binds; a run
+          woken with its first pass still open keeps count of its tests and of the steps attempted
 ranked    both rank behind the first pass's checks and ahead of later work, as the order says: they take idle
           room before a later item that is ready for it, stop none that runs, and where the first pass needs
           cores later work gives its own back first; at serious heat neither runs (35.19)
 kept      once all of a step's attempts have ended, the first in the order they started that passed the whole
-          test is kept, and none that changed or removed a test or changed how the tests run; its change goes
-          into the files only while they are what it started from and no call holds their keys; if they have
+          test is kept, and none that changed or removed a test, changed how the tests run or added a file
+          that runs before them (35.7); its change goes whole or not at all into the files, only while they
+          are what it started from and no call holds their keys; if they have
           changed, the agent's own work stands and the agent is shown the change as untrusted text; when the
           step is done, or the first pass is delivered or out of time, attempts left over end unused; every
           attempt's cost shows on the meter and the run's result
@@ -15627,9 +15633,17 @@ channel   on an inherited fd or stdin, never an environment variable, which same
           process of the agents' can trace it or read its memory or environment
 default   with no `--enclave`, the person's one running agents' enclave; with several running it asks for a name
           and picks none; an enclave that gave no attestation takes no such command (QD-2261)
-not yet   where the person's own signed settings hold the enclave but this device can't check it yet, or it or
-          the network changed during the check, ur refuses before the dialog and says to try again; for any
-          other name it says what it says with no enclave, and it never tries again by itself (QD-2261)
+not yet   a configuration of the network that arrives during the check, as a run's own agent makes one at its
+          start, is followed and the enclave checked again under it, as every SSH check is; nothing has been
+          asked or sent by then. Where the person's own signed settings hold the enclave and this device still
+          can't check it, or what the dialog showed changed before the value was sent, ur refuses and says to
+          try again; for any other name it says what it says with no enclave. It sends no command a second
+          time by itself (QD-2261)
+lost      once the enclave confirmed the start, a call that ends with no result says that the command started and
+          to check what it did, at the terminal and to an agent alike, and never reads as one that did not run
+          or was declined. What the run reads after that start doesn't stop the command, which Submit approved
+          as it stood, since that would leave its work half done; a lost session, a revoked device, another
+          reach or provider's terms do
 key       before the dialog the device takes the ReaderKey gkm serves for that incarnation and holds its
           signature to the identity key the incarnation's provisioning evidence names; gkm is trusted for
           neither, and a key that doesn't check refuses before anything is asked
@@ -15638,7 +15652,8 @@ sent      over the evidence-bound SSH session to the enclave's daemon, as an ope
           values there are and the key, and pads them, so a value opens for that one command alone and its
           size doesn't show its length
 limit     120 seconds, the Harness's default for bash; the command then ends with exit code 124 and says it
-          timed out; output cut at its limit also loses its last bytes, as many as a cut value could fill
+          timed out; output cut at its limit, or by the time limit, also loses its last bytes, as many as a cut
+          value could fill
 approval  Submit approves a call with a stand-in; the person's own `ur bash` without one is confirmed on their
           terminal, as `ur ssh`'s command is; an attached run's without one asks kind 24 where it can reach out
 ssh_exec  the Harness on the person's device takes a stand-in in `ssh_exec`'s command alone and hands it to this
@@ -15646,7 +15661,9 @@ ssh_exec  the Harness on the person's device takes a stand-in in `ssh_exec`'s co
           of the device it runs on, and takes no stdin, cwd or timeout beside the stand-in
 caller    the daemon reads from the process tree whose `ur bash` it is; one from a harness's shell is its run's,
           attributed to the agent its session or its project's `.ur` names, else to the agent of the relay open
-          under that harness, and to none, so it doesn't run, where its relays name two
+          under that harness, and to none, so it doesn't run, where its relays name two. Under a harness whose
+          relay is open and whose run nothing recorded, as where its hooks aren't trusted yet, nothing runs, and
+          it is never taken for the person's own
 runner    one container isolates it today, systemd-nspawn's; gVisor's, and any other, refuses. The user is
           60800 of the container's own range, with one capability, reading and writing the container's files
           as its root does; a container without that user runs as before and refuses the command. The daemon
@@ -24555,7 +24572,7 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 
 - **QD-2260 · Accept remaining source tracks and hand off runtime qualification (§22, QD-2257 and QD-2259).** For this FINAL-MERGE1 source handoff, the owner waives remaining runtime waiting for track source/merge acceptance. Accept the last ten members on independently reviewed exact source ancestry, implementation or test-only correction and actual available evidence. Preserve failures, expected refusals, unrun checks, unavailable environments and owner holds. Hand outstanding source-specific runtime and broader integration work to the successor developer in [INTEGRATION.md](INTEGRATION.md#integration-work-handed-to-the-next-developer). Preserve the clean D2 checkpoint and unissued D5/A4 and D6/A5 plans. Start no additional integration or service run for this handoff. Once all source acceptance records are complete, commit and merge the handoff documents to the sidecar branches, pull and push as the owner directed. This current closeout waiver supersedes the acceptance waiting portion of QD-2259 only here. It changes no runtime result and authorizes no deployment, live release or external owner action.
 
-- **QD-2261 · The enclave runner for a command with a private input (§§7.8, 11.4, 37.15, 37.16, 37.18, QD-2000 and QD-2219).** Give the attested HumanBash host its enclave half. Pick the person's only running agents' enclave where the call names none, and refuse with a request for a name where several run. Say to try again where the person's own enclave could not be checked yet or changed during the check, and refuse there too. Refuse an enclave without attestation, a disclosure that is owed, a command that holds a secret of the device, and a ReaderKey whose signature does not hold to the identity key of the provisioning evidence. Send the command as the SSH session's own `private` operation, for the agent login and the origin of the person or an attached run alone. Seal the values to the ReaderKey, bound to the one-use receipt, command, egress, limit, count and key, and padded to 1 KiB. Only the enclave's daemon opens them, after every check and before the claim, and clears them at the end. Start the command as user 60800 of the agents' container in user, process, mount, IPC and UTS namespaces of its own, with the container's files and network, one capability (CAP_DAC_OVERRIDE), no new privileges and the container's syscall filter; pass each value on an inherited descriptor. Refuse a container that cannot isolate it, gVisor's included, and never run it as an ordinary command instead. End it at 120 seconds or when the session is lost. Submit is the approval of a call with a stand-in; without one, an attached run's outward command asks for kind 24 and the person's own is confirmed on their terminal. A caller whose run cannot be told gets nothing run. Attribute a harness's shell command to its session's agent, else to the one agent its harness's open relays name. State in the dialog that stored files stay readable to the agents. Agents may have changed the container's programs, and its root can see plain traffic: neither is new, and neither is claimed otherwise. The in-enclave Harness `bash` keeps refusing a stand-in (QD-2000). The Harness on the person's device hands `ssh_exec`'s command with a stand-in to this host, parked on that device's dialog, and with nothing beside it; the SSH command path still refuses one (QD-2219). A tainted run holds no value for reuse and is offered none. The isolation has a root-only test on a Linux kernel; it is not proved on a measured image until one exists (K-104 to K-110).
+- **QD-2261 · The enclave runner for a command with a private input (§§7.8, 11.4, 37.15, 37.16, 37.18, QD-2000 and QD-2219).** Give the attested HumanBash host its enclave half. Pick the person's only running agents' enclave where the call names none, and refuse with a request for a name where several run. Follow a configuration that arrives during the check and check again under it. Say to try again where the person's own enclave still could not be checked or changed before the value was sent, and refuse there too. Say of a command whose start the enclave confirmed and whose result was lost that it started, and never send it again. Refuse an enclave without attestation, a disclosure that is owed, a command that holds a secret of the device, and a ReaderKey whose signature does not hold to the identity key of the provisioning evidence. Send the command as the SSH session's own `private` operation, for the agent login and the origin of the person or an attached run alone. Seal the values to the ReaderKey, bound to the one-use receipt, command, egress, limit, count and key, and padded to 1 KiB. Only the enclave's daemon opens them, after every check and before the claim, and clears them at the end. Start the command as user 60800 of the agents' container in user, process, mount, IPC and UTS namespaces of its own, with the container's files and network, one capability (CAP_DAC_OVERRIDE), no new privileges and the container's syscall filter; pass each value on an inherited descriptor. Refuse a container that cannot isolate it, gVisor's included, and never run it as an ordinary command instead. End it at 120 seconds or when the session is lost. Submit is the approval of a call with a stand-in; without one, an attached run's outward command asks for kind 24 and the person's own is confirmed on their terminal. A caller whose run cannot be told gets nothing run, one under a harness with an open relay and no recorded run among them. Attribute a harness's shell command to its session's agent, else to the one agent its harness's open relays name. State in the dialog that stored files stay readable to the agents. Agents may have changed the container's programs, and its root can see plain traffic: neither is new, and neither is claimed otherwise. The in-enclave Harness `bash` keeps refusing a stand-in (QD-2000). The Harness on the person's device hands `ssh_exec`'s command with a stand-in to this host, parked on that device's dialog, and with nothing beside it; the SSH command path still refuses one (QD-2219). A tainted run holds no value for reuse and is offered none. The isolation has a root-only test on a Linux kernel; it is not proved on a measured image until one exists (K-104 to K-110).
 
 ## Appendix C. Glossary
 

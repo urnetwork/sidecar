@@ -108,3 +108,75 @@ func TestHarnessHostWiderWorkComesBeforeLater(t *testing.T) {
 		t.Fatalf("the first pass stopped %d, the later item %t and the wider test %t", len(stops), later.interrupted(), wider.interrupted())
 	}
 }
+
+// DUE-21. An attempt starts beside the agent's turn, so the turn's own path goes on from its last node. A node the turn
+// wrote between the attempt's start and its link would otherwise be off the path that a reopened run reads.
+func TestHarnessDeadlineIdleAttemptLeavesTheTurnsPath(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	leafOf := func() string {
+		agent.stateLock.Lock()
+		defer agent.stateLock.Unlock()
+		return agent.leafNodeId
+	}
+	for _, helps := range []bool{true, false} {
+		leaf := leafOf()
+		child, err := world.harness.launch(t.Context(), agent.id, &HarnessLaunchSpec{Name: "attempt", Model: harnessTestModel, Tools: []string{AgentToolWorkPlan}, helps: helps})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if moved := leafOf() != leaf; moved == helps {
+			t.Errorf("helps %t: the turn's path moved: %t", helps, moved)
+		}
+		linked := false
+		world.journal.stateLock.Lock()
+		for _, node := range world.journal.runNodes[agent.run.Id()] {
+			link := node.Entry.Link()
+			linked = linked || link != nil && link.AgentId == child.id
+		}
+		world.journal.stateLock.Unlock()
+		if !linked {
+			t.Errorf("helps %t: the agent's tree does not name the child", helps)
+		}
+		child.Close()
+	}
+}
+
+// DUE-21, §31.11. Every attempt of a set has its share of all the budget has left. So where a budget binds, one step's
+// attempts are under way at a time, and a boundary shares out what they left. A step has its attempts once.
+func TestHarnessDeadlineIdleAttemptsShareTheBudget(t *testing.T) {
+	bound, free := HarnessLaunchSpec{Budget: &HarnessBudget{RunNanoUsd: 1}}, HarnessLaunchSpec{}
+	help := &harnessIdleHelp{counts: harnessIdleCounts{attempted: map[string]bool{"done": true}}}
+	competes := func(step string) bool {
+		help.stateLock.Lock()
+		defer help.stateLock.Unlock()
+		return help.competesWithLock(step)
+	}
+	help.offer(bound, 3, "", 0)
+	if help.attemptCount != 2 || !competes("wire") || competes("done") {
+		t.Fatalf("%d attempts are offered", help.attemptCount)
+	}
+	help.shared, help.making = true, true
+	if competes("paint") {
+		t.Fatal("a second step takes the share the first one has")
+	}
+	help.offer(bound, 3, "", 0)
+	if competes("paint") {
+		t.Fatal("a boundary offers the room of attempts that are being made")
+	}
+	help.making, help.attempts = false, []*harnessIdleAttempts{{}}
+	help.offer(bound, 3, "", 0)
+	if competes("paint") {
+		t.Fatal("a boundary offers the room of attempts under way")
+	}
+	help.offer(free, 3, "", 0)
+	help.shared = true
+	if !competes("paint") {
+		t.Fatal("a run with no budget to share holds a step's attempts back")
+	}
+	help.attempts = nil
+	help.offer(bound, 3, "", 0)
+	if !competes("paint") {
+		t.Fatal("the room the ended attempts left is not offered")
+	}
+}

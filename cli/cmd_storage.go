@@ -379,6 +379,22 @@ func urStorageGraceLines(state *sidecar.DaemonStorageState) []string {
 		time.UnixMilli(state.GraceEndMs).UTC().Format(time.RFC3339))}
 }
 
+// The bar's state: what waits to move and how much (FS-141), never the queue; none where nothing waits. On a hosted
+// plan too: the store a device held before stays there, and in use, until the person moves it (D-EVS-80).
+func urStorageMigrationLines(state *sidecar.DaemonStorageState) []string {
+	if state.Migrations <= 0 && state.MigrationBytes <= 0 {
+		return nil
+	}
+	migrations := fmt.Sprintf("migrations: %d", state.Migrations)
+	if state.Migration != "" {
+		migrations += ", the newest " + state.Migration
+	}
+	if 0 < state.MigrationBytes {
+		migrations += fmt.Sprintf("; %s of local content waits to move", urStorageSizeText(state.MigrationBytes))
+	}
+	return []string{migrations}
+}
+
 // What ur storage status prints.
 func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state == nil {
@@ -386,7 +402,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	}
 	lines := append(urStorageWhereLines(state), "mode:       "+state.Mode)
 	if state.Mode == "hosted" {
-		return append(lines, urStorageGraceLines(state)...)
+		return append(append(lines, urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	}
 	holder := urStorageHolderText(state)
 	if state.HolderId != nil {
@@ -433,18 +449,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state.Clearable {
 		lines = append(lines, "note:       this browser may clear this island with its site data")
 	}
-	lines = append(lines, urStorageGraceLines(state)...)
-	if 0 < state.Migrations || 0 < state.MigrationBytes {
-		// the bar's state: what waits and how much (FS-141), never the queue
-		migrations := fmt.Sprintf("migrations: %d", state.Migrations)
-		if state.Migration != "" {
-			migrations += ", the newest " + state.Migration
-		}
-		if 0 < state.MigrationBytes {
-			migrations += fmt.Sprintf("; %s of local content waits to move", urStorageSizeText(state.MigrationBytes))
-		}
-		lines = append(lines, migrations)
-	}
+	lines = append(append(lines, urStorageGraceLines(state)...), urStorageMigrationLines(state)...)
 	if text := urStorageRestoredText(state.Restored); text != "" {
 		lines = append(lines, fmt.Sprintf("import:     the store of the export of %s: %s", time.UnixMilli(state.RestoredMs).UTC().Format(time.DateOnly), text))
 	}

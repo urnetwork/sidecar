@@ -54,8 +54,8 @@ func TestHumanBashCaller(t *testing.T) {
 	table.add(30, 20, 300, "sh")
 	table.add(20, 1, 200, "test harness")
 	var bound *Id
-	label := ""
-	server := &humanBashDaemon{agent: func(pid int) string { return label }, sshRunDaemon: &sshRunDaemon{hosted: func() []DaemonNetwork { return []DaemonNetwork{{Sidecar: core, NetworkId: network}} }, table: table, depth: 5,
+	label, relay := "", false
+	server := &humanBashDaemon{agent: func(pid int) (string, bool) { return label, relay }, sshRunDaemon: &sshRunDaemon{hosted: func() []DaemonNetwork { return []DaemonNetwork{{Sidecar: core, NetworkId: network}} }, table: table, depth: 5,
 		bound: func(ctx context.Context, s *Sidecar, pid int) (*Id, error) { return bound, nil }}}
 	call := func(params string, confirmed bool) *DaemonCall {
 		return &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40, Pid: 80}, NetworkId: network, Sidecar: core, SessionDone: make(chan struct{}),
@@ -85,6 +85,13 @@ func TestHumanBashCaller(t *testing.T) {
 		t.Errorf("a secret nobody saved: %+v, %v, %d ran", reply, err, host.ran)
 	}
 	host.requests = host.requests[:2]
+	// a harness whose relay is open and whose run nothing recorded: the command can be its agent's, so it is nobody's
+	relay = true
+	for _, sent := range []*DaemonCall{call(plain, false), call(plain, true), call(asking, false)} {
+		if reply, err := server.humanBash(ctx, sent); !errors.Is(err, errHumanBashCaller) || reply != nil || len(host.requests) != 2 {
+			t.Fatalf("a command from under an unrecorded harness: %+v, %v", reply, err)
+		}
+	}
 
 	run, agent := NewId(), NewId()
 	if err := runs.Create(ctx, &RunFile{RunId: run, Harness: "example", ProcessId: 20, ProcessStartMillis: 200}); err != nil {
