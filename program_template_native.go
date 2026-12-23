@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// The product's own ProgramTemplateProvider (DESIGN-COMPUTE §41.6 to §41.8, §41.23), on each device of a member and in
+// The product's own ProgramTemplateProvider (DESIGN-COMPUTE §41.6 to §41.8, §41.29), on each device of a member and in
 // the member's agents' enclave:
 //
 //	offer     a repository at one commit, the runner, the model and the release's pinned tools, for a preview
@@ -61,6 +61,8 @@ type programTemplateNative struct {
 	model func(ctx context.Context, task string) (string, error)
 	// The agents' container of this device, an error where it serves none.
 	container func() (HarnessContainer, error)
+	// Whether the enclave may read the repository and write to it now.
+	writes func(repoId, runner Id) bool
 	// The install's ends in the member's signed history.
 	installs programTemplateInstalls
 }
@@ -75,6 +77,7 @@ func newProgramTemplateNative(sidecar *Sidecar, standing *ProgramStanding) *prog
 	native.runner = native.newestRunner
 	native.model = native.pickedModel
 	native.container = native.agentsContainer
+	native.writes = native.runnerWrites
 	return native
 }
 
@@ -128,12 +131,16 @@ func (self *programTemplateNative) newestRunner(ctx context.Context, owner Progr
 	}
 	// the name is only a label: one this device can't read leaves the id, which names the same enclave
 	name := runner.String()
-	if sources := newComputeLabelSources(self.device, computeLabelSourcesRegistrations); sources.Enclaves != nil {
-		if names, err := sources.Enclaves(ctx); err == nil && names[runner] != "" && programPlainText(names[runner], false) {
-			name = names[runner]
-		}
+	if given := self.device.templateRunnerName(ctx, runner); given != "" && programPlainText(given, false) {
+		name = given
 	}
 	return runner, name, nil
+}
+
+// The enclave's own standing right on the repository by the network's config, which no approval of a template gives it.
+func (self *programTemplateNative) runnerWrites(repoId, runner Id) bool {
+	state, _, ok := listenersSidecarState(self.device)
+	return ok && listenersRepoWriter(state, repoId, runner, self.device.settings.ClockOrReal().Now())
 }
 
 // The model a new run of the task takes by the person's saved picks, as the harness resolves it. A paid model is never
@@ -244,6 +251,10 @@ func (self *programTemplateNative) TemplateOffer(ctx context.Context, owner Prog
 		if offer.RunnerId, offer.Runner, err = self.runner(ctx, owner); err != nil {
 			return nil, err
 		}
+	}
+	// said before the person approves anything, since the first run would only stop there
+	if offer.RunnerId != (Id{}) && !self.writes(repoId, offer.RunnerId) {
+		return nil, templateRefusal(nil, "%s can't write to this repository. Give it access as a writer first.", offer.Runner)
 	}
 	if offer.Model == "" {
 		if offer.Model, err = self.model(ctx, task); err != nil {

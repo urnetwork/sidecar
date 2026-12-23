@@ -129,7 +129,7 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 		if thread.Title == "" {
 			thread.Title = threadTextCut(filepath.Base(scan.Repository), settings.TitleMaxCharCount)
 		}
-		filing, err := args.Store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
+		filing, err := args.Store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved, Container: args.Scan.Container})
 		if err != nil {
 			return result, err
 		}

@@ -153,6 +153,8 @@ func runUrProgramTemplateInstall(ctx context.Context, cli *urCli, options docopt
 	switch {
 	case result.Pending != "":
 		cli.printf("Waiting for approval %s\n", sidecar.HarnessSanitizeLine(result.Pending))
+	case result.Running:
+		cli.printf("Approved. The first run is on its way: ur program show %s\n", result.Program)
 	case result.Parked:
 		cli.printf("First run waiting for review. Nothing pushed.\n")
 	default:

@@ -90,10 +90,10 @@ func (self *ProgramScheduler) holdStart(ctx context.Context, scheduleId Id, refu
 		if times.due.IsZero() {
 			return &ProgramScheduleResult{Next: times.next}, nil
 		}
-		catchUp, limit, err := programScheduleWindows(head.body, &self.Standing.program)
-		if err != nil {
-			return nil, err
+		if !self.Standing.program.scheduleWindows(head.body) {
+			return nil, ErrProgramScheduleRefused
 		}
+		catchUp := time.Duration(head.body.GetCatchUpMinutes()) * time.Minute
 		outcome, err := view.history.permitted(recordIdOf(head.body.GetProgramId()), now, self.Standing.program.ScheduleRunDayMaxCount)
 		if err != nil {
 			return nil, err
@@ -102,7 +102,8 @@ func (self *ProgramScheduler) holdStart(ctx context.Context, scheduleId Id, refu
 			// it would not start either way, so its skip is recorded and nothing waits
 			return self.settleHeld(ctx, scheduleId, head.entryId)
 		}
-		pause = &programSchedulePause{due: times.due, trigger: head.body.GetTrigger(), zone: head.body.GetZone(), deadline: now.Add(limit)}
+		pause = &programSchedulePause{due: times.due, trigger: head.body.GetTrigger(), zone: head.body.GetZone(),
+			deadline: now.Add(time.Duration(head.body.GetPauseLimitMinutes()) * time.Minute)}
 		self.hold.Store(pause)
 		waits(refusal)
 	}
@@ -128,14 +129,4 @@ func (self *ProgramScheduler) settleHeld(ctx context.Context, scheduleId Id, exp
 	}
 	result.Outcome = ProgramSchedulePausedTimeout
 	return result, errors.Join(ErrProgramSchedulePausedTimeout, self.finish(ctx, scheduleId, result))
-}
-
-// The catch-up window and pause limit body names, within the settings' ranges.
-func programScheduleWindows(body *protocol.ProgramScheduleBody, settings *ProgramSettings) (time.Duration, time.Duration, error) {
-	catchUp := time.Duration(body.GetCatchUpMinutes()) * time.Minute
-	pause := time.Duration(body.GetPauseLimitMinutes()) * time.Minute
-	if catchUp < settings.CatchUpMin || catchUp > settings.CatchUpMax || pause < settings.PauseLimitMin || pause > settings.PauseLimitMax {
-		return 0, 0, ErrProgramScheduleRefused
-	}
-	return catchUp, pause, nil
 }

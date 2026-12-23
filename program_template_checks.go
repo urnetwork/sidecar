@@ -69,6 +69,8 @@ type ProgramTemplateChecksView struct {
 	Fast      *ProgramTemplateFastLoop   `json:"fast,omitempty"`
 	Open      *ProgramTemplatePullStatus `json:"open,omitempty"`
 	Changes   *ProgramTemplatePullStatus `json:"changes,omitempty"`
+	// What the last finished run came to, from its schedule's record (§41.8).
+	Last *ProgramTemplateRunResult `json:"last,omitempty"`
 }
 
 // Sealed per-run detail is separate from the bounded history. It can still
