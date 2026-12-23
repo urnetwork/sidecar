@@ -191,3 +191,40 @@ func TestTheHostedStoreTakesNoExportOfAnotherLog(t *testing.T) {
 	}
 	phone.expectRestored("on the hosted store", "")
 }
+
+// A device the export's log admits already files nothing there: the words are held to its member's binding, and the
+// store opens with keys this device still has of it, or not at all.
+func TestAnExportOfAStoreThisDeviceUsedFilesNothing(t *testing.T) {
+	loss := newStorageRestoreTestLoss(t, "new phone")
+	nasId := NewId()
+	phone := newStorageRestoreTestPhoneAt(t, loss, &nasId)
+	if err := phone.importExport(t.Context(), loss.folder); err != nil {
+		t.Fatal(err)
+	}
+	record, err := phone.sidecar.storageStateRecord()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &storageJoinRecoveryStore{sidecar: phone.sidecar, entry: storageRestoredEntry(phone.device.sidecarId, record.StoreRestored)}
+	if err := store.CatchUp(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tip := store.Pin().GetVersion()
+	if result, err := phone.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, recoverTestWords(t, 0x41)), SidecarActConfirmed); !errors.Is(err, ErrSidecarRecoveryUnbound) {
+		t.Fatalf("another person's words: %+v, %v", result, err)
+	}
+	// this phone never held that store's keys
+	if result, err := phone.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, loss.words), SidecarActConfirmed); err == nil || errors.Is(err, ErrSidecarRecoveryAdmitted) {
+		t.Fatalf("a store without its keys: %+v, %v", result, err)
+	}
+	if err := store.CatchUp(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if now := store.Pin().GetVersion(); now != tip {
+		t.Errorf("the words took the export's log from %d to %d", tip, now)
+	}
+	phone.expectRestored("still closed", StorageRestoredWords)
+	if migrations, err := phone.sidecar.StorageMigrations().List(); err != nil || len(migrations) != 0 {
+		t.Errorf("a closed store's move is recorded: %d, %v", len(migrations), err)
+	}
+}

@@ -13,6 +13,8 @@
 //	          recovery keeps is the store's own, in its migration clients' namespace, so nothing this device does in
 //	          the store it uses waits for it, and nothing in that store's log says the words were typed. Once that
 //	          log admits this device, storage.state says the words are wanted again
+//	          A device that log admits already, as one that used the store before, opens it with the keys its own
+//	          keychain has, the words only held to the member's binding there
 //	anchor    typed again once that log admits this device, they open the store: its migration clients take the config
 //	          group's key from the member's recovery wrap and check the export's Genesis against the words'
 //	          genesis_sig before any key is kept, then take each repo's key from its wrap. A failure, an export
@@ -50,6 +52,9 @@ var (
 	// The export holds no repo the member's words read.
 	errStorageRestoreEmpty = errors.New("storage: the export holds nothing to bring in: give it up")
 )
+
+// What an opened import waits for, in the person's words.
+const importedWaiting = "the export is open: its repos move into the store you use once you start it, with ur storage migrate"
 
 // Gives a recovery the store an export brought back for the one in use.
 func init() {
@@ -146,15 +151,17 @@ func (self *Sidecar) importAdmitted(restored *storageStateRestored) {
 	self.StorageChanged()
 }
 
-// The recovery's record for a store whose log admits this device already, as one it used before: the words are held to
-// the member's binding there and file nothing.
-func (self *Sidecar) admittedImportRecord(records SidecarSecrets, keys *RecoveryKeys, store SidecarAuthority) (*sidecarRecoveryRecord, error) {
+// The words for a store whose log admits this device already, not by them: one it used before, whose keys its own
+// keychain still has. They are held to the member's binding there, file nothing and open nothing themselves.
+func (self *Sidecar) openAdmittedImport(ctx context.Context, identity *SidecarIdentity, restored *storageStateRestored, keys *RecoveryKeys, store SidecarAuthority) (*SidecarRecovery, error) {
 	memberId, err := self.recoveryMember(store, keys)
 	if err != nil {
 		return nil, err
 	}
-	record := &sidecarRecoveryRecord{MemberId: memberId, KeySha256: keys.KeySha256(), Phase: SidecarRecoveryPending}
-	return record, persistSidecarRecoveryRecord(records, record)
+	if err := self.openImported(ctx, identity, restored, nil); err != nil {
+		return nil, fmt.Errorf("the store the export brought back does not open with the keys this device has of it: %w", err)
+	}
+	return &SidecarRecovery{Phase: SidecarRecoveryAnchored, MemberId: memberId, Waiting: importedWaiting}, nil
 }
 
 // See recoveryImportedStore: the words row, then the rows after it.
@@ -181,9 +188,8 @@ func (self *Sidecar) recoverImported(ctx context.Context, identity *SidecarIdent
 		return self.recoveryResult(record, store), true, ErrSidecarRecoveryStopped
 	}
 	if record == nil && self.admittedBy(store) {
-		if record, err = self.admittedImportRecord(records, keys, store); err != nil {
-			return nil, true, err
-		}
+		result, err := self.openAdmittedImport(ctx, identity, restored, keys, store)
+		return result, true, err
 	}
 	if record == nil || record.Phase == SidecarRecoveryPending {
 		result, err := self.recoverIntoStore(ctx, identity, records, keys, record, store)
@@ -203,12 +209,12 @@ func (self *Sidecar) recoverImported(ctx context.Context, identity *SidecarIdent
 		return result, true, nil
 	}
 	if err == nil {
-		result.Waiting = "the export is open: its repos move into the store you use once you start it, with ur storage migrate"
+		result.Waiting = importedWaiting
 	}
 	return result, true, err
 }
 
-// The anchor, admin and move rows.
+// The anchor, admin and move rows; with no recovery the store opens with the keys this device has of it.
 func (self *Sidecar) openImported(ctx context.Context, identity *SidecarIdentity, restored *storageStateRestored, recovery *storageImportRecovery) error {
 	if err := self.checkImportMoves(restored.GenesisSha256, restored); err != nil {
 		return err
