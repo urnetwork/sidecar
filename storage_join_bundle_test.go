@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"runtime"
 	"testing"
 	"time"
 
@@ -333,7 +334,7 @@ func TestAPreApprovedKeyOnCommunityHoldsItsBundleForTheStore(t *testing.T) {
 	world.sidecar.storageJoin().takeBundle(admission).erase()
 }
 
-// A clock whose timers are due as they are set, and are given a moment to run before the setter goes on.
+// A clock whose timers are due as they are set, and run before the setter goes on, up to a lock that the setter holds.
 type storageJoinBundleDueClock struct {
 	*identityTestClock
 	done chan struct{}
@@ -347,9 +348,16 @@ func (self *storageJoinBundleDueClock) AfterFunc(timeout time.Duration, function
 		defer close(self.done)
 		function()
 	}()
-	select {
-	case <-self.done:
-	case <-time.After(50 * time.Millisecond):
+	guard := time.After(testScaled(30 * time.Second))
+	for !testParkedAt("sync.Mutex.Lock", "sidecar.(*storageJoinBundleDueClock).AfterFunc.func") {
+		select {
+		case <-self.done:
+			return func() bool { return false }
+		case <-guard:
+			panic("the timer's function neither ended nor waits for a lock")
+		default:
+			runtime.Gosched()
+		}
 	}
 	return func() bool { return false }
 }

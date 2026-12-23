@@ -42,8 +42,8 @@ var Exceptions = map[string]string{
 	"harness_compact_testhooks.go:HarnessAwaitSummaryForTest:<-running.ahead.done": "A case joins the prepared summary between prompts, when no turn waits.",
 	"harness_compact_testhooks.go:HarnessAwaitSummaryForTest:<-ctx.Done()":         "The case's own bound on that join.",
 
-	"harness_reopen.go:reopenAsClaimsLapse:<-self.clock.After(self.settings.SessionClaimDuration)": "Pace a restarted daemon's reopening while its own earlier claim lapses. No run is open yet, so no agent waits.",
-	"harness_reopen.go:reopenAsClaimsLapse:<-ctx.Done()":                                           "The daemon's stop ends that pacing.",
+	"harness_reopen.go:reopenAsClaimsLapse:<-self.clock.After(wait)": "Pace a restarted daemon's reopening while its own earlier claim lapses. No run is open yet, so no agent waits.",
+	"harness_reopen.go:reopenAsClaimsLapse:<-ctx.Done()":             "The daemon's stop ends that pacing.",
 
 	"harness_agent.go:closeAgentWhere:self.jobs.workers.Wait()":                "Join tool workers after lifetime cancellation before reclaiming the workspace.",
 	"harness_agent.go:closeAgentWhere:self.summaries.Wait()":                   "Join the canceled provisional summary after the owning turn has stopped.",

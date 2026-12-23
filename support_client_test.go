@@ -658,6 +658,7 @@ func TestSupportPersonSwitchHoldsOnEveryDevice(t *testing.T) {
 func TestSupportPersonKeyGoesOnWithoutAVaultThatDoesNotAnswer(t *testing.T) {
 	world := newTestSupportWorld(t)
 	world.client.settings.PersonKeyWait, world.client.settings.PersonKeyTimeout = 10*time.Millisecond, time.Minute
+	world.client.clock = &testSupportDueClock{supportLogTestClock: world.clock}
 	person := &testSupportSlowPerson{asked: make(chan struct{}, 8), answers: make(chan *SupportPersonKey)}
 	sources := *world.client.currentSources().SupportSources
 	sources.Person = person
@@ -715,6 +716,18 @@ func TestSupportPersonKeyGoesOnWithoutAVaultThatDoesNotAnswer(t *testing.T) {
 	if state, err := world.client.loadState(); err != nil || !state.PersonKey.Agents || state.PersonKey.AgentLogs {
 		t.Fatalf("the person's change became %+v, %v", state, err)
 	}
+}
+
+// A clock whose waits are over as they begin, with their time passed.
+type testSupportDueClock struct {
+	*supportLogTestClock
+}
+
+func (self *testSupportDueClock) After(timeout time.Duration) <-chan time.Time {
+	self.advance(max(timeout, 0))
+	due := make(chan time.Time, 1)
+	due <- self.Now()
+	return due
 }
 
 // The person's vault, which answers a read when the test does, or once the read is over.

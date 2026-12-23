@@ -154,7 +154,7 @@ func TestHarnessHostsHelpWhileTheModelAnswers(t *testing.T) {
 	if err := agent.Prompt(t.Context(), "Read the note.", nil); err != nil {
 		t.Fatal(err)
 	}
-	testMoveUntil(t, "no helper read the workspace", agent.readAhead.over)
+	awaitTestState(t, "no helper read the workspace", agent.readAhead.over)
 	close(release)
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)

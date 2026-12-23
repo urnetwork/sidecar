@@ -18,7 +18,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -1634,7 +1633,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		fileArgs.OnlyMatching = false
 		scanArgs = &fileArgs
 	}
-	started := time.Now()
+	started := RealClock{}.Now()
 	hasContext := args.BeforeContextLineCount > 0 || args.AfterContextLineCount > 0
 	// The shared compiler accounts for both bytes and line or text assertions.
 	lineBuffered := compiled != nil && !compiled.multiline
@@ -1834,7 +1833,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		var shown *rgPrintTextFile
 		// the same printer as either, and nil without one
 		var printer rgPrintFile
-		searchStarted := time.Now()
+		searchStarted := RealClock{}.Now()
 		redact := func(text []byte) ([]byte, error) { return self.redact(ctx, text) }
 		if summaryMode {
 			summary = &harnessRgSummaryCounts{countLineOccurrences: args.Stats || args.Mode == rgArgsModeCount && args.OnlyMatching && !args.InvertMatch}
@@ -1894,7 +1893,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			fileOutput.summary(args, file, summary, !explicit && warningAt >= 0)
 			if args.Stats {
 				stats := rgPrintJsonStats{
-					elapsed: time.Since(searchStarted), searchCount: 1, searchedByteCount: uint64(searchedByteCount),
+					elapsed: RealClock{}.Now().Sub(searchStarted), searchCount: 1, searchedByteCount: uint64(searchedByteCount),
 					matchedLineCount: summary.lineCount, matchCount: summary.occurrences,
 				}
 				if summary.selected != 0 {
@@ -1962,9 +1961,9 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		return nil, terminal
 	}
 	if (jsonMode || args.quietJson) && output.stop != harnessRgOutputLimit {
-		output.trustedFile().stdout(string(rgPrintJsonSummary(&output.json, time.Since(started))))
+		output.trustedFile().stdout(string(rgPrintJsonSummary(&output.json, RealClock{}.Now().Sub(started))))
 	} else if args.Stats && args.Mode != rgArgsModeFiles && output.stop != harnessRgOutputLimit {
-		output.trustedFile().stdout(rgPrintStats(&output.json, time.Since(started)))
+		output.trustedFile().stdout(rgPrintStats(&output.json, RealClock{}.Now().Sub(started)))
 	}
 	if 0 < unsearched.unsearchedCount && output.stop == "" {
 		output.stop = harnessRgReadLimit

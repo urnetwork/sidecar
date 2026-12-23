@@ -129,11 +129,7 @@ func TestHarnessCloseWaitsForWriterCopy(t *testing.T) {
 	case <-time.After(testScaled(60 * time.Second)):
 		t.Fatal("the Harness's close left the writer open")
 	}
-	select {
-	case <-closed:
-		t.Fatal("the Harness closed ahead of a copy on its way out")
-	case <-time.After(testScaled(time.Second)):
-	}
+	awaitTestParked(t, "the Harness's close, with a copy on its way out", "sync.WaitGroup.Wait", "sync.(*WaitGroup).Wait < sidecar.(*Harness).Close", closed)
 	release()
 	select {
 	case <-closed:

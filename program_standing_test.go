@@ -1382,7 +1382,8 @@ func TestProgramStandingOpensAgentsRepo(t *testing.T) {
 		{name: "a network without agent repos", enclave: true, answer: sidecar.ErrAgentReposOff, calls: 1, filed: true},
 		{name: "a store that is away", enclave: true, answer: away, calls: 1},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func() {
+			defer sidecar.NameTestCaseForTest(t, test.name)()
 			world := newTestStandingWorld(t)
 			calls := 0
 			sidecar.ProgramAgentsRepoForTest(world.standing, func(context.Context) error {
@@ -1408,6 +1409,6 @@ func TestProgramStandingOpensAgentsRepo(t *testing.T) {
 			if versions := len(world.schedules(review.Approval.Schedule.ScheduleId)); (versions == 1) != test.filed {
 				t.Fatalf("the vault holds %d versions of the schedule", versions)
 			}
-		})
+		}()
 	}
 }

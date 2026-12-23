@@ -152,25 +152,10 @@ func testMoveNext[T any](t *testing.T, c <-chan T, what string) T {
 	panic("unreachable")
 }
 
-// Reads state until it holds, within the fixture's own bound.
-func testMoveUntil(t *testing.T, what string, holds func() bool) {
-	t.Helper()
-	bound := time.After(testScaled(30 * time.Second))
-	poll := time.NewTicker(time.Millisecond)
-	defer poll.Stop()
-	for !holds() {
-		select {
-		case <-poll.C:
-		case <-bound:
-			t.Fatalf("%s before the fixture deadline", what)
-		}
-	}
-}
-
 // What is still to wake the parent, once it is count.
 func (self *testMoveWorld) waking(t *testing.T, count int) {
 	t.Helper()
-	testMoveUntil(t, "the run waits for something else", func() bool {
+	awaitTestState(t, "the run waits for something else", func() bool {
 		self.agent.stateLock.Lock()
 		defer self.agent.stateLock.Unlock()
 		return self.agent.wakingCount == count
@@ -181,7 +166,7 @@ func (self *testMoveWorld) waking(t *testing.T, count int) {
 func (self *testMoveWorld) reports(t *testing.T) []*harnessQueued {
 	t.Helper()
 	var reports []*harnessQueued
-	testMoveUntil(t, "the step did not report", func() bool {
+	awaitTestState(t, "the step did not report", func() bool {
 		self.agent.stateLock.Lock()
 		defer self.agent.stateLock.Unlock()
 		reports = slices.Clone(self.agent.steering)
@@ -193,7 +178,7 @@ func (self *testMoveWorld) reports(t *testing.T) []*harnessQueued {
 // The search for another host ended.
 func (self *testMoveWorld) searched(t *testing.T) {
 	t.Helper()
-	testMoveUntil(t, "the search did not end", func() bool {
+	awaitTestState(t, "the search did not end", func() bool {
 		self.place.stateLock.Lock()
 		defer self.place.stateLock.Unlock()
 		return !self.place.looking
@@ -226,7 +211,7 @@ func (self *testMoveWorld) startWaitingHere(t *testing.T) (*harnessAgent, chan e
 		lease.close()
 		ended <- err
 	}()
-	testMoveUntil(t, "the child's call did not wait", func() bool {
+	awaitTestState(t, "the child's call did not wait", func() bool {
 		self.clock.stateLock.Lock()
 		defer self.clock.stateLock.Unlock()
 		hold := self.clock.now.Add(self.pool.settings.MoveWait)
