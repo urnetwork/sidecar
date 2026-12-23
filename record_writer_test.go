@@ -510,7 +510,12 @@ func (self *testRecordWorld) storedEntries(writerId sidecar.Id) []*testRecordSto
 					sealed := entry.GetSealedBody()
 					if entry.GetBodyApart() {
 						path := "s/" + strings.TrimPrefix(streamEntry.Path, "e/")
-						if sealed, err = reader.ReadBody(self.t.Context(), self.vaultId, writerId, version.Version, path); err != nil {
+						file, err := reader.ReadBody(self.t.Context(), self.vaultId, writerId, version.Version, path)
+						if err != nil {
+							self.t.Fatal(err)
+						}
+						sealed, err = io.ReadAll(file.Reader())
+						if err = errors.Join(err, file.Close()); err != nil {
 							self.t.Fatal(err)
 						}
 					}
