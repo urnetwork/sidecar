@@ -121,11 +121,13 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 			answer.clear()
 		}
 	}()
-	if err != nil || ctx.Err() != nil {
-		return nil, ErrHumanInputDeclined
-	}
+	// Before anything the dialog says: closing one that could not be answered declines nothing, and as a decline it
+	// would count against the field on a device that can (HumanInputSettings.DeclineCount)
 	if !usable {
 		return nil, ErrHumanInputUnavailable
+	}
+	if err != nil || ctx.Err() != nil {
+		return nil, ErrHumanInputDeclined
 	}
 	if !humanInputDialogAnswer(request, answer) {
 		return nil, ErrHumanInputField

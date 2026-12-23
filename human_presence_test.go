@@ -196,7 +196,7 @@ func TestHumanInputDeviceUnsupported(t *testing.T) {
 		}
 		return nil, ErrHumanInputDeclined
 	}
-	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputDeclined) {
+	if _, err := device.Prompt(t.Context(), request); !errors.Is(err, ErrHumanInputUnavailable) {
 		t.Fatal(err)
 	}
 	ended, end := context.WithCancel(t.Context())
@@ -205,8 +205,56 @@ func TestHumanInputDeviceUnsupported(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	if _, err := device.Prompt(ended, request); !errors.Is(err, ErrHumanInputDeclined) {
+	if _, err := device.Prompt(ended, request); !errors.Is(err, ErrHumanInputUnavailable) {
 		t.Fatal(err)
+	}
+}
+
+// Closing a dialog that this device could not answer is no decline: once the
+// person can be checked, the same field is asked for in the same run.
+func TestHumanInputDeviceNoPresenceIsNoDecline(t *testing.T) {
+	device, world, request := newTestHumanDevice(t)
+	answer := device.dialog
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId = request.DeviceId
+	settings.Clock = world.sidecar.clock
+	settings.Host = device
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.EndRun(request.RunId)
+	world.authority.stateLock.Lock()
+	keys := world.authority.liveKeys
+	world.authority.liveKeys = nil
+	world.authority.stateLock.Unlock()
+	shownCount := 0
+	device.dialog = func(_ context.Context, shown *HumanInputRequest) (*HumanInputAnswer, error) {
+		shownCount += 1
+		if !shown.NoPresence {
+			t.Error("the dialog was not told that this device can't answer")
+		}
+		return nil, ErrHumanInputDeclined
+	}
+	for range settings.DeclineCount {
+		if _, err := input.resolve(t.Context(), *request, request.Fields); !errors.Is(err, ErrHumanInputUnavailable) {
+			t.Fatal(err)
+		}
+	}
+	if shownCount != settings.DeclineCount {
+		t.Fatalf("the dialog was shown %d times", shownCount)
+	}
+	world.authority.stateLock.Lock()
+	world.authority.liveKeys = keys
+	world.authority.stateLock.Unlock()
+	device.dialog = answer
+	values, err := input.resolve(t.Context(), *request, request.Fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer values.close()
+	if len(values.byField[request.Fields[0]]) == 0 {
+		t.Error("the field was not filled")
 	}
 }
 

@@ -48,6 +48,12 @@ func TestApprovalUntrustedProse(t *testing.T) {
 		{"a\tb\r\nc", "a\\u{0009}b\\u{000D}\nc"},
 		{"a\u2028b\u3164c\xff", `a\u{2028}b\u{3164}c\x{FF}`},
 		{`C:\new \u{202E}`, `C:\\new \\u{202E}`},
+		// two empty lines stay, and no further one, of spaces neither
+		{"a\n\n\nb\n\n\nc", "a\n\n\nb\n\n\nc"},
+		{"a\n\n\n\nb", "a\n\n\n\\u{000A}b"},
+		{"a\n \n\u00a0\n\u2800\n\nb", "a\n \n\u00a0\n\u2800\\u{000A}\\u{000A}b"},
+		{"\n\n\n\nb", "\n\n\\u{000A}\\u{000A}b"},
+		{"yes" + strings.Repeat("\n", 300) + "and delete it", "yes\n\n\n" + strings.Repeat(`\u{000A}`, 297) + "and delete it"},
 	} {
 		if shown := ApprovalUntrustedProse(test.text); shown != test.shown {
 			t.Errorf("%+q is shown as %+q, not %+q", test.text, shown, test.shown)
@@ -95,6 +101,8 @@ func TestApprovalUntrustedPreviews(t *testing.T) {
 		// a preview is exact: no joiner stays
 		{[]string{"\u0645\u06cc\u200c\u0631"}, []string{"\u0645\u06cc\\u{200C}\u0631"}},
 		{[]string{"a\r\nb"}, []string{"a\\u{000D}\nb"}},
+		{[]string{"a" + strings.Repeat("\n", 300) + "b"}, []string{"a\n\n\n" + strings.Repeat(`\u{000A}`, 297) + "b"}},
+		{[]string{"a\n\t\n\t\n\t\nb"}, []string{"a\n  \n  \n  \\u{000A}b"}},
 		// tabs or spaces is all that tells these apart
 		{[]string{"all:\n\tgo test", "all:\n  go test"}, []string{"all:\n\\u{0009}go test", "all:\n\\u{0020}\\u{0020}go test"}},
 		{[]string{"a\n", "a"}, []string{"a\n", "a"}},

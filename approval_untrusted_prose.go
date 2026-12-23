@@ -9,7 +9,8 @@
 //	           U+200C, between letters that join as Arabic's do. Never between Latin, Greek, Cyrillic or digits
 //	emoji      U+200D between two pictographs, and U+FE0E or U+FE0F right after one or in a keycap
 //
-// and has everything else as the full rule writes it. What is approved to the byte, a call, a command, an address or a
+// and has everything else as the full rule writes it. No more than two empty lines in a row stay, there and in a preview:
+// more could push the end out of sight, so each further line feed is written out. What is approved to the byte, a call, a command, an address or a
 // path, takes the full rule, not this one, and so does an answer's preview, but for the tabs that indent it.
 //
 // Package-level functions, safe for concurrent use.
@@ -32,6 +33,9 @@ const (
 	approvalEmojiSelector      = '\ufe0f'
 	approvalKeycap             = '\u20e3'
 )
+
+// How many empty lines in a row stay.
+const approvalEmptyLinesMaxCount = 2
 
 // How many tabs in a row may indent a line of a preview.
 const approvalPreviewIndentMaxCount = 16
@@ -115,18 +119,54 @@ func approvalProseKeeps(before string, joiner rune, after string) bool {
 	return err == nil
 }
 
-// text as sentences a person reads before a yes, its line feeds kept: see the file header.
+// text as sentences a person reads before a yes, its lines kept: see the file header.
 func ApprovalUntrustedProse(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = approvalProseLine(line)
+	}
+	return approvalUntrustedJoin(lines)
+}
+
+func approvalProseLine(line string) string {
 	builder := strings.Builder{}
 	start := 0
-	for at, r := range text {
-		if r == '\n' || approvalUntrustedEscaped(r) && approvalProseKeeps(text[:at], r, text[at+utf8.RuneLen(r):]) {
-			approvalUntrustedWrite(&builder, text[start:at])
+	for at, r := range line {
+		if approvalUntrustedEscaped(r) && approvalProseKeeps(line[:at], r, line[at+utf8.RuneLen(r):]) {
+			approvalUntrustedWrite(&builder, line[start:at])
 			builder.WriteRune(r)
 			start = at + utf8.RuneLen(r)
 		}
 	}
-	approvalUntrustedWrite(&builder, text[start:])
+	approvalUntrustedWrite(&builder, line[start:])
+	return builder.String()
+}
+
+// Whether a line as shown has nothing to see: spaces alone, or the empty braille pattern.
+func approvalUntrustedIsEmpty(line string) bool {
+	return !strings.ContainsFunc(line, func(r rune) bool { return !unicode.Is(unicode.Zs, r) && r != '\u2800' })
+}
+
+// Lines as shown under each other. The line feed that ends a third empty line in a row, or a further one, is written
+// out, so that what follows stands right below.
+func approvalUntrustedJoin(lines []string) string {
+	builder := strings.Builder{}
+	emptyCount := 0
+	for i, line := range lines {
+		if 0 < i {
+			if approvalEmptyLinesMaxCount < emptyCount {
+				approvalUntrustedWrite(&builder, "\n")
+			} else {
+				builder.WriteByte('\n')
+			}
+		}
+		builder.WriteString(line)
+		if approvalUntrustedIsEmpty(line) {
+			emptyCount += 1
+		} else {
+			emptyCount = 0
+		}
+	}
 	return builder.String()
 }
 
@@ -151,7 +191,7 @@ func ApprovalUntrustedPreviews(texts []string) []string {
 			indent := strings.Replace(line[:len(line)-len(words)], "\t", "  ", approvalPreviewIndentMaxCount)
 			lines[i] = ApprovalUntrustedText(indent + words)
 		}
-		return strings.Join(lines, "\n")
+		return approvalUntrustedJoin(lines)
 	})
 }
 
@@ -175,7 +215,7 @@ func approvalUntrustedApart(texts []string, show func(text string) string) []str
 			for j, line := range lines {
 				lines[j] = approvalUntrustedExactLine(line)
 			}
-			shown[i] = strings.Join(lines, "\n")
+			shown[i] = approvalUntrustedJoin(lines)
 		}
 	}
 	return shown
