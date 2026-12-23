@@ -499,6 +499,7 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		EventRingEventCount:    1024,
 		EventReplyEventCount:   256,
 		EventWaitTimeout:       25 * time.Second,
+		GitSshConnCount:        32,
 		PresenceActTimeout:     2 * time.Minute,
 		PresenceActCount:       16,
 		ClockSkewThreshold:     5 * time.Minute,

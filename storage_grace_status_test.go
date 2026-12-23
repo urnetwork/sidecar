@@ -162,3 +162,36 @@ func TestStorageGraceStatusOnlyOnAnOwnersDevice(t *testing.T) {
 		clock = &testStorageClock{now: start}
 	}
 }
+
+// GraceReason follows api's answer with its grace: payment_failed in a lapse it came with, "" once an answer names none,
+// for a grace of another kind, and with no grace at all.
+func TestStorageGraceStatusNamesAFailedPayment(t *testing.T) {
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	clock := &testStorageClock{now: start}
+	instance, _, _ := enrolledInstance(t)
+	end := start.Add(90 * testGraceDay)
+	sidecar := newTestGraceSidecar(t, instance, NewId(), clock, StorageGraceKindLapse, end)
+	status := NewStorageGraceStatus(sidecar, nil)
+	defer status.Close()
+	graced := func(kind string) *QuotaLimits {
+		return &QuotaLimits{Tier: storageTierCommunity, Limits: map[string]int64{}, GraceKind: kind, GraceEndTime: &end}
+	}
+	networkId := sidecar.enrolledNetworkId()
+	for _, c := range []struct {
+		limits *QuotaLimits
+		reason string
+		want   string
+	}{
+		{limits: graced(StorageGraceKindLapse), reason: StorageGraceReasonPaymentFailed, want: StorageGraceReasonPaymentFailed},
+		{limits: graced(StorageGraceKindLapse), reason: "", want: ""},
+		{limits: graced(StorageGraceKindChosen), reason: StorageGraceReasonPaymentFailed, want: ""},
+		{limits: graced(StorageGraceKindChange), reason: StorageGraceReasonPaymentFailed, want: ""},
+		{limits: &QuotaLimits{Tier: storageTierTeam, Limits: map[string]int64{}}, reason: StorageGraceReasonPaymentFailed, want: ""},
+	} {
+		sidecar.setNetworkStorageLimitsWithReason(networkId, c.limits, c.reason)
+		state := sidecar.StorageStatus()
+		if state.GraceReason != c.want || state.GraceKind != c.limits.GraceKind {
+			t.Errorf("%q with %q: the status reads %q with %q", c.limits.GraceKind, c.reason, state.GraceKind, state.GraceReason)
+		}
+	}
+}
