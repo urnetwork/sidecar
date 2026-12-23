@@ -280,6 +280,7 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 	}
 	if call.EnclaveId != self.args.EnclaveId || call.Incarnation != self.args.Incarnation || !authorized() {
 		fail(ErrProgramImportChanged)
+		link.drain()
 		return
 	}
 	stopAlive := link.alive()
@@ -293,6 +294,7 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 	body, err := self.body(link)
 	if err != nil {
 		fail(err)
+		link.drain()
 		return
 	}
 	defer body.close()

@@ -639,6 +639,10 @@ func TestProgramImportRoomsStrangers(t *testing.T) {
 		if err := world.rooms.call(world.ctx, target, programImportOpObserve, struct{}{}, nil, nil, 0, observed); !errors.Is(err, ErrProgramImportChanged) {
 			t.Fatal(err)
 		}
+		// a refusal reaches a caller that is still sending
+		if err := world.rooms.call(world.ctx, target, programImportOpSetup, struct{}{}, bytes.NewReader(make([]byte, 1<<20)), nil, 0, nil); !errors.Is(err, ErrProgramImportChanged) {
+			t.Fatal("with a body", err)
+		}
 	}
 	for _, incoming := range []*StreamIncoming{
 		nil, {Target: programImportRoomTarget}, {Target: "ur/other", Peer: &SubprotocolPeerIdentity{SidecarId: NewId()}},

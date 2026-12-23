@@ -221,6 +221,13 @@ func (self *programImportRoomLink) sendBody(body io.Reader) error {
 	return self.send(programImportFrameEnd, nil)
 }
 
+// Passes over what the other side still sends, until it has read this side's refusal and closed, or for SilenceTimeout: a
+// stream closed over unread bytes may lose the refusal.
+func (self *programImportRoomLink) drain() {
+	self.conn.SetReadDeadline(time.Now().Add(self.settings.SilenceTimeout))
+	io.Copy(io.Discard, self.conn)
+}
+
 // Reads the body the other side sends, to its end. See io.Reader.
 func (self *programImportRoomLink) Read(p []byte) (int, error) {
 	for len(self.part) == 0 {
@@ -307,6 +314,7 @@ func (self *programImportRoomLink) call(ctx context.Context, target EnclaveLifec
 	defer self.conn.Close()
 	stop := context.AfterFunc(ctx, func() { self.conn.Close() })
 	defer stop()
+	sent, sendErr := make(chan struct{}), error(nil)
 	ended := func(err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -324,21 +332,31 @@ func (self *programImportRoomLink) call(ctx context.Context, target EnclaveLifec
 	if err := self.sendJson(programImportFrameCall, &programImportRoomCall{Op: op, EnclaveId: target.EnclaveId, Incarnation: target.Incarnation, Args: raw}); err != nil {
 		return ended(err)
 	}
-	if err := self.sendBody(body); err != nil {
-		// the room may have said why before it stopped reading
-		if _, readErr := self.Read(make([]byte, 1)); errors.As(readErr, new(*programImportRoomRefusal)) {
-			return ended(readErr)
-		}
-		return ended(err)
-	}
 	stopAlive := self.alive()
 	defer stopAlive()
+	// a room may refuse before it has read the body, so its answer is read while the body goes out
+	go func() {
+		defer close(sent)
+		if sendErr = self.sendBody(body); sendErr != nil {
+			self.conn.Close()
+		}
+	}()
+	// nothing reads body once this has returned
+	defer func() {
+		self.conn.Close()
+		<-sent
+	}()
 	if reply == nil {
 		reply, limit = io.Discard, 0
 	}
 	n, err := io.Copy(reply, io.LimitReader(self, limit+1))
 	if err != nil {
-		return ended(err)
+		if errors.As(err, new(*programImportRoomRefusal)) {
+			return ended(err)
+		}
+		self.conn.Close()
+		<-sent
+		return ended(errors.Join(err, sendErr))
 	}
 	if limit < n {
 		return ErrProgramImportSnapshotSize
