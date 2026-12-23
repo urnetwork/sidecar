@@ -279,7 +279,7 @@ func (self *programTemplateNative) TemplateQuote(ctx context.Context, owner Prog
 		return ProgramTemplateDraftQuote{}, err
 	}
 	limits := self.settings.templateEval()
-	extra := uint64(1)
+	extra := uint64(0)
 	add := func(entry *InferCatalogEntry, runs int) {
 		if harnessRunBudgetBinds(entry) {
 			_, _, each := limits.price(entry)
@@ -288,7 +288,13 @@ func (self *programTemplateNative) TemplateQuote(ctx context.Context, owner Prog
 	}
 	add(drafter.Entry, 2)
 	add(worker.Entry, 2*templateEvalHeldTasks*self.settings.EvalRunCount)
-	return ProgramTemplateDraftQuote{Model: model, Label: string(info.Label), DisclosureId: info.DisclosureId, DisclosureVersion: info.DisclosureVersion, ExtraNanoUsd: extra}, ctx.Err()
+	return ProgramTemplateDraftQuote{Model: model, Label: string(info.Label), DisclosureId: info.DisclosureId, DisclosureVersion: info.DisclosureVersion, ExtraNanoUsd: templateDraftCents(extra)}, ctx.Err()
+}
+
+// What a person approves for the drafts: whole cents, never less than they can cost, and one where the models are free.
+func templateDraftCents(nanoUsd uint64) uint64 {
+	const cent = 10_000_000
+	return max((nanoUsd+cent-1)/cent, 1) * cent
 }
 
 // The evaluation of one opened run. Its model and its command line's version are what the last reports are compared by.
