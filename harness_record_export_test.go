@@ -60,6 +60,11 @@ func (self *HarnessRecordForTest) Seqs(run *SessionRun) (first uint64, last uint
 	return held.firstSeq, held.lastSeq
 }
 
+// Answers nil once every entry the run recorded before this call is in the vault.
+func (self *HarnessRecordForTest) Sent(ctx context.Context, run *SessionRun) error {
+	return self.journal.runSent(ctx, run.RunId)
+}
+
 // Frees the run as its agent's close does.
 func (self *HarnessRecordForTest) Forget(run *SessionRun) {
 	self.journal.forget(run.RunId)
