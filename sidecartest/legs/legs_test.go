@@ -109,6 +109,7 @@ func TestALegWithNoRunnerReadsNotRun(t *testing.T) {
 func TestFixturePassesInNodeAndAMismatchNamesItsLeg(t *testing.T) {
 	settings := fixtureSettings(t)
 	t.Setenv("GOMAXPROCS", "4")
+	t.Setenv("GODEBUG", "gctrace=0")
 	settings.RunPattern = "^TestFixturePasses$"
 	results := Run(context.Background(), settings, fixtureLegs("tests darwin/arm64", "tests js/wasm"))
 	for _, result := range results {

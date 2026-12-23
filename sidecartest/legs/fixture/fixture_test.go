@@ -7,6 +7,7 @@
 package fixture
 
 import (
+	"os"
 	"runtime"
 	"testing"
 
@@ -16,6 +17,9 @@ import (
 func TestFixturePasses(t *testing.T) {
 	if runtime.GOOS == "" {
 		t.Fatal("no GOOS")
+	}
+	if mode := os.Getenv("GODEBUG"); runtime.GOARCH == "wasm" && mode != "gcstoptheworld=1" {
+		t.Fatalf("the js/wasm leg's GODEBUG is %q, not the page Worker's", mode)
 	}
 }
 
