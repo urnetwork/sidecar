@@ -9,7 +9,11 @@ package sidecar
 
 import (
 	"bytes"
+	"fmt"
 )
+
+// A lock was held, so nothing of the owner was read. It is an ErrConnectionRefused.
+var errConnectionStatusBusy = fmt.Errorf("%w: it was busy", ErrConnectionRefused)
 
 // The local enrollment and the owner of its verified reads. The transport is relevant only without a member
 // replica. The identity's public fields are immutable.
@@ -49,11 +53,11 @@ func connectionStatusIdentityMatches(a, b *SidecarIdentity) bool {
 // memberReplicaLock before stateLock, including when it installs a fresh replica.
 func (self *Sidecar) connectionStatusOwner() (connectionStatusOwner, error) {
 	if !self.memberReplicaLock.TryLock() {
-		return connectionStatusOwner{}, ErrConnectionRefused
+		return connectionStatusOwner{}, errConnectionStatusBusy
 	}
 	defer self.memberReplicaLock.Unlock()
 	if !self.stateLock.TryLock() {
-		return connectionStatusOwner{}, ErrConnectionRefused
+		return connectionStatusOwner{}, errConnectionStatusBusy
 	}
 	defer self.stateLock.Unlock()
 	if self.closed || (self.ctx != nil && self.ctx.Err() != nil) {

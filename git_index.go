@@ -92,6 +92,9 @@ type GitIndexEntry struct {
 	// The assume-valid bit: the worktree holds no file here by design (see the file header).
 	Unwritten bool
 	Stat      GitStatData
+	// Read from .git/index, so its stat values were taken before that index was written; never set on an entry this
+	// command made from the file it wrote or read (GitWorktree.smudgeRacyEntries).
+	carried bool
 }
 
 // The index's entries, in git's order.
