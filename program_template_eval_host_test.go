@@ -58,7 +58,9 @@ func TestProgramTemplateEvalProofAge(t *testing.T) {
 	target := ProgramTemplateCheckout{Scope: ProgramTemplateRunScope{RunId: NewId()}, Template: "evals", Revision: NewId()}
 	guest := &templateEvalProofGuest{&testTemplateCheckGuest{testTemplateGuest: &testTemplateGuest{templateTestRunWork: tools, target: target}}}
 	clock := &templateEvalProofClock{now: time.UnixMilli(1_790_000_000_000)}
-	proofs, withdrawn, reading := 0, false, func() nil
+	proofs, withdrawn := 0, false
+	// what happens while a proof is read, nil for nothing
+	var reading func()
 	work := &programTemplateRun{private: guest, guard: &run.guard, clock: clock,
 		programTemplateGuest: programTemplateGuest{target: target, guest: guest, settings: run.settings, pins: run.pins, verified: maps.Clone(run.pins), checks: run.checks,
 			recheck: func(ctx context.Context, observed Id) error {
