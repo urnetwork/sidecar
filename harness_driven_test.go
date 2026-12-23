@@ -207,6 +207,10 @@ func (self *harnessDrivenTestWorld) record(t *testing.T) []string {
 			continue
 		}
 		message := node.Entry.Message()
+		if message.Role() == HarnessPiRoleSystem {
+			// every agent's record opens with its instructions, and a driven one's are its own program's
+			continue
+		}
 		line := string(message.Role()) + ": " + message.Text()
 		for _, call := range message.ToolCalls() {
 			line += " <" + call.Name + ">"

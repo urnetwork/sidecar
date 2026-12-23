@@ -94,14 +94,17 @@ func newTemplateAgentTest(t *testing.T, calls ...*harnessScriptedCall) (context.
 	program := &Program{Id: NewId(), Kind: ProgramKindTemplate, Name: "Guardrails", Entry: "fixer", Trusted: true, Template: run.template,
 		Agents: []ProgramAgent{{Spec: HarnessAgentSpec{Name: "fixer", Model: harnessTestModel, Profile: HarnessProfileEnclave, Tools: []string{harnessToolBash}}}}}
 	start := &ProgramScheduledStart{RunId: NewId(), ApprovalId: NewId(), Version: &ProgramVersion{Program: program, EntryId: NewId(), WriterSidecarId: NewId()}, Approval: run.approval}
-	start.Approval.Schedule = ProgramStandingSchedule{ProgramId: program.Id, ScheduleId: NewId(), PauseLimitMinutes: 60}
+	start.Approval.Schedule = ProgramStandingSchedule{ProgramId: program.Id, ScheduleId: NewId(), RunnerSidecarId: NewId(), PauseLimitMinutes: 60}
 	start.Approval.Agents = []*ProgramStandingAgent{{Name: "fixer", Model: harnessTestModel, Label: string(ComputeLabelA1), Reviewer: ProgramStandingReviewer{Choice: "none"}}}
 	start.Approval.Tools = []string{harnessToolBash}
 	start.Approval.RunBudget.Amount = 100 * harnessRunBudgetTestWorstCase
+	start.Approval.MonthBudget.Amount = start.Approval.RunBudget.Amount
 	run.recheck = func(context.Context) (uint64, int, error) { return 90 * harnessRunBudgetTestWorstCase, 4, nil }
 	origin := start.origin()
 	origin.clock = world.clock
 	origin.templateScheduler = &ProgramScheduler{}
+	// the approval stands, as the scheduler reads it again before a reviewer is appointed
+	origin.refresh = func(ctx context.Context) (*ProgramScheduledStart, error) { return start, ctx.Err() }
 	if err := origin.begin(start, DefaultProgramSettings()); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +173,8 @@ func TestProgramTemplateAgentRun(t *testing.T) {
 		t.Errorf("the agent holds the tools %+v", requests[0].Tools)
 	}
 	second := templateAgentTexts(requests[2])
-	if !strings.Contains(second[len(second)-1], "Your change didn't pass.") || !strings.Contains(second[len(second)-1], HarnessUntrustedText("the checks", result.refusals[0])) ||
+	asked := slices.IndexFunc(second, func(text string) bool { return strings.HasPrefix(text, "Your change didn't pass.") })
+	if asked <= slices.Index(second, "All checks pass.") || !strings.Contains(second[asked], HarnessUntrustedText("the checks", result.refusals[0])) ||
 		!slices.Contains(second, "All checks pass.") {
 		t.Errorf("the second attempt reads %q", second)
 	}

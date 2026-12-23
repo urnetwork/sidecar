@@ -67,7 +67,7 @@ func (self *importTransitionFixture) observe(ctx context.Context, event, phase s
 
 // A synthetic approved installation and its enrolled billing identity.
 func (self *importTransitionFixture) stopped() *ProgramImportSession {
-	s := &ProgramImportSession{id: NewId(), snapshot: ProgramSha256{1}, approved: 1_000_000_000, clock: self, runtime: self, limits: DefaultEnclaveTierLimits(), phase: "stopped"}
+	s := &ProgramImportSession{id: NewId(), snapshot: ProgramSha256{1}, approved: 1_000_000_000, clock: self, runtime: self, limits: DefaultEnclaveTierLimits(), wakeTimeout: time.Minute, phase: "stopped"}
 	self.session = s
 	self.charges = &ProgramImportCharges{
 		MemberId: NewId(), ProgramId: NewId(), BillingAgentId: NewId(), EnclaveId: s.id, Snapshot: s.snapshot,

@@ -314,7 +314,8 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 			}
 			return container(), &EnclaveDaemonService{Done: make(chan struct{}), Close: func() {}}, nil
 		},
-		Driver: self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
+		Refused: func(op string, err error) { self.t.Logf("the room refused %s: %v", op, err) },
+		Driver:  self.driver, Writes: self.writes, Clock: &self.clock, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
 		Billing: func(agentId Id) error { return self.bill(agentId) },
 		ReadVault: func(ctx context.Context, vaultId Id, path string, out io.Writer) error {
 			return self.vault.read(ctx, vaultId, path, 0, out)
@@ -637,6 +638,10 @@ func TestProgramImportRoomsStrangers(t *testing.T) {
 	} {
 		if err := world.rooms.call(world.ctx, target, programImportOpObserve, struct{}{}, nil, nil, 0, observed); !errors.Is(err, ErrProgramImportChanged) {
 			t.Fatal(err)
+		}
+		// a refusal reaches a caller that is still sending
+		if err := world.rooms.call(world.ctx, target, programImportOpSetup, struct{}{}, bytes.NewReader(make([]byte, 1<<20)), nil, 0, nil); !errors.Is(err, ErrProgramImportChanged) {
+			t.Fatal("with a body", err)
 		}
 	}
 	for _, incoming := range []*StreamIncoming{

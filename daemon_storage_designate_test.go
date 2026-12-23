@@ -225,8 +225,10 @@ func TestStoreDesignationMovesToAnOwnersOwnDeviceAlone(t *testing.T) {
 	holder, next := net.device("holder", net.ownerMemberId), net.device("next holder", net.ownerMemberId)
 	net.admitDevice(net.owner, holder, 0)
 	net.admitDevice(net.owner, next, 0)
-	unconsented := net.device("self enrolled", net.ownerMemberId)
-	net.admitDevice(net.owner, unconsented, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	otherOwner := testConfigId("another owner")
+	net.admitMember(net.owner, otherOwner, bridge.MemberRole_MEMBER_ROLE_OWNER)
+	unconsented := net.device("another owner's unconsented device", otherOwner)
+	net.admitDevice(net.owner, unconsented, 0)
 	paired := net.admitPaired("paired daemon")
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
 	designate := func(subject testConfigDevice) error {
@@ -267,6 +269,9 @@ func TestStoreDesignationEndsTheOldHoldersStore(t *testing.T) {
 			sidecar, actAuthority, deltaApi := newActTestSidecar(t)
 			key := testConfigSealKey(1)
 			t.Cleanup(sidecar.InstallConfigKeys(&testConfigKeys{key: key}))
+			// the store in use stays api's, which hears the statements here
+			sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			sidecar.RefreshCurrentStore()
 			sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 			net := newTestConfigNet(t)
 			signer := net.device("the person's desktop", net.ownerMemberId)
