@@ -369,10 +369,12 @@ type harnessRemoteUnsent struct {
 	err error
 }
 
+// The link's own error, in its words.
 func (self *harnessRemoteUnsent) Error() string {
 	return self.err.Error()
 }
 
+// So that errors.Is and errors.As find what ended the link.
 func (self *harnessRemoteUnsent) Unwrap() error {
 	return self.err
 }

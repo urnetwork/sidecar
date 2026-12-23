@@ -89,7 +89,7 @@ func TestProgramTemplateEvalProofAge(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, _, err = work.EvalCheck(ctx, tree, run.checks[1], run.pins["suite@1"], templateCheckEnvironment())
+		_, _, err = work.EvalCheck(ctx, templateEvalModes{commit: "base"}, tree, run.checks[1], run.pins["suite@1"], templateCheckEnvironment())
 		return err
 	}
 	proved := func(what string, want int, refused bool, step func() error) {
