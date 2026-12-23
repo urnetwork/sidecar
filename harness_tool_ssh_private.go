@@ -1,3 +1,5 @@
+//go:build !ios_extension && !sidecar_http && !js
+
 // The Harness's ssh_exec with a stand-in for a private input (DESIGN-COMPUTE 37.16).
 
 package sidecar
