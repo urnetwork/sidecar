@@ -11,6 +11,30 @@ import (
 	"testing"
 )
 
+// A store that says it takes no format 2 is told apart from one this device has not heard from.
+func TestMailBlockStoreTakes(t *testing.T) {
+	for _, test := range []struct {
+		admitted, known bool
+		maxFormat       int
+		want            error
+	}{
+		{admitted: true, known: true, maxFormat: 2},
+		{known: true, maxFormat: 2, want: ErrMailBlockFormat},
+		{maxFormat: 2, want: ErrMailUnbound},
+		{admitted: true, known: true, maxFormat: 1, want: ErrMailUnbound},
+	} {
+		settings := DefaultEvsSettings()
+		settings.MaxFormat = test.maxFormat
+		evs := &EvsClient{settings: settings, format2Source: func() (bool, bool) { return test.admitted, test.known }}
+		if err := mailBlockStoreTakes(evs); !errors.Is(err, test.want) {
+			t.Errorf("a store that answers %t, %t to format %d: %v, not %v", test.admitted, test.known, test.maxFormat, err, test.want)
+		}
+	}
+	if err := mailBlockStoreTakes(nil); !errors.Is(err, ErrMailUnbound) {
+		t.Errorf("no store: %v", err)
+	}
+}
+
 // Only a receiving device may open the block secret.
 func TestMailBlockSecretOnlyReceiversOpen(t *testing.T) {
 	ctx := context.Background()
