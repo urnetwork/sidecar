@@ -72,6 +72,12 @@ func (self *EvsWriteOptions) writeVersioning(repo *EvsRepo, plan *EvsWritePlan, 
 	if err != nil {
 		return 0, err
 	}
+	locked := state.Repo(repo.repoId).GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED
+	if self.reservedLfs() && self.Versioning != EvsVersioningOn && !admitted && !locked {
+		// the same for a git-lfs object, which counts versioned in a locked repo alone: git push says so while the
+		// person still has the file, where the object would look stored and open nowhere
+		return 0, fmt.Errorf("%w: git-lfs files need storage format 2, which this network does not have yet", ErrEvsFormatUnsupported)
+	}
 	rules := func() func(repoId Id, filePath string, size uint64) (uint32, error) {
 		repo.client.stateLock.Lock()
 		defer repo.client.stateLock.Unlock()
@@ -81,7 +87,7 @@ func (self *EvsWriteOptions) writeVersioning(repo *EvsRepo, plan *EvsWritePlan, 
 		Options: self, RepoId: repo.repoId, RepoKind: plan.repoKind, RefName: plan.refName, RefMode: plan.RefMode,
 		CreatesOnly:     evsEpochExempt(plan.RefKind) || (plan.RefKind == protocol.EvsRefKind_EVS_REF_OWNED && EvsRepoKindRecordClass(plan.repoKind)),
 		Path:            write.Path,
-		Locked:          state.Repo(repo.repoId).GetLock() == protocol.RepoVersioningLock_REPO_VERSIONING_LOCK_LOCKED,
+		Locked:          locked,
 		Format2Admitted: admitted,
 		Rules:           rules,
 	}
