@@ -295,10 +295,14 @@ func (self *SidecarApi) apiNow() time.Time {
 
 // Dates statements using the sequencer's clock offset at receipt, or local time before the first sample.
 func (self *SidecarApi) statementTime() time.Time {
-	now := self.now()
+	return self.now().Add(self.statementOffset())
+}
+
+// The sequencer's clock less this device's as statementTime adds it, zero before the first sample.
+func (self *SidecarApi) statementOffset() time.Duration {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return now.Add(self.apiClockLowerOffset)
+	return self.apiClockLowerOffset
 }
 
 // Whether requestUrl is on one of api's own origins, whose answers give api's clock. Another
