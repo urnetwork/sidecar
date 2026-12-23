@@ -3,8 +3,8 @@
 package sidecar_test
 
 import (
-	"slices"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
