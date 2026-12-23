@@ -109,7 +109,8 @@ type EvacuatorSettings struct {
 	// Minute directories one run reads and leaves waiting at most, before it stops looking further: a day's
 	// worth. Past it the run alarms, since evacuation is then stuck behind what it cannot settle.
 	RunWaitingMinuteCount int
-	// The most kept records' bytes one run spools before it stops taking minutes: 1 GiB of local disk.
+	// The most kept records' bytes one run spools before it stops taking minutes: 1 GiB of local disk, or 32 MiB of a
+	// browser Worker's memory.
 	SpoolByteCount int64
 	// The most kept records' bytes of one repo a run takes before it stops taking minutes, since a repo's
 	// container is built in memory: 64 MiB.
@@ -139,7 +140,7 @@ func DefaultEvacuatorSettings() *EvacuatorSettings {
 		ListLimit:             1000,
 		RunMinuteCount:        180,
 		RunWaitingMinuteCount: 1440,
-		SpoolByteCount:        1024 * 1024 * 1024,
+		SpoolByteCount:        defaultSpoolByteCount(),
 		RepoMoveByteCount:     64 * 1024 * 1024,
 		ResumeEntryCount:      64,
 	}

@@ -110,9 +110,9 @@ func TestAnAgentPlanRefusesWhatChangesNothing(t *testing.T) {
 }
 
 // An agent already revoked, as an enclave is once it stopped, is revoked again as compromised, whose cascade its removal
-// had none of; any other second revocation, a later compromise included, changes nothing.
+// had none of. A second removal, or the compromise that already revoked an agent, changes nothing.
 func TestAnAgentPlanRevokesAStoppedAgentAsCompromised(t *testing.T) {
-	net, _, first, _, _ := newTestConfigAgentNet(t)
+	net, _, first, second, _ := newTestConfigAgentNet(t)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, &bridge.SidecarRevoke{Header: net.header(), SidecarId: first.sidecarId.Bytes(),
 		Reason: bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED})
 	if _, err := net.log.State().AgentRevokePlan(first.sidecarId, AgentActRevoke, false, 0); !errors.Is(err, ErrAgentPlanNothing) {
@@ -130,8 +130,16 @@ func TestAnAgentPlanRevokesAStoppedAgentAsCompromised(t *testing.T) {
 	if row.GetRevokeReason() != bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_COMPROMISE || len(row.GetCascades()) == 0 {
 		t.Errorf("the agent's row after it: %v", row)
 	}
-	if _, err := net.log.State().AgentRevokePlan(first.sidecarId, AgentActRevoke, true, 0); !errors.Is(err, ErrAgentPlanNothing) {
-		t.Errorf("the same compromise again: %v", err)
+
+	plan, err = net.log.State().AgentRevokePlan(second.sidecarId, AgentActRevoke, true, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compromise = plan.statements[0].statement.(*bridge.SidecarRevoke)
+	compromise.Header = net.header()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, compromise)
+	if _, err := net.log.State().AgentRevokePlan(second.sidecarId, AgentActRevoke, true, 0); !errors.Is(err, ErrAgentPlanNothing) {
+		t.Errorf("the compromise that revoked an agent, again: %v", err)
 	}
 }
 

@@ -3,7 +3,6 @@ package sidecar
 import (
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -72,9 +71,5 @@ func TestConfigClientJudgesABridgeRuleWhenItsKeyArrives(t *testing.T) {
 	}
 
 	keys.take(testConfigSealKey(2))
-	for deadline := time.Now().Add(testScaled(30 * time.Second)); kindAt(waiting.Pin.GetVersion()) != BridgeBodyStanding; time.Sleep(time.Millisecond) {
-		if deadline.Before(time.Now()) {
-			t.Fatal("the rule still waits for the key that the keychain took")
-		}
-	}
+	awaitTestState(t, "the rule whose key the keychain took", func() bool { return kindAt(waiting.Pin.GetVersion()) == BridgeBodyStanding })
 }

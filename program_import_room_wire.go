@@ -25,7 +25,6 @@ import (
 	"io"
 	"net"
 	"sync"
-	"time"
 )
 
 // The stream target of an import's room. The daemon listens for it, outside the container.
@@ -159,7 +158,7 @@ func (self *programImportRoomLink) send(kind byte, payload []byte) error {
 	frame = append(frame, payload...)
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
-	self.conn.SetWriteDeadline(time.Now().Add(self.settings.SilenceTimeout))
+	self.conn.SetWriteDeadline(RealClock{}.Now().Add(self.settings.SilenceTimeout))
 	if _, err := self.conn.Write(frame); err != nil {
 		self.conn.Close()
 		return err
@@ -179,7 +178,7 @@ func (self *programImportRoomLink) sendJson(kind byte, message any) error {
 // Reads the next frame, passing over the other side's signs of life.
 func (self *programImportRoomLink) receive() (byte, []byte, error) {
 	for {
-		self.conn.SetReadDeadline(time.Now().Add(self.settings.SilenceTimeout))
+		self.conn.SetReadDeadline(RealClock{}.Now().Add(self.settings.SilenceTimeout))
 		var head [5]byte
 		if _, err := io.ReadFull(self.conn, head[:]); err != nil {
 			return 0, nil, err
@@ -221,7 +220,7 @@ func (self *programImportRoomLink) sendBody(body io.Reader) error {
 // Passes over what the other side still sends, until it has read this side's refusal and closed, or for SilenceTimeout: a
 // stream closed over unread bytes may lose the refusal.
 func (self *programImportRoomLink) drain() {
-	self.conn.SetReadDeadline(time.Now().Add(self.settings.SilenceTimeout))
+	self.conn.SetReadDeadline(RealClock{}.Now().Add(self.settings.SilenceTimeout))
 	io.Copy(io.Discard, self.conn)
 }
 
@@ -290,11 +289,9 @@ func (self *programImportRoomLink) alive() func() {
 	done, ended := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(ended)
-		tick := time.NewTicker(self.settings.AliveInterval)
-		defer tick.Stop()
 		for {
 			select {
-			case <-tick.C:
+			case <-(RealClock{}).After(self.settings.AliveInterval):
 				if self.send(programImportFrameAlive, nil) != nil {
 					return
 				}

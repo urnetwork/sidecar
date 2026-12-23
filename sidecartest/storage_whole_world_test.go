@@ -225,7 +225,8 @@ func testWholeMoveGoesOnFromEveryKill(t *testing.T, down bool) {
 		sidecar.StorageMigrateBarrierFree,
 		sidecar.StorageMigrateBarrierSwitch,
 	} {
-		t.Run("kill at "+string(kill), func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, "kill at "+string(kill))()
 			world := newWholeWorld(t)
 			world.down = down
 			killed := false
@@ -261,7 +262,7 @@ func testWholeMoveGoesOnFromEveryKill(t *testing.T, down bool) {
 			if world.switched != 1 || !migration.LogHandedOver {
 				t.Fatalf("the clients switched %d times, the log handed over %t", world.switched, migration.LogHandedOver)
 			}
-		})
+		}()
 	}
 }
 
@@ -402,5 +403,16 @@ func TestStorageWholeMoveBetweenHeldStoresIsRefused(t *testing.T) {
 	}
 	if world.sourceOpen != 0 {
 		t.Fatal("a refused move opened its stores")
+	}
+}
+
+// Names the table case a test failed in. Defer the returned func at the top of the case: it runs even when the case
+// stops the test with t.Fatal, so a failure says which case it came from.
+func nameTestCase(t *testing.T, name string) func() {
+	failedBefore := t.Failed()
+	return func() {
+		if !failedBefore && t.Failed() {
+			t.Logf("the failure above is in the case %q", name)
+		}
 	}
 }

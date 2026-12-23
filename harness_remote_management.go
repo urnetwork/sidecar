@@ -357,10 +357,24 @@ func (self *harnessManagementHost) redialWithLock() error {
 func (self *HarnessManagement) dialedWithLock(ctx context.Context) (*HarnessRemoteSession, error) {
 	if _, run := HarnessCallFromContext(ctx); !run && ctx.Err() == nil && self.host.owners[self] && self.life.Err() == nil {
 		if err := self.host.redialWithLock(); err != nil {
-			return nil, err
+			return nil, &harnessRemoteUndialed{err: err}
 		}
 	}
 	return self.currentWithLock(ctx)
+}
+
+// Why a down link could not be dialed for an act, which therefore was not sent. An act that fails any other way may have
+// reached the host.
+type harnessRemoteUndialed struct {
+	err error
+}
+
+func (self *harnessRemoteUndialed) Error() string {
+	return self.err.Error()
+}
+
+func (self *harnessRemoteUndialed) Unwrap() error {
+	return self.err
 }
 
 // List only what this caller is allowed to see.

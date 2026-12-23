@@ -105,7 +105,8 @@ func TestStorageLogHandbackAsksUnderItsClaim(t *testing.T) {
 		{name: "the answer is lost", refused: http.StatusServiceUnavailable, asked: []string{moving, "adopt", active}, fails: true, stopped: true},
 		{name: "a store has the log", claimed: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED, asked: []string{moving}},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, test.name)()
 			world := newTestHandbackWorld(t)
 			world.claimed, world.refused = test.claimed, test.refused
 			if err := world.sidecar.keepHostedLogStopped(true); err != nil {
@@ -126,7 +127,7 @@ func TestStorageLogHandbackAsksUnderItsClaim(t *testing.T) {
 			if stopped := world.stopped(t); stopped != test.stopped {
 				t.Fatalf("the log stands stopped %t", stopped)
 			}
-		})
+		}()
 	}
 }
 

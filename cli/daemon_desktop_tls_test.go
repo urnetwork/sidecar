@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,8 @@ func TestDesktopTlsPublishesOverTheFollowerThatReplacedItsOwn(t *testing.T) {
 			select {
 			case <-world.ctx.Done():
 				t.Fatalf("%s a publish answers: %v", when, err)
-			case <-time.After(settings.IdlePollInterval):
+			default:
+				runtime.Gosched()
 			}
 		}
 	}

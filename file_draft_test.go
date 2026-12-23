@@ -79,7 +79,7 @@ func TestFileDraftBodyIsEncodedAsItIsRead(t *testing.T) {
 	link := &protocol.FileLink{Where: 1, Who: 1, Kind: 7, Path: "notes/a <b> & \u2028c.md", Version: 3}
 	for _, body := range []*fileDraftBody{
 		{Format: 1, Id: "0f3c", File: link, Path: link.Path, Base: []byte("old\r\n"), Edited: []byte{}},
-		{Format: 1, Id: "0f3c", File: link, Path: "ur://net/repo/\"quoted\"\\.md", Base: []byte{}, Edited: []byte("\x00\xff <new>"), Waiting: true},
+		{Format: 1, Id: "0f3c", File: link, Path: "ur://fixture/repo/\"quoted\"\\.md", Base: []byte{}, Edited: []byte("\x00\xff <new>"), Waiting: true},
 		{Format: 1, Id: "0f3c", Base: []byte("four"), Edited: []byte("fifth"), DroppedMillis: 1700000000123},
 		// An absent text stays absent, which a reader refuses.
 		{Format: 1},

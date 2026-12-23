@@ -49,7 +49,8 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 		"renewed, nothing new in the log":  {logStatus: http.StatusOK, log: logOf(net, net.log.Pin()), config: protocol.EvsRefusalCode_EVS_REFUSAL_MOVED},
 		"its config repo on its way there": {logStatus: http.StatusOK, log: logOf(net, net.log.Pin()), config: protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING},
 	} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
 			holder.genesis = storageJoinTestGenesis(net)
 			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
@@ -119,6 +120,6 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 				device.storageRemoteInUse().noteFailed(ErrStorageHolderOffline)
 				testSocketAwait(t, join.wake, "the look once the holder fell silent")
 			}
-		})
+		}()
 	}
 }

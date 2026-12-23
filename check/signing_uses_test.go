@@ -69,14 +69,6 @@ func defaultCurveUses() map[string]curveUse {
 			row: "ssh-host",
 			why: "an enclave incarnation's ssh-ed25519 host key, registered from the daemon: an SSH host key, for which §2.6's SSH row (a member's sshsig key) is no row",
 		},
-		"cli/cmd_signup.go ed25519": {
-			question: "CO-148",
-			why:      "an agent signs up and signs in with its own wallet key, as the chain signs (DESIGN-MCP D-AG-2): §2.6's row for chains is of payments, and this signature alone opens the agent's network",
-		},
-		"cli/cmd_signup_wallet.go ed25519": {
-			question: "CO-148",
-			why:      "the agent's wallet key made and read back on its device, as the chain has it (DESIGN-MCP D-AG-2): what cmd_signup.go signs in with",
-		},
 		"cli/presence_fido.go p-256": {
 			row: "presence",
 			why: "a FIDO authenticator's presence key, a P-256 point",

@@ -413,11 +413,7 @@ func TestDaemonStorageMigrateLeavesOutARepo(t *testing.T) {
 	for _, pick := range []struct {
 		choice    SidecarMigrationResolution
 		byteCount int64
-	}{
-		{choice: SidecarMigrationSkip, byteCount: 10},
-		{choice: SidecarMigrationRetry, byteCount: 110},
-		{choice: SidecarMigrationSkip, byteCount: 10},
-	} {
+	}{{choice: SidecarMigrationSkip, byteCount: 10}, {choice: SidecarMigrationRetry, byteCount: 110}, {choice: SidecarMigrationSkip, byteCount: 10}} {
 		reply := callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{
 			Migration: test.migrationId.String(), Clash: films.RepoId.String(), Choice: string(pick.choice),
 		})

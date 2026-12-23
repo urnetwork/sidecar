@@ -151,14 +151,7 @@ func (self *testImportPullWorld) approves(request *StoredApprovalRequest) {
 
 func (self *testImportPullWorld) until(what string, done func() bool) {
 	self.t.Helper()
-	deadline := time.After(30 * time.Second)
-	for !done() {
-		select {
-		case <-deadline:
-			self.t.Fatalf("not %s", what)
-		case <-time.After(2 * time.Millisecond):
-		}
-	}
+	awaitTestState(self.t, what, done)
 }
 
 // Whether a proposal has the import's one place in this process.
@@ -275,7 +268,8 @@ func (self *testImportPullSend) Run(_ context.Context, key []byte) ([]byte, erro
 // things a delivery does. Nothing is done twice.
 func TestProgramImportPullDelivers(t *testing.T) {
 	for _, name := range []string{"at once", "ended before the yes", "approved while it was off", "host gone after the branch", "host's answer lost"} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			world := newTestImportPullWorld(t)
 			if said := world.push(); said != "" || len(world.cards()) != 1 || !world.waits() {
 				t.Fatalf("the import's push put %d cards to its person and said %q", len(world.cards()), said)
@@ -328,7 +322,7 @@ func TestProgramImportPullDelivers(t *testing.T) {
 				t.Errorf("a push that moved nothing asked again, and said %q", said)
 			}
 			world.host(1, 1, head)
-		})
+		}()
 	}
 }
 
@@ -336,7 +330,8 @@ func TestProgramImportPullDelivers(t *testing.T) {
 // it back.
 func TestProgramImportPullOpensNothing(t *testing.T) {
 	for _, name := range []string{"another version", "refused", "lapsed"} {
-		t.Run(name, func(t *testing.T) {
+		func() {
+			defer nameTestCase(t, name)()
 			world := newTestImportPullWorld(t)
 			if said := world.push(); said != "" {
 				t.Fatalf("the push said %q", said)
@@ -363,7 +358,7 @@ func TestProgramImportPullOpensNothing(t *testing.T) {
 				t.Errorf("it is waited for: %v", err)
 			}
 			world.host(0, 0, "")
-		})
+		}()
 	}
 }
 

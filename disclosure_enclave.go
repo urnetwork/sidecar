@@ -38,6 +38,7 @@ func newComputeDisclosureStore(sidecar *Sidecar) (func() (*MemberHarnessConfig, 
 			logId := alarm.LogId
 			sidecar.emitEvent(SidecarEvent{Kind: SidecarEventRecordAlarm, RepoId: &logId, SidecarId: alarm.SidecarId, RecordAlarm: alarm.Reason})
 		},
+		Clock:    sidecar.clock,
 		Settings: sidecar.settings.ModelsKey,
 	})
 	if err != nil {
