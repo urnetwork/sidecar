@@ -18,6 +18,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -205,6 +206,18 @@ func (self *templatePullHost) Pull(ctx context.Context, number string) (*templat
 		Closed: page.State != "open" || page.MergedAt != nil, Merged: page.MergedAt != nil}, nil
 }
 
+// Whether a commit status is red, and whether it is still open. GitHub names it state, Forgejo status, and a host may
+// send both. One in words this build doesn't know is open, so it never marks a draft ready.
+func templateCiStatus(state string) (bool, bool) {
+	switch state {
+	case "success", "skipped":
+		return false, false
+	case "failure", "error":
+		return true, false
+	}
+	return false, true
+}
+
 // See templatePublishHost.
 func (self *templatePullHost) Checks(ctx context.Context, head string) (int, bool, bool, error) {
 	if self.host == nil {
@@ -222,12 +235,11 @@ func (self *templatePullHost) Checks(ctx context.Context, head string) (int, boo
 	}
 	for _, status := range statuses.Statuses {
 		count++
-		switch status.State + status.Status {
-		case "failure", "error":
+		red, open := templateCiStatus(cmp.Or(status.State, status.Status))
+		if red {
 			failed++
-		case "pending":
-			going = true
 		}
+		going = going || open
 	}
 	if !self.host.checkRuns {
 		return failed, going, count != 0, nil

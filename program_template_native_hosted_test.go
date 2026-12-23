@@ -375,3 +375,14 @@ func TestProgramTemplateHostedInstallEnd(t *testing.T) {
 		t.Errorf("an install of listed files shows\n%s", text)
 	}
 }
+
+// Only a status known to pass passes: a red one is counted, and any other holds a draft back.
+func TestTemplateCiStatus(t *testing.T) {
+	for state, want := range map[string][2]bool{
+		"success": {}, "skipped": {}, "failure": {true, false}, "error": {true, false}, "pending": {false, true}, "warning": {false, true}, "": {false, true},
+	} {
+		if red, open := templateCiStatus(state); [2]bool{red, open} != want {
+			t.Errorf("%q is red %v and open %v", state, red, open)
+		}
+	}
+}

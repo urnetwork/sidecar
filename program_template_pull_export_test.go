@@ -16,8 +16,9 @@ type TemplatePullForTest struct {
 	args TemplatePullArgsForTest
 	// The lines the person was asked.
 	Asked []string
-	// The branches kept for the member, by name, as heads.
-	Kept map[string]string
+	// The branches kept for the member, by name, as heads, and the objects that came with them.
+	Kept    map[string]string
+	objects map[EvsGitOid]*templatePullTestObject
 	// What the last run left.
 	last *ProgramTemplateRunDelivery
 }
@@ -35,17 +36,30 @@ type TemplatePullArgsForTest struct {
 	Wait func()
 }
 
+// One git object of a kept branch.
+type templatePullTestObject struct {
+	kind    string
+	content []byte
+}
+
 // What a run left, as its result says it.
 type TemplateDeliveredForTest struct {
 	State, Reason, Branch, Head, Pull, Ci string
 }
 
 func NewTemplatePullForTest(t *testing.T, args *TemplatePullArgsForTest) *TemplatePullForTest {
-	return &TemplatePullForTest{t: t, args: *args, Kept: map[string]string{}}
+	return &TemplatePullForTest{t: t, args: *args, Kept: map[string]string{}, objects: map[EvsGitOid]*templatePullTestObject{}}
 }
 
 // See ProgramTemplateRepositoryGuest.
 func (self *TemplatePullForTest) TemplateObject(ctx context.Context, _ ProgramTemplateCheckout, oid string) (string, []byte, error) {
+	named, err := evsGitOidDecodeHex([]byte(oid))
+	if err != nil {
+		return "", nil, err
+	}
+	if kept := self.objects[named]; kept != nil {
+		return kept.kind, kept.content, ctx.Err()
+	}
 	kind, content, err := self.args.Object(oid)
 	if err == nil {
 		err = ctx.Err()
@@ -57,6 +71,12 @@ func (self *TemplatePullForTest) TemplateObject(ctx context.Context, _ ProgramTe
 func (self *TemplatePullForTest) KeepTemplateBranch(ctx context.Context, _ ProgramTemplateCheckout, branch *ProgramTemplateBranch) error {
 	if self.Kept[branch.Name] != branch.Old {
 		return errProgramPullParked
+	}
+	if err := templateReadPack(branch.Pack, DefaultProgramTemplateDeliverySettings(), func(kind string, content []byte) error {
+		self.objects[evsGitObjectOid(kind, content)] = &templatePullTestObject{kind: kind, content: content}
+		return nil
+	}); err != nil {
+		return err
 	}
 	self.Kept[branch.Name] = branch.Head
 	return ctx.Err()
