@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -768,6 +769,25 @@ func (self *EvsClient) ReceiveHint(repoId Id, sequence uint64, delta []byte) {
 	self.subscriber.noteHint(repoId, sequence, refId)
 	if searchHint != nil {
 		searchHint(repoId)
+	}
+}
+
+// Asks search for a round of a repo whose pin a DROP moved, as a hint would. A DROP sent without its index rewrites
+// changes nothing the lease of a followed index matches (§11.10), so evs hints no device of it, and a search would count
+// it as a change not yet searchable until the hourly resync, though it added no text.
+func (self *EvsClient) noteDropped(head *EvsVerifiedHead) {
+	if !slices.ContainsFunc(head.Statements, func(statement *EvsVerifiedStatement) bool {
+		return statement.Statement != nil && statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0
+	}) {
+		return
+	}
+	searchHint := func() func(repoId Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.searchHint
+	}()
+	if searchHint != nil {
+		searchHint(head.RepoId)
 	}
 }
 

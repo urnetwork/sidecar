@@ -1218,6 +1218,7 @@ func (self *EvsVerifier) Pin(verified *EvsVerifiedHead) error {
 	// every statement past the pin raises its change to the ref's subscriptions, whichever call of the client verified
 	// it (evs_subscribe.go's changes row)
 	self.client.subscriber.notePinned(verified)
+	self.client.noteDropped(verified)
 	return nil
 }
 

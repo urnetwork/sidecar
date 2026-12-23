@@ -214,6 +214,41 @@ func TestEvsDropHistoryNowTakesNoWindow(t *testing.T) {
 	}
 }
 
+// A device that pins a drop asks search for a round, since evs hints no index's lease of it; a write asks for none.
+func TestEvsDropAsksSearchForARound(t *testing.T) {
+	writer, server, _ := newEvsTestDropPusher(t)
+	reader := writer.world.reader(t, evsTestId("searching reader"))
+	reader.client.args.Gkm = writer.gkm
+	reader.client.args.Transport = &evsTestTransport{handler: writer.server}
+	reader.client.http.transport = wrapSidecarApiTransport(reader.client.args.Transport)
+	reader.client.EnableFormat2Reader()
+	asked := []Id{}
+	reader.client.setSearchHint(func(repoId Id) { asked = append(asked, repoId) })
+	read := func() {
+		t.Helper()
+		if _, err := reader.client.Repo(writer.world.repoId).ReadHead(t.Context(), &EvsReadArgs{Path: "a.txt", Fresh: true}, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	evsTestDropHistory(t, writer, server, "a.txt", 500, 2)
+	read()
+	if len(asked) != 0 {
+		t.Fatalf("two writes asked search for %d rounds", len(asked))
+	}
+	preview, err := writer.repo.DropHistoryPreview(t.Context(), &EvsDropPreviewArgs{Paths: []string{"a.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.repo.DropHistory(t.Context(), &EvsDropHistoryArgs{PreviewId: preview.PreviewId, ConfirmPath: "a.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	read()
+	read()
+	if len(asked) != 1 || asked[0] != writer.world.repoId {
+		t.Fatalf("a drop read twice asked search for %d rounds, wanted 1", len(asked))
+	}
+}
+
 // A drop with no dry run, a typed path that is not the previewed one, now without its word, and the word without now
 // are refused before anything is sent.
 func TestEvsDropHistoryRefusesWhatThePersonDidNotConfirm(t *testing.T) {
