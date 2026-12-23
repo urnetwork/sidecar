@@ -38,6 +38,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 var (
@@ -124,7 +125,7 @@ func openThreadGitFileSystem(worktreePath string, settings *ThreadScanSettings) 
 		return nil, err
 	}
 	self.gitDirPath = gitDirPath
-	if self.gitDir, err = os.OpenRoot(gitDirPath); err != nil {
+	if self.gitDir, err = threadOpenFolder(gitDirPath); err != nil {
 		self.Close()
 		return nil, err
 	}
@@ -142,11 +143,23 @@ func openThreadGitFileSystem(worktreePath string, settings *ThreadScanSettings) 
 		}
 		self.commonPath = filepath.Clean(common)
 	}
-	if self.common, err = os.OpenRoot(self.commonPath); err != nil {
+	if self.common, err = threadOpenFolder(self.commonPath); err != nil {
 		self.Close()
 		return nil, err
 	}
 	return self, nil
+}
+
+// Opens the folder at path, which a repository's own files may name. os.OpenRoot alone waits on a pipe there.
+func threadOpenFolder(path string) (*os.Root, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, &fs.PathError{Op: "open", Path: path, Err: syscall.ENOTDIR}
+	}
+	return os.OpenRoot(path)
 }
 
 // Opens a folder of files over the git directory at gitDirPath that holds their commits, as a jj workspace is
@@ -161,7 +174,7 @@ func openThreadGitFileSystemOver(worktreePath string, gitDirPath string, setting
 		root **os.Root
 		path string
 	}{{root: &self.worktree, path: self.worktreePath}, {root: &self.gitDir, path: gitDirPath}, {root: &self.common, path: gitDirPath}} {
-		if *opened.root, err = os.OpenRoot(opened.path); err != nil {
+		if *opened.root, err = threadOpenFolder(opened.path); err != nil {
 			self.Close()
 			return nil, err
 		}

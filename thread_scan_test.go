@@ -20,6 +20,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // Runs stock git in dir, isolated from the host's config, failing the test where it fails.
@@ -308,6 +310,19 @@ func TestThreadScanFilesAnUnreadableRepositoryUnverified(t *testing.T) {
 	}
 	if _, err := ThreadScanRepository(context.Background(), &ThreadScanArgs{Path: filepath.Join(folder, "none")}); !threadScanNoRepository(err) {
 		t.Fatalf("a folder that is no repository: %v", err)
+	}
+}
+
+// A .git file that names a pipe is unverified, not waited on.
+func TestThreadScanNamesAPipeUnverified(t *testing.T) {
+	folder := t.TempDir()
+	if err := unix.Mkfifo(filepath.Join(folder, "pipe"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	threadTestWrite(t, folder, ".git", "gitdir: pipe\n")
+	result, err := ThreadScanRepository(context.Background(), &ThreadScanArgs{Path: folder})
+	if err != nil || result.Unverified == nil || len(result.Findings) != 1 || result.Findings[0].What != ThreadWhatUnreadable {
+		t.Fatalf("a pipe for a git directory: %+v, %v", result, err)
 	}
 }
 
