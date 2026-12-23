@@ -13734,7 +13734,8 @@ at once   a later step that names an agent runs beside the agent's own item, in 
           started is tried, not kept. The person's next prompt, an abort and the stop put aside what is under
           way as tried. On a device whose files hold a clone a child has a branch of its own already (§34.7),
           and a child that only reads shares its parent's files; a run opened again after a restart doesn't
-          take its children's items up again
+          take its children's items up again. A child whose step names tools that write, but not work_plan,
+          has it too: no run writes before its plan (QD-2024)
 replace   an item that would change the first pass's own work is kept only when its checks pass and it is
           low-risk, within one slice and touching only what the checks exercise; otherwise it is offered as its
           own change, for the person to take or leave (Fang et al.)
