@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -449,6 +450,45 @@ func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
 			t.Fatalf("network %d selected an epoch-based key client", i)
 		}
 
+	}
+}
+
+// A follower's rows-only state, at a position of its own, that counts who asks for it.
+type testUrUnconfirmedView struct {
+	sidecar.GkmAuthView
+	version uint64
+	reads   atomic.Int64
+}
+
+func (self *testUrUnconfirmedView) Pin() *bridge.AuthPin {
+	self.reads.Add(1)
+	return &bridge.AuthPin{Version: self.version, Chain: make([]byte, sha256.Size)}
+}
+
+// A standing device's key client passes a rows-only state past the one it stands on to its group client, which takes a
+// newer config key at it, and goes on answering from the state it verified. One it stands on already goes no further.
+func TestDaemonPassesAStateAheadToItsGroupClientAlone(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	running := world.host(network, nil)
+	world.standing(running, network)
+	clients := testUrClientsOf(running)
+	if _, err := clients.groupClient(); err != nil {
+		t.Fatal(err)
+	}
+	stands := clients.gkm.newestState()
+	if stands == nil {
+		t.Fatal("a standing device's key client holds no verified state")
+	}
+	reached := &testUrUnconfirmedView{GkmAuthView: stands, version: stands.Pin().GetVersion()}
+	clients.gkm.AuthUnconfirmed(reached, network.ConfigRepoId())
+	ahead := &testUrUnconfirmedView{GkmAuthView: stands, version: stands.Pin().GetVersion() + 1}
+	clients.gkm.AuthUnconfirmed(ahead, network.ConfigRepoId())
+	if reached.reads.Load() != 1 || ahead.reads.Load() < 2 {
+		t.Errorf("the group client was passed the state reached (%d reads) or not the one ahead (%d)", reached.reads.Load(), ahead.reads.Load())
+	}
+	if state, _, confirmed := clients.gkm.joiningState(); state != stands || !confirmed {
+		t.Errorf("the key client answers another state than the one it verified, confirmed %t", confirmed)
 	}
 }
 
