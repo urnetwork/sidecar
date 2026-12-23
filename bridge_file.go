@@ -295,6 +295,9 @@ type BridgeFileOrigin struct {
 	AgentRisk SidecarRisk
 	// The presence check an act runs where the log covers a statement; nil for none.
 	Check SidecarPresenceCheck
+	// Whether the filing waits for a person's decision even where the network's standing rules would let it pass, as an
+	// enclave's root route asks (DESIGN-COMPUTE §26.4).
+	AsksPerson bool
 }
 
 // What a filing filed, or found filed.
@@ -572,6 +575,7 @@ func (self *BridgeFiler) newAction(origin *BridgeFileOrigin, stored *StoredCanon
 	action.Effect = effect
 	action.Summary = origin.Summary
 	action.Detail = detail
+	action.asksPerson = origin.AsksPerson
 	return action, nil
 }
 

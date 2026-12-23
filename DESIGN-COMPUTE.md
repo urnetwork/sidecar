@@ -9788,7 +9788,7 @@ The `ip` is the host's overlay address as the config gives it (DESIGN §17.4), n
 
 - **On the sponsor's device.** `Listeners().Map` runs only as the person's confirmed act, as the one command `ur bridge expose :<port>=<container address>:<port>` over a `root` session of the device's own SSH client. The session is opened to the incarnation whose listener was shown, never to a name: an enclave that has restarted since refuses the map as gone. A device with no SSH client refuses it. The app waits for the outcome on a session of its own, so the approval that the map waits for can be given in the same app.
 - **On the enclave.** A root session's `ur` reaches the daemon through a socket of its own, mode 0600 in a directory only root reads, outside the agents' container. It takes two calls: `bridge.expose`, for one port mapped onto the container's address, and `bridge.close`, for a rule of the enclave's own. It refuses a route, an exit, a forward, an egress change and any other target.
-- **The approval.** No call there counts as confirmed, whatever it says, so each map waits for the sponsor's approval.
+- **The approval.** No call there counts as confirmed, whatever it says, so each map waits for the sponsor's approval, also where a standing rule of the network's covers the enclave's ports.
 
 **Shared devices.** A LAN device its person shares through DESIGN §17.7.1 (`ur bridge share`) is no listener of its host: `ur bridge devices` lists it, its services reach Bonjour browsers by discovery's own records at the address its route serves, and a map to it is listed as any map.
 
