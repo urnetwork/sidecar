@@ -33,3 +33,22 @@ func TestThreadFinishedFileParsers(t *testing.T) {
 		}
 	}
 }
+
+// A run that writes a file and then moves it has done nothing its end check should fail.
+func TestHarnessOutcomePassesOverAFileMovedAway(t *testing.T) {
+	workspace := newTestFileNames(t)
+	for name, text := range map[string]string{"plans/new.json": "{}\n", "plans/broken.json": "{\n"} {
+		if _, err := workspace.WriteFile(name, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if finding := harnessFileFinding(workspace, "plans/old.json"); len(finding.failures) != 0 || finding.parsed != "" {
+		t.Errorf("a file moved away was found %+v", finding)
+	}
+	if finding := harnessFileFinding(workspace, "plans/new.json"); len(finding.failures) != 0 || finding.parsed != "plans/new.json" {
+		t.Errorf("the file it became was found %+v", finding)
+	}
+	if finding := harnessFileFinding(workspace, "plans/broken.json"); len(finding.failures) != 1 {
+		t.Errorf("a file that does not parse was found %+v", finding)
+	}
+}
