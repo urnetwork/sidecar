@@ -45,7 +45,8 @@ func (self *RunStore) SetProcess(ctx context.Context, runId Id, process ProcessI
 
 // Taints, fsynced, every run of the network whose harness process is an ancestor of pid: what a control-mode read of
 // untrusted data runs before it answers (§16.6's taint row, "by a ur command whose process ancestry binds it to the
-// run"), failing that read when a taint fails. A pid with no readable ancestry names no run and taints none.
+// run"), failing that read when a taint fails. A pid that does not read names no run and taints none; one whose
+// ancestry reads in part alone fails with ErrProcessAncestryUntold, since a run may be above what reads.
 func (self *Sidecar) TaintAncestorRuns(ctx context.Context, pid int) error {
 	runs, err := self.Runs()
 	if err != nil {
@@ -56,7 +57,7 @@ func (self *Sidecar) TaintAncestorRuns(ctx context.Context, pid int) error {
 
 // Gives every run of the network whose harness process is an ancestor of pid the mark, fsynced (RunStore.Mark): what a
 // control-mode read of a limited_use service's data runs before it answers, as TaintAncestorRuns taints (DESIGN-COMPUTE
-// §25.10), failing that read when a mark fails. A pid with no readable ancestry names no run and marks none.
+// §25.10), failing that read when a mark fails. It reads the ancestry as TaintAncestorRuns does.
 func (self *Sidecar) MarkAncestorRuns(ctx context.Context, pid int, mark string) error {
 	runs, err := self.Runs()
 	if err != nil {
@@ -75,9 +76,13 @@ func taintAncestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable
 }
 
 // Applies apply to every run of runs whose harness process is an ancestor of pid in table, joining what fails; none
-// where pid's ancestry does not read.
+// where pid does not read, and ErrProcessAncestryUntold where the programs above it do not.
 func ancestorRunsOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int, apply func(runId Id) error) error {
-	ancestors, err := ProcessAncestors(table, pid, ingest.AncestorDepthCount)
+	ancestors, err := toldProcessAncestors(table, pid, ingest.AncestorDepthCount)
+	if errors.Is(err, ErrProcessAncestryUntold) {
+		// a run may be above what reads, and the caller is given nothing that had to taint it
+		return err
+	}
 	if err != nil {
 		return nil
 	}

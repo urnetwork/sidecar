@@ -9,6 +9,9 @@ import (
 	"net"
 )
 
+// No walk gets as far as a parent here.
+const processKeepsExitedParent = false
+
 // No process is readable here.
 func systemProcess(pid int) (*ProcessInfo, error) {
 	return nil, ErrProcessUnknown
