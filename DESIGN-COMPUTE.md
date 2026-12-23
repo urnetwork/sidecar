@@ -14041,8 +14041,8 @@ commands  a command, build or test shard goes to another enclave only from an ag
           text on each enclave in an agent's tree, after which that enclave holds the data too; a setup that
           fails is the call's answer, and the command doesn't run; the answer names the enclave it ran in. Each
           enclave named must admit the command as one sent there directly, or it is left out: one that is
-          asleep, not the person's, whose provider's disclosure isn't acknowledged, or for which the command
-          would file kind 24. A run that is tainted, holds private data or was started by a schedule spreads
+          asleep or gives no report within 5 s, not the person's, whose provider's disclosure isn't
+          acknowledged, or for which the command would file kind 24. A run that is tainted, holds private data or was started by a schedule spreads
           none: its command runs on host, since a tainted run reads no host's capacity (QD-2069); so shards
           that run at once each have an agent of their own. An enclave's own agent runs its commands where it
           is: one enclave reaches another only by a rule naming both (Q-HARN-9), and an enclave's shell takes
