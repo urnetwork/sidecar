@@ -124,7 +124,7 @@ func (self *programImportRuntime) verified(ctx context.Context) (*programImportS
 		look = self.verifiedOnce
 	}
 	var state *programImportState
-	err := self.owner.settings.readImport(ctx, self.owner.importClock(), func() (err error) {
+	err := self.lookOnce(ctx, func(ctx context.Context) (err error) {
 		state, err = look(ctx)
 		return err
 	})
@@ -132,6 +132,17 @@ func (self *programImportRuntime) verified(ctx context.Context) (*programImportS
 		return nil, err
 	}
 	return state, nil
+}
+
+// One proof of the import, begun again where the import only moved under it. A proof looks at the person's record many
+// times and reads it from the store once, and one that begins again reads it again (§43.12): it waits for nobody and
+// writes nothing.
+func (self *programImportRuntime) lookOnce(ctx context.Context, look func(ctx context.Context) error) error {
+	return self.owner.settings.readImport(ctx, self.owner.importClock(), func() error {
+		once, end := withRecordSyncOnce(ctx)
+		defer end()
+		return look(once)
+	})
 }
 
 // Rebuild the installation proof without reading the list of pending

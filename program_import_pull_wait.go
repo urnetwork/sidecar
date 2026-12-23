@@ -316,11 +316,11 @@ func (self *programImportRuntime) resume(ctx context.Context, repo programImport
 // Proves that the version which pushed the branch is the one installed now, neither updated nor removed since, and what
 // its receipt sealed. Whether its enclave runs is not asked: nothing of it takes part in what its person decides.
 func (self *programImportRuntime) installed(ctx context.Context) error {
-	if self.stands != nil {
-		return self.stands(ctx)
-	}
 	owner := self.owner
-	return owner.settings.readImport(ctx, owner.importClock(), func() error {
+	return self.lookOnce(ctx, func(ctx context.Context) error {
+		if self.stands != nil {
+			return self.stands(ctx)
+		}
 		if err := owner.current(ctx); err != nil {
 			return err
 		}
@@ -341,4 +341,12 @@ func (self *programImportRuntime) installed(ctx context.Context) error {
 		}
 		return ctx.Err()
 	})
+}
+
+// What of installed asks the store nothing: this device's enrollment, its member's vault and its import provider.
+func (self *programImportRuntime) standing(ctx context.Context) error {
+	if self.stands != nil {
+		return ctx.Err()
+	}
+	return self.owner.current(ctx)
 }

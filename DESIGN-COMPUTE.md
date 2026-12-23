@@ -19951,6 +19951,10 @@ later      the request, in the person's approvals, is all that a proposal is mad
            the host doesn't have yet, the push and the draft each read at the host first. So a yes given while the
            device was off, a crash or a lost connection between the two delivers once. Where the host or the store is
            out of reach the pause between two looks at that one doubles, up to `PullRetryMaxWait` (1 h)
+proof      the device proves the import, still that version and installed, right before each thing it does: the yes
+           it spends, the push, the draft, and the row it files. Each proof looks at one state of the person's
+           record and reads each of its logs from the store once. Between them, as while it reads the host, it asks
+           only what it holds itself, so a delivery over a slow line takes a handful of reads of the store
 push       one ref, created only where the host has none of that name; no force, no delete; sent once. A lost answer
            is read back from the host, never sent again
 draft      through a host whose API has GitHub's form, the one with a draft flag this version reads; another host
