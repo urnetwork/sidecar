@@ -1,7 +1,8 @@
 // The temporary file a run spools bytes in, read back by offset (evacuate_resolve.go, path_map_read_scratch.go,
 // epoch_copy_index.go). A process with a disk has one of the system's (spool_file_os.go). A browser's Worker, whose
 // island runs these jobs too (DESIGN §11.13.1, §18.8), has no temporary directory: its spool is memory
-// (spool_file_js.go), held to a spool size of its own (defaultSpoolByteCount).
+// (spool_file_js.go). An evacuation run stops taking minutes past defaultSpoolByteCount; an epoch copy's index has no
+// bound of its own and grows with the repo's paths.
 
 package evsservice
 
