@@ -9,6 +9,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -202,6 +203,43 @@ func TestProgramTemplateEvalMeasuredAgent(t *testing.T) {
 	}
 	if agents.Spent() != 3000 {
 		t.Errorf("the runs were charged %d", agents.Spent())
+	}
+}
+
+// The person's threads, counting how often they are listed.
+type templateEvalTestThreads struct {
+	*ThreadStore
+	listed atomic.Int64
+}
+
+func (self *templateEvalTestThreads) List(ctx context.Context) ([]*ThreadVersion, error) {
+	self.listed.Add(1)
+	return self.ThreadStore.List(ctx)
+}
+
+// A measured agent's end neither reads nor files the person's threads, whichever way it ends.
+func TestProgramTemplateEvalMeasuredAgentLeavesNoThreads(t *testing.T) {
+	first := harnessToolsCall([3]string{"call-1", harnessToolBash, `{"command":"fix"}`})
+	first.events[len(first.events)-2].Usage.ChargeNanoUsd = harnessRunBudgetTestCharge
+	ctx, agents, _, world, _ := newTemplateEvalAgentTest(t, ApprovalStatusApproved, harnessTextCall("It works. Shall I add the tests too?"), first)
+	if err := agents.open(ctx); err != nil {
+		t.Fatal(err)
+	}
+	store, _ := newThreadTestStore(nil)
+	threads := &templateEvalTestThreads{ThreadStore: store}
+	world.harness.threads = newHarnessThreads(world.harness, threads)
+	if attempt, err := agents.Work(ctx, templateEvalTestRoom(0), "AGENTS.md", "", "Handle the error"); err != nil || attempt.calls != 1 {
+		t.Fatalf("the attempt is %+v: %v", attempt, err)
+	}
+	agents.runNanoUsd = harnessRunBudgetTestWorstCase + harnessRunBudgetTestCharge/2
+	if attempt, err := agents.Work(ctx, templateEvalTestRoom(1), "AGENTS.md", "", "Handle the error"); err != nil || attempt.calls != 1 {
+		t.Fatalf("the attempt past its cap is %+v: %v", attempt, err)
+	}
+	if listed := threads.listed.Load(); listed != 0 {
+		t.Errorf("two measured agents listed the person's threads %d times", listed)
+	}
+	if left, err := store.List(ctx); err != nil || len(left) != 0 {
+		t.Errorf("they left the person %d threads: %v", len(left), err)
 	}
 }
 
