@@ -11,6 +11,11 @@ import (
 	"fmt"
 )
 
+// Has the mail component look at everything now, as a change it hears of does, and not only after its CheckInterval.
+func (self *MailClient) LookForTest() {
+	self.changedMailBlocks()
+}
+
 // Files a finished block for each address of the owner's choosing, as a cleanup's Done would have, and publishes the
 // block set once with all of them.
 func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses []string) error {
@@ -47,7 +52,7 @@ func (self *MailClient) AddAddressBlocksForTest(ctx context.Context, addresses [
 		}
 		records = records[count:]
 	}
-	if err := self.publishMailBlocks(ctx, book); err != nil {
+	if err := self.publishMailChoice(ctx, book); err != nil {
 		return err
 	}
 	self.changedMailBlocks()

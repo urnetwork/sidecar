@@ -316,6 +316,7 @@ func (self *MailClient) trainBlock(ctx context.Context, book *mailBlockBook, rec
 }
 
 // Refreshes receiver state and processes due jobs, returning the next wake interval.
+// Barrier mail.block.pass.before, keyed by this device's sidecar, sits before the decisions are read.
 func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 	if self.sidecar == nil {
 		return 0
@@ -336,6 +337,7 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 		}
 		self.loadMailBlocks(run.ctx, state)
 	}
+	testHookBarrier("mail.block.pass.before", self.sidecarId.String())
 	book, err := self.blockBook(run.ctx)
 	if err != nil || len(book.decisions) == 0 {
 		return wait
