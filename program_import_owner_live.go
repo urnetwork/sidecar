@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"sync"
 	"time"
@@ -60,6 +61,17 @@ type programImportObservation struct {
 	bound bool
 	// How long it has had no turn and nobody attached, nil where it has either or does not say.
 	idle *time.Duration
+}
+
+// What it says of the import, in words for its person.
+func (self *programImportObservation) report() []string {
+	return []string{
+		fmt.Sprintf("its enclave is starting: %t", self.waking), fmt.Sprintf("its files are restored: %t", self.restored),
+		fmt.Sprintf("its enclave says %q failed", self.failure), fmt.Sprintf("its agent is %q", self.agent.Status),
+		fmt.Sprintf("its run is %s", self.agent.Run), fmt.Sprintf("%d of its calls hold a charge", len(self.holds)),
+		fmt.Sprintf("this device answers its enclave: %t", self.bound), fmt.Sprintf("it offers %d commands", len(self.commands)),
+		fmt.Sprintf("its enclave's way out is %q", self.egress),
+	}
 }
 
 // A read never carries authority across a newer keeper observation.
@@ -262,8 +274,11 @@ func (self *programImportOwner) importFacts(ctx context.Context, receipt *Progra
 		return nil, ErrProgramImportChanged
 	}
 	card, err := lifecycle.Keeper.Card(ctx, id)
-	if err != nil || card == nil || card.Indexer || card.Target != target {
+	if err != nil || card == nil || card.Indexer {
 		return nil, ErrProgramImportChanged
+	}
+	if card.Target != target {
+		return nil, importMoved("another start of its enclave", nil)
 	}
 	current, err := lifecycle.Keeper.Observe(ctx, target)
 	if err != nil || current == nil || current.View == nil {
@@ -273,12 +288,17 @@ func (self *programImportOwner) importFacts(ctx context.Context, receipt *Progra
 	hash := EnclaveBootstrapSha256(read.File.Incarnation(target.Incarnation).Bootstrap)
 	if view.Incarnation != target.Incarnation || !bytes.Equal(view.EnclaveId, id.Bytes()) ||
 		!bytes.Equal(hash[:], view.BootstrapSha256) || view.Provider != read.File.Provider || view.Label != read.File.Label ||
-		view.Shape != read.File.Shape || view.Role != boot.Role || view.PricePerHour == 0 ||
-		card.Running != (view.State == protocol.EnclaveState_ENCLAVE_STATE_RUNNING) {
+		view.Shape != read.File.Shape || view.Role != boot.Role || view.PricePerHour == 0 {
 		return nil, ErrProgramImportChanged
 	}
+	if card.Running != (view.State == protocol.EnclaveState_ENCLAVE_STATE_RUNNING) {
+		return nil, importMoved("its enclave's state", nil)
+	}
 	facts, err := self.provider.importObservation(ctx, target, period)
-	if err != nil || facts == nil || facts.uncertain || facts.revision == (Id{}) || !facts.exclusive || facts.holds == nil ||
+	if err != nil {
+		return nil, importMoved("what its enclave answers", err)
+	}
+	if facts == nil || facts.uncertain || facts.revision == (Id{}) || !facts.exclusive || facts.holds == nil ||
 		facts.target != target || facts.period != period || facts.memberId != self.scope.memberId ||
 		facts.billingAgentId != receipt.billingAgentId || facts.snapshot.String() != receipt.Reference.Snapshot || facts.seal != receipt.Seal {
 		return nil, ErrProgramImportChanged
@@ -306,7 +326,7 @@ func (self *programImportFacts) state(receipt *ProgramImportProgress) (*programI
 	b := programImportBinding{MemberId: observed.memberId, ProgramId: receipt.programId, EntryId: receipt.installedEntryId,
 		EnclaveId: self.target.EnclaveId, Incarnation: self.target.Incarnation, Snapshot: observed.snapshot, Seal: observed.seal,
 		BillingAgentId: observed.billingAgentId, Revision: observed.revision}
-	state := &programImportState{pricePerHour: self.view.PricePerHour}
+	state := &programImportState{pricePerHour: self.view.PricePerHour, report: observed.report()}
 	switch self.view.State {
 	case protocol.EnclaveState_ENCLAVE_STATE_REQUESTED, protocol.EnclaveState_ENCLAVE_STATE_CREATING, protocol.EnclaveState_ENCLAVE_STATE_ATTESTING,
 		protocol.EnclaveState_ENCLAVE_STATE_PROVISIONED, protocol.EnclaveState_ENCLAVE_STATE_JOINING:

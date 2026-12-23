@@ -394,8 +394,14 @@ func (self *programImportOwner) ImportCharges(ctx context.Context, enclaveId Id,
 		return nil, err
 	}
 	after, err := self.importFacts(ctx, receipt, charges.Period)
-	if err != nil || before.target != after.target || before.observation.revision != after.observation.revision ||
-		!maps.Equal(before.observation.holds, after.observation.holds) || self.importClock().Now().UTC().Format("2006-01") != charges.Period ||
+	if err != nil {
+		return nil, importMoved("its enclave, as its charges were read", err)
+	}
+	if before.target != after.target || before.observation.revision != after.observation.revision ||
+		!maps.Equal(before.observation.holds, after.observation.holds) {
+		return nil, importMoved(importReportMoved(before.observation.report(), after.observation.report()), nil)
+	}
+	if self.importClock().Now().UTC().Format("2006-01") != charges.Period ||
 		charges.Community != self.member.RestrictedSessions() {
 		return nil, ErrProgramImportChanged
 	}

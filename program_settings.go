@@ -12,6 +12,12 @@ type ProgramSettings struct {
 	ImportHost ProgramImportHost `json:"-"`
 	// Installed by ProgramPacks for a single authenticated member.
 	importStore programImportStore
+	// Takes why a page was read again, nil for nobody.
+	importReread func(error)
+	// How many times an installed import's page is read while the import changes under the read, as long as the first
+	// read began within ImportReadRetryWindow (§43.13). Zero reads it once.
+	ImportReadTryMaxCount int
+	ImportReadRetryWindow time.Duration
 	// Eval-suite runs per arm and task (§41.19), at least three.
 	EvalRunCount int
 	// Smallest paired benefit required for a draft, expressed as a fraction.
@@ -222,6 +228,8 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
+		ImportReadTryMaxCount:      3,
+		ImportReadRetryWindow:      10 * time.Second,
 		EvalRunCount:               3,
 		EvalMargin:                 0.02,
 		EvalDraftByteCount:         64 * 1024,
