@@ -1193,7 +1193,8 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	return self.workContext(runCtx), nil
 }
 
-// Marks the agent idle once its run settled, and starts the next run where something waits for it.
+// Marks the agent idle once its run settled, and starts the next run where something waits for it: a queued text, or a
+// pause whose app came back before the paused run had ended.
 func (self *harnessAgent) endRun() {
 	if self.isStopping() {
 		// what the run's last calls had started when the stop came
@@ -1221,6 +1222,8 @@ func (self *harnessAgent) endRun() {
 		// stopped while it settled as paused: under this lock, so that no return comes between
 		stopCtx, stoppedPause = self.claimStopWithLock()
 	}
+	// Resume refuses a run that is still ending, so the return that came meanwhile is this run's to answer
+	paused := self.paused != nil && !self.closed
 	unclaimed := self.nextIdle
 	if input == nil && stoppedPause == nil {
 		self.nextIdle, self.settled, self.stopping = nil, false, false
@@ -1250,6 +1253,11 @@ func (self *harnessAgent) endRun() {
 	}
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
+	if paused && self.foreground() {
+		if err := self.Resume(self.lifeCtx); err != nil && !errors.Is(err, ErrHarnessAgentRunning) && self.lifeCtx.Err() == nil {
+			self.harness.log.Warningf("[harness]an agent did not resume in the foreground: %v", err)
+		}
+	}
 }
 
 // Queues text for after the current turn, as trusted as the person's. A turn hook writes this way too, so the text
