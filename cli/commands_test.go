@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,6 +69,11 @@ type testUrDaemon struct {
 // Starts a daemon in directory, with register run on it before it serves.
 func startTestUrDaemon(t *testing.T, directory string, register func(daemon *sidecar.Daemon)) *testUrDaemon {
 	t.Helper()
+	return startTestUrDaemonWith(t, directory, nil, register)
+}
+
+func startTestUrDaemonWith(t *testing.T, directory string, processes sidecar.ProcessTable, register func(daemon *sidecar.Daemon)) *testUrDaemon {
+	t.Helper()
 	socketPath := filepath.Join(directory, "s")
 	daemon, err := sidecar.NewDaemon(context.Background(), &sidecar.DaemonSettings{
 		Instance:       "test",
@@ -75,6 +81,7 @@ func startTestUrDaemon(t *testing.T, directory string, register func(daemon *sid
 		SocketPath:     socketPath,
 		Local:          sidecar.DefaultSidecarSettings().LocalSettings,
 		Version:        sidecar.Version,
+		Processes:      processes,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -327,11 +334,13 @@ func TestGitRemoteUrDispatchesOnItsWindowsNames(t *testing.T) {
 
 // A fake of what the daemon's methods act on, recording what reached it.
 type testUrDaemonTarget struct {
-	stateLock   sync.Mutex
-	unlockPass  []string
-	authKeys    []string
-	logouts     int
-	statusValue sidecar.SidecarStatus
+	stateLock sync.Mutex
+	// a key store holds the key, so no pass is needed
+	keyStoreOpens bool
+	unlockPass    []string
+	authKeys      []string
+	logouts       int
+	statusValue   sidecar.SidecarStatus
 }
 
 func (self *testUrDaemonTarget) status() (sidecar.SidecarStatus, string) {
@@ -345,6 +354,9 @@ func (self *testUrDaemonTarget) stats() sidecar.SidecarStats {
 func (self *testUrDaemonTarget) unlock(pass []byte) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if len(pass) == 0 && !self.keyStoreOpens {
+		return sidecar.ErrSidecarStoreLocked
+	}
 	self.unlockPass = append(self.unlockPass, string(pass))
 	return nil
 }
@@ -391,7 +403,7 @@ func startTestControlDaemon(t *testing.T, target urDaemonTarget, hostStores func
 // it refuses rather than read stdin.
 func TestPassNeverFromStdin(t *testing.T) {
 	target := &testUrDaemonTarget{}
-	daemon := startTestControlDaemon(t, target, nil)
+	daemon := startTestUnlockDaemon(t, target, "bash")
 	cli, _, stderr := newTestUrCli(daemon.socketPath)
 	cli.stdin = strings.NewReader("stdin-pass\n")
 	if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitFailed {
@@ -409,6 +421,74 @@ func TestPassNeverFromStdin(t *testing.T) {
 	if len(target.unlockPass) != 1 || target.unlockPass[0] != "tty-pass" {
 		t.Errorf("the daemon got %v", target.unlockPass)
 	}
+}
+
+// Where a key store holds the key there is no pass to type, so ur unlock asks for none (§5.9). It is still the person's:
+// it needs a terminal.
+func TestUnlockByTheKeyStoreAsksNoPass(t *testing.T) {
+	target := &testUrDaemonTarget{keyStoreOpens: true}
+	daemon := startTestUnlockDaemon(t, target, "bash")
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitFailed || len(target.unlockPass) != 0 {
+		t.Fatalf("no terminal: exit %d, %v", code, target.unlockPass)
+	}
+	tty := &testTty{lines: []string{"tty-pass"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitOk {
+		t.Fatalf("exit %d: %q", code, stderr.String())
+	}
+	if len(target.unlockPass) != 1 || target.unlockPass[0] != "" || len(tty.lines) != 1 {
+		t.Errorf("the daemon got %q, lines left %d", target.unlockPass, len(tty.lines))
+	}
+}
+
+// Under a harness ur unlock is refused, with a terminal and with the right pass too, and no pass is asked for.
+func TestUnlockUnderAHarnessIsRefused(t *testing.T) {
+	for _, keyStoreOpens := range []bool{true, false} {
+		target := &testUrDaemonTarget{keyStoreOpens: keyStoreOpens}
+		daemon := startTestUnlockDaemon(t, target, "claude")
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		tty := &testTty{lines: []string{"tty-pass"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(context.Background(), []string{"ur", "unlock"}); code != urExitFailed {
+			t.Errorf("exit %d", code)
+		}
+		if !strings.Contains(stderr.String(), sidecar.ErrDaemonUnlockRefused.Error()) || len(tty.lines) != 1 {
+			t.Errorf("said %q, lines left %d", stderr.String(), len(tty.lines))
+		}
+		err := cli.callDaemon(context.Background(), urMethodUnlock, &urPassParams{Pass: []byte("tty-pass")}, false, nil)
+		if err == nil || !strings.Contains(err.Error(), sidecar.ErrDaemonUnlockRefused.Error()) {
+			t.Errorf("a pass by the socket: %v", err)
+		}
+		if len(target.unlockPass) != 0 {
+			t.Errorf("the daemon tried %d passes", len(target.unlockPass))
+		}
+	}
+}
+
+// A daemon over target whose callers run under a process named parent.
+func startTestUnlockDaemon(t *testing.T, target urDaemonTarget, parent string) *testUrDaemon {
+	t.Helper()
+	return startTestUrDaemonWith(t, shortTestDirectory(t), testCallerTable{parent: parent}, func(daemon *sidecar.Daemon) {
+		if err := registerUrDaemonMethods(daemon, "test", target, osKeyStoreKeyFile, func() []sidecar.SidecarHostCredentialStore { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// This process, the daemon's caller in a test, under parent.
+type testCallerTable struct {
+	parent string
+}
+
+func (self testCallerTable) Process(pid int) (*sidecar.ProcessInfo, error) {
+	switch pid {
+	case os.Getpid():
+		return &sidecar.ProcessInfo{Identity: sidecar.ProcessIdentity{Pid: pid, StartMillis: 2}, ParentPid: math.MaxInt32, Name: "ur"}, nil
+	case math.MaxInt32:
+		return &sidecar.ProcessInfo{Identity: sidecar.ProcessIdentity{Pid: pid, StartMillis: 1}, ParentPid: 1, Name: self.parent}, nil
+	}
+	return nil, sidecar.ErrProcessUnknown
 }
 
 // ur login drops the OAuth token before anything reaches the daemon, which gets only the single-use key.

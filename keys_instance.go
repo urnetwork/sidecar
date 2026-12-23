@@ -109,6 +109,10 @@ type SidecarInstance struct {
 
 	lastUseMillis atomic.Int64
 	holdCount     atomic.Int64
+	// The person closed the keychain: only an unlock of theirs opens it.
+	personLocked atomic.Bool
+	// What each host of this instance has at work (addBusyCheck).
+	busyChecks *CallbackList[func() bool]
 
 	stateLock sync.Mutex
 	// Nil once sidecar.json fails to decode, which holds this instance at Failed.
@@ -166,6 +170,7 @@ func newSidecarInstance(ctx context.Context, args *SidecarInstanceArgs, now func
 		after:              after,
 		random:             random,
 		state:              NewMonitorValue(SidecarInstanceLocked),
+		busyChecks:         NewCallbackList[func() bool](),
 		networkIdKeychains: map[Id]*keychain{},
 		durableWrapPaths:   map[string]bool{},
 		documentFolds:      map[storeDocumentFold]func() error{},
@@ -706,9 +711,35 @@ func (self *SidecarInstance) touch() {
 	self.lastUseMillis.Store(self.now().UnixMilli())
 }
 
+// For what a person or a request asks of the keychain (§5.9's auto-lock): counts as a use, and opens one that the idle
+// time closed, or whose key store could not answer before, where the key store alone can. One the person locked stays
+// shut, and a failed or lost one waits for their word. Nothing that runs by itself calls this, or no lock would last.
+func (self *SidecarInstance) Use() error {
+	self.touch()
+	if self.state.Value() != SidecarInstanceLocked {
+		return self.stateError()
+	}
+	self.operationLock.Lock()
+	defer self.operationLock.Unlock()
+	if self.state.Value() != SidecarInstanceLocked || self.personLocked.Load() || self.ctx.Err() != nil {
+		return self.stateError()
+	}
+	return self.unlockWithLock(nil)
+}
+
+// Asks busy whenever the idle time is over: while it answers yes the keychain stays open (§5.8's busy rule). It runs on
+// the auto-lock's goroutine, outside every lock, and must not block. The answer ends it, and is safe to call again.
+func (self *SidecarInstance) addBusyCheck(busy func() bool) (remove func()) {
+	checkId := self.busyChecks.Add(busy)
+	return func() { self.busyChecks.Remove(checkId) }
+}
+
+func (self *SidecarInstance) busy() bool {
+	return slices.ContainsFunc(self.busyChecks.Get(), func(busy func() bool) bool { return busy() })
+}
+
 // Keeps auto-lock off until the answer is called: for work that must keep serving with no keychain call
-// to show for it. What counts as busy is core-types-auto-lock.md's to settle. Until then nothing but a
-// keychain call or a hold counts.
+// to show for it.
 func (self *SidecarInstance) Hold() func() {
 	self.holdCount.Add(1)
 	var once sync.Once
@@ -720,10 +751,11 @@ func (self *SidecarInstance) Hold() func() {
 	}
 }
 
-// Drops U and every R_n from memory. The next use answers ErrSidecarStoreLocked until Unlock.
+// Drops U and every R_n from memory, for the person: every use answers ErrSidecarStoreLocked until Unlock.
 func (self *SidecarInstance) Lock() {
 	self.operationLock.Lock()
 	defer self.operationLock.Unlock()
+	self.personLocked.Store(true)
 	self.lockWithLock(false)
 }
 
@@ -777,7 +809,7 @@ func (self *SidecarInstance) idleRemaining() time.Duration {
 }
 
 // Auto-lock: waits out the idle time while the instance is open, and sleeps on its state otherwise. Each
-// wake either locks, which ends the timer, or finds use, which sets a later one, so this never spins.
+// wake either locks, which ends the timer, or finds use or work, which sets a later one, so this never spins.
 func (self *SidecarInstance) run() {
 	lockIfIdle := func() {
 		self.operationLock.Lock()
@@ -800,6 +832,10 @@ func (self *SidecarInstance) run() {
 			return
 		case <-changed:
 		case <-expired:
+			if self.idleRemaining() == 0 && self.busy() {
+				self.touch()
+				continue
+			}
 			lockIfIdle()
 		}
 	}

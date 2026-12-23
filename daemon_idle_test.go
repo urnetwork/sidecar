@@ -5,6 +5,8 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"math"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -160,4 +162,155 @@ func TestRetireIndexerSignsEachDesignation(t *testing.T) {
 	if _, err := unverified.RetireIndexer(context.Background()); !errors.Is(err, ErrSidecarActNoAuthority) {
 		t.Errorf("no verified state: %v", err)
 	}
+}
+
+// Auto-lock closes a daemon's keychain behind an app's open session, and its next request opens it again without a
+// person. After ur lock none does (§5.9).
+func TestARequestOpensAKeychainThatTheIdleTimeClosed(t *testing.T) {
+	sidecar, clock, _, _ := newIdleLockSidecar(t)
+	started := startTestDaemon(t, calledFrom("urnetwork", "systemd"))
+	networkId := *sidecar.NetworkId()
+	if err := started.daemon.AddSidecar(networkId, sidecar); err != nil {
+		t.Fatal(err)
+	}
+	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.state", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		return string(sidecar.Status().State), nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	stateOf := func() SidecarState {
+		var state string
+		if err := client.Call(context.Background(), "synthetic.state", nil, false, &state); err != nil {
+			t.Fatal(err)
+		}
+		return SidecarState(state)
+	}
+	awaitIdleLock(t, sidecar, clock)
+	if state := stateOf(); state == SidecarStateLocked {
+		t.Fatal("the request found it locked")
+	}
+	sidecar.instance.Lock()
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked })
+	if state := stateOf(); state != SidecarStateLocked {
+		t.Fatalf("a request undid ur lock: %s", state)
+	}
+}
+
+// The daemon's settings where the test's own process, its caller, is named name under parents.
+func calledFrom(name string, parents ...string) func(settings *DaemonSettings) {
+	table := testProcessTable{}
+	pid := os.Getpid()
+	for i, name := range append([]string{name}, parents...) {
+		parentPid := 1
+		if i < len(parents) {
+			parentPid = math.MaxInt32 - i
+		}
+		table.add(pid, parentPid, int64(1000-i), name)
+		pid = parentPid
+	}
+	return func(settings *DaemonSettings) { settings.Processes = table }
+}
+
+// Whatever ur unlock wouldn't open for doesn't open it by asking either: a harness's shell, an agent, a hook, or a
+// process that can't be read. The person's own terminal does.
+func TestOnlyThePersonsRequestOpensAKeychain(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		mode     string
+		agent    string
+		settings func(settings *DaemonSettings)
+		opens    bool
+	}{
+		{name: "terminal", mode: DaemonModeControl, settings: calledFrom("ur", "bash", "gnome-terminal-"), opens: true},
+		{name: "harness", mode: DaemonModeControl, settings: calledFrom("ur", "bash", "claude", "bash")},
+		{name: "harness on node", mode: DaemonModeControl, settings: calledFrom("ur.exe", "node.exe")},
+		{name: "agent", mode: DaemonModeControl, agent: "reviewer", settings: calledFrom("ur", "bash")},
+		{name: "hook", mode: DaemonModeHook, settings: calledFrom("ur", "bash")},
+		{name: "unread", mode: DaemonModeControl, settings: func(settings *DaemonSettings) { settings.Processes = testProcessTable{} }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			sidecar, clock, _, _ := newIdleLockSidecar(t)
+			started := startTestDaemon(t, test.settings)
+			if err := started.daemon.AddSidecar(*sidecar.NetworkId(), sidecar); err != nil {
+				t.Fatal(err)
+			}
+			if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.locked", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				return sidecar.Status().State == SidecarStateLocked, nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			client, err := DialDaemon(context.Background(), started.socketPath, &DaemonHello{Mode: test.mode, Version: testDaemonVersion, Agent: test.agent})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			awaitIdleLock(t, sidecar, clock)
+			var locked bool
+			if err := client.Call(context.Background(), "synthetic.locked", nil, false, &locked); err != nil {
+				t.Fatal(err)
+			}
+			if locked == test.opens {
+				t.Errorf("locked %t", locked)
+			}
+		})
+	}
+}
+
+// An app that is open looks at the daemon by itself. That opens nothing, and both the status and the event say that the
+// idle time locked it, so the app leaves its page as it is.
+func TestAQuietRequestIsNoUse(t *testing.T) {
+	sidecar, clock, _, _ := newIdleLockSidecar(t)
+	started := startTestDaemon(t, calledFrom("urnetwork"))
+	networkId := *sidecar.NetworkId()
+	if err := started.daemon.AddSidecar(networkId, sidecar); err != nil {
+		t.Fatal(err)
+	}
+	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.state", Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		return sidecar.Status().IdleLocked, nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	idleEvents := make(chan bool, 16)
+	remove := sidecar.AddEventCallback(func(event SidecarEvent) {
+		if wire := newDaemonEvent(nil, nil, &event); wire.Kind == string(SidecarEventState) && wire.State == string(SidecarStateLocked) {
+			idleEvents <- wire.IdleLocked
+		}
+	})
+	defer remove()
+	client := dialTestDaemon(t, started, DaemonModeControl)
+	idleLocked := func(ctx context.Context) bool {
+		var locked bool
+		if err := client.Call(ctx, "synthetic.state", nil, false, &locked); err != nil {
+			t.Fatal(err)
+		}
+		return locked
+	}
+	quiet := WithDaemonQuiet(context.Background())
+	awaitIdleLock(t, sidecar, clock)
+	if !<-idleEvents {
+		t.Error("the event reads as the person's lock")
+	}
+	if !idleLocked(quiet) {
+		t.Fatal("a look opened the keychain")
+	}
+	if idleLocked(context.Background()) {
+		t.Fatal("what the person asked for found it locked")
+	}
+}
+
+// What the daemon itself does for a person holds auto-lock off as a component does, until it no longer hosts the network.
+func TestTheDaemonsOwnWorkHoldsOffTheIdleLock(t *testing.T) {
+	sidecar, clock, _, _ := newIdleLockSidecar(t)
+	working := NewMonitorValue(true)
+	started := startTestDaemon(t, func(settings *DaemonSettings) { settings.Busy = working.Value })
+	networkId := *sidecar.NetworkId()
+	if err := started.daemon.AddSidecar(networkId, sidecar); err != nil {
+		t.Fatal(err)
+	}
+	passIdleTime(clock)
+	awaitTimer(t, clock)
+	requireState(t, sidecar.instance, SidecarInstanceOpen)
+	started.daemon.RemoveSidecar(networkId)
+	awaitIdleLock(t, sidecar, clock)
 }

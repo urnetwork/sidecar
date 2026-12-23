@@ -1,0 +1,236 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !windows && !sidecar_http
+
+package sidecar
+
+// Auto-lock and what follows it (§5.9; owner decision 284): the next use opens the keychain again without a person, the
+// person's own lock stays, work in progress holds it off, and the Sidecar goes on where it was.
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func idleLockSettings() *SidecarSettings {
+	settings := cheapKeychainSettings()
+	settings.KeychainSettings.AutoLockTimeout = 10 * time.Minute
+	return settings
+}
+
+// Lets the idle time pass and the timer fire.
+func passIdleTime(clock *testClock) {
+	clock.advance(10 * time.Minute)
+	fireTimer(clock)
+}
+
+func TestAUseOpensAKeychainThatTheIdleTimeClosed(t *testing.T) {
+	instance, clock, _ := autoLockInstance(t)
+	passIdleTime(clock)
+	awaitState(t, instance, SidecarInstanceLocked)
+	if err := instance.Use(); err != nil {
+		t.Fatal(err)
+	}
+	requireState(t, instance, SidecarInstanceOpen)
+	if _, err := instance.secrets(testNetworkId, "identity").Get("seed"); err != nil {
+		t.Errorf("the secrets stayed closed: %v", err)
+	}
+	// the next idle time runs from the use
+	if remaining := awaitTimer(t, clock); remaining != 10*time.Minute {
+		t.Errorf("rearmed for %v", remaining)
+	}
+	passIdleTime(clock)
+	awaitState(t, instance, SidecarInstanceLocked)
+}
+
+// A phone that is really locked: it stays shut and says so, and opens once the key store answers.
+func TestAUseStaysLockedWhileTheKeyStoreIs(t *testing.T) {
+	keyStore := newFakeKeyStore()
+	clock := newTestClock()
+	instance := openTestInstance(t, NewSidecarMemoryBackend(), keyStore, idleLockSettings(), clock)
+	if err := instance.Unlock(nil); err != nil {
+		t.Fatal(err)
+	}
+	awaitTimer(t, clock)
+	passIdleTime(clock)
+	awaitState(t, instance, SidecarInstanceLocked)
+	keyStore.answer(SidecarKeyStoreLocked)
+	if err := instance.Use(); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("a locked key store: %v", err)
+	}
+	requireState(t, instance, SidecarInstanceLocked)
+	keyStore.recover()
+	if err := instance.Use(); err != nil {
+		t.Fatal(err)
+	}
+	requireState(t, instance, SidecarInstanceOpen)
+}
+
+func TestAUseLeavesThePersonsLock(t *testing.T) {
+	for name, idleFirst := range map[string]bool{"open": false, "after the idle time": true} {
+		t.Run(name, func(t *testing.T) {
+			instance, clock, _ := autoLockInstance(t)
+			if idleFirst {
+				passIdleTime(clock)
+				awaitState(t, instance, SidecarInstanceLocked)
+			}
+			instance.Lock()
+			if err := instance.Use(); !errors.Is(err, ErrSidecarStoreLocked) {
+				t.Fatalf("a use undid ur lock: %v", err)
+			}
+			requireState(t, instance, SidecarInstanceLocked)
+			if err := instance.Unlock(nil); err != nil {
+				t.Fatal(err)
+			}
+			awaitTimer(t, clock)
+			passIdleTime(clock)
+			awaitState(t, instance, SidecarInstanceLocked)
+			if err := instance.Use(); err != nil {
+				t.Fatalf("the person's lock outlived their unlock: %v", err)
+			}
+		})
+	}
+}
+
+func TestWorkHoldsOffTheIdleLock(t *testing.T) {
+	instance, clock, _ := autoLockInstance(t)
+	working := NewMonitorValue(true)
+	remove := instance.addBusyCheck(working.Value)
+	for range 3 {
+		passIdleTime(clock)
+		if remaining := awaitTimer(t, clock); remaining != 10*time.Minute {
+			t.Fatalf("rearmed for %v", remaining)
+		}
+		requireState(t, instance, SidecarInstanceOpen)
+	}
+	working.Set(false)
+	passIdleTime(clock)
+	awaitState(t, instance, SidecarInstanceLocked)
+	if err := instance.Use(); err != nil {
+		t.Fatal(err)
+	}
+	awaitTimer(t, clock)
+	working.Set(true)
+	remove()
+	remove()
+	passIdleTime(clock)
+	awaitState(t, instance, SidecarInstanceLocked)
+}
+
+// Lets the idle time pass until it locks sidecar. What the core reads by itself meanwhile starts it again.
+func awaitIdleLock(t *testing.T, sidecar *Sidecar, clock *testClock) {
+	t.Helper()
+	for {
+		passIdleTime(clock)
+		for armed := false; !armed; {
+			state, changed := sidecar.instance.State()
+			if state == SidecarInstanceLocked {
+				awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateLocked })
+				return
+			}
+			select {
+			case <-clock.timerArmed:
+				armed = true
+			case <-changed:
+			case <-t.Context().Done():
+				t.Fatal("the idle time never locked it")
+			}
+		}
+	}
+}
+
+// A Sidecar that is online on platform, with one component, and its idle time running.
+func newIdleLockSidecar(t *testing.T) (*Sidecar, *testClock, *testActiveComponent, *testSidecarPlatform) {
+	t.Helper()
+	clock := newTestClock()
+	instance := openTestInstance(t, NewSidecarMemoryBackend(), newFakeKeyStore(), idleLockSettings(), clock)
+	enrollment := enrollTestInstance(t, instance)
+	awaitTimer(t, clock)
+	component := &testActiveComponent{name: "harness"}
+	platform := newTestSidecarPlatform()
+	platform.connected.Set(true)
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform), component)
+	awaitSidecarStatus(t, sidecar, func(status SidecarStatus) bool { return status.State == SidecarStateOnline })
+	return sidecar, clock, component, platform
+}
+
+func TestAUseBringsTheSidecarBackAfterTheIdleTime(t *testing.T) {
+	sidecar, clock, _, _ := newIdleLockSidecar(t)
+	identity := sidecar.Identity()
+	awaitIdleLock(t, sidecar, clock)
+	unenrolled := atomic.Bool{}
+	remove := sidecar.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventState && event.State == SidecarStateUnenrolled {
+			unenrolled.Store(true)
+		}
+	})
+	defer remove()
+	if !sidecar.Status().IdleLocked {
+		t.Fatal("the idle time's lock reads as another")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sidecarTestTimeout)
+	defer cancel()
+	if err := sidecar.Use(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if state := sidecar.Status().State; state == SidecarStateLocked {
+		t.Fatal("a use answered before the Sidecar had left Locked")
+	}
+	if sidecar.Status().IdleLocked {
+		t.Error("it is open, and still reads as locked by the idle time")
+	}
+	sidecar.AwaitResumed(ctx)
+	if state := sidecar.Status().State; state != SidecarStateOnline {
+		t.Fatalf("what is sent now would be refused: %s", state)
+	}
+	if unenrolled.Load() {
+		t.Error("it showed as not enrolled on the way back")
+	}
+	if back := sidecar.Identity(); back == nil || !back.equal(identity) {
+		t.Errorf("another identity came back: %+v", back)
+	}
+}
+
+// A program or a session, whatever serves: nobody touches the screen for an hour, and it goes on.
+func TestARunGoesOnThroughTheIdleTime(t *testing.T) {
+	sidecar, clock, component, _ := newIdleLockSidecar(t)
+	generation := sidecar.Status().Generation
+	component.active.Store(true)
+	for range 6 {
+		passIdleTime(clock)
+		awaitTimer(t, clock)
+		if status := sidecar.Status(); status.State != SidecarStateOnline || status.Generation != generation {
+			t.Fatalf("the run lost its Sidecar: %+v", status)
+		}
+	}
+	component.active.Store(false)
+	awaitIdleLock(t, sidecar, clock)
+}
+
+func TestThePersonsLockIsNoIdleLock(t *testing.T) {
+	sidecar, clock, _, _ := newIdleLockSidecar(t)
+	awaitIdleLock(t, sidecar, clock)
+	sidecar.instance.Lock()
+	if sidecar.Status().IdleLocked {
+		t.Error("a page would stay open behind the person's lock")
+	}
+	if err := sidecar.Use(context.Background()); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("a use undid ur lock: %v", err)
+	}
+}
+
+// With no network the wait ends by its ctx, and is not repeated for what is sent next.
+func TestTheWaitForTheClientEndsOffline(t *testing.T) {
+	sidecar, clock, _, platform := newIdleLockSidecar(t)
+	awaitIdleLock(t, sidecar, clock)
+	platform.connected.Set(false)
+	if err := sidecar.Use(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	sidecar.AwaitResumed(ended)
+	// would wait for good
+	sidecar.AwaitResumed(context.Background())
+}

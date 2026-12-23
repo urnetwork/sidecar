@@ -69,13 +69,15 @@ func DaemonAppGroupSocketName(instance string) string {
 	return daemonAppGroupSocketNamePrefix + hex.EncodeToString(sum[:])[:7]
 }
 
-// A JSON-RPC 2.0 request line. ur_confirmed sits beside params, where only a ur sets it.
+// A JSON-RPC 2.0 request line. ur_confirmed and ur_quiet (WithDaemonQuiet) sit beside params, where only a ur or an app
+// sets them.
 type daemonRpcRequest struct {
 	JsonRpc     string          `json:"jsonrpc"`
 	Id          json.RawMessage `json:"id,omitempty"`
 	Method      string          `json:"method"`
 	Params      json.RawMessage `json:"params,omitempty"`
 	UrConfirmed bool            `json:"ur_confirmed,omitempty"`
+	UrQuiet     bool            `json:"ur_quiet,omitempty"`
 }
 
 // A JSON-RPC 2.0 response line.
@@ -195,6 +197,14 @@ func startDaemonClient(conn net.Conn, hello *DaemonHello, settings *DaemonClient
 	return &DaemonClient{settings: settings, conn: conn, reader: reader}, nil
 }
 
+type daemonQuietKey struct{}
+
+// The ctx of calls that nobody asked for, such as an app's look at the status by itself: they are no use of the keychain
+// and open none, so an open app doesn't hold off auto-lock (§5.9).
+func WithDaemonQuiet(ctx context.Context) context.Context {
+	return context.WithValue(ctx, daemonQuietKey{}, true)
+}
+
 // Calls method with params, JSON-encoded, and decodes the result into result when it is not nil. confirmed says the
 // person confirmed this call on /dev/tty or in an app's UI (D-CORE-13), which only a control session carries. A
 // refusal is a *DaemonRpcError. ctx's end closes the session, since an answer still on its way cannot be framed.
@@ -208,6 +218,7 @@ func (self *DaemonClient) CallNotified(ctx context.Context, method string, param
 	self.nextId += 1
 	id := json.RawMessage(strconv.FormatInt(self.nextId, 10))
 	request := &daemonRpcRequest{JsonRpc: "2.0", Id: id, Method: method, UrConfirmed: confirmed}
+	request.UrQuiet, _ = ctx.Value(daemonQuietKey{}).(bool)
 	if params != nil {
 		encoded, err := json.Marshal(params)
 		if err != nil {

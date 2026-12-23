@@ -74,6 +74,8 @@ type DaemonSettings struct {
 	// The member's claims setting from the harness config in the author's vault (daemon_claims.go). Nil reads none, so
 	// the team's default and `.ur` decide, as plan-MCP-harness-config-schema #3's interim reads no vault config.
 	Claims SidecarClaimsConfig
+	// The processes that call the daemon. Nil: the system's.
+	Processes ProcessTable
 	// Nil is real time.
 	Clock Clock
 	// Nil is no logging. Never stdout.
@@ -117,6 +119,8 @@ type Daemon struct {
 	localListeners map[*DaemonLocalListener]bool
 	// the Sidecar of each network hosted (daemon_networks.go)
 	networkIdSidecars map[Id]*Sidecar
+	// what ends each hosted network's question whether the daemon is at work
+	removeBusyChecks map[Id]func()
 	// An explicitly provisioned native network may have a keeper.
 	enclaveKeepers map[Id]daemonEnclaveRegistration
 	// the sockets and shares the daemon holds (daemon_socket.go), made on first use
@@ -348,6 +352,18 @@ func (self *Daemon) closeSession(conn net.Conn) {
 	self.touchActivity()
 }
 
+// Before what somebody asked for: holds off auto-lock, and opens a keychain that auto-lock closed for a session that may
+// (§5.9). One that stays shut is the request's to answer.
+func (self *Daemon) useKeychains(hello *DaemonHello) {
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
+	defer cancel()
+	for _, network := range self.Sidecars() {
+		if !network.Sidecar.touchOpen() && self.mayOpenKeychains(hello) {
+			network.Sidecar.Use(ctx)
+		}
+	}
+}
+
 // Notes a request, which holds off the idle exit.
 func (self *Daemon) noteRequest() {
 	func() {
@@ -468,6 +484,7 @@ func (self *Daemon) serve(conn net.Conn) {
 	}
 	self.noteRequest()
 	if handler != nil {
+		self.useKeychains(hello)
 		stream := &daemonSessionStream{reader: reader, conn: conn}
 		if err := handler(self.ctx, hello, stream); err != nil && self.log.V(1).Enabled() {
 			self.log.Infof("[daemon]a %s session ended: %s", hello.Mode, err)
