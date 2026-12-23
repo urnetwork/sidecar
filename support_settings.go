@@ -137,9 +137,11 @@ type SupportSettings struct {
 	BundleDocumentMaxByteCount int64
 	// The times a page of the person's conversation or their read mark (support_reading.go), or a Send or the outbox's
 	// pass (support_state.go's write owner), takes its store's scope (support_sent_bundle.go) before it answers
-	// ErrSupportUnavailable: 4. A scope refuses at once, without waiting, while an enrollment, keychain or document
-	// step holds one of its locks. A captured operation keeps that owner, and each later check of it, a write's rename
-	// among them, takes the same count of tries for a lock held; a non-positive count takes one attempt.
+	// ErrSupportUnavailable: 40, a second in all, since a client generation's start takes these locks one after another
+	// and its writes may each wait for a slow disk. A scope refuses at once, without waiting, while an enrollment,
+	// keychain or document step holds one of its locks. A captured operation keeps that owner, and each later check of
+	// it, a write's rename among them, takes the same count of tries for a lock held; a non-positive count takes one
+	// attempt.
 	ScopeAttemptCount int
 	// The wait between two such attempts, on the client's clock: 25 ms, past a keychain or document write's sync. Zero
 	// tries again at once, for a host whose clock moves only when a test moves it.
@@ -241,7 +243,7 @@ func DefaultSupportSettings() *SupportSettings {
 		ExportMaxByteCount:       40 * 1024 * 1024,
 		// sixteen times BundleMaxByteCount
 		BundleDocumentMaxByteCount: 16 * 4 * 1024 * 1024,
-		ScopeAttemptCount:          4,
+		ScopeAttemptCount:          40,
 		ScopeRetryInterval:         25 * time.Millisecond,
 		PageItemCount:              50,
 		AutoGrantDefaultPeriod:     30 * 24 * time.Hour,
