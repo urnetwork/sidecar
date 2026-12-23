@@ -180,8 +180,8 @@ func gitFindWorktree(dir string) string {
 	}
 }
 
-// The directory a git argument names, as git run in dir reads it: an absolute one is itself, any other lies under dir.
-func gitDaemonPath(dir string, name string) string {
+// The directory a clone run in dir makes, as git reads its argument: an absolute one is itself, any other lies under dir.
+func gitDaemonCloneDirectory(dir string, name string) string {
 	name = filepath.FromSlash(name)
 	if filepath.IsAbs(name) {
 		return filepath.Clean(name)
@@ -291,11 +291,11 @@ func DaemonGitMethods(backends *DaemonGitBackends) []*DaemonMethod {
 		if err != nil {
 			return nil, err
 		}
-		dir := gitDaemonPath(params.Dir, parsed.Dir)
+		dir := filepath.Join(params.Dir, filepath.FromSlash(parsed.Dir))
 		worktree := dir
 		switch parsed.Command {
 		case "clone":
-			worktree = gitDaemonPath(dir, gitCloneDirectory(parsed.Args))
+			worktree = gitDaemonCloneDirectory(dir, gitCloneDirectory(parsed.Args))
 			fallthrough
 		case "init":
 			if err := os.MkdirAll(worktree, 0o755); err != nil {
