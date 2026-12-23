@@ -33,12 +33,14 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 	const served = protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED
 	for name, test := range map[string]struct {
 		answers   bool
+		starting  bool
 		logStatus int
 		log       string
 		config    protocol.EvsRefusalCode
 		follows   bool
 	}{
 		"moved up":                         {logStatus: http.StatusOK, log: logOf(net, net.log.Pin()), config: served, follows: true},
+		"moved up, no evs client yet":      {starting: true, logStatus: http.StatusOK, log: logOf(net, net.log.Pin()), config: served, follows: true},
 		"the holder answers":               {answers: true, logStatus: http.StatusOK, log: logOf(net, net.log.Pin()), config: served},
 		"a device's store keeps the log":   {logStatus: http.StatusConflict, log: `{"code":"local_store"}`, config: served},
 		"another log":                      {logStatus: http.StatusOK, log: logOf(other, other.log.Pin()), config: served},
@@ -52,9 +54,11 @@ func TestAnotherDeviceFollowsAStoreThatMovedUp(t *testing.T) {
 			holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
 			holder.genesis = storageJoinTestGenesis(net)
 			device := newStorageCurrentRemoteTestDevice(t, holder, nil)
-			device.leg = &sidecarConnectLeg{sidecar: device, components: []SidecarComponent{
-				NewEvsComponent(newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client),
-			}}
+			if !test.starting {
+				device.leg = &sidecarConnectLeg{sidecar: device, components: []SidecarComponent{
+					NewEvsComponent(newEvsTestClient(t, http.NotFoundHandler(), newEvsTestStore(t)).client),
+				}}
+			}
 			asked := 0
 			api, err := newSidecarApi(device.settings, &scriptedApiTransport{answer: func(request *http.Request, body []byte) (*http.Response, error) {
 				switch {

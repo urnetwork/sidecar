@@ -383,6 +383,56 @@ func TestDaemonStorageMigrateClashAnswers(t *testing.T) {
 	}
 }
 
+// A move that does not fit through the daemon: its start refused by name, a repo named by its id left out and taken in
+// again with nothing run, and the start taken once what is left fits.
+func TestDaemonStorageMigrateLeavesOutARepo(t *testing.T) {
+	test := newStorageClashTest(t)
+	test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 10)
+	films := test.sourceRepo("films", protocol.RepoKind_REPO_KIND_GENERAL, "films", 100)
+	engine := test.engine()
+	engine.args.Room = func(ctx context.Context, ref StorageStoreRef) (int64, error) { return 50, nil }
+	test.propose(engine)
+	instance, _, _ := enrolledInstance(t)
+	sidecar := newTestStorageSidecar(t, instance, NewId())
+	installDaemonStorageMigrateEngine(t, sidecar, engine)
+	daemon := newDispatchTestDaemon(t)
+	jobs := daemonStorageJobsOf(daemon)
+	migrate := daemonStorageMigrateMethodsByName(daemon)[DaemonMethodStorageMigrate]
+	start := &DaemonStorageMigrateParams{Migration: test.migrationId.String()}
+	if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, start); reply.Refusal != nil {
+		t.Fatalf("the start: %+v", reply)
+	}
+	jobs.wait()
+	refused := func() {
+		t.Helper()
+		if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, start); reply.Refusal == nil || reply.Refusal.Code != StorageRefusalNoRoom {
+			t.Fatalf("the start of a move that does not fit: %+v", reply)
+		}
+	}
+	refused()
+	for _, pick := range []struct {
+		choice    SidecarMigrationResolution
+		byteCount int64
+	}{{SidecarMigrationSkip, 10}, {SidecarMigrationRetry, 110}, {SidecarMigrationSkip, 10}} {
+		reply := callDaemonStorageMigrateReply(t, migrate, sidecar, &DaemonStorageMigrateParams{
+			Migration: test.migrationId.String(), Clash: films.RepoId.String(), Choice: string(pick.choice),
+		})
+		if reply.Refusal != nil || reply.Migration.State != string(SidecarMigrationPaused) || reply.Migration.Running || reply.Migration.ByteCount != pick.byteCount {
+			t.Fatalf("%s of the films: %+v", pick.choice, reply)
+		}
+		if pick.choice == SidecarMigrationRetry {
+			refused()
+		}
+	}
+	if reply := callDaemonStorageMigrateReply(t, migrate, sidecar, start); reply.Refusal != nil || reply.Migration.State != string(SidecarMigrationRunning) {
+		t.Fatalf("the start of what fits: %+v", reply)
+	}
+	jobs.wait()
+	if calls := test.source.callsOf(films.RepoId); len(calls) != 0 {
+		t.Errorf("a repo left out was moved: %v", calls)
+	}
+}
+
 // ST9's review through the daemon: a merged config's items listed, an item not of the review and an approval with a
 // choice refused, none approved as good an answer as any, and the approval running the move on.
 func TestDaemonStorageMigrateApprovesSettings(t *testing.T) {

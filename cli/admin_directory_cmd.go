@@ -185,8 +185,8 @@ func urAdminDirectoryMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					if err != nil {
 						return nil, err
 					}
-					reply.Runs = urAdminDirectoryModeName(filed.GetRuns().String())
-					reply.Workers = urAdminDirectoryModeName(filed.GetWorkers().String())
+					reply.Runs = urAdminDirectoryModeName(filed.Runs.String())
+					reply.Workers = urAdminDirectoryModeName(filed.Workers.String())
 				}
 				if params.Retention {
 					refs, err := call.Sidecar.SetDirectoryRetention(ctx, &sidecar.DirectoryRetentionArgs{

@@ -79,7 +79,7 @@ func TestRecordSyncOnce(t *testing.T) {
 		log.complete = false
 	}()
 	step("a log another sync left halfway", check, 5, nil)
-	auth = &testRecordNoReads{world.auth}
+	auth = &testRecordNoReads{RecordAuthView: world.auth}
 	step("a right that ended during the check", check, 5, ErrRecordNotReader)
 	auth = world.auth
 	step("the right given back", check, 5, nil)

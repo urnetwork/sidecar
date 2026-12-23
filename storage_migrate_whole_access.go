@@ -318,16 +318,19 @@ func (self *storageWholeAccess) arrive(ctx context.Context, migrationId Id, repo
 
 // This device's clients take the destination, and the component closes the store it held.
 func (self *storageWholeAccess) switchStores(ctx context.Context) error {
-	return self.sidecar.switchWholeStore(self.destination)
+	return self.sidecar.switchWholeStore(ctx, self.destination)
 }
 
-// This device's clients take a whole move's destination, and the component opens or closes the store it holds.
-func (self *Sidecar) switchWholeStore(destination StorageStoreRef) error {
+// This device's clients take a whole move's destination, and the component opens or closes the store it holds. ctx is
+// the run's, for which this is the last act on a store.
+func (self *Sidecar) switchWholeStore(ctx context.Context, destination StorageStoreRef) error {
 	if _, err := self.CompleteStoreMoveTo(destination); err != nil {
 		// the tier moved meanwhile, or the selection was not kept: the content stands at its destination
 		return errors.Join(errStorageMigrateRetryPending, err)
 	}
 	if component := self.storageComponent(); component != nil {
+		// a run another device drives came through the store that closes here, whose close waits for the route's jobs
+		leaveStorageMigrateDriverRoute(ctx)
 		component.reconcile()
 	}
 	self.StorageChanged()

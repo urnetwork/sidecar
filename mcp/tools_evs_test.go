@@ -1112,6 +1112,16 @@ func TestHeldVersionAnswersItsReason(t *testing.T) {
 	}
 }
 
+// A write to a store with no room left says so (D-EVS-75), by constant text and no path.
+func TestStoreWithoutRoomAnswersItsReason(t *testing.T) {
+	refused := &sidecar.EvsError{Code: protocol.EvsRefusalCode_EVS_REFUSAL_QUOTA_LIMIT}
+	answer := mcpWireError(mcpEvsError(fmt.Errorf("src/secret-name.go: %w", refused)))
+	if code, retryable := mcpErrorCode(t, answer); code != McpCodeFailedPrecondition || retryable || !strings.Contains(answer.Error(), "EVS_QUOTA_LIMIT") ||
+		strings.Contains(answer.Error(), "secret-name") {
+		t.Fatalf("a full store answered %d, retryable %t: %q", code, retryable, answer)
+	}
+}
+
 // EVS_PREFIX_RULE through a tool's answer (EVS1-M6-05; DESIGN-DETAILS 16.2.7, 8.2.8; QD-801): each of the seven
 // details answers its own constant text, from the planner's and a reader's refusal and from publish's, and the path
 // is in none (I-13).

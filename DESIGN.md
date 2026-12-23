@@ -15325,8 +15325,9 @@ inventory each repo, its size, its destination and the time it should take at th
           history shown apart with DESIGN-COMPUTE.md §24.10's offer to expire old blobs before a move into a smaller
           store, against the destination's room: the hosted limit less the network's stored bytes, both read
           from QuotaLimits, which carries the hosted stored_byte_count (§20.7; QD-1581), with
-          storage_overage_max on Team, or a held store's cap and disk; a repo that does not fit is left out, staying
-          in its source with the bar; a migration's evs transfer debits as any evs transfer does (§20.6), its
+          storage_overage_max on Team, or a held store's cap and disk, as its holder last reported them, read again
+          while the review waits; a repo that does not fit is left out by the person, staying in its source with the
+          bar, and one the destination refuses for want of room under its copy waits as a clash, retry or skip; a migration's evs transfer debits as any evs transfer does (§20.6), its
           relayed traffic as relayed traffic does, and what it writes counts toward the hosted store's stored bytes
           or the held store's cap
 copy      per repo, the source's committed history in version order through the destination's migration mode, which
@@ -15451,8 +15452,8 @@ names     a repo meets another of its kind by the display names the two logs' co
           is offered for a general repo whose refs all hold files: a git ref's merge runs through a device's own
           mounts of the store it uses, so such a repo is kept beside the other or stays. Once every clash is
           answered and before anything moves, one base of the destination's config names each repo that moves, as its
-          source did or as keep both does, after the source device's name, or the first eight digits of an unnamed
-          one's id. Only a device that may sign the destination's settings names one: any
+          source did or as keep both does, after the source device's name in the destination's config, else in the
+          source's own, or the first eight digits of an unnamed one's id. Only a device that may sign the destination's settings names one: any
           other is offered no keep both, and its repos arrive without their names, which stay with the source
 settings  the two configs meet as a clash too, merge or skip, on the same device alone, and only where the source's
           config names a device, tags or rules what the destination's does not; any other device is asked nothing. A
@@ -17052,7 +17053,7 @@ never     a query, which documents match it, or which trigrams documents share: 
 
 **D-EVS-74 (proposed).** A holder plays every hosted role for its store, evs's routes, gkm's, the log's verifier and sequencer under §7.9's rules, and the store's hints on `evs/store` streams, with `POST /sidecar/hint` for a sleeping phone; it authenticates each caller by its stream's Hello identity against the store's newest state and computes the scopes the exchange would mint by the same code, so no token exists for a local store, and an unadmitted client of the network reaches only the log's routes and its own member's recovery wraps, an island's holder refusing every other member device, a paired one, its `SidecarAdmit` marked `SIDECAR_CAPABILITY_PAIRED`, taking there only the pairing route's `unpair` and `reach` forms and, on the mail receiver's island, its remote mail, never an evs, gkm or log route, a key or a config read (11.13.1's pair row; §15.4). *Why:* [owner decision 816](#od-816)'s answers 2, 10, 19 and 25; api holds no policy to mint from, the stream already proves its peer end to end, and a pairing opens reach, never another device's storage.
 
-**D-EVS-75 (proposed).** A held store is unbounded unless its device caps it; at the cap, or within the disk's 1 GiB reserve, the service refuses payload as 11.13's limit row does, with a QuotaRefusal of `store_cap` or `store_disk`, upgrade false, as 403 QUOTA_LIMIT, as evs answers the storage limit (QD-1534), and accepts maintenance, config pushes, deletions, migrations and erasures with their CLOSUREs and closure uploads within 11.12's rekey bounds alone, no per-eraser allowance or pacing applying (11.13.1). *Why:* answer 4; the reserve keeps room for the work that frees room; the allowance and pacing divide a hosted network's room among its erasers and pace drives networks share, and at a person's own cap they would only delay an erasure.
+**D-EVS-75 (proposed).** A held store is unbounded unless its device caps it; at the cap, or within the disk's 1 GiB reserve, the service refuses payload as 11.13's limit row does, with a QuotaRefusal of `store_cap` or `store_disk`, upgrade false, as 403 QUOTA_LIMIT, as evs answers the storage limit (QD-1534), and accepts maintenance, config pushes, deletions, migrations and erasures with their CLOSUREs and closure uploads within 11.12's rekey bounds alone, no per-eraser allowance or pacing applying (11.13.1). An agent whose write is so refused is told EVS_QUOTA_LIMIT, in constant text (§16.5). *Why:* answer 4; the reserve keeps room for the work that frees room; the allowance and pacing divide a hosted network's room among its erasers and pace drives networks share, and at a person's own cap they would only delay an erasure.
 
 **D-EVS-76 (proposed).** A device whose store another holds caches what it reads and writes in its sealed mirror, 2 GiB by default on phones and browsers and unbounded on desktops, evicting least-recently-used clean content that nothing pins and never a queued write; away from the holder it reads from the cache, answers EVS_HOLDER_OFFLINE to a caller that will not wait, queues every push, a shared ref's as an owned ref's, resolves conflicts by today's version checks and shows a quiet sync status, never the bar; on hosted storage the mirror keeps its rules (11.11). *Why:* answers 3, 4 and 5; one mirror keeps one seal path and one eviction rule.
 
@@ -24307,7 +24308,8 @@ func (self *SidecarEvs) Write(repoId *Id, path string, data []byte, versioning s
 	// owner decision 167); a versionless path's 409 is surfaced, never retried by rebasing (§11.7);
 	// EVS_GIT_REF on a git-mode ref (§11.7)
 // Away from the holder (owner decision 816; D-SDK-37): on Community, while the holder of a store this device does
-// not hold is unreachable, ReadHead, ReadVersion and History answer from the cache, content the cache lacks
+// not hold is unreachable, ReadHead, ReadVersion and History answer from the cache, ReadHead with this device's own
+// waiting change of the path where it has one, marked queued, content the cache lacks
 // answering EVS_HOLDER_OFFLINE with the holder's name, which the app shows as on <holder>, offline, reading again
 // once a storage event says the holder is back; Write's push waits in the write queue (§11.11's journal), its
 // result's Value queued, and lands once the holder is back, a newer version there answering PATH_CONFLICT at
@@ -24419,7 +24421,8 @@ func (self *SidecarMigrations) Start(migrationId *Id, destinationId *Id, callbac
 	// whose store is held elsewhere drives its holder's daemon, which moves it (§11.13.1); remote: storage.migrate,
 	// confirmed
 func (self *SidecarMigrations) Resolve(clashId *Id, choice string, callback SidecarResultCallback) // keep-both | merge
-	// | skip, one of the clash's Choices; remote: storage.migrate's resolve for the clash's migration, confirmed
+	// | skip, one of the clash's Choices; while the inventory's review waits, a repo's id with skip leaves it out of the
+	// move and with retry takes it in again; remote: storage.migrate's resolve for the clash's migration, confirmed
 func (self *SidecarMigrations) ApproveSettings(clashId *Id, itemIds *StringList, callback SidecarResultCallback)
 	// the review's answer where the clash says Review: the ReviewItems to sign, an empty list for none; remote:
 	// storage.migrate's approve, confirmed

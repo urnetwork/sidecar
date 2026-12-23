@@ -136,6 +136,23 @@ func TestMetadataListKeepsRedisSuffixesApart(t *testing.T) {
 	}
 }
 
+// An object family of more than one word is read whole, as the stores hold it.
+func TestMetadataListReadsHyphenatedObjectFamilies(t *testing.T) {
+	list, err := LoadMetadataList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := testFamilyNames(list, MetadataFamilyObject)
+	for _, name := range []string{"reseed/", "reseed-update/", "migrate-pmap/"} {
+		if !slices.Contains(names, name) {
+			t.Errorf("no row names %s, among %q", name, names)
+		}
+	}
+	if slices.Contains(names, "update/") {
+		t.Errorf("a family's last word reads as a family, among %q", names)
+	}
+}
+
 // gkm-7's commentary writes gen/<256k+1>, which is a key under gkm/, so reading it as a family would
 // pass a top-level gen/ object no row names.
 func TestMetadataListReadsNoFamilyFromCommentary(t *testing.T) {

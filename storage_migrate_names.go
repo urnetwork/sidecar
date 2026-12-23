@@ -64,14 +64,34 @@ func (self *Sidecar) storageMigrationRename(genesis [32]byte) func(ctx context.C
 	}
 }
 
-// What the source is called beside the destination: as the config in use names its device, or an unnamed one's id cut
-// to its first eight digits, so a person can keep both of two repos before naming a device.
-func (self *Sidecar) storageMigrationSourceLabel(source StorageStoreRef) string {
+// The name the store's own config gives one of its devices, "" for none or where that config does not read.
+func (self *StorageMigrationStoreClients) deviceName(ctx context.Context, sidecarId Id) string {
+	state, err := self.Refresh(ctx)
+	if err != nil {
+		return ""
+	}
+	head, err := self.configHead(ctx, state)
+	if err != nil {
+		return ""
+	}
+	return configHeadClientNames(head, state)[sidecarId]
+}
+
+// What the source is called beside the destination: as the config in use names its device, else as the source's own
+// does, which a device that has just joined the destination was named in, else an unnamed one's id cut to its first
+// eight digits, so a person can keep both of two repos before naming a device. clients is the source, nil while it is
+// not open.
+func (self *Sidecar) storageMigrationSourceLabel(ctx context.Context, source StorageStoreRef, clients *StorageMigrationStoreClients) string {
 	if source.Name != "" || source.HolderId == nil {
 		return source.Name
 	}
 	if name := self.storageHolderConfigName(*source.HolderId); name != "" {
 		return name
+	}
+	if clients != nil {
+		if name := clients.deviceName(ctx, *source.HolderId); name != "" {
+			return name
+		}
 	}
 	return source.HolderId.String()[:8]
 }
