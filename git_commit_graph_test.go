@@ -179,4 +179,19 @@ func TestCommitGraphMatchesStockGit(t *testing.T) {
 	if again, err := os.ReadFile(name); err != nil || !bytes.Equal(again, written) {
 		t.Fatalf("written again, the graph is %d bytes, %v", len(again), err)
 	}
+	// a small one alone does not, two of them do, and the third waits for its next
+	for at, due := range []bool{false, true, false} {
+		if _, _, err := gitStoreTestChain(ctx, store, NewId(), t.TempDir(), fmt.Sprintf("fetch %d", at), 20); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.writeCommitGraph(ctx); err != nil {
+			t.Fatal(err)
+		}
+		again, err := os.ReadFile(name)
+		if err != nil || bytes.Equal(again, written) == due {
+			t.Fatalf("after %d small fetches the graph is %d bytes, was %d, %v", at+1, len(again), len(written), err)
+		}
+		written = again
+	}
+	gitStock(t, directory, "commit-graph", "verify")
 }
