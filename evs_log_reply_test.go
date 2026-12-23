@@ -6,6 +6,7 @@ package sidecar
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"testing"
@@ -275,5 +276,25 @@ func TestEvsLogReplySkipsLargeStatementExtension(t *testing.T) {
 	got, gap, err := readEvsLogPage(bytes.NewReader(wire), int64(len(wire)), evsLogPageLimits{remaining: &remaining})
 	if err != nil || gap || remaining != 0 || len(got.GetStatements()) != 1 || string(got.Statements[0].GetStatement()) != "push" {
 		t.Fatalf("large extension, gap %t, error %v, credit %d", gap, err, remaining)
+	}
+}
+
+// A log page whose answer ends before its length says what ended it, and is a lost answer beside a malformed one: a
+// caller tells a cut connection from a store that answers wrong.
+func TestEvsLogReplyCutShortKeepsItsCause(t *testing.T) {
+	wire, err := proto.Marshal(&protocol.EvsLogReply{Statements: []*protocol.EvsReadStatement{{Version: 1, Statement: []byte("push")}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Length", strconv.Itoa(len(wire)))
+		if _, err := writer.Write(wire[:len(wire)-2]); err != nil {
+			t.Error(err)
+		}
+	}), newEvsTestStore(t)).client
+	page, gap, err := client.http.logPage(t.Context(), NewId(), NewId(), 1, evsLogPageLimits{})
+	failure := storeTransportFailure{}
+	if page != nil || gap || !errors.Is(err, ErrEvsReplyInvalid) || !errors.As(err, &failure) || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("a cut page answered %v, %t, %v", page, gap, err)
 	}
 }
