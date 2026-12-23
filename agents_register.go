@@ -23,7 +23,8 @@
 //	          its messages meanwhile land in its nearest ancestor's repo (AgentsClient.AgentRepo). An agents' enclave
 //	          creates its agents' repos too, its sponsor's, whose group a device of the sponsor forms (§16.6): the
 //	          registration that files one waits for that, EnclaveRepoWait as many as EnclaveRepoWaitCount times, and
-//	          with no device awake the agent works without its repo, which a later registration or send goes on with.
+//	          with no device awake the agent works without its repo, which a later registration, agent_register or
+//	          send goes on with.
 //	          Any other tagged sidecar, which no RepoCreate of the kind takes, is left without one
 //
 // §20.5's step 4, the leases on agents:inbox/ and agent/<name>:inbox/, is SKILL-M11-05's (delivery).
@@ -251,6 +252,28 @@ func (self *AgentsClient) claimOne(ctx context.Context, place *agentsPlace, name
 	return nil, true, nil
 }
 
+// Goes on with the repo of name, an agent of this enclave that no parent started and whose registration found no device of
+// its sponsor awake (§16.6): asked once, since that registration waited. Nothing for any other agent, whose own step
+// makes its repo.
+func (self *AgentsClient) resumeEnclaveRepo(ctx context.Context, name AgentName) error {
+	place, err := self.placeWithRepo()
+	if err != nil {
+		return err
+	}
+	if !agentsOwnEnclave(place.authority, place.memberId, place.sidecarId) {
+		return nil
+	}
+	read, err := self.ownCard(ctx, place, name)
+	if err != nil {
+		return err
+	}
+	card := read.Card
+	if card.AgentRepo != (Id{}) || card.Parent != "" {
+		return nil
+	}
+	return self.ensureAgentRepo(ctx, place, &AgentRegistration{Name: card.Name, AgentId: card.AgentId, Card: card, CardVersion: read.Newest}, nil)
+}
+
 // Step 3: the agent's own repo, created and named on its card, where this sidecar may create one: an untagged consented
 // device of the member, or an incarnation of the member's own agents' enclave, which makes its agents' repos as the
 // member's device it is (§11.4, §16.6, CO-43; agents_enclave.go), its agent left with none while the network's log
@@ -276,9 +299,10 @@ func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlac
 		create.FormWait, create.FormWaitCount = self.settings.EnclaveRepoWait, &waitCount
 	}
 	repoId, err := self.args.CreateRepo(ctx, create)
-	if enclave && (configStatementRefused(err) || errors.Is(err, ErrEvsRepoKeying)) {
-		// the network's log refuses the create (AclState.checkRepoCreate), or no device of the sponsor is awake to form
-		// the group: the agent works without a repo and asks again at its next registration or send
+	if enclave && (configStatementRefused(err) || errors.Is(err, ErrEvsRepoKeying) || errors.Is(err, ErrEvsNoStatementPoster) || IsEvsRepoPlaced(err)) {
+		// the network's log refuses the create (AclState.checkRepoCreate), or this daemon does not file it
+		// (Sidecar.fileEnclaveAgentRepo), no device of the sponsor is awake to form the group, or another creator holds
+		// the id: the agent works without a repo and asks again at its next registration or send
 		return nil
 	}
 	if err != nil {
