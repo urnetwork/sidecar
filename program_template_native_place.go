@@ -22,7 +22,7 @@ import (
 )
 
 // A repository on a git host through one connection. Its methods are for one goroutine at a time.
-type programTemplateHost interface {
+type programTemplateGitHost interface {
 	// The connection's entry.
 	connection() Id
 	// The repository as its host names it, acme/api.
@@ -52,7 +52,7 @@ type programTemplateHostFetch struct {
 // One of the two. The zero place is none.
 type programTemplatePlace struct {
 	repoId Id
-	host   programTemplateHost
+	host   programTemplateGitHost
 }
 
 // A place's identity, the same for two reads of one repository.

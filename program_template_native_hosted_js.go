@@ -6,6 +6,6 @@ package sidecar
 import "context"
 
 // None.
-func (self *programTemplateNative) connectedHost(ctx context.Context, repository string) (programTemplateHost, error) {
+func (self *programTemplateNative) connectedHost(ctx context.Context, repository string) (programTemplateGitHost, error) {
 	return nil, templateRefusal(nil, "A repository on a git host is read in the app or on the command line.")
 }

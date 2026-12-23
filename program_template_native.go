@@ -64,7 +64,7 @@ type programTemplateNative struct {
 	// Whether the enclave may read the repository on evs and write to it now.
 	writes func(repoId, runner Id) bool
 	// A repository on a git host, through the person's one connection that reads it (program_template_native_hosted.go).
-	hosted func(ctx context.Context, repository string) (programTemplateHost, error)
+	hosted func(ctx context.Context, repository string) (programTemplateGitHost, error)
 	// Where an install's branch and pull request go out.
 	publisher func(args templatePullHostArgs) templatePublishHost
 	// The install's ends in the member's signed history.

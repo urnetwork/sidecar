@@ -66,24 +66,24 @@ func (self *testTemplateHosted) commit(t *testing.T, files map[string]string) Ev
 	return head
 }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *testTemplateHosted) connection() Id { return self.entry }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *testTemplateHosted) name() string { return "acme/api" }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *testTemplateHosted) actions() bool { return true }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *testTemplateHosted) writable(ctx context.Context) error { return ctx.Err() }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *testTemplateHosted) tip(ctx context.Context) (*EvsGitOid, error) {
 	return self.head, ctx.Err()
 }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *testTemplateHosted) published(ctx context.Context, commit EvsGitOid) (bool, error) {
 	return slices.Contains(self.line, commit), ctx.Err()
 }
@@ -245,7 +245,7 @@ func (self *testTemplateHostedGuest) KeepTemplateBranch(ctx context.Context, che
 func TestProgramTemplatePlace(t *testing.T) {
 	host := newTestTemplateHosted()
 	asked := []string{}
-	native := &programTemplateNative{settings: DefaultProgramSettings(), hosted: func(ctx context.Context, repository string) (programTemplateHost, error) {
+	native := &programTemplateNative{settings: DefaultProgramSettings(), hosted: func(ctx context.Context, repository string) (programTemplateGitHost, error) {
 		asked = append(asked, repository)
 		return host, ctx.Err()
 	}}

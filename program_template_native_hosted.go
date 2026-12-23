@@ -35,10 +35,10 @@ type programTemplateConnected struct {
 	reader *serviceGitReader
 }
 
-var _ programTemplateHost = (*programTemplateConnected)(nil)
+var _ programTemplateGitHost = (*programTemplateConnected)(nil)
 
 // The repository through the one connection that sees it.
-func (self *programTemplateNative) connectedHost(ctx context.Context, repository string) (programTemplateHost, error) {
+func (self *programTemplateNative) connectedHost(ctx context.Context, repository string) (programTemplateGitHost, error) {
 	component, err := self.device.ServiceComponent()
 	if err != nil {
 		return nil, templateRefusal(err, "This device has no connections, and a repository on a git host is read through one.")
@@ -108,22 +108,22 @@ func (self *ServiceComponent) fetches(ctx context.Context, remote *serviceGitRem
 	return err
 }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *programTemplateConnected) connection() Id {
 	return self.entry.RepoId
 }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *programTemplateConnected) name() string {
 	return self.repository.Name
 }
 
-// See programTemplateHost. GitHub's dialect alone runs the release's workflows.
+// See programTemplateGitHost. GitHub's dialect alone runs the release's workflows.
 func (self *programTemplateConnected) actions() bool {
 	return self.repository.checkRuns
 }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *programTemplateConnected) writable(ctx context.Context) error {
 	if api, err := url.Parse(self.repository.api); err != nil || strings.Trim(api.Path, "/") != "" || !self.repository.checkRuns {
 		return templateRefusal(err, "A template can't open a draft pull request on this repository's host yet.")
@@ -152,7 +152,7 @@ func (self *programTemplateConnected) refused(ctx context.Context, err error) er
 	return templatePassing(err, "The repository could not be read.")
 }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *programTemplateConnected) tip(ctx context.Context) (*EvsGitOid, error) {
 	head, _, err := importHostBranch(ctx, self.repository, self.target)
 	if err != nil {
@@ -161,7 +161,7 @@ func (self *programTemplateConnected) tip(ctx context.Context) (*EvsGitOid, erro
 	return head, nil
 }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *programTemplateConnected) published(ctx context.Context, commit EvsGitOid) (bool, error) {
 	published, err := importPublished(ctx, self.repository, self.target, commit)
 	if err != nil {
@@ -170,7 +170,7 @@ func (self *programTemplateConnected) published(ctx context.Context, commit EvsG
 	return published, nil
 }
 
-// See programTemplateHost.
+// See programTemplateGitHost.
 func (self *programTemplateConnected) fetch(ctx context.Context, dir string, args *programTemplateHostFetch) error {
 	if self.reader == nil {
 		reader, err := self.component.gitReader(ctx, self.definition, self.entry.Connection, self.repository.Name)
