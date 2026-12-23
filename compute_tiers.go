@@ -99,6 +99,9 @@ type ComputeTiers struct {
 	Paygo       *ComputePaygo         `json:"paygo"`
 	MayBuy      bool                  `json:"may_buy"`
 	Requests    []*ComputePlanRequest `json:"requests,omitempty"`
+	// The network's log is on its own devices, so api cannot tell the calling device for its owner's and takes the
+	// owner's own sign-in for the charges, the spend view, a purchase, a redemption and a refund (D-CACL-9).
+	OwnerSignIn bool `json:"owner_sign_in,omitempty"`
 }
 
 // The device's request actions, alongside the storage action named by EVS.
