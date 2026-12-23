@@ -378,13 +378,13 @@ func TestScrubPreviewAsksThePolicyOfAFileRepo(t *testing.T) {
 	repoId, reader := net.repoWithReader("scrub preview files", expires)
 	_, stranger := net.consentedMember("stranger")
 	vaultId := testConfigId("scrub preview vault")
-	net.mustPost(reader, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
+	net.mustPost(stranger, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: vaultId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
 	at := func(ms int64) RecordAuthView { return newConfigRecordAuth(net.log.State(), time.UnixMilli(ms)) }
 	if now := at(net.timeMs); !scrubReadsFiles(now, repoId, reader.sidecarId) || now.Reads(repoId, reader.sidecarId) {
 		t.Error("the reader of a repo is not warned of its files' names")
 	}
 	if scrubReadsFiles(at(net.timeMs), repoId, stranger.sidecarId) || scrubReadsFiles(at(expires), repoId, reader.sidecarId) ||
-		scrubReadsFiles(at(net.timeMs), vaultId, reader.sidecarId) || scrubReadsFiles(RecordAuthUnavailable{}, repoId, reader.sidecarId) {
+		scrubReadsFiles(at(net.timeMs), vaultId, stranger.sidecarId) || scrubReadsFiles(RecordAuthUnavailable{}, repoId, reader.sidecarId) {
 		t.Error("a preview would name a repo its person can't read, or a vault")
 	}
 }
