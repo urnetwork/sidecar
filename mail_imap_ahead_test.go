@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"runtime"
 	"slices"
@@ -31,6 +32,8 @@ type testMailImapMovingStore struct {
 	bodyCount    int
 	bodyMaxCount int
 	gate         chan struct{}
+	// what the read of the body at a path fails with
+	bodyErrs map[string]error
 }
 
 func (self *testMailImapMovingStore) Read(ctx context.Context, path string, maxByteCount int) ([]byte, uint64, error) {
@@ -43,12 +46,12 @@ func (self *testMailImapMovingStore) Read(ctx context.Context, path string, maxB
 }
 
 func (self *testMailImapMovingStore) ReadBlob(ctx context.Context, path string, maxByteCount int64) (*Blob, uint64, error) {
-	gate := func() chan struct{} {
+	gate, bodyErr := func() (chan struct{}, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.bodyCount += 1
 		self.bodyMaxCount = max(self.bodyMaxCount, self.bodyCount)
-		return self.gate
+		return self.gate, self.bodyErrs[path]
 	}()
 	defer func() {
 		self.stateLock.Lock()
@@ -61,6 +64,9 @@ func (self *testMailImapMovingStore) ReadBlob(ctx context.Context, path string, 
 		case <-ctx.Done():
 			return nil, 0, ctx.Err()
 		}
+	}
+	if bodyErr != nil {
+		return nil, 0, bodyErr
 	}
 	return mailTestReadBlob(ctx, self.mailTestStore, path, maxByteCount)
 }
@@ -503,5 +509,46 @@ func TestMailImapFetchReadsAhead(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A message whose bytes cannot be read now is named by a NO after the ones that were read, so a mail program asks again
+// and does not take it as gone; the next FETCH gives it. One that is lost for good is left out of an answer that ends OK,
+// so no program asks for ever.
+func TestMailImapFetchTellsAnUnreadMessageFromALostOne(t *testing.T) {
+	const count = 5
+	world, moving := newTestMailImapMovingWorld(t, DefaultMailImapServerSettings(), count, nil)
+	client := world.signedIn(nil)
+	if _, err := client.Select("INBOX", &imap.SelectOptions{ReadOnly: true}).Wait(); err != nil {
+		t.Fatal(err)
+	}
+	path := MailMessagePath(MailYearMonthOf(testMailImapBaseMillis+3000), testMailId(3))
+	fetch := func(failure error) (int, error) {
+		t.Helper()
+		moving.set(func() { moving.bodyErrs = map[string]error{path: failure} })
+		all := imap.SeqSet{}
+		all.AddRange(1, count)
+		messages, err := client.Fetch(all, &imap.FetchOptions{UID: true, BodySection: []*imap.FetchItemBodySection{{Peek: true}}}).Collect()
+		return len(messages), err
+	}
+	for _, failure := range []error{
+		errors.New("the store is away"), context.DeadlineExceeded, ErrEvsObjectMissing, ErrEvsUnauthorized,
+		fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable),
+	} {
+		read, err := fetch(failure)
+		var imapErr *imap.Error
+		if read != count-1 || !errors.As(err, &imapErr) || imapErr.Type != imap.StatusResponseTypeNo || imapErr.Code != imap.ResponseCodeUnavailable {
+			t.Errorf("%v: %d messages, %v", failure, read, err)
+		}
+		if read, err := fetch(nil); read != count || err != nil {
+			t.Errorf("after %v: %d messages, %v", failure, read, err)
+		}
+	}
+	for _, failure := range []error{
+		ErrEvsPathAbsent, ErrMailImapMessagePurged, ErrMailStoreTooLarge, ErrEvsErased, fmt.Errorf("%w: the seal does not open", ErrEvsSealInvalid),
+	} {
+		if read, err := fetch(failure); read != count-1 || err != nil {
+			t.Errorf("%v: %d messages, %v", failure, read, err)
+		}
 	}
 }

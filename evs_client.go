@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -214,6 +215,8 @@ type EvsClient struct {
 	hintedVersions map[evsRefKey]uint64
 	// what search does with a hinted repo (search_member_host.go), nil for none; never blocks
 	searchHint func(repoId Id)
+	// Who hears of each push of a git ref, an *evsGitPublished (repo_index.go, which the forwarding leg links none of).
+	gitPublished func(ctx context.Context, push any)
 	// each ref's epoch state as the last verified head gave it, and the listings, alarms and waits beside it
 	// (evs_epoch_read.go), under their own lock
 	refEpochs map[evsRefKey]*evsRefEpoch
@@ -771,11 +774,43 @@ func (self *EvsClient) ReceiveHint(repoId Id, sequence uint64, delta []byte) {
 	}
 }
 
+// Asks search for a round of a repo whose pin a DROP moved, as a hint would. A DROP sent without its index rewrites
+// changes nothing the lease of a followed index matches (§11.10), so evs hints no device of it, and a search would count
+// it as a change not yet searchable until the hourly resync, though it added no text.
+func (self *EvsClient) noteDropped(head *EvsVerifiedHead) {
+	if !slices.ContainsFunc(head.Statements, func(statement *EvsVerifiedStatement) bool {
+		return statement.Statement != nil && statement.Statement.Push.GetFlags()&uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) != 0
+	}) {
+		return
+	}
+	searchHint := func() func(repoId Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.searchHint
+	}()
+	if searchHint != nil {
+		searchHint(head.RepoId)
+	}
+}
+
 // Sets what search does with a repo a hint names (§16.10's sync row), nil for nothing. It must not block.
 func (self *EvsClient) setSearchHint(hint func(repoId Id)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.searchHint = hint
+}
+
+// The versions hints named of a repo's refs, summed: another number once one moved.
+func (self *EvsClient) hintedThrough(repoId Id) uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	through := uint64(0)
+	for key, version := range self.hintedVersions {
+		if key.repoId == repoId {
+			through += version
+		}
+	}
+	return through
 }
 
 // The newest version a hint named for a ref, 0 when none did.

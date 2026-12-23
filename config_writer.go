@@ -27,8 +27,12 @@
 // head with no base, saved by a writer that never published, shows as pending, and after 10 min this writer publishes
 // its base, as any config writer may.
 //
-// SaveHead is the path every other change to the config repo goes through: SOCK's K_sock file and §17's bridge files
-// edit the head, which saves with the fold where it is and lands as a base.
+// SaveHead is the path every other change to the config repo goes through: §17's bridge files edit the head, which
+// saves with the fold where it is and lands as a base.
+//
+// K_sock rotates in this writer's next head, whatever saves it, once a key holder's departure makes that due, and the
+// first head past the overlap clears the previous key (§9.4; socket_key_rotate.go). SaveBridgeBlock saves a head for a
+// due rotation alone too.
 //
 // A head that holds no bridge block, an older network's or one bootstrapped before the bridge shipped, gets the
 // network's first from this writer's next head, whatever saves it, and a block whose signer no longer stands is signed
@@ -193,6 +197,8 @@ type ConfigWriterSettings struct {
 	Random func() float64
 	// The first bridge block's draw (ConfigWriterArgs.BridgeBlock). Nil is crypto/rand's reader.
 	BridgeBlockRandom io.Reader
+	// K_sock's overlap and when a rotation is due (§9.4). Nil is DefaultSocketKeyRingSettings.
+	SocketKeyRing *SocketKeyRingSettings
 	// The clock; nil is real time.
 	Clock Clock
 	// Ids only (I-13). Nil is the leg's default.
@@ -211,6 +217,7 @@ func DefaultConfigWriterSettings() *ConfigWriterSettings {
 		PublishTimeout:          60 * time.Second,
 		BridgeBlockAttemptCount: 4,
 		BridgeBlockRetryWait:    2 * time.Second,
+		SocketKeyRing:           DefaultSocketKeyRingSettings(),
 	}
 }
 
@@ -344,8 +351,8 @@ func configSignal(channel chan struct{}) {
 	}
 }
 
-// Saves a head edit makes from the current one, the fold where it is, and publishes its base: the path SOCK's K_sock
-// file, §17's bridge files and every other config file a writer changes take. Answers the base's pin.
+// Saves a head edit makes from the current one, the fold where it is, and publishes its base: the path §17's bridge
+// files and every other config file a writer changes take. Answers the base's pin.
 func (self *ConfigWriter) SaveHead(ctx context.Context, edit func(head *ConfigHead) (*ConfigHead, error)) (*bridge.AuthPin, error) {
 	return self.publish(ctx, false, edit, nil)
 }
@@ -356,16 +363,24 @@ func (self *ConfigWriter) SaveHeadFolded(ctx context.Context, edit func(head *Co
 	return self.publish(ctx, true, edit, nil)
 }
 
+// Publishes the base that resumes a re-seeded log at its next position (§7.9's site loss row; Sidecar.ReseedNetwork).
+// api ends the network's re-seed mode only at that base, so one is due though the log ends at a base with nothing after
+// it, as a network at rest leaves it: folded through the tip, it always has something to say. Answers the base's pin.
+func (self *ConfigWriter) PublishResumeBase(ctx context.Context) (*bridge.AuthPin, error) {
+	return self.publish(ctx, true, nil, nil)
+}
+
 // Publishes a base at the tip: folding through it when fold is set or the tail would pass the cap, else keeping the
 // previous base's fold, over the store's current head, a pending one included. Answers the base's pin.
 func (self *ConfigWriter) PublishBase(ctx context.Context, fold bool) (*bridge.AuthPin, error) {
 	return self.publish(ctx, fold, nil, nil)
 }
 
-// Saves a head only for the network's bridge block, and publishes its base: its first drawn where the head holds none,
-// or the block every reader holds signed again where its signer no longer stands (ConfigWriterArgs.BridgeBlock;
-// QD-1205), as a revocation this device made needs at once (Sidecar.saveBridgeBlockAfter). Nil, with nothing saved,
-// where the block needs neither, so it publishes no fold of its own, and where no BridgeBlock is installed. Up to
+// Saves a head only for the network's bridge block or K_sock, and publishes its base: the block's first drawn where the
+// head holds none, or the block every reader holds signed again where its signer no longer stands
+// (ConfigWriterArgs.BridgeBlock; QD-1205), and K_sock rotated where that is due (§9.4), as a revocation this device made
+// needs at once (Sidecar.saveBridgeBlockAfter). Nil, with nothing saved, where neither needs a head, so it publishes no
+// fold of its own; where no BridgeBlock is installed the block never does. Up to
 // BridgeBlockAttemptCount tries, each bounded by PublishTimeout: another writer's head landing at the ref first is read
 // and planned on again at once, and an answer that refuses nothing, gkm's or evs's 429 or 503, or gkm's wait for a
 // covering generation or for the log, is tried again after BridgeBlockRetryWait, since right after a revocation their
@@ -451,7 +466,7 @@ type configWriterRequest struct {
 	edit func(head *ConfigHead) (*ConfigHead, error)
 	// the head a confirmed save previewed, which the plan must stand on; nil for whichever is current
 	expected *ConfigHeadTip
-	// the first plan saves a head only where the bridge block step changes it (SaveBridgeBlock), answering
+	// the first plan saves a head only where the bridge block step or K_sock's changes it (SaveBridgeBlock), answering
 	// ErrConfigWriterNothing otherwise, whatever the fold would do
 	blockOnly bool
 	// the first plan folds only where the network's mail waits for its indexers' rules (FoldForMailIndexers), answering
@@ -595,6 +610,7 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	var records []ConfigFoldRecord
 	var compileRows *ConfigCompileRows
 	var ledgerFold *BridgeLedgerFold
+	var socketKey *socketKeyRotation
 	testHookBarrier(configWriterBarrierPlanTip, state.NetworkId().String())
 	err = func() error {
 		self.args.Client.followLock.Lock()
@@ -626,31 +642,44 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 			return fmt.Errorf("the entries through %d are not all kept", foldedThrough)
 		}
 		var err error
-		compileRows, err = log.foldRows(state, &bridge.ProjectionHeader{FoldedThrough: foldedThrough})
-		return err
+		if compileRows, err = log.foldRows(state, &bridge.ProjectionHeader{FoldedThrough: foldedThrough}); err != nil {
+			return err
+		}
+		if socketKey, err = self.args.Client.socketKeyRotation(state, head, self.clock.Now(), self.socketKeySettings()); err != nil {
+			// a file nobody can read keeps no other change from its head: a save of socket/key itself mends it
+			self.log.Warningf("[config]%s whether K_sock is due to rotate is not known: %v", state.NetworkId(), err)
+			socketKey = nil
+		}
+		return nil
 	}()
 	if err != nil {
 		return nil, err
 	}
 
 	// the head: the current one with the edit, the network's bridge block where it holds none or its signer no longer
-	// stands, the bridge ledger and the fold, saved when any changes it
+	// stands, K_sock where its rotation is due, the bridge ledger and the fold, saved when any changes it
 	next := head
 	if edit != nil {
 		if next, err = edit(next); err != nil {
 			return nil, err
 		}
 	}
+	edited := next
 	if self.args.BridgeBlock != nil {
-		edited := next
 		if next, err = self.args.BridgeBlock(state, next, self.args.Sign, self.settings.BridgeBlockRandom); err != nil {
 			return nil, err
 		}
-		if request.blockOnly && configHeadsEqual(next, edited) {
-			// the block needs no head: the save asked for one only for it
-			return nil, ErrConfigWriterNothing
+	}
+	// an edit that writes socket/key itself stands as it is, and a confirmed save whose push landed changes nothing more
+	keepsSocketKey := socketKey == nil || !next.sameFile(head, ConfigHeadSocketKeyPath) || expected != nil && previous != nil
+	if !keepsSocketKey && socketKey.verdict.Due {
+		if next, err = socketKey.rotate(next, state.n, self.clock.Now()); err != nil {
+			return nil, err
 		}
-	} else if request.blockOnly {
+		keepsSocketKey = true
+	}
+	if request.blockOnly && configHeadsEqual(next, edited) {
+		// neither needs a head: the save asked for one only for them
 		return nil, ErrConfigWriterNothing
 	}
 	if ledgerFold != nil {
@@ -662,6 +691,12 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		return nil, err
 	}
 	headChanged := !configHeadsEqual(next, head)
+	if headChanged && !keepsSocketKey {
+		// the first head past a rotation's overlap clears the previous key, and none is saved for that alone (§9.4)
+		if next, err = socketKey.settle(next, self.clock.Now(), self.socketKeySettings()); err != nil {
+			return nil, err
+		}
+	}
 	if headChanged && previous != nil && expected != nil {
 		return nil, fmt.Errorf("%w: publication now requires a further config head edit", ErrConfigHeadConflict)
 	}
@@ -724,6 +759,14 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		tipN:          state.n,
 		tipChain:      state.chain,
 	}, nil
+}
+
+// K_sock's tunables.
+func (self *ConfigWriter) socketKeySettings() *SocketKeyRingSettings {
+	if self.settings.SocketKeyRing == nil {
+		return DefaultSocketKeyRingSettings()
+	}
+	return self.settings.SocketKeyRing
 }
 
 // Whether head's tags name the network's mail indexers and a mail repo stands, while the newest base has no rule that

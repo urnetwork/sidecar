@@ -9,6 +9,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+
+	"github.com/urnetwork/sidecar"
 )
 
 // The same release allowance covers packs, wording and search.
@@ -43,13 +45,9 @@ func NewTeacherRelease(family, release string, settings *TeacherReleaseSettings)
 
 // What the checks read of a pack, under the names its signed form gives the fields.
 type teacherPackText struct {
-	Effort   string `json:"effort"`
-	Workflow string `json:"workflow"`
-	Skills   []struct {
-		Name       string `json:"name"`
-		WhenToRead string `json:"when_to_read"`
-		Body       string `json:"body"`
-	} `json:"skills"`
+	Effort   string                        `json:"effort"`
+	Workflow string                        `json:"workflow"`
+	Skills   []sidecar.HarnessTeacherSkill `json:"skills"`
 }
 
 // The words of text a pack repeats on every call: the workflow and each skill's line. A body loads only when the model
@@ -67,8 +65,8 @@ func (self *teacherPackText) repeatedWords() int {
 // always-on text than it cuts from the shipped one.
 func (self *TeacherRelease) checkPack(pack *teacherPackText) error {
 	for _, skill := range pack.Skills {
-		file, line := "skills/"+skill.Name, strings.ToLower(strings.TrimSpace(skill.WhenToRead))
-		if name := strings.ToLower(skill.Name); name == "" || strings.ContainsAny(line, "\r\n") || strings.Trim(strings.ReplaceAll(line, name, ""), " -:.,\t`") == "" {
+		file := "skills/" + skill.Name
+		if !skill.NamesSituation() {
 			return &ImprovementRefusal{File: file, Reason: "give this skill one line naming it and when to use it", CanCorrect: true}
 		}
 		if strings.TrimSpace(skill.Body) == "" {

@@ -738,7 +738,10 @@ func (self *ProgramImportRoom) placeInstall(ctx context.Context, files *programI
 	if err := placing.place(ctx); err != nil {
 		return err
 	}
-	return step.run(ctx, importInstallCommand(args.Start.Harness)...)
+	if err := step.run(ctx, importInstallCommand(args.Start.Harness)...); err != nil {
+		return err
+	}
+	return placing.placeHooks()
 }
 
 // Writes a trust file, over what setup may have written of its name: a setup's own settings of the harness's stay beside

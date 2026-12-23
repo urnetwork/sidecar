@@ -151,10 +151,7 @@ func (self *programImportPlacing) placeItem(ctx context.Context, item ProgramImp
 	case "server":
 		return self.placeServer(item)
 	case "hooks":
-		if self.harness == "codex" {
-			return self.placeCodexHooks(item)
-		}
-		// Claude Code runs the managed settings' alone, which the trust holds
+		// placeHooks, once sidecar's own are there
 		return nil
 	case "bin":
 		return nil
@@ -336,34 +333,26 @@ func programImportTomlString(value string) string {
 	return strings.ReplaceAll(strings.TrimSuffix(out.String(), "\n"), "\x7f", `\u007F`)
 }
 
-// Codex's hooks with no plugin around them are the user's own file, whose trust the config holds.
-func (self *programImportPlacing) placeCodexHooks(item ProgramImportItem) error {
-	data, err := self.packFile(item.Path)
-	if err != nil {
-		return err
+// Places the hooks, which `ur install` must have run before.
+func (self *programImportPlacing) placeHooks() error {
+	target := func(name string) string {
+		if name == programImportManagedFile {
+			return path.Join(programImportManagedFolder, name)
+		}
+		return path.Join(programImportHomeFolder, name)
 	}
-	type hooks struct {
-		Hooks map[string][]json.RawMessage `json:"hooks"`
+	placing := &ProgramImportHookPlacing{
+		Harness: self.harness, Home: "/" + programImportHomeFolder, Workspace: self.request.Workspace, Items: self.request.Items, Pack: self.packFile,
+		Read: func(name string) ([]byte, error) { return self.files.read(target(name), 8<<20) },
+		Write: func(name string, data []byte) error {
+			if name == programImportManagedFile {
+				// the administrator's file, which the harness's user reads and cannot change
+				return self.files.write(target(name), data, 0o644, false)
+			}
+			return self.files.write(target(name), data, 0o600, true)
+		},
 	}
-	own, added := hooks{Hooks: map[string][]json.RawMessage{}}, hooks{}
-	name := path.Join(programImportHomeFolder, ".codex/hooks.json")
-	listed, err := self.files.read(name, 8<<20)
-	if err != nil {
-		return err
-	}
-	if listed != nil && json.Unmarshal(listed, &own) != nil || json.Unmarshal(data, &added) != nil {
-		return ErrProgramImportTree
-	}
-	if own.Hooks == nil {
-		own.Hooks = map[string][]json.RawMessage{}
-	}
-	for event, entries := range added.Hooks {
-		own.Hooks[event] = append(own.Hooks[event], entries...)
-	}
-	if listed, err = json.Marshal(own); err != nil {
-		return err
-	}
-	return self.files.write(name, listed, 0o600, true)
+	return placing.Place()
 }
 
 // A command file as the skill Codex imports it as: its own front matter's line, or its first, says what it is for.

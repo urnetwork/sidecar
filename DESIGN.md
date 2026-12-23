@@ -10818,7 +10818,8 @@ readerkey  every reader, leaves included, keeps a current ReaderKey at gkm/rk/<s
            where gkm serves it none though one went up, as after its log moved to a new store (§7.9), whose
            gkm starts with none of its devices' records, the device sends its ReaderKey again in that same
            upkeep, and a full set of KeyPackages (10.6). A device whose clients take another store checks at
-           once, trying again as for an upload until that store answers, and acks its groups there anew
+           once, trying again as for an upload until that store answers, and acks its groups there anew. So
+           does a device that follows a re-formed group (10.8), whose site loss took the ReaderKeys too
 covered    a covered agent reads R through its Delegation's wrap and holds no ReaderWrap there; it holds a key
            in its own right only where a grant names it
 dwraps     the device that signs a Delegation, an admin's or for a forwarding one its sidecar's (§18.6), writes
@@ -10932,6 +10933,9 @@ merge     a migration into a store with a log of its own (§7.9's merge) keeps e
           for a rebind's re-wrap. The first write waits for a rotation at the destination's pin, cause REMOVE where a source holder
           is no destination holder, else REQUEST, since a generation whose pin lies off the destination's
           chain covers nothing there (§7.9's coverage)
+          A device that has not followed the move yet still pins the source's group, for which the destination's
+          gkm answers 403: a read or a write that meets that refusal reads the repo's newest form and follows
+          it at once by 10.8's members row, as its next sync would, and with none to follow the refusal stands
 recovery  RecoveryWraps live in the store: a store lost with no export loses them, so a code opens nothing of
           it, and a member who loses every device of a network with no store indexer loses every repo only
           those devices' islands held (§2.18); an export carries them (§11.13.1), and so does a phone's
@@ -12691,13 +12695,17 @@ when      (1) after a commit that leaves 96 or more versions unfolded, the commi
           made it folds the rest; (3) a commit that pages versions out of the window first folds any of them still
           unfolded (11.8 step 6); (4) a PATH_EPOCH push's process first folds every unfolded version, as step 6
           does for a page-out (on a busy git-mode ref under the seal lease), and its step-7 head sets
-          folded_through = v, so an idle ref whose folded_through trails v still commits its epoch
+          folded_through = v, so an idle ref whose folded_through trails v still commits its epoch; a fold that
+          cannot finish by then answers 503, and the process goes on with it off the reply path at the page-out's
+          rank, the retries leaving it to that one until it ends
 horizon   folded_through: every file change at or below it, a removal as its marker, is in its path's entry or
           replaced by a newer window version of that file, and every directory delta at or below it is applied to its
           name table; it rises only with a commit by the process that folded, so folds add no head write, and a stale
           value costs readers only statement reads
 lag       if a page-out's fold cannot finish within 11.8's 5 s rule, the commit proceeds without paging, the window
-          growing to at most 255 versions; past that, pushes to the ref get 429 FOLD_BEHIND with retry_after_ms
+          growing to at most 255 versions; past that, pushes to the ref get 429 FOLD_BEHIND with retry_after_ms; the
+          process goes on with that page off the reply path, and until it is written its commits on the ref leave the
+          page to it rather than fold the same entries beside it, except at 255 versions
 epochs    a fold writes the current path epoch's entries, each, while the head lists sources, with its state in its
           object metadata: carried, as the copy writes, when the change's source paths (its push record) name a
           source still holding the path, keeping that source's folded versions and drop mark and tagging its
@@ -15384,7 +15392,13 @@ keys      repos keep their ids and keys: each moved repo's readers under the des
           §10.5's LATE deliveries, which the driver, or any device holding the repo's keys, makes, and after a merge
           its first writer there rotates the group at the destination's pin, cause REMOVE where a source holder is no
           destination holder, else REQUEST (§10.5's merge row), before writing, so no reader the destination does not
-          admit reads anything new; wraps to recipients the destination does not admit stay behind
+          admit reads anything new; wraps to recipients the destination does not admit stay behind. The first to
+          rotate is often the driver's own device, by its ordinary clients and before the driver's deliveries end:
+          gkm then takes deliveries of that newer generation alone, whose rotator wraps none to itself. So a delivery
+          or a recovery wrap that waits is tried once more in the same run, after the driver has read the
+          destination's log to its tip and, where the destination is the store its device uses, copied that device's
+          own keys of that one repo into the migration's namespace; nothing leaves the device's sealed keychain, and
+          one that still waits stays for the next run
 readmit   sidecars admitted only in the source (agents, tagged servers) are listed for re-admission under the
           destination's config, which a signer the destination's rules allow signs there; grants the source's
           access log held for subjects the destination admits, the driver files again there

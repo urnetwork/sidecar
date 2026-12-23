@@ -147,6 +147,11 @@ type GkmGroupClientArgs struct {
 	// no ReaderKey for (DESIGN-DETAILS 6.2.4's asker row: such a device publishes one first). It must not block. Nil
 	// leaves the ask to the upkeep's own next pass.
 	PublishReaderKey func()
+	// Has the ReaderKey upkeep read gkm's copy of this sidecar's ReaderKey again (GkmUpkeep.CheckReaderKey), called where
+	// a repo's group was re-formed, at most once a LateAskInterval: the site loss that took the group took the ReaderKeys
+	// too, and no holder can seal a late delivery to a sidecar gkm serves none for. It must not block. Nil leaves it to
+	// the upkeep's daily check.
+	CheckReaderKey func()
 	// A member's current RecoveryBind key, from the config repo's sealed RecoveryBindBody, which TEAM's ConfigClient
 	// opens (§7.9). Nil, or an answer of none for a member that holds a recovery identity, refuses the rotation
 	// rather than leave that member without its RecoveryWrap (D-KEYS-18).
@@ -215,6 +220,8 @@ type GkmGroupClient struct {
 	repoIdWantAskedAt map[Id]time.Time
 	// when a late ask with no current ReaderKey last asked the upkeep to publish one (PublishReaderKey), zero for never
 	readerKeyAskedAt time.Time
+	// when a followed re-form last had the upkeep check gkm's copy of the ReaderKey (CheckReaderKey), zero for never
+	readerKeyCheckedAt time.Time
 	// when this device last joined a group through its last-resort KeyPackage, read from the keychain at first use
 	lastResortJoinedAt     time.Time
 	lastResortJoinedLoaded bool

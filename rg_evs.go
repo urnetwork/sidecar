@@ -263,7 +263,13 @@ func (self *rgEvsRef) open(ctx context.Context, args *rgArgs, query *SearchQuery
 	}
 	if !query.Empty() && (self.coverage == "" || self.offline) {
 		if repo, ok := self.repo.Reader.(*EvsRepo); ok {
-			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, self.repo.Remote.RefMode == "git", self.offline)
+			// the remote's mode is what this device knew before the search, nothing on its first search of a repo or
+			// its first after a push; the listing above read the head's own
+			git := self.repo.Remote.RefMode == "git"
+			if mode := repo.client.heldRefMode(repo.repoId, self.refId, self.head); mode != protocol.EvsRefMode_EVS_REF_MODE_UNSPECIFIED {
+				git = mode == protocol.EvsRefMode_EVS_REF_GIT
+			}
+			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, git, self.offline)
 			if self.candidates != nil {
 				self.candidates.ahead = self.filesAfter
 			}

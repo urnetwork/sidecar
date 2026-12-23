@@ -33,6 +33,7 @@ func TestMailReposGroupRemoveDropsTheRecordThenTheGrant(t *testing.T) {
 	if err := world.file(adminDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: groupId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_GROUP}); err != nil {
 		t.Fatal(err)
 	}
+	world.setKeyed(adminDevice, groupId, true)
 	mailcfg := newMailConfigTestRepo()
 	authority := newMailConfigTestAuthority()
 	authority.grant(adminDevice, "*")

@@ -78,6 +78,8 @@ const (
 	DeviceRevokeEffectStands = "stands"
 	DeviceRevokeEffectReseal = "reseal"
 	DeviceRevokeEffectKey    = "key"
+	// A shared inbox whose keys may go with the device (config_inbox_keys.go); its Name says where they stand.
+	DeviceRevokeEffectLose = "lose"
 
 	DeviceRevokeKindDevice       = "device"
 	DeviceRevokeKindKey          = "key"
@@ -85,6 +87,7 @@ const (
 	DeviceRevokeKindRevocation   = "revocation"
 	DeviceRevokeKindCloudAccess  = "cloud_access"
 	DeviceRevokeKindCloudSignIn  = "cloud_sign_in"
+	DeviceRevokeKindInbox        = "inbox"
 )
 
 const deviceRevokePlanIdLabel = "urnetwork-sidecar-v1/revoke-plan"
@@ -167,11 +170,15 @@ type sidecarRevokePreview struct {
 type sidecarRevokePlanSettings struct {
 	// The number of previews kept for this Sidecar, with the oldest dropped first.
 	previewMaxCount int
+	// How long a member's removal waits for a shared inbox's keys on their way to this device, and how often it looks
+	// (config_inbox_keys.go).
+	inboxKeyWait time.Duration
+	inboxKeyPoll time.Duration
 }
 
 // The preview limits a Sidecar starts with.
 func defaultSidecarRevokePlanSettings() *sidecarRevokePlanSettings {
-	return &sidecarRevokePlanSettings{previewMaxCount: 32}
+	return &sidecarRevokePlanSettings{previewMaxCount: 32, inboxKeyWait: 10 * time.Second, inboxKeyPoll: time.Second}
 }
 
 // The previews a Sidecar holds, in memory only, under their own lock.
@@ -180,6 +187,10 @@ type sidecarRevokePlans struct {
 	settings  *sidecarRevokePlanSettings
 	// oldest first
 	previews []*sidecarRevokePreview
+	// Whether this device holds a repo's key, in place of its key client's answer; nil asks that client.
+	inboxKeyHeld func(ctx context.Context, repoId Id) error
+	// Hands a repo's key on in place of the key client, and says whether another device holds it; nil asks that client.
+	inboxKeyHandOn func(ctx context.Context, repoId Id) (bool, error)
 	// what a landed revocation hands on (identity_revoke_device.go)
 	effects           SidecarRevokeEffects
 	effectsVersion    uint64
@@ -463,6 +474,35 @@ func deviceRevokeConfirmationItems(authority SidecarAuthority, memberId Id, held
 	return items
 }
 
+// The shared inboxes whose keys may go with the devices plan revokes or parks, looked at once: the person reads them
+// before confirming, and a lost or stolen device is not kept a member while its keys are looked for. None where this
+// device reads no verified config.
+func (self *Sidecar) previewInboxKeys(ctx context.Context, plan *DeviceRevokePlan) []DeviceRevokeItem {
+	state, err := self.memberRevokeState()
+	if err != nil {
+		return nil
+	}
+	leavingIds := []Id{plan.SidecarId}
+	for _, item := range plan.Items {
+		if item.Effect == DeviceRevokeEffectPark && item.Kind == DeviceRevokeKindDevice {
+			if parkedId, err := IdFromBytes(item.Id); err == nil {
+				leavingIds = append(leavingIds, parkedId)
+			}
+		}
+	}
+	inboxes, err := self.inboxKeysAfter(ctx, state, leavingIds, nil, 0)
+	if err != nil {
+		return nil
+	}
+	items := []DeviceRevokeItem{}
+	for _, inbox := range inboxes {
+		items = append(items, DeviceRevokeItem{
+			Effect: DeviceRevokeEffectLose, Kind: DeviceRevokeKindInbox, Id: inbox.RepoId.Bytes(), Name: inbox.Kind() + " " + inbox.Keys,
+		})
+	}
+	return items
+}
+
 // The plan of revoking sidecarId, another of this member's devices, as reason, "lost" or "compromise". For
 // compromise, lostAt is the loss time the person gives, whose first entry at or after it is the proposed since_n, and
 // sinceN a position the person moved it to, 0 for the proposed one; lost ignores both. Answers a *DeviceRevokeError
@@ -479,5 +519,7 @@ func (self *Sidecar) PreviewDeviceRevoke(ctx context.Context, sidecarId Id, reas
 	}
 	derivation.cloudScope = cloudScope
 	self.keepRevokePreview(derivation)
-	return self.previewCloudRevoke(ctx, derivation), nil
+	plan := self.previewCloudRevoke(ctx, derivation)
+	plan.Items = append(plan.Items, self.previewInboxKeys(ctx, plan)...)
+	return plan, nil
 }

@@ -298,6 +298,14 @@ func (self *fileRemoteTarget) cards(ctx context.Context, args FileOpenArgs) (*Fi
 			return nil, ErrHarnessRpcMalformed
 		}
 		card.Location = self.host.label
+		if card.OpenIn = fileOpenInName(card.OpenIn, self.settings); card.OpenIn != "" {
+			card.OpenOn = self.host.label
+		} else {
+			card.OpenOn = ""
+		}
+		self.owner.fileCardOpenIn(card, func(editor *fileOpenSession) bool {
+			return editor.store.route.Host == args.Host && editor.name == card.Path
+		})
 		card.DraftIds = nil
 		if args.NamesOnly || card.ReadOnly != "" {
 			continue

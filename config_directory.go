@@ -56,7 +56,12 @@ func (self *ConfigState) DirectorySettings() (*ConfigDirectorySettings, bool) {
 	if !known {
 		return nil, false
 	}
-	directory := settings.GetDirectory()
+	return configDirectorySettingsOf(settings.GetDirectory()), true
+}
+
+// What a device honors of a head's directory settings: the defaults where they say nothing, and off for a mode this
+// device does not know.
+func configDirectorySettingsOf(directory *protocol.ServiceDirectorySettings) *ConfigDirectorySettings {
 	honored := &ConfigDirectorySettings{
 		Runs:    protocol.DirectoryRunsMode_DIRECTORY_RUNS_MODE_AUTO,
 		Workers: protocol.DirectoryWorkersMode_DIRECTORY_WORKERS_MODE_ON,
@@ -76,7 +81,7 @@ func (self *ConfigState) DirectorySettings() (*ConfigDirectorySettings, bool) {
 	default:
 		honored.Workers = protocol.DirectoryWorkersMode_DIRECTORY_WORKERS_MODE_OFF
 	}
-	return honored, true
+	return honored
 }
 
 // The directory's row in the state, live, deleted or shredded, nil for none: any one blocks a second RepoCreate.

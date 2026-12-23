@@ -9,7 +9,9 @@
 // out of reach), the commit pages nothing and the window grows, up to 255 versions; past that, pushes to the ref get
 // 429 FOLD_BEHIND with retry_after_ms (EvsFoldBehindError). The process that could not finish it goes on with it off
 // the reply path, waiting for its turn in the budget at the page-out's rank: it folds the page's versions and writes the
-// page ahead (runPageAhead), and its next commit on the ref only drops the entries.
+// page ahead (runPageAhead), and its next commit on the ref only drops the entries. The commits it makes meanwhile leave
+// that page to the run: a fold beside it reads and writes the same entries, takes all of step 7's window and finishes
+// nothing either. Only at 255 versions does a push fold for itself again.
 //
 // A page read back (ReadLogPage) is held to its shape and chain before use: one entry a version, each naming its
 // statement by push id and hash prefix, every statement this repo's and ref's, and C carried forward from first_chain
@@ -411,6 +413,11 @@ func (self *Folder) PageOut(ctx context.Context, request *EvsPageOutRequest) (*E
 		return behind(ErrEvsHeadInvalid)
 	}
 
+	if entryCount+1 <= sidecar.EvsWindowMaxEntryCount && request.arrival == nil &&
+		self.pagesAhead(foldRef{repoId: request.RepoId, refId: request.RefId}) {
+		return behind(fmt.Errorf("%w: this process folds and writes the page off the reply path", ErrEvsFoldDeferred))
+	}
+
 	// §11.7's when row (3): fold what the page holds first, on the cluster's head when step 4's came from the cache
 	if pageOut.FoldedThrough < pageLast {
 		foldHead, readAt := request.Head, request.HeadReadAt
@@ -545,6 +552,14 @@ func (self *Folder) wrotePageAhead(ref foldRef, logPage *LogPage) bool {
 	defer self.stateLock.Unlock()
 	state, ok := self.refStates[ref]
 	return ok && state.aheadPage != nil && *state.aheadPage == sha256.Sum256(logPage.Bytes)
+}
+
+// Whether runPageAhead runs for the ref.
+func (self *Folder) pagesAhead(ref foldRef) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	state, ok := self.refStates[ref]
+	return ok && state.pagingAhead
 }
 
 // Starts runPageAhead unless it runs for the ref already. Returns at once.

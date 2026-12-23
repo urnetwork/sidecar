@@ -782,6 +782,7 @@ func (self *FsKeysDevice) Restart() {
 		args.ReaderPrivateKey = self.upkeep.ReaderPrivateKey
 		args.ReaderKeySha256 = self.upkeep.CurrentReaderKeySha256
 		args.PublishReaderKey = self.upkeep.Refresh
+		args.CheckReaderKey = self.upkeep.CheckReaderKey
 	}
 	client, err := sidecar.NewGkmGroupClient(args)
 	if err != nil {

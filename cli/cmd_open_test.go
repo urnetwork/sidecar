@@ -25,6 +25,12 @@ func TestUrOpenSelection(t *testing.T) {
 		}
 		return "", os.ErrNotExist
 	}
+	for command, name := range map[string]string{"code --wait": "code", "/opt/tools/vim -n": "vim", `"/opt/my tools/edit" -w`: "edit",
+		"TERM=dumb nano": "nano", `C:\tools\edit.exe /w`: "edit", "": "", "A=b": ""} {
+		if got := urFileCommandName(command); got != name {
+			t.Errorf("%q runs %q, not %q", command, got, name)
+		}
+	}
 	if urFileCommand(get, look) != "v --wait" {
 		t.Fatal("VISUAL lost")
 	}

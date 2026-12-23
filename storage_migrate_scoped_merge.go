@@ -81,6 +81,7 @@ func (self *Sidecar) ScopedStorageMigrationAccess(authority StorageMigrationMerg
 		}
 		groups := &StorageMigrateGkmCarryArgs{
 			Destination: target.Gkm, SourceGenesis: sourceGenesis, DestinationGenesis: destinationGenesis,
+			CatchUp: target.catchUpKeys,
 		}
 		if sourceNeeded {
 			old, err := self.openStorageMigrationStore(ctx, source, true)

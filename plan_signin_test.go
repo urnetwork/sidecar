@@ -4,6 +4,7 @@
 package sidecar_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -278,6 +279,43 @@ func TestPlanConnectAsksWhetherTheLoginCanBeKept(t *testing.T) {
 	}
 	fixture.deviceA.Device.AdmitVersionlessForTest(true)
 	fixture.begin(fixture.signin)
+}
+
+// A device asks core again after each change to the network and knows no answer until it comes. A sign-in waits for it
+// before it asks the company and before it saves what the company gave, so no login is lost to another device's change.
+func TestPlanSigninWaitsToHearWhetherTheLoginCanBeKept(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	device, waitMax := fixture.deviceA.Device, sidecar.DefaultPlanSettings().SignInGateWaitMax
+	// what asking once answers meanwhile
+	device.AdmitVersionlessForTest(false)
+	waits := 0
+	device.AwaitVersionlessForTest(func(_ context.Context, timeout time.Duration) (bool, error) {
+		waits++
+		if timeout != waitMax || timeout <= 0 {
+			t.Errorf("a sign-in waits %v for the answer, want %v", timeout, waitMax)
+		}
+		return true, nil
+	})
+	fixture.connect()
+	if waits != 2 {
+		t.Errorf("the sign-in waited for the answer %d times, want once before the company and once before the save", waits)
+	}
+
+	device.AwaitVersionlessForTest(func(context.Context, time.Duration) (bool, error) {
+		return false, sidecar.ErrEvsFormat2GateUnknown
+	})
+	sent := len(fixture.issuer.Requests()) + len(fixture.browser.Requests())
+	for name, begin := range map[string]func() error{
+		"browser": func() error { _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); return err },
+		"code":    func() error { _, err := fixture.signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); return err },
+	} {
+		if err := begin(); !errors.Is(err, sidecar.ErrPlanSigninUnkept) || !errors.Is(err, sidecar.ErrEvsFormat2GateUnknown) {
+			t.Errorf("a %s sign-in with no answer from core: %v", name, err)
+		}
+	}
+	if now := len(fixture.issuer.Requests()) + len(fixture.browser.Requests()); now != sent {
+		t.Error("the company was asked for a login the network may not keep")
+	}
 }
 
 // A policy change after authorization stops the exchange on every device.

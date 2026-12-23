@@ -244,6 +244,9 @@ func (self *MailRepos) removeGroupMember(ctx context.Context, config *MailConfig
 	if err != nil {
 		return err
 	}
+	if err := self.holdForGroupKey(ctx, groupRepoId, memberId); err != nil {
+		return err
+	}
 	if err := config.removeGroupMember(ctx, localPart, &groupRepoId, memberId); err != nil {
 		return err
 	}
@@ -263,6 +266,28 @@ func (self *MailRepos) removeGroupMember(ctx context.Context, config *MailConfig
 	}
 	// The grant may already be gone when a removal is retried after a failed rotation.
 	return self.finishMailGroupRemoval(ctx, groupRepoId, memberId)
+}
+
+// Holds the removal of a reader, before anything is written, while this device holds no key of the group: the reader's
+// devices may hold the only one, and a device without it can't rotate it away from them either. An *InboxKeysError. A
+// device that does not administer the group is left to the refusal it gets for that.
+func (self *MailRepos) holdForGroupKey(ctx context.Context, repoId Id, memberId Id) error {
+	state, err := self.verifiedState()
+	if err != nil {
+		return err
+	}
+	repo := state.Repo(repoId)
+	if self.gkm == nil || !state.RepoAdminCounts(repoId, self.sidecarId) ||
+		!mailRepoGrantStands(repo, memberId, protocol.RepoGrantRole_REPO_GRANT_ROLE_READER) {
+		return nil
+	}
+	if _, err := self.gkm.CurrentRepoKey(ctx, repoId); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &InboxKeysError{Inboxes: []*InboxKeys{{RepoId: repoId, Inbox: repo.GetInbox(), Keys: InboxKeysWaiting}}}
+	}
+	return nil
 }
 
 // SMTP deposits wait for a drop key that covers the signed revocation. The

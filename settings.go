@@ -83,6 +83,9 @@ type SidecarSettings struct {
 	Record *SidecarRecordSettings
 	// The index files pushed beside each record log (record_index.go), at Record's CardInterval.
 	RecordIndex *RecordIndexSettings
+	// The index files of the general repos this device writes, git repos' companion pushes and their upkeep
+	// (repo_index.go).
+	RepoIndex *RepoIndexSettings
 	// §16.10's limits, 5.9's index cache and §11.14's remote search.
 	Search *SidecarSearchSettings
 	// §16.11's team directory.
@@ -533,6 +536,17 @@ type SidecarSearchSettings struct {
 	// Builds of one companion push, the first included, before it gives up on the refusals it rebuilds after: 8, a
 	// reading, as the backfill's.
 	CompanionAttemptCount int
+	// What bounds a git-mode ref's companion (evs_index_companion.go), each a reading; non-positive bounds nothing but
+	// the first. The versions of a ref past what the index holds that one looks through before it leaves the ref to a
+	// backfill: 4,096. The entries one of its pushes carries, 8 MiB. The names partition a device that may not merge
+	// reads, 32 MiB (§18.4's partition cap).
+	CompanionLogCount       int
+	CompanionBuildByteCount int
+	CompanionNamesByteCount int64
+	// The pushes of its own whose journal is lost that a device that may not merge makes up for itself: 64. And how long
+	// a push that no unit holds is left to the process that is journaling it: 30 s.
+	CompanionMissedCount int
+	CompanionJournalWait time.Duration
 	// A "search more" whose missing all passes this on a metered link waits, reporting waiting=metered and the bytes,
 	// until the host repeats it with AllowMetered: 25 MiB (§18.4's metered row).
 	MeteredMoreByteCount int64
@@ -1391,6 +1405,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Ingest:      defaultSidecarIngestSettings(),
 		Record:      defaultSidecarRecordSettings(),
 		RecordIndex: DefaultRecordIndexSettings(),
+		RepoIndex:   DefaultRepoIndexSettings(),
 		Search: &SidecarSearchSettings{
 			CacheByteCount:         4 * 1024 * 1024 * 1024,
 			MemoryByteCount:        64 * 1024 * 1024,
@@ -1446,6 +1461,11 @@ func DefaultSidecarSettings() *SidecarSettings {
 			CompanionInterval:               5 * time.Minute,
 			JournalByteCount:                64 * 1024 * 1024,
 			CompanionAttemptCount:           8,
+			CompanionLogCount:               4096,
+			CompanionBuildByteCount:         8 * 1024 * 1024,
+			CompanionNamesByteCount:         32 * 1024 * 1024,
+			CompanionMissedCount:            64,
+			CompanionJournalWait:            30 * time.Second,
 			MeteredMoreByteCount:            25 * 1024 * 1024,
 			DirectoryBuckets:                true,
 			MoreFirstProgress:               500 * time.Millisecond,

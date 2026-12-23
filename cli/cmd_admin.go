@@ -17,7 +17,9 @@
 //	                                            counts, with the server's note when a pre-approved key's bundle
 //	                                            still admits (QD-1211, QD-1214); then the MemberRevoke the daemon
 //	                                            signs, which is the removal (§7.10): an AdminSet member's as a
-//	                                            proposal its cosigns complete
+//	                                            proposal its cosigns complete. Held before the server is asked for
+//	                                            anything where a shared inbox would lose its keys with the member's
+//	                                            devices, unless --lose-inboxes says to lose it
 //	ur admin oauth-clients [list]               GET /network/oauth-clients
 //	ur admin oauth-clients create --scopes=...  POST /network/oauth-clients, its secret printed once
 //	ur admin oauth-clients revoke <id>          POST /network/oauth-client-revoke
@@ -47,6 +49,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -116,7 +119,7 @@ var (
 		usage: []string{
 			"  ur admin members [list] [--after=<after>] [--device]",
 			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--device]",
-			"  ur admin members remove <member_id> [--device]",
+			"  ur admin members remove <member_id> [--lose-inboxes] [--device]",
 		},
 		run: runUrAdminMembers,
 	})
@@ -182,6 +185,12 @@ func init() {
 // Runs one Team command with an admin token got for it alone, by PKCE or with device the device grant, and answers
 // the command's body. The token and its DPoP key are dropped before this returns. Tests replace it.
 var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, device bool) ([]byte, error) {
+	return urAdminRunCommandBeside(ctx, cli, command, nil, device)
+}
+
+// urAdminRunCommand with beside as headers of the request that runs the command. The person's consent and the token bind
+// the command alone and show none of beside, so api must check it against the command.
+func urAdminRunCommandBeside(ctx context.Context, cli *urCli, command *sidecar.AdminCommand, beside http.Header, device bool) ([]byte, error) {
 	if device {
 		env, err := newUrcliDeviceEnv(cli)
 		if err != nil {
@@ -192,6 +201,7 @@ var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.A
 			return nil, err
 		}
 		defer grant.erase()
+		grant.beside = beside
 		return urcliRunCommand(ctx, env.urcliEnv, grant)
 	}
 	env, err := newUrcliEnv(cli)
@@ -203,6 +213,7 @@ var urAdminRunCommand = func(ctx context.Context, cli *urCli, command *sidecar.A
 		return nil, err
 	}
 	defer grant.erase()
+	grant.beside = beside
 	return urcliRunCommand(ctx, env, grant)
 }
 
@@ -360,8 +371,8 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 
 // What ur admin members asks of a target hosting a Sidecar.
 type urAdminMembersTarget interface {
-	planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
-	signMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevocation, error)
+	planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error)
+	signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error)
 	issueMemberInvite(issue *sidecar.MemberInviteIssue) (string, error)
 }
 
@@ -375,27 +386,29 @@ func (self *urDaemonNetwork) issueMemberInvite(issue *sidecar.MemberInviteIssue)
 	return running.IssueMemberInvite(issue)
 }
 
-func (self *urDaemonNetwork) planMemberRevoke(memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
+func (self *urDaemonNetwork) planMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevokePlan, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
 	}
-	return running.PlanMemberRevoke(memberId)
+	return running.PlanMemberRemoval(ctx, memberId)
 }
 
 // A confirmed control call, the person having answered on /dev/tty. The daemon's presence prompt is §16's, so an act
 // the log covers is refused until it lands, never signed without the check.
-func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId sidecar.Id) (*sidecar.MemberRevocation, error) {
+func (self *urDaemonNetwork) signMemberRevoke(ctx context.Context, memberId sidecar.Id, loseInboxes bool) (*sidecar.MemberRevocation, error) {
 	running, err := self.onlySidecar()
 	if err != nil {
 		return nil, err
 	}
-	return running.SignMemberRevoke(ctx, memberId, sidecar.SidecarActConfirmed, nil)
+	return running.RemoveMember(ctx, &sidecar.MemberRemoveArgs{MemberId: memberId, Origin: sidecar.SidecarActConfirmed, LoseInboxes: loseInboxes})
 }
 
 // admin.members.plan's and admin.members.act's params.
 type urMemberRevokeParams struct {
 	MemberId sidecar.Id `json:"member_id"`
+	// The act's alone: the person read which shared inboxes lose their keys and removes the member all the same.
+	LoseInboxes bool `json:"lose_inboxes,omitempty"`
 }
 
 // A plan as the methods answer it: ids and counts, never a secret.
@@ -407,6 +420,20 @@ type urMemberRevokePlanReply struct {
 	DeviceIds     []sidecar.Id `json:"device_ids"`
 	AgentIds      []sidecar.Id `json:"agent_ids"`
 	ReposRotating []sidecar.Id `json:"repos_rotating"`
+	// The shared inboxes whose keys may go with the devices, none in most removals.
+	Inboxes []*urMemberRevokeInbox `json:"inboxes,omitempty"`
+}
+
+// One shared inbox a removal may lose the keys of (sidecar.InboxKeys).
+type urMemberRevokeInbox struct {
+	RepoId sidecar.Id `json:"repo_id"`
+	// group or admin
+	Inbox string `json:"inbox"`
+	// waiting, nobody or others
+	Keys   string `json:"keys"`
+	Notice string `json:"notice"`
+	// The removal is held for it.
+	Holds bool `json:"holds,omitempty"`
 }
 
 // What admin.members.act answers.
@@ -443,11 +470,18 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				plan, err := members.planMemberRevoke(params.MemberId)
+				plan, err := members.planMemberRevoke(ctx, params.MemberId)
 				if err != nil {
 					return nil, err
 				}
+				inboxes := []*urMemberRevokeInbox{}
+				for _, inbox := range plan.Inboxes {
+					inboxes = append(inboxes, &urMemberRevokeInbox{
+						RepoId: inbox.RepoId, Inbox: inbox.Kind(), Keys: inbox.Keys, Notice: inbox.Notice(), Holds: inbox.Holds(),
+					})
+				}
 				return &urMemberRevokePlanReply{
+					Inboxes:       inboxes,
 					MemberId:      plan.MemberId,
 					Role:          strings.ToLower(strings.TrimPrefix(plan.Role.String(), "MEMBER_ROLE_")),
 					AdminSet:      plan.AdminSet,
@@ -466,7 +500,7 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
-				revocation, err := members.signMemberRevoke(ctx, params.MemberId)
+				revocation, err := members.signMemberRevoke(ctx, params.MemberId, params.LoseInboxes)
 				// signed and kept, its post going again, is no failure: the decision is made
 				if revocation == nil || err != nil && !errors.Is(err, sidecar.ErrSidecarActPending) {
 					return nil, err
@@ -504,6 +538,9 @@ func urAdminMemberMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
+// A removal nothing was done for: the plan's lines name the inboxes and what to do first.
+var errUrMemberInboxesHeld = errors.New("nothing changed: a shared inbox named above would lose its keys with the member's devices; do what its line says and run this again, or remove the member all the same with --lose-inboxes")
+
 // The plan's lines, as the terminal shows them before the person answers.
 func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 	ids := func(values []sidecar.Id) string {
@@ -523,6 +560,9 @@ func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 			len(plan.AgentIds), ids(plan.AgentIds)))
 	}
 	lines = append(lines, fmt.Sprintf("  %d repo(s) need a new generation before the next write: %s", len(plan.ReposRotating), ids(plan.ReposRotating)))
+	for _, inbox := range plan.Inboxes {
+		lines = append(lines, "  "+inbox.Notice)
+	}
 	lines = append(lines, "  "+sidecar.MemberRemovalNotice)
 	lines = append(lines, "  the server denies the member at once; the signed MemberRevoke is the removal")
 	return lines
@@ -548,7 +588,15 @@ func runUrAdminMemberRemove(ctx context.Context, cli *urCli, options docopt.Opts
 		fmt.Fprintln(tty, line)
 	}
 	tty.Close()
-	confirmed, err := confirmOnTty(cli, "remove the member?")
+	question := "remove the member?"
+	if slices.ContainsFunc(plan.Inboxes, func(inbox *urMemberRevokeInbox) bool { return inbox.Holds }) {
+		if !urOptionBool(options, "--lose-inboxes") {
+			return errUrMemberInboxesHeld
+		}
+		params.LoseInboxes = true
+		question = "remove the member and lose what these inboxes hold?"
+	}
+	confirmed, err := confirmOnTty(cli, question)
 	if err != nil {
 		return err
 	}

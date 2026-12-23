@@ -117,6 +117,8 @@ type httpStoreFailedTestWorld struct {
 func newHttpStoreFailedTestWorld(t *testing.T, settings *SidecarSettings, iat time.Time, damage func(sealed []byte) []byte) *httpStoreFailedTestWorld {
 	t.Helper()
 	instance, keyStore, api := newHttpTestEnrollment(t, iat, 7*24*time.Hour)
+	// no versions page answers, so Online is the poll's alone
+	api.versionsOpen = make(chan struct{})
 	networkId := api.networkId
 	world := &httpStoreFailedTestWorld{instance: instance, api: api, inner: instance.backend, events: &alarmTestEvents{}}
 	store, err := instance.Store(&networkId).Directory(sidecarHttpPushStoreName, sidecarHttpPushStoreName)

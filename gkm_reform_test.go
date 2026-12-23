@@ -260,6 +260,10 @@ func TestAVaultReformedByItsOwnersDeviceKeepsEveryReader(t *testing.T) {
 		if err != nil || groupId != newGroupId || epoch != 0 || generation < 2 {
 			t.Fatalf("%s after adopting the re-form: epoch %d, generation %d, %v", device.label, epoch, generation, err)
 		}
+		// the loss took its ReaderKey too, which no holder can seal a late delivery without
+		if flow.readerKeyCheckCount != 1 {
+			t.Errorf("%s had gkm's copy of its ReaderKey checked %d times", device.label, flow.readerKeyCheckCount)
+		}
 		joined, err := flow.client.JoinWelcomes(world.ctx)
 		if err != nil || !slices.Contains(joined, world.repoId) {
 			t.Fatalf("%s joins the re-formed group: %v", device.label, err)
@@ -277,6 +281,40 @@ func TestAVaultReformedByItsOwnersDeviceKeepsEveryReader(t *testing.T) {
 		if len(flow.alarms) != 0 {
 			t.Errorf("%s alarmed: %+v", device.label, flow.alarms[0])
 		}
+	}
+}
+
+// A write or a read of a repo whose group gkm no longer serves under the id this device pins follows the repo's newest
+// form at once, as its next sync would (HOME-7: a merge moved the repo, and the first push came before any hint); the
+// refusal stands where no form re-forms the group.
+func TestARefusedGroupIsFollowedToTheReposNewestForm(t *testing.T) {
+	world := newGkmReformWorld(t)
+	b := world.flows[world.b]
+	world.store.refuseOnce("Generations", http.StatusForbidden)
+	if _, err := b.client.EnsureWritable(world.ctx, world.repoId); !sidecar.IsGkmStatus(err, http.StatusForbidden) {
+		t.Fatalf("a refusal with no newer form: %v", err)
+	}
+	world.loseSite()
+	newGroupId, err := world.flows[world.a].client.ReformGroup(world.ctx, &sidecar.GkmReformArgs{RepoId: world.repoId})
+	if err != nil {
+		t.Fatalf("the re-form: %v", err)
+	}
+	world.store.refuseOnce("Generations", http.StatusForbidden)
+	// the write follows the form; the key of the new group's own generation comes to a leaf by its Welcome alone
+	if _, err := b.client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmKeyMissing) || sidecar.IsGkmStatus(err, http.StatusForbidden) {
+		t.Fatalf("the first write after the group moved: %v", err)
+	}
+	if groupId, _, generation, err := b.client.TestPins(world.repoId); err != nil || groupId != newGroupId || generation != 3 {
+		t.Fatalf("the pins after the write: %s, generation %d, %v", groupId, generation, err)
+	}
+	if joined, err := b.client.JoinWelcomes(world.ctx); err != nil || !slices.Contains(joined, world.repoId) {
+		t.Fatalf("the join of the moved group: %v", err)
+	}
+	if key, err := b.client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 3 {
+		t.Fatalf("the write once its key came: %v", err)
+	}
+	if len(b.alarms) != 0 {
+		t.Errorf("the writer alarmed: %+v", b.alarms[0])
 	}
 }
 

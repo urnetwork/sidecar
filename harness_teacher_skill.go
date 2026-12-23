@@ -8,6 +8,7 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // A skill line names one situation. Its body is available only through the native skill reader.
@@ -15,6 +16,26 @@ type HarnessTeacherSkill struct {
 	Name       string `json:"name"`
 	WhenToRead string `json:"when_to_read"`
 	Body       string `json:"body"`
+}
+
+// Whether the skill's line says when to read it: one line that holds more than the skill's own name, however the name is
+// spaced, cased or quoted there.
+func (self *HarnessTeacherSkill) NamesSituation() bool {
+	if strings.ContainsAny(self.WhenToRead, "\r\n") {
+		return false
+	}
+	name := harnessTeacherLetters(self.Name)
+	return name != "" && strings.ReplaceAll(harnessTeacherLetters(self.WhenToRead), name, "") != ""
+}
+
+// The letters and digits of text alone, in lower case.
+func harnessTeacherLetters(text string) string {
+	return strings.Map(func(letter rune) rune {
+		if unicode.IsLetter(letter) || unicode.IsDigit(letter) {
+			return unicode.ToLower(letter)
+		}
+		return -1
+	}, text)
 }
 
 // Names must be single path components that the command grammar can address without quoting.
@@ -27,8 +48,7 @@ func (self *HarnessTeacherContent) validateSkills() error {
 		seen[skill.Name] = true
 	}
 	for _, skill := range self.Skills {
-		line := strings.TrimSpace(skill.WhenToRead)
-		if !harnessTeacherSkillName.MatchString(skill.Name) || seen[skill.Name] || strings.TrimSpace(skill.Body) == "" || strings.ContainsAny(skill.WhenToRead, "\r\n") || strings.Trim(strings.ReplaceAll(strings.ToLower(line), strings.ToLower(skill.Name), ""), " -:.,\t`") == "" {
+		if !harnessTeacherSkillName.MatchString(skill.Name) || seen[skill.Name] || strings.TrimSpace(skill.Body) == "" || !skill.NamesSituation() {
 			return errors.New("a teacher skill needs a unique name, a one-line situation and a body")
 		}
 		seen[skill.Name] = true

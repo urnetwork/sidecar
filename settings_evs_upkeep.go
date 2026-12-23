@@ -1,6 +1,7 @@
 // What the evs work a device does beside its reads and pushes holds itself to: §11.13's full mirrors (evs_mirror.go,
-// evs_mirror_host.go) and the index files pushed beside a record log (record_index.go, evs_index_record_content.go).
-// SidecarSettings names both on every leg, and the forwarding leg links no file of either, so they stand here.
+// evs_mirror_host.go), the index files pushed beside a record log (record_index.go, evs_index_record_content.go) and
+// those of the general repos (repo_index.go, indexer_search.go, evs_index_backfill.go). SidecarSettings names each on
+// every leg, and the forwarding leg links no file of them, so they stand here.
 
 package sidecar
 
@@ -97,5 +98,70 @@ type RecordIndexSettings struct {
 func DefaultRecordIndexSettings() *RecordIndexSettings {
 	return &RecordIndexSettings{
 		Content: DefaultIndexRecordContentSettings(), RunCount: 4096, LookInterval: 5 * time.Second, FlushTimeout: 3 * time.Second,
+	}
+}
+
+// The backfiller's own times and counts. The push life is the format's (IndexFormatSettings).
+type IndexBackfillSettings struct {
+	// How long after its commit a push no rule counts indexed waits before a backfill takes it: 10 min (BackfillAge;
+	// §11.14's coverage row), long enough for its committer's own companion push. Non-positive takes every unindexed
+	// push at once.
+	BackfillAge time.Duration
+	// Builds of one backfill, the first included, before it gives up on the refusals it rebuilds after: 8, a reading.
+	// Non-positive is one.
+	AttemptCount int
+	// What one push of a git-mode ref's backfill takes on (indexNamedContent), each a reading; Backfill goes on until
+	// nothing is due. The versions of the ref it looks through, 4,096, and the changed paths after which it stops, at the
+	// end of a push: 4,096. Non-positive takes all at once.
+	BuildVersionCount int
+	BuildChangeCount  int
+	// The versions past a file-mode ref's names partition at which its manifest is written again though no name changed:
+	// 128, half of what a reader looks through (EvsSettings.NamePushCount). Non-positive never does.
+	NamesVersionCount int
+}
+
+// The backfiller's defaults, a fresh value each call.
+func DefaultIndexBackfillSettings() *IndexBackfillSettings {
+	return &IndexBackfillSettings{BackfillAge: 10 * time.Minute, AttemptCount: 8, BuildVersionCount: 4096, BuildChangeCount: 4096, NamesVersionCount: 128}
+}
+
+// The schedule's own times. The format's limits are IndexFormatSettings'.
+type IndexerSearchSettings struct {
+	// How often each ref is looked at: 1 min, a reading, §16.10's hint coalescing.
+	TickInterval time.Duration
+	// Where an indexer serves the repo for search, how long past a bucket's expiry another writer committing to the
+	// ref waits before it rolls the bucket itself: 24 h (§11.14's runner row, "a day past the expiry").
+	IndexerGrace time.Duration
+}
+
+// The schedule's defaults, a fresh value each call.
+func DefaultIndexerSearchSettings() *IndexerSearchSettings {
+	return &IndexerSearchSettings{TickInterval: time.Minute, IndexerGrace: 24 * time.Hour}
+}
+
+// What a repo index host holds itself to beside SidecarSearchSettings.CompanionInterval.
+type RepoIndexSettings struct {
+	// How often a device with upkeep to do looks whether a hint named one of its repos, 1 min, and how long one that
+	// cannot read the network's state yet waits, a reading. Positive.
+	TickInterval time.Duration
+	// How often a repo is looked at though no hint named it: 1 h, a reading. Positive.
+	LookInterval time.Duration
+	// How long after it is bound a device begins its upkeep, so a start is not held up: 1 min, a reading. Non-positive
+	// begins at once.
+	StartWait time.Duration
+	// How long a push that committed looks for the files it moved, whose contents a sparse clone may have to fetch: 10 s, a
+	// reading. Past it a moved file that also changed counts as a new one. Positive.
+	MoveTimeout time.Duration
+	// The schedule's own, nil for the defaults.
+	Schedule *IndexerSearchSettings
+	// The backfills', nil for the defaults.
+	Backfill *IndexBackfillSettings
+}
+
+// The defaults, a fresh value each call.
+func DefaultRepoIndexSettings() *RepoIndexSettings {
+	return &RepoIndexSettings{
+		TickInterval: time.Minute, LookInterval: time.Hour, StartWait: time.Minute, MoveTimeout: 10 * time.Second,
+		Schedule: DefaultIndexerSearchSettings(), Backfill: DefaultIndexBackfillSettings(),
 	}
 }

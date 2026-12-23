@@ -58,8 +58,9 @@ type urBridgeConfig struct {
 	// A private name or an overlay address as its sidecar; nil resolves ids alone.
 	Resolve func(ctx context.Context, name string) (sidecar.Id, error)
 	// Where a forward dials and whether its grant is active; nil refuses every forward.
-	ForwardRoute  func(ctx context.Context, request *sidecar.BridgeForwardRequest, grantId []byte) (*sidecar.DaemonBridgeForwardRoute, error)
-	grantsChanged func() (uint64, chan struct{})
+	ForwardRoute func(ctx context.Context, request *sidecar.BridgeForwardRequest, grantId []byte) (*sidecar.DaemonBridgeForwardRoute, error)
+	// Closed at the next change of what the rules open (sidecar.AclFollower.RulesChanged); nil rechecks no forward.
+	rulesChanged func() (state <-chan struct{}, detail <-chan struct{})
 }
 
 // Each network's builder installs its filing sources once, alongside the bridge.
@@ -198,15 +199,17 @@ func (self *urBridgeBackends) backend(ctx context.Context, networkId sidecar.Id,
 	}
 	if kept != built {
 		cancel()
-	} else if config.grantsChanged != nil && self.grantsChanged != nil {
+	} else if config.rulesChanged != nil && self.grantsChanged != nil {
 		go func() {
 			for {
-				_, changed := config.grantsChanged()
+				// asked before the forwards are read again, so a change meanwhile is not missed
+				stateChanged, detailChanged := config.rulesChanged()
 				self.grantsChanged(networkId)
 				select {
 				case <-ctx.Done():
 					return
-				case <-changed:
+				case <-stateChanged:
+				case <-detailChanged:
 				}
 			}
 		}()

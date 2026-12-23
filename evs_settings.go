@@ -239,6 +239,9 @@ type EvsSettings struct {
 	NamePushCount int
 	// The paths those pushes change, at most, in one reading: 4,096.
 	NameChangeCount int
+	// The newest buckets of ur/index whose slots a find of a git-mode ref reads for what the index holds of it: 2, so a
+	// month's first days still show the month before. Non-positive reads none and takes the ref's log from its start.
+	NameCoverageBucketCount int
 	// The names a client keeps decoded in memory, over all its refs, so that a find reads a ref's partition again only
 	// once the ref or its index moved: 250,000, a phone's or a browser's 20,000. A ref of more is read at every find.
 	NamesHeldCount int
@@ -432,6 +435,9 @@ type EvsSettings struct {
 	// cuts, 256, both as mail's erasures read them (MailEraseSettings).
 	FileEraseTextGrowthFactor int
 	FileEraseDocumentMaxCount int
+	// How long a file erasure waits to know which storage format its network admits, which a device just back online does
+	// not yet: 30 s.
+	FileEraseGateWaitTimeout time.Duration
 	// Between tries of a file erasure this device has not finished (evs_file_erase_journal.go), a CUT's that a ref's full
 	// erasure set made wait among them: 10 min, doubling after each that fails to 6 h, so one that keeps failing files
 	// at most four of a day's dry runs. 0 runs none by itself.
@@ -576,6 +582,7 @@ func DefaultEvsSettings() *EvsSettings {
 		LookHeldByteCount:        8 * 1024 * 1024,
 		NamePushCount:            256,
 		NameChangeCount:          4096,
+		NameCoverageBucketCount:  2,
 		NamesHeldCount:           250_000,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
@@ -649,6 +656,7 @@ func DefaultEvsSettings() *EvsSettings {
 		FileErasePreviewKeepCount:      16,
 		FileEraseTextGrowthFactor:      4,
 		FileEraseDocumentMaxCount:      256,
+		FileEraseGateWaitTimeout:       30 * time.Second,
 		FileEraseRetryInterval:         10 * time.Minute,
 		FileEraseRetryMaxWait:          6 * time.Hour,
 		HolderStatementCount:           512,

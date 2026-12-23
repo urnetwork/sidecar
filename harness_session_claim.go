@@ -22,6 +22,9 @@ var (
 	// The device that holds the store gave no answer, so it neither confirmed the claim nor refused it. It grants
 	// nothing to a harness that asks for a claim, and takes nothing from one that has it (harness_session_lease.go).
 	errSessionClaimStoreAway = fmt.Errorf("%w: the store's holder is away", ErrSessionClaimUnavailable)
+	// A store that no other device holds gave no answer in time, as on a device too busy to send the request. A lease
+	// asks it again, and its term is not extended.
+	errSessionClaimUnanswered = fmt.Errorf("%w: the store gave no answer", ErrSessionClaimUnavailable)
 )
 
 // The holder's verified device identity. A claimant may show this error to
@@ -156,13 +159,17 @@ func (self *sessionClaimVault) moved() <-chan struct{} {
 	return self.holderMoved()
 }
 
-// What a read or a write that failed with err says of the claim. Only another device's silence says nothing: a store
-// URnetwork hosts and one this device holds are answerable at once, and any answer of a holder's, a refusal too, counts.
+// What a read or a write that failed with err says of the claim. Any answer counts, a refusal too. Another device's
+// silence can last, so a lease outlives it. A store URnetwork hosts and one this device holds are answerable at once, so
+// their silence is asked again within the lease's term and never past it.
 func (self *sessionClaimVault) failure(ctx context.Context, endpoint *evsHttpEndpoint, err error) error {
-	if _, ok := self.repo.Client().cacheHolderOf(endpoint); ok && (ctx.Err() != nil || harnessStoreAway(err)) {
+	if ctx.Err() == nil && !harnessStoreAway(err) {
+		return ErrSessionClaimUnavailable
+	}
+	if _, ok := self.repo.Client().cacheHolderOf(endpoint); ok {
 		return errSessionClaimStoreAway
 	}
-	return ErrSessionClaimUnavailable
+	return errSessionClaimUnanswered
 }
 
 // Reads one fresh verified version. Unknown fields, duplicate fields and

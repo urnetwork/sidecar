@@ -1,14 +1,15 @@
 //go:build !ios_extension && !sidecar_http && !js
 
 // The compute views an owner reads with their own sign-in (DESIGN-COMPUTE §14, D-CACL-9). On Community api holds no
-// projection that names an Owner's sidecar, so it answers a device's token neither the charges, a statement nor the
-// spend view, and takes the owner's sign-in. No daemon holds one (D-TEAM-7), so `ur` runs the read as one admin command
+// projection that names an Owner's sidecar, so it answers a device's token neither the charges, a statement, the spend
+// view nor the compute terms, and takes the owner's sign-in. No daemon holds one (D-TEAM-7), so `ur` runs the read as one admin command
 // its person allows, and hands the daemon the answer alone:
 //
 //	command  GET of the view's path, its body one JSON object of texts: the network, since the person's browser may be
 //	         signed in to another one, and the query, since a command binds its method, path and body and takes no query
 //	api      reads the body as the query (ParseComputeViewCommand), for the owner of that Community network alone
-//	daemon   holds the answer to the checks of one it fetched itself, and names its ids
+//	daemon   holds the answer to the checks of one it fetched itself, and names its ids; the terms need no daemon to
+//	         name them, so `ur` checks and prints them itself
 //
 // The command holds no secret and changes nothing.
 
@@ -33,6 +34,7 @@ var computeViewCommandKeys = map[string][]string{
 	"/compute/charges":   {"cursor", "limit"},
 	"/compute/spend":     {"by", "days"},
 	"/compute/statement": {"month"},
+	computeTermsPath:     {},
 }
 
 // The key of a command's body that names its network.
@@ -125,6 +127,11 @@ func ComputeChargesCommand(networkId Id, cursor string) (*AdminCommand, error) {
 		fields["cursor"] = cursor
 	}
 	return computeViewCommand("/compute/charges", networkId, fields)
+}
+
+// The read behind `ur compute terms`, and behind the clause `ur compute terms accept` shows.
+func ComputeTermsCommand(networkId Id) (*AdminCommand, error) {
+	return computeViewCommand(computeTermsPath, networkId, map[string]string{})
 }
 
 // The read behind `ur compute statement`: month, as YYYY-MM.
