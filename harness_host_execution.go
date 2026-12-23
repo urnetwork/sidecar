@@ -71,7 +71,7 @@ func (self *harnessAgent) rankWork(work *harnessHostWork) {
 		work.rank = harnessHostLater
 	}
 	if self.spec != nil && self.spec.helps {
-		work.rank = harnessHostHelp
+		work.rank = harnessHostWider
 	}
 }
 
@@ -87,7 +87,7 @@ func (self *harnessAgent) engineLease(ctx context.Context, selection *InferCatal
 	if err != nil {
 		return ctx, nil, err
 	}
-	if lease != nil && harnessHostLater <= lease.request.work.rank {
+	if lease != nil && lease.request.work.rank.yields() {
 		ctx = withInferLaterCall(ctx)
 	}
 	return ctx, lease, nil

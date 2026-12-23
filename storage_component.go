@@ -330,7 +330,6 @@ func (self *storageComponent) reconcile() {
 	switch {
 	case !hold:
 		self.closeStore()
-		self.syncSource()
 	case same:
 	default:
 		self.closeStore()
@@ -344,11 +343,9 @@ func (self *storageComponent) reconcile() {
 	if confined {
 		return
 	}
-	if directoryGenesis != nil {
-		// the island this device founded keeps store/<network_id>/ and is a move's source beside the store in use
-		self.syncSource()
-	}
+	// an imported store whose move is recorded closes here and opens as that move's source right after
 	self.syncRestored()
+	self.syncSource()
 	// Restore the island's evs/store listing and resume any unacknowledged hand-offs. A registration that cannot
 	// be made yet is tried at the next reconcile.
 	self.sidecar.islandPairings().syncListen()
@@ -556,6 +553,9 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	}
 	self.sidecar.ownStoreOpened()
 	self.sidecar.StorageChanged()
+	// a pass that came before the store, the limits having answered first, found nothing to listen for, and the next
+	// is a list interval away
+	self.sidecar.storageJoin().signal(false)
 	return nil
 }
 

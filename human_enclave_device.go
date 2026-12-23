@@ -38,6 +38,8 @@ var (
 	errHumanEnclaveCommand  = &humanEnclaveRefusal{reason: "the command is empty, too long or not text"}
 	errHumanEnclaveValues   = &humanEnclaveRefusal{reason: "the private input is too long for one command"}
 	errHumanEnclaveApproval = &humanEnclaveRefusal{reason: "the command was not approved"}
+	errHumanEnclaveUnknown  = &humanEnclaveRefusal{reason: "this device could not check your enclave yet; try again in a moment"}
+	errHumanEnclaveMoved    = &humanEnclaveRefusal{reason: "your enclave or your network changed while ur checked it; try again"}
 	errHumanEnclaveAway     = &humanEnclaveRefusal{reason: "the enclave can't be reached now, or it did not confirm the command"}
 )
 
@@ -95,6 +97,18 @@ func humanEnclaveDefault(ctx context.Context, store *EnclaveSettingsStore) (stri
 		return "", errHumanEnclaveSeveral
 	}
 	return running[0], nil
+}
+
+// Why no route to the enclave called name stands: the ordinary refusal unless the person's own signed settings hold an
+// enclave of that name, which this device then could not check.
+func humanEnclaveUnresolved(ctx context.Context, store *EnclaveSettingsStore, name string) error {
+	if store == nil {
+		return ErrHumanInputEnclave
+	}
+	if id, err := store.ResolveName(ctx, name); err != nil || id == (Id{}) {
+		return ErrHumanInputEnclave
+	}
+	return errHumanEnclaveUnknown
 }
 
 // The incarnation's newest ReaderKey, held to the identity key its provisioning evidence names. gkm serves it and is
@@ -180,14 +194,15 @@ func (self *humanEnclaveDevice) Begin(ctx context.Context, request HumanInputReq
 	}
 	command.route, err = core.resolveSshCommand(ctx, name, "agent")
 	if err != nil {
-		return nil, ErrHumanInputEnclave
+		store, _ := core.EnclaveSettingsStore()
+		return nil, humanEnclaveUnresolved(ctx, store, name)
 	}
 	if command.route.grant.enclave.result == nil {
 		return nil, errHumanEnclaveUnproved
 	}
 	command.view, err = command.route.reach(ctx)
 	if err != nil {
-		return nil, ErrHumanInputEnclave
+		return nil, errHumanEnclaveMoved
 	}
 	command.disclosure, err = (&EnclaveTools{core: core}).disclosure(ctx, command.view.enclave.GetProvider())
 	if err != nil {
@@ -209,7 +224,7 @@ func (self *humanEnclaveDevice) Begin(ctx context.Context, request HumanInputReq
 	command.ctx, command.cancel = context.WithCancel(ctx)
 	if !command.current(command.ctx) {
 		command.cancel()
-		return nil, ErrHumanInputEnclave
+		return nil, errHumanEnclaveMoved
 	}
 	return command, nil
 }

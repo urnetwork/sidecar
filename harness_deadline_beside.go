@@ -120,6 +120,14 @@ func (self *harnessAgent) launchLaterItem(ctx context.Context, receipt *harnessS
 	separate := *spec
 	separate.Workspace = "branch"
 	separate.Instructions = harnessLaterItemIntro + spec.Instructions
+	self.stateLock.Lock()
+	_, _, plans := self.toolSet.tool(AgentToolWorkPlan)
+	self.stateLock.Unlock()
+	if plans && len(spec.Tools) != 0 && !slices.Contains(spec.Tools, AgentToolWorkPlan) {
+		// an item writes under the same rule as any run (QD-2024): one held to a plan before its first write needs the
+		// tool that makes it
+		separate.Tools = append(slices.Clone(spec.Tools), AgentToolWorkPlan)
+	}
 	var err error
 	if d.checkout != nil {
 		item.copied.directory, item.copied.commit, err = self.cloneLater(ctx)

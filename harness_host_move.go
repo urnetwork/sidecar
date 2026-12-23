@@ -8,6 +8,7 @@
 package sidecar
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"sync"
@@ -22,6 +23,8 @@ type harnessStepPlace struct {
 	spec    *HarnessLaunchSpec
 	// The hosts it left, which are not given it again.
 	left []Id
+	// The agent's stopCount as the step first started.
+	stopCount int
 
 	stateLock sync.Mutex
 	settled   bool
@@ -81,7 +84,36 @@ func (self *harnessStepPlace) after(from Id) *harnessStepPlace {
 	spec := *self.spec
 	left := append(slices.Clone(self.left), from)
 	spec.Name = fmt.Sprintf("step-%s-%d", self.receipt.Launch, len(left)+1)
-	return &harnessStepPlace{receipt: self.receipt, step: self.step, spec: &spec, left: left}
+	return &harnessStepPlace{receipt: self.receipt, step: self.step, spec: &spec, left: left, stopCount: self.stopCount}
+}
+
+// The launch of a plan's step, before it has a host.
+func (self *harnessAgent) newStepPlace(receipt *harnessStepReceipt, step AgentWorkStep, spec *HarnessLaunchSpec) *harnessStepPlace {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &harnessStepPlace{receipt: receipt, step: step, spec: spec, stopCount: self.stopCount}
+}
+
+// The context of one move, which ends when the agent is told to stop, and
+// what gives it back. Nil once the agent was told to stop since the step
+// started: what a person stopped starts nowhere again.
+func (self *harnessAgent) startMove(place *harnessStepPlace) (context.Context, func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || self.stopCount != place.stopCount {
+		return nil, nil
+	}
+	ctx, cancel := context.WithCancel(self.lifeCtx)
+	if self.moves == nil {
+		self.moves = map[*harnessStepPlace]context.CancelFunc{}
+	}
+	self.moves[place] = cancel
+	return ctx, func() {
+		cancel()
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.moves, place)
+	}
 }
 
 // Whether a call of the run has waited for this device past the hold. An
@@ -132,12 +164,17 @@ func (self *harnessAgent) stepHeld(place *harnessStepPlace, from Id, stop func()
 // room now the step stays and waits, since waiting costs less than starting
 // again to wait somewhere else.
 func (self *harnessAgent) moveStep(place *harnessStepPlace, from Id, stop func()) {
+	ctx, end := self.startMove(place)
+	if ctx == nil {
+		return
+	}
+	defer end()
 	now := self.harness.clock.Now()
 	if !self.run.work.awaitsStep(place.receipt) || self.canStartStep(place.step, self.deadlineSnapshot(now), now) != nil {
 		return
 	}
 	next := place.after(from)
-	room, err := self.stepRoom(self.lifeCtx, next)
+	room, err := self.stepRoom(ctx, next)
 	if err != nil || room == nil {
 		return
 	}
@@ -146,16 +183,22 @@ func (self *harnessAgent) moveStep(place *harnessStepPlace, from Id, stop func()
 		return
 	}
 	stop()
-	if placed, err := self.startOnHost(self.lifeCtx, next, room); placed && err == nil || self.lifeCtx.Err() != nil {
+	if placed, err := self.startOnHost(ctx, next, room); placed && err == nil || self.lifeCtx.Err() != nil {
 		return
 	}
-	// The room was on this device, or the other host did not take the step
-	// after all. It runs here then, for as long as it has to wait.
-	if err := self.startHere(self.lifeCtx, next); err == nil || self.lifeCtx.Err() != nil {
-		return
+	reason := "its host had no more room, and no other could start it"
+	if ctx.Err() == nil {
+		// The room was on this device, or the other host did not take the step
+		// after all. It runs here then, for as long as it has to wait.
+		if err := self.startHere(ctx, next); err == nil || self.lifeCtx.Err() != nil {
+			return
+		}
+	}
+	if ctx.Err() != nil {
+		reason = "the run was stopped"
 	}
 	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
-	text := fmt.Sprintf("Step %q stopped: its host had no more room, and no other could start it. The steps that need it cannot start.", place.step.Id)
+	text := fmt.Sprintf("Step %q stopped: %s. The steps that need it cannot start.", place.step.Id, reason)
 	if err := self.deliverStepMessage(self.lifeCtx, origin, text, place.receipt.finish(AgentWorkFailed)); err != nil && self.harness.log != nil {
 		self.harness.log.Warningf("[harness]a step that found no other host did not report: %v", err)
 	}

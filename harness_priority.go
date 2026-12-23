@@ -26,7 +26,7 @@ func (self HarnessHostSample) priority(source HarnessHostSource, rank harnessHos
 	if source.Phone || source.Enclave || !source.Local {
 		return harnessFullSpeed
 	}
-	if rank >= harnessHostLater {
+	if rank.yields() {
 		return harnessBackground
 	}
 	if self.Screen || self.LastInput.IsZero() || at.Sub(self.LastInput) < idle {
@@ -92,7 +92,7 @@ func (self *harnessHost) yieldOnReturnWithLock(previous HarnessHostSample, at ti
 	var stop []context.CancelFunc
 	for lease := range self.active {
 		work := lease.request.work
-		if work.restartable && !lease.stopped && work.rank < harnessHostLater {
+		if work.restartable && !lease.stopped && !work.rank.yields() {
 			lease.stopped = true
 			stop = append(stop, lease.cancel)
 		}

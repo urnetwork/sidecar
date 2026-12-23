@@ -264,6 +264,18 @@ func ownBundleAdmission(pending *sidecarPendingStatement, identity *SidecarIdent
 	return proto.Unmarshal(signed.GetBody(), admit) == nil && bytes.Equal(admit.GetSidecarId(), identity.SidecarId.Bytes())
 }
 
+// Whether a post's err refuses the device's own admission for good: the log's or api's verdict on the statement. A 409 is
+// none, whatever its code: it says where or when the log takes statements (a moved tip, a log being restored, a store
+// that holds it), and nobody can sign the admission again.
+func bundleAdmissionRefused(err error) bool {
+	apiErr := &SidecarApiError{}
+	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusBadRequest)
+}
+
+// Posts a bundle's kept admission until its log answers it, for as long as a generation runs (identity_bundle.go). Nil in
+// the iOS extension, which enrolls no device by an auth key.
+var repostBundleAdmission func(self *Sidecar, ctx context.Context)
+
 // Starts the store join of a device a pre-approved key enrolled, as each generation starts: with no island log of its
 // own to install, nothing else does. Nil on a leg that joins no store.
 var resumeBundleStoreJoin func(self *Sidecar)
@@ -364,8 +376,9 @@ func (self *Sidecar) postPendingStatement(ctx context.Context, pending *sidecarP
 	if err != nil {
 		apiErr := &SidecarApiError{}
 		// A local Store handoff does not refuse the statement itself. Keep the exact signed act
-		// pending until a verified route is available, without using the reply as a route.
-		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() && !(apiErr.localStore() && ownBundleAdmission(pending, self.currentIdentity())) &&
+		// pending until a verified route is available, without using the reply as a route. No 409 refuses a bundle's
+		// admission, which nobody can sign again (bundleAdmissionRefused).
+		if errors.As(err, &apiErr) && !apiErr.localStoreMoved() && (bundleAdmissionRefused(err) || !ownBundleAdmission(pending, self.currentIdentity())) &&
 			(apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusConflict || apiErr.Status == http.StatusBadRequest) {
 			if dropErr := self.dropPendingStatement(pending); dropErr != nil {
 				return nil, dropErr

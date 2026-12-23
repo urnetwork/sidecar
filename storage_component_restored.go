@@ -34,6 +34,8 @@ type storageRestoredStore struct {
 	// the fields below are the component's stateLock's
 	service  *StorageService
 	recovery *StorageRecovery
+	// the store as its import's move names it, nil for one that takes the place of the store in use
+	source *StorageStoreRef
 }
 
 // The Genesis digest that names the directory of the store ref names: the restored store's own and that of one that
@@ -91,6 +93,14 @@ func (self *storageComponent) syncRestored() {
 	networkId, closed, open := self.networkId, self.closed, self.restored.service != nil
 	self.stateLock.Unlock()
 	restored := record.StoreRestored
+	if restored != nil && restored.Merge && self.sidecar.importProposed(restored) {
+		// its move names it: it opens as that move's source from here on (storage_component_source.go)
+		self.closeRestoredInLock()
+		if err := self.sidecar.updateStorageStateRecord(storageImportedBeside); err != nil {
+			self.sidecar.log.Warningf("[storage]an imported store did not become its move's source: %s", err)
+		}
+		return
+	}
 	switch {
 	case closed || networkId == nil || restored == nil || !restored.Restored || self.sidecar.storageRestoredInUse(record):
 		self.closeRestoredInLock()
@@ -131,10 +141,14 @@ func (self *storageComponent) openRestoredInLock(networkId Id, record *StorageSt
 	if self.appHost {
 		service.SetAppOpen(true)
 	}
+	var source *StorageStoreRef
+	if identity := self.sidecar.currentIdentity(); identity != nil && record.StoreRestored.Merge {
+		source = storageImportedRef(identity.SidecarId, record.StoreRestored)
+	}
 	self.stateLock.Lock()
 	kept := !self.closed && self.networkId != nil && *self.networkId == networkId
 	if kept {
-		self.restored.service, self.restored.recovery = service, recovery
+		self.restored.service, self.restored.recovery, self.restored.source = service, recovery, source
 	}
 	self.stateLock.Unlock()
 	if !kept {
@@ -167,7 +181,7 @@ func (self *storageComponent) closeRestored() {
 func (self *storageComponent) closeRestoredInLock() {
 	self.stateLock.Lock()
 	service, recovery := self.restored.service, self.restored.recovery
-	self.restored.service, self.restored.recovery = nil, nil
+	self.restored.service, self.restored.recovery, self.restored.source = nil, nil, nil
 	self.stateLock.Unlock()
 	if service == nil {
 		return

@@ -316,6 +316,7 @@ func TestStorageMoveLeavesAnEmptyVaultOut(t *testing.T) {
 	unused := test.sourceRepo("unused", protocol.RepoKind_REPO_KIND_GENERAL, "unused", 0)
 	empty := test.sourceRepo("empty", protocol.RepoKind_REPO_KIND_VAULT, "empty", 0)
 	full := test.sourceRepo("full", protocol.RepoKind_REPO_KIND_VAULT, "full", 64)
+	listeners := test.sourceRepo("listeners", protocol.RepoKind_REPO_KIND_LISTENERS, "listeners", 64)
 	refused := test.sourceRepo("refused", protocol.RepoKind_REPO_KIND_VAULT, "refused", 64)
 	test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if strings.Contains(request.URL.Path, evsUrlId(refused.RepoId)) {
@@ -370,6 +371,13 @@ func TestStorageMoveLeavesAnEmptyVaultOut(t *testing.T) {
 	}
 	if after, err := engine.List(); err != nil || len(after) != len(before) {
 		t.Errorf("a merge of nothing was recorded: %d moves, %v", len(after), err)
+	}
+	// the list of what each device listens on goes with what else moves, and is no move of its own
+	if have := propose(false, empty, listeners); have != nil {
+		t.Errorf("a merge of an empty vault and the listeners' list names %v", have)
+	}
+	if after, err := engine.List(); err != nil || len(after) != len(before) {
+		t.Errorf("a merge of the listeners' list alone was recorded: %d moves, %v", len(after), err)
 	}
 	if have := propose(true, empty); !slices.Equal(have, []Id{empty.RepoId}) {
 		t.Errorf("a whole move names %v, not the store's empty vault", have)

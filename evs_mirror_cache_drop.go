@@ -249,7 +249,10 @@ func (self *evsMirrorRun) cacheCancelTarget(
 	if target == nil || target.Push.GetFlags() != uint32(protocol.EvsPushFlag_EVS_PUSH_DROP) {
 		return nil, nil
 	}
-	if _, err := self.mirror.client.verifier.VerifyStatement(ctx, target.Bytes, head.RepoId, head.RefId); err != nil {
+	// the chain above placed it, a merged ref's at or below its EvsMoved among them
+	client := self.mirror.client
+	target, err := client.verifier.verifyWalked(ctx, target.Bytes, head.RepoId, head.RefId, version, client.MovedBoundary(head.RepoId, head.RefId))
+	if err != nil {
 		return nil, err
 	}
 	if err := evsDropSignedBy(self.mirror.client.verifier, target, head.RepoId, false); err != nil {
@@ -747,7 +750,8 @@ func (self *evsMirrorCache) upgradeCacheCancel(
 		if old.Version != 0 && (!bytes.Equal(statement.Bytes, old.Statement) || !bytes.Equal(checked.Drop.Body, old.Body)) {
 			return nil, nil
 		}
-		if _, err := client.verifier.VerifyStatement(ctx, statement.Bytes, repoId, pin.RefId); err != nil {
+		statement, err = client.verifier.verifyWalked(ctx, statement.Bytes, repoId, pin.RefId, at, client.MovedBoundary(repoId, pin.RefId))
+		if err != nil {
 			return nil, err
 		}
 		if err := evsDropSignedBy(client.verifier, statement, repoId, true); err != nil {

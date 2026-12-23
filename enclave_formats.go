@@ -516,7 +516,10 @@ func SealEnclaveProvisionBundle(provisioningPublicKey []byte, bundle *protocol.E
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveBundleInvalid, err)
 	}
 	defer clear(plaintext)
-	testHookSecret("enclave_auth_key", []byte(bundle.GetAuthKey()))
+	if bundle.GetAuthKey() != "" {
+		// a cloud incarnation's settings carry none
+		testHookSecret("enclave_auth_key", []byte(bundle.GetAuthKey()))
+	}
 	encapsulation, sender, err := hpke.NewSender(publicKey, hpke.HKDFSHA256(), hpke.AES128GCM(), []byte(enclaveBundleHpkeInfo))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveBundleInvalid, err)

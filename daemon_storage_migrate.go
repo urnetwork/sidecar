@@ -735,9 +735,9 @@ func (self *daemonStorageJobs) exportReply(networkId Id) *DaemonStorageExportRep
 	return &DaemonStorageExportReply{Export: &wire}
 }
 
-// storage.import: the export in dir checked whole, writing nothing; then, on a device that keeps an island of its own,
-// the store of another log it holds restored beside that island (storage_restore.go), and else the refusal of what is
-// not built.
+// storage.import: the export in dir checked whole, writing nothing; then, on a device that keeps an island of its own or
+// uses the network's store, the store of another log it holds restored beside that one (storage_restore.go), and else
+// the refusal of what is not built.
 func (self *daemonStorageJobs) checkImport(ctx context.Context, running *Sidecar, dir string, origin SidecarActOrigin) (*DaemonStorageImportReply, error) {
 	if origin != SidecarActConfirmed {
 		return nil, ErrSidecarActRefused
