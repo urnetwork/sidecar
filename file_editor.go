@@ -34,6 +34,8 @@ type FileEditorSettings struct {
 	PreviewCharCount int
 	// Maximum suggested alternatives for an ambiguous request. Default 5.
 	CardCount int
+	// How many tiers of §39.7 the best match of a session's words leads the next by to show its card alone. Default 2.
+	CardLeadTierCount int
 	// Maximum interval between sealed draft checkpoints. Default 3 seconds.
 	DraftInterval time.Duration
 	// Interval between retries while a file store is unavailable. Default 1 minute.
@@ -55,7 +57,7 @@ type FileEditorSettings struct {
 
 // The limits set by §39.14 to §39.17.
 func DefaultFileEditorSettings() *FileEditorSettings {
-	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096, NoticeSyncTimeout: 2 * time.Second, NoticeVersionCount: 16}
+	return &FileEditorSettings{EditByteCount: 4 * 1024 * 1024, DraftByteCount: 12 * 1024 * 1024, ReadByteCount: 16 * 1024 * 1024, SessionLineByteCount: DefaultHarnessSettings().RpcLineByteCount, SessionChunkByteCount: 4 * 1024 * 1024, PreviewLineCount: 5, PreviewCharCount: 400, CardCount: 5, CardLeadTierCount: 2, DraftInterval: 3 * time.Second, RetryInterval: time.Minute, ParkTimeout: 15 * time.Minute, RestoreDuration: 30 * 24 * time.Hour, NoticeByteCount: 2 * 1024, NoticeFileCount: 4096, NoticeSyncTimeout: 2 * time.Second, NoticeVersionCount: 16}
 }
 
 // Only editable, valid utf-8 can be written back.
