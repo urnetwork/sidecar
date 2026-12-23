@@ -238,8 +238,11 @@ func (self *programImportOwner) checkLiveEntry(ctx context.Context, receipt *Pro
 		return err
 	}
 	v, err := self.store.Get(ctx, receipt.programId)
-	if err != nil || v == nil || v.EntryId != receipt.installedEntryId || v.Source != RecordSourceApprover {
+	if err != nil || v == nil || v.Source != RecordSourceApprover {
 		return ErrProgramImportChanged
+	}
+	if v.EntryId != receipt.installedEntryId {
+		return importMoved("its record", nil)
 	}
 	current, err := self.importReceipt(ctx, v)
 	if err != nil || current == nil || current.Seal != receipt.Seal || current.billingAgentId != receipt.billingAgentId ||
