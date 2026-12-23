@@ -327,6 +327,7 @@ func TestDisputeTakesAnEnclavesOwnChargesAlone(t *testing.T) {
 	ledger := newTestDirectLedger()
 	world.fixture.engine.deps.DirectLedger = ledger
 	own, laptops := testDisputeOf(testComputeId("the enclave's call")), testDisputeOf(testComputeId("the laptop's call"))
+	own.ChargeId, laptops.ChargeId = testComputeId("the enclave's charge").Bytes(), testComputeId("the laptop's charge").Bytes()
 	hold := func(dispute *protocol.InferDispute, caller *ComputeCaller) {
 		ledger.open[sidecar.Id(dispute.GetChargeId())] = &ComputeDirectHoldRequest{NetworkId: caller.NetworkId, SidecarId: caller.SidecarId}
 	}
