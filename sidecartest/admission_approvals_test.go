@@ -40,14 +40,22 @@ func testAdmissionItem(host *Fs98Host, sidecarId sidecar.Id) *sidecar.SidecarApp
 }
 
 // Each role that admits approves another member's device alone. The member is alarmed, and the device reads nothing of
-// the member's own until the member confirms it.
-func TestAdminApprovesAnotherMembersDevice(t *testing.T) {
-	for _, role := range []string{"owner", "admin", "it admin"} {
-		testRoleApprovesAnotherMembersDevice(t, role)
-	}
+// the member's own until the member confirms it. One test a role: a process holds one Net at a time.
+func TestOwnerApprovesAnotherMembersDevice(t *testing.T) {
+	testRoleApprovesAnotherMembersDevice(t, "owner")
 }
 
-// One role of TestAdminApprovesAnotherMembersDevice, in a network of its own.
+// The same for an Admin.
+func TestAdminApprovesAnotherMembersDevice(t *testing.T) {
+	testRoleApprovesAnotherMembersDevice(t, "admin")
+}
+
+// The same for an IT admin.
+func TestItAdminApprovesAnotherMembersDevice(t *testing.T) {
+	testRoleApprovesAnotherMembersDevice(t, "it admin")
+}
+
+// One role's approval, in a network of its own.
 func testRoleApprovesAnotherMembersDevice(t *testing.T, role string) {
 	t.Helper()
 	world := newTestApprovalsWorld(t)
