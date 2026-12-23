@@ -113,8 +113,12 @@ func (self *enclaveBrokerSource) QuoteIndexer(ctx context.Context, networkId Id,
 // The mailboxes the network's mail takes: a member's each, and each group's. The groups are read only where the
 // network has mail config, since at mail setup it may have none yet.
 func (self *enclaveBrokerSource) mailboxCount(ctx context.Context, state *ConfigState) (int, error) {
+	acl, err := state.Acl()
+	if err != nil {
+		return 0, err
+	}
 	count := len(state.MemberIds())
-	if !slices.ContainsFunc(state.Rows().GetRepos(), func(repo *protocol.AclRepo) bool {
+	if !slices.ContainsFunc(acl.Rows().GetRepos(), func(repo *protocol.AclRepo) bool {
 		return repo.GetKind() == protocol.RepoKind_REPO_KIND_MAILCFG && mailRepoStands(repo)
 	}) {
 		return count, nil
