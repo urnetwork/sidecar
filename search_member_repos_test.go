@@ -112,8 +112,10 @@ func TestMemberSearchListsAParkedDevicesOwnVaultAsConsentPending(t *testing.T) {
 	}
 }
 
-// A repo the device has keys of and has never read is followed and leased, with no ref a query could scan yet.
-func TestMemberSearchFollowsARepoThisDeviceHasNotRead(t *testing.T) {
+// The search source of a device that has the keys of a general repo and never read it: the source, the repo, its ref key
+// and the sync that follows its indexes.
+func newTestMemberUnreadRepo(t *testing.T) (*memberSearchSource, Id, *EvsRefKey, *SearchSync) {
+	t.Helper()
 	net := newTestConfigNet(t)
 	keys, generations := gkmTestLadder(t, newGkmTestSigner("search"))
 	repoId := keys[0].RepoId()
@@ -130,12 +132,76 @@ func TestMemberSearchFollowsARepoThisDeviceHasNotRead(t *testing.T) {
 	}
 	source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
 	source.evs.args.NetworkId = net.networkId
-	syncWorld := newTestSyncWorld(t, false)
-	source.syncer, source.policy = syncWorld.sync, newTestEngineWorld(t, nil).policy
+	source.syncer, source.policy = newTestSyncWorld(t, false).sync, newTestEngineWorld(t, nil).policy
 	refKey, err := NewEvsRefKey(keys[0])
 	if err != nil {
 		t.Fatal(err)
 	}
+	return source, repoId, refKey, source.syncer
+}
+
+// The repo as source lists it.
+func testMemberRepoListed(t *testing.T, source *memberSearchSource, repoId Id) *SearchScopeRepo {
+	t.Helper()
+	repos, err := source.Repos(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(repos, func(repo *SearchScopeRepo) bool { return repo.RepoId == repoId })
+	if index < 0 {
+		t.Fatalf("the repo is not among %d repos", len(repos))
+	}
+	return repos[index]
+}
+
+// A repo's git main is searched through ur/index from the time a round has read its mode: the index the device follows
+// is that ref's, main counts its own versions past what it covers, and the index of main itself, which never exists, is
+// followed no more. Before, a query leaves main out as not indexed.
+func TestMemberSearchReadsAGitRepoThroughItsCompanionIndex(t *testing.T) {
+	source, repoId, refKey, syncer := newTestMemberUnreadRepo(t)
+	source.host.learned = make(chan struct{}, 1)
+	mainRefId, err := EvsRefId(refKey, EvsMainRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	indexRefId, err := EvsRefId(refKey, EvsIndexRefName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := source.evs.pins.Raise(&EvsPin{RepoId: repoId, RefId: mainRefId, Version: 3, Chain: [32]byte{3}}); err != nil {
+		t.Fatal(err)
+	}
+	if refs := testMemberRepoListed(t, source, repoId).Refs; len(refs) != 1 || refs[0].Companion || !refs[0].Unbuilt || refs[0].indexId() != mainRefId {
+		t.Fatalf("before a round read its mode: %+v", refs)
+	}
+	source.learnGit(repoId, mainRefId)
+	<-source.host.learned
+	source.learnGit(repoId, mainRefId)
+	select {
+	case <-source.host.learned:
+		t.Fatal("one ref's mode is learned twice")
+	default:
+	}
+	refs := testMemberRepoListed(t, source, repoId).Refs
+	if len(refs) != 1 || refs[0].RefId != mainRefId || !refs[0].Default || !refs[0].Companion || !refs[0].git || refs[0].heldWhole || !refs[0].Unbuilt ||
+		refs[0].indexId() != indexRefId || source.indexId(repoId, mainRefId) != indexRefId {
+		t.Fatalf("once a round read its mode: %+v", refs)
+	}
+	refs[0].indexedThrough = 2
+	if covered := refs[0].coveredVersion(SearchSyncPin{Version: 40}); covered != 2 || source.uncovered(repoId, mainRefId, covered) != 1 {
+		t.Fatalf("main at 3 whose index covers 2: %d not yet searchable past %d", source.uncovered(repoId, mainRefId, covered), covered)
+	}
+	if syncer.refs[[2]Id{repoId, mainRefId}] != nil {
+		t.Fatal("the index of main itself is still followed")
+	}
+	if followed := syncer.refs[[2]Id{repoId, indexRefId}]; followed == nil || !followed.args.companion {
+		t.Fatalf("ur/index is followed as %+v", followed)
+	}
+}
+
+// A repo the device has keys of and has never read is followed and leased, with no ref a query could scan yet.
+func TestMemberSearchFollowsARepoThisDeviceHasNotRead(t *testing.T) {
+	source, repoId, refKey, syncer := newTestMemberUnreadRepo(t)
 	mainRefId, err := EvsRefId(refKey, EvsMainRefName)
 	if err != nil {
 		t.Fatal(err)
@@ -146,16 +212,11 @@ func TestMemberSearchFollowsARepoThisDeviceHasNotRead(t *testing.T) {
 		return &memberSearchLease{cancel: func() {}}
 	}
 	for range 2 {
-		repos, err := source.Repos(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		index := slices.IndexFunc(repos, func(repo *SearchScopeRepo) bool { return repo.RepoId == repoId })
-		if index < 0 || len(repos[index].Refs) != 0 {
-			t.Fatalf("the unread repo among %d repos, at %d", len(repos), index)
+		if refs := testMemberRepoListed(t, source, repoId).Refs; len(refs) != 0 {
+			t.Fatalf("the unread repo lists %+v", refs)
 		}
 	}
-	if !slices.Equal(leased, []Id{repoId, mainRefId}) || syncWorld.sync.refs[[2]Id{repoId, mainRefId}] == nil {
+	if !slices.Equal(leased, []Id{repoId, mainRefId}) || syncer.refs[[2]Id{repoId, mainRefId}] == nil {
 		t.Fatalf("leased %v, want the main ref %s once", leased, mainRefId)
 	}
 }

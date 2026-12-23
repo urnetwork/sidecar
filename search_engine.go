@@ -617,17 +617,17 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 			probe: searchProbeOf(snapshot.Versions()), searchableSinceSeconds: searchSearchableSinceSeconds(nowMs, entry.repo.SearchableAge),
 		}
 		if engine.args.Local != nil {
-			opened.local = engine.args.Local(repoId, refId, snapshot.Pin().Version)
+			opened.local = engine.args.Local(repoId, refId, entry.ref.coveredVersion(snapshot.Pin()))
 		}
 		if err := opened.joinTail(ctx, companion); err != nil {
 			snapshot.Release()
 			return err
 		}
 		var newer func(path string, version uint64) bool
+		if (!companion || entry.ref.git) && engine.args.Uncovered != nil {
+			opened.uncovered = engine.args.Uncovered(repoId, refId, entry.ref.coveredVersion(snapshot.Pin()))
+		}
 		if !companion {
-			if engine.args.Uncovered != nil {
-				opened.uncovered = engine.args.Uncovered(repoId, refId, snapshot.Pin().Version)
-			}
 			if engine.args.Newer != nil {
 				newer = engine.args.Newer(repoId, refId, snapshot.Pin().Version)
 			}
@@ -671,7 +671,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 // Reads beside a shared index what this host holds past it of the content ref, counting what the layer had no room for.
 func (self *searchOpenedRef) joinTail(ctx context.Context, companion bool) error {
 	tail := self.engine.args.Tail
-	if !companion || tail == nil {
+	if !companion || self.scoped.ref.git || tail == nil {
 		return nil
 	}
 	layer, err := tail(ctx, self.repoId, self.refId, self.scoped.ref.indexedThrough)

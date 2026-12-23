@@ -4765,7 +4765,9 @@ type SidecarEvent struct { // AddEventCallback, `ur status`, the sdk listener (�
 	                             // (24 h without a consistent witness; 1 h for a revocation it signed), or
 	                             // rollback: a push reset presenting a durable topic below the version this
 	                             // client holds (§6.8; owner decision 300), SidecarId nil and Evidence the
-	                             // two TopicVersions as protobuf bytes, the held one first
+	                             // two TopicVersions as protobuf bytes, the held one first; or an authorization
+	                             // log whose holder names a tip below this device's pin (§6.4, §7.9's restore
+	                             // row), SidecarId nil and Evidence the two AuthPins, this device's first
 	Evidence    [2][]byte        // head_alarm: my pin and the peer's or api's (on Community the store holder's,
 	                             // owner decision 816), as §6.5 encodes them (AuthPin,
 	                             // GroupHead, GenHead or RefHead); recovery_rebind at a void: the AuthPins
@@ -4913,6 +4915,8 @@ type SidecarSettings struct { // validate refuses every number that is not posit
 	Ingest                *SidecarIngestSettings       // §16.7
 	Record                *SidecarRecordSettings       // §16.8
 	Search                *SidecarSearchSettings       // §16.10; 5.9's index cache; §11.14's remote search
+	RepoIndex             *RepoIndexSettings           // the index files of the general repos this device writes
+	                             // (below; §11.14)
 	Directory             *SidecarDirectorySettings    // §16.11
 	Storage               *SidecarStorageSettings      // Community's storage service and cache (below; owner
 	                             // decision 816)
@@ -5000,6 +5004,30 @@ type SidecarSearchSettings struct { // §16.10's limits, 5.9's cache and §11.14
 	                                        // decision 294)
 	CompanionInterval      time.Duration    // 5 min on every host: the companion push's cadence (§11.14); 1 min once
 	                                        // D-TEST-11's M2 run fixes 1 KiB blocks; no server signal carries it
+	CompanionLogCount       int             // 4,096: the versions of a git ref past what ur/index holds that one
+	                                        // companion push looks through; a ref further behind is a backfill's
+	CompanionBuildByteCount int             // 8 MiB of entries one companion push carries, the rest the next one's
+	CompanionNamesByteCount int64           // 32 MiB: the names partition a device that may not merge reads, §18.4's
+	                                        // cap; past it the names are left to a device that may
+	CompanionMissedCount    int             // 64: a device that may not merge indexes this many of its own pushes
+	                                        // whose journal was lost, from the ref's log; more are a backfill's
+	CompanionJournalWait    time.Duration   // 30 s: a push of this device that no journal unit holds is left this
+	                                        // long to the process still journaling it (these five are readings)
+}
+
+type RepoIndexSettings struct { // the index host of a device that writes general repos: each git push's companion push
+	// after it, and the upkeep, backfills and roll-ups, of its repos' indexes (§11.14); every value a reading
+	TickInterval time.Duration // 1 min: how often upkeep looks whether a hint named one of its repos
+	LookInterval time.Duration // 1 h: how often a repo is looked at though no hint named it
+	StartWait    time.Duration // 1 min: upkeep begins this long after the device starts; zero begins at once
+	MoveTimeout  time.Duration // 10 s: how long a committed git push looks for the files it moved, whose contents a
+	                           // sparse clone may have to fetch; past it a moved file that also changed is a new one
+	Schedule     *IndexerSearchSettings // TickInterval 1 min; IndexerGrace 24 h, §11.14's day past a bucket's expiry
+	Backfill     *IndexBackfillSettings // BackfillAge 10 min (§11.14's coverage row) and AttemptCount 8; a push of a
+	                           // git ref's backfill looks through BuildVersionCount 4,096 versions and stops at the
+	                           // end of the push that passes BuildChangeCount 4,096 changed paths; NamesVersionCount
+	                           // 128: a file-mode ref's names manifest is written again this many versions on, though
+	                           // no name changed
 }
 
 type SidecarRate struct { // Count per Interval, bursting to Burst
@@ -5960,7 +5988,13 @@ stops    no consistent witness: alarm at 24 h and, in shared groups, stop sealin
 alarms   FORK, PROOF OF WITHHOLDING, UNVERIFIED and the 24 h alarm raise §5.4's head_alarm event (fork,
            withheld, unverified, unwitnessed) with both pins and the peer's sidecar_id; Status() shows
            witnessed_at and each UNVERIFIED pin held; a push reset that lowers a durable topic raises the
-           event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree
+           event's fifth kind, rollback (§6.8; owner decision 300), fork staying for two pins that disagree;
+           so does a log rolled back: api or the store's holder names, on a page with no entry past my pin, a
+           newest entry below it (§7.9's restore row), and still does when asked again a minute on
+           (ConfigClientSettings.RollbackConfirmInterval), so a holder behind for a moment raises nothing; once
+           until it reaches the pin again or falls lower still, with my pin and the tip it names; a holder that
+           answers nothing, or an older one that names no tip, raises nothing; the alarm stops no sealing, the
+           tip being the holder's word and no entry
 revoker  the signer of a revocation shows it unwitnessed until a HeadCheck peer holds an auth pin at or past
            its position, retrying every 10 min and at each start; the console alarms after 1 h
 ```
@@ -8414,7 +8448,9 @@ downgrade  from NetworkDowngradeTime api appends no more, answering 409 local_st
 restore    a store restored from an export (§11.13.1), or a holder whose tip lies below a device's pin, as
            after a host rolled an indexer enclave's disk back, appends nothing until it has adopted devices'
            retained entries past its tip by site loss's local row; a device refuses its lower head meanwhile,
-           with an alarm (§6.4), and re-delivers what its write queue holds (§11.11)
+           with an alarm (§6.4's rollback), and re-delivers what its write queue holds (§11.11); a device that
+           kept its log takes nothing of a lower one, so a read past the end of a log answers no entry and the
+           log's own newest one as its tip, which tells the two apart
 removal    a signed revocation binds the holder and every device, never api, which sees no log, and the
            revoking device also removes the revoked client at api (7.10)
 ```
@@ -13896,7 +13932,10 @@ The bare repository hides `refs/ur/` (`transfer.hideRefs`), where the daemon kee
 ```text
 store     one per repo: the shared file-mode ref ur/lfs, each object at <oid[0:2]>/<oid[2:4]>/<oid> (names sealed and
           tokenized), versioning 1, or 0 in a locked repo (§8.8); its content is uploaded once, and later versions
-          (touch, below) only cite it; pointers stay ordinary git blobs, so oids stay exact
+          (touch, below) only cite it; pointers stay ordinary git blobs, so oids stay exact; while §19.11's format2
+          gate is closed an unlocked repo takes no object: the put is refused with its reason, which git-lfs prints
+          and git stops the push on before its ref moves, since versioning 1 cannot be written yet and readers
+          ignore an object at 0 there (setting, below), so it would look stored and open nowhere
 agent     ur mount and git-remote-ur configure a standalone custom transfer agent (lfs.standalonetransferagent,
           lfs.customtransfer.<name>.path; git-lfs-config(5), https://www.mankier.com/5/git-lfs-config), so git-lfs
           moves objects through the daemon with no LFS server; uploads run in git-lfs's pre-push hook, before the
@@ -15850,7 +15889,11 @@ companion git-mode refs hold no versionless file (11.7) and record-class streams
 settings  <root>/settings, a versioned IndexSettings (files and format, below); a version counts only if one of
           the repo's admins (§8.8) signed it, else devices alarm and use the newest version an admin signed; absent,
           the index is on, with 30-day windows; `ur evs index on|off|window <days>` writes every root's settings in
-          a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock
+          a repo, and `ur evs index status|rebuild` reports coverage and sizes or rebuilds under the lock: a
+          general repo's from the text at evs's head, a file-mode ref's own index or, for a git ref, ur/index
+          whole with every branch, inside §19.11's format2 gate; a mailbox's or group inbox's from its mail; a
+          record log's and a directory's are their writers' own, and refuse, as do a repo with prefix rules
+          (§8.8) and one with no ref the index covers
 files     every other index file is versionless, versioning 2 (11.7), whatever the repo's versioning rules say
           (owner decision 159), and a repo lock does not refuse 2 (owner decision 168)
 never     config, mailcfg and secret repos; .ur-index/ paths and index files; binaries' text, their names being
@@ -16153,7 +16196,9 @@ companion for git-mode refs and streams, the committer journals the entries in i
           push commits, and pushes its head on ur/index at most once a minute on 1 KiB XFS blocks, else once every 5
           minutes, while it holds any (owner decision 172), at once when its head fills, and before it sleeps or
           exits; the head's coverage names, per content ref, the newest version whose changes it holds; its own
-          device searches the journal meanwhile; a git FORCE indexes the trees' difference, and a ref DELETE
+          device searches the journal meanwhile, the documents of a push whose texts fit
+          Search.CompanionBuildByteCount kept in memory from its commit until ur/index covers it, any other counted
+          as not yet searchable, as after a restart; a git FORCE indexes the trees' difference, and a ref DELETE
           journals a ref tombstone; a companion push is built in one order: its signed time taken, the head of
           ur/index read, then each content ref's head read from evs, the pin; it carries, per document of the
           committer's journaled versions at or below the pin, the newest, and drops one whose path the content ref
@@ -16191,7 +16236,12 @@ coverage  a push is indexed when it changes its writer's head (in-ref), a covera
           signer and re-enter it as a backfill, an old client's push having no mark and staying unindexed until
           backfilled, and a reader may classify a mailbox's non-m/ token prefixes with no fetch; readers derive
           indexed_through, the newest version up to which every push is indexed, and show later ones as not yet
-          searchable; an indexer serving the repo for search (above), else the next capable writer, backfills a push
+          searchable; a find (DESIGN-COMPUTE.md §39.5), which reads no slot for its names, takes a git ref's from
+          the headers of each writer's newest slot in the newest two buckets of ur/index
+          (EvsSettings.NameCoverageBucketCount 2, a reading, so a month's first days still show the month before;
+          none reads the ref's log from its start), and each companion push names again the horizon it read, so
+          the newest slots hold it; a file-mode ref's names commit with its pushes and need no such read; an
+          indexer serving the repo for search (above), else the next capable writer, backfills a push
           still unindexed 10 min after its commit into its own head and raises its horizon, from the content at a
           pin read as a companion push reads it, each path at its state there, a path changed again after the
           horizon left to that change's own entry, skipping the erasure set's documents and any whose content an
@@ -32127,8 +32177,9 @@ FS-140 §6,7   HeadCheck with a holder that lies (owner decision 816; a modified
               device, both report FORK with both A_{n+1}, refresh no witnessed_at and raise
               head_alarm; H withholding D's entries past HeadCheckFetchTimeout: D's proof
               request to P verifies, PROOF OF WITHHOLDING, and D stops sealing at once; H
-              serving D a log below D's pin: refused as a rollback; FS-17's relay and proven
-              cases with H in api's place; twin: an honest H's devices witness each other at
+              serving D a log below D's pin: refused as a rollback, with one rollback head_alarm
+              once H still names that tip a minute on, whether D kept its log or its pin alone;
+              FS-17's relay and proven cases with H in api's place; twin: an honest H's devices witness each other at
               one pin; an island's device, its own holder, compares no other device's log
 FS-141 §18    the migration bar, the sync status and the wizard (owner decision 816), on a     R-TEST-13   T2+T3  M2-out;
               fake clock, through Storage() and kind storage events in the gomobile, C-ABI and             +T4    network

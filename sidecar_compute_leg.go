@@ -236,6 +236,9 @@ func (self vaultSupport) configBase() {}
 func (self vaultSupport) configWithheld() {}
 
 // No event on this leg.
+func (self vaultSupport) configRolledBack() {}
+
+// No event on this leg.
 func (self vaultSupport) configStopped(fork *ConfigForkError) {}
 
 // No event on this leg.
