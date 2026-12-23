@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
