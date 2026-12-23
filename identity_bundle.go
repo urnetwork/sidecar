@@ -47,6 +47,10 @@ import (
 // a person may still admit it.
 var ErrSidecarBundleRefused = errors.New("the network refused the auth key's admission: this device is enrolled, and waits for a person to admit it")
 
+func init() {
+	repostBundleAdmission = (*Sidecar).repostAdmission
+}
+
 // The bundle's settings, each value the default's where it is not positive.
 func (self *Sidecar) bundleSettings() *SidecarBundleSettings {
 	settings := DefaultSidecarBundleSettings()
@@ -363,14 +367,6 @@ func keepBundleAdmission(secrets SidecarSecrets, bundle *AuthKeyBundle, pending 
 	return pending.keep(secrets)
 }
 
-// Whether a post's err refuses the device's own admission for good: the log's or api's verdict on the statement. A 409 is
-// none, whatever its code: it says where or when the log takes statements (a moved tip, a log being restored, a store
-// that holds it), and nobody can sign the admission again.
-func bundleAdmissionRefused(err error) bool {
-	apiErr := &SidecarApiError{}
-	return errors.As(err, &apiErr) && (apiErr.Status == http.StatusForbidden || apiErr.Status == http.StatusBadRequest)
-}
-
 // Posts an admission the enrollment has kept, on the new client's token, and drops its record once the log holds it.
 // ErrSidecarBundleRefused, the record dropped, where the log refuses it. A lost answer or an api away is tried again for
 // PostTimeout, and then left to the running generation, which posts the same bytes (repostBundleAdmission): no error.
@@ -415,7 +411,7 @@ func (self *Sidecar) postEnrolledAdmission(ctx context.Context, enrollApi *Sidec
 // generation runs: api may be away for longer than the enrollment waits and than the generation's one repost at its start,
 // and nobody else would post it before a restart. It ends once the record is gone, landed, refused or past its not_after,
 // and does nothing about one that waits for the device's store, which the join posts there (storage_join_bundle.go).
-func (self *Sidecar) repostBundleAdmission(ctx context.Context) {
+func (self *Sidecar) repostAdmission(ctx context.Context) {
 	settings := self.bundleSettings()
 	for wait := settings.RetryInterval; ; wait = min(2*wait, settings.RetryMaxInterval) {
 		pending := self.pendingBundleAdmission()

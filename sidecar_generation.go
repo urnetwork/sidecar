@@ -307,7 +307,9 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	go func() {
 		defer close(generation.admissionDone)
 		<-generation.pendingDone
-		self.repostBundleAdmission(generationCtx)
+		if repostBundleAdmission != nil {
+			repostBundleAdmission(self, generationCtx)
+		}
 	}()
 	go func() {
 		defer close(generation.pendingDone)
