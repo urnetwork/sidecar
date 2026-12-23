@@ -98,6 +98,24 @@ type SessionSettings struct {
 	// cap bounds decoding and 512 runes allows a full query regardless of UTF-8 width.
 	SearchQueryByteCount int
 	SearchQueryRuneCount int
+	// The nodes and the bytes of node text a page of a run answers where the caller asks for no fewer (session_page.go):
+	// 64, a few screens of a thread, and 1 MiB, 64 nodes of the 16 KiB an item takes.
+	PageNodeCount int
+	PageByteCount int
+	// The most of a part one range read answers: 1 MiB, the size a reply over the daemon's socket carries at once.
+	PagePartByteCount int
+	// How far back a page looks on this device alone for the node whose item a node takes by same_as: 256 nodes, past
+	// which the node says that its text was not read.
+	PageSameAsNodeCount int
+	// The earlier nodes a page looks through for the entry that began the copies its first node may be one of: 1024, past
+	// the messages a context holds. Non-positive looks at none.
+	PageCopyNodeCount int
+	// This device's own copy of session text, in bytes (session_local_copy.go): 512 MiB, about a hundred runs of 50,000
+	// short messages, past which the runs used longest ago go. 0 keeps none, and a page then reads evs.
+	LocalCopyByteCount int64
+	// One file of the copy holds at most these nodes and about these bytes, 64 and 128 KiB: what a page reads at once.
+	LocalCopySegmentNodeCount int
+	LocalCopySegmentByteCount int
 	// The record's caps a node, a part and a blob are held to, which every reader checks too (RECORD.md section 5.5's
 	// step 5): RecordBodySettings' own, carried rather than copied.
 	Body *RecordBodySettings
@@ -132,6 +150,15 @@ func DefaultSessionSettings() *SessionSettings {
 		LimitReadInterval:      1 * time.Hour,
 		NodePrefixMinCount:     8,
 		Body:                   DefaultRecordBodySettings(),
+
+		PageNodeCount:             64,
+		PageByteCount:             1024 * 1024,
+		PagePartByteCount:         1024 * 1024,
+		PageSameAsNodeCount:       256,
+		PageCopyNodeCount:         1024,
+		LocalCopyByteCount:        512 * 1024 * 1024,
+		LocalCopySegmentNodeCount: 64,
+		LocalCopySegmentByteCount: 128 * 1024,
 
 		SearchTimeout:             500 * time.Millisecond,
 		SearchRunCount:            100,

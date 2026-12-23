@@ -4,9 +4,9 @@
 // tool and ur git take, read before anything is opened, so a refused command writes nothing:
 //
 //	commands  §13.5's: init, clone, status, diff, add, rm, mv, commit, log, show, branch, switch, checkout, restore,
-//	          reset, merge, fetch, pull, push, stash, tag and grep. Anything else, §13.5's unsupported row among it
-//	          (rebase, which Q-GIT-1's answer keeps out at launch, QD-1304; cherry-pick, revert, bisect, blame,
-//	          submodule, worktree, lfs, config), answers "not supported by ur git; supported: …" with the commands, so
+//	          reset, merge, fetch, pull, push, stash, tag, grep and worktree. Anything else, §13.5's unsupported row
+//	          among it (rebase, which Q-GIT-1's answer keeps out at launch, QD-1304; cherry-pick, revert, bisect,
+//	          blame, submodule, lfs, config), answers "not supported by ur git; supported: …" with the commands, so
 //	          an agent changes approach instead of retrying
 //	flags     each command's flags as §13.5 names them and the porcelain (GitRun) parses them; any other answers "not
 //	          supported by ur git; supported: …" with the command's own forms, and is never passed on to a default.
@@ -156,6 +156,13 @@ var gitArgsCommands = map[string]*gitArgsCommand{
 		},
 		noOps: []string{"--no-color"},
 		reads: true,
+	},
+	"worktree": {
+		usage: []string{"worktree add [-b <branch> | --detach] <path> [<commit>]", "worktree list [--porcelain]", "worktree remove [--force] <path>"},
+		flags: []gitArgsFlag{
+			{names: []string{"-b"}, value: true}, {names: []string{"--detach"}}, {names: []string{"--porcelain"}}, {names: []string{"-f", "--force"}},
+		},
+		readForms: []string{"list"},
 	},
 }
 

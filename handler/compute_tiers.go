@@ -76,6 +76,7 @@ type computePrivateTiers struct {
 	PriceList   *computePrivatePriceList      `json:"price_list"`
 	NetworkPlan string                        `json:"network_plan"`
 	Period      *sidecar.ComputePeriod        `json:"period,omitempty"`
+	OtherPlan   *sidecar.ComputeOtherPlan     `json:"other_plan,omitempty"`
 	Paygo       *ComputePaygoBody             `json:"paygo"`
 	MayBuy      bool                          `json:"may_buy"`
 	Requests    []*sidecar.ComputePlanRequest `json:"requests,omitempty"`
@@ -207,6 +208,13 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 		level = row.Tier
 		answer.Period = &sidecar.ComputePeriod{Tier: row.Tier.String(), State: row.State.String(), Market: row.Market.String(), StartMs: row.PeriodStart.UnixMilli(), EndMs: row.PeriodEnd.UnixMilli()}
 	}
+	other, err := controller.ComputeOtherPlanOf(env, ctx, ledger, caller.NetworkId)
+	if err != nil {
+		return nil, err
+	}
+	if other != nil {
+		answer.OtherPlan = &sidecar.ComputeOtherPlan{Tier: other.Tier.String(), Market: other.Market.String(), Renewal: string(other.Renewal), EndMs: other.PeriodEnd.UnixMilli()}
+	}
 	if computeApiMayRefund(caller) == nil {
 		answer.Requests, err = model.ComputePlanRequests(env, ctx, caller.NetworkId, level)
 		if err != nil {
@@ -219,7 +227,7 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 // The one accepted argument is an action kind. The caller cannot name
 // another member or an administrator or send the work.
 func ComputeRequestHandler(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
-	if refusal := computeApiUntaggedMemberDevice(caller); refusal != nil {
+	if refusal := computeApiMayRequest(caller); refusal != nil {
 		return nil, refusal
 	}
 	action, ok := computeRequestAction(request.Body)

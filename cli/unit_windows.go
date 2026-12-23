@@ -12,7 +12,7 @@ import (
 
 // This user's environment for a logon task.
 func hostUnitEnv() (*unitEnv, error) {
-	return &unitEnv{goos: "windows"}, nil
+	return &unitEnv{goos: "windows", runKey: urWindowsRunKey{}}, nil
 }
 
 // No unit holds the gateway's port here.

@@ -47,3 +47,13 @@ func (self *Sidecar) computeConfigSidecarNames(ctx context.Context) (map[Id]stri
 	}
 	return ConfigNames(table, state.Rows().GetSidecars(), state.TeamScopeLabels())
 }
+
+// The names of the devices the config names, for Devices. Its list is made without them where the head is not held
+// here: a name is for people, and nothing waits for one.
+func (self *Sidecar) deviceNames() map[Id]string {
+	names, err := self.computeConfigSidecarNames(context.Background())
+	if err != nil {
+		return nil
+	}
+	return names
+}

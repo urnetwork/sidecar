@@ -10,6 +10,8 @@
 //	namespaces      a listener opened in the container's network namespace answers there and not in the daemon's;
 //	                the first process is found one PID namespace down in the scope's cgroup; an Exec's kill ends its
 //	                leaf whole
+//	limits          a command past its own memory ceiling is ended and its sibling is not (D5). It needs no root but a
+//	                delegated scope of its own: systemd-run --user --scope -p Delegate=yes <this binary> -test.run=...
 //
 // The leader and the container end are a re-exec of this test binary in new namespaces (enclaveTestProbe), standing
 // for a container's first process. What needs systemd-nspawn, an image root and ENC-M14-11's firewall (reachability
@@ -42,6 +44,9 @@ import (
 // What makes this test binary a probe rather than the tests (enclaveTestProbe).
 const enclaveTestProbeEnv = "UR_ENCLAVE_TEST_PROBE"
 
+// How many bytes the memory probe touches.
+const enclaveTestMemoryProbeEnv = "UR_ENCLAVE_TEST_PROBE_BYTES"
+
 // veth's peer attribute (linux/veth.h), which x/sys does not name.
 const enclaveTestVethInfoPeer = 1
 
@@ -51,6 +56,8 @@ func init() {
 		os.Exit(enclaveTestSeccompProbe())
 	case "netns":
 		os.Exit(enclaveTestNetnsProbe())
+	case "memory":
+		os.Exit(enclaveTestMemoryProbe())
 	}
 }
 
@@ -511,6 +518,101 @@ func TestEnclaveContainerLeaderAndExecLeaf(t *testing.T) {
 				t.Errorf("the leaf %s still holds %s", leaf.Name(), procs)
 			}
 		}
+	}
+}
+
+// Touches the bytes enclaveTestMemoryProbeEnv counts and exits 0, if it lives.
+func enclaveTestMemoryProbe() int {
+	byteCount, err := strconv.Atoi(os.Getenv(enclaveTestMemoryProbeEnv))
+	if err != nil {
+		return 2
+	}
+	held := make([]byte, byteCount)
+	for i := 0; i < len(held); i += os.Getpagesize() {
+		held[i] = 1
+	}
+	return int(held[0]) - 1
+}
+
+// The scope this process alone runs in, delegated to it, its memory held to maxByteCount and this process moved to a
+// child, as nspawn moves its supervisor. Skips where there is none.
+func enclaveTestDelegatedScope(t *testing.T, maxByteCount int64) string {
+	t.Helper()
+	text, err := os.ReadFile("/proc/self/cgroup")
+	if err != nil {
+		t.Skipf("no cgroup: %v", err)
+	}
+	_, name, found := strings.Cut(strings.TrimSpace(string(text)), "0::")
+	scope := filepath.Join("/sys/fs/cgroup", name)
+	procs, err := os.ReadFile(filepath.Join(scope, "cgroup.procs"))
+	if !found || err != nil || strings.TrimSpace(string(procs)) != strconv.Itoa(os.Getpid()) {
+		t.Skip("this process is not alone in a scope of its own (see the file header)")
+	}
+	supervisor := filepath.Join(scope, "supervisor")
+	if err := os.Mkdir(supervisor, 0o755); err != nil {
+		t.Skipf("the scope is not delegated: %v", err)
+	}
+	for file, value := range map[string]string{
+		filepath.Join(supervisor, "cgroup.procs"): strconv.Itoa(os.Getpid()),
+		filepath.Join(scope, "memory.max"):        strconv.FormatInt(maxByteCount, 10),
+		// past the ceiling the kernel ends a process instead of swapping it
+		filepath.Join(scope, "memory.swap.max"): "0",
+	} {
+		if err := writeEnclaveCgroupFile(file, value); err != nil {
+			t.Skipf("the scope is not delegated: %v", err)
+		}
+	}
+	return scope
+}
+
+func TestEnclaveContainerExecLimitsHold(t *testing.T) {
+	const mebibyte = 1024 * 1024
+	scope := enclaveTestDelegatedScope(t, 512*mebibyte)
+	system := newEnclaveContainerLinuxSystem()
+	plan := &EnclaveContainerPlan{
+		ScopeCgroupPath: scope, ExecCgroupPath: filepath.Join(scope, "ur-exec"),
+		ExecLimits: &EnclaveContainerExecLimits{CpuWeight: 100, MemoryMaxPercent: 25},
+	}
+	if err := system.PrepareExecCgroup(plan); err != nil {
+		t.Fatal(err)
+	}
+	start := func(argv []string, env ...string) (EnclaveContainerProcess, string) {
+		process, err := system.Run(t.Context(), &EnclaveContainerCommand{
+			Argv: argv, Env: env, CgroupPath: plan.ExecCgroupPath, CgroupLeaf: true, Limits: plan.ExecLimits,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { process.Kill() })
+		return process, process.(*enclaveContainerLinuxProcess).cgroupPath
+	}
+	sibling, leaf := start([]string{"/bin/sh", "-c", "exec sleep 1000"})
+	for name, want := range map[string]string{"cpu.weight": "100", "memory.max": strconv.Itoa(128 * mebibyte)} {
+		if text, err := os.ReadFile(filepath.Join(leaf, name)); err != nil || strings.TrimSpace(string(text)) != want {
+			t.Errorf("%s is %s, not %s: %v", name, text, want, err)
+		}
+	}
+	probe := func(byteCount int) int {
+		process, _ := start([]string{enclaveTestExecutable(t)}, enclaveTestProbeEnv+"=memory", enclaveTestMemoryProbeEnv+"="+strconv.Itoa(byteCount))
+		code, err := process.Wait()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+	if code := probe(16 * mebibyte); code != 0 {
+		t.Errorf("a command within its ceiling exited %d", code)
+	}
+	if code := probe(256 * mebibyte); code == 0 {
+		t.Error("a command took twice its ceiling")
+	}
+	// the sibling lives, and its own group is untouched
+	if err := sibling.Signal(syscall.Signal(0)); err != nil {
+		t.Errorf("the sibling ended with it: %v", err)
+	}
+	events, err := os.ReadFile(filepath.Join(leaf, "memory.events"))
+	if err != nil || !strings.Contains(string(events), "oom_kill 0") {
+		t.Errorf("the sibling's memory events: %s %v", events, err)
 	}
 }
 

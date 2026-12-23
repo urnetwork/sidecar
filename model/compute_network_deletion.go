@@ -5,6 +5,7 @@
 //
 //	compute_terms            the compute terms' clauses the network accepted, for its life (compute-2)
 //	compute_auto_renew       its two modes, turned off by the closure, kept while set (compute-6)
+//	compute_other_plan       its subscriptions beside its plan, which the closure stopped (compute-6)
 //	compute_abuse_hold       an operator's suspension of its compute, for its life (compute-3)
 //	compute_overrun_question provider choices and their overrun counters (compute-6)
 //	compute_direct_mismatch  its direct calls' mismatches, which the closure deleted already, so this takes one a late
@@ -39,9 +40,9 @@ var ErrComputeNetworkDeleteArgs = errors.New("compute delete: arguments refused"
 var ErrComputeNetworkOpen = errors.New("compute delete: the network's account is not closed")
 
 // A table whose rows of a network ComputeDeleteNetworkInTx deletes, by their network_id, with the columns a
-// preservation hold copies of them first: every column but compute_auto_renew's store_ref, a store plan's reference,
-// which for Play is the purchase token that acts on the subscription under URnetwork's service account, as compute_lot
-// keeps none. The plan's lots keep their store references (compute-2).
+// preservation hold copies of them first: every column but compute_auto_renew's store_ref and compute_other_plan's
+// market_ref, a store plan's reference, which for Play is the purchase token that acts on the subscription under
+// URnetwork's service account, as compute_lot keeps none. The plan's lots keep their store references (compute-2).
 type ComputeNetworkTable struct {
 	Table       string
 	HoldColumns []string
@@ -61,6 +62,13 @@ func ComputeDeleteNetworkTables() []*ComputeNetworkTable {
 				"monthly_credits", "payer_member_id", "stripe_customer_id", "stripe_payment_method_id",
 				"stripe_subscription_id", "off_reason", "top_up_day", "top_up_day_count", "failure_day_count",
 				"failure_run_count", "top_up_month", "top_up_month_nano_usd", "next_retry_time", "update_time",
+			},
+		},
+		{
+			Table: "compute_other_plan",
+			HoldColumns: []string{
+				"network_id", "market", "tier", "period_start", "period_end", "refunded", "passed_end", "renews", "stop", "move_from",
+				"move_to", "try_count", "next_try_time", "create_time", "update_time",
 			},
 		},
 		{

@@ -71,8 +71,8 @@ func isStoreName(name string) bool {
 }
 
 // path inside the network's directory, with the names only the keychain may use refused: a component
-// may not replace keychain.ur or keychain.wrap, whatever class it names, nor reach them by a name in
-// another case, which is the same file on APFS and NTFS.
+// may not replace keychain.ur or keychain.wrap, whatever class it names, nor name a file in the network's
+// log, nor reach them by a name in another case, which is the same file on APFS and NTFS.
 func (self *sealedStore) networkPath(name string) (string, error) {
 	if !isStoreName(name) {
 		return "", ErrSidecarStoreName
@@ -84,7 +84,7 @@ func (self *sealedStore) networkPath(name string) (string, error) {
 	if self.scratch {
 		return networkScratchPath(path), nil
 	}
-	if strings.EqualFold(path, keychainWrapName) || strings.EqualFold(path, keychainRecordsName) {
+	if strings.EqualFold(path, keychainWrapName) || strings.EqualFold(path, keychainRecordsName) || takesNetworkLogName(path) {
 		return "", ErrSidecarStoreName
 	}
 	return path, nil
@@ -96,6 +96,15 @@ func (self *sealedStore) openKeychain() (*keychain, error) {
 		return nil, ErrSidecarStoreLocked
 	}
 	return self.instance.keychainFor(*self.networkId)
+}
+
+// Why the store's files cannot be read now, without reading one: ErrSidecarStoreLocked while the keychain is locked.
+func (self *sealedStore) requireOpen() error {
+	keychain, err := self.openKeychain()
+	if err != nil {
+		return err
+	}
+	return keychain.requireOpen()
 }
 
 // The keychain and path a file call works on.
@@ -163,6 +172,9 @@ func (self *sealedStore) removeDirectory(name string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
+	if err := keychain.log.release(networkLogScope{path: path + "/", isPrefix: true}); err != nil {
+		return true, err
+	}
 	keychain.commitLock.RLock()
 	defer keychain.commitLock.RUnlock()
 	if err := keychain.requireOpen(); err != nil {
@@ -208,6 +220,9 @@ func (self *sealedStore) WalkDirectFiles(directory string, visit func(string) er
 		return fmt.Errorf("%w: no bounded directory walk: %w", ErrSidecarStoreFailed, errors.ErrUnsupported)
 	}
 	self.instance.touch()
+	if err := keychain.log.settle(networkLogScope{path: path + "/", isPrefix: true}); err != nil {
+		return err
+	}
 	return walker.WalkDirectFiles(networkFilePath(*self.networkId, path), visit)
 }
 
@@ -226,6 +241,9 @@ func (self *sealedStore) CountFlatFiles(ctx context.Context, directory string, p
 	if !ok || pageCount <= 0 {
 		return 0, ErrSidecarStoreFailed
 	}
+	if err := keychain.log.settle(networkLogScope{path: path + "/", isPrefix: true}); err != nil {
+		return 0, err
+	}
 	return backend.CountFlatFiles(ctx, networkFilePath(keychain.networkId, path), pageCount)
 }
 
@@ -243,7 +261,7 @@ func (self *sealedStore) Directory(name string, class string) (SidecarStore, err
 		}
 	}
 	if class != "" {
-		if !isSealClass(class) || class == keychainRecordsClass {
+		if !isSealClass(class) || class == keychainRecordsClass || class == networkLogClass {
 			return nil, ErrSidecarStoreName
 		}
 		narrowed.class = class

@@ -84,18 +84,19 @@ func RegisterWebFetchEnclaveTools(spec *HarnessToolSpec) *HarnessToolSpec {
 }
 
 // How call's fetch of rawUrl by view's run stands (the file header's rule row), a counted fetch taken from the turn
-// where take is set: FetchListingEnclave for an enclave's run without the private mark, else FetchRunUrls' rule.
-func (self *WebFetchTool) listing(call *HarnessCall, view FetchRunView, rawUrl string, take bool) FetchListing {
+// where take is set, with what gives it back: FetchListingEnclave for an enclave's run without the private mark, else
+// FetchRunUrls' rule.
+func (self *WebFetchTool) listing(call *HarnessCall, view FetchRunView, rawUrl string, take bool) (FetchListing, func()) {
 	if call.scheduledFetchReview(rawUrl) {
-		return FetchListingOutward
+		return FetchListingOutward, func() {}
 	}
 	if self.enclaveRead(call) {
-		return FetchListingEnclave
+		return FetchListingEnclave, func() {}
 	}
 	if take {
 		return self.runUrls.Take(view, rawUrl)
 	}
-	return self.runUrls.Decide(view, rawUrl)
+	return self.runUrls.Decide(view, rawUrl), func() {}
 }
 
 // Whether call fetches at R under §22.5's In enclaves row: in the enclave profile, on an enclave's daemon, by a run
@@ -301,9 +302,9 @@ func (self *fetchEnclaveComponent) open(ctx context.Context, route *ComputeRoute
 	if err != nil {
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "no egress on this enclave")
 	}
-	args := &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto}
+	args := &SidecarEgressSessionArgs{Egress: AclComputeEgressAuto, Keep: deviceCallKeep(ctx)}
 	if enclaveRoute.Mode == WebFetchEnclaveModeExits {
-		args = &SidecarEgressSessionArgs{Egress: AclComputeEgressExits, Exit: enclaveRoute.Exit}
+		args.Egress, args.Exit = AclComputeEgressExits, enclaveRoute.Exit
 	}
 	session, err := egress.Session(ctx, args)
 	if err != nil {

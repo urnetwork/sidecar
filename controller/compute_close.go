@@ -10,8 +10,8 @@
 // the network's direct-call mismatches deleted, which go with the network (compute-1, QD-1476; one a late settlement
 // records after the closure goes at compute_rollup_day's next pass); and the closure's notice owed to the billing
 // contacts with what went back and what was forfeited. After the commit:
-// the projection, the host's refunds, each once a lot, and the plan's subscription cancelled and the saved card
-// detached, as Pro's subscriptions are cancelled at deletion. A closed account closes again as a retry: the same
+// the projection, the host's refunds, each once a lot, and the plan's subscription cancelled, the other plans' beside it
+// (compute_other_plan.go), and the saved card detached, as Pro's subscriptions are cancelled at deletion. A closed account closes again as a retry: the same
 // refunds and cancellations asked again, each once, and no second notice.
 //
 // The stores' compute subscriptions are stopped before it, by the removal's store steps, as Pro's are
@@ -47,27 +47,34 @@ var ErrComputeCloseStoresChanged = errors.New("compute close: a store subscripti
 // holds the deletion until the App Store says it will not renew.
 type ComputeStoreSubscriptions struct {
 	// A transaction of each App Store compute subscription that may still bill, by which the App Store's status API
-	// answers for its subscription: the monthly row's original transaction id, then each App Store grant within the
-	// settings' window, newest first, at most the settings' count.
+	// answers for its subscription: the monthly row's original transaction id, the other plans', then each App Store
+	// grant within the settings' window, newest first, at most the settings' count.
 	AppStoreTransactionIds []string
-	// The monthly row's Play subscription.
+	// The monthly row's Play subscription, and the other plans'.
 	GooglePlayPurchaseTokens []string
 	// More App Store grants in the window than the settings let a closure ask about: the App Store check counts the
 	// network's subscriptions as renewing, so its deletion waits (fails closed).
 	Truncated bool
 }
 
-// The store subscriptions monthly, the network's monthly row (nil for none), and lots, any of its lots in any order,
-// name at now (see ComputeStoreSubscriptions): of the lots, the App Store's monthly grants within the window.
-func computeStoreSubscriptionsOf(settings *model.ComputeLedgerSettings, monthly *model.ComputeAutoRenew, lots []*model.ComputeLot, now time.Time) *ComputeStoreSubscriptions {
+// The store subscriptions monthly, the network's monthly row (nil for none), others, its other plans, and lots, any of
+// its lots in any order, name at now (see ComputeStoreSubscriptions): of the lots, the App Store's monthly grants within
+// the window.
+func computeStoreSubscriptionsOf(settings *model.ComputeLedgerSettings, monthly *model.ComputeAutoRenew, others []*model.ComputeOtherPlan, lots []*model.ComputeLot, now time.Time) *ComputeStoreSubscriptions {
 	subscriptions := &ComputeStoreSubscriptions{AppStoreTransactionIds: []string{}, GooglePlayPurchaseTokens: []string{}}
-	if monthly != nil && monthly.StoreRef != nil {
-		switch monthly.Market {
+	add := func(market model.ComputeMarket, storeRef string) {
+		switch market {
 		case model.ComputeMarketAppStore:
-			subscriptions.AppStoreTransactionIds = append(subscriptions.AppStoreTransactionIds, *monthly.StoreRef)
+			subscriptions.AppStoreTransactionIds = append(subscriptions.AppStoreTransactionIds, storeRef)
 		case model.ComputeMarketGooglePlay:
-			subscriptions.GooglePlayPurchaseTokens = append(subscriptions.GooglePlayPurchaseTokens, *monthly.StoreRef)
+			subscriptions.GooglePlayPurchaseTokens = append(subscriptions.GooglePlayPurchaseTokens, storeRef)
 		}
+	}
+	if monthly != nil && monthly.StoreRef != nil {
+		add(monthly.Market, *monthly.StoreRef)
+	}
+	for _, other := range others {
+		add(other.Market, other.MarketRef)
 	}
 	since := now.Add(-settings.ClosureStoreWindow)
 	grants := []*model.ComputeLot{}
@@ -146,7 +153,11 @@ func ComputeStoreSubscriptionsOf(env operator.Env, ctx context.Context, settings
 		if err != nil {
 			return err
 		}
-		subscriptions = computeStoreSubscriptionsOf(settings, monthly, grants, now)
+		others, err := model.ComputeOtherPlansInTx(env, ctx, tx, networkId, false)
+		if err != nil {
+			return err
+		}
+		subscriptions = computeStoreSubscriptionsOf(settings, monthly, others, grants, now)
 		return nil
 	}, operator.DbIsolationReadCommitted, operator.DbReadOnly)
 	if err != nil {
@@ -187,9 +198,10 @@ func ComputeCloseNetwork(env operator.Env, ctx context.Context, settings *model.
 	now := clock.Now()
 	answer := &ComputeCloseAnswer{}
 	var renewals []*model.ComputeAutoRenew
+	var others []*model.ComputeOtherPlan
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		*answer = ComputeCloseAnswer{}
-		renewals = nil
+		renewals, others = nil, nil
 		if err := model.ComputeFenceInTx(env, ctx, tx, networkId); err != nil {
 			return err
 		}
@@ -212,7 +224,10 @@ func ComputeCloseNetwork(env operator.Env, ctx context.Context, settings *model.
 		if err != nil {
 			return err
 		}
-		if !computeStoreSubscriptionsOf(settings, monthly, lots, now).coveredBy(covered) {
+		if others, err = model.ComputeOtherPlansOffInTx(env, ctx, tx, networkId, now); err != nil {
+			return err
+		}
+		if !computeStoreSubscriptionsOf(settings, monthly, others, lots, now).coveredBy(covered) {
 			return ErrComputeCloseStoresChanged
 		}
 		answer.Closed = true
@@ -309,6 +324,18 @@ func ComputeCloseNetwork(env operator.Env, ctx context.Context, settings *model.
 			if err := stripe.DetachCard(ctx, *renewal.StripePaymentMethodId); err != nil {
 				return nil, err
 			}
+		}
+	}
+	for _, other := range others {
+		if other.Market != model.ComputeMarketStripe {
+			continue
+		}
+		stripe := ComputeRegisteredStripeRenew()
+		if stripe == nil {
+			return nil, ErrComputeStripeRenewUnavailable
+		}
+		if err := stripe.CancelSubscription(ctx, other.MarketRef); err != nil {
+			return nil, err
 		}
 	}
 	return answer, nil

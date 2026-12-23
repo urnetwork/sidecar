@@ -8,6 +8,7 @@ package sidecar_test
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -231,7 +232,7 @@ func TestFetchRobotsKeepBounds(t *testing.T) {
 	}
 	for _, host := range []string{"one.example", "two.example", "three.example"} {
 		target := &url.URL{Scheme: "https", Host: host, Path: "/"}
-		if err := robots.Check(context.Background(), target, read); err != nil {
+		if err := robots.Check(context.Background(), target, read, nil); err != nil {
 			t.Fatal(err)
 		}
 		clock.Advance(time.Second)
@@ -241,10 +242,10 @@ func TestFetchRobotsKeepBounds(t *testing.T) {
 	}
 	// the first site went: its next fetch reads again
 	before := robots.ReadCount()
-	if err := robots.Check(context.Background(), &url.URL{Scheme: "https", Host: "one.example", Path: "/"}, read); err != nil || robots.ReadCount() != before+1 {
+	if err := robots.Check(context.Background(), &url.URL{Scheme: "https", Host: "one.example", Path: "/"}, read, nil); err != nil || robots.ReadCount() != before+1 {
 		t.Errorf("the evicted site: %d reads, %v", robots.ReadCount()-before, err)
 	}
-	if err := robots.Check(context.Background(), &url.URL{Scheme: "https", Host: "three.example", Path: "/"}, read); err != nil || robots.ReadCount() != before+1 {
+	if err := robots.Check(context.Background(), &url.URL{Scheme: "https", Host: "three.example", Path: "/"}, read, nil); err != nil || robots.ReadCount() != before+1 {
 		t.Errorf("a kept site read again: %v", err)
 	}
 
@@ -258,14 +259,14 @@ func TestFetchRobotsKeepBounds(t *testing.T) {
 	}
 	target := &url.URL{Scheme: "https", Host: "four.example", Path: "/private"}
 	first := make(chan error, 1)
-	go func() { first <- robots.Check(context.Background(), target, slow) }()
+	go func() { first <- robots.Check(context.Background(), target, slow, nil) }()
 	<-started
 	second := make(chan error, 1)
 	go func() {
 		second <- robots.Check(context.Background(), target, func(ctx context.Context, robotsUrl *url.URL) (int, []byte, error) {
 			t.Error("the second check read robots.txt again")
 			return 500, nil, nil
-		})
+		}, nil)
 	}()
 	close(release)
 	for _, done := range []chan error{first, second} {
@@ -277,5 +278,91 @@ func TestFetchRobotsKeepBounds(t *testing.T) {
 		case <-time.After(testFetchWait):
 			t.Fatal("a check did not end")
 		}
+	}
+}
+
+// Adds a site whose robots.txt answers status and body once the test releases the answer.
+func (self *testFetchWorld) heldRobotsSite(name string, status int, body string) *computetest.ScriptedStall {
+	held := computetest.NewScriptedStall(0)
+	self.web.AddSite(&computetest.FakeWebSite{
+		Name:    name,
+		Answers: [][]netip.Addr{{netip.MustParseAddr("198.51.100.90")}},
+		Pages: map[string]*computetest.FakeWebPage{
+			"/robots.txt": {Status: status, ContentType: "text/plain", Body: []byte(body), Stall: held, StallBeforeHeaders: true},
+			"/":           {ContentType: "text/plain", Body: []byte("a page")},
+		},
+	})
+	return held
+}
+
+// A site whose robots.txt fails while eight fetches wait for it: it is asked once, all eight are refused, and the next
+// fetch asks again (DESIGN-THIRD-PASS §53.4).
+func TestFetchRobotsFailureShared(t *testing.T) {
+	world := newTestFetchWorld(t, nil)
+	held := world.heldRobotsSite("failing.example", 500, "unavailable")
+	refused := make(chan error, 8)
+	for range cap(refused) {
+		go func() {
+			_, err := world.get("https://failing.example/")
+			refused <- err
+		}()
+	}
+	sidecar.AwaitFetchRobotsReadersForTest(t, world.client, "https://failing.example/", cap(refused))
+	held.Release()
+	for range cap(refused) {
+		if err := <-refused; sidecar.FetchCodeOf(err) != sidecar.FetchCodeRobotsUnavailable {
+			t.Errorf("a waiting fetch: %v", err)
+		}
+	}
+	if paths := world.paths("failing.example"); !slices.Equal(paths, []string{"/robots.txt"}) {
+		t.Errorf("served %v, wanted one robots.txt", paths)
+	}
+	if _, err := world.get("https://failing.example/"); sidecar.FetchCodeOf(err) != sidecar.FetchCodeRobotsUnavailable {
+		t.Errorf("the next fetch: %v", err)
+	}
+	if paths := world.paths("failing.example"); !slices.Equal(paths, []string{"/robots.txt", "/robots.txt"}) {
+		t.Errorf("the next fetch did not ask again: %v", paths)
+	}
+}
+
+// The fetch reading a site's robots.txt gives up while another waits for it: the read goes on, through a session kept
+// open for it, and the other fetch gets its page.
+func TestFetchRobotsReaderLeaves(t *testing.T) {
+	world := newTestFetchWorld(t, nil)
+	held := world.heldRobotsSite("slow.example", 200, "User-agent: *\nAllow: /\n")
+	sessions := []*testFetchSession{}
+	outcomes := []chan error{}
+	cancels := []context.CancelFunc{}
+	for i := range 2 {
+		session := &testFetchSession{web: world.web, settings: world.settings}
+		ctx, cancel := context.WithTimeout(context.Background(), testFetchWait)
+		defer cancel()
+		outcome := make(chan error, 1)
+		go func() {
+			_, err := world.client.GetOpening(ctx, "https://slow.example/", func(ctx context.Context) (sidecar.FetchSession, error) {
+				return session, nil
+			})
+			outcome <- err
+		}()
+		sessions, outcomes, cancels = append(sessions, session), append(outcomes, outcome), append(cancels, cancel)
+		sidecar.AwaitFetchRobotsReadersForTest(t, world.client, "https://slow.example/", i+1)
+	}
+	<-held.Reached()
+	cancels[0]()
+	if err := <-outcomes[0]; !errors.Is(err, context.Canceled) {
+		t.Errorf("the fetch that gave up: %v", err)
+	}
+	if sessions[0].ended() {
+		t.Error("the session was closed under a read another fetch waits for")
+	}
+	held.Release()
+	if err := <-outcomes[1]; err != nil {
+		t.Errorf("the fetch that waited: %v", err)
+	}
+	if paths := world.paths("slow.example"); !slices.Equal(paths, []string{"/robots.txt", "/"}) {
+		t.Errorf("served %v", paths)
+	}
+	if !sessions[0].ended() || !sessions[1].ended() {
+		t.Error("a session was left open")
 	}
 }

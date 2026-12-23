@@ -15,6 +15,8 @@ clone's author settings alone. If a push rejects your committer identity, ask yo
 by the refusal. To serve a working folder, run `ur mount add <dir> --repo=<repo_id>`. That mount configures the
 committer identity in its working clone.
 
+If your person uses jj, run `ur jj setup` in the clone once, then use plain jj. Push with `jj git push -c @`.
+
 The Git service uses SHA-1. It refuses SHA-256 repositories, atomic pushes, pushes to reserved refs, and commits
 whose committer identity is not bound to this sidecar. It reports each ref update separately. Use the file tools
 for file-mode repositories.

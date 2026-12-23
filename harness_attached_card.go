@@ -24,6 +24,12 @@ type attachedPrompt struct {
 	DeadlineMs int64  `json:"deadline_ms"`
 }
 
+// The queued run starts when the session next finishes a turn.
+const attachedReasonSessionTurn = "session_turn"
+
+// The host's own progress message between those of the session.
+const attachedStillWorking = "still working"
+
 // A single task in this member's own agent repo.
 type attachedCard struct {
 	Id           string          `json:"id"`
@@ -52,6 +58,15 @@ type attachedCard struct {
 	stopId       AgentMessageId
 	receipt      AgentMessageId
 	latest       uint64
+
+	// what an app says in the person's language: why the run waits, an
+	// attachedReason* id, or the code it was refused with
+	ReasonId string `json:"reason_id,omitempty"`
+	Code     string `json:"code,omitempty"`
+	// what was asked, as the sender's own request has it
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Task   string `json:"task,omitempty"`
 }
 
 // Any terminal response removes every interactive control.
@@ -104,6 +119,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 	}
 	local := opening.SignerSidecarId == self.place.sidecarId
 	card := &attachedCard{opening: opening, Id: thread.Thread.String(), Device: label, Harness: attachedDisplayName(binary),
+		Model: msg.Run.Model, Effort: msg.Run.Effort, Task: msg.Run.Task,
 		Session: session, State: "queued", SentMs: msg.Created.UnixMilli(), Stoppable: local, hostId: hostId, latest: 1}
 	for _, offer := range offers {
 		if offer.name() == msg.Run.Offer && offer.session.Agent == msg.To.Name && offer.session.Harness == binary {
@@ -158,12 +174,12 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 				return nil, errAttachedStale
 			}
 			card.Position, card.Project = run.Place, run.Label
-			card.Reason = "waiting for the session to finish its turn"
+			card.Reason, card.ReasonId = "waiting for the session to finish its turn", attachedReasonSessionTurn
 		case "started":
 			if card.started {
 				return nil, errAttachedStale
 			}
-			card.State, card.started, card.Reason = "started", true, run.Path
+			card.State, card.started, card.Reason, card.ReasonId = "started", true, run.Path, ""
 			card.Stoppable = local && !card.withdrawing && (binary == "claude" || binary == "gemini" || binary == "codex" && run.Path == "app-server")
 			if local && !card.withdrawing {
 				card.Steer = "after_turn"
@@ -179,9 +195,12 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 			if !card.started {
 				return nil, errAttachedStale
 			}
-			card.Tool = run.Tool
-			if run.Text != nil {
-				card.LastWords = *run.Text
+			// that it still works says nothing of what it does: the last tool and words stay
+			if run.Tool != "" || run.Text == nil || *run.Text != attachedStillWorking {
+				card.Tool = run.Tool
+				if run.Text != nil {
+					card.LastWords = *run.Text
+				}
 			}
 			if run.Notice == "cannot stop" {
 				card.Stoppable = false
@@ -213,12 +232,12 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 			} else if !card.started {
 				return nil, errAttachedStale
 			}
-			card.State, card.Result, card.Stopped, card.Reason = "finished", *run.Text, run.StopReason, run.Limit
+			card.State, card.Result, card.Stopped, card.Reason, card.ReasonId = "finished", *run.Text, run.StopReason, run.Limit, ""
 			if run.StopReason == "stopped" || run.StopReason == "withdrawn" {
 				card.State = "stopped"
 			}
 		case "refused":
-			card.State, card.Reason = "failed", run.Code+": "+run.Reason
+			card.State, card.Reason, card.Code, card.ReasonId = "failed", run.Code+": "+run.Reason, run.Code, ""
 		default:
 			return nil, errAttachedStale
 		}

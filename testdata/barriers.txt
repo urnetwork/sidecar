@@ -288,6 +288,7 @@ barrier daemon.presence.hold.after daemon_approvals.go
 barrier daemon.presence.hold.before daemon_approvals.go
 barrier daemon.presence.prompt.after daemon_approvals.go
 barrier daemon.presence.prompt.before daemon_approvals.go
+barrier daemon.team.read.wait daemon_team_read.go
 barrier directory.announce.after directory_repo.go
 barrier directory.announce.before directory_repo.go
 barrier directory.cancel.entry.after directory_decide.go
@@ -590,6 +591,7 @@ barrier fetch_egress.dial.before fetch_egress.go
 barrier fetch_egress.exit_addresses.after fetch_egress.go
 barrier fetch_egress.exit_addresses.before fetch_egress.go
 barrier fetch_egress.window.open fetch_egress.go
+barrier fetch_egress_kept.opened.before fetch_egress_kept.go
 barrier fetch_get.request.after fetch_get.go
 barrier fetch_get.request.before fetch_get.go
 barrier fetch_robots.keep fetch_robots.go
@@ -597,8 +599,16 @@ barrier gateway.call_table.lookup.after gateway_retry.go
 barrier gateway.call_table.lookup.before gateway_retry.go
 barrier gateway.kept.write.after gateway_kept.go
 barrier gateway.kept.write.before gateway_kept.go
+barrier git.admission_taint git_admission.go
+barrier git.fetch_registered git_fetch.go
 barrier git.fetch_taint git_fetch.go
 barrier git.journal_recorded git_journal.go
+barrier git.settle_registered git_borrow.go
+barrier git.settle_removed git_borrow.go
+barrier git.store_index git_store.go
+barrier git.store_pack git_store.go
+barrier git.store_prune git_store_gc.go
+barrier git.store_replaced git_store_gc.go
 barrier git.worktree_write git_branch.go
 barrier git.worktree_write git_merge.go
 barrier git.worktree_write git_worktree.go
@@ -1199,6 +1209,8 @@ barrier state.commit.before agents_person.go
 barrier state.commit.before disclosure_personal_review.go
 barrier state.commit.before keys_keychain.go
 barrier state.commit.before support_state.go
+barrier state.log.sync.after state_network_log.go
+barrier state.log.sync.before state_network_log.go
 barrier state.remove.after keys_keychain.go
 barrier state.remove.before keys_keychain.go
 barrier storage.backend.delete.after storage_backend_object.go

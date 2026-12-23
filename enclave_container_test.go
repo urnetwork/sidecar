@@ -120,6 +120,10 @@ func TestEnclaveContainerPlan(t *testing.T) {
 	if !slices.Equal(exec.Argv, want) || exec.Name != enclaveSeccompShimName || exec.CgroupPath != agents.ExecCgroupPath || !exec.CgroupLeaf {
 		t.Errorf("the exec is %v as %s in %s", exec.Argv, exec.Name, exec.CgroupPath)
 	}
+	// each command takes a share of its own, so one build can't starve the rest (D5)
+	if exec.Limits == nil || *exec.Limits != (EnclaveContainerExecLimits{CpuWeight: 100, MemoryMaxPercent: 50}) {
+		t.Errorf("one command's limits are %+v", exec.Limits)
+	}
 	if !slices.Equal(exec.Env, []string{"HOME=/root", "PATH=" + settings.ExecSearchPath}) {
 		t.Errorf("the exec's environment is %v", exec.Env)
 	}
@@ -198,6 +202,9 @@ func TestEnclaveContainerSettingsRefuseOverlaps(t *testing.T) {
 		func(settings *EnclaveContainerSettings) { settings.StartPollInterval = 0 },
 		func(settings *EnclaveContainerSettings) { settings.Socket.MountPath = "/run/ur/other.sock" },
 		func(settings *EnclaveContainerSettings) { settings.Socket.SessionCount = 0 },
+		func(settings *EnclaveContainerSettings) { settings.Socket.McpSessionCount = 0 },
+		func(settings *EnclaveContainerSettings) { settings.Agents.ExecCpuWeight = 10001 },
+		func(settings *EnclaveContainerSettings) { settings.Edit.ExecMemoryMaxPercent = 101 },
 	}
 	for i, change := range cases {
 		settings := DefaultEnclaveContainerSettings()

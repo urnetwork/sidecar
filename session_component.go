@@ -189,6 +189,9 @@ func (self *sidecarSession) buildWithLock() error {
 		return err
 	}
 	record.Retention().SetHold(storage.LiveHold)
+	// what this device writes and shows of its runs stays on it, so a thread opens and pages back from here
+	// (session_local_copy.go)
+	record.KeepSessionText(store, settings)
 	self.journal, self.caps, self.storage = journal, caps, storage
 	mode, _ := sidecar.sessionStoreSelection()
 	self.armTickWithLock(args.Clock, settings, mode != StorageModeHosted)

@@ -1030,6 +1030,7 @@ func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
 	if err := self.storeHeldBodies(plan); err != nil {
 		return err
 	}
+	self.handCommittedEntries(plan)
 	if err := self.chain.Acknowledge(plan.LogId, plan.ownSeqs()); err != nil {
 		return err
 	}
@@ -1084,6 +1085,38 @@ func (self *recordWriter) finishCommittedPlan(plan *recordPushPlan) error {
 		hook(plan.LogId)
 	}
 	return nil
+}
+
+// Hands a committed push's own entries, still sealed, to committedEntries, while the journal holds them.
+func (self *recordWriter) handCommittedEntries(plan *recordPushPlan) {
+	if plan.Deposit {
+		return
+	}
+	hand, entries := func() (func(logId Id, entries []*RecordSealedEntry), []*RecordSealedEntry) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.committedEntries == nil {
+			return nil, nil
+		}
+		planEntries := self.queueWithLock(plan.LogId).planSeqEntries
+		entries := []*RecordSealedEntry{}
+		for _, seq := range plan.ownSeqs() {
+			if entry := planEntries[seq]; entry != nil {
+				entries = append(entries, entry)
+			}
+		}
+		return self.committedEntries, entries
+	}()
+	if hand != nil && 0 < len(entries) {
+		hand(plan.LogId, entries)
+	}
+}
+
+// Sets what takes each committed push's own entries (committedEntries).
+func (self *recordWriter) setCommittedEntries(hand func(logId Id, entries []*RecordSealedEntry)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.committedEntries = hand
 }
 
 // The pin a plan declares.

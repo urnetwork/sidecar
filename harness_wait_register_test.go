@@ -90,19 +90,22 @@ func testHarnessWaitCells(line string) []string {
 	return append(cells, strings.TrimSpace(cell.String()))
 }
 
+// The design files whose entries amend Appendix K, in order, each with the entry its rows belong to.
+var testHarnessWaitAmendmentFiles = []struct {
+	path       string
+	rowEntries map[string]int
+}{
+	{path: "DESIGN-SECOND-PASS.md", rowEntries: map[string]int{
+		"K-136": 20, "K-4": 21, "K-5": 21, "K-7": 21, "K-137": 21, "K-138": 21, "K-139": 24, "K-140": 25,
+	}},
+	{path: "DESIGN-THIRD-PASS.md", rowEntries: map[string]int{"K-143": 2}},
+}
+
 // Until the decided amendments fold into Appendix K, apply their tables
 // in order. A replacement must quote the exact base row. The folded text
 // wins once the amendment index marks the corresponding entry folded.
 func testHarnessWaitAmendments(t *testing.T, appendix string) []string {
 	t.Helper()
-	amendments, err := os.ReadFile("DESIGN-SECOND-PASS.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries := map[string]int{
-		"K-136": 20, "K-4": 21, "K-5": 21, "K-7": 21, "K-137": 21, "K-138": 21, "K-139": 24, "K-140": 25,
-	}
-	folded := map[int]bool{}
 	lines := strings.Split(appendix, "\n")
 	index := map[string]int{}
 	for i, line := range lines {
@@ -110,45 +113,52 @@ func testHarnessWaitAmendments(t *testing.T, appendix string) []string {
 			index[testHarnessWaitCells(line)[0]] = i
 		}
 	}
-	quoted := map[string]bool{}
-	for _, line := range strings.Split(string(amendments), "\n") {
-		if !strings.HasPrefix(line, "| ") {
-			continue
+	for _, file := range testHarnessWaitAmendmentFiles {
+		amendments, err := os.ReadFile(file.path)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if !strings.HasPrefix(line, "| K-") {
-			if strings.HasSuffix(strings.TrimSpace(line), "| folded |") {
-				id, err := strconv.Atoi(testHarnessWaitCells(line)[0])
-				if err == nil {
-					folded[id] = true
-				}
+		folded := map[int]bool{}
+		quoted := map[string]bool{}
+		for _, line := range strings.Split(string(amendments), "\n") {
+			if !strings.HasPrefix(line, "| ") {
+				continue
 			}
-			continue
+			if !strings.HasPrefix(line, "| K-") {
+				if strings.HasSuffix(strings.TrimSpace(line), "| folded |") {
+					id, err := strconv.Atoi(testHarnessWaitCells(line)[0])
+					if err == nil {
+						folded[id] = true
+					}
+				}
+				continue
+			}
+			row := testHarnessWaitCells(line)[0]
+			entry, ok := file.rowEntries[row]
+			if !ok {
+				t.Fatalf("an amendment to %s has no entry number in the register generator", row)
+			}
+			if folded[entry] {
+				continue
+			}
+			position, held := index[row]
+			switch {
+			case !held:
+				index[row] = len(lines)
+				lines = append(lines, line)
+			case lines[position] == line:
+				quoted[row] = true
+			case quoted[row]:
+				lines[position] = line
+				delete(quoted, row)
+			default:
+				t.Fatalf("entry %d changes %s without quoting its current row", entry, row)
+			}
 		}
-		row := testHarnessWaitCells(line)[0]
-		entry, ok := entries[row]
-		if !ok {
-			t.Fatalf("an amendment to %s has no entry number in the register generator", row)
-		}
-		if folded[entry] {
-			continue
-		}
-		position, held := index[row]
-		switch {
-		case !held:
-			index[row] = len(lines)
-			lines = append(lines, line)
-		case lines[position] == line:
-			quoted[row] = true
-		case quoted[row]:
-			lines[position] = line
-			delete(quoted, row)
-		default:
-			t.Fatalf("entry %d changes %s without quoting its current row", entry, row)
-		}
-	}
-	for row := range entries {
-		if _, ok := index[row]; !ok {
-			t.Fatalf("neither Appendix K nor its amendments supply %s", row)
+		for row := range file.rowEntries {
+			if _, ok := index[row]; !ok {
+				t.Fatalf("neither Appendix K nor its amendments supply %s", row)
+			}
 		}
 	}
 	return lines
