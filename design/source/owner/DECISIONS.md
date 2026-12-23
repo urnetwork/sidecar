@@ -7418,6 +7418,8 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Answer: Any one of these. The first setup works from each, ur.io in the browser included, and nobody is sent to another app for it.
     - Reading (the lead's, not the owner's words): on the free Community plan the network's storage lives on its own devices (owner decision 816), so a phone and a browser hold it too, and that is part of the same release. It amends owner decision 816's answer 17, which put the apps' part at M8 and the browser's at M13a. In the same release an export can be brought back (§11.13.1), and `ur` reads and writes mail, shows a login's password, joins a Team by its invite, lists the devices that wait and stops a site's charge.
     - Cost: a phone's or a browser's store is there only while the app or the page is open, and a browser may clear its own.
+    - Later the same day, about `ur`: “for example from the `ur` cli i should be able to create an email address, send, and receive mail from it” (2026-12-23). The lead reads it as a condition for releasing `ur`.
+    - Mail in the browser: owner decision 1150.
     - Not built (2026-12-23). Today only a computer where the person ran `ur login` can start a network. §18.17 lists what else is still missing, app by app.
 
 1149. **Where do `ur`'s releases and updates live?**
@@ -7428,3 +7430,10 @@ These are about the tests of INTEGRATION.md's section 10, whose 10.9 lists them,
     - Cost: one person with that Mac can release alone, where the two offline keys would have taken two people.
     - Open: the old release key was also to certify the key that signs the compute policy (DESIGN-COMPUTE.md §5.4). The owner was asked about `ur`'s releases, so that certificate still needs an offline key, which doesn't exist yet. Whether it stays that way is a separate question.
     - Not built (2026-12-23), except that the full build on this release's branch already makes `ur`. Until its design is written, §§4.10 and 4.12 and DESIGN-COMPUTE.md §45 describe the way it was.
+
+1150. **May ur.io/app receive a person's mail?**
+    - Statement: asked whether ur.io in the browser may receive the mail that comes to a person's own addresses, the owner chose “Yes, while the page is open” (2026-12-23).
+    - Answer: While its page is open, it receives. While it is closed and none of the network's other devices receives, senders are told to try again later, and the page says so. The key that receives the mail stays in the browser, kept apart from the page as its other keys are.
+    - It amends D-SOCK-18, by which a page dials one socket and listens for nothing.
+    - Cost: mail waits until somebody opens the page. How long a sender's server keeps trying is its own choice, from 14 hours to 5 days where we know it (§15.3), and then the sender is told that the mail wasn't delivered.
+    - Not built (2026-12-23). Sending from a browser to other people's addresses is not part of the answer: only a computer does that today (§14).
