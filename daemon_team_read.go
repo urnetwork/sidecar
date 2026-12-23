@@ -49,6 +49,7 @@ type daemonTeamReadRolesParams struct {
 	MemberIds []Id   `json:"member_ids"`
 }
 
+// The head the caller read its settings at, and how long the call may wait for the next one.
 type daemonTeamReadWaitParams struct {
 	daemonTeamReadParams
 	Chain string `json:"chain"`
@@ -68,6 +69,7 @@ type daemonTeamReadRolesReply struct {
 	Roles []*daemonTeamReadRole `json:"roles"`
 }
 
+// One member's signed role.
 type daemonTeamReadRole struct {
 	MemberId Id                `json:"member_id"`
 	Role     bridge.MemberRole `json:"role"`

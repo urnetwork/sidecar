@@ -62,6 +62,7 @@ type harnessDaemonCompaction struct {
 	err  error
 }
 
+// The bot tab's methods, which one Harness's daemon methods include.
 func HarnessWorkDaemonMethods(args *HarnessWorkDaemonArgs) []*DaemonMethod {
 	work := &harnessDaemonWork{
 		args:           args,
@@ -87,6 +88,7 @@ func (self *harnessDaemonWork) admit(ctx context.Context, call *DaemonCall, para
 	return self.args.Harness(call)
 }
 
+// Every open agent, as the bot tab lists it.
 func (self *harnessDaemonWork) agents(ctx context.Context, call *DaemonCall) (any, error) {
 	harness, err := self.admit(ctx, call, &HarnessAgentsParams{})
 	if err != nil {
@@ -95,6 +97,7 @@ func (self *harnessDaemonWork) agents(ctx context.Context, call *DaemonCall) (an
 	return &HarnessAgentsReply{Agents: harness.AgentStates(ctx)}, nil
 }
 
+// One page of a step's items, bound to its run.
 func (self *harnessDaemonWork) items(ctx context.Context, call *DaemonCall) (any, error) {
 	params := &HarnessWorkItemsParams{}
 	harness, err := self.admit(ctx, call, params)
@@ -109,6 +112,7 @@ func (self *harnessDaemonWork) items(ctx context.Context, call *DaemonCall) (any
 	})
 }
 
+// Starts a compaction, or asks after one an earlier call started, and waits for its end as long as a call may.
 func (self *harnessDaemonWork) compact(ctx context.Context, call *DaemonCall) (any, error) {
 	params := &HarnessCompactParams{}
 	harness, err := self.admit(ctx, call, params)
@@ -178,12 +182,14 @@ func (self *harnessDaemonWork) startCompaction(call *DaemonCall, agent HarnessAg
 	return compaction
 }
 
+// Drops an ended compaction that no call asks after any more.
 func (self *harnessDaemonWork) forgetCompaction(compactionId Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	delete(self.idCompactions, compactionId)
 }
 
+// A run's next state for this session, or none once the wait passed.
 func (self *harnessDaemonWork) state(ctx context.Context, call *DaemonCall) (any, error) {
 	params := &HarnessWorkStateParams{}
 	harness, err := self.admit(ctx, call, params)
@@ -274,6 +280,7 @@ type harnessDaemonWorkWatch struct {
 	update *HarnessWorkUpdate
 }
 
+// Follows one run's reports for a session, from the report that stands now.
 func newHarnessDaemonWorkWatch(session <-chan struct{}, harness *Harness, key harnessDaemonWorkKey) (*harnessDaemonWorkWatch, error) {
 	watch := &harnessDaemonWorkWatch{
 		harness: harness,

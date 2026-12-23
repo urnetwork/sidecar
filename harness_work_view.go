@@ -129,6 +129,7 @@ func (self *HarnessWorkView) ShowsSame(other *HarnessWorkView) bool {
 	return reflect.DeepEqual(self.withoutSampleTimes(), other.withoutSampleTimes())
 }
 
+// The view with nothing in it that moves by the clock alone, to compare two reads by.
 func (self HarnessWorkView) withoutSampleTimes() HarnessWorkView {
 	if self.Progress != nil {
 		progress := *self.Progress

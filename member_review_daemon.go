@@ -65,6 +65,7 @@ type memberReview struct {
 	offers *MemberDeviceInventory
 }
 
+// The open reviews of every session, and who may open one.
 type memberReviewDaemon struct {
 	underHarness       func(ctx context.Context, call *DaemonCall) bool
 	sessionReviewCount int
@@ -210,6 +211,7 @@ func memberReviewSessionOpen(call *DaemonCall) bool {
 	}
 }
 
+// The member's pending approvals, read once and held as they were shown.
 func (self *memberReviewDaemon) openPending(ctx context.Context, call *DaemonCall) (any, error) {
 	_, scope, err := self.opening(ctx, call)
 	if err != nil {
@@ -234,6 +236,7 @@ func (self *memberReviewDaemon) openPending(ctx context.Context, call *DaemonCal
 	}, nil
 }
 
+// The network's disclosures, for a member who may acknowledge them.
 func (self *memberReviewDaemon) openNetworkDisclosures(ctx context.Context, call *DaemonCall) (any, error) {
 	params, _, err := self.opening(ctx, call)
 	if err != nil {
@@ -249,6 +252,7 @@ func (self *memberReviewDaemon) openNetworkDisclosures(ctx context.Context, call
 	}, nil
 }
 
+// The person's own disclosures.
 func (self *memberReviewDaemon) openPersonalDisclosures(ctx context.Context, call *DaemonCall) (any, error) {
 	params, _, err := self.opening(ctx, call)
 	if err != nil {
@@ -281,6 +285,7 @@ func (self *memberReviewDaemon) openPersonalDisclosures(ctx context.Context, cal
 	return &MemberReviewDisclosuresReply{Review: self.hold(call, review), List: list}, nil
 }
 
+// The automatic approval settings beside the mode the person is about to choose.
 func (self *memberReviewDaemon) openAutoApprovals(ctx context.Context, call *DaemonCall) (any, error) {
 	params, _, err := self.opening(ctx, call)
 	if err != nil {
@@ -324,6 +329,7 @@ func (self *memberReviewDaemon) shown(ctx context.Context, call *DaemonCall) (*m
 	return review, ComputeDisclosureShown{Id: params.Id, Version: params.Version, Revision: *params.Revision, Locale: params.Locale}, nil
 }
 
+// Records the acknowledgment of exactly the text the review showed.
 func (self *memberReviewDaemon) ackNetworkDisclosure(ctx context.Context, call *DaemonCall) (any, error) {
 	review, shown, err := self.shown(ctx, call)
 	if err != nil {
@@ -338,6 +344,7 @@ func (self *memberReviewDaemon) ackNetworkDisclosure(ctx context.Context, call *
 	return struct{}{}, nil
 }
 
+// Admits an act on a personal disclosure's shown text, and records it.
 func (self *memberReviewDaemon) personalDisclosureAct(
 	act func(*ComputePersonalDisclosureReview, context.Context, ComputeDisclosureShown, SidecarActOrigin) error,
 ) func(ctx context.Context, call *DaemonCall) (any, error) {
@@ -356,6 +363,7 @@ func (self *memberReviewDaemon) personalDisclosureAct(
 	}
 }
 
+// Sets the mode the review showed, where nothing it was read from moved.
 func (self *memberReviewDaemon) setAutoApprovals(ctx context.Context, call *DaemonCall) (any, error) {
 	params := &MemberReviewParams{}
 	if err := self.confirmed(ctx, call, params); err != nil {
@@ -396,6 +404,7 @@ type MemberReviewDevicesPreviewReply struct {
 	DaemonDevicesPreviewReply
 }
 
+// The opening of a member's other devices, and the device that acts.
 func (self *memberReviewDaemon) openDevices(ctx context.Context, call *DaemonCall) (any, error) {
 	params, _, err := self.opening(ctx, call)
 	if err != nil {
@@ -415,6 +424,7 @@ func (self *memberReviewDaemon) openDevices(ctx context.Context, call *DaemonCal
 	return &MemberReviewDevicesReply{Review: self.hold(call, review), ActingSidecarId: devices.ActingSidecarId()}, nil
 }
 
+// The devices under an opening, held as the offers a preview names.
 func (self *memberReviewDaemon) listDevices(ctx context.Context, call *DaemonCall) (any, error) {
 	params := &MemberReviewParams{}
 	opened, err := self.read(ctx, call, params, &params.Review)
@@ -440,6 +450,7 @@ func (self *memberReviewDaemon) listDevices(ctx context.Context, call *DaemonCal
 	}, nil
 }
 
+// What removing one offered device would do, or the core's refusal.
 func (self *memberReviewDaemon) previewDevice(ctx context.Context, call *DaemonCall) (any, error) {
 	params := &MemberReviewDevicesPreviewParams{}
 	opened, err := self.read(ctx, call, params, &params.Review)
@@ -486,6 +497,7 @@ func (self *memberReviewDaemon) read(ctx context.Context, call *DaemonCall, para
 	return self.held(call, *reviewId)
 }
 
+// Whether a review still stands. Refuses one that ended.
 func (self *memberReviewDaemon) checkCurrent(ctx context.Context, call *DaemonCall) (any, error) {
 	params := &MemberReviewParams{}
 	review, err := self.read(ctx, call, params, &params.Review)
