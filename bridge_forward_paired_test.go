@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,8 +161,8 @@ func TestForwarderCommunityRoutesTheAnswerAPairedDeviceSigned(t *testing.T) {
 		t.Fatal("a device the snapshot does not name is still routed")
 	}
 
-	// this island's own revocation reaches the device role at once as a denial, before any compile, and the next compile
-	// routes the device no more, whatever answer is held
+	// this island's own revocation reaches the device role at once as a denial, before any compile, and the compile it
+	// wants routes the device no more, whatever answer is held
 	net := paired.world.net
 	compiles = paired.forwarder.Status().CompileCount
 	revoked := net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
@@ -169,12 +170,14 @@ func TestForwarderCommunityRoutesTheAnswerAPairedDeviceSigned(t *testing.T) {
 	paired.world.publish()
 	from := len(paired.world.events.list())
 	paired.run()
-	if events := testForwarderCommunityEventsSince(paired.world, from); !slices.Equal(events, []string{fmt.Sprint("deltas ", revoked)}) {
+	if events := testForwarderCommunityEventsSince(paired.world, from); len(events) != 2 || events[0] != fmt.Sprint("deltas ", revoked) ||
+		!strings.HasPrefix(events[1], fmt.Sprintf("state %d of ", revoked)) {
 		t.Fatalf("the unpairing's calls: %v", events)
 	}
-	if status := paired.forwarder.Status(); status.Decision.Pin.GetVersion() != revoked || status.CompileCount != compiles {
+	if status := paired.forwarder.Status(); status.Decision.Pin.GetVersion() != revoked || status.CompileCount != compiles+1 || paired.routed(paired.laptop, 0) {
 		t.Fatalf("after the unpairing: %+v", status)
 	}
+	compiles += 1
 	net.consentedMember("joined after the unpairing")
 	paired.world.publish()
 	paired.run()
