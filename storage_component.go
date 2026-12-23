@@ -553,6 +553,9 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	}
 	self.sidecar.ownStoreOpened()
 	self.sidecar.StorageChanged()
+	// a pass that came before the store, the limits having answered first, found nothing to listen for, and the next
+	// is a list interval away
+	self.sidecar.storageJoin().signal(false)
 	return nil
 }
 

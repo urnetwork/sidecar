@@ -191,10 +191,10 @@ type EvsGitUpdateArgs struct {
 	Held func(oid EvsGitOid) bool
 	// owner decision 81's rule for a new commit's committer, the push its carrier: SidecarCommitter's check. Nil
 	// refuses every new commit.
-	Committer func(ctx context.Context, committer *EvsGitIdent, push *protocol.EvsPush) error
+	Committer func(ctx context.Context, committer *EvsGitIdent, statement *EvsStatement) error
 	// A signed_import's check: its signature, and its signer a repo admin at the push's authorization pin; the
 	// EvsImport it signs. Nil refuses every import.
-	Import func(ctx context.Context, signed []byte, push *protocol.EvsPush) (*protocol.EvsImport, error)
+	Import func(ctx context.Context, signed []byte, statement *EvsStatement) (*protocol.EvsImport, error)
 	// A held commit's parents, ErrEvsGitObjectMissing for a commit not held: what descent walks past the carried
 	// commits. Asked only of a version that moves a tip without FORCE.
 	Parents func(ctx context.Context, oid EvsGitOid) ([]EvsGitOid, error)
@@ -409,7 +409,7 @@ func EvsGitCheckUpdate(ctx context.Context, args *EvsGitUpdateArgs) (*EvsGitChec
 		if args.Import == nil {
 			return nil, refused("an import no check takes")
 		}
-		evsImport, err := args.Import(ctx, signedImport, push)
+		evsImport, err := args.Import(ctx, signedImport, args.Statement)
 		if err != nil {
 			return nil, fmt.Errorf("%w: the import: %w", ErrEvsGitUpdateRefused, err)
 		}
@@ -437,7 +437,7 @@ func EvsGitCheckUpdate(ctx context.Context, args *EvsGitUpdateArgs) (*EvsGitChec
 			if args.Committer == nil {
 				return nil, refused("a new commit no committer rule takes")
 			}
-			if err := args.Committer(ctx, committer, push); err != nil {
+			if err := args.Committer(ctx, committer, args.Statement); err != nil {
 				return nil, fmt.Errorf("%w: a new commit's committer: %w", ErrEvsGitUpdateRefused, err)
 			}
 			if len(commit.Sealed.GetTrees()) != 0 {
@@ -543,25 +543,26 @@ func evsGitDescends(ctx context.Context, ancestor EvsGitOid, descendant EvsGitOi
 
 // The identity key a statement's signer had at its authorization pin: what SidecarCommitterClaim names. A pin before
 // what the reader retains gives the key the oldest retained rows that admit the signer give it (QD-1178), the key that
-// signed the statement itself.
-func (self *EvsVerifier) signerIdentityKey(push *protocol.EvsPush) ([]byte, error) {
+// signed the statement itself. False, with no key, where this log gives none to a merged ref's signer: an admin vouched
+// for the commit with the history, and nothing here can check its committer.
+func (self *EvsVerifier) signerIdentityKey(statement *EvsStatement) ([]byte, bool, error) {
 	newest, err := self.config()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	state, err := newest.At(push.GetAuth())
-	unjudged := errors.Is(err, ErrGkmAuthNotRetained)
-	if err != nil && !unjudged {
-		return nil, fmt.Errorf("%w: its authorization pin: %w", ErrEvsStatementRefused, err)
-	}
-	signerId, err := IdFromBytes(push.GetSignerSidecarId())
+	state, unjudged, err := evsStatementState(newest, statement)
 	if err != nil {
-		return nil, fmt.Errorf("%w: its signer", ErrEvsStatementRefused)
+		return nil, false, err
+	}
+	signerId, err := IdFromBytes(statement.Push.GetSignerSidecarId())
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: its signer", ErrEvsStatementRefused)
 	}
 	if unjudged {
-		return evsUnjudgedSignerKey(newest, signerId, push.GetAuth())
+		identityKey, err := evsStatementUnjudgedKey(newest, statement, signerId)
+		return identityKey, err == nil && (!statement.movedUnjudged || 0 < len(identityKey)), err
 	}
-	return state.IdentityKey(signerId), nil
+	return state.IdentityKey(signerId), true, nil
 }
 
 // The purpose an EvsImport is signed under (§6.11).
@@ -571,8 +572,9 @@ const evsImportPurpose = "evs-import"
 // evs-import, by the identity key of a sidecar that is a repo admin at the push's authorization pin. What it signs is
 // held to the push's own commits by EvsGitCheckUpdate. A push pinned before what the reader retains is not judged
 // (QD-1178): its import is taken on its signature, under the key the oldest retained rows that admit its signer give
-// it.
-func (self *EvsVerifier) verifyImport(signedBytes []byte, repoId Id, push *protocol.EvsPush) (*protocol.EvsImport, error) {
+// it. A merged ref's import at or below its EvsMoved is held to its signature where this log gives its signer a key, and
+// is otherwise vouched for with the push that carries it.
+func (self *EvsVerifier) verifyImport(signedBytes []byte, repoId Id, statement *EvsStatement) (*protocol.EvsImport, error) {
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(signedBytes, signed); err != nil {
 		return nil, fmt.Errorf("%w: an import that does not parse", ErrEvsStatementRefused)
@@ -585,10 +587,9 @@ func (self *EvsVerifier) verifyImport(signedBytes []byte, repoId Id, push *proto
 	if err != nil {
 		return nil, err
 	}
-	state, err := newest.At(push.GetAuth())
-	unjudged := errors.Is(err, ErrGkmAuthNotRetained)
-	if err != nil && !unjudged {
-		return nil, fmt.Errorf("%w: the push's authorization pin: %w", ErrEvsStatementRefused, err)
+	state, unjudged, err := evsStatementState(newest, statement)
+	if err != nil {
+		return nil, err
 	}
 	signerId, err := IdFromBytes(signed.GetSignerId())
 	if err != nil {
@@ -596,8 +597,11 @@ func (self *EvsVerifier) verifyImport(signedBytes []byte, repoId Id, push *proto
 	}
 	var identityKey []byte
 	if unjudged {
-		if identityKey, err = evsUnjudgedSignerKey(newest, signerId, push.GetAuth()); err != nil {
+		if identityKey, err = evsStatementUnjudgedKey(newest, statement, signerId); err != nil {
 			return nil, err
+		}
+		if statement.movedUnjudged && len(identityKey) == 0 {
+			return evsImport, nil
 		}
 	} else {
 		repo := state.Repo(repoId)

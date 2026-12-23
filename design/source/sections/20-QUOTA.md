@@ -763,6 +763,7 @@ team_seat_wait(member_id PK, network_id, admitted, inviter_user_id,      until l
   create_time)
 network_member.invited_role varchar(32) NULL;                            with its row
   network_invite.inviter_user_id NULL
+network_member.invite_id uuid NULL (7.5)                                 with its row
 Redis {sq_<network_id>}: rates, and each erasing sidecar's closure       48 h
   uploads a minute and closure bytes a UTC day; the closure pacing's
   seats: each asking eraser's seat, the tail, the second's count and

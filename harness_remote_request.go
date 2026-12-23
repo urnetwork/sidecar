@@ -9,7 +9,8 @@
 //	waiting    asked, and its owner hasn't answered
 //	approved   its owner approved it, and the network hasn't taken the grant in
 //	granted    the grant stands: management opens by the name device:<id>
-//	refused    its owner said no. Asking again before the end first asked for
+//	refused    its owner said no. Asking again before the end first asked for,
+//	           or within HarnessSettings.ManagementRefusalDuration of asking,
 //	           answers the same, so nobody is asked until they give in
 //	no_rule    the network's rules let nobody ask this of that device from here,
 //	           or not for so long
@@ -18,6 +19,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"slices"
@@ -50,25 +52,33 @@ type HarnessManagementAsk struct {
 type HarnessManagementRequest struct {
 	Device string `json:"device"`
 	State  string `json:"state"`
-	// The end of the management asked for, or of the grant that stands.
+	// The end of the management asked for, or of the grant or the refusal that
+	// stands.
 	ExpiresMs  int64  `json:"expires_ms,omitempty"`
 	ApprovalId string `json:"approval_id,omitempty"`
 }
 
-// A request this device filed for one target, its end still ahead.
+// A request this device filed for one target.
 type harnessManagementFiled struct {
 	approvalId Id
 	grantId    []byte
 	expiresMs  int64
+	// Its end is past, so only its owner's no may still stand.
+	over bool
+	// Until when that no stands.
+	refusedMs int64
 }
 
 // What a request is judged by, so its rules are tested without a network.
 type harnessManagementSource struct {
+	// Holds one ask at a time: two at once would each find no request and ask
+	// the owner twice.
+	turn chan struct{}
 	// The end of the grant that stands for the target now, 0 for none.
 	granted func() int64
 	// Whether the network took in the grant of that id, standing or over.
 	landed func(grantId []byte) bool
-	// This device's newest request for the target whose end is ahead, nil for none.
+	// This device's newest request for the target of those that may still stand, nil for none.
 	filed  func() *harnessManagementFiled
 	status func(context.Context, Id) (*ApprovalStatus, error)
 	// Files the request of that end, or spends its owner's approval.
@@ -93,6 +103,14 @@ func (self *Sidecar) AskHarnessManagement(ctx context.Context, target Id, expire
 	if err != nil {
 		return nil, err
 	}
+	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
+	if err != nil {
+		return nil, err
+	}
+	settings := self.settings.Harness
+	if settings == nil {
+		settings = DefaultHarnessSettings()
+	}
 	clock := clockOrReal(self.clock)
 	rules := func() (*AclState, time.Time) {
 		state, at := local.registry.current()
@@ -106,6 +124,7 @@ func (self *Sidecar) AskHarnessManagement(ctx context.Context, target Id, expire
 		return acl, time.UnixMilli(at)
 	}
 	source := &harnessManagementSource{
+		turn: component.askTurn,
 		granted: func() int64 {
 			acl, at := rules()
 			return acl.harnessGrantEnd(acl.requestedHarnessGrant(AclSidecarSubject(local.device), AclSidecarSubject(target), at, nil))
@@ -115,7 +134,7 @@ func (self *Sidecar) AskHarnessManagement(ctx context.Context, target Id, expire
 			return acl != nil && acl.spentGrant(grantId) != nil
 		},
 		filed: func() *harnessManagementFiled {
-			return harnessManagementNewest(gate.Inbox().filedRequests(SidecarActionAccessRequest, nil, nil), local.device, target, clock.Now())
+			return harnessManagementNewest(gate.Inbox().filedRequests(SidecarActionAccessRequest, nil, nil), local.device, target, clock.Now(), settings.ManagementRefusalDuration)
 		},
 		status: gate.Inbox().freshStatus,
 		request: func(ctx context.Context, expires time.Time) error {
@@ -130,24 +149,40 @@ func (self *Sidecar) AskHarnessManagement(ctx context.Context, target Id, expire
 	return result, nil
 }
 
-// The newest request for the target among a device's own whose end is ahead.
-// Requests are given newest first.
-func harnessManagementNewest(requests []*StoredApprovalRequest, device, target Id, now time.Time) *harnessManagementFiled {
+// The newest request for the target among a device's own whose end is ahead, or
+// whose refusal would still stand. Requests are given newest first.
+func harnessManagementNewest(requests []*StoredApprovalRequest, device, target Id, now time.Time, refusal time.Duration) *harnessManagementFiled {
 	want := []string{"sidecar:" + hex.EncodeToString(target[:])}
 	for _, request := range requests {
-		action := request.Action.Action
+		action, id := request.Action.Action, request.ApprovalId()
 		if action.GetVersion() != canonicalActionVersionHarnessGrant || !slices.Equal(action.GetGrantDst(), want) ||
-			!slices.Equal(action.GetSubject(), device.Bytes()) || action.GetExpiresMillis() <= now.UnixMilli() {
+			!slices.Equal(action.GetSubject(), device.Bytes()) {
 			continue
 		}
-		grantId := AclGrantId(request.ApprovalId(), request.Action.PayloadSha256())
-		return &harnessManagementFiled{approvalId: request.ApprovalId(), grantId: grantId[:], expiresMs: action.GetExpiresMillis()}
+		// an approval's id is a ULID, so it says when it was asked for: an end a
+		// moment ahead is no way to ask again a moment later
+		asked := time.UnixMilli(int64(binary.BigEndian.Uint64(append([]byte{0, 0}, id[:6]...))))
+		filed := &harnessManagementFiled{approvalId: id, expiresMs: action.GetExpiresMillis()}
+		filed.over = filed.expiresMs <= now.UnixMilli()
+		filed.refusedMs = max(filed.expiresMs, asked.Add(refusal).UnixMilli())
+		if filed.refusedMs <= now.UnixMilli() {
+			continue
+		}
+		grantId := AclGrantId(id, request.Action.PayloadSha256())
+		filed.grantId = grantId[:]
+		return filed
 	}
 	return nil
 }
 
 // The rules of the file's header, over the request that stands.
 func (self *harnessManagementSource) stand(ctx context.Context, expires time.Time) (*HarnessManagementRequest, error) {
+	select {
+	case self.turn <- struct{}{}:
+		defer func() { <-self.turn }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if until := self.granted(); 0 < until {
 		return &HarnessManagementRequest{State: HarnessManagementGranted, ExpiresMs: until}, nil
 	}
@@ -157,21 +192,21 @@ func (self *harnessManagementSource) stand(ctx context.Context, expires time.Tim
 		if err != nil {
 			return nil, err
 		}
-		at := func(state string) *HarnessManagementRequest {
-			return &HarnessManagementRequest{State: state, ExpiresMs: filed.expiresMs, ApprovalId: filed.approvalId.String()}
+		at := func(state string, until int64) *HarnessManagementRequest {
+			return &HarnessManagementRequest{State: state, ExpiresMs: until, ApprovalId: filed.approvalId.String()}
 		}
-		switch status.State {
-		case ApprovalStatusPending:
-			return at(HarnessManagementWaiting), nil
-		case ApprovalStatusDenied:
-			return at(HarnessManagementRefused), nil
-		case ApprovalStatusApproved, ApprovalStatusUncertain:
+		switch {
+		case status.State == ApprovalStatusDenied:
+			return at(HarnessManagementRefused, filed.refusedMs), nil
+		case filed.over:
+			// nothing else of it outlives its end
+		case status.State == ApprovalStatusPending:
+			return at(HarnessManagementWaiting, filed.expiresMs), nil
+		case status.State == ApprovalStatusApproved || status.State == ApprovalStatusUncertain:
 			return self.file(ctx, time.UnixMilli(filed.expiresMs))
-		case ApprovalStatusSpent:
-			if !self.landed(filed.grantId) {
-				return at(HarnessManagementApproved), nil
-			}
-			// taken in, and it no longer stands: its owner took it back
+		case status.State == ApprovalStatusSpent && !self.landed(filed.grantId):
+			// one the network took in, and which no longer stands, was taken back by its owner
+			return at(HarnessManagementApproved, filed.expiresMs), nil
 		}
 	}
 	if expires.IsZero() {

@@ -205,6 +205,14 @@ func (self *storageRestoreTestPhone) start() {
 		self.t.Fatal(err)
 	}
 	self.sidecar.clock = self.clock
+	if self.storeHolderId != nil {
+		func() {
+			device := &self.sidecar.storage
+			device.stateLock.Lock()
+			defer device.stateLock.Unlock()
+			device.limits.holderSource = func() (*Id, string, bool) { return self.storeHolderId, "", true }
+		}()
+	}
 	self.sidecar.setIdentity(secrets, &SidecarIdentity{
 		NetworkId: self.networkId, SidecarId: self.device.sidecarId, IdentityPublicKey: self.device.publicKey(),
 	})
@@ -214,7 +222,7 @@ func (self *storageRestoreTestPhone) start() {
 	self.ownIsland(self.own)
 	self.component.Opened(&SidecarStoreEnv{NetworkId: self.networkId, Log: self.sidecar.log})
 	if (self.component.Service() == nil) != (self.storeHolderId != nil && *self.storeHolderId != self.device.sidecarId) {
-		self.t.Fatalf("the store open on the phone is %v", self.component.Service())
+		self.t.Fatalf("a store is open on the phone: %t", self.component.Service() != nil)
 	}
 }
 
@@ -431,6 +439,12 @@ func TestTheWordsTakeTheRestoredStoreIntoUse(t *testing.T) {
 		t.Fatalf("once admitted InUse is %+v, the join %+v", inUse, phone.sidecar.StoreJoinStatus())
 	}
 	phone.expectRestored("in use", "")
+	// the words again are for this store's own log now, which admitted the phone: on to the anchor, for which this
+	// fixture has no groups, and no longer an answer that the statement waits
+	defer phone.sidecar.setAuthority(&storageJoinRecoveryStore{sidecar: phone.sidecar, log: verified.log})()
+	if again, err := phone.sidecar.RecoverWithCode(t.Context(), recoverTestCode(t, loss.words), SidecarActConfirmed); !errors.Is(err, ErrSidecarRecoveryUnavailable) {
+		t.Fatalf("the words in the store in use: %+v, %v", again, err)
+	}
 	directory := StorageStoreDirectoryName(phone.networkId, lostGenesis)
 	current := phone.component.Service()
 	if beside, _ := phone.component.restoredService(); beside != nil || current == nil || current.Directory() != directory {

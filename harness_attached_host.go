@@ -83,7 +83,7 @@ type attachedHostSession struct {
 // A single writer. The lock serializes publications with closure, including
 // an in-progress periodic write, so a stale snapshot cannot resurrect a session.
 type AttachedHarnessHost struct {
-	// The harness sessions this host started for runs. Their hooks reach it as any session's do.
+	// The harness sessions this host started for runs, each until its run is over. Their hooks reach it as any session's do.
 	ownSessions map[string]bool
 
 	claims         *harnessSessionClaims
@@ -187,9 +187,6 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	}
 	if self.ownSessions[event.Session] {
 		// a run's own session is recorded by its hooks and offered to nobody
-		if event.End {
-			delete(self.ownSessions, event.Session)
-		}
 		return errAttachedSession
 	}
 	previous := self.sessions[event.Session]

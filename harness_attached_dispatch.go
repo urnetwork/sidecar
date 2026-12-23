@@ -103,6 +103,10 @@ func (self *AttachedHarnessHost) release(session *attachedHostSession, id AgentT
 	}
 	if held.extra != nil {
 		held.extra.close()
+		if held.extra.session != nil {
+			// a session its person opens again later is theirs, as any is
+			delete(self.ownSessions, held.extra.session.Facts().Session)
+		}
 	}
 	delete(session.tasks, id)
 	session.session.Queued = session.waiting()
@@ -324,6 +328,15 @@ func (self *AttachedHarnessHost) enqueue(ctx context.Context, vault *attachedVau
 	for _, card := range cards {
 		msg := card.opening.Message
 		held := session.tasks[msg.Thread]
+		if card.started && held == nil && card.NewSession {
+			// the session it had ended with the daemon that started it, or its end
+			// could not be told then, and nothing else will answer for it
+			text := ""
+			if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: attachedSessionClosed}, AgentMessageId{}); err != nil {
+				return err
+			}
+			continue
+		}
 		if card.started || held != nil && held.started {
 			continue
 		}

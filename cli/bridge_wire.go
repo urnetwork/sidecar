@@ -255,7 +255,9 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	settings.LinkTargetKey = self.targetKey
 	settings.EnclaveEgressNone = args.EnclaveEgressNone
 	if !args.EnclaveEgressNone {
-		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.Sidecar.DeviceSshBinding(cancelCtx, args.NetworkId)}
+		settings.DeviceSsh = &device.BridgeDeviceSsh{
+			Endpoint: args.Sidecar.DeviceSshBinding(cancelCtx, args.NetworkId), Refused: args.Sidecar.DeviceSshRefusals(),
+		}
 	} else if args.EnclaveSsh != nil {
 		settings.DeviceSsh = &device.BridgeDeviceSsh{Endpoint: args.EnclaveSsh, Agents: true}
 	}
@@ -905,6 +907,13 @@ func (self *urBridgeDaemon) tunDown() bool {
 	}
 	tun.close()
 	return true
+}
+
+// Whether ur tun is up, or comes back over a bridge still to be built.
+func (self *urBridgeDaemon) holdsTun() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.tun != nil || self.owedTun != nil
 }
 
 // The tun's status, nil while it is down.

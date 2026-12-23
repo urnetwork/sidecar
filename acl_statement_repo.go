@@ -10,7 +10,8 @@
 //	                mailbox and secret, and the agent_repos feature's agents and agent (DESIGN-COMPUTE §20.4): a
 //	                consented device of the owner, its member, and for an agent repo an agents' enclave too, while
 //	                it reads its sponsor's vault, the repo its sponsor's and administered by the sponsor's devices
-//	                alone (DESIGN-COMPUTE §16.6); directory: a config writer, once per network, and at
+//	                alone, one standing for each label of an incarnation's (DESIGN-COMPUTE §16.6); directory: a
+//	                config writer, once per network, and at
 //	                api alone the team tier (AclStatementNeedsTeamTier); listeners, the listeners feature's
 //	                (DESIGN-COMPUTE §26.6): a config writer, once per network, deleted or not, in a personal network
 //	                as in a Team, only past the base that turns the feature on (configAclListenersFeature), which
@@ -163,7 +164,7 @@ func (self *AclState) statementRepo(repoIdBytes []byte) (*aclRepoState, error) {
 
 // Whether the signer counts as the repo's admin at position: in its admins and standing, and in the directory, where
 // every config writer is one too, consented; in an owner-bound repo, a Team scope's own mailcfg included (QD-1107), a
-// consented device of the owner (§8.8).
+// consented device of the owner (§8.8); in the network's admin inbox a device of an Owner or Admin (administeredBy).
 func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarState, position uint64) bool {
 	switch {
 	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY:
@@ -176,7 +177,7 @@ func (self *AclState) repoAdminSigner(repo *aclRepoState, signer *aclSidecarStat
 	case repo.kind == protocol.RepoKind_REPO_KIND_CONFIG:
 		return false
 	}
-	return repo.admins[signer.id] && !signer.readOnly
+	return repo.administeredBy(signer) && !signer.readOnly
 }
 
 // Whether a rule in force gives the sidecar admin on the repo or on evs:*, within §8.6's ceiling: what lets a tagged
@@ -355,6 +356,11 @@ func (self *AclState) checkRepoCreate(statement *AclStatement, create *protocol.
 		if kind == protocol.RepoKind_REPO_KIND_AGENT && configRowEnclave(signer.facts.Row) {
 			if !self.bindEnclaveAgentRepo(verdict, signer) {
 				return nil, fmt.Errorf("%w: no device of the enclave's sponsor administers the repo", ErrConfigAuthority)
+			}
+			// one standing repo for each agent it runs: two sends at once, or a daemon restarted before it read its own
+			// entry back, file a second RepoCreate, which would leave the sponsor a repo no card names
+			if standingId, found := self.EnclaveAgentRepo(signer.id, create.GetLabelMac()); found {
+				return nil, fmt.Errorf("%w: the enclave's agent has its repo %s", ErrConfigRule, standingId)
 			}
 			return verdict, nil
 		}

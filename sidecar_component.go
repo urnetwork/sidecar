@@ -86,14 +86,14 @@ func (self *sidecarConnectLeg) storeLocked() {
 	}
 }
 
-// Whether any listed component is active.
-func (self *sidecarConnectLeg) componentsActive() bool {
+// The name of a listed component that is active, "" for none.
+func (self *sidecarConnectLeg) activeComponentName() string {
 	for _, component := range self.componentList() {
 		if active, ok := component.(SidecarActiveComponent); ok && active.Active() {
-			return true
+			return component.Name()
 		}
 	}
-	return false
+	return ""
 }
 
 // One component's view of one client generation (§5.4). Immutable: a new generation brings a new env.

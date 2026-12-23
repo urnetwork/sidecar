@@ -246,7 +246,8 @@ func (self *EvsError) RefusesNothing() bool {
 	return self.Status == http.StatusTooManyRequests || self.Status == http.StatusServiceUnavailable
 }
 
-// An upload's typed local holder refusal has no timed retry window. The
+// A local holder's cap or disk refusal as a holder of an older build answers an
+// upload, a 429 with no timed retry window; it answers 403 QUOTA_LIMIT now. The
 // request still mutated nothing. Keep that distinct from RefusesNothing,
 // which other callers use to decide more than whether to schedule a retry.
 func (self *EvsError) noWindowLocalCapacity() bool {

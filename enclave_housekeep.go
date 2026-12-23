@@ -46,15 +46,16 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 		self.Keeper.Store != self.Store || !enclaveHousekeepCurrent(ctx) {
 		return ErrSidecarGateDenied
 	}
-	var ids []Id
+	var ids, running []Id
 	seen := map[Id]bool{}
 	if err := self.Store.walk(ctx, func(file *EnclaveSettingsFile) error {
 		if file.EnclaveId == (Id{}) || seen[file.EnclaveId] {
 			return ErrEnclaveSettingsConflict
 		}
 		seen[file.EnclaveId] = true
+		ids = append(ids, file.EnclaveId)
 		if _, _, err := enclaveKeeperTarget(file, self.Store.settings); err == nil {
-			ids = append(ids, file.EnclaveId)
+			running = append(running, file.EnclaveId)
 		}
 		return nil
 	}); err != nil {
@@ -63,12 +64,29 @@ func (self *EnclaveLifecycle) Housekeep(ctx context.Context) error {
 	// A pending effect for one setting does not block an independent
 	// setting. All of them still depend on a current hosted generation.
 	var first error
-	for _, id := range ids {
-		if !enclaveHousekeepCurrent(ctx) {
-			return ErrSidecarGateDenied
+	for _, step := range []struct {
+		ids []Id
+		run func(context.Context, Id) error
+	}{
+		// what a cut off launch left, for every enclave (enclave_provision_recover.go)
+		{ids: ids, run: self.finish},
+		{ids: running, run: func(ctx context.Context, id Id) error {
+			_, err := self.Keeper.Housekeep(ctx, id)
+			return err
+		}},
+		// and what an ended room did, once the keeper has recorded and handled a loss it can prove
+		{ids: ids, run: self.revokeEnded},
+	} {
+		if step.run == nil {
+			continue
 		}
-		if _, err := self.Keeper.Housekeep(ctx, id); err != nil && first == nil {
-			first = err
+		for _, id := range step.ids {
+			if !enclaveHousekeepCurrent(ctx) {
+				return ErrSidecarGateDenied
+			}
+			if err := step.run(ctx, id); err != nil && first == nil {
+				first = err
+			}
 		}
 	}
 	return first

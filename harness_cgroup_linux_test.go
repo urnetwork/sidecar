@@ -23,3 +23,22 @@ func TestHarnessHostsEngineHigh(t *testing.T) {
 		}
 	}
 }
+
+// DUE-22. The engine's group goes beside the daemon's subgroup, in the unit
+// delegated to it, and never beneath the root of the machine.
+func TestHarnessHostsEngineParent(t *testing.T) {
+	for line, want := range map[string]string{
+		"0::/user.slice/user@501.service/app.slice/ur@work.service/daemon": "user.slice/user@501.service/app.slice/ur@work.service",
+		"0::/daemon":          "",
+		"0::/":                "",
+		"0::/../other/daemon": "",
+		"0::/a/../b/daemon":   "",
+		"0:://a/daemon":       "",
+		"1:cpu:/a/daemon":     "",
+		"":                    "",
+	} {
+		if got := harnessEngineParent(line); got != want {
+			t.Fatalf("%q: got %q, want %q", line, got, want)
+		}
+	}
+}
