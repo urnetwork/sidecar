@@ -98,6 +98,9 @@ type EvsClientArgs struct {
 	Sign EvsSignFunction
 	// This sidecar's ids and current client now.
 	Identity func() *SidecarIdentity
+	// Whether this device is still enrolled, so that it may show what its cache holds while the store's holder is away. A
+	// removed device, or one whose sign-in ended, may not. Nil is always.
+	Enrolled func() bool
 	Gkm      GkmClient
 	// The evs component's sealed directory.
 	Store SidecarStore

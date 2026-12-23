@@ -288,6 +288,16 @@ func (self *Sidecar) lifecycleState() SidecarState {
 	return self.lifecycle.state
 }
 
+// Whether this device is a device of its network's as far as it knows, connected or not: neither removed nor, at the
+// platform, without its sign-in.
+func (self *Sidecar) enrolled() bool {
+	switch self.lifecycleState() {
+	case SidecarStateUnenrolled, SidecarStateRevoked:
+		return false
+	}
+	return true
+}
+
 // The machine's generation.
 func (self *Sidecar) lifecycleGeneration() int64 {
 	self.stateLock.Lock()
