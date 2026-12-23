@@ -15476,7 +15476,9 @@ paid      under its claim the mover asks for the plan again. One that came back 
           plan does, its store open and taken into use though the tier names the hosted one
 again     a store that moved down and whose plan comes back moves up whole again. Its holder, any Owner's device and
           not the log's founder alone, stops the log and hands api what follows api's own tip, or that tip alone
-          where nothing does (QD-1569); its repos arrive in the tombstones they left once their frees are done
+          where nothing does (QD-1569); its repos arrive in the tombstones they left once their frees are done.
+          A device's store that takes a log back holds its gate at the log's tip before any repo follows, as for an
+          entry it appends, since the repos bring statements signed at the entries the other store took
 unclaimed where no device took the log, an Owner's device that still uses the hosted store hands api the tip it
           verified, so the log goes on. It stops the config repo first, under an id every Owner's device derives from
           that tip, and opens it after the answer, so a move down and a hand-back never pass each other. It is due

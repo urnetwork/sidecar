@@ -498,7 +498,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		sequencerSettings.Clock = self.settings.logClock
 	}
 	sequencerSettings.Control = self.backend
-	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.logLanded})
+	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.logLanded, Took: self.logLanded})
 	tickSettings := tuning.LogTick
 	if tickSettings == nil {
 		tickSettings = DefaultStorageLogTickSettings()
