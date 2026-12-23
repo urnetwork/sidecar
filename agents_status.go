@@ -1044,8 +1044,8 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 			now := native.harness.clock.Now()
 			member, _, _ := native.workMember(now)
 			if job.toolRun == nil {
-				status.State = member.Busy
-				status.Activity = AgentStatusText(member.Activity, self.settings.StatusActivityCharCount)
+				state, activity := agentsMemberState(member)
+				status.State, status.Activity = state, AgentStatusText(activity, self.settings.StatusActivityCharCount)
 			}
 			// a run that ended since the note says so in this write
 			status.Check = native.statusCheck(status.RunId, self.settings)
@@ -1253,9 +1253,15 @@ func (self *agentsTurnHook) noteMeasured(agent *harnessAgent, summary *AgentSumm
 	self.noteStatus(agent, state, activity, summary, false)
 }
 
-// The agent's measured state and what it does. An idle agent reads "idle", as every other writer's idle note does.
+// The agent's measured state and what it does.
 func agentsMeasuredState(agent *harnessAgent) (AgentState, string) {
 	member, _, _ := agent.workMember(agent.harness.clock.Now())
+	return agentsMemberState(member)
+}
+
+// The state and words of a status that says what member measured. An idle agent reads "idle", as every other writer's
+// idle note does.
+func agentsMemberState(member AgentWorkMember) (AgentState, string) {
 	if member.Busy == AgentStateIdle && member.Activity == "" {
 		return member.Busy, "idle"
 	}
