@@ -255,7 +255,10 @@ func (self *verifiedStorageMigrateGkmKeys) readMovedSourceLadder(ctx context.Con
 	return &gkmRepoPins{groupId: pins.groupId, generation: pins.generation, commitment: pins.commitment}, fold.Digest(), nil
 }
 
-// Requires the device's sealed generation pin to name the newest source group while writes remain frozen.
+// Requires the device's sealed generation pin to name the newest source group while writes remain frozen. A form whose
+// signer was pinned before what the source's log retains here, as every older one is once this device started again, is
+// not judged and counts against no one (§10.9's judged row): its signature verified, and the group it names has to be the
+// one this device took and sealed when it was judged.
 func (self *verifiedStorageMigrateGkmKeys) checkMovedSourceForm(ctx context.Context, repoId Id, pins *gkmRepoPins) error {
 	state, err := storageMigrateGkmState(self.source, self.args.SourceGenesis)
 	if err != nil {
@@ -283,7 +286,7 @@ func (self *verifiedStorageMigrateGkmKeys) checkMovedSourceForm(ctx context.Cont
 	if err != nil {
 		return err
 	}
-	if verdict.Refused || verdict.NotJudged {
+	if verdict.Refused {
 		return fmt.Errorf("%w: the source GroupForm's signer did not verify at its pin: %s", ErrGkmReformRefused, verdict.Detail)
 	}
 	if form.groupId != pins.groupId || pins.generation < form.generation {
