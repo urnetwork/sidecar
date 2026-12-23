@@ -81,6 +81,16 @@ iOS suspends backgrounded apps (https://developer.apple.com/documentation/backgr
 
 A paused role runs a fill or a wake (18.7, 18.15) under that window's own grant and pauses again. A background search closes it and opens its own, without sockets and tls. After a close the instance opens again as soon as the close has answered, with no fixed wait. `SidecarAppHost` in package sdk is this lifecycle, one for Android and iOS: the app reports its shell, device, foreground, first unlock, OS windows, clock changes and low memory, and draws the host's snapshot.
 
+**The desktop apps' daemon (owner decisions 493, 1098).** Each desktop package puts a `ur` of its own release where only the package changes it, `/usr/lib/urnetwork/ur` on Linux, beside `URnetwork.exe`, or in the Mac app's bundle, and the app attaches to nothing but a daemon of that release, the hello's rule (§5.8). `SidecarDaemon` in package sdk is the app's hold on it, which the app only draws. It names by id why no daemon is attached and the one thing that helps, starts one as the person where none answers, first their own installed unit and never a second daemon, takes the app's presence key, and keeps one `Sidecar` while the daemon restarts. A daemon that the app started ends once idle, as any `ur` started does (§5.8). An older `ur` never runs an instance that a newer one ran, except from the same path, which the person's own rollback uses.
+
+"Keep running in the background", in Settings and off at first, has that daemon start at the person's sign-in to the computer and stay (owner decision 1098):
+
+- *What it writes.* What `ur install-daemon` writes, for the app's own `ur`: the systemd user unit, without linger, or the LaunchAgent. On Windows it is a Run value of the person's that starts `URnetwork.exe`, which starts `ur` and ends with no window. The daemon writes it, asked over the control socket (`daemon.background`, and `daemon.background.set`, a confirmed call), since the sandboxed Mac app may not.
+- *Turning it on or off* neither starts nor ends a daemon, so no work is cut. Once on, the daemon that the app started hands over to the unit when it ends by itself. Once off, the unit's daemon ends when idle.
+- *An update of the app* keeps it, and the daemon restarts on the new release at an idle minute, as any does. *When the app is removed* the entry goes with it: its daemon takes the entry away, a unit whose program is gone starts nothing, and Windows' uninstall deletes the value.
+- *A unit of the person's own `ur`* is shown as such, and neither replaced nor removed. A computer that is an indexer keeps its entry until the designation is retired (§5.8).
+- *Not offered* by the App Store's app, a Flatpak or an AppImage, which carry no `ur` that stays in place, nor on a Linux with no systemd of the person's.
+
 **Search (R-SDK-13, R-SDK-14; D-SDK-21, D-SDK-25 to D-SDK-28).** §11.14's read path, and on app hosts its remote search, run on each host by this policy:
 
 ```text
