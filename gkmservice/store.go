@@ -5,9 +5,9 @@
 //     reads, a write's never answered by a cached 404 (service.go's repoCluster), and a re-formed group stays on its
 //     repo's cluster. Per-sidecar objects live on the first cluster (FS-63);
 //   - repo/<id>, reread as each write issues, cached at most 5 s: active, or keying for the group's creation or
-//     re-forming, or deleted only for a re-seed's GroupForm and ladder. A keying repo/, or none yet, is cached only
-//     RepoKeyingCacheTtl, 0 by default, since its creation moves it on within moments and a write judged against
-//     the cached state after that would be refused. EVS1-M2-19 owns repo/'s state machine; gkm only reads it, with the
+//     re-forming, or deleted only for a re-seed's GroupForm and ladder. A keying repo/, none yet, or one a migration
+//     is bringing is cached only RepoKeyingCacheTtl, 0 by default, since it moves on within moments and a write
+//     judged against the cached state after that would be refused. EVS1-M2-19 owns repo/'s state machine; gkm only reads it, with the
 //     shape evs's codec holds it to;
 //   - a repo's GroupForms, gkm/repo/<repo_id>/<seq>, which tie each group to its repo: a group route resolves its
 //     group to one of the repos the token scopes, and a write needs the repo's newest form to name the group. A
@@ -239,7 +239,7 @@ type gkmRepoCacheEntry struct {
 	expiresAt time.Time
 }
 
-// repo/ as this process reads it, each answer good for RepoCacheTtl, a keying one or a 404 for RepoKeyingCacheTtl.
+// repo/ as this process reads it, each answer good for RepoCacheTtl, a keying or arriving one or a 404 for RepoKeyingCacheTtl.
 // See the file header.
 type gkmRepoCache struct {
 	clock    sidecar.Clock
@@ -264,7 +264,8 @@ func (self *gkmRepoCache) forgetAll() {
 // repo/ from this cache while its answer is under its ttl old, else one GET on cluster: errGkmRepoNotFound for a 404,
 // errGkmStoreFault for bytes that break its shape, which is not cached. An answer its creation moves on from within
 // moments, keying or a 404, is kept only RepoKeyingCacheTtl, so the activation that follows KF1's deliveries is seen
-// by the next write: by default no write is judged against a keying state read before it.
+// by the next write: by default no write is judged against a keying state read before it. So is a migration's arrival,
+// whose driver delivers the moved repo's keys as soon as the repo is active.
 func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster, repoId sidecar.Id) (*protocol.EvsRepoObject, error) {
 	var cached *gkmRepoCacheEntry
 	func() {
@@ -292,8 +293,8 @@ func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster,
 		return nil, err
 	}
 	ttl := self.settings.RepoCacheTtl
-	if object == nil || object.GetState() == protocol.EvsRepoState_EVS_REPO_KEYING {
-		// placed with repo/ still to be written, or keying until its activation: both move on within moments
+	if object == nil || gkmRepoMovesOn(object.GetState()) {
+		// placed with repo/ still to be written, or not active yet: it moves on within moments
 		ttl = min(ttl, self.settings.RepoKeyingCacheTtl)
 	}
 	func() {
@@ -314,6 +315,12 @@ func (self *gkmRepoCache) read(ctx context.Context, cluster sidecar.BlobCluster,
 		return nil, errGkmRepoNotFound
 	}
 	return object, nil
+}
+
+// Whether a repo in state is on its way to active: its creation keys it, or a migration brings it.
+func gkmRepoMovesOn(state protocol.EvsRepoState) bool {
+	return state == protocol.EvsRepoState_EVS_REPO_KEYING || state == protocol.EvsRepoState_EVS_REPO_ARRIVING ||
+		sidecar.EvsRepoMergeArrival(state) || sidecar.EvsRepoWholeArrival(state)
 }
 
 // Reads the repo across an arrival transition without retaining its previous answer in the route cache.

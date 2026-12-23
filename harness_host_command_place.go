@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"sync"
+	"time"
 )
 
 // A tool whose call may run on a host other than its own. It is asked after
@@ -205,12 +206,25 @@ func (self *harnessAgent) placesCommands() bool {
 	return err == nil && marks == 0
 }
 
-// Read each host whose last report is too old to admit work, all at once, and
-// answer those that reported. One asleep or out of reach is left out.
+// How old a report may be while a command chooses among its enclaves.
+func (self *HarnessHostPool) localityInterval() time.Duration {
+	if interval := self.settings.LocalityInterval; interval > 0 {
+		return min(interval, self.settings.SampleInterval)
+	}
+	return self.settings.SampleInterval
+}
+
+// Read each host whose last report isn't from just now, all at once, and
+// answer those that reported. One asleep or out of reach is left out, and so
+// is one whose report takes longer than the time between two, so that what the
+// others answered still counts.
 func (self *harnessAgent) commandTargets(ctx context.Context, hosts []harnessCommandHost) []harnessHostTarget {
 	pool := self.harness.hostPool()
 	sources := pool.sourceSnapshot()
-	run := context.WithValue(ctx, harnessSchedulerAgent{}, self)
+	run, cancel := context.WithCancel(context.WithValue(ctx, harnessSchedulerAgent{}, self))
+	defer cancel()
+	stop := ClockAfterFuncAtAsync(pool.clock, pool.clock.Now().Add(pool.settings.SampleInterval), cancel)
+	defer stop()
 	answered := make([]bool, len(hosts))
 	var readers sync.WaitGroup
 	for i, host := range hosts {
@@ -219,7 +233,7 @@ func (self *harnessAgent) commandTargets(ctx context.Context, hosts []harnessCom
 			continue
 		}
 		readers.Go(func() {
-			if stale, reachable := pool.stale(source); !stale && reachable {
+			if _, reachable := pool.stale(source); reachable && pool.sampleAge(source) < pool.localityInterval() {
 				answered[i] = true
 				return
 			}
@@ -255,8 +269,8 @@ func (self *harnessAgent) watchCommandHosts(ctx context.Context, targets []harne
 	workers.Go(func() {
 		for {
 			interval := pool.settings.SampleInterval
-			if pool.settings.LocalityInterval > 0 && pool.clock.Now().Before(held) {
-				interval = min(interval, pool.settings.LocalityInterval)
+			if pool.clock.Now().Before(held) {
+				interval = pool.localityInterval()
 			}
 			due := make(chan struct{})
 			stop := ClockAfterFuncAtAsync(pool.clock, pool.clock.Now().Add(interval), func() { close(due) })

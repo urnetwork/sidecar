@@ -67,28 +67,50 @@ func (self *SupportClient) awaitingFile(clientRef string, index int, file *proto
 	return data, nil
 }
 
-// Holds the files of a message a decision let go to the hashes its body names, which the decision binds: nil for a
-// message that needed none or names no file.
-func (self *SupportClient) checkApprovedFiles(owner supportWriteOwner, item *supportOutboxItem) error {
+// The post's own refusal of such a message: no retry mends it, so the message is given up and its person sees it as not
+// sent.
+var errSupportApprovedFileRefused = errors.Join(&supportServiceError{result: SupportLogPostResultClientError}, errSupportApprovedFileChanged)
+
+// The hex SHA-256 of each file of a message a decision let go, as its body names them, which the decision binds: nil for
+// a message that needed none or names no file.
+func supportApprovedFiles(item *supportOutboxItem) ([]string, error) {
 	if len(item.Canonical) == 0 || item.FileCount == 0 {
-		return nil
+		return nil, nil
 	}
 	body := &SupportBody{}
 	if err := json.Unmarshal(item.Body, body); err != nil {
+		return nil, err
+	}
+	if len(body.Files) != item.FileCount {
+		return nil, errSupportApprovedFileRefused
+	}
+	approved := []string{}
+	for _, file := range body.Files {
+		approved = append(approved, file.Sha256)
+	}
+	return approved, nil
+}
+
+// Whether data is the file approved names by its hex SHA-256.
+func supportFileIsApproved(data []byte, approved string) bool {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]) == approved
+}
+
+// Holds the files of a message a decision let go to the hashes that decision binds, before its body leaves: a message
+// whose file changed sends nothing. postAttachments holds each file to its hash again as it leaves.
+func (self *SupportClient) checkApprovedFiles(owner supportWriteOwner, item *supportOutboxItem) error {
+	approved, err := supportApprovedFiles(item)
+	if err != nil {
 		return err
 	}
-	// no retry mends it, so the message is given up and its person sees it as not sent
-	changed := errors.Join(&supportServiceError{result: SupportLogPostResultClientError}, errSupportApprovedFileChanged)
-	if len(body.Files) != item.FileCount {
-		return changed
-	}
-	for i, file := range body.Files {
+	for i := range approved {
 		data, err := self.readOutboxAttachment(item.ClientRef, i+1, owner.store.Open)
 		if err != nil {
 			return err
 		}
-		if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != file.Sha256 {
-			return changed
+		if !supportFileIsApproved(data, approved[i]) {
+			return errSupportApprovedFileRefused
 		}
 	}
 	return nil

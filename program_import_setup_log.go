@@ -11,6 +11,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -118,9 +119,19 @@ type programImportSetupHost interface {
 	installedSetup(ctx context.Context, reference *ProgramImportReference) ([]ProgramImportLogLine, []ProgramImportUsage)
 }
 
+// The canonical form of a value that is written and digested, and never read back. programCanonicalJson refuses one its
+// own decoding does not give back alike, as raw members and a protobuf message in it never are.
+func programImportCanonicalJson(value any) ([]byte, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return nil, ErrProgramImportChanged
+	}
+	return CanonicalJson(raw)
+}
+
 // The digest a Retry of exactly this failed setup carries.
 func (self *programImportSetupView) review() (ProgramSha256, error) {
-	raw, err := programCanonicalJson(struct {
+	raw, err := programImportCanonicalJson(struct {
 		Action    string
 		Revision  Id
 		Reference *ProgramImportReference

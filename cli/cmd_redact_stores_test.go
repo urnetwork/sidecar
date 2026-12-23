@@ -125,6 +125,9 @@ func TestUrRedactAsksAboutEachStore(t *testing.T) {
 			t.Errorf("not said once: %s\n%s", want, stdout)
 		}
 	}
+	if strings.Count(stdout.String(), "Looking through") != 1 {
+		t.Errorf("each search is told of: %s", stdout)
+	}
 	if strings.Contains(stdout.String(), "could not be read") {
 		t.Errorf("a whole search reads as one cut short: %s", stdout)
 	}
@@ -134,7 +137,7 @@ func TestUrRedactAsksAboutEachStore(t *testing.T) {
 func TestUrRedactionsStoresAsksOnceForMany(t *testing.T) {
 	stores := []*sidecar.RedactionStore{}
 	ids := []string{}
-	for i := range urRedactionStoreQuestionCount + 1 {
+	for i := range sidecar.DefaultScrubStoreSettings().QuestionCount + 1 {
 		ids = append(ids, fmt.Sprintf("s%d", i))
 		stores = append(stores, testUrStore(ids[i], "Claude Code", sidecar.RedactionStoreSpill, fmt.Sprintf("/h/tool-results/%d.txt", i)))
 	}
@@ -172,6 +175,17 @@ func TestUrRedactionStoreWords(t *testing.T) {
 			if line := urRedactionStoreLine(store); !strings.HasPrefix(line, want) || !strings.Contains(line, word) {
 				t.Errorf("a %s %s reads: %s", state, kind, line)
 			}
+		}
+	}
+	for reason, want := range map[string]string{
+		sidecar.RedactionStoreReasonGone:   `Not changed: Codex's session transcript "/h/file" was moved or removed before it could be rewritten. If it was moved, it still holds it: run ur redactions stores abababababab to look again.`,
+		sidecar.RedactionStoreReasonSealed: `so that session may not resume once it is masked. To answer for that, run ur redactions stores abababababab.`,
+		sidecar.RedactionStoreReasonSize:   `Not changed: Codex's session transcript "/h/file" still holds it, and it is too large.`,
+	} {
+		store := testUrStore("s", "Codex", sidecar.RedactionStoreTranscript, "/h/file")
+		store.State, store.Reason, store.EntryIds = sidecar.RedactionStoreRefused, reason, []string{strings.Repeat("ab", 32)}
+		if line := urRedactionStoreLine(store); !strings.HasSuffix(line, want) {
+			t.Errorf("a file refused as %s reads: %s", reason, line)
 		}
 	}
 	waiting := testUrStore("s", "Codex", sidecar.RedactionStoreTranscript, "/h/rollout.jsonl")

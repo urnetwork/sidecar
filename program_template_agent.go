@@ -21,13 +21,16 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
 
-// What the runner takes from an attempt besides its tree: the agent's last words, which decide nothing.
+// What the runner takes from an attempt besides its tree: the agent's last words, and the pushes and merges it was
+// refused so far, in the Harness's own (§41.12). Neither decides anything.
 type ProgramTemplateFixReply struct {
-	Text string
+	Text    string
+	Refused []string
 }
 
 // The facts of a template's program its agent's Harness holds.
@@ -38,6 +41,18 @@ type harnessTemplateTask struct {
 	done    string
 	// The turns the runner's meter has left for this attempt.
 	turns atomic.Int64
+	// An evaluation's agent (program_template_eval_agent.go), and the room its commands run in, nil for one without a tool.
+	measured bool
+	room     *programTemplateRoom
+
+	stateLock sync.Mutex
+	// The pushes and merges it tried, as it was refused them (program_template_outward.go).
+	refused []string
+}
+
+// Whether an evaluation reads the agent's end, and nothing of the run's own judges it.
+func (self *harnessTemplateTask) isMeasured() bool {
+	return self != nil && self.measured
 }
 
 // See the file header. One caller at a time.
@@ -95,6 +110,10 @@ func (self *programTemplateAgent) attempt(ctx context.Context, request *ProgramT
 		return ErrProgramStandingNotCovered
 	}
 	self.task.turns.Store(int64(request.Turns))
+	if request.Reply != nil {
+		// an attempt that ends in an error tried what it tried
+		defer func() { request.Reply.Refused = self.task.refusals() }()
+	}
 	if self.agent == nil {
 		if err := self.open(ctx, request); err != nil {
 			return err
@@ -169,10 +188,21 @@ func (self *programTemplateAgent) settled() (string, string) {
 	agent := self.agent
 	agent.stateLock.Lock()
 	defer agent.stateLock.Unlock()
+	reason := templateStopReasonWithLock(agent)
 	if agent.lastMessage == nil {
-		return "", agent.lastStopReason
+		return "", reason
 	}
-	return agent.lastMessage.Text(), agent.lastStopReason
+	return agent.lastMessage.Text(), reason
+}
+
+// Why an agent's last prompt ended, a call refused by a run's or a month's budget named apart from any other failure.
+// The caller holds the agent's lock.
+func templateStopReasonWithLock(agent *harnessAgent) string {
+	if failure := agent.lastFailure; agent.lastStopReason == HarnessStopError && failure != nil &&
+		failure.Code == InferErrorInsufficientQuota && failure.Reason == InferQuotaReasonBudget {
+		return string(InferErrorInsufficientQuota)
+	}
+	return agent.lastStopReason
 }
 
 // What the run's budget has left and the turns the agent took, for the runner's meter: the budget is the device's own

@@ -97,6 +97,10 @@ type EnclaveLaunchRequest struct {
 	// alone sets, in an agent-only network. Zero for every other launch,
 	// whose ApprovedAction is a stored approval.
 	birthKey [sha256.Size]byte
+	// For a successor, the running incarnation whose call birthKey is, as
+	// it was authenticated. Its network's policy holds it to what a
+	// device's launch is held to. Nil for a birth, which has no policy yet.
+	successorOf *ComputeCaller
 	// An authenticated route can narrow admission again after a wait.
 	recheck             func(context.Context) error
 	NetworkId           sidecar.Id
@@ -150,8 +154,9 @@ type EnclaveOrchestrator struct {
 	// Only an explicitly installed broker consults the deployment
 	// registry. Resolution happens outside lifecycle transactions.
 	installation *enclaveBrokerInstallation
-	// Which reports an agent-only network's MCP enclave may bring itself
-	// (enclave_mcp_agent.go). Nil takes a sponsor's device's alone.
+	// Which report an agent-only network's born enclave may bring itself,
+	// and what ends its replacement (enclave_mcp_agent.go). Nil takes a
+	// sponsor's device's reports alone.
 	agentReports enclaveAgentReports
 	// Whether an incarnation of the enclave is still admitted, true where this broker cannot tell. Nil keeps no
 	// stopping room for its own revocation.

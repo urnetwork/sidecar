@@ -7,6 +7,7 @@
 //	tools   the artifacts they come from, unpacked by the daemon, never by the container
 //	tree    the checkout an agent works in and an install's files are read back from
 //	check   a copy of one tree for one check, gone with it, so nothing a check writes is a change of the repository's
+//	room    one measured agent's own tree, home and scratch (program_template_eval_room.go)
 //
 // The daemon decides which command runs, with which environment and in which copy. What comes back is bytes: the check's
 // report and its exit code, read outside the container.
@@ -38,6 +39,7 @@ type programTemplateSandbox struct {
 	made       bool
 	closed     bool
 	checks     int
+	rooms      int
 }
 
 // What one program in the container is started with.
@@ -51,6 +53,8 @@ type programTemplateCommand struct {
 	// error stream is dropped: it may quote the repository, and no reader takes a finding from it.
 	stdout io.Writer
 	limit  int
+	// The measured agent's room it runs in, with the room's own directory and environment, nil for the checkout's.
+	room *programTemplateRoom
 }
 
 // A sandbox of its own directory. Nothing is made in the container before the first use.
@@ -87,6 +91,9 @@ func (self *programTemplateSandbox) exec(ctx context.Context, command *programTe
 	process := &harnessEnclaveProcess{stop: make(chan struct{}), completed: make(chan struct{}),
 		stdout: harnessEnclaveStream{byteCount: command.limit}}
 	spec := &EnclaveContainerExec{User: "root", Argv: command.argv, Env: env, Dir: path.Join(self.root, command.dir), Stdin: command.stdin, Stdout: &process.stdout, Stderr: &process.stderr}
+	if command.room != nil {
+		spec.Argv, spec.Env, spec.Dir = command.room.argv(command.argv), command.room.env, self.root
+	}
 	if !self.made {
 		spec.Dir = ""
 	}

@@ -6,19 +6,22 @@
 //	homes     a harness's home is known from the transcript its session's hooks name, and from nothing else
 //	          (scrub_store_layout.go), so a harness never attached is never read
 //	search    after a redaction, every store of the homes known that holds the value is named, newest first, inside a
-//	          bound; the next search goes on from there. Nothing is written
+//	          bound; the next search goes on from there, and a file that takes a whole search by itself is given up, so
+//	          each one gets further. Nothing is written
 //	accept    only a store the person was offered for these values, and names now, is rewritten. The answer is good for
-//	          that store and those values this once: found again, it is asked about again
+//	          that store and those values this once: found again, it is asked about again. So is one that was moved, or
+//	          that came to need a warning the offer did not hold, before its turn came
 //	wait      a store its harness holds is rewritten once it lets go: its session ended by its hook and its process
 //	          gone, or its hook alone and SettleInterval, or its process gone without one; and no other program has the
-//	          file open. For a session ur does not know, the file must have been left alone for QuietInterval. The
+//	          file open. For a session no network here knows, the file must have been left alone for QuietInterval. The
 //	          answer outlives a restart, and is tried again at each look at the list and every RetryInterval
-//	capture   a transcript the ingest reads by offset moves under it when it is rewritten: its revision, raised before
-//	          the swap, has the ingest find its place again by line, which a rewrite never changes
-//	kept      stores, in the sealed directory beside the list: paths, session ids and process ids, ids of entries, and
-//	          counts; never a value or a byte of a harness's file
+//	capture   a transcript the ingest reads by offset moves under it when it is rewritten, and keeps its lines: the
+//	          ingest notices, and finds its place again by line (mcp/ingest_stores.go)
+//	kept      stores, in the sealed directory beside the list: paths as they stand on disk, session ids and process ids,
+//	          ids of entries, and counts; never a byte of a harness's file. A view masks a path that holds a value
 //
-// One search or rewrite runs at a time. Safe for concurrent use.
+// One search or rewrite runs at a time, and one rewrite among the networks of a process (scrub_store_homes.go). Safe for
+// concurrent use.
 
 package sidecar
 
@@ -32,7 +35,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -86,6 +88,8 @@ type redactionStoreRow struct {
 	File string `json:"file"`
 	// Path is empty: a view makes it, masked
 	Store *RedactionStore `json:"store"`
+	// how many places the swap under way masks, kept before it: after a crash past it nothing in the file says so
+	Swap int `json:"swap,omitempty"`
 }
 
 // The state file.
@@ -94,9 +98,8 @@ type redactionStoresFile struct {
 	Homes    []*redactionStoreHome    `json:"homes"`
 	Sessions []*redactionStoreSession `json:"sessions"`
 	Rows     []*redactionStoreRow     `json:"rows"`
-	// raised at each swap of a transcript, and what it was at each one's last
-	Revision  uint64            `json:"revision,omitempty"`
-	Revisions map[string]uint64 `json:"revisions,omitempty"`
+	// a home was forgotten for HomeCount, so no search can say that it read everything
+	HomeForgotten bool `json:"home_forgotten,omitempty"`
 }
 
 // One file a search takes up.
@@ -110,6 +113,11 @@ type redactionStoreFile struct {
 	time   time.Time
 }
 
+// Whether the file is as it was at other, nil for none.
+func (self *redactionStoreFile) same(other *redactionStoreFile) bool {
+	return other != nil && other.size == self.size && other.time.Equal(self.time)
+}
+
 // What a search found, for the answer that may follow it.
 type redactionStoreOffer struct {
 	file  *redactionStoreFile
@@ -120,8 +128,13 @@ type redactionStoreOffer struct {
 // writes it.
 type redactionStoreSearch struct {
 	entryIds []string
+	// the files looked at for a value as written, by id: those that hold one, and those that may in another form
+	hits   map[string]*redactionStoreFile
+	others map[string]*redactionStoreFile
 	// the files read to their end, by id
 	read map[string]*redactionStoreFile
+	// the files a whole search was not enough for, by id
+	given map[string]*redactionStoreFile
 	// what holds a value, by id
 	offers map[string]*redactionStoreOffer
 }
@@ -134,6 +147,8 @@ type redactionStoresArgs struct {
 	// the sealed directory the list is in
 	store func() (SidecarStore, error)
 	list  *RedactionList
+	// what the networks of this process share, nil for one alone
+	homes *HarnessHomes
 	// ends every search and rewrite
 	ctx context.Context
 }
@@ -144,12 +159,11 @@ type redactionStores struct {
 	releases *attachedPathManifest
 	// whether another program has a file open, and whether that could be read; a test's own
 	openElsewhere func(name string) (held bool, known bool)
+	// how a search or a rewrite is bounded; a test's own
+	bound func(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc)
 
 	// holds one token: one search or rewrite at a time, across their file reads
 	work chan struct{}
-
-	// a transcript is opened for the capture, or swapped, never both
-	swapLock sync.Mutex
 
 	stateLock sync.Mutex
 	file      *redactionStoresFile
@@ -171,9 +185,13 @@ func newRedactionStores(args redactionStoresArgs) (*redactionStores, error) {
 		return nil, err
 	}
 	args.clock = clockOrReal(args.clock)
+	if args.homes == nil {
+		args.homes = NewHarnessHomes()
+	}
 	self := &redactionStores{redactionStoresArgs: args, releases: releases, openElsewhere: scrubStoreOpenElsewhere,
-		work: make(chan struct{}, 1), processes: SystemProcessTable()}
+		bound: context.WithTimeout, work: make(chan struct{}, 1), processes: SystemProcessTable()}
 	self.work <- struct{}{}
+	self.homes.join(self)
 	return self, nil
 }
 
@@ -190,7 +208,7 @@ func (self *redactionStores) loadWithLock() error {
 	file := &redactionStoresFile{}
 	reader, err := store.Open(redactionStoresName)
 	if errors.Is(err, ErrSidecarStoreAbsent) {
-		self.file = &redactionStoresFile{Version: redactionStoresVersion, Revisions: map[string]uint64{}}
+		self.file = &redactionStoresFile{Version: redactionStoresVersion}
 		return nil
 	}
 	if err != nil {
@@ -206,9 +224,6 @@ func (self *redactionStores) loadWithLock() error {
 		slices.ContainsFunc(file.Rows, func(row *redactionStoreRow) bool { return row == nil || row.Store == nil }) {
 		return ErrRedactionListUnavailable
 	}
-	if file.Revisions == nil {
-		file.Revisions = map[string]uint64{}
-	}
 	self.file = file
 	return nil
 }
@@ -217,6 +232,7 @@ func (self *redactionStores) loadWithLock() error {
 func (self *redactionStores) saveWithLock() error {
 	file := self.file
 	slices.SortStableFunc(file.Homes, func(a *redactionStoreHome, b *redactionStoreHome) int { return cmp.Compare(b.SeenMs, a.SeenMs) })
+	file.HomeForgotten = file.HomeForgotten || self.settings.HomeCount < len(file.Homes)
 	file.Homes = file.Homes[:min(len(file.Homes), self.settings.HomeCount)]
 	slices.SortStableFunc(file.Sessions, func(a *redactionStoreSession, b *redactionStoreSession) int { return cmp.Compare(b.SeenMs, a.SeenMs) })
 	file.Sessions = file.Sessions[:min(len(file.Sessions), self.settings.SessionCount)]
@@ -233,10 +249,6 @@ func (self *redactionStores) saveWithLock() error {
 	}
 	slices.Reverse(rows)
 	file.Rows = rows
-	if self.settings.SessionCount < len(file.Revisions) {
-		// a transcript with no revision reads as moved, which costs its next tail a count of its lines
-		clear(file.Revisions)
-	}
 	data, err := json.Marshal(file)
 	if err != nil {
 		return err
@@ -266,9 +278,11 @@ func (self *redactionStores) note(session *HarnessStoreSession) error {
 	if transcript := filepath.Clean(session.TranscriptPath); session.TranscriptPath != "" && filepath.IsAbs(transcript) {
 		home = layout.home(transcript, session.SessionId)
 	}
-	if user, err := os.UserHomeDir(); err == nil && home == filepath.Clean(user) || home == filepath.Dir(home) {
+	if home != "" {
 		// a transcript that makes a home of everything the person has
-		home = ""
+		if user, err := os.UserHomeDir(); err == nil && scrubStoreFolderHolds(home, filepath.Clean(user)) || home == filepath.Dir(home) {
+			home = ""
+		}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -292,8 +306,13 @@ func (self *redactionStores) note(session *HarnessStoreSession) error {
 	}
 	kept := self.file.Sessions[at]
 	kept.SeenMs = now
-	if session.Process.Known() && kept.Process != session.Process {
-		kept.Process, changed = session.Process, true
+	process := session.Process
+	if !session.Ended && process.Known() && !self.aliveWithLock(process) {
+		// the session went on in a process that could not be read, and this is the one it had before
+		process = ProcessIdentity{}
+	}
+	if (process.Known() || !session.Ended) && kept.Process != process {
+		kept.Process, changed = process, true
 	}
 	if session.Ended != (kept.EndedMs != 0) {
 		kept.EndedMs, changed = 0, true
@@ -315,64 +334,64 @@ func (self *redactionStores) note(session *HarnessStoreSession) error {
 	return self.saveWithLock()
 }
 
-// Opens a transcript for the capture, with its revision: a rewrite never swaps it in between.
-func (self *redactionStores) openTranscript(name string) (*os.File, uint64, error) {
-	self.swapLock.Lock()
-	defer self.swapLock.Unlock()
-	revision := func() uint64 {
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		if self.loadWithLock() != nil {
-			return 0
-		}
-		return self.file.Revisions[filepath.Clean(name)]
-	}()
-	file, err := os.Open(name)
-	return file, revision, err
+// Whether inside is folder, or stands in it. Both are clean.
+func scrubStoreFolderHolds(folder string, inside string) bool {
+	relative, err := filepath.Rel(folder, inside)
+	return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+// Whether a process still runs; one that can't be told of does.
+func (self *redactionStores) aliveWithLock(process ProcessIdentity) bool {
+	found, err := self.processes.Process(process.Pid)
+	return err == nil && found.Identity == process || err != nil && !errors.Is(err, ErrProcessUnknown)
 }
 
 // Whether a session may still write its files. certain is false where neither its end nor its process is known.
 func (self *redactionStores) openWithLock(session *redactionStoreSession, now time.Time) (open bool, certain bool) {
-	alive, known := true, session.Process.Known()
-	if known {
-		process, err := self.processes.Process(session.Process.Pid)
-		alive = err == nil && process.Identity == session.Process || err != nil && !errors.Is(err, ErrProcessUnknown)
-	}
+	known := session.Process.Known()
+	alive := !known || self.aliveWithLock(session.Process)
 	if session.EndedMs != 0 {
 		return alive && now.Before(time.UnixMilli(session.EndedMs).Add(self.settings.SettleInterval)), true
 	}
 	return alive, known
 }
 
-// Whether the file is held: by a session of its harness's, by another program, or, where neither can be told, by having
-// been written lately.
+// What this network's sessions say of a file: open where one that writes it is known to be, closed where one was and is
+// over, and unsure where one may be open or the sessions can't be read.
+func (self *redactionStores) sessions(file *redactionStoreFile, now time.Time) (open bool, closed bool, unsure bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.loadWithLock() != nil {
+		return false, false, true
+	}
+	for _, session := range self.file.Sessions {
+		if session.Harness != file.home.Harness || session.Home != file.home.Path ||
+			file.place.hold == scrubStoreHoldSession && !file.layout.names(file.place.session, session.SessionId) {
+			continue
+		}
+		sessionOpen, certain := self.openWithLock(session, now)
+		open = open || sessionOpen && certain
+		closed = closed || !sessionOpen
+		unsure = unsure || sessionOpen && !certain
+	}
+	return open, closed, unsure
+}
+
+// Whether the file is held: by a session of its harness's that any network here was told of, by another program, or,
+// where neither can be told, by having been written lately.
 func (self *redactionStores) held(home *os.Root, file *redactionStoreFile) bool {
 	now := self.clock.Now()
-	open, certain := func() (bool, bool) {
-		if file.place.hold == scrubStoreHoldMoment {
-			return false, true
+	certain := file.place.hold == scrubStoreHoldMoment
+	if !certain {
+		doubt := false
+		for _, stores := range self.homes.joined() {
+			open, closed, unsure := stores.sessions(file, now)
+			if open {
+				return true
+			}
+			certain, doubt = certain || closed, doubt || unsure
 		}
-		self.stateLock.Lock()
-		defer self.stateLock.Unlock()
-		certain := false
-		for _, session := range self.file.Sessions {
-			if session.Harness != file.home.Harness || session.Home != file.home.Path ||
-				file.place.hold == scrubStoreHoldSession && !file.layout.names(file.place.session, session.SessionId) {
-				continue
-			}
-			sessionOpen, sessionCertain := self.openWithLock(session, now)
-			if sessionOpen && sessionCertain {
-				return true, true
-			}
-			if sessionOpen {
-				return false, false
-			}
-			certain = true
-		}
-		return false, certain
-	}()
-	if open {
-		return true
+		certain = certain && !doubt
 	}
 	elsewhere, known := self.openElsewhere(filepath.Join(file.home.Path, filepath.FromSlash(file.name)))
 	if elsewhere {
@@ -418,8 +437,10 @@ func (self *redactionStores) files(ctx context.Context, homes []*redactionStoreH
 			complete = complete && errors.Is(err, fs.ErrNotExist)
 			continue
 		}
+		left := []string{}
 		take := func(name string, info fs.FileInfo) {
-			if strings.HasPrefix(path.Base(name), scrubStoreTempPrefix) {
+			if scrubStoreIsTemp(name) {
+				left = append(left, name)
 				return
 			}
 			if info.Mode()&fs.ModeSymlink != 0 || scrubStoreIsPacked(name) {
@@ -447,7 +468,7 @@ func (self *redactionStores) files(ctx context.Context, homes []*redactionStoreH
 					}
 					return nil
 				}
-				if databases && !scrubStoreIsDatabase(name) {
+				if databases && !scrubStoreIsDatabase(name) && !scrubStoreIsTemp(name) {
 					return nil
 				}
 				info, err := entry.Info()
@@ -466,6 +487,16 @@ func (self *redactionStores) files(ctx context.Context, homes []*redactionStoreH
 		for start, below := range layout.databaseRoots {
 			walk(start, below, true)
 		}
+		if 0 < len(left) {
+			// a copy a crash left beside a file it was to replace: it lacks what was masked then, and may hold what the
+			// person redacts now. A rewrite under way still needs its own
+			self.homes.idle(func() {
+				for _, name := range left {
+					err := root.Remove(name)
+					complete = complete && (err == nil || errors.Is(err, fs.ErrNotExist))
+				}
+			})
+		}
 		root.Close()
 	}
 	slices.SortStableFunc(files, func(a *redactionStoreFile, b *redactionStoreFile) int {
@@ -478,17 +509,21 @@ func (self *redactionStores) files(ctx context.Context, homes []*redactionStoreH
 }
 
 // The version a home's newest transcript names last, empty where none names one.
-func (self *redactionStores) homeVersion(ctx context.Context, home *redactionStoreHome, files []*redactionStoreFile, matcher *scrubStoreMatcher) string {
+func (self *redactionStores) homeVersion(ctx context.Context, home *redactionStoreHome, files []*redactionStoreFile) string {
 	for _, file := range files {
 		if file.home != home || file.place.kind != RedactionStoreTranscript {
 			continue
 		}
-		pass, err := self.pass(ctx, file, matcher)
-		if err != nil {
-			continue
-		}
-		if 0 < len(pass.versions) {
-			return pass.versions[len(pass.versions)-1]
+		version := func() string {
+			opened, err := self.open(file)
+			if err != nil {
+				return ""
+			}
+			defer opened.Close()
+			return scrubStoreLastVersion(ctx, opened, file.layout.shape, self.settings)
+		}()
+		if version != "" || ctx.Err() != nil {
+			return version
 		}
 	}
 	return ""
@@ -553,54 +588,85 @@ func (self *redactionStores) find(ctx context.Context, entryIds []string, timeou
 	if err != nil {
 		return nil, err
 	}
-	workCtx, cancel := context.WithTimeout(ctx, timeout)
+	workCtx, cancel := self.bound(ctx, timeout)
 	defer cancel()
 	end, err := self.begin(workCtx)
 	if err != nil {
 		return nil, err
 	}
 	defer end()
-	self.settleOwned(workCtx)
-	homes, search, err := func() ([]*redactionStoreHome, *redactionStoreSearch, error) {
+	func() {
+		// a long rewrite leaves most of the search its time
+		settleCtx, cancel := self.bound(workCtx, self.settings.DecideTimeout)
+		defer cancel()
+		self.settleOwned(settleCtx, false)
+	}()
+	homes, forgotten, search, err := func() ([]*redactionStoreHome, bool, *redactionStoreSearch, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if err := self.loadWithLock(); err != nil {
-			return nil, nil, err
+			return nil, false, nil, err
 		}
 		if self.search == nil || !slices.Equal(self.search.entryIds, matcher.entryIds) {
-			self.search = &redactionStoreSearch{entryIds: matcher.entryIds, read: map[string]*redactionStoreFile{}, offers: map[string]*redactionStoreOffer{}}
+			self.search = &redactionStoreSearch{entryIds: matcher.entryIds, hits: map[string]*redactionStoreFile{}, others: map[string]*redactionStoreFile{},
+				read: map[string]*redactionStoreFile{}, given: map[string]*redactionStoreFile{}, offers: map[string]*redactionStoreOffer{}}
 		}
-		return slices.Clone(self.file.Homes), self.search, nil
+		return slices.Clone(self.file.Homes), self.file.HomeForgotten, self.search, nil
 	}()
 	if err != nil {
 		return nil, err
 	}
 	files, complete := self.files(workCtx, homes)
-	pending := []*redactionStoreFile{}
+	complete = complete && !forgotten
 	stands := map[string]bool{}
+	// the files that hold it as written come first, so a search cut short still names the likeliest
+	looks, hits, others := []*redactionStoreFile{}, []*redactionStoreFile{}, []*redactionStoreFile{}
 	for _, file := range files {
 		stands[file.id] = true
-		if read := search.read[file.id]; read == nil || read.size != file.size || !read.time.Equal(file.time) {
-			pending = append(pending, file)
+		switch {
+		case file.same(search.given[file.id]):
+			complete = false
+		case file.same(search.read[file.id]):
+		case file.same(search.hits[file.id]):
+			hits = append(hits, file)
+		case file.same(search.others[file.id]):
+			others = append(others, file)
+		default:
+			looks = append(looks, file)
 		}
 	}
-	// the files that hold it as written come first, so a search cut short still names the likeliest
-	hits, others := []*redactionStoreFile{}, []*redactionStoreFile{}
-	for i, file := range pending {
+	// whether a file the bound cut is given up: the one a whole search began with, so each search gets further
+	whole := self.settings.SearchTimeout <= timeout
+	giveUp := func(file *redactionStoreFile) bool {
+		if !whole || ctx.Err() != nil {
+			return false
+		}
+		search.given[file.id] = file
+		complete = false
+		return true
+	}
+	for 0 < len(looks) && workCtx.Err() == nil {
+		file := looks[0]
 		held, err := self.quick(workCtx, file, matcher)
 		if workCtx.Err() != nil {
-			others = append(others, pending[i:]...)
+			if giveUp(file) {
+				looks = looks[1:]
+			}
 			break
 		}
+		whole = false
+		looks = looks[1:]
 		switch {
 		case err != nil:
 			complete = complete && errors.Is(err, fs.ErrNotExist)
 		case held:
+			search.hits[file.id] = file
 			hits = append(hits, file)
 		case file.place.format == scrubStoreFormatDatabase:
 			// a database's pages are looked at as written alone
 			search.read[file.id] = file
 		default:
+			search.others[file.id] = file
 			others = append(others, file)
 		}
 	}
@@ -609,9 +675,24 @@ func (self *redactionStores) find(ctx context.Context, entryIds []string, timeou
 	for 0 < len(remaining) && workCtx.Err() == nil {
 		file := remaining[0]
 		pass, err := self.pass(workCtx, file, matcher)
+		if workCtx.Err() == nil && err == nil && pass.holds() && len(pass.versions) == 0 {
+			if _, ok := versions[file.home]; !ok {
+				versions[file.home] = self.homeVersion(workCtx, file.home, files)
+			}
+		}
 		if workCtx.Err() != nil {
+			if giveUp(file) {
+				remaining = remaining[1:]
+				if search.hits[file.id] != nil {
+					large := &scrubStorePass{}
+					large.refuse(RedactionStoreReasonSize)
+					large.entryIds = matcher.entryIds
+					search.offers[file.id] = &redactionStoreOffer{file: file, store: redactionStoreOf(file, large)}
+				}
+			}
 			break
 		}
+		whole = false
 		remaining = remaining[1:]
 		delete(search.offers, file.id)
 		if err != nil {
@@ -619,13 +700,6 @@ func (self *redactionStores) find(ctx context.Context, entryIds []string, timeou
 			continue
 		}
 		if pass.holds() {
-			if _, ok := versions[file.home]; !ok && len(pass.versions) == 0 {
-				versions[file.home] = self.homeVersion(workCtx, file.home, files, matcher)
-				if workCtx.Err() != nil {
-					remaining = append([]*redactionStoreFile{file}, remaining...)
-					break
-				}
-			}
 			pass.refuse(self.versionRefusal(file.home.Harness, pass.versions, versions[file.home]))
 			search.offers[file.id] = &redactionStoreOffer{file: file, store: redactionStoreOf(file, pass)}
 		}
@@ -635,7 +709,9 @@ func (self *redactionStores) find(ctx context.Context, entryIds []string, timeou
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	view := &RedactionStoresView{Stores: []*RedactionStore{}, Checked: complete && len(remaining) == 0 && !matcher.blind, Remaining: len(remaining),
+	// a file not looked at yet takes a look and a reading, so this falls with either
+	left := 2*len(looks) + len(remaining)
+	view := &RedactionStoresView{Stores: []*RedactionStore{}, Checked: complete && left == 0 && !matcher.blind, Remaining: left,
 		Unsearched: self.unsearched(matcher.entryIds, homes)}
 	view.Stores, err = self.view(matcher.entryIds, func(id string) bool { return stands[id] }, search)
 	return view, err
@@ -743,6 +819,7 @@ func (self *redactionStores) accept(ctx context.Context, entryIds []string, stor
 				offers = append(offers, offer)
 			}
 		}
+		before := slices.Clone(self.file.Rows)
 		for _, offer := range offers {
 			accepted := *offer.store
 			accepted.EntryIds = slices.Clone(matcher.entryIds)
@@ -763,15 +840,19 @@ func (self *redactionStores) accept(ctx context.Context, entryIds []string, stor
 			})
 			self.file.Rows = append(self.file.Rows, &redactionStoreRow{Home: offer.file.home.Path, File: offer.file.name, Store: &accepted})
 		}
-		// the answer is kept before the first file changes, so a restart finishes it
-		return self.saveWithLock()
+		// the answer is kept before the first file changes, so a restart finishes it; one that can't be kept is none
+		if err := self.saveWithLock(); err != nil {
+			self.file.Rows = before
+			return err
+		}
+		return nil
 	}(); err != nil {
 		return nil, err
 	}
 	// what this does not reach is tried again soon: the answer stands
-	settleCtx, cancel := context.WithTimeout(ctx, self.settings.SearchTimeout)
+	settleCtx, cancel := self.bound(ctx, self.settings.SearchTimeout)
 	defer cancel()
-	self.settleOwned(settleCtx)
+	self.settleOwned(settleCtx, false)
 	view := &RedactionStoresView{}
 	view.Stores, err = self.view(matcher.entryIds, func(string) bool { return true }, func() *redactionStoreSearch {
 		self.stateLock.Lock()
@@ -781,8 +862,9 @@ func (self *redactionStores) accept(ctx context.Context, entryIds []string, stor
 	return view, err
 }
 
-// Tries every accepted store that waits, and the next try is armed where one still does. The work token is held.
-func (self *redactionStores) settleOwned(ctx context.Context) {
+// Tries every accepted store that waits, and the next try is armed where one still does. whole says that ctx gives one
+// file all the time there is, so the first of them that takes longer is refused. The work token is held.
+func (self *redactionStores) settleOwned(ctx context.Context, whole bool) {
 	waiting := func() []*redactionStoreRow {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -791,7 +873,7 @@ func (self *redactionStores) settleOwned(ctx context.Context) {
 		}
 		return self.waitingWithLock()
 	}()
-	for _, row := range waiting {
+	for i, row := range waiting {
 		if ctx.Err() != nil {
 			break
 		}
@@ -802,27 +884,32 @@ func (self *redactionStores) settleOwned(ctx context.Context) {
 			store := row.Store
 			switch {
 			case errors.Is(err, errScrubStoreHeld):
-				store.Reason = RedactionStoreReasonOpen
+				store.Reason, row.Swap = RedactionStoreReasonOpen, 0
 				return
 			case errors.Is(err, errScrubStoreRefused):
 				store.State, store.Reason = RedactionStoreRefused, pass.refused
 			case errors.Is(err, fs.ErrNotExist):
-				// its harness cleaned it up: nothing of it is left to rewrite
-				store.State, store.Reason, store.Count, store.Left = RedactionStoreRedacted, "", 0, 0
+				// nothing says where it went, so nothing says that it is redacted
+				store.State, store.Reason = RedactionStoreRefused, RedactionStoreReasonGone
+			case err != nil && whole && i == 0 && errors.Is(ctx.Err(), context.DeadlineExceeded):
+				store.State, store.Reason = RedactionStoreRefused, RedactionStoreReasonSize
 			case err != nil:
-				store.Reason = RedactionStoreReasonChanged
-				if ctx.Err() == nil && self.log != nil {
+				if ctx.Err() == nil && store.Reason != RedactionStoreReasonChanged && self.log != nil {
 					self.log.Warningf("[redaction]a harness's file could not be rewritten yet: %s", redactionStoreErrorWord(err))
 				}
+				store.Reason = RedactionStoreReasonChanged
 				return
+			case pass.count == 0 && 0 < row.Swap:
+				// the swap was done before a crash, or before what followed it failed
+				store.State, store.Reason, store.Count, store.Left = RedactionStoreRedacted, "", row.Swap, pass.left
 			default:
 				store.State, store.Reason, store.Count, store.Left, store.Sealed = RedactionStoreRedacted, "", pass.count, pass.left, pass.sealed
 			}
+			row.Swap = 0
 			store.FinishedMs = self.clock.Now().UnixMilli()
 			if self.search != nil {
 				// what the last search said of the file is over
-				delete(self.search.offers, store.Id)
-				delete(self.search.read, store.Id)
+				self.search.forget(store.Id)
 			}
 			if err := self.saveWithLock(); err != nil && self.log != nil {
 				self.log.Warningf("[redaction]a rewritten file's note was not kept: %s", redactionStoreErrorWord(err))
@@ -833,6 +920,14 @@ func (self *redactionStores) settleOwned(ctx context.Context) {
 	defer self.stateLock.Unlock()
 	if self.file != nil {
 		self.retryWithLock()
+	}
+}
+
+// Has the next search look at a file again from the start.
+func (self *redactionStoreSearch) forget(id string) {
+	delete(self.offers, id)
+	for _, files := range []map[string]*redactionStoreFile{self.hits, self.others, self.read, self.given} {
+		delete(files, id)
 	}
 }
 
@@ -858,40 +953,48 @@ func (self *redactionStores) rewrite(ctx context.Context, row *redactionStoreRow
 	if !ok {
 		return &scrubStorePass{refused: RedactionStoreReasonFormat}, errScrubStoreRefused
 	}
+	end, err := self.homes.begin(ctx)
+	if err != nil {
+		// another network's rewrite took all of the time
+		return nil, errors.Join(errScrubStoreHeld, err)
+	}
+	defer end()
 	root, err := os.OpenRoot(row.Home)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
 	return matcher.rewrite(ctx, &scrubStoreRewrite{home: root, name: file.name, id: file.id, place: file.place, shape: file.layout.shape,
-		versions: func(pass *scrubStorePass) string {
+		refusal: func(pass *scrubStorePass) string {
 			homeVersion := ""
 			if len(pass.versions) == 0 {
 				files, _ := self.files(ctx, []*redactionStoreHome{home})
-				homeVersion = self.homeVersion(ctx, home, files, matcher)
+				homeVersion = self.homeVersion(ctx, home, files)
 			}
-			return self.versionRefusal(home.Harness, pass.versions, homeVersion)
+			if reason := self.versionRefusal(home.Harness, pass.versions, homeVersion); reason != "" {
+				return reason
+			}
+			if pass.sealed && !row.Store.Sealed {
+				// the session went on since: the person was never told that it may not resume
+				return RedactionStoreReasonSealed
+			}
+			return ""
 		},
 		free: func() bool { return !self.held(root, file) },
-		commit: func(swap func() error) error {
-			self.swapLock.Lock()
-			defer self.swapLock.Unlock()
-			if file.place.kind == RedactionStoreTranscript {
-				if err := self.move(filepath.Join(row.Home, filepath.FromSlash(row.File))); err != nil {
-					return errors.Join(errScrubStoreHeld, err)
-				}
+		commit: func(pass *scrubStorePass, swap func() error) error {
+			if err := self.keepSwap(row, pass.count); err != nil {
+				return errors.Join(errScrubStoreHeld, err)
 			}
 			return swap()
 		},
 	})
 }
 
-// Notes, before a transcript is swapped, that its bytes move.
-func (self *redactionStores) move(name string) error {
+// Keeps, before a file is swapped, how many places the swap masks, so a crash right after it loses no count.
+func (self *redactionStores) keepSwap(row *redactionStoreRow, count int) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.file.Revision += 1
-	self.file.Revisions[filepath.Clean(name)] = self.file.Revision
+	row.Swap = count
 	return self.saveWithLock()
 }
 
@@ -917,7 +1020,7 @@ func (self *redactionStores) retryWithLock() {
 			defer self.stateLock.Unlock()
 			self.retryStop = nil
 		}()
-		self.settle(self.settings.SearchTimeout)
+		self.settle(self.settings.RewriteTimeout, true)
 	})
 }
 
@@ -931,16 +1034,22 @@ func (self *redactionStores) resume() {
 	}
 }
 
-// Tries what waits, for at most timeout.
-func (self *redactionStores) settle(timeout time.Duration) {
-	ctx, cancel := context.WithTimeout(self.ctx, timeout)
+// Tries what waits, for at most timeout; whole as settleOwned's.
+func (self *redactionStores) settle(timeout time.Duration, whole bool) {
+	ctx, cancel := self.bound(self.ctx, timeout)
 	defer cancel()
 	end, err := self.begin(ctx)
 	if err != nil {
+		// a search took all of it: what waits still has its next try
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.file != nil {
+			self.retryWithLock()
+		}
 		return
 	}
 	defer end()
-	self.settleOwned(ctx)
+	self.settleOwned(ctx, whole)
 }
 
 // What the person accepted, waiting and finished, for the list's own view; what waits is tried first.
@@ -957,7 +1066,7 @@ func (self *redactionStores) accepted() ([]*RedactionStore, error) {
 		return nil, err
 	}
 	if waiting {
-		self.settle(self.settings.DecideTimeout)
+		self.settle(self.settings.DecideTimeout, false)
 	}
 	return self.view(nil, nil, nil)
 }

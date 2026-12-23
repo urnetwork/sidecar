@@ -4,7 +4,7 @@
 // QD-1840), on FS-145's world under the policy scope4.go installs: a person restarts her enclaves on Google Cloud's TDX
 // and on AWS's SEV-SNP. Each is the next incarnation on the same VM and disk, with a B, a nonce and an invite of its
 // own, a kind 19 approval of its own and evidence her device checks again, and the one it replaces is revoked before
-// the VM stops. None needs a freshness ticket. One that measures another image is refused and loses its VM alone. Once
+// the VM stops. One she stopped is revoked by the stop, and its start is a restart too. None needs a freshness ticket. One that measures another image is refused and loses its VM alone. Once
 // the policy's own not_after passed, a restart is refused before anything is asked or touched, and the enclave runs on.
 
 package fault
@@ -118,6 +118,32 @@ func scope4Restarted(world *fs145World, cloud string, kind string, name string, 
 	})
 }
 
+// The person stops name's enclave: its incarnation revoked, its VM down with its disk, and no invite or start of another.
+func scope4Stopped(world *fs145World, cloud string, name string) *Step {
+	return fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
+		stackId, err := world.stack(name)
+		if err != nil {
+			return err
+		}
+		before, invites := world.world.Stacks().Record(stackId), len(world.world.Invites())
+		if err := world.world.Call(sidecar.DaemonMethodCloudStop, &sidecar.DaemonCloudStackParams{StackId: stackId}, nil); err != nil {
+			return fmt.Errorf("%s's stop: %w", name, err)
+		}
+		world.world.Settle()
+		_, held, err := fsCloudStackOf(world.fsCloudWorld, cloud, name)
+		if err != nil || held == nil || held.VmDeleted || held.State != sidecartest.FakeCloudStopped {
+			return fmt.Errorf("%s's VM after its stop: %+v, %v", name, held, err)
+		}
+		if world.world.Admitted(*before.SidecarId) {
+			return fmt.Errorf("%s's incarnation still stands after its stop", name)
+		}
+		if after := world.world.Stacks().Record(stackId); after.Incarnation != before.Incarnation || len(world.world.Invites()) != invites {
+			return fmt.Errorf("%s's stop began another incarnation: %+v", name, after)
+		}
+		return nil
+	})
+}
+
 // name's restart measures another image: refused by that check, its VM deleted alone, its disk kept and neither
 // incarnation standing. The person deletes what is left.
 func scope4RestartRefused(world *fs145World, cloud string, name string, fault fs145Fault) *Step {
@@ -195,6 +221,7 @@ func Scope4OwnCloudRestart(net *Net, dropAt int) *Schedule {
 		policy.refused(world, sidecar.ComputeRemoteLapseTicketUnavailable),
 		scope4Restarted(world, sidecar.CloudGcp, sidecar.CloudKindIndexerEnclave, "indexer", drop(0)),
 		scope4Restarted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents", drop(1)),
+		scope4Stopped(world, sidecar.CloudAws, "agents"),
 		scope4Restarted(world, sidecar.CloudAws, sidecar.CloudKindAgentsEnclave, "agents", drop(2)),
 		scope4RestartRefused(world, sidecar.CloudGcp, "spare on Google Cloud", wrong),
 		scope4RestartRefused(world, sidecar.CloudAws, "spare on AWS", wrong),

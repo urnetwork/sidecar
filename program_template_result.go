@@ -49,6 +49,8 @@ const (
 	ProgramTemplateNoteOwner = "owner"
 	// A change the checks themselves need, for a pull request of its own.
 	ProgramTemplateNoteChanges = "changes"
+	// A rule, a task or a draft the eval suite was asked for and didn't measure.
+	ProgramTemplateNoteUnmeasured = "unmeasured"
 )
 
 // One check's line in the result, by the linter's name where one tool runs several.
@@ -92,6 +94,8 @@ type ProgramTemplateRunResult struct {
 	// The same two for its "Changes checks:" pull request, which no fix depends on (§41.11).
 	Changes      *ProgramTemplateRunDelivery `json:"changes,omitempty"`
 	ChangesEnded *ProgramTemplateEndedPull   `json:"changes_ended,omitempty"`
+	// The eval suite's newest report on each rule, this run's and the earlier ones' that still stand (§41.19).
+	Reports []ProgramTemplateEvalRef `json:"reports,omitempty"`
 	// What a first run or an update installed in a repository on a git host, nil for any other run (§41.29).
 	Install *ProgramTemplateInstallRecord `json:"install,omitempty"`
 }
@@ -249,7 +253,7 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 	if run != nil {
 		result.Fixed, result.Left, result.Attempts = run.fixed, run.left, run.attempts
 		result.Checks = slices.Clone(run.checks)
-		result.Refusals = slices.Clone(run.refusals)
+		result.Refusals = slices.Concat(run.refusals, run.outward)
 		result.Failures = slices.Clone(run.failures)
 		result.Notes = slices.Clone(run.notes)
 		if run.score != nil {
@@ -345,6 +349,10 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		result.Checks[i].Name = templateResultText(result.Checks[i].Name, limit)
 	}
 	result.Notes = slices.Clone(self.Notes[:min(len(self.Notes), most)])
+	result.Reports = slices.Clone(self.Reports[:min(len(self.Reports), most)])
+	for i := range result.Reports {
+		result.Reports[i].Words = templateResultText(result.Reports[i].Words, limit)
+	}
 	result.Delivery, result.Changes = self.Delivery.clone(), self.Changes.clone()
 	delivered := slices.DeleteFunc([]*ProgramTemplateRunDelivery{result.Delivery, result.Changes}, func(delivery *ProgramTemplateRunDelivery) bool { return delivery == nil })
 	for _, delivery := range delivered {
@@ -372,6 +380,9 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 		if len(result.Notes) == 0 {
 			result.Notes = nil
 		}
+		if len(result.Reports) == 0 {
+			result.Reports = nil
+		}
 		raw, err := programCanonicalJson(&result)
 		if err != nil {
 			return nil, err
@@ -398,6 +409,9 @@ func (self *ProgramTemplateRunResult) encode(settings *ProgramSettings) ([]byte,
 			result.Checks = result.Checks[:len(result.Checks)-1]
 		case len(result.Refusals) != 0:
 			result.Refusals = result.Refusals[:len(result.Refusals)-1]
+		case len(result.Reports) != 0:
+			// a rule whose report fell out is measured again
+			result.Reports = result.Reports[:len(result.Reports)-1]
 		default:
 			return nil, ErrProgramInvalid
 		}
@@ -409,6 +423,7 @@ func (self *ProgramTemplateRunResult) clone() ProgramTemplateRunResult {
 	result := *self
 	result.Checks, result.Notes = slices.Clone(self.Checks), slices.Clone(self.Notes)
 	result.Refusals, result.Failures = slices.Clone(self.Refusals), slices.Clone(self.Failures)
+	result.Reports = slices.Clone(self.Reports)
 	if self.Score != nil {
 		score := *self.Score
 		result.Score = &score
@@ -451,7 +466,12 @@ func programTemplateRunResult(raw []byte, settings *ProgramSettings) *ProgramTem
 		return nil
 	}
 	for _, note := range result.Notes {
-		if note.Text == "" || !slices.Contains([]string{ProgramTemplateNoteQuestion, ProgramTemplateNoteFlaky, ProgramTemplateNoteQuiet, ProgramTemplateNoteOwner, ProgramTemplateNoteChanges}, note.Kind) {
+		if note.Text == "" || !slices.Contains([]string{ProgramTemplateNoteQuestion, ProgramTemplateNoteFlaky, ProgramTemplateNoteQuiet, ProgramTemplateNoteOwner, ProgramTemplateNoteChanges, ProgramTemplateNoteUnmeasured}, note.Kind) {
+			return nil
+		}
+	}
+	for i := range result.Reports {
+		if !result.Reports[i].valid() {
 			return nil
 		}
 	}

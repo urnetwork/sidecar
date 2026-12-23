@@ -81,6 +81,8 @@ type ProgramScheduledStart struct {
 	changes *templateDelivery
 	// The findings of a template's the person said to suppress (§41.11).
 	answers []templateAnsweredFinding
+	// The eval suite's reports as its earlier runs left them (§41.19).
+	reports []ProgramTemplateEvalRef
 }
 
 // A skipped or completed occurrence, and the next timer if the trigger
@@ -253,7 +255,7 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 		return Id{}, err
 	}
 	if self.activation != (Id{}) && self.activation != activation.entryId {
-		return Id{}, ErrProgramScheduleRefused
+		return Id{}, errProgramScheduleReplaced
 	}
 	approvalId, err := IdFromBytes(activation.body.GetApprovalId())
 	if err != nil || approvalId == (Id{}) {

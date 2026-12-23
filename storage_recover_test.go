@@ -8,6 +8,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -364,6 +365,66 @@ func TestStorageRecoverHoldsTheLogUntilTheDevicesCarryIt(t *testing.T) {
 	pin, err := continued.PostConfigDelta(ctx, world.MemberAdmit())
 	if err != nil || pin.GetVersion() != loss.tip.GetVersion()+1 {
 		t.Fatalf("the recovered holder did not continue the log: %v %v", pin, err)
+	}
+}
+
+// A person whose 12 words go to the store has no device left to send a retained run: the export's own log ends the wait,
+// unless a device showed the store a later position since.
+func TestStorageRecoverFinishesAloneAtTheExportsTip(t *testing.T) {
+	ctx := context.Background()
+	for name, raised := range map[string]bool{"no other device": false, "a later position shown": true} {
+		t.Run(name, func(t *testing.T) {
+			loss := newStorageRecoverTestLoss(t)
+			destination := newStorageExportTestBackend(t, loss.store.clock, nil)
+			recoveryId := sidecar.NewId()
+			if _, err := sidecar.RestoreStorageRecovery(ctx, &sidecar.StorageRecoverRestoreArgs{
+				Backend: destination, Offer: loss.offer, RecoveryId: recoveryId, Origin: sidecar.SidecarActConfirmed,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			host, err := newStorageRecoverTestHost(loss, destination)
+			if err != nil {
+				t.Fatal(err)
+			}
+			networkId := loss.store.networkId
+			recovery, err := sidecar.ResumeStorageRecovery(ctx, host, networkId, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if raised {
+				later := &bridge.AuthPin{Version: loss.tip.GetVersion() + 1, Chain: bytes.Repeat([]byte{7}, len(loss.tip.GetChain()))}
+				if err := host.sequencer.RequireRestore(ctx, networkId, later); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := recovery.FinishAlone(ctx, sidecar.SidecarActUnconfirmed); !errors.Is(err, sidecar.ErrStorageRefused) {
+				t.Fatalf("an unconfirmed finish: %v", err)
+			}
+			err = recovery.FinishAlone(ctx, sidecar.SidecarActConfirmed)
+			world := loss.store.world
+			owner := sidecar.NewConfigSequencerClient(sidecar.NewConfigLogRoutes(host.sequencer, networkId, nil), sidecar.ConfigLogCaller{SidecarId: world.OwnerSidecarId()})
+			if raised {
+				if !errors.Is(err, sidecar.ErrStorageRecoveryLogPending) || !host.gates.Reseed() {
+					t.Fatalf("a finish below a position a device holds: %v", err)
+				}
+				if _, err := owner.PostConfigDelta(ctx, world.MemberAdmit()); !errors.Is(err, sidecar.ErrConfigRestoreRequired) {
+					t.Fatalf("the store took an append below that position: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(host.gates.InboundMigrations(), recoveryId) {
+				t.Fatal("the finished recovery left the gate on")
+			}
+			// the device that types the words knows the log only to the export's tip
+			world.SetTip(loss.store.tip)
+			pin, err := owner.PostConfigDelta(ctx, world.MemberAdmit())
+			if err != nil || pin.GetVersion() != loss.store.tip.GetVersion()+1 {
+				t.Fatalf("the store did not continue the export's log: %v %v", pin, err)
+			}
+		})
 	}
 }
 

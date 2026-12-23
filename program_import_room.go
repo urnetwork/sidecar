@@ -130,6 +130,9 @@ type ProgramImportRoomArgs struct {
 	Holds func() map[Id]uint64
 	Clock Clock
 	Log   Logger
+	// Told each refusal whole, for a test; nil in a release, whose log names its code alone, since an error may name the
+	// person's or the pack's own files.
+	Refused func(op string, err error)
 }
 
 // An import's room. Safe for concurrent use.
@@ -263,6 +266,9 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 		return
 	}
 	fail := func(err error) {
+		if self.args.Refused != nil {
+			self.args.Refused(call.Op, err)
+		}
 		if self.args.Log != nil && ctx.Err() == nil {
 			self.args.Log.Infof("[import] %s refused: %s", call.Op, programImportRoomCode(err))
 		}
@@ -274,6 +280,7 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 	}
 	if call.EnclaveId != self.args.EnclaveId || call.Incarnation != self.args.Incarnation || !authorized() {
 		fail(ErrProgramImportChanged)
+		link.drain()
 		return
 	}
 	stopAlive := link.alive()
@@ -287,6 +294,7 @@ func (self *ProgramImportRoom) serve(conn net.Conn, authorized func() bool) {
 	body, err := self.body(link)
 	if err != nil {
 		fail(err)
+		link.drain()
 		return
 	}
 	defer body.close()

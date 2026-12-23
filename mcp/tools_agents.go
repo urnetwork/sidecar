@@ -64,6 +64,9 @@ var (
 	errMcpAgentsOutward = NewMcpError(McpCodeRefused,
 		"a tainted send outside your member's agents requires approval. This MCP tool cannot file that approval; "+
 			"ask your person to send it", false)
+	errMcpAgentsNotApproved = NewMcpError(McpCodeRefused,
+		"not_approved: your person denied or cancelled this, or its approval expired or was spent. Nothing was sent; "+
+			"don't ask again unless they tell you to", false)
 	errMcpAgentsRecipient = NewMcpError(McpCodeInvalidArguments,
 		"name to: the thread's last sender cannot be verified", false)
 	errMcpAgentsScope = NewMcpError(McpCodeRefused,
@@ -211,6 +214,9 @@ func mcpAgentsError(err error) error {
 		return errMcpAgentsRegisterOther
 	case errors.Is(err, sidecar.ErrAgentSendOutward):
 		return errMcpAgentsOutward
+	case errors.Is(err, sidecar.ErrApprovalDenied), errors.Is(err, sidecar.ErrApprovalCancelled),
+		errors.Is(err, sidecar.ErrApprovalExpired), errors.Is(err, sidecar.ErrApprovalSpent):
+		return errMcpAgentsNotApproved
 	case errors.Is(err, sidecar.ErrAgentSendRecipient):
 		return errMcpAgentsRecipient
 	case errors.Is(err, sidecar.ErrAgentFindScope), errors.Is(err, sidecar.ErrAgentBroadcastScope),

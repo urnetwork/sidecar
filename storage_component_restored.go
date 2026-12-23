@@ -202,7 +202,7 @@ func (self *storageComponent) finishRestored(ctx context.Context) error {
 	case recovery == nil:
 		return nil
 	}
-	if err := recovery.Finish(ctx, SidecarActConfirmed); err != nil && !errors.Is(err, ErrStorageRecoveryClosed) {
+	if err := recovery.FinishAlone(ctx, SidecarActConfirmed); err != nil && !errors.Is(err, ErrStorageRecoveryClosed) {
 		return err
 	}
 	self.stateLock.Lock()

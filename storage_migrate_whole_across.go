@@ -280,6 +280,29 @@ func (self *Sidecar) givesHeldStore() bool {
 	return record.StoreLeft || inUse.Mode == StorageModeNetwork && inUse.HolderId != nil && *inUse.HolderId == identity.SidecarId
 }
 
+// Offers the move, or takes it back, as soon as this device has read the log's word on who holds the store: the person
+// who named this device is told to start it now, not at the next limits answer. What fails is tried at the next pass.
+func (self *Sidecar) offerStoreTake(ctx context.Context) {
+	component := self.storageComponent()
+	identity := self.currentIdentity()
+	engine := self.StorageMigrations()
+	if component == nil || !component.holdsStores() || identity == nil || engine == nil {
+		return
+	}
+	if _, confined := component.fs.(storageIndexerVolume); confined {
+		return
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		// no verified state yet: nothing is known to be due
+		return
+	}
+	inUse, initialized := self.storageJoinInUse()
+	if _, err := self.proposeStoreTake(ctx, engine, identity, inUse, initialized, state); err != nil {
+		self.log.Warningf("[storage]the store's move to this device was not recorded: %s", err)
+	}
+}
+
 // Once the log of the network store this device holds is released to the device it names, has this device's own clients
 // follow it there (the file header's switch row). Nothing where no log was released; what fails is tried at the next
 // pass.

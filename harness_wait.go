@@ -110,7 +110,7 @@ type HarnessWait struct {
 	// When an external session has no local readiness channel, the
 	// next observation still belongs to this one wait and deadline.
 	sessionPoll *harnessSessionPoll
-	// Asked each time ready closes, on the waiting goroutine. The channel it
+	// Asked each time ready closes, before the wait begins too, on the waiting goroutine. The channel it
 	// answers goes on with this same wait, and nil ends it. A queue that
 	// wakes every waiter thus shows each of them one wait, not one per wake.
 	again func() <-chan struct{}
@@ -325,7 +325,7 @@ func (self harnessWaitRow) allows(holds HarnessWaitHolds) bool {
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
 	case "K-13", "K-16", "K-38", "K-39", "K-47", "K-84", "K-85", "K-96", "K-130", "K-137":
 		return holds == HarnessWaitHoldsRun
-	case "K-5", "K-24", "K-6", "K-7", "K-8", "K-11", "K-17", "K-18", "K-25", "K-32", "K-33", "K-90", "K-92":
+	case "K-5", "K-24", "K-6", "K-7", "K-8", "K-11", "K-17", "K-18", "K-25", "K-32", "K-33", "K-90", "K-92", "K-124":
 		return holds == HarnessWaitHoldsAgent
 	case "K-49", "K-50", "K-103":
 		return holds == HarnessWaitHoldsSession
@@ -380,7 +380,15 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 	}
 	select {
 	case <-ready:
-		return nil
+		// what it watches changed before it began, which ends it no more than a change during it does
+		var next <-chan struct{}
+		if checked.again != nil && ctx.Err() == nil {
+			next = checked.again()
+		}
+		if next == nil {
+			return nil
+		}
+		ready = next
 	default:
 	}
 	if err := ctx.Err(); err != nil {

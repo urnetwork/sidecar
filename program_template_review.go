@@ -16,7 +16,7 @@ import (
 // journal fields, authority or checker output travel in the request.
 type templateReviewHost interface {
 	readChecks(context.Context, *ProgramStore, *ProgramVersion) (*templateCheckSnapshot, error)
-	readReport(context.Context, *ProgramStore, *ProgramVersion) (*templateEvalSnapshot, error)
+	readReport(context.Context, *ProgramStore, *ProgramVersion, string) (*templateEvalSnapshot, error)
 }
 
 // The member's own sealed rule window is available on a second device
@@ -84,7 +84,7 @@ func (self templateVaultReview) readChecks(ctx context.Context, store *ProgramSt
 }
 
 // The bounded signed window cannot stand in for a private evaluation.
-func (self templateVaultReview) readReport(ctx context.Context, store *ProgramStore, version *ProgramVersion) (*templateEvalSnapshot, error) {
+func (self templateVaultReview) readReport(ctx context.Context, store *ProgramStore, version *ProgramVersion, rule string) (*templateEvalSnapshot, error) {
 	if self.report == nil || version.Program.Template.Id != "evals" {
 		return nil, ErrProgramTemplateUnavailable
 	}
@@ -92,6 +92,7 @@ func (self templateVaultReview) readReport(ctx context.Context, store *ProgramSt
 	if err != nil {
 		return nil, err
 	}
+	scope.Rule = rule
 	report, err := self.report.ReadTemplateReport(ctx, scope)
 	if err != nil {
 		return nil, err
@@ -224,15 +225,20 @@ func (self *templateReview) checks(ctx context.Context, id Id) (*ProgramTemplate
 
 // Compare the private rule and any drafts. This never asks a model for a new run.
 func (self *ProgramStanding) TemplateReport(ctx context.Context, id Id) (*ProgramTemplateReportView, error) {
+	return self.TemplateRuleReport(ctx, id, "")
+}
+
+// The newest report on one rule, by the name the view's own list has for it.
+func (self *ProgramStanding) TemplateRuleReport(ctx context.Context, id Id, rule string) (*ProgramTemplateReportView, error) {
 	review, err := self.openTemplateReview()
 	if err != nil {
 		return nil, err
 	}
-	return review.report(ctx, id)
+	return review.report(ctx, id, rule)
 }
 
 // No private task is returned until both reads agree on the installed entry.
-func (self *templateReview) report(ctx context.Context, id Id) (*ProgramTemplateReportView, error) {
+func (self *templateReview) report(ctx context.Context, id Id, rule string) (*ProgramTemplateReportView, error) {
 	version, err := self.current(ctx, id, Id{})
 	if err != nil {
 		return nil, err
@@ -240,7 +246,7 @@ func (self *templateReview) report(ctx context.Context, id Id) (*ProgramTemplate
 	if version.Program.Template.Id != "evals" {
 		return nil, ErrProgramInvalid
 	}
-	snapshot, err := self.host.readReport(ctx, self.store, version)
+	snapshot, err := self.host.readReport(ctx, self.store, version, rule)
 	if err != nil {
 		return nil, err
 	}

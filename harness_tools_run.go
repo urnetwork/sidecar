@@ -435,7 +435,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			// the recovered question was admitted before its record was written
 			continue
 		}
-		results[index] = self.modelToolRefusal(ctx, admission, toolCall)
+		if results[index] = self.modelToolRefusal(ctx, admission, toolCall); results[index] == nil {
+			results[index] = self.template.refuse(toolCall)
+		}
 	}
 	meterFor := func(index int) func() *HarnessTurnMeter {
 		if index == len(toolCalls)-1 {

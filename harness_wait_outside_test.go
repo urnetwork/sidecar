@@ -70,6 +70,29 @@ func TestHarnessWaitOutsideServesItsCall(t *testing.T) {
 	}
 }
 
+// A change of what a wait watches that comes just before the wait begins ends it no more than one during it: it begins
+// on the channel it is given next. A planned restart of the gateway else cuts the call it waits for (K-43).
+func TestHarnessWaitAsksAgainBeforeItBegins(t *testing.T) {
+	clock := newHarnessTestClock()
+	changed, next := make(chan struct{}), make(chan struct{})
+	close(changed)
+	asked, began := 0, false
+	wait := testOutsideWait(clock)
+	wait.again = func() <-chan struct{} {
+		if asked++; asked == 1 {
+			return next
+		}
+		return nil
+	}
+	wait.begin = func() {
+		began = true
+		close(next)
+	}
+	if err := WaitRegistered(t.Context(), clock, wait, changed, nil); err != nil || !began || asked != 2 {
+		t.Fatalf("the wait ended with %v, begun %t, asked again %d times", err, began, asked)
+	}
+}
+
 // With no run the wait is still held to its row and its deadline, its work is joined, an answer that came stands, and
 // work that panics panics its caller.
 func TestHarnessWaitOutsideOfAnyRun(t *testing.T) {

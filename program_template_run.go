@@ -116,8 +116,10 @@ type templateRunResult struct {
 	attempts     int
 	failures     []string
 	refusals     []string
-	fixed        int
-	left         int
+	// What its agent tried outside the checkout, each once (program_template_outward.go).
+	outward []string
+	fixed   int
+	left    int
 	// Each check's line, from the base or the last work read.
 	checks []ProgramTemplateRunCheck
 	// What the last work's checks still counted, "" where they counted nothing.
@@ -227,7 +229,7 @@ func (self *templateRun) startRow(ctx context.Context, tree map[string]string, c
 		return nil, 0, err
 	}
 	pin := self.pins[check.Tool+"@"+check.Version]
-	env := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "OTEL_SDK_DISABLED": "true"}
+	env := templateCheckEnvironment()
 	checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second+more)
 	defer cancel()
 	output, exit, err := self.work.CheckTree(checkCtx, self.guard.checked(tree, check), check, pin, env)
@@ -464,6 +466,11 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 			request.Reply = &ProgramTemplateFixReply{}
 			tree, err = self.work.Fix(ctx, request)
+			for _, tried := range request.Reply.Refused {
+				if !slices.Contains(result.outward, tried) {
+					result.outward = append(result.outward, tried)
+				}
+			}
 			if err != nil {
 				return result, err
 			}
