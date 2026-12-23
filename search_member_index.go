@@ -85,11 +85,11 @@ func (self *memberIndexSource) readable() bool {
 	if row == nil || len(row.GetPrefixRules()) != 0 || row.Kind != self.kind || indexRepoExcluded(row.Kind) {
 		return false
 	}
-	// the member's mail names it; a message that lands during the round ends no more than the table's age does
-	if searchRepoHoldsMail(state, id) && self.member.servedMail(id) == nil {
+	now := self.member.host.running.clock.Now()
+	if searchRepoHoldsMail(state, id) && !self.member.syncsMail(state, acl, id, now) {
 		return false
 	}
-	rights := acl.EvsAccess(AclSidecarSubject(self.member.record.writer.sidecarId), id, AclTokenAudienceEvs, self.member.host.running.clock.Now()).Rights
+	rights := acl.EvsAccess(AclSidecarSubject(self.member.record.writer.sidecarId), id, AclTokenAudienceEvs, now).Rights
 	return rights.Has(AclEvsRead) && (aclRepoKindOwnerBound(row.Kind) && !rights.Has(AclEvsWrite)) == self.nonWriter
 }
 
