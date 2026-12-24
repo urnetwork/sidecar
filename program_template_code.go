@@ -327,10 +327,11 @@ func (self *templateTestText) named(language, id string) bool {
 	return false
 }
 
-// The forms in which a test says what it expects. A crash is no assertion, and neither is a log line.
+// The forms in which a test says what it expects. A crash is no assertion, and neither is a log line or an error's own
+// text, which Go's `err.Error()` is.
 var templateAssertion = sync.OnceValue(func() map[string]*regexp.Regexp {
 	return map[string]*regexp.Regexp{
-		templateGo:         regexp.MustCompile(`\b\w+\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\(|\b(?:assert|require)\w*[.(]`),
+		templateGo:         regexp.MustCompile(`\b\w+\.(?:Error\([^)]|(?:Errorf|Fatal|Fatalf|Fail|FailNow)\()|\b(?:assert|require)\w*[.(]`),
 		templateJavascript: regexp.MustCompile(`\bexpect\w*(?:\.\w+)*\(|\bassert\w*[.(]`),
 		templatePython:     regexp.MustCompile(`\bassert\b|\bself\.(?:assert\w+|fail)\(|\bpytest\.raises\(`),
 		templateRust:       regexp.MustCompile(`\b(?:debug_|prop_)?assert\w*!`),

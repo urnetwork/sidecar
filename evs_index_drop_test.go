@@ -425,7 +425,7 @@ func TestIndexDroppedPathOfALineage(t *testing.T) {
 	written, err := indexDroppedPathOf(&EvsDropLineage{Path: "a.txt", Versions: versions, DropPath: &protocol.EvsDropPath{
 		ThroughVersion: 5, Boundary: EvsDropBoundaryWritten, Count: 3,
 	}})
-	if err != nil || written.kept != 4 || !slices.Equal(written.listed, []uint64{1, 2, 4}) || written.takes(4) || !written.takes(2) || written.takes(3) {
+	if err != nil || written.kept != 4 || !slices.Equal(written.listed, []uint64{1, 2, 4}) || written.takes(indexEntryFull, 4) || !written.takes(indexEntryFull, 2) || written.takes(indexEntryFull, 3) {
 		t.Fatalf("a written lineage: %+v, %v", written, err)
 	}
 	removed, err := indexDroppedPathOf(&EvsDropLineage{Path: "a.txt", Versions: versions[1:], DropPath: &protocol.EvsDropPath{
@@ -792,12 +792,17 @@ func testIndexDropEvsWorld(t *testing.T) (*evsTestWriter, *evsTestDropServer, *e
 		}
 		return key
 	}
+	rowOf := func(path string, keys indexKeySet) *indexRow {
+		row := testFileRow(keys)
+		row.locator = path
+		return row
+	}
 	other := evsTestId("other writer")
 	header := indexNewFileHeader(indexFileSlot, indexLinkedTables())
 	header.BucketStartDay, header.BucketDays, header.WriterSidecarId, header.Seq = 20340, 30, other.Bytes(), 1
 	slot, err := indexEncodeSlot(&indexSlot{header: header, entries: []*indexEntry{
-		{kind: indexEntryFull, key: keyOf("a.txt"), version: 1, timeSeconds: 1757400000, row: testFileRow(testIndexDropKeys(1)), keys: testIndexDropKeys(1)},
-		{kind: indexEntryFull, key: keyOf("b.txt"), version: 1, timeSeconds: 1757400000, row: testFileRow(testIndexDropKeys(100)), keys: testIndexDropKeys(100)},
+		{kind: indexEntryFull, key: keyOf("a.txt"), version: 1, timeSeconds: 1757400000, row: rowOf("a.txt", testIndexDropKeys(1)), keys: testIndexDropKeys(1)},
+		{kind: indexEntryFull, key: keyOf("b.txt"), version: 1, timeSeconds: 1757400000, row: rowOf("b.txt", testIndexDropKeys(100)), keys: testIndexDropKeys(100)},
 	}}, false, DefaultIndexFormatSettings())
 	if err != nil {
 		t.Fatal(err)
@@ -862,7 +867,7 @@ func testIndexDropEvsRewriter(t testing.TB, writer *evsTestWriter, holdsIndex bo
 		isAdmin: func(repoId Id) func(file *indexFileVersion) bool {
 			return func(*indexFileVersion) bool { return true }
 		},
-		holdsIndex: func(repoId Id, refName []byte) bool { return holdsIndex },
+		holdsIndex: func(ctx context.Context, repoId Id, refName []byte) bool { return holdsIndex },
 		format:     DefaultIndexFormatSettings(),
 		settings:   &IndexDropSettings{ChunkScanCount: 4, AttemptCount: 2},
 		log:        NewNoopLogger(),

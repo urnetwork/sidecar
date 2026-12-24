@@ -1320,7 +1320,7 @@ func (x *RingRow) GetN() uint64 {
 
 type ConfirmationRow struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          uint32                 `protobuf:"varint,1,opt,name=kind,proto3" json:"kind,omitempty"`                               // 1 AdmissionConfirm, 2 OwnerConfirm
+	Kind          uint32                 `protobuf:"varint,1,opt,name=kind,proto3" json:"kind,omitempty"`                               // 1 AdmissionConfirm, 2 OwnerConfirm, 3 an admission by signer, 4 left by the store (11.13.1)
 	Signer        []byte                 `protobuf:"bytes,2,opt,name=signer,proto3" json:"signer,omitempty"`                            // the confirm_signer or owner_confirm_signer it set
 	At            uint64                 `protobuf:"varint,3,opt,name=at,proto3" json:"at,omitempty"`                                   // its entry
 	LiftedPark    bool                   `protobuf:"varint,4,opt,name=lifted_park,json=liftedPark,proto3" json:"lifted_park,omitempty"` // the device was parked when it landed (7.9's lift row)

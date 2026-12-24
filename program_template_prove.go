@@ -226,8 +226,10 @@ func templateMutantPlaces(mutants []templateMutant) map[string]*templateMutant {
 func (self *templateMachineReport) standing(row int, base *templateMachineReport, missing map[templateRowFinding]string) *templateMachineReport {
 	report := *self
 	report.findings = slices.Clone(self.findings)
-	for _, finding := range base.findings {
-		if missing[templateRowFinding{row: row, finding: finding}] != "" && !slices.Contains(report.findings, finding) {
+	// one that only moved by some lines still stands, and isn't put back beside itself
+	gone, _ := templateGoneFindings(base.findings, self.findings)
+	for i, finding := range base.findings {
+		if gone[i] && missing[templateRowFinding{row: row, finding: finding}] != "" {
 			report.findings = append(report.findings, finding)
 		}
 	}
@@ -314,7 +316,7 @@ func (self *templateProofs) five(ctx context.Context, rows []int, proof template
 		}
 	}
 	for turn := range templateProofPasses {
-		stands := true
+		stands, failed := true, map[string]bool{}
 		for _, row := range rows {
 			if len(names[row]) == 0 {
 				continue
@@ -324,8 +326,10 @@ func (self *templateProofs) five(ctx context.Context, rows []int, proof template
 				return nil, err
 			}
 			for _, name := range names[row] {
+				// a name two rows report has to pass in both
+				failed[name] = failed[name] || report == nil || !report.tests[name]
 				runs := passes[name]
-				runs[turn] = report != nil && report.tests[name]
+				runs[turn] = !failed[name]
 				passes[name] = runs
 				stands = stands && runs[turn]
 			}

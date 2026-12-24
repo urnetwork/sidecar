@@ -973,14 +973,20 @@ func (self *searchRemoteSearch) failOnError(leg *searchRemoteLeg, err error) []s
 	client := self.client
 	if errors.Is(err, errSearchRemoteAuth) {
 		indexerId := leg.indexerId
-		client.raise(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmUnverified, SidecarId: &indexerId})
+		alarms := true
 		if state, stateErr := client.args.Config(); stateErr == nil && state != nil {
 			func() {
 				client.stateLock.Lock()
 				defer client.stateLock.Unlock()
 				health := client.healthWithLock(indexerId)
-				health.dropped, health.droppedAs = true, searchRemoteDropMark(state, indexerId)
+				mark, notServing := searchRemoteDropMark(state, indexerId), errors.Is(err, errSearchRemoteNotServed)
+				// an indexer still without bit 0 when its next Hello comes was named already
+				alarms = !(notServing && health.droppedNotServing && health.droppedAs == mark)
+				health.dropped, health.droppedAs, health.droppedNotServing = true, mark, notServing
 			}()
+		}
+		if alarms {
+			client.raise(SidecarEvent{Kind: SidecarEventHeadAlarm, HeadAlarm: SidecarHeadAlarmUnverified, SidecarId: &indexerId})
 		}
 		return self.fail(leg, SearchFallbackUnreachable, 0)
 	}

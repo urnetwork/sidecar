@@ -70,6 +70,11 @@ func TestUrStatusShowsTheDaemonsMirrorsCoverage(t *testing.T) {
 		t.Fatalf("before the designation:\n%s", lines)
 	}
 
+	// the daily git-lfs prunes are bound beside the mirrors, and a network with no mount has no line of them
+	if lines, err := running.LfsPruneStatusLines(); err != nil || len(lines) != 0 {
+		t.Fatalf("the git-lfs prunes of a network with no mount: %q, %v", lines, err)
+	}
+
 	if code := cli.main(ctx, []string{"ur", "indexer", "add", "--services=mirror", "--network=" + networkId.String()}); code != urExitOk {
 		t.Fatalf("designate this device: %d: %v", code, cli.stderr)
 	}

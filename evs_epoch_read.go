@@ -388,6 +388,7 @@ func (self *EvsClient) forgetRefHead(repoId Id, refId Id, headVersion uint64) {
 		key := evsRefKey{repoId: repoId, refId: refId}
 		delete(self.refEpochs, key)
 		delete(self.hintedVersions, key)
+		self.searchNotes[key] = slices.DeleteFunc(self.searchNotes[key], func(note *evsSearchNote) bool { return headVersion < note.version })
 	}()
 	self.epochs.forgetAbove(repoId, refId, headVersion)
 }

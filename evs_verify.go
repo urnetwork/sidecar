@@ -1227,6 +1227,7 @@ func (self *EvsVerifier) Pin(verified *EvsVerifiedHead) error {
 			// though its statements may fill what the raise past it carried none of (evs_subscribe.go's marks row)
 			verified.pinned = true
 			self.client.subscriber.notePinned(verified)
+			self.client.noteSearchPushes(verified)
 			return nil
 		}
 	} else if err := self.client.pins.Raise(pin); err != nil {
@@ -1245,6 +1246,7 @@ func (self *EvsVerifier) Pin(verified *EvsVerifiedHead) error {
 	// every statement past the pin raises its change to the ref's subscriptions, whichever call of the client verified
 	// it (evs_subscribe.go's changes row)
 	self.client.subscriber.notePinned(verified)
+	self.client.noteSearchPushes(verified)
 	self.client.noteDropped(verified)
 	return nil
 }

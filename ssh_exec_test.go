@@ -7,7 +7,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -90,6 +92,37 @@ func TestSshExecRightsHoldAnApproval(t *testing.T) {
 	cmd.request = nil
 	if len(cmd.yesChanged(&later)) != 0 {
 		t.Fatal("a later configuration ended a command that needs no approval")
+	}
+}
+
+// A yes to a command may be spent by a later call of the same command, which read a later configuration. It is held to
+// what its own card rested on, and one whose card kept nothing holds for no command. A command whose yes no longer held
+// says so, and what changed.
+func TestSshExecIsHeldToItsOwnCard(t *testing.T) {
+	_, _, card := testSshExecRequest(t)
+	_, _, cmd := testSshExecRequest(t)
+	*cmd.reach = *card.reach
+	cmd.HeldTo(card.RestsOn())
+	if changed := cmd.yesChanged(cmd.reach); len(changed) != 0 {
+		t.Fatalf("nothing changed since the card, and it ended the yes: %q", changed)
+	}
+	cmd.reach.pin = &bridge.AuthPin{Version: 8, Chain: bytes.Repeat([]byte{8}, sha256.Size)}
+	if changed := cmd.yesChanged(cmd.reach); !slices.Equal(changed, []string{harnessYesConfig}) {
+		t.Fatalf("the later call's own configuration hid the change since its card: %q", changed)
+	}
+	if held := harnessYesRestsOf(cmd.RestsOn()); !slices.Equal(held, cmd.reach.facts()) {
+		t.Fatal("a new card would rest on the old one's facts")
+	}
+	for _, kept := range [][]byte{nil, []byte("null"), []byte("not a row")} {
+		cmd.HeldTo(kept)
+		if changed := cmd.yesChanged(cmd.reach); !slices.Contains(changed, harnessYesEnclave) || !slices.Contains(changed, harnessYesConfig) {
+			t.Errorf("a card that kept %q held for %q", kept, changed)
+		}
+	}
+	cmd.tools = &EnclaveTools{}
+	_, err := cmd.Finish(t.Context(), &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: &harnessYesChangedError{what: []string{harnessYesRules}}})
+	if !errors.Is(err, ErrSshCommandRefused) || !strings.Contains(err.Error(), harnessYesRules) {
+		t.Errorf("a command whose yes no longer held ended with %v", err)
 	}
 }
 

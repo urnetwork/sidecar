@@ -196,6 +196,9 @@ type DaemonStorageMigration struct {
 	Destination *DaemonStorageStore  `json:"destination,omitempty"`
 	// The device that drives it: this one, whose records hold it.
 	Driver *Id `json:"driver,omitempty"`
+	// What a removal of the store indexer does, for the person before its start: what moves, what each other device
+	// keeps and loses, and what stays readable (StoreRemovalNotice). None for any other migration.
+	Notice []string `json:"notice,omitempty"`
 	// The sidecars a merge lists for re-admission.
 	Readmit []*StorageMigrateReadmit       `json:"readmit,omitempty"`
 	Repos   []*DaemonStorageMigrationRepo  `json:"repos"`
@@ -394,6 +397,7 @@ func newDaemonStorageMigration(state *StorageMigrationJobState, driverId *Id) *D
 		State:         string(migration.State),
 		Source:        newDaemonStorageStore(migration.Source),
 		Choices:       []DaemonStorageStore{},
+		Notice:        StoreRemovalNotice(migration),
 		Readmit:       cloneStorageMigrateReadmit(migration.Readmit),
 		Repos:         []*DaemonStorageMigrationRepo{},
 		ByteCount:     migration.ByteCount,

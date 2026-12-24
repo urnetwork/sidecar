@@ -492,6 +492,9 @@ func (self *storageRemoteStore) announce() {
 					// the plan names the hosted store, so the one this device uses may have moved there
 					sidecar.storageJoin().signal(false)
 					sidecar.startStorageJoin()
+				} else if _, silentFor := sidecar.silentNetworkStore(); silentFor != nil {
+					// its holder may have taken it back into its own island, which only its list shows
+					sidecar.storageJoin().signal(false)
 				}
 			}
 		}

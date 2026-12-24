@@ -23,6 +23,11 @@
     { "src": ["autogroup:member"], "dst": ["model:*"], "allow": ["infer"] },
     { "src": ["autogroup:member"], "dst": ["compute:search"], "allow": ["query"] },
     // -compute_policy
+    // +compute_policy+enclaves
+    // DESIGN-COMPUTE §16.5's ssh row: a member's own devices, and the agents on them, manage and log in to the agents'
+    // enclaves that member started, as root only once the person confirms it; no rule lets in another member (§12.5)
+    { "src": ["autogroup:member"], "dst": ["autogroup:self"], "allow": ["ssh"], "users": ["agent", "root"] },
+    // -compute_policy+enclaves
     // +listeners
     // DESIGN-COMPUTE §26.7's listeners rule: every client of the network reaches each listed socket and map entry of
     // every device, unless its person hides it or a Team narrows the rule's sources, hosts or ports

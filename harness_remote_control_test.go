@@ -283,11 +283,12 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 	}
 	id, _ := harnessWatchId(opened.View)
 	view := control.views[id]
-	end := func() {
+	end := func() *HarnessRemoteSession {
 		view.link.host.lock.Lock()
 		link := view.link.host.link
 		view.link.host.lock.Unlock()
 		link.Close()
+		return link
 	}
 	act := func(operation, body string) (*HarnessRemoteReply, error) {
 		return control.Call(t.Context(), &HarnessRemoteParams{Operation: operation, Harness: name, View: opened.View, Body: json.RawMessage(body)})
@@ -303,7 +304,7 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 		t.Fatalf("a list from a host whose link had ended: %+v, %v after %d dials", listed, err, count.Load())
 	}
 
-	end()
+	ended := end()
 	if reading, err := act("events", `{}`); err != nil || !reading.Reconnecting || count.Load() != 3 {
 		t.Fatalf("a view that only reads: %+v, %v after %d dials", reading, err, count.Load())
 	}
@@ -313,7 +314,7 @@ func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
 
 	// While the host can't be dialed an act says so, and that nothing was sent; once it can, the act goes there.
 	view.link.host.lock.Lock()
-	ended, open := view.link.host.link, view.link.host.open
+	open := view.link.host.open
 	view.link.host.open = func(context.Context, string) (*HarnessRemoteSession, error) { return nil, errors.New("no route to it") }
 	view.link.host.lock.Unlock()
 	command := `{"agent":"` + reply.Agent + `","mode":"` + HarnessRpcPrompt + `","text":"Go on."}`

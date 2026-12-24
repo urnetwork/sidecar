@@ -95,9 +95,9 @@ type recordLogQueue struct {
 	firstRidingMillis int64
 	// the newest seq of an entry that sends at once: a batch is due while a seq at or below it waits
 	flushThroughSeq uint64
-	// the newest seq of a person's answer, a decision or a cancel: while one at or below it is not in evs yet, the log
-	// goes again within AnswerRetryInterval
-	answerThroughSeq uint64
+	// the newest seq of an entry a person waits for, a request or its answer: while one at or below it is not in evs
+	// yet, the log goes again within AnswerRetryInterval
+	awaitedThroughSeq uint64
 	// the log's held bodies may leave now, in a push of their own where no entry waits to carry them
 	bodiesReleased bool
 	// the plan outstanding, nil for none
@@ -165,11 +165,11 @@ func (self *recordLogQueue) flushWaitingWithLock() bool {
 	return false
 }
 
-// Whether a person's answer has not reached evs: it waits for a plan, or is in the one outstanding.
-func (self *recordLogQueue) answerWaitingWithLock() bool {
+// Whether an entry a person waits for has not reached evs: it waits for a plan, or is in the one outstanding.
+func (self *recordLogQueue) awaitedWaitingWithLock() bool {
 	for _, seqEntries := range []map[uint64]*RecordSealedEntry{self.waitingSeqEntries, self.planSeqEntries} {
 		for seq := range seqEntries {
-			if seq <= self.answerThroughSeq {
+			if seq <= self.awaitedThroughSeq {
 				return true
 			}
 		}
@@ -188,12 +188,12 @@ func (self *recordWriter) unsentAnswers() map[Id]bool {
 	defer self.stateLock.Unlock()
 	approvalIds := map[Id]bool{}
 	for _, queue := range self.logQueues {
-		if !queue.answerWaitingWithLock() {
+		if !queue.awaitedWaitingWithLock() {
 			continue
 		}
 		for _, seqEntries := range []map[uint64]*RecordSealedEntry{queue.waitingSeqEntries, queue.planSeqEntries} {
 			for seq, entry := range seqEntries {
-				if queue.answerThroughSeq < seq {
+				if queue.awaitedThroughSeq < seq {
 					continue
 				}
 				header, err := entry.Header()
@@ -213,13 +213,13 @@ func (self *recordWriter) unsentAnswers() map[Id]bool {
 	return approvalIds
 }
 
-// Marks an entry of kind at seq as one that sends at once, and as a person's answer where it is one.
+// Marks an entry of kind at seq as one that sends at once, and as one a person waits for where it is one.
 func (self *recordLogQueue) markKindWithLock(kind RecordKind, seq uint64) {
 	if recordKindSendsAtOnce(kind) {
 		self.flushThroughSeq = max(self.flushThroughSeq, seq)
 	}
-	if recordKindAnswers(kind) {
-		self.answerThroughSeq = max(self.answerThroughSeq, seq)
+	if recordKindAwaited(kind) {
+		self.awaitedThroughSeq = max(self.awaitedThroughSeq, seq)
 	}
 }
 
@@ -297,8 +297,8 @@ func (self *recordWriter) enqueueRiding(route *recordRoute, sealed *RecordSealed
 		}
 		queue.waitingSeqEntries[sealed.Seq] = sealed
 		queue.markKindWithLock(kind, sealed.Seq)
-		if recordKindAnswers(kind) {
-			// a person answered now, and the wait is that of attempts before it
+		if recordKindAwaited(kind) {
+			// a person asked or answered now, and the wait is that of attempts before it
 			queue.clearBackoffWithLock()
 		}
 	}()
@@ -312,6 +312,11 @@ func recordKindSendsAtOnce(kind RecordKind) bool {
 		return true
 	}
 	return false
+}
+
+// Whether a person waits for an entry: a request, whose card shows on no device before it is in evs, or its answer.
+func recordKindAwaited(kind RecordKind) bool {
+	return kind == RecordKindApproval || recordKindAnswers(kind)
 }
 
 // Whether an entry is an approver's answer to a request, which the requester waits for.
@@ -405,14 +410,17 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 	var captureDelay time.Duration
 	// select takes either of its ready cases at random: a wake taken as ctx ended reads as the end
 	for ctx.Err() == nil {
+		endPass := self.beginPass()
 		if tend != nil {
 			tend(ctx)
 		}
+		self.atStep("sealing the spool")
 		if self.backlogged() && self.drainDue() {
 			if err := self.drainSpool(ctx); err != nil && self.log.V(1).Enabled() {
 				self.log.Infof("[record]the spool is not drained: %s", err)
 			}
 		}
+		self.atStep("sending")
 		if err := self.pump(ctx, false); err != nil {
 			// its entries stay in the journal's queue, in order and never evicted, until the store can be reached
 			noteStoreWait(self.log, self.clock)
@@ -420,6 +428,7 @@ func (self *recordWriter) run(ctx context.Context, tend func(ctx context.Context
 				self.log.Infof("[record]a push did not commit: %s", err)
 			}
 		}
+		endPass()
 		if ctx.Err() != nil {
 			// a writer that ended as the pass ran asks the clock for nothing
 			return
@@ -560,9 +569,11 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 	}
 	errs := []error{}
 	for _, logId := range self.queueLogIds() {
+		self.atStep("sending log " + logId.String())
 		if deposit, ok := recordLogMode(self.auth(), self.sidecarId, logId); ok && !deposit {
 			if err := self.adopt(ctx, logId); err != nil {
 				self.backoff(logId)
+				self.noteHold(ctx, RecordHoldPush, logId, err)
 				errs = append(errs, err)
 				continue
 			}
@@ -573,15 +584,28 @@ func (self *recordWriter) pump(ctx context.Context, force bool) error {
 			}
 			progressed, err := self.pumpLog(ctx, logId, force)
 			if err != nil {
+				self.noteHold(ctx, RecordHoldPush, logId, err)
 				errs = append(errs, err)
 				break
 			}
 			if !progressed {
+				if !self.queued(logId) {
+					self.clearHold(RecordHoldPush, logId)
+				}
 				break
 			}
+			self.clearHold(RecordHoldPush, logId)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Whether logId holds anything on its way to evs.
+func (self *recordWriter) queued(logId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	queue := self.queueWithLock(logId)
+	return queue.plan != nil || queue.waitingWithLock()
 }
 
 // Sends logId's plan, building one when a batch is due: true once a plan committed.
@@ -729,6 +753,7 @@ func (self *recordWriter) adopt(ctx context.Context, logId Id) error {
 			break
 		}
 	}
+	self.clearHold(RecordHoldPush, logId)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.adoptedLogs[logId] = true
@@ -738,7 +763,7 @@ func (self *recordWriter) adopt(ctx context.Context, logId Id) error {
 }
 
 // Schedules the next attempt at logId: PushCoalesce, doubling to DepositInterval (their comments), or to
-// AnswerRetryInterval while a person's answer waits.
+// AnswerRetryInterval while a person's request or answer waits.
 func (self *recordWriter) backoff(logId Id) {
 	nowMillis := self.clock.Now().UnixMilli()
 	self.stateLock.Lock()
@@ -746,7 +771,7 @@ func (self *recordWriter) backoff(logId Id) {
 	queue := self.queueWithLock(logId)
 	queue.attemptCount += 1
 	limit := self.settings.DepositInterval
-	if queue.answerWaitingWithLock() && 0 < self.settings.AnswerRetryInterval {
+	if queue.awaitedWaitingWithLock() && 0 < self.settings.AnswerRetryInterval {
 		limit = min(limit, self.settings.AnswerRetryInterval)
 	}
 	delay := self.settings.PushCoalesce

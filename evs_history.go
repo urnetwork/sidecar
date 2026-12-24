@@ -349,7 +349,7 @@ func (self *EvsRepo) markWrittenOver(ctx context.Context, history *EvsHistory, s
 // is no list (QD-833).
 func (self *EvsRepo) writtenOverOf(ctx context.Context, head *EvsVerifiedHead, keys *evsReadKeys, statement *EvsVerifiedStatement) map[Id]bool {
 	// its sealed metadata alone: a push in parts' changes stay on disk, never walked (owner decision 815)
-	content, err := self.pushContentWalked(ctx, head, statement)
+	content, err := self.pushContentElided(ctx, head, statement)
 	if err != nil {
 		return nil
 	}

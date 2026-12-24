@@ -150,7 +150,10 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	if command != nil {
 		grant.login = command.user
 	}
-	if grant.verifyFollowed(ctx) != nil || !target.standing() {
+	if err := grant.verifyFollowed(ctx); err != nil {
+		return nil, sshEnclaveRefusalOf(sshEnclaveRefusal(target.Name, err), ErrHarnessRpcRefused)
+	}
+	if !target.standing() {
 		return nil, ErrHarnessRpcRefused
 	}
 	// Carry the already verified admission only to the private

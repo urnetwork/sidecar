@@ -185,7 +185,8 @@ func (self *Sidecar) EnclaveIndexerGrant() (*EnclaveIndexerGrant, error) {
 	if err != nil {
 		return nil, err
 	}
-	grant := &EnclaveIndexerGrant{Seats: self.enclaveIndexerSeats(), Config: config, State: self.verifiedConfigState, Clock: self.clock}
+	grant := &EnclaveIndexerGrant{Seats: self.enclaveIndexerSeats(), Config: config, State: self.verifiedConfigState, Clock: self.clock,
+		Tries: self.enclaveNoticeSettings().IndexerReviewTryCount}
 	component.stateLock.Lock()
 	verification := cmp.Or(component.verification, component.device)
 	component.stateLock.Unlock()

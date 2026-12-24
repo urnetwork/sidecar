@@ -612,7 +612,7 @@ func directoryRepoAdminFromHead(head *ConfigState, repoId Id, sidecarId Id, posi
 		}
 	}
 	memberDevice := !sidecar.tagged && !sidecar.ephemeral
-	if memberDevice && (!sidecar.hasConsent || position < sidecar.consentedAt) {
+	if memberDevice && !sidecar.consentedAsOf(position) {
 		return false
 	}
 	if aclRepoKindOwnerBound(repo.GetKind()) {

@@ -306,6 +306,9 @@ type ComputeBalance struct {
 	MayBuy bool `json:"may_buy"`
 	// Whether credits are on sale: something the network may use can spend them (Q-BAL-13).
 	SalesOpen bool `json:"sales_open"`
+	// The network's log is on its own devices, so MayBuy is false for its owner's device too, and api takes the owner's
+	// own sign-in for a purchase (D-CACL-9; ComputeTiers.OwnerSignIn).
+	OwnerSignIn bool `json:"owner_sign_in,omitempty"`
 	// From low on, the enclaves a suspension would stop (§9.9).
 	AtRiskEnclaveIds []Id `json:"at_risk_enclave_ids"`
 	// From low on, whole days the network's indexer enclave's reserve and grace leave; nil where it has none.
@@ -675,6 +678,7 @@ type computeBalanceAnswer struct {
 	AutoRenew        *computeAutoRenewAnswer `json:"auto_renew"`
 	MayBuy           *bool                   `json:"may_buy"`
 	SalesOpen        *bool                   `json:"sales_open"`
+	OwnerSignIn      bool                    `json:"owner_sign_in"`
 	AtRiskEnclaveIds []Id                    `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                  `json:"indexer_days_left"`
 	MonthsDue        []*ComputeMonthDue      `json:"months_due"`
@@ -840,6 +844,7 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 		AutoRenew:        autoRenew,
 		MayBuy:           *answer.MayBuy,
 		SalesOpen:        *answer.SalesOpen,
+		OwnerSignIn:      answer.OwnerSignIn,
 		AtRiskEnclaveIds: slices.Clone(answer.AtRiskEnclaveIds),
 		IndexerDaysLeft:  answer.IndexerDaysLeft,
 		MonthsDue:        answer.MonthsDue,

@@ -354,7 +354,7 @@ func (self *SearchSync) swapLatest(ctx context.Context, ref *searchSyncRef, mani
 			}
 		}
 	}
-	next.Content, err = self.content(ctx, ref, next)
+	next.Content, err = self.content(ctx, ref, manifest, next)
 	if err != nil {
 		return nil, err
 	}
@@ -472,14 +472,17 @@ func searchRolledThroughDay(allManifest *SearchManifestFile) uint32 {
 }
 
 // The coverage rows the latest set's heads carry, per content ref, and indexed_through where a reader is given.
-func (self *SearchSync) content(ctx context.Context, ref *searchSyncRef, manifest *SearchManifest) ([]*SearchManifestContent, error) {
+// previous is the manifest the swap replaces, nil for the first.
+func (self *SearchSync) content(ctx context.Context, ref *searchSyncRef, previous *SearchManifest, manifest *SearchManifest) ([]*SearchManifestContent, error) {
 	byRef := map[Id]*SearchManifestContent{}
 	refIds := []Id{}
 	// In-ref writer heads may carry no explicit coverage row: they were written in the content push itself.
 	own, judgesOwn := ref.args.source.(interface {
 		inRefCoverage(*SearchManifest, []*SearchManifestCoverage) uint64
 	})
-	if judgesOwn && !ref.args.companion {
+	counts, countsOwn := ref.args.source.(searchUnindexedSource)
+	countsOwn = countsOwn && !ref.args.companion && !ref.args.groupInbox
+	if judgesOwn && !ref.args.companion || countsOwn {
 		id := ref.args.refId
 		byRef[id] = &SearchManifestContent{RefId: id}
 		refIds = append(refIds, id)
@@ -516,6 +519,13 @@ func (self *SearchSync) content(ctx context.Context, ref *searchSyncRef, manifes
 				return nil, err
 			}
 			content.IndexedThrough = indexedThrough
+		}
+		if countsOwn && refId == ref.args.refId {
+			unindexed, err := counts.unindexed(ctx, previous, manifest, content.Rows)
+			if err != nil {
+				return nil, err
+			}
+			content.Unindexed = unindexed
 		}
 		contents = append(contents, content)
 	}

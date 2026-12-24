@@ -559,22 +559,32 @@ func (self *memberRecordSearchScan) expired(entry *RecordReadEntry, copy *Record
 }
 
 // Installs the repo's own versionless index writer beside the ordinary content commit on supported hosts, whose record
-// pushes its streams' index files from then on (record_index.go).
+// pushes its streams' index files from then on (record_index.go), and the rewriter of what a DROP takes out of those
+// files (evs_index_drop.go).
 func (self *Sidecar) BindSearchWrites(evs *EvsClient) error {
 	if evs == nil || evs.args == nil || evs.args.Identity == nil {
 		return ErrSidecarSearchUnavailable
 	}
 	format := DefaultIndexFormatSettings()
+	store := func(repo *EvsRepo, name []byte) indexRefStore { return newIndexEvsStore(repo, name, false) }
+	isAdmin := func(repo Id) func(*indexFileVersion) bool { judge, _ := evs.Repo(repo).indexAdmins(); return judge }
 	writer, err := newIndexWriter(&indexWriterArgs{client: evs, settings: format, clock: self.clock, log: self.log,
-		store:     func(repo *EvsRepo, name []byte) indexRefStore { return newIndexEvsStore(repo, name, false) },
-		isAdmin:   func(repo Id) func(*indexFileVersion) bool { judge, _ := evs.Repo(repo).indexAdmins(); return judge },
+		store:     store,
+		isAdmin:   isAdmin,
 		mayMerge:  self.mayMergeIndexes,
 		committed: self.searchOf().local.commit,
 	})
 	if err != nil {
 		return err
 	}
+	rewriter, err := newIndexDropRewriter(&indexDropRewriterArgs{client: evs, format: format, log: self.log, store: store, isAdmin: isAdmin,
+		holdsIndex: func(ctx context.Context, repoId Id, _ []byte) bool { return self.holdsSearchIndex(ctx, evs, repoId) },
+	})
+	if err != nil {
+		return err
+	}
 	writer.Install()
+	rewriter.Install()
 	evs.searchNames.Store(true)
 	self.searchOf().writes.Store(true)
 	return nil

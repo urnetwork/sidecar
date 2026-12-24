@@ -52,6 +52,12 @@ func (self *testYesEnclave) rights() []harnessYesFact {
 	return harnessYesRights(self.log.State(), self.guest.sidecarId, self.member, self.sponsorDevice.sidecarId, time.UnixMilli(self.timeMs).Add(self.after))
 }
 
+// device maps a port of its own for the network.
+func (self *testYesEnclave) mapPort(device testConfigDevice) {
+	self.mustPost(device, bridge.SignedType_SIGNED_BRIDGE_MAP, self.bridgeMap(device, testBridgeRuleId("a port"), 0,
+		testBridgeMapBody(testBridgeIpv4(100, 80, 3, 7), 8080, 80)))
+}
+
 func (self *testYesEnclave) suspend(subject Id) {
 	self.mustPost(self.networkOwner(), bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{Header: self.header(), Subject: subject.Bytes(), SuspendId: testConfigId("suspension").Bytes()})
 }
@@ -76,6 +82,10 @@ func TestHarnessYesRightsNameEachChange(t *testing.T) {
 			}
 		}},
 		{name: "a rule", act: func(net *testYesEnclave) { net.foldEnclavesSelfAdmit(false) }, want: []string{harnessYesRules}},
+		{name: "a port of the enclave's mapped", act: func(net *testYesEnclave) { net.mapPort(net.guest) }, want: []string{harnessYesReach}},
+		{name: "a port mapped at another device", act: func(net *testYesEnclave) { net.mapPort(net.sponsorDevice) }},
+		{name: "the sponsor made a tag's owner", act: func(net *testYesEnclave) { net.withTagOwner(testConfigId("a tag"), net.member) },
+			want: []string{harnessYesGroups}},
 		{name: "the sponsor's new device", act: func(net *testYesEnclave) {
 			net.admitDevice(net.networkOwner(), net.device("tablet", net.member), 0)
 		}, want: []string{harnessYesDevices}},

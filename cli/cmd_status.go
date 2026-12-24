@@ -102,6 +102,7 @@ func printUrStatus(cli *urCli, reply *urStatusReply) {
 		}
 		fmt.Fprintf(out, "network:    %s  %s, generation %d\n", network.NetworkId, state, network.Generation)
 		printUrNetworkConfig(cli, &network)
+		printUrNetworkRecordHolds(cli, &network)
 		printUrNetworkIndexShare(cli, &network)
 	}
 	for _, listener := range reply.LocalListeners {
@@ -147,6 +148,14 @@ func printUrNetworkIndexShare(cli *urCli, network *urNetworkStatus) {
 		line += fmt.Sprintf(", %d of them unread", share.UnreadRepoCount)
 	}
 	fmt.Fprintf(cli.stdout, "%s, read %s\n", line, share.ReadAt.UTC().Format(time.RFC3339))
+}
+
+// What keeps this device's record entries back, under the network line, so a request whose card shows nowhere has its
+// reason here: nothing while they go.
+func printUrNetworkRecordHolds(cli *urCli, network *urNetworkStatus) {
+	for _, hold := range network.RecordHolds {
+		fmt.Fprintf(cli.stdout, "  record:   %s\n", hold.String())
+	}
 }
 
 // A network's config follower, under its network line: the log position it stands at, what it waits for, or why it

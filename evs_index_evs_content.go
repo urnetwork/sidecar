@@ -11,6 +11,9 @@
 //	         anybody can name
 //	state    the path at the ref's head: evs gives no older one. A builder that pins the ref lower sees by the version's
 //	         push that the path changed again, and leaves it to that push
+//	drops    each DROP that evs's table names on the ref, its statement read from the log and its signer judged as a
+//	         reader judges it. Its lineages name token paths, so its names come from the files the index holds (indexed):
+//	         a path none of them names has no posting to take. An ended drop leaves the table after 30 days
 //	binary   a file is read into the device's sealed store only as far as shows that it is no text
 //
 // Paths and text are this device's plaintext and go into no log or error (I-13). Not safe for concurrent use: one build
@@ -22,6 +25,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -47,12 +51,16 @@ type indexEvsContent struct {
 	format *IndexFormatSettings
 	// The names an index holds of the ref, for the paths a push removed. Nil knows none.
 	known func(ctx context.Context) ([]string, error)
+	// Every path a file of the index names on the ref, one that no longer stands among them (indexViewPaths). Nil knows
+	// none, and no DROP is named.
+	indexed func(ctx context.Context) ([]string, error)
 	// What State gave last, which the next State or close ends.
 	open *Blob
 }
 
 var _ indexContentRef = (*indexEvsContent)(nil)
 var _ indexNamedContent = (*indexEvsContent)(nil)
+var _ indexDropContent = (*indexEvsContent)(nil)
 
 // A ref of repo, whose index holds the names known answers.
 func newIndexEvsContent(repo *EvsRepo, refId Id, known func(ctx context.Context) ([]string, error)) *indexEvsContent {
@@ -304,6 +312,111 @@ func (self *indexEvsContent) Paths(ctx context.Context, refVersion uint64, visit
 		}
 	}
 	return nil
+}
+
+// See indexDropContent, and the file header's drops row. What evs's table names and the log does not hold, or no reader
+// follows, is no DROP.
+func (self *indexEvsContent) Drops(ctx context.Context, afterVersion uint64, throughVersion uint64) ([]*indexContentDrop, error) {
+	if self.indexed == nil {
+		return nil, nil
+	}
+	listed, err := self.repo.dropStatuses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	versionStatuses := map[uint64]*protocol.EvsDropStatus{}
+	for _, status := range listed {
+		if bytes.Equal(status.GetRefId(), self.refId.Bytes()) && afterVersion < status.GetVersion() && status.GetVersion() <= throughVersion {
+			versionStatuses[status.GetVersion()] = status
+		}
+	}
+	if len(versionStatuses) == 0 {
+		return nil, nil
+	}
+	head, err := self.repo.readHeadAlone(ctx, self.refId, true)
+	if err != nil {
+		return nil, err
+	}
+	names, err := self.indexed(ctx)
+	if err != nil {
+		return nil, err
+	}
+	keys := newEvsReadKeys(self.repo)
+	drops := []*indexContentDrop{}
+	for _, version := range slices.Sorted(maps.Keys(versionStatuses)) {
+		statement, err := self.repo.dropStatement(ctx, head, versionStatuses[version])
+		if err == nil {
+			err = evsDropSignedBy(self.repo.client.verifier, statement.Statement, self.repo.repoId, false)
+		}
+		if errors.Is(err, ErrEvsDropNotPending) || errors.Is(err, ErrEvsStatementRefused) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		content, err := self.repo.pushContentElided(ctx, head, statement)
+		if err != nil {
+			return nil, err
+		}
+		payload := content.Payload
+		content.Close()
+		if payload.Drop == nil || payload.Drop.Cancel() {
+			continue
+		}
+		paths, err := indexDroppedPathsNamed(ctx, keys, payload.Drop.History, names)
+		if err != nil {
+			return nil, err
+		}
+		drops = append(drops, &indexContentDrop{version: version, signedTimeMs: statement.Statement.Push.GetTimeMs(), paths: paths})
+	}
+	return drops, nil
+}
+
+// The paths among names whose lineage a DROP's body holds whole: each name's token path, one an epoch the body names,
+// looked up among the lineages' (evsDropLineageNamed).
+func indexDroppedPathsNamed(ctx context.Context, keys *evsReadKeys, history *protocol.EvsDropHistory, names []string) ([]*indexDroppedPath, error) {
+	// by epoch, then token path
+	epochPaths := map[uint64]map[string]*protocol.EvsDropPath{}
+	for _, path := range history.GetPaths() {
+		for _, entry := range path.GetLineage() {
+			if epochPaths[entry.GetEpoch()] == nil {
+				epochPaths[entry.GetEpoch()] = map[string]*protocol.EvsDropPath{}
+			}
+			epochPaths[entry.GetEpoch()][string(bytes.Join(entry.GetTokenPath(), nil))] = path
+		}
+	}
+	dropped := []*indexDroppedPath{}
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		components, err := evsPathNames(name)
+		if err != nil {
+			// no path of the ref
+			continue
+		}
+		epochTokens := map[uint64]EvsTokenPath{}
+		var path *protocol.EvsDropPath
+		for epoch, tokenPaths := range epochPaths {
+			tokenPath, err := keys.tokenPathIn(ctx, components, epoch)
+			if err != nil {
+				return nil, err
+			}
+			epochTokens[epoch] = tokenPath
+			if found := tokenPaths[string(tokenPath.Bytes())]; found != nil {
+				path = found
+			}
+		}
+		if path == nil || !evsDropLineageNamed(path, func(epoch uint64) (EvsTokenPath, error) { return epochTokens[epoch], nil }) {
+			continue
+		}
+		taken := &indexDroppedPath{path: name, through: path.GetThroughVersion()}
+		if path.GetBoundary() == EvsDropBoundaryWritten {
+			taken.kept = path.GetThroughVersion() - 1
+		}
+		dropped = append(dropped, taken)
+	}
+	return dropped, nil
 }
 
 // See indexNamedContent.

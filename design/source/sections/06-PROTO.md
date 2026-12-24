@@ -81,11 +81,13 @@ FORK     alarm with both pins as evidence; stop sealing in the affected repo, or
            a proof of entries only its prover signed, which api answers with another entry at that position, is
            a FORK naming the prover; if api answers "no such entry", sealing still stops, so an admitted sidecar
            can stall its peers' shared-group writes until revoked, a denial any compromised device can cause
-round    the first RPC or stream per peer per hour, and each HeadCheckInterval (1 h) up to
+round    the first RPC or stream per peer per hour, and at each start and each HeadCheckInterval (1 h) up to
            HeadCheckRoundPeerCount (4) admitted sidecars sharing a repo, at random, else any: up to 2 of other
            members (their devices or the agents they sponsor), the rest own devices and agents; in the
            foreground, an app host with remote search on counts its first-choice own search indexer (§11.14)
            among those own picks, the other picks staying random (D-SDK-27)
+           a start's round that finds no one to pick, since the dispatcher attaches before the state that names
+           the peers has loaded, runs again at once when that state names one, once a start
 witness  refreshes witnessed_at only when, after reconciliation, the peer is admitted and neither revoked,
            parked nor suspended in my state, both hold the same auth pin, neither sends proven or
            unverified, no field forks and I hold no UNVERIFIED pin; a peer that stays behind, or is ahead

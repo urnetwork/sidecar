@@ -80,9 +80,11 @@ type searchRemoteHealth struct {
 	skipUntil  time.Time
 	skippedAt  time.Time
 	skipReason string
-	// its identity binding or bit 0 failed: not asked until its row or designation changes, which droppedAs names
+	// its identity binding or bit 0 failed: not asked until its admission changes, which droppedAs names
 	dropped   bool
 	droppedAs string
+	// it was bit 0: asked again too once the Hello that lacked it stands no more, or a newer one shows it
+	droppedNotServing bool
 	// mismatches within RemoteMismatchInterval
 	mismatches []time.Time
 	// repos it refused, each not asked of it until the time
@@ -148,17 +150,12 @@ func (self *SearchRemoteClient) requestEnded(indexerId Id) {
 	}
 }
 
-// What naming a dropped indexer's state means: its admission row and designations as this state holds them, which a
-// change of either moves.
+// What naming a dropped indexer's state means: its admission row as this state holds it, which a change of it moves
+// (§11.14's auth row).
 func searchRemoteDropMark(state *ConfigState, indexerId Id) string {
 	mark := ""
 	if sidecar := state.Sidecar(indexerId); sidecar != nil && sidecar.Row != nil {
 		mark = fmt.Sprintf("%x/%d/%d", sidecar.Row.GetAdmissionSha256(), sidecar.Row.GetRevokedAt(), sidecar.Row.GetParkedAt())
-	}
-	for _, indexer := range state.Indexers() {
-		if indexer.SidecarId == indexerId {
-			mark += fmt.Sprintf("/%d@%d", indexer.Scope, indexer.At)
-		}
 	}
 	return mark
 }
@@ -272,14 +269,15 @@ func (self *SearchRemoteClient) usable(state *ConfigState, indexerId Id, repoId 
 		// a state that cannot be read fails closed
 		return false
 	}
+	showsBitZero := self.showsBitZero(indexerId)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	health := self.healthWithLock(indexerId)
 	if health.dropped {
-		if health.droppedAs == searchRemoteDropMark(state, indexerId) {
+		if health.droppedAs == searchRemoteDropMark(state, indexerId) && !(health.droppedNotServing && showsBitZero) {
 			return false
 		}
-		// its row or designation changed since: asked again
+		// its admission changed since, or it may have been updated: asked again
 		health.dropped = false
 	}
 	if now.Before(health.skipUntil) || now.Before(health.refusedUntil[repoId]) {

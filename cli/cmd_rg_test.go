@@ -29,7 +29,7 @@ func TestUrRgLocalAndRemote(t *testing.T) {
 				return nil, err
 			}
 			requests <- args
-			return &sidecar.RgResult{Text: "red\x1b[31m\nnext\n", ExitCode: 1}, nil
+			return &sidecar.RgResult{Text: "red\x1b[31m\nnext\n", Errors: "rg: ur://test/repo: no such file\x1b[31m\n", ExitCode: 1}, nil
 		}})
 		if err != nil {
 			panic(err)
@@ -43,8 +43,17 @@ func TestUrRgLocalAndRemote(t *testing.T) {
 		t.Fatalf("local %d %q %q", code, stdout, stderr)
 	}
 	stdout.Reset()
+	stderr.Reset()
+	// as rg: a diagnostic goes to stderr, and what was found to stdout
+	if code := testUrRun(cli, "rg", "-n", "needle", "one.txt", "absent.txt"); code != 2 || stdout.String() != "one.txt:1:needle\n" ||
+		!strings.HasPrefix(stderr.String(), "rg: absent.txt: ") || len(requests) != 0 {
+		t.Fatalf("an absent file %d %q %q", code, stdout, stderr)
+	}
+	stdout.Reset()
+	stderr.Reset()
 	argv := []string{"-e", "one", "-e", "two", "--", "ur://test/repo"}
-	if code := testUrRun(cli, append([]string{"rg"}, argv...)...); code != 1 || stdout.String() != "red[31m\nnext\n" || len(requests) != 1 {
+	if code := testUrRun(cli, append([]string{"rg"}, argv...)...); code != 1 || stdout.String() != "red[31m\nnext\n" ||
+		stderr.String() != "rg: ur://test/repo: no such file[31m\n" || len(requests) != 1 {
 		t.Fatalf("remote %d %q %q", code, stdout, stderr)
 	}
 	if got := (<-requests).Args; !slices.Equal(got, argv) {

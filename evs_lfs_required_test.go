@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -364,5 +365,124 @@ func TestEvsLfsRequiredMatchesGitFloor(t *testing.T) {
 		evsTestLfsExpect(t, required, err, "1@a.bin", "2@sub/b.bin", "3@c.bin")
 		required, err = EvsLfsRequiredDiff(context.Background(), lfs, &before, after)
 		evsTestLfsExpect(t, required, err, "2@sub/b.bin", "3@c.bin")
+	}
+}
+
+// A stash's tip requires the objects of the index and of the untracked files it keeps, beside its own tree's: an object
+// staged and then dropped from the working tree, and an untracked file that is a pointer by the stash's own attributes.
+// So does the diff to it, as the tip check reads a push of one; a plain merge requires its own tree's alone.
+func TestEvsLfsRequiredOfAStash(t *testing.T) {
+	test := newEvsTestLfsRepo(t)
+	ctx := context.Background()
+	const attributes = "*.bin filter=lfs\n"
+	base := test.commit(map[string]string{".gitattributes": attributes, "base.bin": evsTestLfsPointer(1)})
+	tree := func(files map[string]string) string {
+		return test.commit(files).String() + "^{tree}"
+	}
+	commitTree := func(tree string, parents ...EvsGitOid) EvsGitOid {
+		t.Helper()
+		args := []string{"-c", "user.name=T", "-c", "user.email=t@x.example", "commit-tree", tree, "-m", "c"}
+		for _, parent := range parents {
+			args = append(args, "-p", parent.String())
+		}
+		out, err := test.git.Run(ctx, test.dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oid, err := evsGitOidDecodeHex(bytes.TrimSpace(out))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return oid
+	}
+	worktree := tree(map[string]string{".gitattributes": attributes, "base.bin": evsTestLfsPointer(2)})
+	index := commitTree(tree(map[string]string{".gitattributes": attributes, "base.bin": evsTestLfsPointer(3)}), base)
+	untracked := commitTree(tree(map[string]string{"new.bin": evsTestLfsPointer(4), "plain.txt": evsTestLfsPointer(5)}))
+	otherLine := commitTree(tree(map[string]string{".gitattributes": attributes, "base.bin": evsTestLfsPointer(6)}), index)
+	for _, c := range []struct {
+		what string
+		tip  EvsGitOid
+		want []int
+	}{
+		{what: "a stash", tip: commitTree(worktree, base, index), want: []int{2, 3}},
+		{what: "a stash with untracked files", tip: commitTree(worktree, base, index, untracked), want: []int{2, 3, 4}},
+		{what: "a merge of a longer line", tip: commitTree(worktree, base, otherLine), want: []int{2}},
+		{what: "a merge of three lines", tip: commitTree(worktree, base, index, otherLine), want: []int{2}},
+	} {
+		want := []EvsLfsOid{}
+		for _, n := range c.want {
+			want = append(want, evsTestLfsOid(n))
+		}
+		oidsOf := func(requirements []*EvsLfsRequirement) []EvsLfsOid {
+			oids := []EvsLfsOid{}
+			for _, requirement := range requirements {
+				oids = append(oids, requirement.Oid)
+			}
+			return oids
+		}
+		whole, err := EvsLfsRequired(ctx, test.lfs(), c.tip)
+		if err != nil || !slices.Equal(oidsOf(whole), want) {
+			t.Errorf("%s requires %v, %v, want %v", c.what, oidsOf(whole), err, want)
+		}
+		diff, err := EvsLfsRequiredDiff(ctx, test.lfs(), &base, c.tip)
+		if err != nil || !slices.Equal(oidsOf(diff), want) {
+			t.Errorf("%s requires past its first parent %v, %v, want %v", c.what, oidsOf(diff), err, want)
+		}
+		among, err := evsLfsRequiredBy(ctx, test.lfs(), nil, []EvsGitOid{c.tip})
+		if got := slices.SortedFunc(maps.Keys(among), func(a EvsLfsOid, b EvsLfsOid) int { return bytes.Compare(a[:], b[:]) }); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s requires among a window's commits %v, %v, want %v", c.what, got, err, want)
+		}
+	}
+}
+
+// Many commits' requirements read together are the union of each one's own, whether a commit is judged by its diff to a
+// parent among them or whole, tips too; a commit the repository does not hold fails the read.
+func TestEvsLfsRequiredByManyCommits(t *testing.T) {
+	test := newEvsTestLfsRepo(t)
+	ctx := context.Background()
+	stream := &bytes.Buffer{}
+	step := func(files map[string]string) {
+		fmt.Fprintf(stream, "commit refs/heads/line\ncommitter T <t@x.example> 1700000000 +0000\ndata 1\nc\ndeleteall\n")
+		for _, path := range slices.Sorted(maps.Keys(files)) {
+			fmt.Fprintf(stream, "M 100644 inline %s\ndata %d\n%s\n", path, len(files[path]), files[path])
+		}
+	}
+	const attributes = "*.bin filter=lfs\n"
+	step(map[string]string{".gitattributes": attributes, "a.bin": evsTestLfsPointer(1)})
+	step(map[string]string{".gitattributes": attributes, "a.bin": evsTestLfsPointer(2), "c.dat": evsTestLfsPointer(3)})
+	// the attributes change, so an unchanged file is a pointer now
+	step(map[string]string{".gitattributes": attributes + "*.dat filter=lfs\n", "a.bin": evsTestLfsPointer(2), "c.dat": evsTestLfsPointer(3)})
+	step(map[string]string{".gitattributes": attributes, "d.bin": evsTestLfsPointer(4)})
+	test.fastImport(stream)
+	line := []EvsGitOid{}
+	for _, name := range []string{"line~3", "line~2", "line~1", "line"} {
+		line = append(line, test.revParse(name))
+	}
+	for _, c := range []struct {
+		tips    []EvsGitOid
+		commits []EvsGitOid
+	}{
+		{commits: line},
+		{commits: line[1:3]},
+		{commits: []EvsGitOid{line[0], line[2]}},
+		{tips: line[3:], commits: line[:2]},
+		{tips: line[3:], commits: line},
+	} {
+		want := map[EvsLfsOid]bool{}
+		for _, commit := range append(slices.Clone(c.tips), c.commits...) {
+			required, err := EvsLfsRequired(ctx, test.lfs(), commit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, requirement := range required {
+				want[requirement.Oid] = true
+			}
+		}
+		if got, err := evsLfsRequiredBy(ctx, test.lfs(), c.tips, c.commits); err != nil || !maps.Equal(got, want) {
+			t.Errorf("tips %v and commits %v require %v, %v, want %v", c.tips, c.commits, got, err, want)
+		}
+	}
+	if _, err := evsLfsRequiredBy(ctx, test.lfs(), nil, []EvsGitOid{{1}}); err == nil {
+		t.Error("a commit the repository does not hold was read")
 	}
 }

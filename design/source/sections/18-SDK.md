@@ -375,8 +375,9 @@ func (self *SidecarStorage) SetStoreIndexer(sidecarId *Id, enclaveId *Id, callba
 	// app's own included, or enclaveId the network's indexer enclave (DESIGN-COMPUTE.md §11.10), only on a provider
 	// that reattaches a persistent volume to each incarnation; with no store indexer yet it files the IndexerSet with
 	// store, this device's island seeding the network store as its first migration; with one, it lists the store's
-	// move to that subject, and with neither set the store indexer's removal, migrations whose Start signs the
-	// designations and names any destination (§11.13.1); STORAGE_REFUSED for any other subject, as no app, browser,
+	// move to that subject, and with neither set the store indexer's removal, which this device, a ur daemon, keeps
+	// the store of; migrations whose Start signs the designations (§11.13.1), a removal's Notice saying what each
+	// device keeps and loses; STORAGE_REFUSED for any other subject, as no app, browser,
 	// ephemeral or read_only sidecar holds the network store
 func (self *SidecarStorage) Export(dir string, callback SidecarResultCallback) // the store this device holds, sealed,
 	// with its manifest (§11.13.1's export), into dir: a path the core opens (a daemon's host), else a folder the
@@ -513,6 +514,8 @@ type SidecarMigration struct { // json in the C ABI and js; §11.13.1's migratio
 	                                   // destination's config
 	GraceEndMillis  int64  // a downgrade's or a lapse's, as Status gives it
 	Code            string // failed: a STORAGE_ or EVS_ code
+	Notice          string // store_removed: what moves, what each device keeps and loses and what stays readable, a
+	                       // line each, in the words ur storage migrate prints
 }
 type SidecarMigrationRepo struct { // json in the C ABI and js: the wizard's inventory row
 	RepoId    *Id
@@ -958,6 +961,11 @@ type SidecarSearchProgress struct { // json in the C ABI and js
 	Remote                           string          // "" | notice | asking | answered | partial | fallback | off
 	RemoteBy                         *SidecarIndexer // the indexer asked, or the one a notice names
 	FallbackReason                   string          // "" | none | offline | busy | refused | unreachable | off | notice
+	Excluded                         *SidecarSearchExclusionList // the repos and refs left out; nil for none
+}
+type SidecarSearchExclusion struct { // json in the C ABI and js
+	RepoId, RefId *Id    // RefId nil: the whole repo
+	Reason        string // no_index | deposit_only | consent_pending | index_off | unbuilt | receipt | update
 }
 type SidecarSearchStatus struct { // json in the C ABI and js
 	IndexOn, FormatSupported                 bool

@@ -2109,7 +2109,10 @@ touch     for each object git-lfs asks it to upload, the agent writes the object
           version citing the stored content (no re-upload); a creation's 409 means another writer stored it
 requires  R(c), the objects a commit or tag c requires: each blob of c's tree (a tag peeled to it) at a path whose
           filter attribute, under that tree's own .gitattributes files (gitattributes(5)), is lfs and whose bytes are
-          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md)
+          a git-lfs v1 pointer (under 1024 bytes; https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md); a commit
+          of git stash's shape (its second parent's one parent is its first, a third parent a root commit), which
+          reaches evs as a branch's or a tag's tip, also requires what those two parents hold, the untracked files
+          judged under the stash's own .gitattributes, since `git stash apply` checks both out
 tip check git-lfs uploads only objects of commits the remote's old tip does not reach, so a force push to an
           ancestor, a new ref or tag at old history, an import, or a push that skips the pre-push hook (--no-verify,
           GIT_LFS_SKIP_PUSH) uploads nothing; so for every git-mode update from old to new, through any listener or
@@ -2145,12 +2148,29 @@ prune     daily, any device holding every ref that may write ur/lfs, whatever it
           object's version, so a
           concurrent touch wins at path-level CAS and the prune reruns; the purge deletes the content a minute after
           the prune commits (11.13)
+  built   `ur daemon` runs it for each repo mounted on the device, a mount being what holds every ref, one repo at a
+          time and off its foreground work; the run that ended writes its UTC day to the evs component's sealed
+          store, so no restart runs that day twice, a run cut short runs anew, and a device that missed a whole day
+          runs at its next wake whatever the hour; the pushes of the window are read from every git-mode ref's
+          verified log, deleted refs' among them, and git's own gc in a mount keeps what nothing reaches for the
+          window beyond its 14 days, so a commit forced away stays readable while it counts
+  refuses with nothing removed, asked at the start and again before each removing push of 256 objects at most: storage
+          format 2 not known to stand; no api answer yet, or a device clock over 5 minutes from api's; no verified
+          state, or one in which the device may not write the repo; the repo locked; a window it cannot tell
+          (settings, below); a ref without its tip at evs's version and chain, or one the mount holds that evs does
+          not list; a log that does not verify to the tip; a commit of the window its repository lacks; it is tried
+          again after a minute, doubling to 4 hours, that day staying open
+  told    `ur status` and the daemon's log give each repo's last run in counts and bytes, a refusal since with its
+          reason, and `ur status` when the next is due: never a path
 settings  a versioned file `settings` at ur/lfs's root, one path component of those 8 bytes, which no object's
           2-character first directory can collide with, at versioning 0 though the store's objects are 1, an inline
           record whose body is EvsLfsSettings {uint32 window_days = 1}, marshaled deterministically and sealed as
           any file, so it needs no §2.8 row; N is 30 when it is absent or window_days is 0, 1 to 6 read as 7, and 7
           or more as written; a version counts only if its push's signer held repo admin (§8.8) at its auth pin,
-          else devices alarm and use the newest version such a signer wrote; a prune reads it at its start s, and
+          else devices alarm and use the newest version such a signer wrote, a removal such a signer wrote reading as
+          absent; where that cannot be told, the version's bytes not parsing, its signer's rights at its pin being
+          out of the state's rows or the history ending before such a version, no prune runs until an admin sets it
+          again; a prune reads it at its start s, and
           `ur evs lfs window <days>` writes it, 7 to 365
 ```
 
@@ -2570,8 +2590,9 @@ files      every file from both: each source path's newest version written into 
            both changed keeping both versions, the source's beside it under its name suffixed with the source's;
            older versions stay with the source, which keep both or an export carries; a file a section gives its
            own merge follows it (§16.7's harness config)
-git        the source's branches and tags imported beside the destination's (ur evs import, oids kept), a
-           same-named branch with a different history coming over as <branch>-<device>, refnames taking no spaces
+git        the source's git-lfs objects, refused outside the format2 gate, then its branches and tags imported
+           beside the destination's (ur evs import, oids kept), a same-named branch with a different history coming
+           over as <branch>-<device>, refnames taking no spaces; ur/index never moves
 mail       a mailbox or group inbox: every message and saved entry from both, once, each source message deposited
            into the destination's repo and ingested there (§15.7), one already present by message id skipped; the
            merging device deposits on its own ordinary ref. MailDeposit.merged carries the source
@@ -3414,9 +3435,10 @@ move      moving store to another indexer, or removing the store indexer, moves 
           to one chosen device, whose island it becomes, the wizard on an Owner's device signing the new designation
           or the retire. After removal to one device every other device has an unpaired island. Reach
           requires pairing again (§7.9's handoff, QD-1682). The island starts empty except for the write
-          queue, which becomes that island's content: in the same migration the island takes each repo its queue
-          writes from the device's cache, as a merge takes a repo (a boundary included), and applies the queue there,
-          the repo keeping its id, so a later move of it back meets 11.12's same-id rule
+          queue's file changes, which become its first content: each general repo the queue writes is made there
+          under its name and a new id, for the store left still holds the old id with its group, keys and history,
+          and the changes are applied in the order made. Should the two stores come together again they meet as two
+          repos of one name. A git push, a deposit or a record entry stays queued for the store left
 ```
 
 **The holder's roles** (D-EVS-74):
@@ -3834,7 +3856,34 @@ switch    the mover takes its store into use once every repo is freed or left be
           and to say where it went
 ```
 
-Not built, and refused as an incomplete migration: the first move of an island whole into another device's new store, and a removal's move into one device's island (§11.12).
+**The network store back into one device's island** (D-EVS-77, D-TEAM-36, QD-1682; `store_removed`):
+
+```text
+asked     on the device that will keep the store, by an Owner's confirmed act: `ur indexer rm --store`, or an app's
+          SetStoreIndexer with neither id. It proposes the move and signs nothing. The keeper is an Owner's own
+          consented daemon: never a phone, an app's host, a paired device or an enclave
+refused   while a tagged server or agent stands in the store, for an island admits its person's devices alone; under a
+          compute plan; and where the store's log asks for more than this one signature
+review    `ur storage migrate` and the wizard say it in the same words (StoreRemovalNotice, the migration's notice):
+          what moves and from where, that the old store stays until the keeper has checked every object, what each
+          other device keeps and loses, and where everything stored so far stays readable
+start     signs the keeper as the network's store indexer, unless it is that already, and moves the store to it as any
+          whole move to another device does. At every moment before the last step the log names a well-formed network
+          store, so a stop or a give-up leaves every device a store that it reads and writes
+last      once the store is in use at the keeper and the old one is freed, the keeper signs the leave of every other
+          member device, a SidecarRevoke of reason unpaired, then the retire of its own designation, and then uses the
+          store as its island. A stop between any two goes on from the log alone. A keeper that holds the store
+          already moves nothing and does this step alone
+give up   any device that may name a store indexer names one: the removal ends as an ordinary move of the store
+left      each other device begins a new island, with a directory, a Genesis and an anchor of its own, never one it had
+          before. What it had signed in the store left stands there. That store's holder answers it one read, the log
+          up to its own leave (GET /network/config/projection), so a device that was away learns why it is refused:
+          it finds the island that lists the store's Genesis and believes only a log that continues its own pin
+back      by the ordinary pairing alone. An admission by an Admin gives a left device no consent of its member's
+          (§7.9's consent row): the member consents again
+```
+
+Not built, and refused as an incomplete migration: the first move of an island whole into another device's new store (§11.12).
 
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
@@ -4711,7 +4760,8 @@ eligible  eligible(d, R, p), which each side evaluates in its own newest verifie
           SERVED_TEXT (DESIGN-DETAILS.md section 7, 7.2.2)
 auth      the phone checks d's IndexerSet, admission and consent evidence in its own config (owner decision 6) and,
           before the first request, §6.4's identity binding with HelloResult's bit 0, a failure alarming and
-          dropping d until its admission changes; each reply's coverage carries the (v, C_v) its cursor pinned,
+          dropping d until its admission changes, or, where only bit 0 was missing, until that Hello ends, so an
+          updated d is asked again; each reply's coverage carries the (v, C_v) its cursor pinned,
           matched at the phone's own version (else §6.4's FORK alarm) or at its next sync, never prompting a read
 order     the first two own search indexers asked at once, for the repos each may answer (first the one that
           answered last within 10 min, then by rendezvous hash of the two sidecar_ids, the first 8 bytes of

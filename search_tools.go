@@ -269,6 +269,9 @@ type SearchToolStatus struct {
 	// The lowest trust of what the call shows.
 	Trust        string `json:"trust"`
 	MeteredBytes int64  `json:"metered_bytes"`
+	// The network's store is on another device that does not answer (Community): the search read this device's own copies,
+	// and what changed since it last reached the store is not among them.
+	StoreAway bool `json:"store_away,omitempty"`
 }
 
 // One ref's coverage in a result, or one repo or ref left out and why.
@@ -360,6 +363,8 @@ type SearchTools struct {
 	allowRepo  func(Id) bool
 	// Classifies only entries already held by the mail client, without opening one.
 	retainedMail func(repoId Id, month MailYearMonth, messageId Id) *MailSignIn
+	// Why the store's holder does not answer, nil while it does (Sidecar.StoreHolderAway); nil where nothing tells.
+	storeAway func() error
 }
 
 // Tools over engine, on networkId, judged for reader (nil judges every hit untrusted); nil settings take
@@ -409,6 +414,7 @@ func (self *Sidecar) SearchTools() (*SearchTools, error) {
 		return nil, err
 	}
 	tools.retainedMail = self.retainedMailSignIn
+	tools.storeAway = self.StoreHolderAway
 	if cache, err := self.SearchCache(); err == nil {
 		tools.addCursor = cache.AddCursor
 	}
@@ -951,6 +957,7 @@ func (self *SearchTools) search(ctx context.Context, env *SearchToolEnv, args *S
 	result.Counts.UntrustedWithheld = withheld.untrustedCount + withheld.secretCount
 	result.Status = SearchToolStatus{
 		Complete: done, TooBroad: progress.TooBroad, Tainted: withheld.untrusted, Trust: string(withheld.trust), MeteredBytes: progress.FetchedBytes,
+		StoreAway: self.storeAway != nil && self.storeAway() != nil,
 	}
 	if done {
 		// no page is left; the cursor stays, its hit ids opening until it idles out

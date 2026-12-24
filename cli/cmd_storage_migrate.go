@@ -365,8 +365,15 @@ func (self *urStorageWizard) start(ctx context.Context, migration *sidecar.Daemo
 	} else if err := urComputeStorageCheck(ctx, self.cli, self.network, migration.ByteCount); err != nil {
 		return nil, err
 	}
-	return self.ask(ctx, fmt.Sprintf("Move it from %s to %s? Nothing is freed until the destination has checked every object.",
-		urStorageStoreText(migration.Source), urStorageStoreText(chosen)), sidecar.DaemonMethodStorageMigrate,
+	from, to := urStorageStoreText(migration.Source), urStorageStoreText(chosen)
+	question := fmt.Sprintf("Move it from %s to %s? Nothing is freed until the destination has checked every object.", from, to)
+	if migration.Reason == string(sidecar.SidecarMigrationStoreRemoved) {
+		question = fmt.Sprintf("Move it from %s to %s, and keep it there alone? Nothing is freed until the destination has checked every object.", from, to)
+		if chosen.HolderId != nil && migration.Source.HolderId != nil && *chosen.HolderId == *migration.Source.HolderId {
+			question = fmt.Sprintf("Keep it on %s alone?", to)
+		}
+	}
+	return self.ask(ctx, question, sidecar.DaemonMethodStorageMigrate,
 		&sidecar.DaemonStorageMigrateParams{Network: self.network, Migration: migration.MigrationId.String(), Destination: destination})
 }
 
@@ -761,6 +768,9 @@ func urStorageWhatMovesLines(migration *sidecar.DaemonStorageMigration) []string
 		to = []string{urStorageStoreText(*migration.Destination)}
 	}
 	lines := []string{fmt.Sprintf("what moves (%s): from %s to %s", migration.Reason, urStorageStoreText(migration.Source), strings.Join(to, " or "))}
+	for _, line := range migration.Notice {
+		lines = append(lines, "  "+line)
+	}
 	short := 0 <= migration.RoomByteCount && migration.RoomByteCount < migration.ByteCount
 	for _, repo := range migration.Repos {
 		line := fmt.Sprintf("  %s, %s", urStorageRepoName(repo), urStorageSizeText(repo.ByteCount))

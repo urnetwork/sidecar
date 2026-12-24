@@ -31,7 +31,8 @@
 //	failure     no reply by the deadline (page 0 at once, since it is never sent twice under one search_id; a later page
 //	            after it is asked once more, RemotePageRetryCount); an envelope Error (RESOURCE_EXHAUSTED skips the
 //	            indexer for max(retry_after_ms, RemoteSkipTimeout)); the Hello's identity binding or bit 0 failing
-//	            (§11.14's auth row: an alarm, and the indexer dropped until its row or designation changes); INVALID,
+//	            (§11.14's auth row: an alarm, and the indexer dropped until its admission changes, one that
+//	            lacked bit 0 also only while that Hello stands: updated, it is asked again, with no second alarm); INVALID,
 //	            UNSUPPORTED_VERSION, no reply, a bad coverage; CURSOR_EXPIRED past RemoteReopenCount. Failing skips the
 //	            indexer RemoteSkipTimeout, ends the leg, puts its repos back with it tried, and plans again
 //	reopen      CURSOR_EXPIRED on a later page, once a search: a new search_id superseding the old, page 0 over the repos
@@ -77,6 +78,8 @@ var (
 	errSearchRemoteClientArgs = errors.New("remote search client without its settings, config, services, identity, state or engine")
 	// The indexer's identity binding did not verify for its sidecar_id, or its Hello did not show bit 0.
 	errSearchRemoteAuth = errors.New("remote search: the indexer's identity or bit 0 did not hold")
+	// The second of them: the indexer verified, and its Hello did not show bit 0.
+	errSearchRemoteNotServed = fmt.Errorf("%w: no bit 0", errSearchRemoteAuth)
 	// No reply by a leg's deadline.
 	errSearchRemoteTimeout = errors.New("remote search: no reply by the deadline")
 	// No transport: no client generation is attached.

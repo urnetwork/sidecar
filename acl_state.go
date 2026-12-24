@@ -322,6 +322,8 @@ type aclSidecarState struct {
 	// §8.5's consent, from acl_consent.go's replay: whether a clause held, and the position it first did
 	hasConsent  bool
 	consentedAt uint64
+	// what it was consented for until the network's store left it, oldest first: a later admission needs its own consent
+	formerConsents []aclConsentSpan
 }
 
 // One indexed repo: its folded access log.

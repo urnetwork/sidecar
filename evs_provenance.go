@@ -241,10 +241,13 @@ func (self *EvsRepo) Provenance(ctx context.Context, args *EvsReadArgs) (*EvsPus
 		commitVersion = verified.Removal.GetRemovalVersion()
 	}
 	statement := &EvsVerifiedStatement{Version: commitVersion, Statement: verified.Statement}
-	payload, err := self.pushContent(ctx, result.head, statement)
+	// its sealed metadata alone
+	content, err := self.pushContentElided(ctx, result.head, statement)
 	if err != nil {
 		return nil, err
 	}
+	defer content.Close()
+	payload := content.Payload
 	manifest, err := result.keys.manifest(ctx, verified.Statement.Push.GetGeneration())
 	if err != nil {
 		return nil, err

@@ -197,9 +197,8 @@ func (self *EvsGitReceiver) lfsTipCheck(ctx context.Context, old *EvsGitOid, new
 // stored or touched before the first push. An object neither store holds refuses the import by its name, as the tip check
 // refuses a push. An import is run once and its source is then put away, so one that needs objects waits to know the
 // gate, and is refused outside it, where no store takes them: pushed without them it would read as whole, and the
-// person could delete the only copy. A locked repo's objects are versioned, so it takes them there too. A storage
-// merge's import (EvsImportArgs.StoreExport) goes on, since the merge carries the store's own objects by itself.
-func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOid, storeExport bool) error {
+// person could delete the only copy. A locked repo's objects are versioned, so it takes them there too.
+func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOid) error {
 	required, err := EvsLfsRequired(ctx, &EvsLfsGitRepo{Git: self.mount.git, Dir: self.mount.BareDir, Settings: self.settings}, tip)
 	if err != nil {
 		return err
@@ -212,9 +211,6 @@ func (self *evsImporter) uploadLfs(ctx context.Context, dir string, tip EvsGitOi
 		return err
 	}
 	if !admitted {
-		if storeExport {
-			return nil
-		}
 		state, err := self.repo.client.verifier.config()
 		if err != nil {
 			return err

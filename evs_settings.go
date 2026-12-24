@@ -401,6 +401,9 @@ type EvsSettings struct {
 	// and which the pin store cannot place on the pinned history, is read again, fresh, before it answers
 	// ErrEvsReadStale: 4. Each read again asks at the pin then, which only a further overlapping raise passes again.
 	ReadStaleRetryCount int
+	// How many of a ref's newest pushes the client keeps what search counts them by (evs_search_notes.go): 256, a few
+	// tens of bytes each. Non-positive keeps none, so a push its writer left unindexed is not counted.
+	SearchNoteMaxCount int
 	// The chains a client keeps per ref while a read of it is in flight, C at each version its other reads' raises
 	// walked, which judge a head a raise passed (evs_pin_store.go's header): 1,024, at most about 64 KiB a ref and
 	// none once no read is in flight, the oldest out first, past which such a head is read again.
@@ -434,11 +437,14 @@ type EvsSettings struct {
 	// The daily prune (evs_lfs_prune.go; plan-EVS2-lfs-settings, QD-258): N, the window, is LfsPruneWindow, 30 days,
 	// while the settings file sets none, and never under LfsPruneWindowFloor, 7 days, on which the tip check's 5-day
 	// freshness rests; `ur evs lfs window` takes 7 to LfsWindowMaxDays, 365; and a prune whose removal loses
-	// path-level CAS runs again from its start read at most LfsPruneRerunCount times, 3.
-	LfsPruneWindow      time.Duration
-	LfsPruneWindowFloor time.Duration
-	LfsWindowMaxDays    uint32
-	LfsPruneRerunCount  int
+	// path-level CAS runs again from its start read at most LfsPruneRerunCount times, 3. One push removes up to
+	// LfsPruneRemoveCount objects, 256, and a ref's log is walked LfsPruneWalkVersionCount versions at a time, 1,024.
+	LfsPruneWindow           time.Duration
+	LfsPruneWindowFloor      time.Duration
+	LfsWindowMaxDays         uint32
+	LfsPruneRerunCount       int
+	LfsPruneRemoveCount      int
+	LfsPruneWalkVersionCount int
 
 	// The drop engine (evs_drop_lineage.go, evs_drop_preview.go). A head-mode device walks at most this much history
 	// for one drop, 4 MiB, counted at a statement's bound a version, past which a device that mirrors the repo drops
@@ -669,6 +675,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ReadReplacedRestartCount:       3,
 		ReadJoinGapByteCount:           64 * 1024,
 		ReadStaleRetryCount:            4,
+		SearchNoteMaxCount:             256,
 		PinChainCount:                  1024,
 		AuthPinWaitTimeout:             DefaultConfigClientSettings().FollowTimeout,
 		LfsPointerMaxByteCount:         1024,
@@ -683,6 +690,8 @@ func DefaultEvsSettings() *EvsSettings {
 		LfsPruneWindowFloor:            7 * 24 * time.Hour,
 		LfsWindowMaxDays:               365,
 		LfsPruneRerunCount:             3,
+		LfsPruneRemoveCount:            256,
+		LfsPruneWalkVersionCount:       1024,
 		HeadDropFetchByteCount:         4 * 1024 * 1024,
 		DropPreviewPollInterval:        2 * time.Second,
 		DropPreviewPollCount:           300,

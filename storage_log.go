@@ -1423,9 +1423,11 @@ type configSequencerPlannedObject struct {
 	byteCount int64
 }
 
-// Plans the page read would return, holding at most one entry at a time.
+// Plans the page read would return, holding at most one entry at a time. authorize answers the newest position the
+// caller may read, 0 for all: a page ends there, or at the oldest kept entry past it where none up to it is kept.
 // Rows are planned by their content key alone and never opened here.
-func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) error) (*configSequencerReadPlan, error) {
+func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, withRows bool, authorize func(*ConfigState) (uint64, error)) (*configSequencerReadPlan, error) {
+	until := uint64(0)
 	network, err := self.acquire(ctx, id)
 	if err != nil {
 		return nil, err
@@ -1442,7 +1444,7 @@ func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, 
 		if network.log != nil {
 			state = network.log.State()
 		}
-		if err := authorize(state); err != nil {
+		if until, err = authorize(state); err != nil {
 			return nil, err
 		}
 	}
@@ -1462,6 +1464,9 @@ func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, 
 	err = self.walkPositions(ctx, id, after, func(n uint64) (bool, error) {
 		if !hasGenesis {
 			return false, ErrConfigSequencerGenesisMissing
+		}
+		if until != 0 && until < n && (until <= after || 0 < len(plan.entries)) {
+			return true, nil
 		}
 		if self.settings.ReadPageCount <= len(plan.entries) || (self.hooks.HideRead != nil && self.hooks.HideRead(id, n)) {
 			plan.more = true
@@ -1506,7 +1511,7 @@ func (self *ConfigSequencer) planRead(ctx context.Context, id Id, after uint64, 
 		return nil, err
 	}
 	// An authenticated holder already at its verified tip can acknowledge it without repeating an entry.
-	if authorize != nil && len(plan.entries) == 0 && !plan.more && network.log != nil {
+	if authorize != nil && until == 0 && len(plan.entries) == 0 && !plan.more && network.log != nil {
 		if pin := network.log.Pin(); pin.GetVersion() != 0 {
 			plan.tip = pin
 		}

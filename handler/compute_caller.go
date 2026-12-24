@@ -145,6 +145,12 @@ func (self *ComputeApiCaller) MayBuy() bool {
 	return computeBuyGrant != nil && computeBuyGrant(self)
 }
 
+// Whether the caller is a device api cannot tell for its owner's, since the network's log is on its own devices, so that
+// the routes that need the owner take the owner's own sign-in (D-CACL-9).
+func (self *ComputeApiCaller) OwnerSignsIn() bool {
+	return self.Credential == ComputeApiCredentialSidecar && (self.Community || self.LocalLog)
+}
+
 // Whether the caller sees the network's charges, statements and spend view: an Owner, Billing admin, Admin, Network
 // admin, IT admin or Auditor, from a person's surface.
 func (self *ComputeApiCaller) SeesNetwork() bool {

@@ -397,11 +397,11 @@ func (self *humanEnclaveCommand) runAttached(ctx context.Context, op *sshOperati
 			return nil, false, err
 		}
 		if outcome, err = sshRunApproval(ctx, self.core, tool.Approval(), tool.tool, tools.run, tools.agent); err != nil {
-			var changed *harnessYesChangedError
-			if errors.As(err, &changed) {
-				return nil, tool.begun.Load(), &humanEnclaveRefusal{reason: changed.Error()}
-			}
 			return nil, tool.begun.Load(), errHumanEnclaveApproval
+		}
+		if changed := harnessYesChangedOf(outcome); changed != nil {
+			// nothing was sent, and the next try of the same command asks with a new card
+			return nil, false, &humanEnclaveRefusal{reason: changed.Error()}
 		}
 	}
 	result, err = tool.Finish(ctx, outcome)

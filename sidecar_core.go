@@ -404,6 +404,7 @@ func (self *Sidecar) Status() SidecarStatus {
 	status.ZoneWatchDegraded = self.dns.zoneWatchDegraded()
 	status.CtWatchDegraded = self.tlsCt.degraded()
 	status.IndexShare = self.indexShares.get()
+	status.RecordHolds = self.recordHolds.list(self.settings.ClockOrReal().Now(), self.settings.Record)
 	return status
 }
 

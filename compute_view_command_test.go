@@ -98,4 +98,17 @@ func TestComputeViewTakesThePersonsAnswer(t *testing.T) {
 	if ctx, err := withComputeViewAnswer(context.Background(), computeSpendRoute, nil, false); err != nil || ctx != context.Background() {
 		t.Errorf("a read without an answer: %v", err)
 	}
+
+	// an app names the view by its path, and one that is no view, or holds no answer, is refused
+	if ctx, err = ContextWithComputeViewAnswer(t.Context(), "/compute/statement", month); err != nil {
+		t.Fatal(err)
+	}
+	if statement, err := api.ComputeStatement(ctx, "2026-11"); err != nil || statement.Month != "2026-11" {
+		t.Errorf("the app's statement reads %+v: %v", statement, err)
+	}
+	for path, body := range map[string][]byte{"/compute/checkout": month, "/compute/spend": nil} {
+		if ctx, err := ContextWithComputeViewAnswer(t.Context(), path, body); !errors.Is(err, ErrComputeViewCommand) || ctx != nil {
+			t.Errorf("%s took %d bytes for a view's answer: %v", path, len(body), err)
+		}
+	}
 }
