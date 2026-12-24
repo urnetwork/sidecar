@@ -75,6 +75,9 @@ type SearchAgentsResult struct {
 	// The hits grouped, whole, and the cursor token that gave them, whose session their hit ids open in.
 	hits   []SearchHit
 	cursor string
+	// The search's ended stream and its last progress: what proves its hits' document ids (search_mcp_delivery.go).
+	stream   *searchEngineStream
+	progress SearchProgress
 }
 
 // search_agents in session on networkId's engine: see the file header. ctx bounds the call: what landed by its end
@@ -116,7 +119,7 @@ func (self *SearchEngine) Agents(ctx context.Context, session Id, networkId Id, 
 	if request.Fold != nil {
 		hits = request.Fold(hits)
 	}
-	result := &SearchAgentsResult{Counts: progress.Counts, Complete: done, hits: hits, cursor: cursor}
+	result := &SearchAgentsResult{Counts: progress.Counts, Complete: done, hits: hits, cursor: cursor, stream: stream, progress: progress}
 	searchJudgeTrust(hits, request.Reader)
 	withheld, err := searchWithhold(ctx, hits, &searchWithholdArgs{
 		reader: request.Reader, include: request.Include, taint: request.Taint, secret: request.Secret,

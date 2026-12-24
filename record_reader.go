@@ -702,12 +702,24 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 	slices.SortFunc(heads, func(a *RecordStreamHead, b *RecordStreamHead) int { return a.SidecarId.Cmp(b.SidecarId) })
 	hookKey := recordChainIdText(logId)
 	complete := true
-	func() {
+	// What the last sync found stands while this one runs, since every stream still holds all that sync read, and falls
+	// where this one fails. A private generation is whole only once it is published. What a view reads changes only
+	// where this sync changes it (the file header's search row).
+	published := false
+	notWhole := func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		// what a view reads changes only where this sync changes it (the file header's search row)
 		log.complete = false
-	}()
+	}
+	if payloads != nil {
+		notWhole()
+	} else {
+		defer func() {
+			if !published {
+				notWhole()
+			}
+		}()
+	}
 	testHookBarrier("record.sync.before", hookKey)
 	for _, head := range heads {
 		readVersion := func() uint64 {
@@ -729,6 +741,7 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 			func() {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
+				log.complete = false
 				log.searchChangedWithLock()
 			}()
 			streamId := head.SidecarId
@@ -849,6 +862,7 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 			ordinary = self.ordinarySync
 		}
 		log.complete = complete && (!log.payloadReserved || len(self.syncHooks) == 0)
+		published = true
 		hooks = slices.Clone(self.syncHooks)
 	}); err != nil {
 		return err
@@ -930,8 +944,8 @@ func recordLockContext(ctx context.Context, lock *sync.Mutex) error {
 	}
 }
 
-// The log's streams as read, by stream id, each push a copy, and whether the last sync read every stream to its
-// head: false while a push waits on a pin this state has not reached, or a stream wound back.
+// The log's streams as read, by stream id, each push a copy, and whether the last sync that ended read every stream to
+// its head: false while a push waits on a pin this state has not reached, a stream wound back, or that sync failed.
 func (self *RecordReader) Streams(logId Id) ([]*RecordReadStream, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

@@ -295,6 +295,8 @@ type SearchAgentsToolResult struct {
 	Complete bool               `json:"complete"`
 	Tainted  bool               `json:"tainted"`
 	Trust    string             `json:"trust"`
+	// Proof of the public document ids of the groups' hits (search_mcp_delivery.go); nil has none.
+	delivery *searchMcpDelivery
 }
 
 // A search's progress (§16.10's async row): partitions searched of the total, "search more"'s bytes, changes not yet
@@ -940,7 +942,7 @@ func (self *SearchTools) Search(ctx context.Context, env *SearchToolEnv, args *S
 	if stream.scopeEnded() {
 		return nil, ErrSearchCursorExpired
 	}
-	result.delivery = self.mcpDelivery(env, stream, result, withheld.hits)
+	result.delivery = self.mcpDelivery(env, stream, result, result.mcpHits(), result.Coverage, withheld.hits)
 	return result, nil
 }
 
@@ -1019,6 +1021,7 @@ func (self *SearchTools) Agents(ctx context.Context, env *SearchToolEnv, args *S
 	if err := self.engine.cursors.visit(env.Session, agents.cursor, nil); err != nil {
 		return nil, err
 	}
+	result.delivery = self.mcpDelivery(env, agents.stream, result, result.mcpHits(), searchToolCoverageOf(&agents.progress), searchMcpAgentViews(agents.Groups))
 	return result, nil
 }
 
