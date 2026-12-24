@@ -141,6 +141,8 @@ type Subprotocol struct {
 	sessionExporter subprotocolSessionExporterFunction
 	sessionReady    subprotocolSessionReadyFunction
 	send            subprotocolSendFunction
+	// asks for a new contract with a silent peer (stream_keepalive.go): the client's RenewContract outside internal tests
+	renewContract func(peerId connect.Id) bool
 	// ends the subscription to connect's word that an established session may have moved to a new epoch
 	// (stream_session.go)
 	removeSessionsMoved func()
@@ -395,6 +397,7 @@ type subprotocolSeams struct {
 	sessionExporter   subprotocolSessionExporterFunction
 	sessionReady      subprotocolSessionReadyFunction
 	send              subprotocolSendFunction
+	renewContract     func(peerId connect.Id) bool
 	pins              identityPinSource
 	clientId          connect.Id
 	streamPressure    func() bool
@@ -460,6 +463,7 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 		sessionExporter:       seams.sessionExporter,
 		sessionReady:          seams.sessionReady,
 		send:                  seams.send,
+		renewContract:         seams.renewContract,
 		replies:               make(chan subprotocolReply, env.Settings.PeerQueueMessageCount),
 		senderDone:            make(chan struct{}),
 		sourceIdPeers:         map[connect.Id]*subprotocolPeer{},
@@ -516,6 +520,9 @@ func newSubprotocol(ctx context.Context, env *SubprotocolEnv, seams *subprotocol
 	}
 	if self.send == nil {
 		self.send = self.connectSend
+	}
+	if self.renewContract == nil {
+		self.renewContract = env.Client.RenewContract
 	}
 	if self.pins == nil {
 		if env.Role == SubprotocolRoleEdge {

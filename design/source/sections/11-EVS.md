@@ -2391,7 +2391,8 @@ file      a person erases one file, standing or removed, of a general repo's sha
           resuming it, until a person erases the path again; and where the removal never committed nothing is done.
           Until then only that device can list it, and erasing the path again finishes it from any admin's. A file
           written again holds back only content that still stands: once the erasure's ERASE committed, a try rewrites
-          the index files that hold the erased versions, leaves the new file as it is, and ends the erasure. The
+          the index files that hold the erased versions, leaves the new file as it is, and ends the erasure, as it
+          does where the new file was erased since. The
           ERASE's erasure_note, and the DROP's, the one DROP that carries one, name in sealed metadata the ref, that
           version, the removal's ref version and the path, by which every reader lists the erasure with the drop's
           state: rewriting until evs reports the drop done, stalled where a lock refused it; a DROP whose note names a
@@ -3123,6 +3124,8 @@ receipt   a segment PUT (?push=P) that stores the segment (If-None-Match, its id
 existing  if the segment exists (412), evs HEADs it (one HDD operation, only on re-uploads) and answers a receipt
           with its LastModified as upload_ms, or 409 SEGMENT_STALE when that is over 23 h old: the client re-seals
           the chain under a new key and nonce, so a new segment id
+          In a repo that is arriving a receipt of any age stands: a migration's mover sends each segment as its source
+          has it, and orphan GC passes over a repo that is neither active nor deleted
 push      the push request (step 3) and each part carry one receipt per new segment, unsigned and outside the
           statement; check h: each receipt's mac is valid, for this repo, its uploader is the push's signer, and
           upload_ms is under 24 h old by evs's clock; parts are checked at part time, and their records keep their

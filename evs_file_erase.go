@@ -530,6 +530,7 @@ func (self *EvsRepo) fileEraseSettle(record *evsFileEraseRecord, target *evsFile
 	if target.route == EvsFileEraseHistory || erased.State == SidecarErasureDone {
 		journal.finish(record, target)
 	} else {
+		record.erased = true
 		journal.later(record, erased.NextTry)
 		if journal.running() {
 			erased.NextTry = record.nextTry

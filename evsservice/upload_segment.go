@@ -25,8 +25,9 @@
 // A stored segment answers 200 {EvsUploadReceipt} (upload_receipt.go), adds its size to the repo network's stored
 // bytes through the usage batcher, counts toward the segment cluster's PUTs a second (HddAdmission.CountPut), and
 // writes nothing to the metadata cluster. One that exists (412) is HEADed once: its LastModified is upload_ms, or
-// 409 SEGMENT_STALE past 23 h, so the client re-seals. The checksum is the store's to verify, and a body that is
-// not the id it names writes nothing (400).
+// 409 SEGMENT_STALE past 23 h, so the client re-seals. In a repo that is arriving, whose mover sends each segment as
+// its source has it, that is the receipt at any age, so a move goes on after a pause of days whatever its mover kept.
+// The checksum is the store's to verify, and a body that is not the id it names writes nothing (400).
 
 package evsservice
 
@@ -135,8 +136,9 @@ func evsQuotaRefusalReply(refusal *sidecar.QuotaRefusal) *protocol.EvsRefusalRep
 // taken only through it, and every other answer to it is 403 SCOPE, the guard's refusal had the exception not
 // applied (QD-977): a keying or active repo/ above all, as between the RepoDelete reaching the gate's state and
 // repo/ showing deleted, and one past deleted or never written; a repo/ or projection evs cannot read takes nothing
-// and answers as any request's read does. false once it has answered the refusal.
-func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
+// and answers as any request's read does. arriving says that a migration's mover brings the repo's history here. ok is
+// false once it has answered the refusal.
+func (self *EvsEngine) uploadRepoState(request *EvsRequest) (arriving bool, ok bool) {
 	closure := request.Http.URL.Query().Get("closure") == evsUploadClosureQueryValue
 	read, err := self.repos.Read(request.Ctx, request.Cluster, request.RepoId)
 	if err == nil && sidecar.EvsRepoWholeArrival(read.Object.GetState()) {
@@ -147,31 +149,31 @@ func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
 		case errors.Is(err, sidecar.ErrEvsRepoNotFound):
 		case err != nil:
 			self.answerTransition(request, err)
-			return false
+			return false, false
 		case !closure && read.Object.GetState() == protocol.EvsRepoState_EVS_REPO_DELETED:
 			facts, answer := self.deps.AuthState.Repo(request.Principal, request.RepoId)
 			switch {
 			case answer == EvsAuthAllowed && self.reseedAdmitsDeleted(request, facts, read.Object):
-				return true
+				return false, true
 			case answer == EvsAuthUnknown:
 				request.Unavailable(nil)
-				return false
+				return false, false
 			}
 		}
 		request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE)
-		return false
+		return false, false
 	}
 	if !self.answerTransition(request, err) {
-		return false
+		return false, false
 	}
 	switch read.Object.GetState() {
 	case protocol.EvsRepoState_EVS_REPO_KEYING, protocol.EvsRepoState_EVS_REPO_ACTIVE:
-		return true
+		return false, true
 	case protocol.EvsRepoState_EVS_REPO_ARRIVING, protocol.EvsRepoState_EVS_REPO_MERGE_ARRIVING, protocol.EvsRepoState_EVS_REPO_WHOLE_ARRIVING:
 		// the migration's take row lands a repo's history with its segments (§11.12's Migration; migrate.go): its
 		// admin's uploads, never a closure's, under the storage limit as any upload (the quota gate kept)
 		if !closure && request.Rights.Has(sidecar.AclEvsAdmin) && sidecar.EvsRepoOpenArrival(read.Object) {
-			return true
+			return true, true
 		}
 	case protocol.EvsRepoState_EVS_REPO_DELETED:
 		// the projection's facts only for the exception: without them the refused row stands
@@ -179,16 +181,17 @@ func (self *EvsEngine) uploadRepoState(request *EvsRequest) bool {
 			break
 		}
 		if facts, answer := self.deps.AuthState.Repo(request.Principal, request.RepoId); answer == EvsAuthAllowed && self.reseedAdmitsDeleted(request, facts, read.Object) {
-			return true
+			return false, true
 		}
 	}
 	request.RefuseRepo(repoStateRefusal(read.Object))
-	return false
+	return false, false
 }
 
 // See the file header.
 func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
-	if !self.uploadRepoState(request) {
+	arriving, ok := self.uploadRepoState(request)
+	if !ok {
 		return
 	}
 	deps := self.deps.Uploads
@@ -356,7 +359,9 @@ func (self *EvsEngine) serveUploadSegment(request *EvsRequest) {
 			request.Unavailable(nil)
 			return
 		}
-		if settings.ExistingMaxAge < request.Now().Sub(info.LastModified) {
+		// orphan GC leaves a repo that arrives alone (gc_orphans.go's gates), so what its mover put here stays however
+		// long ago, and the mover cannot seal it anew: its statement names this id
+		if !arriving && settings.ExistingMaxAge < request.Now().Sub(info.LastModified) {
 			request.RefuseCode(protocol.EvsRefusalCode_EVS_REFUSAL_SEGMENT_STALE)
 			return
 		}

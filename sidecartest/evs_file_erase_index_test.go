@@ -16,10 +16,14 @@ import (
 
 // w goes offline once its ERASE has committed, so the index files keep the erased words; before it tries again v makes a
 // new file at the path, or a directory there. The try takes the erased version out of the index files, ends the erasure
-// and leaves v's file as it is.
+// and leaves v's file as it is. Where the person erased the new file too meanwhile, both erasures end.
 func TestEvsFileEraseFinishesItsIndexThoughThePathIsWrittenAgainEndToEnd(t *testing.T) {
 	path := "team/secret.txt"
-	for _, again := range []string{path, path + "/notes.txt"} {
+	for _, c := range []struct {
+		again       string
+		erasedAgain bool
+	}{{again: path}, {again: path + "/notes.txt"}, {again: path, erasedAgain: true}} {
+		again := c.again
 		world := newFileEraseWorld(t)
 		w, v := world.format2Device("w"), world.format2Device("v")
 		for _, device := range []*epochDevice{w, v} {
@@ -66,17 +70,34 @@ func TestEvsFileEraseFinishesItsIndexThoughThePathIsWrittenAgainEndToEnd(t *test
 		if _, err := v.write(again, content); err != nil {
 			t.Fatal(err)
 		}
+		if c.erasedAgain {
+			if erased, err := w.eraseFile(again); err != nil || erased.State != sidecar.SidecarErasureDone {
+				t.Fatalf("the new file's erasure: %+v, %v", erased, err)
+			}
+		}
 		world.clock.Advance(sidecar.DefaultEvsSettings().FileEraseRetryInterval)
 		if next, err := w.client.ResumeFileErasures(world.ctx); err != nil || !next.IsZero() {
 			t.Fatalf("%s: once its wait is over: due %s, %v", again, next, err)
 		}
-		if listed := w.onlyErasure(); listed.State != sidecar.SidecarErasureDone || listed.Path != path {
-			t.Fatalf("%s: the erasure is listed %+v", again, listed)
+		listed, err := w.repo.Erasures(world.ctx)
+		if want := map[bool]int{false: 1, true: 2}[c.erasedAgain]; err != nil || len(listed) != want {
+			t.Fatalf("%s: %d erasures listed, %v", again, len(listed), err)
+		}
+		for _, erasure := range listed {
+			if erasure.State != sidecar.SidecarErasureDone || erasure.Path != path {
+				t.Fatalf("%s: an erasure is listed %+v", again, erasure)
+			}
 		}
 		for _, held := range holding(path) {
 			if held.Version <= indexed[0].Version {
 				t.Fatalf("%s: %s still holds the erased version %d", again, held.Path, held.Version)
 			}
+		}
+		if c.erasedAgain {
+			if held := holding(again); len(held) != 0 {
+				t.Fatalf("%s erased again is held by %+v", again, held)
+			}
+			continue
 		}
 		live := 0
 		for _, held := range holding(again) {

@@ -6,6 +6,13 @@
 // peer that passed the inline checks, its Pong or the Error a gate that let its Hello lapse answers a Ping
 // with among them, so a pair whose streams are idle stays live on Pings alone.
 //
+// The silence need not be the peer's. The platform forwards a pair's messages while its soft state shows an open
+// contract between the two, and when it loses that state it drops them, both ways and without a word, until a new
+// contract of the pair is created (connect/CODESTYLE.md's contract-hole keys). Nothing else would ask for one in time:
+// connect does at its 60 s exit, after these streams are gone. So a Ping left unanswered for ContractRenewTimeout asks
+// connect for a new contract with the peer, and again each ContractRenewTimeout until PeerSilenceTimeout. What was sent
+// meanwhile, the Ping included, goes again on connect's own schedule.
+//
 // The same loop rereads, for each sidecar peer with streams, its admission in this side's state: a peer the
 // state has since revoked, parked or let expire has its streams reset REVOKED, at the next wake, at most
 // PingTimeout after the state moved while streams run (rpc_admission.go's standing). It rereads this side's
@@ -34,6 +41,8 @@ import (
 type streamKeepaliveAct struct {
 	peerId connect.Id
 	ping   bool
+	// ask connect for a new contract with it
+	renewContract bool
 	// reset its streams with code; UNSPECIFIED for none
 	code protocol.StreamResetCode
 }
@@ -51,6 +60,9 @@ func (self *Subprotocol) runStreamKeepalive() {
 		for _, act := range acts {
 			if act.ping {
 				self.sendStreamPing(act.peerId)
+			}
+			if act.renewContract && self.renewContract(act.peerId) {
+				self.streams.stats.contractRenewCount.Add(1)
 			}
 			if act.code != protocol.StreamResetCode_RST_UNSPECIFIED {
 				key := act.peerId.String()
@@ -96,6 +108,7 @@ func (self *Subprotocol) streamKeepaliveActs(now time.Time) ([]streamKeepaliveAc
 		edge            bool
 		lastInboundTime time.Time
 		pinged          bool
+		renewCount      int
 		identity        *SubprotocolPeerIdentity
 	}
 	snapshots := []peerSnapshot{}
@@ -107,7 +120,13 @@ func (self *Subprotocol) streamKeepaliveActs(now time.Time) ([]streamKeepaliveAc
 			if len(peer.streams) == 0 {
 				continue
 			}
-			snapshot := peerSnapshot{peerId: peer.peerId, edge: peer.edge, lastInboundTime: peer.lastInboundTime, pinged: peer.pinged}
+			snapshot := peerSnapshot{
+				peerId:          peer.peerId,
+				edge:            peer.edge,
+				lastInboundTime: peer.lastInboundTime,
+				pinged:          peer.pinged,
+				renewCount:      peer.contractRenewCount,
+			}
 			for _, stream := range peer.streams {
 				if stream.identity != nil && stream.identity.Admission != nil {
 					snapshot.identity = stream.identity
@@ -135,10 +154,17 @@ func (self *Subprotocol) streamKeepaliveActs(now time.Time) ([]streamKeepaliveAc
 			continue
 		case self.settings.PingTimeout <= silence && !snapshot.pinged:
 			acts = append(acts, streamKeepaliveAct{peerId: snapshot.peerId, ping: true})
-			self.markStreamPinged(snapshot.peerId)
-			due(snapshot.lastInboundTime.Add(self.settings.PeerSilenceTimeout))
+			// a Ping that went late, as after a sleep, passes over the asks that were due before it
+			renewCount := self.streamContractRenewCount(silence)
+			self.markStreamPinged(snapshot.peerId, renewCount)
+			due(self.streamSilenceDue(snapshot.lastInboundTime, renewCount))
 		case snapshot.pinged:
-			due(snapshot.lastInboundTime.Add(self.settings.PeerSilenceTimeout))
+			renewCount := self.streamContractRenewCount(silence)
+			if snapshot.renewCount < renewCount {
+				acts = append(acts, streamKeepaliveAct{peerId: snapshot.peerId, renewContract: true})
+				self.markStreamPinged(snapshot.peerId, renewCount)
+			}
+			due(self.streamSilenceDue(snapshot.lastInboundTime, renewCount))
 		default:
 			due(snapshot.lastInboundTime.Add(self.settings.PingTimeout))
 		}
@@ -150,13 +176,37 @@ func (self *Subprotocol) streamKeepaliveActs(now time.Time) ([]streamKeepaliveAc
 	return acts, next
 }
 
-// Records that a Ping went to peerId since its last inbound frame.
-func (self *Subprotocol) markStreamPinged(peerId connect.Id) {
+// How many asks for a new contract have fallen due with a peer silent for silence.
+func (self *Subprotocol) streamContractRenewCount(silence time.Duration) int {
+	if self.renewContract == nil || self.settings.ContractRenewTimeout <= 0 || silence < self.settings.PingTimeout {
+		return 0
+	}
+	return int((silence - self.settings.PingTimeout) / self.settings.ContractRenewTimeout)
+}
+
+// When a pinged peer silent since lastInboundTime, for which renewCount asks have fallen due, is next acted on: at the
+// next ask, or at the silence bound where no ask comes before it.
+func (self *Subprotocol) streamSilenceDue(lastInboundTime time.Time, renewCount int) time.Time {
+	silent := lastInboundTime.Add(self.settings.PeerSilenceTimeout)
+	if self.renewContract == nil || self.settings.ContractRenewTimeout <= 0 {
+		return silent
+	}
+	renew := lastInboundTime.Add(self.settings.PingTimeout + time.Duration(renewCount+1)*self.settings.ContractRenewTimeout)
+	if renew.Before(silent) {
+		return renew
+	}
+	return silent
+}
+
+// Records that a Ping went to peerId since its last inbound frame, and that renewCount asks for a new contract have
+// fallen due.
+func (self *Subprotocol) markStreamPinged(peerId connect.Id, renewCount int) {
 	streams := &self.streams
 	streams.stateLock.Lock()
 	defer streams.stateLock.Unlock()
 	if peer := streams.peers[peerId]; peer != nil {
 		peer.pinged = true
+		peer.contractRenewCount = renewCount
 	}
 }
 
