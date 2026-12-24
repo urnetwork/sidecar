@@ -2,7 +2,7 @@
 
 // A tls/ or smtp/ listen asks its grant's lifetime (owner decision 687; QD-1172): SocketListenSettings.Expires, filed
 // as an absolute expiry that MatchAclRequest holds to the requests rule's maxExpiry, 0 taking its expiresDefault, and
-// the mail receiver asks its own MailReceiverSettings.ListenExpires, 7 days by default. At §16.6's real gate, over the
+// the mail receiver asks its own MailReceiverSettings.ListenExpires, no end by default. At §16.6's real gate, over the
 // bridge file world's config log and ACL engine (socket_listen_gate_test.go's world), under a requests rule that gives
 // at most 7 days, as the implicit document's tls/ and smtp/ rule does:
 //
@@ -259,23 +259,24 @@ func TestSocketListenRefusesAnExpiryNoGrantBears(t *testing.T) {
 	}
 }
 
-// The receiver's listen asks its ListenExpires, 7 days by default, a setting it is given and 0 as given; a negative one
+// The receiver's listen asks its ListenExpires, no end by default, a setting it is given and 0 as given; a negative one
 // is refused when the receiver is made.
 func TestMailReceiverAsksItsListenExpires(t *testing.T) {
-	if DefaultMailReceiverSettings().ListenExpires != testListenExpiresRuleMax {
+	if DefaultMailReceiverSettings().ListenExpires != AclMaxExpiryNone {
 		t.Fatalf("the default ListenExpires is %v", DefaultMailReceiverSettings().ListenExpires)
 	}
 	for _, c := range []struct {
 		settings *MailReceiverSettings
 		want     time.Duration
 	}{
-		{want: testListenExpiresRuleMax},
+		{want: AclMaxExpiryNone},
 		{settings: &MailReceiverSettings{ListenExpires: 2 * 24 * time.Hour}, want: 2 * 24 * time.Hour},
 		{settings: &MailReceiverSettings{ListenExpires: 0}, want: 0},
 	} {
 		world := newMailReceiverTestWorld(t, nil)
 		var stateLock sync.Mutex
 		askedExpires := []time.Duration{}
+		now := world.clock.Now()
 		receiver := world.newReceiver(func(args *MailReceiverArgs) {
 			if c.settings != nil {
 				settings := DefaultMailReceiverSettings()
@@ -287,7 +288,14 @@ func TestMailReceiverAsksItsListenExpires(t *testing.T) {
 				func() {
 					stateLock.Lock()
 					defer stateLock.Unlock()
-					askedExpires = append(askedExpires, settings.Expires)
+					asked := settings.Expires
+					switch {
+					case settings.ExpiresAt.Equal(AclGrantNoEnd(now)):
+						asked = AclMaxExpiryNone
+					case !settings.ExpiresAt.IsZero():
+						asked += settings.ExpiresAt.Sub(now)
+					}
+					askedExpires = append(askedExpires, asked)
 				}()
 				return listen(ctx, address, settings)
 			}
@@ -316,8 +324,8 @@ func TestMailReceiverAsksItsListenExpires(t *testing.T) {
 	}
 }
 
-// The receiver's listen through the gate, under a requests rule giving at most 7 days as the implicit document's does:
-// its request asks 7 days from now, the receiver shows the approval it waits on, and once the member decides, its
+// The receiver's listen through the gate, under a requests rule of a network's own that gives at most 7 days, less than
+// the receiver would like: its one request asks 7 days from now, the receiver shows the approval it waits on, and once the member decides, its
 // listen asked again activates a grant the log holds for those 7 days, so a person approves it once a week.
 func TestMailReceiverListenAsksItsLifetimeAtTheGate(t *testing.T) {
 	gate := newTestListenGateWorld(t)

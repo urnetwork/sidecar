@@ -132,7 +132,7 @@ func (self *mailSendResultTestWorld) writeOutcomes(effectKey []byte, outcomes ..
 func testMailSendResultWords(result *SmtpSendResult) []string {
 	words := []string{}
 	for _, outcome := range result.Domains {
-		words = append(words, outcome.Domain+":"+[]string{"", "sent", "queued", "deferred", "too_large", "refused", "tls_refused", "failed"}[outcome.Outcome])
+		words = append(words, outcome.Domain+":"+[]string{"", "sent", "queued", "deferred", "too_large", "refused", "tls_refused", "failed", "cancelled", "unconfirmed"}[outcome.Outcome])
 	}
 	return words
 }

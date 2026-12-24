@@ -240,10 +240,10 @@ func (self *mailIngestTestAuthority) DepositorClass(repoId Id, depositorId Id, p
 	return MailDepositorMail
 }
 
-func (self *mailIngestTestAuthority) MaySendAs(signerSidecarId Id, fromAddress string) bool {
+func (self *mailIngestTestAuthority) MaySendAs(ctx context.Context, signerSidecarId Id, fromAddress string) (bool, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return self.maySend[signerSidecarId.String()+" "+fromAddress]
+	return self.maySend[signerSidecarId.String()+" "+fromAddress], nil
 }
 
 // A mailbox, its deposit refs and one reader device.
@@ -1014,7 +1014,11 @@ func TestMailIngestAclAuthorityFailsClosedWithNoState(t *testing.T) {
 	var absent *MailIngestAclAuthority
 	unbound := &MailIngestAclAuthority{Root: testMailIngestRoot}
 	for _, authority := range []*MailIngestAclAuthority{absent, unbound} {
-		if authority.Ingests(NewId(), NewId()) || authority.MaySendAs(NewId(), testMailIngestRecipient) ||
+		maySend, err := authority.MaySendAs(t.Context(), NewId(), testMailIngestRecipient)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if authority.Ingests(NewId(), NewId()) || maySend ||
 			authority.DepositorClass(NewId(), NewId(), nil) != MailDepositorUnknown {
 			t.Error("an authority with no engine answered")
 		}

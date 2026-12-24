@@ -289,7 +289,7 @@ func (self *mailRemoteCall) status(ctx context.Context) (*MailClientStatus, erro
 	if err := mailRemoteReplyInto(reply, status); err != nil {
 		return nil, err
 	}
-	status.Receiver = MailClientReceiverStatus{Problem: "the mail is on the receiver this device is paired with, read through it"}
+	status.Receiver = MailClientReceiverStatus{NotReceiver: true, Problem: "the mail is on the receiver this device is paired with, read through it"}
 	status.Sender = MailClientSenderStatus{Problem: "this device sends through the receiver it is paired with"}
 	return status, nil
 }
@@ -585,6 +585,16 @@ func (self *mailRemoteCall) checkSend(ctx context.Context, args *MailSendArgs) (
 
 // The receiver's outcomes of the send sendId names (MailClient.SendResult), asked uncached.
 func (self *mailRemoteCall) sendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
+	return self.sendResultCall(ctx, MailRemoteCallSendResult, sendId)
+}
+
+// Takes the send back at the receiver, whose outbox holds it (MailClient.CancelSend). An act: never kept or queued.
+func (self *mailRemoteCall) cancelSend(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
+	return self.sendResultCall(ctx, MailRemoteCallCancelSend, sendId)
+}
+
+// One call that names a send and answers its outcomes.
+func (self *mailRemoteCall) sendResultCall(ctx context.Context, call string, sendId Id) (*SmtpSendResult, error) {
 	if sendId == (Id{}) {
 		return nil, fmt.Errorf("%w: no send_id", ErrMailSendInvalid)
 	}
@@ -592,7 +602,7 @@ func (self *mailRemoteCall) sendResult(ctx context.Context, sendId Id) (*SmtpSen
 	if err != nil {
 		return nil, err
 	}
-	reply, err := self.send(ctx, MailRemoteCallSendResult, request)
+	reply, err := self.send(ctx, call, request)
 	if err != nil {
 		return nil, err
 	}

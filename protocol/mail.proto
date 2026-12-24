@@ -391,8 +391,8 @@ enum MailOutcomeKind {
   MAIL_OUTCOME_REFUSED = 5;
   MAIL_OUTCOME_TLS_REFUSED = 6;
   MAIL_OUTCOME_FAILED = 7;
-  // 8 is a send a person took back while it waited
-  MAIL_OUTCOME_UNCONFIRMED = 9;    // the MX had the whole message and its answer never came: it may have taken it
+  MAIL_OUTCOME_CANCELLED = 8;        // a person took it back while it waited, before a prover host started it
+  MAIL_OUTCOME_UNCONFIRMED = 9;      // the MX had the whole message and its answer never came: it may have taken it
 }
 
 message MailOutcome {              // one recipient domain's result of a send (§14.5): SmtpDomainOutcome's fields
