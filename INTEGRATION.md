@@ -2480,6 +2480,7 @@ tests may differ for each. A script checked on 2026-12-02 that no row lacks a te
 | UI-125 | An address made, a mail sent and a mail received with `ur` alone | [START-1](#start-1), [MAIL-1](#mail-1) |
 | UI-126 | An agent's request approved on the same computer with its own unlock, one request at a time | [NOTICE-12](#notice-12) |
 | UI-127 | Mail to outside addresses from a phone or a browser alone, which makes the proof itself | [START-1](#start-1) |
+| UI-128 | Go apps in this release, the iPhone app included | [WASM-1](#wasm-1), [WASM-2](#wasm-2), [WASM-5](#wasm-5) |
 
 **DESIGN-E2E-COVERAGE, Community's storage and clouds.**
 
