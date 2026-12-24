@@ -13,7 +13,8 @@
 //	        left alone, and so is one whose lock file doesn't read. Another network's own Harness looks after its folders
 //	kept    a folder whose work couldn't be saved (thread_workspace.go), or that holds unsaved work as its run is gone,
 //	        says so in the lock file and stays, whatever happened to the network: removed from it by another device, keys
-//	        lost, started over, an account that ended (owner decision 1177)
+//	        lost, started over, an account that ended (owner decision 1177). The person sees it under "Left open"
+//	        (harness_kept.go), so the lock file also says when that was and which session left it
 //	going   only an act the person confirmed on this device takes unsaved work with it: a sign-out or an erasure here,
 //	        which stands in the installation's state before the first folder goes, and Delete of one folder. A folder that
 //	        is to go says so in its lock file before anything of it is removed, so a start after a kill finishes with it
@@ -33,13 +34,21 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 )
 
 // How many names a new folder tries before its parent is given up: one that is taken is all but impossible.
 const harnessFolderTryCount = 8
 
 // What a lock file holds at most: more is none of ours.
-const harnessFolderMarkByteCount = 1024
+const harnessFolderMarkByteCount = 16 * 1024
+
+// What a kept folder's lock file says of its session at most: a name's bytes, and how many outside repositories.
+const (
+	harnessFolderNameByteCount = 256
+	harnessFolderReadCount     = 32
+)
 
 // A folder that another workspace holds, in this process or another one.
 var errHarnessFolderHeld = errors.New("the workspace folder is in use")
@@ -49,7 +58,25 @@ type harnessFolderMark struct {
 	Format int  `json:"format"`
 	Kept   bool `json:"kept,omitempty"`
 	Going  bool `json:"going,omitempty"`
+	// When the folder was made, by the clock its files' times and its repositories' commits go by; 0 where that isn't
+	// known.
+	MadeMs int64 `json:"made_ms,omitempty"`
+	// When it was kept, and the session that left it, nil where that isn't known.
+	KeptMs  int64                 `json:"kept_ms,omitempty"`
+	Session *harnessFolderSession `json:"session,omitempty"`
 	harnessWorkspaceOwner
+}
+
+// The session that left a kept folder. An agent's name is in the commits it made there too, so it says nothing that
+// the folder doesn't.
+type harnessFolderSession struct {
+	RunId   Id     `json:"run_id"`
+	AgentId Id     `json:"agent_id"`
+	Name    string `json:"name"`
+	// Whether it had read anything untrusted, and the outside repositories it had opened: what the card of a later push
+	// says of them.
+	Tainted bool     `json:"tainted,omitempty"`
+	Read    []string `json:"read,omitempty"`
 }
 
 // A folder's lock file, held.
@@ -92,10 +119,20 @@ func (self *harnessFolderLock) read() error {
 	return nil
 }
 
-// Marks the folder as one whose work couldn't be saved. Nil where there is no lock.
-func (self *harnessFolderLock) keep() error {
+// Marks the folder as one whose work couldn't be saved, at nowMs. session is nil where nobody knows whose it was. Nil
+// where there is no lock.
+func (self *harnessFolderLock) keep(session *harnessFolderSession, nowMs int64) error {
 	if self == nil {
 		return nil
+	}
+	if session != nil {
+		held := *session
+		held.Name = strings.ToValidUTF8(held.Name[:min(len(held.Name), harnessFolderNameByteCount)], "")
+		held.Read = slices.Clone(held.Read[:min(len(held.Read), harnessFolderReadCount)])
+		self.mark.Session = &held
+	}
+	if !self.mark.Kept {
+		self.mark.KeptMs = nowMs
 	}
 	self.mark.Kept = true
 	return self.write()
@@ -116,6 +153,14 @@ func (self *harnessFolderLock) owner() harnessWorkspaceOwner {
 		return harnessWorkspaceOwner{}
 	}
 	return self.mark.harnessWorkspaceOwner
+}
+
+// When the folder was made, in unix seconds, 0 where that isn't known.
+func (self *harnessFolderLock) madeSeconds() int64 {
+	if self == nil {
+		return 0
+	}
+	return self.mark.MadeMs / 1000
 }
 
 // Lets go of the lock, the file staying for whoever takes the folder next.
@@ -140,6 +185,10 @@ func (self *harnessFolderLock) remove() error {
 
 // Makes a folder in parent, its lock held.
 func makeHarnessFolder(parent string, owner harnessWorkspaceOwner) (string, *harnessFolderLock, error) {
+	// the device's own is made with the first workspace in it
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return "", nil, err
+	}
 	for range harnessFolderTryCount {
 		random := make([]byte, harnessWorkspaceNameByteCount)
 		cryptorand.Read(random)
@@ -152,6 +201,9 @@ func makeHarnessFolder(parent string, owner harnessWorkspaceOwner) (string, *har
 			return "", nil, err
 		}
 		lock := &harnessFolderLock{path: hostPath + harnessWorkspaceLockSuffix, file: file, mark: harnessFolderMark{Format: 1, harnessWorkspaceOwner: owner}}
+		if info, err := file.Stat(); err == nil {
+			lock.mark.MadeMs = info.ModTime().UnixMilli()
+		}
 		locked, err := gitLockFile(file, true)
 		if err == nil && !locked {
 			// a sweep holds it for this moment
@@ -231,9 +283,21 @@ func statHarnessFolder(parent *os.Root, name string) (fs.FileInfo, error) {
 	return info, nil
 }
 
-// Takes a folder back whose name owner's sealed record holds, so whatever its lock file says, which is written anew. Its
-// own root is answered open.
+// Takes a folder back whose name owner's sealed record holds, so whatever its lock file says, which is written anew but
+// for when the folder was made. Its own root is answered open.
 func takeHarnessFolder(parentPath string, name string, owner harnessWorkspaceOwner) (string, *harnessFolderLock, *os.Root, error) {
+	return openHarnessFolder(parentPath, name, func(lock *harnessFolderLock) error {
+		madeMs := int64(0)
+		if lock.read() == nil {
+			madeMs = lock.mark.MadeMs
+		}
+		lock.mark = harnessFolderMark{Format: 1, MadeMs: madeMs, harnessWorkspaceOwner: owner}
+		return lock.write()
+	})
+}
+
+// Opens the folder of that name, its lock held, once claim takes it by its lock file.
+func openHarnessFolder(parentPath string, name string, claim func(lock *harnessFolderLock) error) (string, *harnessFolderLock, *os.Root, error) {
 	parent, err := os.OpenRoot(parentPath)
 	if err != nil {
 		return "", nil, nil, err
@@ -256,8 +320,7 @@ func takeHarnessFolder(parentPath string, name string, owner harnessWorkspaceOwn
 			root.Close()
 			return nil, errors.Join(fs.ErrNotExist, err)
 		}
-		lock.mark = harnessFolderMark{Format: 1, harnessWorkspaceOwner: owner}
-		if err := lock.write(); err != nil {
+		if err := claim(lock); err != nil {
 			root.Close()
 			return nil, err
 		}

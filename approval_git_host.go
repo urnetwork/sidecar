@@ -53,8 +53,10 @@ func gitHostDeviceAction(tool string, title string, repository string, lines []s
 // An agent's use of a repository, as the person is asked about it.
 type GitRepositoryUse struct {
 	// The repository, by its name (GitHostAddress.Name).
-	Repository string           `json:"repository"`
-	Reason     GitHostAskReason `json:"reason"`
+	Repository string `json:"repository"`
+	// The path as its host is sent it, where that isn't the name's own and the host may have a repository at each.
+	Path   string           `json:"path,omitempty"`
+	Reason GitHostAskReason `json:"reason"`
 	// The other outside repositories the session has read, in order.
 	AlsoRead []string `json:"also_read,omitempty"`
 }
@@ -63,6 +65,13 @@ type GitRepositoryUse struct {
 func (self *GitRepositoryUse) check(settings *GitHostSettings) error {
 	if self == nil || !gitHostNameHolds(self.Repository, settings) || !gitHostAlsoReadHolds(self.AlsoRead, self.Repository, settings) {
 		return ErrCanonicalActionInvalid
+	}
+	if self.Path != "" {
+		address := gitHostNameAddress(self.Repository, settings)
+		named := address.Path
+		if address.Path = self.Path; self.Reason != GitHostAskFirst || self.Path == named || !address.valid(settings) || address.Name() != self.Repository {
+			return ErrCanonicalActionInvalid
+		}
 	}
 	switch self.Reason {
 	case GitHostAskFirst, GitHostAskCloud, GitHostAskAgain, GitHostAskScheduled:
@@ -74,6 +83,9 @@ func (self *GitRepositoryUse) check(settings *GitHostSettings) error {
 // The card's lines, the same on the device that asks and the one that answers.
 func (self *GitRepositoryUse) Lines() []string {
 	lines := []string{"Repository " + self.Repository}
+	if self.Path != "" {
+		lines = append(lines, "Path "+self.Path)
+	}
 	switch self.Reason {
 	case GitHostAskFirst:
 		lines = append(lines, "Your agents can read it from now on, until you remove it from your list", "Each push still asks you")

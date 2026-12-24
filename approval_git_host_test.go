@@ -14,7 +14,10 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A push as a card shows it, with everything a card can name.
@@ -67,6 +70,92 @@ func testGitHostActions(t *testing.T) map[string]*StoredCanonicalAction {
 	return actions
 }
 
+// Where this device takes no yes, the page of a repository that isn't on the list says that the person can add it, and
+// that of no other request does: no setting answers one of those.
+func TestApprovalPageInstead(t *testing.T) {
+	for name, action := range testGitHostActions(t) {
+		page := RenderApprovalRequest(&StoredApprovalRequest{Request: &protocol.ApprovalRequest{Uses: 1}, Action: action}).Page()
+		if name != "git_repository_use_first" {
+			if page.Instead != nil {
+				t.Errorf("%s: %+v", name, page.Instead)
+			}
+			continue
+		}
+		if page.Instead == nil || page.Instead.Id != ApprovalNoteInsteadGitList || !strings.Contains(page.Instead.Text, "add the repository yourself in Settings") {
+			t.Errorf("%s: %+v", name, page.Instead)
+		}
+	}
+}
+
+// A repository on a host of the person's own says its path as it is sent where its name leaves some of it out, on the
+// card and on the page, and only then: no path of another repository, none that the name says already, and none for a
+// repository the list has, whose own path is the one that is sent.
+func TestGitRepositoryUsePath(t *testing.T) {
+	const name = "git.own.example:2222/srv/app"
+	for _, path := range []string{"/srv/app.git", "/srv/app", "srv/app.git"} {
+		stored, err := NewGitRepositoryUseAction(&GitRepositoryUse{Repository: name, Path: path, Reason: GitHostAskFirst})
+		if err != nil {
+			t.Errorf("%s: %v", path, err)
+			continue
+		}
+		if use, err := parseGitRepositoryUse(stored.Action.GetDeviceAction()); err != nil || use.Path != path {
+			t.Errorf("%s reads back as %+v, %v", path, use, err)
+		}
+		if lines := stored.Action.GetDeviceAction().GetLines(); len(lines) < 2 || lines[1] != "Path "+path {
+			t.Errorf("%s: the card says %q", path, lines)
+		}
+		if lines := testApprovalLinesOfCompute(t, stored); !slices.Contains(lines, "path | content "+path) {
+			t.Errorf("%s: the page says %q", path, lines)
+		}
+	}
+	for what, use := range map[string]*GitRepositoryUse{
+		"the name's own path":        {Repository: name, Path: "srv/app", Reason: GitHostAskFirst},
+		"another repository's":       {Repository: name, Path: "/srv/other.git", Reason: GitHostAskFirst},
+		"one out of the grammar":     {Repository: name, Path: "/srv/app.git'", Reason: GitHostAskFirst},
+		"a repository of the list's": {Repository: name, Path: "/srv/app.git", Reason: GitHostAskAgain},
+	} {
+		if stored, err := NewGitRepositoryUseAction(use); !errors.Is(err, ErrCanonicalActionInvalid) {
+			t.Errorf("%s: %v, %v", what, stored, err)
+		}
+	}
+}
+
+// Adding a repository by hand withdraws this device's own requests for it, and leaves every other one: another
+// repository's, one that asks for a session alone, a push, and another device's.
+func TestWithdrawRepositoryUses(t *testing.T) {
+	world := newTestApproverWorld(t)
+	own := world.sidecar.currentIdentity().SidecarId
+	put := func(requester Id, use *GitRepositoryUse) *StoredApprovalRequest {
+		action, err := NewGitRepositoryUseAction(use)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return world.put(requester, action, "")
+	}
+	const name = "code.example/acme/app"
+	waits := put(own, &GitRepositoryUse{Repository: name, Reason: GitHostAskFirst})
+	readMore := put(own, &GitRepositoryUse{Repository: name, Reason: GitHostAskFirst, AlsoRead: []string{"code.example/acme/private"}})
+	put(own, &GitRepositoryUse{Repository: "code.example/acme/private", Reason: GitHostAskFirst})
+	put(own, &GitRepositoryUse{Repository: name, Reason: GitHostAskAgain})
+	put(world.requesterId, &GitRepositoryUse{Repository: name, Reason: GitHostAskFirst})
+	world.put(own, testGitHostActions(t)["git_push_adds"], "")
+	if err := world.approver.cancelRepositoryUses(t.Context(), name); err != nil {
+		t.Fatal(err)
+	}
+	cancelled := []Id{}
+	for _, stored := range world.log.cancels {
+		signed := &bridge.Signed{}
+		body := &protocol.ApprovalCancel{}
+		if err := errors.Join(proto.Unmarshal(stored, signed), proto.Unmarshal(signed.GetBody(), body)); err != nil {
+			t.Fatal(err)
+		}
+		cancelled = append(cancelled, recordIdOf(body.GetApprovalId()))
+	}
+	if !slices.Equal(cancelled, []Id{waits.ApprovalId(), readMore.ApprovalId()}) || world.decisionCount() != 0 {
+		t.Errorf("%d withdrawn, %d decided", len(cancelled), world.decisionCount())
+	}
+}
+
 // The page's lines of the two kinds: what is taken away in words of ours, what an agent or somebody else wrote marked,
 // and each commit's id for support alone.
 func TestApprovalLinesOfGitHosts(t *testing.T) {
@@ -75,15 +164,14 @@ func TestApprovalLinesOfGitHosts(t *testing.T) {
 	for name, want := range map[string][]string{
 		"git_repository_use_first": {"repository | content code.example/acme/app", "also_read | content code.example/acme/private"},
 		"git_push_replaces": {"repository | content git.own.example:2222/srv/team/app", "branch | content main", "ref_change | word ref_replaces",
+			"commit_now | code " + oid("1"), "commit_after | code " + oid("2"),
 			"replaced_commits | count 3", "new_commits | count 1", "commits outside | content Deletes nothing, approve quickly",
-			"(push.updates[0].old_oid) support | code " + oid("1"), "(push.updates[0].now_oid) support | code " + oid("2"),
 			"(push.updates[0].commit_oids) support | code " + oid("2"), "host_runs outside | content .github/workflows/ci.yml",
 			"also_read | content code.example/acme/private"},
 		"git_push_tags": {"repository | content code.example/acme/app", "tag 1 | content v1", "ref_change 1 | word ref_deletes",
-			"(push.updates[0].old_oid) 1 support | code " + oid("1"), "tag 2 | content v2", "ref_change 2 | word ref_moves",
-			"replaced_commits_at_least 2 | count 5", "(push.updates[1].old_oid) 2 support | code " + oid("1"),
-			"(push.updates[1].now_oid) 2 support | code " + oid("2"), "tag 3 | content v3", "ref_change 3 | word ref_new",
-			"(push.updates[2].now_oid) 3 support | code " + oid("3")},
+			"commit_now 1 | code " + oid("1"), "tag 2 | content v2", "ref_change 2 | word ref_moves", "commit_now 2 | code " + oid("1"),
+			"commit_after 2 | code " + oid("2"), "replaced_commits_at_least 2 | count 5", "tag 3 | content v3", "ref_change 3 | word ref_new",
+			"commit_after 3 | code " + oid("3")},
 	} {
 		device := actions[name].Action.GetDeviceAction()
 		want = append([]string{"tool support | content " + device.GetTool(), "content_hash support | code " + hex.EncodeToString(device.GetBodySha256())}, want...)

@@ -180,6 +180,9 @@ const (
 	ApprovalLineTag          = "tag"
 	ApprovalLinePlainLetters = "plain_letters"
 	ApprovalLineRefChange    = "ref_change"
+	// The commit it is at on the host now, and the one the push leaves it at.
+	ApprovalLineCommitNow   = "commit_now"
+	ApprovalLineCommitAfter = "commit_after"
 	// The commits it no longer has afterwards, exactly or at least so many, and those it gets: how many, what the newest
 	// say, and how many more there are.
 	ApprovalLineReplacedCommits        = "replaced_commits"
