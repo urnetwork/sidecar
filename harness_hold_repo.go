@@ -253,15 +253,21 @@ func (self *HarnessAgentRepo) FileNames(ctx context.Context, refName []byte, git
 	return &out, nil
 }
 
+// The check each hit of an agent's search passes on a measured host. Nil
+// on any other, whose agents see what the sidecar reads and its counts.
+func (self *Sidecar) AgentSearchVisible() func(ctx context.Context, hit *SearchHitRef) bool {
+	if self != nil && (self.settings == nil || self.settings.Harness == nil || self.settings.Harness.container == nil) {
+		return nil
+	}
+	return self.agentSearchVisible
+}
+
 // Verify exact ref and version, not just the name, before a search
 // snippet is emitted or receives a cursor id. Derived hits with no
 // verifiable version stay out of the container.
-func (self *Sidecar) AgentSearchVisible(ctx context.Context, hit *SearchHitRef) bool {
+func (self *Sidecar) agentSearchVisible(ctx context.Context, hit *SearchHitRef) bool {
 	if self == nil || hit == nil {
 		return false
-	}
-	if self.settings == nil || self.settings.Harness == nil || self.settings.Harness.container == nil {
-		return true
 	}
 	client := self.EvsClient()
 	if client == nil {

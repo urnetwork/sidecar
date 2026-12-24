@@ -94,7 +94,7 @@ func testDeviceActionRequest(t *testing.T, stored *StoredCanonicalAction) *Store
 	actionId := ApprovalActionId(approvalId, stored.Bytes)
 	payloadSha256 := ApprovalPayloadSha256(stored.Bytes)
 	summary := "Schedule program Morning digest"
-	if stored.Action.GetKind() == uint32(SidecarActionThreadsFinish) {
+	if uint32(SidecarActionThreadsFinish) <= stored.Action.GetKind() {
 		summary = stored.Action.GetDeviceAction().GetTitle()
 	}
 	request, err := ParseStoredApprovalRequest(testRecordStored(t, &protocol.ApprovalRequest{
@@ -291,7 +291,8 @@ func TestKind28CardShowsCountsAndRemoved(t *testing.T) {
 		"Description: A digest\nof the morning",
 		"Holds: agents 2, messages 14",
 		"Shown as [removed]: 3",
-		"Anyone with the link sees the description; the team's members, signed in, see the graph and the file",
+		"Anyone with the link sees the name, the description, the number of agents, when it was shared and the network's name",
+		"Only the network's members, signed in, see the graph and the file",
 		"Link: https://xn--bcher-kva.example/abcd2345",
 		"File SHA-256: " + share.AgentxSha256.String(),
 	}
@@ -325,7 +326,8 @@ func TestKind28CardShowsCountsAndRemoved(t *testing.T) {
 	}
 	lines := stored.Action.GetDeviceAction().GetLines()
 	for _, want := range []string{"Shares the whole program", "Without the program's history", "Holds: none", "Shown as [removed]: 0",
-		"Anyone with the link sees the description; anyone signed in with a URnetwork account sees the graph and the file"} {
+		"Anyone with the link sees the name, the description, the number of agents, when it was shared and the network's name",
+		"Anyone signed in with a URnetwork account sees the graph and the file"} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("the whole share's lines lack %q: %q", want, lines)
 		}

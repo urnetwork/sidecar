@@ -62,6 +62,12 @@ func urTemplateRepository(repository string) bool {
 // A release preview is tied to the same template and repository as the row.
 // An unavailable host can deny a request, but never replace the selection.
 func (self *urTemplateConsole) load(ctx context.Context, view *urHarnessView) {
+	provider := &sidecar.EnclaveProviderAnswer{}
+	// an older daemon has no such method, and its preview says the rest
+	if err := view.cli.callDaemon(ctx, sidecar.DaemonMethodEnclaveProvider, &sidecar.EnclaveProviderParams{Network: view.network}, false, provider); err == nil && provider.None {
+		self.message = urNotYet
+		return
+	}
 	row := self.rows[self.index]
 	if !urTemplateRepository(self.request.Repository) {
 		self.repositoryInput = true
