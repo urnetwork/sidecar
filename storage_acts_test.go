@@ -8,9 +8,12 @@ package sidecar
 // only.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"net/http"
 	"testing"
+	"time"
 )
 
 func TestStorageBackupSwitchIsAPhonesConfirmedAct(t *testing.T) {
@@ -89,6 +92,155 @@ func TestStorageChoiceBoundIsASetting(t *testing.T) {
 	if record, _ := sidecar.storageStateRecord(); record.CacheByteCount != 1<<20 || record.CapSet {
 		t.Fatalf("a refused choice was kept: %+v", record)
 	}
+}
+
+// The cache size a person picks holds the cache of the evs client their device runs: at once, over what it holds already,
+// back to the host's own with default, and from the first write after a restart. A choice made while no client runs, or
+// one that couldn't be read when the client was made, is taken when its component starts.
+func TestStorageCacheChoiceHoldsTheEvsCache(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	settings := testSidecarSettings(newTestSidecarPlatform())
+	settings.Storage = DefaultSidecarStorageSettings()
+	settings.Storage.CacheByteCount = 1 << 20
+	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
+	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
+	asked := make(chan struct{}, 1)
+	newClient := func() *EvsClient {
+		t.Helper()
+		args, err := running.EvsClientArgs(&evsTestGkm{}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args.Transport = &evsTestTransport{handler: http.NotFoundHandler()}
+		cacheCap := args.CacheCap
+		args.CacheCap = func() (int64, error) {
+			select {
+			case asked <- struct{}{}:
+			default:
+			}
+			return cacheCap()
+		}
+		client, err := NewEvsClient(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(client.Close)
+		return client
+	}
+	usageOf := func(client *EvsClient) *EvsCacheUsage {
+		t.Helper()
+		usage, err := client.CacheUsage()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return usage
+	}
+	choose := func(choice string, byteCount int64) {
+		t.Helper()
+		if err := running.SetStorageCache(choice, byteCount); err != nil {
+			t.Fatalf("the choice %s %d: %v", choice, byteCount, err)
+		}
+	}
+
+	client := newClient()
+	if usage := usageOf(client); usage.CapByteCount != 1<<20 {
+		t.Fatalf("with no choice the cap is %d, not the storage settings' own", usage.CapByteCount)
+	}
+	remove, err := running.AddComponent(NewEvsComponent(client))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoId := evsTestId("repo")
+	for _, label := range []string{"a", "b", "c"} {
+		segmentId, content := evsMirrorCacheTestSegment(label, 1000)
+		if err := client.cacheSegment(repoId, segmentId, bytes.NewReader(content), int64(len(content)), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	choose(StorageCacheBytes, 2100)
+	if usage := usageOf(client); usage.CapByteCount != 2100 || usage.FileCount != 2 || 2100 < usage.ByteCount {
+		t.Fatalf("a smaller size leaves %+v", usage)
+	}
+	if state := running.StorageStatus(); state.CacheBytes != usageOf(client).ByteCount {
+		t.Fatalf("the status says %d of %d bytes", state.CacheBytes, usageOf(client).ByteCount)
+	}
+	choose(StorageCacheNone, 0)
+	if usage := usageOf(client); usage.CapByteCount != 0 || usage.FileCount != 2 {
+		t.Fatalf("no limit leaves %+v", usage)
+	}
+	choose(StorageCacheDefault, 0)
+	if usage := usageOf(client); usage.CapByteCount != 1<<20 {
+		t.Fatalf("the default is %d", usage.CapByteCount)
+	}
+
+	// a client made after a choice starts at it
+	choose(StorageCacheBytes, 1100)
+	remove()
+	next := newClient()
+	if next.cacheCapByteCount != 1100 || usageOf(next).CapByteCount != 1100 {
+		t.Fatalf("the next client starts at %d", next.cacheCapByteCount)
+	}
+
+	// a choice made between the client and its component is taken as the component starts
+	choose(StorageCacheBytes, 1200)
+	if usage := usageOf(next); usage.CapByteCount != 1100 {
+		t.Fatalf("a client no component runs heard the choice: %d", usage.CapByteCount)
+	}
+	for len(asked) != 0 {
+		<-asked
+	}
+	if _, err := running.AddComponent(NewEvsComponent(next)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-asked:
+	case <-time.After(sidecarTestTimeout):
+		t.Fatal("the component didn't ask for the cap")
+	}
+	// it asks and sets the cap under the lock
+	cache := next.mirrorCache()
+	cache.capLock.Lock()
+	defer cache.capLock.Unlock()
+	if usage := usageOf(next); usage.CapByteCount != 1200 {
+		t.Fatalf("the component left the cap at %d", usage.CapByteCount)
+	}
+}
+
+// A cap that can't be read evicts nothing: the client starts with none, and a later try that fails leaves the one it has.
+func TestStorageCacheCapUnreadEvictsNothing(t *testing.T) {
+	test := evsMirrorCacheTestClient(t)
+	capByteCount, capErr := int64(0), errors.New("storage.state does not read")
+	args := *test.client.args
+	args.CacheCap = func() (int64, error) { return capByteCount, capErr }
+	settings := *args.Settings
+	settings.CacheByteCount = 1
+	args.Settings = &settings
+	client, err := NewEvsClient(&args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	segmentId, content := evsMirrorCacheTestSegment("a", 1000)
+	if err := client.cacheSegment(evsTestId("repo"), segmentId, bytes.NewReader(content), int64(len(content)), 0); err != nil {
+		t.Fatal(err)
+	}
+	expect := func(when string, wantCap int64, wantFileCount int) {
+		t.Helper()
+		usage, err := client.CacheUsage()
+		if err != nil || usage.CapByteCount != wantCap || usage.FileCount != wantFileCount {
+			t.Fatalf("%s: %+v, %v", when, usage, err)
+		}
+	}
+	expect("a cap that doesn't read", 0, 1)
+	if err := client.followCacheCap(); !errors.Is(err, capErr) {
+		t.Fatalf("the second try: %v", err)
+	}
+	expect("the second try", 0, 1)
+	capByteCount, capErr = 500, nil
+	if err := client.followCacheCap(); err != nil {
+		t.Fatal(err)
+	}
+	expect("a cap that reads again", 500, 0)
 }
 
 func TestStorageRefusalsMapEachError(t *testing.T) {

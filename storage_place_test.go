@@ -352,3 +352,39 @@ func TestTheStorePlacesOfANetworksDevices(t *testing.T) {
 		t.Fatalf("the places are %v", placeIds)
 	}
 }
+
+// A device that came back while a newer one is set aside (owner decision 1245): it never opens that one's storage. It goes
+// back to its own, or starts one at its own place where it had none, though the newer one's stands at the first.
+func TestADeviceThatCameBackKeepsOutOfTheOtherOnesStorage(t *testing.T) {
+	aside := func(placeId Id) func(document *sidecarStateDocument) {
+		return func(document *sidecarStateDocument) {
+			newer := document.NetworkRecords[0]
+			newer.ClientId, newer.SidecarId, newer.ConnectInstanceId, newer.StorePlaceId = NewId(), NewId(), NewId(), placeId
+			document.RetainedNetworks = append(document.RetainedNetworks, sidecarRetainedNetwork{
+				NetworkId: testNetworkId, OldSidecarId: newer.SidecarId, ReplacementCommitted: true, MemberId: newer.MemberId, Record: newer, SetAside: true,
+			})
+		}
+	}
+	// the newer one has its own place, so the first is still this device's
+	world := newTestStorePlaceWorldAfter(t, aside(NewId()))
+	for range 2 {
+		world.requirePlace(t, world.open(), Id{})
+		world.component.Locked()
+	}
+
+	world = newTestStorePlaceWorldAfter(t, aside(Id{}))
+	file := filepath.Join(world.directory, storePlaceName(testNetworkId, Id{}), "seg", "object")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("the newer device's"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		world.requirePlace(t, world.open(), world.record.SidecarId)
+		world.component.Locked()
+	}
+	if content, err := os.ReadFile(file); err != nil || !bytes.Equal(content, []byte("the newer device's")) {
+		t.Fatalf("the newer device's storage holds %q, %v", content, err)
+	}
+}

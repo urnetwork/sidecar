@@ -300,6 +300,8 @@ type harnessAgent struct {
 	cacheMiss harnessCacheMissState
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
+	// the root agent of the chain, which keeps its place after a parent closed; the zero Id for a root agent (harness_act_mark.go)
+	rootId Id
 	step   *harnessStepReceipt
 	depth  int
 	// the tools the run's head declares that its set does not hold: a child's parent's, on a form whose tools lead the
@@ -639,6 +641,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 			agent.headExtra = append(agent.headExtra, name)
 		}
 	}
+	if start.parent != nil {
+		agent.rootId = start.parent.treeId()
+	}
 	if newPromptProgram {
 		agent.ordinaryPrompt = true
 		agent.promptProgram = &harnessPromptProgram{}
@@ -940,6 +945,9 @@ func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessP
 	}
 	if err := self.appendNode(ctx, node); err != nil {
 		return fmt.Errorf("the context did not journal, so nothing is sent: %w", err)
+	}
+	if message := entry.Message(); message != nil && self.run != nil {
+		self.run.openActs.recorded(message)
 	}
 	return nil
 }
@@ -1495,6 +1503,13 @@ func (self *harnessAgent) stopWork(person bool) {
 	}
 }
 
+// Whether the agent was stopped since its last prompt.
+func (self *harnessAgent) wasStopped() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopped
+}
+
 // Whether a person stopped the agent, itself or with one that launched it.
 func (self *harnessAgent) wasStoppedByPerson() bool {
 	self.stateLock.Lock()
@@ -1727,8 +1742,9 @@ func (self *harnessAgent) closeAgent() bool {
 	close(done)
 	self.releaseWorkStatus()
 	outcome := self.closeOutcome(stopping)
-	if err := self.workspaceRef.leave(outcome); err != nil {
-		self.harness.log.Warningf("[harness]a workspace did not remove: %v", err)
+	left := self.workspaceRef.leave(outcome)
+	if left != nil {
+		self.harness.log.Warningf("[harness]a workspace did not remove: %v", left)
 	}
 	self.subscribers.close()
 	func() {
@@ -1742,7 +1758,12 @@ func (self *harnessAgent) closeAgent() bool {
 	self.harness.childClosed(self)
 	// a run that is over is not reopened (harness_reopen.go)
 	if outcome != harnessRunStays {
+		self.harness.actsClosed(self)
 		self.harness.openRunClosed(self)
+	}
+	if left != nil && outcome == harnessRunEnds {
+		// the device tries by itself to save what the folder holds (harness_kept.go), and passes over an open run's folder
+		self.harness.kept.wake(self.harness)
 	}
 	// before the lease, so a reopen elsewhere in this process never meets it half freed
 	self.forgetRun()

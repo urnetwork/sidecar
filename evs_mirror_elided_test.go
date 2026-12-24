@@ -174,6 +174,9 @@ func TestFullMirrorAsksAgainForAnEntryWithheldForNoDrop(t *testing.T) {
 	lacks("the next sync", 1, 1)
 	writer.world.elides(t, "beside.md", 0)
 	device.lacks(t, "evs serves the entry again", 0)
+	if check, err := device.mirror.Check(t.Context()); err != nil || 0 < len(check.Failures) {
+		t.Fatalf("evs serves the entry again: the hash check: %+v, %v", check, err)
+	}
 	if coverage, ref := device.covers(t, writer.world); !coverage.Full || !ref.Mirrored {
 		t.Errorf("evs serves the entry again: %+v, %q", ref, coverage.Reasons)
 	}

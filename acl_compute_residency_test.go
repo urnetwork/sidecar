@@ -9,6 +9,35 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+// DESIGN-UI T62. The places an app offers are the 249 countries of ISO 3166-1
+// and Kosovo, each once and in order, and a rule accepts every one.
+func TestComputeResidencyCountries(t *testing.T) {
+	countries := ComputeResidencyCountries()
+	offered := map[string]bool{}
+	for i, country := range countries {
+		if 0 < i && country <= countries[i-1] {
+			t.Fatalf("%s stands after %s", country, countries[i-1])
+		}
+		if _, err := ParseComputeResidencyProjection(`{"allow":["` + country + `"]}`); err != nil {
+			t.Fatalf("no rule can name %s", country)
+		}
+		offered[country] = true
+	}
+	if len(countries) != 250 {
+		t.Fatalf("%d countries: %v", len(countries), countries)
+	}
+	for _, country := range []string{"DE", "GB", "NZ", "US", "XK"} {
+		if !offered[country] {
+			t.Fatalf("%s is missing", country)
+		}
+	}
+	for _, code := range []string{"AN", "EU", "EZ", "IC", "SU", "UK", "UN", "YU", "ZZ"} {
+		if offered[code] {
+			t.Fatalf("%s is no country of today", code)
+		}
+	}
+}
+
 // QD-2126. Only residence leaves the device. The owner exceptions stay
 // local. The two orderings have just one signed projection.
 func TestComputeBlockResidency(t *testing.T) {

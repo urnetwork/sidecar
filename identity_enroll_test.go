@@ -108,6 +108,8 @@ type testEnrollApi struct {
 	projection *sidecarConfigProjectionReply
 	// the token POST /network/enroll answers for a new client; nil for testClientTokenOf's
 	mint func(clientId Id) string
+	// GET /network/config/projection's answer to a bearer while projection is nil; nil for a 404
+	onProjection func(bearer string) (*http.Response, error)
 	// what it saw
 	paths    []string
 	bodies   [][]byte
@@ -214,6 +216,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 	case "/network/config/projection":
 		if request.Method == http.MethodGet && self.projection != nil {
 			return testApiAnswer(http.StatusOK, self.projection)
+		}
+		if self.onProjection != nil {
+			return self.onProjection(bearer)
 		}
 	case "/network/config/delta":
 		wire := &sidecarConfigDeltaWire{}

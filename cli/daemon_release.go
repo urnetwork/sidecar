@@ -32,7 +32,7 @@ const (
 
 // The format of what a daemon keeps in <state>. A release that writes there what the one before it cannot read raises it;
 // a new field of sidecar.json is such a change (state_json_test.go holds the list).
-const urDaemonStateFormat = 2
+const urDaemonStateFormat = 3
 
 // A release as ur.io and the archives name it: a binary carries a + before its code, and they a -.
 func urReleaseName(version string) string {

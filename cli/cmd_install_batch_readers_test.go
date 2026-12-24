@@ -56,7 +56,7 @@ func testInstallChecklistReaders(t *testing.T, mode string) {
 	case "setup":
 		daemon := startTestControlDaemon(t, &testUrDaemonTarget{}, nil)
 		cli.socketPath = func(string) (string, error) { return daemon.socketPath, nil }
-		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+		cli.login = func(context.Context, *urCli, *urLoginInvite) (string, func(), error) {
 			return "ur-authkey-synthetic", func() {}, nil
 		}
 		args = []string{"ur", "setup"}

@@ -8,8 +8,8 @@
 //	ur admin members [list] [--after=]          GET /network/members, a page: the first, or with --after the one past
 //	                                            that member_id, which the command's signed body names, since the
 //	                                            command covers no query, each page its own authorization (QD-1162)
-//	ur admin members invite <email>             POST /network/member-invite; the bearer is printed, and the link's
-//	                                            client-only fragment, which the inviting device appends, is not yet
+//	ur admin members invite <email>             POST /network/member-invite; the link for the person, whose
+//	                                            client-only fragment this device adds (cmd_admin_invite.go)
 //	ur admin members remove <member_id>         the MemberRevoke's plan from the verified log, confirmed on
 //	                                            /dev/tty; then POST /network/member-remove, the server's denial at
 //	                                            once, the member's auth keys and API keys among what it ends and
@@ -111,7 +111,7 @@ var (
 		word: "members",
 		usage: []string{
 			"  ur admin members [list] [--after=<after>] [--device]",
-			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--device]",
+			"  ur admin members invite <email> [--role=<role>] [--expire-days=<days>] [--network=<name>] [--device]",
 			"  ur admin members remove <member_id> [--device]",
 		},
 		run: runUrAdminMembers,
@@ -223,6 +223,10 @@ func urAdminCommand(method string, path string, value any) (*sidecar.AdminComman
 // A route model's refusal of a Team command, its fixed text, which names no credential.
 type urAdminRefusal struct {
 	message string
+	// what the refusal's code names, for a part that says it in words of its own; empty where the route gives none
+	code string
+	// the fewest seats a Team needs, with the codes that name it
+	minSeats int64
 }
 
 // The refusal's text, as ur prints it.
@@ -250,11 +254,13 @@ func urAdminRun(ctx context.Context, cli *urCli, options docopt.Opts, command *s
 	}
 	refusal := &struct {
 		Error *struct {
-			Message string `json:"message"`
+			Message  string `json:"message"`
+			Code     string `json:"code"`
+			MinSeats int64  `json:"min_seats"`
 		} `json:"error"`
 	}{}
 	if json.Unmarshal(body, refusal) == nil && refusal.Error != nil {
-		return &urAdminRefusal{message: refusal.Error.Message}
+		return &urAdminRefusal{message: refusal.Error.Message, code: refusal.Error.Code, minSeats: refusal.Error.MinSeats}
 	}
 	return nil
 }
@@ -263,38 +269,7 @@ func urAdminRun(ctx context.Context, cli *urCli, options docopt.Opts, command *s
 func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	switch {
 	case urOptionBool(options, "invite"):
-		email, _ := options.String("<email>")
-		role, _ := options.String("--role")
-		if role == "" {
-			role = "member"
-		}
-		expireDays := 7
-		if text, _ := options.String("--expire-days"); text != "" {
-			if _, err := fmt.Sscanf(text, "%d", &expireDays); err != nil {
-				return fmt.Errorf("--expire-days takes a number of days: %q", text)
-			}
-		}
-		command, err := urAdminCommand("POST", "/network/member-invite", map[string]any{"email": email, "role": role, "expire_days": expireDays})
-		if err != nil {
-			return err
-		}
-		result := &struct {
-			InviteId     string    `json:"invite_id"`
-			InviteBearer string    `json:"invite_bearer"`
-			ExpireTime   time.Time `json:"expire_time"`
-		}{}
-		if err := urAdminRun(ctx, cli, options, command, result); err != nil {
-			return err
-		}
-		cli.printf("invite %s for %s as %s, until %s\n", result.InviteId, email, role, result.ExpireTime.UTC().Format(time.RFC3339))
-		if result.InviteBearer == "" {
-			// the first answer was lost, and the server keeps no bearer to answer a retry with
-			cli.printf("its bearer was in an answer that was lost: invite the person again; this invite expires unspent\n")
-			return nil
-		}
-		cli.printf("its bearer, for the person alone: %s\n", result.InviteBearer)
-		cli.printf("the link's fragment, which lets the person's first device be admitted from the invite, is not appended yet\n")
-		return nil
+		return runUrAdminMemberInvite(ctx, cli, options)
 	case urOptionBool(options, "remove"):
 		return runUrAdminMemberRemove(ctx, cli, options)
 	}
@@ -316,6 +291,8 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			Email    *string `json:"email"`
 			Role     string  `json:"role"`
 			Pending  bool    `json:"pending"`
+			// pending for want of a paid seat, so that no admin can let them in
+			WaitingForSeat bool `json:"waiting_for_seat"`
 		} `json:"members"`
 		More bool `json:"more"`
 	}{}
@@ -328,7 +305,10 @@ func runUrAdminMembers(ctx context.Context, cli *urCli, options docopt.Opts) err
 			email = *member.Email
 		}
 		line := fmt.Sprintf("%s %s %s", member.MemberId, member.Role, email)
-		if member.Pending {
+		switch {
+		case member.WaitingForSeat:
+			line += " (waits for a seat)"
+		case member.Pending:
 			line += " (pending)"
 		}
 		cli.printf("%s\n", strings.TrimSpace(line))
@@ -465,6 +445,7 @@ func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 			len(plan.AgentIds), ids(plan.AgentIds)))
 	}
 	lines = append(lines, fmt.Sprintf("  %d repo(s) need a new generation before the next write: %s", len(plan.ReposRotating), ids(plan.ReposRotating)))
+	lines = append(lines, "  the invites it made and the open invites to it end too")
 	lines = append(lines, "  the server denies the member at once; the signed MemberRevoke is the removal")
 	return lines
 }

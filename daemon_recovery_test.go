@@ -1,4 +1,4 @@
-//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http && !windows
 
 // A member's recovery code over ur daemon (daemon_recovery.go): the person's own app binds a code by its public half and
 // gets back in with its words, also while another network's keys are lost; an agent of any hosted network, a hook and an

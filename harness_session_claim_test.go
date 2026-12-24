@@ -282,8 +282,8 @@ func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
 	defer old.release()
 	old.cancel()
 	<-old.done
-	if free, isAway, err := second.available(ctx, runId, old.claim.Holder); err != nil || free || isAway {
-		t.Fatal("did not observe first claim")
+	if free, isAway, err := second.available(ctx, runId, old.claim.Holder); err != nil || free || !isAway {
+		t.Fatalf("a session that another device holds: %t, %t, %v", free, isAway, err)
 	}
 	clock := second.clock.(*harnessTestClock)
 	clock.Advance(89 * time.Second)
@@ -612,4 +612,16 @@ func TestSessionClaimSidecarPendingAdmission(t *testing.T) {
 		t.Fatal("shutdown did not wait for the unpublished start's release", err)
 	}
 	successor.release()
+}
+
+// Whether the device that wrote a run may do more isn't known while the vault can't be opened, and then it counts as one that may.
+func TestHarnessSessionMayActWhereItCantBeChecked(t *testing.T) {
+	claims := &harnessSessionClaims{open: func() (*sessionClaimVault, error) { return nil, errors.New("the vault is locked") }}
+	available := (&Harness{sessionClaims: claims}).sessionAvailable()
+	if !available.mayAct(t.Context(), NewId(), NewId()) {
+		t.Fatal("the vault is locked, and the other device counts as one that gave the session up")
+	}
+	if available.mayAct(t.Context(), NewId(), Id{}) || (&Harness{}).sessionAvailable().mayAct(t.Context(), NewId(), NewId()) {
+		t.Fatal("a run of this device, and one without claims, count as another device's")
+	}
 }

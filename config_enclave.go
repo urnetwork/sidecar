@@ -210,11 +210,11 @@ func (self *ConfigState) checkEnclaveAdmission(statement *configStatement, admit
 	case !enclave.Agents && shape != 0:
 		return ConfigSigner{}, fmt.Errorf("%w: the indexer enclave's admission carries no capability bit but bit 4", ErrConfigRule)
 	}
-	acl, err := self.Acl()
+	acl, err := self.aclOf(statement.signers)
 	if err != nil {
 		return ConfigSigner{}, fmt.Errorf("%w: %w", ErrConfigRule, err)
 	}
-	if acl.tagOwned(enclave.EnclaveTagId) {
+	if !self.tagUnowned(acl, enclave.EnclaveTagId) {
 		// an enclave's own tag is a derived atom no tagOwners row governs (QD-1531): a table tag is no enclave's
 		return ConfigSigner{}, fmt.Errorf("%w: a tag a tagOwners row governs is no enclave's own tag", ErrConfigRule)
 	}
@@ -309,7 +309,7 @@ func (self *ConfigState) configEnclaveSponsorRevokes(signers []ConfigSigner, row
 	if err != nil {
 		return false
 	}
-	acl, err := self.Acl()
+	acl, err := self.aclOf(signers)
 	if err != nil {
 		return false
 	}
@@ -334,7 +334,7 @@ func configEnclaveEgressSponsor(state *ConfigState, statement *configStatement, 
 	if err != nil {
 		return false
 	}
-	acl, err := state.Acl()
+	acl, err := state.aclOf(statement.signers)
 	if err != nil {
 		return false
 	}
@@ -433,7 +433,7 @@ func configCheckEnclaveIndexerSet(state *ConfigState, statement *configStatement
 	}
 	if !designation.GetRetire() {
 		for key := range state.indexers {
-			if key.enclaveId != (Id{}) && key.enclaveId != enclaveId {
+			if key.enclaveId != (Id{}) && key.enclaveId != enclaveId && !state.designationDoubted(key) {
 				return fmt.Errorf("%w: another enclave's designation stands unretired", ErrConfigRule)
 			}
 		}

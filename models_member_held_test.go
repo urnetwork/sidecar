@@ -98,6 +98,58 @@ func testHeldText(t *testing.T, read *MemberHarnessConfigRead) string {
 	return text
 }
 
+// What a removed device left for the person to confirm stands in the copy as well, in this process and in the next: the strict values count offline
+// too, never the loose ones, and what no read has reached yet waits for the person as it does online. A read that got further replaces the copy,
+// though the file's newest version is the same.
+func TestHarnessConfigHeldSaysWhatIsUnread(t *testing.T) {
+	ctx := t.Context()
+	for _, looseCount := range []int{1, 300} {
+		world := newTestHeldWorld(t)
+		world.vault.put(world.laptop, []byte(testMemberOwnSettings))
+		world.vault.put(world.phone, []byte(testMemberStrictSettings))
+		for range looseCount {
+			world.vault.put(world.phone, []byte(testMemberLooseSettings))
+		}
+		world.vault.writer = world.laptop
+		world.authority.consented[world.phone], world.authority.approvalCapable[world.phone] = false, false
+		store := world.process(t, world.laptop)
+		// the copy after each read of the vault, with what the read itself said
+		check := func(label string, isAsked bool) {
+			t.Helper()
+			world.vault.err = nil
+			fresh, err := store.ReadOnDevice(ctx)
+			if err != nil || fresh.OnDevice || len(fresh.Unconfirmed) == 0 || fresh.isAsked("models", "allow") != isAsked {
+				t.Fatalf("%d %s, from the vault: %+v %v", looseCount, label, fresh, err)
+			}
+			want, err := json.Marshal([]any{fresh.Source, fresh.Unconfirmed, fresh.PassedOverDevices, fresh.TimeMillis, fresh.OlderBelow})
+			if err != nil {
+				t.Fatal(err)
+			}
+			world.vault.err = ErrStorageHolderOffline
+			for name, reader := range map[string]*MemberHarnessConfig{"this process": store, "the next one": world.process(t, world.laptop)} {
+				read, err := reader.ReadOnDevice(ctx)
+				if err != nil || !read.OnDevice || !bytes.Equal(read.Bytes(), fresh.Bytes()) || !bytes.Equal(read.fileBytes(), fresh.fileBytes()) {
+					t.Fatalf("%d %s, in %s: %+v %v", looseCount, label, name, read, err)
+				}
+				if got, err := json.Marshal([]any{read.Source, read.Unconfirmed, read.PassedOverDevices, read.TimeMillis, read.OlderBelow}); err != nil || !bytes.Equal(got, want) {
+					t.Errorf("%d %s, in %s: %s %v, want %s", looseCount, label, name, got, err, want)
+				}
+				models := readHarnessModelsKey(read, world.settings, world.infer)
+				if models.ToConfirm != isAsked || models.Unreadable != isAsked {
+					t.Errorf("%d %s, in %s: models %+v", looseCount, label, name, models)
+				}
+				if !isAsked {
+					world.wantStrict(t, name, models)
+				}
+			}
+		}
+		if looseCount == 300 {
+			check("with versions unread", true)
+		}
+		check("read to the strict one", false)
+	}
+}
+
 // The copy stands in for the vault only while the store is silent, in this process and in the next, and nothing else ever reads it.
 func TestHarnessConfigHeldOnlyWhileSilent(t *testing.T) {
 	ctx := t.Context()

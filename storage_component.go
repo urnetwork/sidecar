@@ -140,6 +140,7 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 	if elsewhere := component.storesElsewhere(); elsewhere != nil && sidecar.instance != nil {
 		// stores of a network that ended here, which the instance's own start can't reach (identity_left_storage.go)
 		sidecar.instance.resumeLeftStores(elsewhere)
+		sidecar.instance.resumeKeptRemovals(component.storeAtElsewhere())
 	}
 	return component
 }
@@ -237,6 +238,8 @@ func (self *storageComponent) closeIslandPairings() {
 // which only a host that can hold the island does.
 func (self *storageComponent) limitsAnswered() {
 	self.reconcile()
+	// who lets a recovering device in hangs on the plan
+	self.sidecar.tellWaiting()
 	self.stateLock.Lock()
 	grace := self.grace
 	open := !self.closed && self.networkId != nil

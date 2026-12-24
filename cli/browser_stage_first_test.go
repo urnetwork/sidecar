@@ -82,12 +82,26 @@ func TestStagedFirstBrowserServices(t *testing.T) {
 	finish := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		services.advance()
-		if r.Method == "POST" && r.URL.Path == "/finish" {
-			select {
-			case finish <- struct{}{}:
-			default:
+		if r.Method == "POST" {
+			switch r.URL.Path {
+			case "/finish":
+				select {
+				case finish <- struct{}{}:
+				default:
+				}
+				return
+			case "/again":
+				stagedBrowserReply(w, map[string]string{"code": services.again()})
+				return
+			case "/pass":
+				timeout, err := time.ParseDuration(r.URL.Query().Get("timeout"))
+				if err != nil || timeout <= 0 {
+					w.WriteHeader(400)
+					return
+				}
+				services.pass(timeout)
+				return
 			}
-			return
 		}
 		services.serve(w, r)
 	}))

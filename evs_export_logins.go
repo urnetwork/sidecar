@@ -166,7 +166,8 @@ func (self *evsExportLogins) clear() {
 	}
 }
 
-// Notes the version's entry for the drops' exactness check, which holds a drop's list to every version it passed.
+// Notes the version's entry for the drops' exactness check, which holds a drop's list to every version it passed: those
+// the export writes nothing of among them.
 func (self *evsExportFormat2) pass(statement *EvsVerifiedStatement, change *EvsCheckedChange, entry *protocol.EvsEntryVersion) {
 	version := entry.GetVersion()
 	if change.Elided() {

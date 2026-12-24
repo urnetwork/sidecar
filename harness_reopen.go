@@ -38,6 +38,8 @@ var (
 	ErrHarnessReopenUnread = errors.New("the run's nodes did not read back, so it is not reopened yet")
 	// A registered run whose every node was erased or expired: there is nothing left to go on from.
 	errHarnessRunErased = errors.New("the run was erased from the record")
+	// Some of it was erased or has expired, and all the rest is here.
+	errHarnessRunPartGone = errors.New("a part of the run was erased from the record")
 )
 
 // One open run as the registry keeps it.
@@ -61,6 +63,7 @@ type harnessOpenRun struct {
 	Budget                  *HarnessBudget `json:"budget,omitempty"`
 	MaxTurnCount            int            `json:"max_turn_count,omitempty"`
 	Parent                  *Id            `json:"parent,omitempty"`
+	Root                    *Id            `json:"root,omitempty"`
 	Depth                   int            `json:"depth,omitempty"`
 	// The root run the run's calls share a prefix with where it is another run's, a launched child's root or a
 	// continuation's continued run (harness_cache_affinity.go); a record without it reopens on the run's own.
@@ -363,6 +366,8 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 	if agent.parent != nil {
 		parentId := agent.parent.id
 		run.Parent = &parentId
+		rootId := agent.treeId()
+		run.Root = &rootId
 	}
 	if affinityRunId := agent.run.AffinityRunId(); affinityRunId != agent.run.Id() {
 		run.AffinityRunId = &affinityRunId
@@ -727,6 +732,10 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	}
 	if open.Parent != nil {
 		agent.parent, _ = self.agentOf(*open.Parent)
+		agent.rootId = *open.Parent
+		if open.Root != nil {
+			agent.rootId = *open.Root
+		}
 	}
 	if err := agent.restoreDeadline(originals); err != nil {
 		lifeCancel()
