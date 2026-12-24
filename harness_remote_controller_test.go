@@ -167,6 +167,46 @@ func TestRemoteHarnessOpensAnUnaskedEnclave(t *testing.T) {
 	}
 }
 
+// IMP-7. The roster hears of a link to a target once it opened, so that a probe which failed before no longer speaks for
+// it, and hears nothing of an opening that failed.
+func TestRemoteHarnessTellsTheRosterOfAnOpenedLink(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	enclave := NewEnclaveId()
+	incarnation := net.incarnation("studio incarnation 3")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclave))
+	link, far := NewHarnessAttachPipe(&HarnessAttachHeader{}, nil)
+	defer far.Close()
+	errDialed := errors.New("the fixture was dialed")
+	ready, opened := false, []RemoteHarnessTarget{}
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
+			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: enclave, SidecarId: incarnation.sidecarId, Incarnation: 3, State: "unavailable"}}, nil
+		},
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) { return nil, nil },
+		Manage: func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
+			if !ready {
+				return nil, errDialed
+			}
+			return &HarnessRemoteSessionArgs{Link: link}, nil
+		},
+		opened: func(target RemoteHarnessTarget) { opened = append(opened, target) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	if _, err := core.ManageRemoteHarness(t.Context(), "enclave:studio"); !errors.Is(err, errDialed) || len(opened) != 0 {
+		t.Fatalf("an opening that failed: %v, and the roster heard of %d", err, len(opened))
+	}
+	ready = true
+	if session, err := core.ManageRemoteHarness(t.Context(), "enclave:studio"); err == nil {
+		defer session.Close()
+	}
+	if len(opened) != 1 || opened[0].EnclaveId != enclave || opened[0].writer != incarnation.sidecarId {
+		t.Fatalf("the roster heard of %d opened links, want the enclave's", len(opened))
+	}
+}
+
 // TEE-13. A person's list, by enrollment or by account, is read under one
 // configuration. One that arrives while the hosts are read makes the list be
 // read again, where the screen was told that it was refused. An account of
