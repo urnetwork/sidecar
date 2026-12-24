@@ -58,6 +58,10 @@ var (
 	// The person's vault is there and its key hasn't been given to this device yet, while another device of theirs that
 	// held it stands (GkmGroupClient.vaultKeyWaiting). The state lasts until one of those runs.
 	ErrRecordVaultKeyWaiting = errors.New("this device waits for the key to your private storage")
+	// The person's vault is there, its key hasn't been given to this device, and no other device of theirs that stands is
+	// known to have held it: a hint for the recovery code and never a reason to erase or start over, since a device that
+	// held the key and stopped before it filed itself as the vault's admin isn't known. The state lasts until a key comes.
+	ErrRecordVaultKeyNoDevice = errors.New("no other device of yours is known to hold the key to your private storage")
 )
 
 // RecordVaultWaitingReason's answers.
@@ -65,6 +69,7 @@ const (
 	RecordVaultWaitingNotReady    = "vault_not_ready"
 	RecordVaultWaitingOtherDevice = "vault_other_device"
 	RecordVaultWaitingKey         = "vault_key_waiting"
+	RecordVaultWaitingKeyNoDevice = "vault_key_no_device"
 )
 
 // Why err says that the person's vault isn't made yet, or isn't open to this device yet, also where a daemon answered
@@ -77,6 +82,8 @@ func RecordVaultWaitingReason(err error) string {
 		return RecordVaultWaitingOtherDevice
 	case errors.Is(err, ErrRecordVaultKeyWaiting):
 		return RecordVaultWaitingKey
+	case errors.Is(err, ErrRecordVaultKeyNoDevice):
+		return RecordVaultWaitingKeyNoDevice
 	}
 	return ""
 }

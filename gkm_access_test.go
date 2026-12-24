@@ -399,8 +399,8 @@ func TestTheWitnessStopHoldsNoRemoveOrRotation(t *testing.T) {
 }
 
 // A device that was given no key of its person's vault yet says so while another of their devices that held it stands.
-// It never does where gkm is out of reach, nor where no such device is left: the key may be lost then, and opening
-// another device wouldn't help.
+// Where no such device is left it says that instead: the key may be lost, and opening another device wouldn't help. It
+// says neither where gkm is out of reach.
 func TestAVaultsMissingKeyIsNamedWhileAnotherDeviceThatHeldItStands(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -409,8 +409,12 @@ func TestAVaultsMissingKeyIsNamedWhileAnotherDeviceThatHeldItStands(t *testing.T
 	}{
 		{name: "another device that held it stands", change: func(world *gkmFlowWorld) {}, reason: sidecar.RecordVaultWaitingKey},
 		{name: "gkm is out of reach", change: func(world *gkmFlowWorld) { world.store.setDown(true) }},
-		{name: "that device was removed", change: func(world *gkmFlowWorld) { world.revoke(world.a) }},
-		{name: "no other device is known to have held it", change: func(world *gkmFlowWorld) { world.repo.Admins = nil }},
+		{name: "that device was removed", change: func(world *gkmFlowWorld) { world.revoke(world.a) }, reason: sidecar.RecordVaultWaitingKeyNoDevice},
+		{name: "no other device is known to have held it", change: func(world *gkmFlowWorld) { world.repo.Admins = nil }, reason: sidecar.RecordVaultWaitingKeyNoDevice},
+		{name: "gkm is out of reach and that device was removed", change: func(world *gkmFlowWorld) {
+			world.revoke(world.a)
+			world.store.setDown(true)
+		}},
 		{name: "another person's vault", change: func(world *gkmFlowWorld) { world.repo.OwnerMemberId = sidecar.NewId().Bytes() }},
 	} {
 		world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_VAULT)
