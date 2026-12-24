@@ -152,6 +152,8 @@ type urNetworkStatus struct {
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
+	// The optional lines of the compute policy that this build ignores, by name (attest_policy_optional.go).
+	PolicyIgnored []string `json:"policy_ignored,omitempty"`
 }
 
 // A pass, from the terminal, in a request: a request may carry one, a reply never does.
@@ -376,6 +378,9 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+		}
+		if policies, err := network.Sidecar.ComputePolicyStore(); err == nil {
+			networkStatus.PolicyIgnored = policies.IgnoredOptionalLines()
 		}
 		statuses = append(statuses, networkStatus)
 	}
@@ -1128,7 +1133,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}()
 	// each network's key and evs clients (daemon_clients.go), and, on a daemon whose state is on disk, its local git tier
 	// under <state>, run by the system git, each mount's hooks exec'ing this daemon's own ur git-hook
-	urDaemonClients = &urDaemonClientsArgs{Log: log}
+	urDaemonClients = &urDaemonClientsArgs{Presence: daemon.PresencePrompt, Log: log}
 	if !ephemeral {
 		gitPath, err := exec.LookPath("git")
 		if err == nil {

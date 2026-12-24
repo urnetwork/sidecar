@@ -108,6 +108,7 @@ func (self *recordVaultMember) acl() *AclState {
 
 // Looks at each entry of the network's log until ctx ends, and again after a failure.
 func (self *recordVaultMember) run(ctx context.Context) {
+	ctx = withStatementUpkeep(ctx)
 	if err := self.standing(ctx); err != nil {
 		return
 	}

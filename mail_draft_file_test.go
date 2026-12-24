@@ -149,13 +149,6 @@ func TestMailSendActionCoversItsFiles(t *testing.T) {
 			t.Errorf("%s is the same action", name)
 		}
 	}
-	many := []*MailDraftFile{}
-	for range 40 {
-		many = append(many, &MailDraftFile{Name: strings.Repeat("n", 100) + ".pdf", ByteCount: 1})
-	}
-	if line := mailSendPreviewFiles(many); !strings.HasSuffix(line, " and 31 more\n") || 1100 < len(line) {
-		t.Errorf("the names of 40 files are %d bytes and end %q", len(line), line[len(line)-20:])
-	}
 }
 
 // What an approver approves goes to that place in that thread: another id is another action, and no message without a

@@ -274,7 +274,7 @@ func runUrBurner(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 		if reply.ApprovalId != nil {
-			cli.printf("approval pending: run ur approve %s on another approval-capable device, then run this command again\n", reply.ApprovalId)
+			cli.printf("approval pending: run %s, then run this command again\n", urApproveWhere(ctx, cli, *reply.ApprovalId))
 			return &urExitError{code: urExitFailed, err: errors.New("the burner waits on that approval")}
 		}
 		cli.printf("%s\n", reply.Address)

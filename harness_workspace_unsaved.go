@@ -14,6 +14,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io/fs"
@@ -44,49 +45,52 @@ func (self *Sidecar) UnsavedWork(ctx context.Context) (*SidecarUnsavedWork, erro
 	if self.instance == nil || networkId == nil {
 		return &SidecarUnsavedWork{}, nil
 	}
-	reading := &harnessUnsavedReading{}
+	reading := &harnessUnsavedReading{parent: self.instance.workspaceDirectory()}
 	component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
 	if err == nil {
 		harness := component.harness
-		if harnessLegHosted() && harness.appHost() == nil {
+		if !harness.workspacesPlaced() {
 			return nil, errHarnessFoldersUnknown
 		}
-		reading.parent, reading.open, reading.settings = harness.workspaceArgs().parent(), harness.openFolderNames(), harness.settings.Threads
-	} else if harnessLegHosted() {
+		reading.parent, reading.held, reading.settings = harness.workspaceArgs().parent(), harness.heldFolders(), harness.settings.Threads
+	} else if reading.parent == "" && harnessLegHosted() {
 		return nil, errHarnessFoldersUnknown
 	}
 	return reading.read(ctx, self.instance, *networkId)
 }
 
 // Sidecar.UnsavedWork of the state behind args, where no Sidecar of networkId runs: a phone's, once the deletion signed
-// its person out. workspaceDirectory is where the app lets its agents work, "" for the OS's temp directory. No key is
-// read, so a locked key store holds nothing up.
+// its person out. workspaceDirectory is where the app lets its agents work where that state has no place for them, ""
+// for the OS's temp directory. No key is read, so a locked key store holds nothing up.
 func SidecarStateUnsavedWork(ctx context.Context, args *SidecarInstanceArgs, workspaceDirectory string, networkId Id) (*SidecarUnsavedWork, error) {
 	instance, err := NewSidecarInstance(ctx, args)
 	if err != nil {
 		return nil, err
 	}
 	defer instance.Close()
-	return (&harnessUnsavedReading{parent: workspaceDirectory}).read(ctx, instance, networkId)
+	return (&harnessUnsavedReading{parent: cmp.Or(instance.workspaceDirectory(), workspaceDirectory)}).read(ctx, instance, networkId)
 }
 
-// The folders this Harness's open runs work in, by name.
-func (self *Harness) openFolderNames() map[string]bool {
+// The folders this process holds the locks of, by name: those its open runs work in, and kept ones it is saving.
+func (self *Harness) heldFolders() map[string]*harnessFolderMark {
+	held := self.kept.marks()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	names := map[string]bool{}
 	for _, agent := range self.agents {
-		names[agent.workspace.folderName()] = true
+		if lock := agent.workspace.lock; lock != nil {
+			// what doesn't change while it is held
+			held[agent.workspace.folderName()] = &harnessFolderMark{MadeMs: lock.mark.MadeMs, harnessWorkspaceOwner: lock.owner()}
+		}
 	}
-	return names
+	return held
 }
 
 // One count.
 type harnessUnsavedReading struct {
 	// The directory the folders stand in, "" for the OS's temp directory.
 	parent string
-	// The folders that runs of this process have open. On Windows nobody else can read what such a lock file says.
-	open map[string]bool
+	// What the lock files that this process holds say. On Windows nobody else can read one of those.
+	held map[string]*harnessFolderMark
 	// Nil for the defaults.
 	settings *ThreadSettings
 }
@@ -118,17 +122,20 @@ func (self *harnessUnsavedReading) read(ctx context.Context, instance *SidecarIn
 		if !isLock || !harnessWorkspaceFolderName(name) {
 			continue
 		}
-		if !self.open[name] {
-			// each device's name is made with its installation's, so one says both
-			mark, err := readHarnessFolderMark(parent, name)
-			if err != nil || !slices.Contains(devices, mark.Device) || mark.Going {
+		mark := self.held[name]
+		if mark == nil {
+			if mark, err = readHarnessFolderMark(parent, name); err != nil {
 				continue
 			}
+		}
+		// each device's name is made with its installation's, so one says both
+		if !slices.Contains(devices, mark.Device) || mark.Going {
+			continue
 		}
 		if _, err := statHarnessFolder(parent, name); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		switch unsaved, err := harnessFolderUnsaved(ctx, self.settings, filepath.Join(directory, name)); {
+		switch unsaved, err := harnessFolderUnsaved(ctx, self.settings, filepath.Join(directory, name), mark.MadeMs/1000); {
 		case unsaved:
 			work.SessionCount += 1
 		case err != nil:
@@ -167,16 +174,23 @@ func readHarnessFolderMark(parent *os.Root, name string) (*harnessFolderMark, er
 	return &lock.mark, nil
 }
 
-// Whether a repository in the folder at hostPath holds work that stands nowhere else, by its own files alone: what the
-// last fetch and push left says what its remote has. An error where none was found and a part couldn't be read. nil
-// settings are the defaults.
-func harnessFolderUnsaved(ctx context.Context, settings *ThreadSettings, hostPath string) (bool, error) {
+// Whether a repository in the folder at hostPath, made at since (ThreadScanArgs.AloneSince), holds work that stands
+// nowhere else, by its own files alone: what the last fetch and push left says what its remote has. An error where none
+// was found and a part couldn't be read. nil settings are the defaults.
+func harnessFolderUnsaved(ctx context.Context, settings *ThreadSettings, hostPath string, since int64) (bool, error) {
 	settings = threadSettingsOr(settings)
 	ctx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
 	defer cancel()
-	repositories, unread := threadFolderRepositories(ctx, hostPath)
-	for _, repository := range repositories {
-		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Settings: settings})
+	repositories, unread := threadFindFolderRepositories(ctx, hostPath)
+	for _, directory := range repositories.gitDirectories {
+		count, err := threadGitDirectoryAlone(ctx, directory, since, settings)
+		if 0 < count {
+			return true, nil
+		}
+		unread = errors.Join(unread, err)
+	}
+	for _, repository := range repositories.worktrees {
+		scan, err := ThreadScanRepository(ctx, &ThreadScanArgs{Path: repository, Settings: settings, AloneSince: &since})
 		if err != nil {
 			unread = errors.Join(unread, err)
 			continue

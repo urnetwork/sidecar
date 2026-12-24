@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http && !js
+//go:build !ios_extension && !sidecar_http
 
 // QD-2179. Spend may report one positive difference proved by the
 // current device during this enrollment. These amounts do not enter

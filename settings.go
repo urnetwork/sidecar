@@ -223,6 +223,11 @@ type SidecarAlarmSettings struct {
 	// reading (QD-250 names the route and no cadence; a tier changes the cap rarely, and every cleanup preview and
 	// revoke reads it afresh). Zero reads it at no entry, leaving those and RefreshAdmissionCap to read it.
 	AdmissionCapTimeout time.Duration `settings:"zero"`
+	// How long a list of what waits holds for the names its waiting devices gave themselves (AdmissionClaims): 2 s, a
+	// person's patience, after which the list is shown without them.
+	AdmissionNameTimeout time.Duration
+	// How long after a name that didn't come, or is empty, it is asked for again: 1 min.
+	AdmissionNameRetryTimeout time.Duration
 }
 
 // §8.8's save on a config writer (acl_writer_subjects.go): the bounds it holds a document to where GET /sidecar/limits
@@ -1445,6 +1450,9 @@ func DefaultSidecarSettings() *SidecarSettings {
 			Recovery:                DefaultConfigRecoverySettings(),
 			RecoveryUnseenTolerance: 10 * time.Minute,
 			AdmissionCapTimeout:     1 * time.Hour,
+
+			AdmissionNameTimeout:      2 * time.Second,
+			AdmissionNameRetryTimeout: 1 * time.Minute,
 		},
 		AclWriter: &SidecarAclWriterSettings{
 			CommunityPublishMaxExpiry: 7 * 24 * time.Hour,

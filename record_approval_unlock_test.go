@@ -339,7 +339,7 @@ func TestUnlockJudgesEveryKindOfAction(t *testing.T) {
 func TestUnlockTakesNothingThatLasts(t *testing.T) {
 	template := testBuildableActions()["dns_set"]
 	template.Scope = true
-	for name, action := range testBuildableActions() {
+	for _, action := range testBuildableActions() {
 		kind := SidecarActionKind(action.GetKind())
 		refused := !testUnlockKinds[kind]
 		if kind == SidecarActionListen {

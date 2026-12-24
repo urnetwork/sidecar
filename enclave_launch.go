@@ -285,13 +285,13 @@ func (self *EnclaveLauncher) resolve(ctx context.Context, spec EnclaveLaunchSpec
 			spec.Store || file == nil || file.Name != spec.Name || len(file.Incarnations) == 0 {
 			return nil, ErrEnclaveLaunchChanged
 		}
-		last := file.Incarnations[len(file.Incarnations)-1]
-		if last.Incarnation == ^uint64(0) {
-			return nil, ErrEnclaveSettingsInvalid
+		next, err := self.nextIncarnation(ctx, file)
+		if err != nil {
+			return nil, err
 		}
 		review.Shape, review.Role, review.Egress = file.Shape, file.Role, file.Egress
 		review.Provider, review.Label = file.Provider, file.Label
-		review.Incarnation, review.Keeper = last.Incarnation+1, file.Keeper != nil
+		review.Incarnation, review.Keeper = next, file.Keeper != nil
 	}
 	if _, valid := enclaveSettingsRole(review.Role); !valid || !enclaveLaunchWord(review.Shape) ||
 		(review.Store && review.Role != "indexer") {
