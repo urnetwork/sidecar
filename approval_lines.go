@@ -21,11 +21,14 @@
 package sidecar
 
 import (
+	"encoding/hex"
 	"math"
 	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // One line of an approval page.
@@ -250,6 +253,35 @@ const (
 	ApprovalLineDoesFirst    = "does_first"
 	ApprovalLineChecks       = "checks"
 	ApprovalLineCommands     = "commands"
+	// What is opened to others: its port, what it is, whether a part of it needs no sign-in and who pays for the data.
+	ApprovalLinePort        = "port"
+	ApprovalLineAppMode     = "app_mode"
+	ApprovalLineOpenRoutes  = "open_routes"
+	ApprovalLineVisitorPays = "visitor_pays"
+	// A grant: who may connect, to what, what for, and the other network of a share.
+	ApprovalLineConnectsFrom  = "connects_from"
+	ApprovalLineReaches       = "reaches"
+	ApprovalLineAllows        = "allows"
+	ApprovalLineAddressRanges = "address_ranges"
+	ApprovalLineOtherNetwork  = "other_network"
+	// The devices whose internet access another one uses.
+	ApprovalLineExits = "exits"
+	// A named socket: its name, the port on the device behind it, what it speaks, and its share of the connections.
+	ApprovalLineSocketName = "socket_name"
+	ApprovalLineLocalPort  = "local_port"
+	ApprovalLineProtocols  = "protocols"
+	ApprovalLineWeight     = "weight"
+	// A message to URnetwork's support: the item it continues, what it is about, who reads it, and the app's log and the
+	// files in it.
+	ApprovalLineSupportItem = "support_item"
+	ApprovalLineSupportKind = "support_kind"
+	ApprovalLineReadBy      = "read_by"
+	ApprovalLineLogEvents   = "log_events"
+	ApprovalLineLogFrom     = "log_from"
+	ApprovalLineLogTo       = "log_to"
+	ApprovalLineLogSize     = "log_size"
+	ApprovalLineFileType    = "file_type"
+	ApprovalLineFileSize    = "file_size"
 )
 
 // The kinds of a line's value, beside a note's (approval_note.go).
@@ -365,6 +397,33 @@ const (
 	ApprovalWordUpdateFirst  = "update_first"
 	ApprovalWordConflict     = "conflict"
 	ApprovalWordNothingFirst = "nothing_first"
+	// Who may open what a device publishes, beside ApprovalWordNetworkMembers and ApprovalWordAnyAccount.
+	ApprovalWordVerifiedMembers = "verified_members"
+	ApprovalWordSignedLink      = "signed_link"
+	ApprovalWordEveryone        = "everyone"
+	ApprovalWordInvited         = "invited"
+	// What it is, and whether visitors pay for its data.
+	ApprovalWordWebSite          = "web_site"
+	ApprovalWordAnyConnection    = "any_connection"
+	ApprovalWordVisitorsAsked    = "visitors_asked"
+	ApprovalWordVisitorsRequired = "visitors_required"
+	// What a grant lets a device do.
+	ApprovalWordMayConnect = "may_connect"
+	ApprovalWordMayAnswer  = "may_answer"
+	ApprovalWordMayPublish = "may_publish"
+	ApprovalWordMayRoute   = "may_route"
+	ApprovalWordMayRunHere = "may_run_agents"
+	// What a message to support is about, who reads it, and what a file in it is.
+	ApprovalWordBug          = "bug"
+	ApprovalWordFeature      = "feature"
+	ApprovalWordQuestion     = "question"
+	ApprovalWordPraise       = "praise"
+	ApprovalWordSecurity     = "security"
+	ApprovalWordOtherTopic   = "other_topic"
+	ApprovalWordReadByPerson = "read_by_person"
+	ApprovalWordReadByTriage = "read_by_triage"
+	ApprovalWordTextFile     = "text_file"
+	ApprovalWordPicture      = "picture"
 )
 
 // How one field stands on the page.
@@ -377,6 +436,8 @@ type approvalLineForm struct {
 	words map[uint64]string
 	// A text's named values, in the same way.
 	texts map[string]string
+	// The values of a text with parts, nil for one it does not read, which stays as it is.
+	parts func(id string, text string) []*ApprovalNoteValue
 	// The word for a field the action does not set; empty for no line then.
 	unset string
 	// Only support asks for it.
@@ -396,6 +457,8 @@ var approvalLineKinds = []SidecarActionKind{
 	SidecarActionAgentConfigWrite, SidecarActionAgentConfigDelete, SidecarActionRestore,
 	SidecarActionGitRepositoryUse, SidecarActionGitPush,
 	SidecarActionProgramShare, SidecarActionProgramSchedule, SidecarActionThreadsFinish,
+	SidecarActionPublish, SidecarActionListen, SidecarActionForward, SidecarActionExpose, SidecarActionEgressChange,
+	SidecarActionAccessRequest, SidecarActionSupportSend,
 }
 
 // The words of a run's taint reasons, which several fields hold. Those in quotes are declared in files that are not on
@@ -558,6 +621,98 @@ var approvalLineForms = map[string]approvalLineForm{
 
 	"git_repository_use:DeviceActionFields.target": {id: ApprovalLineRepository},
 	"git_push:DeviceActionFields.target":           {id: ApprovalLineRepository},
+
+	// what others may reach: kinds 1 to 5 and 15
+	"CanonicalAction.port": {id: ApprovalLinePort},
+	"CanonicalAction.audience": {id: ApprovalLineAudience, words: map[uint64]string{
+		uint64(protocol.AclAudience_ACL_AUDIENCE_MEMBERS): ApprovalWordNetworkMembers, uint64(protocol.AclAudience_ACL_AUDIENCE_MEMBERS_DEVICE): ApprovalWordVerifiedMembers,
+		uint64(protocol.AclAudience_ACL_AUDIENCE_LINK): ApprovalWordSignedLink, uint64(protocol.AclAudience_ACL_AUDIENCE_PUBLIC): ApprovalWordEveryone,
+		uint64(protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS): ApprovalWordAnyAccount, uint64(protocol.AclAudience_ACL_AUDIENCE_INVITED): ApprovalWordInvited}},
+	"CanonicalAction.app_mode": {id: ApprovalLineAppMode, words: map[uint64]string{
+		uint64(protocol.AclAppMode_ACL_APP_MODE_HTTP): ApprovalWordWebSite, uint64(protocol.AclAppMode_ACL_APP_MODE_RAW): ApprovalWordAnyConnection}},
+	"CanonicalAction.open_routes": {id: ApprovalLineOpenRoutes},
+	"CanonicalAction.visitor_pays": {id: ApprovalLineVisitorPays, words: map[uint64]string{
+		uint64(protocol.AclVisitorPays_ACL_VISITOR_PAYS_OFF): ApprovalWordOff, uint64(protocol.AclVisitorPays_ACL_VISITOR_PAYS_ASK): ApprovalWordVisitorsAsked,
+		uint64(protocol.AclVisitorPays_ACL_VISITOR_PAYS_REQUIRED): ApprovalWordVisitorsRequired}},
+	"publish:CanonicalAction.expires_millis":        {id: ApprovalLineUntil, kind: ApprovalValueTime, unset: ApprovalWordNoEnd},
+	"listen:CanonicalAction.expires_millis":         {id: ApprovalLineUntil, kind: ApprovalValueTime, unset: ApprovalWordNoEnd},
+	"forward:CanonicalAction.expires_millis":        {id: ApprovalLineUntil, kind: ApprovalValueTime, unset: ApprovalWordNoEnd},
+	"expose:CanonicalAction.expires_millis":         {id: ApprovalLineUntil, kind: ApprovalValueTime, unset: ApprovalWordNoEnd},
+	"access_request:CanonicalAction.expires_millis": {id: ApprovalLineUntil, kind: ApprovalValueTime, unset: ApprovalWordNoEnd},
+	"CanonicalAction.cidrs":                         {id: ApprovalLineAddressRanges},
+	"CanonicalAction.grant_dst":                     {id: ApprovalLineReaches, parts: approvalReachParts},
+	"CanonicalAction.grant_allow": {id: ApprovalLineAllows, texts: map[string]string{"dial": ApprovalWordMayConnect, "listen": ApprovalWordMayAnswer,
+		"publish": ApprovalWordMayPublish, "route": ApprovalWordMayRoute, "ssh": ApprovalWordMayRunHere}},
+	"CanonicalAction.rule_id":                 {support: true},
+	"CanonicalAction.link_spki_sha256":        {support: true},
+	"CanonicalAction.predecessor_grant_id":    {support: true},
+	"CanonicalAction.publish_generation":      {support: true},
+	"publish:CanonicalAction.subject":         {id: ApprovalLineDevice, kind: ApprovalValueDevice},
+	"listen:CanonicalAction.subject":          {id: ApprovalLineDevice, kind: ApprovalValueDevice},
+	"egress_change:CanonicalAction.subject":   {id: ApprovalLineDevice, kind: ApprovalValueDevice},
+	"forward:CanonicalAction.subject":         {id: ApprovalLineConnectsFrom, kind: ApprovalValueDevice},
+	"access_request:CanonicalAction.subject":  {id: ApprovalLineConnectsFrom, kind: ApprovalValueDevice},
+	"egress_change:CanonicalAction.grant_dst": {id: ApprovalLineExits, parts: approvalReachParts},
+	"CanonicalAction.target_sidecar_id":       {id: ApprovalLineDevice, kind: ApprovalValueDevice},
+	"CanonicalAction.target_port":             {id: ApprovalLinePort},
+	"access_request:CanonicalAction.repo_id":  {support: true},
+	"CanonicalAction.share_network_id":        {id: ApprovalLineOtherNetwork, kind: ApprovalValueCode},
+	"CanonicalActionDetail.cidrs":             {id: ApprovalLineAddressRanges},
+	"CanonicalActionDetail.target_port":       {id: ApprovalLinePort},
+	"CanonicalActionDetail.grant_dst":         {id: ApprovalLineReaches, parts: approvalReachParts},
+	"ApprovalRequest.local_port":              {id: ApprovalLineLocalPort},
+	"ApprovalRequest.weight":                  {id: ApprovalLineWeight, kind: ApprovalValueCount},
+	"ApprovalRequest.alpn":                    {id: ApprovalLineProtocols},
+	"ApprovalRequest.socket_name":             {id: ApprovalLineSocketName},
+	// the meanings say these two (does_internet_kept, does_internet_after)
+	"CanonicalAction.require_default_egress": {said: true},
+	"CanonicalAction.took_tainted":           {said: true},
+
+	// a message to support: kind 27
+	"SupportFields.product": {support: true},
+	"SupportFields.entry":   {id: ApprovalLineSupportItem},
+	"SupportFields.kind": {id: ApprovalLineSupportKind, words: map[uint64]string{1: ApprovalWordBug, 2: ApprovalWordFeature, 3: ApprovalWordQuestion,
+		4: ApprovalWordPraise, 5: ApprovalWordSecurity, 6: ApprovalWordOtherTopic}},
+	"SupportFields.text":       {id: ApprovalLineContent},
+	"SupportFields.client_ref": {support: true},
+	"SupportFields.readers": {id: ApprovalLineReadBy, words: map[uint64]string{supportReaderPerson: ApprovalWordReadByPerson,
+		supportReaderTriage: ApprovalWordReadByTriage}},
+	"SupportFields.reader_scope": {support: true},
+	"BundleManifest.events":      {id: ApprovalLineLogEvents, kind: ApprovalValueCount},
+	"BundleManifest.first":       {id: ApprovalLineLogFrom, kind: ApprovalValueTime},
+	"BundleManifest.last":        {id: ApprovalLineLogTo, kind: ApprovalValueTime},
+	"BundleManifest.bytes":       {id: ApprovalLineLogSize, kind: ApprovalValueCount},
+	"BundleManifest.sha256":      {support: true},
+	"BundleCodeCount.component":  {support: true},
+	"BundleCodeCount.code":       {support: true},
+	"BundleCodeCount.count":      {support: true},
+	"FileFields.name":            {id: ApprovalLineFile},
+	"FileFields.type":            {id: ApprovalLineFileType, words: map[uint64]string{1: ApprovalWordTextFile, 2: ApprovalWordPicture, 3: ApprovalWordPicture}},
+	"FileFields.size":            {id: ApprovalLineFileSize, kind: ApprovalValueCount},
+	"FileFields.sha256":          {support: true},
+}
+
+// What a grant's destination names (§8.4): a device, with its port where one is named, a range of addresses, a host or a
+// socket. Any other stays as it is.
+func approvalReachParts(id string, text string) []*ApprovalNoteValue {
+	if named, ok := strings.CutPrefix(text, "sidecar:"); ok {
+		device, port, _ := strings.Cut(named, ":")
+		decoded, err := hex.DecodeString(device)
+		if err != nil || len(decoded) != recordIdByteCount || hex.EncodeToString(decoded) != device {
+			return nil
+		}
+		values := []*ApprovalNoteValue{{Id: id, Kind: ApprovalValueDevice, Text: recordIdOf(decoded).String()}}
+		if port != "" {
+			values = append(values, approvalContent(id, ApprovalPrintable(port)))
+		}
+		return values
+	}
+	for _, prefix := range []string{"ip:", "dns:", "sock:"} {
+		if named, ok := strings.CutPrefix(text, prefix); ok && named != "" {
+			return []*ApprovalNoteValue{approvalContent(id, ApprovalPrintable(named))}
+		}
+	}
+	return nil
 }
 
 // The form of a field of an action of kind, false for none.
@@ -581,6 +736,12 @@ func (self *ApprovalRender) addLine(name string, field protoreflect.FieldDescrip
 	form, _ := approvalLineFormOf(self.Kind, field)
 	line := &ApprovalLine{Id: form.id, Name: name, Support: form.support}
 	for i, value := range values {
+		if form.parts != nil && field.Kind() == protoreflect.StringKind {
+			if parts := form.parts(form.id, value.String()); parts != nil {
+				line.Values = append(line.Values, parts...)
+				continue
+			}
+		}
 		line.Values = append(line.Values, approvalLineValue(form, field, value, texts[i]))
 	}
 	if !form.said {
@@ -627,6 +788,9 @@ func approvalLineValue(form approvalLineForm, field protoreflect.FieldDescriptor
 	case ApprovalValueCount, ApprovalValueTime, ApprovalValueAmount:
 		if numbered {
 			shown := &ApprovalNoteValue{Id: form.id, Kind: form.kind, Number: number}
+			if form.kind == ApprovalValueTime && slices.Contains(approvalComputeSecondsFields, string(field.ContainingMessage().Name())+"."+string(field.Name())) {
+				shown.Number *= 1000
+			}
 			if form.kind == ApprovalValueAmount {
 				shown.Text = approvalCurrencyUsd
 			}

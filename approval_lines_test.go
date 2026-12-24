@@ -86,6 +86,12 @@ func testApprovalLineFields(row *CanonicalActionKindFields) []protoreflect.Field
 	for _, name := range map[SidecarActionKind][]protoreflect.Name{SidecarActionComputeBudgetRaise: {"grant_id"}}[row.Kind] {
 		add(detail.ByName(name))
 	}
+	if slices.Contains([]SidecarActionKind{SidecarActionForward, SidecarActionAccessRequest}, row.Kind) {
+		older := (&protocol.CanonicalActionDetail{}).ProtoReflect().Descriptor().Fields()
+		for i := range older.Len() {
+			add(older.Get(i))
+		}
+	}
 	request := (&protocol.ApprovalRequest{}).ProtoReflect().Descriptor().Fields()
 	for _, number := range append(slices.Clone(row.Request), approvalRequestFieldUses) {
 		add(request.ByNumber(number))
@@ -171,13 +177,22 @@ func TestApprovalLinesFinishedKinds(t *testing.T) {
 func testApprovalLineRenders(t *testing.T) map[string]*ApprovalRender {
 	t.Helper()
 	renders := map[string]*ApprovalRender{}
-	for name, action := range testBuildableActions() {
+	actions := testBuildableActions()
+	actions["access_request"] = testRecordAccessRequestAction()
+	for name, action := range actions {
 		var detail *protocol.CanonicalActionDetail
-		if name == "bridge_forward" {
+		switch name {
+		case "bridge_forward":
 			detail = testForwardDetail()
+		case "access_request":
+			detail = testRecordAccessRequestDetail()
 		}
-		stored := buildTestAction(t, action)
-		requested := testRecordRequest(t, stored.Bytes)
+		// an access request is the server's to build
+		stored := testRecordStored(t, action)
+		if name != "access_request" {
+			stored = buildTestAction(t, action).Bytes
+		}
+		requested := testRecordRequest(t, stored)
 		if name == "socket_listen" {
 			requested.SocketName = "tls/443/blog"
 		}
@@ -285,7 +300,7 @@ func TestApprovalLinesSayWhatTheTextDoes(t *testing.T) {
 		}
 	}
 	for _, row := range canonicalActionKindRows {
-		if !kinds[row.Kind] && row.Kind != SidecarActionAccessRequest {
+		if !kinds[row.Kind] {
 			t.Errorf("no lines of %s", approvalKindName(row.Kind))
 		}
 	}
@@ -776,6 +791,9 @@ var testApprovalSupportTexts = map[string]string{
 	"program_share:DeviceActionFields.target":    "the program",
 	"program_schedule:DeviceActionFields.target": "the program",
 	"threads_finish:DeviceActionFields.target":   "each step",
+	"SupportFields.product":                      "the request's name",
+	"BundleCodeCount.component":                  "how many events, from when to when",
+	"BundleCodeCount.code":                       "how many events, from when to when",
 }
 
 // No text a person needs to decide stands for support alone, over every field of every kind and every line a body gives:
@@ -908,5 +926,79 @@ func TestApprovalLinesOfTheRequest(t *testing.T) {
 	}
 	if text := render.Text(); !strings.Contains(text, "\nexpires 2025-11-06T00:00:00Z; high risk; the run read untrusted data; its entry is flagged\n") {
 		t.Errorf("the request's text:\n%s", text)
+	}
+}
+
+// What others may reach, as an app draws it: who may open a published name, from which device a grant connects to which
+// and at what port, whose internet access another device uses, and until when; a rule's id for support alone.
+func TestApprovalLinesSharing(t *testing.T) {
+	renders := testApprovalLineRenders(t)
+	device := func(value byte) string { return recordIdOf(bytes.Repeat([]byte{value}, recordIdByteCount)).String() }
+	target := strings.TrimPrefix(testActionTargetDst, "sidecar:")
+	decoded, err := hex.DecodeString(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][]string{
+		"tls_publish": {"host | content blog.example", "port | content 443", "audience | word signed_link", "until | time 1762387200000", "reaches | content blog.example",
+			"allows | word may_publish", "device | device " + device(0x47), "app_mode | word any_connection"},
+		"socket_listen": {"until | time 1762387200000", "reaches | content tls/443/blog", "allows | word may_answer", "device | device " + device(0x47),
+			"socket_name | content tls/443/blog"},
+		"bridge_forward": {"reaches | device " + recordIdOf(decoded).String(), "allows | word may_connect", "port | content 8443",
+			"reaches | device " + recordIdOf(decoded).String() + " | content tcp:8443"},
+		"bridge_expose":  {"until | time 1762387200000", "address_ranges | content 192.0.2.0/24", "device | device " + device(0x49), "port | content 8080"},
+		"egress_change":  {"device | device " + device(0x47), "internet | word internet_chosen", "exits | device " + device(0x4a) + " | device " + device(0x4b)},
+		"access_request": {"allows | word may_connect", "port | content 22", "connects_from | device " + device(0x33), "device | device " + device(0x32)},
+	} {
+		got := []string{}
+		for _, line := range renders[name].Page().Lines {
+			got = append(got, testApprovalLineText(line))
+		}
+		for _, line := range want {
+			if !slices.Contains(got, line) {
+				t.Errorf("%s does not say %q:\n%s", name, line, strings.Join(got, "\n"))
+			}
+		}
+	}
+	// a destination this build does not read stays as it is
+	for _, text := range []string{"sidecar:12", "sidecar:" + strings.ToUpper(target), "tag:0a0b", "ip:", "network:" + target, ""} {
+		if parts := approvalReachParts(ApprovalLineReaches, text); parts != nil {
+			t.Errorf("%q reads as %+v", text, parts)
+		}
+	}
+	// a grant without an end says so, and one of a kind that has none says nothing of it
+	publish := proto.Clone(testBuildableActions()["tls_publish"]).(*protocol.CanonicalAction)
+	publish.ExpiresMillis = 0
+	if got := testApprovalLinesOf(t, buildTestAction(t, publish)); !slices.Contains(got, "until | word no_end") {
+		t.Errorf("a publish without an end:\n%s", strings.Join(got, "\n"))
+	}
+	if got := testApprovalLinesOf(t, buildTestAction(t, testBuildableActions()["egress_change"])); slices.ContainsFunc(got, func(line string) bool { return strings.HasPrefix(line, "until") }) {
+		t.Errorf("a change of exits:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+// A message to support, whole under its mark, with what of the app's log it carries: how many events, from when to when.
+func TestApprovalLinesSupport(t *testing.T) {
+	said := map[string][]string{}
+	for name, render := range testApprovalLineRenders(t) {
+		if render.Kind == SidecarActionSupportSend {
+			for _, line := range render.Page().Lines {
+				said[name] = append(said[name], testApprovalLineText(line))
+			}
+		}
+	}
+	if len(said) == 0 {
+		t.Fatal("no message to support")
+	}
+	for name, lines := range said {
+		if !slices.ContainsFunc(lines, func(line string) bool { return strings.HasPrefix(line, "content outside | content ") }) {
+			t.Errorf("%s has no text:\n%s", name, strings.Join(lines, "\n"))
+		}
+	}
+	for _, line := range []string{"support_item | content 100042", "support_kind | word bug", "log_events | count 40", "log_from | time 1764201600000",
+		"log_to | time 1764205200000", "log_size | count 2048", "file | content build.log", "file_type | word text_file", "file_size | count 120"} {
+		if !slices.ContainsFunc(slices.Collect(maps.Values(said)), func(lines []string) bool { return slices.Contains(lines, line) }) {
+			t.Errorf("no message says %q: %q", line, said)
+		}
 	}
 }

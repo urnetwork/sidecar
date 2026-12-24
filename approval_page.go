@@ -82,6 +82,7 @@ var approvalSubjectLines = map[SidecarActionKind][]string{
 	SidecarActionProgramShare:           {"share.name"},
 	SidecarActionProgramSchedule:        {"schedule.name"},
 	SidecarActionThreadsFinish:          {"items[0].repository"},
+	SidecarActionListen:                 {"socket_name"},
 }
 
 // What the request is about. Only text stands for it, never an id: a request about nothing a person knows by name has
