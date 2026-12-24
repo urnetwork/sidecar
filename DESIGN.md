@@ -4837,6 +4837,9 @@ type SidecarStorageState struct { // where a network's content lives, as this de
 	                       // status, never the migration bar
 	Left            int    // changes made for a store that left this device, which its own island cannot take
 	                       // (§11.13.1's left row): they stay here, listed and exported by 5.8's storage.left
+	MovingRepo      string // a repo whose branches come over from a store that left this device, which its file
+	                       // changes wait for (§11.13.1's left row); "": none
+	MovingWait      string // moving, or why the last try did not bring them: slow, disk_full, again
 	HolderReachable bool   // the holder answered within Storage.HolderRetryInterval
 	MigrationBytes  int64  // local content outside the current store, which the migration bar shows; 0: no bar
 	Migrations      int    // migrations listed (5.8's storage.migrations), the bar's count
@@ -15390,7 +15393,11 @@ move      moving store to another indexer, or removing the store indexer, moves 
           for it writes its own again on its island. What an island cannot take stays on the device: a
           deposit and a record entry, each bound to the store left, a change of a mailbox or another repo the network
           makes one of, a tag, and a branch an import refuses; a full disk, or a git command cut off, is no
-          refusal, and the branch is tried again until it comes. It goes to the store left should that take the
+          refusal, and the branch is tried again until it comes. The fetch out of the mount has no bound while git
+          says something new: it ends after GitCommandTimeout of silence, and each that ends so gives the next twice
+          as long, up to GitFetchSilentMaxTimeout. Until a repo's branches are there its file changes wait, and
+          storage.status and `ur status` name it with why: its branches are on their way, git was silent for too long,
+          the disk is full, or another failure. What stays goes to the store left should that take the
           device back. Until then storage.status counts it (left, apart from queued), `ur storage left` lists it by kind,
           repo, name and time, and `ur storage left <dir>` writes it into a new folder, the files and messages as
           they are, the branches as a git bundle, the entries as the record's export writes them: the person's own

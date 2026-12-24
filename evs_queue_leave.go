@@ -64,6 +64,19 @@ type evsQueueLeftRepo struct {
 	GitDone bool `json:"git_done,omitempty"`
 }
 
+// What err, a pass's, says of the repo that waits.
+func evsQueueLeftWhy(err error) string {
+	// EvsGitExitError, which the legs without git have not
+	exit := (interface{ timedOut() bool })(nil)
+	switch {
+	case storeDiskFull(err):
+		return StorageMovingDiskFull
+	case errors.As(err, &exit) && exit.timedOut():
+		return StorageMovingSlow
+	}
+	return StorageMovingAgain
+}
+
 // What becomes of a repo's changes as the store leaves (the file header's rows).
 type evsQueueLeftFate int
 
@@ -213,6 +226,7 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, p
 	}
 	if left.GenesisSha256 == genesis {
 		// this device is at that store again, where its changes are delivered as they are
+		self.leftWait.Store(nil)
 		return true, store.Remove(evsQueueLeftName)
 	}
 	for _, repo := range slices.Clone(left.Repos) {
@@ -226,9 +240,14 @@ func (self *evsQueue) takeLeft(ctx context.Context, genesis [sha256.Size]byte, p
 			}
 		}
 		if !repo.GitDone {
-			if err := self.carryLeftGit(ctx, store, left.GenesisSha256, repo); err != nil {
+			err := self.carryLeftGit(ctx, store, left.GenesisSha256, repo)
+			if err != nil {
+				if wait := self.leftWait.Load(); wait != nil {
+					self.leftWait.Store(&evsQueueLeftWait{repo: wait.repo, why: evsQueueLeftWhy(err)})
+				}
 				return false, err
 			}
+			self.leftWait.Store(nil)
 			repo.GitDone = true
 			if err := evsCacheWriteJson(store, evsQueueLeftName, left); err != nil {
 				return false, err
@@ -309,6 +328,13 @@ func (self *evsQueue) carryLeftGit(ctx context.Context, store SidecarStore, gene
 	if carrier == nil {
 		// the mounts are opened after the client: the next pass finds them
 		return errEvsQueuePending
+	}
+	name := repo.Name
+	if name == "" {
+		name = repo.RepoId.String()
+	}
+	if wait := self.leftWait.Load(); wait == nil || wait.repo != name {
+		self.leftWait.Store(&evsQueueLeftWait{repo: name, why: StorageMovingNow})
 	}
 	err = carrier.carryGit(ctx, repo.IslandRepoId, records)
 	if errors.Is(err, errEvsQueueGitStays) {

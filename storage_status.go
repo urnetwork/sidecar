@@ -89,6 +89,10 @@ type SidecarStorageState struct {
 	// Changes this device made for a store that left it and its own island could not take in: they stay on it, to read
 	// and to export (storage_left.go).
 	Left int
+	// A repo whose branches come over from a store that left this device, which its other changes wait for, by its name or
+	// its id, and how that goes: one of the StorageMoving values below; "" for none.
+	MovingRepo string
+	MovingWait string
 	// The holder answered within Storage.HolderRetryInterval.
 	HolderReachable bool
 	// Local content outside the current store, which the migration bar shows; 0: no bar.
@@ -117,6 +121,18 @@ const (
 	StorageRestoredWords = "words"
 	// Its log's admission of this device, which the words asked for: Recovery's window in a personal network.
 	StorageRestoredWindow = "window"
+)
+
+// How the branches of MovingRepo come over, on every leg. All but the first tell of the last try, and each is tried again.
+const (
+	// The first try goes on.
+	StorageMovingNow = "moving"
+	// git said nothing new for too long and was ended; the next try gives it twice as long.
+	StorageMovingSlow = "slow"
+	// This device's disk is full.
+	StorageMovingDiskFull = "disk_full"
+	// Another failure.
+	StorageMovingAgain = "again"
 )
 
 // The kinds QuotaLimits.GraceKind holds, on every leg (§20.7).
@@ -159,6 +175,7 @@ func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState)
 	}
 	left, right := *a, *b
 	left.Queued, right.Queued, left.Left, right.Left = 0, 0, 0, 0
+	left.MovingRepo, right.MovingRepo, left.MovingWait, right.MovingWait = "", "", "", ""
 	if (left.HolderId == nil) != (right.HolderId == nil) || (left.HolderId != nil && *left.HolderId != *right.HolderId) {
 		return false
 	}
@@ -168,7 +185,7 @@ func storageStatesEqualButQueued(a *SidecarStorageState, b *SidecarStorageState)
 
 // Whether two states read the same.
 func storageStatesEqual(a *SidecarStorageState, b *SidecarStorageState) bool {
-	return a != nil && b != nil && a.Queued == b.Queued && a.Left == b.Left && storageStatesEqualButQueued(a, b)
+	return a != nil && b != nil && a.Queued == b.Queued && a.Left == b.Left && a.MovingRepo == b.MovingRepo && a.MovingWait == b.MovingWait && storageStatesEqualButQueued(a, b)
 }
 
 // Fills the fields its track owns into state, which the mode and holder already hold. With no I/O and no Sidecar
