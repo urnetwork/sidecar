@@ -34,6 +34,8 @@ type attachedReservation struct {
 	// says it, one however often it is tried. The first end is the run's.
 	ending   *AgentAttachedRun
 	endingId AgentMessageId
+	// Since when the thread of a run that ended does not verify, zero while it does.
+	staleAt time.Time
 }
 
 // Whether the run is the open session's own turn. One that ended is not, though
