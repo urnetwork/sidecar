@@ -79,6 +79,7 @@ type mailConfigEvsStore struct {
 	walks *mailConfigWalks
 }
 
+// The mailcfg store of repo, no path walked yet.
 func newMailConfigEvsStore(repo *EvsRepo) *mailConfigEvsStore {
 	return &mailConfigEvsStore{mailEvsStore: newMailEvsStore(repo, nil, nil), walks: newMailConfigWalks()}
 }
