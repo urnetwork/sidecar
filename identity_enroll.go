@@ -59,20 +59,6 @@ func newSidecarReaderKeySeed(random io.Reader) ([]byte, error) {
 	return seed, nil
 }
 
-// A client of api on the same settings and transport presenting byJwt, with no proof signer: an enrollment's calls
-// for a client this sidecar does not keep yet, or one it is leaving.
-func (self *SidecarApi) withByJwt(byJwt string) *SidecarApi {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return &SidecarApi{
-		settings:  self.settings,
-		log:       self.log,
-		now:       self.now,
-		byJwt:     byJwt,
-		transport: self.transport,
-	}
-}
-
 // Enrolls this sidecar from credential, in D-CORE-7's order, erasing the credential whatever the outcome. On success
 // the keychain holds the identity, the new generation's binding and token, and sidecar.json records the network; the
 // run loop then starts the generation, which Status shows Offline and then Online. Refusals: a urn_ key

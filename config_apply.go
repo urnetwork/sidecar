@@ -706,6 +706,13 @@ func configCompletedProposalId(statement *configStatement) []byte {
 // then the header's replay rules, at no older than retentionPoint, then read_only, the presence row and the type's
 // rule. Returns the statement, as far as it parsed, and nil or the refusal.
 func (self *ConfigLog) judgeStatement(state *ConfigState, entry *bridge.AuthEntry, retentionPoint uint64) (*configStatement, error) {
+	return self.judgeStatementBy(state, entry, func(statement *configStatement) error {
+		return self.checkHeader(state, statement, retentionPoint)
+	})
+}
+
+// judgeStatement, checkHeader judging the header's replay rules.
+func (self *ConfigLog) judgeStatementBy(state *ConfigState, entry *bridge.AuthEntry, checkHeader func(statement *configStatement) error) (*configStatement, error) {
 	signed := &bridge.Signed{}
 	if err := proto.Unmarshal(entry.GetBody(), signed); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrConfigRule, err)
@@ -740,7 +747,7 @@ func (self *ConfigLog) judgeStatement(state *ConfigState, entry *bridge.AuthEntr
 		return statement, err
 	}
 	statement.signers = []ConfigSigner{signer}
-	if err := self.checkHeader(state, statement, retentionPoint); err != nil {
+	if err := checkHeader(statement); err != nil {
 		return statement, err
 	}
 	if err := configReadOnlyCheck(state, statement); err != nil {
@@ -757,6 +764,15 @@ func (self *ConfigLog) judgeStatement(state *ConfigState, entry *bridge.AuthEntr
 // unexpired at the entry's time and expiring at most 7 days after it; and an id no statement applied among the last
 // 4,096 entries had.
 func (self *ConfigLog) checkHeader(state *ConfigState, statement *configStatement, retentionPoint uint64) error {
+	if at := statement.header.GetAt(); at != nil && state.n < at.GetVersion() {
+		return fmt.Errorf("%w: at is ahead of the entry", ErrConfigReplay)
+	}
+	return self.checkHeaderPast(state, statement, retentionPoint)
+}
+
+// checkHeader for a statement that may lie further past state than the next entry (checkRemoval): an at past state's own
+// position is below the entry's, and nothing this device holds can say more of it.
+func (self *ConfigLog) checkHeaderPast(state *ConfigState, statement *configStatement, retentionPoint uint64) error {
 	header := statement.header
 	at := header.GetAt()
 	switch {
@@ -764,16 +780,18 @@ func (self *ConfigLog) checkHeader(state *ConfigState, statement *configStatemen
 		return fmt.Errorf("%w: another network's statement", ErrConfigReplay)
 	case len(header.GetNonce()) != configNonceByteCount:
 		return fmt.Errorf("%w: a nonce of %d bytes", ErrConfigReplay, len(header.GetNonce()))
-	case at == nil || state.n < at.GetVersion():
+	case at == nil || statement.n <= at.GetVersion():
 		return fmt.Errorf("%w: at is ahead of the entry", ErrConfigReplay)
 	case configStatementWindow < statement.n-at.GetVersion():
 		return fmt.Errorf("%w: at is %d positions old", ErrConfigReplay, statement.n-at.GetVersion())
 	case at.GetVersion() < retentionPoint:
 		return fmt.Errorf("%w: at is before the retention point %d", ErrConfigReplay, retentionPoint)
 	}
-	chain, ok := state.chainAt(at.GetVersion())
-	if !ok || !bytes.Equal(chain[:], at.GetChain()) {
-		return fmt.Errorf("%w: at is off this chain", ErrConfigReplay)
+	if at.GetVersion() <= state.n {
+		chain, ok := state.chainAt(at.GetVersion())
+		if !ok || !bytes.Equal(chain[:], at.GetChain()) {
+			return fmt.Errorf("%w: at is off this chain", ErrConfigReplay)
+		}
 	}
 	switch {
 	case header.GetNotAfterMs() < statement.timeMs:

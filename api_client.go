@@ -257,6 +257,20 @@ func (self *SidecarApi) currentByJwt() string {
 	return token
 }
 
+// A client of api on the same settings and transport presenting byJwt, with no proof signer: an enrollment's calls
+// for a client this sidecar does not keep yet, or one it is leaving.
+func (self *SidecarApi) withByJwt(byJwt string) *SidecarApi {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return &SidecarApi{
+		settings:  self.settings,
+		log:       self.log,
+		now:       self.now,
+		byJwt:     byJwt,
+		transport: self.transport,
+	}
+}
+
 // The token and its installation epoch. Live authenticated state can detect replacement without retaining a bearer.
 func (self *SidecarApi) currentBearer() (string, uint64) {
 	self.stateLock.Lock()
